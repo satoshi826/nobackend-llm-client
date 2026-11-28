@@ -1,5 +1,5 @@
 // Builds the messages to send (history, compaction, tool calls within the same turn)
-import type { ChatMessage, Part } from '../providers/types';
+import type { ChatMessage, MediaPart, Part } from '../providers/types';
 import type { MessageRecord } from '../db/schema';
 
 /**
@@ -11,6 +11,58 @@ const transforms: MessageTransform[] = [];
 
 export function registerMessageTransform(t: MessageTransform) {
   if (!transforms.includes(t)) transforms.push(t);
+}
+
+/** What the model of a request takes as itself: images (it sees), PDFs as documents (its provider reads them) */
+export interface MediaCaps {
+  vision: boolean;
+  pdf: boolean;
+}
+
+/**
+ * Fills a media part for a request (its data), or turns it into what goes in its place: a feature that stores files
+ * registers it. Returns the media parts to send (one per PDF page shown as an image) and the text sent with them
+ */
+export type MediaResolver = (m: MediaPart, caps: MediaCaps) => Promise<{ media: MediaPart[]; text?: string }>;
+let mediaResolver: MediaResolver | null = null;
+
+export function registerMediaResolver(r: MediaResolver) {
+  mediaResolver = r;
+}
+
+/**
+ * The messages of a request with their media parts (in a message, or in a tool's result) filled for this model, or
+ * replaced by their text. Stored messages are not changed
+ */
+export async function resolveMedia(messages: ChatMessage[], caps: MediaCaps): Promise<ChatMessage[]> {
+  const resolve = async (m: MediaPart) => (mediaResolver ? mediaResolver(m, caps) : { media: [], text: m.text });
+  const hasMedia = (p: Part) => p.type === 'media' || (p.type === 'tool' && !!p.modelMedia?.length);
+  return Promise.all(
+    messages.map(async (msg) => {
+      if (!msg.parts.some(hasMedia)) return msg;
+      const parts: Part[] = [];
+      for (const p of msg.parts) {
+        if (p.type === 'media') {
+          const r = await resolve(p);
+          parts.push(...r.media, ...(r.text ? [{ type: 'text' as const, text: r.text }] : []));
+        } else if (p.type === 'tool' && p.modelMedia?.length) {
+          const got = await Promise.all(p.modelMedia.map(resolve));
+          const notes = got.flatMap((r) => (r.text ? [r.text] : []));
+          const output = typeof p.modelOutput === 'string' && notes.length ? [p.modelOutput, ...notes].join('\n\n') : p.modelOutput;
+          parts.push({ ...p, modelOutput: output, modelMedia: got.flatMap((r) => r.media) });
+        } else parts.push(p);
+      }
+      return { ...msg, parts };
+    })
+  );
+}
+
+/** The files a stored message shows the model as themselves (a feature's: attached images and PDFs), before its text */
+export type MessageMedia = (m: MessageRecord) => MediaPart[];
+const mediaSources: MessageMedia[] = [];
+
+export function registerMessageMedia(f: MessageMedia) {
+  if (!mediaSources.includes(f)) mediaSources.push(f);
 }
 
 /** Join the text parts of a message into one text part (helper for transforms that prepend content) */
@@ -63,6 +115,7 @@ export function requestMessage(m: MessageRecord, opts: BuildOptions = {}): ChatM
   if (m.role === 'assistant' && m.status === 'error' && !m.parts.some((p) => p.type === 'text' && p.text)) return null;
   let parts: Part[] = m.parts.filter((p) => p.type === 'text' || p.type === 'tool');
   for (const t of transforms) parts = t(m, parts);
+  parts = [...mediaSources.flatMap((f) => f(m)), ...parts];
   if (parts.length === 0) return null;
   const sameModel = !!opts.model && m.meta?.providerId === opts.providerId && m.meta?.model === opts.model;
   return { id: m.id, role: m.role, parts, vendorState: opts.resendReasoning && sameModel ? m.vendorState : undefined };

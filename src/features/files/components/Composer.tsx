@@ -5,6 +5,8 @@ import { Button, EmptyState, Icon, Modal, SearchField, Spinner, cx } from '../..
 import { MenuItem, Popover } from '../../../components/menu';
 import { ATTACH_INLINE_CHARS, attachExisting, detach, fileList, openFolder, pendingAttachments, refreshFiles, uploadFiles } from '../state';
 import { formatDate, FileIcon, typeLabel } from './common';
+import { MediaImage } from '../../../components/media/Thumb';
+import { modelOf } from '../../../state/models';
 import { formatBytes } from '../../../lib/i18n';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
@@ -120,6 +122,7 @@ function FilePicker({ onClose }: { onClose(): void }) {
 /** Above the text area: the conversation's working folder, and the attached files */
 export function AttachmentChips({ conv }: { conv: Conversation }) {
   const list = pendingAttachments.value;
+  const sees = !!modelOf(conv.providerId, conv.modelId)?.capabilities.vision;
   const dir = conv.workDir;
   if (!list.length && !dir) return null;
   return (
@@ -136,20 +139,33 @@ export function AttachmentChips({ conv }: { conv: Conversation }) {
           <span class="truncate">{dir}</span>
         </button>
       )}
-      {list.map((a) => (
+      {list.map((a) => {
+        const image = !!a.mime?.startsWith('image/');
+        // An image a model that cannot see gets only by its name, type and size
+        const unseen = image && !sees;
+        return (
         <span
           key={a.fileId}
-          class="inline-flex max-w-full items-center gap-1 rounded-full border border-line bg-glass-strong py-0.5 pr-1 pl-2 text-xs text-ink"
-          data-tip={a.long ? t('attach.long', { n: formatNumber(ATTACH_INLINE_CHARS) }) : undefined}
+          class={cx('inline-flex max-w-full items-center gap-1 rounded-full border border-line bg-glass-strong py-0.5 pr-1 pl-2 text-xs text-ink', unseen && 'text-muted opacity-70')}
+          data-tip={unseen ? t('attach.unseen') : a.long ? t('attach.long', { n: formatNumber(ATTACH_INLINE_CHARS) }) : undefined}
         >
-          {a.reading ? <Spinner class="size-3" /> : <Icon name="paperclip" class="size-3" />}
+          {a.reading ? (
+            <Spinner class="size-3" />
+          ) : image ? (
+            <span class="relative -my-0.5 -ml-1 size-5 shrink-0 overflow-hidden rounded-full bg-glass">
+              <MediaImage fileId={a.fileId} alt="" />
+            </span>
+          ) : (
+            <Icon name="paperclip" class="size-3" />
+          )}
           <span class="truncate">{a.name}</span>
           {a.bytes !== undefined && <span class="shrink-0 whitespace-nowrap text-muted tabular-nums">{formatBytes(a.bytes)}</span>}
           <button type="button" aria-label={t('attach.remove', { name: a.name })} data-tip={t('attach.remove', { name: a.name })} class="grid size-6 shrink-0 place-items-center rounded-full hover:bg-glass-strong" onClick={() => detach(a.fileId)}>
             <Icon name="x" class="size-3" />
           </button>
         </span>
-      ))}
+        );
+      })}
     </div>
   );
 }

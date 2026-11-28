@@ -51,6 +51,7 @@ function perMTok(v: unknown): number | undefined {
 }
 
 export const openrouterPreset = definePreset(ENDPOINTS.openrouter, {
+  pdfInput: true,
   keyUrl: 'https://openrouter.ai/keys',
   creditUrl: 'https://openrouter.ai/credits',
   defaultModels: ['deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-v4.1-flash', 'openai/gpt-6-luna'],

@@ -7,7 +7,7 @@ import { fitToContext, inputBudget } from './context';
 import { toDefinition, type Permission, type Tool, type ToolContext } from '../tools/types';
 import { checkArguments } from '../tools/check';
 import { applyEvent, type BlockMap } from './events';
-import { buildRequestMessages, turnMessages } from './request';
+import { buildRequestMessages, resolveMedia, turnMessages, type MediaCaps } from './request';
 import { t } from './messages';
 import { inEnglish, TranslatedError } from '../i18n';
 
@@ -53,6 +53,8 @@ export interface RunOptions {
   webSearch?: 'auto' | 'on';
   /** Ask for images in the reply (models that output images) */
   imageOutput?: boolean;
+  /** What the model takes as itself (images, PDFs): media parts are filled for it, or sent as their text */
+  media?: MediaCaps;
   /** Store a generated image from the reply; returns the file part to add (without it, images are dropped) */
   saveImage?(data: string, mimeType: string): Promise<Extract<Part, { type: 'file' }> | null>;
 }
@@ -119,7 +121,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
     const segStart = msg.parts.length;
     const req = {
       model: o.model,
-      messages: [...base.messages, ...turnMessages(msg)],
+      messages: await resolveMedia([...base.messages, ...turnMessages(msg)], o.media ?? { vision: false, pdf: false }),
       params: o.params,
       tools: tools.length ? tools.map(toDefinition) : undefined,
       providerOptions: o.providerOptions,
@@ -263,6 +265,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
       try {
         const r = await tool.execute(input, { ...o.toolContext!, signal: o.signal, toolCallId: call.toolCallId });
         call.modelOutput = r.content;
+        if (r.media?.length) call.modelMedia = r.media;
         call.uiDetails = r.details;
         call.state = r.isError ? 'output-error' : 'output-available';
         if (r.isError) call.error = r.content;

@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { crc32, deflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync, deflateSync } from 'node:zlib';
 import type { BrowserContext, Page } from 'playwright';
 
 export interface FlowContext {
@@ -488,6 +488,65 @@ async function attachPdf(page: Page, tmp: string) {
   await settled(page);
   await until('the PDF text to be stored', async () => (await stored(page, 'Hello from a PDF')) && stored(page, 'こんにちは'));
 }
+
+/** A 16×16 PNG of one colour, as bytes */
+function samplePng(): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), 8 + data.length);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(16, 0);
+  header.writeUInt32BE(16, 4);
+  header.writeUInt8(8, 8);
+  header.writeUInt8(2, 9);
+  const rows = Buffer.concat(Array.from({ length: 16 }, () => Buffer.concat([Buffer.from([0]), Buffer.alloc(48, 0x80)])));
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+const vision: Flow = {
+  name: 'vision',
+  label: 'an image attached for a model that cannot see is marked so on its chip → for a model that sees it is sent as an image, and shows as a thumbnail on the message → that model saves a png and a PDF with fetch_file and reads each with read_file: the png as an image, the PDF\'s first page drawn as one',
+  reach: ['https://files.example'],
+  async run({ page, url, tmp, a11y, shot }) {
+    const png = samplePng();
+    await page.context().route('https://files.example/**', (route) => {
+      const pdf = route.request().url().endsWith('.pdf');
+      return route.fulfill({ status: 200, headers: { 'Content-Type': pdf ? 'application/pdf' : 'image/png', 'Access-Control-Allow-Origin': '*' }, body: pdf ? Buffer.from(samplePdf()) : png });
+    });
+    await page.goto(url);
+    await addVenice(page);
+    const file = join(tmp, 'photo.png');
+    writeFileSync(file, png);
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Attach' }).click();
+    await page.getByRole('menuitem', { name: 'From this device…' }).click();
+    await (await chooser).setFiles(file);
+    const chip = page.getByRole('button', { name: 'Remove photo.png' }).locator('xpath=..');
+    await until('the chip to say the model cannot see it', async () => (await chip.getAttribute('data-tip'))?.includes("can't see images"));
+    await shot('image for a model that cannot see');
+    await pickModel(page, 'Mock Anonymized Frontier');
+    await until('the chip to be plain', async () => !(await chip.getAttribute('data-tip')));
+    await send(page, '画像を見て');
+    await page.locator('[data-message-id]').last().getByText('見えた画像: 1 枚').waitFor();
+    await settled(page);
+    await page.locator('[data-message-id]').filter({ hasText: '画像を見て' }).first().getByRole('button', { name: /photo\.png/ }).waitFor();
+    await a11y('image sent');
+    // read_file shows a png, and a PDF's first page, as images
+    const fetchPage = page.frameLocator('iframe[title="Fetching from the web"]');
+    for (const name of ['shot.png', 'guide.pdf']) {
+      await send(page, `${name} を見て`);
+      await fetchPage.getByRole('button', { name: 'Fetch' }).click();
+      await page.locator('[data-message-id]').last().getByText('見えた画像: 1 枚').waitFor();
+      await settled(page);
+    }
+    await shot('read_file shows images');
+  }
+};
 
 /** A small zip archive (one stored entry), as bytes */
 function sampleZip(): Buffer {
@@ -1174,4 +1233,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, pdf, binaryFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, sidebar, branches];
+export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, pdf, binaryFiles, vision, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, sidebar, branches];

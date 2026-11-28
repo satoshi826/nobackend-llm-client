@@ -8,6 +8,7 @@ import type {
   ProviderConfig,
   ProviderEvent,
   ProviderPreset,
+  MediaPart,
   Part,
   Transport
 } from './types';
@@ -52,14 +53,25 @@ export function send(cfg: ProviderConfig, preset: ProviderPreset, transport: Tra
   return sendOrFail(() => transport.fetch(joinUrl(cfg.baseUrl, path), { ...init, headers: { ...init.headers, ...cfg.headers } }, auth), preset.corsHint);
 }
 
+/** A message's text: its text parts, and the text of media parts that go without their file */
+export function textOf(parts: Part[]): string {
+  return parts.map((p) => (p.type === 'text' ? p.text : p.type === 'media' && !p.data ? (p.text ?? '') : '')).join('');
+}
+
+/** Media parts that go as themselves (filled for the request) */
+export const mediaOf = (parts: Part[]): MediaPart[] => parts.filter((p): p is MediaPart => p.type === 'media' && !!p.data);
+
+/** A media part as a Chat Completions content part: an image, or a PDF as a file (where the provider reads them) */
+const openAIMedia = (m: MediaPart) =>
+  m.mimeType === 'application/pdf'
+    ? { type: 'file', file: { filename: m.name, file_data: `data:${m.mimeType};base64,${m.data}` } }
+    : { type: 'image_url', image_url: { url: `data:${m.mimeType};base64,${m.data}` } };
+
 /** Normalized messages → OpenAI format */
 export function toOpenAIMessages(messages: ChatMessage[]): any[] {
   const out: any[] = [];
   for (const m of messages) {
-    const text = m.parts
-      .filter((p) => p.type === 'text')
-      .map((p) => (p as { text: string }).text)
-      .join('');
+    const text = textOf(m.parts);
     if (m.role === 'assistant') {
       const toolParts = m.parts.filter((p) => p.type === 'tool') as Extract<ChatMessage['parts'][number], { type: 'tool' }>[];
       const msg: any = { role: 'assistant', content: text };
@@ -77,8 +89,16 @@ export function toOpenAIMessages(messages: ChatMessage[]): any[] {
         const content = toolFailureText(t) ?? (typeof t.modelOutput === 'string' ? t.modelOutput : JSON.stringify(t.modelOutput ?? null));
         out.push({ role: 'tool', tool_call_id: t.toolCallId, content });
       }
+      // A tool message carries text only: what the results show as files comes next, in a user message of its own
+      const shown = toolParts.flatMap((t) => mediaOf(t.modelMedia ?? []).map((media) => ({ call: t, media })));
+      if (shown.length)
+        out.push({
+          role: 'user',
+          content: shown.flatMap(({ call, media }) => [{ type: 'text', text: `[${media.name}, given by the ${call.name} call ${call.toolCallId}:]` }, openAIMedia(media)])
+        });
     } else {
-      out.push({ role: m.role, content: text });
+      const media = m.role === 'user' ? mediaOf(m.parts) : [];
+      out.push({ role: m.role, content: media.length ? [...media.map(openAIMedia), ...(text ? [{ type: 'text', text }] : [])] : text });
     }
   }
   return out;

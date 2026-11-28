@@ -79,7 +79,7 @@ function pdfWorker(url: string): Worker {
 }
 
 /** pdf.js can hang when its worker cannot start; give up after a while instead of waiting forever */
-function pdfToText(data: ArrayBuffer): Promise<string> {
+function inTime<T>(work: Promise<T>): Promise<T> {
   let timer = 0;
   const timeout = new Promise<never>((_, reject) => {
     timer = window.setTimeout(() => {
@@ -88,10 +88,13 @@ function pdfToText(data: ArrayBuffer): Promise<string> {
       reject(new UnsupportedFileError(t('extract.pdfTimeout')));
     }, 60_000);
   });
-  return Promise.race([readPdf(data), timeout]).finally(() => clearTimeout(timer));
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
 
-async function readPdf(data: ArrayBuffer): Promise<string> {
+type PdfDoc = Awaited<ReturnType<(typeof import('pdfjs-dist'))['getDocument']>['promise']>;
+
+/** Open a PDF with pdf.js (in its worker, under the worker's CSP), use it, and let it go */
+async function withPdf<T>(data: ArrayBuffer, work: (doc: PdfDoc) => Promise<T>): Promise<T> {
   const [pdfjs, { default: workerUrl }] = await Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')]);
   const worker = pdfWorker(new URL(workerUrl, location.href).href);
   pdfjs.GlobalWorkerOptions.workerPort = worker;
@@ -110,31 +113,94 @@ async function readPdf(data: ArrayBuffer): Promise<string> {
     useWasm: false
   });
   failed.catch(() => {});
-  const doc = await Promise.race([task.promise, failed]);
   try {
-    const pages: string[] = [];
-    let any = false;
-    for (let i = 1; i <= doc.numPages; i++) {
-      const page = await doc.getPage(i);
-      const tc = await page.getTextContent();
-      let line = '';
-      const lines: string[] = [];
-      for (const item of tc.items as { str?: string; hasEOL?: boolean }[]) {
-        if (typeof item.str !== 'string') continue;
-        line += item.str;
-        if (item.hasEOL) {
-          lines.push(line);
-          line = '';
-        }
-      }
-      if (line) lines.push(line);
-      const body = lines.join('\n').trim();
-      if (body) any = true;
-      pages.push(`${t('extract.page', { n: i })}\n${body}`);
-      page.cleanup();
-    }
-    return any ? pages.join('\n\n') : '';
+    return await work(await Promise.race([task.promise, failed]));
   } finally {
     void task.destroy();
   }
+}
+
+function pdfToText(data: ArrayBuffer): Promise<string> {
+  return inTime(
+    withPdf(data, async (doc) => {
+      const pages: string[] = [];
+      let any = false;
+      for (let i = 1; i <= doc.numPages; i++) {
+        const page = await doc.getPage(i);
+        const tc = await page.getTextContent();
+        let line = '';
+        const lines: string[] = [];
+        for (const item of tc.items as { str?: string; hasEOL?: boolean }[]) {
+          if (typeof item.str !== 'string') continue;
+          line += item.str;
+          if (item.hasEOL) {
+            lines.push(line);
+            line = '';
+          }
+        }
+        if (line) lines.push(line);
+        const body = lines.join('\n').trim();
+        if (body) any = true;
+        pages.push(`${t('extract.page', { n: i })}\n${body}`);
+        page.cleanup();
+      }
+      return any ? pages.join('\n\n') : '';
+    })
+  );
+}
+
+/** Draw one page of an open PDF on a canvas, its longer side at most `maxSide` CSS pixels (times the device's ratio) */
+export async function drawPdfPage(doc: PdfDoc, n: number, canvas: HTMLCanvasElement, maxSide: number, ratio = 1) {
+  const page = await doc.getPage(n);
+  const base = page.getViewport({ scale: 1 });
+  const scale = (maxSide / Math.max(base.width, base.height)) * ratio;
+  const viewport = page.getViewport({ scale });
+  canvas.width = Math.round(viewport.width);
+  canvas.height = Math.round(viewport.height);
+  await page.render({ canvas, canvasContext: canvas.getContext('2d')!, viewport }).promise;
+  page.cleanup();
+}
+
+/** Pages of a PDF ('1-5', '3', '2,4-6') within its count, at most `max` of them; the first five when none are given */
+export function pickPages(spec: string | undefined, total: number, max: number): number[] {
+  const out: number[] = [];
+  for (const part of (spec || '1-5').split(',')) {
+    const m = /^\s*(\d+)\s*(?:-\s*(\d+))?\s*$/.exec(part);
+    if (!m) continue;
+    const from = Number(m[1]);
+    const to = Math.min(total, Number(m[2] ?? m[1]));
+    for (let p = Math.max(1, from); p <= to && out.length < max; p++) if (!out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
+/** Pages of a PDF as images (WebP, else PNG), their longer side at most `maxSide` pixels, and how many pages it has */
+export function pdfPageImages(data: Blob, pages: string | undefined, max: number, maxSide: number): Promise<{ total: number; shown: number[]; images: Blob[] }> {
+  return data.arrayBuffer().then((bytes) =>
+    inTime(
+      withPdf(bytes, async (doc) => {
+        const shown = pickPages(pages, doc.numPages, max);
+        const images: Blob[] = [];
+        const canvas = document.createElement('canvas');
+        for (const n of shown) {
+          await drawPdfPage(doc, n, canvas, maxSide);
+          images.push(await new Promise<Blob>((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error('No image of the page'))), 'image/webp', 0.85)));
+        }
+        return { total: doc.numPages, shown, images };
+      })
+    )
+  );
+}
+
+/** An open PDF for a page that shows it: its pages are drawn while it is open; close lets it go */
+export async function openPdf(data: Blob): Promise<{ doc: PdfDoc; close(): void }> {
+  const bytes = await data.arrayBuffer();
+  return new Promise((ok, fail) => {
+    let release: () => void = () => {};
+    const done = new Promise<void>((r) => (release = r));
+    withPdf(bytes, (doc) => {
+      ok({ doc, close: release });
+      return done;
+    }).catch(fail);
+  });
 }

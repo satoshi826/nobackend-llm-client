@@ -57,8 +57,26 @@ export type ToolState =
   | 'output-error'
   | 'output-denied';
 
+/**
+ * A stored file a model is shown as itself (an image, a PDF), by its id: an attached file, or what a tool gave. Before
+ * a request the app fills `data` (base64) when the model takes it (a model that sees, a provider that reads PDFs), and
+ * sends `text` in its place when it does not; stored messages never hold `data`
+ */
+export interface MediaPart {
+  type: 'media';
+  fileId: string;
+  name: string;
+  mimeType: string;
+  /** A PDF's pages to show as images when it cannot go as a document ('1-5') */
+  pages?: string;
+  /** What goes in its place when it cannot be shown */
+  text?: string;
+  data?: string;
+}
+
 export type Part =
   | { type: 'text'; text: string; state?: 'streaming' | 'done' }
+  | MediaPart
   | { type: 'reasoning'; text: string; state?: 'streaming' | 'done' }
   /** An image or a video stored in the app (a stored file, by its id) */
   | { type: 'file'; fileId: string; name: string; mimeType: string; width?: number; height?: number }
@@ -79,6 +97,8 @@ export type Part =
       state: ToolState;
       approval?: { approved: boolean; reason?: string; auto: boolean };
       modelOutput?: unknown;
+      /** Files the result shows the model as themselves (read_file on an image or a PDF) */
+      modelMedia?: MediaPart[];
       uiDetails?: unknown;
       /** Why it failed (output-error), shown on the card in the UI language */
       error?: string;
@@ -266,6 +286,8 @@ export interface ProviderPreset {
    * presets/define.ts). priceFactor: the part of the list price it costs
    */
   flex?: { priceFactor: number };
+  /** The provider reads a PDF sent in a request as a document (else a PDF goes as its pages' images, or its text) */
+  pdfInput?: boolean;
   /** Provider-specific request options (passed to transformRequest as req.providerOptions[preset.id]) */
   requestOptions?(ctx: RequestOptionsContext): Record<string, unknown> | undefined;
   /** Descriptive text for the UI */

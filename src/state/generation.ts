@@ -140,6 +140,7 @@ async function generateReply(convId: string, parentUserId: string) {
       providerOptions,
       webSearch: nativeSearch === 'off' ? undefined : nativeSearch,
       imageOutput: !!model?.capabilities.imageOutput,
+      media: { vision: !!model?.capabilities.vision, pdf: !!getPreset(cfg.id).pdfInput },
       saveImage: (data, mimeType) => saveReplyImage(conv, draft.id, data, mimeType),
       contextLength: model?.contextLength,
       maxOutputTokens: model?.maxOutputTokens,

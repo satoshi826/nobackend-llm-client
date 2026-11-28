@@ -18,6 +18,8 @@ export const ATTACH_INLINE_CHARS = 60_000;
 export interface PendingAttachment {
   fileId: string;
   name: string;
+  /** Known once it is read */
+  mime?: string;
   bytes?: number;
   /** Longer than is sent whole (the rest is read with read_file) */
   long?: boolean;
@@ -90,10 +92,10 @@ const asText = (f: FileEntry) => f.kind === 'text' || f.kind === 'pdf';
  * An attachment's size as the input box shows it: bytes, and whether only the beginning of its text goes with the
  * message (counted in characters). Null when the text of a PDF cannot be read (after a toast)
  */
-async function sizeOf(f: FileEntry): Promise<Pick<PendingAttachment, 'bytes' | 'long'> | null> {
-  if (!asText(f)) return { bytes: f.bytes };
+async function sizeOf(f: FileEntry): Promise<Pick<PendingAttachment, 'mime' | 'bytes' | 'long'> | null> {
+  if (!asText(f)) return { mime: f.mime, bytes: f.bytes };
   try {
-    return { bytes: f.bytes, long: (await textOf(f)).length > ATTACH_INLINE_CHARS };
+    return { mime: f.mime, bytes: f.bytes, long: (await textOf(f)).length > ATTACH_INLINE_CHARS };
   } catch (e) {
     showToast((e as Error).message, 'error');
     return null;

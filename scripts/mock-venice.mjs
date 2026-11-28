@@ -593,7 +593,11 @@ const server = http.createServer(async (req, res) => {
     // As the real APIs do: a tool call must be followed by its result
     const unanswered = unansweredCall(body.messages ?? []);
     if (unanswered) return json(res, 400, { error: `An assistant message with 'tool_calls' must be followed by tool messages responding to each 'tool_call_id'. Missing: ${unanswered}` });
-    const last = [...(body.messages ?? [])].reverse().find((m) => m.role === 'user')?.content ?? '';
+    // The user's own last message (not the one that carries what a tool result shows: an image read with read_file), as text
+    const isToolMedia = (m) => m.role === 'user' && Array.isArray(m.content) && /given by the \w+ call/.test(m.content[0]?.text ?? '');
+    const ownIndex = (body.messages ?? []).findLastIndex((m) => m.role === 'user' && !isToolMedia(m));
+    const ownContent = body.messages?.[ownIndex]?.content ?? '';
+    const last = typeof ownContent === 'string' ? ownContent : ownContent.filter((c) => c.type === 'text').map((c) => c.text).join('');
     const sys = (body.messages ?? []).find((m) => m.role === 'system')?.content;
     const vp = body.venice_parameters ?? {};
     if (last.includes('残高')) return json(res, 402, { error: 'Insufficient USD or Diem balance to complete request' });
@@ -642,6 +646,17 @@ const server = http.createServer(async (req, res) => {
     const userText = String(last).split('\n---\n').pop();
     const lastCallName = [...msgs].reverse().find((m) => m.role === 'assistant' && m.tool_calls?.length)?.tool_calls?.[0]?.function?.name;
     const wantsSave = /作って|直して/.test(userText);
+    // "… を見て" (a model that sees): with a file name, save it from files.example with fetch_file and read it with
+    // read_file (a PDF's first page); then tell how many images came, in the user's message or in what a tool showed
+    if (userText.includes('を見て')) {
+      const turn = msgs.slice(ownIndex + 1);
+      const called = (name) => turn.some((m) => m.tool_calls?.some((c) => c.function?.name === name));
+      const seen = msgs.slice(ownIndex).reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((c) => c.type === 'image_url').length : 0), 0);
+      const file = /([\w.-]+\.(?:png|pdf)) を見て/.exec(userText)?.[1];
+      if (file && !called('fetch_file') && toolNames.includes('fetch_file')) return finishTools('fetch_file', { url: `https://files.example/${file}` });
+      if (file && !called('read_file') && toolNames.includes('read_file')) return finishTools('read_file', { file_id: file, ...(file.endsWith('.pdf') ? { pages: '1' } : {}) });
+      return finishText(`見えた画像: ${seen} 枚`);
+    }
     if (toolNames.includes('save_skill') && wantsSave && (lastMsg?.role === 'user' || (lastMsg?.role === 'tool' && lastCallName === 'load_skill'))) {
       const update = userText.includes('直して');
       await send({ content: update ? 'スキルを直します。' : 'スキルの下書きを作りました。' });

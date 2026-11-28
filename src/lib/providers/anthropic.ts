@@ -6,10 +6,10 @@
 //   the dynamic-filtering versions add code execution blocks and a container to echo back.
 //   A step that used server tools is kept verbatim (provider-content) and sent back as is while the turn runs
 //   (required after pause_turn); later turns send only the answer text.
-import type { ChatMessage, ChatRequest, ModelInfo, ProviderAdapter, ProviderEvent, Part } from './types';
+import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, ProviderAdapter, ProviderEvent, Part } from './types';
 import { parseSSE } from './sse';
 import { classifyError, failureOf, isAbort } from './errors';
-import { send, toolFailureText } from './openai-compatible';
+import { mediaOf, send, textOf, toolFailureText } from './openai-compatible';
 import { t as tp } from './messages';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
@@ -20,6 +20,16 @@ const WEB_SEARCH_TOOL = { type: 'web_search_20250305', name: 'web_search', max_u
 
 function toolResultText(t: ToolPart): string {
   return toolFailureText(t) ?? (typeof t.modelOutput === 'string' ? t.modelOutput : JSON.stringify(t.modelOutput ?? null));
+}
+
+/** A media part as a content block: an image, or a PDF as a document */
+const anthropicMedia = (m: MediaPart) => ({ type: m.mimeType === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: m.mimeType, data: m.data } });
+
+/** A tool's result: its text, and the files it shows (a tool_result holds images and documents too) */
+function toolResultContent(t: ToolPart): string | any[] {
+  const text = toolResultText(t);
+  const media = mediaOf(t.modelMedia ?? []);
+  return media.length ? [{ type: 'text', text }, ...media.map(anthropicMedia)] : text;
 }
 
 /** Normalized messages → Anthropic system and messages */
@@ -34,16 +44,13 @@ export function toAnthropic(messages: ChatMessage[]): { system: string; messages
     else out.push({ role, content: blocks });
   };
   for (const m of messages) {
-    const text = m.parts
-      .filter((p) => p.type === 'text')
-      .map((p) => (p as { text: string }).text)
-      .join('');
+    const text = textOf(m.parts);
     if (m.role === 'system') {
       if (text.trim()) system.push(text);
       continue;
     }
     if (m.role === 'user') {
-      push('user', text.trim() ? [{ type: 'text', text }] : []);
+      push('user', [...mediaOf(m.parts).map(anthropicMedia), ...(text.trim() ? [{ type: 'text', text }] : [])]);
       continue;
     }
     const tools = m.parts.filter((p): p is ToolPart => p.type === 'tool');
@@ -56,14 +63,14 @@ export function toAnthropic(messages: ChatMessage[]): { system: string; messages
       push('assistant', blocks);
     }
     // Every call gets its result (one a stopped answer left unfinished says so): a call without one is refused
-    const results = tools.map((t) => ({ type: 'tool_result', tool_use_id: t.toolCallId, content: toolResultText(t), ...(t.state !== 'output-available' ? { is_error: true } : {}) }));
+    const results = tools.map((t) => ({ type: 'tool_result', tool_use_id: t.toolCallId, content: toolResultContent(t), ...(t.state !== 'output-available' ? { is_error: true } : {}) }));
     push('user', results);
   }
   return { system: system.join('\n\n'), messages: out };
 }
 
 /** Block types a cache breakpoint may be put on */
-const CACHEABLE = new Set(['text', 'tool_use', 'tool_result']);
+const CACHEABLE = new Set(['text', 'tool_use', 'tool_result', 'image', 'document']);
 
 export function buildAnthropicBody(req: ChatRequest): Record<string, any> {
   const { system, messages } = toAnthropic(req.messages);

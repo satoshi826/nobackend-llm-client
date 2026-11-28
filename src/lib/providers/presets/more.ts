@@ -13,6 +13,7 @@ function model(providerId: string, id: string, name: string, extra: Partial<Mode
 
 // ---- Anthropic (native Messages API) ----
 export const anthropicPreset = definePreset(ENDPOINTS.anthropic, {
+  pdfInput: true,
   keyUrl: 'https://console.anthropic.com/settings/keys',
   creditUrl: 'https://console.anthropic.com/settings/billing',
   defaultModels: ['claude-sonnet-5-5', 'claude-sonnet-5', 'claude-sonnet-4-6'],
@@ -47,6 +48,7 @@ const geminiImageOut = (id: string) => /-image(-|$)|nano-banana/.test(id);
 /** Google Search together with function calling: Gemini 3 and later (text models) */
 const geminiSearches = (id: string) => /^gemini-([3-9]|\d{2})/.test(id) && !geminiImageOut(id);
 export const geminiPreset = definePreset(ENDPOINTS.gemini, {
+  pdfInput: true,
   keyUrl: 'https://aistudio.google.com/apikey',
   creditUrl: 'https://aistudio.google.com/billing',
   get freeTier() {
@@ -91,6 +93,7 @@ export const geminiPreset = definePreset(ENDPOINTS.gemini, {
 // ---- OpenAI (Chat Completions; images go through the images feature with the same key) ----
 const OPENAI_SKIP = /image|audio|realtime|tts|transcribe|embedding|moderation|search|instruct|dall-e|whisper|babbage|davinci|codex|computer-use|deep-research/;
 export const openaiPreset = definePreset(ENDPOINTS.openai, {
+  pdfInput: true,
   keyUrl: 'https://platform.openai.com/api-keys',
   creditUrl: 'https://platform.openai.com/settings/organization/billing',
   defaultModels: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol'],

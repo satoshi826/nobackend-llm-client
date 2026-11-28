@@ -5,10 +5,10 @@
 // - thoughtSignature: Gemini 3 requires the signed parts of the current turn back, so a step with function calls is
 //   kept verbatim (provider-content) and sent back as is while the turn runs; earlier turns are sent as plain parts
 // - Google Search grounding (tools: google_search) → sources; image output (responseModalities) → image events
-import type { ChatMessage, ChatRequest, ModelInfo, Part, ProviderAdapter, ProviderEvent } from './types';
+import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, Part, ProviderAdapter, ProviderEvent } from './types';
 import { parseSSE } from './sse';
 import { classifyError, failureOf, isAbort } from './errors';
-import { send, toolFailureText } from './openai-compatible';
+import { mediaOf, send, textOf, toolFailureText } from './openai-compatible';
 import { t as tp } from './messages';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
@@ -21,6 +21,9 @@ function toolResult(t: ToolPart): unknown {
   return failure !== undefined ? { error: failure } : { result: t.modelOutput ?? null };
 }
 
+/** A media part (an image, a PDF) as inline data */
+const inline = (m: MediaPart) => ({ inlineData: { mimeType: m.mimeType, data: m.data } });
+
 /** Normalized messages → Gemini systemInstruction and contents (roles user / model, alternating) */
 export function toGemini(messages: ChatMessage[]): { systemInstruction?: any; contents: any[] } {
   const system: string[] = [];
@@ -32,16 +35,13 @@ export function toGemini(messages: ChatMessage[]): { systemInstruction?: any; co
     else contents.push({ role, parts });
   };
   for (const m of messages) {
-    const text = m.parts
-      .filter((p) => p.type === 'text')
-      .map((p) => (p as { text: string }).text)
-      .join('');
+    const text = textOf(m.parts);
     if (m.role === 'system') {
       if (text.trim()) system.push(text);
       continue;
     }
     if (m.role === 'user') {
-      push('user', text.trim() ? [{ text }] : []);
+      push('user', [...mediaOf(m.parts).map(inline), ...(text.trim() ? [{ text }] : [])]);
       continue;
     }
     const tools = m.parts.filter((p): p is ToolPart => p.type === 'tool');
@@ -54,7 +54,8 @@ export function toGemini(messages: ChatMessage[]): { systemInstruction?: any; co
     }
     // Every call gets its result (one a stopped answer left unfinished says so): a call without one is refused
     const results = tools.map((t) => ({ functionResponse: { ...(t.toolCallId.startsWith('gemini-') ? {} : { id: t.toolCallId }), name: t.name, response: toolResult(t) } }));
-    push('user', results);
+    // What the results show as files follows them in the same turn, as inline data
+    push('user', [...results, ...tools.flatMap((t) => mediaOf(t.modelMedia ?? []).map(inline))]);
   }
   return { ...(system.length ? { systemInstruction: { parts: [{ text: system.join('\n\n') }] } } : {}), contents };
 }

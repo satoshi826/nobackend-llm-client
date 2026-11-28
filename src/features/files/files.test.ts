@@ -316,7 +316,12 @@ describe('file tools', () => {
     expect(images.get('im1')!.file.path).toBe('assets/hero.jpg');
     // Listed with its type; read, it says what it is; written over, it is refused
     expect((await run(deps, 'list_files', { pattern: 'assets/*' })).content).toBe('assets/hero.jpg (image/jpeg, 3 bytes)');
-    expect((await run(deps, 'read_file', { file_id: 'assets/hero.jpg' })).content).toBe('"assets/hero.jpg" (id: im1) is image/jpeg, 3 bytes: it is not text, so it cannot be read as text, and you cannot see it.');
+    // Read, an image goes as itself (sent to a model that sees: lib/chat/request.ts resolveMedia)
+    const seen = await run(deps, 'read_file', { file_id: 'assets/hero.jpg' });
+    expect(seen.content).toBe('"assets/hero.jpg" (id: im1, image/jpeg, 3 bytes):');
+    expect(seen.media).toEqual([{ type: 'media', fileId: 'im1', name: 'assets/hero.jpg', mimeType: 'image/jpeg' }]);
+    images.set('z1', { file: binary('z1', 'data.zip', 'application/zip', 'other'), inFolder: true });
+    expect((await run(deps, 'read_file', { file_id: 'data.zip' })).content).toBe('"data.zip" (id: z1) is application/zip, 3 bytes: it is not text, so it cannot be read as text.');
     await expect(run(deps, 'append_file', { file_id: 'assets/hero.jpg', content: 'x' })).rejects.toThrow(/image\/jpeg/);
     await expect(run(deps, 'move_file', { file_id: 'nothing.png', to: 'a.png' })).rejects.toThrow(/移動できません|can't be moved/);
   });

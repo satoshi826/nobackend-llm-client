@@ -9,8 +9,9 @@ import { FileToolDetail, UserAttachments } from './components/Message';
 import { pendingAttachments, selectFilesTab, takeAttachments, uploadFiles } from './state';
 import { FILE_TOOL_NAMES, fileToolLabel } from './tools';
 import { t } from './messages';
-import { registerMessageTransform } from '../../lib/chat/request';
-import { attachmentsTransform } from './transform';
+import { registerMessageMedia, registerMessageTransform } from '../../lib/chat/request';
+import { attachmentsMedia, attachmentsTransform } from './transform';
+import './media';
 
 export { conversationFile, filesInWorkDir, openFile, openFiler, saveInWorkDir } from './state';
 /** Text of a PDF (or other attachable file), for reading pages fetched from the web */
@@ -44,3 +45,4 @@ registerToolView({
 registerUserMessageExtra(UserAttachments);
 registerSettingsTab({ id: 'files', label: () => t('files'), icon: 'files', Component: lazyComponent(() => import('./components/Settings').then((m) => m.FilesSettings)) });
 registerMessageTransform(attachmentsTransform);
+registerMessageMedia(attachmentsMedia);

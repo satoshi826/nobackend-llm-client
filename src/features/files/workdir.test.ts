@@ -109,7 +109,7 @@ describe('working folder', () => {
     const tools = toolsFor(c);
     const pathOf = async (id: string) => (await listImages()).find((im) => im.id === id)!.path;
     // The text tools tell a file that is not text from a missing one
-    expect((await tools.run('read_file', { file_id: 'hero.png' })).content).toMatch(/^"hero.png" \(id: hero\) is image\/png, 1 bytes: it is not text/);
+    expect((await tools.run('read_file', { file_id: 'hero.png' })).media).toMatchObject([{ fileId: 'hero', mimeType: 'image/png' }]);
     await expect(tools.run('edit_file', { file_id: 'hero.png', old_string: 'x', new_string: 'y' })).rejects.toThrow(/image\/png/);
     await expect(tools.run('write_file', { name: 'hero.png', content: 'x' })).rejects.toThrow(/image\/png/);
     await expect(tools.run('read_file', { file_id: 'hero.md' })).rejects.toThrow(/No file "hero.md"|ありません/);

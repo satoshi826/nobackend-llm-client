@@ -4,6 +4,7 @@ import type { MessageRecord } from '../../../lib/db/schema';
 import type { FileEntry } from '../../../lib/db/catalog';
 import type { Part } from '../../../lib/providers/types';
 import { Icon } from '../../../components/ui';
+import { MediaThumb } from '../../../components/media/Thumb';
 import { getFile, openFile } from '../state';
 import { filesVersion } from '../../../state/stored';
 import type { FileToolDetails } from '../tools';
@@ -61,11 +62,16 @@ export function UserAttachments({ m }: { m: MessageRecord }) {
   if (!m.attachments?.length) return null;
   return (
     <div class="mb-1 flex flex-wrap justify-end gap-1">
-      {m.attachments.map((a) => (
-        <AttachmentChip key={a.fileId} a={a} />
-      ))}
+      {m.attachments.map((a) => (a.mime.startsWith('image/') ? <AttachedImage key={a.fileId} a={a} /> : <AttachmentChip key={a.fileId} a={a} />))}
     </div>
   );
+}
+
+/** An image sent with a message, as a thumbnail that opens it; a chip once it is deleted */
+function AttachedImage({ a }: { a: NonNullable<MessageRecord['attachments']>[number] }) {
+  const file = useFile(a.fileId);
+  if (!file) return <AttachmentChip a={a} />;
+  return <MediaThumb fileId={a.fileId} alt={a.name} class="size-16 border border-line" onOpen={() => void openFile(a.fileId)} />;
 }
 
 /** A file sent with a message: opens it, or says it was deleted (what was sent stays in the message) */

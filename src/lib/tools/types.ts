@@ -1,4 +1,4 @@
-import type { AuthRef, ToolDefinition, Transport } from '../providers/types';
+import type { AuthRef, MediaPart, ToolDefinition, Transport } from '../providers/types';
 
 export type ToolRisk = 'read' | 'write' | 'exec' | 'network';
 export type Permission = 'allow' | 'ask' | 'deny';
@@ -12,6 +12,8 @@ export interface ToolSource {
 export interface ToolResult {
   /** Content passed to the model */
   content: string;
+  /** Files shown to the model as themselves with the content (an image, a PDF), when the model takes them */
+  media?: MediaPart[];
   /** For display only (not passed to the model) */
   details?: unknown;
   /** Items shown as sources */

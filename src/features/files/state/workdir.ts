@@ -3,7 +3,7 @@ import { effect } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
 import { moveIntoWorkDirs, renumberTakenPaths } from '../../../lib/db/paths';
 import { atPath, catalogFile, ensureCatalog, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
-import { cleanFileName, cleanFolderName, extOf, folderNameFor, freeFolder, isInside, mimeFromName, pathFree, pathKey } from '../../../lib/paths';
+import { cleanFileName, cleanFolderName, extOf, folderNameFor, freeFolder, isInside, textMimeFromName, pathFree, pathKey } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord } from '../../../lib/db/schema';
 import { conversations, currentConv, updateConversation } from '../../../state/conversations';
@@ -219,7 +219,7 @@ function fileTools(conv: Conversation, history: MessageRecord[], turn?: MessageR
           // Read inside the queue: an edit waiting before this one is kept
           const f = await inFolder(id);
           if (!pathFree(full, space, id)) throw new TranslatedError(() => t('tool.moveTaken', { name: to }));
-          return fdb.putFile({ ...f, path: full, mime: mimeFromName(full) });
+          return fdb.putFile({ ...f, path: full, mime: textMimeFromName(full) });
         });
       },
       async image(ref) {

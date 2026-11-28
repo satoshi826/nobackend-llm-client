@@ -1,7 +1,7 @@
 // A skill's files: what a skill keeps beside its SKILL.md (scripts/fill.js, reference/forms.md, assets/logo.png), at
 // paths inside the skill's folder. Pure functions: cleaning a path, the limits, and whether a file is text.
 import { formatBytes, formatNumber, TranslatedError } from '../i18n';
-import { baseName, extOf, folderOf, isTextMime, mimeFromName, pathKey } from '../paths';
+import { baseName, extOf, folderOf, isTextMime, textMimeFromName, pathKey } from '../paths';
 import { t } from './messages';
 
 /** One file's size, all of a skill's files together, and how many files one skill keeps */
@@ -113,6 +113,6 @@ export async function skillFileMime(path: string, data: Blob): Promise<string> {
     }
   }
   if (!text) return BINARY_MIME[ext] ?? 'application/octet-stream';
-  const mime = CODE_MIME[ext] ?? mimeFromName(path);
+  const mime = CODE_MIME[ext] ?? textMimeFromName(path);
   return isTextMime(mime) ? mime : 'text/plain';
 }

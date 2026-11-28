@@ -10,9 +10,8 @@ import type { DataKey } from '../crypto/data';
 import type { DataTable } from './data-tables';
 import { filesChanged } from './changes';
 import { allFiles, catalogFile, dropFile, ensureCatalog, isTemporary, putFile as catalogPut, recordOf, resetCatalog, withTakenPaths, type FileEntry, type TextEntry } from './catalog';
-import { cleanFileName, extOfMime, freePath, mimeFromName, timeName } from '../paths';
+import { baseName, cleanFileName, extOfMime, freePath, isTextMime, textMimeFromName, timeName } from '../paths';
 import { isStoredAs, openStored, storedBytes } from './bytes';
-import { base64ToBlob } from '../base64';
 
 /** Upper bound for one file's text */
 export const MAX_FILE_CHARS = 2_000_000;
@@ -44,7 +43,7 @@ export function newFile(o: { id: string; path: string; origin: Origin; text: str
   return {
     id: o.id,
     path: o.path,
-    mime: o.mime ?? mimeFromName(o.path),
+    mime: o.mime ?? textMimeFromName(o.path),
     origin: o.origin,
     ...(o.conversationId ? { conversationId: o.conversationId } : {}),
     createdAt: now,
@@ -195,12 +194,15 @@ export async function readTexts(ids: string[]): Promise<Map<string, string>> {
   return out;
 }
 
-/** A file's current content as bytes, typed by its type (a text as UTF-8); null when it is not stored in this browser */
-export async function readBytes(id: string): Promise<Blob | null> {
+/**
+ * A file's current content (or the one before its last change) as bytes, typed by its type (a text as UTF-8); null
+ * when it is not stored in this browser
+ */
+export async function readBytes(id: string, which: 'current' | 'previous' = 'current'): Promise<Blob | null> {
   await ensureCatalog();
   const f = catalogFile(id);
   if (!f) return null;
-  const c = await readData(id, 'current', f.mime);
+  const c = await readData(id, which, f.mime);
   if (c === undefined) return null;
   return typeof c === 'string' ? new Blob([c], { type: f.mime }) : c;
 }
@@ -294,75 +296,104 @@ async function resealFiles(from: DataKey | null, to: DataKey | null, onProgress?
   resetCatalog();
 }
 
-// ---- backup: a file with its texts as a list of versions (previous, current), the shape older backups use too ----
-export interface ExportedVersion {
-  v: number;
-  at: number;
-  by: SavedBy;
-  text: string;
+// ---- backup: a file with its content and the one before its last change (text, or bytes: an entry of the zip) ----
+export type ExportedVersion = Stamp & ({ text: string } | { data: Blob });
+export interface ExportedFile {
+  id: string;
+  path: string;
+  mime: string;
+  origin: Origin;
+  conversationId?: string;
+  messageId?: string;
+  createdAt: number;
+  updatedAt: number;
+  current: ExportedVersion;
+  previous?: ExportedVersion;
 }
-export type ExportedFile = Omit<FileRecord, 'current' | 'previous' | 'preview' | 'bytes' | 'path'> & { name: string; versions: ExportedVersion[] };
 
-export async function exportFiles(): Promise<ExportedFile[]> {
+/** Every stored file with its contents; binary: files other than text too (they are large: the user chooses) */
+async function exportFiles(binary: boolean): Promise<ExportedFile[]> {
   const out: ExportedFile[] = [];
   for (const f of await listFiles()) {
-    if (isTemporary(f.id) || f.kind !== 'text') continue;
-    const { current, previous, preview: _p, bytes: _b, kind: _k, path, ...rest } = f;
-    const [text, before] = await Promise.all([readText(f.id), previous ? readText(f.id, 'previous') : Promise.resolve(undefined)]);
-    out.push({ ...rest, name: path, versions: [...(previous && before !== undefined ? [{ ...previous, text: before, v: 1 }] : []), { ...current, text, v: previous ? 2 : 1 }] });
-  }
-  return out;
-}
-
-/** Keep only well-formed file records (with their newest two versions); backups in older shapes are read too */
-export function cleanFiles(raw: unknown): ExportedFile[] {
-  if (!Array.isArray(raw)) return [];
-  const isStr = (x: unknown): x is string => typeof x === 'string';
-  const out: ExportedFile[] = [];
-  for (const f of raw as any[]) {
-    if (!f || !isStr(f.id) || !isStr(f.name) || !Array.isArray(f.versions)) continue;
-    const versions: ExportedVersion[] = f.versions
-      .filter((v: any) => v && isStr(v.text) && Number.isFinite(v.v))
-      .map((v: any) => ({ v: v.v, at: Number.isFinite(v.at) ? v.at : Date.now(), text: v.text.slice(0, MAX_FILE_CHARS), by: v.by === 'user' || v.by === 'upload' ? v.by : 'model' }))
-      .slice(-2);
-    if (!versions.length) continue;
-    const name = cleanFileName(f.name);
-    const o = f.origin;
-    // Older backups: kind ('document' | 'upload'), url
-    const url = o?.kind === 'web' ? o.url : f.url;
-    const origin: Origin = isStr(url) && url.startsWith('https://') ? { kind: 'web', url: url.slice(0, 2000) } : o?.kind === 'upload' || f.kind === 'upload' ? { kind: 'upload' } : { kind: 'made' };
+    if (isTemporary(f.id) || (f.kind !== 'text' && !binary)) continue;
+    const content = async (which: 'current' | 'previous'): Promise<{ text: string } | { data: Blob }> => {
+      if (f.kind === 'text') return { text: await readText(f.id, which) };
+      const c = await readData(f.id, which, f.mime);
+      // A File, so the zip entry it becomes is named with the file's extension
+      return { data: new File([c instanceof Blob ? c : ''], baseName(f.path), { type: f.mime }) };
+    };
     out.push({
       id: f.id,
-      name,
-      mime: mimeFromName(name),
-      origin,
-      ...(isStr(f.conversationId) ? { conversationId: f.conversationId } : {}),
-      createdAt: Number.isFinite(f.createdAt) ? f.createdAt : Date.now(),
-      updatedAt: Number.isFinite(f.updatedAt) ? f.updatedAt : Date.now(),
-      versions
+      path: f.path,
+      mime: f.mime,
+      origin: f.origin,
+      ...(f.conversationId ? { conversationId: f.conversationId } : {}),
+      ...(f.messageId ? { messageId: f.messageId } : {}),
+      createdAt: f.createdAt,
+      updatedAt: f.updatedAt,
+      current: { ...f.current, ...(await content('current')) },
+      ...(f.previous ? { previous: { ...f.previous, ...(await content('previous')) } } : {})
     });
   }
   return out;
 }
 
-/** Add files that do not exist yet; returns how many were added */
-export async function importFiles(files: ExportedFile[]): Promise<number> {
+const MIME = /^[\w.+-]{1,60}\/[\w.+-]{1,60}$/;
+
+/** Keep only well-formed files: a text file with texts, any other with bytes (a zip entry the backup has) */
+export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): ExportedFile[] {
+  if (!Array.isArray(raw)) return [];
+  const isStr = (x: unknown): x is string => typeof x === 'string';
+  const out: ExportedFile[] = [];
+  for (const f of raw as any[]) {
+    if (!f || !isStr(f.id) || !isStr(f.path) || !isStr(f.mime) || !MIME.test(f.mime)) continue;
+    const text = isTextMime(f.mime);
+    const version = (v: any): ExportedVersion | undefined => {
+      if (!v || typeof v !== 'object') return undefined;
+      const stamp: Stamp = { at: Number.isFinite(v.at) ? v.at : Date.now(), by: v.by === 'user' || v.by === 'upload' ? v.by : 'model' };
+      if (text) return isStr(v.text) ? { ...stamp, text: v.text.slice(0, MAX_FILE_CHARS) } : undefined;
+      const data = isStr(v.data?.file) ? entries.get(v.data.file) : undefined;
+      return data ? { ...stamp, data: data.slice(0, data.size, f.mime) } : undefined;
+    };
+    const current = version(f.current);
+    if (!current) continue;
+    const previous = version(f.previous);
+    const path = cleanFileName(f.path, text ? 'md' : extOfMime(f.mime));
+    const o = f.origin;
+    const origin: Origin = o?.kind === 'web' && isStr(o.url) && o.url.startsWith('https://') ? { kind: 'web', url: o.url.slice(0, 2000) } : o?.kind === 'upload' ? { kind: 'upload' } : { kind: 'made' };
+    out.push({
+      id: f.id,
+      path,
+      // A text file's type is its extension's, whatever the backup says
+      mime: text ? textMimeFromName(path) : f.mime,
+      origin,
+      ...(isStr(f.conversationId) ? { conversationId: f.conversationId } : {}),
+      ...(isStr(f.messageId) ? { messageId: f.messageId } : {}),
+      createdAt: Number.isFinite(f.createdAt) ? f.createdAt : Date.now(),
+      updatedAt: Number.isFinite(f.updatedAt) ? f.updatedAt : Date.now(),
+      current,
+      ...(previous ? { previous } : {})
+    });
+  }
+  return out;
+}
+
+/** Add files that do not exist yet; returns how many were added (paths two files share are numbered afterwards) */
+async function importFiles(files: ExportedFile[]): Promise<number> {
   let n = 0;
   const key = currentDataKey();
   for (const f of files) {
     if (await db().files.get(f.id)) continue;
-    const { versions, name, ...rest } = f;
-    const current = versions[versions.length - 1];
-    const before = versions.length > 1 ? versions[versions.length - 2] : undefined;
+    const { current, previous, ...rest } = f;
+    const content = (v: ExportedVersion) => ('text' in v ? v.text : v.data);
     const record: FileRecord = {
       ...rest,
-      path: name,
-      bytes: textBytes(current.text),
-      preview: current.text.slice(0, PREVIEW_CHARS),
+      bytes: 'text' in current ? textBytes(current.text) : current.data.size,
+      ...('text' in current ? { preview: current.text.slice(0, PREVIEW_CHARS) } : {}),
       current: { at: current.at, by: current.by },
-      ...(before ? { previous: { at: before.at, by: before.by } } : {})
+      ...(previous ? { previous: { at: previous.at, by: previous.by } } : {})
     };
-    const rows = await Promise.all([rowOf(f.id, 'current', current.text, key), ...(before ? [rowOf(f.id, 'previous', before.text, key)] : [])]);
+    const rows = await Promise.all([rowOf(f.id, 'current', content(current), key), ...(previous ? [rowOf(f.id, 'previous', content(previous), key)] : [])]);
     const rec = await seal('files', record, key);
     await db().transaction('rw', db().files, db().fileData, async () => {
       await db().fileData.bulkPut(rows);
@@ -378,90 +409,10 @@ export async function importFiles(files: ExportedFile[]): Promise<number> {
   return n;
 }
 
-// ---- backup of images and videos (optional: they are large) ----
-export interface ExportedImage {
-  id: string;
-  conversationId?: string;
-  messageId?: string;
-  info?: { path: string; origin: Origin };
-  createdAt: number;
-  mime: string;
-  /** The bytes (in a backup file: an entry of its zip, or base64 in backups before v7) */
-  data: Blob;
-}
-
-export async function exportImages(): Promise<ExportedImage[]> {
-  const out: ExportedImage[] = [];
-  for (const f of await listFiles()) {
-    if (isTemporary(f.id) || (f.kind !== 'image' && f.kind !== 'video')) continue;
-    const data = await readBytes(f.id);
-    if (data) out.push({ id: f.id, conversationId: f.conversationId, messageId: f.messageId, info: { path: f.path, origin: f.origin }, createdAt: f.createdAt, mime: f.mime, data });
-  }
-  return out;
-}
-
-/** Import images and videos; existing ids are skipped, a taken path gets a number. Returns how many were added */
-export async function importImages(list: ExportedImage[]): Promise<number> {
-  let n = 0;
-  await ensureCatalog();
-  for (const im of list) {
-    if (!/^(image|video)\//.test(im.mime) || (await db().files.get(im.id))) continue;
-    const blob = im.data.slice(0, im.data.size, im.mime);
-    const at = im.createdAt;
-    await withTakenPaths(async (space) => {
-      const f: FileRecord = {
-        id: im.id,
-        path: freePath(im.info?.path ?? timeName(at, extOfMime(im.mime)), space),
-        mime: im.mime,
-        origin: im.info?.origin ?? { kind: 'made' },
-        ...(im.conversationId ? { conversationId: im.conversationId } : {}),
-        ...(im.messageId ? { messageId: im.messageId } : {}),
-        createdAt: at,
-        updatedAt: at,
-        bytes: blob.size,
-        current: { at, by: im.info?.origin.kind === 'upload' || im.info?.origin.kind === 'web' ? 'upload' : 'model' }
-      };
-      await write(f, { current: blob }, false);
-    });
-    n++;
-  }
-  return n;
-}
-
-/** An image's info from a backup: today's shape, or the one before ({ name, source }); its path cleaned like a file's */
-function cleanImageInfo(raw: any): ExportedImage['info'] {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const o = raw.origin ?? raw.source;
-  const origin = o?.kind === 'web' && typeof o.url === 'string' && o.url.startsWith('https://') ? { kind: 'web' as const, url: o.url.slice(0, 2000) } : o?.kind === 'upload' ? { kind: 'upload' as const } : { kind: 'made' as const };
-  const path = typeof raw.path === 'string' ? raw.path : typeof raw.name === 'string' ? raw.name : undefined;
-  return path ? { path: cleanFileName(path, 'png'), origin } : undefined;
-}
-
-export const imagesTable: DataTable<ExportedImage> = {
-  key: 'images',
-  exportRows: async ({ includeImages }) => (includeImages ? exportImages() : undefined),
-  clean: (raw, { files }) =>
-    (Array.isArray(raw) ? raw : []).flatMap((im: any): ExportedImage[] => {
-      if (
-        !im ||
-        typeof im.id !== 'string' ||
-        (im.conversationId !== undefined && typeof im.conversationId !== 'string') ||
-        (im.messageId !== undefined && typeof im.messageId !== 'string') ||
-        typeof im.mime !== 'string' ||
-        typeof im.createdAt !== 'number'
-      )
-        return [];
-      // The bytes: base64 in the JSON (backups before v7), or the zip entry the row names
-      const data = typeof im.data === 'string' ? base64ToBlob(im.data, im.mime) : typeof im.data?.file === 'string' ? files.get(im.data.file) : undefined;
-      return data ? [{ id: im.id, conversationId: im.conversationId, messageId: im.messageId, info: cleanImageInfo(im.info), createdAt: im.createdAt, mime: im.mime, data }] : [];
-    }),
-  importRows: (rows) => importImages(rows)
-};
-
 export const filesTable: DataTable<ExportedFile> = {
   key: 'files',
-  exportRows: () => exportFiles(),
-  clean: (raw) => cleanFiles(raw),
+  exportRows: ({ includeBinary }) => exportFiles(includeBinary),
+  clean: (raw, { files }) => cleanFiles(raw, files),
   importRows: (rows) => importFiles(rows),
   reseal: resealFiles,
   countMadeIn: (id) => db().files.where('conversationId').equals(id).count(),

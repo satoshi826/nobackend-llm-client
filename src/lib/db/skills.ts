@@ -7,7 +7,7 @@ import type { DataKey } from '../crypto/data';
 import { isStoredAs, openStored, storedBytes } from './bytes';
 import type { DataTable } from './data-tables';
 import { cleanSkillPath, MAX_SKILL_FILE_BYTES, skillFilesProblem, type SkillFile } from '../skills/files';
-import { pathKey } from '../paths';
+import { baseName, pathKey } from '../paths';
 import { TranslatedError } from '../i18n';
 
 /** A stored file of a skill, as lists show it */
@@ -107,7 +107,9 @@ async function exportSkillFiles(): Promise<ExportedSkillFile[]> {
   const out: ExportedSkillFile[] = [];
   for (const row of await db().skillFiles.toArray()) {
     const r = await unseal(row);
-    out.push({ id: r.id, skillId: r.skillId, path: r.path, mime: r.mime, data: await openStored(r.data, r.mime, currentDataKey()) });
+    // A File, so the zip entry it becomes is named with its extension
+    const data = await openStored(r.data, r.mime, currentDataKey());
+    out.push({ id: r.id, skillId: r.skillId, path: r.path, mime: r.mime, data: new File([data], baseName(r.path), { type: r.mime }) });
   }
   return out;
 }

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { encryptFile, encryptSecret, MIN_ITERATIONS } from '../lib/crypto/passphrase';
 import { exportBackup } from '../lib/db/export';
 import { readBytes, storeBytes } from '../lib/db/files';
+import { resetCatalog } from '../lib/db/catalog';
 import { db } from '../lib/db/schema';
 import { BackupPasswordNeeded, ENCRYPTED_BACKUP_FORMAT, importFromFile } from './data';
 
@@ -48,8 +49,9 @@ describe('encrypted backups', () => {
     expect(plain.type).toBe('application/zip');
     const file = new File([await encryptFile(plain, 'backup-pass', ENCRYPTED_BACKUP_FORMAT, MIN_ITERATIONS)], 'b.encrypted');
     await Promise.all(db().tables.map((t) => t.clear()));
+    resetCatalog();
     const r = await importFromFile(file, 'backup-pass');
-    expect(r).toMatchObject({ conversations: 1, tables: { images: 1 } });
+    expect(r).toMatchObject({ conversations: 1, tables: { files: 1 } });
     expect(await (await readBytes('i1'))?.text()).toBe('png bytes');
   });
 });

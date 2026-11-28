@@ -522,7 +522,18 @@ describe('file storage and backups', () => {
     }
   });
   it('drops malformed file records on import', () => {
-    expect(cleanFiles([{ id: 'a' }, null, { id: 'b', name: '../x', versions: [{ v: 1, text: 'ok' }] }]).map((f) => f.name)).toEqual(['x.md']);
+    const entries = new Map([['media/1.zip', new Blob(['PK'])]]);
+    const rows = [
+      { id: 'a' },
+      null,
+      { id: 'b', path: '../x', mime: 'text/markdown', current: { at: 1, text: 'ok' } },
+      // A text type with bytes, bytes the backup does not have, a type that is no type
+      { id: 'c', path: 'c.md', mime: 'text/markdown', current: { at: 1, data: { file: 'media/1.zip' } } },
+      { id: 'd', path: 'd.zip', mime: 'application/zip', current: { at: 1, data: { file: 'media/9.zip' } } },
+      { id: 'e', path: 'e.zip', mime: 'zip', current: { at: 1, data: { file: 'media/1.zip' } } },
+      { id: 'f', path: 'f.zip', mime: 'application/zip', current: { at: 1, data: { file: 'media/1.zip' } } }
+    ];
+    expect(cleanFiles(rows, entries).map((f) => [f.path, f.mime])).toEqual([['x.md', 'text/markdown'], ['f.zip', 'application/zip']]);
   });
 });
 

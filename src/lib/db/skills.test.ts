@@ -5,7 +5,7 @@ import { setDataKey } from './sealed';
 import { db, type Skill } from './schema';
 import * as repo from './repo';
 import { deleteSkill, listSkillFiles, listSkills, putSkill, readSkillFileData } from './skills';
-import { exportBackup, importBackup } from './export';
+import { EXPORT_VERSION, exportBackup, importBackup } from './export';
 import { unzip } from '../zip';
 
 const skill = (id: string, name = id): Skill => ({ id, name, description: 'Fills forms.', body: 'Use scripts/fill.js.', modelInvocable: true, createdAt: 1, updatedAt: 1 });
@@ -86,11 +86,11 @@ describe('skill files', () => {
     const backup = await exportBackup();
     const entries = await unzip(backup);
     const doc = JSON.parse(await entries.get('backup.json')!.text());
-    expect(doc.version).toBe(8);
-    // An image keeps its extension in the zip; other bytes are .bin
+    expect(doc.version).toBe(EXPORT_VERSION);
+    // Each file keeps its extension in the zip
     expect(doc.skillFiles.map((f: { path: string; data: { file: string } }) => [f.path, f.data.file.replace(/\d+/, 'N')]).sort()).toEqual([
       ['assets/x.png', 'media/N.png'],
-      ['reference/a.md', 'media/N.bin']
+      ['reference/a.md', 'media/N.md']
     ]);
     await Promise.all(db().tables.map((t) => t.clear()));
     const r = await importBackup(backup);

@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildGenerateBody, mapImageModel, sizeFor, veniceEditCost, veniceImageProvider } from './providers/venice';
-import { exportImages, fileUsage, filesTable, forgetTemporaryFiles, getFile, importImages, listFiles, newFile, createFile, readBytes, readThumb, storeBytes, type NewBytes } from '../../../lib/db/files';
+import { fileUsage, filesTable, forgetTemporaryFiles, getFile, listFiles, newFile, createFile, readBytes, readThumb, storeBytes, type NewBytes } from '../../../lib/db/files';
 import { setDataKey, unseal } from '../../../lib/db/sealed';
 import { resetCatalog } from '../../../lib/db/catalog';
 import { convertImage } from '../../../lib/db/convert';
@@ -13,7 +13,7 @@ import { buildRequestMessages, registerMessageTransform } from '../../../lib/cha
 import { imageNote } from './transform';
 
 registerMessageTransform(imageNote);
-import { validate } from '../../../lib/db/export';
+import { upgradeBackup, validate } from '../../../lib/db/export';
 import { generationCost, ImageApiError } from './providers/common';
 import { imageStems, makeImageTool } from './tool';
 import { TranslatedError } from '../../../lib/i18n';
@@ -38,6 +38,8 @@ afterEach(async () => {
 const putImage = async (meta: Omit<NewBytes, 'origin'> & Partial<Pick<NewBytes, 'origin'>>, blob: Blob, temporary: boolean) => (await storeBytes({ origin: { kind: 'made' }, ...meta }, blob, temporary)).path;
 const listImages = async () => (await listFiles()).filter((f) => f.kind === 'image');
 const getImage = readBytes;
+const exportImages = () => filesTable.exportRows({ includeBinary: true });
+const importImages = (rows: Awaited<ReturnType<typeof exportImages>>) => filesTable.importRows(rows);
 
 describe('Venice image API', () => {
   it('maps image models', () => {
@@ -107,7 +109,7 @@ describe('image storage', () => {
     expect((await fileUsage(false)).count).toBe(1);
     expect((await listImages())[0]).toMatchObject({ id: 'i1', conversationId: 'c1' });
     const ex = await exportImages();
-    expect(await ex[0].data.text()).toBe('hello');
+    expect(await (ex[0].current as { data: Blob }).data.text()).toBe('hello');
     await Promise.all([db().files.clear(), db().fileData.clear()]);
     resetCatalog();
     expect(await importImages(ex)).toBe(1);
@@ -236,7 +238,7 @@ describe('images in conversations', () => {
   });
 
   it('backups keep image parts and requests', () => {
-    const v = validate({
+    const v = validate(...upgradeBackup({
       format: 'nobackend-llm-client/export',
       version: 5,
       conversations: [{ id: 'c', title: 't', createdAt: 1, updatedAt: 1 }],
@@ -246,11 +248,11 @@ describe('images in conversations', () => {
       ],
       prompts: [],
       images: [{ id: 'b', conversationId: 'c', messageId: 'a', createdAt: 1, mime: 'image/png', data: 'AA==' }, { id: 'bad' }]
-    });
+    }, new Map()));
     expect(v.messages[0].imageRequest).toBeUndefined();
     expect(v.messages[1].parts).toEqual([{ type: 'file', fileId: 'b', name: 'x', mimeType: 'image/png', width: 8, height: 8 }]);
     expect(v.messages[1].image).toMatchObject({ params: { op: 'generate', prompt: 'a cat' }, seed: 3 });
-    expect(v.images).toHaveLength(1);
+    expect(v.files).toMatchObject([{ id: 'b', mime: 'image/png', messageId: 'a' }]);
   });
 
   it('generate_image tool validates input', async () => {

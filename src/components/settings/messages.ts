@@ -111,7 +111,6 @@ export const t = defineMessages(
     'privacy.importItemConversations': '会話 {n} 件',
     'privacy.importItemSkills': 'スキル {n} 件',
     'privacy.importItemFiles': 'ファイル {n} 件',
-    'privacy.importItemImages': '画像 {n} 枚',
     /** Joins the items of 'privacy.imported' and 'privacy.importedSkipped' */
     'privacy.importItemSep': '・',
     'privacy.imported': '{items}を読み込みました',
@@ -282,7 +281,6 @@ export const t = defineMessages(
       'privacy.importItemConversations': 'conversations: {n}',
       'privacy.importItemSkills': 'skills: {n}',
       'privacy.importItemFiles': 'files: {n}',
-      'privacy.importItemImages': 'images: {n}',
       'privacy.importItemSep': ', ',
       'privacy.imported': 'Imported {items}.',
       'privacy.importedSkipped': 'Imported {items}. Duplicates skipped: {skipped}.',
@@ -449,7 +447,6 @@ export const t = defineMessages(
       'privacy.importItemConversations': '对话 {n} 个',
       'privacy.importItemSkills': '技能 {n} 个',
       'privacy.importItemFiles': '文件 {n} 个',
-      'privacy.importItemImages': '图像 {n} 张',
       'privacy.importItemSep': '、',
       'privacy.imported': '已导入{items}',
       'privacy.importedSkipped': '已导入{items}（跳过重复 {skipped} 个）',

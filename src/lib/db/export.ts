@@ -1,5 +1,5 @@
-// Backups: export and import. A backup is one JSON document, or, when it holds bytes (images, videos, skills' files), a
-// zip of that document (backup.json) and those bytes, each an entry of its own. Neither side builds the whole file as one
+// Backups: export and import. A backup is one JSON document, or, when it holds bytes (files other than text, skills'
+// files), a zip of that document (backup.json) and those bytes, each an entry of its own. Neither side builds the whole file as one
 // string: the JSON is written a row at a time into a Blob, and bytes stay Blobs throughout.
 // API keys are never included.
 import { db, type Conversation, type ImageParams, type MessageRecord, type SavedPrompt, type Skill, type VideoParams } from './schema';
@@ -10,7 +10,8 @@ import { renameFields } from './convert';
 import type { Attachment } from './schema';
 import type { Part } from '../providers/types';
 import { t } from './messages';
-import { cleanFolderName, extOfMime } from '../paths';
+import { cleanFolderName, extOf, extOfMime, textMimeFromName, timeName } from '../paths';
+import { base64ToBlob } from '../base64';
 import { isZip, unzip, zip, ZipError, type ZipEntry } from '../zip';
 
 const openAll = <T extends object>(rows: T[]) => Promise.all(rows.map((r) => unseal(r)));
@@ -20,7 +21,7 @@ export const EXPORT_FORMAT = 'nobackend-llm-client/export';
  * The backup format's version. Raise it when what a backup holds changes, and add a backup of the new version to
  * backups/ (backups.test.ts): every version the app has written stays readable
  */
-export const EXPORT_VERSION = 8;
+export const EXPORT_VERSION = 9;
 /** The JSON document's name in a zip backup */
 export const BACKUP_ENTRY = 'backup.json';
 
@@ -33,7 +34,7 @@ export interface ExportFile {
   prompts: SavedPrompt[];
   /** Since v3 */
   skills?: Skill[];
-  /** Rows of registered data tables, by table key (e.g. images, files) */
+  /** Rows of registered data tables, by table key (files, skillFiles) */
   [table: string]: unknown;
   settings: { key: string; value: unknown }[];
 }
@@ -59,14 +60,18 @@ class TextBlob {
   }
 }
 
-/** A backup file of everything in this browser: JSON (application/json), or a zip (application/zip) when it holds bytes */
-export async function exportBackup(includeImages = false): Promise<Blob> {
+/**
+ * A backup file of everything in this browser: JSON (application/json), or a zip (application/zip) when it holds
+ * bytes. includeBinary: files other than text too (without them, they are left out whole)
+ */
+export async function exportBackup(includeBinary = false): Promise<Blob> {
   const d = db();
   const media: ZipEntry[] = [];
-  // A Blob in a row (an image's or a skill file's bytes) becomes an entry of the zip, named in the row
+  // A Blob in a row (a file's or a skill file's bytes) becomes an entry of the zip, named in the row (a File's name
+  // gives the entry its extension)
   const replacer = (_key: string, v: unknown) => {
     if (!(v instanceof Blob)) return v;
-    const file = `media/${media.length + 1}.${/^(image|video)\//.test(v.type) ? extOfMime(v.type) : 'bin'}`;
+    const file = `media/${media.length + 1}.${(v instanceof File && extOf(v.name)) || 'bin'}`;
     media.push({ name: file, data: v });
     return { file };
   };
@@ -83,8 +88,7 @@ export async function exportBackup(includeImages = false): Promise<Blob> {
   list('prompts', await openAll(await d.prompts.toArray()));
   list('skills', await openAll(await d.skills.toArray()));
   for (const table of DATA_TABLES) {
-    const rows = await table.exportRows({ includeImages });
-    if (rows) list(table.key, rows);
+    list(table.key, await table.exportRows({ includeBinary }));
   }
   // Connection settings and keys are excluded (avoids attacks that swap baseUrl via import); encrypted ones opened
   list('settings', await Promise.all((await d.settings.toArray()).filter((s) => !String(s.key).startsWith('secret')).map(async (s) => ({ key: s.key, value: s.enc ? await openValue(s) : s.value }))));
@@ -121,13 +125,13 @@ export interface ImportResult {
   prompts: number;
   skills: number;
   skipped: number;
-  /** Rows added per data table (e.g. { images: 3, files: 1 }) */
+  /** Rows added per data table (e.g. { files: 3, skillFiles: 1 }) */
   tables: Record<string, number>;
 }
 
 /** Validate the format, then merge (existing IDs are not overwritten, i.e. skipped). files: the zip's entries by name */
 export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> = new Map()): Promise<ImportResult> {
-  const f = validate(raw, files);
+  const f = validate(...upgradeBackup(raw, files));
   const d = db();
   const res: ImportResult = { conversations: 0, messages: 0, prompts: 0, skills: 0, skipped: 0, tables: {} };
   // Encrypt up front, outside the transaction (awaiting inside would close the transaction)
@@ -196,7 +200,7 @@ function cleanImageParams(x: any): ImageParams | undefined {
     enhancePrompt: !!x.enhancePrompt || undefined,
     safeMode: x.safeMode !== false,
     format: x.format === 'png' || x.format === 'jpeg' ? x.format : 'webp',
-    sourceFileId: str(x.sourceFileId ?? x.sourceBlobId),
+    sourceFileId: str(x.sourceFileId),
     scale: x.scale === 4 ? 4 : x.scale === 2 ? 2 : undefined
   };
 }
@@ -211,7 +215,7 @@ function cleanVideoParams(x: any): VideoParams | undefined {
     resolution: str(x.resolution),
     aspectRatio: str(x.aspectRatio),
     audio: x.audio === true || undefined,
-    startFileId: str(x.startFileId ?? x.startBlobId)
+    startFileId: str(x.startFileId)
   };
 }
 
@@ -247,9 +251,8 @@ function webUrl(v: unknown): v is string {
  */
 function cleanPart(p: any): Part | undefined {
   if ((p?.type === 'text' || p?.type === 'reasoning') && isStr(p.text)) return { type: p.type, text: p.text, state: 'done' };
-  const fileId = p?.fileId ?? p?.blobId;
-  if (p?.type === 'file' && isStr(fileId) && isStr(p.mimeType) && /^(image|video)\//.test(p.mimeType))
-    return { type: 'file', fileId, name: isStr(p.name) ? p.name : 'image', mimeType: p.mimeType, ...(Number.isFinite(p.width) ? { width: p.width, height: p.height } : {}) };
+  if (p?.type === 'file' && isStr(p.fileId) && isStr(p.mimeType) && /^(image|video)\//.test(p.mimeType))
+    return { type: 'file', fileId: p.fileId, name: isStr(p.name) ? p.name : 'image', mimeType: p.mimeType, ...(Number.isFinite(p.width) ? { width: p.width, height: p.height } : {}) };
   if (p?.type === 'source' && webUrl(p.url)) return { type: 'source', url: p.url, title: str(p.title)?.slice(0, 500), snippet: str(p.snippet)?.slice(0, 1000) };
   if (p?.type === 'server-tool' && isStr(p.id) && isStr(p.name))
     return { type: 'server-tool', id: p.id, name: p.name, query: str(p.query)?.slice(0, 500), state: p.state === 'error' ? 'error' : 'done', resultCount: num(p.resultCount), error: str(p.error)?.slice(0, 500) };
@@ -275,6 +278,43 @@ function cleanMeta(x: any): MessageRecord['meta'] {
     finishReason: str(x.finishReason),
     truncated: num(x.truncated)
   };
+}
+
+/**
+ * Development only, goes before the first release with the backups of v6 to v8 (backups/): a backup of an older
+ * version in the shape of v9, so validate knows only that. Its images (and videos) become files with their bytes
+ * (base64 ones, before v7, become entries of their own), its files' versions their current and previous text, and
+ * its messages name stored files as today
+ */
+export function upgradeBackup(raw: unknown, files: ReadonlyMap<string, Blob>): [unknown, ReadonlyMap<string, Blob>] {
+  const r = raw as Record<string, any> | null;
+  if (!r || typeof r !== 'object' || typeof r.version !== 'number' || r.version >= 9) return [raw, files];
+  const entries = new Map(files);
+  const origin = (o: any): unknown => (o?.kind === 'web' ? { kind: 'web', url: o.url } : o?.kind === 'upload' ? { kind: 'upload' } : { kind: 'made' });
+  const texts = (Array.isArray(r.files) ? r.files : []).flatMap((f: any) => {
+    if (!f || !isStr(f.name) || !Array.isArray(f.versions)) return [];
+    const [previous, current] = f.versions.length > 1 ? f.versions.slice(-2) : [undefined, f.versions[0]];
+    // Older still: kind ('document' | 'upload') and url in place of origin
+    const from = f.origin ?? (isStr(f.url) ? { kind: 'web', url: f.url } : { kind: f.kind === 'upload' ? 'upload' : 'made' });
+    return [{ id: f.id, path: f.name, mime: textMimeFromName(f.name), origin: origin(from), conversationId: f.conversationId, createdAt: f.createdAt, updatedAt: f.updatedAt, current, ...(previous ? { previous } : {}) }];
+  });
+  const images = (Array.isArray(r.images) ? r.images : []).flatMap((im: any) => {
+    if (!im || !isStr(im.id) || !isStr(im.mime)) return [];
+    let data = im.data;
+    if (isStr(data)) {
+      const name = `v${r.version}/${im.id}`;
+      entries.set(name, base64ToBlob(data, im.mime));
+      data = { file: name };
+    }
+    // Its info: { path, origin } since v7, { name, source } before, or none (made before images had paths)
+    const info = im.info ?? {};
+    const from = origin(info.origin ?? info.source);
+    const at = Number.isFinite(im.createdAt) ? im.createdAt : Date.now();
+    return [{ id: im.id, path: info.path ?? info.name ?? timeName(at, extOfMime(im.mime)), mime: im.mime, origin: from, conversationId: im.conversationId, messageId: im.messageId, createdAt: at, updatedAt: at, current: { at, by: (from as { kind: string }).kind === 'made' ? 'model' : 'upload', data } }];
+  });
+  const messages = Array.isArray(r.messages) ? r.messages.map((m: unknown) => (m && typeof m === 'object' ? renameFields(m) : m)) : r.messages;
+  const { images: _i, ...rest } = r;
+  return [{ ...rest, messages, files: [...texts, ...images] }, entries];
 }
 
 export function validate(raw: unknown, files: ReadonlyMap<string, Blob> = new Map()): ExportFile {

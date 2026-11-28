@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { BACKUP_ENTRY, EXPORT_FORMAT, EXPORT_VERSION, exportBackup, importBackup, validate } from './export';
+import { BACKUP_ENTRY, EXPORT_FORMAT, EXPORT_VERSION, exportBackup, importBackup, upgradeBackup, validate } from './export';
+import { resetCatalog } from './catalog';
 import { readBytes, storeBytes } from './files';
 import { t } from './messages';
 import { db } from './schema';
@@ -145,19 +146,19 @@ describe('validate (backup files)', () => {
     expect(v.settings).toEqual([]);
   });
 
-  it('takes an image\'s bytes from base64 (before v7) or from the zip entry its row names', async () => {
+  it('takes an older backup\'s image bytes from base64 (before v7) or from the zip entry its row names, as files', async () => {
     const im = (data: unknown, id = 'i') => ({ id, mime: 'image/png', createdAt: 1, data });
     const png = new Blob(['png']);
-    const v = validate(file({ images: [im(btoa('old'), 'a'), im({ file: 'media/1.png' }, 'b'), im({ file: 'media/9.png' }, 'c'), im(5, 'd')] }), new Map([['media/1.png', png]]));
-    const images = v.images as { id: string; data: Blob }[];
+    const v = validate(...upgradeBackup(file({ version: 8, images: [im(btoa('old'), 'a'), im({ file: 'media/1.png' }, 'b'), im({ file: 'media/9.png' }, 'c'), im(5, 'd')] }), new Map([['media/1.png', png]])));
+    const images = v.files as { id: string; current: { data: Blob } }[];
     expect(images.map((x) => x.id)).toEqual(['a', 'b']);
-    expect(await images[0].data.text()).toBe('old');
-    expect(await images[1].data.text()).toBe('png');
+    expect(await images[0].current.data.text()).toBe('old');
+    expect(await images[1].current.data.text()).toBe('png');
   });
 });
 
 describe('exportBackup', () => {
-  it('writes JSON without images and videos, and a zip of the JSON and their bytes with them', async () => {
+  it('writes JSON without files other than text, and a zip of the JSON and their bytes with them', async () => {
     await db().conversations.put({ ...conv(), id: 'c1', currentLeafId: null, providerId: 'p', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [] });
     await storeBytes({ id: 'i1', mime: 'image/webp', origin: { kind: 'made' }, conversationId: 'c1' }, new Blob(['webp'], { type: 'image/webp' }), false);
     const json = await exportBackup(false);
@@ -167,9 +168,10 @@ describe('exportBackup', () => {
     expect(zipped.type).toBe('application/zip');
     const files = await unzip(zipped);
     expect([...files.keys()]).toEqual([BACKUP_ENTRY, 'media/1.webp']);
-    expect(JSON.parse(await files.get(BACKUP_ENTRY)!.text()).images).toMatchObject([{ id: 'i1', mime: 'image/webp', data: { file: 'media/1.webp' } }]);
+    expect(JSON.parse(await files.get(BACKUP_ENTRY)!.text()).files).toMatchObject([{ id: 'i1', mime: 'image/webp', current: { data: { file: 'media/1.webp' } } }]);
     await Promise.all(db().tables.map((t) => t.clear()));
-    expect(await importBackup(zipped)).toMatchObject({ conversations: 1, tables: { images: 1 } });
+    resetCatalog();
+    expect(await importBackup(zipped)).toMatchObject({ conversations: 1, tables: { files: 1 } });
     expect(await (await readBytes('i1'))!.text()).toBe('webp');
   });
 

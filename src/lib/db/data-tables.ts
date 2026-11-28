@@ -2,14 +2,14 @@
 // restored, re-encrypted and cleaned up with a conversation; the backup code, the passphrase switch and conversation
 // deletion go through this list.
 import type { DataKey } from '../crypto/data';
-import { filesTable, imagesTable } from './files';
+import { filesTable } from './files';
 import { skillFilesTable } from './skills';
 
 export interface DataTable<Row = unknown> {
   /** Property name in backup files (kept stable: older backups use it too) */
   key: string;
-  /** Rows for a backup; undefined leaves the property out (e.g. images unless the user asked for them) */
-  exportRows(opts: { includeImages: boolean }): Promise<Row[] | undefined>;
+  /** Rows for a backup; includeBinary: files other than text too (large: the user chooses) */
+  exportRows(opts: { includeBinary: boolean }): Promise<Row[]>;
   /**
    * Keep only well-formed rows from a backup file. A Blob in an exported row is written apart, as an entry of the
    * backup's zip, and the row holds { file: <entry name> } in its place: files has the entries by name
@@ -29,4 +29,4 @@ export interface DataTable<Row = unknown> {
 }
 
 /** In backup order */
-export const DATA_TABLES: readonly DataTable<any>[] = [filesTable, imagesTable, skillFilesTable];
+export const DATA_TABLES: readonly DataTable<any>[] = [filesTable, skillFilesTable];

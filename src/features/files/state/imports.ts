@@ -40,10 +40,7 @@ export async function importOne(file: File, id: string, temporary: boolean, url?
     const rec = await withTakenPaths(async (space) => {
       // A name already in use gets a number: 'notes (2).md'
       const path = freePath(cleanFileName(folder + file.name, 'txt'), space);
-      const rec = fdb.newFile({ id, path, origin: url ? { kind: 'web', url } : { kind: 'upload' }, text: ex.text, by: 'upload', conversationId });
-      // A pdf's text is stored as text; keep the original extension visible but treat it as plain text
-      if (rec.mime === 'application/pdf') rec.mime = 'text/plain';
-      return fdb.createFile(rec, ex.text, temporary);
+      return fdb.createFile(fdb.newFile({ id, path, origin: url ? { kind: 'web', url } : { kind: 'upload' }, text: ex.text, by: 'upload', conversationId }), ex.text, temporary);
     });
     if (ex.truncated) showToast(t('import.truncated', { name: file.name, n: formatNumber(fdb.MAX_FILE_CHARS) }), 'error');
     return rec;

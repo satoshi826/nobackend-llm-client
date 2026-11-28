@@ -3,7 +3,7 @@ import { effect, signal } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
 import { moveFolder } from '../../../lib/db/paths';
 import { catalogSpace, withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
-import { baseName, cleanFileName, cleanFolderName, extOf, folderOf, freeFolder, freePath, isInside, mimeFromName, pathFree, pathKey } from '../../../lib/paths';
+import { baseName, cleanFileName, cleanFolderName, extOf, folderOf, freeFolder, freePath, isInside, textMimeFromName, pathFree, pathKey } from '../../../lib/paths';
 import { removeFiles } from '../../../state/media';
 import { conversations, showChat, startNewChat, updateConversation } from '../../../state/conversations';
 import { mainView, showToast } from '../../../state/ui';
@@ -155,7 +155,7 @@ export async function renameFile(id: string, name: string): Promise<boolean> {
       showToast(t('rename.taken', { name: clean }), 'error');
       return false;
     }
-    await fdb.putFile({ ...f, path: clean, ...(f.kind === 'text' ? { mime: mimeFromName(clean), updatedAt: Date.now() } : {}) });
+    await fdb.putFile({ ...f, path: clean, ...(f.kind === 'text' ? { mime: textMimeFromName(clean), updatedAt: Date.now() } : {}) });
     return true;
   });
 }

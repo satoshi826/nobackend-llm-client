@@ -7,6 +7,7 @@
 const MAX_FOLDERS = 7;
 const MAX_PATH = 200;
 
+/** Types of text files by extension */
 const MIME: Record<string, string> = {
   md: 'text/markdown',
   markdown: 'text/markdown',
@@ -18,8 +19,7 @@ const MIME: Record<string, string> = {
   htm: 'text/html',
   xml: 'application/xml',
   yaml: 'text/yaml',
-  yml: 'text/yaml',
-  pdf: 'application/pdf'
+  yml: 'text/yaml'
 };
 
 export function extOf(name: string): string {
@@ -27,7 +27,8 @@ export function extOf(name: string): string {
   return m ? m[1].toLowerCase() : '';
 }
 
-export function mimeFromName(name: string): string {
+/** A text file's type from its name: its extension's, text/plain for any other */
+export function textMimeFromName(name: string): string {
   return MIME[extOf(name)] ?? 'text/plain';
 }
 

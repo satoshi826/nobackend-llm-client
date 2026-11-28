@@ -31,21 +31,18 @@ export function OtherFile({ f }: { f: FileEntry }) {
       <SubBar
         start={
           <>
-            {/* A PDF goes with a message as its text */}
-            {f.kind === 'pdf' && (
-              <Button
-                class="text-sm"
-                aria-label={t('useInChat')}
-                title={t('useInChatTitle')}
-                onClick={() => {
-                  void attachExisting(f.id);
-                  showChat();
-                }}
-              >
-                <Icon name="paperclip" />
-                <span class="hidden sm:inline">{t('useInChat')}</span>
-              </Button>
-            )}
+            <Button
+              class="text-sm"
+              aria-label={t('useInChat')}
+              title={t('useInChatTitle')}
+              onClick={() => {
+                void attachExisting(f.id);
+                showChat();
+              }}
+            >
+              <Icon name="paperclip" />
+              <span class="hidden sm:inline">{t('useInChat')}</span>
+            </Button>
             <IconButton label={t('download')} onClick={() => void downloadFile(f)}>
               <Icon name="download" />
             </IconButton>

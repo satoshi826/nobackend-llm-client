@@ -72,7 +72,7 @@ export function UserAttachments({ m }: { m: MessageRecord }) {
 function AttachmentChip({ a }: { a: NonNullable<MessageRecord['attachments']>[number] }) {
   const file = useFile(a.fileId);
   const exists = file !== null;
-  const title = a.text.length < a.totalChars ? t('msg.partial', { sent: formatNumber(a.text.length), total: formatNumber(a.totalChars) }) : t('msg.sent');
+  const title = 'text' in a && a.text.length < a.totalChars ? t('msg.partial', { sent: formatNumber(a.text.length), total: formatNumber(a.totalChars) }) : t('msg.sent');
   const inner = (
     <>
       <Icon name="paperclip" class="size-3" />

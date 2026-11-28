@@ -108,9 +108,10 @@ describe('working folder', () => {
     await make({ id: 'p', path: 'game/index.html', origin: { kind: 'made' }, text: '<img src="hero.png">', by: 'model', conversationId: 'c' });
     const tools = toolsFor(c);
     const pathOf = async (id: string) => (await listImages()).find((im) => im.id === id)!.path;
-    // The text tools tell an image from a missing file
-    await expect(tools.run('read_file', { file_id: 'hero.png' })).rejects.toThrow(/"hero.png" is an image|画像です/);
-    await expect(tools.run('delete_file', { file_id: 'hero.png' })).rejects.toThrow(/"hero.png" is an image|画像です/);
+    // The text tools tell a file that is not text from a missing one
+    expect((await tools.run('read_file', { file_id: 'hero.png' })).content).toMatch(/^"hero.png" \(id: hero\) is image\/png, 1 bytes: it is not text/);
+    await expect(tools.run('edit_file', { file_id: 'hero.png', old_string: 'x', new_string: 'y' })).rejects.toThrow(/image\/png/);
+    await expect(tools.run('write_file', { name: 'hero.png', content: 'x' })).rejects.toThrow(/image\/png/);
     await expect(tools.run('read_file', { file_id: 'hero.md' })).rejects.toThrow(/No file "hero.md"|ありません/);
     await tools.run('move_file', { file_id: 'HERO.png', to: 'assets/hero.png' });
     expect(await pathOf('hero')).toBe('game/assets/hero.png');
@@ -149,7 +150,7 @@ describe('working folder', () => {
     const paths = Object.fromEntries((await listImages()).map((im) => [im.id, im.path]));
     expect(paths).toEqual({ made: 'cat-page/assets/cat.png', foreign: expect.not.stringMatching(/^cat-page/), given: 'theirs/g.png' });
     // Now in the folder: list_files shows it
-    expect((await toolsFor(c).run('list_files', {})).content).toContain('assets/cat.png (image, 1 bytes)');
+    expect((await toolsFor(c).run('list_files', {})).content).toContain('assets/cat.png (image/png, 1 bytes)');
   });
 });
 

@@ -70,6 +70,8 @@ async function writeInWorkDir(conv: Conversation, path: string, text: string, fo
     const at = atPath(full);
     if (at?.kind === 'text' && (await fdb.readText(at.id)) === text) return { file: at, replaced: true, unchanged: true };
     if (at?.kind === 'text') return { file: await fdb.setText(at.id, text, 'model'), replaced: true };
+    // A file stays what it is: text is not written over bytes
+    if (at) throw new TranslatedError(() => t('tool.notText', { name: path, mime: at.mime }));
     if (!pathFree(full, space)) throw new TranslatedError(() => t('tool.pathTaken', { name: path }));
     const f = fdb.newFile({ id: newId(), path: full, origin: { kind: 'made' }, text, by: 'model', conversationId: conv.id });
     return { file: await fdb.createFile(f, text, !!conv.temporary), replaced: false };
@@ -106,33 +108,40 @@ function attachedIds(history: MessageRecord[]): Set<string> {
   return new Set(history.flatMap((m) => (m.attachments ?? []).map((a) => a.fileId)));
 }
 
-/** A file the model of a conversation may read: by id, or by path in its working folder (else undefined) */
-async function readableFile(convId: string, history: MessageRecord[], ref: string): Promise<FileEntry | undefined> {
-  const dir = workDirOf(convId);
-  const readable = (f: FileEntry | undefined) => (f?.kind === 'text' || f?.kind === 'pdf' ? f : undefined);
-  const byId = readable(await fdb.getFile(ref));
-  if (byId) return (dir && isInside(byId.path, dir)) || attachedIds(history).has(byId.id) ? byId : undefined;
+/** A file in the working folder by its path there (as given, then with the extension a text file gets) */
+async function inDirAt(dir: string, ref: string): Promise<FileEntry | undefined> {
   if (!dir) return undefined;
   await fdb.listFiles();
-  return readable(atPath(dir + cleanFileName(ref, extOf(ref) || 'md')));
+  return atPath(dir + cleanFileName(ref, extOf(ref) || 'md'));
+}
+
+/** A file the model of a conversation may reach: by id, or by path in its working folder (else undefined) */
+async function readableFile(convId: string, history: MessageRecord[], ref: string): Promise<FileEntry | undefined> {
+  const dir = workDirOf(convId);
+  const byId = await fdb.getFile(ref);
+  if (byId) return (dir && isInside(byId.path, dir)) || attachedIds(history).has(byId.id) ? byId : undefined;
+  return inDirAt(dir, ref);
 }
 
 /**
- * An image the conversation's model may move (else undefined): one in its working folder, by its id or its path there,
+ * A file the conversation's model may move (else undefined): one in its working folder, by its id or its path there,
  * or one made in the conversation, by its id, while it lies in no other chat's working folder (that is theirs now)
  */
-async function movableImage(convId: string, ref: string): Promise<FileEntry | undefined> {
+async function movableFile(convId: string, ref: string): Promise<FileEntry | undefined> {
   const dir = workDirOf(convId);
   await ensureCatalog();
-  const isImage = (f: FileEntry | undefined) => (f?.kind === 'image' || f?.kind === 'video' ? f : undefined);
-  const im = isImage(catalogFile(ref)) ?? (dir ? isImage(atPath(dir + cleanFileName(ref, extOf(ref) || 'png'))) : undefined);
-  if (!im || (dir && isInside(im.path, dir))) return im;
-  const others = conversations.value.some((c) => c.id !== convId && c.workDir && isInside(im.path, c.workDir));
-  return im.conversationId === convId && !others ? im : undefined;
+  const f = catalogFile(ref) ?? (await inDirAt(dir, ref));
+  if (!f || (dir && isInside(f.path, dir))) return f;
+  const others = conversations.value.some((c) => c.id !== convId && c.workDir && isInside(f.path, c.workDir));
+  return f.conversationId === convId && !others ? f : undefined;
 }
 
-/** Whether these messages show images a tool made (generate_image's card), which move_file may bring into the folder */
-const showsToolImages = (msgs: MessageRecord[]) => msgs.some((m) => m.parts.some((p) => p.type === 'tool' && !!(p.uiDetails as { fileIds?: string[] } | undefined)?.fileIds?.length));
+/**
+ * Whether these messages show files made outside the working folder (an image or a video answer, generate_image's
+ * card), which move_file may bring into the folder
+ */
+const showsMadeFiles = (msgs: MessageRecord[]) =>
+  msgs.some((m) => m.parts.some((p) => p.type === 'file' || (p.type === 'tool' && !!(p.uiDetails as { fileIds?: string[] } | undefined)?.fileIds?.length)));
 
 /** A file this conversation's model may read (in its working folder, or attached): its path and text, for other features' tools */
 export async function conversationFile(conv: Conversation, history: MessageRecord[], ref: string): Promise<{ name: string; text: string } | undefined> {
@@ -175,8 +184,9 @@ function fileTools(conv: Conversation, history: MessageRecord[], turn?: MessageR
   /** A file the model may change: one in the working folder (one attached from outside is only read) */
   const inFolder = async (id: string) => {
     const f = await fdb.getFile(id);
-    if (f?.kind !== 'text') throw new TranslatedError(() => t('tool.notFound'));
+    if (!f) throw new TranslatedError(() => t('tool.notFound'));
     if (!dir() || !isInside(f.path, dir())) throw new TranslatedError(() => t('tool.readOnly', { name: f.path }));
+    if (f.kind !== 'text') throw new TranslatedError(() => t('tool.notText', { name: f.path, mime: f.mime }));
     return f;
   };
   return makeFileTools(
@@ -202,35 +212,27 @@ function fileTools(conv: Conversation, history: MessageRecord[], turn?: MessageR
         if (!d) return [];
         return (await fdb.listFiles())
           .filter((f) => isInside(f.path, d))
-          .map((f) => ({ path: f.path.slice(d.length), kind: f.kind === 'text' ? ('file' as const) : ('image' as const), bytes: f.bytes }));
+          .map((f) => ({ path: f.path.slice(d.length), mime: f.mime, bytes: f.bytes }));
       },
       search: (pattern, ignoreCase, only) => searchFolder(dir(), pattern, ignoreCase, only),
-      async move(id, to) {
-        await inFolder(id);
-        const full = dir() + to;
-        return withTakenPaths(async (space) => {
-          // Read inside the queue: an edit waiting before this one is kept
-          const f = await inFolder(id);
-          if (!pathFree(full, space, id)) throw new TranslatedError(() => t('tool.moveTaken', { name: to }));
-          return fdb.putFile({ ...f, path: full, mime: textMimeFromName(full) });
-        });
+      async movable(ref) {
+        const f = await movableFile(conv.id, ref);
+        return f && { file: f, path: relativeTo(dir(), f.path), inFolder: !!dir() && isInside(f.path, dir()) };
       },
-      async image(ref) {
-        const im = await movableImage(conv.id, ref);
-        return im && { id: im.id, path: relativeTo(dir(), im.path), mime: im.mime, inFolder: !!dir() && isInside(im.path, dir()) };
-      },
-      async moveImage(id, to, folder) {
+      async move(id, to, folder) {
         const full = (await ensureWorkDir(conv.id, to, folder)) + to;
-        await withTakenPaths(async (space) => {
-          // Checked again in the queue: a move waiting before this one may have taken it elsewhere
-          if (!(await movableImage(conv.id, id))) throw new TranslatedError(() => t('tool.moveNotHere', { id }));
+        return withTakenPaths(async (space) => {
+          // Read inside the queue: an edit or a move waiting before this one is kept
+          const f = await movableFile(conv.id, id);
+          if (!f) throw new TranslatedError(() => t('tool.moveNotHere', { id }));
           if (!pathFree(full, space, id)) throw new TranslatedError(() => t('tool.moveTaken', { name: to }));
-          const im = await fdb.getFile(id);
-          if (im) await fdb.putFile({ ...im, path: full });
+          // A text file takes the type its new name says; any other keeps its own
+          return fdb.putFile({ ...f, path: full, ...(f.kind === 'text' ? { mime: textMimeFromName(full) } : {}) });
         });
       },
       async remove(id) {
-        await inFolder(id);
+        const f = await fdb.getFile(id);
+        if (!f || !dir() || !isInside(f.path, dir())) throw new TranslatedError(() => t('tool.readOnly', { name: f?.path ?? id }));
         await deleteFiles([id]);
       },
       async inspect(f, o, signal) {
@@ -243,7 +245,7 @@ function fileTools(conv: Conversation, history: MessageRecord[], turn?: MessageR
       pathOf: (f) => relativeTo(dir(), f.path),
       syntax: (path, text) => syntaxProblem(path, text, parseInSandbox)
     },
-    { madeImages: showsToolImages(turn ? [...history, turn] : history) }
+    { madeFiles: showsMadeFiles(turn ? [...history, turn] : history) }
   );
 }
 
@@ -253,7 +255,7 @@ const NOTE_FILES = 200;
 registerToolProvider({
   id: 'files',
   label: () => t('files'),
-  // Until the working folder exists only write_file, fetch_file, and move_file once the chat made images (in this answer
+  // Until the working folder exists only write_file, fetch_file, and move_file once the chat made files (in this answer
   // too); once a file made it (in this answer too) all
   tools: ({ conv, history }) => (fileSettings.value.value.fileTools ? fileTools(conv, history) : []),
   dynamicTools: ({ conv, history }, turn) => (fileSettings.value.value.fileTools ? fileTools(conv, history, turn) : []),
@@ -261,7 +263,7 @@ registerToolProvider({
     const dir = workDirOf(conv.id);
     if (!fileSettings.value.value.fileTools || !dir) return undefined;
     // The list is loaded with the conversation (below); while it loads, only the folder is named
-    const files = fileList.value?.filter((f) => f.kind === 'text' && isInside(f.path, dir)).map((f) => ({ id: f.id, path: f.path.slice(dir.length), bytes: f.bytes })) ?? null;
+    const files = fileList.value?.filter((f) => isInside(f.path, dir)).map((f) => ({ id: f.id, path: f.path.slice(dir.length), mime: f.mime, bytes: f.bytes })) ?? null;
     return filesNote(dir, files, NOTE_FILES);
   }
 });

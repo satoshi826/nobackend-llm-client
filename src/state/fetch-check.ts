@@ -36,7 +36,7 @@ async function content(conv: Conversation, msgs: MessageRecord[], latest: Messag
   for (const m of msgs) {
     if (m.compaction) out.push({ place: { kind: 'message' }, text: m.compaction.summary });
     for (const s of m.skills ?? []) out.push({ place: { kind: 'message' }, text: s.body });
-    for (const a of m.attachments ?? []) out.push({ place: { kind: 'file', name: a.name }, text: a.text });
+    for (const a of m.attachments ?? []) if ('text' in a) out.push({ place: { kind: 'file', name: a.name }, text: a.text });
     for (const p of m.parts) {
       if ((p.type === 'text' && m !== latest) || p.type === 'reasoning') out.push({ place: { kind: 'message' }, text: p.text });
       else if (p.type === 'tool' && p.modelOutput !== undefined) out.push({ place: { kind: 'result' }, text: typeof p.modelOutput === 'string' ? p.modelOutput : JSON.stringify(p.modelOutput) });

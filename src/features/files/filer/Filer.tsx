@@ -138,8 +138,6 @@ export function Filer() {
   const folderOfKey = (k: string) => (k.startsWith('d:') ? { path: k.slice(2), name: baseName(k.slice(2, -1)) } : undefined);
   const itemOfKey = (k: string) => list.find((i) => i.key === k);
   const selected = list.filter((i) => picked.has(i.key));
-  // What can go with a message: text files and PDFs
-  const selectedFiles = selected.filter((i) => i.kind === 'text' || i.kind === 'pdf');
   const toggleKey = (key: string, range: boolean) => {
     const i = keys.indexOf(key);
     setPicked((prev) => {
@@ -299,7 +297,7 @@ export function Filer() {
             </Button>
             <div class="ml-auto flex items-center gap-1">
               {/* On phones the actions are icons only, so all of them fit */}
-              <Button class="text-xs" disabled={!selectedFiles.length} title={t('useInChatTitle')} aria-label={t('useInChat')} onClick={() => void attachToChat(selectedFiles.map((f) => f.id))}>
+              <Button class="text-xs" disabled={!selected.length} title={t('useInChatTitle')} aria-label={t('useInChat')} onClick={() => void attachToChat(selected.map((f) => f.id))}>
                 <Icon name="paperclip" class="size-3.5" />
                 <span class="hidden sm:inline">{t('useInChat')}</span>
               </Button>

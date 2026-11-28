@@ -520,7 +520,7 @@ function sampleZip(): Buffer {
 
 const binaryFiles: Flow = {
   name: 'binary-files',
-  label: 'a zip and a PDF uploaded in the Files tab are kept as they are, under "Other files" → the zip downloads byte for byte → a model saves a zip from the web with fetch_file and is told its type',
+  label: 'a zip and a PDF uploaded in the Files tab are kept as they are, under "Other files" → the zip downloads byte for byte → a model saves a zip from the web with fetch_file and is told its type, and list_files gives it with its type',
   reach: ['https://files.example'],
   async run({ page, url, tmp, a11y }) {
     const zip = sampleZip();
@@ -555,7 +555,10 @@ const binaryFiles: Flow = {
     await send(page, 'ファイルを保存して');
     const fetchPage = page.frameLocator('iframe[title="Fetching from the web"]');
     await fetchPage.getByRole('button', { name: 'Fetch' }).click();
-    await page.locator('[data-message-id]').last().getByText(/保存の結果: Saved "data\.zip" .*application\/zip/).waitFor();
+    const answer = page.locator('[data-message-id]').last();
+    await answer.getByText(/保存の結果: Saved "data\.zip" .*application\/zip/).waitFor();
+    // list_files gives each file's type
+    await answer.getByText(/一覧: data\.zip \(application\/zip, \d+ bytes\)/).waitFor();
     await settled(page);
   }
 };

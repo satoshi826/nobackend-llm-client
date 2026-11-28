@@ -83,14 +83,15 @@ export async function importFromDevice(files: File[], folder = '') {
   if (n) showToast(n === 1 ? t('import.doneOne') : t('import.done', { n: formatNumber(n) }));
 }
 
-/** Files sent with a message as their text: text files, and PDFs */
-const attachable = (f: FileEntry) => f.kind === 'text' || f.kind === 'pdf';
+/** Files sent with a message as their text: text files, and PDFs (whose text a model that takes no PDF reads) */
+const asText = (f: FileEntry) => f.kind === 'text' || f.kind === 'pdf';
 
 /**
- * An attachment's size as the input box shows it: bytes, and whether only its beginning goes with the message
- * (counted in characters). Null when its text cannot be read (a PDF with none, after a toast)
+ * An attachment's size as the input box shows it: bytes, and whether only the beginning of its text goes with the
+ * message (counted in characters). Null when the text of a PDF cannot be read (after a toast)
  */
 async function sizeOf(f: FileEntry): Promise<Pick<PendingAttachment, 'bytes' | 'long'> | null> {
+  if (!asText(f)) return { bytes: f.bytes };
   try {
     return { bytes: f.bytes, long: (await textOf(f)).length > ATTACH_INLINE_CHARS };
   } catch (e) {
@@ -99,17 +100,12 @@ async function sizeOf(f: FileEntry): Promise<Pick<PendingAttachment, 'bytes' | '
   }
 }
 
-/** Read files from the user's device, keep them in the Files tab, and attach them to the next message */
+/** Read files of any type from the user's device, keep them in the Files tab, and attach them to the next message */
 export async function uploadFiles(files: File[], conv: Conversation) {
   await Promise.all(
     files.map(async (file) => {
       const id = newId();
       pendingAttachments.value = [...pendingAttachments.value, { fileId: id, name: file.name, reading: true }];
-      const mime = await fileMime(file.name, file, file.type);
-      if (!isTextMime(mime) && mime !== 'application/pdf') {
-        showToast(t('extract.unsupported', { name: file.name }), 'error');
-        return setPending(id, null);
-      }
       const rec = await importFile(file, id, { origin: { kind: 'upload' }, temporary: !!conv.temporary });
       const size = rec && (await sizeOf(rec));
       setPending(id, size ? { reading: false, ...size } : null);
@@ -130,7 +126,7 @@ export async function attachExisting(id: string) {
   if (conv.imageMode || conv.videoMode) await updateConversation({ imageMode: false, videoMode: false });
   if (pendingAttachments.value.some((a) => a.fileId === id)) return;
   const f = await fdb.getFile(id);
-  const size = f && attachable(f) && (await sizeOf(f));
+  const size = f && (await sizeOf(f));
   if (f && size) pendingAttachments.value = [...pendingAttachments.value, { fileId: f.id, name: f.path, ...size }];
 }
 
@@ -146,7 +142,11 @@ export async function takeAttachments(): Promise<Attachment[]> {
   const out: Attachment[] = [];
   for (const a of ready) {
     const f = await fdb.getFile(a.fileId);
-    if (!f || !attachable(f)) continue;
+    if (!f) continue;
+    if (!asText(f)) {
+      out.push({ fileId: f.id, name: f.path, mime: f.mime, bytes: f.bytes });
+      continue;
+    }
     const text = await textOf(f).catch(() => '');
     // A long one is cut after a whole line, so the model can go on with read_file from the next line
     const cut = text.length > ATTACH_INLINE_CHARS ? text.slice(0, text.lastIndexOf('\n', ATTACH_INLINE_CHARS) + 1 || ATTACH_INLINE_CHARS) : text;

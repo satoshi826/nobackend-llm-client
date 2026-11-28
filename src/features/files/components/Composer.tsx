@@ -9,7 +9,6 @@ import { formatBytes } from '../../../lib/i18n';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
 
-const ACCEPT = '.txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.xml,.html,.htm,.yaml,.yml,.toml,.log,.pdf,.js,.ts,.tsx,.jsx,.py,.go,.rs,.java,.c,.cpp,.cs,.php,.rb,.sh,.sql,.css,.srt,.vtt,text/*,application/pdf,application/json';
 
 export function AttachButton({ conv }: { conv: Conversation }) {
   const [menu, setMenu] = useState(false);
@@ -58,7 +57,6 @@ export function AttachButton({ conv }: { conv: Conversation }) {
         ref={input}
         type="file"
         multiple
-        accept={ACCEPT}
         class="hidden"
         onChange={(e) => {
           const el = e.target as HTMLInputElement;
@@ -78,7 +76,7 @@ function FilePicker({ onClose }: { onClose(): void }) {
   useEffect(() => {
     void refreshFiles();
   }, []);
-  const list = fileList.value?.filter((f) => f.kind === 'text');
+  const list = fileList.value;
   const ql = q.trim().toLowerCase();
   const shown = (list ?? []).filter((f) => !ql || f.path.toLowerCase().includes(ql));
   const picked = new Set(pendingAttachments.value.map((a) => a.fileId));

@@ -811,13 +811,17 @@ const server = http.createServer(async (req, res) => {
       }
       return finishText(`記録は${String(lastMsg?.content ?? '').includes('declined') ? '断られました' : '送りました'}。`);
     }
-    // "ファイルを保存して": save an archive with fetch_file, then tell what the tool said
+    // "ファイルを保存して": save an archive with fetch_file, list the folder, then tell what the tools said
     if (toolNames.includes('fetch_file') && userText.includes('ファイルを保存して')) {
       if (lastMsg?.role === 'user') {
         await send({ content: 'ファイルを保存します。' });
         return finishTools('fetch_file', { url: 'https://files.example/data.zip' });
       }
-      if (lastMsg?.role === 'tool' && lastCallName === 'fetch_file') return finishText(`保存の結果: ${String(lastMsg.content).slice(0, 300)}`);
+      if (lastMsg?.role === 'tool' && lastCallName === 'fetch_file') {
+        await send({ content: `保存の結果: ${String(lastMsg.content).slice(0, 300)}\n\n` });
+        return finishTools('list_files', { pattern: '**' });
+      }
+      if (lastMsg?.role === 'tool' && lastCallName === 'list_files') return finishText(`一覧: ${String(lastMsg.content).slice(0, 300)}`);
     }
     // "ページを読んで": read a page straight away (fetch_url, no search first)
     if (toolNames.includes('fetch_url') && lastMsg?.role === 'user' && userText.includes('ページを読んで')) {

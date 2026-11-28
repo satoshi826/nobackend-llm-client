@@ -139,15 +139,12 @@ export interface MessageRecord extends ChatMessage {
   attachments?: Attachment[];
 }
 
-/** A file attached to a user message. text is what is sent to the model (possibly only the beginning) */
-export interface Attachment {
-  fileId: string;
-  name: string;
-  mime: string;
-  text: string;
-  /** Length of the whole file; larger than text.length when only the beginning is sent */
-  totalChars: number;
-}
+/** A file attached to a user message (its name is its path then) */
+export type Attachment =
+  /** A text file or a PDF: its text as of sending (maybe only the beginning), what a model that takes no PDF reads */
+  | { fileId: string; name: string; mime: string; text: string; /** Length of the whole text; larger than text.length when only the beginning is sent */ totalChars: number }
+  /** Any other file: sent by its id (an image to a model that sees, else its name, type and size) */
+  | { fileId: string; name: string; mime: string; bytes: number };
 
 /** Where a file came from: made in a chat (by a model, or a page saving its data), the user's device, or the web */
 export type Origin = { kind: 'made' } | { kind: 'upload' } | { kind: 'web'; url: string };

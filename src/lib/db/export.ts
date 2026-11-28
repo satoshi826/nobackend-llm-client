@@ -222,8 +222,12 @@ function cleanVideoParams(x: any): VideoParams | undefined {
 function cleanAttachments(x: unknown): Attachment[] | undefined {
   if (!Array.isArray(x)) return undefined;
   const out = x
-    .filter((a: any) => a && isStr(a.fileId) && isStr(a.name) && isStr(a.text))
-    .map((a: any) => ({ fileId: a.fileId, name: a.name.slice(0, 200), mime: isStr(a.mime) ? a.mime : 'text/plain', text: a.text, totalChars: Number(a.totalChars) || a.text.length }));
+    .filter((a: any) => a && isStr(a.fileId) && isStr(a.name) && (isStr(a.text) || (isStr(a.mime) && Number(a.bytes) >= 0)))
+    .map((a: any): Attachment => {
+      const base = { fileId: a.fileId, name: a.name.slice(0, 200) };
+      if (!isStr(a.text)) return { ...base, mime: a.mime.slice(0, 120), bytes: Number(a.bytes) };
+      return { ...base, mime: isStr(a.mime) ? a.mime.slice(0, 120) : 'text/plain', text: a.text, totalChars: Number(a.totalChars) || a.text.length };
+    });
   return out.length ? out : undefined;
 }
 

@@ -91,7 +91,7 @@ function inTime<T>(work: Promise<T>): Promise<T> {
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
 
-type PdfDoc = Awaited<ReturnType<(typeof import('pdfjs-dist'))['getDocument']>['promise']>;
+export type PdfDoc = Awaited<ReturnType<(typeof import('pdfjs-dist'))['getDocument']>['promise']>;
 
 /** Open a PDF with pdf.js (in its worker, under the worker's CSP), use it, and let it go */
 async function withPdf<T>(data: ArrayBuffer, work: (doc: PdfDoc) => Promise<T>): Promise<T> {
@@ -159,6 +159,12 @@ export async function drawPdfPage(doc: PdfDoc, n: number, canvas: HTMLCanvasElem
   canvas.height = Math.round(viewport.height);
   await page.render({ canvas, canvasContext: canvas.getContext('2d')!, viewport }).promise;
   page.cleanup();
+}
+
+/** A page's size in PDF points (width, height), to keep its place before it is drawn */
+export async function pdfPageSize(doc: PdfDoc, n: number): Promise<{ width: number; height: number }> {
+  const v = (await doc.getPage(n)).getViewport({ scale: 1 });
+  return { width: v.width, height: v.height };
 }
 
 /** Pages of a PDF ('1-5', '3', '2,4-6') within its count, at most `max` of them; the first five when none are given */

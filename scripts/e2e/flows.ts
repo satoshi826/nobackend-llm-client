@@ -579,9 +579,9 @@ function sampleZip(): Buffer {
 
 const binaryFiles: Flow = {
   name: 'binary-files',
-  label: 'a zip and a PDF uploaded in the Files tab are kept as they are, under "Other files" → the zip downloads byte for byte → a model saves a zip from the web with fetch_file and is told its type, and list_files gives it with its type',
+  label: 'a zip and a PDF uploaded in the Files tab are kept as they are, under "Other files" → the zip downloads byte for byte → the PDF\'s page shows its pages drawn, and its text → a model saves a zip from the web with fetch_file and is told its type, and list_files gives it with its type',
   reach: ['https://files.example'],
-  async run({ page, url, tmp, a11y }) {
+  async run({ page, url, tmp, a11y, shot }) {
     const zip = sampleZip();
     await page.context().route('https://files.example/**', (route) =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'application/zip', 'Access-Control-Allow-Origin': '*' }, body: zip })
@@ -609,6 +609,25 @@ const binaryFiles: Flow = {
     await main.getByText('photos.zip').click();
     await main.getByText('application/zip').waitFor();
     await a11y('other file page');
+    // A PDF's page shows its pages, drawn by pdf.js, and its text
+    await page.getByRole('button', { name: /^Other files/ }).click();
+    await main.getByText('guide.pdf').click();
+    const first = main.getByRole('img', { name: 'Page 1' });
+    await first.waitFor();
+    await until('the first page to be drawn', () =>
+      first.evaluate((c) => {
+        const canvas = c as HTMLCanvasElement;
+        if (!canvas.width) return false;
+        const px = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+        // Something darker than the white page: the text
+        for (let i = 0; i < px.length; i += 4) if (px[i] < 128 && px[i + 3] > 0) return true;
+        return false;
+      })
+    );
+    await shot('pdf page');
+    await a11y('pdf page');
+    await main.getByRole('tab', { name: 'Text' }).click();
+    await main.getByText(/Hello from a PDF/).waitFor();
     // A model saves one from the web: kept as it is, and the tool says its type
     await page.getByRole('tab', { name: 'Chats' }).click();
     await send(page, 'ファイルを保存して');

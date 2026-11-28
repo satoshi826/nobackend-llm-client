@@ -1,5 +1,5 @@
-// A file the app keeps but does not show (an archive, a document of another app, a PDF), on its own page: what it is,
-// where it came from, and what can be done with it; a sound plays
+// A file that is neither text nor a picture, on its own page: a PDF's pages (or its text), or what any other is (an
+// archive, a document of another app), where it came from, and what can be done with it; a sound plays
 import { folderOf } from '../../../lib/paths';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { formatBytes, formatDateTime } from '../../../lib/i18n';
@@ -10,6 +10,7 @@ import { attachExisting, closeFileView, downloadFile, fileReturnsToChat, openFol
 import { KIND_ICONS } from '../filer/use-items';
 import { DeleteFileButton, FileName, FolderCrumbs, SubBar, WebSource } from './common';
 import { FilesHeader } from './FilesHeader';
+import { PdfBody } from './PdfView';
 import { t } from '../messages';
 
 export function OtherFile({ f }: { f: FileEntry }) {
@@ -59,23 +60,29 @@ export function OtherFile({ f }: { f: FileEntry }) {
       />
       <WebSource f={f} />
       <div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 sm:px-3 md:pl-0 md:pr-3">
-        <div class="glass rise mx-auto my-3 w-full max-w-xl rounded-[22px] px-5 py-6 sm:my-4 sm:px-8">
-          <div class="flex items-center gap-3">
-            <Icon name={KIND_ICONS[f.kind]} class="size-10 shrink-0 text-muted" />
-            <p class="min-w-0 text-sm text-muted [overflow-wrap:anywhere]">{t('other.cannotOpen')}</p>
+        {f.kind === 'pdf' ? (
+          <div class="glass rise mx-auto my-3 w-full max-w-3xl rounded-[22px] px-3 py-4 sm:my-4 sm:px-5">
+            <PdfBody f={f} />
           </div>
-          {audio && url && <audio controls src={url} class="mt-4 w-full" />}
-          <dl class="mt-5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
-            <dt class="text-muted">{t('other.type')}</dt>
-            <dd class="[overflow-wrap:anywhere]">{f.mime}</dd>
-            <dt class="text-muted">{t('other.size')}</dt>
-            <dd class="tabular-nums">{formatBytes(f.bytes)}</dd>
-            <dt class="text-muted">{t('other.saved')}</dt>
-            <dd class="tabular-nums">{formatDateTime(f.updatedAt)}</dd>
-            <dt class="text-muted">{t('other.from')}</dt>
-            <dd>{from}</dd>
-          </dl>
-        </div>
+        ) : (
+          <div class="glass rise mx-auto my-3 w-full max-w-xl rounded-[22px] px-5 py-6 sm:my-4 sm:px-8">
+            <div class="flex items-center gap-3">
+              <Icon name={KIND_ICONS[f.kind]} class="size-10 shrink-0 text-muted" />
+              <p class="min-w-0 text-sm text-muted [overflow-wrap:anywhere]">{t('other.cannotOpen')}</p>
+            </div>
+            {audio && url && <audio controls src={url} class="mt-4 w-full" />}
+            <dl class="mt-5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
+              <dt class="text-muted">{t('other.type')}</dt>
+              <dd class="[overflow-wrap:anywhere]">{f.mime}</dd>
+              <dt class="text-muted">{t('other.size')}</dt>
+              <dd class="tabular-nums">{formatBytes(f.bytes)}</dd>
+              <dt class="text-muted">{t('other.saved')}</dt>
+              <dd class="tabular-nums">{formatDateTime(f.updatedAt)}</dd>
+              <dt class="text-muted">{t('other.from')}</dt>
+              <dd>{from}</dd>
+            </dl>
+          </div>
+        )}
       </div>
     </main>
   );

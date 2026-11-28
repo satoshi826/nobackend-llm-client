@@ -9,7 +9,7 @@ import { t } from '../messages';
 export function FilesSettings() {
   const [usage, setUsage] = useState<{ count: number; bytes: number } | null>(null);
   useEffect(() => {
-    void fileUsage(true).then(setUsage);
+    void fileUsage().then(setUsage);
   }, []);
   return (
     <div class="space-y-8">

@@ -44,9 +44,9 @@ export function PrivacyTab() {
       else showToast((err as Error).message, 'error');
     }
   };
-  const [imgUsage, setImgUsage] = useState<{ count: number; bytes: number } | null>(null);
+  const [binUsage, setBinUsage] = useState<{ count: number; bytes: number } | null>(null);
   useEffect(() => {
-    void binaryUsage().then(setImgUsage);
+    void binaryUsage().then(setBinUsage);
   }, []);
   const s = settings.value;
   useEffect(() => {
@@ -122,7 +122,7 @@ export function PrivacyTab() {
         <Row below={<StorageParts />} />
       </Group>
 
-      <Group title={t('privacy.backup')} footer={sentences(t('privacy.includeImagesOff'), s.lastBackupAt ? t('privacy.lastBackup', { date: formatDateTime(s.lastBackupAt) }) : t('privacy.noBackupYet'), t('privacy.noKeysInBackup'))}>
+      <Group title={t('privacy.backup')} footer={sentences(t('privacy.includeBinaryOff'), s.lastBackupAt ? t('privacy.lastBackup', { date: formatDateTime(s.lastBackupAt) }) : t('privacy.noBackupYet'), t('privacy.noKeysInBackup'))}>
         <ToggleRow checked={encrypt} onChange={setEncrypt} label={t('privacy.encrypt')} hint={t('privacy.encryptDesc')}>
           <Row
             below={
@@ -139,8 +139,8 @@ export function PrivacyTab() {
         <ToggleRow
           checked={s.backupIncludeImages}
           onChange={(v) => void saveSettings({ backupIncludeImages: v })}
-          label={t('privacy.includeImages')}
-          hint={sentences(t('privacy.includeImagesZip'), imgUsage && t('privacy.includeImagesNow', { count: formatNumber(imgUsage.count), size: formatBytes(imgUsage.bytes) }))}
+          label={t('privacy.includeBinary')}
+          hint={sentences(t('privacy.includeBinaryZip'), binUsage && t('privacy.includeBinaryNow', { count: formatNumber(binUsage.count), size: formatBytes(binUsage.bytes) }))}
         />
         <Row
           below={
@@ -261,12 +261,13 @@ function StorageParts() {
       </p>
     );
   const { b, used, caches } = parts;
-  const known = b.conversations.bytes + b.images.bytes + b.videos.bytes + b.files.bytes + b.other + caches;
+  const known = b.conversations.bytes + b.texts.bytes + b.images.bytes + b.videos.bytes + b.others.bytes + b.other + caches;
   const rows: [string, number][] = [
     [t('privacy.partConversations', { n: formatNumber(b.conversations.count) }), b.conversations.bytes],
+    [t('privacy.partFiles', { n: formatNumber(b.texts.count) }), b.texts.bytes],
     [t('privacy.partImages', { n: formatNumber(b.images.count) }), b.images.bytes],
     ...(b.videos.count ? [[t('privacy.partVideos', { n: formatNumber(b.videos.count) }), b.videos.bytes] as [string, number]] : []),
-    [t('privacy.partFiles', { n: formatNumber(b.files.count) }), b.files.bytes],
+    ...(b.others.count ? [[t('privacy.partOthers', { n: formatNumber(b.others.count) }), b.others.bytes] as [string, number]] : []),
     [t('privacy.partOther'), b.other],
     ...(caches ? [[t('privacy.partApp'), caches] as [string, number]] : []),
     ...(used > known ? [[t('privacy.partBrowser'), used - known] as [string, number]] : [])

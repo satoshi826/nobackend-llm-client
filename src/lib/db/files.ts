@@ -288,9 +288,9 @@ export function forgetTemporaryFiles(conversationId: string) {
   filesChanged();
 }
 
-/** How many stored files there are, and their bytes: text files (text) or the others */
-export async function fileUsage(text: boolean): Promise<{ count: number; bytes: number }> {
-  const files = (await listFiles()).filter((f) => !isTemporary(f.id) && (f.kind === 'text') === text);
+/** How many stored files there are, and their bytes: all, or text files (text) or the others */
+export async function fileUsage(text?: boolean): Promise<{ count: number; bytes: number }> {
+  const files = (await listFiles()).filter((f) => !isTemporary(f.id) && (text === undefined || (f.kind === 'text') === text));
   return { count: files.length, bytes: files.reduce((n, f) => n + f.bytes, 0) };
 }
 

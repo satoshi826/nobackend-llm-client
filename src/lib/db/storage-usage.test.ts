@@ -19,8 +19,10 @@ describe('storage breakdown', () => {
     const b = await storageBreakdown();
     expect(b.conversations.count).toBe(1);
     expect(b.conversations.bytes).toBeGreaterThan(1000);
-    expect(b.files).toMatchObject({ count: 0 });
-    expect(b.files.bytes).toBeGreaterThan(500);
+    // A row whose file is not known (no record) is counted with the other files
+    expect(b.others).toMatchObject({ count: 0 });
+    expect(b.others.bytes).toBeGreaterThan(500);
+    expect(b.texts).toEqual({ count: 0, bytes: 0 });
     expect(b.images).toEqual({ count: 0, bytes: 0 });
     expect(b.videos).toEqual({ count: 0, bytes: 0 });
   });

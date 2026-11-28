@@ -11,12 +11,14 @@ export interface StorageUse {
 export interface StorageBreakdown {
   /** Conversations and their messages (count: conversations) */
   conversations: StorageUse;
-  /** Images with their thumbnails */
+  /** Text files with their earlier versions (count: files) */
+  texts: StorageUse;
+  /** Images with their thumbnails and earlier versions */
   images: StorageUse;
   /** Videos with their thumbnails */
   videos: StorageUse;
-  /** Text files with their earlier versions (count: files) */
-  files: StorageUse;
+  /** Other files (PDFs, archives, other apps' documents) with their earlier versions */
+  others: StorageUse;
   /** Bytes of the settings, the model lists, the usage log, saved prompts and skills with their files */
   other: number;
 }
@@ -42,12 +44,12 @@ async function measure(tables: string[], counted: string): Promise<StorageUse> {
 }
 
 /**
- * Files by what they hold (text files, images, videos), with every content they keep (the one before the last change,
- * thumbnails). Kinds come from the catalog: with a passphrase a file's type is encrypted in its record
+ * Files by what they hold (text files, images, videos, others), with every content they keep (the one before the last
+ * change, thumbnails). Kinds come from the catalog: with a passphrase a file's type is encrypted in its record
  */
-async function files(): Promise<Pick<StorageBreakdown, 'files' | 'images' | 'videos'>> {
-  const out = { files: { count: 0, bytes: 0 }, images: { count: 0, bytes: 0 }, videos: { count: 0, bytes: 0 } };
-  const into = (kind: FileKind | undefined) => (kind === 'image' ? out.images : kind === 'video' ? out.videos : out.files);
+async function files(): Promise<Pick<StorageBreakdown, 'texts' | 'images' | 'videos' | 'others'>> {
+  const out = { texts: { count: 0, bytes: 0 }, images: { count: 0, bytes: 0 }, videos: { count: 0, bytes: 0 }, others: { count: 0, bytes: 0 } };
+  const into = (kind: FileKind | undefined) => (kind === 'image' ? out.images : kind === 'video' ? out.videos : kind === 'text' ? out.texts : out.others);
   await ensureCatalog();
   const kinds = new Map<string, FileKind>();
   await db().files.each((r) => {

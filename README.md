@@ -29,7 +29,7 @@ What the security design protects, and where it stops: [docs/security.md](docs/s
 - **Skills**: SKILL.md-compatible instructions, with the files in their folder (scripts, references), imported from a SKILL.md, a zip or a folder after you have looked through every file. The model loads a skill's body only when it needs it, or you can attach one with `/name`; it can then read the skill's files and run its JavaScript scripts in the sandbox (CommonJS under a Node-like shim, no network, asked before each run unless you allow it in settings), and the files a script writes are saved in the working folder if you choose to. Ask it to "turn this into a skill" and it drafts one, which is saved after you approve it.
 - **Long conversations**: compaction (manual or automatic), prompt caching, and a context-length safeguard.
 - **Usage**: cost and tokens over time, by model, provider, use and conversation, recorded only in this browser. The balance of DeepSeek, NanoGPT, OpenRouter (the key's limit left) and Venice.
-- **Data**: full-text search, backup/import (JSON, or zip with images and videos; optionally password-encrypted), storage use and its breakdown, a request for persistent storage, wipe everything. Conversations restored from a backup can be read before any key is entered; a key is asked for only when you send. One tab uses the data at a time: another tab waits until you choose to use the app there.
+- **Data**: full-text search, backup/import (JSON, or zip with files other than text; optionally password-encrypted), storage use and its breakdown, a request for persistent storage, wipe everything. Conversations restored from a backup can be read before any key is entered; a key is asked for only when you send. One tab uses the data at a time: another tab waits until you choose to use the app there.
 - **App**: a PWA that starts offline after one visit, a dark theme, a mobile layout, and an update check that tells you before a new version applies (on reload).
 - **For developers**: each reply can show the requests (JSON) sent to the provider (Settings → About → "Show the requests sent"), and Settings → About copies diagnostics for a bug report (no keys, conversation text, file names or URLs).
 
@@ -215,7 +215,7 @@ There's no storage mode to choose.
   - You can also register a passkey (fingerprint, face or the device's PIN) to unlock with, where the browser supports it; the passphrase still works. Changing or removing the passphrase removes the passkeys.
 - **Setup**: right after you save your first key, the app offers to set one (you can skip). You can also set, change or remove it under Settings → Connections and keys. Changing or removing it requires the current passphrase.
 - **If you forget it**, nothing can be recovered. The lock screen can only wipe everything so you can start over.
-- **Backups are plain JSON (zip with images and videos) unless you set a password when exporting** (on by default once a passphrase is set). Store plain backups carefully.
+- **Backups are plain JSON (zip with files other than text) unless you set a password when exporting** (on by default once a passphrase is set). Store plain backups carefully.
 
 ## API key safety
 

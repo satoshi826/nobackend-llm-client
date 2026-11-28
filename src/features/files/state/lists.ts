@@ -57,5 +57,5 @@ export async function textOf(f: FileEntry): Promise<string> {
   return text;
 }
 
-/** How many stored files there are, and their bytes: text files (text) or the others */
+/** How many stored files there are, and their bytes: all, or text files (text) or the others */
 export const fileUsage = fdb.fileUsage;

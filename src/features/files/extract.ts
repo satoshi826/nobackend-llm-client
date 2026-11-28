@@ -2,6 +2,7 @@
 // PDFs are kept as they are; their text is taken out when a model reads one or it is attached.
 import { formatNumber } from '../../lib/i18n';
 import { t } from './messages';
+import { MAX_FILE_BYTES } from '../../lib/db/files';
 
 const TEXT_EXT = new Set([
   'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'xml', 'html', 'htm', 'yaml', 'yml', 'toml', 'ini', 'log',
@@ -9,8 +10,7 @@ const TEXT_EXT = new Set([
   'sh', 'ps1', 'bat', 'sql', 'css', 'scss', 'vue', 'svelte', 'tex', 'srt', 'vtt'
 ]);
 
-/** Largest file accepted from disk */
-export const MAX_UPLOAD_BYTES = 30 * 1024 * 1024;
+
 /** Largest text kept from one upload */
 export const MAX_UPLOAD_CHARS = 2_000_000;
 
@@ -40,7 +40,7 @@ export async function pdfText(data: Blob): Promise<string> {
 
 /** A file fetched from the web as text, for reading it (a PDF's text, or a text file's) */
 export async function extractText(file: File): Promise<Extracted> {
-  if (file.size > MAX_UPLOAD_BYTES) throw new UnsupportedFileError(t('extract.tooBig', { max: formatNumber(MAX_UPLOAD_BYTES / 1024 / 1024) }));
+  if (file.size > MAX_FILE_BYTES) throw new UnsupportedFileError(t('extract.tooBig', { max: formatNumber(MAX_FILE_BYTES / 1024 / 1024) }));
   let text: string;
   if (isPdf(file)) text = await pdfText(file);
   else if (isTextLike(file)) {

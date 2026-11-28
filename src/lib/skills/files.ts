@@ -1,7 +1,7 @@
 // A skill's files: what a skill keeps beside its SKILL.md (scripts/fill.js, reference/forms.md, assets/logo.png), at
 // paths inside the skill's folder. Pure functions: cleaning a path, the limits, and whether a file is text.
 import { formatBytes, formatNumber, TranslatedError } from '../i18n';
-import { baseName, extOf, folderOf, isTextMime, textMimeFromName, pathKey } from '../paths';
+import { baseName, folderOf, pathKey } from '../paths';
 import { t } from './messages';
 
 /** One file's size, all of a skill's files together, and how many files one skill keeps */
@@ -73,46 +73,4 @@ export function freeSkillPath(path: string, taken: ReadonlySet<string>): string 
     const next = `${dir}${stem} (${n})${ext}`;
     if (!taken.has(pathKey(next))) return next;
   }
-}
-
-/** Types of text files beyond lib/paths.ts's (code a skill may hold) */
-const CODE_MIME: Record<string, string> = {
-  js: 'text/javascript',
-  mjs: 'text/javascript',
-  cjs: 'text/javascript',
-  ts: 'text/x-typescript',
-  py: 'text/x-python',
-  sh: 'text/x-shellscript',
-  css: 'text/css',
-  svg: 'image/svg+xml'
-};
-
-const BINARY_MIME: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  avif: 'image/avif',
-  pdf: 'application/pdf',
-  zip: 'application/zip'
-};
-
-export { isTextMime };
-
-/** A file's type: a text type when its bytes are UTF-8 with no NUL, else one by its extension (application/octet-stream when unknown) */
-export async function skillFileMime(path: string, data: Blob): Promise<string> {
-  const ext = extOf(path);
-  const bytes = new Uint8Array(await data.arrayBuffer());
-  let text = !bytes.includes(0);
-  if (text) {
-    try {
-      new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    } catch {
-      text = false;
-    }
-  }
-  if (!text) return BINARY_MIME[ext] ?? 'application/octet-stream';
-  const mime = CODE_MIME[ext] ?? textMimeFromName(path);
-  return isTextMime(mime) ? mime : 'text/plain';
 }

@@ -4,7 +4,8 @@
 import { createPortal } from 'preact/compat';
 import { useEffect, useState } from 'preact/hooks';
 import { Badge, Button, Chevron, Collapse, Icon, Modal, Spinner } from '../../../components/ui';
-import { isTextMime, SKILL_MD } from '../../../lib/skills/files';
+import { SKILL_MD } from '../../../lib/skills/files';
+import { isTextMime } from '../../../lib/paths';
 import type { SkillPackage } from '../../../lib/skills/package';
 import { formatBytes } from '../../../lib/i18n';
 import { reviewImport, type ImportReview as Review } from '../state';

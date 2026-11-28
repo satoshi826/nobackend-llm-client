@@ -1,12 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setLang } from '../i18n';
-import { cleanSkillPath, freeSkillPath, isTextMime, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, skillFileMime, skillFilesProblem } from './files';
+import { cleanSkillPath, freeSkillPath, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, skillFilesProblem } from './files';
 
 // Messages are matched in English
 beforeAll(() => setLang('en'));
 afterAll(() => setLang('ja'));
 
-const blob = (s: string | Uint8Array) => new Blob([s as BlobPart]);
 
 describe('paths inside a skill', () => {
   it('cleans separators, NFC, empty and dot parts', () => {
@@ -40,13 +39,4 @@ describe('paths inside a skill', () => {
     expect(skillFilesProblem(Array.from({ length: MAX_SKILL_FILES + 1 }, (_, i) => f(`${i}.md`)))).toMatch(/Too many/);
   });
 
-  it('tells text from binary by the bytes, and types text by its extension', async () => {
-    expect(await skillFileMime('scripts/fill.js', blob('console.log(1)'))).toBe('text/javascript');
-    expect(await skillFileMime('reference/a.md', blob('# A'))).toBe('text/markdown');
-    expect(await skillFileMime('LICENSE', blob('MIT'))).toBe('text/plain');
-    expect(await skillFileMime('notes.pdf', blob('plain words'))).toBe('text/plain');
-    expect(await skillFileMime('assets/logo.png', blob(new Uint8Array([0x89, 0x50, 0, 1])))).toBe('image/png');
-    expect(await skillFileMime('data.md', blob(new Uint8Array([0xff, 0xfe, 0x41])))).toBe('application/octet-stream');
-    expect(isTextMime('image/svg+xml') && isTextMime('application/json') && !isTextMime('image/png')).toBe(true);
-  });
 });

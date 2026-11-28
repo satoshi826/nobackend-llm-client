@@ -3,9 +3,9 @@
 // creates or fixes one. They run entirely in the browser; nothing is sent out
 import type { Skill } from '../../lib/db/schema';
 import { skillBlock, validateSkill, type SkillDraft } from '../../lib/skills/skill';
-import { cleanSkillPath, isTextMime, type SkillFile } from '../../lib/skills/files';
-import { cleanFileName, extOf, pathKey } from '../../lib/paths';
-import { MAX_FILE_CHARS } from '../../lib/db/files';
+import { cleanSkillPath, type SkillFile } from '../../lib/skills/files';
+import { cleanFileName, extOf, fileMime, isTextMime, pathKey } from '../../lib/paths';
+import { MAX_FILE_BYTES, MAX_FILE_CHARS } from '../../lib/db/files';
 import { RUN_TIMEOUT_MS, stoppedText, type ScriptJob, type ScriptResult, type Stopped } from '../../lib/sandbox/client';
 import type { Tool } from '../../lib/tools/types';
 import { READ_CHUNK, READ_LINES, readLines } from '../../lib/tools/lines';
@@ -147,7 +147,7 @@ export interface ScriptOutputFile {
   /** Its path in the working folder */
   path: string;
   bytes: number;
-  /** A file of the working folder has this path: saving gives it this text */
+  /** A file of the working folder has this path: saving gives it this content */
   replaces: boolean;
 }
 
@@ -170,8 +170,8 @@ export interface ScriptDetails extends Partial<ScriptPrinted> {
 }
 
 export interface ScriptDeps extends SkillFilesDeps {
-  /** A file of the conversation by path or id: its path as the model sees it, and its text (undefined: no such file) */
-  input(ref: string): Promise<{ name: string; text: string } | undefined>;
+  /** A file of the conversation by path or id: its path as the model sees it, and its text or bytes (undefined: no such file) */
+  input(ref: string): Promise<{ name: string; data: string | Blob } | undefined>;
   /** The libraries these sources require (lib/sandbox/libraries.ts), and the names of all there are */
   libraries(sources: string[]): Promise<Record<string, string>>;
   libraryNames: string[];
@@ -181,10 +181,10 @@ export interface ScriptDeps extends SkillFilesDeps {
   /** Ask the user, on the call's card, which files to save: the paths chosen, or null (declined, or stopped) */
   ask(toolCallId: string, files: ScriptOutputFile[], printed: ScriptPrinted, signal: AbortSignal): Promise<string[] | null>;
   /**
-   * Save text files in the working folder (named `folder` when this makes it): each one's path and whether it replaced
-   * a file, or why it was not saved
+   * Save files in the working folder (named `folder` when this makes it), a text or bytes of a type: each one's path
+   * and whether it replaced a file, or why it was not saved
    */
-  save(files: { path: string; text: string }[], folder: string): Promise<({ path: string; replaced: boolean } | { path: string; error: string })[]>;
+  save(files: ({ path: string; text: string } | { path: string; data: Blob; mime: string })[], folder: string): Promise<({ path: string; replaced: boolean } | { path: string; error: string })[]>;
 }
 
 /** Text cut to `max` characters, keeping its start (or end), with a note on how much there was */
@@ -251,7 +251,7 @@ export function makeRunSkillScriptTool(deps: ScriptDeps): Tool<{ skill: string; 
       for (const ref of i.file_ids) {
         const f = await deps.input(ref);
         if (!f) throw new TranslatedError(() => t('script.noInput', { ref }));
-        files[`${WORK}/${f.name}`] = f.text;
+        files[`${WORK}/${f.name}`] = typeof f.data === 'string' ? f.data : new Uint8Array(await f.data.arrayBuffer());
       }
       const job: ScriptJob = { main: `${SKILL_ROOT}/${main.path}`, args: i.args, cwd: WORK, files, readOnly: [SKILL_ROOT], libraries: await deps.libraries(sources), libraryNames: deps.libraryNames };
       const r = await deps.run(job, ctx.signal);
@@ -269,14 +269,25 @@ export function makeRunSkillScriptTool(deps: ScriptDeps): Tool<{ skill: string; 
 
       const out = [`Ran ${main.path} of the skill "${s.name}": exit code ${r.code}.`, ...output];
       const details: ScriptDetails = { ...printed };
-      // What it wrote under the working directory, as working-folder files: text only, within a file's limit
-      const wrote = Object.entries(r.written)
-        .filter(([p]) => p.startsWith(`${WORK}/`))
-        .map(([p, v]) => ({ path: cleanFileName(p.slice(WORK.length + 1), 'txt'), text: asText(v), bytes: typeof v === 'string' ? new TextEncoder().encode(v).length : v.length }));
+      // What it wrote under the working directory, as working-folder files: a text, or bytes of the type its name and
+      // bytes say, within a file's limit
+      const wrote = await Promise.all(
+        Object.entries(r.written)
+          .filter(([p]) => p.startsWith(`${WORK}/`))
+          .map(async ([p, v]) => {
+            const path = cleanFileName(p.slice(WORK.length + 1), 'txt');
+            const bytes = typeof v === 'string' ? new TextEncoder().encode(v) : v;
+            const text = asText(v);
+            const blob = new Blob([bytes as Uint8Array<ArrayBuffer>]);
+            const mime = await fileMime(path, blob);
+            return { path, bytes: bytes.length, ...(text !== null && isTextMime(mime) ? { text } : { data: blob.slice(0, blob.size, mime), mime }) };
+          })
+      );
       if (!wrote.length) out.push(`It wrote no files in ${WORK}.`);
       else {
-        const offered = wrote.flatMap((f) => (f.text !== null && f.text.length <= MAX_FILE_CHARS ? [{ ...f, text: f.text }] : [])).slice(0, MAX_SAVED);
-        const why = (f: (typeof wrote)[number]) => (f.text === null ? 'binary: the working folder keeps text files' : f.text.length > MAX_FILE_CHARS ? 'too large for a file' : `more than ${MAX_SAVED} files`);
+        const fits = (f: (typeof wrote)[number]) => ('text' in f ? f.text!.length <= MAX_FILE_CHARS : f.bytes <= MAX_FILE_BYTES);
+        const offered = wrote.filter(fits).slice(0, MAX_SAVED);
+        const why = (f: (typeof wrote)[number]) => (fits(f) ? `more than ${MAX_SAVED} files` : 'too large for a file');
         const left = wrote.filter((f) => !offered.some((o) => o.path === f.path));
         out.push(`It wrote ${wrote.length === 1 ? '1 file' : `${wrote.length} files`} in ${WORK}: ${wrote.map((f) => `${f.path} (${f.bytes} bytes)`).join(', ')}.`);
         if (left.length) out.push(`Not offered for saving: ${left.map((f) => `${f.path} (${why(f)})`).join(', ')}.`);
@@ -287,9 +298,12 @@ export function makeRunSkillScriptTool(deps: ScriptDeps): Tool<{ skill: string; 
             details.declined = true;
             out.push('The user chose not to save them in the working folder.');
           } else {
-            const saved = await deps.save(offered.filter((f) => chosen.includes(f.path)).map(({ path, text }) => ({ path, text })), s.name);
+            const saved = await deps.save(
+              offered.filter((f) => chosen.includes(f.path)).map((f) => ('text' in f ? { path: f.path, text: f.text! } : { path: f.path, data: f.data!, mime: f.mime! })),
+              s.name
+            );
             details.saved = saved.flatMap((x) => ('error' in x ? [] : [x.path]));
-            const ok = saved.flatMap((x) => ('error' in x ? [] : [`${JSON.stringify(x.path)} (${x.replaced ? 'replaced its text' : 'new'})`]));
+            const ok = saved.flatMap((x) => ('error' in x ? [] : [`${JSON.stringify(x.path)} (${x.replaced ? 'replaced it' : 'new'})`]));
             const failed = saved.flatMap((x) => ('error' in x ? [`${JSON.stringify(x.path)}: ${x.error}`] : []));
             const unchosen = offered.filter((f) => !chosen.includes(f.path)).map((f) => JSON.stringify(f.path));
             if (ok.length) out.push(`Saved in the working folder: ${ok.join(', ')}.`);

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createFile, getFile, listFiles, newFile, readText, storeBytes, type NewBytes } from '../../lib/db/files';
+import { createFile, getFile, listFiles, newFile, readBytes, readText, storeBytes, type NewBytes } from '../../lib/db/files';
 import { resetCatalog } from '../../lib/db/catalog';
 import { folderNameFor } from '../../lib/paths';
 import { moveIntoWorkDirs, renumberTakenPaths } from '../../lib/db/paths';
@@ -10,7 +10,7 @@ import { conversations } from '../../state/conversations';
 import { contributedTools } from '../../state/tool-registry';
 import { checkArguments } from '../../lib/tools/check';
 import type { ModelInfo } from '../../lib/providers/types';
-import { moveItems, planRemoval, refreshFiles, siteOf, siteSignature, workDirOf, writeAsPage } from './state';
+import { moveItems, planRemoval, refreshFiles, saveInWorkDir, siteOf, siteSignature, workDirOf, writeAsPage } from './state';
 import { pageApi } from './state/page-api';
 import { setText } from '../../lib/db/files';
 
@@ -205,6 +205,26 @@ describe('sites', () => {
     expect(siteOf('p/notes/memo.html', paths)).toBe('p/notes/');
     // The top is never a site, even with an index.html there
     expect(siteOf('counter.html', paths)).toBe('');
+  });
+});
+
+describe('saving what other tools made', () => {
+  it('saves a text or bytes; bytes replace bytes of the same type (the ones before kept), and nothing replaces another kind', async () => {
+    const c = conv('c');
+    await putConversation(c);
+    conversations.value = [c];
+    const png = (b: number) => new Blob([new Uint8Array([137, 80, 78, 71, b])], { type: 'image/png' });
+    expect(await saveInWorkDir(c, [{ path: 'out.txt', text: 'hi' }, { path: 'badge.png', data: png(1), mime: 'image/png' }], 'made')).toEqual([
+      { path: 'out.txt', replaced: false },
+      { path: 'badge.png', replaced: false }
+    ]);
+    expect(await saveInWorkDir(c, [{ path: 'badge.png', data: png(2), mime: 'image/png' }])).toEqual([{ path: 'badge.png', replaced: true }]);
+    const badge = (await listFiles()).find((f) => f.path === 'made/badge.png')!;
+    expect(badge).toMatchObject({ kind: 'image', bytes: 5, previous: { by: 'model' } });
+    expect([...new Uint8Array(await (await readBytes(badge.id, 'previous'))!.arrayBuffer())].at(-1)).toBe(1);
+    const refused = await saveInWorkDir(c, [{ path: 'badge.png', text: 'x' }, { path: 'out.txt', data: png(3), mime: 'image/png' }, { path: 'badge.png', data: png(4), mime: 'image/webp' }]);
+    expect(refused.map((r) => 'error' in r)).toEqual([true, true, true]);
+    expect(await readText((await listFiles()).find((f) => f.path === 'made/out.txt')!.id)).toBe('hi');
   });
 });
 

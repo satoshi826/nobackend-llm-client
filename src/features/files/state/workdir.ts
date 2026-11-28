@@ -79,15 +79,40 @@ async function writeInWorkDir(conv: Conversation, path: string, text: string, fo
 }
 
 /**
- * Text files another feature's tool made, saved in the conversation's working folder as write_file saves them (the
- * user agreed; `folder` names the folder when this makes it): for each, whether it replaced a file's text, or why it
- * was not saved (an image or a folder at its path)
+ * Write a file that is not text at `path` (relative to the working folder, made when there is none, named `folder`):
+ * new, or the new bytes of a file of the same kind there (the ones before stay for undo). Throws when a text file or
+ * a folder has the path
  */
-export async function saveInWorkDir(conv: Conversation, files: { path: string; text: string }[], folder?: string): Promise<({ path: string; replaced: boolean } | { path: string; error: string })[]> {
+async function writeBytesInWorkDir(conv: Conversation, path: string, data: Blob, mime: string, folder?: string): Promise<{ file: FileEntry; replaced: boolean }> {
+  const d = await ensureWorkDir(conv.id, path, folder);
+  return withTakenPaths(async (space) => {
+    const full = d + path;
+    const at = atPath(full);
+    // A file stays what it is: bytes are not written over a text, and a file keeps its type
+    if (at && (at.kind === 'text' || at.mime !== mime)) throw new TranslatedError(() => t('tool.otherKind', { name: path, mime: at.mime }));
+    if (at) return { file: await fdb.setBytes(at.id, data, 'model'), replaced: true };
+    if (!pathFree(full, space)) throw new TranslatedError(() => t('tool.pathTaken', { name: path }));
+    const now = Date.now();
+    const rec = { id: newId(), path: full, mime, origin: { kind: 'made' as const }, conversationId: conv.id, createdAt: now, updatedAt: now, bytes: data.size, current: { at: now, by: 'model' as const } };
+    return { file: await fdb.createBytes(rec, data, !!conv.temporary), replaced: false };
+  });
+}
+
+/**
+ * Files another feature's tool made, saved in the conversation's working folder as write_file saves a text (the user
+ * agreed; `folder` names the folder when this makes it): a text, or bytes of a type. For each, whether it replaced a
+ * file, or why it was not saved (a file of the other kind or another type, or a folder, at its path)
+ */
+export async function saveInWorkDir(
+  conv: Conversation,
+  files: ({ path: string; text: string } | { path: string; data: Blob; mime: string })[],
+  folder?: string
+): Promise<({ path: string; replaced: boolean } | { path: string; error: string })[]> {
   const out: ({ path: string; replaced: boolean } | { path: string; error: string })[] = [];
   for (const f of files) {
     try {
-      out.push({ path: f.path, replaced: (await writeInWorkDir(conv, f.path, f.text, folder)).replaced });
+      const r = 'text' in f ? await writeInWorkDir(conv, f.path, f.text, folder) : await writeBytesInWorkDir(conv, f.path, f.data, f.mime, folder);
+      out.push({ path: f.path, replaced: r.replaced });
     } catch (e) {
       out.push({ path: f.path, error: e instanceof TranslatedError ? e.english : String(e) });
     }
@@ -100,7 +125,7 @@ export async function filesInWorkDir(conv: Conversation, paths: string[]): Promi
   const dir = workDirOf(conv.id);
   if (!dir) return new Set();
   await fdb.listFiles();
-  return new Set(paths.filter((p) => atPath(dir + p)?.kind === 'text'));
+  return new Set(paths.filter((p) => !!atPath(dir + p)));
 }
 
 /** Files attached to the conversation's messages: the model may read them, wherever they are */
@@ -143,10 +168,14 @@ async function movableFile(convId: string, ref: string): Promise<FileEntry | und
 const showsMadeFiles = (msgs: MessageRecord[]) =>
   msgs.some((m) => m.parts.some((p) => p.type === 'file' || (p.type === 'tool' && !!(p.uiDetails as { fileIds?: string[] } | undefined)?.fileIds?.length)));
 
-/** A file this conversation's model may read (in its working folder, or attached): its path and text, for other features' tools */
-export async function conversationFile(conv: Conversation, history: MessageRecord[], ref: string): Promise<{ name: string; text: string } | undefined> {
+/**
+ * A file this conversation's model may reach (in its working folder, or attached), for other features' tools: its path
+ * as the model sees it, and its text, or the bytes of a file that is not text
+ */
+export async function conversationFile(conv: Conversation, history: MessageRecord[], ref: string): Promise<{ name: string; data: string | Blob } | undefined> {
   const f = await readableFile(conv.id, history, ref);
-  return f?.kind === 'text' ? { name: relativeTo(workDirOf(conv.id), f.path), text: await fdb.readText(f.id) } : undefined;
+  const data = f && (f.kind === 'text' ? await fdb.readText(f.id) : await fdb.readBytes(f.id));
+  return f && data !== null && data !== undefined ? { name: relativeTo(workDirOf(conv.id), f.path), data } : undefined;
 }
 
 /** A path as the model sees it: relative to the working folder (whole when outside it) */

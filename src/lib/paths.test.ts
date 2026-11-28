@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanFileName, cleanFolderName, freeFolder, freePath, isInside, pathFree, pathKey, spaceOf } from './paths';
+import { cleanFileName, cleanFolderName, fileMime, freeFolder, freePath, isInside, isTextMime, pathFree, pathKey, spaceOf } from './paths';
 
 const owners = [
   { id: '1', path: 'Todo/index.html' },
@@ -44,5 +44,21 @@ describe('paths', () => {
   it('numbers the folder when one of a path\'s folders is a file, instead of trying names forever', () => {
     expect(freePath('notes.md/y.md', taken)).toBe('notes.md (2)/y.md');
     expect(freePath('notes.md/sub/y.md', taken)).toBe('notes.md (2)/sub/y.md');
+  });
+});
+
+describe('a file\'s type where it comes in', () => {
+  const blob = (x: string | Uint8Array<ArrayBuffer>) => new Blob([x]);
+  it('takes the type it came with, else its extension\'s, else its bytes; a text type only for text', async () => {
+    expect(await fileMime('scripts/fill.js', blob('console.log(1)'))).toBe('text/javascript');
+    expect(await fileMime('reference/a.md', blob('# A'))).toBe('text/markdown');
+    expect(await fileMime('LICENSE', blob('MIT'))).toBe('text/plain');
+    expect(await fileMime('notes.pdf', blob('%PDF-1.4'))).toBe('application/pdf');
+    expect(await fileMime('assets/logo.png', blob(new Uint8Array([0x89, 0x50, 0, 1])))).toBe('image/png');
+    expect(await fileMime('data.md', blob(new Uint8Array([0xff, 0xfe, 0x41])))).toBe('application/octet-stream');
+    expect(await fileMime('blob', blob(new Uint8Array([0, 1, 2])))).toBe('application/octet-stream');
+    expect(await fileMime('photo', blob(new Uint8Array([0, 1])), 'image/jpeg; charset=x')).toBe('image/jpeg');
+    expect(await fileMime('a.svg', blob('<svg/>'), 'image/svg+xml')).toBe('image/svg+xml');
+    expect(isTextMime('image/svg+xml') && isTextMime('application/json') && !isTextMime('image/png')).toBe(true);
   });
 });

@@ -5,7 +5,8 @@ import { formatBytes, formatNumber, TranslatedError } from '../i18n';
 import { baseName, extOf, folderOf } from '../paths';
 import { listZip, ZipError } from '../zip';
 import { parseSkillMd, validateSkill, type SkillDraft } from './skill';
-import { cleanSkillPath, MAX_SKILL_BYTES, MAX_SKILL_FILES, MAX_SKILL_FILE_BYTES, skillFileMime, skillFilesProblem, type SkillFile } from './files';
+import { cleanSkillPath, MAX_SKILL_BYTES, MAX_SKILL_FILES, MAX_SKILL_FILE_BYTES, skillFilesProblem, type SkillFile } from './files';
+import { fileMime } from '../paths';
 import { t } from './messages';
 
 /** Largest SKILL.md read */
@@ -115,7 +116,7 @@ async function packageOf(md: Blob, list: { path: string; entry: Entry }[]): Prom
   const files: PackageFile[] = [];
   for (const { path, entry } of list) {
     const data = await entry.open();
-    files.push({ path, mime: await skillFileMime(path, data), bytes: data.size, data });
+    files.push({ path, mime: await fileMime(path, data), bytes: data.size, data });
   }
   files.sort((a, b) => a.path.localeCompare(b.path));
   const problem = skillFilesProblem(files);

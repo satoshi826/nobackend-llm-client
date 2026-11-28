@@ -5,7 +5,8 @@ import { createPortal, memo } from 'preact/compat';
 import { askConfirm } from '../../../components/ConfirmDialog';
 import { Button, Icon, IconButton, Modal, TextArea, TextField, cx, useInPlace } from '../../../components/ui';
 import { showToast } from '../../../state/ui';
-import { cleanSkillPath, freeSkillPath, isTextMime, MAX_SKILL_FILE_BYTES, skillFileMime, skillFilesProblem } from '../../../lib/skills/files';
+import { cleanSkillPath, freeSkillPath, MAX_SKILL_FILE_BYTES, skillFilesProblem } from '../../../lib/skills/files';
+import { fileMime, isTextMime } from '../../../lib/paths';
 import type { ImportSource } from '../../../lib/skills/package';
 import { pathKey } from '../../../lib/paths';
 import { formatBytes } from '../../../lib/i18n';
@@ -157,7 +158,7 @@ export function SkillFiles({ files, onChange }: { files: DraftFile[]; onChange(f
         if (s.file.size > MAX_SKILL_FILE_BYTES) throw new Error(t('files.tooBig', { max: formatBytes(MAX_SKILL_FILE_BYTES) }));
         const path = freeSkillPath(cleanSkillPath(into + s.path), taken);
         taken.add(pathKey(path));
-        next.push({ path, mime: await skillFileMime(path, s.file), bytes: s.file.size, data: s.file });
+        next.push({ path, mime: await fileMime(path, s.file, s.file.type), bytes: s.file.size, data: s.file });
       } catch (e) {
         errors.push(t('files.addError', { name: s.path, error: (e as Error).message }));
       }

@@ -967,7 +967,7 @@ const skillFiles: Flow = {
 
 const skillScripts: Flow = {
   name: 'skill-scripts',
-  label: "import a skill zip with a script that reads its skill's data and writes a file → a chat loads the skill and runs the script (approved) → what it printed is shown → saving the file it wrote is asked, and it is saved in the working folder → a script that prints, writes and never ends is always allowed → stopped after 10 s, what it printed is shown, nothing is offered for saving, and the setting shows Always allow",
+  label: "import a skill zip with a script that reads its skill's data and writes a text and a png → a chat loads the skill and runs the script (approved) → what it printed is shown → saving the files it wrote is asked, and both are saved in the working folder (the png listed with the images) → a script that prints, writes and never ends is always allowed → stopped after 10 s, what it printed is shown, nothing is offered for saving, and the setting shows Always allow",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -977,7 +977,8 @@ const skillScripts: Flow = {
     const zipFile = deflatedZip({
       'greeter/SKILL.md': '---\nname: greeter\ndescription: Greets someone with a line from its data.\n---\nRun scripts/hello.js with the name to greet.\n',
       'greeter/scripts/hello.js':
-        "const fs = require('fs');\nconst path = require('path');\nconst data = JSON.parse(fs.readFileSync(path.join(__dirname, '../reference/data.json'), 'utf8'));\nconsole.log('Hello, ' + process.argv[2] + '! ' + data.greeting);\nfs.writeFileSync('out.txt', 'Greeted ' + process.argv[2] + '\\n');\n",
+        "const fs = require('fs');\nconst path = require('path');\nconst data = JSON.parse(fs.readFileSync(path.join(__dirname, '../reference/data.json'), 'utf8'));\nconsole.log('Hello, ' + process.argv[2] + '! ' + data.greeting);\nfs.writeFileSync('out.txt', 'Greeted ' + process.argv[2] + '\\n');\n" +
+        `fs.writeFileSync('badge.png', new Uint8Array([${[...samplePng()].join(',')}]));\n`,
       'greeter/scripts/loop.js': "console.log('Counting up');\nrequire('fs').writeFileSync('half.txt', 'half done');\nlet i = 0;\nwhile (true) i++;\n",
       'greeter/reference/data.json': '{"greeting": "Nice to meet you."}'
     });
@@ -1002,10 +1003,17 @@ const skillScripts: Flow = {
     await page.getByText('Hello, world! Nice to meet you.').first().waitFor();
     await a11y('skill script save');
     await shot('skill script save');
+    await save.getByText('badge.png').waitFor();
     await save.getByRole('button', { name: 'Save', exact: true }).click();
-    await page.locator('[data-message-id]').last().getByText('Saved in the working folder: "out.txt" (new).').waitFor();
+    await page.locator('[data-message-id]').last().getByText('Saved in the working folder: "out.txt" (new), "badge.png" (new).').waitFor();
     await settled(page);
     await shot('skill script saved');
+    // The png is kept as an image of the working folder
+    await page.getByRole('tab', { name: 'Files' }).click();
+    await page.getByRole('button', { name: /^Images & videos/ }).click();
+    await page.getByRole('main').getByText('badge.png').waitFor();
+    await page.getByRole('button', { name: /^All files/ }).click();
+    await page.getByRole('tab', { name: 'Chats' }).click();
 
     // A script that never ends, allowed always: stopped by the time limit, with what it printed until then; what it
     // wrote is not offered
@@ -1024,8 +1032,8 @@ const skillScripts: Flow = {
     if (allowed !== 'allow') throw new Error(`The skill script setting is ${allowed}, not allow`);
     await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
     await page.getByRole('tab', { name: 'Files' }).click();
-    await page.getByRole('main').getByText('greeter', { exact: true }).dblclick();
-    await page.getByRole('main').getByText('out.txt').dblclick();
+    await page.getByRole('main').getByText('greeter', { exact: true }).click();
+    await page.getByRole('main').getByText('out.txt').click();
     await page.getByText('Greeted world').waitFor();
   }
 };

@@ -11,7 +11,13 @@ import { t } from './messages';
 registerToolProvider({
   id: 'sandbox',
   label: () => t('tabLabel'),
-  tools: ({ conv, history }) => [makeRunJavaScriptTool((id) => conversationFile(conv, history, id))]
+  // The code reads files as text: one that is not text is not found for it
+  tools: ({ conv, history }) => [
+    makeRunJavaScriptTool(async (id) => {
+      const f = await conversationFile(conv, history, id);
+      return f && typeof f.data === 'string' ? { name: f.name, text: f.data } : undefined;
+    })
+  ]
 });
 // Its own tab: the sandbox serves both chat (code blocks, the tool) and files (HTML / SVG previews)
 registerSettingsTab({ id: 'sandbox', label: () => t('tabLabel'), icon: 'code', Component: lazyComponent(() => import('./Settings').then((m) => m.SandboxSettings)) });

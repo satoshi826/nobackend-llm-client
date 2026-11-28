@@ -92,12 +92,12 @@ if (process.argv[3] === 'fail') { console.error('failing on purpose'); process.e
     'assets/logo.png': new Blob([new Uint8Array([137, 80])], { type: 'image/png' })
   };
   const asked: { id: string; files: ScriptOutputFile[] }[] = [];
-  const saved: { path: string; text: string }[][] = [];
+  const saved: Parameters<ScriptDeps['save']>[0][] = [];
   const deps = (answer: string[] | null, over: Partial<ScriptDeps> = {}): ScriptDeps => ({
     skills: [{ id: 's1', name: 'greeter' }],
     files: async () => Object.entries(skillFiles).map(([path, v]) => file(path, typeof v === 'string' ? (path.endsWith('.js') ? 'text/javascript' : 'application/json') : 'image/png', 1)),
     read: async (_id, path) => skillFiles[path],
-    input: async (ref) => (ref === 'notes.md' ? { name: 'notes.md', text: 'my notes' } : undefined),
+    input: async (ref) => (ref === 'notes.md' ? { name: 'notes.md', data: 'my notes' } : undefined),
     libraries: async () => ({}),
     libraryNames: [],
     run: (job) => nodeScript(job, compile),
@@ -125,11 +125,12 @@ if (process.argv[3] === 'fail') { console.error('failing on purpose'); process.e
         'Ran scripts/hello.js of the skill "greeter": exit code 0.',
         'stdout:\nHello, world! from the skill / my notes\n',
         'It wrote 3 files in /work: out.txt (16 bytes), notes.md (15 bytes), logo.bin (3 bytes).',
-        'Not offered for saving: logo.bin (binary: the working folder keeps text files).',
-        'Saved in the working folder: "out.txt" (new), "notes.md" (replaced its text).'
+        'Saved in the working folder: "out.txt" (new), "notes.md" (replaced it).',
+        'The user chose not to save: "logo.bin".'
       ].join('\n')
     );
-    expect(asked).toEqual([{ id: 'call-1', files: [{ path: 'out.txt', bytes: 16, replaces: false }, { path: 'notes.md', bytes: 15, replaces: true }] }]);
+    // Bytes are offered too: the working folder keeps any type
+    expect(asked).toEqual([{ id: 'call-1', files: [{ path: 'out.txt', bytes: 16, replaces: false }, { path: 'notes.md', bytes: 15, replaces: true }, { path: 'logo.bin', bytes: 3, replaces: false }] }]);
     expect(saved).toEqual([[{ path: 'out.txt', text: 'made by hello.js' }, { path: 'notes.md', text: 'my notes (seen)' }]]);
     expect(r.details).toMatchObject({ code: 0, stdout: 'Hello, world! from the skill / my notes\n', saved: ['out.txt', 'notes.md'] });
   });
@@ -140,8 +141,13 @@ if (process.argv[3] === 'fail') { console.error('failing on purpose'); process.e
     expect(declined.content).toContain('The user chose not to save them in the working folder.');
     expect(declined.details).toMatchObject({ declined: true });
     const some = await run(deps(['out.txt']), { skill: 'greeter', path: 'scripts/hello.js', args: ['a'] });
-    expect(some.content).toContain('Saved in the working folder: "out.txt" (new).\nThe user chose not to save: "notes.md".');
+    expect(some.content).toContain('Saved in the working folder: "out.txt" (new).\nThe user chose not to save: "notes.md", "logo.bin".');
     expect(saved).toEqual([[{ path: 'out.txt', text: 'made by hello.js' }]]);
+    // Bytes go as they are, typed by their name and bytes
+    saved.length = 0;
+    await run(deps(['logo.bin']), { skill: 'greeter', path: 'scripts/hello.js', args: ['a'] });
+    const [bin] = saved[0] as { path: string; data: Blob; mime: string }[];
+    expect([bin.path, bin.mime, [...new Uint8Array(await bin.data.arrayBuffer())]]).toEqual(['logo.bin', 'application/octet-stream', [0, 159, 146]]);
   });
 
   it('gives a failing script\'s exit code and stderr as an error', async () => {

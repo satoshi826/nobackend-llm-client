@@ -10,7 +10,6 @@ import { showToast } from '../../../state/ui';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
 import { textOf } from './lists';
-import { MAX_UPLOAD_BYTES } from '../extract';
 
 /** Characters of an attached file put directly into the message; the rest is read with read_file */
 export const ATTACH_INLINE_CHARS = 60_000;
@@ -52,7 +51,7 @@ export interface Into {
  */
 export async function importFile(file: File, id: string, into: Into): Promise<FileEntry | null> {
   try {
-    if (file.size > MAX_UPLOAD_BYTES) throw new Error(t('extract.tooBig', { max: formatNumber(MAX_UPLOAD_BYTES / 1024 / 1024) }));
+    if (file.size > fdb.MAX_FILE_BYTES) throw new Error(t('extract.tooBig', { max: formatNumber(fdb.MAX_FILE_BYTES / 1024 / 1024) }));
     const mime = await fileMime(file.name, file, file.type);
     const base = { origin: into.origin, conversationId: into.conversationId };
     if (!isTextMime(mime)) return await fdb.storeBytes({ id, mime, ...base, folder: into.folder, name: file.name }, file, !!into.temporary);

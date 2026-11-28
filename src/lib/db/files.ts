@@ -15,6 +15,8 @@ import { isStoredAs, openStored, storedBytes } from './bytes';
 
 /** Upper bound for one file's text */
 export const MAX_FILE_CHARS = 2_000_000;
+/** Upper bound for one file's bytes, as it comes in (from the device, or written by a script) */
+export const MAX_FILE_BYTES = 30 * 1024 * 1024;
 
 type Which = 'current' | 'previous' | 'thumb';
 const dataId = (id: string, which: Which) => `${id}:${which}`;
@@ -238,6 +240,29 @@ export async function setText(id: string, text: string, by: SavedBy, keepPreviou
   const contents: Partial<Record<Which, string>> = { current: text };
   if (!keepPrevious) contents.previous = await readText(id);
   return asText(await write(next, contents, isTemporary(id)));
+}
+
+/** Save a new file of bytes at the path its record names (the caller checked it is free) */
+export async function createBytes(f: FileRecord, data: Blob, temporary = false): Promise<FileEntry> {
+  await ensureCatalog();
+  const thumb = f.mime.startsWith('image/') ? await makeThumb(data) : null;
+  return write(f, { current: data, ...(thumb ? { thumb } : {}) }, temporary);
+}
+
+/**
+ * Save new bytes as a file's current content (a file that is not text, whose type stays); the bytes it replaces
+ * become the previous ones, and its thumbnail is made again
+ */
+export async function setBytes(id: string, data: Blob, by: SavedBy): Promise<FileEntry> {
+  await ensureCatalog();
+  const f = catalogFile(id);
+  if (!f) throw new Error(`No file ${id}`);
+  if (f.kind === 'text') throw new Error(`${f.path} is a text file`);
+  const now = Date.now();
+  const before = await readBytes(id);
+  const thumb = f.kind === 'image' ? await makeThumb(data) : null;
+  const next: FileEntry = { ...f, bytes: data.size, updatedAt: now, current: { at: now, by }, previous: f.current };
+  return write(next, { current: data, ...(before ? { previous: before } : {}), ...(thumb ? { thumb } : {}) }, isTemporary(id));
 }
 
 function forget(id: string) {

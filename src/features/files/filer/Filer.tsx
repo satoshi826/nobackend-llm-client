@@ -42,7 +42,7 @@ import {
 } from '../state';
 import { ActionMenu, Crumb, SubBar, type MenuAction } from '../components/common';
 import { formatList, formatNumber } from '../../../lib/i18n';
-import { convTitle, useFilerItems, viewLabel, VIEW_ICONS } from './use-items';
+import { convTitle, KIND_ICONS, useFilerItems, viewLabel, VIEW_ICONS } from './use-items';
 import { Card, folderKey, FolderTile, ListView, useDropTarget, type EntryApi } from './entries';
 import { MoveDialog, RenameDialog } from './dialogs';
 import { SortMenu } from './SortMenu';
@@ -138,7 +138,8 @@ export function Filer() {
   const folderOfKey = (k: string) => (k.startsWith('d:') ? { path: k.slice(2), name: baseName(k.slice(2, -1)) } : undefined);
   const itemOfKey = (k: string) => list.find((i) => i.key === k);
   const selected = list.filter((i) => picked.has(i.key));
-  const selectedFiles = selected.filter((i): i is Extract<FilerItem, { type: 'file' }> => i.type === 'file');
+  // What can go with a message: text files and PDFs
+  const selectedFiles = selected.filter((i) => i.kind === 'text' || i.kind === 'pdf');
   const toggleKey = (key: string, range: boolean) => {
     const i = keys.indexOf(key);
     setPicked((prev) => {
@@ -154,9 +155,10 @@ export function Filer() {
   };
   const toggleAll = () => setPicked(picked.size === keys.length ? new Set() : new Set(keys));
   const open = (it: FilerItem) => {
-    if (it.type === 'file') return void openFile(it.id);
-    // On its own page, stepping through the images listed with it
-    openImage(it.id, list.filter((x) => x.type === 'image').map((x) => x.id));
+    const media = (x: FilerItem) => x.kind === 'image' || x.kind === 'video';
+    // An image on its own page steps through the images listed with it
+    if (media(it)) openImage(it.id, list.filter(media).map((x) => x.id));
+    else openFile(it.id);
   };
 
   /** Move entries into a folder (a folder takes everything in it along) */
@@ -169,19 +171,16 @@ export function Filer() {
   const remove = async (entryKeys: string[]) => {
     const fs = entryKeys.map(folderOfKey).filter((f) => !!f);
     const r = planRemoval(fs.map((f) => f.path), entryKeys.flatMap((k) => itemOfKey(k)?.id ?? []));
-    const texts = r.ids.filter((id) => all?.find((i) => i.id === id)?.type === 'file').length;
-    const images = r.ids.length - texts;
-    // Images alone: asked and deleted as everywhere else images are
-    if (!fs.length && !texts) {
-      if (images) await confirmDeleteMedia(r.ids);
+    const kinds = r.ids.map((id) => all?.find((i) => i.id === id)?.kind);
+    // Images and videos alone: asked and deleted as everywhere else they are
+    if (!fs.length && kinds.every((k) => k === 'image' || k === 'video')) {
+      if (r.ids.length) await confirmDeleteMedia(r.ids);
     } else {
       const ok = await askConfirm({
         title: entryKeys.length === 1 ? t('filer.deleteTitleOne') : t('filer.deleteTitle', { n: formatNumber(entryKeys.length) }),
         message: fs.length
-          ? t('filer.confirmFolders', { folders: formatList(fs.map((f) => t('filer.folderName', { name: f.name }))), files: formatNumber(texts), images: formatNumber(images) })
-          : images
-            ? t('filer.confirmFilesImages', { files: formatNumber(texts), images: formatNumber(images) })
-            : t('filer.confirmFiles', { files: formatNumber(texts) }),
+          ? t('filer.confirmFolders', { folders: formatList(fs.map((f) => t('filer.folderName', { name: f.name }))), files: formatNumber(r.ids.length) })
+          : t('filer.confirmFiles', { files: formatNumber(r.ids.length) }),
         confirmLabel: t('delete'),
         danger: true
       });
@@ -206,7 +205,7 @@ export function Filer() {
       if (!it) return [];
       const at = folderOf(it.name);
       return [
-        { icon: it.type === 'image' ? 'image' : 'file', label: t('open'), run: () => open(it) },
+        { icon: KIND_ICONS[it.kind], label: t('open'), run: () => open(it) },
         // Listed by type, by chat or by a search, an entry can lead to where it is
         ...(here === null || pathKey(at) !== pathKey(here) ? [{ icon: 'folder' as const, label: at ? t('filer.showFolder', { name: at.slice(0, -1) }) : t('filer.showTop'), run: () => openFolder(at || null) }] : []),
         { icon: 'edit', label: t('filer.rename'), run: () => setDialog({ kind: 'renameItem', item: it }) },

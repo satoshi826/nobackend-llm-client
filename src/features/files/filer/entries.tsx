@@ -1,4 +1,4 @@
-// The file manager's entries: folders as tiles or rows, files and images as cards or rows. Each is drawn again only
+// The file manager's entries: folders as tiles or rows, files as cards or rows. Each is drawn again only
 // when it or its check changes; what they do goes through one EntryApi that stays the same for the screen's life.
 import type { ComponentChildren } from 'preact';
 import { useRef, useState } from 'preact/hooks';
@@ -10,14 +10,14 @@ import { previewText, type FilerItem, type FolderItem } from './items';
 import { filerFolder, type FilerPrefs } from '../state';
 import { ActionMenu, formatDate, PathName, type MenuAction } from '../components/common';
 import { SortHead } from './SortMenu';
-import { convTitle, VIEW_ICONS } from './use-items';
+import { convTitle, KIND_ICONS, VIEW_ICONS } from './use-items';
 import { t } from '../messages';
 
 /** What an entry dragged inside the file manager carries: the keys of the entries it moves */
 const DRAG_TYPE = 'application/x-filer-entries';
 
 export const folderKey = (f: FolderItem) => `d:${f.path}`;
-const kindIcon = (it: FilerItem): IconName => (it.type === 'image' && it.video ? 'video' : VIEW_ICONS[it.type === 'image' ? 'image' : it.kind]);
+const kindIcon = (it: FilerItem): IconName => (it.kind === 'text' ? VIEW_ICONS[it.source] : KIND_ICONS[it.kind]);
 
 /**
  * What the file manager can do with entries. One object for the screen's life (its methods reach the latest state),
@@ -210,19 +210,8 @@ export const Card = memo(function Card({ it, picked, api }: { it: FilerItem; pic
       <Checkbox round checked={picked} label={t('filer.select', { name: it.name })} onChange={(_, e) => entry.pick(e)} class={cx('absolute top-2 left-2 z-10', hoverCheck(picked))} />
       {/* The picture or the text's beginning opens it too, under the pointer or a finger; for the keyboard and screen
           readers the name below is the card's one control */}
-      <div aria-hidden="true" class={cx('relative aspect-[4/3] w-full cursor-pointer overflow-hidden', it.type === 'image' ? 'bg-glass-strong' : 'bg-sunken px-3 pt-3')} onClick={entry.click}>
-        {it.type === 'image' ? (
-          <>
-            <MediaImage fileId={it.id} alt="" />
-            {it.video && (
-              <span class="absolute inset-0 grid place-items-center">
-                <span class="grid size-10 place-items-center rounded-full bg-black/60 text-white">
-                  <Icon name="play" class="size-4" />
-                </span>
-              </span>
-            )}
-          </>
-        ) : (
+      <div aria-hidden="true" class={cx('relative aspect-[4/3] w-full cursor-pointer overflow-hidden', it.file.kind === 'text' ? 'bg-sunken px-3 pt-3' : 'bg-glass-strong')} onClick={entry.click}>
+        {it.file.kind === 'text' ? (
           <pre
             class={cx(
               'h-full overflow-hidden text-[11px] leading-snug whitespace-pre-wrap text-muted [overflow-wrap:anywhere] [mask-image:linear-gradient(to_bottom,black_55%,transparent)]',
@@ -231,8 +220,24 @@ export const Card = memo(function Card({ it, picked, api }: { it: FilerItem; pic
           >
             {previewText(it.file.preview, it.ext)}
           </pre>
+        ) : it.kind === 'image' || it.kind === 'video' ? (
+          <>
+            <MediaImage fileId={it.id} alt="" />
+            {it.kind === 'video' && (
+              <span class="absolute inset-0 grid place-items-center">
+                <span class="grid size-10 place-items-center rounded-full bg-black/60 text-white">
+                  <Icon name="play" class="size-4" />
+                </span>
+              </span>
+            )}
+          </>
+        ) : (
+          // Nothing to show of it: its kind
+          <span class="grid h-full place-items-center text-muted">
+            <Icon name={KIND_ICONS[it.kind]} class="size-10" />
+          </span>
         )}
-        <span class="absolute top-2 right-2 rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] font-semibold tracking-wide text-white uppercase">{it.ext || 'txt'}</span>
+        {it.ext && <span class="absolute top-2 right-2 rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] font-semibold tracking-wide text-white uppercase">{it.ext}</span>}
       </div>
       <div class="flex min-w-0 flex-1 items-start">
         <button type="button" class="flex min-w-0 flex-1 items-start gap-2 py-2 pl-2.5 text-left" onClick={entry.click}>

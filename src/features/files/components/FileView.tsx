@@ -1,79 +1,45 @@
-// A file in the main area: read, edit, undo the last change, download, print (to PDF), use in a chat
+// A text file on its page: read, edit, undo the last change, download, print (to PDF), use in a chat
 import { createPortal } from 'preact/compat';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { baseName, extOf, folderOf } from '../../../lib/paths';
+import { extOf, folderOf } from '../../../lib/paths';
 import type { TextEntry } from '../../../lib/db/catalog';
 import { showChat } from '../../../state/conversations';
 import { showToast } from '../../../state/ui';
-import { askConfirm } from '../../../components/ConfirmDialog';
-import { filesVersion } from '../../../state/stored';
 import { copyText } from '../../../components/clipboard';
 import { Markdown } from '../../../components/Markdown';
 import { useDialog } from '../../../components/dialog';
 import { FilesHeader } from './FilesHeader';
-import { Badge, Button, Icon, IconButton, Modal, Segmented, Spinner, TextField, cx, useFocusWhen, useInPlace } from '../../../components/ui';
+import { Button, Icon, IconButton, Modal, Segmented, Spinner, cx, useFocusWhen, useInPlace } from '../../../components/ui';
 import { SandboxFrame, svgPage } from '../../../components/SandboxFrame';
 import { isProblem, type PageLog, type SandboxPage } from '../../../lib/sandbox/client';
 import { settings } from '../../../state/settings';
 import { parseDelimited } from '../csv';
-import { attachExisting, closeFileView, fileReturnsToChat, openFolder, deleteFiles, downloadFile, fileList, getFile, pageOf, readText, refreshFiles, renameFile, saveUserText, siteSignature } from '../state';
-import { ActionMenu, FileIcon, FolderCrumbs, SourceChat, SubBar, typeLabel } from './common';
+import { attachExisting, closeFileView, fileReturnsToChat, openFolder, downloadFile, fileList, pageOf, readText, refreshFiles, saveUserText, siteSignature } from '../state';
+import { ActionMenu, DeleteFileButton, FileName, FolderCrumbs, PageSpinner, SubBar, WebSource } from './common';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
 
-export function FileView({ id = '' }: { id?: string }) {
-  const [f, setF] = useState<TextEntry | null | undefined>(undefined);
+export function FileView({ f }: { f: TextEntry }) {
   // Its text, read with it (records carry no texts); the record's date tells whether it is the text read
   const [text, setText] = useState<{ at: number; text: string } | null>(null);
-  // The text edited in place of its view, the name in place of its button; the keyboard comes back to each button
+  // The text edited in place of its view; the keyboard comes back to its button
   const edit = useInPlace<HTMLButtonElement>();
   const [draft, setDraft] = useState('');
-  const rename = useInPlace<HTMLButtonElement>();
   const editor = useFocusWhen<HTMLTextAreaElement>(edit.open);
-  const [name, setName] = useState('');
   const body = useRef<HTMLDivElement>(null);
-  // Read again when any file changes
-  const version = filesVersion.value;
   useEffect(() => {
     let alive = true;
-    void getFile(id).then(async (got) => {
-      const x = got?.kind === 'text' ? got : null;
-      const body = x ? await readText(x.id) : '';
-      if (!alive) return;
-      setF(x);
-      if (x) setText({ at: x.updatedAt, text: body });
-    });
+    const at = f.updatedAt;
+    void readText(f.id).then((t) => alive && setText({ at, text: t }));
     return () => {
       alive = false;
     };
-  }, [id, version]);
+  }, [f.id, f.updatedAt]);
   const { close: endEdit } = edit;
-  const { close: endRename } = rename;
-  useEffect(() => {
-    endEdit();
-    endRename();
-  }, [id, endEdit, endRename]);
+  useEffect(() => endEdit(), [f.id, endEdit]);
 
-  if (f === undefined || (f && text?.at !== f.updatedAt))
-    return (
-      <main class="grid flex-1 place-items-center text-sm text-muted">
-        <Spinner class="size-5" />
-      </main>
-    );
-  if (f === null)
-    return (
-      <main class="grid flex-1 place-items-center text-sm text-muted">
-        <div class="text-center">
-          <p>{t('file.notFound')}</p>
-          <Button class="mt-3" variant="outline" onClick={closeFileView}>
-            <Icon name="chevron-left" />
-            {t('file.back')}
-          </Button>
-        </div>
-      </main>
-    );
-
-  const shown = text!;
+  if (text?.at !== f.updatedAt) return <PageSpinner />;
+  const shown = text;
   const ext = extOf(f.path);
 
   const print = () => {
@@ -139,15 +105,7 @@ export function FileView({ id = '' }: { id?: string }) {
             <IconButton label={t('download')} onClick={() => void downloadFile(f, shown.text)}>
               <Icon name="download" />
             </IconButton>
-            <IconButton
-              variant="remove"
-              label={t('file.deleteTitle')}
-              onClick={async () => {
-                if (await askConfirm({ title: t('file.deleteTitle'), message: t('file.deleteMessage', { name: f.path }), confirmLabel: t('delete'), danger: true })) await deleteFiles([f.id]);
-              }}
-            >
-              <Icon name="trash" />
-            </IconButton>
+            <DeleteFileButton f={f} />
             <ActionMenu
               start
               actions={[
@@ -157,46 +115,7 @@ export function FileView({ id = '' }: { id?: string }) {
             />
           </>
         }
-        center={
-          <>
-            {rename.open ? (
-              <form
-                class="min-w-0 flex-1"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  rename.close(true);
-                  if (name.trim() && name.trim() !== baseName(f.path)) void renameFile(f.id, folderOf(f.path) + name.trim());
-                }}
-              >
-                <TextField compact
-                  class="w-full"
-                  value={name}
-                  autoFocus
-                  aria-label={t('file.name')}
-                  onInput={(e) => setName((e.target as HTMLInputElement).value)}
-                  onBlur={() => rename.close()}
-                  onKeyDown={(e) => e.key === 'Escape' && rename.close(true)}
-                />
-              </form>
-            ) : (
-              <button
-                ref={rename.control}
-                type="button"
-                class="flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-left hover:bg-glass-strong"
-                data-tip={t('file.rename')}
-                onClick={() => {
-                  setName(baseName(f.path));
-                  rename.show();
-                }}
-              >
-                <FileIcon f={f} class="size-4 shrink-0 text-muted" />
-                <span class="truncate text-sm font-medium text-ink-strong">{baseName(f.path)}</span>
-              </button>
-            )}
-            <Badge>{typeLabel(f)}</Badge>
-            <SourceChat conversationId={f.conversationId} />
-          </>
-        }
+        center={<FileName f={f} />}
         end={
           // Back to where it was opened from: the chat, or the Files tab
           <IconButton label={fileReturnsToChat() ? t('file.backToChat') : t('file.close')} onClick={closeFileView}>
@@ -204,15 +123,7 @@ export function FileView({ id = '' }: { id?: string }) {
           </IconButton>
         }
       />
-      {f.origin.kind === 'web' && (
-        <p class="mx-3 mt-2 flex min-w-0 items-center gap-1.5 text-xs text-muted md:ml-1">
-          <Icon name="link" class="size-3.5 shrink-0" />
-          {t('fetch.source')}:
-          <a href={f.origin.url} target="_blank" rel="noopener noreferrer nofollow" class="truncate underline hover:text-ink">
-            {f.origin.url}
-          </a>
-        </p>
-      )}
+      <WebSource f={f} />
       {edit.open ? (
         <div class="flex min-h-0 flex-1 flex-col gap-2 p-3">
           <textarea

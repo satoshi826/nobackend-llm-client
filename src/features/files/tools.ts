@@ -1,7 +1,7 @@
 // File tools: the model works on the files of its conversation's working folder, much as a coding agent works in a
 // directory (list, search, read with line numbers, write, edit, append, move, delete), and saves files from the web.
 // Everything stays in the browser. Pure definitions: storage and access rules come in through FileToolDeps.
-import type { TextEntry } from '../../lib/db/catalog';
+import type { FileEntry } from '../../lib/db/catalog';
 import { MAX_FILE_CHARS } from '../../lib/db/files';
 import { cleanFileName, cleanFolderName, extOf, extOfMime, pathKey } from '../../lib/paths';
 import type { Tool } from '../../lib/tools/types';
@@ -91,19 +91,19 @@ export interface FileToolDeps {
    * there, and this is its new text; unchanged: it had this text already, and nothing was saved (its text from before
    * the last change stays). folder: the working folder's name, used when this file makes it
    */
-  create(path: string, text: string, folder?: string): Promise<{ file: TextEntry; replaced: boolean; unchanged?: boolean }>;
+  create(path: string, text: string, folder?: string): Promise<{ file: FileEntry; replaced: boolean; unchanged?: boolean }>;
   /** A file the model may read (in the working folder, or attached), by id or by path; undefined otherwise */
-  get(ref: string): Promise<TextEntry | undefined>;
+  get(ref: string): Promise<FileEntry | undefined>;
   /** A file's current text, or the one before its last change (previous; '' when there is none) */
-  text(f: TextEntry, previous?: boolean): Promise<string>;
+  text(f: FileEntry, previous?: boolean): Promise<string>;
   /** Save a new text (append: the file's previous text stays as it was); throws for a file the model may only read */
-  update(id: string, text: string, append?: boolean): Promise<TextEntry>;
+  update(id: string, text: string, append?: boolean): Promise<FileEntry>;
   /** The files and named images in the working folder, paths relative to it */
   list(): Promise<FolderEntry[]>;
   /** Lines matching a regular expression in the folder's files whose path matches `only` (a RegExp source too) */
   search(pattern: string, ignoreCase: boolean, only: string | null): Promise<Match[]>;
   /** Give a file in the working folder another path in it; throws when that path is taken */
-  move(id: string, to: string): Promise<TextEntry>;
+  move(id: string, to: string): Promise<FileEntry>;
   /**
    * An image the model may move, undefined otherwise: one in the working folder (by its path there or its id), or one
    * made in this conversation and in no other chat's working folder (by its id)
@@ -117,14 +117,14 @@ export interface FileToolDeps {
   /** Delete a file in the working folder */
   remove(id: string): Promise<void>;
   /** Open a page of the working folder out of sight and read back what happened on it (nothing it stores is kept) */
-  inspect(f: TextEntry, o: { waitMs: number; script?: string; layout?: boolean; freshStorage?: boolean }, signal: AbortSignal): Promise<PageInspection>;
+  inspect(f: FileEntry, o: { waitMs: number; script?: string; layout?: boolean; freshStorage?: boolean }, signal: AbortSignal): Promise<PageInspection>;
   /**
    * Fetch an address through the fetch page (the user is asked there). null when declined or failed. A file comes with
    * its links (a page's, or the addresses written in a text), kept with the result as addresses the model may fetch next
    */
-  fetch(url: string, signal: AbortSignal): Promise<{ kind: 'file'; file: TextEntry; links: string[] } | { kind: 'image'; name: string } | null>;
+  fetch(url: string, signal: AbortSignal): Promise<{ file: FileEntry; links: string[] } | null>;
   /** How the model sees a file's path: relative to the working folder (whole for a file outside it) */
-  pathOf(f: TextEntry): string;
+  pathOf(f: FileEntry): string;
   /** The first syntax error in a file's text, for the kinds checked (syntax.ts); undefined when none */
   syntax(path: string, text: string): Promise<SyntaxProblem | undefined>;
 }
@@ -135,7 +135,7 @@ export interface FileToolDetails {
   name: string;
 }
 
-const details = (f: TextEntry): FileToolDetails => ({ fileId: f.id, name: f.path });
+const details = (f: FileEntry): FileToolDetails => ({ fileId: f.id, name: f.path });
 const str = (r: Record<string, unknown>, k: string) => (typeof r[k] === 'string' ? (r[k] as string) : '');
 const obj = (raw: unknown) => (raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {});
 const int = (v: unknown, min: number) => (Number.isFinite(Number(v)) ? Math.max(min, Math.floor(Number(v))) : undefined);
@@ -151,7 +151,7 @@ function requireId(r: Record<string, unknown>): string {
 }
 
 /** What a write tells the model about the file's syntax: the first error found, or nothing */
-async function syntaxNote(deps: FileToolDeps, f: TextEntry, text: string): Promise<string> {
+async function syntaxNote(deps: FileToolDeps, f: FileEntry, text: string): Promise<string> {
   const p = await deps.syntax(f.path, text);
   if (!p) return '';
   const at = `${deps.pathOf(f)}${p.line ? `:${p.line}:${p.col}` : ''}`;
@@ -159,7 +159,7 @@ async function syntaxNote(deps: FileToolDeps, f: TextEntry, text: string): Promi
 }
 
 /** A text file the model may use, else why not: an image at that path, or no such file within its reach */
-async function mustGet(deps: FileToolDeps, ref: string): Promise<TextEntry> {
+async function mustGet(deps: FileToolDeps, ref: string): Promise<FileEntry> {
   const f = await deps.get(ref);
   if (f) return f;
   const im = await deps.image(ref);
@@ -243,7 +243,7 @@ const FILE_ID = { type: 'string', description: 'The file\'s path in the working 
  */
 export function makeFileTools(deps: FileToolDeps, { madeImages }: { madeImages: boolean }): Tool[] {
   const hasFolder = !!deps.folder();
-  const shown = (f: TextEntry) => JSON.stringify(deps.pathOf(f));
+  const shown = (f: FileEntry) => JSON.stringify(deps.pathOf(f));
 
   const list: Tool<{ pattern: string }> = {
     name: LIST_FILES,
@@ -581,7 +581,7 @@ export function makeFileTools(deps: FileToolDeps, { madeImages }: { madeImages: 
     name: FETCH_FILE,
     label: t('tool.fetch'),
     description:
-      "Save a file from an https address into the working folder, as it is: a PDF, a CSV, an HTML page, a text, Markdown or code file, or an image the user asked for. A text file (a PDF's text too) gets a path to read with read_file; an image is saved for the user, and you cannot see it. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). To learn what a page says, use fetch_url instead. The user confirms every fetch and may decline. Fetch only these addresses, copied exactly unless said: one the user gave; one from search results; a link on a page you fetched for this task; a search or listing page of a site the user named, built only from the words of the user's request; and the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (three@0.170.0, not @latest), saved under vendor/. Never put anything else from the conversation into an address (file contents, other messages, text of pages you read).",
+      "Save a file from an https address into the working folder, as it is, of any type: a PDF, a CSV, an HTML page, a text, Markdown or code file, an image, an archive. A text file or a PDF gets a path to read with read_file; an image is saved for the user, and you cannot see it; other files are kept as they are, for the user. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). To learn what a page says, use fetch_url instead. The user confirms every fetch and may decline. Fetch only these addresses, copied exactly unless said: one the user gave; one from search results; a link on a page you fetched for this task; a search or listing page of a site the user named, built only from the words of the user's request; and the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (three@0.170.0, not @latest), saved under vendor/. Never put anything else from the conversation into an address (file contents, other messages, text of pages you read).",
     parameters: {
       type: 'object',
       properties: { url: { type: 'string', description: 'The file\'s https address, copied exactly as given.' } },
@@ -599,8 +599,11 @@ export function makeFileTools(deps: FileToolDeps, { madeImages }: { madeImages: 
     async execute(i, ctx) {
       const r = await deps.fetch(i.url, ctx.signal);
       if (!r) return { content: 'The user declined the fetch, or it did not complete. Nothing was saved.' };
-      if (r.kind === 'image') return { content: `Saved the image ${JSON.stringify(r.name)} from ${i.url} in the user's Files tab. You cannot see it.`, details: { name: r.name } };
-      return { content: `Saved ${shown(r.file)} from ${i.url} as a file (id: ${r.file.id}, ${r.file.bytes} bytes). Read it with read_file.`, details: { ...details(r.file), links: r.links } };
+      const f = r.file;
+      const saved = `Saved ${shown(f)} from ${i.url} (id: ${f.id}, ${f.mime}, ${f.bytes} bytes).`;
+      const next =
+        f.kind === 'text' || f.kind === 'pdf' ? ' Read it with read_file.' : f.kind === 'image' ? ' It is shown to the user in the Files tab; you cannot see it.' : ' It is not text, so you cannot read it; it is kept for the user.';
+      return { content: saved + next, details: { ...details(f), links: r.links } };
     }
   };
 

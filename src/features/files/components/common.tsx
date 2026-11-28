@@ -1,12 +1,14 @@
 // Small shared pieces of the Files feature UI
 import type { ButtonHTMLAttributes, ComponentChildren } from 'preact';
 import type { FileRecord } from '../../../lib/db/schema';
+import type { FileEntry } from '../../../lib/db/catalog';
 import { baseName, extOf, folderOf } from '../../../lib/paths';
 import { formatDate as fmtDate, formatTime } from '../../../lib/i18n';
-import { useRef, useState } from 'preact/hooks';
-import { Button, Icon, IconButton, cx, type IconName } from '../../../components/ui';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { Badge, Button, Icon, IconButton, Spinner, TextField, cx, useInPlace, type IconName } from '../../../components/ui';
 import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
-import { openFolder } from '../state';
+import { askConfirm } from '../../../components/ConfirmDialog';
+import { deleteFiles, openFolder, renameFile } from '../state';
 import { conversationTitles, openConversation } from '../../../state/conversations';
 import { t } from '../messages';
 
@@ -187,4 +189,91 @@ export function PathName({ name, from }: { name: string; from?: string | null })
 
 export function FileIcon({ f, class: cls = 'size-4' }: { f: Pick<FileRecord, 'origin'>; class?: string }) {
   return <Icon name={f.origin.kind === 'made' ? 'sparkle' : 'upload'} class={cls} />;
+}
+
+/** A file's name on its page, renamed in place (pressed, it becomes a field), with its type and the chat it was made in */
+export function FileName({ f }: { f: FileEntry }) {
+  const rename = useInPlace<HTMLButtonElement>();
+  const [name, setName] = useState('');
+  const { close } = rename;
+  useEffect(() => close(), [f.id, close]);
+  return (
+    <>
+      {rename.open ? (
+        <form
+          class="min-w-0 flex-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            rename.close(true);
+            if (name.trim() && name.trim() !== baseName(f.path)) void renameFile(f.id, folderOf(f.path) + name.trim());
+          }}
+        >
+          <TextField
+            compact
+            class="w-full"
+            value={name}
+            autoFocus
+            aria-label={t('file.name')}
+            onInput={(e) => setName((e.target as HTMLInputElement).value)}
+            onBlur={() => rename.close()}
+            onKeyDown={(e) => e.key === 'Escape' && rename.close(true)}
+          />
+        </form>
+      ) : (
+        <button
+          ref={rename.control}
+          type="button"
+          class="flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-left hover:bg-glass-strong"
+          data-tip={t('file.rename')}
+          onClick={() => {
+            setName(baseName(f.path));
+            rename.show();
+          }}
+        >
+          <FileIcon f={f} class="size-4 shrink-0 text-muted" />
+          <span class="truncate text-sm font-medium text-ink-strong">{baseName(f.path)}</span>
+        </button>
+      )}
+      <Badge>{typeLabel(f)}</Badge>
+      <SourceChat conversationId={f.conversationId} />
+    </>
+  );
+}
+
+/** A file's page while what it shows is read */
+export function PageSpinner() {
+  return (
+    <main class="grid flex-1 place-items-center text-sm text-muted">
+      <Spinner class="size-5" />
+    </main>
+  );
+}
+
+/** Delete the file of a page, once the user confirms */
+export function DeleteFileButton({ f }: { f: FileEntry }) {
+  return (
+    <IconButton
+      variant="remove"
+      label={t('file.deleteTitle')}
+      onClick={async () => {
+        if (await askConfirm({ title: t('file.deleteTitle'), message: t('file.deleteMessage', { name: f.path }), confirmLabel: t('delete'), danger: true })) await deleteFiles([f.id]);
+      }}
+    >
+      <Icon name="trash" />
+    </IconButton>
+  );
+}
+
+/** Where a file fetched from the web came from, as a link */
+export function WebSource({ f }: { f: FileEntry }) {
+  if (f.origin.kind !== 'web') return null;
+  return (
+    <p class="mx-3 mt-2 flex min-w-0 items-center gap-1.5 text-xs text-muted md:ml-1">
+      <Icon name="link" class="size-3.5 shrink-0" />
+      {t('fetch.source')}:
+      <a href={f.origin.url} target="_blank" rel="noopener noreferrer nofollow" class="truncate underline hover:text-ink">
+        {f.origin.url}
+      </a>
+    </p>
+  );
 }

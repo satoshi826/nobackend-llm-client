@@ -25,6 +25,8 @@ export interface SeedSpec {
   filesInConversations?: boolean;
   /** Images in the top folder */
   images?: number;
+  /** Files that are neither text nor pictures (PDFs, archives, documents of other apps), in the top folder */
+  others?: number;
   /** Models of the perf provider, as a long list from an aggregator (prices, context, capabilities, badges) */
   models?: number;
   /** Usage records (one per request), spread over the last year */
@@ -159,6 +161,15 @@ async function seed(spec: SeedSpec) {
     );
   if (spec.models) await repo.replaceModels(PERF_PROVIDER, Array.from({ length: spec.models }, (_, i) => model(i)));
   for (let i = 0; i < (spec.images ?? 0); i++) await storeBytes({ id: `perf-i${i}`, mime: 'image/png', origin: { kind: 'upload' }, name: `image-${i}.png` }, await tinyImage(i), false);
+  const others = [
+    ['pdf', 'application/pdf'],
+    ['zip', 'application/zip'],
+    ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']
+  ];
+  for (let i = 0; i < (spec.others ?? 0); i++) {
+    const [ext, mime] = others[i % others.length];
+    await storeBytes({ id: `perf-o${i}`, mime, origin: { kind: 'upload' }, name: `other-${i}.${ext}` }, new Blob([`bytes of file ${i}`], { type: mime }), false);
+  }
 }
 
 /**

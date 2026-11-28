@@ -1,5 +1,5 @@
-// Turning a file the user picked into text the model can read.
-// Text formats are read as-is; PDFs go through pdf.js, which is loaded only when needed.
+// Text a model reads from a file's bytes: a PDF's through pdf.js (loaded only when needed), a text file's as it is.
+// PDFs are kept as they are; their text is taken out when a model reads one or it is attached.
 import { formatNumber } from '../../lib/i18n';
 import { t } from './messages';
 
@@ -31,13 +31,19 @@ export interface Extracted {
   truncated: boolean;
 }
 
+/** The text in a PDF, page by page; throws when it has none (a PDF of scans) */
+export async function pdfText(data: Blob): Promise<string> {
+  const text = await pdfToText(await data.arrayBuffer());
+  if (!text.trim()) throw new UnsupportedFileError(t('extract.pdfEmpty'));
+  return text;
+}
+
+/** A file fetched from the web as text, for reading it (a PDF's text, or a text file's) */
 export async function extractText(file: File): Promise<Extracted> {
   if (file.size > MAX_UPLOAD_BYTES) throw new UnsupportedFileError(t('extract.tooBig', { max: formatNumber(MAX_UPLOAD_BYTES / 1024 / 1024) }));
   let text: string;
-  if (isPdf(file)) {
-    text = await pdfToText(await file.arrayBuffer());
-    if (!text.trim()) throw new UnsupportedFileError(t('extract.pdfEmpty'));
-  } else if (isTextLike(file)) {
+  if (isPdf(file)) text = await pdfText(file);
+  else if (isTextLike(file)) {
     text = await file.text();
   } else {
     throw new UnsupportedFileError(t('extract.unsupported', { name: file.name }));

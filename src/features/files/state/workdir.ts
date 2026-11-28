@@ -16,8 +16,8 @@ import { fetchFromWeb } from '../../../state/fetch-page';
 import { checkFetch } from '../../../state/fetch-check';
 import type { Fetched } from '../../../lib/fetcher/protocol';
 import { inspectPage, runJavaScript } from '../../../lib/sandbox/client';
-import { importImage, importOne } from './imports';
-import { fileList, refreshFiles } from './lists';
+import { importFile } from './imports';
+import { fileList, refreshFiles, textOf } from './lists';
 import { deleteFiles } from './manage';
 import { pageOf } from './pages';
 import { TranslatedError } from '../../../lib/i18n';
@@ -26,17 +26,10 @@ import { parseInSandbox, syntaxProblem } from '../syntax';
 /** Let chat models work on the files of their working folder (the file tools) */
 export const fileSettings = defineFeatureSettings('files', { fileTools: true }, { legacy: (old) => pickLegacy(old, { fileTools: true }) });
 
-/** Keep what was fetched in the conversation's working folder (so its tools can read it): a file, or an image */
-async function saveFetched(r: Fetched, conv: Conversation): Promise<{ kind: 'file'; file: TextEntry } | { kind: 'image'; name: string } | null> {
-  const file = new File([r.data], r.name, { type: r.mime });
-  const id = newId();
+/** Keep what was fetched, as it is, in the conversation's working folder (so its tools can reach it) */
+async function saveFetched(r: Fetched, conv: Conversation): Promise<FileEntry | null> {
   const dir = await ensureWorkDir(conv.id, r.name);
-  if (r.mime.startsWith('image/')) {
-    const path = await importImage(file, id, { kind: 'web', url: r.url }, conv, dir);
-    return path ? { kind: 'image', name: path.slice(dir.length) } : null;
-  }
-  const rec = await importOne(file, id, !!conv.temporary, r.url, conv.id, dir);
-  return rec ? { kind: 'file', file: rec } : null;
+  return importFile(new File([r.data], r.name, { type: r.mime }), newId(), { origin: { kind: 'web', url: r.url }, conversationId: conv.id, folder: dir, temporary: !!conv.temporary });
 }
 
 /** The conversation's working folder as it is now ('todo-app/'; '' before its first file) */
@@ -114,14 +107,14 @@ function attachedIds(history: MessageRecord[]): Set<string> {
 }
 
 /** A file the model of a conversation may read: by id, or by path in its working folder (else undefined) */
-async function readableFile(convId: string, history: MessageRecord[], ref: string): Promise<TextEntry | undefined> {
+async function readableFile(convId: string, history: MessageRecord[], ref: string): Promise<FileEntry | undefined> {
   const dir = workDirOf(convId);
-  const byId = await fdb.getFile(ref);
-  if (byId) return byId.kind === 'text' && ((dir && isInside(byId.path, dir)) || attachedIds(history).has(byId.id)) ? byId : undefined;
+  const readable = (f: FileEntry | undefined) => (f?.kind === 'text' || f?.kind === 'pdf' ? f : undefined);
+  const byId = readable(await fdb.getFile(ref));
+  if (byId) return (dir && isInside(byId.path, dir)) || attachedIds(history).has(byId.id) ? byId : undefined;
   if (!dir) return undefined;
   await fdb.listFiles();
-  const at = atPath(dir + cleanFileName(ref, extOf(ref) || 'md'));
-  return at?.kind === 'text' ? at : undefined;
+  return readable(atPath(dir + cleanFileName(ref, extOf(ref) || 'md')));
 }
 
 /**
@@ -144,7 +137,7 @@ const showsToolImages = (msgs: MessageRecord[]) => msgs.some((m) => m.parts.some
 /** A file this conversation's model may read (in its working folder, or attached): its path and text, for other features' tools */
 export async function conversationFile(conv: Conversation, history: MessageRecord[], ref: string): Promise<{ name: string; text: string } | undefined> {
   const f = await readableFile(conv.id, history, ref);
-  return f && { name: relativeTo(workDirOf(conv.id), f.path), text: await fdb.readText(f.id) };
+  return f?.kind === 'text' ? { name: relativeTo(workDirOf(conv.id), f.path), text: await fdb.readText(f.id) } : undefined;
 }
 
 /** A path as the model sees it: relative to the working folder (whole when outside it) */
@@ -192,15 +185,15 @@ function fileTools(conv: Conversation, history: MessageRecord[], turn?: MessageR
       async fetch(url, signal) {
         const r = await fetchFromWeb(url, 'save', signal, await checkFetch(url, conv, history));
         if (!r) return null;
-        const saved = await saveFetched(r, conv);
-        if (saved?.kind !== 'file') return saved;
+        const file = await saveFetched(r, conv);
+        if (!file) return null;
         // Its own chunk (with DOMPurify), as when a page is read
         const { fileLinks } = await import('../../../lib/fetcher/page-text');
-        return { ...saved, links: fileLinks(r) };
+        return { file, links: fileLinks(r) };
       },
       create: (path, text, folder) => writeInWorkDir(conv, path, text, folder),
       get: (ref) => readableFile(conv.id, history, ref),
-      text: (f, previous) => fdb.readText(f.id, previous ? 'previous' : 'current'),
+      text: (f, previous) => (previous ? fdb.readText(f.id, 'previous') : textOf(f)),
       async update(id, text, append) {
         return fdb.setText((await inFolder(id)).id, text, 'model', append);
       },

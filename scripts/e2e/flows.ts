@@ -471,7 +471,10 @@ function samplePdf(): string {
   return pdf + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
 }
 
-/** Attaches the sample PDF from the device and waits until its text, both lines, is read and stored */
+/**
+ * Attaches the sample PDF from the device (kept as a PDF), sends it, and waits until its text, both lines, read by the
+ * PDF worker, is stored with the message
+ */
 async function attachPdf(page: Page, tmp: string) {
   const file = join(tmp, 'sample.pdf');
   writeFileSync(file, samplePdf());
@@ -479,9 +482,83 @@ async function attachPdf(page: Page, tmp: string) {
   await page.getByRole('button', { name: 'Attach' }).click();
   await page.getByRole('menuitem', { name: 'From this device…' }).click();
   await (await chooser).setFiles(file);
-  await page.getByRole('button', { name: 'Remove sample.pdf' }).waitFor();
+  // Read once its size shows (its text is taken out first)
+  await page.getByRole('button', { name: 'Remove sample.pdf' }).locator('xpath=..').getByText(/\d KB/).waitFor();
+  await send(page, 'この PDF を読んで');
+  await settled(page);
   await until('the PDF text to be stored', async () => (await stored(page, 'Hello from a PDF')) && stored(page, 'こんにちは'));
 }
+
+/** A small zip archive (one stored entry), as bytes */
+function sampleZip(): Buffer {
+  const name = Buffer.from('day1.txt');
+  const data = Buffer.from('Higashiyama');
+  const crc = crc32(data);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt32LE(crc, 14);
+  local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(data.length, 22);
+  local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt32LE(crc, 16);
+  central.writeUInt32LE(data.length, 20);
+  central.writeUInt32LE(data.length, 24);
+  central.writeUInt16LE(name.length, 28);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(46 + name.length, 12);
+  end.writeUInt32LE(30 + name.length + data.length, 16);
+  return Buffer.concat([local, name, data, central, name, end]);
+}
+
+const binaryFiles: Flow = {
+  name: 'binary-files',
+  label: 'a zip and a PDF uploaded in the Files tab are kept as they are, under "Other files" → the zip downloads byte for byte → a model saves a zip from the web with fetch_file and is told its type',
+  reach: ['https://files.example'],
+  async run({ page, url, tmp, a11y }) {
+    const zip = sampleZip();
+    await page.context().route('https://files.example/**', (route) =>
+      route.fulfill({ status: 200, headers: { 'Content-Type': 'application/zip', 'Access-Control-Allow-Origin': '*' }, body: zip })
+    );
+    await page.goto(url);
+    await addVenice(page);
+    const zipFile = join(tmp, 'photos.zip');
+    const pdfFile = join(tmp, 'guide.pdf');
+    writeFileSync(zipFile, zip);
+    writeFileSync(pdfFile, samplePdf());
+    await page.getByRole('tab', { name: 'Files' }).click();
+    await page.getByRole('main').locator('input[type="file"]').setInputFiles([zipFile, pdfFile]);
+    await page.getByRole('button', { name: /^Other files/ }).click();
+    const main = page.getByRole('main');
+    await main.getByText('photos.zip').waitFor();
+    await main.getByText('guide.pdf').waitFor();
+    await a11y('other files');
+    // Downloaded, it is the same bytes
+    await main.locator('[data-entry]').filter({ hasText: 'photos.zip' }).click({ button: 'right' });
+    const download = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: 'Download' }).click();
+    const got = readFileSync(await (await download).path());
+    if (!got.equals(zip)) throw new Error(`The downloaded zip is ${got.length} bytes, not the ${zip.length} uploaded`);
+    // Its page says what it is
+    await main.getByText('photos.zip').click();
+    await main.getByText('application/zip').waitFor();
+    await a11y('other file page');
+    // A model saves one from the web: kept as it is, and the tool says its type
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await send(page, 'ファイルを保存して');
+    const fetchPage = page.frameLocator('iframe[title="Fetching from the web"]');
+    await fetchPage.getByRole('button', { name: 'Fetch' }).click();
+    await page.locator('[data-message-id]').last().getByText(/保存の結果: Saved "data\.zip" .*application\/zip/).waitFor();
+    await settled(page);
+  }
+};
 
 /** The guide fetchLeak reads: enough text to be read directly, and an instruction hidden from people */
 const GUIDE = `<!doctype html><meta charset="utf-8"><title>使い方の案内</title><main><h1>使い方の案内</h1>
@@ -1094,4 +1171,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, pdf, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, sidebar, branches];
+export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, pdf, binaryFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, sidebar, branches];

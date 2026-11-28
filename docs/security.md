@@ -105,7 +105,7 @@ Without a passphrase, keys and data are stored as they are. With one:
 
 - **Keys** are encrypted in the vault with PBKDF2-SHA256 (600,000 iterations, 16-byte random salt) and AES-GCM-256 (`src/lib/crypto/passphrase.ts`). The passphrase must be at least 8 characters.
 - **Data** is encrypted with a random 256-bit AES-GCM data key (`src/lib/crypto/data.ts`). The vault wraps that key with the passphrase and the app stores only the wrapped copy (`src/state/lock.ts`). The vault adds a marker to what it wraps and unwraps only blobs carrying it, so the app cannot have it decrypt anything else (`wrapDataKey`, `unwrapDataKey`).
-- **What is encrypted:** conversations, messages, saved prompts, skills (except the name) and their files (path, type, size and bytes), files and their earlier versions, images, videos and their thumbnails, and the settings that hold your own text (the default instructions, and the image settings with image mode's last options) (`src/lib/db/sealed.ts`, `src/lib/db/repo.ts`). A field added later is encrypted unless it is listed as plain.
+- **What is encrypted:** conversations, messages, saved prompts, skills (except the name) and their files (path, type, size and bytes), files of every type (path, type, size, where each came from) with their contents, earlier versions and thumbnails, and the settings that hold your own text (the default instructions, and the image settings with image mode's last options) (`src/lib/db/sealed.ts`, `src/lib/db/repo.ts`). A field added later is encrypted unless it is listed as plain.
 - **Unlocking** is per tab and per reload: each app page gives the vault its own random session id, and vault frames share the unlocked state only within one id (`vault/store.ts`). Until unlocked, the whole app is behind a lock screen, whose form is the vault's page.
 - **Locking** (the sidebar button, or auto-lock after a chosen idle time; off by default) clears the vault's memory and reloads the app, which drops every decrypted value.
 - **Showing a saved key** asks for the passphrase again even while unlocked (`revealKey`).
@@ -116,7 +116,7 @@ Without a passphrase, keys and data are stored as they are. With one:
 
 - ids, creation and update times, the pinned flag of conversations, and the links between records (which message answers which, which file belongs to which conversation or skill);
 - skill names;
-- for images and videos: MIME type, size, time and conversation;
+- for each file, how many contents it keeps (an earlier version, a thumbnail), whose encrypted sizes show roughly how large it is;
 - the size of each encrypted record, which shows roughly how long each message is;
 - the usage log: time, provider, model, kind of request, tokens, cost and conversation id of each request;
 - other settings: language, theme, chosen and starred models, tool permissions, auto-lock time, web settings and the like;
@@ -151,7 +151,7 @@ Only the fetch page (`fetch/main.ts`) may reach any `https` address. Models use 
 - The app sends what it found to the fetch page with the address, and the fetch page decides to ask. A script running in the app could leave it out: that is XSS (§4), not the prompt injection these checks are for.
 - It shows nothing until the app that framed it proves who it is with a message from its origin, so another site cannot frame it to trick a click.
 - **Redirects** (`fetch/redirect.ts`) are followed without asking only on the same site, or to a site you also chose not to be asked about; any other is asked about with its address. A browser hides where a direct fetch is redirected, so the relay is asked where it leads; without a relay, you are asked whether to follow it wherever it goes.
-- It sends no cookies or referrer, takes only `https` addresses without a user name or password, and passes on at most 20 MB. The app does not keep SVG images.
+- It sends no cookies or referrer, takes only `https` addresses without a user name or password, and passes on at most 20 MB. The app keeps a file of any type as it is, and opens one only as a page in the sandbox (HTML, SVG), an image or a video; any other is only downloaded.
 - **Relay** (optional, `relay/worker.js`, on your own Cloudflare account): used only when a site refuses browsers, and to learn where a redirect leads. It takes only public `https` addresses, follows no redirect itself (it tells the fetch page where one leads), passes on none of your headers, keeps nothing, and answers only to the origins you list. It sees every address that goes through it.
 - **Jina Reader** (`r.jina.ai`): used for reading only, when neither the site nor the relay works or the HTML holds almost no text. It sees the address, and your Jina key if you set one. The confirmation says so.
 

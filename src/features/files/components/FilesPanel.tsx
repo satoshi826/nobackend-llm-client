@@ -11,7 +11,7 @@ import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
 
 /** The types listed, each across every folder ('all' is the top of the folders) */
-const VIEWS: FilerView[] = ['text', 'image', 'document', 'upload'];
+const VIEWS: FilerView[] = ['text', 'image', 'other', 'document', 'upload'];
 /** Folders and chats drawn at once (more as the panel scrolls: a chat that made files makes a folder, so both run to thousands) */
 const BATCH = 100;
 

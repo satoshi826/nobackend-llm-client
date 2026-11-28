@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { cleanFiles, createFile, deleteFiles, getFile, listFiles, newFile, readText, setText } from '../../lib/db/files';
 import { baseName, cleanFileName, folderOf } from '../../lib/paths';
-import { entryOf, resetCatalog, type TextEntry } from '../../lib/db/catalog';
+import { entryOf, resetCatalog, type FileEntry, type TextEntry } from '../../lib/db/catalog';
 import { seal, setDataKey, unseal } from '../../lib/db/sealed';
 import { generateDataKey } from '../../lib/crypto/data';
 import { exportBackup, type ExportFile, importAll } from '../../lib/db/export';
@@ -98,11 +98,13 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
       files.delete(id);
       scope.delete(id);
     },
-    // Stands in for the fetch page: "decline" in the address means the user said no; .png is an image
+    // Stands in for the fetch page: "decline" in the address means the user said no; .png is an image, .zip an archive
     async fetch(url) {
       if (url.includes('decline')) return null;
-      if (url.endsWith('.png')) return { kind: 'image', name: 'cat.png' };
-      return { kind: 'file', file: (await deps.create('page.txt', 'fetched text')).file, links: ['https://a.example/next'] };
+      const bytes = (path: string, mime: string, kind: 'image' | 'other'): FileEntry => ({ id: `b${++n}`, path, mime, kind, origin: { kind: 'web', url }, createdAt: 1, updatedAt: 1, bytes: 3, current: { at: 1, by: 'upload' } });
+      if (url.endsWith('.png')) return { file: bytes('cat.png', 'image/png', 'image'), links: [] };
+      if (url.endsWith('.zip')) return { file: bytes('data.zip', 'application/zip', 'other'), links: [] };
+      return { file: (await deps.create('page.txt', 'fetched text')).file, links: ['https://a.example/next'] };
     }
   };
   return { deps, files, texts, scope, images };
@@ -555,7 +557,8 @@ describe('fetch_file', () => {
     expect(file.details).toMatchObject({ links: ['https://a.example/next'] });
     expect(file.content).not.toContain('a.example');
     expect((await run(deps, 'read_file', { file_id: 'f1' })).content).toContain('fetched text');
-    expect((await run(deps, 'fetch_file', { url: 'https://example.com/cat.png' })).content).toMatch(/image "cat.png"/);
+    expect((await run(deps, 'fetch_file', { url: 'https://example.com/cat.png' })).content).toMatch(/^Saved "cat.png" .*image\/png, 3 bytes\)\. It is shown to the user in the Files tab; you cannot see it\.$/);
+    expect((await run(deps, 'fetch_file', { url: 'https://example.com/data.zip' })).content).toMatch(/application\/zip.*It is not text, so you cannot read it/);
     expect((await run(deps, 'fetch_file', { url: 'https://example.com/decline' })).content).toMatch(/declined/);
   });
 });

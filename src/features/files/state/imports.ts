@@ -1,16 +1,16 @@
 // Bringing files in: from the device into a folder, and as attachments of the next message
 import { signal } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
-import { withTakenPaths } from '../../../lib/db/catalog';
-import { cleanFileName, freePath } from '../../../lib/paths';
+import { withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
+import { cleanFileName, fileMime, freePath, isTextMime } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
-import type { TextEntry } from '../../../lib/db/catalog';
 import type { Attachment, Conversation, Origin } from '../../../lib/db/schema';
 import { currentConv, showChat, updateConversation } from '../../../state/conversations';
 import { showToast } from '../../../state/ui';
-import { extractText } from '../extract';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
+import { textOf } from './lists';
+import { MAX_UPLOAD_BYTES } from '../extract';
 
 /** Characters of an attached file put directly into the message; the rest is read with read_file */
 export const ATTACH_INLINE_CHARS = 60_000;
@@ -33,16 +33,34 @@ const setPending = (id: string, patch: Partial<PendingAttachment> | null) => {
 /** Files being read from the device (shown as placeholders in the file manager) */
 export const importing = signal<{ id: string; name: string }[]>([]);
 
-/** Read one file from the user's device (or the web) into `folder` ('' or 'a/'); returns the record, or null (after a toast) */
-export async function importOne(file: File, id: string, temporary: boolean, url?: string, conversationId?: string, folder = ''): Promise<TextEntry | null> {
+/** Where a file brought in goes, and where it came from */
+export interface Into {
+  origin: Origin;
+  /** The conversation it was brought into */
+  conversationId?: string;
+  /** The folder ('' or 'a/') */
+  folder?: string;
+  temporary?: boolean;
+}
+
+/**
+ * Keep a file from the user's device (or the web) as it is, of any type, at a free path in its folder ('notes (2).md'
+ * when the name is taken). A text file is kept as text (its beginning, when it is too long), anything else as its
+ * bytes. Returns the file, or null after a toast
+ */
+export async function importFile(file: File, id: string, into: Into): Promise<FileEntry | null> {
   try {
-    const ex = await extractText(file);
+    if (file.size > MAX_UPLOAD_BYTES) throw new Error(t('extract.tooBig', { max: formatNumber(MAX_UPLOAD_BYTES / 1024 / 1024) }));
+    const mime = await fileMime(file.name, file, file.type);
+    const base = { origin: into.origin, conversationId: into.conversationId };
+    if (!isTextMime(mime)) return await fdb.storeBytes({ id, mime, ...base, folder: into.folder, name: file.name }, file, !!into.temporary);
+    const whole = await file.text();
+    const text = whole.slice(0, fdb.MAX_FILE_CHARS);
     const rec = await withTakenPaths(async (space) => {
-      // A name already in use gets a number: 'notes (2).md'
-      const path = freePath(cleanFileName(folder + file.name, 'txt'), space);
-      return fdb.createFile(fdb.newFile({ id, path, origin: url ? { kind: 'web', url } : { kind: 'upload' }, text: ex.text, by: 'upload', conversationId }), ex.text, temporary);
+      const path = freePath(cleanFileName((into.folder ?? '') + file.name, 'txt'), space);
+      return fdb.createFile(fdb.newFile({ id, path, mime, text, by: 'upload', ...base }), text, into.temporary);
     });
-    if (ex.truncated) showToast(t('import.truncated', { name: file.name, n: formatNumber(fdb.MAX_FILE_CHARS) }), 'error');
+    if (text.length < whole.length) showToast(t('import.truncated', { name: file.name, n: formatNumber(fdb.MAX_FILE_CHARS) }), 'error');
     return rec;
   } catch (e) {
     showToast((e as Error).message, 'error');
@@ -50,29 +68,13 @@ export async function importOne(file: File, id: string, temporary: boolean, url?
   }
 }
 
-/** Images kept as they are; SVG is refused, since it can carry scripts */
-const IMAGE_MIME = /^image\/(png|jpeg|webp|gif|avif)$/;
-export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-
-export async function importImage(file: File, id: string, origin: Origin, conv?: Conversation, folder = ''): Promise<string | null> {
-  if (!IMAGE_MIME.test(file.type)) {
-    showToast(t(file.type === 'image/svg+xml' ? 'import.svg' : 'extract.unsupported', { name: file.name }), 'error');
-    return null;
-  }
-  if (file.size > MAX_IMAGE_BYTES) {
-    showToast(t('extract.tooBig', { max: formatNumber(MAX_IMAGE_BYTES / 1024 / 1024) }), 'error');
-    return null;
-  }
-  return (await fdb.storeBytes({ id, mime: file.type, conversationId: conv?.id, origin, folder, name: file.name }, file, !!conv?.temporary)).path;
-}
-
-/** Upload from the file manager into `folder` ('' is the top; not attached to anything): images as images, the rest as text (PDFs too) */
+/** Upload from the file manager into `folder` ('' is the top; not attached to anything) */
 export async function importFromDevice(files: File[], folder = '') {
   const jobs = files.map((f) => ({ id: newId(), file: f }));
   importing.value = [...importing.value, ...jobs.map((j) => ({ id: j.id, name: j.file.name }))];
   const done = await Promise.all(
     jobs.map(async (j) => {
-      const r = j.file.type.startsWith('image/') ? !!(await importImage(j.file, j.id, { kind: 'upload' }, undefined, folder)) : !!(await importOne(j.file, j.id, false, undefined, undefined, folder));
+      const r = !!(await importFile(j.file, j.id, { origin: { kind: 'upload' }, folder }));
       importing.value = importing.value.filter((x) => x.id !== j.id);
       return r;
     })
@@ -81,9 +83,20 @@ export async function importFromDevice(files: File[], folder = '') {
   if (n) showToast(n === 1 ? t('import.doneOne') : t('import.done', { n: formatNumber(n) }));
 }
 
-/** An attachment's size as the input box shows it: bytes, and whether only its beginning goes with the message (counted in characters) */
-async function sizeOf(f: TextEntry): Promise<Pick<PendingAttachment, 'bytes' | 'long'>> {
-  return { bytes: f.bytes, long: (await fdb.readText(f.id)).length > ATTACH_INLINE_CHARS };
+/** Files sent with a message as their text: text files, and PDFs */
+const attachable = (f: FileEntry) => f.kind === 'text' || f.kind === 'pdf';
+
+/**
+ * An attachment's size as the input box shows it: bytes, and whether only its beginning goes with the message
+ * (counted in characters). Null when its text cannot be read (a PDF with none, after a toast)
+ */
+async function sizeOf(f: FileEntry): Promise<Pick<PendingAttachment, 'bytes' | 'long'> | null> {
+  try {
+    return { bytes: f.bytes, long: (await textOf(f)).length > ATTACH_INLINE_CHARS };
+  } catch (e) {
+    showToast((e as Error).message, 'error');
+    return null;
+  }
 }
 
 /** Read files from the user's device, keep them in the Files tab, and attach them to the next message */
@@ -92,9 +105,14 @@ export async function uploadFiles(files: File[], conv: Conversation) {
     files.map(async (file) => {
       const id = newId();
       pendingAttachments.value = [...pendingAttachments.value, { fileId: id, name: file.name, reading: true }];
-      const rec = await importOne(file, id, !!conv.temporary);
-      if (rec) setPending(id, { reading: false, ...(await sizeOf(rec)) });
-      else setPending(id, null);
+      const mime = await fileMime(file.name, file, file.type);
+      if (!isTextMime(mime) && mime !== 'application/pdf') {
+        showToast(t('extract.unsupported', { name: file.name }), 'error');
+        return setPending(id, null);
+      }
+      const rec = await importFile(file, id, { origin: { kind: 'upload' }, temporary: !!conv.temporary });
+      const size = rec && (await sizeOf(rec));
+      setPending(id, size ? { reading: false, ...size } : null);
     })
   );
 }
@@ -112,7 +130,8 @@ export async function attachExisting(id: string) {
   if (conv.imageMode || conv.videoMode) await updateConversation({ imageMode: false, videoMode: false });
   if (pendingAttachments.value.some((a) => a.fileId === id)) return;
   const f = await fdb.getFile(id);
-  if (f?.kind === 'text') pendingAttachments.value = [...pendingAttachments.value, { fileId: f.id, name: f.path, ...(await sizeOf(f)) }];
+  const size = f && attachable(f) && (await sizeOf(f));
+  if (f && size) pendingAttachments.value = [...pendingAttachments.value, { fileId: f.id, name: f.path, ...size }];
 }
 
 export function detach(id: string) {
@@ -127,8 +146,8 @@ export async function takeAttachments(): Promise<Attachment[]> {
   const out: Attachment[] = [];
   for (const a of ready) {
     const f = await fdb.getFile(a.fileId);
-    if (!f) continue;
-    const text = await fdb.readText(f.id);
+    if (!f || !attachable(f)) continue;
+    const text = await textOf(f).catch(() => '');
     // A long one is cut after a whole line, so the model can go on with read_file from the next line
     const cut = text.length > ATTACH_INLINE_CHARS ? text.slice(0, text.lastIndexOf('\n', ATTACH_INLINE_CHARS) + 1 || ATTACH_INLINE_CHARS) : text;
     out.push({ fileId: f.id, name: f.path, mime: f.mime, text: cut, totalChars: text.length });

@@ -1,6 +1,5 @@
-// The file manager (#/files) and a file's or an image's page (#/f/<id>, #/i/<id>) in the main area
+// The file manager (#/files) and a file's page (#/f/<id>) in the main area
 import { signal } from '@preact/signals';
-import * as fdb from '../../../lib/db/files';
 import { catalogFile, ensureCatalog, isTemporary } from '../../../lib/db/catalog';
 import { cleanFolderName, folderOf } from '../../../lib/paths';
 import { getSetting, setSetting } from '../../../lib/db/repo';
@@ -9,7 +8,7 @@ import { mainView, sidebarOpen, sidebarTab, type MainViewState } from '../../../
 import { pushHash, registerRoute, setHash } from '../../../state/router';
 import { fileList } from './lists';
 
-export type FilerView = 'all' | 'text' | 'image' | 'document' | 'upload';
+export type FilerView = 'all' | 'text' | 'image' | 'other' | 'document' | 'upload';
 export type FilerSort = 'updated' | 'name' | 'type' | 'size';
 export type FilerOrder = 'asc' | 'desc';
 export interface FilerPrefs {
@@ -38,7 +37,7 @@ export async function setFilerPrefs(patch: Partial<FilerPrefs>) {
   await setSetting(PREFS_KEY, filerPrefs.value);
 }
 
-const FILER_VIEWS: FilerView[] = ['all', 'text', 'image', 'document', 'upload'];
+const FILER_VIEWS: FilerView[] = ['all', 'text', 'image', 'other', 'document', 'upload'];
 
 /**
  * The Files tab in one of its three ways of showing things: by type (view), by chat (conversationId), or by folder
@@ -109,18 +108,24 @@ registerRoute({
   }
 });
 
-/** Where "back" goes from a file's or an image's page: the screen it was opened from */
+/** Where "back" goes from a file's page: the screen it was opened from */
 let returnTo: MainViewState = { kind: 'files' };
-const PAGES = ['file', 'image'];
 
-export async function openFile(id: string) {
+/** Show a file on its own page (one of a temporary chat has no address); stepping: to the next image, in its place */
+function showFile(id: string, stepping = false) {
   const cur = mainView.value;
-  if (!PAGES.includes(cur.kind)) returnTo = cur.kind === 'chat' ? { kind: 'chat' } : { kind: 'files' };
+  if (cur.kind !== 'file') returnTo = cur.kind === 'chat' ? { kind: 'chat' } : { kind: 'files' };
   mainView.value = { kind: 'file', id };
   sidebarOpen.value = false;
-  // Its own place in the history, so Back leads to the folder it was opened from
-  if (fdb.isTemporaryFile(id)) setHash('');
+  // Its own place in the history, so Back leads to the folder it was opened from; stepping to the next image takes
+  // the same place, so Back does not walk through every image seen
+  if (isTemporary(id)) setHash('');
+  else if (stepping) setHash(`#/f/${id}`);
   else pushHash(`#/f/${id}`);
+}
+
+export function openFile(id: string) {
+  showFile(id);
 }
 
 export const fileReturnsToChat = () => returnTo.kind === 'chat';
@@ -143,32 +148,11 @@ export function imagesToStep(id: string): string[] {
 /** Show an image or a video on its own page, from the Files tab (siblings: the images listed with it, in order) */
 export function openImage(id: string, siblings: string[] = []) {
   const cur = mainView.value;
-  if (!PAGES.includes(cur.kind)) returnTo = cur.kind === 'chat' ? { kind: 'chat' } : { kind: 'files' };
-  const stepping = cur.kind === 'image';
+  const kind = cur.kind === 'file' && cur.id ? catalogFile(cur.id)?.kind : undefined;
+  const stepping = kind === 'image' || kind === 'video';
   imageSiblings.value = siblings;
-  mainView.value = { kind: 'image', id };
-  sidebarOpen.value = false;
-  // Its own place in the history, so Back leads to the folder it was opened from (one of a temporary chat has none);
-  // stepping to the next image takes the same place, so Back does not walk through every image seen
-  if (isTemporary(id)) setHash('');
-  else if (stepping) setHash(`#/i/${id}`);
-  else pushHash(`#/i/${id}`);
+  showFile(id, stepping);
 }
-
-registerRoute({
-  pattern: /^#\/i\/([\w-]+)$/,
-  open: async (m) => {
-    await ensureCatalog();
-    const f = catalogFile(m[1]);
-    if (f?.kind !== 'image' && f?.kind !== 'video') return;
-    returnTo = { kind: 'files' };
-    imageSiblings.value = [];
-    sidebarTab.value = 'files';
-    mainView.value = { kind: 'image', id: m[1] };
-    sidebarOpen.value = false;
-    setHash(m[0]);
-  }
-});
 
 export function closeFileView() {
   if (returnTo.kind === 'chat') showChat();
@@ -178,8 +162,10 @@ export function closeFileView() {
 registerRoute({
   pattern: /^#\/f\/([\w-]+)$/,
   open: async (m) => {
-    if ((await fdb.getFile(m[1]))?.kind !== 'text') return;
+    await ensureCatalog();
+    if (!catalogFile(m[1])) return;
     returnTo = { kind: 'files' };
+    imageSiblings.value = [];
     sidebarTab.value = 'files';
     mainView.value = { kind: 'file', id: m[1] };
     sidebarOpen.value = false;

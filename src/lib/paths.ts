@@ -8,7 +8,7 @@ const MAX_FOLDERS = 7;
 const MAX_PATH = 200;
 
 /** Types of text files by extension */
-const MIME: Record<string, string> = {
+const TEXT_MIME: Record<string, string> = {
   md: 'text/markdown',
   markdown: 'text/markdown',
   txt: 'text/plain',
@@ -19,7 +19,39 @@ const MIME: Record<string, string> = {
   htm: 'text/html',
   xml: 'application/xml',
   yaml: 'text/yaml',
-  yml: 'text/yaml'
+  yml: 'text/yaml',
+  js: 'text/javascript',
+  mjs: 'text/javascript',
+  cjs: 'text/javascript',
+  ts: 'text/x-typescript',
+  py: 'text/x-python',
+  sh: 'text/x-shellscript',
+  css: 'text/css',
+  svg: 'image/svg+xml'
+};
+
+/** Types of other files by extension (what is not here is told by its bytes) */
+const BINARY_MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  pdf: 'application/pdf',
+  zip: 'application/zip',
+  gz: 'application/gzip',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  woff2: 'font/woff2',
+  ttf: 'font/ttf'
 };
 
 export function extOf(name: string): string {
@@ -29,11 +61,43 @@ export function extOf(name: string): string {
 
 /** A text file's type from its name: its extension's, text/plain for any other */
 export function textMimeFromName(name: string): string {
-  return MIME[extOf(name)] ?? 'text/plain';
+  return TEXT_MIME[extOf(name)] ?? 'text/plain';
 }
 
 /** Whether a file of this type holds text (it opens as text, and a model reads it as text) */
 export const isTextMime = (mime: string): boolean => mime.startsWith('text/') || mime === 'application/json' || mime === 'application/xml' || mime === 'image/svg+xml';
+
+/** The type a name's extension says, when it is a known one */
+const mimeFromName = (name: string): string | undefined => TEXT_MIME[extOf(name)] ?? BINARY_MIME[extOf(name)];
+
+/** Bytes looked at to tell text from other data */
+const SNIFF_BYTES = 1 << 20;
+
+/** Whether bytes read as UTF-8 text with no NUL (their first SNIFF_BYTES) */
+async function looksLikeText(data: Blob): Promise<boolean> {
+  const bytes = new Uint8Array(await data.slice(0, SNIFF_BYTES).arrayBuffer());
+  if (bytes.includes(0)) return false;
+  try {
+    // A character cut at the end of what is looked at is not an error
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: data.size > SNIFF_BYTES });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A file's type where it comes in (a file from the device or the web, one a skill or a script brings): the type it
+ * came with, else its extension's, else what its bytes are (text/plain for UTF-8 text with no NUL,
+ * application/octet-stream for anything else). A text type is kept only for bytes that read as text
+ */
+export async function fileMime(path: string, data: Blob, given = ''): Promise<string> {
+  const said = given.split(';')[0].trim().toLowerCase();
+  const named = said && said !== 'application/octet-stream' ? said : mimeFromName(path);
+  if (named && !isTextMime(named)) return named;
+  if (await looksLikeText(data)) return named ?? 'text/plain';
+  return 'application/octet-stream';
+}
 
 /** The parts of a raw path: NFC, no control characters, `\` as `/`, without empty, `.`, `..` and drive-letter parts */
 function pathParts(raw: string): string[] {

@@ -237,6 +237,41 @@ export const SCENARIOS: Scenario[] = [
     }
   },
   {
+    name: 'mixed',
+    label: 'Files of every kind with a passphrase (3,000 texts, 1,500 images, 500 others): switching kinds and scrolling',
+    async run(probe, base, cpu) {
+      await probe.page.goto(`${base}/`);
+      await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
+      await probe.page.evaluate(async () => {
+        const { __perf } = window as unknown as Tools;
+        await __perf.encrypt();
+        await __perf.seed({ files: 3000, folders: 30, images: 1500, others: 500 });
+      });
+      await probe.throttle(cpu);
+      const out: Record<string, Metrics> = {};
+      const to = (hash: string) => probe.page.evaluate((h) => (location.hash = h), hash);
+      out.open = await probe.action(() => to('#/files?type=other'), `${entries()} >= 30`);
+      out.text = await probe.action(() => to('#/files?type=text'), `${entries()} >= 60 && !document.querySelector('[data-entry] img')`);
+      out.images = await probe.action(() => to('#/files?type=image'), `${entries()} >= 30 && !!document.querySelector('[data-entry] img')`);
+      // The top: the folders, then the 2,000 images and other files there, scrolled down to the end
+      out.all = await probe.action(() => to('#/files'), `${entries()} >= 30`);
+      out.scroll = await probe.action(async () => {
+        for (let i = 0; i < 400; i++) {
+          const done = await probe.page.evaluate(() => {
+            const area = document.querySelector('[data-entry]')?.closest('.overflow-y-auto') as HTMLElement | null;
+            if (!area) return false;
+            area.scrollBy(0, area.clientHeight);
+            return area.scrollTop + area.clientHeight >= area.scrollHeight - 2 && document.querySelectorAll('[data-entry]').length >= 2030;
+          });
+          if (done) break;
+          await probe.page.waitForTimeout(50);
+        }
+      }, `${entries()} >= 2030`);
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  },
+  {
     name: 'images',
     label: 'Scrolling through 1,500 images with a passphrase',
     async run(probe, base, cpu) {

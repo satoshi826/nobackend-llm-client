@@ -3,6 +3,7 @@ import { effect, signal } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { filesVersion } from '../../../state/stored';
+import { pdfText } from '../extract';
 
 export const fileList = signal<FileEntry[] | null>(null);
 
@@ -36,6 +37,25 @@ export async function searchContents(query: string): Promise<Set<string>> {
 }
 /** A file's current text (or the one before its last change) */
 export const readText = fdb.readText;
+
+/** PDFs' texts, by id with the change they belong to (taken out the first time they are needed) */
+const pdfTexts = new Map<string, { at: number; text: Promise<string> }>();
+
+/**
+ * What a model reads of a file as text: a text file's text, or the text in a PDF (taken out by pdf.js when first
+ * needed, kept while the app is open). Throws when a PDF holds no text; '' for any other file
+ */
+export async function textOf(f: FileEntry): Promise<string> {
+  if (f.kind === 'text') return fdb.readText(f.id);
+  if (f.kind !== 'pdf') return '';
+  const had = pdfTexts.get(f.id);
+  if (had?.at === f.updatedAt) return had.text;
+  const text = fdb.readBytes(f.id).then((data) => (data ? pdfText(data) : ''));
+  pdfTexts.set(f.id, { at: f.updatedAt, text });
+  // A failure is not kept: the next read tries again
+  text.catch(() => pdfTexts.delete(f.id));
+  return text;
+}
 
 /** How many stored files there are, and their bytes: text files (text) or the others */
 export const fileUsage = fdb.fileUsage;

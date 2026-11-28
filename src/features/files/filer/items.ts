@@ -1,28 +1,45 @@
 // The file manager's items: every file in one list, with filtering and sorting (pure)
-import { extOf, extOfMime, isInside } from '../../../lib/paths';
+import { extOf, isInside } from '../../../lib/paths';
 import type { Origin } from '../../../lib/db/schema';
-import type { FileEntry, TextEntry } from '../../../lib/db/catalog';
+import type { FileEntry, FileKind } from '../../../lib/db/catalog';
 import type { FilerOrder, FilerSort, FilerView } from '../state';
 import { locale } from '../../../lib/i18n';
 
 /** Made in a chat ('document'), or brought in by the user ('upload': from the device or the web) */
-export type ItemKind = 'document' | 'upload';
-const kindOf = (o: Origin): ItemKind => (o.kind === 'made' ? 'document' : 'upload');
+export type ItemSource = 'document' | 'upload';
+const sourceOf = (o: Origin): ItemSource => (o.kind === 'made' ? 'document' : 'upload');
 
-export type FilerItem =
-  | { type: 'file'; key: string; id: string; name: string; kind: ItemKind; ext: string; size: number; updatedAt: number; conversationId?: string; file: TextEntry }
-  | { type: 'image'; key: string; id: string; name: string; kind: ItemKind; ext: string; size: number; updatedAt: number; conversationId?: string; messageId?: string; origin: Origin; video: boolean; file: FileEntry };
+/** A file as the file manager lists it: name is its path, ext the type shown on it */
+export interface FilerItem {
+  key: string;
+  id: string;
+  name: string;
+  kind: FileKind;
+  source: ItemSource;
+  ext: string;
+  size: number;
+  updatedAt: number;
+  conversationId?: string;
+  file: FileEntry;
+}
 
 /** Each entry's item, made once: the catalog keeps an entry until it changes, so an entry that did not change gets the same item and is not drawn again */
 const made = new WeakMap<FileEntry, FilerItem>();
 
-function itemOf(f: FileEntry): FilerItem {
-  const base = { id: f.id, name: f.path, kind: kindOf(f.origin), size: f.bytes, updatedAt: f.updatedAt, conversationId: f.conversationId };
-  if (f.kind === 'text') return { ...base, type: 'file', key: `f:${f.id}`, ext: extOf(f.path) || 'txt', file: f };
-  return { ...base, type: 'image', key: `i:${f.id}`, ext: extOfMime(f.mime), messageId: f.messageId, origin: f.origin, video: f.kind === 'video', file: f };
-}
+const itemOf = (f: FileEntry): FilerItem => ({
+  key: `f:${f.id}`,
+  id: f.id,
+  name: f.path,
+  kind: f.kind,
+  source: sourceOf(f.origin),
+  ext: extOf(f.path) || (f.kind === 'text' ? 'txt' : ''),
+  size: f.bytes,
+  updatedAt: f.updatedAt,
+  conversationId: f.conversationId,
+  file: f
+});
 
-/** Every file's item: text files, images and videos */
+/** Every file's item */
 export function toItems(files: FileEntry[]): FilerItem[] {
   return files.map((f) => {
     let it = made.get(f);
@@ -36,11 +53,13 @@ export function inView(it: FilerItem, view: FilerView): boolean {
     case 'all':
       return true;
     case 'text':
-      return it.type === 'file';
+      return it.kind === 'text';
     case 'image':
-      return it.type === 'image';
+      return it.kind === 'image' || it.kind === 'video';
+    case 'other':
+      return it.kind === 'pdf' || it.kind === 'other';
     default:
-      return it.kind === view;
+      return it.source === view;
   }
 }
 
@@ -58,7 +77,7 @@ export function filterItems(
       inView(it, o.view) &&
       (!o.conversationId || it.conversationId === o.conversationId) &&
       (o.direct ? directlyIn(it, o.folder ?? '') : !o.folder || isInside(it.name, o.folder)) &&
-      (!q || it.name.toLowerCase().includes(q) || (it.type === 'file' && (it.file.preview.toLowerCase().includes(q) || !!o.contentHits?.has(it.id))))
+      (!q || it.name.toLowerCase().includes(q) || (it.file.kind === 'text' && (it.file.preview.toLowerCase().includes(q) || !!o.contentHits?.has(it.id))))
   );
 }
 

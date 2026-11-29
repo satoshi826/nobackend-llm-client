@@ -286,7 +286,8 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
           if (!msg.parts.some((p) => p.type === 'source' && p.url === s.url)) msg.parts.push({ type: 'source', url: s.url, title: s.title, snippet: s.snippet });
         }
       } catch (e) {
-        fail(call, o.signal.aborted ? new TranslatedError(() => t('run.stopped')) : e);
+        // Only the user stops a run (the stop button, deleting the chat): whatever the tool threw then, the model reads that
+        fail(call, o.signal.aborted ? new TranslatedError(() => t('run.toolStopped')) : e);
       }
       call.endedAt = Date.now();
       o.onUpdate(msg);

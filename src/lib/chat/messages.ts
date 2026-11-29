@@ -5,6 +5,7 @@ export const t = defineMessages(
   {
     'events.parseError': '引数を解析できませんでした: {error}',
     'run.stopped': '停止しました。',
+    'run.toolStopped': '停止しました。',
     'run.unknownTool': 'ツール「{name}」は使えません。',
     'run.repeated': '同じ呼び出しが繰り返されたため中止しました。',
     'run.forbidden': '設定でこのツールは禁止されています。',
@@ -17,6 +18,7 @@ export const t = defineMessages(
     en: {
       'events.parseError': 'Could not parse the arguments: {error}',
       'run.stopped': 'Stopped.',
+      'run.toolStopped': 'Stopped by the user.',
       'run.unknownTool': 'The tool "{name}" is not available.',
       'run.repeated': 'Stopped because the same call was repeated.',
       'run.forbidden': 'This tool is blocked in settings.',
@@ -28,6 +30,7 @@ export const t = defineMessages(
     zh: {
       'events.parseError': '无法解析参数：{error}',
       'run.stopped': '已停止。',
+      'run.toolStopped': '已停止。',
       'run.unknownTool': '工具“{name}”不可用。',
       'run.repeated': '由于重复了相同的调用，已中止。',
       'run.forbidden': '此工具已在设置中被禁止。',

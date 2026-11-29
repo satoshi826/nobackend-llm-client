@@ -426,6 +426,22 @@ describe('tool execution loop', () => {
     expect(toGemini(msgs).contents[2].parts.flatMap((p: any) => (p.functionResponse ? [p.functionResponse.response] : []))).toEqual([{ error: said[0] }, { error: said[1] }]);
   });
 
+  it('tells the model a call the user stopped was stopped by the user, whatever the tool threw then', async () => {
+    const ctrl = new AbortController();
+    const waits: Tool<{ q: string }> = {
+      ...echo,
+      execute: (_i, ctx) =>
+        new Promise((_r, reject) => {
+          ctx.signal.addEventListener('abort', () => reject(new Error('The fetch was cut off.')));
+          ctrl.abort();
+        })
+    };
+    const { out } = await run([toolCall('a')], { tools: [waits], signal: ctrl.signal });
+    const call = out.parts.find((p) => p.type === 'tool') as any;
+    expect(out.status).toBe('aborted');
+    expect([call.state, call.modelError]).toEqual(['output-error', 'Stopped by the user.']);
+  });
+
   it('stops when the same call repeats', async () => {
     const { out, bodies } = await run([toolCall('同じ')]);
     expect(bodies.length).toBeLessThanOrEqual(3);

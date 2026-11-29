@@ -188,11 +188,11 @@ if (process.argv[3] === 'fail') { console.error('failing on purpose'); process.e
     expect(r.content).toMatch(/eEND\nIt wrote no files in \/work\.$/);
   });
 
-  it('refuses what is not a JavaScript file of a loaded skill before running anything', async () => {
+  it('refuses what is not a JavaScript file (.js, .cjs, .mjs) of a loaded skill before running anything', async () => {
     const tool = makeRunSkillScriptTool(deps(null));
-    expect(() => tool.prepare({ skill: 'greeter', path: 'scripts/fill.py' })).toThrow(expect.objectContaining({ english: expect.stringMatching(/^Only JavaScript scripts \(\.js, \.cjs\) run in this app, so "scripts\/fill\.py" can't be run/) }));
+    expect(() => tool.prepare({ skill: 'greeter', path: 'scripts/fill.py' })).toThrow(expect.objectContaining({ english: expect.stringMatching(/^Only JavaScript scripts \(\.js, \.cjs, \.mjs\) run in this app, so "scripts\/fill\.py" can't be run/) }));
     expect(() => tool.prepare({ skill: 'greeter', path: 'run.sh' })).toThrow(/JavaScript/);
-    expect(() => tool.prepare({ skill: 'greeter', path: 'scripts/x.mjs' })).toThrow(expect.objectContaining({ english: expect.stringContaining('is an ES module') }));
+    expect(tool.prepare({ skill: 'greeter', path: 'scripts/x.mjs' })).toMatchObject({ path: 'scripts/x.mjs' });
     expect(() => tool.prepare({ skill: 'greeter', path: '../other/x.js' })).toThrow();
     await expect(run(deps(null), { skill: 'greeter', path: 'scripts/none.js' })).rejects.toMatchObject({ english: 'The skill "greeter" has no file "scripts/none.js". Use a path listed in load_skill\'s result.' });
     await expect(run(deps(null), { skill: 'other', path: 'a.js' })).rejects.toMatchObject({ english: 'There is no skill "other". Available skills: greeter' });

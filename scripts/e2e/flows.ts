@@ -1151,7 +1151,7 @@ const skillFiles: Flow = {
 
 const skillScripts: Flow = {
   name: 'skill-scripts',
-  label: "import a skill zip with a script that reads its skill's data and writes a text and a png → a chat loads the skill and runs the script (approved) → what it printed is shown → saving the files it wrote is asked, and both are saved in the working folder (the png listed with the images) → a script that prints, writes and never ends is always allowed → stopped after 10 s, what it printed is shown, nothing is offered for saving, and the setting shows Always allow",
+  label: "import a skill zip with a script that reads its skill's data and writes a text and a png → a chat loads the skill and runs the script (approved) → what it printed is shown → saving the files it wrote is asked, and both are saved in the working folder (the png listed with the images) → a script that prints, writes and never ends is always allowed → stopped after 10 s, what it printed is shown, nothing is offered for saving, and the setting shows Always allow → a script written as an ES module runs as Node runs it",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -1164,6 +1164,11 @@ const skillScripts: Flow = {
         "const fs = require('fs');\nconst path = require('path');\nconst data = JSON.parse(fs.readFileSync(path.join(__dirname, '../reference/data.json'), 'utf8'));\nconsole.log('Hello, ' + process.argv[2] + '! ' + data.greeting);\nfs.writeFileSync('out.txt', 'Greeted ' + process.argv[2] + '\\n');\n" +
         `fs.writeFileSync('badge.png', new Uint8Array([${[...samplePng()].join(',')}]));\n`,
       'greeter/scripts/loop.js': "console.log('Counting up');\nrequire('fs').writeFileSync('half.txt', 'half done');\nlet i = 0;\nwhile (true) i++;\n",
+      // An ES module: imports by node: and relative specifiers, a JSON module, top-level await, import.meta
+      'greeter/scripts/hello.mjs':
+        "import { readdirSync } from 'node:fs';\nimport { shout } from './lib/shout.js';\nimport data from '../reference/data.json' with { type: 'json' };\n" +
+        "const name = await Promise.resolve(process.argv[2]);\nconsole.log(shout(`hello, ${name}`), data.greeting, readdirSync(import.meta.dirname).length, 'scripts');\n",
+      'greeter/scripts/lib/shout.js': 'export const shout = (s) => s.toUpperCase() + "!";\n',
       'greeter/reference/data.json': '{"greeting": "Nice to meet you."}'
     });
     await (await chooser).setFiles({ name: 'greeter.zip', mimeType: 'application/zip', buffer: zipFile });
@@ -1215,6 +1220,10 @@ const skillScripts: Flow = {
     const allowed = await page.getByRole('combobox', { name: "Let models run skills' scripts" }).inputValue();
     if (allowed !== 'allow') throw new Error(`The skill script setting is ${allowed}, not allow`);
     await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
+    // An ES module runs too, as Node runs it
+    await send(page, 'greeter のモジュールのスクリプトを実行して');
+    await page.locator('[data-message-id]').last().getByText('HELLO, WORLD! Nice to meet you. 4 scripts').first().waitFor();
+    await settled(page);
     await page.getByRole('tab', { name: 'Files' }).click();
     await page.getByRole('main').getByText('greeter', { exact: true }).click();
     await page.getByRole('main').getByText('out.txt').click();

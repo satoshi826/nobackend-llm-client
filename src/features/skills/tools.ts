@@ -213,7 +213,7 @@ export function makeRunSkillScriptTool(deps: ScriptDeps): Tool<{ skill: string; 
   return {
     name: RUN_SKILL_SCRIPT,
     label: t('tool.runScript'),
-    description: `Run a JavaScript file of a skill loaded in this conversation, as \`node <path> <args>\` would, in an isolated sandbox with no network and no access to this app, and get back its exit code, what it printed (stdout, stderr) and the files it wrote. CommonJS only (.js, .cjs: require and module.exports, not import/export). It has process (argv, exit, exitCode, env, stdout/stderr.write), console, timers, __dirname, __filename and require of fs (sync, callback and promise forms), path, util${libs} and the skill's own .js and .json files by relative path; no other packages, no child processes. Only JavaScript runs here: a .py or .sh script cannot. The skill's files are at ${SKILL_ROOT}/<path> (read-only). The script starts in ${WORK}: the working-folder files given in file_ids are there at their paths, and the files it writes under ${WORK} are offered to the user to save in the working folder at the same paths (the result says what was saved). It is stopped after ${RUN_TIMEOUT_MS / 1000} seconds: then you get what it printed until then, and the files it wrote are discarded.`,
+    description: `Run a JavaScript file of a skill loaded in this conversation, as \`node <path> <args>\` would, in an isolated sandbox with no network and no access to this app, and get back its exit code, what it printed (stdout, stderr) and the files it wrote. It has process (argv, exit, exitCode, env, stdout/stderr.write), console, timers, __dirname, __filename and require or import of fs (sync, callback and promise forms), path, util${libs} and the skill's own .js and .json files by relative path; no other packages, no child processes. Only JavaScript runs here: a .py or .sh script cannot. The skill's files are at ${SKILL_ROOT}/<path> (read-only). The script starts in ${WORK}: the working-folder files given in file_ids are there at their paths, and the files it writes under ${WORK} are offered to the user to save in the working folder at the same paths (the result says what was saved). It is stopped after ${RUN_TIMEOUT_MS / 1000} seconds: then you get what it printed until then, and the files it wrote are discarded.`,
     parameters: {
       type: 'object',
       properties: {
@@ -230,8 +230,7 @@ export function makeRunSkillScriptTool(deps: ScriptDeps): Tool<{ skill: string; 
       const r = obj(raw);
       const { skill, path } = skillPath(r);
       if (!path) throw new TranslatedError(() => t('tool.missingPath'));
-      if (extOf(path) === 'mjs') throw new TranslatedError(() => t('script.esm', { path }));
-      if (extOf(path) !== 'js' && extOf(path) !== 'cjs') throw new TranslatedError(() => t('script.notJs', { path }));
+      if (!['js', 'cjs', 'mjs'].includes(extOf(path))) throw new TranslatedError(() => t('script.notJs', { path }));
       const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
       return { skill, path, args: strings(r.args), file_ids: strings(r.file_ids).filter((x) => x.trim()).slice(0, MAX_INPUTS) };
     },
@@ -246,7 +245,7 @@ export function makeRunSkillScriptTool(deps: ScriptDeps): Tool<{ skill: string; 
         const data = await deps.read(s.id, f.path);
         if (data === undefined) continue;
         files[`${SKILL_ROOT}/${f.path}`] = typeof data === 'string' ? data : new Uint8Array(await data.arrayBuffer());
-        if (typeof data === 'string' && /\.c?js$/i.test(f.path)) sources.push(data);
+        if (typeof data === 'string' && /\.[cm]?js$/i.test(f.path)) sources.push(data);
       }
       for (const ref of i.file_ids) {
         const f = await deps.input(ref);

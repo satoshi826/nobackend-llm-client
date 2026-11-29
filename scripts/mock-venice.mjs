@@ -7,7 +7,7 @@
 //   "#err:<kind>" → the failure each chat API sends for it (see FAILURES): auth, balance, rate, daily (a rate limit with no
 //   wait given), model, context, policy, overloaded, server, timeout, network (the connection is dropped), stream (an
 //   error after the answer started)
-// Image API: /models?type=image, /image/generate (prompt "違反" → 422, "ぼかし" → blurred), /image/styles, /image/upscale, /image/edit, /image/background-remove
+// Image API: /models?type=image, /image/generate (prompt "違反" → 422, "ぼかし" → blurred, "#err:<kind>" as in chat), /image/styles, /image/upscale, /image/edit, /image/background-remove
 // Video API (Venice, OpenRouter, Gemini): a job answers after a few asks with scripts/mock-video.mp4; prompt "違反" → 422
 import http from 'node:http';
 import zlib from 'node:zlib';
@@ -339,6 +339,7 @@ const server = http.createServer(async (req, res) => {
     const body = await readBody(req);
     await sleep(1200);
     if (path === '/image/generate') {
+      if (fail(res, req, 'venice', failureAsked(body.prompt, body))) return;
       if (String(body.prompt).includes('違反'))
         return json(res, 422, { error: 'Your prompt violates the content policy', suggested_prompt: String(body.prompt).replace(/違反/g, '').trim() || 'a calm landscape', recommended_model: 'mock-image-aspect', retryable: true });
       const n = Math.min(4, Math.max(1, Number(body.variants) || 1));

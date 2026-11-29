@@ -19,6 +19,7 @@ import { imageStems, makeImageTool } from './tool';
 import { TranslatedError } from '../../../lib/i18n';
 import { savedPathOf, storeImages } from '../../../state/media';
 import type { Transport } from '../../../lib/providers/types';
+import { t as tp } from '../../../lib/providers/messages';
 
 const widthModel = mapImageModel({ id: 'flux', model_spec: { name: 'Flux', privacy: 'private', traits: ['default'], constraints: { widthHeightDivisor: 16 }, pricing: { generation: { usd: 0.01 } } } })!;
 const aspectModel = mapImageModel({
@@ -90,6 +91,13 @@ describe('Venice image API', () => {
     const err = await veniceImageProvider.generate(params(), widthModel, { config: cfg, auth: { keyId: 'venice' }, transport: bad }).catch((e) => e);
     expect(err).toBeInstanceOf(ImageApiError);
     expect(err.suggestion).toEqual({ prompt: 'a dog', model: 'chroma' });
+  });
+
+  it('says to try a rate limit with no wait known later, without another model: an image answer offers none', async () => {
+    const limited: Transport = { fetch: async () => new Response(JSON.stringify({ error: 'Daily request limit reached for this model.', code: 'RATE_LIMIT_EXCEEDED' }), { status: 429 }) };
+    const cfg = { id: 'venice', baseUrl: 'https://api.venice.ai/api/v1' };
+    const err = await veniceImageProvider.generate(params(), widthModel, { config: cfg, auth: { keyId: 'venice' }, transport: limited }).catch((e) => e);
+    expect(err.error).toMatchObject({ kind: 'rate-limit', message: tp('error.rateLimit') });
   });
 });
 

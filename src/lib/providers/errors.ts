@@ -98,6 +98,14 @@ export function providerToolError(e: ProviderError): TranslatedError {
   return new TranslatedError(() => e.message, e.detail ? `${said} The provider said: ${e.detail}` : said);
 }
 
+/**
+ * The text of an error as a chat answer shows it. Its notice offers another model wherever it offers to regenerate, so
+ * a rate limit with no wait known says so too: a daily limit may be the model's own (Gemini's are)
+ */
+export function answerErrorText(e: ProviderError): string {
+  return e.kind === 'rate-limit' && !e.retryAfterMs ? tp('error.rateLimitOrOther') : e.message;
+}
+
 /** The text of each kind: what happened, then what to do */
 function messageOf(kind: ProviderErrorKind, retryAfterMs?: number): string {
   switch (kind) {

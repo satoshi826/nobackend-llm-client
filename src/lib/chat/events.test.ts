@@ -3,6 +3,8 @@ import { applyEvent, type BlockMap } from './events';
 import type { MessageRecord } from '../db/schema';
 import type { ProviderEvent } from '../providers/types';
 import { recentErrors } from '../error-log';
+import { classifyError } from '../providers/errors';
+import { t as tp } from '../providers/messages';
 
 function draft(): MessageRecord {
   return { id: 'a', conversationId: 'c', parentId: 'u', role: 'assistant', parts: [], createdAt: 0, status: 'streaming', meta: { providerId: 'venice', model: 'm' } };
@@ -86,12 +88,19 @@ describe('applyEvent', () => {
 
   it('records a provider error on the message and in the error log', () => {
     const before = recentErrors().length;
-    const m = applyAll(draft(), [{ type: 'error', error: { kind: 'rate-limit', status: 429, message: 'slow down', hint: 'h', detail: 'raw' } }]);
+    const m = applyAll(draft(), [{ type: 'error', error: { kind: 'server', status: 500, message: 'failed', hint: 'h', detail: 'raw' } }]);
     expect(m.status).toBe('error');
-    expect(m.error).toEqual({ kind: 'rate-limit', message: 'slow down', hint: 'h', detail: 'raw', status: 429 });
+    expect(m.error).toEqual({ kind: 'server', message: 'failed', hint: 'h', detail: 'raw', status: 500 });
     const logged = recentErrors();
     expect(logged).toHaveLength(before + 1);
-    expect(logged.at(-1)).toMatchObject({ source: 'chat', kind: 'rate-limit', status: 429, provider: 'venice', message: 'slow down' });
+    expect(logged.at(-1)).toMatchObject({ source: 'chat', kind: 'server', status: 500, provider: 'venice', message: 'failed' });
+  });
+
+  it('says a rate limit with no wait known may be lifted by another model, as the answer offers it', () => {
+    const daily = classifyError(429, { error: 'Daily request limit reached for this model.' });
+    expect(applyAll(draft(), [{ type: 'error', error: daily }]).error?.message).toBe(tp('error.rateLimitOrOther'));
+    const timed = classifyError(429, null, '12');
+    expect(applyAll(draft(), [{ type: 'error', error: timed }]).error?.message).toBe(tp('error.rateLimitAfter', { seconds: 12 }));
   });
 
   it('treats a stop by the user as aborted, not as an error', () => {

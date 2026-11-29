@@ -65,7 +65,7 @@ npm run dev
 **Keywords** in a message change the mock's behaviour:
 
 - General: `思考` / `think`, `コード`, `長文`, `エラー`, `残高`, `画像`, `xss`, `盗用`.
-- Failures (Venice, Anthropic, Gemini and OpenAI mocks, each in its API's own shape): `#err:auth`, `#err:balance`, `#err:rate`, `#err:model`, `#err:context`, `#err:policy`, `#err:overloaded`, `#err:server`, `#err:timeout`, `#err:network` (the connection is dropped), `#err:stream` (an error after the answer started).
+- Failures (Venice, Anthropic, Gemini and OpenAI mocks, each in its API's own shape): `#err:auth`, `#err:balance`, `#err:rate`, `#err:daily` (a rate limit with no wait given), `#err:model`, `#err:context`, `#err:policy`, `#err:overloaded`, `#err:server`, `#err:timeout`, `#err:network` (the connection is dropped), `#err:stream` (an error after the answer started). The same words in a Venice image-mode prompt fail the image request.
 - Tool-based web search: `検索`, `読んで` (after a search). Reading a page directly: `ページを読んで`.
 - Built-in search (the Anthropic and Gemini mocks): `検索` / `天気`; with `一時停止` too, the Anthropic mock pauses the turn after the search (`pause_turn`).
 - Skills: `スキル` loads the first skill; `<name> のスクリプトを実行して` loads the skill named and runs its `scripts/hello.js` with `run_skill_script` (`scripts/loop.js` when the message has `止まらない`).

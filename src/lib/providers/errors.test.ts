@@ -265,6 +265,11 @@ describe("a provider's error from a tool", () => {
     expect(err.message).toBe(e.message);
     expect(err.message).toBe(tp('error.rateLimitAfter', { seconds: 12 }));
     expect(err.english).toBe(`${inEnglish(() => tp('error.rateLimitAfter', { seconds: 12 }))} The provider said: Slow down: 5 per minute`);
+    // A rate limit with no wait known: try later (no tool offers another model), on the card and for the model
+    const daily = providerToolError(classifyError(429, { error: 'Daily request limit reached for this model.' }));
+    expect(daily.message).toBe(tp('error.rateLimit'));
+    expect(daily.english).toBe(`${inEnglish(() => tp('error.rateLimit'))} The provider said: Daily request limit reached for this model.`);
+    expect(daily.english).not.toMatch(/another model/);
     // A message of the app's own (an image provider's) keeps its card text; the model reads what its kind says
     const own = providerToolError({ kind: 'content-policy', message: '独自の文' });
     expect(own.message).toBe('独自の文');

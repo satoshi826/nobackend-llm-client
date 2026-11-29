@@ -4,6 +4,7 @@ import type { MessageRecord } from '../db/schema';
 import { t } from './messages';
 import { inEnglish } from '../i18n';
 import { noteError } from '../error-log';
+import { answerErrorText } from '../providers/errors';
 
 export interface BlockMap {
   /** ProviderEvent index → position in the parts array */
@@ -86,8 +87,8 @@ export function applyEvent(msg: MessageRecord, ev: ProviderEvent, blocks: BlockM
     case 'error': {
       msg.status = ev.error.kind === 'aborted' ? 'aborted' : 'error';
       if (ev.error.kind !== 'aborted') {
-        const { kind, message, hint, detail, status } = ev.error;
-        msg.error = { kind, message, hint, detail, status };
+        const { kind, hint, detail, status } = ev.error;
+        msg.error = { kind, message: answerErrorText(ev.error), hint, detail, status };
         noteError({ source: 'chat', kind: ev.error.kind, status: ev.error.status, provider: msg.meta?.providerId, message: ev.error.message });
       }
       break;

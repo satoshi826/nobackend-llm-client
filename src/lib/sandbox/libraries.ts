@@ -1,5 +1,5 @@
-// Libraries a skill's script may require by name (require('docx')) in the sandbox. Each is the source of one
-// CommonJS module, loaded only when a script asks for it: the sandbox reaches nothing, so the app loads what a run
+// Libraries a skill's script may require or import by name (require('docx'), import ... from 'docx') in the sandbox.
+// Each is the source of one CommonJS module, loaded only when a script asks for it: the sandbox reaches nothing, so the app loads what a run
 // needs before it starts (a library is a file the app serves, fetched on first use) and hands it over with the job.
 // None is registered yet.
 
@@ -11,17 +11,21 @@ export function registerLibrary(name: string, load: () => Promise<string>) {
   libraries.set(name, load);
 }
 
-/** Every library a script could require */
+/** Every library a script could require or import */
 export const libraryNames = (): string[] => [...libraries.keys()].sort();
 
-/** The registered names `source` requires with a string literal: require('name') or require("name") */
+/**
+ * The registered names `source` asks for with a string literal: require('name'), import ... from 'name', import 'name',
+ * import('name'), export ... from 'name'
+ */
 function requiredIn(source: string): string[] {
-  return [...source.matchAll(/\brequire\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g)].map((m) => m[2]).filter((n) => libraries.has(n));
+  const asked = /\b(?:require\s*\(\s*|import\s*\(\s*|(?:import|export)\b[\w\s{},*$]*?\bfrom\s*|import\s*)(['"])([^'"\n]+)\1/g;
+  return [...source.matchAll(asked)].map((m) => m[2]).filter((n) => libraries.has(n));
 }
 
 /**
- * The libraries these sources (a script and the skill's other .js files) require, and the ones those require, by
- * name: their sources. A library is loaded once per page
+ * The libraries these sources (a script and the skill's other .js, .cjs and .mjs files) ask for, and the ones those
+ * ask for, by name: their sources. A library is loaded once per page
  */
 export async function librariesFor(sources: string[]): Promise<Record<string, string>> {
   const out: Record<string, string> = {};

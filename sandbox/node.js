@@ -1,20 +1,22 @@
-// Runs a skill's script as Node would run it, as far as a browser worker can: CommonJS modules, process, console and
-// fs/path/util over files held in memory. The build puts this file into the sandbox page's script (vite.config.ts); the
-// page gives its source to a worker of its own for each run, so it must keep to one function and use only what a
-// worker has. It must not contain a closing script tag. It changes no global: what a script sees as process, console
-// and the timers are given to each module, as Node gives require and module.
-//   nodeScript(job, compile, onPrint): job is { main, args, cwd, files, readOnly, libraries, libraryNames }:
+// Runs a skill's script as Node would run it, as far as a browser worker can: CommonJS and ES modules, process, console
+// and fs/path/util/url/module over files held in memory. The build puts this file into the sandbox page's script
+// (vite.config.ts); the page gives its source to a worker of its own for each run, so it must keep to one function and
+// use only what a worker has. It must not contain a closing script tag. It changes no global but the one ES modules
+// reach it by (Symbol.for('nodeScript')): what a script sees as process, console and the timers are given to each
+// CommonJS module, as Node gives require and module, and declared on the first line of each ES module.
+//   nodeScript(job, host, onPrint): job is { main, args, cwd, files, readOnly, libraries, libraryNames }:
 //     main: the script's absolute path ('/skill/scripts/fill.js'); args: its arguments (strings); cwd: the directory
 //     relative paths start from; files: { absolute path: text or Uint8Array }, the files it starts with; readOnly:
 //     directories nothing may be written in ('/skill'); libraries: { name: source of a CommonJS module } that require
 //     gives by name; libraryNames: every library the app could have given (to tell one not loaded from an unknown one).
-//   compile(code) runs a classic script and returns the name its stack frames carry (a blob: URL in the worker).
+//   host: host.compile(code) runs a classic script and returns the name its stack frames carry (a blob: URL in the
+//   worker); host.module(code) returns a URL that an import loads JavaScript code from, and host.load(url) imports it.
 //   onPrint(kind, text), if given, gets what it prints as it prints it ('stdout' or 'stderr', within OUT_MAX), so that
 //   a run stopped before it ends still has its output.
 //   Resolves to { code, stdout, stderr, stdoutChars, stderrChars, written }: the exit code, what it printed (each cut at
 //   OUT_MAX; the *Chars say how much there was), and { absolute path: text or Uint8Array } of every file it wrote that
 //   still exists. It ends as Node does: on process.exit, on an error nothing caught, or once no timer is left.
-function nodeScript(job, compile, onPrint) {
+function nodeScript(job, host, onPrint) {
   'use strict';
   const OUT_MAX = 1_000_000;
   const WRITE_MAX = 50 * 1024 * 1024;
@@ -460,11 +462,18 @@ function nodeScript(job, compile, onPrint) {
       TextEncoder,
       TextDecoder
     };
-    const builtins = { fs, 'fs/promises': fs.promises, path, 'path/posix': path, util, process, timers };
+    const url = {
+      URL,
+      URLSearchParams,
+      fileURLToPath: (u) => decodeURIComponent(new URL(String(u)).pathname),
+      pathToFileURL: (p) => new URL('file://' + encodeURI(path.resolve(p)))
+    };
+    const builtins = { fs, 'fs/promises': fs.promises, path, 'path/posix': path, util, process, timers, url };
+    builtins.module = { builtinModules: Object.keys(builtins), createRequire: (f) => requireFrom(path.dirname(String(f).startsWith('file:') ? url.fileURLToPath(f) : String(f))) };
     const notFound = (id) => {
       const libs = Object.keys(job.libraries);
       const e = new Error(
-        `Cannot find module '${id}'. A script here can require fs, path, util${libs.length ? ', ' + libs.join(', ') : ''} and its skill's own .js and .json files by a relative path: this is not Node, and no other package is installed.`
+        `Cannot find module '${id}'. A script here can require or import fs, path, util, url, module${libs.length ? ', ' + libs.join(', ') : ''} and its skill's own .js, .mjs and .json files by a relative path: this is not Node, and no other package is installed.`
       );
       e.code = 'MODULE_NOT_FOUND';
       return e;
@@ -492,10 +501,10 @@ function nodeScript(job, compile, onPrint) {
     function load(file, source) {
       const had = cache.get(file);
       if (had) return had.exports;
+      if (source === undefined && typeByName(file) === 'module') throw requireEsm(file);
       const module = { id: file, filename: file, path: path.dirname(file), exports: {}, loaded: false, children: [], paths: [] };
       cache.set(file, module);
-      const raw = source ?? files.get(file);
-      const text = typeof raw === 'string' ? raw : dec.decode(raw);
+      const text = source ?? textOf(file);
       if (file.endsWith('.json')) {
         try {
           module.exports = JSON.parse(text);
@@ -503,20 +512,19 @@ function nodeScript(job, compile, onPrint) {
           e.message = file + ': ' + e.message;
           throw e;
         }
-      } else if (file.endsWith('.mjs')) {
-        throw new Error(`${file} is an ES module (.mjs): only CommonJS scripts run here (require and module.exports, not import and export).`);
       } else {
         // On the first line, so every line of the file keeps its number in stack traces. A #! line stays as a comment
         const code = 'nodeModule((function (exports, require, module, __filename, __dirname, process, console, global, setTimeout, setInterval, setImmediate, clearTimeout, clearInterval, clearImmediate) {' + text.replace(/^#!/, '//') + '\n}));';
         let fn;
         globalThis.nodeModule = (f) => (fn = f);
         try {
-          urls.set(compile(code), file);
+          urls.set(host.compile(code), file);
         } catch (e) {
           if (!(e instanceof SyntaxError)) throw e;
+          cache.delete(file);
+          if (ESM_SYNTAX.test(text)) throw requireEsm(file);
           // Told with the file it is in (the browser's message names importScripts); its stack would show only this file
-          const esm = /^\s*(import|export)\s/m.test(text) ? ': it is written as an ES module; only CommonJS scripts run here (require and module.exports, not import and export)' : '';
-          const err = new SyntaxError(`${e.message.replace(/^Failed to execute 'importScripts' on 'WorkerGlobalScope': /, '')} (in ${file}${esm})`);
+          const err = new SyntaxError(`${e.message.replace(/^Failed to execute 'importScripts' on 'WorkerGlobalScope': /, '')} (in ${file})`);
           err.stack = `SyntaxError: ${err.message}`;
           throw err;
         } finally {
@@ -529,17 +537,139 @@ function nodeScript(job, compile, onPrint) {
       return module.exports;
     }
 
-    try {
-      load(job.main);
-    } catch (e) {
-      return crash(e);
+    // ---- ES modules: each a blob: URL of its code with its specifiers rewritten to the URLs of what they name ----
+    // A file is a module as Node 22 decides: .mjs is and .cjs is not; a .js file is when the nearest package.json says
+    // "type": "module", or, when none says, when it does not parse as CommonJS for its module syntax (import, export,
+    // import.meta, top-level await)
+    const ESM_SYNTAX = /\b(?:import|export|await)\b/;
+    // Static and dynamic imports and `export ... from` with a string (as in sandbox/rewrite.js)
+    const IMPORT = /(\b(?:import|export)\b[\w\s{},*$]*?\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)(['"])([^'"\n]+)\2/g;
+    // What Node gives every module as a global
+    const SCOPE = ['process', 'console', 'global', 'setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', 'clearImmediate'];
+    const bridge = { scope: { process, console, global: globalThis, ...timers }, values: [] };
+    globalThis[Symbol.for('nodeScript')] = bridge;
+    const moduleUrls = new Map(); // a file, 'node:fs' or 'lib:name' → the URL of its module
+    // A JSON file is a JavaScript module of its value: the CSP blocks JSON modules (they load as connect-src), so the
+    // import's `with { type: 'json' }`, which Node asks for, is taken off
+    const jsonUrls = new Set();
+    const JSON_ATTRIBUTES = /(['"])([^'"\n]+)\1(\s*(?:with|assert)\s*\{[^}]*\}|\s*,\s*\{\s*(?:with|assert)\s*:\s*\{[^}]*\}\s*\})/g;
+    const inProgress = new Set(); // modules being rewritten: an import back to one is a cycle, left as it is
+    function textOf(file) {
+      const raw = files.get(file);
+      return typeof raw === 'string' ? raw : dec.decode(raw);
     }
+    /** 'module' or 'commonjs' when the name or the nearest package.json tells, else null */
+    function typeByName(file) {
+      if (file.endsWith('.mjs')) return 'module';
+      if (!file.endsWith('.js')) return 'commonjs';
+      for (let d = path.dirname(file); ; d = path.dirname(d)) {
+        const pkg = path.join(d, 'package.json');
+        if (isFile(pkg)) {
+          let type = null;
+          try {
+            type = JSON.parse(textOf(pkg)).type;
+          } catch {}
+          return type === 'module' || type === 'commonjs' ? type : null;
+        }
+        if (d === '/') return null;
+      }
+    }
+    function isModule(file) {
+      const type = typeByName(file);
+      if (type) return type === 'module';
+      const text = textOf(file).replace(/^#!/, '//');
+      try {
+        new Function(text);
+        return false;
+      } catch (e) {
+        return e instanceof SyntaxError && ESM_SYNTAX.test(text);
+      }
+    }
+    function requireEsm(file) {
+      const e = new Error(`require() of ES module ${file}: it can only be imported here (import ... from '...', or await import('...')).`);
+      e.code = 'ERR_REQUIRE_ESM';
+      return e;
+    }
+    /** A module that gives a value as CommonJS gives it to an import: the value as default, its own keys by name */
+    function valueModule(key, value) {
+      if (moduleUrls.has(key)) return moduleUrls.get(key);
+      const i = bridge.values.push(value) - 1;
+      const names = value && (typeof value === 'object' || typeof value === 'function') ? Object.keys(value).filter((k) => k !== 'default') : [];
+      const code =
+        `const m = globalThis[Symbol.for('nodeScript')].values[${i}];\n` +
+        names.map((k, j) => `const _${j} = m[${JSON.stringify(k)}];\n`).join('') +
+        `export { ${names.map((k, j) => `_${j} as ${JSON.stringify(k)}`).join(', ')} };\nexport default m;`;
+      const u = host.module(code);
+      moduleUrls.set(key, u);
+      return u;
+    }
+    /**
+     * A module that throws, for an import that cannot be given: thrown when it is imported, as Node throws then (and not
+     * when the specifier is only in a comment). It has the names the import asks for (lead: the statement up to the
+     * specifier), so it links
+     */
+    const failing = (e, lead) => {
+      const i = bridge.values.push(e) - 1;
+      const names = (/\{([^}]*)\}/.exec(lead)?.[1] ?? '').split(',').map((x) => x.trim().split(/\s+as\s+/)[0].replace(/^['"]|['"]$/g, ''));
+      const named = [...new Set(names)].filter((x) => x && x !== 'default');
+      return host.module(
+        `throw globalThis[Symbol.for('nodeScript')].values[${i}];\nexport default undefined;\n` + named.map((x, j) => `const _${j} = undefined;\nexport { _${j} as ${JSON.stringify(x)} };\n`).join('')
+      );
+    };
+    /** The URL of what a specifier names from the file at `from` */
+    function importUrl(spec, from) {
+      const name = spec.replace(/^node:/, '');
+      if (Object.hasOwn(builtins, name)) return valueModule('node:' + name, builtins[name]);
+      if (!/^(\.{0,2}\/|file:)/.test(spec)) return valueModule('lib:' + spec, requireFrom(path.dirname(from))(spec));
+      const file = resolveFile(spec.startsWith('file:') ? url.fileURLToPath(spec) : spec, path.dirname(from));
+      if (file.endsWith('.json')) {
+        const u = valueModule(file, load(file));
+        jsonUrls.add(u);
+        return u;
+      }
+      return isModule(file) ? moduleUrl(file) : valueModule(file, load(file));
+    }
+    /** An ES module's URL, or null while it is being rewritten (a cycle) */
+    function moduleUrl(file) {
+      if (moduleUrls.has(file)) return moduleUrls.get(file);
+      if (inProgress.has(file)) return null;
+      inProgress.add(file);
+      const text = textOf(file).replace(/^#!/, '//');
+      // On its first line, so its lines keep their numbers: Node's globals, but those it declares or imports itself
+      const own = (n) => new RegExp(`^\\s*(?:import\\b[^;]*?\\b${n}\\b(?!\\s+as\\b)[^;]*?\\bfrom\\b|(?:export\\s+)?(?:const|let|var|class|(?:async\\s+)?function\\s*\\*?)\\s*${n}\\b)`, 'm').test(text);
+      const meta = /\bimport\.meta\b/.test(text)
+        ? `import.meta.url = ${JSON.stringify(url.pathToFileURL(file).href)}; import.meta.filename = ${JSON.stringify(file)}; import.meta.dirname = ${JSON.stringify(path.dirname(file))}; `
+        : '';
+      const head = `const { ${SCOPE.filter((n) => !own(n)).join(', ')} } = globalThis[Symbol.for('nodeScript')].scope; ${meta}`;
+      const code = text.replace(IMPORT, (all, lead, q, spec) => {
+        let u;
+        try {
+          u = importUrl(spec, file);
+        } catch (e) {
+          u = failing(e, lead);
+        }
+        return u ? lead + q + u + q : all;
+      });
+      const u = host.module(head + code.replace(JSON_ATTRIBUTES, (all, q, spec) => (jsonUrls.has(spec) ? q + spec + q : all)));
+      urls.set(u, file);
+      inProgress.delete(file);
+      moduleUrls.set(file, u);
+      return u;
+    }
+
     // Node ends once nothing is left to do: here, once the promises have settled and no timer is pending
     const idle = () => {
       if (done) return;
       if (pending.size) return plainTimeout(idle, 5);
       finish(process.exitCode ?? 0);
     };
+    try {
+      // A module ends its loading once its top-level await has: then the run waits for its timers
+      if (isModule(job.main)) return void host.load(moduleUrl(job.main)).then(() => plainTimeout(idle, 0), crash);
+      load(job.main);
+    } catch (e) {
+      return crash(e);
+    }
     plainTimeout(idle, 0);
   });
 }

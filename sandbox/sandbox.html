@@ -105,18 +105,24 @@
         }
         // A worker tells each line or piece of output as it comes ({ printed }), so a run stopped before it ends keeps it
         const WORKER = `const runCode = ${runCode};\nonmessage = async (e) => postMessage(await runCode(e.data.code, e.data.files, (line) => postMessage({ printed: line })));`;
-        // Each module of a script is a classic script of its own (from a blob: URL), so its stack frames carry its lines
+        // Each CommonJS module of a script is a classic script of its own (from a blob: URL), so its stack frames carry
+        // its lines; an ES module is a blob: URL that this classic worker imports (a module worker cannot start from a
+        // blob: URL in a page with no origin), and the URLs it imports must stay until the run ends
         const NODE_WORKER = `const nodeScript = ${nodeScript};
-const compile = (code) => {
-  const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
-  try {
-    importScripts(url);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-  return url;
+const host = {
+  compile(code) {
+    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    try {
+      importScripts(url);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    return url;
+  },
+  module: (code) => URL.createObjectURL(new Blob([code], { type: 'text/javascript' })),
+  load: (url) => import(url)
 };
-onmessage = async (e) => postMessage(await nodeScript(e.data, compile, (kind, text) => postMessage({ printed: { kind, text } })));`;
+onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text) => postMessage({ printed: { kind, text } })));`;
         let port = null;
 
         // ---- experimental: the shown page's api (only when the app gives one: a page the user shows, in a build

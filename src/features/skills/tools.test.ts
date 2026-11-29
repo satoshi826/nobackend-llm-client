@@ -70,13 +70,18 @@ describe('read_skill_file', () => {
 });
 
 describe('run_skill_script', () => {
-  // The sandbox's shim, run here as the worker runs it (each module a script of its own)
-  const nodeScript = new Function(`${nodeSource}\nreturn nodeScript;`)() as (job: ScriptJob, compile: (code: string) => string) => Promise<ScriptResult>;
+  // The sandbox's shim, run here as the worker runs it (each CommonJS module a script of its own, an ES module a data:
+  // URL, its quotes encoded as it goes into a quoted specifier)
+  const nodeScript = new Function(`${nodeSource}\nreturn nodeScript;`)() as (job: ScriptJob, host: object) => Promise<ScriptResult>;
   let n = 0;
-  const compile = (code: string) => {
-    const url = `blob:null/tool-${++n}`;
-    runInThisContext(code, { filename: url });
-    return url;
+  const host = {
+    compile(code: string) {
+      const url = `blob:null/tool-${++n}`;
+      runInThisContext(code, { filename: url });
+      return url;
+    },
+    module: (code: string) => `data:text/javascript,${encodeURIComponent(code).replace(/'/g, '%27')}`,
+    load: (url: string) => import(/* @vite-ignore */ url)
   };
   const skillFiles: Record<string, string | Blob> = {
     'scripts/hello.js': `const fs = require('fs');
@@ -100,7 +105,7 @@ if (process.argv[3] === 'fail') { console.error('failing on purpose'); process.e
     input: async (ref) => (ref === 'notes.md' ? { name: 'notes.md', data: 'my notes' } : undefined),
     libraries: async () => ({}),
     libraryNames: [],
-    run: (job) => nodeScript(job, compile),
+    run: (job) => nodeScript(job, host),
     existing: async (paths) => new Set(paths.filter((p) => p === 'notes.md')),
     ask: async (id, files) => (asked.push({ id, files }), answer),
     save: async (files) => (saved.push(files), files.map((f) => ({ path: f.path, replaced: f.path === 'notes.md' }))),
@@ -200,7 +205,7 @@ if (process.argv[3] === 'fail') { console.error('failing on purpose'); process.e
       libraryNames: ['tiny'],
       libraries: async (sources): Promise<Record<string, string>> => (sources.some((x) => x.includes("require('tiny')")) ? { tiny: 'exports.n = 1;' } : {}),
       read: async (_id, path) => (path === 'scripts/hello.js' ? "console.log(require('tiny').n)" : skillFiles[path]),
-      run: async (j) => ((job = j), nodeScript(j, compile))
+      run: async (j) => ((job = j), nodeScript(j, host))
     });
     expect(makeRunSkillScriptTool(d).description).toContain('the libraries tiny by name');
     const r = await run(d, { skill: 'greeter', path: 'scripts/hello.js' });

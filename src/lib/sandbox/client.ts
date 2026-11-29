@@ -521,7 +521,7 @@ export interface ScriptJob {
   files: Record<string, string | Uint8Array>;
   /** Directories nothing may be written in */
   readOnly: string[];
-  /** Libraries require() gives by name: the source of a CommonJS module each (libraries.ts) */
+  /** Libraries require() and import give by name: the source of a CommonJS module each (libraries.ts) */
   libraries: Record<string, string>;
   /** Every library the app has, loaded or not (to say why one is missing) */
   libraryNames: string[];

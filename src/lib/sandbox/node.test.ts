@@ -11,14 +11,25 @@ interface Result {
   stderrChars: number;
   written: Record<string, string | Uint8Array>;
 }
-const nodeScript = new Function(`${source}\nreturn nodeScript;`)() as (job: unknown, compile: (code: string) => string, onPrint?: (kind: string, text: string) => void) => Promise<Result>;
+interface Host {
+  compile(code: string): string;
+  module(code: string): string;
+  load(url: string): Promise<unknown>;
+}
+const nodeScript = new Function(`${source}\nreturn nodeScript;`)() as (job: unknown, host: Host, onPrint?: (kind: string, text: string) => void) => Promise<Result>;
 
-// As the worker does: each module is a script of its own, named by a URL its stack frames carry
+// As the worker does: each CommonJS module is a script of its own, named by a URL its stack frames carry; an ES module
+// is a data: URL here (Node imports no blob: URL)
 let n = 0;
-const compile = (code: string) => {
-  const url = `blob:null/test-${++n}`;
-  runInThisContext(code, { filename: url });
-  return url;
+const host: Host = {
+  compile(code) {
+    const url = `blob:null/test-${++n}`;
+    runInThisContext(code, { filename: url });
+    return url;
+  },
+  // Quotes encoded too: the URL goes into a quoted specifier
+  module: (code) => `data:text/javascript,${encodeURIComponent(code).replace(/'/g, '%27')}`,
+  load: (url) => import(/* @vite-ignore */ url)
 };
 
 const run = (files: Record<string, string | Uint8Array>, o: { main?: string; args?: string[]; libraries?: Record<string, string>; libraryNames?: string[]; onPrint?: (kind: string, text: string) => void } = {}) =>
@@ -32,7 +43,7 @@ const run = (files: Record<string, string | Uint8Array>, o: { main?: string; arg
       libraries: o.libraries ?? {},
       libraryNames: o.libraryNames ?? Object.keys(o.libraries ?? {})
     },
-    compile,
+    host,
     o.onPrint
   );
 
@@ -126,18 +137,71 @@ helper.fail();`,
     expect(r.stderr).not.toContain('blob:');
   });
 
-  it('says what went wrong with a module that cannot load: syntax, ES modules, packages, libraries not loaded', async () => {
+  it('says what went wrong with a module that cannot load: syntax, an ES module required, packages, libraries not loaded', async () => {
     const syntax = await run({ '/skill/scripts/main.js': 'const x = ;' });
     expect(syntax.code).toBe(1);
     expect(syntax.stderr).toMatch(/^SyntaxError: .+ \(in \/skill\/scripts\/main\.js\)\n$/);
-    const esm = await run({ '/skill/scripts/main.js': "import fs from 'fs';\nconsole.log(fs);" });
-    expect(esm.stderr).toContain('(in /skill/scripts/main.js: it is written as an ES module; only CommonJS scripts run here');
-    const mjs = await run({ '/skill/scripts/main.mjs': 'export {};' }, { main: '/skill/scripts/main.mjs' });
-    expect(mjs.stderr).toContain('is an ES module (.mjs): only CommonJS scripts run here');
+    for (const [file, text] of [['/skill/scripts/lib.mjs', 'export {};'], ['/skill/scripts/lib.js', 'export const x = 1;']]) {
+      const esm = await run({ '/skill/scripts/main.js': `require('./${file.split('/').pop()}');`, [file]: text });
+      expect(esm.stderr).toContain(`require() of ES module ${file}: it can only be imported here`);
+    }
     const pkg = await run({ '/skill/scripts/main.js': "require('lodash');" });
-    expect(pkg.stderr).toContain("Cannot find module 'lodash'. A script here can require fs, path, util and its skill's own .js and .json files");
+    expect(pkg.stderr).toContain("Cannot find module 'lodash'. A script here can require or import fs, path, util, url, module and its skill's own .js, .mjs and .json files");
     const lib = await run({ '/skill/scripts/main.js': "const name = 'tiny'; require(name);" }, { libraryNames: ['tiny'] });
     expect(lib.stderr).toContain("The library 'tiny' was not loaded");
+  });
+
+  it('runs an ES module: .mjs, or a .js with module syntax, with its imports, top-level await and import.meta', async () => {
+    const r = await run(
+      {
+        '/skill/scripts/main.js': `import fs from 'node:fs';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
+import { createRequire } from 'module';
+import { twice } from './lib/twice.mjs';
+import data from '../reference/data.json' with { type: 'json' };
+import legacy, { name } from './lib/legacy.cjs';
+const wait = await new Promise((done) => setTimeout(() => done('waited'), 10));
+const here = dirname(fileURLToPath(import.meta.url));
+const again = (await import('../reference/data.json', { with: { type: 'json' } })).default;
+console.log(twice(21), data.items.length, legacy.name, name, wait, here, import.meta.dirname, import.meta.filename);
+console.log(createRequire(import.meta.url)('./lib/legacy.cjs') === legacy, again === data, process.argv.slice(2));
+fs.writeFileSync(join('out.txt'), 'from a module');
+process.exitCode = 3;`,
+        '/skill/scripts/lib/twice.mjs': "import { sep } from 'node:path';\nexport const twice = (n) => (sep === '/' ? n * 2 : 0);",
+        '/skill/scripts/lib/legacy.cjs': "exports.name = 'legacy';",
+        '/skill/reference/data.json': '{"items":[1,2,3]}'
+      },
+      { args: ['a'] }
+    );
+    expect(r.stderr).toBe('');
+    expect(r.stdout).toBe("42 3 legacy legacy waited /skill/scripts /skill/scripts /skill/scripts/main.js\ntrue true [ 'a' ]\n");
+    expect(r.code).toBe(3);
+    expect(r.written).toEqual({ '/work/out.txt': 'from a module' });
+  });
+
+  it("takes a .js file's type from the nearest package.json, and keeps a module's own declarations of Node's globals", async () => {
+    const r = await run(
+      {
+        '/skill/package.json': '{ "type": "module" }',
+        '/skill/scripts/main.js': "import process from 'node:process';\nimport { setTimeout } from 'timers';\nconst console = { log: (s) => process.stdout.write('own ' + s + '\\n') };\nsetTimeout(() => console.log('later'), 5);\nexport {};"
+      },
+      {}
+    );
+    expect(r).toMatchObject({ code: 0, stdout: 'own later\n', stderr: '' });
+  });
+
+  it('ends an ES module run with its error, its exit, or an import it cannot have, and names its file', async () => {
+    const thrown = await run({ '/skill/scripts/main.mjs': "await null;\nthrow new Error('broke');" }, { main: '/skill/scripts/main.mjs' });
+    expect(thrown.code).toBe(1);
+    expect(thrown.stderr).toMatch(/^Error: broke\n\s+at .*\/skill\/scripts\/main\.mjs:2:/);
+    const exited = await run({ '/skill/scripts/main.mjs': "console.log('a');\nprocess.exit(4);\nconsole.log('b');" }, { main: '/skill/scripts/main.mjs' });
+    expect(exited).toMatchObject({ code: 4, stdout: 'a\n' });
+    const missing = await run({ '/skill/scripts/main.mjs': "// import 'not-this-one'\nimport x from 'lodash';" }, { main: '/skill/scripts/main.mjs' });
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain("Cannot find module 'lodash'");
+    const lib = await run({ '/skill/scripts/main.mjs': "import { twice } from 'tiny';\nconsole.log(twice(2));" }, { main: '/skill/scripts/main.mjs', libraries: { tiny: 'exports.twice = (n) => n * 2;' } });
+    expect(lib).toMatchObject({ code: 0, stdout: '4\n' });
   });
 
   it('gives a library the app loaded by its name, as a CommonJS module', async () => {

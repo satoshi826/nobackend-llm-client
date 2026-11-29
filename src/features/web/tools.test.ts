@@ -13,9 +13,7 @@ describe('web_search', () => {
     expect(err).toBeInstanceOf(TranslatedError);
     expect((err as TranslatedError).message).toBe(tp('error.auth'));
     expect((err as TranslatedError).english).toBe(inEnglish(() => tp('error.auth')));
-    const down = await webSearchTool
-      .execute({ query: 'q', max_results: 5 }, ctx(async () => Promise.reject(new TypeError('Failed to fetch'))))
-      .catch((e: unknown) => e as TranslatedError);
-    expect(down.english).toBe(inEnglish(() => tp('error.network')));
+    const down = await webSearchTool.execute({ query: 'q', max_results: 5 }, ctx(async () => Promise.reject(new TypeError('Failed to fetch')))).catch((e: unknown) => e);
+    expect((down as TranslatedError).english).toBe(inEnglish(() => tp('error.network')));
   });
 });

@@ -259,10 +259,10 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
     return !handler || handler.ready(request!);
   }).value;
   const compacted = useComputed(() => compactedSinceFailed.value.has(m.id)).value;
-  // One button per action: what the error notice offers (regenerate, another model) the footer leaves out
+  // A failed answer's ways to regenerate are in its error notice when it shows any: the footer then has none (its ↻
+  // or ▾ alone, next to the notice's buttons, would read as something else)
   const offers = m.status === 'error' && m.error ? errorOffers(m.error, compacted) : undefined;
-  const again = rerunnable && !offers?.retry;
-  const other = rerunnable && !owned && !offers?.otherModel;
+  const inFooter = rerunnable && !(offers && (offers.retry || (!owned && offers.otherModel)));
   // The developer button: shows the requests recorded for this reply in this session
   const [reqOpen, setReqOpen] = useState(false);
   const showReq = settings.value.developerMode && sentRequestsOf(m.id).length > 0;
@@ -323,17 +323,15 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
             </IconButton>
           )}
           {/* One regenerate control: the arrow reruns with the same model, the chevron picks another model */}
-          {(again || other) && (
+          {inFooter && (
             <span class="inline-flex items-center rounded-[10px] transition hover:bg-glass">
-              {again && (
-                <IdleIconButton label={t('msg.regenerate')} onClick={() => regenerate(m.id)} class="group/re">
-                  <Icon name="refresh" class="size-3.5 transition-transform duration-500 group-hover/re:rotate-180" />
-                </IdleIconButton>
-              )}
-              {other && (
+              <IdleIconButton label={t('msg.regenerate')} onClick={() => regenerate(m.id)} class="group/re">
+                <Icon name="refresh" class="size-3.5 transition-transform duration-500 group-hover/re:rotate-180" />
+              </IdleIconButton>
+              {!owned && (
                 <IdleIconButton
                   label={t('msg.regenerateOther')}
-                  class={cx('px-1.5!', again && '-ml-1')}
+                  class="-ml-1 px-1.5!"
                   onClick={() => openModelPicker({ kind: 'regenerate', assistantId: m.id })}
                 >
                   <Icon name="chevron-down" class="size-3" />

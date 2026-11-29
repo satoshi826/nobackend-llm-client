@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// A failed answer's ways to regenerate: each shows once, in its error notice when it offers it, else in the footer
+// A failed answer's ways to regenerate: in its error notice when it offers any, else in the footer
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { render } from 'preact';
@@ -22,10 +22,10 @@ function regenerateControls(error: MessageError) {
 }
 
 describe('a failed answer', () => {
-  it('shows regenerate and another model once each, in the error notice when it offers them, else in the footer', () => {
+  it('offers to regenerate in its error notice only, when the notice offers it; else in the footer, as any answer', () => {
     expect(regenerateControls({ kind: 'rate-limit', message: 'Rate limited' })).toEqual({ again: ['notice'], other: ['notice'] });
-    expect(regenerateControls({ kind: 'auth', message: 'Refused' })).toEqual({ again: ['notice'], other: ['footer'] });
-    expect(regenerateControls({ kind: 'model-unavailable', message: 'Gone' })).toEqual({ again: ['footer'], other: ['notice'] });
+    expect(regenerateControls({ kind: 'auth', message: 'Refused' })).toEqual({ again: ['notice'], other: ['notice'] });
+    expect(regenerateControls({ kind: 'model-unavailable', message: 'Gone' })).toEqual({ again: [], other: ['notice'] });
     expect(regenerateControls({ kind: 'host-mismatch', message: 'Refused' })).toEqual({ again: ['footer'], other: ['footer'] });
   });
 });

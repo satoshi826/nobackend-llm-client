@@ -14,7 +14,15 @@ function offered(error: MessageError): string[] {
 }
 
 describe('ErrorNotice', () => {
-  it('offers another model for a rate limit too: a daily limit may be the model’s own', () => {
+  it('offers another model wherever it offers to regenerate: a daily limit may be the model’s own, a key the provider’s', () => {
     expect(offered({ kind: 'rate-limit', message: 'Rate limited' })).toEqual([t('msg.regenerate'), t('msg.regenerateOther')]);
+    expect(offered({ kind: 'server', message: 'Failed' })).toEqual([t('msg.regenerate'), t('msg.regenerateOther')]);
+    // Fixing the key comes first
+    expect(offered({ kind: 'auth', message: 'Refused' })).toEqual([t('error.openKeys'), t('msg.regenerate'), t('msg.regenerateOther')]);
+  });
+
+  it('offers only another model where the same request would fail again, and nothing where neither helps', () => {
+    expect(offered({ kind: 'model-unavailable', message: 'Gone' })).toEqual([t('msg.regenerateOther')]);
+    expect(offered({ kind: 'host-mismatch', message: 'Refused' })).toEqual([]);
   });
 });

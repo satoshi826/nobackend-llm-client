@@ -11,17 +11,19 @@ import { t } from './messages';
 
 /** Kinds where sending the same request again may work (after waiting, or after fixing the key or the balance) */
 const RETRY = new Set<string>(['auth', 'insufficient-balance', 'rate-limit', 'overloaded', 'timeout', 'server', 'network-or-cors'] satisfies ProviderErrorKind[]);
-/** Kinds where another model may answer (a rate limit may be the model's own, as Gemini's daily ones are) */
-const OTHER_MODEL = new Set<string>(['model-unavailable', 'context-length', 'content-policy', 'overloaded', 'bad-request', 'rate-limit'] satisfies ProviderErrorKind[]);
+/** Kinds where the same request will fail again but another model may answer it */
+const OTHER_MODEL = new Set<string>(['model-unavailable', 'context-length', 'content-policy', 'bad-request'] satisfies ProviderErrorKind[]);
 
 /**
- * What the notice offers for an error when it can run: sending the request again, and another model answering it.
+ * What the notice offers for an error when it can run: sending the request again, and another model answering it
+ * (wherever sending it again is offered too: another model, or another provider's, may answer before this one does).
  * compacted: the conversation was compacted since the request failed, so sending it again may work now
  */
 export function errorOffers(error: MessageError, compacted?: boolean): { retry: boolean; otherModel: boolean } {
   // Too long, and compacted since: sending it again is the next step, not compacting
   const fitsNow = error.kind === 'context-length' && !!compacted;
-  return { retry: RETRY.has(error.kind) || fitsNow, otherModel: OTHER_MODEL.has(error.kind) };
+  const retry = RETRY.has(error.kind) || fitsNow;
+  return { retry, otherModel: retry || OTHER_MODEL.has(error.kind) };
 }
 
 /** retry / otherModel: given only where they can run (the request can be sent again; another model can answer it) */

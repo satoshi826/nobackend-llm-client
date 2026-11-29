@@ -256,18 +256,19 @@ describe('images in conversations', () => {
   });
 
   it('generate_image tool validates input', async () => {
-    const tool = makeImageTool(async (input) => ({ fileIds: ['b1'], paths: ['20261127-160816.webp'], inWorkDir: true, model: 'Flux', blurred: false, ...(input as object) }) as never);
+    const tool = makeImageTool(async (input) => ({ fileIds: ['b1'], sizes: { b1: { width: 1024, height: 768 } }, paths: ['20261127-160816.webp'], inWorkDir: true, model: 'Flux', blurred: false, ...(input as object) }) as never);
     // The chat model reads the app's own errors in English, whatever the UI language
     expect(() => tool.prepare({})).toThrow(TranslatedError);
     expect(tool.prepare({ prompt: ' a cat ', aspect_ratio: '5:7' })).toEqual({ prompt: 'a cat' });
     const r = await tool.execute({ prompt: 'a cat' }, { signal: new AbortController().signal } as never);
-    expect(r.details).toMatchObject({ fileIds: ['b1'] });
+    // Each image's size, so the card shows it in its shape
+    expect(r.details).toMatchObject({ fileIds: ['b1'], sizes: { b1: { width: 1024, height: 768 } } });
     // The model learns where it went, to use it from a page in the working folder
     expect(r.content).toContain('Saved in the working folder as "20261127-160816.webp"');
   });
 
   it('generate_image saves at the path the model gives, cleaned as write_file cleans names', async () => {
-    const ran = (paths: string[], inWorkDir = true) => makeImageTool(async () => ({ fileIds: paths.map((_, i) => `b${i + 1}`), paths, inWorkDir, model: 'Flux', blurred: false }));
+    const ran = (paths: string[], inWorkDir = true) => makeImageTool(async () => ({ fileIds: paths.map((_, i) => `b${i + 1}`), sizes: {}, paths, inWorkDir, model: 'Flux', blurred: false }));
     const tool = ran([]);
     expect(tool.prepare({ prompt: 'a', path: '../assets//hero' })).toEqual({ prompt: 'a', path: 'assets/hero.png' });
     expect(tool.prepare({ prompt: 'a', path: ' ' })).toEqual({ prompt: 'a' });

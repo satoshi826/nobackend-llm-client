@@ -16,9 +16,12 @@ export interface ImageToolInput {
   path?: string;
 }
 
+/** An image's width and height, by its file id */
+export type ImageSizes = Record<string, { width: number; height: number }>;
+
 export interface ImageToolRun {
-  /** paths: where they were saved, relative to the working folder when inWorkDir (else in the Files tab) */
-  (input: ImageToolInput, signal: AbortSignal): Promise<{ fileIds: string[]; paths: string[]; inWorkDir: boolean; model: string; blurred: boolean; request?: Record<string, unknown> }>;
+  /** paths: where they were saved, relative to the working folder when inWorkDir (else in the Files tab); sizes: those known */
+  (input: ImageToolInput, signal: AbortSignal): Promise<{ fileIds: string[]; sizes: ImageSizes; paths: string[]; inWorkDir: boolean; model: string; blurred: boolean; request?: Record<string, unknown> }>;
 }
 
 /**
@@ -96,8 +99,8 @@ export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<I
       return {
         // For the model only: English, like the descriptions
         content: `Created ${r.fileIds.length} image(s) with ${r.model}; they are shown to the user.${r.blurred ? ' The provider blurred them (safe mode).' : ''} You cannot see them, so do not describe them as if you could. ${savedNote(input.path, r)}`,
-        // request: what was sent and what it cost (shown in full on the card)
-        details: { fileIds: r.fileIds, model: r.model, blurred: r.blurred, request: r.request }
+        // sizes: the card shows each image in its shape; request: what was sent and what it cost (shown in full on the card)
+        details: { fileIds: r.fileIds, sizes: r.sizes, model: r.model, blurred: r.blurred, request: r.request }
       };
     }
   };

@@ -522,6 +522,7 @@ async function runImageTool(conv: Conversation, messageId: string, input: ImageT
   const cost = recordImageUsage(now, p, r.images.length, r.costUsd);
   return {
     fileIds: parts.map((x) => x.fileId),
+    sizes: Object.fromEntries(parts.flatMap((x) => (x.width && x.height ? [[x.fileId, { width: x.width, height: x.height }]] : []))),
     paths: parts.map((x) => (savedPathOf(x.fileId) ?? x.name).slice(dir.length)),
     inWorkDir: !!dir,
     model: model?.name ?? p.model,

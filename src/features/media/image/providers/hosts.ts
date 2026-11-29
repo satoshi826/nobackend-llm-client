@@ -98,16 +98,28 @@ export const nanogptImageProvider: ImageProvider = {
   label: 'NanoGPT',
   account: 'nanogpt',
   listModels: (cfg, transport) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'image-models'), undefined, (r) => mapNanoImageModel(r, cfg.id)),
-  generate(p, m, c) {
+  async generate(p, m, c, refs = []) {
     const size = sizeOf(m, p)?.id;
+    const urls = await Promise.all(refs.map((r) => blobToDataUrl(r.image)));
     return generateImages(
       c.config,
       c.transport,
       c.auth,
-      { model: p.model, prompt: p.prompt, n: imageCount(p, m), ...(size ? { size } : {}), ...(p.seed !== undefined && hasOption(m, 'seed') ? { seed: p.seed } : {}), response_format: 'b64_json' },
+      {
+        model: p.model,
+        prompt: p.prompt,
+        n: imageCount(p, m),
+        ...(size ? { size } : {}),
+        ...(p.seed !== undefined && hasOption(m, 'seed') ? { seed: p.seed } : {}),
+        ...(urls.length === 1 ? { imageDataUrl: urls[0] } : urls.length ? { imageDataUrls: urls } : {}),
+        ...(urls.length && p.strength !== undefined && m?.references?.content?.strength ? { strength: p.strength } : {}),
+        response_format: 'b64_json'
+      },
       c.signal
     );
   },
+  // Data URLs of up to 4 MB each
+  referenceLimit: { bytes: 2_900_000, pixels: 16_777_216 },
   // The image goes as imageDataUrl (a data: URL, up to 4 MB)
   async edit(source, p, c) {
     const { images } = await generateImages(c.config, c.transport, c.auth, { model: p.model, prompt: p.prompt, n: 1, imageDataUrl: await blobToDataUrl(source), response_format: 'b64_json' }, c.signal);

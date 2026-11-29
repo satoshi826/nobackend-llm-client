@@ -1,9 +1,10 @@
 // Image providers: one adapter per service (Venice, OpenRouter, Gemini, OpenAI, NanoGPT, DeepInfra, Together).
 // The image state calls providers only through this interface.
 import type { Connection } from '../../connection';
-import type { ImageParams } from '../../../../lib/db/schema';
+import type { ImageParams, ImageReference } from '../../../../lib/db/schema';
 import type { AuthRef, Transport } from '../../../../lib/providers/types';
 import type { ImageModelInfo } from './common';
+import type { ReferenceLimit } from '../fit';
 
 export type { ImageModelInfo };
 
@@ -24,6 +25,12 @@ export interface GeneratedImages {
   costUsd?: number;
 }
 
+/** A reference image as it is sent (fitted to the provider's limit), with its role */
+export interface SentReference {
+  image: Blob;
+  role: ImageReference['role'];
+}
+
 export interface ImageProvider {
   id: string;
   label: string;
@@ -36,7 +43,10 @@ export interface ImageProvider {
   /** Prices fetched separately for one model (OpenRouter); returns the model with pricing filled in */
   loadPricing?(model: ImageModelInfo, config: Connection, transport: Transport): Promise<ImageModelInfo>;
   listStyles?(ctx: ImageCallContext): Promise<string[]>;
-  generate(p: ImageParams, model: ImageModelInfo | undefined, ctx: ImageCallContext): Promise<GeneratedImages>;
+  /** references: p.references as they are sent, in order (only for models that take them) */
+  generate(p: ImageParams, model: ImageModelInfo | undefined, ctx: ImageCallContext, references?: SentReference[]): Promise<GeneratedImages>;
+  /** What it takes per reference image, for providers with models that take them */
+  referenceLimit?: ReferenceLimit;
   upscale?(source: Blob, scale: 2 | 4, ctx: ImageCallContext): Promise<Blob>;
   /** Edit from p.prompt with the model p.model (a model whose `edits` is set, or '' with ownEditModel) */
   edit?(source: Blob, p: ImageParams, ctx: ImageCallContext): Promise<Blob>;

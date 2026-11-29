@@ -42,6 +42,8 @@ describe('backups of every released version', () => {
     expect(byId.get('m-2')?.meta).toMatchObject({ providerId: 'venice', usage: { inputTokens: 120, outputTokens: 48 }, costUsd: 0.0012 });
     expect(byId.get('m-3')?.compaction).toMatchObject({ coversUntilId: 'm-2', count: 2 });
     expect(byId.get('m-4')?.imageRequest).toMatchObject({ op: 'generate', prompt: 'A temple at dusk', seed: 42 });
+    // From v9 an image request keeps the images it was made from
+    if (v >= 9) expect(byId.get('m-4')?.imageRequest?.references).toEqual([{ fileId: 'map-1', role: 'content' }]);
     expect(byId.get('m-5')?.parts[0]).toMatchObject({ type: 'file', fileId: 'img-1', mimeType: 'image/png' });
     expect(byId.get('m-7')?.video).toMatchObject({ params: { model: 'wan', duration: 5 }, costUsd: 0.25 });
     expect(await db().skills.get('s-1')).toMatchObject({ name: 'planner', createdBy: 'model' });

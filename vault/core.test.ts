@@ -78,7 +78,7 @@ const USED: Record<string, string[]> = {
     'https://api.venice.ai/api/v1/chat/completions',
     'https://api.venice.ai/api/v1/models?type=text',
     'https://api.venice.ai/api/v1/api_keys/rate_limits',
-    ...['styles', 'generate', 'edit', 'upscale', 'background-remove'].map((p) => `https://api.venice.ai/api/v1/image/${p}`),
+    ...['styles', 'generate', 'multi-edit', 'edit', 'upscale', 'background-remove'].map((p) => `https://api.venice.ai/api/v1/image/${p}`),
     ...['quote', 'queue', 'retrieve', 'complete'].map((p) => `https://api.venice.ai/api/v1/video/${p}`)
   ],
   openrouter: [

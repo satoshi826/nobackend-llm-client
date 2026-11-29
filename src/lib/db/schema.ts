@@ -33,6 +33,13 @@ export interface Conversation {
   videoModel?: string;
 }
 
+/** An image a request was made from, and what it was used as */
+export interface ImageReference {
+  fileId: string;
+  /** content: what to draw from (sent in this order; a prompt names them by number); style: how to draw it */
+  role: 'content' | 'style';
+}
+
 /** What an image request asks for (saved on the user message so it can be regenerated) */
 export interface ImageParams {
   op: 'generate' | 'upscale' | 'edit' | 'remove-bg';
@@ -58,6 +65,12 @@ export interface ImageParams {
   /** Source image (upscale / edit / remove-bg): a stored file */
   sourceFileId?: string;
   scale?: 2 | 4;
+  /** Images a generation is made from (left out when none) */
+  references?: ImageReference[];
+  /** 0–1: how far the result may move from the content references, for models that take it */
+  strength?: number;
+  /** 0.1–1: how strongly the style references apply, for models that take it */
+  styleStrength?: number;
 }
 
 /** What came back for an image request (saved on the assistant message) */

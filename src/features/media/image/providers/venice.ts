@@ -5,8 +5,8 @@ import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import { detailOf } from '../../../../lib/providers/errors';
 import { base64ToBlob, blobToBase64 } from '../../../../lib/base64';
 import type { ImageParams } from '../../../../lib/db/schema';
-import type { ImageCallContext, ImageProvider } from './types';
-import { ImageApiError, DEFAULT_ASPECTS, fetchModelList, promptStyleOf, sendImageRequest, sizeGrid, sizeOf, type ImageModelInfo } from './common';
+import type { ImageCallContext, ImageProvider, SentReference } from './types';
+import { ImageApiError, DEFAULT_ASPECTS, fetchModelList, perImage, promptStyleOf, sendImageRequest, sizeGrid, sizeOf, type ImageModelInfo } from './common';
 import { t } from '../messages';
 
 const usd = (x: any): number | undefined => (typeof x?.usd === 'number' ? x.usd : undefined);
@@ -75,7 +75,8 @@ export function veniceEditCost(p: ImageParams): number | undefined {
   return undefined;
 }
 
-export function buildGenerateBody(p: ImageParams, m: ImageModelInfo | undefined): Record<string, unknown> {
+/** /image/generate. styles: style references (base64), with the request's strength where the model takes it */
+export function buildGenerateBody(p: ImageParams, m: ImageModelInfo | undefined, styles: string[] = []): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: p.model,
     prompt: p.prompt,
@@ -100,6 +101,19 @@ export function buildGenerateBody(p: ImageParams, m: ImageModelInfo | undefined)
   } else {
     Object.assign(body, sizeFor(aspect, m?.constraints.widthHeightDivisor ?? 8));
   }
+  const strength = m?.references?.style?.strength ? { strength: p.styleStrength ?? 0.5 } : {};
+  if (styles.length) body.style_references = styles.map((image) => ({ image, ...strength }));
+  return body;
+}
+
+/** /image/multi-edit: one image from the images given (base64, the first as the base) and the prompt */
+export function buildMultiEditBody(p: ImageParams, m: ImageModelInfo | undefined, images: string[]): Record<string, unknown> {
+  const body: Record<string, unknown> = { modelId: p.model, prompt: p.prompt, images, safe_mode: p.safeMode, output_format: p.format };
+  const size = sizeOf(m, p);
+  // 'auto' (or none) takes the shape of the first image
+  if (size?.aspect && size.aspect !== 'auto') body.aspect_ratio = size.aspect;
+  if (size?.tier) body.resolution = size.tier;
+  if (p.enhancePrompt) body.enhance_prompt = true;
   return body;
 }
 
@@ -145,8 +159,15 @@ export const veniceImageProvider: ImageProvider = {
     const data = await (await send(c, 'image/styles', { method: 'GET', headers: { Accept: 'application/json' } })).json();
     return Array.isArray(data?.data) ? data.data.map(String) : [];
   },
-  async generate(p, m, c) {
-    const res = await send(c, 'image/generate', post(buildGenerateBody(p, m), c.signal));
+  async generate(p, m, c, refs = []) {
+    const of = (role: SentReference['role']) => Promise.all(refs.filter((r) => r.role === role).map((r) => blobToBase64(r.image)));
+    const content = await of('content');
+    // An edit model makes one image a request
+    if (content.length) {
+      const images = await perImage(p.variants, () => imageToImage(c, 'image/multi-edit', buildMultiEditBody(p, m, content)));
+      return { images };
+    }
+    const res = await send(c, 'image/generate', post(buildGenerateBody(p, m, await of('style')), c.signal));
     const data = await res.json();
     const list: string[] = Array.isArray(data?.images) ? data.images.filter((s: unknown) => typeof s === 'string') : [];
     const enhanced = res.headers.get('x-venice-enhanced-prompt');
@@ -163,6 +184,8 @@ export const veniceImageProvider: ImageProvider = {
       enhancedPrompt
     };
   },
+  // Style references must be under 8 MB; a multi-edit request under 32 MiB (base64 is a third larger)
+  referenceLimit: { bytes: 8_000_000, pixels: 16_777_216, minPixels: 65_536, total: 22_000_000 },
   upscale: async (source, scale, c) => imageToImage(c, 'image/upscale', { image: await blobToBase64(source), scale }),
   async edit(source, p, c) {
     const body: Record<string, unknown> = { image: await blobToBase64(source), prompt: p.prompt, safe_mode: p.safeMode };

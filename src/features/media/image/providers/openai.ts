@@ -80,20 +80,25 @@ export const openaiImageProvider: ImageProvider = {
   account: 'openai',
   keyedList: true,
   listModels: (cfg, transport, auth) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'models'), auth, (r) => mapOpenAIImageModel(r, cfg.id)),
-  async generate(p, m, c) {
-    const url = joinUrl(c.config.baseUrl, 'images/generations');
+  async generate(p, m, c, refs = []) {
     const mime = isDalle(p.model) ? 'image/png' : `image/${p.format === 'jpeg' ? 'jpeg' : p.format}`;
     const read = async (res: Response) => {
       const data = await res.json();
       return (Array.isArray(data?.data) ? data.data : []).filter((x: any) => typeof x?.b64_json === 'string').map((x: any) => base64ToBlob(x.b64_json, mime));
     };
-    // DALL·E 3 makes one image per request; GPT Image takes n
+    const at = (path: string) => joinUrl(c.config.baseUrl, path);
+    const n = Math.min(4, Math.max(1, p.variants));
+    // DALL·E 3 makes one image per request; GPT Image takes n, and images to make it from at /images/edits
     const images = isDalle(p.model)
-      ? (await perImage(p.variants, async () => read(await sendImageRequest(c.transport, url, jsonPost(buildOpenAIImageBody(p, 1, m), c.signal), c.auth)))).flat()
-      : await read(await sendImageRequest(c.transport, url, jsonPost(buildOpenAIImageBody(p, Math.min(4, Math.max(1, p.variants)), m), c.signal), c.auth));
+      ? (await perImage(p.variants, async () => read(await sendImageRequest(c.transport, at('images/generations'), jsonPost(buildOpenAIImageBody(p, 1, m), c.signal), c.auth)))).flat()
+      : refs.length
+        ? await read(await sendImageRequest(c.transport, at('images/edits'), jsonPost({ ...buildOpenAIImageBody(p, n, m), images: await Promise.all(refs.map(async (r) => ({ image_url: await blobToDataUrl(r.image) }))) }, c.signal), c.auth))
+        : await read(await sendImageRequest(c.transport, at('images/generations'), jsonPost(buildOpenAIImageBody(p, n, m), c.signal), c.auth));
     if (!images.length) throw new ImageApiError({ kind: 'bad-request', message: t('err.noImage') });
     return { images };
   },
+  // A data: URL of at most 20,971,520 characters
+  referenceLimit: { bytes: 15_000_000, pixels: 16_777_216 },
   async edit(source, p, c) {
     const res = await sendImageRequest(c.transport, joinUrl(c.config.baseUrl, 'images/edits'), jsonPost(buildOpenAIEditBody(p, await blobToDataUrl(source)), c.signal), c.auth);
     const b64 = (await res.json())?.data?.[0]?.b64_json;

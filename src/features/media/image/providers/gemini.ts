@@ -45,13 +45,14 @@ export function mapGeminiImageModel(raw: any, providerId = 'gemini'): ImageModel
   };
 }
 
-export function buildGeminiImageBody(p: ImageParams, seed?: number, m?: ImageModelInfo): Record<string, unknown> {
+/** generateContent asking for images; images to make them from go before the prompt, inline */
+export function buildGeminiImageBody(p: ImageParams, seed?: number, m?: ImageModelInfo, images: { mimeType: string; data: string }[] = []): Record<string, unknown> {
   const imageConfig: Record<string, unknown> = {};
   const { aspect, tier } = aspectAndTier(m, p);
   if (aspect) imageConfig.aspectRatio = aspect;
   if (tier && sized(p.model)) imageConfig.imageSize = tier;
   return {
-    contents: [{ role: 'user', parts: [{ text: p.prompt }] }],
+    contents: [{ role: 'user', parts: [...images.map((inlineData) => ({ inlineData })), { text: p.prompt }] }],
     generationConfig: { responseModalities: ['IMAGE'], ...(Object.keys(imageConfig).length ? { imageConfig } : {}), ...(seed !== undefined ? { seed } : {}) }
   };
 }
@@ -76,12 +77,17 @@ export const geminiImageProvider: ImageProvider = {
   account: 'gemini',
   keyedList: true,
   listModels: (cfg, transport, auth) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'models?pageSize=200'), auth, (r) => mapGeminiImageModel(r, cfg.id), (data) => data?.models),
-  async generate(p, m, c) {
-    const results = await perImage(p.variants, async (i) => imagesOf(await sendImageRequest(c.transport, contentUrl(c.config, p.model), jsonPost(buildGeminiImageBody(p, p.seed !== undefined ? p.seed + i : undefined, m), c.signal), c.auth)));
+  async generate(p, m, c, refs = []) {
+    const inline = await Promise.all(refs.map(async (r) => ({ mimeType: r.image.type || 'image/png', data: await blobToBase64(r.image) })));
+    const results = await perImage(p.variants, async (i) =>
+      imagesOf(await sendImageRequest(c.transport, contentUrl(c.config, p.model), jsonPost(buildGeminiImageBody(p, p.seed !== undefined ? p.seed + i : undefined, m, inline), c.signal), c.auth))
+    );
     const images = results.flat();
     if (!images.length) throw new ImageApiError({ kind: 'bad-request', message: t('err.noImage') });
     return { images };
   },
+  // Inline data: the whole request under 20 MB (base64 is a third larger)
+  referenceLimit: { bytes: 7_000_000, pixels: 16_777_216, total: 14_000_000 },
   async edit(source, p, c) {
     const [image] = await imagesOf(await sendImageRequest(c.transport, contentUrl(c.config, p.model), jsonPost(buildGeminiEditBody(p.prompt, source.type || 'image/png', await blobToBase64(source)), c.signal), c.auth));
     if (!image) throw new ImageApiError({ kind: 'bad-request', message: t('err.noImage') });

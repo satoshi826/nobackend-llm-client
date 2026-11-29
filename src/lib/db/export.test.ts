@@ -107,6 +107,13 @@ describe('validate (backup files)', () => {
     expect(m.imageRequest).toMatchObject({ op: 'generate', providerId: 'venice', model: '', prompt: '', variants: 4, format: 'webp', safeMode: true, scale: undefined, seed: undefined });
     expect(validate(file({ messages: [msg({ imageRequest: { op: 'generate', providerId: 'v', variants: 0 } })] })).messages[0].imageRequest!.variants).toBe(1);
     expect(validate(file({ messages: [msg({ imageRequest: { op: 'hack', providerId: 'v' } })] })).messages[0].imageRequest).toBeUndefined();
+    // Reference images: file ids with a known role, at most 16; strengths kept in their range
+    const refs = [{ fileId: 'a', role: 'content' }, { fileId: 'b', role: 'mask' }, { fileId: 3, role: 'style' }, ...Array.from({ length: 20 }, (_, i) => ({ fileId: `s${i}`, role: 'style' }))];
+    const withRefs = validate(file({ messages: [msg({ imageRequest: { op: 'generate', providerId: 'v', references: refs, strength: 4, styleStrength: 0 } })] })).messages[0].imageRequest!;
+    expect(withRefs.references).toHaveLength(16);
+    expect(withRefs.references![0]).toEqual({ fileId: 'a', role: 'content' });
+    expect(withRefs.references![1]).toEqual({ fileId: 's0', role: 'style' });
+    expect([withRefs.strength, withRefs.styleStrength]).toEqual([1, 0.1]);
     expect(validate(file({ messages: [msg({ image: { params: { op: 'nope' } } })] })).messages[0].image).toBeUndefined();
   });
 

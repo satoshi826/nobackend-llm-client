@@ -2,7 +2,7 @@
 // files), a zip of that document (backup.json) and those bytes, each an entry of its own. Neither side builds the whole file as one
 // string: the JSON is written a row at a time into a Blob, and bytes stay Blobs throughout.
 // API keys are never included.
-import { db, type Conversation, type ImageParams, type MessageRecord, type SavedPrompt, type Skill, type VideoParams } from './schema';
+import { db, type Conversation, type ImageParams, type ImageReference, type MessageRecord, type SavedPrompt, type Skill, type VideoParams } from './schema';
 import { FRONTMATTER_MAX, validateSkill } from '../skills/skill';
 import { openValue, seal, unseal } from './sealed';
 import { DATA_TABLES } from './data-tables';
@@ -201,9 +201,21 @@ function cleanImageParams(x: any): ImageParams | undefined {
     safeMode: x.safeMode !== false,
     format: x.format === 'png' || x.format === 'jpeg' ? x.format : 'webp',
     sourceFileId: str(x.sourceFileId),
-    scale: x.scale === 4 ? 4 : x.scale === 2 ? 2 : undefined
+    scale: x.scale === 4 ? 4 : x.scale === 2 ? 2 : undefined,
+    references: cleanReferences(x.references),
+    strength: between(x.strength, 0, 1),
+    styleStrength: between(x.styleStrength, 0.1, 1)
   };
 }
+
+/** An image request's reference images: file ids with their role, at most 16 */
+function cleanReferences(x: unknown): ImageReference[] | undefined {
+  if (!Array.isArray(x)) return undefined;
+  const out = x.filter((r: any) => isStr(r?.fileId) && (r.role === 'content' || r.role === 'style')).slice(0, 16).map((r: any): ImageReference => ({ fileId: r.fileId, role: r.role }));
+  return out.length ? out : undefined;
+}
+
+const between = (v: unknown, min: number, max: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : undefined);
 
 function cleanVideoParams(x: any): VideoParams | undefined {
   if (!x || typeof x !== 'object' || !isStr(x.providerId) || !isStr(x.model) || !(Number(x.duration) > 0)) return undefined;

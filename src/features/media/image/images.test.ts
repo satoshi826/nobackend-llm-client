@@ -74,6 +74,28 @@ describe('Venice image API', () => {
     ]);
   });
 
+  it('sends content references to /image/multi-edit (one image a request) and style references in the generation', async () => {
+    const edit = mapImageModel({ id: 'e', type: 'inpaint', model_spec: { constraints: { aspectRatios: ['auto', '1:1', '16:9'], resolutions: ['1K', '2K'], maxInputImages: 4 } } })!;
+    const style = mapImageModel({ id: 'k', type: 'image', model_spec: { supportsStyleReferences: true, constraints: { aspectRatios: ['1:1'], maxStyleReferences: 3, supportsStyleReferenceStrength: true } } })!;
+    const calls: { url: string; body: any }[] = [];
+    const transport: Transport = {
+      async fetch(url, init) {
+        calls.push({ url, body: JSON.parse(String(init.body)) });
+        return url.endsWith('multi-edit') ? new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } }) : new Response(JSON.stringify({ images: ['AAAA'] }));
+      }
+    };
+    const ctx = { config: { id: 'venice', baseUrl: 'https://v/api/v1' }, auth: { keyId: 'venice' }, transport };
+    const image = new Blob(['abc'], { type: 'image/png' });
+    const made = await veniceImageProvider.generate(params({ model: 'e', variants: 2, size: 'auto 2K', enhancePrompt: true }), edit, ctx, [{ image, role: 'content' }, { image, role: 'content' }]);
+    expect(made.images).toHaveLength(2);
+    expect(calls.map((c) => c.url)).toEqual(['https://v/api/v1/image/multi-edit', 'https://v/api/v1/image/multi-edit']);
+    // Only what the endpoint takes (it refuses anything else); 'auto' sends no aspect ratio
+    expect(calls[0].body).toEqual({ modelId: 'e', prompt: 'a cat', images: ['YWJj', 'YWJj'], safe_mode: true, output_format: 'webp', resolution: '2K', enhance_prompt: true });
+    await veniceImageProvider.generate(params({ model: 'k', styleStrength: 0.8 }), style, ctx, [{ image, role: 'style' }]);
+    expect(calls[2].body.style_references).toEqual([{ image: 'YWJj', strength: 0.8 }]);
+    expect(buildGenerateBody(params(), widthModel)).not.toHaveProperty('style_references');
+  });
+
   it('sends width/height or aspect ratio depending on the model', () => {
     const w = buildGenerateBody(params({ aspectRatio: '16:9', seed: 5, negativePrompt: ' blur ', style: 'Anime' }), widthModel);
     expect(w).toMatchObject({ model: 'flux', prompt: 'a cat', variants: 2, format: 'webp', safe_mode: true, seed: 5, negative_prompt: 'blur', style_preset: 'Anime', width: 1024, height: 576, hide_watermark: true });

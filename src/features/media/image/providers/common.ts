@@ -2,6 +2,8 @@
 import type { AuthRef, ProviderError, Transport } from '../../../../lib/providers/types';
 import type { ImageParams } from '../../../../lib/db/schema';
 import { classifyError, failureOf, isAbort } from '../../../../lib/providers/errors';
+import { formatNumber, TranslatedError } from '../../../../lib/i18n';
+import { t } from '../messages';
 
 /** Anime model families prompted with Danbooru tags, each with its own recommended quality tags (presets.ts) */
 export type TagFamily = 'animagine' | 'noobai' | 'pony' | 'illustrious';
@@ -98,11 +100,40 @@ export function aspectAndTier(m: ImageModelInfo | undefined, p: Pick<ImageParams
 /** Images one request makes for a model */
 export const imageCount = (p: Pick<ImageParams, 'variants'>, m: ImageModelInfo | undefined) => Math.min(m?.maxImages ?? 4, 4, Math.max(1, p.variants));
 
-/** Estimated USD for generating: the chosen size's price (or the model's) times the images (undefined when unknown) */
+/**
+ * Estimated USD for generating, times the images made: the price with references when the model has one, else the
+ * chosen size's price (or the model's), plus each reference beyond those included (undefined when unknown). What
+ * references cost may still be left out (referencesUnpriced)
+ */
 export function generationCost(p: ImageParams, m: ImageModelInfo | undefined): number | undefined {
-  const each = sizeOf(m, p)?.price ?? m?.pricing.generation;
-  return each === undefined ? undefined : each * imageCount(p, m);
+  const refs = p.references?.length ?? 0;
+  const each = (refs ? m?.pricing.withReferences : undefined) ?? sizeOf(m, p)?.price ?? m?.pricing.generation;
+  if (each === undefined) return undefined;
+  const extra = refs && m?.pricing.perReference ? Math.max(0, refs - m.pricing.perReference.included) * m.pricing.perReference.usd : 0;
+  return (each + extra) * imageCount(p, m);
 }
+
+/** The request's references cost something the estimate leaves out */
+export const referencesUnpriced = (p: ImageParams, m: ImageModelInfo | undefined) => !!p.references?.length && !!m?.pricing.referencesUnpriced;
+
+/** What a model takes reference images as (content when it takes both); undefined when it takes none */
+export const referenceRole = (m: ImageModelInfo | undefined) => (m?.references?.content ? 'content' : m?.references?.style ? 'style' : undefined);
+
+/** How many reference images a model takes (0: none) */
+export const referenceMax = (m: ImageModelInfo | undefined) => {
+  const role = referenceRole(m);
+  return role ? m!.references![role]!.max : 0;
+};
+
+/** Why a model cannot take this many reference images (needs: it takes none without one), else undefined */
+export function referenceTrouble(m: ImageModelInfo | undefined, count: number): TranslatedError | undefined {
+  const max = referenceMax(m);
+  if (count && !max) return new TranslatedError(() => t('ref.none'));
+  if (count > max) return new TranslatedError(() => t('ref.tooMany', { n: formatNumber(max) }));
+  if (!count && m?.references?.content?.required) return new TranslatedError(() => t('ref.needs'));
+  return undefined;
+}
+
 
 // Checked in this order: NoobAI is built on Illustrious and says so. "ILL" (Illustrious in model names) only in capitals
 const FAMILIES: [TagFamily, RegExp][] = [

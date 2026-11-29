@@ -23,9 +23,10 @@ import { veniceImageProvider } from './providers/venice';
 import { openrouterImageProvider } from './providers/openrouter';
 import { geminiImageProvider } from './providers/gemini';
 import { openaiImageProvider } from './providers/openai';
-import { ImageApiError, generationCost, hasOption, promptLength, sizeOf, type ImageModelInfo, type TagFamily } from './providers/common';
+import { ImageApiError, generationCost, hasOption, promptLength, referenceTrouble, sizeOf, type ImageModelInfo, type TagFamily } from './providers/common';
+import { fitReference } from './fit';
 import { deepinfraImageProvider, nanogptImageProvider, togetherImageProvider } from './providers/hosts';
-import { imageProviderList, imageProviderOf, registerImageProvider, type ImageCallContext, type ImageProvider } from './providers/types';
+import { imageProviderList, imageProviderOf, registerImageProvider, type ImageCallContext, type ImageProvider, type SentReference } from './providers/types';
 import { imageStems, makeImageTool, type ImageToolInput } from './tool';
 import { extOfMime } from '../../../lib/paths';
 import { TAG_PRESETS, isPresetNegative, qualityTagsAdded, qualityTagsText, sentPrompt, withQualityTags, type QualityTagsByFamily } from './presets';
@@ -393,13 +394,31 @@ function checkPromptLength(p: ImageParams) {
   if (e) throw new ImageApiError({ kind: 'bad-request', message: e.message });
 }
 
+/** A request's reference images as its provider takes them, read and fitted to its limit (refused when one is gone) */
+async function sentReferences(provider: ImageProvider, m: ImageModelInfo | undefined, p: ImageParams): Promise<SentReference[]> {
+  const refs = p.references ?? [];
+  const trouble = m && referenceTrouble(m, refs.length);
+  if (trouble) throw new ImageApiError({ kind: 'bad-request', message: trouble.message });
+  if (!refs.length) return [];
+  if (!provider.referenceLimit) throw new ImageApiError({ kind: 'bad-request', message: t('ref.none') });
+  return Promise.all(
+    refs.map(async (r) => {
+      const blob = await readBytes(r.fileId);
+      if (!blob) throw new ImageApiError({ kind: 'bad-request', message: t('err.noReference') });
+      return { role: r.role, image: await fitReference(blob, provider.referenceLimit!, refs.length) };
+    })
+  );
+}
+
 /** Call the provider for one job */
 async function call(p: ImageParams, signal: AbortSignal): Promise<{ blobs: Blob[]; result: Partial<ImageResult>; costUsd?: number }> {
   const provider = providerFor(p.providerId);
   const ctx = callContext(p.providerId, signal);
   if (p.op === 'generate') {
     checkPromptLength(p);
-    const r = await provider.generate({ ...p, prompt: sentPrompt(p) }, imageModelOf(p.providerId, p.model), ctx);
+    const m = imageModelOf(p.providerId, p.model);
+    const refs = await sentReferences(provider, m, p);
+    const r = await provider.generate({ ...p, prompt: sentPrompt(p) }, m, ctx, refs);
     return { blobs: r.images, result: { seed: p.seed, blurred: r.blurred || undefined, violations: r.violations || undefined, enhancedPrompt: r.enhancedPrompt }, costUsd: r.costUsd };
   }
   const source = p.sourceFileId ? await readBytes(p.sourceFileId) : null;

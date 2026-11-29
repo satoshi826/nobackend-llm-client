@@ -6,7 +6,8 @@ import { mapNanoImageModel } from './providers/hosts';
 import lists from './fixtures/model-lists.json';
 import { buildGeminiEditBody, buildGeminiImageBody, geminiImageProvider, mapGeminiImageModel } from './providers/gemini';
 import { buildOpenAIEditBody, buildOpenAIImageBody, mapOpenAIImageModel, openAISize, openaiImageProvider } from './providers/openai';
-import { generationCost, hasOption, sizeOf } from './providers/common';
+import { generationCost, hasOption, referencesUnpriced as unpriced, referenceTrouble, sizeOf } from './providers/common';
+import { fitSize } from './fit';
 import type { ImageParams } from '../../../lib/db/schema';
 import type { Transport } from '../../../lib/providers/types';
 import type { Connection } from '../connection';
@@ -167,5 +168,65 @@ describe('reference images a model takes in, read from its list', () => {
     const gemini = (id: string) => mapGeminiImageModel({ name: `models/${id}`, supportedGenerationMethods: ['generateContent'] })!;
     expect(gemini('gemini-2.5-flash-image')).toMatchObject({ references: { content: { max: 3 } }, pricing: { generation: 0.039, referencesUnpriced: true } });
     expect(gemini('gemini-3-pro-image').references).toEqual({ content: { max: 14 } });
+  });
+});
+
+describe('requests made from reference images', () => {
+  const ref = (type = 'image/png') => ({ image: new Blob(['abc'], { type }), role: 'content' as const });
+  const data = 'data:image/png;base64,YWJj';
+  it('OpenAI: GPT Image takes them at /images/edits as data: URLs, with n, size and quality', async () => {
+    const m = mapOpenAIImageModel({ id: 'gpt-image-2' })!;
+    const { t, calls } = recorder(() => ({ data: [{ b64_json: png }, { b64_json: png }] }));
+    await openaiImageProvider.generate(params({ model: 'gpt-image-2', variants: 2, size: '3:2 high' }), m, { config: cfg('https://oa/v1'), auth: { keyId: 'openai' }, transport: t }, [ref(), ref('image/webp')]);
+    expect(calls[0].url).toBe('https://oa/v1/images/edits');
+    expect(calls[0].body).toMatchObject({ model: 'gpt-image-2', n: 2, size: '1536x1024', quality: 'high', images: [{ image_url: data }, { image_url: 'data:image/webp;base64,YWJj' }] });
+  });
+  it('Gemini: inline before the prompt, in order', () => {
+    const body = buildGeminiImageBody(params({ model: 'gemini-3-pro-image' }), undefined, undefined, [{ mimeType: 'image/png', data: 'AA' }, { mimeType: 'image/jpeg', data: 'BB' }]) as any;
+    expect(body.contents[0].parts).toEqual([{ inlineData: { mimeType: 'image/png', data: 'AA' } }, { inlineData: { mimeType: 'image/jpeg', data: 'BB' } }, { text: '猫' }]);
+  });
+  it('OpenRouter: as input_references in every request', async () => {
+    const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
+    await openrouterImageProvider.generate(params({ model: 'a/b', variants: 2 }), undefined, { config: cfg('https://or/api/v1'), auth: undefined, transport: t }, [ref(), ref()]);
+    expect(calls).toHaveLength(2);
+    for (const c of calls) expect(c.body.input_references).toEqual([{ type: 'image_url', image_url: { url: data } }, { type: 'image_url', image_url: { url: data } }]);
+  });
+  it('NanoGPT: one as imageDataUrl, several as imageDataUrls, strength only for a model that takes it', async () => {
+    const nano = (sp: Record<string, unknown> = {}) => mapNanoImageModel({ id: 'm', architecture: { input_modalities: ['text', 'image'] }, capabilities: { image_to_image: true }, supported_parameters: { max_input_images: 4, ...sp } })!;
+    const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
+    const ctx = { config: cfg('https://nano/api/v1'), auth: undefined, transport: t };
+    const { nanogptImageProvider } = await import('./providers/hosts');
+    await nanogptImageProvider.generate(params({ strength: 0.3 }), nano(), ctx, [ref()]);
+    await nanogptImageProvider.generate(params({ strength: 0.3 }), nano({ strength: { type: 'number' } }), ctx, [ref(), ref()]);
+    expect(calls[0].body).toMatchObject({ imageDataUrl: data });
+    expect(calls[0].body).not.toHaveProperty('strength');
+    expect(calls[1].body).toMatchObject({ imageDataUrls: [data, data], strength: 0.3 });
+  });
+  it('estimates what references add: a price with references, those beyond the included ones; unknown ones are flagged', () => {
+    const cost = generationCost;
+    const refs = (n: number) => Array.from({ length: n }, (_, i) => ({ fileId: `f${i}`, role: 'content' as const }));
+    const venice = mapImageModel(lists.veniceInpaint[0])!;
+    expect(cost(params({ size: '1:1 1K', references: refs(3), variants: 2 }), venice)).toBeCloseTo((0.34 + 2 * 0.0092) * 2);
+    const nano = mapNanoImageModel(lists.nanogpt[3])!;
+    expect(cost(params({ references: refs(1) }), nano)).toBeCloseTo(0.12);
+    const gpt = mapOpenAIImageModel({ id: 'gpt-image-2' })!;
+    expect(unpriced(params({ references: refs(1) }), gpt)).toBe(true);
+    expect(unpriced(params(), gpt)).toBe(false);
+  });
+  it('says why a model cannot take the references attached', () => {
+    const venice = mapImageModel(lists.veniceInpaint[3])!;
+    expect(referenceTrouble(venice, 2)?.message).toBe('このモデルは参照画像を 1 枚まで使えます。');
+    expect(referenceTrouble(venice, 0)?.message).toBe('このモデルには参照画像が要ります。');
+    expect(referenceTrouble(mapOpenAIImageModel({ id: 'dall-e-3' })!, 1)?.message).toBe('このモデルは参照画像を使えません。');
+    expect(referenceTrouble(mapOpenAIImageModel({ id: 'dall-e-3' })!, 0)).toBeUndefined();
+  });
+});
+
+describe('fitting a reference image to a provider', () => {
+  it('keeps its shape within the pixels, never under the minimum, and smaller when shrunk', () => {
+    expect(fitSize(4000, 3000, { pixels: 3_000_000 })).toEqual({ width: 2000, height: 1500 });
+    expect(fitSize(800, 600, { pixels: 3_000_000 })).toEqual({ width: 800, height: 600 });
+    expect(fitSize(100, 100, { pixels: 1e6, minPixels: 65_536 })).toEqual({ width: 256, height: 256 });
+    expect(fitSize(800, 600, { pixels: 3_000_000 }, 0.25)).toEqual({ width: 400, height: 300 });
   });
 });

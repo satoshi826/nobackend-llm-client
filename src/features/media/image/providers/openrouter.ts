@@ -77,8 +77,9 @@ export const openrouterImageProvider: ImageProvider = {
     const pricing = pricingFromEndpoints(await res.json());
     return Object.keys(pricing).length ? { ...m, pricing } : m;
   },
-  async generate(p, m, c) {
+  async generate(p, m, c, refs = []) {
     const body: Record<string, unknown> = { model: p.model, prompt: p.prompt, response_format: 'b64_json', output_format: p.format };
+    if (refs.length) body.input_references = await Promise.all(refs.map(async (r) => ({ type: 'image_url', image_url: { url: await blobToDataUrl(r.image) } })));
     const { aspect, tier } = aspectAndTier(m, p);
     if (aspect) body.aspect_ratio = aspect;
     if (tier) body.resolution = tier;
@@ -92,6 +93,8 @@ export const openrouterImageProvider: ImageProvider = {
     const costs = results.map((r) => r.cost);
     return { images, costUsd: costs.every((x) => x !== undefined) ? costs.reduce((a, b) => a! + b!, 0) : undefined };
   },
+  // No limit is documented; a request too large is refused (413)
+  referenceLimit: { bytes: 4_000_000, pixels: 16_777_216 },
   async edit(source, p, c) {
     const { images } = await readImages(await sendImageRequest(c.transport, joinUrl(c.config.baseUrl, 'images'), jsonPost(buildOpenRouterEditBody(p, await blobToDataUrl(source)), c.signal), c.auth));
     if (!images[0]) throw new ImageApiError({ kind: 'server', message: t('err.noImage') });

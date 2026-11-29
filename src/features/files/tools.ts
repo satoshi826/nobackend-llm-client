@@ -276,12 +276,19 @@ function ignoredFolder(asked: string | undefined, folder: string): string {
 const FILE_ID = { type: 'string', description: 'The file\'s path in the working folder (e.g. "js/app.js"), or its id.' };
 
 /**
+ * What a page the user shows may call in a build with the experimental page API (VITE_EXPERIMENTAL_PAGE_API), for
+ * the model writing it; web: with a relay, its fetch reaches https addresses
+ */
+const pageApiNote = (web: boolean) =>
+  ` In this build a page the user opens (not one preview_page shows) also has window.nbl, whose calls return promises: nbl.files.list(), nbl.files.read(path) (text, a Blob, or null) and nbl.files.write(path, text) for the files of its site (paths from the site's top), and nbl.chat(prompt, { system }) for the text of one model answer (no tools)${web ? '; and its fetch() makes GET requests to https addresses the user allows' : ''}.`;
+
+/**
  * The file tools. Without a working folder only write_file (whose first file makes the folder, named by the model),
  * fetch_file, and move_file when the conversation has made files outside it (it can bring one in, making the folder):
  * the others have nothing to work on until then. sees: the conversation's model sees images (preview_page offers a
- * screenshot)
+ * screenshot). pageApi: the build gives shown pages the experimental page API (web: with a relay)
  */
-export function makeFileTools(deps: FileToolDeps, { madeFiles, sees }: { madeFiles: boolean; sees: boolean }): Tool[] {
+export function makeFileTools(deps: FileToolDeps, { madeFiles, sees, pageApi }: { madeFiles: boolean; sees: boolean; pageApi?: { web: boolean } }): Tool[] {
   const hasFolder = !!deps.folder();
   const shown = (f: FileEntry) => JSON.stringify(deps.pathOf(f));
 
@@ -400,7 +407,7 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, sees }: { madeFil
     name: WRITE_FILE,
     label: t('tool.create'),
     description:
-      `Write a text file in this conversation's working folder${hasFolder ? '' : ' (the first file makes the folder)'}: a new file, or the whole new text of one it has. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file use edit_file; write a long document in parts with append_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox with no network: it loads the files of its site by relative path (CSS, JavaScript modules, images), not CDN scripts, web fonts or other addresses: to use a library (three.js, Chart.js, ...), save its file into the folder with fetch_file and load it by relative path. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site (a JSON object of strings you can read and edit); sessionStorage lasts while it is shown; IndexedDB and cookies are not available. The result gives the first syntax error in a .js, .mjs or .json file or an .html page's inline scripts. Afterwards tell the user briefly what the file holds instead of repeating it.`,
+      `Write a text file in this conversation's working folder${hasFolder ? '' : ' (the first file makes the folder)'}: a new file, or the whole new text of one it has. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file use edit_file; write a long document in parts with append_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox with no network: it loads the files of its site by relative path (CSS, JavaScript modules, images), not CDN scripts, web fonts or other addresses: to use a library (three.js, Chart.js, ...), save its file into the folder with fetch_file and load it by relative path. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site (a JSON object of strings you can read and edit); sessionStorage lasts while it is shown; IndexedDB and cookies are not available. The result gives the first syntax error in a .js, .mjs or .json file or an .html page's inline scripts.${pageApi ? pageApiNote(pageApi.web) : ''} Afterwards tell the user briefly what the file holds instead of repeating it.`,
     parameters: {
       type: 'object',
       properties: {

@@ -457,6 +457,13 @@ describe('file tools', () => {
     expect(note).not.toContain('"p3.md"');
     expect(note).toContain('[2 more; list_files finds them]');
   });
+  it('tells the model about the page API only in a build that gives it, and about fetch only with a relay', () => {
+    const described = (pageApi?: { web: boolean }) => makeFileTools(memDeps().deps, { madeFiles: false, sees: false, pageApi }).find((t) => t.name === 'write_file')!.description;
+    expect(described()).not.toContain('nbl');
+    expect(described({ web: false })).toContain('nbl.files.write(path, text)');
+    expect(described({ web: false })).not.toContain('fetch()');
+    expect(described({ web: true })).toContain('fetch() makes GET requests');
+  });
   it('offers only create_file and fetch_file until the working folder exists, and lets the model name it', async () => {
     const before = makeFileTools(memDeps(new Set(), '').deps, { madeFiles: false, sees: false });
     expect(before.map((t) => t.name)).toEqual(['write_file', 'fetch_file']);

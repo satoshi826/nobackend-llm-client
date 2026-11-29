@@ -15,6 +15,7 @@ import { t } from '../messages';
 import { fetchFromWeb } from '../../../state/fetch-page';
 import { checkFetch } from '../../../state/fetch-check';
 import type { Fetched } from '../../../lib/fetcher/protocol';
+import { PAGE_API, PAGE_WEB } from '../../../lib/fetcher/config';
 import { inspectPage, runJavaScript } from '../../../lib/sandbox/client';
 import { fileList, refreshFiles, textOf } from './lists';
 import { deleteFiles } from './manage';
@@ -281,7 +282,7 @@ function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, 
       pathOf: (f) => relativeTo(dir(), f.path),
       syntax: (path, text) => syntaxProblem(path, text, parseInSandbox)
     },
-    { madeFiles: showsMadeFiles(turn ? [...history, turn] : history), sees }
+    { madeFiles: showsMadeFiles(turn ? [...history, turn] : history), sees, ...(PAGE_API ? { pageApi: { web: PAGE_WEB } } : {}) }
   );
 }
 

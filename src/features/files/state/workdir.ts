@@ -223,7 +223,6 @@ function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, 
       folder: dir,
       async fetch(url, signal) {
         const r = await fetchFromWeb(url, 'save', signal, await checkFetch(url, conv, history));
-        if (!r) return null;
         const file = await saveFetched(r, conv);
         if (!file) return null;
         // Its own chunk (with DOMPurify), as when a page is read

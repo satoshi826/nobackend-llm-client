@@ -15,15 +15,21 @@ const RETRY = new Set<string>(['auth', 'insufficient-balance', 'rate-limit', 'ov
 const OTHER_MODEL = new Set<string>(['model-unavailable', 'context-length', 'content-policy', 'overloaded', 'bad-request', 'rate-limit'] satisfies ProviderErrorKind[]);
 
 /**
- * retry / otherModel: given only where they can run (the request can be sent again; another model can answer it).
+ * What the notice offers for an error when it can run: sending the request again, and another model answering it.
  * compacted: the conversation was compacted since the request failed, so sending it again may work now
  */
+export function errorOffers(error: MessageError, compacted?: boolean): { retry: boolean; otherModel: boolean } {
+  // Too long, and compacted since: sending it again is the next step, not compacting
+  const fitsNow = error.kind === 'context-length' && !!compacted;
+  return { retry: RETRY.has(error.kind) || fitsNow, otherModel: OTHER_MODEL.has(error.kind) };
+}
+
+/** retry / otherModel: given only where they can run (the request can be sent again; another model can answer it) */
 export function ErrorNotice({ error, providerId, compacted, retry, otherModel }: { error: MessageError; providerId?: string; compacted?: boolean; retry?(): void; otherModel?(): void }) {
   const kind = error.kind;
   const cfg = providerId ? providerById(providerId) : undefined;
   const creditUrl = kind === 'insufficient-balance' && cfg ? getPreset(cfg.id).creditUrl : undefined;
-  // Too long, and compacted since: sending it again is the next step, not compacting
-  const fitsNow = kind === 'context-length' && compacted;
+  const offers = errorOffers(error, compacted);
   const actions = [
     kind === 'auth' && (
       <Button key="keys" class="text-xs" variant="outline" onClick={() => openSettings('connections')}>
@@ -37,19 +43,19 @@ export function ErrorNotice({ error, providerId, compacted, retry, otherModel }:
         {t('error.addCredit')}
       </Button>
     ),
-    kind === 'context-length' && !fitsNow && (
+    kind === 'context-length' && !compacted && (
       <Button key="compact" class="text-xs" variant="outline" onClick={() => (contextPanelOpen.value = true)}>
         <Icon name="compress" class="size-3.5" />
         {t('error.compact')}
       </Button>
     ),
-    retry && (RETRY.has(kind) || fitsNow) && (
+    retry && offers.retry && (
       <IdleButton key="retry" class="text-xs" variant="outline" onClick={retry}>
         <Icon name="refresh" class="size-3.5" />
         {t('msg.regenerate')}
       </IdleButton>
     ),
-    otherModel && OTHER_MODEL.has(kind) && (
+    otherModel && offers.otherModel && (
       <IdleButton key="other" class="text-xs" variant="outline" onClick={otherModel}>
         <Icon name="swap" class="size-3.5" />
         {t('msg.regenerateOther')}

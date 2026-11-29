@@ -13,7 +13,7 @@ import { modelOf } from '../state/models';
 import { settings } from '../state/settings';
 import { sentRequestsOf } from '../state/sent-requests';
 import { RequestView } from './RequestView';
-import { ErrorNotice } from './ErrorNotice';
+import { ErrorNotice, errorOffers } from './ErrorNotice';
 import { copyText } from './clipboard';
 import { composerFocus, composerText, openModelPicker } from '../state/ui';
 import { Markdown } from './Markdown';
@@ -259,6 +259,10 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
     return !handler || handler.ready(request!);
   }).value;
   const compacted = useComputed(() => compactedSinceFailed.value.has(m.id)).value;
+  // One button per action: what the error notice offers (regenerate, another model) the footer leaves out
+  const offers = m.status === 'error' && m.error ? errorOffers(m.error, compacted) : undefined;
+  const again = rerunnable && !offers?.retry;
+  const other = rerunnable && !owned && !offers?.otherModel;
   // The developer button: shows the requests recorded for this reply in this session
   const [reqOpen, setReqOpen] = useState(false);
   const showReq = settings.value.developerMode && sentRequestsOf(m.id).length > 0;
@@ -319,20 +323,24 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
             </IconButton>
           )}
           {/* One regenerate control: the arrow reruns with the same model, the chevron picks another model */}
-          {rerunnable && <span class="inline-flex items-center rounded-[10px] transition hover:bg-glass">
-            <IdleIconButton label={t('msg.regenerate')} onClick={() => regenerate(m.id)} class="group/re">
-              <Icon name="refresh" class="size-3.5 transition-transform duration-500 group-hover/re:rotate-180" />
-            </IdleIconButton>
-            {!owned && (
-              <IdleIconButton
-                label={t('msg.regenerateOther')}
-                class="-ml-1 px-1.5!"
-                onClick={() => openModelPicker({ kind: 'regenerate', assistantId: m.id })}
-              >
-                <Icon name="chevron-down" class="size-3" />
-              </IdleIconButton>
-            )}
-          </span>}
+          {(again || other) && (
+            <span class="inline-flex items-center rounded-[10px] transition hover:bg-glass">
+              {again && (
+                <IdleIconButton label={t('msg.regenerate')} onClick={() => regenerate(m.id)} class="group/re">
+                  <Icon name="refresh" class="size-3.5 transition-transform duration-500 group-hover/re:rotate-180" />
+                </IdleIconButton>
+              )}
+              {other && (
+                <IdleIconButton
+                  label={t('msg.regenerateOther')}
+                  class={cx('px-1.5!', again && '-ml-1')}
+                  onClick={() => openModelPicker({ kind: 'regenerate', assistantId: m.id })}
+                >
+                  <Icon name="chevron-down" class="size-3" />
+                </IdleIconButton>
+              )}
+            </span>
+          )}
           {showReq && (
             <IconButton label={t('msg.request')} aria-pressed={reqOpen} class={cx(reqOpen && 'bg-glass-strong')} onClick={() => setReqOpen(!reqOpen)}>
               <Icon name="code" class="size-3.5" />

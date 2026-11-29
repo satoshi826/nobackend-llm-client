@@ -169,9 +169,10 @@ function first(scripts: Script[], parsed: Parsed[]): SyntaxProblem | undefined {
 
 /**
  * The sandbox side of parseInSandbox: each script goes in as a <script> whose first line throws, so it is parsed
- * whole and nothing of it runs (a module's imports are not fetched: the sandbox blocks every request). A syntax error
- * reaches the window's error event with its line and column; the throw of a script that parsed, or a module that
- * could not load what it imports, means it parsed
+ * whole and nothing of it runs. A module's first line also imports a bare name that nothing maps: a module whose
+ * import cannot be resolved fails before any of its imports is fetched, so none is asked for (which the sandbox's
+ * CSP would block, and log). A syntax error reaches the window's error event with its line and column; the throw of
+ * a script that parsed, or that failed import, means it parsed
  */
 const PARSE_CODE = `const scripts = JSON.parse(files.scripts);
 const out = [];
@@ -191,7 +192,7 @@ for (const s of scripts) {
     if (s.module) el.type = 'module';
     // A "use strict" directive stays first, so the script is parsed as strict as it is
     const strict = !s.module && /^(?:\\s+|\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/)*(['"])use strict\\1/.test(s.code);
-    el.textContent = (strict ? '"use strict";' : '') + 'throw "parsed";\\n' + s.code.replace(/^#![^\\n]*/, '');
+    el.textContent = (strict ? '"use strict";' : s.module ? 'import "parse-only";' : '') + 'throw "parsed";\\n' + s.code.replace(/^#![^\\n]*/, '');
     document.head.append(el);
   }));
 }

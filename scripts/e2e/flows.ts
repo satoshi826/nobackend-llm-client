@@ -595,9 +595,6 @@ const siteFiles: Flow = {
   name: 'site-files',
   label: 'a model saves a font, a WebAssembly module, a sound and an image with fetch_file and writes a page next to them → the page tried with preview_page reads its site files as it runs (a JSON with fetch and XMLHttpRequest, the font\'s bytes, the module with instantiateStreaming), starts a module worker of a site file that imports another, uses the font through @font-face and FontFace, plays the sound with new Audio, draws the image set as an img src on a canvas and sets it as a background-image from script, with no error',
   reach: ['https://files.example'],
-  // The syntax check of js/worker.js as it is written parses it as a module in the sandbox, which fetches its import
-  // './sum.js' from the sandbox's own address, and the CSP blocks that (src/features/files/syntax.ts)
-  expected: ["/sandbox/sum.js' violates the following Content Security Policy"],
   async run({ page, url }) {
     const font = sampleFont();
     const served: Record<string, [string, Buffer]> = {

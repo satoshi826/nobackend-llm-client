@@ -709,6 +709,30 @@ const server = http.createServer(async (req, res) => {
       if (lastCallName === 'write_file') return finishTools('preview_page', { file_id: 'index.html', wait_ms: 500 });
       return finishText(`結果:\n\n\`\`\`\n${String(lastMsg?.content ?? '')}\n\`\`\``);
     }
+    // "サイトのページを試して": write_file and fetch_file make a site whose page, as it runs, reads its files: a JSON with
+    // fetch and XMLHttpRequest, a font's bytes with fetch, a WebAssembly module with instantiateStreaming; preview_page
+    // tries it, and the answer quotes the result
+    if (userText.includes('サイトのページを試して') && offered('write_file')) {
+      const turn = msgs.slice(ownIndex + 1);
+      const steps = turn.filter((m) => m.tool_calls?.length).length;
+      const page =
+        '<!doctype html>\n<html><body>\n<p id="out">not run</p>\n<script type="module">\n' +
+        "const levels = await (await fetch('data/levels.json')).json();\n" +
+        "const bytes = (await (await fetch('./stand-in.woff2')).arrayBuffer()).byteLength;\n" +
+        "const xhr = await new Promise((done) => {\n  const x = new XMLHttpRequest();\n  x.open('GET', 'data/levels.json');\n  x.responseType = 'json';\n  x.onload = () => done(x.response);\n  x.send();\n});\n" +
+        "const wasm = await WebAssembly.instantiateStreaming(fetch('empty.wasm'));\n" +
+        "document.getElementById('out').textContent = `fetch ${levels.n}, xhr ${xhr.n}, font bytes ${bytes}, wasm ${wasm.instance instanceof WebAssembly.Instance}`;\n" +
+        '</script>\n</body></html>\n';
+      const plan = [
+        ['write_file', { name: 'data/levels.json', folder: 'site-page', content: '{ "n": 3 }\n' }],
+        ['fetch_file', { url: 'https://files.example/stand-in.woff2' }],
+        ['fetch_file', { url: 'https://files.example/empty.wasm' }],
+        ['write_file', { name: 'index.html', content: page }],
+        ['preview_page', { file_id: 'index.html', wait_ms: 1000 }]
+      ];
+      if (steps < plan.length) return finishTools(...plan[steps]);
+      return finishText(`結果:\n\n\`\`\`\n${String(lastMsg?.content ?? '')}\n\`\`\``);
+    }
     // "ツールを何度も使って": write_file 12 times in one answer (a new file each time), then the answer
     if (userText.includes('ツールを何度も使って') && offered('write_file')) {
       const calls = msgs.slice(ownIndex + 1).filter((m) => m.tool_calls?.length).length;

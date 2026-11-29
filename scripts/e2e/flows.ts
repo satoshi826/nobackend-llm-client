@@ -535,6 +535,34 @@ function samplePng(): Buffer {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
 }
 
+// A font file to serve as a site's binary file (a real one, so the browser loads it)
+const sampleFont = () => readFileSync(join(import.meta.dirname, '../../node_modules/@fontsource-variable/inter/files/inter-vietnamese-wght-normal.woff2'));
+
+const siteFiles: Flow = {
+  name: 'site-files',
+  label: 'a model saves a font and a WebAssembly module with fetch_file and writes a page next to them → the page tried with preview_page reads its site files as it runs (a JSON with fetch and XMLHttpRequest, the font\'s bytes, the module with instantiateStreaming), with no error',
+  reach: ['https://files.example'],
+  async run({ page, url }) {
+    const font = sampleFont();
+    // An empty WebAssembly module: its magic number and version
+    const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+    await page.context().route('https://files.example/**', (route) => {
+      const isWasm = route.request().url().endsWith('.wasm');
+      return route.fulfill({ status: 200, headers: { 'Content-Type': isWasm ? 'application/wasm' : 'font/woff2', 'Access-Control-Allow-Origin': '*' }, body: isWasm ? wasm : font });
+    });
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, 'サイトのページを試して');
+    const fetchPage = page.frameLocator('iframe[title="Fetching from the web"]');
+    for (let i = 0; i < 2; i++) await fetchPage.getByRole('button', { name: 'Fetch' }).click();
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const result = page.locator('[data-message-id]').last();
+    await result.getByText(`fetch 3, xhr 3, font bytes ${font.length}, wasm true`).waitFor();
+    await settled(page);
+    if (!(await result.textContent())?.includes('No console output and no errors.')) throw new Error(`The page logged: ${await result.textContent()}`);
+  }
+};
+
 const vision: Flow = {
   name: 'vision',
   label: 'an image attached for a model that cannot see is marked so on its chip → for a model that sees it is sent as an image, and shows as a thumbnail on the message → that model saves a png and a PDF with fetch_file and reads each with read_file: the png as an image, the PDF\'s first page drawn as one → it tries a page with preview_page and a screenshot: the picture reaches it as an image, and the card shows it with what the page\'s WebGL canvas drew, and opens it in the viewer, which only shows it',
@@ -1424,4 +1452,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, sidebar, branches, stepLimit, deferredTools, aboutApp];
+export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, sidebar, branches, stepLimit, deferredTools, aboutApp];

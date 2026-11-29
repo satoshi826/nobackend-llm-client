@@ -1,11 +1,13 @@
 // Prepares an HTML page for the sandbox to write in place of its own, and rewrites a page of a project so that the
-// project files it uses (stylesheets, scripts, ES modules, images, media) come from what the app passed in, not from the
-// network, which the sandbox's CSP blocks. The build puts this file into the sandbox page's own script (vite.config.ts),
-// so it uses only what that page has: DOMParser, Blob, URL.createObjectURL. It must not contain a closing script tag.
+// project files it uses (stylesheets, scripts, ES modules, images, media, and what it fetches as it runs) come from what
+// the app passed in, not from the network, which the sandbox's CSP blocks. The build puts this file into the sandbox
+// page's own script (vite.config.ts), so it uses only what that page has (DOMParser, Blob, URL.createObjectURL,
+// Response). It must not contain a closing script tag.
 //   pageToWrite(html): the html with its doctype first, then a meta that asks DNS prefetch off.
-//   rewritePage(html, path, files, names): path is the page's own project path ('site/index.html'); files maps project
-//   paths (no leading slash, e.g. 'site/css/style.css') to text or a Blob. Returns the html to write. names (a Map,
-//   optional) gets each blob: URL made, with the path it stands for, so messages about it can name the file.
+//   openSite(path, files, names): path is the page's own project path ('site/index.html'); files maps project paths
+//   (no leading slash, e.g. 'site/css/style.css') to text or a Blob. names (a Map, optional) gets each blob: URL made,
+//   with the path it stands for, so messages about it can name the file. Its page(html) returns the html to write, and
+//   serve(window, notLoaded) answers the page's requests for site files (fetch, XMLHttpRequest).
 // A reference resolves from the folder of the file it is in ('/' is the project root), and matches a path whatever its
 // case. Absolute URLs ('https:', 'data:', '//host', '#top') and paths not in files are left as they are.
 // - A stylesheet becomes a <style> with its text (the CSP allows no blob: styles). Its url()s resolve from the
@@ -26,6 +28,7 @@ const TYPES = {
   mjs: 'text/javascript',
   css: 'text/css',
   json: 'application/json',
+  wasm: 'application/wasm',
   html: 'text/html',
   txt: 'text/plain',
   svg: 'image/svg+xml',
@@ -100,11 +103,11 @@ function specifierUrl(spec, from) {
 }
 
 /**
- * The page's import maps, merged in order (a key already mapped keeps its target, as browsers that take several do),
+ * The import maps among the page's scripts, merged in order (a key already mapped keeps its target, as browsers that take several do),
  * and resolve(spec, from): what the specifier from the file at `from` resolves to: '/' and a project path, an absolute
  * URL, or null for a bare specifier that is not mapped
  */
-function importMaps(doc, path) {
+function importMaps(scripts, path) {
   const imports = {};
   const scopes = {};
   const add = (into, map) => {
@@ -114,7 +117,7 @@ function importMaps(doc, path) {
       if (typeof target === 'string' && URL_LIKE.test(target) && !Object.hasOwn(into, k)) into[k] = specifierUrl(target, path);
     }
   };
-  for (const s of doc.querySelectorAll('script')) {
+  for (const s of scripts) {
     if ((s.getAttribute('type') || '').trim().toLowerCase() !== 'importmap') continue;
     let map;
     try {
@@ -148,7 +151,12 @@ function importMaps(doc, path) {
   };
 }
 
-function rewritePage(html, path, files, names) {
+/**
+ * The site of the page at `path`: page(html) rewrites the page, serve(win, notLoaded) makes the page's requests for
+ * site files find them as it runs. Its URL is this document's (the sandbox's), so a URL on its origin names a site
+ * file the way a relative reference from the page does
+ */
+function openSite(path, files, names) {
   const assets = new Map(); // path → blob: URL of the file as it is
   const modules = new Map(); // path → blob: URL of the rewritten module
   const inProgress = new Set(); // modules and stylesheets being rewritten: a reference back to one is a cycle
@@ -161,6 +169,35 @@ function rewritePage(html, path, files, names) {
   };
   const has = (p) => p !== null && Object.hasOwn(files, p);
   const text = (p) => (typeof files[p] === 'string' ? files[p] : null);
+  let resolve = importMaps([], path);
+
+  // The page's URL, and the path of its folder in it
+  const here = new URL(location.href);
+  const dir = here.pathname.split('/').slice(1, -1);
+  /** A site file's path relative to the page ('img/a.png', '../a.png'), and the URL from the page that stands for it */
+  function siteRel(p) {
+    const from = path.split('/').slice(0, -1);
+    const to = p.split('/');
+    let i = 0;
+    while (i < from.length && i < to.length - 1 && from[i] === to[i]) i++;
+    return '../'.repeat(from.length - i) + to.slice(i).join('/');
+  }
+  const siteUrl = (p) => new URL(siteRel(p).split('/').map(encodeURIComponent).join('/'), here).href;
+  /** The site path a URL from the page names (whether or not the file exists), or null when it is not on its origin */
+  function siteRef(ref) {
+    if (!/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(ref.trim())) return at(ref, path);
+    let u;
+    try {
+      u = new URL(ref, here);
+    } catch {
+      return null;
+    }
+    if (u.origin !== here.origin) return null;
+    const segs = u.pathname.split('/').slice(1);
+    let i = 0;
+    while (i < dir.length && i < segs.length - 1 && dir[i] === segs[i]) i++;
+    return at('../'.repeat(dir.length - i) + segs.slice(i).join('/'), path);
+  }
 
   function asset(p) {
     if (!assets.has(p)) {
@@ -177,7 +214,10 @@ function rewritePage(html, path, files, names) {
     if (text(p) === null || typeOf(p) !== 'text/javascript') return asset(p); // JSON, CSS (import attributes), a Blob
     if (inProgress.has(p)) return null;
     inProgress.add(p);
-    const url = URL.createObjectURL(new Blob([rewriteModule(text(p), p)], { type: 'text/javascript' }));
+    // Its import.meta.url stands for its file, so URLs made from it (new URL('./data.json', import.meta.url)) name
+    // site files; put on its first line, so its line numbers stay
+    const meta = /\bimport\.meta\b/.test(text(p)) ? `import.meta.url = ${JSON.stringify(siteUrl(p))}; ` : '';
+    const url = URL.createObjectURL(new Blob([meta + rewriteModule(text(p), p)], { type: 'text/javascript' }));
     names?.set(url, p);
     inProgress.delete(p);
     modules.set(p, url);
@@ -217,28 +257,105 @@ function rewritePage(html, path, files, names) {
     return (has(p) && make(p)) || r;
   };
 
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  const resolve = importMaps(doc, path);
-  // Styles in the page first, so the stylesheets inlined below are not resolved a second time from the page
-  for (const el of doc.querySelectorAll('style')) el.textContent = rewriteCss(el.textContent, path);
-  for (const el of doc.querySelectorAll('[style]')) el.setAttribute('style', rewriteCss(el.getAttribute('style'), path));
-  for (const link of doc.querySelectorAll('link[rel~="stylesheet" i][href]')) {
-    const p = at(link.getAttribute('href'), path);
-    const css = has(p) ? stylesheet(p) : null;
-    if (css === null) continue;
-    const style = doc.createElement('style');
-    if (link.hasAttribute('media')) style.setAttribute('media', link.getAttribute('media'));
-    style.textContent = css;
-    link.replaceWith(style);
+  function page(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    resolve = importMaps(doc.querySelectorAll('script'), path);
+    // Styles in the page first, so the stylesheets inlined below are not resolved a second time from the page
+    for (const el of doc.querySelectorAll('style')) el.textContent = rewriteCss(el.textContent, path);
+    for (const el of doc.querySelectorAll('[style]')) el.setAttribute('style', rewriteCss(el.getAttribute('style'), path));
+    for (const link of doc.querySelectorAll('link[rel~="stylesheet" i][href]')) {
+      const p = at(link.getAttribute('href'), path);
+      const css = has(p) ? stylesheet(p) : null;
+      if (css === null) continue;
+      const style = doc.createElement('style');
+      if (link.hasAttribute('media')) style.setAttribute('media', link.getAttribute('media'));
+      style.textContent = css;
+      link.replaceWith(style);
+    }
+    for (const s of doc.querySelectorAll('script')) {
+      const isModule = (s.getAttribute('type') || '').trim().toLowerCase() === 'module';
+      if (s.hasAttribute('src')) s.setAttribute('src', ref(s.getAttribute('src'), isModule ? moduleUrl : asset));
+      else if (isModule) s.textContent = rewriteModule(s.textContent, path);
+    }
+    for (const el of doc.querySelectorAll('img[src], source[src], video[src], audio[src], track[src]')) el.setAttribute('src', ref(el.getAttribute('src')));
+    for (const el of doc.querySelectorAll('video[poster]')) el.setAttribute('poster', ref(el.getAttribute('poster')));
+    for (const el of doc.querySelectorAll('img[srcset], source[srcset]'))
+      el.setAttribute('srcset', el.getAttribute('srcset').replace(SRCSET_URL, (_, sep, url) => sep + ref(url)));
+    return (doc.doctype ? new XMLSerializer().serializeToString(doc.doctype) : '') + doc.documentElement.outerHTML;
   }
-  for (const s of doc.querySelectorAll('script')) {
-    const isModule = (s.getAttribute('type') || '').trim().toLowerCase() === 'module';
-    if (s.hasAttribute('src')) s.setAttribute('src', ref(s.getAttribute('src'), isModule ? moduleUrl : asset));
-    else if (isModule) s.textContent = rewriteModule(s.textContent, path);
+
+  /** A site file as a server would answer a GET (or HEAD) for it: 200 with its type, or 404 */
+  function response(p, head) {
+    if (!has(p)) return new Response(null, { status: 404, statusText: 'Not Found' });
+    const f = files[p];
+    const type = (f instanceof Blob && f.type) || typeOf(p) || 'application/octet-stream';
+    const res = new Response(head ? null : f, { status: 200, headers: { 'content-type': type } });
+    Object.defineProperty(res, 'url', { value: siteUrl(p) });
+    return res;
   }
-  for (const el of doc.querySelectorAll('img[src], source[src], video[src], audio[src], track[src]')) el.setAttribute('src', ref(el.getAttribute('src')));
-  for (const el of doc.querySelectorAll('video[poster]')) el.setAttribute('poster', ref(el.getAttribute('poster')));
-  for (const el of doc.querySelectorAll('img[srcset], source[srcset]'))
-    el.setAttribute('srcset', el.getAttribute('srcset').replace(SRCSET_URL, (_, sep, url) => sep + ref(url)));
-  return (doc.doctype ? new XMLSerializer().serializeToString(doc.doctype) : '') + doc.documentElement.outerHTML;
+
+  /**
+   * The page's fetch and XMLHttpRequest get site files for a GET of a site URL (see siteRef); everything else goes
+   * where it went (the network, which the CSP blocks). notLoaded(path) hears of a site file that is not there, by its path from the page. The
+   * XMLHttpRequest of a site file answers asynchronously only, with no progress events but load and loadend
+   */
+  function serve(win, notLoaded) {
+    const answer = (p, head) => {
+      if (!has(p)) notLoaded?.(siteRel(p));
+      return response(p, head);
+    };
+    const next = win.fetch;
+    win.fetch = function (input, init) {
+      const req = typeof win.Request === 'function' && input instanceof win.Request ? input : null;
+      const method = String(init?.method || req?.method || 'GET').toUpperCase();
+      const p = method === 'GET' || method === 'HEAD' ? siteRef(req ? req.url : String(input)) : null;
+      return p === null ? next.call(this, input, init) : Promise.resolve(answer(p, method === 'HEAD'));
+    };
+    win.XMLHttpRequest = class extends win.XMLHttpRequest {
+      #site = null;
+      #type = null;
+      open(method, url, async = true, ...rest) {
+        this.#site = String(method).toUpperCase() === 'GET' && async !== false ? siteRef(String(url)) : null;
+        if (this.#site === null) return super.open(method, url, async, ...rest);
+        this.#set({ readyState: 1 });
+        this.dispatchEvent(new Event('readystatechange'));
+      }
+      send(body) {
+        if (this.#site === null) return super.send(body);
+        const res = answer(this.#site, false);
+        void (async () => {
+          const as = this.responseType;
+          const value = as === 'arraybuffer' ? await res.arrayBuffer() : as === 'blob' ? await res.blob() : await res.text();
+          let parsed = value;
+          if (as === 'json') {
+            try {
+              parsed = JSON.parse(value);
+            } catch {
+              parsed = null;
+            }
+          }
+          this.#type = res.headers.get('content-type');
+          const textual = as === '' || as === 'text';
+          this.#set({ readyState: 4, status: res.status, statusText: res.statusText, responseURL: res.url, response: parsed, ...(textual ? { responseText: value } : {}) });
+          for (const type of ['readystatechange', 'load', 'loadend']) this.dispatchEvent(type === 'readystatechange' ? new Event(type) : new ProgressEvent(type));
+        })();
+      }
+      setRequestHeader(name, value) {
+        if (this.#site === null) super.setRequestHeader(name, value);
+      }
+      getResponseHeader(name) {
+        if (this.#site === null) return super.getResponseHeader(name);
+        return String(name).toLowerCase() === 'content-type' ? this.#type : null;
+      }
+      getAllResponseHeaders() {
+        if (this.#site === null) return super.getAllResponseHeaders();
+        return this.#type ? `content-type: ${this.#type}\r\n` : '';
+      }
+      #set(props) {
+        for (const [k, value] of Object.entries(props)) Object.defineProperty(this, k, { value, configurable: true });
+      }
+    };
+  }
+
+  return { page, serve };
 }

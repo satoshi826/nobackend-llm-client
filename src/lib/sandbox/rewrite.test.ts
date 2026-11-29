@@ -1,13 +1,19 @@
 // @vitest-environment jsdom
+import { Blob as NodeBlob } from 'node:buffer';
 import { beforeEach, describe, expect, it } from 'vitest';
-// The file as the build puts it into the sandbox page's script: a plain script that declares pageToWrite and rewritePage
+// The file as the build puts it into the sandbox page's script: a plain script that declares pageToWrite and openSite
 import source from '../../../sandbox/rewrite.js?raw';
 
 type Files = Record<string, string | Blob>;
-const { pageToWrite, rewritePage } = new Function(`${source}\nreturn { pageToWrite, rewritePage };`)() as {
+interface Site {
+  page(html: string): string;
+  serve(win: object, notLoaded?: (ref: string) => void): void;
+}
+const { pageToWrite, openSite } = new Function(`${source}\nreturn { pageToWrite, openSite };`)() as {
   pageToWrite: (html: string) => string;
-  rewritePage: (html: string, path: string, files: Files) => string;
+  openSite: (path: string, files: Files) => Site;
 };
+const rewritePage = (html: string, path: string, files: Files) => openSite(path, files).page(html);
 
 // URL.createObjectURL gives blob:1, blob:2, ... and keeps each Blob to read back
 let blobs: Blob[] = [];
@@ -175,6 +181,76 @@ describe('rewritePage import maps', () => {
     const html = rewritePage(map({ imports: { a: './a.js', b: './b.js' } }) + '<script type="module" src="a.js"></script>', 'index.html', files);
     const [, bUrl] = /import '(blob:\d)'/.exec(await entry(html))!;
     expect(await textOf(bUrl)).toBe("import 'a';");
+  });
+});
+
+describe('openSite serve', () => {
+  // The page's URL is this document's (jsdom: http://localhost:3000/), as the sandbox's is. The bytes are a Blob of
+  // Node's, which the Response here reads (jsdom's it does not)
+  const files = { 'site/index.html': '<p>', 'site/data/levels.json': '{"n":3}', 'site/a.bin': new NodeBlob([new Uint8Array([1, 2, 3])]) as Blob, 'site/lib/m.wasm': new NodeBlob([new Uint8Array([0, 97, 115, 109])]) as Blob };
+  /** A window whose fetch records what it was not answered with */
+  const served = () => {
+    const passed: unknown[] = [];
+    const missing: string[] = [];
+    const win = { fetch: (input: unknown) => (passed.push(input), Promise.reject(new TypeError('blocked'))), Request, XMLHttpRequest };
+    openSite('site/index.html', files).serve(win, (ref) => missing.push(ref));
+    return { win: win as unknown as typeof window, passed, missing };
+  };
+
+  it('answers a fetch of a site file from the page folder, by relative path or by a URL on its origin', async () => {
+    const { win, passed } = served();
+    for (const ref of ['data/levels.json', './Data/levels.json?v=1', 'http://localhost:3000/data/levels.json#x', new URL('data/levels.json', location.href)]) {
+      const res = await win.fetch(ref as string);
+      expect([res.status, res.headers.get('content-type'), await res.json()]).toEqual([200, 'application/json', { n: 3 }]);
+      expect(res.url).toBe('http://localhost:3000/data/levels.json');
+    }
+    expect(passed).toEqual([]);
+  });
+
+  it('answers bytes, HEAD and a Request; 404 for a missing site file, which it tells', async () => {
+    const { win, missing } = served();
+    expect([...new Uint8Array(await (await win.fetch('a.bin')).arrayBuffer())]).toEqual([1, 2, 3]);
+    expect(await (await win.fetch('a.bin', { method: 'HEAD' })).text()).toBe('');
+    expect((await win.fetch('lib/m.wasm')).headers.get('content-type')).toBe('application/wasm');
+    expect((await win.fetch(new Request('http://localhost:3000/data/levels.json'))).status).toBe(200);
+    const res = await win.fetch('data/gone.json');
+    expect([res.status, res.ok]).toEqual([404, false]);
+    expect(missing).toEqual(['data/gone.json']);
+  });
+
+  it('passes on other origins, other methods and URLs that are not site paths', async () => {
+    const { win, passed } = served();
+    for (const [ref, init] of [['https://x.example/a.json'], ['data/levels.json', { method: 'POST' }], ['blob:null/1'], ['data:,x']] as const)
+      await expect(win.fetch(ref, init)).rejects.toThrow('blocked');
+    expect(passed).toEqual(['https://x.example/a.json', 'data/levels.json', 'blob:null/1', 'data:,x']);
+  });
+
+  it('answers an XMLHttpRequest GET of a site file, as text or as the responseType asks', async () => {
+    const { win } = served();
+    const get = (url: string, responseType: XMLHttpRequestResponseType = '') =>
+      new Promise<XMLHttpRequest>((done) => {
+        const xhr = new win.XMLHttpRequest();
+        const states: number[] = [];
+        xhr.onreadystatechange = () => states.push(xhr.readyState);
+        xhr.open('GET', url);
+        xhr.responseType = responseType;
+        xhr.setRequestHeader('Accept', '*/*');
+        xhr.onload = () => (expect(states).toEqual([1, 4]), done(xhr));
+        xhr.send();
+      });
+    const text = await get('data/levels.json');
+    expect([text.status, text.responseText, text.getResponseHeader('Content-Type')]).toEqual([200, '{"n":3}', 'application/json']);
+    expect((await get('data/levels.json', 'json')).response).toEqual({ n: 3 });
+    expect((await get('a.bin', 'arraybuffer')).response.byteLength).toBe(3);
+    expect((await get('nope.txt')).status).toBe(404);
+  });
+});
+
+describe('openSite modules', () => {
+  it("gives a module that uses import.meta its file's URL from the page, on its first line", async () => {
+    const files = { 'site/js/m.js': "fetch(new URL('../data.json', import.meta.url));\nexport {};" };
+    const html = rewritePage('<script type="module" src="js/m.js"></script>', 'site/index.html', files);
+    expect(await textOf(attr(html, 'script', 'src'))).toBe(`import.meta.url = "http://localhost:3000/js/m.js"; ${files['site/js/m.js']}`);
   });
 });
 

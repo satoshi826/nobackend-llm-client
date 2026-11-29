@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Fetched } from '../lib/fetcher/protocol';
 import { fetchFromWeb, fetchRequest } from './fetch-page';
+import { t as tm } from '../lib/fetcher/messages';
+import type { TranslatedError } from '../lib/i18n';
 
 describe('fetching through the fetch page', () => {
   it('shows one request at a time and resolves with what the page returns', async () => {
@@ -15,20 +17,31 @@ describe('fetching through the fetch page', () => {
   it('cancels a request that is still open when a new one starts', async () => {
     const first = fetchFromWeb('https://a.example/1', 'read');
     const second = fetchFromWeb('https://a.example/2', 'save');
-    expect(await first).toBeNull();
+    await expect(first).rejects.toThrow(tm('miss.declined'));
     expect(fetchRequest.value?.url).toBe('https://a.example/2');
-    fetchRequest.value!.done(null);
-    expect(await second).toBeNull();
+    fetchRequest.value!.done({ miss: 'declined' });
+    await expect(second).rejects.toThrow(tm('miss.declined'));
   });
 
-  it('closes the page and resolves with nothing when the reply is stopped', async () => {
+  it('tells a failure apart from a refusal, for the card in the UI language and for the model in English', async () => {
+    const p = fetchFromWeb('https://a.example/x', 'save');
+    fetchRequest.value!.done({ miss: 'failed', failure: { kind: 'status', host: 'a.example', status: 404 } });
+    const e = (await p.catch((x: unknown) => x)) as TranslatedError;
+    expect(e.message).toBe(tm('miss.status', { host: 'a.example', status: '404' }));
+    expect(e.english).toBe('HTTP 404 from a.example.');
+    const q = fetchFromWeb('https://a.example/y', 'save');
+    fetchRequest.value!.done({ miss: 'declined' });
+    expect(((await q.catch((x: unknown) => x)) as TranslatedError).english).toBe('Declined by the user.');
+  });
+
+  it('closes the page and says it stopped when the reply is stopped', async () => {
     const ctrl = new AbortController();
     const p = fetchFromWeb('https://a.example/x', 'save', ctrl.signal);
     expect(fetchRequest.value).not.toBeNull();
     ctrl.abort();
-    expect(await p).toBeNull();
+    await expect(p).rejects.toThrow(tm('miss.stopped'));
     expect(fetchRequest.value).toBeNull();
-    expect(await fetchFromWeb('https://a.example/y', 'read', ctrl.signal)).toBeNull();
+    await expect(fetchFromWeb('https://a.example/y', 'read', ctrl.signal)).rejects.toThrow(tm('miss.stopped'));
     expect(fetchRequest.value).toBeNull();
   });
 });

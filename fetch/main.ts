@@ -12,7 +12,7 @@
 // app can fetch without the user (fully so when this page is on its own origin, VITE_FETCH_URL).
 // No dependencies on the app. The DOM is built with createElement and textContent only (no innerHTML).
 import { detectLang, formatNumber, getLang, setLang } from '../src/lib/i18n';
-import { fetchableUrl, fetchRoutes, MAX_FETCH_BYTES, nameFor, pagesReachWeb, parseCheck, type FetchCheck, type FetchMode, type LeakPlace, type FromFetcher, type ToPageFetcher } from '../src/lib/fetcher/protocol';
+import { fetchableUrl, fetchRoutes, MAX_FETCH_BYTES, nameFor, pagesReachWeb, parseCheck, type FetchCheck, type FetchFailure, type FetchMode, type LeakPlace, type FromFetcher, type ToPageFetcher } from '../src/lib/fetcher/protocol';
 import '../vault/style.css';
 import './style.css';
 import { markedPieces, offersRemember, skipsQuestion } from './composed';
@@ -128,6 +128,31 @@ interface Got {
 
 const relayUrl = (u: URL) => `${RELAY}${RELAY.includes('?') ? '&' : '?'}url=${encodeURIComponent(u.href)}`;
 
+/** What this page finds wrong itself; any other error broke the connection ('broken', in the browser's own words) */
+type Found = Exclude<FetchFailure, { kind: 'broken' }>;
+
+/** A fetch that did not succeed: shown in this page's language, and told to the app as what happened */
+class Failed extends Error {
+  constructor(readonly failure: Found) {
+    super(failureText(failure));
+  }
+}
+
+function failureText(f: Found): string {
+  switch (f.kind) {
+    case 'status':
+      return t('status', { host: f.host, status: String(f.status) });
+    case 'unreachable':
+      return t(f.relay ? 'blockedRelay' : 'blocked', { host: f.host });
+    case 'too-big':
+      return t('tooBig', { max: MAX_MB });
+    case 'bad-redirect':
+      return t('badRedirect', { host: f.host });
+    case 'redirects':
+      return t('tooManyRedirects', { host: f.host, max: formatNumber(MAX_REDIRECTS) });
+  }
+}
+
 /**
  * One request, its redirect not followed: the response, or where the redirect leads (null: unknown). A direct fetch
  * cannot see where (the browser hides it), so a redirect goes through the relay, which tells; so does a site that
@@ -145,13 +170,13 @@ async function request(u: URL, blind: boolean): Promise<{ res: Response; relayed
   }
   if (!RELAY) {
     if (redirected) return { location: null };
-    throw new Error(t('blocked', { host: u.host }));
+    throw new Failed({ kind: 'unreachable', host: u.host, relay: false });
   }
   let res: Response;
   try {
     res = await fetch(relayUrl(u), init);
   } catch {
-    throw new Error(t('blockedRelay', { host: u.host }));
+    throw new Failed({ kind: 'unreachable', host: u.host, relay: true });
   }
   const location = res.headers.get('x-redirect-to');
   return location === null ? { res, relayed: true } : { location };
@@ -166,17 +191,17 @@ async function download(r: Req, onProgress: (bytes: number) => void): Promise<Go
   for (let hops = r.hops; ; hops++) {
     const got = await request(u, !!r.blind);
     if ('res' in got) return { ...(await readBody(got.res, u, onProgress)), url: got.relayed ? u : (fetchableUrl(got.res.url) ?? u), relayed: got.relayed };
-    if (hops >= MAX_REDIRECTS) throw new Error(t('tooManyRedirects', { host: u.host, max: formatNumber(MAX_REDIRECTS) }));
+    if (hops >= MAX_REDIRECTS) throw new Failed({ kind: 'redirects', host: u.host });
     const step = redirectStep(u, got.location, allowedSites()[mode]);
-    if ('refuse' in step) throw new Error(t('badRedirect', { host: u.host }));
+    if ('refuse' in step) throw new Failed({ kind: 'bad-redirect', host: u.host });
     if ('ask' in step) return { ask: step.ask ? { url: step.ask, hops: hops + 1, from: u } : { url: u, hops: hops + 1, blind: true } };
     u = step.follow;
   }
 }
 
 async function readBody(res: Response, u: URL, onProgress: (bytes: number) => void): Promise<{ res: Response; body: ArrayBuffer }> {
-  if (!res.ok) throw new Error(t('status', { host: u.host, status: String(res.status) }));
-  if (Number(res.headers.get('content-length') ?? 0) > MAX_FETCH_BYTES) throw new Error(t('tooBig', { max: MAX_MB }));
+  if (!res.ok) throw new Failed({ kind: 'status', host: u.host, status: res.status });
+  if (Number(res.headers.get('content-length') ?? 0) > MAX_FETCH_BYTES) throw new Failed({ kind: 'too-big' });
   // Read with a running limit (the length header may be missing or wrong)
   const reader = res.body?.getReader();
   if (!reader) return { res, body: await res.arrayBuffer() };
@@ -188,7 +213,7 @@ async function readBody(res: Response, u: URL, onProgress: (bytes: number) => vo
     total += value.byteLength;
     if (total > MAX_FETCH_BYTES) {
       void reader.cancel();
-      throw new Error(t('tooBig', { max: MAX_MB }));
+      throw new Failed({ kind: 'too-big' });
     }
     chunks.push(value);
     onProgress(total);
@@ -506,6 +531,7 @@ function question(r: Req) {
       if (toRemember.length) setAllowed(mode, [...allowedSites()[mode], ...toRemember]);
       post(got, [got.data]);
     } catch (e) {
+      post({ type: 'fetch-failed', failure: e instanceof Failed ? e.failure : { kind: 'broken', host: u.host } });
       go.removeAttribute('aria-busy');
       go.disabled = false;
       status.setAttribute('role', 'alert');

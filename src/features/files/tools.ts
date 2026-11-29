@@ -119,8 +119,9 @@ export interface FileToolDeps {
   /** Open a page of the working folder out of sight and read back what happened on it (nothing it stores is kept) */
   inspect(f: FileEntry, o: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view: InspectView; freshStorage?: boolean }, signal: AbortSignal): Promise<PageInspection>;
   /**
-   * Fetch an address through the fetch page (the user is asked there). null when declined or failed. A file comes with
-   * its links (a page's, or the addresses written in a text), kept with the result as addresses the model may fetch next
+   * Fetch an address through the fetch page (the user is asked there) and save it. Throws why nothing was fetched
+   * (declined, failed or stopped); null when it could not be saved. A file comes with its links (a page's, or the
+   * addresses written in a text), kept with the result as addresses the model may fetch next
    */
   fetch(url: string, signal: AbortSignal): Promise<{ file: FileEntry; links: string[] } | null>;
   /** How the model sees a file's path: relative to the working folder (whole for a file outside it) */
@@ -675,7 +676,7 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, sees }: { madeFil
     },
     async execute(i, ctx) {
       const r = await deps.fetch(i.url, ctx.signal);
-      if (!r) return { content: 'The user declined the fetch, or it did not complete. Nothing was saved.' };
+      if (!r) throw new TranslatedError(() => t('fetch.notSaved'));
       const f = r.file;
       const saved = `Saved ${shown(f)} from ${i.url} (id: ${f.id}, ${f.mime}, ${f.bytes} bytes).`;
       const next =

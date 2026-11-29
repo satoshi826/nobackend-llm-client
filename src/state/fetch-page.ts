@@ -3,29 +3,34 @@
 // (fetch_file) ask here; the FetchDialog shows the page for the current request.
 import { signal } from '@preact/signals';
 import type { FetchCheck, Fetched } from '../lib/fetcher/protocol';
+import { missError, type FetchMiss } from '../lib/fetcher/miss';
 
 /** The fetch page's own settings are open (over the app's settings; the FetchDialog shows them) */
 export const fetchSettingsOpen = signal(false);
 
 /** The address being fetched, with what the app found about it (fetch-check.ts); the FetchDialog shows the fetch page for it */
-export const fetchRequest = signal<{ url: string; mode: 'read' | 'save'; check?: FetchCheck; done(r: Fetched | null): void } | null>(null);
+export const fetchRequest = signal<{ url: string; mode: 'read' | 'save'; check?: FetchCheck; done(r: Fetched | FetchMiss): void } | null>(null);
 
-/** Ask the user (in the fetch page) and fetch. null when they cancel or the reply is stopped (signal) */
-export function fetchFromWeb(url: string, mode: 'read' | 'save', signal?: AbortSignal, check?: FetchCheck): Promise<Fetched | null> {
-  fetchRequest.value?.done(null);
-  return new Promise((resolve) => {
-    if (signal?.aborted) return resolve(null);
+/**
+ * Ask the user (in the fetch page) and fetch. Rejects with why nothing came (missError): the user declined, the fetch
+ * failed and the user closed the page, or the reply was stopped (signal)
+ */
+export function fetchFromWeb(url: string, mode: 'read' | 'save', signal?: AbortSignal, check?: FetchCheck): Promise<Fetched> {
+  fetchRequest.value?.done({ miss: 'declined' });
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(missError({ miss: 'stopped' }));
     const req = {
       url,
       mode,
       check,
-      done: (r: Fetched | null) => {
+      done: (r: Fetched | FetchMiss) => {
         signal?.removeEventListener('abort', stop);
         if (fetchRequest.value === req) fetchRequest.value = null;
-        resolve(r);
+        if ('miss' in r) reject(missError(r));
+        else resolve(r);
       }
     };
-    const stop = () => req.done(null);
+    const stop = () => req.done({ miss: 'stopped' });
     signal?.addEventListener('abort', stop, { once: true });
     fetchRequest.value = req;
   });

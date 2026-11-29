@@ -88,6 +88,30 @@ export const MAX_MATCH_CHARS = 120;
 /** The app to a fetch page opened with mode=page, which stays open and takes the shown pages' requests in turn */
 export type ToPageFetcher = { type: 'page-get'; id: string; url: string } | { type: 'page-cancel'; id: string };
 
+/**
+ * Why a fetch did not succeed, as the fetch page tells the app (which tells the model): the site's answer, the site out
+ * of reach (directly, or through the relay too), a file over MAX_FETCH_BYTES, a redirect to an address that is not
+ * https, too many redirects, or the connection broken off
+ */
+export type FetchFailure =
+  | { kind: 'status'; host: string; status: number }
+  | { kind: 'unreachable'; host: string; relay: boolean }
+  | { kind: 'too-big' }
+  | { kind: 'bad-redirect'; host: string }
+  | { kind: 'redirects'; host: string }
+  | { kind: 'broken'; host: string };
+
+/** A failure as the app takes it from the fetch page: null when it is not in its shape */
+export function parseFailure(v: unknown): FetchFailure | null {
+  const f = (v ?? {}) as Record<string, unknown>;
+  if (f.kind === 'too-big') return { kind: 'too-big' };
+  const host = typeof f.host === 'string' && f.host ? f.host.slice(0, 253) : null;
+  if (!host) return null;
+  if (f.kind === 'status') return Number.isInteger(f.status) && (f.status as number) >= 100 && (f.status as number) <= 999 ? { kind: 'status', host, status: f.status as number } : null;
+  if (f.kind === 'unreachable') return { kind: 'unreachable', host, relay: f.relay === true };
+  return f.kind === 'bad-redirect' || f.kind === 'redirects' || f.kind === 'broken' ? { kind: f.kind, host } : null;
+}
+
 export type FromFetcher =
   | { type: 'fetch-resize'; height: number }
   /** mode=page: it is asking the user (show it), or no longer (hide it) */
@@ -95,6 +119,8 @@ export type FromFetcher =
   | ({ type: 'page-result'; id: string } & Fetched)
   | { type: 'page-error'; id: string; message: string }
   | ({ type: 'fetch-result' } & Fetched)
+  /** A fetch failed: the page shows why and may try again, and the app tells it if the user closes the page then */
+  | { type: 'fetch-failed'; failure: FetchFailure }
   /** Cancelled, or the settings view closed: nothing was fetched */
   | { type: 'fetch-close' };
 

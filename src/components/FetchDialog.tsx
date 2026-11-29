@@ -2,7 +2,8 @@
 // own settings open. The page itself asks the user, fetches and keeps its settings; this only frames it and takes its answer.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { FETCH_ORIGIN, fetchPageUrl } from '../lib/fetcher/config';
-import { FETCH_HELLO, type Fetched, type FromFetcher } from '../lib/fetcher/protocol';
+import { FETCH_HELLO, parseFailure, type FetchFailure, type Fetched, type FromFetcher } from '../lib/fetcher/protocol';
+import type { FetchMiss } from '../lib/fetcher/miss';
 import { fetchRequest, fetchSettingsOpen, pageFetcher, pageFetcherAnswer, pageFetcherAsking, pageFetcherReady } from '../state/fetch-page';
 import { Modal, cx } from './ui';
 import { t } from './messages';
@@ -15,13 +16,15 @@ export function FetchDialog() {
   return null;
 }
 
-/** done: the fetched file, or null when the user cancels or closes */
-function FetchFrame({ title, src, done }: { title: string; src: string; done(r: Fetched | null): void }) {
+/** done: the fetched file, or why nothing came when the user cancels or closes (the last failure, if a fetch failed) */
+function FetchFrame({ title, src, done }: { title: string; src: string; done(r: Fetched | FetchMiss): void }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(220);
   // done may change identity every render: the page's answer goes to the latest one
   const answer = useRef(done);
   answer.current = done;
+  const failed = useRef<FetchFailure | null>(null);
+  const closed = () => answer.current(failed.current ? { miss: 'failed', failure: failed.current } : { miss: 'declined' });
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
       if (e.origin !== FETCH_ORIGIN || e.source !== ref.current?.contentWindow) return;
@@ -31,7 +34,8 @@ function FetchFrame({ title, src, done }: { title: string; src: string; done(r: 
         const { type: _type, ...r } = m;
         answer.current(r);
       }
-      if (m?.type === 'fetch-close') answer.current(null);
+      if (m?.type === 'fetch-failed') failed.current = parseFailure(m.failure) ?? failed.current;
+      if (m?.type === 'fetch-close') closed();
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
@@ -39,7 +43,7 @@ function FetchFrame({ title, src, done }: { title: string; src: string; done(r: 
   // Bare: the frame shrinks to the room the dialog has and the page scrolls inside it, where its controls are (a dialog
   // body scrolling around a frame has nothing of its own to focus)
   return (
-    <Modal title={title} onClose={() => done(null)} bare>
+    <Modal title={title} onClose={closed} bare>
       <iframe
         ref={ref}
         src={src}

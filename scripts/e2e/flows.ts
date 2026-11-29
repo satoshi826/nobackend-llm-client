@@ -752,6 +752,34 @@ const fetchLeak: Flow = {
   }
 };
 
+const fetchFail: Flow = {
+  name: 'fetch-fail',
+  label: 'a file the site does not have → the fetch page says why, the user closes it → the model is told the fetch failed (HTTP 404), not that it was declined → asked again, the user cancels → the model is told it was declined',
+  expected: ['status of 404 (Not Found)'],
+  reach: ['https://files.example'],
+  async run({ page, url, shot }) {
+    await page.context().route('https://files.example/**', (route) => route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' }, body: 'Not found' }));
+    await page.goto(url);
+    await addVenice(page);
+    const fetchPage = page.frameLocator('iframe[title="Fetching from the web"]');
+    await send(page, 'ないファイルを保存して');
+    await fetchPage.getByRole('button', { name: 'Fetch' }).click();
+    await fetchPage.getByText('Couldn’t fetch it (files.example answered 404).').waitFor();
+    await fetchPage.getByRole('button', { name: 'Cancel' }).click();
+    const failed = page.locator('[data-message-id]').last();
+    await failed.getByText('取得の結果: The tool failed: HTTP 404 from files.example.').waitFor();
+    await settled(page);
+    // The card says why in the UI language
+    await failed.getByRole('button', { name: /Fetch from the web/ }).click();
+    await failed.getByText('HTTP 404 from files.example.', { exact: true }).waitFor();
+    await shot('failed fetch card');
+    await send(page, 'ないファイルを保存して');
+    await fetchPage.getByRole('button', { name: 'Cancel' }).click();
+    await page.locator('[data-message-id]').last().getByText('取得の結果: The tool failed: Declined by the user.').waitFor();
+    await settled(page);
+  }
+};
+
 const pdf: Flow = {
   name: 'pdf',
   label: 'attach a PDF → its text, Japanese too, is read by the PDF worker under its own CSP',
@@ -1326,4 +1354,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, pdf, binaryFiles, vision, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, sidebar, branches, stepLimit];
+export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, sidebar, branches, stepLimit];

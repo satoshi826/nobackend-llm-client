@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fetchableUrl, nameFor, pageApiOn, pagesReachWeb } from './protocol';
+import { fetchableUrl, nameFor, pageApiOn, pagesReachWeb, parseFailure } from './protocol';
 import { appCsp, appHeadersFile, appPagePolicies, cspMetaTag, fetchCsp, sandboxCsp } from '../../../csp.config';
 
 describe('fetch page', () => {
@@ -10,6 +10,16 @@ describe('fetch page', () => {
     expect(pagesReachWeb({ VITE_EXPERIMENTAL_PAGE_API: '1' })).toBe(false);
     expect(pagesReachWeb({ VITE_FETCH_RELAY_URL: relay })).toBe(false);
     expect(pagesReachWeb({ VITE_EXPERIMENTAL_PAGE_API: '1', VITE_FETCH_RELAY_URL: relay })).toBe(true);
+  });
+  it("takes a failure from the fetch page only in its shape", () => {
+    expect(parseFailure({ kind: 'status', host: 'a.example', status: 404 })).toEqual({ kind: 'status', host: 'a.example', status: 404 });
+    expect(parseFailure({ kind: 'unreachable', host: 'a.example', relay: 'yes' })).toEqual({ kind: 'unreachable', host: 'a.example', relay: false });
+    expect(parseFailure({ kind: 'too-big', host: 1 })).toEqual({ kind: 'too-big' });
+    expect(parseFailure({ kind: 'broken', host: 'a.example', extra: 'x' })).toEqual({ kind: 'broken', host: 'a.example' });
+    expect(parseFailure({ kind: 'status', host: 'a.example', status: '404' })).toBeNull();
+    expect(parseFailure({ kind: 'redirects' })).toBeNull();
+    expect(parseFailure({ kind: 'other', host: 'a.example' })).toBeNull();
+    expect(parseFailure(null)).toBeNull();
   });
   it('fetches only plain https addresses', () => {
     expect(fetchableUrl('https://example.com/a.pdf')?.host).toBe('example.com');

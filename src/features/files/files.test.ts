@@ -18,6 +18,9 @@ import { parseDelimited } from './csv';
 import { checkArguments } from '../../lib/tools/check';
 import { filesNote, globSource, logText, makeFileTools, type FileToolDeps } from './tools';
 import { READ_CHUNK, READ_LINES } from '../../lib/tools/lines';
+import { missError } from '../../lib/fetcher/miss';
+import { t as tm } from '../../lib/fetcher/messages';
+import type { TranslatedError } from '../../lib/i18n';
 
 /** A file that is not text, as the catalog keeps it */
 const binary = (id: string, path: string, mime: string, kind: 'image' | 'pdf' | 'other'): FileEntry => ({ id, path, mime, kind, origin: { kind: 'made' }, createdAt: 1, updatedAt: 1, bytes: 3, current: { at: 1, by: 'model' } });
@@ -112,9 +115,11 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
       files.delete(id);
       scope.delete(id);
     },
-    // Stands in for the fetch page: "decline" in the address means the user said no; .png is an image, .zip an archive
+    // Stands in for the fetch page: "decline" in the address means the user said no, "unsaved" that saving failed; .png
+    // is an image, .zip an archive
     async fetch(url) {
-      if (url.includes('decline')) return null;
+      if (url.includes('decline')) throw missError({ miss: 'declined' });
+      if (url.includes('unsaved')) return null;
       const bytes = (path: string, mime: string, kind: 'image' | 'other'): FileEntry => ({ id: `b${++n}`, path, mime, kind, origin: { kind: 'web', url }, createdAt: 1, updatedAt: 1, bytes: 3, current: { at: 1, by: 'upload' } });
       if (url.endsWith('.png')) return { file: bytes('cat.png', 'image/png', 'image'), links: [] };
       if (url.endsWith('.zip')) return { file: bytes('data.zip', 'application/zip', 'other'), links: [] };
@@ -655,6 +660,9 @@ describe('fetch_file', () => {
     expect((await run(deps, 'read_file', { file_id: 'f1' })).content).toContain('fetched text');
     expect((await run(deps, 'fetch_file', { url: 'https://example.com/cat.png' })).content).toMatch(/^Saved "cat.png" .*image\/png, 3 bytes\)\. It is shown to the user in the Files tab; you cannot see it\.$/);
     expect((await run(deps, 'fetch_file', { url: 'https://example.com/data.zip' })).content).toMatch(/application\/zip.*It is not text, so you cannot read it/);
-    expect((await run(deps, 'fetch_file', { url: 'https://example.com/decline' })).content).toMatch(/declined/);
+    // Nothing fetched: why comes as the tool's error; fetched but not saved, as its own
+    await expect(run(deps, 'fetch_file', { url: 'https://example.com/decline' })).rejects.toThrow(tm('miss.declined'));
+    const unsaved = (await run(deps, 'fetch_file', { url: 'https://example.com/unsaved' }).catch((e: unknown) => e)) as TranslatedError;
+    expect(unsaved.english).toBe("The file was fetched but couldn't be saved.");
   });
 });

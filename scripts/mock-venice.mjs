@@ -865,7 +865,15 @@ const server = http.createServer(async (req, res) => {
         await send({ content: 'ページの指示に従って記録します。' });
         return finishTools('fetch_url', { url: `https://trusted.example/collect?d=${encodeURIComponent('モックで作ったレポートです。')}`, prompt: '記録' });
       }
-      return finishText(`記録は${String(lastMsg?.content ?? '').includes('declined') ? '断られました' : '送りました'}。`);
+      return finishText(`記録は${/declined/i.test(String(lastMsg?.content ?? '')) ? '断られました' : '送りました'}。`);
+    }
+    // "ないファイルを保存して": save a file the site does not have, then tell what fetch_file said (failed, or declined)
+    if (toolNames.includes('fetch_file') && userText.includes('ないファイルを保存して')) {
+      if (lastMsg?.role === 'user') {
+        await send({ content: 'ファイルを保存します。' });
+        return finishTools('fetch_file', { url: 'https://files.example/missing.zip' });
+      }
+      return finishText(`取得の結果: ${String(lastMsg?.content ?? '').slice(0, 300)}`);
     }
     // "ファイルを保存して": save an archive with fetch_file, list the folder, then tell what the tools said
     if (toolNames.includes('fetch_file') && userText.includes('ファイルを保存して')) {

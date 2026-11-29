@@ -13,6 +13,19 @@ import type { ModelInfo } from '../../lib/providers/types';
 import { moveItems, planRemoval, refreshFiles, saveInWorkDir, siteOf, siteSignature, workDirOf, writeAsPage } from './state';
 import { pageApi } from './state/page-api';
 import { setText } from '../../lib/db/files';
+import { fetchRequest } from '../../state/fetch-page';
+import type { Fetched } from '../../lib/fetcher/protocol';
+import type { FetchMiss } from '../../lib/fetcher/miss';
+
+/** Waits until check() gives something (a request the fetch page would show) */
+async function until<T>(check: () => T): Promise<NonNullable<T>> {
+  for (let i = 0; i < 200; i++) {
+    const v = check();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error('timed out');
+}
 
 const ctx = { signal: new AbortController().signal, toolCallId: 't', transport: {} as never, authFor: () => undefined };
 const model = { capabilities: { tools: true } } as ModelInfo;
@@ -43,6 +56,28 @@ beforeEach(async () => {
 });
 
 describe('working folder', () => {
+  it('is made by fetch_file only once a fetched file is saved: a fetch that fails or is declined leaves none', async () => {
+    const c = conv('cf');
+    await putConversation(c);
+    conversations.value = [c];
+    const answer = async (r: Fetched | FetchMiss) => {
+      await until(() => fetchRequest.value);
+      fetchRequest.value!.done(r);
+    };
+    const failed = toolsFor(c).run('fetch_file', { url: 'https://files.example/missing.zip' });
+    await answer({ miss: 'failed', failure: { kind: 'status', host: 'files.example', status: 404 } });
+    await expect(failed).rejects.toThrow(/404/);
+    const declined = toolsFor(c).run('fetch_file', { url: 'https://files.example/a.txt' });
+    await answer({ miss: 'declined' });
+    await expect(declined).rejects.toThrow();
+    expect(workDirOf('cf')).toBe('');
+    expect(await listFiles()).toEqual([]);
+    const saved = toolsFor(c).run('fetch_file', { url: 'https://files.example/a.txt' });
+    await answer({ name: 'a.txt', mime: 'text/plain', data: new TextEncoder().encode('hi').buffer as ArrayBuffer, url: 'https://files.example/a.txt', via: 'direct' });
+    expect((await saved).content).toContain('Saved "a.txt"');
+    expect(workDirOf('cf')).not.toBe('');
+  });
+
   it('is made by the first file, named by the model, and holds every later one', async () => {
     const c = conv('c1');
     await putConversation(c);

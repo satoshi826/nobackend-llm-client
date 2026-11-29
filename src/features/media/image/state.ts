@@ -124,6 +124,7 @@ const lists = modelLists({
 export const imageModels = lists.models;
 export const imageModelsError = lists.error;
 export const loadImageModels = lists.load;
+export const loadedImageModels = lists.loaded;
 
 /**
  * Where an upscale or a background removal runs: the provider that made the image (from) when it offers it, else the

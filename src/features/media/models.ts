@@ -9,9 +9,13 @@ export interface ModelLists<M> {
   load(force?: boolean): Promise<void>;
   /** Change the loaded list (e.g. prices fetched later for one model) */
   set(list: M[]): void;
+  /** Each provider in use with its list as loaded in this tab, else as cached (undefined: never loaded); fetches nothing */
+  loaded(): Promise<{ providerId: string; list?: M[] }[]>;
 }
 
-export function modelLists<P extends { id: string; label: string }, M>(o: {
+type Cached<M> = { at: number; list: M[] };
+
+export function modelLists<P extends { id: string; label: string }, M extends { providerId: string }>(o: {
   /** Providers in use (key set, connection on); the loaded lists follow them */
   providers: ReadonlySignal<P[]>;
   cacheKey(id: string): string;
@@ -26,7 +30,7 @@ export function modelLists<P extends { id: string; label: string }, M>(o: {
       const errors: string[] = [];
       const lists = await Promise.all(
         o.providers.value.map(async (p) => {
-          const cached = await repo.getSetting<{ at: number; list: M[] } | null>(o.cacheKey(p.id), null);
+          const cached = await repo.getSetting<Cached<M> | null>(o.cacheKey(p.id), null);
           if (cached && !force && Date.now() - cached.at < 6 * 3600_000) return cached.list;
           try {
             const list = await o.fetch(p);
@@ -49,5 +53,14 @@ export function modelLists<P extends { id: string; label: string }, M>(o: {
     void ids.value;
     if (models.peek().length) void load();
   });
-  return { models, error, load, set: (list) => (models.value = list) };
+  const loaded = () => {
+    const inTab = models.peek();
+    return Promise.all(
+      o.providers.value.map(async (p) => {
+        const own = inTab.filter((m) => m.providerId === p.id);
+        return { providerId: p.id, list: own.length ? own : (await repo.getSetting<Cached<M> | null>(o.cacheKey(p.id), null))?.list };
+      })
+    );
+  };
+  return { models, error, load, set: (list) => (models.value = list), loaded };
 }

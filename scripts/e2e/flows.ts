@@ -1596,6 +1596,25 @@ const aboutApp: Flow = {
   }
 };
 
+const listModels: Flow = {
+  name: 'list-models',
+  label: 'with Settings → About letting models use list_models and the image models loaded by Settings → Images, the model loads it and asks for image models that take style references → its card shows, and the answer names the one the list gave',
+  async run({ page, url }) {
+    await page.goto(url);
+    await addVenice(page);
+    await openSettings(page, 'About');
+    await page.getByRole('switch', { name: /list_models/ }).check();
+    await page.getByRole('tab', { name: 'Images' }).click();
+    await page.getByRole('dialog').getByText('Mock Image Flux').first().waitFor();
+    await page.keyboard.press('Escape');
+    await send(page, 'スタイル参照を使える画像モデルは？');
+    const answer = page.locator('[data-message-id]').last();
+    await answer.getByText('画像モデル: mock-image-style', { exact: true }).waitFor();
+    await settled(page);
+    await answer.getByText('Model list', { exact: true }).waitFor();
+  }
+};
+
 /** At a phone's width the sidebar is a drawer, opened by the header's Menu button, which every screen has */
 const phone: Flow = {
   name: 'phone',
@@ -1618,4 +1637,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, imageReferences, sidebar, branches, stepLimit, deferredTools, aboutApp];
+export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, imageReferences, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];

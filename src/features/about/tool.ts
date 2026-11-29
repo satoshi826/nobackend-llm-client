@@ -54,7 +54,7 @@ export function makeAboutAppTool(model: ModelInfo | undefined): Tool<Record<stri
   return {
     name: ABOUT_APP,
     get label() {
-      return t('label');
+      return t('aboutApp');
     },
     description: 'Tells you what app you are running in and how it works (a browser-only client: data, keys, sandbox, web fetches, tool permissions, limits), with this session\'s version, setup, browser and model. Call it when the user asks about this app or for ideas to improve it.',
     deferred: 'what app you run in and how it works, to answer questions about it or suggest improvements',

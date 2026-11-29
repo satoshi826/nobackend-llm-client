@@ -872,6 +872,13 @@ const server = http.createServer(async (req, res) => {
       const lines = String(lastMsg?.content ?? '').split('\n');
       return finishText(`このアプリ: ${lines[0]} / ${lines.find((l) => l.startsWith('- Setup:')) ?? 'no setup line'}`);
     }
+    // "スタイル参照を使える画像モデルは？": loads list_models, asks it for image models that take style references, and
+    // answers with the first id it listed
+    if (userText.includes('スタイル参照を使える画像モデルは') && offered('list_models')) {
+      if (lastMsg?.role === 'user') return finishTools('load_tools', { names: ['list_models'] });
+      if (lastCallName === 'load_tools') return finishTools('list_models', { kind: 'image', capability: 'style_references' });
+      return finishText(`画像モデル: ${/^- (\S+) /m.exec(String(lastMsg?.content ?? ''))?.[1] ?? 'none listed'}`);
+    }
     if (userText.includes('消して') && offered('delete_file')) {
       if (lastMsg?.role === 'user') return finishTools('delete_file', { file_id: 'report.md' });
       return finishText(`消しました (${toolNames.join(', ')}): ${String(lastMsg?.content ?? '')}`);

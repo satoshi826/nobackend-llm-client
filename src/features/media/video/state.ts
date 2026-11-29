@@ -69,6 +69,7 @@ const lists = modelLists({
 export const videoModels = lists.models;
 export const videoModelsError = lists.error;
 export const loadVideoModels = lists.load;
+export const loadedVideoModels = lists.loaded;
 
 export const modelRef = (m: { providerId: string; id: string }) => `${m.providerId}|${m.id}`;
 export function videoModelOf(providerId: string | undefined, id: string | undefined): VideoModelInfo | undefined {

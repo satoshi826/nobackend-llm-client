@@ -28,7 +28,7 @@ describe('about_app', () => {
   });
 
   it('is a line in load_tools once turned on, and sent in full once loaded', () => {
-    settings.value = { ...DEFAULT_SETTINGS, aboutAppTool: true };
+    settings.value = { ...DEFAULT_SETTINGS, appInfoTools: true };
     const none = step();
     expect(none.sent.map((x) => x.name)).not.toContain(ABOUT_APP);
     const load = none.sent.find((x) => x.name === LOAD_TOOLS)!;
@@ -39,7 +39,7 @@ describe('about_app', () => {
   });
 
   it('answers with the fixed text and this session’s facts, and nothing of the user’s', async () => {
-    settings.value = { ...DEFAULT_SETTINGS, aboutAppTool: true };
+    settings.value = { ...DEFAULT_SETTINGS, appInfoTools: true };
     const tool = contributedTools(ctx).find((x) => x.name === ABOUT_APP)!;
     const out = await tool.execute(tool.prepare({}), {} as never);
     expect(out.content.startsWith(ABOUT_APP_TEXT)).toBe(true);

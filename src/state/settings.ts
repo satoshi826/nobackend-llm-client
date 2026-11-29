@@ -51,8 +51,8 @@ export interface Settings {
   replySuggestions: boolean;
   /** Developer view: show the request bodies sent for each reply (Settings → 情報) */
   developerMode: boolean;
-  /** Offer models the about_app tool, which tells how this app works (Settings → 情報; features/about) */
-  aboutAppTool: boolean;
+  /** Offer models the tools that tell about this app: about_app and list_models (Settings → 情報; features/about) */
+  appInfoTools: boolean;
   /** "Run" on html / svg / js code blocks (they run in the sandbox) */
   codeRunButtons: boolean;
   /** HTML / SVG files open as a page (else as code, and the page runs only when asked) */
@@ -94,7 +94,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sidebarWidth: 288,
   replySuggestions: true,
   developerMode: false,
-  aboutAppTool: false,
+  appInfoTools: false,
   codeRunButtons: true,
   htmlFilePreview: true,
   backupIncludeImages: false,

@@ -125,7 +125,7 @@ export function AboutTab() {
       <Diagnostics />
       <Group title={t('about.developer')} footer={t('about.devRequestsNote')}>
         <ToggleRow checked={settings.value.developerMode} onChange={(v) => saveSettings({ developerMode: v })} label={t('about.devRequests')} hint={t('about.devRequestsDesc')} />
-        <ToggleRow checked={settings.value.aboutAppTool} onChange={(v) => saveSettings({ aboutAppTool: v })} label={t('about.aboutAppTool')} hint={t('about.aboutAppToolDesc')} />
+        <ToggleRow checked={settings.value.appInfoTools} onChange={(v) => saveSettings({ appInfoTools: v })} label={t('about.appInfoTools')} hint={t('about.appInfoToolsDesc')} />
       </Group>
     </div>
   );

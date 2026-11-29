@@ -7,7 +7,7 @@
 //   "#err:<kind>" → the failure each chat API sends for it (see FAILURES): auth, balance, rate, daily (a rate limit with no
 //   wait given), model, context, policy, overloaded, server, timeout, network (the connection is dropped), stream (an
 //   error after the answer started)
-// Image API: /models?type=image and ?type=inpaint (edit models), /image/generate (prompt "違反" → 422, "ぼかし" → blurred, "#err:<kind>" as in chat; style_references for the style model), /image/multi-edit (a colour by the number of images), /image/styles, /image/upscale, /image/edit, /image/background-remove; fields an endpoint does not know → 400, as Venice answers
+// Image API: /models?type=image and ?type=inpaint (edit models), /image/generate (prompt "違反" → 422, "ぼかし" → blurred, "#err:<kind>" as in chat; style_references for the style model), /image/multi-edit (a colour by the number of images), /image/styles, /image/upscale, /image/background-remove; fields an endpoint does not know → 400, as Venice answers
 // Video API (Venice, OpenRouter, Gemini): a job answers after a few asks with scripts/mock-video.mp4; prompt "違反" → 422
 import http from 'node:http';
 import zlib from 'node:zlib';
@@ -402,7 +402,6 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ id: 'generate-image-mock', images, timing: { total: 1200 } }));
     }
     if (path === '/image/upscale') return binaryImage(res, makePng(512, 512, colourFor(7)));
-    if (path === '/image/edit') return binaryImage(res, makePng(256, 256, colourFor(String(body.prompt ?? '').length + 3)));
     if (path === '/image/background-remove') return binaryImage(res, makePng(256, 256, colourFor(11), true));
     return json(res, 404, { error: 'not found' });
   }

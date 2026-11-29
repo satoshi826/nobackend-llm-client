@@ -16,6 +16,6 @@ export function imageNote(m: MessageRecord, parts: Part[]): Part[] {
   const prompt = p.prompt.slice(0, 200);
   if (n === 0 && p.op === 'generate') return [{ type: 'text', text: `[The generated image was deleted: ${prompt}]` }];
   const done =
-    p.op === 'generate' ? `Generated ${n === 1 ? 'an image' : `${n} images`}` : p.op === 'upscale' ? 'Upscaled the image' : p.op === 'edit' ? 'Edited the image' : 'Removed the image background';
+    p.op === 'generate' ? `Generated ${n === 1 ? 'an image' : `${n} images`}` : p.op === 'upscale' ? 'Upscaled the image' : 'Removed the image background';
   return [{ type: 'text', text: `[${done}: ${prompt}]` }];
 }

@@ -49,7 +49,7 @@ function Working({ label, since, progress, note }: { label: string; since: numbe
 const costText = (usd: number | undefined, estimated: boolean | undefined) => (usd === undefined ? undefined : estimated ? t('cost.estimate', { cost: formatUsd(usd) }) : formatUsd(usd));
 
 // ---- images ----
-const OP_LABEL = { generate: 'op.generate', upscale: 'op.upscale', edit: 'op.edit', 'remove-bg': 'op.removeBg' } as const;
+const OP_LABEL = { generate: 'op.generate', upscale: 'op.upscale', 'remove-bg': 'op.removeBg' } as const;
 
 /** Images a chat model put in its reply (native image output); image answers draw their own */
 export function ReplyImages({ m }: { m: MessageRecord }) {
@@ -116,7 +116,7 @@ export function ImageFooter({ m }: { m: MessageRecord }) {
         </IdleIconButton>
       )}
       <span class="ml-1 truncate">
-        {p.op === 'generate' ? (imageModelOf(p.providerId, p.model)?.name ?? p.model) : p.op === 'upscale' ? ti('info.upscale', { scale: p.scale ?? 2 }) : p.op === 'edit' ? ti('info.edit') : ti('info.removeBg')}
+        {p.op === 'generate' ? (imageModelOf(p.providerId, p.model)?.name ?? p.model) : p.op === 'upscale' ? ti('info.upscale', { scale: p.scale ?? 2 }) : ti('info.removeBg')}
       </span>
       {first?.width && (
         <span class="ml-2 tabular-nums">
@@ -216,9 +216,7 @@ export function UserMediaRequest({ m }: { m: MessageRecord }) {
           .join(' · ')
       : r.op === 'upscale'
         ? ti('request.upscale')
-        : r.op === 'edit'
-          ? ti('request.edit')
-          : ti('request.removeBg')
+        : ti('request.removeBg')
     : [tv('request.video'), seconds(v!.duration), v!.resolution, v!.aspectRatio, v!.startFileId && tv('request.fromImage')].filter(Boolean).join(' · ');
   return (
     <>

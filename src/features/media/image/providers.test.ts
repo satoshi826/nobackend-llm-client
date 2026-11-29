@@ -1,11 +1,11 @@
 // Image providers other than Venice: model mapping, request bodies, costs
 import { describe, expect, it } from 'vitest';
-import { buildOpenRouterEditBody, mapOpenRouterImageModel, openrouterImageProvider, pricingFromEndpoints } from './providers/openrouter';
+import { mapOpenRouterImageModel, openrouterImageProvider, pricingFromEndpoints } from './providers/openrouter';
 import { mapImageModel } from './providers/venice';
 import { mapNanoImageModel } from './providers/hosts';
 import lists from './fixtures/model-lists.json';
-import { buildGeminiEditBody, buildGeminiImageBody, geminiImageProvider, mapGeminiImageModel } from './providers/gemini';
-import { buildOpenAIEditBody, buildOpenAIImageBody, mapOpenAIImageModel, openAISize, openaiImageProvider } from './providers/openai';
+import { buildGeminiImageBody, geminiImageProvider, mapGeminiImageModel } from './providers/gemini';
+import { buildOpenAIImageBody, mapOpenAIImageModel, openAISize, openaiImageProvider } from './providers/openai';
 import { generationCost, hasOption, referencesUnpriced as unpriced, referenceTrouble, sizeOf } from './providers/common';
 import { fitSize } from './fit';
 import type { ImageParams } from '../../../lib/db/schema';
@@ -120,15 +120,6 @@ describe('image sizes', () => {
     // A tier of another model (Venice's "2K") falls back to this model's default tier
     expect(sizeOf(m, { size: '2:3 2K', aspectRatio: '2:3', resolution: '2K' })?.id).toBe('2:3 medium');
     expect(sizeOf(m, { aspectRatio: '16:9' })?.id).toBe('1:1 medium');
-  });
-});
-
-describe('image editing', () => {
-  const png = 'data:image/png;base64,AAAA';
-  it('sends the image inside JSON (the key vault sends text bodies only)', () => {
-    expect(buildOpenAIEditBody(params({ model: 'gpt-image-1', prompt: '帽子を足す' }), png)).toEqual({ model: 'gpt-image-1', prompt: '帽子を足す', images: [{ image_url: png }], n: 1, output_format: 'png' });
-    expect(buildOpenRouterEditBody(params({ model: 'krea/k3-edit' }), png)).toMatchObject({ model: 'krea/k3-edit', input_references: [{ type: 'image_url', image_url: { url: png } }], response_format: 'b64_json' });
-    expect(buildGeminiEditBody('明るく', 'image/webp', 'AAAA')).toEqual({ contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/webp', data: 'AAAA' } }, { text: '明るく' }] }], generationConfig: { responseModalities: ['IMAGE'] } });
   });
 });
 

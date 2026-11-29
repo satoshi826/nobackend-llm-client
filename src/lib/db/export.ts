@@ -6,7 +6,7 @@ import { db, type Conversation, type ImageParams, type ImageReference, type Mess
 import { FRONTMATTER_MAX, validateSkill } from '../skills/skill';
 import { openValue, seal, unseal } from './sealed';
 import { DATA_TABLES } from './data-tables';
-import { renameFields } from './convert';
+import { editAsGeneration, renameFields } from './convert';
 import type { Attachment } from './schema';
 import type { Part } from '../providers/types';
 import { t } from './messages';
@@ -182,8 +182,10 @@ export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> =
 }
 
 /** Keep only well-formed image request fields */
-function cleanImageParams(x: any): ImageParams | undefined {
-  if (!x || typeof x !== 'object' || !['generate', 'upscale', 'edit', 'remove-bg'].includes(x.op) || !isStr(x.providerId)) return undefined;
+function cleanImageParams(raw: any): ImageParams | undefined {
+  // Development only, goes before the first release: an edit by instructions saved before is a generation from its image
+  const x = editAsGeneration(raw);
+  if (!x || typeof x !== 'object' || !['generate', 'upscale', 'remove-bg'].includes(x.op) || !isStr(x.providerId)) return undefined;
   return {
     op: x.op,
     providerId: x.providerId,

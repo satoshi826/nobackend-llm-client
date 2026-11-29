@@ -120,11 +120,6 @@ export const nanogptImageProvider: ImageProvider = {
   },
   // Data URLs of up to 4 MB each
   referenceLimit: { bytes: 2_900_000, pixels: 16_777_216 },
-  // The image goes as imageDataUrl (a data: URL, up to 4 MB)
-  async edit(source, p, c) {
-    const { images } = await generateImages(c.config, c.transport, c.auth, { model: p.model, prompt: p.prompt, n: 1, imageDataUrl: await blobToDataUrl(source), response_format: 'b64_json' }, c.signal);
-    return images[0];
-  },
   privacyLabel: () => ({ tone: 'zinc', label: 'NanoGPT', title: t('privacy.nanogptTitle') })
 };
 

@@ -4,7 +4,7 @@ import { buildGenerateBody, mapImageModel, sizeFor, veniceEditCost, veniceImageP
 import { fileUsage, filesTable, forgetTemporaryFiles, getFile, listFiles, newFile, createFile, readBytes, readThumb, storeBytes, type NewBytes } from '../../../lib/db/files';
 import { setDataKey, unseal } from '../../../lib/db/sealed';
 import { resetCatalog } from '../../../lib/db/catalog';
-import { convertImage } from '../../../lib/db/convert';
+import { convertImage, renameFields } from '../../../lib/db/convert';
 import { generateDataKey, sealBytes, sealJSON } from '../../../lib/crypto/data';
 import { db, type ImageParams, type MessageRecord } from '../../../lib/db/schema';
 import * as repo from '../../../lib/db/repo';
@@ -106,7 +106,7 @@ describe('Venice image API', () => {
     expect(sizeFor('3:4', 8)).toEqual({ width: 768, height: 1024 });
   });
 
-  it('estimates cost per image, per resolution, and for upscale/edit', () => {
+  it('estimates cost per image, per resolution, and for an upscale', () => {
     expect(generationCost(params(), widthModel)).toBeCloseTo(0.02);
     expect(generationCost(params({ model: 'qwen', variants: 1, size: '16:9 2K' }), aspectModel)).toBeCloseTo(0.08);
     // Requests saved before size ids are priced from their aspect ratio and resolution
@@ -228,6 +228,14 @@ describe('image storage', () => {
     expect(JSON.stringify(await db().files.get('b'))).not.toContain('pics');
     const moved = await db().fileData.get('b:current');
     expect(moved && 'data' in moved && !(moved.data instanceof Blob) && 'data' in moved.data && moved.data.data.type).toBe('');
+  });
+  it('reads an edit stored before (op edit) as a generation from its image', () => {
+    const edit = { op: 'edit', providerId: 'openai', model: 'gpt-image-2', prompt: 'add a hat', variants: 1, safeMode: false, format: 'png', sourceFileId: 'src-1' };
+    const m = renameFields({ id: 'm', imageRequest: edit, image: { params: edit } } as unknown as MessageRecord);
+    for (const p of [m.imageRequest!, m.image!.params]) {
+      expect(p).toMatchObject({ op: 'generate', model: 'gpt-image-2', prompt: 'add a hat', references: [{ fileId: 'src-1', role: 'content' }] });
+      expect(p).not.toHaveProperty('sourceFileId');
+    }
   });
   it('keeps a brought-in image\'s name and origin, encrypted with a passphrase', async () => {
     const key = await generateDataKey();

@@ -68,11 +68,9 @@ export function sizeFor(aspect: string, divisor = 8): { width: number; height: n
   return w >= h ? { width: round(long), height: round((long * h) / w) } : { width: round((long * w) / h), height: round(long) };
 }
 
-/** Estimated USD of an edit (Venice's price list; background removal has none) */
+/** Estimated USD of an upscale (Venice's price list; background removal has none) */
 export function veniceEditCost(p: ImageParams): number | undefined {
-  if (p.op === 'upscale') return p.scale === 4 ? 0.08 : 0.02;
-  if (p.op === 'edit') return 0.04 + (p.enhancePrompt ? 0.04 : 0);
-  return undefined;
+  return p.op === 'upscale' ? (p.scale === 4 ? 0.08 : 0.02) : undefined;
 }
 
 /** /image/generate. styles: style references (base64), with the request's strength where the model takes it */
@@ -146,7 +144,7 @@ async function imageToImage(c: ImageCallContext, path: string, body: Record<stri
   return new Blob([await res.arrayBuffer()], { type: type.startsWith('image/') ? type : 'image/png' });
 }
 
-/** Venice as an image provider (generate, plus upscale, edit and background removal) */
+/** Venice as an image provider (generate, from references too, plus upscale and background removal) */
 export const veniceImageProvider: ImageProvider = {
   id: 'venice',
   label: 'Venice',
@@ -187,13 +185,6 @@ export const veniceImageProvider: ImageProvider = {
   // Style references must be under 8 MB; a multi-edit request under 32 MiB (base64 is a third larger)
   referenceLimit: { bytes: 8_000_000, pixels: 16_777_216, minPixels: 65_536, total: 22_000_000 },
   upscale: async (source, scale, c) => imageToImage(c, 'image/upscale', { image: await blobToBase64(source), scale }),
-  async edit(source, p, c) {
-    const body: Record<string, unknown> = { image: await blobToBase64(source), prompt: p.prompt, safe_mode: p.safeMode };
-    if (p.model) body.model = p.model;
-    if (p.enhancePrompt) body.enhance_prompt = true;
-    return imageToImage(c, 'image/edit', body);
-  },
-  ownEditModel: true,
   removeBackground: async (source, c) => imageToImage(c, 'image/background-remove', { image: await blobToBase64(source) }),
   editCost: veniceEditCost,
   privacyLabel: (m) =>

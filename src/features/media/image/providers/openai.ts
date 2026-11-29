@@ -1,8 +1,8 @@
 // OpenAI Images API (POST /v1/images/generations).
 // The model list needs the key (/v1/models, filtered to image models). GPT Image models always return
 // base64; aspect ratios map to the sizes the model accepts, and "quality" takes the resolution menu.
-// Prices are a table (the API lists none). GPT Image edits an image too (POST /v1/images/edits, as JSON
-// with the image as a data: URL).
+// Prices are a table (the API lists none). GPT Image makes images from images too (POST /v1/images/edits, as JSON
+// with the images as data: URLs).
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import { base64ToBlob, blobToDataUrl } from '../../../../lib/base64';
 import type { ImageParams } from '../../../../lib/db/schema';
@@ -69,11 +69,6 @@ export function buildOpenAIImageBody(p: ImageParams, n: number, m?: ImageModelIn
   return body;
 }
 
-/** POST /images/edits as JSON: the image goes as a data: URL */
-export function buildOpenAIEditBody(p: ImageParams, image: string): Record<string, unknown> {
-  return { model: p.model, prompt: p.prompt, images: [{ image_url: image }], n: 1, output_format: 'png' };
-}
-
 export const openaiImageProvider: ImageProvider = {
   id: 'openai',
   label: 'OpenAI',
@@ -99,11 +94,5 @@ export const openaiImageProvider: ImageProvider = {
   },
   // A data: URL of at most 20,971,520 characters
   referenceLimit: { bytes: 15_000_000, pixels: 16_777_216 },
-  async edit(source, p, c) {
-    const res = await sendImageRequest(c.transport, joinUrl(c.config.baseUrl, 'images/edits'), jsonPost(buildOpenAIEditBody(p, await blobToDataUrl(source)), c.signal), c.auth);
-    const b64 = (await res.json())?.data?.[0]?.b64_json;
-    if (typeof b64 !== 'string') throw new ImageApiError({ kind: 'bad-request', message: t('err.noImage') });
-    return base64ToBlob(b64, 'image/png');
-  },
   privacyLabel: () => ({ tone: 'zinc', label: 'OpenAI', title: t('privacy.openaiTitle') })
 };

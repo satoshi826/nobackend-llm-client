@@ -58,7 +58,7 @@ const BUILTIN: Record<string, Builtin> = {
     env: 'VITE_VENICE_BASE_URL',
     publicModels: true,
     keyCheck: 'api_keys/rate_limits',
-    paths: ['api_keys/rate_limits', 'image/styles', 'image/generate', 'image/multi-edit', 'image/edit', 'image/upscale', 'image/background-remove', 'video/quote', 'video/queue', 'video/retrieve', 'video/complete'],
+    paths: ['api_keys/rate_limits', 'image/styles', 'image/generate', 'image/multi-edit', 'image/upscale', 'image/background-remove', 'video/quote', 'video/queue', 'video/retrieve', 'video/complete'],
     responseHeaders: ['x-venice-balance-usd', 'x-venice-balance-diem', 'x-venice-is-blurred', 'x-venice-is-content-violation', 'x-venice-content-violation-count', 'x-venice-enhanced-prompt'],
     downloads: ['https://private-share.venice.ai']
   },

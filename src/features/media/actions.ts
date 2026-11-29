@@ -1,12 +1,12 @@
 // What the viewer offers to make from an image: an edit by instructions, image mode with it as a reference, an upscale,
 // the background removed, a video.
-// Edits run where the image was made when that provider offers them (editTargetFor)
+// An edit by instructions is a generation from the image (editModelFor); upscaling and background removal run where the
+// image was made when that provider offers them (editProviderFor)
 import { registerMediaAction } from '../../components/extensions';
-import type { ImageParams } from '../../lib/db/schema';
 import { formatUsd } from '../../lib/i18n';
 import { messages } from '../../state/conversations';
 import type { MediaItem } from '../../state/media';
-import { addAsReference, editTargetFor, estimateCost, imageAction, imageModelOf, imageReady, type EditOp } from './image/state';
+import { addAsReference, editImage, editModelFor, editParams, editProviderFor, estimateCost, imageAction, imageReady, type EditOp } from './image/state';
 import { t as ti } from './image/messages';
 import { makeVideoFrom, videoReady } from './video/state';
 import { t as tv } from './video/messages';
@@ -17,13 +17,14 @@ function madeBy(item: MediaItem) {
   return { providerId: meta?.providerId, model: meta?.model };
 }
 
-/** The estimated cost of an edit */
-function costText(p: Pick<ImageParams, 'op' | 'providerId' | 'scale'> & { model?: string }): string {
-  const cost = estimateCost({ model: '', prompt: '', variants: 1, safeMode: false, format: 'png', ...p });
-  return cost === undefined ? ti('lb.costUnknown') : ti('lb.cost', { cost: formatUsd(cost) });
-}
+/** A cost as the viewer's actions say it */
+const costText = (cost: number | undefined) => (cost === undefined ? ti('lb.costUnknown') : ti('lb.cost', { cost: formatUsd(cost) }));
 
-const target = (op: EditOp, item: MediaItem) => editTargetFor(op, madeBy(item));
+/** What an upscale or a background removal costs where it runs */
+function editCost(op: EditOp, item: MediaItem, scale?: 2 | 4) {
+  const provider = editProviderFor(op, madeBy(item));
+  return provider && costText(estimateCost({ op, providerId: provider.id, model: '', prompt: '', variants: 1, safeMode: false, format: 'png', ...(scale ? { scale } : {}) }));
+}
 
 export function registerMediaActions() {
   registerMediaAction({
@@ -32,12 +33,10 @@ export function registerMediaActions() {
     label: () => ti('lb.edit'),
     instruction: () => ti('lb.editPlaceholder'),
     offer: (item) => {
-      const e = target('edit', item);
-      if (!e) return undefined;
-      const name = e.model ? (imageModelOf(e.provider.id, e.model)?.name ?? e.model) : e.provider.label;
-      return { title: ti('lb.editTitle', { model: name, cost: costText({ op: 'edit', providerId: e.provider.id, model: e.model }) }) };
+      const m = editModelFor(madeBy(item));
+      return m && { title: ti('lb.editTitle', { model: m.name, cost: costText(estimateCost(editParams(m, item.fileId, ''))) }) };
     },
-    run: (item, text) => imageAction('edit', item.fileId, { prompt: text, from: madeBy(item) })
+    run: (item, text) => editImage(item.fileId, text ?? '', madeBy(item))
   });
   registerMediaAction({
     id: 'reference',
@@ -52,8 +51,8 @@ export function registerMediaActions() {
       icon: 'expand',
       label: () => ti('lb.upscale', { scale }),
       offer: (item) => {
-        const e = target('upscale', item);
-        return e && { title: ti('lb.upscaleTitle', { scale, cost: costText({ op: 'upscale', providerId: e.provider.id, scale }) }) };
+        const cost = editCost('upscale', item, scale);
+        return cost === undefined ? undefined : { title: ti('lb.upscaleTitle', { scale, cost }) };
       },
       run: (item) => imageAction('upscale', item.fileId, { scale, from: madeBy(item) })
     });
@@ -62,8 +61,8 @@ export function registerMediaActions() {
     icon: 'scissors',
     label: () => ti('lb.removeBg'),
     offer: (item) => {
-      const e = target('remove-bg', item);
-      return e && { title: ti('lb.removeBgTitle', { cost: costText({ op: 'remove-bg', providerId: e.provider.id }) }) };
+      const cost = editCost('remove-bg', item);
+      return cost === undefined ? undefined : { title: ti('lb.removeBgTitle', { cost }) };
     },
     run: (item) => imageAction('remove-bg', item.fileId, { from: madeBy(item) })
   });

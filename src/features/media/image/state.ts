@@ -89,9 +89,9 @@ export const imageSettings = defineFeatureSettings('images', DEFAULT_IMAGE_SETTI
 /** Image mode's options, with the defaults of options added after they were saved */
 export const imageDefaults = computed((): ImageDefaults => ({ ...DEFAULT_IMAGE_SETTINGS.imageDefaults, ...imageSettings.value.value.imageDefaults }));
 
-/** Changes to an existing image, and the provider method that runs each */
-export type EditOp = 'upscale' | 'edit' | 'remove-bg';
-const EDIT_METHOD = { upscale: 'upscale', edit: 'edit', 'remove-bg': 'removeBackground' } as const;
+/** Changes to an existing image the provider makes by itself, and the provider method that runs each */
+export type EditOp = 'upscale' | 'remove-bg';
+const EDIT_METHOD = { upscale: 'upscale', 'remove-bg': 'removeBackground' } as const;
 
 function providerFor(id: string): ImageProvider {
   const p = imageProviderOf(id);
@@ -123,36 +123,24 @@ export const imageModels = lists.models;
 export const imageModelsError = lists.error;
 export const loadImageModels = lists.load;
 
-/** Where an edit runs: a provider, and the model for edits from a prompt ('' = the provider's own) */
-export interface EditTarget {
-  provider: ImageProvider;
-  model: string;
+/**
+ * Where an upscale or a background removal runs: the provider that made the image (from) when it offers it, else the
+ * first ready one that does
+ */
+export function editProviderFor(op: EditOp, from: { providerId?: string } = {}): ImageProvider | undefined {
+  const able = readyImageProviders.value.filter((p) => !!p[EDIT_METHOD[op]]);
+  return able.find((p) => p.id === from.providerId) ?? able[0];
 }
 
 /**
- * Where an edit of an image runs. from: the provider and model that made it.
- * Upscale and background removal: that provider when it offers them, else the first ready one that does.
- * Edit from a prompt: the model that made the image when it edits, else that provider's own edit model, else the
- * current image model when it edits, else a provider with its own edit model, else any model that edits.
+ * The model an edit by instructions runs on (a generation from the image as its one reference): the model that made
+ * it when it takes an image, else the current image model when it does, else the first that does, of the provider
+ * that made it first
  */
-export function editTargetFor(op: EditOp, from: { providerId?: string; model?: string } = {}): EditTarget | undefined {
-  const able = readyImageProviders.value.filter((p) => !!p[EDIT_METHOD[op]]);
-  if (op !== 'edit') {
-    const provider = able.find((p) => p.id === from.providerId) ?? able[0];
-    return provider && { provider, model: '' };
-  }
-  const byModel = (m: ImageModelInfo | undefined): EditTarget | undefined => {
-    const provider = m?.references?.content && able.find((p) => p.id === m.providerId);
-    return provider ? { provider, model: m!.id } : undefined;
-  };
-  const own = (p: ImageProvider | undefined): EditTarget | undefined => (p?.ownEditModel ? { provider: p, model: '' } : undefined);
-  return (
-    byModel(imageModelOf(from.providerId, from.model)) ??
-    own(able.find((p) => p.id === from.providerId)) ??
-    byModel(currentImageModel.value) ??
-    own(able.find((p) => p.ownEditModel)) ??
-    byModel(imageModels.value.find((m) => byModel(m)))
-  );
+export function editModelFor(from: { providerId?: string; model?: string } = {}): ImageModelInfo | undefined {
+  const takes = (m: ImageModelInfo | undefined) => (m?.references?.content && imageProviderReady(m.providerId) ? m : undefined);
+  const able = imageModels.value.filter((m) => takes(m));
+  return takes(imageModelOf(from.providerId, from.model)) ?? takes(currentImageModel.value) ?? able.find((m) => m.providerId === from.providerId) ?? able[0];
 }
 
 /** Style presets of the current model's provider (once per provider) */
@@ -333,8 +321,12 @@ export function modeReferencesFor(m: ImageModelInfo | undefined): { references: 
 
 /** Parameters for a new request with a conversation's model and image mode's options (options the model lacks are left out) */
 export function paramsFor(conv: Conversation | undefined, prompt: string): ImageParams {
+  return paramsWith(imageModelFor(conv), prompt);
+}
+
+/** Parameters for a new request with a model and image mode's options (options the model lacks are left out) */
+function paramsWith(m: ImageModelInfo | undefined, prompt: string): ImageParams {
   const d = imageDefaults.value;
-  const m = imageModelFor(conv);
   const seed = d.seed.trim() ? Number(d.seed) : undefined;
   const size = sizeOf(m, d);
   return {
@@ -403,26 +395,30 @@ async function addUserRequest(conv: Conversation, p: ImageParams, text: string) 
   await runImageJob(conv.id, user.id);
 }
 
-/** Upscale / remove the background of / edit an image. from: the provider and model that made it (see editTargetFor) */
-export async function imageAction(op: EditOp, sourceFileId: string, opts: { scale?: 2 | 4; prompt?: string; from?: { providerId?: string; model?: string } } = {}) {
-  const target = editTargetFor(op, opts.from);
-  if (!target) return;
-  const text = op === 'upscale' ? t('request.upscaleText', { scale: opts.scale ?? 2 }) : op === 'remove-bg' ? t('request.removeBgText') : (opts.prompt ?? '').trim();
-  if (!text) return;
+/** Upscale an image or remove its background. from: the provider that made it (see editProviderFor) */
+export async function imageAction(op: EditOp, sourceFileId: string, opts: { scale?: 2 | 4; from?: { providerId?: string } } = {}) {
+  const provider = editProviderFor(op, opts.from);
+  if (!provider) return;
+  const text = op === 'upscale' ? t('request.upscaleText', { scale: opts.scale ?? 2 }) : t('request.removeBgText');
   // In a new chat (an image whose conversation was deleted) the request starts a saved conversation
   const conv = await persistDraft(text);
-  const p: ImageParams = {
-    op,
-    providerId: target.provider.id,
-    model: target.model,
-    prompt: op === 'edit' ? text : '',
-    variants: 1,
-    safeMode: false,
-    format: 'png',
-    sourceFileId,
-    ...(op === 'upscale' ? { scale: opts.scale ?? 2 } : {})
-  };
+  const p: ImageParams = { op, providerId: provider.id, model: '', prompt: '', variants: 1, safeMode: false, format: 'png', sourceFileId, ...(op === 'upscale' ? { scale: opts.scale ?? 2 } : {}) };
   await addUserRequest(conv, p, text);
+}
+
+/** An edit by instructions: one image made from the image as its reference, in the model's default size */
+export function editParams(m: ImageModelInfo, fileId: string, prompt: string): ImageParams {
+  const size = sizeOf(m, {});
+  return { ...paramsWith(m, prompt), size: size?.id, aspectRatio: size?.aspect, resolution: size?.tier, variants: 1, references: [{ fileId, role: 'content' }] };
+}
+
+/** Edit an image by instructions (the viewer), on the model editModelFor picks. from: the provider and model that made it */
+export async function editImage(fileId: string, prompt: string, from?: { providerId?: string; model?: string }) {
+  const m = editModelFor(from);
+  const text = prompt.trim();
+  if (!m || !text) return;
+  const conv = await persistDraft(text);
+  await addUserRequest(conv, editParams(m, fileId, text), text);
 }
 
 /** Regenerate an image answer: 'same' reuses the seed (same picture), 'new' picks a new one */
@@ -498,15 +494,13 @@ async function call(p: ImageParams, signal: AbortSignal): Promise<{ blobs: Blob[
   const source = p.sourceFileId ? await readBytes(p.sourceFileId) : null;
   if (!source) throw new ImageApiError({ kind: 'bad-request', message: t('err.noSource') });
   if (!provider[EDIT_METHOD[p.op]]) throw new ImageApiError({ kind: 'bad-request', message: t('err.opUnsupported', { provider: provider.label }) });
-  const blob = p.op === 'upscale' ? await provider.upscale!(source, p.scale ?? 2, ctx) : p.op === 'edit' ? await provider.edit!(source, p, ctx) : await provider.removeBackground!(source, ctx);
+  const blob = p.op === 'upscale' ? await provider.upscale!(source, p.scale ?? 2, ctx) : await provider.removeBackground!(source, ctx);
   return { blobs: [blob], result: {} };
 }
 
 /** What a request costs (estimate; undefined when unknown) */
 export function estimateCost(p: ImageParams): number | undefined {
-  if (p.op === 'generate') return generationCost(p, imageModelOf(p.providerId, p.model));
-  // An edit on a model of the list costs about one image of that model
-  return imageProviderOf(p.providerId)?.editCost?.(p) ?? (p.model ? generationCost({ ...p, variants: 1 }, imageModelOf(p.providerId, p.model)) : undefined);
+  return p.op === 'generate' ? generationCost(p, imageModelOf(p.providerId, p.model)) : imageProviderOf(p.providerId)?.editCost?.(p);
 }
 
 /** Who sees the prompt for a model (input box, tool approval card) */
@@ -577,7 +571,7 @@ registerUserRequestHandler({
   matches: (m) => !!m.imageRequest,
   run: (convId, userMsgId) => runImageJob(convId, userMsgId, { seed: undefined }),
   ready: (m) => !!m.imageRequest && imageProviderReady(m.imageRequest.providerId),
-  edit: (orig, text) => (orig.imageRequest && (orig.imageRequest.op === 'generate' || orig.imageRequest.op === 'edit') ? { imageRequest: { ...orig.imageRequest, prompt: text } } : undefined)
+  edit: (orig, text) => (orig.imageRequest?.op === 'generate' ? { imageRequest: { ...orig.imageRequest, prompt: text } } : undefined)
 });
 
 // ---- generate_image tool (chat models) ----

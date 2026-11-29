@@ -1,10 +1,9 @@
 // OpenRouter image API: keyless model list (/images/models),
 // prices per model from /images/models/{id}/endpoints (fetched when the model is chosen),
 // POST /images with response_format b64_json. The request's reported cost is recorded as spend.
-// Models that take input_references edit an image (sent there as a data: URL); those that need one only edit.
+// Models that take input_references make images from images (sent there as data: URLs); some need one.
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import { base64ToBlob, blobToDataUrl } from '../../../../lib/base64';
-import type { ImageParams } from '../../../../lib/db/schema';
 import type { ImageProvider } from './types';
 import { DEFAULT_ASPECTS, ImageApiError, aspectAndTier, fetchModelList, jsonPost, perImage, promptStyleOf, sendImageRequest, sizeGrid, type ImageModelInfo } from './common';
 import { t } from '../messages';
@@ -62,11 +61,6 @@ async function readImages(res: Response): Promise<{ images: Blob[]; cost?: numbe
   return { images, cost: typeof data?.usage?.cost === 'number' ? data.usage.cost : undefined };
 }
 
-/** Edit: the image goes in input_references as a data: URL */
-export function buildOpenRouterEditBody(p: ImageParams, image: string): Record<string, unknown> {
-  return { model: p.model, prompt: p.prompt, input_references: [{ type: 'image_url', image_url: { url: image } }], response_format: 'b64_json', output_format: 'png' };
-}
-
 export const openrouterImageProvider: ImageProvider = {
   id: 'openrouter',
   label: 'OpenRouter',
@@ -95,10 +89,5 @@ export const openrouterImageProvider: ImageProvider = {
   },
   // No limit is documented; a request too large is refused (413)
   referenceLimit: { bytes: 4_000_000, pixels: 16_777_216 },
-  async edit(source, p, c) {
-    const { images } = await readImages(await sendImageRequest(c.transport, joinUrl(c.config.baseUrl, 'images'), jsonPost(buildOpenRouterEditBody(p, await blobToDataUrl(source)), c.signal), c.auth));
-    if (!images[0]) throw new ImageApiError({ kind: 'server', message: t('err.noImage') });
-    return images[0];
-  },
   privacyLabel: () => ({ tone: 'zinc', label: 'OpenRouter', title: t('privacy.openrouterTitle') })
 };

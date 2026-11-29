@@ -115,7 +115,21 @@ export async function convertImage(id: string, space: PathSpace): Promise<FileRe
   return record;
 }
 
-/** A message with the fields that named stored files by their old names (blobId, sourceBlobId, ...) renamed */
+/**
+ * An image request in a shape from before: an edit by instructions (op 'edit', its image in sourceFileId) is a
+ * generation from that image as its one reference
+ */
+export function editAsGeneration<T>(p: T): T {
+  const old = p as Old;
+  if (old?.op !== 'edit') return p;
+  const { sourceFileId, ...rest } = old;
+  return { ...rest, op: 'generate', ...(typeof sourceFileId === 'string' ? { references: [{ fileId: sourceFileId, role: 'content' }] } : {}) } as T;
+}
+
+/**
+ * A message with the fields that named stored files by their old names (blobId, sourceBlobId, ...) renamed, and an
+ * image edit as a generation from its image (editAsGeneration)
+ */
 export function renameFields<T extends Partial<MessageRecord>>(m: T): T {
   const old = m as Old;
   const parts = old.parts?.map((p: Old) => {
@@ -139,13 +153,15 @@ export function renameFields<T extends Partial<MessageRecord>>(m: T): T {
     'sourceBlobId' in (old.imageRequest ?? {}) ||
     'sourceBlobId' in (old.image?.params ?? {}) ||
     'startBlobId' in (old.videoRequest ?? {}) ||
-    'startBlobId' in (old.video?.params ?? {});
+    'startBlobId' in (old.video?.params ?? {}) ||
+    old.imageRequest?.op === 'edit' ||
+    old.image?.params?.op === 'edit';
   if (!changed) return m;
   return {
     ...m,
     ...(parts ? { parts } : {}),
-    ...(old.imageRequest ? { imageRequest: params(old.imageRequest, 'sourceBlobId', 'sourceFileId') } : {}),
-    ...(old.image ? { image: { ...old.image, params: params(old.image.params, 'sourceBlobId', 'sourceFileId') } } : {}),
+    ...(old.imageRequest ? { imageRequest: editAsGeneration(params(old.imageRequest, 'sourceBlobId', 'sourceFileId')) } : {}),
+    ...(old.image ? { image: { ...old.image, params: editAsGeneration(params(old.image.params, 'sourceBlobId', 'sourceFileId')) } } : {}),
     ...(old.videoRequest ? { videoRequest: params(old.videoRequest, 'startBlobId', 'startFileId') } : {}),
     ...(old.video ? { video: { ...old.video, params: params(old.video.params, 'startBlobId', 'startFileId') } } : {})
   };

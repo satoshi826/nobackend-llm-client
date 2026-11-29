@@ -1,7 +1,7 @@
 // Gemini image models (generateContent with responseModalities IMAGE).
 // The model list needs the key (the Gemini models list, filtered to image models). One image per request.
 // Prices are a table (the API lists none); unknown models show "費用不明".
-// Editing sends the image (inline, base64) with the instruction to the same generateContent.
+// Images to make one from go inline (base64) before the prompt, in the same generateContent.
 import type { Connection } from '../../connection';
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import { base64ToBlob, blobToBase64 } from '../../../../lib/base64';
@@ -57,11 +57,6 @@ export function buildGeminiImageBody(p: ImageParams, seed?: number, m?: ImageMod
   };
 }
 
-/** Edit: the image (inline, base64) and the instruction as one user turn */
-export function buildGeminiEditBody(prompt: string, mimeType: string, data: string): Record<string, unknown> {
-  return { contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data } }, { text: prompt }] }], generationConfig: { responseModalities: ['IMAGE'] } };
-}
-
 /** The images of a generateContent answer; thought images (interim drafts) are skipped */
 async function imagesOf(res: Response): Promise<Blob[]> {
   const data = await res.json();
@@ -88,10 +83,5 @@ export const geminiImageProvider: ImageProvider = {
   },
   // Inline data: the whole request under 20 MB (base64 is a third larger)
   referenceLimit: { bytes: 7_000_000, pixels: 16_777_216, total: 14_000_000 },
-  async edit(source, p, c) {
-    const [image] = await imagesOf(await sendImageRequest(c.transport, contentUrl(c.config, p.model), jsonPost(buildGeminiEditBody(p.prompt, source.type || 'image/png', await blobToBase64(source)), c.signal), c.auth));
-    if (!image) throw new ImageApiError({ kind: 'bad-request', message: t('err.noImage') });
-    return image;
-  },
   privacyLabel: () => ({ tone: 'zinc', label: 'Gemini', title: t('privacy.geminiTitle') })
 };

@@ -42,9 +42,9 @@ export interface ImageReference {
 
 /** What an image request asks for (saved on the user message so it can be regenerated) */
 export interface ImageParams {
-  op: 'generate' | 'upscale' | 'edit' | 'remove-bg';
+  op: 'generate' | 'upscale' | 'remove-bg';
   providerId: string;
-  /** Image model (generate / edit) */
+  /** Image model (generate) */
   model: string;
   prompt: string;
   /** Quality tags added to the prompt when it is sent (the model family's recommended ones, when the user keeps them on) */
@@ -62,7 +62,7 @@ export interface ImageParams {
   enhancePrompt?: boolean;
   safeMode: boolean;
   format: 'webp' | 'png' | 'jpeg';
-  /** Source image (upscale / edit / remove-bg): a stored file */
+  /** Source image (upscale / remove-bg): a stored file */
   sourceFileId?: string;
   scale?: 2 | 4;
   /** Images a generation is made from (left out when none) */

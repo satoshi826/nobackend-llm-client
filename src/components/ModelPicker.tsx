@@ -46,16 +46,26 @@ const CUTOFF: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'long', tim
 
 /** One model; drawn again only when what it shows changes (a search adds and removes rows, it does not redraw them) */
 const ModelRow = memo(function ModelRow({ m, selected, fav, onPick, showProvider }: { m: ModelInfo; selected: boolean; fav: boolean; onPick(m: ModelInfo): void; showProvider?: boolean }) {
+  // Most rows never open their details, so the part that opens is made only when first asked for: drawn closed, then
+  // opened a frame later so that it opens with the animation
+  const [made, setMade] = useState(false);
   const [open, setOpen] = useState(false);
+  const toggle = () => {
+    if (made) return setOpen(!open);
+    setMade(true);
+    requestAnimationFrame(() => requestAnimationFrame(() => setOpen(true)));
+  };
   // "— / —" alone says nothing, so the price shows only when one is known
   const priced = m.pricing?.inputPerMTok !== undefined || m.pricing?.outputPerMTok !== undefined;
   const details = !!(m.description || m.knowledgeCutoff);
   return (
-    <li class={cx('rounded-lg', selected ? 'bg-glass-strong' : 'hover:bg-glass')}>
+    // A control focused here scrolls clear of the section's sticky heading above it: 36 px tall, stuck under the
+    // dialog's 20 px padding
+    <li class={cx('rounded-lg [&_button]:scroll-mt-15', selected ? 'bg-glass-strong' : 'hover:bg-glass')}>
       {/* The bookmark star has a column of its own beside the button that picks: a tap that misses the star by a little
           bookmarks nothing rather than picking the model and closing the list. The details toggle sits under the star */}
       <div class="flex">
-        <button type="button" onClick={() => onPick(m)} class="min-w-0 flex-1 rounded-l-lg py-2.5 pr-1 pl-3 text-left" aria-pressed={selected}>
+        <button type="button" onClick={() => onPick(m)} class="min-w-0 flex-1 rounded-l-lg py-2.5 pr-1 pl-3 text-left" aria-pressed={selected} data-pick>
           {/* The name has the whole width and wraps rather than being cut (names often differ at the end); the price is under it */}
           <div class="flex items-start gap-2">
             <span class="min-w-0 text-sm leading-5 font-medium [overflow-wrap:anywhere]">{m.name}</span>
@@ -136,14 +146,14 @@ ${t('picker.priceListed', { date: m.pricing.listedAt })}` : t('picker.priceTitle
               aria-expanded={open}
               aria-label={t('picker.detailsNamed', { name: m.name })}
               data-tip={t('picker.details')}
-              onClick={() => setOpen(!open)}
+              onClick={toggle}
             >
               <Chevron open={open} class="group-hover:text-ink-strong" />
             </button>
           )}
         </div>
       </div>
-      {details && (
+      {made && (
         <Collapse open={open}>
           <div class="space-y-1 px-3 pb-3 text-xs leading-5 text-muted">
             {m.description && <p class="whitespace-pre-line [overflow-wrap:anywhere]">{m.description}</p>}
@@ -227,6 +237,25 @@ function Section(props: {
   );
 }
 
+/**
+ * ↑↓ move the focus to the row before or after (to the button that picks it), from anywhere in a row and from the search
+ * field into the list, and ↑ on the first row back to the search field; Tab still goes through every control
+ */
+function moveBetweenRows(e: KeyboardEvent) {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  const target = e.target as HTMLElement;
+  const fromSearch = target instanceof HTMLInputElement;
+  const row = target.closest('li')?.querySelector<HTMLElement>('[data-pick]');
+  if (!fromSearch && !row) return;
+  const box = e.currentTarget as HTMLElement;
+  const rows = [...box.querySelectorAll<HTMLElement>('[data-pick]')];
+  const at = fromSearch ? -1 : rows.indexOf(row!);
+  const next = e.key === 'ArrowDown' ? rows[at + 1] : at === 0 ? box.querySelector('input') : rows[at - 1];
+  if (!next) return;
+  e.preventDefault();
+  next.focus();
+}
+
 export function ModelPicker() {
   const [q, setQ] = useState('');
   const conv = currentConv.value;
@@ -264,7 +293,7 @@ export function ModelPicker() {
 
   return (
     <Modal fullOnPhone fixed title={target.kind === 'regenerate' ? t('picker.titleRegenerate') : t('picker.title')} onClose={() => (modal.value = null)}>
-      <div class="space-y-3">
+      <div class="space-y-3" onKeyDown={moveBetweenRows}>
         <div class="flex flex-wrap gap-2">
           <SearchField class="min-w-40 flex-1" placeholder={t('picker.searchPlaceholder')} label={t('picker.searchPlaceholder')} value={q} onInput={setQ} />
           <Select

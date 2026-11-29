@@ -3,7 +3,7 @@ import { effect } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
 import { moveIntoWorkDirs, renumberTakenPaths } from '../../../lib/db/paths';
 import { atPath, catalogFile, ensureCatalog, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
-import { cleanFileName, cleanFolderName, extOf, folderNameFor, freeFolder, isInside, textMimeFromName, pathFree, pathKey } from '../../../lib/paths';
+import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, folderNameFor, freeFolder, freePath, isInside, isTextMime, textMimeFromName, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord } from '../../../lib/db/schema';
 import { conversations, currentConv, updateConversation } from '../../../state/conversations';
@@ -16,20 +16,34 @@ import { fetchFromWeb } from '../../../state/fetch-page';
 import { checkFetch } from '../../../state/fetch-check';
 import type { Fetched } from '../../../lib/fetcher/protocol';
 import { inspectPage, runJavaScript } from '../../../lib/sandbox/client';
-import { importFile } from './imports';
 import { fileList, refreshFiles, textOf } from './lists';
 import { deleteFiles } from './manage';
 import { pageOf } from './pages';
-import { TranslatedError } from '../../../lib/i18n';
+import { formatNumber, TranslatedError } from '../../../lib/i18n';
+import { showToast } from '../../../state/ui';
 import { parseInSandbox, syntaxProblem } from '../syntax';
 
 /** Let chat models work on the files of their working folder (the file tools) */
 export const fileSettings = defineFeatureSettings('files', { fileTools: true }, { legacy: (old) => pickLegacy(old, { fileTools: true }) });
 
-/** Keep what was fetched, as it is, in the conversation's working folder (so its tools can reach it) */
-async function saveFetched(r: Fetched, conv: Conversation): Promise<FileEntry | null> {
-  const dir = await ensureWorkDir(conv.id, r.name);
-  return importFile(new File([r.data], r.name, { type: r.mime }), newId(), { origin: { kind: 'web', url: r.url }, conversationId: conv.id, folder: dir, temporary: !!conv.temporary });
+/**
+ * Keep what was fetched, as it is, in the conversation's working folder (so its tools can reach it): a text file as
+ * text (its beginning, when it is too long), anything else as its bytes, at a free path. Throws when it cannot be saved
+ */
+async function saveFetched(r: Fetched, conv: Conversation): Promise<FileEntry> {
+  const data = new Blob([r.data]);
+  const mime = await fileMime(r.name, data, r.mime);
+  const whole = isTextMime(mime) ? await data.text() : undefined;
+  const text = whole?.slice(0, fdb.MAX_FILE_CHARS);
+  const base = { id: newId(), mime, origin: { kind: 'web' as const, url: r.url }, conversationId: conv.id };
+  const file = await inWorkDir(conv.id, r.name, '', async (dir, space) => {
+    const path = freePath(cleanFileName(dir + r.name, text === undefined ? extOfMime(mime) : 'txt'), space);
+    if (text !== undefined) return fdb.createFile(fdb.newFile({ ...base, path, text, by: 'upload' }), text, !!conv.temporary);
+    const now = Date.now();
+    return fdb.createBytes({ ...base, path, createdAt: now, updatedAt: now, bytes: data.size, current: { at: now, by: 'upload' } }, data, !!conv.temporary);
+  });
+  if (whole && whole.length > fdb.MAX_FILE_CHARS) showToast(t('import.truncated', { name: r.name, n: formatNumber(fdb.MAX_FILE_CHARS) }), 'error');
+  return file;
 }
 
 /** The conversation's working folder as it is now ('todo-app/'; '' before its first file) */
@@ -38,23 +52,20 @@ export function workDirOf(convId: string): string {
 }
 
 /**
- * The conversation's working folder, made now if it has none: named `name` (the model's choice, one level), else
- * after the file that makes it (`firstFile`). Not one that another chat works in, even while it is empty
+ * Run `write` with the conversation's working folder and the paths in use, in one turn of the path queue. A
+ * conversation that has none gets one, named `name` (the model's choice, one level), else after the file that makes it
+ * (`firstFile`), only once `write` succeeded: a failed first save leaves no empty folder. Not one that another chat
+ * works in, even while it is empty
  */
-async function ensureWorkDir(convId: string, firstFile: string, name = ''): Promise<string> {
-  return (
-    workDirOf(convId) ||
-    withTakenPaths(async (space) => {
-      // Another call may have made it while this one waited its turn
-      const made = workDirOf(convId);
-      if (made) return made;
-      const others = conversations.value.flatMap((c) => (c.id !== convId && c.workDir ? [pathKey(c.workDir)] : []));
-      const used = (k: string) => others.some((o) => o.startsWith(k) || k.startsWith(o));
-      const dir = freeFolder(cleanFolderName(name.replace(/[\\/]/g, '-')) || folderNameFor(firstFile, Date.now()), space, used);
-      await updateConversation({ workDir: dir }, convId);
-      return dir;
-    })
-  );
+function inWorkDir<T>(convId: string, firstFile: string, name: string, write: (dir: string, space: PathSpace) => Promise<T>): Promise<T> {
+  return withTakenPaths(async (space) => {
+    const had = workDirOf(convId);
+    const used = (k: string) => conversations.value.some((c) => c.id !== convId && !!c.workDir && (pathKey(c.workDir).startsWith(k) || k.startsWith(pathKey(c.workDir))));
+    const dir = had || freeFolder(cleanFolderName(name.replace(/[\\/]/g, '-')) || folderNameFor(firstFile, Date.now()), space, used);
+    const r = await write(dir, space);
+    if (!had) await updateConversation({ workDir: dir }, convId);
+    return r;
+  });
 }
 
 /**
@@ -63,9 +74,8 @@ async function ensureWorkDir(convId: string, firstFile: string, name = ''): Prom
  * (the one before stays for undo; the same text again saves nothing). Throws when a file that is not text, or a folder,
  * has the path
  */
-async function writeInWorkDir(conv: Conversation, path: string, text: string, folder?: string): Promise<{ file: TextEntry; replaced: boolean; unchanged?: boolean }> {
-  const d = await ensureWorkDir(conv.id, path, folder);
-  return withTakenPaths(async (space) => {
+function writeInWorkDir(conv: Conversation, path: string, text: string, folder = ''): Promise<{ file: TextEntry; replaced: boolean; unchanged?: boolean }> {
+  return inWorkDir(conv.id, path, folder, async (d, space) => {
     const full = d + path;
     const at = atPath(full);
     if (at?.kind === 'text' && (await fdb.readText(at.id)) === text) return { file: at, replaced: true, unchanged: true };
@@ -83,9 +93,8 @@ async function writeInWorkDir(conv: Conversation, path: string, text: string, fo
  * new, or the new bytes of a file of the same kind there (the ones before stay for undo). Throws when a text file or
  * a folder has the path
  */
-async function writeBytesInWorkDir(conv: Conversation, path: string, data: Blob, mime: string, folder?: string): Promise<{ file: FileEntry; replaced: boolean }> {
-  const d = await ensureWorkDir(conv.id, path, folder);
-  return withTakenPaths(async (space) => {
+function writeBytesInWorkDir(conv: Conversation, path: string, data: Blob, mime: string, folder = ''): Promise<{ file: FileEntry; replaced: boolean }> {
+  return inWorkDir(conv.id, path, folder, async (d, space) => {
     const full = d + path;
     const at = atPath(full);
     // A file stays what it is: bytes are not written over a text, and a file keeps its type
@@ -224,7 +233,6 @@ function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, 
       async fetch(url, signal) {
         const r = await fetchFromWeb(url, 'save', signal, await checkFetch(url, conv, history));
         const file = await saveFetched(r, conv);
-        if (!file) return null;
         // Its own chunk (with DOMPurify), as when a page is read
         const { fileLinks } = await import('../../../lib/fetcher/page-text');
         return { file, links: fileLinks(r) };
@@ -247,9 +255,9 @@ function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, 
         const f = await movableFile(conv.id, ref);
         return f && { file: f, path: relativeTo(dir(), f.path), inFolder: !!dir() && isInside(f.path, dir()) };
       },
-      async move(id, to, folder) {
-        const full = (await ensureWorkDir(conv.id, to, folder)) + to;
-        return withTakenPaths(async (space) => {
+      move(id, to, folder) {
+        return inWorkDir(conv.id, to, folder ?? '', async (dir, space) => {
+          const full = dir + to;
           // Read inside the queue: an edit or a move waiting before this one is kept
           const f = await movableFile(conv.id, id);
           if (!f) throw new TranslatedError(() => t('tool.moveNotHere', { id }));

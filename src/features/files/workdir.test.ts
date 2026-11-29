@@ -78,6 +78,27 @@ describe('working folder', () => {
     expect(workDirOf('cf')).not.toBe('');
   });
 
+  it('is not made by a first save that fails (storage full): a fetched file or a written one', async () => {
+    const c = conv('cq');
+    await putConversation(c);
+    conversations.value = [c];
+    const full = () => {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    };
+    db().files.hook('creating', full);
+    try {
+      const fetched = toolsFor(c).run('fetch_file', { url: 'https://files.example/a.txt' });
+      await until(() => fetchRequest.value);
+      fetchRequest.value!.done({ name: 'a.txt', mime: 'text/plain', data: new TextEncoder().encode('hi').buffer as ArrayBuffer, url: 'https://files.example/a.txt', via: 'direct' });
+      await expect(fetched).rejects.toThrow(/quota/);
+      await expect(toolsFor(c).run('write_file', { name: 'a.md', content: 'x', folder: 'notes' })).rejects.toThrow(/quota/);
+    } finally {
+      db().files.hook('creating').unsubscribe(full);
+    }
+    expect(workDirOf('cq')).toBe('');
+    expect(await listFiles()).toEqual([]);
+  });
+
   it('is made by the first file, named by the model, and holds every later one', async () => {
     const c = conv('c1');
     await putConversation(c);

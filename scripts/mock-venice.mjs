@@ -761,9 +761,10 @@ const server = http.createServer(async (req, res) => {
     }
     // "サイトのページを試して": write_file and fetch_file make a site whose page, as it runs, reads its files: a JSON with
     // fetch and XMLHttpRequest, a font's bytes with fetch, a WebAssembly module with instantiateStreaming, and starts a
-    // module worker of its own that imports a site module, uses the font through @font-face and FontFace, and sets
-    // media sources from script: new Audio, an image's src that it draws on a canvas, and a background-image;
-    // preview_page tries it, and the answer quotes the result
+    // module worker of its own that imports a site module, uses the font through @font-face and FontFace, sets
+    // media sources from script (new Audio, an image's src that it draws on a canvas, and a background-image), adds a
+    // classic and a module script, and puts in images as HTML text (innerHTML, insertAdjacentHTML with a style, and
+    // createContextualFragment; innerHTML's script does not run); preview_page tries it, and the answer quotes the result
     if (userText.includes('サイトのページを試して') && offered('write_file')) {
       const turn = msgs.slice(ownIndex + 1);
       const steps = turn.filter((m) => m.tool_calls?.length).length;
@@ -783,7 +784,14 @@ const server = http.createServer(async (req, res) => {
         "const g = document.createElement('canvas').getContext('2d');\ng.drawImage(sprite, 0, 0);\n" +
         "const box = document.body.appendChild(document.createElement('div'));\nbox.style.cssText = 'width: 16px; height: 16px';\nbox.style.backgroundImage = 'url(sprite.png)';\n" +
         "const media = `audio ${audio}, sprite ${sprite.naturalWidth} ${g.getImageData(8, 8, 1, 1).data[0]}, background ${getComputedStyle(box).backgroundImage.startsWith('url(\"blob:')}`;\n" +
-        "document.getElementById('out').textContent = `fetch ${levels.n}, xhr ${xhr.n}, font bytes ${bytes}, wasm ${wasm.instance instanceof WebAssembly.Instance}, worker ${sum}, @font-face ${fonts}, FontFace ${face.status}, ${media}`;\n" +
+        "const added = (type, src) => new Promise((done) => {\n  const s = document.createElement('script');\n  if (type) s.type = type;\n  s.src = src;\n  s.onload = () => done(true);\n  s.onerror = () => done(false);\n  document.head.append(s);\n});\n" +
+        "const scripts = `scripts ${await added('', 'js/added.js') && window.added} ${await added('module', './js/added-module.js') && window.addedModule}`;\n" +
+        "const inner = document.body.appendChild(document.createElement('div'));\ninner.innerHTML = '<img id=\"inner\" src=\"sprite.png\"><script>window.innerRan = true<\\/script>';\n" +
+        "inner.insertAdjacentHTML('beforeend', '<div id=\"adjacent\" style=\"width: 16px; height: 16px; background-image: url(sprite.png)\"></div>');\n" +
+        "document.body.append(document.createRange().createContextualFragment('<img id=\"contextual\" src=\"sprite.png\">'));\n" +
+        "await Promise.all(['inner', 'contextual'].map((id) => document.getElementById(id).decode()));\n" +
+        "const markup = `html ${document.getElementById('inner').naturalWidth} ${document.getElementById('contextual').naturalWidth} ${getComputedStyle(document.getElementById('adjacent')).backgroundImage.startsWith('url(\"blob:')} ${window.innerRan === true}`;\n" +
+        "document.getElementById('out').textContent = `fetch ${levels.n}, xhr ${xhr.n}, font bytes ${bytes}, wasm ${wasm.instance instanceof WebAssembly.Instance}, worker ${sum}, @font-face ${fonts}, FontFace ${face.status}, ${media}, ${scripts}, ${markup}`;\n" +
         '</script>\n</body></html>\n';
       const plan = [
         ['write_file', { name: 'data/levels.json', folder: 'site-page', content: '{ "n": 3 }\n' }],
@@ -793,6 +801,8 @@ const server = http.createServer(async (req, res) => {
         ['fetch_file', { url: 'https://files.example/sprite.png' }],
         ['write_file', { name: 'js/sum.js', content: 'export const sum = (xs) => xs.reduce((a, b) => a + b, 0);\n' }],
         ['write_file', { name: 'js/worker.js', content: "import { sum } from './sum.js';\nonmessage = (e) => postMessage(sum(e.data));\n" }],
+        ['write_file', { name: 'js/added.js', content: 'window.added = 1;\n' }],
+        ['write_file', { name: 'js/added-module.js', content: "import { sum } from './sum.js';\nwindow.addedModule = sum([1, 2, 3]);\n" }],
         ['write_file', { name: 'index.html', content: page }],
         ['preview_page', { file_id: 'index.html', wait_ms: 1000 }]
       ];

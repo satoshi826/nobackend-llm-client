@@ -379,6 +379,146 @@ describe('openSite media sources', () => {
   });
 });
 
+describe('openSite scripts', () => {
+  const files = { 'site/js/a.js': 'a()', 'site/js/m.js': "import { x } from './x.js';\nx();", 'site/js/x.js': 'export const x = () => {};' };
+  const served = async () => {
+    const win = frameWindow({ fetch, XMLHttpRequest, Worker: class {}, FontFace: class {} });
+    (await openSite('site/index.html', files)).serve(win);
+    return win as unknown as typeof window;
+  };
+
+  it('gives a script the page adds its site file, a module script the rewritten module, whichever is set first', async () => {
+    const { document: doc } = await served();
+    const classic = doc.createElement('script');
+    classic.src = 'js/a.js';
+    expect(await textOf(classic.getAttribute('src')!)).toBe('a()');
+    const module = doc.createElement('script');
+    module.type = 'module';
+    module.src = './js/m.js';
+    expect(await textOf(module.getAttribute('src')!)).toMatch(/^import \{ x \} from 'blob:\d';/);
+    const later = doc.createElement('script');
+    later.setAttribute('src', 'js/m.js');
+    expect(await textOf(later.getAttribute('src')!)).toMatch(/^import \{ x \} from '\.\/x\.js';/);
+    later.setAttribute('type', 'module');
+    expect(later.getAttribute('src')).toBe(module.getAttribute('src'));
+    later.type = '';
+    expect(await textOf(later.getAttribute('src')!)).toMatch(/^import \{ x \} from '\.\/x\.js';/);
+  });
+
+  it('leaves absolute URLs and missing files as they are', async () => {
+    const { document: doc } = await served();
+    const s = doc.createElement('script');
+    for (const ref of ['https://x.example/a.js', 'js/gone.js']) {
+      s.src = ref;
+      expect(s.getAttribute('src')).toBe(ref);
+    }
+    s.type = 'module';
+    expect(s.getAttribute('src')).toBe('js/gone.js');
+    expect(blobs).toEqual([]);
+  });
+});
+
+describe('openSite HTML put in as text', () => {
+  const files = {
+    'site/img/a.png': 'a',
+    'site/img/b.png': 'b',
+    'site/css/s.css': 'p { background: url(../img/b.png) }',
+    'site/js/a.js': 'a()',
+    'site/js/m.js': "import './a.js';"
+  };
+  const served = async () => {
+    const win = frameWindow({ fetch, XMLHttpRequest, Worker: class {}, FontFace: class {} });
+    (await openSite('site/index.html', files)).serve(win);
+    return win as unknown as typeof window;
+  };
+  const html =
+    '<img src="img/a.png" srcset="img/a.png 1x, img/b.png 2x"><video poster="img/b.png"><source src="img/a.png"></video>' +
+    '<p style="background: url(img/a.png)"></p><style>p { background: url(img/b.png) }</style><link rel="stylesheet" href="css/s.css">' +
+    '<script src="js/a.js"></script><script type="module" src="js/m.js"></script>';
+  /** Each reference of `html` put in under root, by what it names */
+  const references = async (root: ParentNode) => ({
+    img: await textOf(root.querySelector('img')!.getAttribute('src')!),
+    srcset: root.querySelector('img')!.getAttribute('srcset'),
+    poster: await textOf(root.querySelector('video')!.getAttribute('poster')!),
+    source: await textOf(root.querySelector('source')!.getAttribute('src')!),
+    style: root.querySelector('p')!.getAttribute('style'),
+    css: [...root.querySelectorAll('style')].map((s) => s.textContent),
+    link: root.querySelector('link'),
+    script: await textOf(root.querySelector('script')!.getAttribute('src')!),
+    module: await textOf(root.querySelector('script[type=module]')!.getAttribute('src')!)
+  });
+  const resolved = {
+    img: 'a',
+    srcset: expect.stringMatching(/^blob:\d+ 1x, blob:\d+ 2x$/),
+    poster: 'b',
+    source: 'a',
+    style: expect.stringMatching(/^background: url\("blob:\d+"\)$/),
+    css: [expect.stringMatching(/^p \{ background: url\("blob:\d+"\) \}$/), expect.stringMatching(/^p \{ background: url\("blob:\d+"\) \}$/)],
+    link: null,
+    script: 'a()',
+    module: expect.stringMatching(/^import 'blob:\d+';$/)
+  };
+
+  it('resolves innerHTML of an element and of a shadow root, its nodes in the page', async () => {
+    const { document: doc } = await served();
+    const div = doc.body.appendChild(doc.createElement('div'));
+    div.innerHTML = html;
+    expect(await references(div)).toEqual(resolved);
+    expect(div.firstElementChild!.ownerDocument).toBe(doc);
+    const host = doc.body.appendChild(doc.createElement('div'));
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = html;
+    expect(await references(shadow)).toEqual(resolved);
+  });
+
+  it('resolves outerHTML and insertAdjacentHTML at each position, in order', async () => {
+    const { document: doc } = await served();
+    const box = doc.body.appendChild(doc.createElement('div'));
+    box.innerHTML = '<i></i>';
+    box.firstElementChild!.outerHTML = html;
+    expect(await references(box)).toEqual(resolved);
+    const list = doc.body.appendChild(doc.createElement('div'));
+    list.innerHTML = '<b></b>';
+    const b = list.firstElementChild!;
+    b.insertAdjacentHTML('beforebegin', '<img id="1" src="img/a.png">');
+    b.insertAdjacentHTML('AfterBegin' as InsertPosition, '<img id="2" src="img/a.png">');
+    b.insertAdjacentHTML('beforeend', '<img id="3" src="img/a.png">');
+    b.insertAdjacentHTML('afterend', '<img id="4" src="img/a.png">');
+    expect(list.innerHTML.replace(/blob:\d+/g, 'blob')).toBe('<img id="1" src="blob"><b><img id="2" src="blob"><img id="3" src="blob"></b><img id="4" src="blob">');
+  });
+
+  it('parses the HTML as the content of the element it goes in', async () => {
+    const { document: doc } = await served();
+    const row = doc.createElement('table').appendChild(doc.createElement('tbody')).appendChild(doc.createElement('tr'));
+    row.innerHTML = '<td><img src="img/a.png"></td>';
+    expect(row.firstElementChild!.localName).toBe('td');
+    const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.innerHTML = '<circle r="1"/>';
+    expect(svg.firstElementChild!.namespaceURI).toBe('http://www.w3.org/2000/svg');
+    expect(await textOf(row.querySelector('img')!.getAttribute('src')!)).toBe('a');
+  });
+
+  it('resolves a fragment from createContextualFragment as it is made', async () => {
+    const { document: doc } = await served();
+    const range = doc.createRange();
+    range.selectNodeContents(doc.body);
+    expect(await references(range.createContextualFragment(html))).toEqual(resolved);
+  });
+
+  it('leaves text, a template\'s content and what errs to the browser', async () => {
+    const { document: doc } = await served();
+    const p = doc.createElement('p');
+    p.innerHTML = 'img/a.png &amp; more';
+    expect(p.textContent).toBe('img/a.png & more');
+    const template = doc.createElement('template');
+    template.innerHTML = '<img src="img/a.png">';
+    expect(template.content.querySelector('img')!.getAttribute('src')).toBe('img/a.png');
+    expect(() => doc.createElement('i').insertAdjacentHTML('beforebegin', '<b></b>')).toThrow();
+    expect(() => doc.body.insertAdjacentHTML('nowhere' as InsertPosition, '<b></b>')).toThrow();
+    expect(blobs).toEqual([]);
+  });
+});
+
 describe('openSite modules', () => {
   it("gives a module that uses import.meta its file's URL from the page, on its first line", async () => {
     const files = { 'site/js/m.js': "fetch(new URL('../data.json', import.meta.url));\nexport {};" };

@@ -8,7 +8,7 @@
 //   paths (no leading slash, e.g. 'site/css/style.css') to text or a Blob. names (a Map, optional) gets each blob: URL
 //   made, with the path it stands for, so messages about it can name the file. Its page(html) returns the html to
 //   write, and serve(window, notLoaded) answers the page's requests for site files as it runs (fetch, XMLHttpRequest,
-//   Worker, FontFace, and the media sources it sets).
+//   Worker, FontFace, the media sources and scripts it sets, and the HTML it puts in as text).
 // A reference resolves from the folder of the file it is in ('/' is the project root), and matches a path whatever its
 // case. Absolute URLs ('https:', 'data:', '//host', '#top') and paths not in files are left as they are.
 // - A stylesheet becomes a <style> with its text (the CSP allows no blob: styles). Its url()s resolve from the
@@ -164,7 +164,7 @@ function importMaps(scripts, path) {
  * site files find them as it runs. Its URL is this document's (the sandbox's), so a URL on its origin names a site
  * file the way a relative reference from the page does
  */
-async function openSite(path, files, names) {
+async function openSite(path, files, names = new Map()) {
   const assets = new Map(); // path → blob: URL of the file as it is
   const modules = new Map(); // path → blob: URL of the rewritten module
   const inProgress = new Set(); // modules and stylesheets being rewritten: a reference back to one is a cycle
@@ -225,7 +225,7 @@ async function openSite(path, files, names) {
     if (!assets.has(p)) {
       const f = files[p];
       assets.set(p, URL.createObjectURL(f instanceof Blob && f.type ? f : new Blob([f], { type: typeOf(p) })));
-      names?.set(assets.get(p), p);
+      names.set(assets.get(p), p);
     }
     return assets.get(p);
   }
@@ -240,7 +240,7 @@ async function openSite(path, files, names) {
     // site files; put on its first line, so its line numbers stay
     const meta = /\bimport\.meta\b/.test(text(p)) ? `import.meta.url = ${JSON.stringify(siteUrl(p))}; ` : '';
     const url = URL.createObjectURL(new Blob([meta + rewriteModule(text(p), p)], { type: 'text/javascript' }));
-    names?.set(url, p);
+    names.set(url, p);
     inProgress.delete(p);
     modules.set(p, url);
     return url;
@@ -273,37 +273,44 @@ async function openSite(path, files, names) {
     });
   }
 
-  /** The URL for a reference from the page: the file's blob: URL when it is a project file, else the reference */
+  /** The URL for a reference from the page (see siteRef): the file's blob: URL when it is a site file, else the reference */
   const ref = (r, make = asset) => {
-    const p = at(r, path);
+    const p = siteRef(r);
     return (has(p) && make(p)) || r;
   };
+  const srcset = (v) => String(v).replace(SRCSET_URL, (_, sep, url) => sep + ref(url));
+  const isModule = (script) => (script.getAttribute('type') || '').trim().toLowerCase() === 'module';
+  /** A script's src: the rewritten module for a module script, else the file as it is */
+  const scriptSrc = (v, script) => ref(String(v), isModule(script) ? moduleUrl : asset);
 
   function page(html) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     resolve = importMaps(doc.querySelectorAll('script'), path);
-    // Styles in the page first, so the stylesheets inlined below are not resolved a second time from the page
-    for (const el of doc.querySelectorAll('style')) el.textContent = rewriteCss(el.textContent, path);
-    for (const el of doc.querySelectorAll('[style]')) el.setAttribute('style', rewriteCss(el.getAttribute('style'), path));
-    for (const link of doc.querySelectorAll('link[rel~="stylesheet" i][href]')) {
-      const p = at(link.getAttribute('href'), path);
+    resolveTree(doc);
+    return (doc.doctype ? new XMLSerializer().serializeToString(doc.doctype) : '') + doc.documentElement.outerHTML;
+  }
+
+  /** Resolves the references of the elements under root (a document, an element or a fragment) */
+  function resolveTree(root) {
+    // Styles first, so the stylesheets inlined below are not resolved a second time from the page
+    for (const el of root.querySelectorAll('style')) el.textContent = rewriteCss(el.textContent, path);
+    for (const el of root.querySelectorAll('[style]')) el.setAttribute('style', rewriteCss(el.getAttribute('style'), path));
+    for (const link of root.querySelectorAll('link[rel~="stylesheet" i][href]')) {
+      const p = siteRef(link.getAttribute('href'));
       const css = has(p) ? stylesheet(p) : null;
       if (css === null) continue;
-      const style = doc.createElement('style');
+      const style = link.ownerDocument.createElement('style');
       if (link.hasAttribute('media')) style.setAttribute('media', link.getAttribute('media'));
       style.textContent = css;
       link.replaceWith(style);
     }
-    for (const s of doc.querySelectorAll('script')) {
-      const isModule = (s.getAttribute('type') || '').trim().toLowerCase() === 'module';
-      if (s.hasAttribute('src')) s.setAttribute('src', ref(s.getAttribute('src'), isModule ? moduleUrl : asset));
-      else if (isModule) s.textContent = rewriteModule(s.textContent, path);
+    for (const s of root.querySelectorAll('script')) {
+      if (s.hasAttribute('src')) s.setAttribute('src', scriptSrc(s.getAttribute('src'), s));
+      else if (isModule(s)) s.textContent = rewriteModule(s.textContent, path);
     }
-    for (const el of doc.querySelectorAll('img[src], source[src], video[src], audio[src], track[src]')) el.setAttribute('src', ref(el.getAttribute('src')));
-    for (const el of doc.querySelectorAll('video[poster]')) el.setAttribute('poster', ref(el.getAttribute('poster')));
-    for (const el of doc.querySelectorAll('img[srcset], source[srcset]'))
-      el.setAttribute('srcset', el.getAttribute('srcset').replace(SRCSET_URL, (_, sep, url) => sep + ref(url)));
-    return (doc.doctype ? new XMLSerializer().serializeToString(doc.doctype) : '') + doc.documentElement.outerHTML;
+    for (const el of root.querySelectorAll('img[src], source[src], video[src], audio[src], track[src]')) el.setAttribute('src', ref(el.getAttribute('src')));
+    for (const el of root.querySelectorAll('video[poster]')) el.setAttribute('poster', ref(el.getAttribute('poster')));
+    for (const el of root.querySelectorAll('img[srcset], source[srcset]')) el.setAttribute('srcset', srcset(el.getAttribute('srcset')));
   }
 
   /** A site file as a server would answer a GET (or HEAD) for it: 200 with its type, or 404 */
@@ -318,10 +325,10 @@ async function openSite(path, files, names) {
 
   /**
    * The page's fetch and XMLHttpRequest get site files for a GET of a site URL (see siteRef), its Worker starts
-   * from them, its FontFace loads them, and the media sources it sets name them (serveMedia); everything else goes
-   * where it went (the network, which the CSP blocks). notLoaded(path) hears of a site file asked for that is not
-   * there, by its path from the page. The XMLHttpRequest of a site file answers asynchronously only, with no progress
-   * events but load and loadend
+   * from them, its FontFace loads them, the media sources and scripts it sets name them (serveMedia), and so does the
+   * HTML it puts in as text (serveMarkup); everything else goes where it went (the network, which the CSP blocks).
+   * notLoaded(path) hears of a site file asked for that is not there, by its path from the page. The XMLHttpRequest of
+   * a site file answers asynchronously only, with no progress events but load and loadend
    */
   function serve(win, notLoaded) {
     const answer = (p, head) => {
@@ -410,28 +417,26 @@ async function openSite(path, files, names) {
       }
     };
     serveMedia(win);
+    serveMarkup(win);
   }
 
   /**
-   * Media sources the page sets as it runs name site files by their blob: URLs, as its own references do: the src
-   * of an image, audio, video, source or track (the property, setAttribute, new Audio(src)), srcset, a video's
-   * poster, and the url()s of a style set from script (style properties that take one, cssText, setProperty, the
-   * style attribute). Each is resolved when it is set, so nothing runs as the page draws. Not covered: HTML put in
-   * as text (innerHTML), stylesheets made or changed by script, SVG href, and scripts added by script
+   * Media sources and scripts the page sets as it runs name site files by their blob: URLs, as its own references
+   * do: the src of an image, audio, video, source or track (the property, setAttribute, new Audio(src)), srcset, a
+   * video's poster, the src of a script (the rewritten module for a module script, whichever of its type and src is
+   * set first), and the url()s of a style set from script (style properties that take one, cssText, setProperty, the
+   * style attribute). Each is resolved when it is set, so nothing runs as the page draws. Not covered: stylesheets
+   * made or changed by script, and SVG href
    */
   function serveMedia(win) {
-    const source = (v) => {
-      const p = siteRef(String(v));
-      return has(p) ? asset(p) : v;
-    };
-    const srcset = (v) => String(v).replace(SRCSET_URL, (_, sep, url) => sep + source(url));
+    const source = (v) => ref(String(v));
     const css = (v) => (typeof v === 'string' && v.includes('url(') ? rewriteCss(v, path) : v);
     const wrap = (proto, name, fix) => {
       const d = Object.getOwnPropertyDescriptor(proto, name);
       Object.defineProperty(proto, name, {
         ...d,
         set(v) {
-          d.set.call(this, fix(v));
+          d.set.call(this, fix(v, this));
         }
       });
     };
@@ -439,16 +444,34 @@ async function openSite(path, files, names) {
     for (const C of media) wrap(C.prototype, 'src', source);
     for (const C of [win.HTMLImageElement, win.HTMLSourceElement]) wrap(C.prototype, 'srcset', srcset);
     wrap(win.HTMLVideoElement.prototype, 'poster', source);
+    const Script = win.HTMLScriptElement;
+    wrap(Script.prototype, 'src', scriptSrc);
     const attrs = new Map([
       ['src', source],
       ['srcset', srcset],
       ['poster', source]
     ]);
     const setAttribute = win.Element.prototype.setAttribute;
+    // A script whose type changes after its src named a site file gets that file as its type takes it
+    const retype = (script) => {
+      const p = names.get(script.getAttribute('src'));
+      if (p !== undefined) setAttribute.call(script, 'src', isModule(script) ? moduleUrl(p) : asset(p));
+    };
+    const type = Object.getOwnPropertyDescriptor(Script.prototype, 'type');
+    Object.defineProperty(Script.prototype, 'type', {
+      ...type,
+      set(v) {
+        type.set.call(this, v);
+        retype(this);
+      }
+    });
     win.Element.prototype.setAttribute = function (name, value) {
       const n = typeof name === 'string' && name.length < 7 ? name.toLowerCase() : '';
-      const fix = n === 'style' ? css : attrs.has(n) && media.some((C) => this instanceof C) ? attrs.get(n) : null;
-      return setAttribute.call(this, name, fix ? fix(value) : value);
+      const script = this instanceof Script;
+      const fix = n === 'style' ? css : script && n === 'src' ? scriptSrc : attrs.has(n) && media.some((C) => this instanceof C) ? attrs.get(n) : null;
+      const done = setAttribute.call(this, name, fix ? fix(value, this) : value);
+      if (script && n === 'type') retype(this);
+      return done;
     };
     const Audio = win.Audio;
     win.Audio = function (src) {
@@ -478,6 +501,75 @@ async function openSite(path, files, names) {
             setProperty.call(this, name, css(v));
           }
         });
+  }
+
+  /**
+   * HTML the page puts in as text (innerHTML of an element or a shadow root, outerHTML, insertAdjacentHTML) has its
+   * references resolved before the browser could fetch any of them: it is parsed as the content of an element like
+   * the one it goes in, in a document of its own where nothing loads, and its nodes are then put where the browser
+   * puts them. A fragment from createContextualFragment, whose scripts run when it is put in, is resolved as it is
+   * made, before anything of it loads. Left to the browser: HTML with no tag, a template's content (inert until it is
+   * cloned), documents that are not HTML. Not covered: document.write, setHTMLUnsafe, and nodes made in another
+   * document (DOMParser, a template's content) and then put in the page
+   */
+  function serveMarkup(win) {
+    const inert = win.document.implementation.createHTMLDocument('');
+    const ours = (el, context, html) => String(html).includes('<') && el.ownerDocument.contentType === 'text/html' && !(context instanceof win.HTMLTemplateElement);
+    const inner = Object.getOwnPropertyDescriptor(win.Element.prototype, 'innerHTML');
+    /** A fragment of the nodes the html makes as the content of an element like `context`, resolved */
+    const parse = (context, html) => {
+      const holder = inert.createElementNS(context.namespaceURI, context.localName);
+      inner.set.call(holder, html);
+      resolveTree(holder);
+      const range = inert.createRange();
+      range.selectNodeContents(holder);
+      return range.extractContents();
+    };
+    Object.defineProperty(win.Element.prototype, 'innerHTML', {
+      ...inner,
+      set(v) {
+        if (ours(this, this, v)) this.replaceChildren(parse(this, v));
+        else inner.set.call(this, v);
+      }
+    });
+    const shadowInner = Object.getOwnPropertyDescriptor(win.ShadowRoot.prototype, 'innerHTML');
+    Object.defineProperty(win.ShadowRoot.prototype, 'innerHTML', {
+      ...shadowInner,
+      set(v) {
+        if (ours(this.host, this.host, v)) this.replaceChildren(parse(this.host, v));
+        else shadowInner.set.call(this, v);
+      }
+    });
+    const outer = Object.getOwnPropertyDescriptor(win.Element.prototype, 'outerHTML');
+    Object.defineProperty(win.Element.prototype, 'outerHTML', {
+      ...outer,
+      set(v) {
+        const parent = this.parentNode;
+        // Under a fragment or a shadow root, parsed as the content of a body, as the browser does
+        const context = parent?.nodeType === 1 ? parent : inert.body;
+        // With no parent, or the document as its parent, the browser does nothing or throws
+        if (parent && parent.nodeType !== 9 && ours(this, context, v)) this.replaceWith(parse(context, v));
+        else outer.set.call(this, v);
+      }
+    });
+    const places = { beforebegin: 'before', afterbegin: 'prepend', beforeend: 'append', afterend: 'after' };
+    const adjacent = win.Element.prototype.insertAdjacentHTML;
+    win.Element.prototype.insertAdjacentHTML = function (position, html) {
+      const where = String(position).toLowerCase();
+      const target = where === 'afterbegin' || where === 'beforeend' ? this : this.parentNode;
+      // Parsed as the content of a body when it goes in what is not an element, or in the html element
+      const root = target?.localName === 'html' && target.namespaceURI === inert.documentElement.namespaceURI;
+      const context = target?.nodeType === 1 && !root ? target : inert.body;
+      // With no parent, or the document as its parent, or a position that is none of these, the browser throws
+      if (Object.hasOwn(places, where) && target && target.nodeType !== 9 && ours(this, context, html)) this[places[where]](parse(context, html));
+      else adjacent.call(this, position, html);
+    };
+    const contextual = win.Range.prototype.createContextualFragment;
+    win.Range.prototype.createContextualFragment = function (html) {
+      const fragment = contextual.call(this, html);
+      resolveTree(fragment);
+      return fragment;
+    };
   }
 
   return { page, serve };

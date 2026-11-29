@@ -279,7 +279,7 @@ function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, 
 }
 
 /** Files of the working folder listed in the system prompt at most (the rest are found with list_files) */
-const NOTE_FILES = 200;
+const NOTE_FILES = 100;
 
 registerToolProvider({
   id: 'files',

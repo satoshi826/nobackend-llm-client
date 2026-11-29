@@ -7,8 +7,7 @@
 //   paths (no leading slash, e.g. 'site/css/style.css') to text or a Blob. Returns the html to write. names (a Map,
 //   optional) gets each blob: URL made, with the path it stands for, so messages about it can name the file.
 // A reference resolves from the folder of the file it is in ('/' is the project root), and matches a path whatever its
-// case. Absolute URLs ('https:', 'data:', '//host', '#top'), bare module specifiers ('react') and paths not in files
-// are left as they are.
+// case. Absolute URLs ('https:', 'data:', '//host', '#top') and paths not in files are left as they are.
 // - A stylesheet becomes a <style> with its text (the CSP allows no blob: styles). Its url()s resolve from the
 //   stylesheet's own path, and an @import of a project stylesheet without conditions is inlined in its place (one with
 //   a media list or other conditions is not, and fails).
@@ -16,6 +15,10 @@
 // - In module scripts, the specifiers of static and dynamic imports and of `export ... from` get blob: URLs of the
 //   rewritten modules. A module whose import leads back to a module still being rewritten keeps that specifier (a
 //   cycle cannot be built from blob: URLs; the browser then reports the failed import).
+// - A specifier resolves through the page's import maps (<script type="importmap">: imports, prefix keys ending in
+//   '/', scopes), as a browser resolves it from the module's own path, since a blob: URL has no path the browser could
+//   match. A specifier mapped to an absolute URL gets that URL; a bare one that is not mapped stays as it is. The maps
+//   stay in the page, for what is left to the browser.
 // Only files given as text are rewritten (stylesheets, modules); a Blob is used as it is.
 
 const TYPES = {
@@ -87,15 +90,74 @@ function resolvePath(ref, from) {
   return parts.join('/');
 }
 
+// A specifier that is a URL ('./a.js', '/a.js', 'https://x'), not a bare name ('three', 'three/addons/x.js')
+const URL_LIKE = /^(?:\.{0,2}\/|[a-z][a-z\d+.-]*:)/i;
+/** A URL-like specifier from the file at `from`, as import maps compare them: '/' and the project path, or the URL */
+function specifierUrl(spec, from) {
+  const p = resolvePath(spec, from);
+  if (p === null) return spec;
+  return spec.endsWith('/') && p ? `/${p}/` : `/${p}`;
+}
+
+/**
+ * The page's import maps, merged in order (a key already mapped keeps its target, as browsers that take several do),
+ * and resolve(spec, from): what the specifier from the file at `from` resolves to: '/' and a project path, an absolute
+ * URL, or null for a bare specifier that is not mapped
+ */
+function importMaps(doc, path) {
+  const imports = {};
+  const scopes = {};
+  const add = (into, map) => {
+    if (!map || typeof map !== 'object') return;
+    for (const [key, target] of Object.entries(map)) {
+      const k = URL_LIKE.test(key) ? specifierUrl(key, path) : key;
+      if (typeof target === 'string' && URL_LIKE.test(target) && !Object.hasOwn(into, k)) into[k] = specifierUrl(target, path);
+    }
+  };
+  for (const s of doc.querySelectorAll('script')) {
+    if ((s.getAttribute('type') || '').trim().toLowerCase() !== 'importmap') continue;
+    let map;
+    try {
+      map = JSON.parse(s.textContent);
+    } catch {
+      continue; // the browser reports it
+    }
+    add(imports, map?.imports);
+    if (map?.scopes && typeof map.scopes === 'object')
+      for (const [scope, m] of Object.entries(map.scopes)) add((scopes[specifierUrl(scope, path)] ??= {}), m);
+  }
+  // The exact key, else the longest prefix key ending in '/' (its target ends in '/' too)
+  const match = (map, spec) => {
+    if (Object.hasOwn(map, spec)) return map[spec];
+    let key = '';
+    for (const k of Object.keys(map)) if (k.endsWith('/') && spec.startsWith(k) && k.length > key.length) key = k;
+    return key && map[key].endsWith('/') ? map[key] + spec.slice(key.length) : null;
+  };
+  // The most specific scope first
+  const scopeKeys = Object.keys(scopes).sort().reverse();
+  return (spec, from) => {
+    const url = URL_LIKE.test(spec) ? specifierUrl(spec, from) : null;
+    const s = url ?? spec;
+    const referrer = '/' + from;
+    for (const scope of scopeKeys) {
+      if (scope !== referrer && !(scope.endsWith('/') && referrer.startsWith(scope))) continue;
+      const r = match(scopes[scope], s);
+      if (r !== null) return r;
+    }
+    return match(imports, s) ?? url;
+  };
+}
+
 function rewritePage(html, path, files, names) {
   const assets = new Map(); // path → blob: URL of the file as it is
   const modules = new Map(); // path → blob: URL of the rewritten module
   const inProgress = new Set(); // modules and stylesheets being rewritten: a reference back to one is a cycle
   // Paths match whatever their case (in NFC), as in the app: 'CSS/Style.css' finds 'css/style.css'
   const keys = new Map(Object.keys(files).map((k) => [k.normalize('NFC').toLowerCase(), k]));
+  const find = (p) => (Object.hasOwn(files, p) ? p : (keys.get(p.normalize('NFC').toLowerCase()) ?? p));
   const at = (ref, from) => {
     const p = resolvePath(ref, from);
-    return p === null ? null : Object.hasOwn(files, p) ? p : (keys.get(p.normalize('NFC').toLowerCase()) ?? p);
+    return p === null ? null : find(p);
   };
   const has = (p) => p !== null && Object.hasOwn(files, p);
   const text = (p) => (typeof files[p] === 'string' ? files[p] : null);
@@ -124,10 +186,10 @@ function rewritePage(html, path, files, names) {
 
   function rewriteModule(code, from) {
     return code.replace(IMPORT, (all, head, q, spec) => {
-      // Only relative and root specifiers name files; 'react' or 'lib/x' are bare, left for an import map
-      if (!/^\.{0,2}\//.test(spec) || spec.startsWith('//')) return all;
-      const p = at(spec, from);
-      const url = has(p) ? moduleUrl(p) : null;
+      const r = resolve(spec, from);
+      if (r === null) return all;
+      const p = /^\/(?!\/)/.test(r) ? find(r.slice(1)) : null;
+      const url = p === null ? r : has(p) ? moduleUrl(p) : null;
       return url ? head + q + url + q : all;
     });
   }
@@ -156,6 +218,7 @@ function rewritePage(html, path, files, names) {
   };
 
   const doc = new DOMParser().parseFromString(html, 'text/html');
+  const resolve = importMaps(doc, path);
   // Styles in the page first, so the stylesheets inlined below are not resolved a second time from the page
   for (const el of doc.querySelectorAll('style')) el.textContent = rewriteCss(el.textContent, path);
   for (const el of doc.querySelectorAll('[style]')) el.setAttribute('style', rewriteCss(el.getAttribute('style'), path));

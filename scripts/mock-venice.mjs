@@ -687,6 +687,28 @@ const server = http.createServer(async (req, res) => {
       const shot = turn.flatMap((m) => (Array.isArray(m.content) ? m.content.filter((c) => c.type === 'image_url') : [])).map((c) => imageSize(c.image_url?.url ?? ''))[0];
       return finishText(shot ? `スクリーンショット: ${shot.width}×${shot.height} (${shot.mime})` : 'スクリーンショットが届きませんでした');
     }
+    // "モジュールのページを試して": write_file makes a page whose module loads stand-ins of three.js and an addon of it
+    // through an import map (an exact key and a prefix key; the addon imports 'three' by name), preview_page tries it,
+    // and the answer quotes the result
+    if (userText.includes('モジュールのページを試して') && offered('write_file')) {
+      const turn = msgs.slice(ownIndex + 1);
+      const writes = turn.filter((m) => m.tool_calls?.some((c) => c.function?.name === 'write_file')).length;
+      const pageFiles = [
+        { name: 'vendor/three.module.js', content: "export const REVISION = '160-stand-in';\nexport class Scene {}\n" },
+        {
+          name: 'vendor/addons/controls/OrbitControls.js',
+          content: "import { Scene } from 'three';\nexport class OrbitControls {\n  constructor(scene) {\n    this.shared = scene instanceof Scene;\n  }\n}\n"
+        },
+        {
+          name: 'index.html',
+          content:
+            '<!doctype html>\n<html><body>\n<p id="out">not run</p>\n<script type="importmap">\n{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }\n</script>\n<script type="module">\nimport * as THREE from \'three\';\nimport { OrbitControls } from \'three/addons/controls/OrbitControls.js\';\nconst controls = new OrbitControls(new THREE.Scene());\ndocument.getElementById(\'out\').textContent = `three ${THREE.REVISION}, one module: ${controls.shared}`;\n</script>\n</body></html>\n'
+        }
+      ];
+      if (writes < pageFiles.length) return finishTools('write_file', { ...pageFiles[writes], folder: 'importmap-page' });
+      if (lastCallName === 'write_file') return finishTools('preview_page', { file_id: 'index.html', wait_ms: 500 });
+      return finishText(`結果:\n\n\`\`\`\n${String(lastMsg?.content ?? '')}\n\`\`\``);
+    }
     // "ツールを何度も使って": write_file 12 times in one answer (a new file each time), then the answer
     if (userText.includes('ツールを何度も使って') && offered('write_file')) {
       const calls = msgs.slice(ownIndex + 1).filter((m) => m.tool_calls?.length).length;

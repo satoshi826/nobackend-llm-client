@@ -260,7 +260,7 @@ const backup: Flow = {
 
 const files: Flow = {
   name: 'files',
-  label: 'a model writes an HTML page and its script with a tool → open the page from the Files tab → it is shown in standards mode, and the script it loads by a relative path runs, logs, and keeps its count in localStorage.json for the next showing → a script with a syntax error is told, and its fix shows the changed line → an image is saved at the path the model gives → one made in a chat without a working folder is moved in by its id, making the folder, and the page next to it shows it → a page the model tries with preview_page runs its animation frames → stopped while a call waits for approval, the chat goes on',
+  label: 'a model writes an HTML page and its script with a tool → open the page from the Files tab → it is shown in standards mode, and the script it loads by a relative path runs, logs, and keeps its count in localStorage.json for the next showing → a script with a syntax error is told, and its fix shows the changed line → an image is saved at the path the model gives → one made in a chat without a working folder is moved in by its id, making the folder, and the page next to it shows it → a page the model tries with preview_page runs its animation frames → stopped while a call waits for approval, the chat goes on → a page that loads modules through an import map runs with no error',
   async run({ page, url, a11y }) {
     await page.goto(url);
     await addVenice(page);
@@ -340,6 +340,15 @@ const files: Flow = {
     await send(page, 'こんにちは');
     await page.locator('[data-message-id]').last().getByText('モック応答').waitFor();
     await settled(page);
+    // A page whose module loads libraries through an import map (an exact key, a prefix key, an addon that imports
+    // 'three' by name) runs in the sandbox with no error, the addon and the page sharing one module
+    await page.getByRole('button', { name: 'New chat' }).click();
+    await send(page, 'モジュールのページを試して');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const result = page.locator('[data-message-id]').last();
+    await result.getByText('three 160-stand-in, one module: true').waitFor();
+    await settled(page);
+    if (!(await result.textContent())?.includes('No console output and no errors.')) throw new Error(`The import map page logged: ${await result.textContent()}`);
   }
 };
 

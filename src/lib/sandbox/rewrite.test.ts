@@ -127,6 +127,57 @@ describe('rewritePage', () => {
   });
 });
 
+describe('rewritePage import maps', () => {
+  const map = (m: object) => `<script type="importmap">${JSON.stringify(m)}</script>`;
+  /** The text of the module the page's module script loads */
+  const entry = (html: string) => textOf(attr(html, 'script[type="module"]', 'src'));
+  const specifiers = (code: string) => [...code.matchAll(/from '([^']+)'/g)].map((m) => m[1]);
+
+  it('resolves exact and prefix keys from the page path, one module per file, and leaves the map in the page', async () => {
+    const files = {
+      'site/main.js': "import * as T from 'three';\nimport { Orbit } from 'three/addons/controls/Orbit.js';\nimport x from 'unmapped';",
+      'site/vendor/three.module.js': 'export const v = 1;',
+      'site/vendor/addons/controls/Orbit.js': "import { v } from 'three';\nexport const Orbit = v;"
+    };
+    const page = map({ imports: { three: './vendor/three.module.js', 'three/addons/': './vendor/addons/' } }) + '<script type="module" src="main.js"></script>';
+    const html = rewritePage(page, 'site/index.html', files);
+    const [three, orbit, unmapped] = specifiers(await entry(html));
+    expect(await textOf(three)).toBe('export const v = 1;');
+    // The addon gets the same module for 'three', as in a browser
+    expect(await textOf(orbit)).toBe(`import { v } from '${three}';\nexport const Orbit = v;`);
+    expect(unmapped).toBe('unmapped');
+    expect(blobs).toHaveLength(3);
+    expect(content(html, 'script[type="importmap"]')).toContain('./vendor/three.module.js');
+  });
+
+  it('resolves a scope for the modules under it, and an inline module from the page', async () => {
+    const files = { 'a.js': 'export default "a"', 'old/a.js': 'export default "old"', 'old/user.js': "import a from 'a';", 'b.js': 'export default "b"' };
+    const page =
+      map({ imports: { a: '/a.js' }, scopes: { '/old/': { a: './old/a.js' } } }) +
+      map({ imports: { a: './b.js', b: './b.js' } }) +
+      "<script type=\"module\">import a from 'a';\nimport b from 'b';\nimport u from './old/user.js';</script>";
+    const html = rewritePage(page, 'index.html', files);
+    const [a, b, user] = specifiers(content(html, 'script[type="module"]'));
+    // The first map's 'a' is kept; the second adds 'b'
+    expect(await textOf(a)).toBe('export default "a"');
+    expect(await textOf(b)).toBe('export default "b"');
+    expect(await textOf(specifiers(await textOf(user))[0])).toBe('export default "old"');
+  });
+
+  it('gives a specifier mapped to an absolute URL that URL, and leaves one mapped to a missing file', async () => {
+    const files = { 'main.js': "import 'cdn';\nimport 'gone';" };
+    const page = map({ imports: { cdn: 'https://cdn.example/x.js', gone: './vendor/gone.js' } }) + '<script type="module" src="main.js"></script>';
+    expect(await entry(rewritePage(page, 'index.html', files))).toBe("import 'https://cdn.example/x.js';\nimport 'gone';");
+  });
+
+  it('leaves the specifier that closes a cycle through the map as it is', async () => {
+    const files = { 'a.js': "import 'b';", 'b.js': "import 'a';" };
+    const html = rewritePage(map({ imports: { a: './a.js', b: './b.js' } }) + '<script type="module" src="a.js"></script>', 'index.html', files);
+    const [, bUrl] = /import '(blob:\d)'/.exec(await entry(html))!;
+    expect(await textOf(bUrl)).toBe("import 'a';");
+  });
+});
+
 describe('rewritePage paths', () => {
   it('finds a site file whatever the case of the reference, as the app compares paths', () => {
     const html = rewritePage('<img id="a" src="IMG/Logo.PNG">', 'index.html', { 'img/logo.png': 'x' });

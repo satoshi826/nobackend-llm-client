@@ -7,6 +7,7 @@ import { seal, setDataKey, unseal } from '../../lib/db/sealed';
 import { generateDataKey } from '../../lib/crypto/data';
 import { exportBackup, type ExportFile, importAll } from '../../lib/db/export';
 import { db } from '../../lib/db/schema';
+import { storedFileIds } from '../../lib/db/contents';
 import { textBytes, type MessageRecord } from '../../lib/db/schema';
 import { buildRequestMessages } from '../../lib/chat/request';
 import { attachmentsTransform, fileBlock, withAttachments } from './transform';
@@ -535,7 +536,7 @@ describe('file storage and backups', () => {
     expect(await readText('file-1')).toBe('two!');
     expect(await readText('file-1', 'previous')).toBe('one');
     await deleteFiles(['file-1']);
-    expect(await db().fileData.where('fileId').equals('file-1').count()).toBe(0);
+    expect(await storedFileIds()).not.toContain('file-1');
   });
   it('converts records in older shapes as the catalog loads (encrypted too)', { timeout: 30_000 }, async () => {
     const key = await generateDataKey();

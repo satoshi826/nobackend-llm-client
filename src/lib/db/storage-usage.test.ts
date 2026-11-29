@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { approxBytes, storageBreakdown } from './storage-usage';
-import { db } from './schema';
+import { storageBreakdown } from './storage-usage';
+import { approxBytes, db } from './schema';
 
 describe('storage breakdown', () => {
   it('counts binary data as is and characters by the bytes they take', () => {

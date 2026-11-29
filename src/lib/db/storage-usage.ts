@@ -1,6 +1,7 @@
 // How much each kind of stored data takes, for Settings → プライバシーとデータ. Sizes are estimates of the records;
 // the browser's own files are larger (it frees deleted data only later, and keeps its own bookkeeping)
-import { db } from './schema';
+import { approxBytes, db } from './schema';
+import { eachContentSize } from './contents';
 import { catalogFile, ensureCatalog, type FileKind } from './catalog';
 
 export interface StorageUse {
@@ -21,19 +22,6 @@ export interface StorageBreakdown {
   others: StorageUse;
   /** Bytes of the settings, the model lists, the usage log, saved prompts and skills with their files */
   other: number;
-}
-
-/** Rough stored size of a value: binary data as is, one byte per Latin-1 character and two per any other */
-export function approxBytes(v: unknown): number {
-  if (v == null) return 0;
-  // oxlint-disable-next-line no-control-regex -- the range starts at U+0000 to cover every one-byte character
-  if (typeof v === 'string') return /[^\u0000-\u00ff]/.test(v) ? v.length * 2 : v.length;
-  if (typeof v !== 'object') return 8;
-  if (v instanceof Blob) return v.size;
-  if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) return v.byteLength;
-  let n = 0;
-  for (const [k, x] of Object.entries(v)) n += k.length + approxBytes(x);
-  return n;
 }
 
 /** Reads every record once, one at a time (a cursor, so memory stays flat with tens of thousands of messages) */
@@ -59,7 +47,7 @@ async function files(): Promise<Pick<StorageBreakdown, 'texts' | 'images' | 'vid
     use.count++;
     use.bytes += approxBytes(r);
   });
-  await db().fileData.each((r) => void (into(kinds.get(r.fileId)).bytes += approxBytes(r)));
+  await eachContentSize((fileId, bytes) => void (into(kinds.get(fileId)).bytes += bytes));
   return out;
 }
 

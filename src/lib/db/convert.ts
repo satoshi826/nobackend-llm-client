@@ -2,8 +2,9 @@
 // catalog loads them (they are encrypted, so this cannot run in a database upgrade). Each record is written back at
 // once, so a stop halfway leaves the rest for the next load. Also the old names of message fields (renameFields),
 // read as today's wherever messages are read.
-import { db, PREVIEW_CHARS, textBytes, type BlobRecord, type FileData, type FileRecord, type MessageRecord, type Origin, type Stamp } from './schema';
+import { db, PREVIEW_CHARS, textBytes, type BlobRecord, type FileRecord, type MessageRecord, type Origin, type Stamp } from './schema';
 import { currentDataKey, DataLockedError, seal, unseal } from './sealed';
+import { moveStoredBytes, readContent, writeContents } from './contents';
 import { openJSON } from '../crypto/data';
 import { cleanFileName, extOfMime, freePath, timeName, type PathSpace } from '../paths';
 
@@ -12,9 +13,11 @@ export const isOldFile = (r: object): boolean => !('path' in r) || !('origin' in
 
 type Old = Record<string, any>;
 const stamp = (v: Old): Stamp => ({ at: Number(v?.at) || Date.now(), by: v?.by === 'user' || v?.by === 'upload' ? v.by : 'model' });
-const textRow = (fileId: string, which: 'current' | 'previous', text: string): FileData => ({ id: `${fileId}:${which}`, fileId, text });
 
-/** Convert an opened file record and write it back: its record without texts, and its texts in fileData */
+/**
+ * Convert an opened file record and write it back: its texts as its contents, then its record without them (a stop
+ * between leaves the record in its old shape, converted again at the next load)
+ */
 export async function convertFile(r: Old): Promise<FileRecord> {
   const key = currentDataKey();
   const { name, fromPdf: _p, size: _s, ...rest } = r;
@@ -22,9 +25,8 @@ export async function convertFile(r: Old): Promise<FileRecord> {
   if ('origin' in r && !('versions' in r) && !('history' in r)) {
     let bytes = r.bytes;
     if (typeof bytes !== 'number') {
-      const row = await db().fileData.get(`${r.id}:current`);
-      const opened = row && (await unseal(row, key));
-      bytes = textBytes(opened && 'text' in opened ? opened.text : '');
+      const text = await readContent(r.id, 'current', '');
+      bytes = textBytes(typeof text === 'string' ? text : '');
     }
     const record = { ...rest, path: r.path ?? name, bytes } as FileRecord;
     await db().files.put(await seal('files', record, key));
@@ -64,10 +66,9 @@ export async function convertFile(r: Old): Promise<FileRecord> {
     ...(previousText !== undefined ? { previous: stamp(previous ?? {}) } : {})
   };
   const rec = await seal('files', record, key);
-  const texts = await Promise.all([textRow(r.id, 'current', text), ...(previousText !== undefined ? [textRow(r.id, 'previous', previousText)] : [])].map((t) => seal('fileData', t, key)));
-  await db().transaction('rw', db().files, db().fileData, db().fileVersions, async () => {
+  await writeContents(r.id, { current: text, ...(previousText !== undefined ? { previous: previousText } : {}) }, key);
+  await db().transaction('rw', db().files, db().fileVersions, async () => {
     await db().fileVersions.where('fileId').equals(r.id).delete();
-    await db().fileData.bulkPut(texts);
     await db().files.put(rec);
   });
   return record;
@@ -76,8 +77,8 @@ export async function convertFile(r: Old): Promise<FileRecord> {
 /**
  * Move an image or a video from the table before files held every file (blobs) into files, and return its record
  * (undefined when it is gone). Its bytes and thumbnail move as they are (encrypted or not), without their type, which
- * is in the record now. One made before images had paths is named by the time it was saved (at the top), as images
- * made now are
+ * is in the record now, then its record (a stop between leaves the old row, moved again at the next load). One made
+ * before images had paths is named by the time it was saved (at the top), as images made now are
  */
 export async function convertImage(id: string, space: PathSpace): Promise<FileRecord | undefined> {
   const rec: BlobRecord | undefined = await db().blobs.get(id);
@@ -105,13 +106,9 @@ export async function convertImage(id: string, space: PathSpace): Promise<FileRe
   };
   const untyped = <T extends Blob | { iv: Uint8Array<ArrayBuffer>; data: Blob }>(d: T) => (d instanceof Blob ? new Blob([d]) : { iv: d.iv, data: new Blob([d.data]) });
   const bytes = rec.blob ?? rec.enc;
-  const rows: FileData[] = [
-    ...(bytes ? [{ id: `${id}:current`, fileId: id, data: untyped(bytes) }] : []),
-    ...(rec.thumb ? [{ id: `${id}:thumb`, fileId: id, data: untyped(rec.thumb) }] : [])
-  ];
   const sealed = await seal('files', record, key);
-  await db().transaction('rw', db().files, db().fileData, db().blobs, async () => {
-    await db().fileData.bulkPut(rows);
+  await moveStoredBytes(id, { ...(bytes ? { current: untyped(bytes) } : {}), ...(rec.thumb ? { thumb: untyped(rec.thumb) } : {}) });
+  await db().transaction('rw', db().files, db().blobs, async () => {
     await db().files.put(sealed);
     await db().blobs.delete(id);
   });

@@ -191,6 +191,19 @@ export const PREVIEW_CHARS = 300;
 /** A text's size in UTF-8 bytes */
 export const textBytes = (text: string): number => new TextEncoder().encode(text).length;
 
+/** Rough stored size of a value: binary data as is, one byte per Latin-1 character and two per any other */
+export function approxBytes(v: unknown): number {
+  if (v == null) return 0;
+  // oxlint-disable-next-line no-control-regex -- the range starts at U+0000 to cover every one-byte character
+  if (typeof v === 'string') return /[^\u0000-\u00ff]/.test(v) ? v.length * 2 : v.length;
+  if (typeof v !== 'object') return 8;
+  if (v instanceof Blob) return v.size;
+  if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) return v.byteLength;
+  let n = 0;
+  for (const [k, x] of Object.entries(v)) n += k.length + approxBytes(x);
+  return n;
+}
+
 /**
  * A file's content (`<fileId>:current`, or `<fileId>:previous` before its last change) or its thumbnail
  * (`<fileId>:thumb`). With a passphrase a text is encrypted with the record (enc), and bytes apart, as bytes

@@ -7,6 +7,7 @@ import type { Sealed } from '../crypto/data';
 import type { DataKey } from '../crypto/data';
 import { DATA_TABLES } from './data-tables';
 import { renameFields } from './convert';
+import { contentCount } from './contents';
 
 const memConversations = new Map<string, Conversation>();
 const memMessages = new Map<string, MessageRecord>();
@@ -279,6 +280,6 @@ export async function tableCounts(): Promise<Record<string, number>> {
   const d = db();
   const names = ['conversations', 'messages', 'files', 'fileData', 'blobs', 'skills', 'skillFiles', 'prompts', 'usage', 'models'] as const;
   const out: Record<string, number> = {};
-  for (const n of names) out[n] = await d.table(n).count();
+  for (const n of names) out[n] = await (n === 'fileData' ? contentCount() : d.table(n).count());
   return out;
 }

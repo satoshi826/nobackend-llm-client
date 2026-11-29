@@ -1,43 +1,25 @@
 // File storage: every file the app keeps, of any type: documents a model wrote, images and videos a chat made, files
-// the user brought in, data a page saved. A file's record (files) holds what lists show; its content lives apart
-// (fileData): the current one, the one before its last change (for undo), nothing older, and a thumbnail for images
+// the user brought in, data a page saved. A file's record (files) holds what lists show; its contents live apart
+// (contents.ts): the current one, the one before its last change (for undo), nothing older, and a thumbnail for images
 // and videos. A text is kept as text, anything else as bytes. Lists and path checks read the catalog (catalog.ts),
 // which these writers keep up to date; a content is read only when it is needed. Files of temporary chats stay in
-// memory. With a passphrase, records and texts are encrypted (sealed.ts), and bytes apart (bytes.ts).
-import { db, PREVIEW_CHARS, textBytes, type FileData, type FileRecord, type Origin, type SavedBy, type Stamp } from './schema';
+// memory. With a passphrase, records are encrypted (sealed.ts), and contents in contents.ts.
+import { db, PREVIEW_CHARS, textBytes, type FileRecord, type Origin, type SavedBy, type Stamp } from './schema';
 import { currentDataKey, seal, unseal } from './sealed';
 import type { DataKey } from '../crypto/data';
 import type { DataTable } from './data-tables';
 import { filesChanged } from './changes';
 import { allFiles, catalogFile, dropFile, ensureCatalog, isTemporary, putFile as catalogPut, recordOf, resetCatalog, withTakenPaths, type FileEntry, type TextEntry } from './catalog';
 import { baseName, cleanFileName, extOfMime, freePath, isTextMime, textMimeFromName, timeName } from '../paths';
-import { isStoredAs, openStored, storedBytes } from './bytes';
+import { forgetContents, holdContents, readContent, readCurrentTexts, removeContents, resealContents, writeContents, type Contents } from './contents';
 
 /** Upper bound for one file's text */
 export const MAX_FILE_CHARS = 2_000_000;
 /** Upper bound for one file's bytes, as it comes in (from the device, or written by a script) */
 export const MAX_FILE_BYTES = 30 * 1024 * 1024;
 
-type Which = 'current' | 'previous' | 'thumb';
-const dataId = (id: string, which: Which) => `${id}:${which}`;
-/** Contents of temporary files, by data id */
-const mem = new Map<string, string | Blob>();
-
 /** The thumbnail's type when it is encrypted (made as WebP; a browser that cannot write it gives PNG, which shows as well) */
 const THUMB_MIME = 'image/webp';
-
-/** A content's stored row: a text sealed with the record's key, bytes encrypted apart */
-async function rowOf(fileId: string, which: Which, content: string | Blob, key: DataKey | null): Promise<FileData> {
-  const id = dataId(fileId, which);
-  return typeof content === 'string' ? seal('fileData', { id, fileId, text: content }, key) : { id, fileId, data: await storedBytes(content, key) };
-}
-
-/** A stored row's content: its text, or its bytes typed `mime` */
-async function contentOf(row: FileData, mime: string, key: DataKey | null = currentDataKey()): Promise<string | Blob> {
-  if ('data' in row) return openStored(row.data, mime, key);
-  const r = await unseal(row, key);
-  return 'text' in r ? r.text : '';
-}
 
 /** A text file's record (not saved) */
 export function newFile(o: { id: string; path: string; origin: Origin; text: string; by: SavedBy; conversationId?: string; mime?: string }): FileRecord {
@@ -56,19 +38,13 @@ export function newFile(o: { id: string; path: string; origin: Origin; text: str
   };
 }
 
-/** Write a record and the contents that changed with it, in one transaction (or in memory for a temporary file) */
-async function write(f: FileRecord, contents: Partial<Record<Which, string | Blob>>, inMemory: boolean): Promise<FileEntry> {
-  if (inMemory) {
-    for (const [w, c] of Object.entries(contents)) mem.set(dataId(f.id, w as Which), c);
-  } else {
-    // Encrypt first: a transaction ends as soon as it waits on anything but the database
+/** Write a record with the contents that changed with it (or keep them in memory, for a temporary file) */
+async function write(f: FileRecord, contents: Contents, inMemory: boolean): Promise<FileEntry> {
+  if (inMemory) holdContents(f.id, contents);
+  else {
     const key = currentDataKey();
-    const rows = await Promise.all(Object.entries(contents).map(([w, c]) => rowOf(f.id, w as Which, c, key)));
     const rec = await seal('files', recordOf(f), key);
-    await db().transaction('rw', db().files, db().fileData, async () => {
-      if (rows.length) await db().fileData.bulkPut(rows);
-      await db().files.put(rec);
-    });
+    await writeContents(f.id, contents, key, () => db().files.put(rec));
   }
   const e = catalogPut(recordOf(f), inMemory);
   filesChanged();
@@ -166,35 +142,14 @@ export async function listFiles(): Promise<FileEntry[]> {
   return allFiles();
 }
 
-async function readData(id: string, which: Which, mime: string): Promise<string | Blob | undefined> {
-  const m = mem.get(dataId(id, which));
-  if (m !== undefined) return m;
-  const row = await db().fileData.get(dataId(id, which));
-  return row && contentOf(row, mime);
-}
-
 /** A text file's current text, or the one before its last change ('' when there is none) */
 export async function readText(id: string, which: 'current' | 'previous' = 'current'): Promise<string> {
-  const c = await readData(id, which, '');
+  const c = await readContent(id, which, '');
   return typeof c === 'string' ? c : '';
 }
 
 /** The current texts of several text files, by id (read together) */
-export async function readTexts(ids: string[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  const stored = ids.filter((id) => {
-    const m = mem.get(dataId(id, 'current'));
-    if (typeof m === 'string') out.set(id, m);
-    return m === undefined;
-  });
-  const rows = await db().fileData.bulkGet(stored.map((id) => dataId(id, 'current')));
-  const opened = await Promise.all(rows.map((r) => (r && !('data' in r) ? unseal(r) : null)));
-  stored.forEach((id, i) => {
-    const r = opened[i];
-    out.set(id, r && 'text' in r ? r.text : '');
-  });
-  return out;
-}
+export const readTexts = readCurrentTexts;
 
 /**
  * A file's current content (or the one before its last change) as bytes, typed by its type (a text as UTF-8); null
@@ -204,7 +159,7 @@ export async function readBytes(id: string, which: 'current' | 'previous' = 'cur
   await ensureCatalog();
   const f = catalogFile(id);
   if (!f) return null;
-  const c = await readData(id, which, f.mime);
+  const c = await readContent(id, which, f.mime);
   if (c === undefined) return null;
   return typeof c === 'string' ? new Blob([c], { type: f.mime }) : c;
 }
@@ -214,14 +169,14 @@ export async function readThumb(id: string): Promise<Blob | null> {
   await ensureCatalog();
   const f = catalogFile(id);
   if (!f || (f.kind !== 'image' && f.kind !== 'video')) return null;
-  const had = await readData(id, 'thumb', THUMB_MIME);
+  const had = await readContent(id, 'thumb', THUMB_MIME);
   if (had instanceof Blob) return had;
   if (f.kind === 'video') return null;
   const full = await readBytes(id);
   const thumb = full && (await makeThumb(full));
   if (!thumb) return full;
-  if (isTemporary(id)) mem.set(dataId(id, 'thumb'), thumb);
-  else await db().fileData.put(await rowOf(id, 'thumb', thumb, currentDataKey()));
+  if (isTemporary(id)) holdContents(id, { thumb });
+  else await writeContents(id, { thumb }, currentDataKey());
   return thumb;
 }
 
@@ -237,7 +192,7 @@ export async function setText(id: string, text: string, by: SavedBy, keepPreviou
   const f = asText(got);
   const stamp: Stamp = { at: now, by };
   const next: TextEntry = { ...f, current: stamp, bytes: textBytes(text), preview: text.slice(0, PREVIEW_CHARS), updatedAt: now, ...(keepPrevious ? {} : { previous: f.current }) };
-  const contents: Partial<Record<Which, string>> = { current: text };
+  const contents: Contents = { current: text };
   if (!keepPrevious) contents.previous = await readText(id);
   return asText(await write(next, contents, isTemporary(id)));
 }
@@ -265,18 +220,10 @@ export async function setBytes(id: string, data: Blob, by: SavedBy): Promise<Fil
   return write(next, { current: data, ...(before ? { previous: before } : {}), ...(thumb ? { thumb } : {}) }, isTemporary(id));
 }
 
-function forget(id: string) {
-  for (const w of ['current', 'previous', 'thumb'] as const) mem.delete(dataId(id, w));
-  dropFile(id);
-}
-
 export async function deleteFiles(ids: string[]): Promise<void> {
   await ensureCatalog();
-  for (const id of ids) forget(id);
-  await db().transaction('rw', db().files, db().fileData, async () => {
-    await db().fileData.where('fileId').anyOf(ids).delete();
-    await db().files.bulkDelete(ids);
-  });
+  for (const id of ids) dropFile(id);
+  await removeContents(ids, () => db().files.bulkDelete(ids));
   filesChanged();
 }
 
@@ -284,7 +231,11 @@ export const isTemporaryFile = (id: string): boolean => isTemporary(id);
 
 /** Files of a temporary chat disappear with it */
 export function forgetTemporaryFiles(conversationId: string) {
-  for (const f of allFiles()) if (f.conversationId === conversationId && isTemporary(f.id)) forget(f.id);
+  for (const f of allFiles()) {
+    if (f.conversationId !== conversationId || !isTemporary(f.id)) continue;
+    forgetContents(f.id);
+    dropFile(f.id);
+  }
   filesChanged();
 }
 
@@ -301,21 +252,8 @@ async function resealFiles(from: DataKey | null, to: DataKey | null, onProgress?
   const rows = await db().files.toArray();
   let done = 0;
   for (const raw of rows) {
-    const f = await unseal(raw, from);
-    const data = await db().fileData.where('fileId').equals(f.id).toArray();
-    const resealed = await Promise.all(
-      data.map(async (r): Promise<FileData> => {
-        if (!('data' in r)) return seal('fileData', await unseal(r, from), to);
-        // Bytes already in the form asked for stay as they are (a run stopped halfway)
-        if (isStoredAs(r.data, from, to)) return r;
-        return { ...r, data: await storedBytes(await openStored(r.data, '', from), to) };
-      })
-    );
-    const rec = await seal('files', f, to);
-    await db().transaction('rw', db().files, db().fileData, async () => {
-      if (resealed.length) await db().fileData.bulkPut(resealed);
-      await db().files.put(rec);
-    });
+    const rec = await seal('files', await unseal(raw, from), to);
+    await resealContents(raw.id, from, to, () => db().files.put(rec));
     onProgress?.(++done, rows.length);
   }
   resetCatalog();
@@ -343,7 +281,7 @@ async function exportFiles(binary: boolean): Promise<ExportedFile[]> {
     if (isTemporary(f.id) || (f.kind !== 'text' && !binary)) continue;
     const content = async (which: 'current' | 'previous'): Promise<{ text: string } | { data: Blob }> => {
       if (f.kind === 'text') return { text: await readText(f.id, which) };
-      const c = await readData(f.id, which, f.mime);
+      const c = await readContent(f.id, which, f.mime);
       // A File, so the zip entry it becomes is named with the file's extension
       return { data: new File([c instanceof Blob ? c : ''], baseName(f.path), { type: f.mime }) };
     };
@@ -418,12 +356,8 @@ async function importFiles(files: ExportedFile[]): Promise<number> {
       current: { at: current.at, by: current.by },
       ...(previous ? { previous: { at: previous.at, by: previous.by } } : {})
     };
-    const rows = await Promise.all([rowOf(f.id, 'current', content(current), key), ...(previous ? [rowOf(f.id, 'previous', content(previous), key)] : [])]);
     const rec = await seal('files', record, key);
-    await db().transaction('rw', db().files, db().fileData, async () => {
-      await db().fileData.bulkPut(rows);
-      await db().files.put(rec);
-    });
+    await writeContents(f.id, { current: content(current), ...(previous ? { previous: content(previous) } : {}) }, key, () => db().files.put(rec));
     n++;
   }
   // Read again with what came in

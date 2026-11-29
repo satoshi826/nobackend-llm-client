@@ -123,6 +123,16 @@ curl -s https://<サイト>/sw.js | shasum -a 256   # デプロイ先のファ�
 
 厳密な構成では、残り 2 つのビルドも同様に: `node scripts/hashes.mjs dist-vault dist-fetch`。
 
+**リリース**: バージョンのタグごとに、`.github/workflows/release.yml` が GitHub のリリースを作ります。中身は、ビルドの zip、`SHA256SUMS`（そのタグで `npm run -s build:verify` が出力する一覧なので、`diff mine.txt SHA256SUMS` で自分のビルドと比べられる）、zip とその中の全ファイルのビルド来歴の attestation です。リリースと、それをそのまま配信しているサイト（`VITE_*` 変数なしでビルドしたもの）を確かめるには:
+
+```bash
+R=satoshi826/nobackend-llm-client; W=$R/.github/workflows/release.yml
+gh release download <タグ> -R $R
+gh attestation verify nobackend-llm-client-<タグ>.zip -R $R --signer-workflow $W --source-ref refs/tags/<タグ>   # このリポジトリのリリース用 workflow が <タグ> からビルドしたもの
+unzip -q nobackend-llm-client-<タグ>.zip && shasum -a 256 -c SHA256SUMS   # dist/ の全ファイルが一覧と一致する
+curl -s https://<サイト>/sw.js -o sw.js && gh attestation verify sw.js -R $R --signer-workflow $W   # 配信中のファイルがどれかのリリースのもの
+```
+
 ### 厳密な構成: 金庫と取得用ページを別オリジンに置く
 
 標準では、キー金庫（`/vault/`）と取得用ページ（`/fetch/`）はアプリと同じオリジンから配信され、どこに置いても動きます。その限界は、万一アプリ内でスクリプトが動いた（XSS）場合に、金庫にキーを求めたり、取得用ページを使って任意のアドレスへデータを送ったりできることです。どちらも別オリジンに置けば、そうしたスクリプトには何もできません。

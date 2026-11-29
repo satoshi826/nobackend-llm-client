@@ -123,6 +123,16 @@ curl -s https://<your-site>/sw.js | shasum -a 256   # a deployed file against it
 
 For the strict setup, hash the other two builds as well: `node scripts/hashes.mjs dist-vault dist-fetch`.
 
+**Releases.** Each version tag gets a GitHub release made by `.github/workflows/release.yml`: the build as a zip, `SHA256SUMS` (what `npm run -s build:verify` prints for that tag, so `diff mine.txt SHA256SUMS` compares it with your own build), and a build provenance attestation for the zip and for every file in it. To check a release, and a site that serves it unchanged (built with no `VITE_*` variables):
+
+```bash
+R=satoshi826/nobackend-llm-client; W=$R/.github/workflows/release.yml
+gh release download <tag> -R $R
+gh attestation verify nobackend-llm-client-<tag>.zip -R $R --signer-workflow $W --source-ref refs/tags/<tag>   # built from <tag> by this repository's release workflow
+unzip -q nobackend-llm-client-<tag>.zip && shasum -a 256 -c SHA256SUMS   # every file in dist/ matches the list
+curl -s https://<your-site>/sw.js -o sw.js && gh attestation verify sw.js -R $R --signer-workflow $W   # a served file is one of a release's
+```
+
 ### Strict setup: the vault and the fetch page on their own origins
 
 By default the key vault (`/vault/`) and the fetch page (`/fetch/`) are served from the app's own origin, which works on any host. Their limit: if a script ever ran inside the app (XSS), it could reach them, ask the vault for the keys, and use the fetch page to send data to any address. With both on origins of their own, such a script can do neither.

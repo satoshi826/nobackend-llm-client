@@ -123,6 +123,16 @@ curl -s https://<站点>/sw.js | shasum -a 256   # 用列表中的行核对已�
 
 严格配置下，另外两个构建也同样处理：`node scripts/hashes.mjs dist-vault dist-fetch`。
 
+**发布版本**: 每个版本标签都由 `.github/workflows/release.yml` 生成一个 GitHub Release，其中包括：构建的 zip、`SHA256SUMS`（即该标签下 `npm run -s build:verify` 输出的列表，可用 `diff mine.txt SHA256SUMS` 与自己的构建比较），以及 zip 和其中每个文件的构建来源证明（attestation）。要核对一个发布版本，以及原样提供它的站点（不带 `VITE_*` 变量构建）：
+
+```bash
+R=satoshi826/nobackend-llm-client; W=$R/.github/workflows/release.yml
+gh release download <标签> -R $R
+gh attestation verify nobackend-llm-client-<标签>.zip -R $R --signer-workflow $W --source-ref refs/tags/<标签>   # 由本仓库的发布 workflow 从 <标签> 构建
+unzip -q nobackend-llm-client-<标签>.zip && shasum -a 256 -c SHA256SUMS   # dist/ 中每个文件都与列表一致
+curl -s https://<站点>/sw.js -o sw.js && gh attestation verify sw.js -R $R --signer-workflow $W   # 站点提供的文件属于某个发布版本
+```
+
 ### 严格配置：把保管库和获取页面放在独立的源上
 
 默认情况下，密钥保管库（`/vault/`）和获取页面（`/fetch/`）与应用同源提供，放在任何主机上都能用。其局限是：万一应用内运行了脚本（XSS），它可以向保管库索取密钥，也可以借获取页面把数据发往任意地址。两者都放在独立的源上后，这样的脚本什么也做不了。

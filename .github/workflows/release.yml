@@ -1,0 +1,49 @@
+# Publishes a release for a version tag (v1.2.3, matching package.json): the app's build (npm run build: types, lint,
+# layers, tests, the app) as a zip, SHA256SUMS listing every file in it (the list npm run build:verify prints, so a
+# build of the same commit can be compared with diff), and a build provenance attestation for the zip and for each
+# file, so a file a site serves can be checked against the release (README, "Check a build against its source").
+# The vault and fetch page builds are not released: each deployment builds them with its own origins.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions: {}
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the attestations
+      attestations: write # store the attestations
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No dependency cache: a release is built only from the lockfile
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - name: Check that the tag is the package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: test "$TAG" = "v$(node -p 'require("./package.json").version')"
+      - run: npm ci
+      - run: npm run build
+      - name: Zip the build and list its files
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node scripts/hashes.mjs dist > SHA256SUMS
+          zip -qrX "nobackend-llm-client-$TAG.zip" dist
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: nobackend-llm-client-${{ github.ref_name }}.zip
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: SHA256SUMS
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" "nobackend-llm-client-$TAG.zip" SHA256SUMS --verify-tag --title "$TAG" --generate-notes

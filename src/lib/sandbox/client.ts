@@ -182,7 +182,7 @@ export interface PageInspection {
   stuck?: boolean;
   /** Where its key elements are, when asked for */
   layout?: PageLayout;
-  /** A picture of its view, when asked for, or why there is none */
+  /** A picture of its view, when asked for, or why there is none (in English, one clause with no final period) */
   screenshot?: { image: Blob } | { error: string };
 }
 /** The sizes of a tried page's view: a desktop window, or a phone held upright */
@@ -268,9 +268,9 @@ function loadShotLibrary(): Promise<string> {
  * drawn again at most SHOT_SIDE long as WebP (PNG where the browser writes no WebP)
  */
 async function shotImage(raw: unknown): Promise<Blob> {
-  if (!(raw instanceof ImageBitmap)) throw new Error('The sandbox sent no picture.');
+  if (!(raw instanceof ImageBitmap)) throw new Error('the sandbox sent no picture');
   try {
-    if (!raw.width || !raw.height || raw.width > SHOT_MAX_ARRIVING || raw.height > SHOT_MAX_ARRIVING) throw new Error('The picture has an unexpected size.');
+    if (!raw.width || !raw.height || raw.width > SHOT_MAX_ARRIVING || raw.height > SHOT_MAX_ARRIVING) throw new Error('the picture has an unexpected size');
     const scale = Math.min(1, SHOT_SIDE / Math.max(raw.width, raw.height));
     const canvas = new OffscreenCanvas(Math.max(1, Math.round(raw.width * scale)), Math.max(1, Math.round(raw.height * scale)));
     canvas.getContext('2d')!.drawImage(raw, 0, 0, canvas.width, canvas.height);
@@ -370,18 +370,22 @@ export async function inspectPage(
   }
 }
 
-/** Picture a tried page with the library (its source on the way): the picture, or why there is none */
+/**
+ * Picture a tried page with the library (its source on the way): the picture, or why there is none, as one clause the
+ * tool's sentence ends with (an error's text, from the sandbox or the browser, on one line and without its final period)
+ */
 async function takeShot(
   library: Promise<string>,
   ask: (job: { type: string; code: string }, ms: number) => Promise<{ error?: unknown; image?: unknown } | null>
 ): Promise<{ image: Blob } | { error: string }> {
+  const why = (text: string) => ({ error: text.replace(/\s+/g, ' ').trim().slice(0, 300).replace(/[\s.]+$/, '') || 'no reason was given' });
   try {
     const d = await ask({ type: 'shot', code: await library }, 10_000);
-    if (!d) return { error: 'The page did not finish its picture within 10 s.' };
-    if (typeof d.error === 'string') return { error: d.error.slice(0, 300) };
+    if (!d) return why('the page did not finish its picture within 10 s');
+    if (typeof d.error === 'string') return why(d.error);
     return { image: await shotImage(d.image) };
   } catch (e) {
-    return { error: (e as Error).message || String(e) };
+    return why((e as Error)?.message || String(e));
   }
 }
 

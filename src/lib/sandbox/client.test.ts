@@ -220,18 +220,21 @@ describe('picturing a tried page', () => {
     expect(r.text).toBe('text');
   });
 
-  it('says why there is no picture, and asks for none unless asked', async () => {
+  it('says why there is no picture in one clause, with the text it read, and asks for none unless asked', async () => {
     const { inspectPage } = await load();
+    let error = 'no canvas';
     respond = (m, s) => {
       if (m.type === 'eval') s.send({ type: 'evalResult', id: m.id, result: 'text' });
-      if (m.type === 'shot') s.send({ type: 'shotResult', id: m.id, error: 'no canvas' });
+      if (m.type === 'shot') s.send({ type: 'shotResult', id: m.id, error });
     };
-    expect((await inspectPage('<p>hi</p>', undefined, { waitMs: 0, screenshot: true })).screenshot).toEqual({ error: 'no canvas' });
+    expect(await inspectPage('<p>hi</p>', undefined, { waitMs: 0, screenshot: true })).toMatchObject({ screenshot: { error: 'no canvas' }, text: 'text' });
+    error = 'Failed to draw\n  the canvas.';
+    expect((await inspectPage('<p>hi</p>', undefined, { waitMs: 0, screenshot: true })).screenshot).toEqual({ error: 'Failed to draw the canvas' });
     const plain = await inspectPage('<p>hi</p>', undefined, { waitMs: 0 });
     expect(plain.screenshot).toBeUndefined();
-    expect(sandboxes[1].got.some((m) => m.type === 'shot')).toBe(false);
-    expect(sandboxes[1].got[0].keepDrawings).toBeUndefined();
-    expect(frames[1].style).toMatchObject({ cssText: expect.stringContaining('width:1024px;height:768px') });
+    expect(sandboxes[2].got.some((m) => m.type === 'shot')).toBe(false);
+    expect(sandboxes[2].got[0].keepDrawings).toBeUndefined();
+    expect(frames[2].style).toMatchObject({ cssText: expect.stringContaining('width:1024px;height:768px') });
   });
 });
 

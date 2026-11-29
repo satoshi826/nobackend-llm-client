@@ -1,5 +1,6 @@
 // generate_image: lets a chat model create images with the default image model. Off by default; asks before running.
 import type { Tool } from '../../../lib/tools/types';
+import type { ImageReference } from '../../../lib/db/schema';
 import { cleanFileName, extOf } from '../../../lib/paths';
 import type { ImageModelInfo } from './providers/common';
 import { t } from './messages';
@@ -21,9 +22,35 @@ export interface ImageToolInput {
 /** An image's width and height, by its file id */
 export type ImageSizes = Record<string, { width: number; height: number }>;
 
+/** What a call sent and what it cost, shown in full on its card */
+export interface ImageToolRequest {
+  /** The provider's name */
+  provider: string;
+  /** The prompt as sent (quality tags included) */
+  prompt: string;
+  negativePrompt?: string;
+  aspectRatio?: string;
+  resolution?: string;
+  /** The size id, shown for sizes without an aspect ratio */
+  size?: string;
+  references?: ImageReference[];
+  costUsd?: number;
+  costEstimated?: boolean;
+}
+
+/** What a call keeps on its card (sizes: none in answers made before they were kept; model: the model's name) */
+export interface ImageToolDetails {
+  fileIds?: string[];
+  sizes?: ImageSizes;
+  deleted?: boolean;
+  model?: string;
+  blurred?: boolean;
+  request?: ImageToolRequest;
+}
+
 export interface ImageToolRun {
   /** paths: where they were saved, relative to the working folder when inWorkDir (else in the Files tab); sizes: those known */
-  (input: ImageToolInput, signal: AbortSignal): Promise<{ fileIds: string[]; sizes: ImageSizes; paths: string[]; inWorkDir: boolean; model: string; blurred: boolean; request?: Record<string, unknown> }>;
+  (input: ImageToolInput, signal: AbortSignal): Promise<{ fileIds: string[]; sizes: ImageSizes; paths: string[]; inWorkDir: boolean; model: string; blurred: boolean; request?: ImageToolRequest }>;
 }
 
 /**
@@ -127,7 +154,7 @@ export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<I
         // For the model only: English, like the descriptions
         content: `Created ${r.fileIds.length} image(s) with ${r.model}${input.reference_images?.length ? ` from ${input.reference_images.length} reference image(s)` : ''}; they are shown to the user.${r.blurred ? ' The provider blurred them (safe mode).' : ''} You cannot see them, so do not describe them as if you could. ${savedNote(input.path, r)}`,
         // sizes: the card shows each image in its shape; request: what was sent and what it cost (shown in full on the card)
-        details: { fileIds: r.fileIds, sizes: r.sizes, model: r.model, blurred: r.blurred, request: r.request }
+        details: { fileIds: r.fileIds, sizes: r.sizes, model: r.model, blurred: r.blurred, request: r.request } satisfies ImageToolDetails
       };
     }
   };

@@ -51,6 +51,22 @@ describe('downloaded images', () => {
     expect(out.type).toBe('image/png');
     expect(await parameters(out)).toBe('masterpiece, a lighthouse\nNegative prompt: blurry\nSeed: 42, Size: 3x2, Model: flux-dev, Provider: Venice');
   });
+  it('made by generate_image carry what its card kept: the prompt as sent, the negative prompt, size, model and provider (no seed)', async () => {
+    const request = { provider: 'Venice', prompt: 'masterpiece, a lighthouse', negativePrompt: 'blurry' };
+    await repo.putMessage({
+      id: 'm1',
+      conversationId: 'c1',
+      parentId: null,
+      role: 'assistant',
+      parts: [
+        { type: 'tool', toolCallId: 't0', name: 'generate_image', argsText: '{}', state: 'output-available', uiDetails: { fileIds: ['other'], model: 'Other', request: { provider: 'Venice', prompt: 'not this one' } } },
+        { type: 'tool', toolCallId: 't1', name: 'generate_image', argsText: '{}', state: 'output-available', uiDetails: { fileIds: ['f1'], sizes: { f1: { width: 3, height: 2 } }, model: 'Flux Dev', request } }
+      ],
+      createdAt: 1,
+      status: 'done'
+    });
+    expect(await parameters(await withImageParameters(file(), png()))).toBe('masterpiece, a lighthouse\nNegative prompt: blurry\nSize: 3x2, Model: Flux Dev, Provider: Venice');
+  });
   it('are left as they are with the setting off', async () => {
     await answer({});
     await imageSettings.save({ downloadParameters: false });

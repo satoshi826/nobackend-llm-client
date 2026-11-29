@@ -4,8 +4,9 @@
 //   "思考"  → streams reasoning_content / "think" → <think> tag style
 //   "エラー" → error mid-stream / "残高" → 402 / "長文" → long output / "コード" → code blocks
 //   "画像"  → Markdown with external images (should be blocked) / "xss" → output containing dangerous HTML
-//   "#err:<kind>" → the failure each chat API sends for it (see FAILURES): auth, balance, rate, model, context, policy,
-//   overloaded, server, timeout, network (the connection is dropped), stream (an error after the answer started)
+//   "#err:<kind>" → the failure each chat API sends for it (see FAILURES): auth, balance, rate, daily (a rate limit with no
+//   wait given), model, context, policy, overloaded, server, timeout, network (the connection is dropped), stream (an
+//   error after the answer started)
 // Image API: /models?type=image, /image/generate (prompt "違反" → 422, "ぼかし" → blurred), /image/styles, /image/upscale, /image/edit, /image/background-remove
 // Video API (Venice, OpenRouter, Gemini): a job answers after a few asks with scripts/mock-video.mp4; prompt "違反" → 422
 import http from 'node:http';
@@ -232,6 +233,7 @@ const FAILURES = {
     auth: [401, { error: 'Authentication failed', code: 'AUTHENTICATION_FAILED' }],
     balance: [402, { error: 'Insufficient USD or Diem balance to complete request.', code: 'INSUFFICIENT_BALANCE' }],
     rate: [429, { error: 'Rate limit exceeded for requests per minute.', code: 'RATE_LIMIT_EXCEEDED' }, { 'retry-after': '20' }],
+    daily: [429, { error: 'Daily request limit reached for this model.', code: 'RATE_LIMIT_EXCEEDED' }],
     model: [404, { error: 'Specified model not found', code: 'MODEL_NOT_FOUND' }],
     context: [400, { error: { type: 'invalid_request_error', param: 'messages', code: 'context_length_exceeded', message: "This model's maximum context length is 32768 tokens. However, you requested 40213 tokens." } }],
     policy: [422, { error: 'Your request violates the content policy.', code: 'CONTENT_POLICY_VIOLATION' }],
@@ -253,6 +255,7 @@ const FAILURES = {
     auth: [400, { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'API_KEY_INVALID', domain: 'googleapis.com' }] } }],
     balance: [402, { error: { code: 402, message: 'Your prepayment credits are depleted.', status: 'PAYMENT_REQUIRED' } }],
     rate: [429, { error: { code: 429, message: 'You exceeded your current quota, please check your plan and billing details.', status: 'RESOURCE_EXHAUSTED', details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '17s' }] } }],
+    daily: [429, { error: { code: 429, message: 'You exceeded your current quota. Quota exceeded for metric: generativelanguage.googleapis.com/generate_requests_per_model_per_day, limit: 50', status: 'RESOURCE_EXHAUSTED' } }],
     model: [404, { error: { code: 404, message: 'models/gemini-mock-9 is not found for API version v1beta, or is not supported for generateContent.', status: 'NOT_FOUND' } }],
     context: [400, { error: { code: 400, message: 'The input token count (1210000) exceeds the maximum number of tokens allowed (1048576).', status: 'INVALID_ARGUMENT' } }],
     overloaded: [503, { error: { code: 503, message: 'The model is overloaded. Please try again later.', status: 'UNAVAILABLE' } }],

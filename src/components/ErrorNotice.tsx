@@ -11,8 +11,8 @@ import { t } from './messages';
 
 /** Kinds where sending the same request again may work (after waiting, or after fixing the key or the balance) */
 const RETRY = new Set<string>(['auth', 'insufficient-balance', 'rate-limit', 'overloaded', 'timeout', 'server', 'network-or-cors'] satisfies ProviderErrorKind[]);
-/** Kinds where another model may answer */
-const OTHER_MODEL = new Set<string>(['model-unavailable', 'context-length', 'content-policy', 'overloaded', 'bad-request'] satisfies ProviderErrorKind[]);
+/** Kinds where another model may answer (a rate limit may be the model's own, as Gemini's daily ones are) */
+const OTHER_MODEL = new Set<string>(['model-unavailable', 'context-length', 'content-policy', 'overloaded', 'bad-request', 'rate-limit'] satisfies ProviderErrorKind[]);
 
 /**
  * retry / otherModel: given only where they can run (the request can be sent again; another model can answer it).

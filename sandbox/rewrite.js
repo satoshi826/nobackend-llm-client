@@ -7,7 +7,7 @@
 //   openSite(path, files, names): path is the page's own project path ('site/index.html'); files maps project paths
 //   (no leading slash, e.g. 'site/css/style.css') to text or a Blob. names (a Map, optional) gets each blob: URL made,
 //   with the path it stands for, so messages about it can name the file. Its page(html) returns the html to write, and
-//   serve(window, notLoaded) answers the page's requests for site files (fetch, XMLHttpRequest).
+//   serve(window, notLoaded) answers the page's requests for site files (fetch, XMLHttpRequest, Worker).
 // A reference resolves from the folder of the file it is in ('/' is the project root), and matches a path whatever its
 // case. Absolute URLs ('https:', 'data:', '//host', '#top') and paths not in files are left as they are.
 // - A stylesheet becomes a <style> with its text (the CSP allows no blob: styles). Its url()s resolve from the
@@ -295,9 +295,10 @@ function openSite(path, files, names) {
   }
 
   /**
-   * The page's fetch and XMLHttpRequest get site files for a GET of a site URL (see siteRef); everything else goes
-   * where it went (the network, which the CSP blocks). notLoaded(path) hears of a site file that is not there, by its path from the page. The
-   * XMLHttpRequest of a site file answers asynchronously only, with no progress events but load and loadend
+   * The page's fetch and XMLHttpRequest get site files for a GET of a site URL (see siteRef), and its Worker starts
+   * from them; everything else goes where it went (the network, which the CSP blocks). notLoaded(path) hears of a
+   * site file asked for that is not there, by its path from the page. The XMLHttpRequest of a site file answers
+   * asynchronously only, with no progress events but load and loadend
    */
   function serve(win, notLoaded) {
     const answer = (p, head) => {
@@ -353,6 +354,26 @@ function openSite(path, files, names) {
       }
       #set(props) {
         for (const [k, value] of Object.entries(props)) Object.defineProperty(this, k, { value, configurable: true });
+      }
+    };
+    // A worker of a site file starts from its blob: URL, a module worker from the rewritten module, so its imports
+    // resolve as the page's do. A module worker cannot start from a blob: URL in a page with no origin (its script
+    // must be of the page's origin, which nothing is): a classic worker imports the module instead, keeping the
+    // messages that come before it has run, and throws what its import throws, as the worker's error
+    win.Worker = class extends win.Worker {
+      constructor(url, options) {
+        const p = siteRef(String(url));
+        if (p !== null && !has(p)) notLoaded?.(siteRel(p));
+        if (options?.type !== 'module') super(has(p) ? asset(p) : url, options);
+        else {
+          const target = p === null ? new URL(String(url), here).href : has(p) ? moduleUrl(p) : siteUrl(p);
+          const start =
+            "const queued = [];\nconst keep = (e) => queued.push(e);\naddEventListener('message', keep);\n" +
+            `import(${JSON.stringify(target)}).then(\n` +
+            "  () => (removeEventListener('message', keep), queued.forEach((e) => dispatchEvent(new MessageEvent('message', { data: e.data, ports: e.ports })))),\n" +
+            '  (err) => setTimeout(() => {\n    throw err;\n  })\n);';
+          super(URL.createObjectURL(new Blob([start], { type: 'text/javascript' })), { ...options, type: 'classic' });
+        }
       }
     };
   }

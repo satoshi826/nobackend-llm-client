@@ -710,8 +710,8 @@ const server = http.createServer(async (req, res) => {
       return finishText(`結果:\n\n\`\`\`\n${String(lastMsg?.content ?? '')}\n\`\`\``);
     }
     // "サイトのページを試して": write_file and fetch_file make a site whose page, as it runs, reads its files: a JSON with
-    // fetch and XMLHttpRequest, a font's bytes with fetch, a WebAssembly module with instantiateStreaming; preview_page
-    // tries it, and the answer quotes the result
+    // fetch and XMLHttpRequest, a font's bytes with fetch, a WebAssembly module with instantiateStreaming, and starts a
+    // module worker of its own that imports a site module; preview_page tries it, and the answer quotes the result
     if (userText.includes('サイトのページを試して') && offered('write_file')) {
       const turn = msgs.slice(ownIndex + 1);
       const steps = turn.filter((m) => m.tool_calls?.length).length;
@@ -721,12 +721,16 @@ const server = http.createServer(async (req, res) => {
         "const bytes = (await (await fetch('./stand-in.woff2')).arrayBuffer()).byteLength;\n" +
         "const xhr = await new Promise((done) => {\n  const x = new XMLHttpRequest();\n  x.open('GET', 'data/levels.json');\n  x.responseType = 'json';\n  x.onload = () => done(x.response);\n  x.send();\n});\n" +
         "const wasm = await WebAssembly.instantiateStreaming(fetch('empty.wasm'));\n" +
-        "document.getElementById('out').textContent = `fetch ${levels.n}, xhr ${xhr.n}, font bytes ${bytes}, wasm ${wasm.instance instanceof WebAssembly.Instance}`;\n" +
+        "const worker = new Worker(new URL('./js/worker.js', import.meta.url), { type: 'module' });\n" +
+        "const sum = await new Promise((done) => {\n  worker.onmessage = (e) => done(e.data);\n  worker.postMessage([1, 2, 3]);\n});\n" +
+        "document.getElementById('out').textContent = `fetch ${levels.n}, xhr ${xhr.n}, font bytes ${bytes}, wasm ${wasm.instance instanceof WebAssembly.Instance}, worker ${sum}`;\n" +
         '</script>\n</body></html>\n';
       const plan = [
         ['write_file', { name: 'data/levels.json', folder: 'site-page', content: '{ "n": 3 }\n' }],
         ['fetch_file', { url: 'https://files.example/stand-in.woff2' }],
         ['fetch_file', { url: 'https://files.example/empty.wasm' }],
+        ['write_file', { name: 'js/sum.js', content: 'export const sum = (xs) => xs.reduce((a, b) => a + b, 0);\n' }],
+        ['write_file', { name: 'js/worker.js', content: "import { sum } from './sum.js';\nonmessage = (e) => postMessage(sum(e.data));\n" }],
         ['write_file', { name: 'index.html', content: page }],
         ['preview_page', { file_id: 'index.html', wait_ms: 1000 }]
       ];

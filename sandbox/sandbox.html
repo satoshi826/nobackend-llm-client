@@ -11,8 +11,8 @@
                                            replace this page with the html (its scripts run under the same CSP; in the
                                            mode its doctype asks for, standards without one: pageToWrite); with
                                            files ({ path: text or Blob } of its site) and path (the page's own), its
-                                           references to those files use them, and so do its fetch and
-                                           XMLHttpRequest as it runs (sandbox/rewrite.js); with storage
+                                           references to those files use them, and so do its fetch,
+                                           XMLHttpRequest and Worker as it runs (sandbox/rewrite.js); with storage
                                            ({ key: value }) its localStorage starts with those items, and its changes
                                            go back as { type: 'storage', items }, at most every 0.5 s; with api
                                            (experimental: names of calls the app answers) the page gets them, see
@@ -358,9 +358,9 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, compile, (kind, te
             note('resource', 'Did not load: ' + ref + (/^(https?:)?\/\//i.test(ref) ? ' (the sandbox has no network: save it with fetch_file and use a relative path)' : /^(data|blob):/i.test(ref) ? '' : ' (no such file in the site)'));
           };
           addEventListener('pagehide', sendStorage);
-          // What the CSP blocks: a file (a script, a stylesheet's image or font) is told as one that did not load
+          // What the CSP blocks: a file (a script, a worker, a stylesheet's image or font) is told as one that did not load
           document.addEventListener('securitypolicyviolation', (e) => {
-            if (/^(script|style|img|media|font)-src/.test(e.effectiveDirective) && /^(https?|blob|data):/i.test(e.blockedURI)) notLoaded(e.blockedURI);
+            if (/^(script|style|img|media|font|worker)-src/.test(e.effectiveDirective) && /^(https?|blob|data):/i.test(e.blockedURI)) notLoaded(e.blockedURI);
             else note('csp', 'Blocked by the sandbox: ' + e.effectiveDirective + (e.blockedURI ? ' ' + e.blockedURI : ''));
           });
           return notLoaded;

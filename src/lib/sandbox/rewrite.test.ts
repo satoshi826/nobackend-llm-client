@@ -192,7 +192,7 @@ describe('openSite serve', () => {
   const served = () => {
     const passed: unknown[] = [];
     const missing: string[] = [];
-    const win = { fetch: (input: unknown) => (passed.push(input), Promise.reject(new TypeError('blocked'))), Request, XMLHttpRequest };
+    const win = { fetch: (input: unknown) => (passed.push(input), Promise.reject(new TypeError('blocked'))), Request, XMLHttpRequest, Worker: class {} };
     openSite('site/index.html', files).serve(win, (ref) => missing.push(ref));
     return { win: win as unknown as typeof window, passed, missing };
   };
@@ -243,6 +243,40 @@ describe('openSite serve', () => {
     expect((await get('data/levels.json', 'json')).response).toEqual({ n: 3 });
     expect((await get('a.bin', 'arraybuffer')).response.byteLength).toBe(3);
     expect((await get('nope.txt')).status).toBe(404);
+  });
+});
+
+describe('openSite workers', () => {
+  it('starts a worker of a site file from its blob: URL, a module worker by importing the rewritten module', async () => {
+    const files = { 'site/w.js': "import { x } from './lib/x.js';\npostMessage(x);", 'site/lib/x.js': 'export const x = 1;', 'site/c.js': 'postMessage(2)' };
+    const started: [string, unknown][] = [];
+    const win = {
+      fetch,
+      XMLHttpRequest,
+      Worker: class {
+        constructor(url: string, options?: unknown) {
+          started.push([String(url), options]);
+        }
+      }
+    };
+    const missing: string[] = [];
+    openSite('site/index.html', files).serve(win, (ref) => missing.push(ref));
+    const W = win.Worker as unknown as new (url: string | URL, options?: object) => object;
+    new W(new URL('w.js', location.href), { type: 'module' });
+    new W('./c.js');
+    new W('blob:null/own');
+    new W('gone.js');
+    new W('blob:null/own', { type: 'module' });
+    const [[start, options], [classic], ...rest] = started;
+    // The module worker is a classic one that imports the rewritten module
+    expect(options).toEqual({ type: 'classic' });
+    const [, mod] = /import\("(blob:\d)"\)/.exec(await textOf(start))!;
+    expect(await textOf(mod)).toMatch(/^import \{ x \} from 'blob:\d';\npostMessage\(x\);$/);
+    expect(await textOf(classic)).toBe('postMessage(2)');
+    // Not site files, or missing ones (which the log tells), start as they did; a module worker imports what it names
+    expect(rest.slice(0, 2).map(([url]) => url)).toEqual(['blob:null/own', 'gone.js']);
+    expect(missing).toEqual(['gone.js']);
+    expect(await textOf(rest[2][0])).toContain('import("blob:null/own")');
   });
 });
 

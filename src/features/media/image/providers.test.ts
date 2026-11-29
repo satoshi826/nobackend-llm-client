@@ -75,21 +75,17 @@ describe('Gemini image provider', () => {
 });
 
 describe('OpenAI image provider', () => {
-  it('maps GPT Image and DALL·E 3 and ignores other models', () => {
-    expect(mapOpenAIImageModel({ id: 'gpt-4o' })).toBeNull();
-    const gpt = mapOpenAIImageModel({ id: 'gpt-image-1' })!;
+  it('maps GPT Image and ignores other models (DALL·E is shut down)', () => {
+    for (const id of ['gpt-4o', 'dall-e-3']) expect(mapOpenAIImageModel({ id })).toBeNull();
+    const gpt = mapOpenAIImageModel({ id: 'gpt-image-2' })!;
     expect([...new Set(gpt.constraints.sizes.map((s) => s.aspect))]).toEqual(['1:1', '3:2', '2:3']);
     expect(gpt.constraints).toMatchObject({ defaultSize: '1:1 medium', tierLabel: 'quality' });
-    expect(
-      mapOpenAIImageModel({ id: 'dall-e-3' })
-        ?.constraints.sizes.filter((s) => s.aspect === '1:1')
-        .map((s) => s.tier)
-    ).toEqual(['standard', 'hd']);
+    expect(gpt.constraints.sizes.filter((s) => s.aspect === '1:1').map((s) => s.tier)).toEqual(['low', 'medium', 'high']);
   });
   it('maps aspect ratios to sizes', () => {
-    const gpt = mapOpenAIImageModel({ id: 'gpt-image-1' })!;
-    expect(openAISize(params({ model: 'gpt-image-1', size: '3:2 high' }), gpt)).toEqual({ size: '1536x1024', quality: 'high' });
-    expect(openAISize(params({ model: 'dall-e-3', aspectRatio: '9:16' })).size).toBe('1024x1792');
+    const gpt = mapOpenAIImageModel({ id: 'gpt-image-2' })!;
+    expect(openAISize(params({ model: 'gpt-image-2', size: '3:2 high' }), gpt)).toEqual({ size: '1536x1024', quality: 'high' });
+    expect(openAISize(params({ model: 'gpt-image-2', aspectRatio: '16:9' })).size).toBe('1024x1024');
   });
   it('prices the current GPT Image models from the table, and leaves the others unknown', () => {
     const cost = (model: string, size: string) => generationCost(params({ model, size }), mapOpenAIImageModel({ id: model })!);
@@ -101,11 +97,10 @@ describe('OpenAI image provider', () => {
     // Priced only per token, or shut down: no price rather than another model's
     for (const model of ['gpt-image-2.6-sunburst', 'gpt-image-2.5-flare', 'gpt-image-1', 'gpt-image-9']) expect(cost(model, '1:1 medium')).toBeUndefined();
   });
-  it('builds the body (n for GPT Image, b64_json for DALL·E 3)', async () => {
-    expect(buildOpenAIImageBody(params({ model: 'gpt-image-1', resolution: 'low', format: 'webp' }), 2)).toEqual({ model: 'gpt-image-1', prompt: '猫', n: 2, size: '1024x1024', quality: 'low', output_format: 'webp' });
-    expect(buildOpenAIImageBody(params({ model: 'dall-e-3' }), 1)).toMatchObject({ response_format: 'b64_json', n: 1 });
+  it('builds the body, with n for the images made in one request', async () => {
+    expect(buildOpenAIImageBody(params({ model: 'gpt-image-2', resolution: 'low', format: 'webp' }), 2)).toEqual({ model: 'gpt-image-2', prompt: '猫', n: 2, size: '1024x1024', quality: 'low', output_format: 'webp' });
     const { t, calls } = recorder(() => ({ data: [{ b64_json: png }, { b64_json: png }] }));
-    const r = await openaiImageProvider.generate(params({ model: 'gpt-image-1', variants: 2 }), undefined, { config: cfg('https://oa/v1'), auth: { keyId: 'openai' }, transport: t });
+    const r = await openaiImageProvider.generate(params({ model: 'gpt-image-2', variants: 2 }), undefined, { config: cfg('https://oa/v1'), auth: { keyId: 'openai' }, transport: t });
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe('https://oa/v1/images/generations');
     expect(r.images).toHaveLength(2);
@@ -113,7 +108,7 @@ describe('OpenAI image provider', () => {
 });
 
 describe('image sizes', () => {
-  const m = mapOpenAIImageModel({ id: 'gpt-image-1' })!;
+  const m = mapOpenAIImageModel({ id: 'gpt-image-2' })!;
   it('finds a size by id, by aspect ratio and tier, by aspect in the default tier, else the default', () => {
     expect(sizeOf(m, { size: '3:2 low' })?.id).toBe('3:2 low');
     expect(sizeOf(m, { aspectRatio: '2:3', resolution: 'high' })?.id).toBe('2:3 high');
@@ -159,7 +154,6 @@ describe('reference images a model takes in, read from its list', () => {
   });
   it('OpenAI and Gemini: by id, with what references cost unknown (billed by tokens)', () => {
     expect(mapOpenAIImageModel({ id: 'gpt-image-2' })).toMatchObject({ references: { content: { max: 16 } }, pricing: { referencesUnpriced: true } });
-    expect(mapOpenAIImageModel({ id: 'dall-e-3' })?.references).toBeUndefined();
     const gemini = (id: string) => mapGeminiImageModel({ name: `models/${id}`, supportedGenerationMethods: ['generateContent'] })!;
     expect(gemini('gemini-2.5-flash-image')).toMatchObject({ references: { content: { max: 3 } }, pricing: { generation: 0.039, referencesUnpriced: true } });
     expect(gemini('gemini-3-pro-image').references).toEqual({ content: { max: 14 } });
@@ -212,8 +206,9 @@ describe('requests made from reference images', () => {
     const venice = mapImageModel(lists.veniceInpaint[3])!;
     expect(referenceTrouble(venice, 2)?.message).toBe('このモデルは参照画像を 1 枚まで使えます。');
     expect(referenceTrouble(venice, 0)?.message).toBe('このモデルには参照画像が要ります。');
-    expect(referenceTrouble(mapOpenAIImageModel({ id: 'dall-e-3' })!, 1)?.message).toBe('このモデルは参照画像を使えません。');
-    expect(referenceTrouble(mapOpenAIImageModel({ id: 'dall-e-3' })!, 0)).toBeUndefined();
+    const none = mapNanoImageModel(lists.nanogpt[1])!;
+    expect(referenceTrouble(none, 1)?.message).toBe('このモデルは参照画像を使えません。');
+    expect(referenceTrouble(none, 0)).toBeUndefined();
   });
 });
 

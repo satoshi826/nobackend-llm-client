@@ -599,7 +599,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname.startsWith('/openai/v1/')) {
     if (req.headers.authorization !== 'Bearer mock-oai') return json(res, 401, { error: { message: 'Incorrect API key provided', type: 'invalid_request_error' } });
     const p = url.pathname.slice('/openai/v1'.length);
-    if (p === '/models') return json(res, 200, { object: 'list', data: ['gpt-mock-4o', 'gpt-image-1', 'dall-e-3', 'text-embedding-3-small', 'whisper-1'].map((id) => ({ id, object: 'model' })) });
+    if (p === '/models') return json(res, 200, { object: 'list', data: ['gpt-mock-4o', 'gpt-image-2', 'text-embedding-3-small', 'whisper-1'].map((id) => ({ id, object: 'model' })) });
     if ((p === '/images/generations' || p === '/images/edits') && req.method === 'POST') {
       const b = await readBody(req);
       await sleep(700);

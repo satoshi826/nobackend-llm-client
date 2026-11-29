@@ -14,6 +14,7 @@
 import { detectLang, formatNumber, getLang, setLang } from '../src/lib/i18n';
 import { fetchableUrl, fetchRoutes, MAX_FETCH_BYTES, nameFor, pagesReachWeb, parseCheck, type FetchCheck, type FetchFailure, type FetchMode, type LeakPlace, type FromFetcher, type ToPageFetcher } from '../src/lib/fetcher/protocol';
 import '../vault/style.css';
+import { trashIcon } from '../vault/trash-icon';
 import './style.css';
 import { markedPieces, offersRemember, skipsQuestion } from './composed';
 import { t } from './messages';
@@ -318,10 +319,10 @@ function renderSettings() {
     });
     jina = form;
   } else if (!confirmingKey) {
-    const del = h('button', { type: 'button', class: 'btn danger', onClick: () => ((confirmingKey = true), renderSettings()) }, t('delete'));
+    const del = h('button', { type: 'button', class: 'btn danger', onClick: () => ((confirmingKey = true), renderSettings()) }, trashIcon(), t('delete'));
     jina = h('div', { class: 'card row' }, h('div', { class: 'fill' }, t('jinaKeySet', { tail: key.slice(-4) })), h('div', { class: 'btns' }, del));
   } else {
-    const yes = h('button', { type: 'button', class: 'btn danger', onClick: () => ((confirmingKey = false), store(JINA_KEY, null), renderSettings()) }, t('delete'));
+    const yes = h('button', { type: 'button', class: 'btn danger', onClick: () => ((confirmingKey = false), store(JINA_KEY, null), renderSettings()) }, trashIcon(), t('delete'));
     const no = h('button', { type: 'button', class: 'btn outline', onClick: () => ((confirmingKey = false), renderSettings()) }, t('cancel'));
     jina = h('div', { class: 'card stack', role: 'alert' }, h('p', {}, t('jinaKeyDeleteWarning')), h('div', { class: 'btns' }, yes, no));
   }

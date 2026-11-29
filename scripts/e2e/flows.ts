@@ -437,7 +437,7 @@ const settings: Flow = {
 
 const fetchPage: Flow = {
   name: 'fetch-page',
-  label: 'the fetch page (its own page and CSP) opens from Settings → Web and closes',
+  label: 'the fetch page (its own page and CSP) opens from Settings → Web, its Jina key deletes show the trash icon, and it closes',
   async run({ page, url, a11y }) {
     await page.goto(url);
     await addVenice(page);
@@ -446,6 +446,17 @@ const fetchPage: Flow = {
     const fetchSettings = page.frameLocator('iframe[title="Fetch page settings"]');
     await fetchSettings.getByText('Jina Reader', { exact: true }).waitFor();
     await a11y('fetch page settings');
+    // Both steps of deleting the Jina key carry the trash icon, drawn in its DOM (its CSP loads no images)
+    await fetchSettings.getByLabel('API key').fill('mock-jina-key');
+    await fetchSettings.getByRole('button', { name: 'Save' }).click();
+    for (let step = 0; step < 2; step++) {
+      const del = fetchSettings.getByRole('button', { name: 'Delete' });
+      const icon = del.locator('svg.icon');
+      await icon.waitFor();
+      if (!(await icon.boundingBox())?.width) throw new Error('The Jina key\'s delete button shows no trash icon');
+      await del.click();
+    }
+    await fetchSettings.getByLabel('API key').waitFor();
     await fetchSettings.getByRole('button', { name: 'Close' }).click();
     await page.locator('iframe[title="Fetch page settings"]').waitFor({ state: 'detached' });
   }

@@ -344,6 +344,43 @@ describe('tool execution loop', () => {
     expect(bodies[1].tools.map((t: any) => t.function.name)).toEqual(['echo', 'extra']);
   });
 
+  describe('deferred tools', () => {
+    const ran: string[] = [];
+    const mover: Tool<{ q: string }> = { ...echo, name: 'mover', label: 'mover', deferred: 'Moves things.', execute: async (i) => (ran.push(i.q), { content: 'moved' }) };
+    const callOf = (name: string, args: unknown) => [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c-' + name, function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: 'tool_calls' }] }];
+    const sentNames = (body: any) => body.tools.map((t: any) => t.function.name);
+
+    it('sends one only once loaded, from the next step on and in later answers', async () => {
+      ran.length = 0;
+      const { out, bodies } = await run([callOf('load_tools', { names: ['mover'] }), callOf('mover', { q: 'a' }), answer('ok')], { tools: [echo, mover] });
+      expect(bodies.map(sentNames)).toEqual([
+        ['echo', 'load_tools'],
+        ['echo', 'load_tools', 'mover'],
+        ['echo', 'load_tools', 'mover']
+      ]);
+      expect(bodies[0].tools[1].function.description).toContain('- mover: Moves things.');
+      expect(bodies[1].messages.find((m: any) => m.role === 'tool').content).toBe('Loaded for the rest of the conversation, to call from your next step on:\n- mover: Moves things.');
+      expect(ran).toEqual(['a']);
+      // The next answer of the conversation (or a reload) reads it from the messages
+      const later = await run([answer('ok')], { tools: [echo, mover], history: [rec('u', null, 'user', 'q', 0), out, rec('u2', 'a', 'user', 'again', 2)] });
+      expect(sentNames(later.bodies[0])).toEqual(['echo', 'load_tools', 'mover']);
+    });
+
+    it('runs one called without loading when its arguments fit, and loads it by that call', async () => {
+      ran.length = 0;
+      const { bodies } = await run([callOf('mover', { q: 'b' }), answer('ok')], { tools: [echo, mover] });
+      expect(ran).toEqual(['b']);
+      expect(bodies[1].messages.find((m: any) => m.role === 'tool').content).toBe('moved');
+      expect(sentNames(bodies[1])).toEqual(['echo', 'load_tools', 'mover']);
+    });
+
+    it('refuses a name that is not a deferred tool it may use, listing those', async () => {
+      const { bodies } = await run([callOf('load_tools', { names: ['delete_all'] }), answer('ok')], { tools: [echo, mover] });
+      expect(bodies[1].messages.find((m: any) => m.role === 'tool').content).toBe('The tool failed: Parameter "names[0]" must be one of: "mover".');
+      expect(sentNames(bodies[1])).toEqual(['echo', 'load_tools']);
+    });
+  });
+
   it('returns output-denied to the model and continues when approval is denied', async () => {
     const { out, bodies } = await run([toolCall('犬'), answer('検索できませんでした')], {
       permissionFor: () => 'ask',

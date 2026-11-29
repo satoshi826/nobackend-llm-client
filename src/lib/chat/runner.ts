@@ -7,6 +7,7 @@ import type { MessageRecord } from '../db/schema';
 import { fitToContext, inputBudget } from './context';
 import { toDefinition, type Permission, type Tool, type ToolContext } from '../tools/types';
 import { checkArguments } from '../tools/check';
+import { loadedTools, stepTools } from '../tools/deferred';
 import { applyEvent, type BlockMap } from './events';
 import { buildRequestMessages, resolveMedia, turnMessages, type MediaCaps } from './request';
 import { t } from './messages';
@@ -129,14 +130,15 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
   for (let step = 0; step < steps; step++) {
     const blocks: BlockMap = {};
     const extra = o.dynamicTools?.(msg) ?? [];
-    const tools = [...baseTools.filter((t) => !extra.some((x) => x.name === t.name)), ...extra];
+    // Deferred tools go as a line in load_tools until the conversation loads them (or calls one)
+    const { sent, callable: tools } = stepTools([...baseTools.filter((t) => !extra.some((x) => x.name === t.name)), ...extra], loadedTools([...o.history, msg]));
     if (msg.parts.length) msg.parts.push({ type: 'step-start' });
     const segStart = msg.parts.length;
     const req = {
       model: o.model,
       messages: await resolveMedia([...base.messages, ...turnMessages(msg)], o.media ?? { vision: false, pdf: false }),
       params: o.params,
-      tools: tools.length ? tools.map(toDefinition) : undefined,
+      tools: sent.length ? sent.map(toDefinition) : undefined,
       providerOptions: o.providerOptions,
       cacheKey: o.cacheKey,
       webSearch: o.webSearch,

@@ -288,6 +288,7 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, sees }: { madeFil
   const list: Tool<{ pattern: string }> = {
     name: LIST_FILES,
     label: t('tool.list'),
+    deferred: "List the working folder's files that match a glob.",
     description: 'List the files in the working folder whose path matches a glob, with their types and sizes. "**" matches across folders, "*" within one (e.g. "**/*.js", "css/*"). Files of every type are listed; read_file reads text files and PDFs. To find text inside files, use search_files.',
     parameters: { type: 'object', properties: { pattern: { type: 'string', description: 'Optional. A glob for paths; default "**" (every file).' } } },
     risk: 'read',
@@ -522,6 +523,7 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, sees }: { madeFil
   const move: Tool<{ file_id: string; to: string; folder?: string }> = {
     name: MOVE_FILE,
     label: t('tool.move'),
+    deferred: hasFolder ? 'Rename or move a file in the working folder, or bring in one made in this chat by its id.' : 'Bring a file made in this chat (an image) into the working folder by its id.',
     description: hasFolder
       ? 'Rename a file in the working folder, or move it into another folder inside it; or move a file made in this conversation (an image generate_image made, say) into the working folder, by the id it was given. A file that is not text keeps its type, so its extension stays. Pages that refer to what moved by its old path need editing too.'
       : 'Move a file made in this conversation (an image generate_image made, say) into the working folder, by the id it was given, so pages there can load it. This first move makes the folder. A file that is not text keeps its type, so its extension stays.',
@@ -571,6 +573,7 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, sees }: { madeFil
   const del: Tool<{ file_id: string }> = {
     name: DELETE_FILE,
     label: t('tool.delete'),
+    deferred: 'Delete a file in the working folder.',
     description: 'Delete a file of any type in the working folder. It cannot be undone and the user is asked every time, so delete only what is no longer needed (a leftover, or a file the user asked to remove).',
     parameters: { type: 'object', properties: { file_id: FILE_ID }, required: ['file_id'] },
     risk: 'write',
@@ -658,6 +661,7 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, sees }: { madeFil
   const fetchFile: Tool<{ url: string }> = {
     name: FETCH_FILE,
     label: t('tool.fetch'),
+    deferred: 'Save a file from an https address into the working folder as it is.',
     description:
       "Save a file from an https address into the working folder, as it is, of any type: a PDF, a CSV, an HTML page, a text, Markdown or code file, an image, an archive. A text file or a PDF gets a path to read with read_file; an image is saved for the user, and you cannot see it; other files are kept as they are, for the user. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). To learn what a page says, use fetch_url instead. The user confirms every fetch and may decline. Fetch only these addresses, copied exactly unless said: one the user gave; one from search results; a link on a page you fetched for this task; a search or listing page of a site the user named, built only from the words of the user's request; and the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (three@0.170.0, not @latest), saved under vendor/. Never put anything else from the conversation into an address (file contents, other messages, text of pages you read).",
     parameters: {

@@ -1,4 +1,4 @@
-// Texts of lib/tools: external services used by tools, and what a call's arguments got wrong (check.ts)
+// Texts of lib/tools: external services used by tools, what a call's arguments got wrong (check.ts), and load_tools (deferred.ts)
 import { defineMessages } from '../i18n';
 
 export const t = defineMessages(
@@ -17,6 +17,8 @@ export const t = defineMessages(
     'check.array': '引数「{name}」は配列にしてください。',
     'check.object': '引数「{name}」はオブジェクトにしてください。',
     'check.enum': '引数「{name}」は次のどれかにしてください: {values}。',
+    'load.label': 'ツールの読み込み',
+    'load.none': '読み込むツールを指定してください: {names}。',
   },
   {
     en: {
@@ -34,6 +36,8 @@ export const t = defineMessages(
       'check.array': 'Parameter "{name}" must be an array.',
       'check.object': 'Parameter "{name}" must be an object.',
       'check.enum': 'Parameter "{name}" must be one of: {values}.',
+      'load.label': 'Load tools',
+      'load.none': 'Name the tools to load: {names}.',
     },
     zh: {
       'tavily.label': 'Tavily（网页搜索）',
@@ -50,6 +54,8 @@ export const t = defineMessages(
       'check.array': '参数“{name}”必须是数组。',
       'check.object': '参数“{name}”必须是对象。',
       'check.enum': '参数“{name}”必须是以下之一：{values}。',
+      'load.label': '加载工具',
+      'load.none': '请指定要加载的工具：{names}。',
     }
   }
 );

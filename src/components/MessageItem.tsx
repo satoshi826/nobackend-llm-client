@@ -23,6 +23,7 @@ import { Button, Chevron, Collapse, Dots, Icon, IconButton, Shimmer, Spinner, Te
 import { t } from './messages';
 import { formatNumber, formatUsd } from '../lib/i18n';
 import { estimateCost } from '../lib/usage';
+import { LOAD_TOOLS } from '../lib/tools/deferred';
 
 function textOf(m: MessageRecord): string {
   return m.parts.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('');
@@ -266,7 +267,8 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
       {m.parts.map((p, i) => {
         if (p.type === 'reasoning') return <Reasoning key={i} part={p} streaming={streaming} />;
         if (p.type === 'text') return <Markdown key={i} text={p.text} streaming={streaming && p.state === 'streaming'} citations={sources.map((s) => s.url)} />;
-        if (p.type === 'tool') return <ToolCallCard key={i} p={p} live={streaming} owner={{ conversationId: m.conversationId, messageId: m.id }} />;
+        // Loading deferred tools is the model's own bookkeeping: the user sees the tools it then calls
+        if (p.type === 'tool') return p.name === LOAD_TOOLS ? null : <ToolCallCard key={i} p={p} live={streaming} owner={{ conversationId: m.conversationId, messageId: m.id }} />;
         if (p.type === 'server-tool') return <ServerToolLine key={i} p={p} />;
         return null;
       })}

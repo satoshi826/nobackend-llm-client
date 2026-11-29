@@ -2,7 +2,8 @@
 // generation.ts, so the generation loop does not need to know about images, files, web search or skills.
 import type { Conversation, MessageRecord } from '../lib/db/schema';
 import type { ModelInfo } from '../lib/providers/types';
-import type { Permission, Tool } from '../lib/tools/types';
+import { toDefinition, type Permission, type Tool } from '../lib/tools/types';
+import { deferredLine } from '../lib/tools/deferred';
 import { estimateTokens } from '../lib/chat/context';
 import { chatOptionsOf, toolOn } from './chat-options';
 import { settings } from './settings';
@@ -97,7 +98,7 @@ export function contributedBuiltinWebSearch(ctx: ToolProviderContext): 'off' | '
   return 'off';
 }
 
-/** A group of tools a chat can turn on and off, with what each costs to send (a rough token count) */
+/** A group of tools a chat can turn on and off, with what each costs to send with every request (a rough token count) */
 export interface ToolGroup {
   id: string;
   label: string;
@@ -118,7 +119,8 @@ export function toolGroups(ctx: ToolProviderContext): ToolGroup[] {
       tools: [
         ...(tools ? (p.tools?.(ctx) ?? []) : [])
           .filter((t) => permissionOf(t) !== 'deny')
-          .map((t) => ({ name: t.name, label: t.label, tokens: estimateTokens(JSON.stringify({ name: t.name, description: t.description, parameters: t.parameters })) })),
+          // A deferred tool costs its line in load_tools until it is loaded
+          .map((t) => ({ name: t.name, label: t.label, tokens: estimateTokens(t.deferred ? deferredLine(t) : JSON.stringify(toDefinition(t))) })),
         ...(p.switches?.(ctx) ?? []).map((x) => ({ ...x, tokens: 0 }))
       ]
     }))

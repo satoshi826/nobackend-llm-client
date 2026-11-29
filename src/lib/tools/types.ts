@@ -47,6 +47,11 @@ export interface Tool<I = any> {
    * fetch page): the app does not ask again, but "deny" in the settings still blocks it
    */
   confirmsItself?: boolean;
+  /**
+   * For a tool a conversation seldom needs: what it does in one line, sent in place of its definition until the model
+   * loads it with load_tools or calls it (deferred.ts)
+   */
+  deferred?: string;
   /** Summary shown on the approval card (e.g. the search query) */
   summarize(input: I): string;
   /** Repair and validate broken arguments. Throws if there is a problem */

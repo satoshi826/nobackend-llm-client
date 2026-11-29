@@ -1332,6 +1332,30 @@ const branches: Flow = {
   }
 };
 
+const deferredTools: Flow = {
+  name: 'deferred-tools',
+  label: 'a model is sent move_file only as a name in load_tools → it loads it and renames a file with it, with no card for the load → it calls delete_file without loading it, and once the user approves the file is deleted and the tool is sent in full from then on',
+  async run({ page, url }) {
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, 'レポートにまとめて');
+    await page.getByText('research-report/調査レポート.md').first().waitFor();
+    await settled(page);
+    // The mock loads move_file, renames with it, then answers with the tools it was sent for that last step
+    await send(page, '名前を変えて');
+    const renamed = page.locator('[data-message-id]').last();
+    await renamed.getByText(/^名前を変えました \(.*\bmove_file\b.*\): Moved "調査レポート\.md" to "report\.md"\.$/).waitFor();
+    await settled(page);
+    await renamed.getByText('Move file', { exact: true }).waitFor();
+    if (await renamed.getByText(/^(load_tools|Load tools)$/).count()) throw new Error('Loading tools is shown as a tool card');
+    // delete_file without loading: it runs once approved (a delete is asked every time), and is sent in full after that
+    await send(page, '消して');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await page.locator('[data-message-id]').last().getByText(/^消しました \(.*\bdelete_file\b.*\): Deleted "report\.md"\.$/).waitFor();
+    await settled(page);
+  }
+};
+
 /** At a phone's width the sidebar is a drawer, opened by the header's Menu button, which every screen has */
 const phone: Flow = {
   name: 'phone',
@@ -1354,4 +1378,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, sidebar, branches, stepLimit];
+export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, sidebar, branches, stepLimit, deferredTools];

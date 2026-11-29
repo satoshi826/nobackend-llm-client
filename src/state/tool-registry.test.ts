@@ -5,6 +5,8 @@ import { setChatOptions, moveChatOptions, chatOptionsOf } from './chat-options';
 import type { Tool } from '../lib/tools/types';
 import type { Conversation, MessageRecord } from '../lib/db/schema';
 import type { ModelInfo } from '../lib/providers/types';
+import { estimateTokens } from '../lib/chat/context';
+import { LOAD_TOOLS, stepTools } from '../lib/tools/deferred';
 
 const conv = { systemPrompt: 'Be brief.' } as Conversation;
 const model = (capabilities: ModelInfo['capabilities']) => ({ capabilities }) as ModelInfo;
@@ -90,5 +92,27 @@ describe('a chat’s tool options', () => {
     moveChatOptions('draft-x', 'c2');
     expect(chatOptionsOf('c2').maxTokens).toBe(2000);
     expect(chatOptionsOf('draft-x').maxTokens).toBeNull();
+  });
+});
+
+describe('deferred tools in a chat', () => {
+  const tool = (name: string, deferred?: string) => ({ name, label: name, description: `does ${name} `.repeat(40), parameters: { type: 'object' }, risk: 'read', deferred }) as unknown as Tool;
+  beforeAll(() => registerToolProvider({ id: 'test-d', label: () => 'D', tools: () => [tool('d0'), tool('d1', 'Does d1.'), tool('d2', 'Does d2.')] }));
+  const ctx = { conv: { ...conv, id: 'cd' } as Conversation, messageId: 'm', model: model({ tools: true }), history: [] };
+
+  it('costs its line until loaded, and one set to “Don’t use” is neither listed nor loadable', () => {
+    const [d0, d1] = toolGroups(ctx).find((g) => g.id === 'test-d')!.tools;
+    expect(d1.tokens).toBe(estimateTokens('- d1: Does d1.'));
+    expect(d0.tokens).toBeGreaterThan(d1.tokens * 10);
+    settings.value = { ...settings.value, toolPermissions: { ...settings.value.toolPermissions, d2: 'deny' } };
+    try {
+      const { sent, callable } = stepTools(contributedTools(ctx), new Set());
+      const load = sent.find((x) => x.name === LOAD_TOOLS)!;
+      expect(load.description).toContain('- d1: Does d1.');
+      expect(load.description).not.toContain('d2');
+      expect(callable.map((x) => x.name)).not.toContain('d2');
+    } finally {
+      settings.value = { ...settings.value, toolPermissions: DEFAULT_SETTINGS.toolPermissions };
+    }
   });
 });

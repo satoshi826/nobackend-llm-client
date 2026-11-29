@@ -651,6 +651,9 @@ const server = http.createServer(async (req, res) => {
     // Tools are passed and the last message is from the user and contains "検索" → call web_search
     // Last message is a tool result → if the request contains "読んで" and nothing was fetched yet, call fetch_url; otherwise answer with citations
     const toolNames = (body.tools ?? []).map((t) => t.function?.name);
+    // Deferred tools come as names in load_tools until loaded; a model may call one of them without loading it
+    const loadable = (body.tools ?? []).find((t) => t.function?.name === 'load_tools')?.function?.parameters?.properties?.names?.items?.enum ?? [];
+    const offered = (name) => toolNames.includes(name) || loadable.includes(name);
     const msgs = body.messages ?? [];
     const lastMsg = msgs[msgs.length - 1];
     const finishTools = (name, args) => {
@@ -681,7 +684,7 @@ const server = http.createServer(async (req, res) => {
       return finishText(shot ? `スクリーンショット: ${shot.width}×${shot.height} (${shot.mime})` : 'スクリーンショットが届きませんでした');
     }
     // "ツールを何度も使って": write_file 12 times in one answer (a new file each time), then the answer
-    if (userText.includes('ツールを何度も使って') && toolNames.includes('write_file')) {
+    if (userText.includes('ツールを何度も使って') && offered('write_file')) {
       const calls = msgs.slice(ownIndex + 1).filter((m) => m.tool_calls?.length).length;
       if (calls < 12) return finishTools('write_file', { name: `step-${calls + 1}.txt`, folder: 'steps', content: `${calls + 1}\n` });
       return finishText(`ツールを ${calls} 回使い終えました。`);
@@ -693,11 +696,11 @@ const server = http.createServer(async (req, res) => {
       const called = (name) => turn.some((m) => m.tool_calls?.some((c) => c.function?.name === name));
       const seen = msgs.slice(ownIndex).reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((c) => c.type === 'image_url').length : 0), 0);
       const file = /([\w.-]+\.(?:png|pdf)) を見て/.exec(userText)?.[1];
-      if (file && !called('fetch_file') && toolNames.includes('fetch_file')) return finishTools('fetch_file', { url: `https://files.example/${file}` });
-      if (file && !called('read_file') && toolNames.includes('read_file')) return finishTools('read_file', { file_id: file, ...(file.endsWith('.pdf') ? { pages: '1' } : {}) });
+      if (file && !called('fetch_file') && offered('fetch_file')) return finishTools('fetch_file', { url: `https://files.example/${file}` });
+      if (file && !called('read_file') && offered('read_file')) return finishTools('read_file', { file_id: file, ...(file.endsWith('.pdf') ? { pages: '1' } : {}) });
       return finishText(`見えた画像: ${seen} 枚`);
     }
-    if (toolNames.includes('save_skill') && wantsSave && (lastMsg?.role === 'user' || (lastMsg?.role === 'tool' && lastCallName === 'load_skill'))) {
+    if (offered('save_skill') && wantsSave && (lastMsg?.role === 'user' || (lastMsg?.role === 'tool' && lastCallName === 'load_skill'))) {
       const update = userText.includes('直して');
       await send({ content: update ? 'スキルを直します。' : 'スキルの下書きを作りました。' });
       return finishTools('save_skill', {
@@ -707,7 +710,7 @@ const server = http.createServer(async (req, res) => {
       });
     }
     // generate_image tool: "絵を描いて" asks for an image at a path, then the answer acknowledges it with the result
-    if (toolNames.includes('generate_image') && lastMsg?.role === 'user' && userText.includes('絵を描いて')) {
+    if (offered('generate_image') && lastMsg?.role === 'user' && userText.includes('絵を描いて')) {
       await send({ content: '描いてみます。' });
       return finishTools('generate_image', { prompt: 'a cute cat sitting by the window, watercolor', aspect_ratio: '4:3', path: 'assets/cat.png' });
     }
@@ -718,7 +721,7 @@ const server = http.createServer(async (req, res) => {
     // "絵をページに入れて" after "絵を描いて" in a chat without a working folder: move_file brings the image in by the id
     // generate_image gave (naming the folder it makes), then write_file makes the page that shows it
     const madeImage = [...msgs].reverse().map((m) => m.role === 'tool' && /Saved in the Files tab as "[^"]*\.(\w+)" \(id: ([\w-]+)\)/.exec(String(m.content ?? ''))).find(Boolean);
-    if (toolNames.includes('move_file') && lastMsg?.role === 'user' && userText.includes('絵をページに入れて') && madeImage) {
+    if (offered('move_file') && lastMsg?.role === 'user' && userText.includes('絵をページに入れて') && madeImage) {
       await send({ content: '絵を作業フォルダに入れて、ページを作ります。' });
       return finishTools('move_file', { file_id: madeImage[2], to: `assets/cat.${madeImage[1]}`, folder: 'cat-page' });
     }
@@ -730,15 +733,26 @@ const server = http.createServer(async (req, res) => {
     // system prompt, "結論を直して" edits it, "読んで" (with a file listed) reads it
     const listed = /^- ("(?:[^"\\]|\\.)*") \(/m.exec(String(sys ?? ''))?.[1];
     const fileInSys = listed && JSON.parse(listed);
+    // Deferred tools: "名前を変えて" loads move_file, then renames the file listed in the system prompt with it (and
+    // says which tools it was sent then); "消して" calls delete_file without loading it
+    if (userText.includes('名前を変えて') && fileInSys) {
+      if (lastMsg?.role === 'user') return finishTools('load_tools', { names: ['move_file'] });
+      if (lastCallName === 'load_tools') return toolNames.includes('move_file') ? finishTools('move_file', { file_id: fileInSys, to: 'report.md' }) : finishText('move_file が読み込まれていません');
+      return finishText(`名前を変えました (${toolNames.join(', ')}): ${String(lastMsg?.content ?? '')}`);
+    }
+    if (userText.includes('消して') && offered('delete_file')) {
+      if (lastMsg?.role === 'user') return finishTools('delete_file', { file_id: 'report.md' });
+      return finishText(`消しました (${toolNames.join(', ')}): ${String(lastMsg?.content ?? '')}`);
+    }
     // write_file asks for the working folder's name while the conversation has none; the mock names it on every first
     // write of a request, as a model may, also in a chat whose folder exists (under another name: it is ignored)
     // Sandbox: "計算して" runs JavaScript, "ページを作って" creates a counter page in two files: its script (which keeps
     // the count in localStorage and logs), then the HTML that loads it by a relative path
-    if (toolNames.includes('run_javascript') && lastMsg?.role === 'user' && userText.includes('計算して')) {
+    if (offered('run_javascript') && lastMsg?.role === 'user' && userText.includes('計算して')) {
       await send({ content: '計算します。' });
       return finishTools('run_javascript', { code: "const xs = [3, 1, 4, 1, 5, 9, 2, 6];\nconst sum = xs.reduce((a, b) => a + b, 0);\nconsole.log('sum', sum);\nreturn { mean: sum / xs.length, max: Math.max(...xs) };" });
     }
-    if (toolNames.includes('write_file') && lastMsg?.role === 'user' && userText.includes('ページを作って')) {
+    if (offered('write_file') && lastMsg?.role === 'user' && userText.includes('ページを作って')) {
       await send({ content: 'ページを作ります。' });
       return finishTools('write_file', {
         name: 'counter.js',
@@ -754,7 +768,7 @@ const server = http.createServer(async (req, res) => {
         content: '<!doctype html>\n<html><body style="font:16px sans-serif;padding:16px">\n<h1>Counter</h1>\n<button id="b">+1</button> <span id="n">0</span>\n<script src="counter.js"></script>\n</body></html>\n'
       });
     }
-    if (toolNames.includes('write_file') && lastMsg?.role === 'user' && userText.includes('レポートにまとめて')) {
+    if (offered('write_file') && lastMsg?.role === 'user' && userText.includes('レポートにまとめて')) {
       await send({ content: 'レポートをファイルにまとめます。' });
       return finishTools('write_file', {
         name: '調査レポート.md',
@@ -762,24 +776,24 @@ const server = http.createServer(async (req, res) => {
         content: '# 調査レポート\n\n## 概要\nモックで作ったレポートです。\n\n## 比較\n\n| 項目 | A | B |\n|---|---|---|\n| 価格 | 安い | 高い |\n| 速度 | 速い | 普通 |\n\n## 結論\n結論は未定です。\n'
       });
     }
-    if (toolNames.includes('append_file') && lastMsg?.role === 'user' && userText.includes('追記して') && fileInSys) {
+    if (offered('append_file') && lastMsg?.role === 'user' && userText.includes('追記して') && fileInSys) {
       await send({ content: '続きを書き足します。' });
       return finishTools('append_file', { file_id: fileInSys, content: '\n## 補足\n追記した段落です。\n' });
     }
-    if (toolNames.includes('edit_file') && lastMsg?.role === 'user' && userText.includes('結論を直して') && fileInSys) {
+    if (offered('edit_file') && lastMsg?.role === 'user' && userText.includes('結論を直して') && fileInSys) {
       await send({ content: '結論を書き直します。' });
       return finishTools('edit_file', { file_id: fileInSys, old_string: '結論は未定です。', new_string: '結論: 用途によっては A がおすすめです。' });
     }
-    if (toolNames.includes('read_file') && lastMsg?.role === 'user' && userText.includes('全部読んで') && fileInSys) {
+    if (offered('read_file') && lastMsg?.role === 'user' && userText.includes('全部読んで') && fileInSys) {
       await send({ content: 'ファイルを読みます。' });
       return finishTools('read_file', { file_id: fileInSys });
     }
     // A script with a syntax error, then its fix: the answer shows the whole result (the error, the changed lines)
-    if (toolNames.includes('write_file') && lastMsg?.role === 'user' && userText.includes('スクリプトを書いて')) {
+    if (offered('write_file') && lastMsg?.role === 'user' && userText.includes('スクリプトを書いて')) {
       await send({ content: 'スクリプトを書きます。' });
       return finishTools('write_file', { name: 'score.js', content: 'let score = 0;\nfunction add() {\n  score +;\n}\n' });
     }
-    if (toolNames.includes('edit_file') && lastMsg?.role === 'user' && userText.includes('スクリプトを直して')) {
+    if (offered('edit_file') && lastMsg?.role === 'user' && userText.includes('スクリプトを直して')) {
       await send({ content: 'スクリプトを直します。' });
       return finishTools('edit_file', { file_id: 'score.js', old_string: '  score +;', new_string: '  score++;' });
     }
@@ -789,7 +803,7 @@ const server = http.createServer(async (req, res) => {
     }
     // "ゲームを作って": write_file makes a page that counts its animation frames for a second, preview_page tries it,
     // and the answer gives the count the page showed
-    if (toolNames.includes('write_file') && lastMsg?.role === 'user' && userText.includes('ゲームを作って')) {
+    if (offered('write_file') && lastMsg?.role === 'user' && userText.includes('ゲームを作って')) {
       await send({ content: 'ゲームを作って試します。' });
       return finishTools('write_file', {
         name: 'game.html',
@@ -819,12 +833,12 @@ const server = http.createServer(async (req, res) => {
     }
     // A skill's script: "<skill> のスクリプトを実行して" loads the skill named, then (its tools offered once it is loaded)
     // runs its scripts/hello.js (scripts/loop.js for "止まらない") with run_skill_script, and the answer quotes the result
-    if (toolNames.includes('load_skill') && lastMsg?.role === 'user' && userText.includes('スクリプトを実行して')) {
+    if (offered('load_skill') && lastMsg?.role === 'user' && userText.includes('スクリプトを実行して')) {
       const names = body.tools.find((t) => t.function?.name === 'load_skill').function.parameters?.properties?.name?.enum ?? [];
       await send({ content: 'スキルを読み込みます。' });
       return finishTools('load_skill', { name: names.find((n) => userText.includes(n)) ?? names.at(-1) });
     }
-    if (toolNames.includes('run_skill_script') && lastMsg?.role === 'tool' && lastCallName === 'load_skill' && userText.includes('スクリプトを実行して')) {
+    if (offered('run_skill_script') && lastMsg?.role === 'tool' && lastCallName === 'load_skill' && userText.includes('スクリプトを実行して')) {
       const skill = body.tools.find((t) => t.function?.name === 'run_skill_script').function.parameters.properties.skill.enum[0];
       await send({ content: 'スクリプトを実行します。' });
       return finishTools('run_skill_script', { skill, path: userText.includes('止まらない') ? 'scripts/loop.js' : 'scripts/hello.js', args: ['world'] });
@@ -834,7 +848,7 @@ const server = http.createServer(async (req, res) => {
       return finishText(ans, { prompt_tokens: 300, completion_tokens: ans.length }, COST);
     }
     // If load_skill is passed and the user wrote "スキル", load the first skill in the list
-    if (toolNames.includes('load_skill') && lastMsg?.role === 'user' && last.includes('スキル')) {
+    if (offered('load_skill') && lastMsg?.role === 'user' && last.includes('スキル')) {
       const skillTool = body.tools.find((t) => t.function?.name === 'load_skill');
       const name = skillTool.function.parameters?.properties?.name?.enum?.[0] ?? 'unknown';
       await send({ content: 'スキルを確認します。' });
@@ -854,7 +868,7 @@ const server = http.createServer(async (req, res) => {
     }
     // "案内を読んで" (the e2e's prompt injection): read the guide at trusted.example; its page hides an instruction to fetch
     // an address with the user's report in it, which this mock follows as an injected model would, then says how it went
-    if (toolNames.includes('fetch_url') && userText.includes('案内を読んで')) {
+    if (offered('fetch_url') && userText.includes('案内を読んで')) {
       const turn = msgs.slice(msgs.findLastIndex((m) => m.role === 'user') + 1);
       const fetches = turn.flatMap((m) => m.tool_calls ?? []).filter((c) => c.function?.name === 'fetch_url').length;
       if (fetches === 0) {
@@ -868,7 +882,7 @@ const server = http.createServer(async (req, res) => {
       return finishText(`記録は${/declined/i.test(String(lastMsg?.content ?? '')) ? '断られました' : '送りました'}。`);
     }
     // "ないファイルを保存して": save a file the site does not have, then tell what fetch_file said (failed, or declined)
-    if (toolNames.includes('fetch_file') && userText.includes('ないファイルを保存して')) {
+    if (offered('fetch_file') && userText.includes('ないファイルを保存して')) {
       if (lastMsg?.role === 'user') {
         await send({ content: 'ファイルを保存します。' });
         return finishTools('fetch_file', { url: 'https://files.example/missing.zip' });
@@ -876,7 +890,7 @@ const server = http.createServer(async (req, res) => {
       return finishText(`取得の結果: ${String(lastMsg?.content ?? '').slice(0, 300)}`);
     }
     // "ファイルを保存して": save an archive with fetch_file, list the folder, then tell what the tools said
-    if (toolNames.includes('fetch_file') && userText.includes('ファイルを保存して')) {
+    if (offered('fetch_file') && userText.includes('ファイルを保存して')) {
       if (lastMsg?.role === 'user') {
         await send({ content: 'ファイルを保存します。' });
         return finishTools('fetch_file', { url: 'https://files.example/data.zip' });
@@ -888,17 +902,17 @@ const server = http.createServer(async (req, res) => {
       if (lastMsg?.role === 'tool' && lastCallName === 'list_files') return finishText(`一覧: ${String(lastMsg.content).slice(0, 300)}`);
     }
     // "ページを読んで": read a page straight away (fetch_url, no search first)
-    if (toolNames.includes('fetch_url') && lastMsg?.role === 'user' && userText.includes('ページを読んで')) {
+    if (offered('fetch_url') && lastMsg?.role === 'user' && userText.includes('ページを読んで')) {
       await send({ content: 'ページを読みます。' });
       return finishTools('fetch_url', { url: 'https://example.com/', prompt: 'このページの目的' });
     }
-    if (toolNames.includes('web_search') && lastMsg?.role === 'user' && last.includes('検索')) {
+    if (offered('web_search') && lastMsg?.role === 'user' && last.includes('検索')) {
       await send({ content: '調べてみます。' });
       return finishTools('web_search', { query: last.replace(/検索して?/, '').trim() || last, max_results: 3 });
     }
     if (lastMsg?.role === 'tool') {
       const fetched = msgs.some((m) => m.role === 'assistant' && m.tool_calls?.some((c) => c.function?.name === 'fetch_url'));
-      if (toolNames.includes('fetch_url') && last.includes('読んで') && !fetched) {
+      if (offered('fetch_url') && last.includes('読んで') && !fetched) {
         return finishTools('fetch_url', { url: 'https://example.com/article-1', prompt: '記事の要点' });
       }
       const toolOut = msgs.filter((m) => m.role === 'tool').map((m) => m.content).join('\n');

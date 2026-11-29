@@ -21,6 +21,7 @@ const HANDOVER_MS = 400;
 export function FilesHeader({ title, searchIn, onSearch, children }: { title: ComponentChildren; searchIn: string | null; onSearch?: () => void; children?: ComponentChildren }) {
   // It stays open while it holds a query
   const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -52,7 +53,7 @@ export function FilesHeader({ title, searchIn, onSearch, children }: { title: Co
         <div class="hidden w-44 shrink-0 sm:block lg:w-56">
           <SearchField class="w-full" placeholder={hint} label={t('filer.searchLabel')} value={filerQuery.value} onInput={input} />
         </div>
-        <IconButton class="shrink-0 sm:hidden" label={t('filer.searchLabel')} onClick={() => setOpen(true)}>
+        <IconButton ref={opener} class="shrink-0 sm:hidden" label={t('filer.searchLabel')} onClick={() => setOpen(true)}>
           <Icon name="search" class="size-5" />
         </IconButton>
         {(open || !!filerQuery.value) && (
@@ -63,6 +64,8 @@ export function FilesHeader({ title, searchIn, onSearch, children }: { title: Co
               onClick={() => {
                 filerQuery.value = '';
                 setOpen(false);
+                // The keyboard goes back to the search button (under the field, which goes away)
+                opener.current?.focus();
               }}
             >
               <Icon name="x" class="size-5" />

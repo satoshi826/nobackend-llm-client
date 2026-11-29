@@ -1,11 +1,12 @@
 // Settings > Skills: list, create, edit (with the skill's files), import (zip, folder, SKILL.md) after a review, export
+import type { RefObject } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { memo } from 'preact/compat';
 import { showToast } from '../../../state/ui';
 import type { Skill } from '../../../lib/db/schema';
 import { DESCRIPTION_MAX, NAME_MAX, type SkillDraft } from '../../../lib/skills/skill';
 import { askConfirm } from '../../../components/ConfirmDialog';
-import { Button, Chevron, Collapse, EmptyState, Icon, IconButton, MoreMark, ScrollArea, TextArea, TextField, Checkbox, cx, useBatches } from '../../../components/ui';
+import { Button, Chevron, Collapse, EmptyState, Icon, IconButton, MoreMark, ScrollArea, TextArea, TextField, Checkbox, cx, useBatches, useInPlace } from '../../../components/ui';
 import { skillSettings, builtinSkills, downloadSkill, removeSkill, saveImported, saveSkill, setBuiltinEnabled, setModelInvocable, skills } from '../state';
 import { listSkillFiles } from '../../../lib/db/skills';
 import { readSkillSources, type ImportSource, type SkillPackage } from '../../../lib/skills/package';
@@ -19,14 +20,12 @@ const EMPTY: SkillDraft = { name: '', description: '', body: '', modelInvocable:
 const BATCH = 40;
 const NO_AREA = { current: null };
 
-function SkillEditor({ skill, onDone }: { skill?: Skill; onDone(): void }) {
+/** Opened in place of the button that opened it (useInPlace's area: it takes the focus and comes into view) */
+function SkillEditor({ skill, area, onDone }: { skill?: Skill; area: RefObject<HTMLDivElement | null>; onDone(): void }) {
   const [d, setD] = useState<SkillDraft>(skill ? { name: skill.name, description: skill.description, body: skill.body, modelInvocable: skill.modelInvocable } : EMPTY);
   // Its files, once read (a new skill has none)
   const [files, setFiles] = useState<DraftFile[] | null>(skill ? null : []);
   const [error, setError] = useState('');
-  const box = useRef<HTMLDivElement>(null);
-  // Opened from the button at the top, the form may be below the screen (on a phone it always is): bring it into view
-  useEffect(() => box.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), []);
   const id = skill?.id;
   useEffect(() => {
     if (id) void listSkillFiles(id).then(setFiles);
@@ -42,7 +41,7 @@ function SkillEditor({ skill, onDone }: { skill?: Skill; onDone(): void }) {
     }
   };
   return (
-    <div ref={box} class="scroll-mt-2 space-y-3 rounded-lg border border-line p-3" role="group" aria-label={skill ? t('tab.editGroup') : t('tab.newSkill')}>
+    <div ref={area} tabIndex={-1} class="scroll-mt-2 space-y-3 rounded-lg border border-line p-3 outline-none" role="group" aria-label={skill ? t('tab.editGroup') : t('tab.newSkill')}>
       <label class="block text-sm">
         {t('name')}
         <TextField
@@ -137,7 +136,16 @@ function BuiltinRow({ s }: { s: Skill }) {
 }
 
 /** One of the user's skills; drawn again only when it changes (not when more of the list is drawn) */
-const SkillRow = memo(function SkillRow({ s, onEdit }: { s: Skill; onEdit(id: string): void }) {
+const SkillRow = memo(function SkillRow({ s }: { s: Skill }) {
+  // Edited in place of the row; the keyboard comes back to its Edit button
+  const edit = useInPlace<HTMLButtonElement>();
+  if (edit.open) {
+    return (
+      <li>
+        <SkillEditor skill={s} area={edit.area} onDone={() => edit.close(true)} />
+      </li>
+    );
+  }
   return (
     <li class="rounded-lg border border-line p-3">
       <div class="flex items-start gap-2">
@@ -157,7 +165,7 @@ const SkillRow = memo(function SkillRow({ s, onEdit }: { s: Skill; onEdit(id: st
           </Checkbox>
         </div>
         <div class="flex shrink-0 items-center">
-          <IconButton label={t('tab.editAria', { name: s.name })} title={t('edit')} onClick={() => onEdit(s.id)}>
+          <IconButton ref={edit.control} label={t('tab.editAria', { name: s.name })} title={t('edit')} onClick={edit.show}>
             <Icon name="edit" class="size-4" />
           </IconButton>
           <IconButton label={t('tab.exportAria', { name: s.name })} title={t('tab.export')} onClick={() => void downloadSkill(s)}>
@@ -183,7 +191,8 @@ const SkillRow = memo(function SkillRow({ s, onEdit }: { s: Skill; onEdit(id: st
 
 export function SkillsTab() {
   const list = skills.value;
-  const [editing, setEditing] = useState<string | null>(null); // 'new' | skill id
+  // A new skill is written in a form opened under the list's heading; the keyboard comes back to its button
+  const add = useInPlace<HTMLButtonElement>();
   const file = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
   const [about, setAbout] = useState(false);
@@ -233,7 +242,7 @@ export function SkillsTab() {
         {t('tab.warning')}
       </p>
       <div class="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={() => setEditing('new')} disabled={editing === 'new'}>
+        <Button ref={add.control} variant="outline" onClick={add.show} disabled={add.open}>
           <Icon name="plus" class="size-4" />
           {t('tab.newSkill')}
         </Button>
@@ -259,20 +268,14 @@ export function SkillsTab() {
         </ul>
       </section>
       <h4 class="text-xs font-semibold text-muted">{t('tab.yours')}</h4>
-      {editing === 'new' && <SkillEditor onDone={() => setEditing(null)} />}
-      {list.length === 0 && editing !== 'new' ? (
+      {add.open && <SkillEditor area={add.area} onDone={() => add.close(true)} />}
+      {list.length === 0 && !add.open ? (
         <EmptyState icon="book">{t('none')}</EmptyState>
       ) : (
         <ul class="space-y-2">
-          {list.slice(0, batches.limit).map((s) =>
-            editing === s.id ? (
-              <li key={s.id}>
-                <SkillEditor skill={s} onDone={() => setEditing(null)} />
-              </li>
-            ) : (
-              <SkillRow key={s.id} s={s} onEdit={setEditing} />
-            )
-          )}
+          {list.slice(0, batches.limit).map((s) => (
+            <SkillRow key={s.id} s={s} />
+          ))}
         </ul>
       )}
       <MoreMark batches={batches} />

@@ -9,7 +9,7 @@ import { vaultIsolated, VAULT_ORIGIN } from '../../lib/vault/client';
 import { getPreset } from '../../lib/providers/registry';
 import { accountById } from '../../lib/keys/accounts';
 import { KeyPanel, VaultSecurityPanel } from '../KeyPanel';
-import { Badge, Button, Icon, Select, cx } from '../ui';
+import { Badge, Button, Icon, Select, cx, useInPlace } from '../ui';
 import { Group, Row, Switch, ToggleRow } from '../settings-ui';
 import { AccountRow } from './AccountRow';
 import { AddConnection } from '../AddConnection';
@@ -45,7 +45,8 @@ function ConnectionDetails({ id }: { id: string }) {
 export function ConnectionsTab() {
   const list = connections.value;
   const [open, setOpen] = useState<string>(() => (list.some((p) => p.id === currentConv.value.providerId) ? currentConv.value.providerId : (list[0]?.id ?? '')));
-  const [adding, setAdding] = useState(false);
+  // Adding opens in place of its button; the keyboard comes back to it
+  const add = useInPlace<HTMLButtonElement>();
   const enabled = new Set(enabledProviders.value.map((p) => p.id));
   return (
     <div class="space-y-8">
@@ -75,19 +76,19 @@ export function ConnectionsTab() {
             </AccountRow>
           );
         })}
-        {list.length === 0 && !adding && <Row hint={t('conn.none')} />}
-        {adding ? (
+        {list.length === 0 && !add.open && <Row hint={t('conn.none')} />}
+        {add.open ? (
           <Row
             below={
-              <div class="space-y-3">
+              <div ref={add.area} tabIndex={-1} role="group" aria-label={t('conn.add')} class="space-y-3 outline-none">
                 <AddConnection
                   compact
                   onAdded={(id) => {
-                    setAdding(false);
+                    add.close(true);
                     setOpen(id);
                   }}
                 />
-                <Button variant="outline" class="text-xs" onClick={() => setAdding(false)}>
+                <Button variant="outline" class="text-xs" onClick={() => add.close(true)}>
                   {t('conn.cancelAdd')}
                 </Button>
               </div>
@@ -97,7 +98,7 @@ export function ConnectionsTab() {
           list.length < providers.value.length && (
             <Row
               below={
-                <Button variant="outline" class="w-full justify-start" onClick={() => setAdding(true)}>
+                <Button ref={add.control} variant="outline" class="w-full justify-start" onClick={add.show}>
                   <Icon name="plus" />
                   {t('conn.add')}
                 </Button>

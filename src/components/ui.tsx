@@ -2,6 +2,7 @@ import type { ComponentChildren, ButtonHTMLAttributes, InputHTMLAttributes, RefO
 import { createContext } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useDialog } from './dialog';
+import { touchDevice } from './device';
 import { t } from './messages';
 
 export function cx(...xs: (string | false | null | undefined)[]): string {
@@ -610,25 +611,35 @@ export function TextField({ compact, class: className, autoFocus, ...rest }: Inp
 }
 
 /**
- * A field shown in place of a control while it is open (a name renamed in place, a text edited in place of its view).
- * close(true), for Enter, Esc and the field's own buttons, puts focus back on the control (`control`): the field took
- * it away with it
+ * What is shown in place of a control while it is open (a name renamed in place, a text edited in place of its view, a
+ * form in place of its button), with the focus going in and coming back. `area`, put on a form that opens, gives it the
+ * focus as it opens and brings it into view: its first field, or the form itself (tabIndex -1) when it has none or on a
+ * touch device (a field would bring up the on-screen keyboard); a single field focuses itself instead (autoFocus).
+ * close(true), for Enter, Esc and the buttons of what opened, puts focus back on the control (`control`): what opened
+ * took it away with it
  */
 export function useInPlace<T extends HTMLElement>() {
   const [open, setOpen] = useState(false);
   const control = useRef<T>(null);
+  const area = useRef<HTMLDivElement>(null);
   const back = useRef(false);
   useEffect(() => {
-    if (open || !back.current) return;
-    back.current = false;
-    control.current?.focus();
+    const el = area.current;
+    if (open) {
+      if (!el) return;
+      (touchDevice ? el : (el.querySelector<HTMLElement>('input, textarea, select') ?? el)).focus({ preventScroll: true });
+      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    } else if (back.current) {
+      back.current = false;
+      control.current?.focus();
+    }
   }, [open]);
   const close = useCallback((focusBack?: boolean) => {
     // A later close without it (the field's blur as it goes) keeps the request
     if (focusBack) back.current = true;
     setOpen(false);
   }, []);
-  return { open, control, show: () => setOpen(true), close };
+  return { open, control, area, show: () => setOpen(true), close };
 }
 
 export function TextArea({ compact, class: className, autoFocus, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement> & { compact?: boolean }) {

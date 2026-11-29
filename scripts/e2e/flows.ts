@@ -632,6 +632,9 @@ const binaryFiles: Flow = {
     await page.getByRole('tab', { name: 'Chats' }).click();
     await send(page, 'ファイルを保存して');
     const fetchPage = page.frameLocator('iframe[title="Fetching from the web"]');
+    // The question names what will be kept and its kind, from the address
+    await fetchPage.getByText('Saved as data.zip (a ZIP file).', { exact: false }).waitFor();
+    await shot('fetch save question');
     await fetchPage.getByRole('button', { name: 'Fetch' }).click();
     const answer = page.locator('[data-message-id]').last();
     await answer.getByText(/保存の結果: Saved "data\.zip" .*application\/zip/).waitFor();

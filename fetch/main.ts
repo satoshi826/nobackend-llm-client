@@ -475,6 +475,14 @@ function composedNote(u: URL, c: FetchCheck, remembered: boolean): Child[] {
   ];
 }
 
+/** What a save will keep, as far as the address tells: its name and its kind (the extension); the content decides at last */
+function saveAs(u: URL): string {
+  const name = nameFor(u, null, '');
+  // Only a file name in the path has an extension (a name made from the host does not)
+  const ext = u.pathname.split('/').pop()?.match(/\.([a-z0-9]{1,8})$/i)?.[1];
+  return ext ? t('saveAs', { name, kind: ext.toUpperCase() }) : t('saveAsUnknown', { name });
+}
+
 /** The question for one address (read or save); a redirect to a site that is not allowed asks again about where it leads */
 function question(r: Req) {
   const u = r.url;
@@ -526,6 +534,7 @@ function question(r: Req) {
       h('p', { class: 'muted' }, t('noteDirect', { host: u.host })),
       RELAY && h('p', { class: 'muted' }, t('noteRelay', { host: u.host, relay: new URL(RELAY).host })),
       mode === 'read' && h('p', { class: 'muted' }, t('noteJina', { jina: new URL(JINA).host })),
+      mode === 'save' && h('p', {}, saveAs(u)),
       mode === 'save' && h('p', { class: 'muted' }, t('limit', { max: MAX_MB })),
       offersRemember({ blind: r.blind, check: c }) && h('label', { class: 'check' }, remember, t(mode === 'read' ? 'rememberRead' : 'rememberSave', { host: u.host })),
       offersRemember({ blind: r.blind, check: c }) && h('p', { class: 'muted' }, t('rememberNote', { host: u.host })),

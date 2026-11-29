@@ -67,6 +67,8 @@ const DEFAULT_IMAGE_SETTINGS = {
   imageFormat: 'webp' as 'webp' | 'png' | 'jpeg',
   /** Last-used options (image mode starts from these) */
   imageDefaults: { providerId: '', model: '', size: '', aspectRatio: '1:1', variants: 1, style: '', negativePrompt: '', enhancePrompt: false, seed: '', qualityTags: true, qualityTagsByFamily: {} } as ImageDefaults,
+  /** Write how an image made here was made (prompt, settings) into the copy the user downloads */
+  downloadParameters: true,
   /** Let chat models create images with the generate_image tool */
   imageTool: true,
   /** Tag suggestions while an image prompt is typed */

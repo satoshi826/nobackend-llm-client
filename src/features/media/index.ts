@@ -11,6 +11,7 @@ import {
 } from '../../components/extensions';
 import { lazyComponent } from '../../components/lazy';
 import { registerMessageTransform } from '../../lib/chat/request';
+import { registerDownloadTransform } from '../../state/media';
 import type { MessageRecord } from '../../lib/db/schema';
 import type { Part } from '../../lib/providers/types';
 import { MediaAbove, MediaChips, mediaMode } from './components/Composer';
@@ -19,6 +20,7 @@ import { ImageToolDetail, imageToolNote } from './components/ToolDetail';
 import { tagKeys } from './components/TagSuggestions';
 import { registerMediaActions } from './actions';
 import { imageNote } from './image/transform';
+import { withImageParameters } from './image/download';
 import { imageProviderList } from './image/providers/types';
 import { GENERATE_IMAGE } from './image/tool';
 import { imageCount, t as ti } from './image/messages';
@@ -51,6 +53,7 @@ registerSettingsTab({ id: 'images', label: () => ti('settings.title'), icon: 'im
 registerConnectionFeature({ id: 'images', label: () => ti('settings.title'), icon: 'image', offeredBy: (id) => imageProviderList().some((p) => p.account === id) });
 registerConnectionFeature({ id: 'video', label: () => tv('mode.button'), icon: 'video', offeredBy: (id) => videoProviderList().some((p) => p.account === id) });
 registerMediaActions();
+registerDownloadTransform(withImageParameters);
 registerMessageTransform(imageNote);
 // What chat models see for a video answer: a short note instead of the video (for the model only: English, like the
 // tool descriptions)

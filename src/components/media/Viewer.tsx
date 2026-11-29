@@ -5,7 +5,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { baseName } from '../../lib/paths';
-import { removeFiles, lightbox, openChatOf, promptOf, savedPathOf, type HeldImage, type MediaItem } from '../../state/media';
+import { downloadStored, removeFiles, lightbox, openChatOf, promptOf, savedPathOf, type HeldImage, type MediaItem } from '../../state/media';
 import { isStreaming } from '../../state/runs';
 import { showToast } from '../../state/ui';
 import { askConfirm } from '../ConfirmDialog';
@@ -93,13 +93,13 @@ export function MediaViewer({
     await a.run(stored, input);
   };
   const download = () => {
-    if (!url) return;
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = !stored
-      ? `screenshot.${/^data:image\/(\w+)/.exec(url)?.[1] ?? 'png'}`
-      : path ? baseName(path) : `${video ? 'video' : 'image'}-${stored.fileId.slice(0, 8)}.${video ? 'mp4' : 'png'}`;
-    link.click();
+    if (stored) void downloadStored(stored.fileId);
+    else if (url) {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `screenshot.${/^data:image\/(\w+)/.exec(url)?.[1] ?? 'png'}`;
+      link.click();
+    }
   };
   const remove = async () => {
     if (stored && (await confirmDeleteMedia([stored.fileId]))) deleted();

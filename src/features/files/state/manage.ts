@@ -4,7 +4,7 @@ import * as fdb from '../../../lib/db/files';
 import { moveFolder } from '../../../lib/db/paths';
 import { catalogSpace, withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
 import { baseName, cleanFileName, cleanFolderName, extOf, folderOf, freeFolder, freePath, isInside, textMimeFromName, pathFree, pathKey } from '../../../lib/paths';
-import { removeFiles } from '../../../state/media';
+import { downloadStored, removeFiles } from '../../../state/media';
 import { conversations, showChat, startNewChat, updateConversation } from '../../../state/conversations';
 import { mainView, showToast } from '../../../state/ui';
 import { t } from '../messages';
@@ -177,8 +177,8 @@ function download(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Download a file as it is stored (a text file: its current text, or the text given) */
+/** Download a file: a text file's current text (or the text given), another file's bytes as downloadStored gives them */
 export async function downloadFile(f: FileEntry, text?: string) {
-  const blob = f.kind === 'text' ? new Blob([text ?? (await fdb.readText(f.id))], { type: `${f.mime};charset=utf-8` }) : await fdb.readBytes(f.id);
-  if (blob) download(blob, f.path);
+  if (f.kind !== 'text') return downloadStored(f.id);
+  download(new Blob([text ?? (await fdb.readText(f.id))], { type: `${f.mime};charset=utf-8` }), f.path);
 }

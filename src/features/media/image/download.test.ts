@@ -1,0 +1,67 @@
+import 'fake-indexeddb/auto';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { FileEntry } from '../../../lib/db/catalog';
+import { db, type ImageResult, type MessageRecord } from '../../../lib/db/schema';
+import * as repo from '../../../lib/db/repo';
+import { withImageParameters } from './download';
+import { imageSettings } from './state';
+
+// A 3×2 PNG with no text chunks
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACAQMAAACnuvRZAAAAA1BMVEUzZpk7I4HSAAAADElEQVQI12NgYGAAAAAEAAEnNCcKAAAAAElFTkSuQmCC', 'base64');
+
+const file = (o: Partial<FileEntry> = {}) => ({ id: 'f1', kind: 'image', path: 'a.png', mime: 'image/png', conversationId: 'c1', messageId: 'm1', ...o }) as FileEntry;
+
+async function answer(image: Partial<ImageResult['params']>, result: Partial<ImageResult> = {}) {
+  const m: MessageRecord = {
+    id: 'm1',
+    conversationId: 'c1',
+    parentId: null,
+    role: 'assistant',
+    parts: [{ type: 'file', fileId: 'f1', name: 'a.png', mimeType: 'image/png', width: 3, height: 2 }],
+    createdAt: 1,
+    status: 'done',
+    image: { params: { op: 'generate', providerId: 'venice', model: 'flux-dev', prompt: 'a lighthouse', variants: 1, safeMode: true, format: 'png', ...image }, ...result }
+  };
+  await repo.putMessage(m);
+}
+
+/** The text of the PNG's "parameters" chunk (tEXt or iTXt), if any */
+async function parameters(blob: Blob): Promise<string | undefined> {
+  const b = new Uint8Array(await blob.arrayBuffer());
+  const v = new DataView(b.buffer);
+  for (let at = 8; at < b.length; at += 12 + v.getUint32(at)) {
+    const type = String.fromCharCode(...b.subarray(at + 4, at + 8));
+    const data = b.subarray(at + 8, at + 8 + v.getUint32(at));
+    if (type === 'tEXt') return new TextDecoder('latin1').decode(data).replace(/^parameters\0/, '');
+    if (type === 'iTXt') return new TextDecoder().decode(data.subarray(15));
+  }
+}
+
+const png = () => new Blob([PNG], { type: 'image/png' });
+
+afterEach(async () => {
+  await db().messages.clear();
+  await imageSettings.save({ downloadParameters: true });
+});
+
+describe('downloaded images', () => {
+  it('carry the prompt as sent (with its quality tags), the negative prompt, the seed used, the size, model and provider', async () => {
+    await answer({ qualityTags: { text: 'masterpiece', at: 'start' }, negativePrompt: 'blurry' }, { seed: 42 });
+    const out = await withImageParameters(file(), png());
+    expect(out.type).toBe('image/png');
+    expect(await parameters(out)).toBe('masterpiece, a lighthouse\nNegative prompt: blurry\nSeed: 42, Size: 3x2, Model: flux-dev, Provider: Venice');
+  });
+  it('are left as they are with the setting off', async () => {
+    await answer({});
+    await imageSettings.save({ downloadParameters: false });
+    const blob = png();
+    expect(await withImageParameters(file(), blob)).toBe(blob);
+  });
+  it('are left as they are when not made by an image answer with a prompt (upscaled, brought in)', async () => {
+    await answer({ op: 'upscale', prompt: '' });
+    const blob = png();
+    expect(await withImageParameters(file(), blob)).toBe(blob);
+    expect(await withImageParameters(file({ messageId: undefined, conversationId: undefined }), blob)).toBe(blob);
+    expect(await withImageParameters(file({ messageId: 'other' }), blob)).toBe(blob);
+  });
+});

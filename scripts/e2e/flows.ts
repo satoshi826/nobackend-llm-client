@@ -355,7 +355,7 @@ const files: Flow = {
 const images: Flow = {
   name: 'images',
   label:
-    'image mode with the mock image model → the generated image shows → its options → it opens in the viewer → a tag model: its badge in the picker, its quality tags edited and reset, tag suggestions off and on',
+    'image mode with the mock image model → the generated image shows → its options → it opens in the viewer → its download carries its prompt and settings in a PNG text chunk, and does not once that is turned off in Settings → Images → a tag model: its badge in the picker, its quality tags edited and reset, tag suggestions off and on',
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -378,10 +378,42 @@ const images: Flow = {
     await image.click();
     await page.getByRole('dialog').waitFor();
     await a11y('image view');
+    // Its download carries the prompt and settings, until that is turned off in Settings → Images
+    const downloaded = async () => {
+      const download = page.waitForEvent('download');
+      await page.getByRole('dialog').getByRole('button', { name: 'Download' }).click();
+      return pngParameters(readFileSync(await (await download).path()));
+    };
+    const written = await downloaded();
+    if (!written?.startsWith(`${prompt}\n`) || !/^Seed: \d+, Size: \d+x\d+, Model: .+, Provider: Venice$/m.test(written)) throw new Error(`The downloaded PNG's parameters are ${JSON.stringify(written)}`);
+    await page.keyboard.press('Escape');
+    // Exactly: image mode's options button is named "Image settings"
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('tab', { name: 'Images' }).click();
+    await page.getByRole('switch', { name: /^Write the prompt and settings into downloaded images/ }).click();
+    await shot('image settings');
+    await page.keyboard.press('Escape');
+    await image.click();
+    if ((await downloaded()) !== undefined) throw new Error('The downloaded PNG carries its parameters with the setting off');
     await page.keyboard.press('Escape');
     await tagModel(page, a11y, shot);
   }
 };
+
+/** The text a PNG holds under "parameters" (tEXt, or iTXt uncompressed), with every chunk's CRC checked */
+function pngParameters(png: Buffer): string | undefined {
+  let found: string | undefined;
+  for (let at = 8; at < png.length; ) {
+    const len = png.readUInt32BE(at);
+    const type = png.toString('latin1', at + 4, at + 8);
+    const data = png.subarray(at + 8, at + 8 + len);
+    if (png.readUInt32BE(at + 8 + len) !== crc32(png.subarray(at + 4, at + 8 + len))) throw new Error(`The PNG's ${type} chunk has a wrong CRC`);
+    if (type === 'tEXt' && data.toString('latin1').startsWith('parameters\0')) found = data.toString('latin1', 11);
+    if (type === 'iTXt' && data.toString('latin1').startsWith('parameters\0')) found = data.toString('utf8', 15);
+    at += 12 + len;
+  }
+  return found;
+}
 
 /** Image mode with the mock's tag model (Illustrious family): what the app offers for Danbooru tags */
 async function tagModel(page: Page, a11y: FlowContext['a11y'], shot: FlowContext['shot']) {

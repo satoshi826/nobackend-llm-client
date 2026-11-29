@@ -5,7 +5,7 @@ import { signal } from '@preact/signals';
 import type { Conversation } from '../lib/db/schema';
 import type { Part } from '../lib/providers/types';
 import { deleteFiles, getFile, readBytes, readThumb, storeBytes } from '../lib/db/files';
-import { catalogFile } from '../lib/db/catalog';
+import { catalogFile, type FileEntry } from '../lib/db/catalog';
 import { baseName, folderOf } from '../lib/paths';
 import * as repo from '../lib/db/repo';
 import { base64ToBlob } from '../lib/base64';
@@ -78,6 +78,27 @@ export function openHeldImage(image: HeldImage) {
 /** Open the viewer on one of the images of a message */
 export function openLightbox(parts: { fileId: string }[], index: number, owner: { conversationId: string; messageId: string }) {
   lightbox.value = { items: parts.map((p) => ({ fileId: p.fileId, ...owner })), index };
+}
+
+/** What a feature adds to the copy of a stored file the user downloads (an image's prompt and settings); the stored file stays as it is */
+export type DownloadTransform = (file: FileEntry, blob: Blob) => Promise<Blob>;
+const downloadTransforms: DownloadTransform[] = [];
+export const registerDownloadTransform = (t: DownloadTransform) => {
+  if (!downloadTransforms.includes(t)) downloadTransforms.push(t);
+};
+
+/** Download a stored file's bytes, as every feature's transform leaves them, under its name */
+export async function downloadStored(id: string) {
+  const file = await getFile(id);
+  let blob = file && (await readBytes(id));
+  if (!file || !blob) return;
+  for (const t of downloadTransforms) blob = await t(file, blob);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = baseName(file.path);
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** An item's bytes: the whole, or the small copy grids show (null when not stored in this browser) */

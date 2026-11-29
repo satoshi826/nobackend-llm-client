@@ -1,4 +1,5 @@
-// Settings → 画像: the default image model, the format images are saved in, and the generate_image tool
+// Settings → 画像: the default image model, the format images are saved in, what downloaded images carry, and the
+// generate_image tool
 import { useEffect } from 'preact/hooks';
 import { SearchChoice, Select } from '../../../components/ui';
 import { Group, PermissionRow, Row, ToggleRow } from '../../../components/settings-ui';
@@ -73,6 +74,7 @@ export function ImageSettings() {
             </Select>
           }
         />
+        <ToggleRow checked={s.downloadParameters} onChange={(v) => void saveImage({ downloadParameters: v })} label={t('settings.parameters')} hint={t('settings.parametersDesc')} />
       </Group>
       <Group>
         <ToggleRow checked={s.imageTool} onChange={(v) => void saveImage({ imageTool: v })} label={t('settings.tool')} hint={t('settings.toolDesc')}>

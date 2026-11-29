@@ -75,6 +75,13 @@ export async function listMessages(conversationId: string): Promise<MessageRecor
   return Promise.all((await db().messages.where('conversationId').equals(conversationId).toArray()).map(async (m) => renameFields(await unseal(m))));
 }
 
+export async function getMessage(id: string): Promise<MessageRecord | undefined> {
+  const mem = memMessages.get(id);
+  if (mem) return mem;
+  const m = await db().messages.get(id);
+  return m ? renameFields(await unseal(m)) : undefined;
+}
+
 /** Save a message; a temporary conversation's (its conversation saved before it) stays in memory */
 export async function putMessage(m: MessageRecord): Promise<void> {
   if (temporaryIds.has(m.conversationId)) {

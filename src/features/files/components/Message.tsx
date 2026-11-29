@@ -5,6 +5,7 @@ import type { FileEntry } from '../../../lib/db/catalog';
 import type { Part } from '../../../lib/providers/types';
 import { Icon } from '../../../components/ui';
 import { MediaThumb } from '../../../components/media/Thumb';
+import { openHeldImage } from '../../../state/media';
 import { getFile, openFile } from '../state';
 import { filesVersion } from '../../../state/stored';
 import { PREVIEW_PAGE, type FileToolDetails } from '../tools';
@@ -60,17 +61,24 @@ export function FileToolDetail({ p }: { p: ToolPart }) {
   );
 }
 
-/** The screenshot preview_page showed the model, in the shape of the view it was taken in (it holds its own data) */
+/**
+ * The screenshot preview_page showed the model, in the shape of the view it was taken in; it opens in the viewer. It
+ * holds its own data: no file, so the viewer only shows it
+ */
 function PageShot({ p, name }: { p: ToolPart; name: string }) {
   const shot = p.name === PREVIEW_PAGE ? p.modelMedia?.find((m) => m.fileId === undefined && m.data) : undefined;
   if (!shot) return null;
   const { width, height } = INSPECT_VIEWS[(p.input as { viewport?: unknown } | undefined)?.viewport === 'phone' ? 'phone' : 'desktop'];
+  const src = `data:${shot.mimeType};base64,${shot.data}`;
+  const alt = t('msg.screenshot', { name });
   return (
-    <img
-      src={`data:${shot.mimeType};base64,${shot.data}`}
-      alt={t('msg.screenshot', { name })}
-      class="mt-2 block rounded-lg border border-line"
+    <MediaThumb
+      src={src}
+      alt={alt}
+      full
+      class="mt-2 block border border-line"
       style={{ aspectRatio: `${width} / ${height}`, width: `min(100%, 20rem, ${((15 * width) / height).toFixed(3)}rem)` }}
+      onOpen={() => openHeldImage({ src, name: alt })}
     />
   );
 }

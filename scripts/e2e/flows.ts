@@ -510,7 +510,7 @@ function samplePng(): Buffer {
 
 const vision: Flow = {
   name: 'vision',
-  label: 'an image attached for a model that cannot see is marked so on its chip → for a model that sees it is sent as an image, and shows as a thumbnail on the message → that model saves a png and a PDF with fetch_file and reads each with read_file: the png as an image, the PDF\'s first page drawn as one → it tries a page with preview_page and a screenshot: the picture reaches it as an image, and the card shows it with what the page\'s WebGL canvas drew',
+  label: 'an image attached for a model that cannot see is marked so on its chip → for a model that sees it is sent as an image, and shows as a thumbnail on the message → that model saves a png and a PDF with fetch_file and reads each with read_file: the png as an image, the PDF\'s first page drawn as one → it tries a page with preview_page and a screenshot: the picture reaches it as an image, and the card shows it with what the page\'s WebGL canvas drew, and opens it in the viewer, which only shows it',
   reach: ['https://files.example'],
   async run({ page, url, tmp, a11y, shot }) {
     const png = samplePng();
@@ -565,6 +565,16 @@ const vision: Flow = {
     if (red < 200 || green > 60 || blue > 60) throw new Error(`The screenshot shows rgb(${red}, ${green}, ${blue}) where the canvas drew red`);
     await a11y('screenshot on the card');
     await shot('preview_page screenshot');
+    // Pressed, it opens large in the viewer, which only shows it: it is no file, so nothing deletes it
+    await looked.getByRole('button', { name: /^Enlarge Screenshot of .*look\.html/ }).click();
+    const viewer = page.getByRole('dialog', { name: 'Image viewer' });
+    await viewer.getByRole('img', { name: /Screenshot of .*look\.html/ }).waitFor();
+    await viewer.getByRole('button', { name: 'Download' }).waitFor();
+    if (await viewer.getByRole('button', { name: 'Delete this image' }).count()) throw new Error('The viewer offers to delete a screenshot that is no file');
+    await a11y('screenshot in the viewer');
+    await shot('preview_page screenshot in the viewer');
+    await page.keyboard.press('Escape');
+    await viewer.waitFor({ state: 'detached' });
   }
 };
 

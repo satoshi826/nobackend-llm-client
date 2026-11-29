@@ -1,10 +1,11 @@
 // The full-size view of an image or a video, one for every place that opens one: over the chat (Lightbox) and the
 // Files tab's page. Top: its name and place in the set, then download, copy prompt, delete and close. Middle: the
 // item, stepped with the side buttons, arrow keys or a swipe. Bottom: its prompt, and what features make from it.
+// An image a message holds itself (no file) is only shown, with its name, download and close.
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { baseName } from '../../lib/paths';
-import { removeFiles, lightbox, openChatOf, promptOf, savedPathOf, type MediaItem } from '../../state/media';
+import { removeFiles, lightbox, openChatOf, promptOf, savedPathOf, type HeldImage, type MediaItem } from '../../state/media';
 import { isStreaming } from '../../state/runs';
 import { showToast } from '../../state/ui';
 import { askConfirm } from '../ConfirmDialog';
@@ -39,7 +40,7 @@ export function MediaViewer({
   deleted,
   aside
 }: {
-  item: MediaItem;
+  item: MediaItem | HeldImage;
   /** Its place in the set it steps through */
   at: { index: number; total: number };
   step(d: 1 | -1): void;
@@ -50,15 +51,19 @@ export function MediaViewer({
   /** Beside its name (e.g. a link to the chat it was made in) */
   aside?: ComponentChildren;
 }) {
-  const imageUrl = useImageUrl(item.video ? undefined : item.fileId);
-  const videoUrl = useBlobUrl(item.video ? item.fileId : undefined);
-  const url = item.video ? videoUrl : imageUrl;
+  const stored = 'fileId' in item ? item : undefined;
+  const held = 'fileId' in item ? undefined : item;
+  const video = !!stored?.video;
+  const imageUrl = useImageUrl(stored && !video ? stored.fileId : undefined);
+  const videoUrl = useBlobUrl(stored && video ? stored.fileId : undefined);
+  const url = held ? held.src : video ? videoUrl : imageUrl;
+  const shown = stored?.fileId ?? held?.src;
   const [asking, setAsking] = useState<MediaAction | null>(null);
   const [text, setText] = useState('');
   useEffect(() => {
     setAsking(null);
     setText('');
-  }, [item.fileId]);
+  }, [shown]);
   const many = at.total > 1;
   // Arrow keys step (not while typing)
   useEffect(() => {
@@ -73,36 +78,39 @@ export function MediaViewer({
   });
   const swipe = useSwipeStep(many ? step : undefined);
 
-  const path = item.name ?? savedPathOf(item.fileId);
-  const prompt = promptOf(item);
+  const path = stored && (stored.name ?? savedPathOf(stored.fileId));
+  const prompt = stored ? promptOf(stored) : '';
   // Made from an image whose bytes are here; each runs in the image's chat
-  const actions = !item.video && url ? mediaActions.flatMap((a) => {
-        const offer = a.offer(item);
+  const actions = stored && !video && url ? mediaActions.flatMap((a) => {
+        const offer = a.offer(stored);
         return offer ? [{ a, title: offer.title }] : [];
       }) : [];
   const busy = isStreaming.value;
   const run = async (a: MediaAction, input?: string) => {
-    await openChatOf(item);
+    if (!stored) return;
+    await openChatOf(stored);
     close();
-    await a.run(item, input);
+    await a.run(stored, input);
   };
   const download = () => {
     if (!url) return;
     const link = document.createElement('a');
     link.href = url;
-    link.download = path ? baseName(path) : `${item.video ? 'video' : 'image'}-${item.fileId.slice(0, 8)}.${item.video ? 'mp4' : 'png'}`;
+    link.download = !stored
+      ? `screenshot.${/^data:image\/(\w+)/.exec(url)?.[1] ?? 'png'}`
+      : path ? baseName(path) : `${video ? 'video' : 'image'}-${stored.fileId.slice(0, 8)}.${video ? 'mp4' : 'png'}`;
     link.click();
   };
   const remove = async () => {
-    if (await confirmDeleteMedia([item.fileId])) deleted();
+    if (stored && (await confirmDeleteMedia([stored.fileId]))) deleted();
   };
 
   return (
     <div class="flex min-h-0 flex-1 flex-col">
       <div class="flex items-center gap-1 px-2 py-1.5">
-        <Icon name={item.video ? 'video' : 'image'} class="ml-1.5 size-4 shrink-0 text-muted" />
-        <span class="min-w-0 truncate text-sm font-medium text-ink-strong" data-tip={path}>
-          {path ? baseName(path) : ''}
+        <Icon name={video ? 'video' : 'image'} class="ml-1.5 size-4 shrink-0 text-muted" />
+        <span class="min-w-0 truncate text-sm font-medium text-ink-strong" data-tip={held?.name ?? path}>
+          {held ? held.name : path ? baseName(path) : ''}
         </span>
         {aside}
         {many && (
@@ -121,9 +129,11 @@ export function MediaViewer({
               <Icon name="copy" />
             </IconButton>
           )}
-          <IconButton variant="remove" label={t(item.video ? 'viewer.deleteVideo' : 'viewer.delete')} onClick={() => void remove()}>
-            <Icon name="trash" />
-          </IconButton>
+          {stored && (
+            <IconButton variant="remove" label={t(video ? 'viewer.deleteVideo' : 'viewer.delete')} onClick={() => void remove()}>
+              <Icon name="trash" />
+            </IconButton>
+          )}
           <IconButton label={closeLabel} onClick={close} data-dialog-close>
             <Icon name="x" />
           </IconButton>
@@ -134,10 +144,10 @@ export function MediaViewer({
           <p class="text-sm">{t('thumb.failed')}</p>
         ) : !url ? (
           <Spinner class="size-6" />
-        ) : item.video ? (
+        ) : video ? (
           <video key={url} src={url} controls autoPlay playsInline class="max-h-full max-w-full" />
         ) : (
-          <img src={url} alt={prompt || t('viewer.alt')} class="max-h-full max-w-full object-contain" />
+          <img src={url} alt={held?.name ?? (prompt || t('viewer.alt'))} class="max-h-full max-w-full object-contain" />
         )}
         {many && (
           <>
@@ -213,7 +223,7 @@ export function Lightbox() {
     if (cur) lightbox.value = { ...cur, index: (cur.index + d + cur.items.length) % cur.items.length };
   };
   const deleted = () => {
-    const items = lb.items.filter((x) => x.fileId !== item.fileId);
+    const items = lb.items.filter((x) => x !== item);
     lightbox.value = items.length ? { items, index: Math.min(lb.index, items.length - 1) } : null;
   };
   return (

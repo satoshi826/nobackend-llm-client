@@ -27,14 +27,18 @@ function useNearScreen(ref: { current: Element | null }): boolean {
 /** A box's size: its shape, and its width */
 type Box = { aspectRatio: string; width: string };
 
+/** A stored image (its file), or one a message holds itself (its data: URL) */
+type Picture = { fileId: string; src?: undefined } | { src: string; fileId?: undefined };
+
 /**
  * A thumbnail's picture, loaded when it comes near the screen. It fills the positioned box that holds it, whose shape
  * the caller fixes, so nothing moves when the image arrives. full: shown whole at full resolution
  */
-export function MediaImage({ fileId, alt, full }: { fileId: string; alt: string; full?: boolean }) {
+export function MediaImage({ fileId, src, alt, full }: Picture & { alt: string; full?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   const near = useNearScreen(ref);
-  const url = useImageUrl(fileId, full ? 'full' : 'thumb', near);
+  const loaded = useImageUrl(fileId, full ? 'full' : 'thumb', near);
+  const url = src ?? loaded;
   return (
     <span ref={ref} class="absolute inset-0">
       {url ? (
@@ -51,10 +55,10 @@ export function MediaImage({ fileId, alt, full }: { fileId: string; alt: string;
  * An image in a grid or an answer that opens when pressed: its thumbnail in a box of a fixed shape (an aspect class or
  * style). full: shown whole at full resolution (a single image in an answer, whose box has its shape)
  */
-export function MediaThumb({ fileId, alt, onOpen, full, class: className, style }: { fileId: string; alt: string; onOpen(e: MouseEvent): void; full?: boolean; class?: string; style?: Box }) {
+export function MediaThumb({ alt, onOpen, full, class: className, style, ...picture }: Picture & { alt: string; onOpen(e: MouseEvent): void; full?: boolean; class?: string; style?: Box }) {
   return (
     <button type="button" class={cx('group relative overflow-hidden rounded-lg bg-glass-strong', className)} style={style} onClick={onOpen} aria-label={t('thumb.open', { alt })}>
-      <MediaImage fileId={fileId} alt={alt} full={full} />
+      <MediaImage {...picture} alt={alt} full={full} />
     </button>
   );
 }

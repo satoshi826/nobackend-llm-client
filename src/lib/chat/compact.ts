@@ -3,11 +3,11 @@
 // - The most recent exchanges are kept verbatim, not summarized (their details are the most likely to be needed)
 // - If there was a previous compaction, re-summarize "previous summary + the conversation since"
 import type { MessageRecord } from '../db/schema';
-import type { AuthRef, ChatMessage, Part, ProviderConfig, ProviderPreset, Transport, Usage } from '../providers/types';
-import { getAdapter } from '../providers/registry';
+import type { ChatMessage, Part } from '../providers/types';
 import { getLang, LANG_ENGLISH_NAMES } from '../i18n';
 import { estimateTokens, inputBudget } from './context';
 import { afterCompaction, requestMessage } from './request';
+import { completeText, type ExtractOptions } from './extract';
 import { t as tc } from './messages';
 
 /** Number of most recent messages kept without summarizing */
@@ -91,17 +91,8 @@ export function buildTranscript(plan: CompactionPlan, maxTokens?: number | null)
   return (plan.previousSummary ? `# Summary so far\n${plan.previousSummary}\n\n# Conversation since then\n` : '# Conversation\n') + body;
 }
 
-export interface SummarizeOptions {
-  provider: ProviderConfig;
-  preset: ProviderPreset;
-  auth: AuthRef | undefined;
-  transport: Transport;
-  model: string;
+export interface SummarizeOptions extends ExtractOptions {
   contextLength?: number;
-  providerOptions?: Record<string, Record<string, unknown>>;
-  signal: AbortSignal;
-  /** Tokens and cost spent on summarizing (for usage tracking) */
-  onUsage?(usage: Usage, costUsd?: number): void;
 }
 
 /** Generate the summary (discard reasoning and collect only the text) */
@@ -113,19 +104,7 @@ export async function summarize(plan: CompactionPlan, o: SummarizeOptions): Prom
     { id: 's', role: 'system', parts: [{ type: 'text', text: instruction }] },
     { id: 'u', role: 'user', parts: [{ type: 'text', text: transcript }] }
   ];
-  let out = '';
-  for await (const ev of getAdapter(o.provider).chat(
-    o.provider,
-    o.preset,
-    o.auth,
-    { model: o.model, messages, params: { maxTokens: 4096, temperature: 0.2 }, providerOptions: o.providerOptions, signal: o.signal },
-    o.transport
-  )) {
-    if (ev.type === 'text-delta') out += ev.delta;
-    else if (ev.type === 'usage') o.onUsage?.(ev.usage, ev.costUsd);
-    else if (ev.type === 'error') throw new Error(ev.error.message);
-  }
-  out = out.trim();
+  const out = await completeText(messages, o);
   if (!out) throw new Error(tc('summary.empty'));
   return out;
 }

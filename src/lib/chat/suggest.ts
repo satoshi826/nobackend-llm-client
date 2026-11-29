@@ -1,8 +1,8 @@
 // Reply suggestions: after an answer, generate a few short replies the user is likely to send next.
 // Sends only the latest exchange (question and answer), not the whole conversation, as a separate small request (keeps the answer itself clean).
-import type { AuthRef, ChatMessage, ProviderConfig, ProviderPreset, Transport, Usage } from '../providers/types';
+import type { ChatMessage } from '../providers/types';
 import type { MessageRecord } from '../db/schema';
-import { getAdapter } from '../providers/registry';
+import { completeText, type ExtractOptions } from './extract';
 import { getLang, LANG_ENGLISH_NAMES } from '../i18n';
 
 /** Max characters sent per message (long answers keep their tail) */
@@ -91,29 +91,6 @@ export function parseSuggestions(text: string, count: number): string[] {
   return out;
 }
 
-export interface SuggestOptions {
-  provider: ProviderConfig;
-  preset: ProviderPreset;
-  auth: AuthRef | undefined;
-  transport: Transport;
-  model: string;
-  providerOptions?: Record<string, Record<string, unknown>>;
-  signal: AbortSignal;
-  onUsage?(usage: Usage, costUsd?: number): void;
-}
-
-export async function generateSuggestions(path: MessageRecord[], turns: number, count: number, o: SuggestOptions): Promise<string[]> {
-  let out = '';
-  for await (const ev of getAdapter(o.provider).chat(
-    o.provider,
-    o.preset,
-    o.auth,
-    { model: o.model, messages: suggestionMessages(path, turns, count), params: { maxTokens: 600, temperature: 0.8 }, providerOptions: o.providerOptions, signal: o.signal },
-    o.transport
-  )) {
-    if (ev.type === 'text-delta') out += ev.delta;
-    else if (ev.type === 'usage') o.onUsage?.(ev.usage, ev.costUsd);
-    else if (ev.type === 'error') throw new Error(ev.error.message);
-  }
-  return parseSuggestions(out, count);
+export async function generateSuggestions(path: MessageRecord[], turns: number, count: number, o: ExtractOptions): Promise<string[]> {
+  return parseSuggestions(await completeText(suggestionMessages(path, turns, count), o), count);
 }

@@ -73,7 +73,6 @@ export function pageApi(page: FileEntry, site: string, write: (path: string, tex
       if (!cfg || !modelId || !accountInUse(cfg.id)) throw new Error('No model is available (none is set up, or the app is locked).');
       return completeText(
         [...(system ? [{ id: 's', role: 'system' as const, parts: [{ type: 'text' as const, text: system }] }] : []), { id: 'u', role: 'user', parts: [{ type: 'text', text: prompt }] }],
-        {},
         {
           provider: cfg,
           preset: getPreset(cfg.id),

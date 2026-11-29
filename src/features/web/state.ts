@@ -85,6 +85,7 @@ function pageReader(conv: Conversation, history: MessageRecord[]) {
       auth: authFor(cfg.id),
       transport,
       model: ref.modelId,
+      efforts: modelOf(cfg.id, ref.modelId)?.capabilities.reasoningEffort,
       providerOptions: providerOptionsFor(cfg.id, 'summary'),
       signal,
       onUsage: (usage, costUsd) => recordUsage({ id: repo.newId(), conversationId: conv.id, providerId: cfg.id, model: ref.modelId, kind: 'summary', usage, costUsd, temporary: conv.temporary })

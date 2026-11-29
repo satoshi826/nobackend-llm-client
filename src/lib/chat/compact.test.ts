@@ -135,7 +135,9 @@ describe('summarize', () => {
     expect(usage).toEqual([expect.objectContaining({ inputTokens: 7, outputTokens: 3 })]);
     expect(capture.body.messages[0]).toMatchObject({ role: 'system', content: summaryInstruction() });
     expect(capture.body.messages[1].content).toContain('what is 2+2');
-    expect(capture.body).toMatchObject({ max_completion_tokens: 4096, temperature: 0.2 });
+    // No fixed answer length or temperature: a reasoning model would spend it on thinking, some refuse a temperature
+    expect(capture.body.max_completion_tokens).toBeUndefined();
+    expect(capture.body.temperature).toBeUndefined();
   });
 
   it('fails on an empty summary and on a provider error', async () => {

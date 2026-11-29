@@ -10,7 +10,8 @@ export const t = defineMessages(
     'run.forbidden': '設定でこのツールは禁止されています。',
     'run.noApprovalUi': '承認できる画面がありません。',
     'title.new': '新しいチャット',
-    'summary.empty': '要約が空でした。別のモデルで試してください。'
+    'summary.empty': '要約が空でした。別のモデルで試してください。',
+    'side.cut': 'モデルの答えが長さの上限で途中で切れました。もう一度試すか、別のモデルを選んでください。'
   },
   {
     en: {
@@ -21,7 +22,8 @@ export const t = defineMessages(
       'run.forbidden': 'This tool is blocked in settings.',
       'run.noApprovalUi': 'There is no screen to approve this on.',
       'title.new': 'New chat',
-      'summary.empty': 'The summary was empty. Try another model.'
+      'summary.empty': 'The summary was empty. Try another model.',
+      'side.cut': "The model's answer was cut off at its length limit. Try again, or choose another model."
     },
     zh: {
       'events.parseError': '无法解析参数：{error}',
@@ -31,7 +33,8 @@ export const t = defineMessages(
       'run.forbidden': '此工具已在设置中被禁止。',
       'run.noApprovalUi': '没有可以进行批准的界面。',
       'title.new': '新对话',
-      'summary.empty': '摘要为空。请换一个模型再试。'
+      'summary.empty': '摘要为空。请换一个模型再试。',
+      'side.cut': '模型的回答达到长度上限被截断了。请重试，或换一个模型。'
     }
   }
 );

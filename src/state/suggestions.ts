@@ -7,7 +7,7 @@ import { generateSuggestions } from '../lib/chat/suggest';
 import { vaultTransport as transport } from '../lib/vault/client';
 import { settings } from './settings';
 import { authFor } from './keys';
-import { accountInUse, providerById } from './models';
+import { accountInUse, modelOf, providerById } from './models';
 import { messages, saveMessage } from './conversations';
 import { parseModelRef, providerOptionsFor, recordUsage } from './request-helpers';
 
@@ -41,6 +41,7 @@ export async function suggestReplies(conv: Conversation, final: MessageRecord, h
       auth: authFor(cfg.id),
       transport,
       model: ref.modelId,
+      efforts: modelOf(ref.providerId, ref.modelId)?.capabilities.reasoningEffort,
       providerOptions: providerOptionsFor(cfg.id, 'summary'),
       signal: ctrl.signal,
       onUsage: (usage, costUsd) => recordUsage({ id: repo.newId(), conversationId: conv.id, providerId: cfg.id, model: ref.modelId, kind: 'suggest', usage, costUsd, temporary: conv.temporary })

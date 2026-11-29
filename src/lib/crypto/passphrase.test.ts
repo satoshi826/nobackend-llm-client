@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { fromBase64 } from '../base64';
 import { decryptFile, decryptSecret, encryptFile, encryptSecret, MAX_ITERATIONS, MIN_ITERATIONS, readFileHeader, UnsupportedBlobError, WrongPassphraseError } from './passphrase';
 
 describe('passphrase encryption', () => {
@@ -41,6 +42,26 @@ describe('files encrypted a chunk at a time', () => {
     expect(new Uint8Array(await (await open(file)).arrayBuffer())).toEqual(plain);
     expect(await (await open(await encryptFile(new Blob([]), 'correct horse', 'f', MIN_ITERATIONS))).text()).toBe('');
     expect(await readFileHeader(new Blob(['{"format":"x"}']))).toBeNull();
+  });
+
+  it('keeps its format: each chunk is sealed with the nonce and its number as IV, its number and last flag as data', async () => {
+    const file = await encryptFile(new Blob([plain]), 'correct horse', 'f', MIN_ITERATIONS);
+    const { start, header } = (await readFileHeader(file))!;
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode('correct horse'), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: fromBase64(header.salt), iterations: header.iter }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const sealed = header.chunk + 16;
+    const n = Math.ceil((file.size - start) / sealed);
+    const out: ArrayBuffer[] = [];
+    for (let i = 0; i < n; i++) {
+      const iv = new Uint8Array(12);
+      iv.set(fromBase64(header.nonce));
+      new DataView(iv.buffer).setUint32(8, i);
+      const aad = new Uint8Array(5);
+      new DataView(aad.buffer).setUint32(0, i);
+      aad[4] = i === n - 1 ? 1 : 0;
+      out.push(await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, await file.slice(start + i * sealed, start + (i + 1) * sealed).arrayBuffer()));
+    }
+    expect(new Uint8Array(await new Blob(out).arrayBuffer())).toEqual(plain);
   });
 
   it('refuses a wrong passphrase, and a file cut off, reordered or out of range', async () => {

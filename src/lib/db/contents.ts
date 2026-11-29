@@ -1,19 +1,25 @@
 // Files' contents, by file id and slot: the current content, the one before its last change, an image's or a video's
 // thumbnail. The only module that knows where they are kept (the fileData table; memory for temporary files) and in
-// what form (with a passphrase, a text sealed in its row, bytes encrypted apart); callers give and get texts and Blobs.
+// what form (with a passphrase, a text sealed in its row, bytes encrypted apart in chunks of 4 MiB: bytes.ts); callers
+// give and get texts and Blobs.
+//
+// A content is one row, its encrypted chunks an array of Blobs in it, not a row per chunk: a write is one put in its
+// record's transaction, and never leaves chunks of an older content behind. Until the transaction ends the browser
+// holds every chunk; rows per chunk would avoid that only in transactions of their own, which leave pieces of a write
+// that stopped to clear up.
 //
 // A file is written as its contents and its record (files.ts): contents first, then the record (alongside); it is
 // removed record first, then contents. Here each pair is one transaction. A store that cannot share a transaction with
 // the records keeps that order, so a stop between leaves contents no record names, never a record without its
 // contents; it removes those (storedFileIds that no record holds) as it loads.
 //
-// Later, contents in OPFS (to be measured first): IndexedDB stays the index (the records); OPFS holds one file per id
-// and slot, perhaps not for small texts (search_files reads every text; many small opens may be slower). Writes go
-// through one Worker (sync access handles exist only there; Safari has no createWritable on the main thread), each
-// handle closed right after (an open one blocks getFile()), under a temporary name renamed when done. Plain contents
-// are read on the main thread with getFile() (a lazy File; shown through object URLs); encrypted ones are decrypted in
-// the Worker in chunks of about 4 MiB, transferred back and joined into a Blob. Where OPFS is missing (some private
-// modes), this module keeps using IndexedDB.
+// Later, perhaps bytes in OPFS (measured: it pays only for writing hundreds of MB with a passphrase; texts stay here,
+// as many small opens are much slower): IndexedDB stays the index (the records); OPFS holds one file per id and slot.
+// Writes go through one Worker (sync access handles exist only there), each handle closed right after (an open one
+// blocks getFile()), under a temporary name renamed when done. Plain contents are read on the main thread with
+// getFile() (a lazy File; shown through object URLs); encrypted ones are decrypted in the Worker a chunk at a time,
+// transferred back and joined into a Blob. Where OPFS is missing (some private modes), this module keeps using
+// IndexedDB.
 import { approxBytes, db, type FileData, type SealedBytes } from './schema';
 import { currentDataKey, seal, unseal } from './sealed';
 import { isStoredAs, openStored, storedBytes } from './bytes';
@@ -27,7 +33,7 @@ const rowId = (fileId: string, slot: Slot) => `${fileId}:${slot}`;
 /** Contents of temporary files, by row id */
 const mem = new Map<string, string | Blob>();
 
-/** A content's stored row: a text sealed with the record's key, bytes encrypted apart */
+/** A content's stored row: a text sealed with the record's key, bytes encrypted apart in chunks */
 async function rowOf(fileId: string, slot: Slot, content: string | Blob, key: DataKey | null): Promise<FileData> {
   const id = rowId(fileId, slot);
   return typeof content === 'string' ? seal('fileData', { id, fileId, text: content }, key) : { id, fileId, data: await storedBytes(content, key) };
@@ -103,8 +109,9 @@ export async function removeContents(fileIds: string[], alongside?: () => Promis
 
 /**
  * Encrypt (to: a key) or decrypt (to: null) a file's contents, then run alongside (its record's write, already in the
- * new form) with them. Bytes already in the form asked for stay as they are (a run stopped halfway); a sealed text does
- * not show which key sealed it, so it must change with its record, in one transaction
+ * new form) with them. Bytes are decrypted and encrypted a chunk at a time; those already in the form asked for stay as
+ * they are (a run stopped halfway); a sealed text does not show which key sealed it, so it must change with its
+ * record, in one transaction
  */
 export async function resealContents(fileId: string, from: DataKey | null, to: DataKey | null, alongside: () => Promise<unknown>): Promise<void> {
   const rows = await db().fileData.where('fileId').equals(fileId).toArray();

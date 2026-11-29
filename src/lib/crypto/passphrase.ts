@@ -3,6 +3,7 @@
 // Note: while unlocked the plaintext is in memory, so this is no defence against XSS.
 import { t } from './messages';
 import { fromBase64, toBase64 } from '../base64';
+import { CHUNK_BYTES, ChunksError, decryptChunks, encryptChunks, TAG_BYTES } from './chunks';
 
 export interface EncryptedBlob {
   v: 1;
@@ -71,22 +72,11 @@ export interface FileHeader {
   chunk: number;
 }
 
-/** Plain bytes per chunk: what encrypting or decrypting holds in memory at a time */
-const FILE_CHUNK = 4 << 20;
-const TAG_BYTES = 16;
-
-const chunkIv = (nonce: Uint8Array, i: number) => {
+/** A file's chunks' first IV: its nonce, then zeros (encryptChunks puts each chunk's number there) */
+const fileIv = (nonce: Uint8Array) => {
   const iv = new Uint8Array(new ArrayBuffer(12));
   iv.set(nonce);
-  new DataView(iv.buffer).setUint32(8, i);
   return iv;
-};
-/** A chunk's number and whether it is the last, sealed with it: chunks cannot be reordered, dropped or cut off unnoticed */
-const chunkAad = (i: number, last: boolean) => {
-  const aad = new Uint8Array(new ArrayBuffer(5));
-  new DataView(aad.buffer).setUint32(0, i);
-  aad[4] = last ? 1 : 0;
-  return aad;
 };
 
 /**
@@ -99,14 +89,8 @@ export async function encryptFile(plain: Blob, passphrase: string, format: strin
   const salt = crypto.getRandomValues(new Uint8Array(new ArrayBuffer(16)));
   const nonce = crypto.getRandomValues(new Uint8Array(new ArrayBuffer(8)));
   const key = await deriveKey(passphrase, salt, iterations);
-  const header: FileHeader = { format, version: 2, kdf: 'PBKDF2-SHA256', iter: iterations, salt: toBase64(salt), nonce: toBase64(nonce), chunk: FILE_CHUNK };
-  const out: BlobPart[] = [JSON.stringify(header) + '\n'];
-  const n = Math.max(1, Math.ceil(plain.size / FILE_CHUNK));
-  for (let i = 0; i < n; i++) {
-    const pt = await plain.slice(i * FILE_CHUNK, (i + 1) * FILE_CHUNK).arrayBuffer();
-    out.push(new Blob([await crypto.subtle.encrypt({ name: 'AES-GCM', iv: chunkIv(nonce, i), additionalData: chunkAad(i, i === n - 1) }, key, pt)]));
-  }
-  return new Blob(out, { type: 'application/octet-stream' });
+  const header: FileHeader = { format, version: 2, kdf: 'PBKDF2-SHA256', iter: iterations, salt: toBase64(salt), nonce: toBase64(nonce), chunk: CHUNK_BYTES };
+  return new Blob([JSON.stringify(header) + '\n', ...(await encryptChunks(key, fileIv(nonce), plain))], { type: 'application/octet-stream' });
 }
 
 /** The header of a file encrypted by encryptFile, and where its chunks start; null when the file is not one */
@@ -130,17 +114,12 @@ export async function decryptFile(file: Blob, { header: h, start }: { header: Fi
   if (nonce.length !== 8) throw new UnsupportedBlobError(t('passphrase.unsupported'));
   const key = await deriveKey(passphrase, fromBase64(h.salt), h.iter);
   const sealed = h.chunk + TAG_BYTES;
-  const n = Math.ceil((file.size - start) / sealed);
-  if (n < 1) throw new WrongPassphraseError();
-  const out: BlobPart[] = [];
-  for (let i = 0; i < n; i++) {
-    const ct = await file.slice(start + i * sealed, start + (i + 1) * sealed).arrayBuffer();
-    try {
-      out.push(new Blob([await crypto.subtle.decrypt({ name: 'AES-GCM', iv: chunkIv(nonce, i), additionalData: chunkAad(i, i === n - 1) }, key, ct)]));
-    } catch {
-      // The first chunk fails with a wrong passphrase; a later one when the file is damaged or cut off
-      throw new WrongPassphraseError();
-    }
+  const chunks: Blob[] = [];
+  for (let at = start; at < file.size; at += sealed) chunks.push(file.slice(at, at + sealed));
+  try {
+    return await decryptChunks(key, fileIv(nonce), chunks);
+  } catch (e) {
+    // The first chunk fails with a wrong passphrase; a later one when the file is damaged or cut off
+    throw e instanceof ChunksError ? new WrongPassphraseError() : e;
   }
-  return new Blob(out);
 }

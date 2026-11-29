@@ -179,7 +179,7 @@ describe('image storage', () => {
     // Its record is encrypted; the encrypted bytes carry no type
     expect(JSON.stringify(await db().files.get('b'))).not.toContain('pics');
     const moved = await db().fileData.get('b:current');
-    expect(moved && 'data' in moved && !(moved.data instanceof Blob) && moved.data.data.type).toBe('');
+    expect(moved && 'data' in moved && !(moved.data instanceof Blob) && 'data' in moved.data && moved.data.data.type).toBe('');
   });
   it('keeps a brought-in image\'s name and origin, encrypted with a passphrase', async () => {
     const key = await generateDataKey();

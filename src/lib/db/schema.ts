@@ -1,7 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import type { ChatMessage, ModelInfo, ProviderError } from '../providers/types';
 import type { UsageRecord } from '../usage';
-import { sealedFromBase64, type Sealed } from '../crypto/data';
+import { sealedFromBase64, type Sealed, type SealedChunks } from '../crypto/data';
 import { fromBase64 } from '../base64';
 
 export interface Conversation {
@@ -206,13 +206,13 @@ export function approxBytes(v: unknown): number {
 
 /**
  * A file's content (`<fileId>:current`, or `<fileId>:previous` before its last change) or its thumbnail
- * (`<fileId>:thumb`). With a passphrase a text is encrypted with the record (enc), and bytes apart, as bytes
+ * (`<fileId>:thumb`). With a passphrase a text is encrypted with the record (enc), and bytes apart, in chunks
  */
 export type FileData =
   /** A text file's version */
   | { id: string; fileId: string; text: string }
   /** Any other file's version, or a thumbnail */
-  | { id: string; fileId: string; data: Blob | SealedBytes };
+  | { id: string; fileId: string; data: StoredBytes };
 
 /** A row of the table before fileTexts (read only while stored data is converted; goes before release) */
 export interface FileVersionText {
@@ -252,7 +252,7 @@ export interface SkillFileRecord {
   path: string;
   mime: string;
   bytes: number;
-  data: Blob | SealedBytes;
+  data: StoredBytes;
 }
 
 export interface SavedPrompt {
@@ -270,13 +270,16 @@ export interface SettingRecord {
 }
 
 /**
- * Encrypted bytes. The ciphertext is kept as a Blob, so reading a record does not load it: IndexedDB keeps a Blob
- * on disk until it is read
+ * Development only, goes before the first release: bytes encrypted whole, as they were stored before they were
+ * encrypted in chunks (SealedChunks). The ciphertext is kept as a Blob
  */
 export interface SealedBytes {
   iv: Uint8Array<ArrayBuffer>;
   data: Blob;
 }
+
+/** Bytes as stored (lib/db/bytes.ts): plain, encrypted in chunks, or encrypted whole (development only) */
+export type StoredBytes = Blob | SealedChunks | SealedBytes;
 
 /**
  * A stored image or video in the table before files held every file (read only while stored data is converted: goes

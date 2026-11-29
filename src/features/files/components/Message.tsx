@@ -7,7 +7,8 @@ import { Icon } from '../../../components/ui';
 import { MediaThumb } from '../../../components/media/Thumb';
 import { getFile, openFile } from '../state';
 import { filesVersion } from '../../../state/stored';
-import type { FileToolDetails } from '../tools';
+import { PREVIEW_PAGE, type FileToolDetails } from '../tools';
+import { INSPECT_VIEWS } from '../../../lib/sandbox/client';
 import { formatBytes } from '../../../lib/i18n';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
@@ -32,29 +33,45 @@ export function FileToolDetail({ p }: { p: ToolPart }) {
   const d = p.uiDetails as FileToolDetails | undefined;
   const file = useFile(d?.fileId ?? '');
   if (!d?.fileId || p.name === 'read_file') return null;
-  if (file === null)
-    return (
-      <div class="flex items-center gap-2 border-t border-line px-3 py-2 text-sm text-muted">
-        <Icon name="file" class="size-5 shrink-0" />
-        <span class="min-w-0 flex-1 truncate">{d.name}</span>
-        <span class="shrink-0 text-xs">{t('msg.fileDeleted')}</span>
-      </div>
-    );
   return (
     <div class="border-t border-line px-3 py-2">
-      <button
-        type="button"
-        class="flex w-full items-center gap-2 rounded-lg border border-line bg-glass px-3 py-2 text-left hover:bg-glass-strong"
-        onClick={() => void openFile(d.fileId)}
-      >
-        <Icon name="file" class="size-5 shrink-0 text-accent-text" />
-        <span class="min-w-0 flex-1">
-          <span class="block truncate text-sm font-medium text-ink-strong">{d.name}</span>
-          {file && <span class="block text-xs text-muted">{formatBytes(file.bytes)}</span>}
-        </span>
-        <span class="shrink-0 text-xs text-accent-text">{t('open')}</span>
-      </button>
+      {file === null ? (
+        <div class="flex items-center gap-2 text-sm text-muted">
+          <Icon name="file" class="size-5 shrink-0" />
+          <span class="min-w-0 flex-1 truncate">{d.name}</span>
+          <span class="shrink-0 text-xs">{t('msg.fileDeleted')}</span>
+        </div>
+      ) : (
+        <button
+          type="button"
+          class="flex w-full items-center gap-2 rounded-lg border border-line bg-glass px-3 py-2 text-left hover:bg-glass-strong"
+          onClick={() => void openFile(d.fileId)}
+        >
+          <Icon name="file" class="size-5 shrink-0 text-accent-text" />
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-sm font-medium text-ink-strong">{d.name}</span>
+            {file && <span class="block text-xs text-muted">{formatBytes(file.bytes)}</span>}
+          </span>
+          <span class="shrink-0 text-xs text-accent-text">{t('open')}</span>
+        </button>
+      )}
+      <PageShot p={p} name={d.name} />
     </div>
+  );
+}
+
+/** The screenshot preview_page showed the model, in the shape of the view it was taken in (it holds its own data) */
+function PageShot({ p, name }: { p: ToolPart; name: string }) {
+  const shot = p.name === PREVIEW_PAGE ? p.modelMedia?.find((m) => m.fileId === undefined && m.data) : undefined;
+  if (!shot) return null;
+  const { width, height } = INSPECT_VIEWS[(p.input as { viewport?: unknown } | undefined)?.viewport === 'phone' ? 'phone' : 'desktop'];
+  return (
+    <img
+      src={`data:${shot.mimeType};base64,${shot.data}`}
+      alt={t('msg.screenshot', { name })}
+      class="mt-2 block rounded-lg border border-line"
+      style={{ aspectRatio: `${width} / ${height}`, width: `min(100%, 20rem, ${((15 * width) / height).toFixed(3)}rem)` }}
+    />
   );
 }
 

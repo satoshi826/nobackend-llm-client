@@ -208,7 +208,7 @@ return out;`;
   return JSON.parse(r.result) as Match[];
 }
 
-function fileTools(conv: Conversation, history: MessageRecord[], turn?: MessageRecord) {
+function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, turn?: MessageRecord) {
   const dir = () => workDirOf(conv.id);
   /** A file the model may change: one in the working folder (one attached from outside is only read) */
   const inFolder = async (id: string) => {
@@ -274,7 +274,7 @@ function fileTools(conv: Conversation, history: MessageRecord[], turn?: MessageR
       pathOf: (f) => relativeTo(dir(), f.path),
       syntax: (path, text) => syntaxProblem(path, text, parseInSandbox)
     },
-    { madeFiles: showsMadeFiles(turn ? [...history, turn] : history) }
+    { madeFiles: showsMadeFiles(turn ? [...history, turn] : history), sees }
   );
 }
 
@@ -286,8 +286,8 @@ registerToolProvider({
   label: () => t('files'),
   // Until the working folder exists only write_file, fetch_file, and move_file once the chat made files (in this answer
   // too); once a file made it (in this answer too) all
-  tools: ({ conv, history }) => (fileSettings.value.value.fileTools ? fileTools(conv, history) : []),
-  dynamicTools: ({ conv, history }, turn) => (fileSettings.value.value.fileTools ? fileTools(conv, history, turn) : []),
+  tools: ({ conv, history, model }) => (fileSettings.value.value.fileTools ? fileTools(conv, history, !!model?.capabilities.vision) : []),
+  dynamicTools: ({ conv, history, model }, turn) => (fileSettings.value.value.fileTools ? fileTools(conv, history, !!model?.capabilities.vision, turn) : []),
   systemNote({ conv }) {
     const dir = workDirOf(conv.id);
     if (!fileSettings.value.value.fileTools || !dir) return undefined;

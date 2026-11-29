@@ -182,9 +182,16 @@ export interface PageInspection {
   stuck?: boolean;
   /** Where its key elements are, when asked for */
   layout?: PageLayout;
+  /** A picture of its view, when asked for, or why there is none */
+  screenshot?: { image: Blob } | { error: string };
 }
-/** The size of a tried page's view: a desktop window */
-export const INSPECT_VIEW = { width: 1024, height: 768 };
+/** The sizes of a tried page's view: a desktop window, or a phone held upright */
+export const INSPECT_VIEWS = { desktop: { width: 1024, height: 768 }, phone: { width: 375, height: 812 } };
+export type InspectView = keyof typeof INSPECT_VIEWS;
+/** A tried page's picture is at most this long on its longer side (the views are within it) */
+const SHOT_SIDE = 1024;
+/** A picture arriving larger than this on a side is not taken (the page may have sent it) */
+const SHOT_MAX_ARRIVING = 4096;
 
 /** Where a tried page's key elements are, in CSS pixels of its view (scrolled to the top) */
 export interface PageLayout {
@@ -247,31 +254,68 @@ function cleanLayout(raw: string | undefined): PageLayout | undefined {
   }
 }
 
+/** The library that pictures a page in the sandbox (its UMD build, as text): loaded when a picture is first asked for */
+let shotLibrary: Promise<string> | undefined;
+function loadShotLibrary(): Promise<string> {
+  shotLibrary ??= import('modern-screenshot/dist/index.js?raw').then((m) => m.default);
+  // A failed load is tried again next time
+  shotLibrary.catch(() => (shotLibrary = undefined));
+  return shotLibrary;
+}
+
 /**
- * Show a page in a hidden sandbox frame (its localStorage only in memory, nothing saved; with freshStorage it starts
- * empty instead of with the page's items), wait `waitMs`, run `script` on it if given, and read back its log, the text
- * it shows and, with layout, where its key elements are. The frame is removed afterwards
+ * A tried page's picture as the sandbox sent it: an ImageBitmap of a sane size only (the page may have sent anything),
+ * drawn again at most SHOT_SIDE long as WebP (PNG where the browser writes no WebP)
+ */
+async function shotImage(raw: unknown): Promise<Blob> {
+  if (!(raw instanceof ImageBitmap)) throw new Error('The sandbox sent no picture.');
+  try {
+    if (!raw.width || !raw.height || raw.width > SHOT_MAX_ARRIVING || raw.height > SHOT_MAX_ARRIVING) throw new Error('The picture has an unexpected size.');
+    const scale = Math.min(1, SHOT_SIDE / Math.max(raw.width, raw.height));
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round(raw.width * scale)), Math.max(1, Math.round(raw.height * scale)));
+    canvas.getContext('2d')!.drawImage(raw, 0, 0, canvas.width, canvas.height);
+    return await canvas.convertToBlob({ type: 'image/webp', quality: 0.8 });
+  } finally {
+    raw.close();
+  }
+}
+
+/**
+ * Show a page in a hidden sandbox frame of the size of `view` (its localStorage only in memory, nothing saved; with
+ * freshStorage it starts empty instead of with the page's items), wait `waitMs`, run `script` on it if given, and read
+ * back its log, the text it shows, with layout where its key elements are, and with screenshot a picture of its view.
+ * The frame is removed afterwards
  */
 export async function inspectPage(
   html: string,
   page: SandboxPage | undefined,
-  { waitMs, script, layout, freshStorage, signal }: { waitMs: number; script?: string; layout?: boolean; freshStorage?: boolean; signal?: AbortSignal }
+  {
+    waitMs,
+    script,
+    layout,
+    screenshot,
+    view = 'desktop',
+    freshStorage,
+    signal
+  }: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view?: InspectView; freshStorage?: boolean; signal?: AbortSignal }
 ): Promise<PageInspection> {
+  const size = INSPECT_VIEWS[view];
+  const library = screenshot ? loadShotLibrary() : undefined;
   const f = document.createElement('iframe');
   f.setAttribute('sandbox', SANDBOX_FLAGS);
   f.setAttribute('aria-hidden', 'true');
   f.tabIndex = -1;
   f.inert = true;
-  // Laid out at a desktop size and drawn, but unseen and beneath the app: what the page shows depends on its size, and
+  // Laid out at the view's size and drawn, but unseen and beneath the app: what the page shows depends on its size, and
   // a frame the browser does not draw (outside the window, visibility:hidden) gets no animation frames, so its
   // requestAnimationFrame loops would never run
-  f.style.cssText = `position:fixed;left:0;top:0;width:${INSPECT_VIEW.width}px;height:${INSPECT_VIEW.height}px;border:0;opacity:0;pointer-events:none;z-index:-2147483648`;
+  f.style.cssText = `position:fixed;left:0;top:0;width:${size.width}px;height:${size.height}px;border:0;opacity:0;pointer-events:none;z-index:-2147483648`;
   const giveUp = new AbortController();
   const ports = connect(f, giveUp.signal);
   f.src = SANDBOX_URL;
   document.body.append(f);
   const logs: PageLog[] = [];
-  const answers = new Map<string, (r: { result?: string; error?: string }) => void>();
+  const answers = new Map<string, (d: { result?: unknown; error?: unknown; image?: unknown }) => void>();
   try {
     const port = await Promise.race([ports, sleep(RUN_TIMEOUT_MS, signal).then(() => null)]);
     if (!port) {
@@ -279,22 +323,29 @@ export async function inspectPage(
       return { logs, text: '', stuck: true };
     }
     port.onmessage = (e) => {
-      const d = e.data as { type?: string; id?: string; entries?: unknown; result?: unknown; error?: unknown };
+      const d = e.data as { type?: string; id?: string; entries?: unknown; result?: unknown; error?: unknown; image?: unknown };
       if (d?.type === 'log') logs.push(...cleanLogs(d.entries));
-      else if (d?.type === 'evalResult' && typeof d.id === 'string')
-        answers.get(d.id)?.({ result: typeof d.result === 'string' ? d.result : undefined, error: typeof d.error === 'string' ? d.error : undefined });
+      else if ((d?.type === 'evalResult' || d?.type === 'shotResult') && typeof d.id === 'string') answers.get(d.id)?.(d);
     };
-    /** Run code on the page; null when it does not answer within `ms` (the page is stuck) */
-    const evalIn = (code: string, ms: number) =>
+    /** Send the page a job and wait for its answer; null when it does not answer within `ms` (the page is stuck) */
+    const ask = (job: { type: string; code: string }, ms: number) =>
       Promise.race([
-        new Promise<{ result?: string; error?: string }>((resolve) => {
+        new Promise<{ result?: unknown; error?: unknown; image?: unknown }>((resolve) => {
           const id = crypto.randomUUID();
           answers.set(id, resolve);
-          port.postMessage({ type: 'eval', id, code });
+          port.postMessage({ ...job, id });
         }),
         sleep(ms).then(() => null)
       ]);
-    port.postMessage({ type: 'render', html, ...(page ? { path: page.path, files: page.files, storage: freshStorage ? undefined : page.storage?.items() } : {}) });
+    /** Run code on the page: what it returned or threw, as text */
+    const evalIn = (code: string, ms: number) =>
+      ask({ type: 'eval', code }, ms).then((d) => d && { result: typeof d.result === 'string' ? d.result : undefined, error: typeof d.error === 'string' ? d.error : undefined });
+    port.postMessage({
+      type: 'render',
+      html,
+      ...(page ? { path: page.path, files: page.files, storage: freshStorage ? undefined : page.storage?.items() } : {}),
+      ...(screenshot ? { keepDrawings: true } : {})
+    });
     await sleep(waitMs, signal);
     const ran = script ? await evalIn(script, 5000) : undefined;
     if (ran === null) return { logs, text: '', stuck: true };
@@ -303,11 +354,34 @@ export async function inspectPage(
     const shown = await evalIn('return document.body ? document.body.innerText : ""', 2000);
     if (shown === null) return { logs, text: '', stuck: true, scriptResult: ran?.result, scriptError: ran?.error };
     const boxes = layout ? await evalIn(LAYOUT_CODE, 2000) : undefined;
+    const picture = library ? await takeShot(library, ask) : undefined;
     // The last logs go out at most 0.2 s after they happen
     await sleep(250);
-    return { logs, text: shown.result ?? '', scriptResult: ran?.result, scriptError: ran?.error, ...(boxes ? { layout: cleanLayout(boxes.result) } : {}) };
+    return {
+      logs,
+      text: shown.result ?? '',
+      scriptResult: ran?.result,
+      scriptError: ran?.error,
+      ...(boxes ? { layout: cleanLayout(boxes.result) } : {}),
+      ...(picture ? { screenshot: picture } : {})
+    };
   } finally {
     f.remove();
+  }
+}
+
+/** Picture a tried page with the library (its source on the way): the picture, or why there is none */
+async function takeShot(
+  library: Promise<string>,
+  ask: (job: { type: string; code: string }, ms: number) => Promise<{ error?: unknown; image?: unknown } | null>
+): Promise<{ image: Blob } | { error: string }> {
+  try {
+    const d = await ask({ type: 'shot', code: await library }, 10_000);
+    if (!d) return { error: 'The page did not finish its picture within 10 s.' };
+    if (typeof d.error === 'string') return { error: d.error.slice(0, 300) };
+    return { image: await shotImage(d.image) };
+  } catch (e) {
+    return { error: (e as Error).message || String(e) };
   }
 }
 

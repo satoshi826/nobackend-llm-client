@@ -510,7 +510,7 @@ function samplePng(): Buffer {
 
 const vision: Flow = {
   name: 'vision',
-  label: 'an image attached for a model that cannot see is marked so on its chip → for a model that sees it is sent as an image, and shows as a thumbnail on the message → that model saves a png and a PDF with fetch_file and reads each with read_file: the png as an image, the PDF\'s first page drawn as one',
+  label: 'an image attached for a model that cannot see is marked so on its chip → for a model that sees it is sent as an image, and shows as a thumbnail on the message → that model saves a png and a PDF with fetch_file and reads each with read_file: the png as an image, the PDF\'s first page drawn as one → it tries a page with preview_page and a screenshot: the picture reaches it as an image, and the card shows it with what the page\'s WebGL canvas drew',
   reach: ['https://files.example'],
   async run({ page, url, tmp, a11y, shot }) {
     const png = samplePng();
@@ -545,6 +545,26 @@ const vision: Flow = {
       await settled(page);
     }
     await shot('read_file shows images');
+    // preview_page with a screenshot: the picture goes to the model as an image (the mock tells its size), and the card
+    // shows it, with what the page's WebGL canvas drew once (red)
+    await send(page, 'ページの見た目を確かめて');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const looked = page.locator('[data-message-id]').last();
+    await looked.getByText(/スクリーンショット: 1024×768 \(image\/(webp|png)\)/).waitFor();
+    await settled(page);
+    const picture = looked.getByRole('img', { name: /Screenshot of .*look\.html/ });
+    const [red, green, blue] = await picture.evaluate(async (img: HTMLImageElement) => {
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const g = c.getContext('2d')!;
+      g.drawImage(img, 0, 0);
+      return [...g.getImageData(100, 100, 1, 1).data];
+    });
+    if (red < 200 || green > 60 || blue > 60) throw new Error(`The screenshot shows rgb(${red}, ${green}, ${blue}) where the canvas drew red`);
+    await a11y('screenshot on the card');
+    await shot('preview_page screenshot');
   }
 };
 

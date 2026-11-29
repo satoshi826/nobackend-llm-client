@@ -7,7 +7,7 @@
   Talking to the app: this page says { type: 'sandbox-ready' } to its parent once; the parent answers with
   { type: 'connect' } and a MessagePort, and everything after goes over that port, which the HTML shown here cannot
   reach (so a page that replaced this one cannot talk to the app):
-    { type: 'render', html, path?, files?, storage?, api? }
+    { type: 'render', html, path?, files?, storage?, api?, keepDrawings? }
                                            replace this page with the html (its scripts run under the same CSP; in the
                                            mode its doctype asks for, standards without one: pageToWrite); with
                                            files ({ path: text or Blob } of its site) and path (the page's own), its
@@ -15,7 +15,8 @@
                                            ({ key: value }) its localStorage starts with those items, and its changes
                                            go back as { type: 'storage', items }, at most every 0.5 s; with api
                                            (experimental: names of calls the app answers) the page gets them, see
-                                           installApi
+                                           installApi; with keepDrawings (a page that will be pictured: shot) its
+                                           WebGL canvases keep what they drew
     { type: 'call', id, name, args }       (sent) a call of the shown page's api, answered with
                                            { type: 'callResult', id, value?, error? }
     { type: 'storage', items }             (sent) the shown page's localStorage after it changed
@@ -26,6 +27,9 @@
     { type: 'eval', id, code }             run code on the shown page as the body of an async function and answer
                                            { type: 'evalResult', id, result?, error? } (preview_page: a model trying
                                            its page)
+    { type: 'shot', id, code }             picture the shown page's view, scrolled to the top, with the library whose
+                                           source is code (modern-screenshot's UMD build), and answer
+                                           { type: 'shotResult', id, image? (an ImageBitmap), error? }
     { type: 'run', id, code, files?, dom?, timeoutMs }
                                            run code and answer { type: 'result', id, logs, result?, error? }: in a worker
                                            (stopped after timeoutMs), or with dom on this page itself, where DOMParser
@@ -358,6 +362,66 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, compile, (kind, te
           });
         }
 
+        // ---- a picture of the shown page (preview_page's screenshot), drawn here: no browser API pictures a page, so
+        // the library the app sends (modern-screenshot, its UMD build) copies the page with its computed styles into
+        // an SVG foreignObject and draws that on a canvas. The picture goes back as an ImageBitmap
+
+        // A WebGL canvas keeps what it drew (preserveDrawingBuffer), so a page that drew once, or between frames, can
+        // still be pictured. Asked by the render of a page that will be pictured, before its scripts run
+        function keepDrawings() {
+          const get = HTMLCanvasElement.prototype.getContext;
+          HTMLCanvasElement.prototype.getContext = function (kind, options) {
+            return get.call(this, kind, /^(webgl2?|experimental-webgl)$/.test(kind) ? { ...options, preserveDrawingBuffer: true } : options);
+          };
+        }
+        // The picture cannot load anything itself: an image of the page (blob: or data:) is drawn here and given as data
+        // (one that does not load, as an empty pixel)
+        const NO_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+        async function imageData(url) {
+          const img = new Image();
+          img.src = url;
+          await img.decode();
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth || 300;
+          c.height = img.naturalHeight || 150;
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          return c.toDataURL();
+        }
+        // What fills the view behind the page: the root's background, else the body's (which the browser paints over
+        // the whole view), else white
+        function viewBackground() {
+          for (const el of [document.documentElement, document.body]) {
+            const bg = el && getComputedStyle(el).backgroundColor;
+            if (bg && bg !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(bg)) return bg;
+          }
+          return '#fff';
+        }
+        async function shotHere(d) {
+          try {
+            // Its fetch() is one that fails at once: what it would fetch the CSP blocks anyway, and the attempt would show
+            // in the page's log as a block
+            const lib = {};
+            const noFetch = () => Promise.reject(new TypeError('The sandbox has no network.'));
+            new Function('exports', 'module', 'fetch', d.code)(lib, { exports: lib }, noFetch);
+            // The view as it is, scrolled to the top
+            const canvas = await lib.domToCanvas(document.documentElement, {
+              width: innerWidth,
+              height: innerHeight,
+              scale: 1,
+              backgroundColor: viewBackground(),
+              fetchFn: (url) => imageData(url).catch(() => NO_IMAGE),
+              timeout: 5000,
+              // The library reads the browser's default styles in a frame of its own, to copy only what differs: a
+              // frame made here has an origin of its own that this page cannot reach, so every style is copied
+              sandbox: { contentWindow: null, remove() {} }
+            });
+            const image = await createImageBitmap(canvas);
+            port.postMessage({ type: 'shotResult', id: d.id, image }, [image]);
+          } catch (err) {
+            port.postMessage({ type: 'shotResult', id: d.id, error: String((err && err.message) || err) });
+          }
+        }
+
         async function evalHere(d) {
           try {
             const value = await new Function('return (async () => {\n' + d.code + '\n})()')();
@@ -378,6 +442,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, compile, (kind, te
           } else if (d.type === 'script' && d.job && typeof d.job === 'object') inWorker(NODE_WORKER, d, d.job, 'scriptResult', outputSoFar());
           else if (d.type === 'stop') running.get(d.id)?.();
           else if (d.type === 'eval' && typeof d.code === 'string') void evalHere(d);
+          else if (d.type === 'shot' && typeof d.code === 'string') void shotHere(d);
           else if (d.type === 'render' && typeof d.html === 'string') {
             noPeers();
             const names = new Map();
@@ -387,6 +452,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, compile, (kind, te
             installStorage(makeStorage(kept, kept && keepStorage), makeStorage());
             const api = Array.isArray(d.api) ? d.api.filter((n) => typeof n === 'string') : [];
             if (api.length) installApi(api);
+            if (d.keepDrawings) keepDrawings();
             document.open();
             watchPage(names);
             if (api.includes('fetch')) watchImages();

@@ -20,10 +20,11 @@ export interface MediaCaps {
 }
 
 /**
- * Fills a media part for a request (its data), or turns it into what goes in its place: a feature that stores files
- * registers it. Returns the media parts to send (one per PDF page shown as an image) and the text sent with them
+ * Fills a stored file's media part for a request (its data), or turns it into what goes in its place: a feature that
+ * stores files registers it. Returns the media parts to send (one per PDF page shown as an image) and the text sent
+ * with them
  */
-export type MediaResolver = (m: MediaPart, caps: MediaCaps) => Promise<{ media: MediaPart[]; text?: string }>;
+export type MediaResolver = (m: MediaPart & { fileId: string }, caps: MediaCaps) => Promise<{ media: MediaPart[]; text?: string }>;
 let mediaResolver: MediaResolver | null = null;
 
 export function registerMediaResolver(r: MediaResolver) {
@@ -35,7 +36,11 @@ export function registerMediaResolver(r: MediaResolver) {
  * replaced by their text. Stored messages are not changed
  */
 export async function resolveMedia(messages: ChatMessage[], caps: MediaCaps): Promise<ChatMessage[]> {
-  const resolve = async (m: MediaPart) => (mediaResolver ? mediaResolver(m, caps) : { media: [], text: m.text });
+  const resolve = async (m: MediaPart): Promise<{ media: MediaPart[]; text?: string }> => {
+    // A picture with no file goes as it is to a model that sees
+    if (m.fileId === undefined) return m.data && caps.vision ? { media: [m] } : { media: [], text: m.text };
+    return mediaResolver ? mediaResolver({ ...m, fileId: m.fileId }, caps) : { media: [], text: m.text };
+  };
   const hasMedia = (p: Part) => p.type === 'media' || (p.type === 'tool' && !!p.modelMedia?.length);
   return Promise.all(
     messages.map(async (msg) => {

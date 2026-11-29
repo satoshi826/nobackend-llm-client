@@ -64,4 +64,14 @@ describe('media in requests', () => {
     expect(blind[1].parts[0]).toMatchObject({ modelOutput: '"cat.png" (id: i1, image/png, 3 bytes):\n\n[cat.png: not seen]', modelMedia: [] });
     expect((stored[0].parts[0] as MediaPart).data).toBeUndefined();
   });
+
+  it('sends a picture with no file (a page\'s screenshot) as it is to a model that sees, else its text', async () => {
+    registerMediaResolver(async () => {
+      throw new Error('a picture with no file is not looked up');
+    });
+    const shot: MediaPart = { type: 'media', name: 'index.html (screenshot)', mimeType: 'image/webp', data: 'UklG', text: '[not shown]' };
+    const stored = [call([shot])];
+    expect((await resolveMedia(stored, { vision: true, pdf: false }))[0].parts[0]).toMatchObject({ modelMedia: [shot] });
+    expect((await resolveMedia(stored, { vision: false, pdf: true }))[0].parts[0]).toMatchObject({ modelOutput: '"cat.png" (id: i1, image/png, 3 bytes):\n\n[not shown]', modelMedia: [] });
+  });
 });

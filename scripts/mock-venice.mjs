@@ -139,6 +139,23 @@ const models = [
   mk('mock-anon-frontier', 'Mock Anonymized Frontier', 'anonymized', [], { supportsVision: true, supportsWebSearch: true })
 ];
 
+/** The type and size of a PNG or WebP image in a data: URL, or null when it is neither */
+function imageSize(url) {
+  const m = /^data:(image\/(?:png|webp));base64,(.+)$/.exec(url);
+  if (!m) return null;
+  const b = Buffer.from(m[2], 'base64');
+  if (m[1] === 'image/png' && b.toString('ascii', 1, 4) === 'PNG') return { mime: m[1], width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+  if (m[1] !== 'image/webp' || b.toString('ascii', 0, 4) !== 'RIFF' || b.toString('ascii', 8, 12) !== 'WEBP') return null;
+  const chunk = b.toString('ascii', 12, 16);
+  if (chunk === 'VP8 ') return { mime: m[1], width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff };
+  if (chunk === 'VP8L') {
+    const bits = b.readUInt32LE(21);
+    return { mime: m[1], width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+  }
+  if (chunk === 'VP8X') return { mime: m[1], width: b.readUIntLE(24, 3) + 1, height: b.readUIntLE(27, 3) + 1 };
+  return null;
+}
+
 function mk(id, name, privacy, traits, caps) {
   return {
     id,
@@ -646,6 +663,23 @@ const server = http.createServer(async (req, res) => {
     const userText = String(last).split('\n---\n').pop();
     const lastCallName = [...msgs].reverse().find((m) => m.role === 'assistant' && m.tool_calls?.length)?.tool_calls?.[0]?.function?.name;
     const wantsSave = /作って|直して/.test(userText);
+    // "ページの見た目を確かめて" (a model that sees): write_file makes a page with a WebGL canvas drawn red once and a
+    // heading, preview_page tries it with a screenshot, and the answer gives the size and type of the image that came
+    // with the result (or says none came)
+    if (userText.includes('ページの見た目を確かめて')) {
+      const turn = msgs.slice(ownIndex + 1);
+      const called = (name) => turn.some((m) => m.tool_calls?.some((c) => c.function?.name === name));
+      if (!called('write_file'))
+        return finishTools('write_file', {
+          name: 'look.html',
+          folder: 'look-check',
+          content:
+            '<!doctype html>\n<html><body style="margin:0;background:#fff">\n<canvas id="scene" width="400" height="300" style="display:block"></canvas>\n<h1>Look check</h1>\n<script>\nconst gl = document.getElementById(\'scene\').getContext(\'webgl\');\nif (gl) {\n  gl.clearColor(1, 0, 0, 1);\n  gl.clear(gl.COLOR_BUFFER_BIT);\n} else console.error(\'no WebGL\');\n</script>\n</body></html>\n'
+        });
+      if (!called('preview_page')) return finishTools('preview_page', { file_id: 'look.html', wait_ms: 500, screenshot: true });
+      const shot = turn.flatMap((m) => (Array.isArray(m.content) ? m.content.filter((c) => c.type === 'image_url') : [])).map((c) => imageSize(c.image_url?.url ?? ''))[0];
+      return finishText(shot ? `スクリーンショット: ${shot.width}×${shot.height} (${shot.mime})` : 'スクリーンショットが届きませんでした');
+    }
     // "… を見て" (a model that sees): with a file name, save it from files.example with fetch_file and read it with
     // read_file (a PDF's first page); then tell how many images came, in the user's message or in what a tool showed
     if (userText.includes('を見て')) {

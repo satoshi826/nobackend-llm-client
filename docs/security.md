@@ -134,7 +134,7 @@ HTML and SVG files, runnable code blocks and the `run_javascript`, `run_skill_sc
 - **No origin.** It cannot reach the app's storage, the key vault or the page around it. It has no popups, no top navigation and no downloads.
 - **No network.** Its CSP blocks every request (`connect-src 'none'`, `form-action 'none'`, `frame-src 'none'`); images and media come only from `data:` and `blob:`, fonts only from `data:`. The app's `frame-src` keeps the frame from navigating to another site.
 - **Only when you ask.** Code from a model or a file runs when you press Run, open a page, or approve the tool. (File searches also run there, with the app's own code.)
-- **Private port.** The sandbox page announces itself once; after that the app talks to it only over a `MessagePort`, and checks the shape of everything that arrives (logs as text, localStorage as an object of strings up to 1.5 million characters).
+- **Private port.** The sandbox page announces itself once; after that the app talks to it only over a `MessagePort`, and checks the shape of everything that arrives (logs as text, localStorage as an object of strings up to 1.5 million characters, a tried page's screenshot as an image bitmap at most 4096 px on a side, which the app draws again).
 - **Only its own files.** A shown page gets only the files of its site (the nearest folder above it with an `index.html`).
 - **Refuses to work with an origin.** Opened directly or framed without the sandbox attribute, the page does nothing.
 - **Time limits.** Runs stop after 10 seconds; a shown page that stops answering for 5 seconds is removed.

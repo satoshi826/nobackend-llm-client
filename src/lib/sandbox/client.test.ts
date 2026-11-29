@@ -203,6 +203,38 @@ describe('trying a page in the sandbox', () => {
   });
 });
 
+describe('picturing a tried page', () => {
+  it('lays it out at the view asked for, keeps its WebGL drawings, and sends the library with the picture asked for', async () => {
+    const { inspectPage } = await load();
+    respond = (m, s) => {
+      if (m.type === 'eval') s.send({ type: 'evalResult', id: m.id, result: 'text' });
+      // What arrives is checked: only an ImageBitmap is a picture
+      if (m.type === 'shot') s.send({ type: 'shotResult', id: m.id, image: 'not a picture' });
+    };
+    const r = await inspectPage('<p>hi</p>', undefined, { waitMs: 0, screenshot: true, view: 'phone' });
+    expect(frames[0].style).toMatchObject({ cssText: expect.stringContaining('width:375px;height:812px') });
+    expect(sandboxes[0].got[0]).toMatchObject({ type: 'render', keepDrawings: true });
+    const shot = sandboxes[0].got.find((m) => m.type === 'shot');
+    expect(shot.code).toContain('domToCanvas');
+    expect(r.screenshot).toEqual({ error: expect.any(String) });
+    expect(r.text).toBe('text');
+  });
+
+  it('says why there is no picture, and asks for none unless asked', async () => {
+    const { inspectPage } = await load();
+    respond = (m, s) => {
+      if (m.type === 'eval') s.send({ type: 'evalResult', id: m.id, result: 'text' });
+      if (m.type === 'shot') s.send({ type: 'shotResult', id: m.id, error: 'no canvas' });
+    };
+    expect((await inspectPage('<p>hi</p>', undefined, { waitMs: 0, screenshot: true })).screenshot).toEqual({ error: 'no canvas' });
+    const plain = await inspectPage('<p>hi</p>', undefined, { waitMs: 0 });
+    expect(plain.screenshot).toBeUndefined();
+    expect(sandboxes[1].got.some((m) => m.type === 'shot')).toBe(false);
+    expect(sandboxes[1].got[0].keepDrawings).toBeUndefined();
+    expect(frames[1].style).toMatchObject({ cssText: expect.stringContaining('width:1024px;height:768px') });
+  });
+});
+
 describe('running code in the sandbox', () => {
   it('sends the code and its files, and gives back the output in its own shape only', async () => {
     const { runJavaScript, runText } = await load();

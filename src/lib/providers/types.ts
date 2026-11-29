@@ -58,13 +58,15 @@ export type ToolState =
   | 'output-denied';
 
 /**
- * A stored file a model is shown as itself (an image, a PDF), by its id: an attached file, or what a tool gave. Before
- * a request the app fills `data` (base64) when the model takes it (a model that sees, a provider that reads PDFs), and
- * sends `text` in its place when it does not; stored messages never hold `data`
+ * What a model is shown as itself (an image, a PDF): a stored file by its id (an attached file, or what a tool read),
+ * whose `data` (base64) the app fills before a request when the model takes it (a model that sees, a provider that
+ * reads PDFs), and which stored messages hold without `data`; or a picture a tool made for its result alone (a page's
+ * screenshot), with no file, holding its own `data`. `text` goes in its place to a model that does not take it
  */
 export interface MediaPart {
   type: 'media';
-  fileId: string;
+  /** The stored file; none for a picture that holds its own data */
+  fileId?: string;
   name: string;
   mimeType: string;
   /** A PDF's pages to show as images when it cannot go as a document ('1-5') */

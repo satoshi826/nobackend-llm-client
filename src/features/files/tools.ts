@@ -6,7 +6,8 @@ import { MAX_FILE_CHARS } from '../../lib/db/files';
 import { cleanFileName, cleanFolderName, extOf, extOfMime, pathKey } from '../../lib/paths';
 import type { Tool } from '../../lib/tools/types';
 import { READ_CHUNK, READ_LINES, readLines } from '../../lib/tools/lines';
-import { INSPECT_VIEW, isProblem, type PageInspection, type PageLayout, type PageLog } from '../../lib/sandbox/client';
+import { INSPECT_VIEWS, isProblem, type InspectView, type PageInspection, type PageLayout, type PageLog } from '../../lib/sandbox/client';
+import { blobToBase64 } from '../../lib/base64';
 import { fetchableUrl } from '../../lib/fetcher/protocol';
 import { formatNumber, TranslatedError } from '../../lib/i18n';
 import { t } from './messages';
@@ -116,7 +117,7 @@ export interface FileToolDeps {
   /** Delete a file in the working folder */
   remove(id: string): Promise<void>;
   /** Open a page of the working folder out of sight and read back what happened on it (nothing it stores is kept) */
-  inspect(f: FileEntry, o: { waitMs: number; script?: string; layout?: boolean; freshStorage?: boolean }, signal: AbortSignal): Promise<PageInspection>;
+  inspect(f: FileEntry, o: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view: InspectView; freshStorage?: boolean }, signal: AbortSignal): Promise<PageInspection>;
   /**
    * Fetch an address through the fetch page (the user is asked there). null when declined or failed. A file comes with
    * its links (a page's, or the addresses written in a text), kept with the result as addresses the model may fetch next
@@ -247,9 +248,10 @@ const FILE_ID = { type: 'string', description: 'The file\'s path in the working 
 /**
  * The file tools. Without a working folder only write_file (whose first file makes the folder, named by the model),
  * fetch_file, and move_file when the conversation has made files outside it (it can bring one in, making the folder):
- * the others have nothing to work on until then
+ * the others have nothing to work on until then. sees: the conversation's model sees images (preview_page offers a
+ * screenshot)
  */
-export function makeFileTools(deps: FileToolDeps, { madeFiles }: { madeFiles: boolean }): Tool[] {
+export function makeFileTools(deps: FileToolDeps, { madeFiles, sees }: { madeFiles: boolean; sees: boolean }): Tool[] {
   const hasFolder = !!deps.folder();
   const shown = (f: FileEntry) => JSON.stringify(deps.pathOf(f));
 
@@ -549,10 +551,10 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles }: { madeFiles: bo
     }
   };
 
-  const preview: Tool<{ file_id: string; wait_ms: number; script?: string; include_text: boolean; layout: boolean; fresh_storage: boolean }> = {
+  const preview: Tool<{ file_id: string; wait_ms: number; script?: string; include_text: boolean; layout: boolean; screenshot: boolean; viewport: InspectView; fresh_storage: boolean }> = {
     name: PREVIEW_PAGE,
     label: t('tool.preview'),
-    description: `Open an .html page of the working folder as the user would see it (in the sandbox, in a ${INSPECT_VIEW.width}×${INSPECT_VIEW.height} view, with the files of its site, starting from the folder's localStorage.json; nothing it stores is saved), and get back its console output, its errors (exceptions, files that did not load, anything the sandbox blocked) and the text it shows. Optionally run a short script on it first (click a button, fill a field) and get what it returns. Use it after writing or changing a page, and fix what it reports before telling the user the page works.`,
+    description: `Open an .html page of the working folder as the user would see it (in the sandbox, in a ${viewSize('desktop')} view, or ${viewSize('phone')} with viewport "phone", with the files of its site, starting from the folder's localStorage.json; nothing it stores is saved), and get back its console output, its errors (exceptions, files that did not load, anything the sandbox blocked) and the text it shows. Optionally run a short script on it first (click a button, fill a field) and get what it returns. Use it after writing or changing a page, and fix what it reports before telling the user the page works.`,
     parameters: {
       type: 'object',
       properties: {
@@ -564,7 +566,17 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles }: { madeFiles: bo
         layout: {
           type: 'boolean',
           description: 'Optional. true to also get the position and size of up to 30 key elements (headings, buttons, form fields, images, canvases, elements with an id), and which are hidden or outside the view.'
-        }
+        },
+        ...(sees
+          ? {
+              screenshot: {
+                type: 'boolean',
+                description:
+                  'Optional. true to also see a picture of the view, at the top of the page, after the wait and the script: to check how the page looks (layout, colours, what a canvas drew). It costs many tokens, so ask for it when the look matters, not on every call. It is drawn from the page\'s elements and styles, so it can differ from the browser\'s own rendering in details.'
+              }
+            }
+          : {}),
+        viewport: { type: 'string', enum: ['desktop', 'phone'], description: `Optional. "phone" for a ${viewSize('phone')} view; default "desktop" (${viewSize('desktop')}).` }
       },
       required: ['file_id']
     },
@@ -573,19 +585,37 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles }: { madeFiles: bo
     prepare(raw) {
       const r = obj(raw);
       const script = str(r, 'script').trim();
-      return { file_id: requireId(r), wait_ms: Math.min(10_000, int(r.wait_ms, 0) ?? 1500), ...(script ? { script } : {}), include_text: r.include_text !== false, layout: r.layout === true, fresh_storage: r.fresh_storage === true };
+      return {
+        file_id: requireId(r),
+        wait_ms: Math.min(10_000, int(r.wait_ms, 0) ?? 1500),
+        ...(script ? { script } : {}),
+        include_text: r.include_text !== false,
+        layout: r.layout === true,
+        screenshot: r.screenshot === true,
+        viewport: r.viewport === 'phone' ? 'phone' : 'desktop',
+        fresh_storage: r.fresh_storage === true
+      };
     },
     async execute(i, ctx) {
       const f = await mustGet(deps, i.file_id);
       if (!/\.html?$/i.test(f.path)) throw new TranslatedError(() => t('tool.notPage'));
-      const r = await deps.inspect(f, { waitMs: i.wait_ms, script: i.script, layout: i.layout, freshStorage: i.fresh_storage }, ctx.signal);
-      const out = [`Opened ${shown(f)} for ${i.wait_ms} ms.`];
+      const r = await deps.inspect(f, { waitMs: i.wait_ms, script: i.script, layout: i.layout, screenshot: i.screenshot && sees, view: i.viewport, freshStorage: i.fresh_storage }, ctx.signal);
+      const out = [`Opened ${shown(f)} in the ${viewSize(i.viewport)} view for ${i.wait_ms} ms.`];
       if (r.stuck) out.push('The page stopped answering (an endless loop?), and was closed.');
       out.push(r.logs.length ? `Console and errors (${r.logs.length}):\n${logText(r.logs)}` : 'No console output and no errors.');
       if (i.script) out.push(r.scriptError ? `The script threw: ${r.scriptError}` : `The script returned: ${clip(r.scriptResult ?? 'undefined', 'the result')}`);
       if (!r.stuck && i.include_text) out.push(r.text.trim() ? `Text on the page:\n${clip(r.text, 'the text')}` : 'The page shows no text.');
-      if (!r.stuck && i.layout) out.push(r.layout ? layoutText(r.layout) : 'The layout could not be read.');
-      return { content: out.join('\n\n'), details: { ...details(f), problems: r.logs.filter(isProblem).length } };
+      if (!r.stuck && i.layout) out.push(r.layout ? layoutText(r.layout, i.viewport) : 'The layout could not be read.');
+      const shot = r.screenshot && 'image' in r.screenshot ? r.screenshot.image : undefined;
+      if (i.screenshot && !sees) out.push('No screenshot: this model cannot see images.');
+      else if (i.screenshot && !r.stuck) out.push(shot ? 'The screenshot of the view follows.' : `The screenshot could not be taken: ${r.screenshot && 'error' in r.screenshot ? r.screenshot.error : 'no picture came back'}.`);
+      const path = deps.pathOf(f);
+      return {
+        content: out.join('\n\n'),
+        // A picture with no file: it holds its own data (lib/chat/request.ts resolveMedia)
+        ...(shot ? { media: [{ type: 'media' as const, name: `${path} (screenshot)`, mimeType: shot.type, data: await blobToBase64(shot), text: `[The screenshot of ${path} is not shown: this model cannot see images.]` }] } : {}),
+        details: { ...details(f), problems: r.logs.filter(isProblem).length }
+      };
     }
   };
 
@@ -621,6 +651,9 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles }: { madeFiles: bo
 
   return hasFolder ? [list, search, read, write, edit, append, move, del, preview, fetchFile] : [write, ...(madeFiles ? [move] : []), fetchFile];
 }
+/** A view's size as the model reads it ('1024×768') */
+const viewSize = (view: InspectView) => `${INSPECT_VIEWS[view].width}×${INSPECT_VIEWS[view].height}`;
+
 /** Text from a tried page, cut at PAGE_TEXT with a note saying so */
 const clip = (s: string, what: string) => (s.length > PAGE_TEXT ? `${s.slice(0, PAGE_TEXT)}\n[${what} is cut at ${PAGE_TEXT} of its ${s.length} characters]` : s);
 
@@ -648,10 +681,10 @@ export function logText(logs: PageLog[]): string {
 }
 
 /** A tried page's key elements for the model, one a line: 'button#start "Start" at 412,300 200×48' */
-export function layoutText(l: PageLayout): string {
+export function layoutText(l: PageLayout, view: InspectView): string {
   const lines = l.boxes.map((b) => `${b.name}${b.label ? ` ${JSON.stringify(b.label)}` : ''} at ${b.x},${b.y} ${b.width}×${b.height}${b.hidden ? (b.hidden === 'hidden' ? ' (hidden)' : ' (outside the view)') : ''}`);
   const more = l.more ? `\n[${l.more} more not listed]` : '';
-  const head = `Layout in the ${INSPECT_VIEW.width}×${INSPECT_VIEW.height} view (page ${l.page.width}×${l.page.height}; x,y of the top left and width×height in CSS px, at the top of the page):`;
+  const head = `Layout in the ${viewSize(view)} view (page ${l.page.width}×${l.page.height}; x,y of the top left and width×height in CSS px, at the top of the page):`;
   return lines.length ? `${head}\n${lines.join('\n')}${more}` : 'The page has no key elements (headings, buttons, form fields, images, canvases, elements with an id).';
 }
 

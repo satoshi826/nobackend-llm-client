@@ -36,7 +36,7 @@ const made = new Map<string, Promise<Resolved>>();
 /** What goes in place of a file a model cannot take */
 const unseen = (m: MediaPart, why: string): Resolved => ({ media: [], text: m.text ?? why });
 
-async function resolve(m: MediaPart, caps: MediaCaps): Promise<Resolved> {
+async function resolve(m: MediaPart & { fileId: string }, caps: MediaCaps): Promise<Resolved> {
   const f = await getFile(m.fileId);
   const data = f && (await readBytes(f.id));
   if (!f || !data) return { media: [], text: `[${m.name} is no longer stored, so it was not sent.]` };

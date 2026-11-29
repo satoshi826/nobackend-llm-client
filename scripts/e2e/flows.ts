@@ -867,18 +867,23 @@ const fetchLeak: Flow = {
 
 const fetchFail: Flow = {
   name: 'fetch-fail',
-  label: 'a file the site does not have → the fetch page says why, the user closes it → the model is told the fetch failed (HTTP 404), not that it was declined → asked again, the user cancels → the model is told it was declined',
-  expected: ['status of 404 (Not Found)'],
+  label: 'a file the site does not have (404) → the fetch page closes by itself, and the model is told the fetch failed (HTTP 404), not that it was declined → a site busy (503) → the fetch page says why and offers Try again and Close: trying again asks the site again, closing tells the model the 503 → asked again, the user cancels → the model is told it was declined',
+  expected: ['status of 404 (Not Found)', 'status of 503 (Service Unavailable)'],
   reach: ['https://files.example'],
   async run({ page, url, shot }) {
-    await page.context().route('https://files.example/**', (route) => route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' }, body: 'Not found' }));
+    let status = 404;
+    let busy = 0;
+    await page.context().route('https://files.example/**', (route) => {
+      if (status === 503) busy++;
+      return route.fulfill({ status, headers: { 'Access-Control-Allow-Origin': '*' }, body: 'Not here' });
+    });
     await page.goto(url);
     await addVenice(page);
+    const frame = page.locator('iframe[title="Fetching from the web"]');
     const fetchPage = page.frameLocator('iframe[title="Fetching from the web"]');
     await send(page, 'ないファイルを保存して');
     await fetchPage.getByRole('button', { name: 'Fetch' }).click();
-    await fetchPage.getByText('Couldn’t fetch it (files.example answered 404).').waitFor();
-    await fetchPage.getByRole('button', { name: 'Cancel' }).click();
+    await frame.waitFor({ state: 'detached' });
     const failed = page.locator('[data-message-id]').last();
     await failed.getByText('取得の結果: The tool failed: HTTP 404 from files.example.').waitFor();
     await settled(page);
@@ -886,6 +891,18 @@ const fetchFail: Flow = {
     await failed.getByRole('button', { name: /Fetch from the web/ }).click();
     await failed.getByText('HTTP 404 from files.example.', { exact: true }).waitFor();
     await shot('failed fetch card');
+    status = 503;
+    await send(page, 'ないファイルを保存して');
+    await fetchPage.getByRole('button', { name: 'Fetch' }).click();
+    await fetchPage.getByText('Couldn’t fetch it (files.example answered 503).').waitFor();
+    await shot('a failure a retry may fix');
+    const again = fetchPage.getByRole('button', { name: 'Try again' });
+    await again.click();
+    await until('the site to be asked again', () => busy === 2);
+    await until('the second failure to be shown', () => again.isEnabled());
+    await fetchPage.getByRole('button', { name: 'Close' }).click();
+    await page.locator('[data-message-id]').last().getByText('取得の結果: The tool failed: HTTP 503 from files.example.').waitFor();
+    await settled(page);
     await send(page, 'ないファイルを保存して');
     await fetchPage.getByRole('button', { name: 'Cancel' }).click();
     await page.locator('[data-message-id]').last().getByText('取得の結果: The tool failed: Declined by the user.').waitFor();

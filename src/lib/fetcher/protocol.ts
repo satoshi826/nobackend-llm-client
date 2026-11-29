@@ -119,9 +119,12 @@ export type FromFetcher =
   | ({ type: 'page-result'; id: string } & Fetched)
   | { type: 'page-error'; id: string; message: string }
   | ({ type: 'fetch-result' } & Fetched)
-  /** A fetch failed: the page shows why and may try again, and the app tells it if the user closes the page then */
+  /**
+   * A fetch failed: the page shows why and may try again, and the app tells it if the user closes the page then; after
+   * a failure no retry can fix, the page closes itself
+   */
   | { type: 'fetch-failed'; failure: FetchFailure }
-  /** Cancelled, or the settings view closed: nothing was fetched */
+  /** Cancelled, closed after a failure, or the settings view closed: nothing was fetched */
   | { type: 'fetch-close' };
 
 /** Only https addresses are fetched (no http, no data:, no file:, no credentials in the address) */

@@ -19,6 +19,7 @@ import './style.css';
 import { markedPieces, offersRemember, skipsQuestion } from './composed';
 import { t } from './messages';
 import { MAX_REDIRECTS, redirectStep } from './redirect';
+import { mayRetry } from './retry';
 
 const env = (import.meta as any).env ?? {};
 // App origins allowed to embed us: the ones given at build time (separate-origin hosting) and our own
@@ -532,9 +533,15 @@ function question(r: Req) {
       if (toRemember.length) setAllowed(mode, [...allowedSites()[mode], ...toRemember]);
       post(got, [got.data]);
     } catch (e) {
-      post({ type: 'fetch-failed', failure: e instanceof Failed ? e.failure : { kind: 'broken', host: u.host } });
+      const failure: FetchFailure = e instanceof Failed ? e.failure : { kind: 'broken', host: u.host };
+      post({ type: 'fetch-failed', failure });
+      // A failure that would only repeat ends the question: the app tells the model why, and its card shows the error
+      if (!mayRetry(failure)) return close();
       go.removeAttribute('aria-busy');
       go.disabled = false;
+      go.textContent = t('retry');
+      // Closing now tells the app the failure, not a refusal
+      cancel.textContent = t('close');
       status.setAttribute('role', 'alert');
       status.className = 'err';
       status.textContent = (e as Error).message;

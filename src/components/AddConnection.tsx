@@ -6,7 +6,7 @@ import { accountById } from '../lib/keys/accounts';
 import { keyStatus } from '../state/keys';
 import { connections, hostOfProvider, providers, setProviderEnabled } from '../state/models';
 import { KeyPanel } from './KeyPanel';
-import { Badge, Button, Icon } from './ui';
+import { Button, Icon } from './ui';
 import { t } from './messages';
 
 /** compact: inside a card of the settings (the key's rows are recessed, and where keys are kept is told there already) */
@@ -65,7 +65,6 @@ export function AddConnection({ onAdded, heading = true, compact }: { onAdded(id
                     <button type="button" class="w-full rounded-xl border border-line p-3 text-left hover:border-line-strong hover:bg-glass" onClick={() => setChosen(p.id)}>
                       <div class="flex items-center gap-2">
                         <span class="shrink-0 font-medium">{preset.label}</span>
-                        {preset.freeTier && <Badge>{t('conn.freeTier')}</Badge>}
                         <span class="min-w-0 truncate text-xs text-muted">{hostOfProvider(p.id)}</span>
                         <Icon name="chevron-right" class="ml-auto size-4 shrink-0 text-faint" />
                       </div>

@@ -96,6 +96,7 @@ export const openaiPreset = definePreset(ENDPOINTS.openai, {
   pdfInput: true,
   keyUrl: 'https://platform.openai.com/api-keys',
   creditUrl: 'https://platform.openai.com/settings/organization/billing',
+  // Not yet tried with a real key: whether gpt-6.2-sol answers on Chat Completions
   defaultModels: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol'],
   // Chat Completions does not take earlier reasoning back
   reasoningResend: 'never',

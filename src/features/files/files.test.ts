@@ -276,6 +276,29 @@ describe('file tools', () => {
     const cut = await run(deps, 'read_file', { file_id: 'huge.txt' });
     expect(cut.content).toContain(`[line 1 is cut at ${READ_CHUNK} of its ${READ_CHUNK + 10} characters]\n[lines 1-1 of 2; continue with offset=2]`);
   });
+  it("takes a path that starts with the working folder's own name inside the folder, and says so", async () => {
+    const { deps, files } = memDeps(new Set(), 'game/');
+    const made = await run(deps, 'write_file', { name: 'game/index.html', content: '<p>hi</p>' });
+    expect([...files.values()].map((f) => f.path)).toEqual(['index.html']);
+    expect(made.content).toContain('Path taken as "index.html" inside the working folder "game/"');
+    // Reading, editing and moving find it the same way
+    expect((await run(deps, 'read_file', { file_id: 'Game/index.html' })).content).toContain('<p>hi</p>');
+    await run(deps, 'edit_file', { file_id: 'game/index.html', old_string: 'hi', new_string: 'hello' });
+    const moved = await run(deps, 'move_file', { file_id: 'game/index.html', to: 'game/main.html' });
+    expect([...files.values()].map((f) => f.path)).toEqual(['main.html']);
+    expect(moved.content).toContain('Path taken as "main.html"');
+    // A folder of that name inside the working folder (one the user made, say) is meant as it is
+    await deps.create('game/level.md', 'x');
+    const inner = await run(deps, 'write_file', { name: 'game/map.md', content: 'y' });
+    expect(inner.content).not.toContain('Path taken as');
+    expect([...files.values()].map((f) => f.path).sort()).toEqual(['game/level.md', 'game/map.md', 'main.html']);
+  });
+  it('takes the folder name off the first file too, when it names the folder this call makes', async () => {
+    const { deps, files } = memDeps(new Set(), '');
+    const made = await run(deps, 'write_file', { name: 'game/index.html', content: 'x', folder: 'game' });
+    expect([...files.values()].map((f) => f.path)).toEqual(['index.html']);
+    expect(made.content).not.toContain('game/game');
+  });
   it('lists by glob, searches lines, moves and deletes', async () => {
     const { deps, files } = memDeps();
     await run(deps, 'write_file', { name: 'index.html', content: '<script src="js/app.js"></script>' });

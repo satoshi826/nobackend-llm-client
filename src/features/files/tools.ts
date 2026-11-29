@@ -158,10 +158,28 @@ async function syntaxNote(deps: FileToolDeps, f: FileEntry, text: string): Promi
   return `\nSyntax error${p.inline ? ' in an inline script' : ''} at ${at}: ${p.message}. The file is saved as written: fix it, unless append_file adds the rest.`;
 }
 
-/** A file the model may use, else why not: no such file within its reach */
+/**
+ * A path the model gave without the working folder's own name in front ("game/index.html" in "game/"), which models
+ * often write: undefined when it has no such start, or the folder holds a folder of that name (then it is meant).
+ * folder: the folder's name, also the one a call that makes it asks for
+ */
+async function withoutFolderName(deps: FileToolDeps, path: string, folder: string): Promise<string | undefined> {
+  const rest = path.slice(folder.length);
+  if (!folder || !rest || pathKey(path.slice(0, folder.length)) !== pathKey(folder)) return undefined;
+  const inner = pathKey(folder);
+  return (await deps.list()).some((e) => pathKey(e.path).startsWith(inner)) ? undefined : rest;
+}
+
+/** What a result says of a path taken without the folder's name */
+const takenAs = (path: string, folder: string) => `\nPath taken as ${JSON.stringify(path)} inside the working folder ${JSON.stringify(folder)}: paths are relative to it.`;
+
+/** A file the model may use (also by a path with the folder's name in front), else why not: no such file within its reach */
 async function mustGet(deps: FileToolDeps, ref: string): Promise<FileEntry> {
   const f = await deps.get(ref);
   if (f) return f;
+  const rest = await withoutFolderName(deps, ref, deps.folder());
+  const g = rest && (await deps.get(rest));
+  if (g) return g;
   throw new TranslatedError(() => t('tool.notInConversation', { id: ref }));
 }
 
@@ -403,14 +421,17 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, sees }: { madeFil
       return { name, content, ...folderOf(r, hasFolder) };
     },
     async execute(i) {
-      const { file: f, replaced, unchanged } = await deps.create(i.name, i.content, i.folder);
+      const folder = deps.folder() || cleanFolderName(i.folder ?? '');
+      const rest = await withoutFolderName(deps, i.name, folder);
+      const { file: f, replaced, unchanged } = await deps.create(rest ?? i.name, i.content, i.folder);
       const saved = unchanged
         ? `${shown(f)} (id: ${f.id}, ${f.bytes} bytes) has this text already: nothing changed.`
         : replaced
         ? `Replaced the text of ${shown(f)} (id: ${f.id}, ${f.bytes} bytes).`
         : `Created ${shown(f)} (id: ${f.id}, ${f.bytes} bytes) in the working folder ${JSON.stringify(deps.folder())}. The user sees it as a file card and can open it from the Files tab.`;
       const ignored = hasFolder ? ignoredFolder(i.folder, deps.folder()) : '';
-      return { content: saved + ignored + (await syntaxNote(deps, f, i.content)), details: details(f) };
+      const taken = rest ? takenAs(rest, deps.folder()) : '';
+      return { content: saved + ignored + taken + (await syntaxNote(deps, f, i.content)), details: details(f) };
     }
   };
 
@@ -527,18 +548,22 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, sees }: { madeFil
     },
     async execute(i) {
       const ignored = () => (hasFolder ? ignoredFolder(i.folder, deps.folder()) : '');
-      const m = await deps.movable(i.file_id);
+      const folder = deps.folder() || cleanFolderName(i.folder ?? '');
+      const from = await withoutFolderName(deps, i.file_id, deps.folder());
+      const m = (await deps.movable(i.file_id)) ?? (from ? await deps.movable(from) : undefined);
       if (!m) throw new TranslatedError(() => t('tool.moveNotHere', { id: i.file_id }));
       const f = m.file;
       // A path given without an extension keeps the file's type; one that is not text keeps its type whatever is given
       const ext = extOf(f.path) || (f.kind === 'text' ? 'md' : extOfMime(f.mime));
-      const to = cleanFileName(i.to, ext);
+      const asked = cleanFileName(i.to, ext);
+      const rest = await withoutFolderName(deps, asked, folder);
+      const to = rest ?? asked;
       if (f.kind !== 'text' && extOf(to) !== ext && extOf(to) !== extOfMime(f.mime)) throw new TranslatedError(() => t('tool.keepsType', { name: to, ext }));
       const u = await deps.move(f.id, to, i.folder);
       const moved = m.inFolder
         ? `Moved ${JSON.stringify(m.path)} to ${shown(u)}.${f.kind === 'text' ? '' : ' Pages that load it by its old path need editing.'}`
         : `Moved ${JSON.stringify(m.path)} from the Files tab into the working folder as ${shown(u)}: pages there can load it by that path.`;
-      return { content: moved + ignored(), details: details(u) };
+      return { content: moved + ignored() + (rest ? takenAs(rest, deps.folder()) : ''), details: details(u) };
     }
   };
 

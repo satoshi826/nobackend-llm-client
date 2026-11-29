@@ -1,11 +1,15 @@
-// Image mode's options as a request takes them: a model's own settings, chosen per model
+// @vitest-environment jsdom
+// Image mode's options as a request takes them: a model's own settings, chosen per model, and an answer's settings put back
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { imageDefaults, loadImageModels, modeParams, setExtra, setImageDefaults } from './state';
+import { imageDefaults, loadImageModels, modeParams, modeReferences, reuseImageSettings, setExtra, setImageDefaults } from './state';
 import { DEFAULT_SETTINGS, settings } from '../../../state/settings';
 import { keyInfos } from '../../../state/keys';
 import { EMPTY_KEY_STATUS } from '../../../lib/keys/accounts';
-import { updateConversation } from '../../../state/conversations';
+import { currentConv, updateConversation } from '../../../state/conversations';
+import { composerText, toast } from '../../../state/ui';
+import { storeBytes } from '../../../lib/db/files';
+import type { ImageParams } from '../../../lib/db/schema';
 import * as repo from '../../../lib/db/repo';
 import { mapImageModel } from './providers/venice';
 import lists from './fixtures/model-lists.json';
@@ -45,5 +49,27 @@ describe("a model's own settings in image mode", () => {
     await setExtra(gpt, 'quality', 'medium');
     await setExtra(gpt, 'quality', undefined);
     expect(modeParams('a cat').extra).toBeUndefined();
+  });
+});
+
+describe("an answer's settings put back into image mode", () => {
+  const made = (o: Partial<ImageParams> = {}): ImageParams => ({ op: 'generate', providerId: 'venice', model: 'gpt-image-2', prompt: 'a lighthouse', variants: 2, safeMode: false, format: 'webp', ...o });
+  it('load its model, options, own settings, the references still kept and its prompt, without sending', async () => {
+    await updateConversation({ imageModel: 'venice|krea-v2-large', imageMode: false });
+    await storeBytes({ id: 'kept', mime: 'image/png', origin: { kind: 'upload' }, name: 'room.png' }, new Blob(['png'], { type: 'image/png' }), false);
+    const refs = [{ fileId: 'kept', role: 'content' as const }, { fileId: 'gone', role: 'content' as const }];
+    await reuseImageSettings({ params: made({ size: '16:9 2K', aspectRatio: '16:9', resolution: '2K', negativePrompt: 'blur', extra: { steps: 30, quality: 'low' }, references: refs, strength: 0.3 }), seed: 42 });
+    expect(currentConv.value).toMatchObject({ imageModel: 'venice|gpt-image-2', imageMode: true });
+    expect(imageDefaults.value).toMatchObject({ size: '16:9 2K', variants: 2, seed: '42', negativePrompt: 'blur', strength: 0.3 });
+    expect(modeReferences.value).toEqual([{ fileId: 'kept', name: 'room.png' }]);
+    expect(modeParams('x')).toMatchObject({ size: '16:9 2K', variants: 2, seed: 42, extra: { steps: 30, quality: 'low' } });
+    expect(composerText.value).toBe('a lighthouse');
+  });
+  it('keep the current model, and say so, when its own can no longer be used; an answer that made nothing gives no seed', async () => {
+    await setImageDefaults({ seed: '7' });
+    await reuseImageSettings({ params: made({ model: 'retired', seed: 9 }) });
+    expect(currentConv.value.imageModel).toBe('venice|gpt-image-2');
+    expect(toast.value?.text).toBe('retired は今は使えないため、モデルは今のままです。');
+    expect(imageDefaults.value.seed).toBe('');
   });
 });

@@ -14,7 +14,7 @@ import { vaultTransport as transport } from '../../../lib/vault/client';
 import { authFor } from '../../../state/keys';
 import { accountInUse } from '../../../state/models';
 import { defineFeatureSettings, pickLegacy } from '../../../state/feature-settings';
-import { openSettings, showToast } from '../../../state/ui';
+import { composerFocus, composerText, openSettings, showToast } from '../../../state/ui';
 import { recordUsage } from '../../../state/request-helpers';
 import { conversations, currentConv, currentId, messages, persistDraft, saveMessage, updateConversation } from '../../../state/conversations';
 import { savedPathOf, storeImages } from '../../../state/media';
@@ -30,7 +30,7 @@ import { fitReference } from './fit';
 import { deepinfraImageProvider, nanogptImageProvider, togetherImageProvider } from './providers/hosts';
 import { imageProviderList, imageProviderOf, registerImageProvider, type ImageCallContext, type ImageProvider, type SentReference } from './providers/types';
 import { imageStems, makeImageTool, type ImageToolInput } from './tool';
-import { extOfMime, isInside } from '../../../lib/paths';
+import { baseName, extOfMime, isInside } from '../../../lib/paths';
 import { TAG_PRESETS, isPresetNegative, qualityTagsAdded, qualityTagsText, sentPrompt, withQualityTags, type QualityTagsByFamily } from './presets';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
 import { modelLists } from '../models';
@@ -196,10 +196,12 @@ export async function setImageDefaults(patch: Partial<ImageDefaults>) {
   await imageSettings.save({ imageDefaults: { ...imageDefaults.value, ...patch } });
 }
 
+/** A conversation's choice of image model: none for the default */
+const imageModelChoice = (m: ImageModelInfo) => (defaultImageModel.value && modelRef(defaultImageModel.value) === modelRef(m) ? undefined : modelRef(m));
+
 /** Choose the model for the current conversation only (image mode); the default clears the choice */
 export async function setConversationImageModel(m: ImageModelInfo) {
-  const isDefault = defaultImageModel.value && modelRef(defaultImageModel.value) === modelRef(m);
-  await updateConversation({ imageModel: isDefault ? undefined : modelRef(m) });
+  await updateConversation({ imageModel: imageModelChoice(m) });
   await setImageDefaults({ size: '' });
 }
 
@@ -366,8 +368,13 @@ export async function setExtra<K extends keyof ImageExtras>(m: ImageModelInfo, k
   const own: ImageExtras = { ...all[ref] };
   if (value === undefined || value === m.extras?.find((s) => s.key === key)?.default) delete own[key];
   else own[key] = value;
+  await setImageDefaults({ extras: withModelExtras(all, ref, own) });
+}
+
+/** Every model's changed settings with one model's replaced (none: taken away) */
+function withModelExtras(all: Record<string, ImageExtras>, ref: string, own: ImageExtras | undefined): Record<string, ImageExtras> {
   const { [ref]: _, ...others } = all;
-  await setImageDefaults({ extras: Object.keys(own).length ? { ...others, [ref]: own } : others });
+  return own && Object.keys(own).length ? { ...others, [ref]: own } : others;
 }
 
 /** Parameters for a new request from image mode (the current conversation), with its reference images and their strengths */
@@ -452,6 +459,45 @@ export async function regenerateImage(assistantId: string, seed: 'same' | 'new')
   const a = messages.value.find((m) => m.id === assistantId);
   if (!a?.parentId || !currentId.value) return;
   await runImageJob(currentId.value, a.parentId, seed === 'same' && a.image?.seed !== undefined ? { seed: a.image.seed } : { seed: randomSeed() });
+}
+
+/**
+ * Put an image answer's settings back into image mode, without sending: its model (the current one stays, with a
+ * note, when it can no longer be used), size, count, style, negative prompt, quality tags, seed (none for an answer
+ * that made nothing: a new one each time), strengths and the model's own settings, the reference images still kept,
+ * and its prompt in the input box
+ */
+export async function reuseImageSettings(r: ImageResult) {
+  const p = r.params;
+  if (p.op !== 'generate') return;
+  if (!imageModels.value.length) await loadImageModels();
+  const m = imageModelOf(p.providerId, p.model);
+  if (m) await updateConversation({ imageModel: imageModelChoice(m) });
+  else showToast(t('reuse.noModel', { model: p.model }));
+  if (!currentConv.peek().imageMode) await setImageMode(true);
+  // Read after the model changed (its family's negative prompt may have been put in)
+  const d = imageDefaults.value;
+  const family = m?.family;
+  await setImageDefaults({
+    size: p.size ?? '',
+    ...(p.aspectRatio ? { aspectRatio: p.aspectRatio } : {}),
+    variants: p.variants,
+    ...(hasOption(m, 'styles') ? { style: p.style ?? '' } : {}),
+    ...(hasOption(m, 'negativePrompt') ? { negativePrompt: p.negativePrompt ?? '' } : {}),
+    ...(hasOption(m, 'seed') ? { seed: r.seed !== undefined ? String(r.seed) : '' } : {}),
+    ...(hasOption(m, 'enhance') ? { enhancePrompt: !!p.enhancePrompt } : {}),
+    ...(family ? { qualityTags: !!p.qualityTags, qualityTagsByFamily: p.qualityTags ? withQualityTags(d.qualityTagsByFamily, family, p.qualityTags.text) : d.qualityTagsByFamily } : {}),
+    ...(p.strength !== undefined ? { strength: p.strength } : {}),
+    ...(p.styleStrength !== undefined ? { styleStrength: p.styleStrength } : {}),
+    ...(m ? { extras: withModelExtras(d.extras, modelRef(m), p.extra) } : {})
+  });
+  await ensureCatalog();
+  modeReferences.value = (p.references ?? []).flatMap((x) => {
+    const f = catalogFile(x.fileId);
+    return f ? [{ fileId: f.id, name: baseName(f.path) }] : [];
+  });
+  composerText.value = p.prompt;
+  composerFocus.value++;
 }
 
 /** Retry with what the provider suggested after a content-policy rejection */

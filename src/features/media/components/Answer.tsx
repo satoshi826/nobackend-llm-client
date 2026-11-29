@@ -6,10 +6,10 @@ import type { MessageRecord } from '../../../lib/db/schema';
 import type { Part } from '../../../lib/providers/types';
 import { formatNumber, formatUsd } from '../../../lib/i18n';
 import { IdleButton, IdleIconButton } from '../../../components/IdleButton';
-import { Disclosure, Icon, Shimmer, Spinner } from '../../../components/ui';
+import { Disclosure, Icon, IconButton, Shimmer, Spinner } from '../../../components/ui';
 import { MediaGrid, singleBox } from '../../../components/media/Thumb';
 import { useBlobUrl } from '../../../components/media/urls';
-import { imageModelOf, imageProviderReady, regenerateImage, retryWithSuggestion } from '../image/state';
+import { imageModelOf, imageProviderReady, regenerateImage, retryWithSuggestion, reuseImageSettings } from '../image/state';
 import { extrasText, t as ti } from '../image/messages';
 import { resumeVideoJob, runVideoJob, videoModelOf, videoProgress, videoProviderReady } from '../video/state';
 import { videoProviderOf } from '../video/providers/types';
@@ -115,6 +115,11 @@ export function ImageFooter({ m }: { m: MessageRecord }) {
         <IdleIconButton label={ti('regen.same')} title={ti('regen.sameTitle')} onClick={() => void regenerateImage(m.id, 'same')}>
           <Icon name="history" class="size-3.5" />
         </IdleIconButton>
+      )}
+      {p.op === 'generate' && imageProviderReady(p.providerId) && (
+        <IconButton label={ti('reuse.label')} title={ti('reuse.title')} onClick={() => void reuseImageSettings(img)}>
+          <Icon name="sliders" class="size-3.5" />
+        </IconButton>
       )}
       <span class="ml-1 truncate">
         {p.op === 'generate' ? (imageModelOf(p.providerId, p.model)?.name ?? p.model) : p.op === 'upscale' ? ti('info.upscale', { scale: p.scale ?? 2 }) : ti('info.removeBg')}

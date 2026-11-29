@@ -406,7 +406,7 @@ const images: Flow = {
 const imageParams: Flow = {
   name: 'imageParams',
   label:
-    "image mode: the model's own settings under Advanced, closed at first → changed, they show beside it, go with the request and show under the answer → regenerating with the same seed sends them again",
+    "image mode: the model's own settings under Advanced, closed at first → changed, they show beside it, go with the request and show under the answer → regenerating with the same seed sends them again → changed again, \"Use these settings\" on the answer, and in the viewer with image mode off, puts the prompt, the seed and the settings back without sending",
   async run({ page, url, a11y, shot }) {
     const sent: Record<string, unknown>[] = [];
     page.on('request', (r) => {
@@ -441,11 +441,48 @@ const imageParams: Flow = {
     const expected = JSON.stringify({ steps: 20, quality: 'high', transparent: true, noRewrite: true });
     if (JSON.stringify(asked(sent[0])) !== expected) throw new Error(`The request asked for ${JSON.stringify(asked(sent[0]))}`);
     await answer.getByText(changed).waitFor();
+    await shot('an answer with its settings');
     // The same picture again: the same seed, and the same settings
     await answer.getByRole('button', { name: 'Again with the same seed' }).click();
     await until('the second request', () => sent.length === 2, 20_000);
     if (JSON.stringify(asked(sent[1])) !== expected || sent[1].seed !== sent[0].seed) throw new Error(`Again with the same seed asked for ${JSON.stringify(sent[1])}`);
     await settled(page);
+    // Changed again and the box emptied, then the answer's settings put back, with nothing sent
+    const box = page.getByPlaceholder('Describe the image');
+    await page.getByRole('button', { name: /^Image settings/ }).click();
+    await advanced.click();
+    await options.getByRole('tab', { name: 'Low' }).click();
+    await options.getByRole('slider', { name: /Steps/ }).fill('8');
+    await page.keyboard.press('Escape');
+    await box.fill('');
+    const putBack = async () => {
+      await until('the prompt back in the box', async () => (await box.inputValue()) === 'A paper boat');
+      await page.getByRole('button', { name: /^Image settings/ }).click();
+      await advanced.getByText(changed).waitFor();
+      const seed = await options.getByRole('textbox', { name: 'Seed' }).inputValue();
+      if (seed !== String(sent[0].seed)) throw new Error(`The seed put back is ${seed}, not ${sent[0].seed}`);
+    };
+    await answer.getByRole('button', { name: 'Use these settings' }).click();
+    await putBack();
+    await shot('settings put back');
+    await page.keyboard.press('Escape');
+    // From the viewer, with image mode off: it comes on with them
+    await page.getByRole('button', { name: /^Image settings/ }).click();
+    await advanced.click();
+    await options.getByRole('tab', { name: 'Auto' }).click();
+    await page.keyboard.press('Escape');
+    await box.fill('');
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByRole('button', { name: 'Send' }).waitFor();
+    await answer.locator('img').first().click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Use these settings' }).waitFor();
+    await shot('the viewer');
+    await page.getByRole('dialog').getByRole('button', { name: 'Use these settings' }).click();
+    await page.getByRole('button', { name: 'Generate', exact: true }).waitFor();
+    await putBack();
+    await a11y('image settings put back');
+    await page.keyboard.press('Escape');
+    if (sent.length !== 2) throw new Error('Putting the settings back sent a request');
   }
 };
 

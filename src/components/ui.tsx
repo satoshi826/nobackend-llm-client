@@ -539,7 +539,19 @@ export function TabStrip<T extends string>({ tabs, value, onChange, label, class
     ref.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
   }, [value]);
   return (
-    <div ref={ref} role="tablist" aria-label={label} class={cx('relative flex gap-1 overflow-x-auto border-b border-line [scrollbar-width:none]', className)}>
+    // A tab reached by keyboard scrolls into view: the browser leaves one that is partly in view where it is. Not on a
+    // click, which would move the tab away from under the pointer. A tab scrolled into view stops short of the edge,
+    // so its focus ring shows in full
+    <div
+      ref={ref}
+      role="tablist"
+      aria-label={label}
+      class={cx('relative flex scroll-px-3 gap-1 overflow-x-auto border-b border-line [scrollbar-width:none]', className)}
+      onFocusIn={(e) => {
+        const tab = e.target as HTMLElement;
+        if (tab.matches(':focus-visible')) tab.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+      }}
+    >
       {tabs.map((x) => (
         <button
           key={x.id}

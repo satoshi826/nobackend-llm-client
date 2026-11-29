@@ -5,10 +5,22 @@
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import { base64ToBlob, blobToDataUrl } from '../../../../lib/base64';
 import type { ImageProvider } from './types';
-import { DEFAULT_ASPECTS, ImageApiError, aspectAndTier, fetchModelList, jsonPost, perImage, promptStyleOf, sendImageRequest, sizeGrid, type ImageModelInfo } from './common';
+import { DEFAULT_ASPECTS, ImageApiError, aspectAndTier, fetchModelList, jsonPost, perImage, promptStyleOf, sendImageRequest, sizeGrid, type ExtraParam, type ImageModelInfo } from './common';
 import { t } from '../messages';
 
 const enumOf = (sp: any, k: string): string[] | undefined => (sp?.[k]?.type === 'enum' && Array.isArray(sp[k].values) ? sp[k].values.map(String).filter((v: string) => v !== 'auto') : undefined);
+
+/** The settings of its own a model lists: quality and background levels ('auto' leaves them to the model), JPEG and WebP compression */
+function openRouterExtras(sp: any): ExtraParam[] {
+  const out: ExtraParam[] = [];
+  for (const key of ['quality', 'background'] as const) {
+    const values = enumOf(sp, key);
+    if (values?.length) out.push({ key, kind: 'choice', values });
+  }
+  const c = sp.output_compression;
+  if (c?.type === 'range' && typeof c.min === 'number' && typeof c.max === 'number' && c.max > c.min) out.push({ key: 'compression', kind: 'range', min: c.min, max: c.max, step: 5, default: c.max, formats: ['jpeg', 'webp'] });
+  return out;
+}
 
 export function mapOpenRouterImageModel(raw: any, providerId = 'openrouter'): ImageModelInfo | null {
   if (!raw?.id) return null;
@@ -18,6 +30,7 @@ export function mapOpenRouterImageModel(raw: any, providerId = 'openrouter'): Im
   // input_references: how many images the model takes in; at least one means it needs one
   const refs = sp.input_references?.type === 'range' && sp.input_references.max > 0 ? sp.input_references : undefined;
   const name = String(raw.name ?? raw.id);
+  const extras = openRouterExtras(sp);
   return {
     providerId,
     id: String(raw.id),
@@ -32,7 +45,8 @@ export function mapOpenRouterImageModel(raw: any, providerId = 'openrouter'): Im
     },
     pricing: {},
     ...(refs ? { references: { content: { max: Number(refs.max), ...(refs.min >= 1 ? { required: true as const } : {}) } } } : {}),
-    options: { seed: sp.seed?.type === 'boolean' || !!sp.seed, negativePrompt: false, styles: false, enhance: false }
+    options: { seed: sp.seed?.type === 'boolean' || !!sp.seed, negativePrompt: false, styles: false, enhance: false },
+    ...(extras.length ? { extras } : {})
   };
 }
 
@@ -78,6 +92,9 @@ export const openrouterImageProvider: ImageProvider = {
     if (aspect) body.aspect_ratio = aspect;
     if (tier) body.resolution = tier;
     if (p.seed !== undefined) body.seed = p.seed;
+    if (p.extra?.quality) body.quality = p.extra.quality;
+    if (p.extra?.background) body.background = p.extra.background;
+    if (p.extra?.compression !== undefined) body.output_compression = p.extra.compression;
     // One image per request (the API has no image count); variants run in parallel
     const results = await perImage(p.variants, async (i) =>
       readImages(await sendImageRequest(c.transport, joinUrl(c.config.baseUrl, 'images'), jsonPost({ ...body, ...(p.seed !== undefined ? { seed: p.seed + i } : {}) }, c.signal), c.auth))

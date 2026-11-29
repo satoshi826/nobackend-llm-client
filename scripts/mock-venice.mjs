@@ -84,7 +84,9 @@ const IMAGE_MODELS = [
       name: 'Mock Image Flux',
       privacy: 'private',
       traits: ['default'],
-      constraints: { promptCharacterLimit: 2048, steps: { default: 8, max: 30 }, widthHeightDivisor: 8 },
+      // Settings of its own: steps, quality levels, a transparent background, the prompt optimization step
+      supportsOptimizePromptThinking: true,
+      constraints: { promptCharacterLimit: 2048, steps: { default: 8, max: 30 }, widthHeightDivisor: 8, qualities: ['low', 'medium', 'high'], defaultQuality: 'medium', supportsTransparentBackground: true },
       pricing: { generation: { usd: 0.01, diem: 0.01 } }
     }
   },
@@ -561,7 +563,7 @@ const server = http.createServer(async (req, res) => {
     ] });
     if (p === '/images/models') return json(res, 200, { data: [
       { id: 'mock/seedream', name: 'Mock Seedream', architecture: { input_modalities: ['text'], output_modalities: ['image'] }, supported_parameters: { resolution: { type: 'enum', values: ['1K', '2K'] }, seed: { type: 'boolean' }, aspect_ratio: { type: 'enum', values: ['1:1', '16:9', '9:16'] } } },
-      { id: 'mock/flux', name: 'Mock Flux', architecture: { input_modalities: ['text'], output_modalities: ['image'] }, supported_parameters: {} },
+      { id: 'mock/flux', name: 'Mock Flux', architecture: { input_modalities: ['text'], output_modalities: ['image'] }, supported_parameters: { quality: { type: 'enum', values: ['auto', 'low', 'high'] }, background: { type: 'enum', values: ['auto', 'opaque', 'transparent'] }, output_compression: { type: 'range', min: 0, max: 100 } } },
       { id: 'mock/kontext', name: 'Mock Kontext', architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] }, supported_parameters: { input_references: { type: 'range', min: 0, max: 4 } } },
       { id: 'mock/edit', name: 'Mock Edit', architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] }, supported_parameters: { input_references: { type: 'range', min: 1, max: 2 } } }
     ] });

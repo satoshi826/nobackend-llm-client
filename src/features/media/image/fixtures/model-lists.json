@@ -98,6 +98,273 @@
    "object": "model",
    "owned_by": "venice.ai",
    "type": "image"
+  },
+  {
+   "created": 1776729600,
+   "id": "gpt-image-2",
+   "model_spec": {
+    "pricing": {
+     "resolutions": {
+      "1K": {
+       "usd": 0.27,
+       "diem": 0.27
+      },
+      "2K": {
+       "usd": 0.51,
+       "diem": 0.51
+      },
+      "4K": {
+       "usd": 0.84,
+       "diem": 0.84
+      }
+     },
+     "quality": {
+      "1K": {
+       "high": {
+        "usd": 0.26,
+        "diem": 0.26
+       },
+       "low": {
+        "usd": 0.02,
+        "diem": 0.02
+       },
+       "medium": {
+        "usd": 0.07,
+        "diem": 0.07
+       }
+      },
+      "2K": {
+       "high": {
+        "usd": 0.5,
+        "diem": 0.5
+       },
+       "low": {
+        "usd": 0.03,
+        "diem": 0.03
+       },
+       "medium": {
+        "usd": 0.13,
+        "diem": 0.13
+       }
+      },
+      "4K": {
+       "high": {
+        "usd": 0.83,
+        "diem": 0.83
+       },
+       "low": {
+        "usd": 0.05,
+        "diem": 0.05
+       },
+       "medium": {
+        "usd": 0.21,
+        "diem": 0.21
+       }
+      }
+     },
+     "upscale": {
+      "2x": {
+       "usd": 0.02,
+       "diem": 0.02
+      },
+      "4x": {
+       "usd": 0.08,
+       "diem": 0.08
+      }
+     }
+    },
+    "model_sets": [
+     "venice_recommendations"
+    ],
+    "constraints": {
+     "promptCharacterLimit": 10000,
+     "defaultResolution": "1K",
+     "resolutions": [
+      "1K",
+      "2K",
+      "4K"
+     ],
+     "defaultQuality": "high",
+     "qualities": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "aspectRatios": [
+      "1:1",
+      "5:4",
+      "4:3",
+      "3:2",
+      "16:9",
+      "21:9",
+      "4:5",
+      "3:4",
+      "2:3",
+      "9:16",
+      "9:21"
+     ],
+     "defaultAspectRatio": "1:1",
+     "steps": {
+      "default": 20,
+      "max": 50
+     },
+     "widthHeightDivisor": 1
+    },
+    "supportsWebSearch": false,
+    "supportsOptimizePromptThinking": false,
+    "supportsStyleReferences": false,
+    "name": "GPT Image 2",
+    "offline": false,
+    "privacy": "anonymized",
+    "traits": []
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "image"
+  },
+  {
+   "created": 1794268800,
+   "id": "seedream-v5-5",
+   "model_spec": {
+    "pricing": {
+     "resolutions": {
+      "1K": {
+       "usd": 0.0255,
+       "diem": 0.0255
+      },
+      "1.5K": {
+       "usd": 0.034,
+       "diem": 0.034
+      },
+      "2K": {
+       "usd": 0.051,
+       "diem": 0.051
+      },
+      "4K": {
+       "usd": 0.102,
+       "diem": 0.102
+      }
+     },
+     "upscale": {
+      "2x": {
+       "usd": 0.02,
+       "diem": 0.02
+      },
+      "4x": {
+       "usd": 0.08,
+       "diem": 0.08
+      }
+     }
+    },
+    "model_sets": [
+     "venice_recommendations"
+    ],
+    "constraints": {
+     "promptCharacterLimit": 10000,
+     "defaultResolution": "1K",
+     "resolutions": [
+      "1K",
+      "1.5K",
+      "2K",
+      "4K"
+     ],
+     "supportsTransparentBackground": true,
+     "aspectRatios": [
+      "1:1",
+      "3:2",
+      "16:9",
+      "21:9",
+      "9:16",
+      "2:3",
+      "3:4",
+      "4:3"
+     ],
+     "defaultAspectRatio": "1:1",
+     "steps": {
+      "default": 20,
+      "max": 50
+     },
+     "widthHeightDivisor": 1
+    },
+    "supportsWebSearch": false,
+    "supportsOptimizePromptThinking": false,
+    "supportsStyleReferences": false,
+    "name": "Seedream V5.5",
+    "offline": false,
+    "privacy": "anonymized",
+    "traits": [],
+    "uncensored": true
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "image"
+  },
+  {
+   "created": 1785888000,
+   "id": "qwen-image-3",
+   "model_spec": {
+    "pricing": {
+     "resolutions": {
+      "1K": {
+       "usd": 0.04,
+       "diem": 0.04
+      },
+      "2K": {
+       "usd": 0.04,
+       "diem": 0.04
+      }
+     },
+     "upscale": {
+      "2x": {
+       "usd": 0.02,
+       "diem": 0.02
+      },
+      "4x": {
+       "usd": 0.08,
+       "diem": 0.08
+      }
+     }
+    },
+    "model_sets": [
+     "venice_recommendations"
+    ],
+    "constraints": {
+     "promptCharacterLimit": 10000,
+     "defaultResolution": "1K",
+     "resolutions": [
+      "1K",
+      "2K"
+     ],
+     "aspectRatios": [
+      "1:1",
+      "3:2",
+      "16:9",
+      "21:9",
+      "9:16",
+      "2:3",
+      "3:4",
+      "4:5"
+     ],
+     "defaultAspectRatio": "1:1",
+     "steps": {
+      "default": 20,
+      "max": 50
+     },
+     "widthHeightDivisor": 1
+    },
+    "supportsWebSearch": false,
+    "supportsOptimizePromptThinking": true,
+    "supportsStyleReferences": false,
+    "name": "Qwen Image 3",
+    "modelSource": "https://www.alibabacloud.com/help/en/model-studio/models",
+    "offline": false,
+    "privacy": "anonymized",
+    "traits": [],
+    "uncensored": true
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "image"
   }
  ],
  "veniceInpaint": [
@@ -516,6 +783,86 @@
     }
    },
    "supports_streaming": false
+  },
+  {
+   "id": "openai/gpt-image-2.5-flare",
+   "name": "OpenAI: GPT Image 2.5 Flare",
+   "created": 1788916350,
+   "architecture": {
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "image"
+    ]
+   },
+   "supported_parameters": {
+    "aspect_ratio": {
+     "type": "enum",
+     "values": [
+      "1:1",
+      "3:2",
+      "2:3",
+      "4:3",
+      "3:4",
+      "16:9",
+      "9:16",
+      "21:9",
+      "auto",
+      "4:5",
+      "5:4",
+      "2:1",
+      "1:2",
+      "3:1",
+      "1:3"
+     ]
+    },
+    "output_format": {
+     "type": "enum",
+     "values": [
+      "png",
+      "jpeg",
+      "webp"
+     ]
+    },
+    "quality": {
+     "type": "enum",
+     "values": [
+      "auto",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ]
+    },
+    "background": {
+     "type": "enum",
+     "values": [
+      "auto",
+      "transparent",
+      "opaque"
+     ]
+    },
+    "n": {
+     "type": "range",
+     "min": 1,
+     "max": 10
+    },
+    "input_references": {
+     "type": "range",
+     "min": 0,
+     "max": 16
+    },
+    "output_compression": {
+     "type": "range",
+     "min": 0,
+     "max": 100
+    }
+   },
+   "supports_streaming": true,
+   "endpoints": "/api/v1/images/models/openai/gpt-image-2.5-flare/endpoints"
   }
  ],
  "openrouterEndpoints": {
@@ -908,6 +1255,165 @@
     "qwen"
    ],
    "category": "Featured"
+  },
+  {
+   "id": "moss-image",
+   "object": "model",
+   "created": 1792368000,
+   "owned_by": "openmoss",
+   "name": "MOSS Image",
+   "architecture": {
+    "modality": "text->image",
+    "input_modalities": [
+     "text"
+    ],
+    "output_modalities": [
+     "image"
+    ]
+   },
+   "pricing": {
+    "per_image": {
+     "1024x1024": 0.052429,
+     "512x512": 0.013107,
+     "1536x1024": 0.078643,
+     "1024x1536": 0.078643,
+     "1920x1072": 0.102912,
+     "2048x2048": 0.209715
+    },
+    "per_megapixel": 0.05,
+    "megapixel_pixels": 1000000,
+    "currency": "USD"
+   },
+   "capabilities": {
+    "image_generation": true,
+    "image_to_image": false,
+    "inpainting": false,
+    "nsfw": false
+   },
+   "supported_parameters": {
+    "max_prompt_characters": 16384,
+    "prompt_length": {
+     "status": "known",
+     "unit": "unicode_code_points",
+     "trim_whitespace": true
+    },
+    "min_prompt_characters": 1,
+    "output_format": [
+     "jpeg",
+     "png",
+     "webp"
+    ],
+    "image_size": {
+     "min_width": 512,
+     "max_width": 2048,
+     "min_height": 512,
+     "max_height": 2048,
+     "multiple_of": 16,
+     "rounding": "floor",
+     "default": "square_hd"
+    },
+    "num_inference_steps": {
+     "min": 1,
+     "max": 100,
+     "default": 50
+    },
+    "guidance_scale": {
+     "min": 0,
+     "max": 10,
+     "default": 3
+    },
+    "enable_prompt_expansion": {
+     "default": true
+    },
+    "negative_prompt": true,
+    "seed": true,
+    "resolutions": [
+     "1024x1024",
+     "512x512",
+     "1536x1024",
+     "1024x1536",
+     "1920x1072",
+     "2048x2048"
+    ],
+    "max_images": 4,
+    "max_output_images": 4
+   },
+   "tags": [
+    "text-to-image"
+   ],
+   "category": "image"
+  },
+  {
+   "id": "kitani/morgana-v1.2",
+   "object": "model",
+   "created": 1793404800,
+   "owned_by": "kitani",
+   "name": "Morgana v1.2",
+   "architecture": {
+    "modality": "text->image",
+    "input_modalities": [
+     "text"
+    ],
+    "output_modalities": [
+     "image"
+    ]
+   },
+   "pricing": {
+    "per_image": {
+     "1024x1024": 0.01
+    },
+    "currency": "USD"
+   },
+   "capabilities": {
+    "image_generation": true,
+    "image_to_image": false,
+    "inpainting": false,
+    "nsfw": false
+   },
+   "supported_parameters": {
+    "max_prompt_characters": 4000,
+    "prompt_length": {
+     "status": "known",
+     "unit": "unicode_code_points",
+     "trim_whitespace": true
+    },
+    "min_prompt_characters": 1,
+    "quality": {
+     "values": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "default": "medium",
+     "steps": {
+      "low": 10,
+      "medium": 20,
+      "high": 32
+     }
+    },
+    "seed": {
+     "type": "integer",
+     "min": 0,
+     "max": 2147483647,
+     "default": -1
+    },
+    "output_format": [
+     "png"
+    ],
+    "negative_prompt": false,
+    "resolutions": [
+     "1024x1024"
+    ],
+    "max_images": 1,
+    "max_output_images": 1
+   },
+   "icon_url": "/icons/Kitani.svg",
+   "icon_invert_dark": true,
+   "tags": [
+    "text-to-image",
+    "photorealistic"
+   ],
+   "category": "image"
   }
  ]
 }

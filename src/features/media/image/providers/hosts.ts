@@ -11,7 +11,7 @@ import type { AuthRef, Transport } from '../../../../lib/providers/types';
 import { blobToDataUrl } from '../../../../lib/base64';
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import type { ImageProvider } from './types';
-import { DEFAULT_ASPECTS, ImageApiError, aspectAndTier, fetchModelList, hasOption, imageCount, jsonPost, promptStyleOf, sendImageRequest, sizeGrid, sizeOf, type ImageModelInfo, type ReferenceCapability } from './common';
+import { DEFAULT_ASPECTS, ImageApiError, aspectAndTier, fetchModelList, hasOption, imageCount, jsonPost, promptStyleOf, sendImageRequest, sizeGrid, sizeOf, type ExtraParam, type ImageModelInfo, type ReferenceCapability } from './common';
 import { t } from '../messages';
 
 const num = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
@@ -69,6 +69,28 @@ function nanoReferencePricing(p: any): ImageModelInfo['pricing'] {
   return { ...(withRefs !== undefined ? { withReferences: withRefs } : {}), ...(extra !== undefined ? { perReference: { usd: extra, included: num(p.included_reference_images) ?? 0 } } : {}) };
 }
 
+/**
+ * The settings of its own a NanoGPT model lists (steps, guidance, quality, background, prompt expansion). 'auto' is
+ * no value of its own: a choice with it, or with no default, leaves it to the provider
+ */
+function nanoExtras(sp: any): ExtraParam[] {
+  const out: ExtraParam[] = [];
+  const range = (key: 'steps' | 'guidance', x: any, step: number) => {
+    const [min, max, def] = [num(x?.min), num(x?.max), num(x?.default)];
+    if (min !== undefined && max !== undefined && def !== undefined && max > min) out.push({ key, kind: 'range', min, max, step, default: def });
+  };
+  const choice = (key: 'quality' | 'background', x: any) => {
+    const values: string[] = (Array.isArray(x) ? x : Array.isArray(x?.values) ? x.values : []).filter((v: unknown): v is string => typeof v === 'string' && v !== 'auto');
+    if (values.length) out.push({ key, kind: 'choice', values, ...(values.includes(x?.default) ? { default: x.default as string } : {}) });
+  };
+  range('steps', sp.num_inference_steps, 1);
+  range('guidance', sp.guidance_scale, 0.5);
+  choice('quality', sp.quality);
+  choice('background', sp.background);
+  if (typeof sp.enable_prompt_expansion?.default === 'boolean') out.push({ key: 'promptRewrite', kind: 'switch', default: sp.enable_prompt_expansion.default });
+  return out;
+}
+
 export function mapNanoImageModel(raw: any, providerId = 'nanogpt'): ImageModelInfo | null {
   const id = typeof raw?.id === 'string' ? raw.id : '';
   const inputs: string[] = raw?.architecture?.input_modalities ?? [];
@@ -80,6 +102,7 @@ export function mapNanoImageModel(raw: any, providerId = 'nanogpt'): ImageModelI
   const name = typeof raw.name === 'string' ? raw.name : id;
   const limit = num(raw?.supported_parameters?.max_prompt_characters);
   const takesImages = !!raw?.capabilities?.image_to_image;
+  const extras = nanoExtras(raw?.supported_parameters ?? {});
   return {
     providerId,
     id,
@@ -94,7 +117,8 @@ export function mapNanoImageModel(raw: any, providerId = 'nanogpt'): ImageModelI
     pricing: takesImages ? nanoReferencePricing(raw?.pricing ?? {}) : {},
     ...(takesImages ? { references: nanoReferences(raw) } : {}),
     // A seed where the model lists one (negative_prompt is listed too, but the API reference does not document it)
-    options: { seed: !!raw?.supported_parameters?.seed, negativePrompt: false, styles: false, enhance: false }
+    options: { seed: !!raw?.supported_parameters?.seed, negativePrompt: false, styles: false, enhance: false },
+    ...(extras.length ? { extras } : {})
   };
 }
 
@@ -118,6 +142,11 @@ export const nanogptImageProvider: ImageProvider = {
         ...(p.seed !== undefined && hasOption(m, 'seed') ? { seed: p.seed } : {}),
         ...(urls.length === 1 ? { imageDataUrl: urls[0] } : urls.length ? { imageDataUrls: urls } : {}),
         ...(urls.length && p.strength !== undefined && m?.references?.content?.strength ? { strength: p.strength } : {}),
+        ...(p.extra?.steps !== undefined ? { num_inference_steps: p.extra.steps } : {}),
+        ...(p.extra?.guidance !== undefined ? { guidance_scale: p.extra.guidance } : {}),
+        ...(p.extra?.quality ? { quality: p.extra.quality } : {}),
+        ...(p.extra?.background ? { background: p.extra.background } : {}),
+        ...(p.extra?.promptRewrite !== undefined ? { enable_prompt_expansion: p.extra.promptRewrite } : {}),
         response_format: 'b64_json'
       },
       c.signal

@@ -10,7 +10,7 @@ import { Disclosure, Icon, Shimmer, Spinner } from '../../../components/ui';
 import { MediaGrid, singleBox } from '../../../components/media/Thumb';
 import { useBlobUrl } from '../../../components/media/urls';
 import { imageModelOf, imageProviderReady, regenerateImage, retryWithSuggestion } from '../image/state';
-import { t as ti } from '../image/messages';
+import { extrasText, t as ti } from '../image/messages';
 import { resumeVideoJob, runVideoJob, videoModelOf, videoProgress, videoProviderReady } from '../video/state';
 import { videoProviderOf } from '../video/providers/types';
 import { t as tv } from '../video/messages';
@@ -126,6 +126,7 @@ export function ImageFooter({ m }: { m: MessageRecord }) {
       )}
       {img.seed !== undefined && <span class="ml-2 tabular-nums">{ti('info.seed', { seed: img.seed })}</span>}
       {p.style && <span class="ml-2">{p.style}</span>}
+      {p.extra && <span class="ml-2">{extrasText(p.extra)}</span>}
       {cost && <span class="ml-2 tabular-nums">{cost}</span>}
     </>
   );

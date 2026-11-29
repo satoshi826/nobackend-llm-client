@@ -114,6 +114,10 @@ describe('validate (backup files)', () => {
     expect(withRefs.references![0]).toEqual({ fileId: 'a', role: 'content' });
     expect(withRefs.references![1]).toEqual({ fileId: 's0', role: 'style' });
     expect([withRefs.strength, withRefs.styleStrength]).toEqual([1, 0.1]);
+    // A model's own settings: the known ones of their type, compression in its range
+    const extra = (x: unknown) => validate(file({ messages: [msg({ imageRequest: { op: 'generate', providerId: 'v', extra: x } })] })).messages[0].imageRequest!.extra;
+    expect(extra({ steps: 30, guidance: 'x', quality: 'high', compression: 140, promptRewrite: false, script: 'x' })).toEqual({ steps: 30, quality: 'high', compression: 100, promptRewrite: false });
+    expect(extra({ steps: 'x' })).toBeUndefined();
     // An edit by instructions from before (op edit) is a generation from its image
     const edit = validate(file({ messages: [msg({ imageRequest: { op: 'edit', providerId: 'v', prompt: 'add a hat', sourceFileId: 'src-1' } })] })).messages[0].imageRequest!;
     expect(edit).toMatchObject({ op: 'generate', prompt: 'add a hat', references: [{ fileId: 'src-1', role: 'content' }] });

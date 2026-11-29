@@ -12,7 +12,7 @@ import { RequestReferences } from './References';
 import { imageProviderOf } from '../image/providers/types';
 import { sentPrompt } from '../image/presets';
 import type { ImageToolDetails, ImageToolRequest } from '../image/tool';
-import { t } from '../image/messages';
+import { extrasText, t } from '../image/messages';
 
 /** Approval card note for generate_image: model, who sees the prompt, and the estimated price with the images it names */
 export function imageToolNote(p: ToolPart): string {
@@ -66,6 +66,7 @@ function ToolRequestDetails({ p, ran }: { p: ToolPart; ran?: ImageToolRequest & 
       resolution: params.resolution,
       size: params.size,
       references: planned,
+      extra: params.extra,
       // Unknown when what the references add is (billed by tokens or by size, or not listed)
       costUsd: referencesUnpriced({ ...params, references: planned }, m) ? undefined : estimateCost({ ...params, references: planned }),
       costEstimated: true
@@ -86,6 +87,7 @@ function ToolRequestDetails({ p, ran }: { p: ToolPart; ran?: ImageToolRequest & 
         {row(t('detail.prompt'), req.prompt, true)}
         {row(t('detail.negative'), req.negativePrompt, true)}
         {row(t('detail.size'), [req.aspectRatio, req.resolution].filter(Boolean).join(' / ') || req.size)}
+        {row(t('extra.group'), extrasText(req.extra))}
         {!!req.references?.length && (
           <div class="grid gap-0.5 sm:grid-cols-[8rem_1fr] sm:gap-2">
             <dt class="text-muted">{t('detail.references')}</dt>

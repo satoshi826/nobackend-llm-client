@@ -6,10 +6,43 @@ import { detailOf } from '../../../../lib/providers/errors';
 import { base64ToBlob, blobToBase64 } from '../../../../lib/base64';
 import type { ImageParams } from '../../../../lib/db/schema';
 import type { ImageCallContext, ImageProvider, SentReference } from './types';
-import { ImageApiError, DEFAULT_ASPECTS, fetchModelList, perImage, promptStyleOf, sendImageRequest, sizeGrid, sizeOf, type ImageModelInfo } from './common';
+import { ImageApiError, DEFAULT_ASPECTS, fetchModelList, perImage, promptStyleOf, sendImageRequest, sizeGrid, sizeOf, type ExtraParam, type ImageModelInfo } from './common';
 import { t } from '../messages';
 
 const usd = (x: any): number | undefined => (typeof x?.usd === 'number' ? x.usd : undefined);
+
+/**
+ * The settings of its own a Venice model publishes: its steps (image models; /image/multi-edit takes none), its
+ * quality levels with their prices by resolution, a transparent background, and its prompt optimization step
+ */
+function veniceExtras(raw: any, edit: boolean): ExtraParam[] {
+  const spec = raw.model_spec ?? {};
+  const c = spec.constraints ?? {};
+  const out: ExtraParam[] = [];
+  const steps = c.steps ?? {};
+  if (!edit && typeof steps.max === 'number' && steps.max > 1 && typeof steps.default === 'number') out.push({ key: 'steps', kind: 'range', min: 1, max: steps.max, step: 1, default: steps.default });
+  const qualities: string[] = Array.isArray(c.qualities) ? c.qualities.map(String) : [];
+  if (qualities.length > 1) {
+    const prices: Record<string, Record<string, number>> = {};
+    for (const [tier, byQuality] of Object.entries(spec.pricing?.quality ?? {}))
+      for (const [q, v] of Object.entries(byQuality ?? {})) if (usd(v) !== undefined) (prices[q] ??= {})[tier] = usd(v)!;
+    out.push({ key: 'quality', kind: 'choice', values: qualities, ...(qualities.includes(c.defaultQuality) ? { default: String(c.defaultQuality) } : {}), ...(Object.keys(prices).length ? { prices } : {}) });
+  }
+  if (c.supportsTransparentBackground) out.push({ key: 'background', kind: 'choice', values: ['transparent'] });
+  if (spec.supportsOptimizePromptThinking) out.push({ key: 'promptRewrite', kind: 'switch', default: true });
+  return out;
+}
+
+/** The request's own settings in both endpoints' words (steps only where the endpoint takes them) */
+function extrasBody(p: ImageParams, steps: boolean): Record<string, unknown> {
+  const x = p.extra ?? {};
+  return {
+    ...(steps && x.steps !== undefined ? { steps: x.steps } : {}),
+    ...(x.quality ? { quality: x.quality } : {}),
+    ...(x.background === 'transparent' ? { transparent_background: true } : {}),
+    ...(x.promptRewrite === false ? { disable_prompt_optimization_thinking: true } : {})
+  };
+}
 
 /**
  * A model of either list: image models (type image) make images from text, some with style references; edit models
@@ -34,6 +67,7 @@ export function mapImageModel(raw: any, providerId = 'venice'): ImageModelInfo |
   const name = String(spec.name ?? raw.id);
   const extra = p.inputImages && usd(p.inputImages.additional) !== undefined ? { usd: usd(p.inputImages.additional)!, included: Number(p.inputImages.included) || 0 } : undefined;
   const count = (n: unknown, fallback: number) => (typeof n === 'number' && n > 0 ? n : fallback);
+  const extras = veniceExtras(raw, edit);
   return {
     providerId,
     id: String(raw.id),
@@ -55,6 +89,7 @@ export function mapImageModel(raw: any, providerId = 'venice'): ImageModelInfo |
       : spec.supportsStyleReferences
         ? { references: { style: { max: count(c.maxStyleReferences, 1), ...(c.supportsStyleReferenceStrength ? { strength: true as const } : {}) } } }
         : {}),
+    ...(extras.length ? { extras } : {}),
     offline: !!spec.offline
   };
 }
@@ -84,7 +119,8 @@ export function buildGenerateBody(p: ImageParams, m: ImageModelInfo | undefined,
     return_binary: false,
     embed_exif_metadata: false,
     // Venice may still keep the watermark on some images (its API reference)
-    hide_watermark: true
+    hide_watermark: true,
+    ...extrasBody(p, true)
   };
   if (p.negativePrompt?.trim()) body.negative_prompt = p.negativePrompt.trim();
   if (p.style) body.style_preset = p.style;
@@ -106,7 +142,7 @@ export function buildGenerateBody(p: ImageParams, m: ImageModelInfo | undefined,
 
 /** /image/multi-edit: one image from the images given (base64, the first as the base) and the prompt */
 export function buildMultiEditBody(p: ImageParams, m: ImageModelInfo | undefined, images: string[]): Record<string, unknown> {
-  const body: Record<string, unknown> = { modelId: p.model, prompt: p.prompt, images, safe_mode: p.safeMode, output_format: p.format };
+  const body: Record<string, unknown> = { modelId: p.model, prompt: p.prompt, images, safe_mode: p.safeMode, output_format: p.format, ...extrasBody(p, false) };
   const size = sizeOf(m, p);
   // 'auto' (or none) takes the shape of the first image
   if (size?.aspect && size.aspect !== 'auto') body.aspect_ratio = size.aspect;

@@ -1,6 +1,6 @@
 // What every image provider shares: the model description, errors, and the request helper.
 import type { AuthRef, ProviderError, Transport } from '../../../../lib/providers/types';
-import type { ImageParams } from '../../../../lib/db/schema';
+import type { ImageExtras, ImageParams } from '../../../../lib/db/schema';
 import { classifyError, failureOf, isAbort } from '../../../../lib/providers/errors';
 import { formatNumber, TranslatedError } from '../../../../lib/i18n';
 import { t } from '../messages';
@@ -45,7 +45,46 @@ export interface ImageModelInfo {
   references?: ReferenceCapability;
   /** Options image mode shows for this model (missing = all of them, as for Venice) */
   options?: { seed?: boolean; negativePrompt?: boolean; styles?: boolean; enhance?: boolean };
+  /** The settings of its own the model takes (ImageExtras), as its list publishes them */
+  extras?: ExtraParam[];
   offline?: boolean;
+}
+
+/**
+ * A setting of a model's own: a number in a range, one of some values, or on/off, with the model's default (a choice
+ * without one leaves it to the provider until the user picks a value). formats: it applies only to images saved in
+ * one of these; withReferences: only to a request with reference images; prices: USD per image for a value, by the
+ * size's tier (Venice prices its quality levels so)
+ */
+export type ExtraParam =
+  | { key: 'steps' | 'guidance' | 'compression'; kind: 'range'; min: number; max: number; step: number; default: number; formats?: ImageParams['format'][] }
+  | { key: 'quality' | 'background' | 'moderation' | 'fidelity'; kind: 'choice'; values: string[]; default?: string; withReferences?: true; prices?: Record<string, Record<string, number>> }
+  | { key: 'promptRewrite'; kind: 'switch'; default: boolean };
+
+/** Whether a value is one a model's setting takes */
+function takes(s: ExtraParam, v: unknown): boolean {
+  if (s.kind === 'range') return typeof v === 'number' && Number.isFinite(v) && v >= s.min && v <= s.max;
+  if (s.kind === 'choice') return typeof v === 'string' && s.values.includes(v);
+  return typeof v === 'boolean';
+}
+
+/** Whether a model's setting applies to a request (the format it saves in, its reference images) */
+export const extraApplies = (s: ExtraParam, p: Pick<ImageParams, 'format' | 'references'>) => (s.kind !== 'range' || !s.formats || s.formats.includes(p.format)) && (s.kind !== 'choice' || !s.withReferences || !!p.references?.length);
+
+/** A setting's value for a request: the one chosen, when the model takes it, else the model's default */
+export const extraValue = (s: ExtraParam, chosen: ImageExtras | undefined) => (takes(s, chosen?.[s.key]) ? chosen![s.key] : s.default);
+
+/**
+ * The settings a request sends a model: those chosen that the model takes and that apply to the request, left out
+ * where they are the model's default (undefined when none is left)
+ */
+export function extrasFor(m: ImageModelInfo | undefined, chosen: ImageExtras | undefined, p: Pick<ImageParams, 'format' | 'references'>): ImageExtras | undefined {
+  const out: Record<string, unknown> = {};
+  for (const s of m?.extras ?? []) {
+    const v = chosen?.[s.key];
+    if (takes(s, v) && v !== s.default && extraApplies(s, p)) out[s.key] = v;
+  }
+  return Object.keys(out).length ? (out as ImageExtras) : undefined;
 }
 
 /**
@@ -107,10 +146,21 @@ export const imageCount = (p: Pick<ImageParams, 'variants'>, m: ImageModelInfo |
  */
 export function generationCost(p: ImageParams, m: ImageModelInfo | undefined): number | undefined {
   const refs = p.references?.length ?? 0;
-  const each = (refs ? m?.pricing.withReferences : undefined) ?? sizeOf(m, p)?.price ?? m?.pricing.generation;
+  const each = (refs ? m?.pricing.withReferences : undefined) ?? extraPrice(p, m) ?? sizeOf(m, p)?.price ?? m?.pricing.generation;
   if (each === undefined) return undefined;
   const extra = refs && m?.pricing.perReference ? Math.max(0, refs - m.pricing.perReference.included) * m.pricing.perReference.usd : 0;
   return (each + extra) * imageCount(p, m);
+}
+
+/** USD per image a model's priced setting (its quality level) sets for the request's size tier, when it has one */
+function extraPrice(p: ImageParams, m: ImageModelInfo | undefined): number | undefined {
+  const tier = sizeOf(m, p)?.tier;
+  for (const s of m?.extras ?? []) {
+    if (s.kind !== 'choice' || !s.prices || !tier) continue;
+    const price = s.prices[String(extraValue(s, p.extra))]?.[tier];
+    if (price !== undefined) return price;
+  }
+  return undefined;
 }
 
 /** The request's references cost something the estimate leaves out */

@@ -2,7 +2,7 @@
 // files), a zip of that document (backup.json) and those bytes, each an entry of its own. Neither side builds the whole file as one
 // string: the JSON is written a row at a time into a Blob, and bytes stay Blobs throughout.
 // API keys are never included.
-import { db, type Conversation, type ImageParams, type ImageReference, type MessageRecord, type SavedPrompt, type Skill, type VideoParams } from './schema';
+import { db, type Conversation, type ImageExtras, type ImageParams, type ImageReference, type MessageRecord, type SavedPrompt, type Skill, type VideoParams } from './schema';
 import { FRONTMATTER_MAX, validateSkill } from '../skills/skill';
 import { openValue, seal, unseal } from './sealed';
 import { DATA_TABLES } from './data-tables';
@@ -206,8 +206,27 @@ function cleanImageParams(raw: any): ImageParams | undefined {
     scale: x.scale === 4 ? 4 : x.scale === 2 ? 2 : undefined,
     references: cleanReferences(x.references),
     strength: between(x.strength, 0, 1),
-    styleStrength: between(x.styleStrength, 0.1, 1)
+    styleStrength: between(x.styleStrength, 0.1, 1),
+    extra: cleanExtras(x.extra)
   };
+}
+
+/** An image request's own settings: the known ones, each of its type (left out when none is) */
+function cleanExtras(x: any): ImageExtras | undefined {
+  if (!x || typeof x !== 'object') return undefined;
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  const out: ImageExtras = {
+    steps: num(x.steps),
+    guidance: num(x.guidance),
+    quality: str(x.quality),
+    background: str(x.background),
+    compression: between(x.compression, 0, 100),
+    promptRewrite: typeof x.promptRewrite === 'boolean' ? x.promptRewrite : undefined,
+    moderation: str(x.moderation),
+    fidelity: str(x.fidelity)
+  };
+  const kept = Object.entries(out).filter(([, v]) => v !== undefined);
+  return kept.length ? (Object.fromEntries(kept) as ImageExtras) : undefined;
 }
 
 /** An image request's reference images: file ids with their role, at most 16 */

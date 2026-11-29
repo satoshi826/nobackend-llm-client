@@ -1,6 +1,6 @@
 // generate_image: lets a chat model create images with the default image model. Off by default; asks before running.
 import type { Tool } from '../../../lib/tools/types';
-import type { ImageReference } from '../../../lib/db/schema';
+import type { ImageExtras, ImageReference } from '../../../lib/db/schema';
 import { cleanFileName, extOf } from '../../../lib/paths';
 import type { ImageModelInfo } from './providers/common';
 import { t } from './messages';
@@ -34,6 +34,8 @@ export interface ImageToolRequest {
   /** The size id, shown for sizes without an aspect ratio */
   size?: string;
   references?: ImageReference[];
+  /** The model's own settings the user changed */
+  extra?: ImageExtras;
   costUsd?: number;
   costEstimated?: boolean;
 }

@@ -40,6 +40,29 @@ export interface ImageReference {
   role: 'content' | 'style';
 }
 
+/**
+ * Settings some models take beyond the shared ones, by what they do (each provider sends them in its own words); a
+ * request holds only those the user changed from the model's default
+ */
+export interface ImageExtras {
+  /** Denoising steps */
+  steps?: number;
+  /** How closely the image follows the prompt (CFG scale, guidance scale) */
+  guidance?: number;
+  /** The output's quality level, in the provider's words (low, medium, high, ...) */
+  quality?: string;
+  /** opaque or transparent */
+  background?: string;
+  /** 0–100: how little a JPEG or WebP is compressed */
+  compression?: number;
+  /** The model works the prompt over before drawing (Venice's prompt optimization, NanoGPT's prompt expansion) */
+  promptRewrite?: boolean;
+  /** How strictly the provider filters what it makes (OpenAI: auto, low) */
+  moderation?: string;
+  /** How closely the result keeps the details of the reference images (OpenAI: low, high) */
+  fidelity?: string;
+}
+
 /** What an image request asks for (saved on the user message so it can be regenerated) */
 export interface ImageParams {
   op: 'generate' | 'upscale' | 'remove-bg';
@@ -71,6 +94,8 @@ export interface ImageParams {
   strength?: number;
   /** 0.1–1: how strongly the style references apply, for models that take it */
   styleStrength?: number;
+  /** The model's own settings the user changed (left out when none) */
+  extra?: ImageExtras;
 }
 
 /** What came back for an image request (saved on the assistant message) */

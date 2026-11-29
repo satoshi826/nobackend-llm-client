@@ -3,7 +3,7 @@
 // Providers are reached only through the ImageProvider interface.
 import { computed, effect, signal } from '@preact/signals';
 import * as repo from '../../../lib/db/repo';
-import type { Conversation, ImageParams, ImageReference, ImageResult, MessageError, MessageRecord } from '../../../lib/db/schema';
+import type { Conversation, ImageExtras, ImageParams, ImageReference, ImageResult, MessageError, MessageRecord } from '../../../lib/db/schema';
 import { readBytes, storeBytes } from '../../../lib/db/files';
 import { atPath, catalogFile, ensureCatalog } from '../../../lib/db/catalog';
 import { conversationFile } from '../../files';
@@ -25,7 +25,7 @@ import { veniceImageProvider } from './providers/venice';
 import { openrouterImageProvider } from './providers/openrouter';
 import { geminiImageProvider } from './providers/gemini';
 import { openaiImageProvider } from './providers/openai';
-import { ImageApiError, generationCost, hasOption, promptLength, referenceMax, referenceRole, referenceTrouble, sizeOf, type ImageModelInfo, type TagFamily } from './providers/common';
+import { ImageApiError, extrasFor, generationCost, hasOption, promptLength, referenceMax, referenceRole, referenceTrouble, sizeOf, type ImageModelInfo, type TagFamily } from './providers/common';
 import { fitReference } from './fit';
 import { deepinfraImageProvider, nanogptImageProvider, togetherImageProvider } from './providers/hosts';
 import { imageProviderList, imageProviderOf, registerImageProvider, type ImageCallContext, type ImageProvider, type SentReference } from './providers/types';
@@ -66,12 +66,14 @@ export interface ImageDefaults {
   /** How far a result may move from its content references, and how strongly style references apply (models that take them) */
   strength: number;
   styleStrength: number;
+  /** The settings of its own changed for each model (by modelRef), only those that differ from its default */
+  extras: Record<string, ImageExtras>;
 }
 const DEFAULT_IMAGE_SETTINGS = {
   /** Format images are saved in */
   imageFormat: 'webp' as 'webp' | 'png' | 'jpeg',
   /** Last-used options (image mode starts from these) */
-  imageDefaults: { providerId: '', model: '', size: '', aspectRatio: '1:1', variants: 1, style: '', negativePrompt: '', enhancePrompt: false, seed: '', qualityTags: true, qualityTagsByFamily: {}, strength: 0.6, styleStrength: 0.5 } as ImageDefaults,
+  imageDefaults: { providerId: '', model: '', size: '', aspectRatio: '1:1', variants: 1, style: '', negativePrompt: '', enhancePrompt: false, seed: '', qualityTags: true, qualityTagsByFamily: {}, strength: 0.6, styleStrength: 0.5, extras: {} } as ImageDefaults,
   /** Write how an image made here was made (prompt, settings) into the copy the user downloads */
   downloadParameters: true,
   /** Let chat models create images with the generate_image tool */
@@ -117,8 +119,8 @@ export const imageReady = computed(() => readyImageProviders.value.length > 0);
 /** Image models of every provider in use */
 const lists = modelLists({
   providers: readyImageProviders,
-  /** v4: models say which images they take in */
-  cacheKey: (id) => `cache:imageModels:v4:${id}`,
+  /** v5: models list the settings of their own they take */
+  cacheKey: (id) => `cache:imageModels:v5:${id}`,
   fetch: (p) => p.listModels(providerConfigOf(p.account)!, p.keyedList ? transport : plainTransport, p.keyedList ? authFor(p.account) : undefined)
 });
 export const imageModels = lists.models;
@@ -327,12 +329,15 @@ export function paramsFor(conv: Conversation | undefined, prompt: string): Image
   return paramsWith(imageModelFor(conv), prompt);
 }
 
-/** Parameters for a new request with a model and image mode's options (options the model lacks are left out) */
-function paramsWith(m: ImageModelInfo | undefined, prompt: string): ImageParams {
+/**
+ * Parameters for a new request with a model, image mode's options (options the model lacks are left out) and the
+ * reference images given
+ */
+function paramsWith(m: ImageModelInfo | undefined, prompt: string, references: ImageReference[] = []): ImageParams {
   const d = imageDefaults.value;
   const seed = d.seed.trim() ? Number(d.seed) : undefined;
   const size = sizeOf(m, d);
-  return {
+  const p: ImageParams = {
     op: 'generate',
     providerId: m?.providerId ?? '',
     model: m?.id ?? '',
@@ -347,20 +352,33 @@ function paramsWith(m: ImageModelInfo | undefined, prompt: string): ImageParams 
     seed: hasOption(m, 'seed') && Number.isFinite(seed) ? seed : undefined,
     enhancePrompt: hasOption(m, 'enhance') ? d.enhancePrompt || undefined : undefined,
     safeMode: false,
-    format: imageSettings.value.value.imageFormat
+    format: imageSettings.value.value.imageFormat,
+    ...(references.length ? { references } : {})
   };
+  const extra = m && extrasFor(m, d.extras[modelRef(m)], p);
+  return extra ? { ...p, extra } : p;
+}
+
+/** Choose a value of a model's own setting for image mode; its default (or undefined) takes the change away */
+export async function setExtra<K extends keyof ImageExtras>(m: ImageModelInfo, key: K, value: ImageExtras[K] | undefined) {
+  const all = imageDefaults.value.extras;
+  const ref = modelRef(m);
+  const own: ImageExtras = { ...all[ref] };
+  if (value === undefined || value === m.extras?.find((s) => s.key === key)?.default) delete own[key];
+  else own[key] = value;
+  const { [ref]: _, ...others } = all;
+  await setImageDefaults({ extras: Object.keys(own).length ? { ...others, [ref]: own } : others });
 }
 
 /** Parameters for a new request from image mode (the current conversation), with its reference images and their strengths */
 export function modeParams(prompt: string): ImageParams {
-  const p = paramsFor(currentConv.value, prompt);
   const m = imageModelFor(currentConv.value);
   const { references } = modeReferencesFor(m);
+  const p = paramsWith(m, prompt, references);
   if (!references.length) return p;
   const d = imageDefaults.value;
   return {
     ...p,
-    references,
     ...(m?.references?.content?.strength ? { strength: d.strength } : {}),
     ...(m?.references?.style?.strength ? { styleStrength: d.styleStrength } : {})
   };
@@ -417,7 +435,7 @@ export async function imageAction(op: EditOp, sourceFileId: string, opts: { scal
 /** An edit by instructions: one image made from the image as its reference, in the model's default size */
 export function editParams(m: ImageModelInfo, fileId: string, prompt: string): ImageParams {
   const size = sizeOf(m, {});
-  return { ...paramsWith(m, prompt), size: size?.id, aspectRatio: size?.aspect, resolution: size?.tier, variants: 1, references: [{ fileId, role: 'content' }] };
+  return { ...paramsWith(m, prompt, [{ fileId, role: 'content' }]), size: size?.id, aspectRatio: size?.aspect, resolution: size?.tier, variants: 1 };
 }
 
 /** Edit an image by instructions (the viewer), on the model editModelFor picks. from: the provider and model that made it */
@@ -530,8 +548,11 @@ export async function runImageJob(convId: string, userMsgId: string, override: P
   if (!conv || !user?.imageRequest || !ensureImageKey()) return;
   const p: ImageParams = { ...user.imageRequest, ...override };
   if (!ensureImageKey(p.providerId)) return;
+  // Only the settings of its own the model takes (a retry may run on another model than the request's)
+  const m = imageModelOf(p.providerId, p.model);
+  if (p.extra && m) p.extra = extrasFor(m, p.extra, p);
   // Send a seed (when the model takes one) so "same settings again" can reproduce the picture
-  if (p.op === 'generate' && p.seed === undefined && hasOption(imageModelOf(p.providerId, p.model), 'seed')) p.seed = randomSeed();
+  if (p.op === 'generate' && p.seed === undefined && hasOption(m, 'seed')) p.seed = randomSeed();
   const draft: MessageRecord = {
     id: repo.newId(),
     conversationId: conv.id,
@@ -654,6 +675,7 @@ async function runImageTool(conv: Conversation, history: MessageRecord[], messag
       resolution: p.resolution,
       size: p.size,
       references: p.references,
+      extra: p.extra,
       costUsd: cost,
       costEstimated: r.costUsd === undefined
     }

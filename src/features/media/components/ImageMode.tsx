@@ -1,9 +1,10 @@
 // Image mode's parts of the input box: its options, its model, and what goes beside the text (characters left)
 import { useEffect } from 'preact/hooks';
 import type { ComposerApi } from '../../../components/extensions';
-import { Button, Collapse, Icon, Segmented, Select, Slider, TextArea, TextField, cx } from '../../../components/ui';
+import { Button, Collapse, Disclosure, Icon, Segmented, Select, Slider, TextArea, TextField, cx } from '../../../components/ui';
 import { formatNumber, formatUsd } from '../../../lib/i18n';
-import { hasOption, referenceMax, referencesUnpriced, sizeOf, type TagFamily } from '../image/providers/common';
+import type { ImageExtras, ImageParams } from '../../../lib/db/schema';
+import { extraApplies, extraValue, hasOption, referenceMax, referencesUnpriced, sizeOf, type ExtraParam, type ImageModelInfo, type TagFamily } from '../image/providers/common';
 import { imageProviderOf } from '../image/providers/types';
 import { TAG_PRESETS, tagModelLabel } from '../image/presets';
 import {
@@ -26,10 +27,11 @@ import {
   promptUse,
   qualityTagsOf,
   setConversationImageModel,
+  setExtra,
   setImageDefaults,
   setQualityTags
 } from '../image/state';
-import { imageCount, t as ti } from '../image/messages';
+import { extrasText, extraValueText, imageCount, t as ti } from '../image/messages';
 import { ModelButton, ModeNotice, OptionRow, OptionsButton, SwitchRow, type ModelEntry } from './Mode';
 import { t } from '../messages';
 
@@ -76,6 +78,58 @@ function QualityTags({ family }: { family: TagFamily }) {
         </div>
       </Collapse>
     </div>
+  );
+}
+
+const EXTRA_LABEL = { steps: 'extra.steps', guidance: 'extra.guidance', compression: 'extra.compression', quality: 'bar.quality', background: 'extra.background', moderation: 'extra.moderation', fidelity: 'extra.fidelity', promptRewrite: 'extra.promptRewrite' } as const;
+const EXTRA_HINT = { steps: 'extra.stepsHint', guidance: 'extra.guidanceHint', compression: 'extra.compressionHint', promptRewrite: 'extra.promptRewriteHint' } as const;
+const hintOf = (s: ExtraParam) => (s.key in EXTRA_HINT ? ti(EXTRA_HINT[s.key as keyof typeof EXTRA_HINT]) : undefined);
+
+/** One of the model's own settings: a slider for a number, a choice of its values ("Auto" leaves it to the model), a switch */
+function ExtraControl({ m, s, chosen }: { m: ImageModelInfo; s: ExtraParam; chosen: ImageExtras | undefined }) {
+  const label = ti(EXTRA_LABEL[s.key]);
+  const value = extraValue(s, chosen);
+  if (s.kind === 'range')
+    return (
+      <div class="py-2.5">
+        <Slider label={label} desc={hintOf(s)} value={value as number} min={s.min} max={s.max} step={s.step} format={(v) => formatNumber(v, { maximumFractionDigits: 2 })} onChange={(v) => void setExtra(m, s.key, v)} />
+      </div>
+    );
+  if (s.kind === 'switch') return <SwitchRow label={label} hint={hintOf(s)} checked={value as boolean} onChange={(v) => void setExtra(m, s.key, v)} />;
+  const items = [...(s.default === undefined ? [{ id: '', label: ti('value.auto') }] : []), ...s.values.map((v) => ({ id: v, label: extraValueText(v) }))];
+  return (
+    <OptionRow label={label}>
+      <Choose label={label} value={(value as string | undefined) ?? ''} items={items} onChange={(v) => void setExtra(m, s.key, v || undefined)} />
+    </OptionRow>
+  );
+}
+
+/** The model's own settings that apply to the request, under "Advanced" (closed at first), with what was changed beside it */
+function Extras({ m, p }: { m: ImageModelInfo; p: ImageParams }) {
+  const shown = (m.extras ?? []).filter((s) => extraApplies(s, p));
+  if (!shown.length) return null;
+  const chosen = imageDefaults.value.extras[modelRef(m)];
+  const changed = extrasText(p.extra);
+  return (
+    <Disclosure
+      class="text-sm"
+      summary={
+        <span class="flex min-w-0 items-baseline gap-2 py-2.5">
+          <span class="shrink-0 text-ink">{ti('extra.group')}</span>
+          {changed && (
+            <span class="min-w-0 truncate text-xs" data-tip={changed}>
+              {changed}
+            </span>
+          )}
+        </span>
+      }
+    >
+      <div class="divide-y divide-line border-t border-line">
+        {shown.map((s) => (
+          <ExtraControl key={s.key} m={m} s={s} chosen={chosen} />
+        ))}
+      </div>
+    </Disclosure>
   );
 }
 
@@ -207,6 +261,7 @@ export function ImageOptions() {
         />
       </OptionRow>
       {hasOption(m, 'enhance') && <SwitchRow label={ti('bar.enhance')} checked={d.enhancePrompt} onChange={(v) => void setImageDefaults({ enhancePrompt: v })} />}
+      <Extras m={m} p={p} />
     </OptionsButton>
   );
 }
@@ -227,7 +282,7 @@ export function ImageModel() {
   const base = modeParams('');
   for (const x of list) {
     const p = imageProviderOf(x.providerId);
-    const cost = estimateCost({ ...base, providerId: x.providerId, model: x.id, variants: 1, size: undefined });
+    const cost = estimateCost({ ...base, providerId: x.providerId, model: x.id, variants: 1, size: undefined, extra: undefined });
     const max = referenceMax(x);
     const kind = tagModelLabel(x);
     const entry: ModelEntry = {

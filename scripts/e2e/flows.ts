@@ -403,6 +403,52 @@ const images: Flow = {
   }
 };
 
+const imageParams: Flow = {
+  name: 'imageParams',
+  label:
+    "image mode: the model's own settings under Advanced, closed at first → changed, they show beside it, go with the request and show under the answer → regenerating with the same seed sends them again",
+  async run({ page, url, a11y, shot }) {
+    const sent: Record<string, unknown>[] = [];
+    page.on('request', (r) => {
+      if (r.url().endsWith('/image/generate')) sent.push(r.postDataJSON());
+    });
+    await page.goto(url);
+    await addVenice(page);
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByRole('button', { name: 'Image model: Mock Image Flux' }).waitFor();
+    await page.getByRole('button', { name: /^Image settings/ }).click();
+    const options = page.getByRole('dialog', { name: 'Image settings' });
+    const advanced = options.getByRole('button', { name: /^Advanced/ });
+    await advanced.waitFor();
+    if (await options.getByRole('slider', { name: /Steps/ }).count()) throw new Error('Advanced is open at first');
+    await advanced.click();
+    await options.getByRole('slider', { name: /Steps/ }).fill('20');
+    await options.getByRole('tab', { name: 'High' }).click();
+    await options.getByRole('tab', { name: 'Transparent' }).click();
+    await options.getByRole('switch', { name: /Let the model refine the prompt/ }).click();
+    const changed = '20 steps · Quality High · Background Transparent · Prompt as written';
+    await advanced.getByText(changed).waitFor();
+    await a11y('advanced image settings');
+    await shot('advanced image settings');
+    await page.keyboard.press('Escape');
+    await page.getByPlaceholder('Describe the image').fill('A paper boat');
+    await page.getByRole('button', { name: 'Generate' }).click();
+    const answer = page.locator('[data-message-id]').last();
+    await answer.locator('img').first().waitFor();
+    await settled(page);
+    await until('the request with the settings', () => sent.length === 1);
+    const asked = (body: Record<string, unknown>) => ({ steps: body.steps, quality: body.quality, transparent: body.transparent_background, noRewrite: body.disable_prompt_optimization_thinking });
+    const expected = JSON.stringify({ steps: 20, quality: 'high', transparent: true, noRewrite: true });
+    if (JSON.stringify(asked(sent[0])) !== expected) throw new Error(`The request asked for ${JSON.stringify(asked(sent[0]))}`);
+    await answer.getByText(changed).waitFor();
+    // The same picture again: the same seed, and the same settings
+    await answer.getByRole('button', { name: 'Again with the same seed' }).click();
+    await until('the second request', () => sent.length === 2, 20_000);
+    if (JSON.stringify(asked(sent[1])) !== expected || sent[1].seed !== sent[0].seed) throw new Error(`Again with the same seed asked for ${JSON.stringify(sent[1])}`);
+    await settled(page);
+  }
+};
+
 /** The text a PNG holds under "parameters" (tEXt, or iTXt uncompressed), with every chunk's CRC checked */
 function pngParameters(png: Buffer): string | undefined {
   let found: string | undefined;
@@ -481,7 +527,7 @@ const settings: Flow = {
 
 const keyboard: Flow = {
   name: 'keyboard',
-  label: 'Tab and Shift+Tab through a conversation, the model picker, each Settings tab and the Files tab (cards, list, a file), at both sizes: nothing that takes the focus is under a sticky or floating part, or cut off at the edge of its area',
+  label: 'Tab and Shift+Tab through a conversation, the model picker, each Settings tab, a new skill and the Files tab (cards, list, a file), at both sizes: nothing that takes the focus is under a sticky or floating part, or cut off at the edge of its area; a skill\'s form and adding a provider take the focus as they open in place of their button, and give it back to that button as they close',
   async run({ page, url, focus }) {
     await conversation(page, url, 'First question for the keyboard');
     await ask(page, 'Second question for the keyboard');
@@ -495,6 +541,43 @@ const keyboard: Flow = {
       await dialog.getByRole('tab', { name, exact: true }).click();
       await focus(`settings: ${name}`);
     }
+    // What opens in place of its button takes the keyboard (the first field), and gives it back to the button on close
+    const focused = () =>
+      page.evaluate(() => {
+        const el = document.activeElement;
+        return `${el?.tagName.toLowerCase()} ${el?.getAttribute('aria-label') || el?.getAttribute('placeholder') || el?.textContent?.trim()}`;
+      });
+    const focusOn = async (step: string, name: string) => {
+      await until(`the focus on "${name}" after ${step}`, async () => (await focused()) === name, 2000).catch(async () => {
+        throw new Error(`After ${step}, the focus is on "${await focused()}", not "${name}"`);
+      });
+    };
+    await dialog.getByRole('tab', { name: 'Skills', exact: true }).click();
+    await dialog.getByRole('button', { name: 'New skill' }).focus();
+    await page.keyboard.press('Enter');
+    await focusOn('New skill', 'input code-review');
+    await page.keyboard.type('keyboard-skill');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('Written with the keyboard.');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('Answer briefly.');
+    await focus('settings: a new skill');
+    await dialog.getByRole('group', { name: 'New skill' }).getByRole('button', { name: 'Save' }).focus();
+    await page.keyboard.press('Enter');
+    await focusOn('saving the skill', 'button New skill');
+    await dialog.getByRole('button', { name: 'Edit keyboard-skill' }).focus();
+    await page.keyboard.press('Enter');
+    await focusOn('Edit', 'input code-review');
+    await dialog.getByRole('group', { name: 'Edit skill' }).getByRole('button', { name: 'Cancel' }).focus();
+    await page.keyboard.press('Enter');
+    await focusOn('Cancel', 'button Edit keyboard-skill');
+    await dialog.getByRole('tab', { name: 'Connections and keys', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Add provider' }).focus();
+    await page.keyboard.press('Enter');
+    await focusOn('Add provider', 'div Add provider');
+    await dialog.getByRole('group', { name: 'Add provider' }).getByRole('button', { name: 'Cancel' }).focus();
+    await page.keyboard.press('Enter');
+    await focusOn('Cancel', 'button Add provider');
     await page.keyboard.press('Escape');
     // More files than a screen holds
     await page.getByRole('tab', { name: 'Files' }).click();
@@ -1693,4 +1776,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, keyboard, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, imageReferences, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];
+export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, keyboard, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];

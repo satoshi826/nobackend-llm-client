@@ -1,5 +1,6 @@
 // Image feature messages (Japanese is the reference; see docs/writing.md)
 import { defineMessages, formatNumber } from '../../../lib/i18n';
+import type { ImageExtras } from '../../../lib/db/schema';
 
 export const t = defineMessages(
   {
@@ -161,6 +162,35 @@ export const t = defineMessages(
     'bar.strengthHint': '小さいほど元画像に近くなります。',
     'bar.styleStrength': 'スタイルの強さ',
     'bar.costRefs': '参照画像の費用は含みません。',
+    'extra.group': '詳細',
+    'value.auto': '自動',
+    'extra.steps': 'ステップ数',
+    'extra.stepsHint': '多いほど細かく描きますが、時間がかかります。',
+    'extra.guidance': 'ガイダンス（CFG）',
+    'extra.guidanceHint': '大きいほどプロンプトに沿って描きます。',
+    'extra.background': '背景',
+    'extra.compression': '画質（圧縮）',
+    'extra.compressionHint': '小さいほどファイルは小さく、画質は下がります。',
+    'extra.promptRewrite': 'モデルがプロンプトを整える',
+    'extra.promptRewriteHint': 'オフにすると、書いたとおりに速く描きます。',
+    'extra.moderation': 'フィルタの強さ',
+    'extra.fidelity': '参照画像の細部の保持',
+    'value.low': '低',
+    'value.medium': '中',
+    'value.high': '高',
+    'value.xhigh': '超高',
+    'value.max': '最高',
+    'value.opaque': '不透明',
+    'value.transparent': '透明',
+    'shown.steps': '{n} ステップ',
+    'shown.guidance': 'CFG {n}',
+    'shown.quality': '品質 {v}',
+    'shown.background': '背景 {v}',
+    'shown.compression': '画質 {n}',
+    'shown.promptRewriteOn': 'プロンプトの調整あり',
+    'shown.promptRewriteOff': 'プロンプトの調整なし',
+    'shown.moderation': 'フィルタ {v}',
+    'shown.fidelity': '細部の保持 {v}',
     'model.noRefs': '参照画像を使えない',
     'model.fewerRefs': '参照画像は {n} 枚まで',
     'lb.reference': '参照に使う',
@@ -323,6 +353,35 @@ export const t = defineMessages(
       'bar.strengthHint': 'Lower stays closer to the source image.',
       'bar.styleStrength': 'Style strength',
       'bar.costRefs': "Doesn't include what the reference images cost.",
+      'extra.group': 'Advanced',
+      'value.auto': 'Auto',
+      'extra.steps': 'Steps',
+      'extra.stepsHint': 'More steps draw finer detail but take longer.',
+      'extra.guidance': 'Guidance (CFG)',
+      'extra.guidanceHint': 'Higher values follow the prompt more closely.',
+      'extra.background': 'Background',
+      'extra.compression': 'Quality (compression)',
+      'extra.compressionHint': 'Lower values make smaller files of lower quality.',
+      'extra.promptRewrite': 'Let the model refine the prompt',
+      'extra.promptRewriteHint': 'Turn off to draw from the prompt as written, faster.',
+      'extra.moderation': 'Moderation',
+      'extra.fidelity': 'Keep reference details',
+      'value.low': 'Low',
+      'value.medium': 'Medium',
+      'value.high': 'High',
+      'value.xhigh': 'Extra high',
+      'value.max': 'Max',
+      'value.opaque': 'Opaque',
+      'value.transparent': 'Transparent',
+      'shown.steps': '{n} steps',
+      'shown.guidance': 'CFG {n}',
+      'shown.quality': 'Quality {v}',
+      'shown.background': 'Background {v}',
+      'shown.compression': 'Quality {n}',
+      'shown.promptRewriteOn': 'Prompt refined',
+      'shown.promptRewriteOff': 'Prompt as written',
+      'shown.moderation': 'Moderation {v}',
+      'shown.fidelity': 'Reference details {v}',
       'model.noRefs': "Can't use reference images",
       'model.fewerRefs': 'Up to {n} reference images',
       'lb.reference': 'Use as reference',
@@ -483,6 +542,35 @@ export const t = defineMessages(
       'bar.strengthHint': '越小越接近原图。',
       'bar.styleStrength': '风格强度',
       'bar.costRefs': '不含参考图像的费用。',
+      'extra.group': '高级',
+      'value.auto': '自动',
+      'extra.steps': '步数',
+      'extra.stepsHint': '步数越多细节越丰富，但耗时更长。',
+      'extra.guidance': '引导强度（CFG）',
+      'extra.guidanceHint': '数值越大越贴合提示词。',
+      'extra.background': '背景',
+      'extra.compression': '画质（压缩）',
+      'extra.compressionHint': '数值越小文件越小，画质越低。',
+      'extra.promptRewrite': '让模型完善提示词',
+      'extra.promptRewriteHint': '关闭后按原文更快地生成。',
+      'extra.moderation': '审核强度',
+      'extra.fidelity': '保留参考图像细节',
+      'value.low': '低',
+      'value.medium': '中',
+      'value.high': '高',
+      'value.xhigh': '超高',
+      'value.max': '最高',
+      'value.opaque': '不透明',
+      'value.transparent': '透明',
+      'shown.steps': '{n} 步',
+      'shown.guidance': 'CFG {n}',
+      'shown.quality': '质量 {v}',
+      'shown.background': '背景 {v}',
+      'shown.compression': '画质 {n}',
+      'shown.promptRewriteOn': '已完善提示词',
+      'shown.promptRewriteOff': '按原文提示词',
+      'shown.moderation': '审核 {v}',
+      'shown.fidelity': '细节保留 {v}',
       'model.noRefs': '无法使用参考图像',
       'model.fewerRefs': '最多 {n} 张参考图像',
       'lb.reference': '用作参考',
@@ -494,6 +582,28 @@ export const t = defineMessages(
     }
   }
 );
+
+const VALUES = ['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'opaque', 'transparent'] as const;
+/** A value of a model's own setting as the app says it (a word it does not know as the provider gives it) */
+export const extraValueText = (v: string) => ((VALUES as readonly string[]).includes(v) ? t(`value.${v as (typeof VALUES)[number]}`) : v);
+
+/** A request's own settings in short, in the order they are offered ("30 steps · CFG 7.5 · Background Transparent") */
+export function extrasText(x: ImageExtras | undefined): string {
+  if (!x) return '';
+  const n = (v: number) => formatNumber(v, { maximumFractionDigits: 2 });
+  return [
+    x.steps !== undefined && t('shown.steps', { n: n(x.steps) }),
+    x.guidance !== undefined && t('shown.guidance', { n: n(x.guidance) }),
+    x.quality && t('shown.quality', { v: extraValueText(x.quality) }),
+    x.background && t('shown.background', { v: extraValueText(x.background) }),
+    x.compression !== undefined && t('shown.compression', { n: n(x.compression) }),
+    x.promptRewrite !== undefined && t(x.promptRewrite ? 'shown.promptRewriteOn' : 'shown.promptRewriteOff'),
+    x.moderation && t('shown.moderation', { v: extraValueText(x.moderation) }),
+    x.fidelity && t('shown.fidelity', { v: extraValueText(x.fidelity) })
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
 
 /** "3 枚" / "3 images" */
 export const imageCount = (n: number) => t(n === 1 ? 'countOne' : 'countMany', { n: formatNumber(n) });

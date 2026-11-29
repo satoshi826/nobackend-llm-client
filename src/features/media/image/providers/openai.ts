@@ -6,7 +6,7 @@ import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import { base64ToBlob, blobToDataUrl } from '../../../../lib/base64';
 import type { ImageParams } from '../../../../lib/db/schema';
 import type { ImageProvider } from './types';
-import { ImageApiError, aspectAndTier, fetchModelList, jsonPost, sendImageRequest, sizeGrid, type ImageModelInfo } from './common';
+import { ImageApiError, aspectAndTier, fetchModelList, jsonPost, sendImageRequest, sizeGrid, type ExtraParam, type ImageModelInfo } from './common';
 import { t } from '../messages';
 
 const SIZES: Record<string, string> = { '1:1': '1024x1024', '3:2': '1536x1024', '2:3': '1024x1536' };
@@ -21,6 +21,19 @@ const PRICES: { match: RegExp; square: Record<string, number>; wide: Record<stri
   { match: /^gpt-image-1\.5(-\d{4}-\d{2}-\d{2})?$/, square: { low: 0.009, medium: 0.034, high: 0.133 }, wide: { low: 0.013, medium: 0.05, high: 0.2 } },
   { match: /^gpt-image-1-mini(-\d{4}-\d{2}-\d{2})?$/, square: { low: 0.005, medium: 0.011, high: 0.036 }, wide: { low: 0.006, medium: 0.015, high: 0.052 } }
 ];
+/**
+ * The settings GPT Image takes besides quality (the API lists none: by id): a background (gpt-image-2 draws no
+ * transparent one, and whether it takes the setting at all is unclear), JPEG and WebP compression (100: none), the
+ * moderation level, and on gpt-image-1.5 how closely an edit keeps its images' details
+ */
+function openAIExtras(id: string): ExtraParam[] {
+  const out: ExtraParam[] = [];
+  if (!/^gpt-image-2(-\d{4}-\d{2}-\d{2})?$/.test(id)) out.push({ key: 'background', kind: 'choice', values: ['opaque', 'transparent'] });
+  out.push({ key: 'compression', kind: 'range', min: 0, max: 100, step: 5, default: 100, formats: ['jpeg', 'webp'] }, { key: 'moderation', kind: 'choice', values: ['auto', 'low'], default: 'auto' });
+  if (/^gpt-image-1\.5(-\d{4}-\d{2}-\d{2})?$/.test(id)) out.push({ key: 'fidelity', kind: 'choice', values: ['low', 'high'], default: 'low', withReferences: true });
+  return out;
+}
+
 export function mapOpenAIImageModel(raw: any, providerId = 'openai'): ImageModelInfo | null {
   const id = String(raw?.id ?? '');
   if (!id.startsWith('gpt-image')) return null;
@@ -41,7 +54,8 @@ export function mapOpenAIImageModel(raw: any, providerId = 'openai'): ImageModel
     // Up to 16 images, billed by their tokens
     pricing: { referencesUnpriced: true },
     references: { content: { max: 16 } },
-    options: { seed: false, negativePrompt: false, styles: false, enhance: false }
+    options: { seed: false, negativePrompt: false, styles: false, enhance: false },
+    extras: openAIExtras(id)
   };
 }
 
@@ -53,7 +67,18 @@ export function openAISize(p: ImageParams, m?: ImageModelInfo): { size: string; 
 
 export function buildOpenAIImageBody(p: ImageParams, n: number, m?: ImageModelInfo): Record<string, unknown> {
   const { size, quality } = openAISize(p, m);
-  return { model: p.model, prompt: p.prompt, n, size, ...(quality ? { quality } : {}), output_format: p.format };
+  const x = p.extra ?? {};
+  return {
+    model: p.model,
+    prompt: p.prompt,
+    n,
+    size,
+    ...(quality ? { quality } : {}),
+    output_format: p.format,
+    ...(x.background ? { background: x.background } : {}),
+    ...(x.compression !== undefined ? { output_compression: x.compression } : {}),
+    ...(x.moderation ? { moderation: x.moderation } : {})
+  };
 }
 
 export const openaiImageProvider: ImageProvider = {
@@ -72,7 +97,7 @@ export const openaiImageProvider: ImageProvider = {
     const n = Math.min(4, Math.max(1, p.variants));
     // Images to make it from go to /images/edits
     const images = refs.length
-      ? await read(await sendImageRequest(c.transport, at('images/edits'), jsonPost({ ...buildOpenAIImageBody(p, n, m), images: await Promise.all(refs.map(async (r) => ({ image_url: await blobToDataUrl(r.image) }))) }, c.signal), c.auth))
+      ? await read(await sendImageRequest(c.transport, at('images/edits'), jsonPost({ ...buildOpenAIImageBody(p, n, m), ...(p.extra?.fidelity ? { input_fidelity: p.extra.fidelity } : {}), images: await Promise.all(refs.map(async (r) => ({ image_url: await blobToDataUrl(r.image) }))) }, c.signal), c.auth))
       : await read(await sendImageRequest(c.transport, at('images/generations'), jsonPost(buildOpenAIImageBody(p, n, m), c.signal), c.auth));
     if (!images.length) throw new ImageApiError({ kind: 'bad-request', message: t('err.noImage') });
     return { images };

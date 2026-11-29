@@ -1,12 +1,12 @@
 // Image providers other than Venice: model mapping, request bodies, costs
 import { describe, expect, it } from 'vitest';
 import { mapOpenRouterImageModel, openrouterImageProvider, pricingFromEndpoints } from './providers/openrouter';
-import { mapImageModel } from './providers/venice';
-import { mapNanoImageModel } from './providers/hosts';
+import { buildGenerateBody, buildMultiEditBody, mapImageModel } from './providers/venice';
+import { mapNanoImageModel, nanogptImageProvider } from './providers/hosts';
 import lists from './fixtures/model-lists.json';
 import { buildGeminiImageBody, geminiImageProvider, mapGeminiImageModel } from './providers/gemini';
 import { buildOpenAIImageBody, mapOpenAIImageModel, openAISize, openaiImageProvider } from './providers/openai';
-import { generationCost, hasOption, referencesUnpriced as unpriced, referenceTrouble, sizeOf } from './providers/common';
+import { extrasFor, generationCost, hasOption, referencesUnpriced as unpriced, referenceTrouble, sizeOf } from './providers/common';
 import { fitSize } from './fit';
 import type { ImageParams } from '../../../lib/db/schema';
 import type { Transport } from '../../../lib/providers/types';
@@ -209,6 +209,81 @@ describe('requests made from reference images', () => {
     const none = mapNanoImageModel(lists.nanogpt[1])!;
     expect(referenceTrouble(none, 1)?.message).toBe('このモデルは参照画像を使えません。');
     expect(referenceTrouble(none, 0)).toBeUndefined();
+  });
+});
+
+describe("a model's own settings, read from its list", () => {
+  const byId = <T extends { id: string }>(list: (T | null)[]) => new Map(list.filter((m): m is T => !!m).map((m) => [m.id, m]));
+  const venice = byId(lists.veniceImage.map((r) => mapImageModel(r)));
+  it('Venice: steps, quality levels priced by resolution, a transparent background, the prompt optimization; edit models take no steps', () => {
+    const gpt = venice.get('gpt-image-2')!;
+    expect(gpt.extras).toEqual([
+      { key: 'steps', kind: 'range', min: 1, max: 50, step: 1, default: 20 },
+      { key: 'quality', kind: 'choice', values: ['low', 'medium', 'high'], default: 'high', prices: { high: { '1K': 0.26, '2K': 0.5, '4K': 0.83 }, low: { '1K': 0.02, '2K': 0.03, '4K': 0.05 }, medium: { '1K': 0.07, '2K': 0.13, '4K': 0.21 } } }
+    ]);
+    expect(venice.get('seedream-v5-5')?.extras).toContainEqual({ key: 'background', kind: 'choice', values: ['transparent'] });
+    expect(venice.get('qwen-image-3')?.extras).toContainEqual({ key: 'promptRewrite', kind: 'switch', default: true });
+    expect(venice.get('krea-v2-large')?.extras).toEqual([{ key: 'steps', kind: 'range', min: 1, max: 50, step: 1, default: 20 }]);
+    const edit = mapImageModel(lists.veniceInpaint[0])!;
+    expect(edit.extras?.map((s) => s.key)).toEqual(['quality']);
+    // The quality chosen sets the price of the size's tier
+    expect(generationCost(params({ size: '1:1 2K' }), gpt)).toBeCloseTo(0.5);
+    expect(generationCost(params({ size: '1:1 2K', extra: { quality: 'low' }, variants: 2 }), gpt)).toBeCloseTo(0.06);
+  });
+  it('Venice: sends them in each endpoint\'s words, steps only to /image/generate', () => {
+    const extra = { steps: 30, quality: 'low', background: 'transparent', promptRewrite: false };
+    expect(buildGenerateBody(params({ extra }), venice.get('gpt-image-2'))).toMatchObject({ steps: 30, quality: 'low', transparent_background: true, disable_prompt_optimization_thinking: true });
+    const edit = buildMultiEditBody(params({ extra }), mapImageModel(lists.veniceInpaint[0])!, ['AA']);
+    expect(edit).toMatchObject({ quality: 'low', transparent_background: true, disable_prompt_optimization_thinking: true });
+    expect(edit).not.toHaveProperty('steps');
+    expect(buildGenerateBody(params(), venice.get('gpt-image-2'))).not.toHaveProperty('steps');
+  });
+  it('NanoGPT: steps, guidance, quality, background and prompt expansion where a model lists them', async () => {
+    const nano = byId(lists.nanogpt.map((r) => mapNanoImageModel(r)));
+    expect(nano.get('moss-image')?.extras).toEqual([
+      { key: 'steps', kind: 'range', min: 1, max: 100, step: 1, default: 50 },
+      { key: 'guidance', kind: 'range', min: 0, max: 10, step: 0.5, default: 3 },
+      { key: 'promptRewrite', kind: 'switch', default: true }
+    ]);
+    expect(nano.get('kitani/morgana-v1.2')?.extras).toEqual([{ key: 'quality', kind: 'choice', values: ['low', 'medium', 'high'], default: 'medium' }]);
+    expect(nano.get('nano-banana-2')?.extras).toBeUndefined();
+    expect(mapNanoImageModel({ id: 'g', architecture: { input_modalities: ['text'] }, supported_parameters: { background: ['auto', 'opaque', 'transparent'] } })?.extras).toEqual([{ key: 'background', kind: 'choice', values: ['opaque', 'transparent'] }]);
+    const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
+    await nanogptImageProvider.generate(params({ extra: { steps: 20, guidance: 6.5, quality: 'high', background: 'transparent', promptRewrite: false } }), nano.get('moss-image'), { config: cfg('https://nano/api/v1'), auth: undefined, transport: t });
+    expect(calls[0].body).toMatchObject({ num_inference_steps: 20, guidance_scale: 6.5, quality: 'high', background: 'transparent', enable_prompt_expansion: false });
+  });
+  it('OpenRouter: quality and background levels (auto leaves them to the model), compression for JPEG and WebP', async () => {
+    const m = byId(lists.openrouter.map((r) => mapOpenRouterImageModel(r)));
+    expect(m.get('openai/gpt-image-2.5-flare')?.extras).toEqual([
+      { key: 'quality', kind: 'choice', values: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { key: 'background', kind: 'choice', values: ['transparent', 'opaque'] },
+      { key: 'compression', kind: 'range', min: 0, max: 100, step: 5, default: 100, formats: ['jpeg', 'webp'] }
+    ]);
+    expect(m.get('krea/k3-edit')?.extras).toBeUndefined();
+    const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
+    await openrouterImageProvider.generate(params({ extra: { quality: 'xhigh', background: 'transparent', compression: 80 } }), undefined, { config: cfg('https://or/api/v1'), auth: undefined, transport: t });
+    expect(calls[0].body).toMatchObject({ quality: 'xhigh', background: 'transparent', output_compression: 80 });
+  });
+  it('OpenAI: background (none on gpt-image-2), compression, moderation, and on gpt-image-1.5 the fidelity of an edit', async () => {
+    expect(mapOpenAIImageModel({ id: 'gpt-image-2' })?.extras?.map((s) => s.key)).toEqual(['compression', 'moderation']);
+    expect(mapOpenAIImageModel({ id: 'gpt-image-1-mini' })?.extras?.map((s) => s.key)).toEqual(['background', 'compression', 'moderation']);
+    const old = mapOpenAIImageModel({ id: 'gpt-image-1.5' })!;
+    expect(old.extras?.map((s) => s.key)).toEqual(['background', 'compression', 'moderation', 'fidelity']);
+    const extra = { background: 'transparent', compression: 70, moderation: 'low', fidelity: 'high' };
+    expect(buildOpenAIImageBody(params({ model: 'gpt-image-1.5', extra }), 1, old)).toMatchObject({ background: 'transparent', output_compression: 70, moderation: 'low' });
+    expect(buildOpenAIImageBody(params({ model: 'gpt-image-1.5', extra }), 1, old)).not.toHaveProperty('input_fidelity');
+    const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
+    await openaiImageProvider.generate(params({ model: 'gpt-image-1.5', extra }), old, { config: cfg('https://oa/v1'), auth: { keyId: 'openai' }, transport: t }, [{ image: new Blob(['abc'], { type: 'image/png' }), role: 'content' }]);
+    expect(calls[0].body).toMatchObject({ input_fidelity: 'high', moderation: 'low' });
+  });
+  it('a request keeps only what its model takes, what applies to it, and what differs from the default', () => {
+    const old = mapOpenAIImageModel({ id: 'gpt-image-1.5' })!;
+    const refs = [{ fileId: 'f', role: 'content' as const }];
+    expect(extrasFor(old, { compression: 70, moderation: 'low', fidelity: 'high', steps: 30 }, { format: 'webp', references: refs })).toEqual({ compression: 70, moderation: 'low', fidelity: 'high' });
+    // Compression is for JPEG and WebP, fidelity for an edit; the default and values the model does not take are left out
+    expect(extrasFor(old, { compression: 70, fidelity: 'high', moderation: 'auto' }, { format: 'png' })).toBeUndefined();
+    expect(extrasFor(old, { compression: 170, background: 'green' }, { format: 'webp' })).toBeUndefined();
+    expect(extrasFor(undefined, { compression: 70 }, { format: 'webp' })).toBeUndefined();
   });
 });
 

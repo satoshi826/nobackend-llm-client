@@ -1,4 +1,5 @@
-// Settings → 接続とキー: key vault placement, auto-lock, the vault's passphrase and keys, and the connections the user added (on or off)
+// Settings → 接続とキー: where keys are kept, the connections the user added (on or off), auto-lock, and the vault's
+// passphrase and keys (deleting all keys last)
 import { useState } from 'preact/hooks';
 import { currentConv } from '../../state/conversations';
 import { vaultState } from '../../state/keys';
@@ -55,25 +56,6 @@ export function ConnectionsTab() {
         </div>
         {vaultIsolated ? t('conn.vaultIsolatedText') : t('conn.vaultSameOriginText')}
       </div>
-      {/* Before the vault's groups, whose last one deletes every key */}
-      {vaultState.value.hasPassphrase && (
-        <Group>
-          <Row
-            label={t('conn.autoLock')}
-            hint={t('conn.autoLockHint')}
-            control={
-              <Select aria-label={t('conn.autoLock')} value={String(settings.value.autoLockMinutes)} onChange={(e) => saveSettings({ autoLockMinutes: Number((e.target as HTMLSelectElement).value) })}>
-                {[0, 5, 15, 30, 60].map((m) => (
-                  <option key={m} value={m}>
-                    {m ? t('conn.autoLockMinutes', { n: m }) : t('conn.autoLockNever')}
-                  </option>
-                ))}
-              </Select>
-            }
-          />
-        </Group>
-      )}
-      <VaultSecurityPanel />
       <Group title={t('conn.providers')}>
         {list.map((p) => {
           const on = enabled.has(p.id);
@@ -124,6 +106,25 @@ export function ConnectionsTab() {
           )
         )}
       </Group>
+      {/* Before the vault's groups, whose last one deletes every key */}
+      {vaultState.value.hasPassphrase && (
+        <Group>
+          <Row
+            label={t('conn.autoLock')}
+            hint={t('conn.autoLockHint')}
+            control={
+              <Select aria-label={t('conn.autoLock')} value={String(settings.value.autoLockMinutes)} onChange={(e) => saveSettings({ autoLockMinutes: Number((e.target as HTMLSelectElement).value) })}>
+                {[0, 5, 15, 30, 60].map((m) => (
+                  <option key={m} value={m}>
+                    {m ? t('conn.autoLockMinutes', { n: m }) : t('conn.autoLockNever')}
+                  </option>
+                ))}
+              </Select>
+            }
+          />
+        </Group>
+      )}
+      <VaultSecurityPanel />
     </div>
   );
 }

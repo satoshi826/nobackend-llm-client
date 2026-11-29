@@ -82,13 +82,20 @@ describe('OpenAI image provider', () => {
         .map((s) => s.tier)
     ).toEqual(['standard', 'hd']);
   });
-  it('maps aspect ratios to sizes and estimates from the price table', () => {
+  it('maps aspect ratios to sizes', () => {
     const gpt = mapOpenAIImageModel({ id: 'gpt-image-1' })!;
     expect(openAISize(params({ model: 'gpt-image-1', size: '3:2 high' }), gpt)).toEqual({ size: '1536x1024', quality: 'high' });
     expect(openAISize(params({ model: 'dall-e-3', aspectRatio: '9:16' })).size).toBe('1024x1792');
-    expect(generationCost(params({ model: 'gpt-image-1', size: '1:1 high', variants: 2 }), gpt)).toBeCloseTo(0.334);
-    expect(generationCost(params({ model: 'gpt-image-1', size: '3:2 high' }), gpt)).toBeCloseTo(0.25);
-    expect(generationCost(params({ model: 'gpt-image-9' }), mapOpenAIImageModel({ id: 'gpt-image-9' })!)).toBeUndefined();
+  });
+  it('prices the current GPT Image models from the table, and leaves the others unknown', () => {
+    const cost = (model: string, size: string) => generationCost(params({ model, size }), mapOpenAIImageModel({ id: model })!);
+    expect(generationCost(params({ model: 'gpt-image-2', size: '1:1 high', variants: 2 }), mapOpenAIImageModel({ id: 'gpt-image-2' })!)).toBeCloseTo(0.422);
+    expect(cost('gpt-image-2', '3:2 low')).toBeCloseTo(0.005);
+    expect(cost('gpt-image-2-2026-04-21', '2:3 medium')).toBeCloseTo(0.041);
+    expect(cost('gpt-image-1.5', '1:1 medium')).toBeCloseTo(0.034);
+    expect(cost('gpt-image-1-mini', '3:2 high')).toBeCloseTo(0.052);
+    // Priced only per token, or shut down: no price rather than another model's
+    for (const model of ['gpt-image-2.6-sunburst', 'gpt-image-2.5-flare', 'gpt-image-1', 'gpt-image-9']) expect(cost(model, '1:1 medium')).toBeUndefined();
   });
   it('builds the body (n for GPT Image, b64_json for DALL·E 3)', async () => {
     expect(buildOpenAIImageBody(params({ model: 'gpt-image-1', resolution: 'low', format: 'webp' }), 2)).toEqual({ model: 'gpt-image-1', prompt: '猫', n: 2, size: '1024x1024', quality: 'low', output_format: 'webp' });

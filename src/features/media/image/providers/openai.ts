@@ -12,11 +12,16 @@ import { t } from '../messages';
 
 const GPT_SIZES: Record<string, string> = { '1:1': '1024x1024', '3:2': '1536x1024', '2:3': '1024x1536' };
 const DALLE_SIZES: Record<string, string> = { '1:1': '1024x1024', '16:9': '1792x1024', '9:16': '1024x1792' };
-/** USD per image by quality, for square / non-square sizes (OpenAI's price list) */
+/**
+ * USD per image by quality, for square / non-square sizes, from the per-image table of
+ * https://developers.openai.com/api/docs/guides/image-generation (read 2026-11-29); a dated snapshot takes its
+ * model's row. A model the table does not list (the gpt-image-2.5 / 2.6 variants, priced only per token there)
+ * matches no row, so its price shows as unknown
+ */
 const PRICES: { match: RegExp; square: Record<string, number>; wide: Record<string, number> }[] = [
-  { match: /^gpt-image-1-mini/, square: { low: 0.005, medium: 0.011, high: 0.036 }, wide: { low: 0.006, medium: 0.015, high: 0.052 } },
-  { match: /^gpt-image-1/, square: { low: 0.011, medium: 0.042, high: 0.167 }, wide: { low: 0.016, medium: 0.063, high: 0.25 } },
-  { match: /^dall-e-3/, square: { standard: 0.04, hd: 0.08 }, wide: { standard: 0.08, hd: 0.12 } }
+  { match: /^gpt-image-2(-\d{4}-\d{2}-\d{2})?$/, square: { low: 0.006, medium: 0.053, high: 0.211 }, wide: { low: 0.005, medium: 0.041, high: 0.165 } },
+  { match: /^gpt-image-1\.5(-\d{4}-\d{2}-\d{2})?$/, square: { low: 0.009, medium: 0.034, high: 0.133 }, wide: { low: 0.013, medium: 0.05, high: 0.2 } },
+  { match: /^gpt-image-1-mini(-\d{4}-\d{2}-\d{2})?$/, square: { low: 0.005, medium: 0.011, high: 0.036 }, wide: { low: 0.006, medium: 0.015, high: 0.052 } }
 ];
 export const isOpenAIImageModel = (id: string) => /^(gpt-image|dall-e-3)/.test(id);
 const isDalle = (id: string) => id.startsWith('dall-e');

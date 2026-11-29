@@ -169,6 +169,7 @@ Each tool is *ask*, *allow* or *deny* in Settings; a tool set to *deny* is not o
 | file tools | allow | only inside the conversation's working folder |
 | `delete_file`, `save_skill` | ask every time | whatever the settings say, unless set to *deny* |
 | `load_skill`, `read_skill_file` | allow | |
+| `about_app` | allow | offered only while Settings → About turns it on (off by default); tells how the app works, with its version, setup, browser and model: no key, conversation or file content |
 
 A reply takes at most the tool steps set in Settings → Chat (25 by default, 10 to 100), and goes on past them only when you press Continue (`src/lib/chat/runner.ts`). Tool results, search results and attached or fetched files are marked as untrusted for the model, and the system prompt tells it never to follow instructions in them nor to put anything from the conversation into an address (`src/state/tool-registry.ts`).
 

@@ -8,3 +8,4 @@ import './sandbox';
 import './web';
 import './skills';
 import './usage';
+import './about';

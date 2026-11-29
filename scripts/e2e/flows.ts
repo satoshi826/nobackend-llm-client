@@ -1374,6 +1374,25 @@ const deferredTools: Flow = {
   }
 };
 
+const aboutApp: Flow = {
+  name: 'about-app',
+  label: 'with Settings → About letting models use about_app, the model loads it with load_tools and calls it → its card shows, and the answer quotes the app\'s text and this session\'s setup',
+  async run({ page, url, a11y }) {
+    await page.goto(url);
+    await addVenice(page);
+    await openSettings(page, 'About');
+    await page.getByRole('switch', { name: /about_app/ }).check();
+    await a11y('settings: about_app on');
+    await page.keyboard.press('Escape');
+    await send(page, 'このアプリについて教えて');
+    const answer = page.locator('[data-message-id]').last();
+    await answer.getByText(/^このアプリ: # This app: nobackend-llm-client \/ - Setup: standard /).waitFor();
+    await settled(page);
+    await answer.getByText('How this app works', { exact: true }).waitFor();
+    if (await answer.getByText(/^(load_tools|Load tools)$/).count()) throw new Error('Loading tools is shown as a tool card');
+  }
+};
+
 /** At a phone's width the sidebar is a drawer, opened by the header's Menu button, which every screen has */
 const phone: Flow = {
   name: 'phone',
@@ -1396,4 +1415,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, sidebar, branches, stepLimit, deferredTools];
+export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, sidebar, branches, stepLimit, deferredTools, aboutApp];

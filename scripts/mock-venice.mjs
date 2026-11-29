@@ -744,6 +744,13 @@ const server = http.createServer(async (req, res) => {
       if (lastCallName === 'load_tools') return toolNames.includes('move_file') ? finishTools('move_file', { file_id: fileInSys, to: 'report.md' }) : finishText('move_file が読み込まれていません');
       return finishText(`名前を変えました (${toolNames.join(', ')}): ${String(lastMsg?.content ?? '')}`);
     }
+    // "このアプリについて教えて": loads about_app, calls it, and answers with its heading and the session's setup line
+    if (userText.includes('このアプリについて教えて') && offered('about_app')) {
+      if (lastMsg?.role === 'user') return finishTools('load_tools', { names: ['about_app'] });
+      if (lastCallName === 'load_tools') return finishTools('about_app', {});
+      const lines = String(lastMsg?.content ?? '').split('\n');
+      return finishText(`このアプリ: ${lines[0]} / ${lines.find((l) => l.startsWith('- Setup:')) ?? 'no setup line'}`);
+    }
     if (userText.includes('消して') && offered('delete_file')) {
       if (lastMsg?.role === 'user') return finishTools('delete_file', { file_id: 'report.md' });
       return finishText(`消しました (${toolNames.join(', ')}): ${String(lastMsg?.content ?? '')}`);

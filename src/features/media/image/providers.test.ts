@@ -1,6 +1,9 @@
 // Image providers other than Venice: model mapping, request bodies, costs
 import { describe, expect, it } from 'vitest';
-import { buildOpenRouterEditBody, mapOpenRouterImageModel, openrouterImageProvider, priceFromEndpoints } from './providers/openrouter';
+import { buildOpenRouterEditBody, mapOpenRouterImageModel, openrouterImageProvider, pricingFromEndpoints } from './providers/openrouter';
+import { mapImageModel } from './providers/venice';
+import { mapNanoImageModel } from './providers/hosts';
+import lists from './fixtures/model-lists.json';
 import { buildGeminiEditBody, buildGeminiImageBody, geminiImageProvider, mapGeminiImageModel } from './providers/gemini';
 import { buildOpenAIEditBody, buildOpenAIImageBody, mapOpenAIImageModel, openAISize, openaiImageProvider } from './providers/openai';
 import { generationCost, hasOption, sizeOf } from './providers/common';
@@ -32,8 +35,8 @@ describe('OpenRouter image provider', () => {
     expect(hasOption(m, 'negativePrompt')).toBe(false);
   });
   it('reads the per-image price from the endpoints list', () => {
-    expect(priceFromEndpoints({ endpoints: [{ pricing: [{ billable: 'input_text', unit: 'token', cost_usd: 0.000001 }, { billable: 'output_image', unit: 'image', cost_usd: 0.05 }] }] })).toBe(0.05);
-    expect(priceFromEndpoints({ endpoints: [{ pricing: [{ billable: 'output_image', unit: 'megapixel', cost_usd: 0.02 }] }] })).toBeUndefined();
+    expect(pricingFromEndpoints({ endpoints: [{ pricing: [{ billable: 'input_text', unit: 'token', cost_usd: 0.000001 }, { billable: 'output_image', unit: 'image', cost_usd: 0.05 }] }] })).toEqual({ generation: 0.05 });
+    expect(pricingFromEndpoints({ endpoints: [{ pricing: [{ billable: 'output_image', unit: 'megapixel', cost_usd: 0.02 }] }] })).toEqual({});
   });
   it('makes one request per image and adds up the reported cost', async () => {
     const { t, calls } = recorder(() => ({ data: [{ b64_json: png, media_type: 'image/png' }], usage: { cost: 0.04 } }));
@@ -121,18 +124,48 @@ describe('image sizes', () => {
 
 describe('image editing', () => {
   const png = 'data:image/png;base64,AAAA';
-  it('marks the models that edit, and those that only edit', () => {
-    expect(mapOpenAIImageModel({ id: 'gpt-image-1' })?.edits).toBe('also');
-    expect(mapOpenAIImageModel({ id: 'dall-e-3' })?.edits).toBeUndefined();
-    expect(mapGeminiImageModel({ name: 'models/gemini-2.5-flash-image', supportedGenerationMethods: ['generateContent'] })?.edits).toBe('also');
-    const range = (min: number, max: number) => ({ id: 'x/y', supported_parameters: { input_references: { type: 'range', min, max } } });
-    expect(mapOpenRouterImageModel(range(0, 16))?.edits).toBe('also');
-    expect(mapOpenRouterImageModel(range(1, 8))?.edits).toBe('only');
-    expect(mapOpenRouterImageModel({ id: 'x/z', supported_parameters: {} })?.edits).toBeUndefined();
-  });
   it('sends the image inside JSON (the key vault sends text bodies only)', () => {
     expect(buildOpenAIEditBody(params({ model: 'gpt-image-1', prompt: '帽子を足す' }), png)).toEqual({ model: 'gpt-image-1', prompt: '帽子を足す', images: [{ image_url: png }], n: 1, output_format: 'png' });
     expect(buildOpenRouterEditBody(params({ model: 'krea/k3-edit' }), png)).toMatchObject({ model: 'krea/k3-edit', input_references: [{ type: 'image_url', image_url: { url: png } }], response_format: 'b64_json' });
     expect(buildGeminiEditBody('明るく', 'image/webp', 'AAAA')).toEqual({ contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/webp', data: 'AAAA' } }, { text: '明るく' }] }], generationConfig: { responseModalities: ['IMAGE'] } });
+  });
+});
+
+describe('reference images a model takes in, read from its list', () => {
+  const byId = <T extends { id: string }>(list: (T | null)[]) => new Map(list.filter((m): m is T => !!m).map((m) => [m.id, m]));
+  it('Venice: edit models need content references (their own count, else 3, 1 when they cannot combine); some image models take style references', () => {
+    const edit = byId(lists.veniceInpaint.map((r) => mapImageModel(r)));
+    expect(edit.get('gpt-image-2-edit')).toMatchObject({ references: { content: { max: 16, required: true } }, pricing: { generation: 0.34, perReference: { usd: expect.closeTo(0.0092), included: 1 } } });
+    expect(edit.get('gpt-image-2-edit')?.constraints.sizes.find((s) => s.id === '1:1 2K')?.price).toBe(0.52);
+    expect(edit.get('seedream-v5-5-edit')?.pricing.perReference).toMatchObject({ included: 0 });
+    expect(edit.get('firered-image-edit')).toMatchObject({ references: { content: { max: 3 } }, constraints: { defaultSize: 'auto' } });
+    expect(edit.get('luma-uni-1-edit')?.references).toEqual({ content: { max: 1, required: true } });
+    const image = byId(lists.veniceImage.map((r) => mapImageModel(r)));
+    expect(image.get('krea-v2-large')?.references).toEqual({ style: { max: 3, strength: true } });
+    expect(image.get('luma-uni-1')?.references).toEqual({ style: { max: 3 } });
+  });
+  it('OpenRouter: the input_references range (a minimum of one: it needs one); a price per input image from the endpoints', () => {
+    const m = byId(lists.openrouter.map((r) => mapOpenRouterImageModel(r)));
+    expect(m.get('bytedance-seed/seedream-5-5')?.references).toEqual({ content: { max: 10 } });
+    expect(m.get('krea/k3-edit')?.references).toEqual({ content: { max: 8, required: true } });
+    expect(m.get('recraft/recraft-v4.1-flash')?.references).toBeUndefined();
+    expect(pricingFromEndpoints(lists.openrouterEndpoints['bytedance-seed/seedream-5-5'])).toEqual({ generation: 0.02, perReference: { usd: 0.008, included: 0 } });
+    // By size: not known before
+    expect(pricingFromEndpoints(lists.openrouterEndpoints['black-forest-labs/flux.2-flex'])).toEqual({ referencesUnpriced: true });
+  });
+  it('NanoGPT: image_to_image with its count, style-reference models, those that need an image, and prices with references', () => {
+    const m = byId(lists.nanogpt.map((r) => mapNanoImageModel(r)));
+    expect(m.get('nano-banana-2')?.references).toEqual({ content: { max: 14 } });
+    expect(m.get('flux-2-flex')?.references).toBeUndefined();
+    expect(m.get('recraft-ai/recraft-v4-style/text-to-image')?.references).toEqual({ style: { max: 10 } });
+    expect(m.get('flux-2-flex-image-to-image')).toMatchObject({ references: { content: { max: 1, required: true } }, pricing: { withReferences: 0.12 } });
+    expect(m.get('qwen-image-2.1/edit')?.references).toEqual({ content: { max: 10, required: true } });
+  });
+  it('OpenAI and Gemini: by id, with what references cost unknown (billed by tokens)', () => {
+    expect(mapOpenAIImageModel({ id: 'gpt-image-2' })).toMatchObject({ references: { content: { max: 16 } }, pricing: { referencesUnpriced: true } });
+    expect(mapOpenAIImageModel({ id: 'dall-e-3' })?.references).toBeUndefined();
+    const gemini = (id: string) => mapGeminiImageModel({ name: `models/${id}`, supportedGenerationMethods: ['generateContent'] })!;
+    expect(gemini('gemini-2.5-flash-image')).toMatchObject({ references: { content: { max: 3 } }, pricing: { generation: 0.039, referencesUnpriced: true } });
+    expect(gemini('gemini-3-pro-image').references).toEqual({ content: { max: 14 } });
   });
 });

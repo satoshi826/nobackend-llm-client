@@ -27,15 +27,32 @@ export interface ImageModelInfo {
     /** What a size's tier is called in the menu ('quality' for OpenAI) */
     tierLabel?: 'resolution' | 'quality';
   };
-  /** USD per image when a size has no price of its own */
-  pricing: { generation?: number };
+  pricing: {
+    /** USD per image when a size has no price of its own */
+    generation?: number;
+    /** USD per image made with reference images, when it differs from the size's price */
+    withReferences?: number;
+    /** USD per reference image beyond the `included` ones, for each image made */
+    perReference?: { usd: number; included: number };
+    /** Reference images add a cost the list does not give (billed by tokens or by size) */
+    referencesUnpriced?: true;
+  };
   /** Most images one request can make (default 4) */
   maxImages?: number;
-  /** Edits an image from a prompt: 'also' (and makes images from text), 'only' (not offered for making images) */
-  edits?: 'also' | 'only';
+  /** Images the model takes in, by role; left out when it takes none */
+  references?: ReferenceCapability;
   /** Options image mode shows for this model (missing = all of them, as for Venice) */
   options?: { seed?: boolean; negativePrompt?: boolean; styles?: boolean; enhance?: boolean };
   offline?: boolean;
+}
+
+/**
+ * The images a model takes in. content: what to draw from, sent in order (an edit model needs one: `required`);
+ * style: how to draw it. strength: it takes how strongly they apply
+ */
+export interface ReferenceCapability {
+  content?: { max: number; required?: true; strength?: true };
+  style?: { max: number; strength?: true };
 }
 
 /**

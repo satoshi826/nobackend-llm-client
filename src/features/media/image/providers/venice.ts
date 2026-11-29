@@ -9,21 +9,31 @@ import type { ImageCallContext, ImageProvider } from './types';
 import { ImageApiError, DEFAULT_ASPECTS, fetchModelList, promptStyleOf, sendImageRequest, sizeGrid, sizeOf, type ImageModelInfo } from './common';
 import { t } from '../messages';
 
+const usd = (x: any): number | undefined => (typeof x?.usd === 'number' ? x.usd : undefined);
+
+/**
+ * A model of either list: image models (type image) make images from text, some with style references; edit models
+ * (type inpaint) make one from the images given, the first as the base (/image/multi-edit)
+ */
 export function mapImageModel(raw: any, providerId = 'venice'): ImageModelInfo | null {
   if (!raw?.id) return null;
   const spec = raw.model_spec ?? {};
   const c = spec.constraints ?? {};
   const p = spec.pricing ?? {};
+  const edit = raw.type === 'inpaint';
   const resolutionPrices: Record<string, number> = {};
   if (p.resolutions && typeof p.resolutions === 'object') {
-    for (const [k, v] of Object.entries(p.resolutions)) if (typeof (v as any)?.usd === 'number') resolutionPrices[k] = (v as any).usd;
+    for (const [k, v] of Object.entries(p.resolutions)) if (usd(v) !== undefined) resolutionPrices[k] = usd(v)!;
   }
   // Models with aspect ratios take aspect_ratio (and a resolution); the others take width / height
   const aspects: string[] | undefined = Array.isArray(c.aspectRatios) && c.aspectRatios.length ? c.aspectRatios.map(String) : undefined;
   const tiers: string[] = aspects && Array.isArray(c.resolutions) ? c.resolutions.map(String) : [];
-  const defaultAspect = (typeof c.defaultAspectRatio === 'string' && c.defaultAspectRatio) || (aspects ?? DEFAULT_ASPECTS)[0];
+  // An edit model that can take its shape from the first image does so by default
+  const defaultAspect = (typeof c.defaultAspectRatio === 'string' && c.defaultAspectRatio) || (edit && aspects?.includes('auto') ? 'auto' : (aspects ?? DEFAULT_ASPECTS)[0]);
   const defaultTier = typeof c.defaultResolution === 'string' && tiers.includes(c.defaultResolution) ? c.defaultResolution : tiers[0];
   const name = String(spec.name ?? raw.id);
+  const extra = p.inputImages && usd(p.inputImages.additional) !== undefined ? { usd: usd(p.inputImages.additional)!, included: Number(p.inputImages.included) || 0 } : undefined;
+  const count = (n: unknown, fallback: number) => (typeof n === 'number' && n > 0 ? n : fallback);
   return {
     providerId,
     id: String(raw.id),
@@ -38,7 +48,13 @@ export function mapImageModel(raw: any, providerId = 'venice'): ImageModelInfo |
       defaultSize: defaultTier ? `${defaultAspect} ${defaultTier}` : defaultAspect,
       tierLabel: 'resolution'
     },
-    pricing: { generation: typeof p.generation?.usd === 'number' ? p.generation.usd : undefined },
+    pricing: { generation: usd(edit ? p.inpaint : p.generation), ...(extra ? { perReference: extra } : {}) },
+    // An edit model makes one image a request (several are asked for in parallel)
+    ...(edit
+      ? { references: { content: { max: count(c.maxInputImages, c.combineImages === false ? 1 : 3), required: true as const } }, options: { seed: false, negativePrompt: false, styles: false, enhance: true } }
+      : spec.supportsStyleReferences
+        ? { references: { style: { max: count(c.maxStyleReferences, 1), ...(c.supportsStyleReferenceStrength ? { strength: true as const } : {}) } } }
+        : {}),
     offline: !!spec.offline
   };
 }
@@ -122,7 +138,8 @@ export const veniceImageProvider: ImageProvider = {
   label: 'Venice',
   account: 'venice',
   async listModels(cfg, transport) {
-    return (await fetchModelList(transport, joinUrl(cfg.baseUrl, 'models?type=image'), undefined, (r) => mapImageModel(r, cfg.id))).filter((m) => !m.offline);
+    const lists = await Promise.all(['image', 'inpaint'].map((type) => fetchModelList(transport, joinUrl(cfg.baseUrl, `models?type=${type}`), undefined, (r: any) => (r?.type === type ? mapImageModel(r, cfg.id) : null))));
+    return lists.flat().filter((m) => !m.offline);
   },
   async listStyles(c) {
     const data = await (await send(c, 'image/styles', { method: 'GET', headers: { Accept: 'application/json' } })).json();

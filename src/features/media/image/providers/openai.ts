@@ -46,9 +46,9 @@ export function mapOpenAIImageModel(raw: any, providerId = 'openai'): ImageModel
       defaultSize: dalle ? '1:1 standard' : '1:1 medium',
       tierLabel: 'quality'
     },
-    pricing: {},
-    // GPT Image edits images (DALL·E 3 does not)
-    ...(dalle ? {} : { edits: 'also' as const }),
+    // GPT Image takes up to 16 images (DALL·E 3 none), billed by their tokens
+    pricing: dalle ? {} : { referencesUnpriced: true },
+    ...(dalle ? {} : { references: { content: { max: 16 } } }),
     options: { seed: false, negativePrompt: false, styles: false, enhance: false }
   };
 }

@@ -11,7 +11,7 @@ import type { AuthRef, Transport } from '../../../../lib/providers/types';
 import { blobToDataUrl } from '../../../../lib/base64';
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import type { ImageProvider } from './types';
-import { DEFAULT_ASPECTS, ImageApiError, aspectAndTier, fetchModelList, hasOption, imageCount, jsonPost, promptStyleOf, sendImageRequest, sizeGrid, sizeOf, type ImageModelInfo } from './common';
+import { DEFAULT_ASPECTS, ImageApiError, aspectAndTier, fetchModelList, hasOption, imageCount, jsonPost, promptStyleOf, sendImageRequest, sizeGrid, sizeOf, type ImageModelInfo, type ReferenceCapability } from './common';
 import { t } from '../messages';
 
 const num = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
@@ -46,6 +46,25 @@ async function generateImages(cfg: Connection, transport: Transport, auth: AuthR
 }
 
 // ---- NanoGPT ----
+/**
+ * The images a NanoGPT model takes in: all as style references for the models tagged so, else as content (a model
+ * that takes only an image, or is named as an edit, needs one); strength where the model lists it
+ */
+function nanoReferences(raw: any): ReferenceCapability {
+  const sp = raw?.supported_parameters ?? {};
+  const max = num(sp.max_input_images) ?? 1;
+  if (Array.isArray(raw?.tags) && raw.tags.includes('style-reference')) return { style: { max } };
+  const required = raw?.architecture?.modality === 'image->image' || /(^|[/-])(edit|image-to-image)\b/i.test(String(raw?.id));
+  return { content: { max, ...(required ? { required: true as const } : {}), ...('strength' in sp ? { strength: true as const } : {}) } };
+}
+
+/** What images put in cost: a price per image made with them, and a price for each beyond those included */
+function nanoReferencePricing(p: any): ImageModelInfo['pricing'] {
+  const withRefs = num(p.per_image_with_references);
+  const extra = num(p.extra_reference_image_per_output);
+  return { ...(withRefs !== undefined ? { withReferences: withRefs } : {}), ...(extra !== undefined ? { perReference: { usd: extra, included: num(p.included_reference_images) ?? 0 } } : {}) };
+}
+
 export function mapNanoImageModel(raw: any, providerId = 'nanogpt'): ImageModelInfo | null {
   const id = typeof raw?.id === 'string' ? raw.id : '';
   const inputs: string[] = raw?.architecture?.input_modalities ?? [];
@@ -66,10 +85,9 @@ export function mapNanoImageModel(raw: any, providerId = 'nanogpt'): ImageModelI
     ...(limit ? { promptLimit: limit } : {}),
     // The provider's own size names (e.g. square_hd, landscape_16_9, 2048x2048), each with its price
     constraints: { sizes: names.map((n) => ({ id: n, price: num(prices[n]) })), defaultSize: names[0] },
-    pricing: {},
     maxImages: num(raw?.supported_parameters?.max_images),
-    // image_to_image: takes an image to edit; models named "…edit" only edit
-    ...(raw?.capabilities?.image_to_image ? { edits: /(^|[/-])edit/i.test(id) ? ('only' as const) : ('also' as const) } : {}),
+    pricing: nanoReferencePricing(raw?.pricing ?? {}),
+    ...(raw?.capabilities?.image_to_image ? { references: nanoReferences(raw) } : {}),
     // A seed where the model lists one (negative_prompt is listed too, but the API reference does not document it)
     options: { seed: !!raw?.supported_parameters?.seed, negativePrompt: false, styles: false, enhance: false }
   };

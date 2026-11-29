@@ -109,8 +109,8 @@ export const imageReady = computed(() => readyImageProviders.value.length > 0);
 /** Image models of every provider in use */
 const lists = modelLists({
   providers: readyImageProviders,
-  /** v3: models say how they want their prompt */
-  cacheKey: (id) => `cache:imageModels:v3:${id}`,
+  /** v4: models say which images they take in */
+  cacheKey: (id) => `cache:imageModels:v4:${id}`,
   fetch: (p) => p.listModels(providerConfigOf(p.account)!, p.keyedList ? transport : plainTransport, p.keyedList ? authFor(p.account) : undefined)
 });
 export const imageModels = lists.models;
@@ -136,7 +136,7 @@ export function editTargetFor(op: EditOp, from: { providerId?: string; model?: s
     return provider && { provider, model: '' };
   }
   const byModel = (m: ImageModelInfo | undefined): EditTarget | undefined => {
-    const provider = m?.edits && able.find((p) => p.id === m.providerId);
+    const provider = m?.references?.content && able.find((p) => p.id === m.providerId);
     return provider ? { provider, model: m!.id } : undefined;
   };
   const own = (p: ImageProvider | undefined): EditTarget | undefined => (p?.ownEditModel ? { provider: p, model: '' } : undefined);
@@ -165,8 +165,8 @@ export function imageModelOf(providerId: string | undefined, id: string | undefi
   return imageModels.value.find((m) => m.id === id && (!providerId || m.providerId === providerId));
 }
 
-/** Models that make images from text (edit-only models are left out of the menus) */
-export const generationModels = computed(() => imageModels.value.filter((m) => m.edits !== 'only'));
+/** Models that make images from text (those that need an image are left out of the menus) */
+export const generationModels = computed(() => imageModels.value.filter((m) => !m.references?.content?.required));
 
 /** "provider|model" (how a model choice is stored on a conversation) */
 export const modelRef = (m: { providerId: string; id: string }) => `${m.providerId}|${m.id}`;

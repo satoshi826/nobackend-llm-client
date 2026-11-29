@@ -16,9 +16,8 @@ export function mapOpenRouterImageModel(raw: any, providerId = 'openrouter'): Im
   const sp = raw.supported_parameters ?? {};
   const aspects = enumOf(sp, 'aspect_ratio');
   const resolutions = enumOf(sp, 'resolution');
-  // input_references: how many images the model takes in; at least one means it only edits
-  const refs = sp.input_references?.type === 'range' ? sp.input_references : undefined;
-  const edits = refs && refs.max > 0 ? (refs.min >= 1 ? 'only' : 'also') : undefined;
+  // input_references: how many images the model takes in; at least one means it needs one
+  const refs = sp.input_references?.type === 'range' && sp.input_references.max > 0 ? sp.input_references : undefined;
   const name = String(raw.name ?? raw.id);
   return {
     providerId,
@@ -33,17 +32,26 @@ export function mapOpenRouterImageModel(raw: any, providerId = 'openrouter'): Im
       tierLabel: 'resolution'
     },
     pricing: {},
-    ...(edits ? { edits } : {}),
+    ...(refs ? { references: { content: { max: Number(refs.max), ...(refs.min >= 1 ? { required: true as const } : {}) } } } : {}),
     options: { seed: sp.seed?.type === 'boolean' || !!sp.seed, negativePrompt: false, styles: false, enhance: false }
   };
 }
 
-/** Price per image out of the first endpoint's pricing lines (per-image or per-request lines only) */
-export function priceFromEndpoints(json: any): number | undefined {
+/**
+ * Prices out of the first endpoint's pricing lines: per image made (per-image or per-request lines only), and per
+ * image put in (per image; by size or by tokens it is not known before)
+ */
+export function pricingFromEndpoints(json: any): ImageModelInfo['pricing'] {
   const ep = Array.isArray(json?.endpoints) ? json.endpoints[0] : json?.data?.endpoints?.[0];
   const lines: any[] = Array.isArray(ep?.pricing) ? ep.pricing : [];
-  const line = lines.find((l) => l?.billable === 'output_image' && (l.unit === 'image' || l.unit === 'request')) ?? lines.find((l) => l?.unit === 'request');
-  return typeof line?.cost_usd === 'number' ? line.cost_usd : undefined;
+  const cost = (l: any) => (typeof l?.cost_usd === 'number' ? l.cost_usd : undefined);
+  const out = lines.find((l) => l?.billable === 'output_image' && (l.unit === 'image' || l.unit === 'request')) ?? lines.find((l) => l?.unit === 'request');
+  const input = lines.find((l) => l?.billable === 'input_image' || l?.billable === 'input_reference');
+  const each = input?.unit === 'image' ? cost(input) : undefined;
+  return {
+    ...(cost(out) !== undefined ? { generation: cost(out) } : {}),
+    ...(each !== undefined ? { perReference: { usd: each, included: 0 } } : input ? { referencesUnpriced: true as const } : {})
+  };
 }
 
 /** The images (and reported cost) of a POST /images answer */
@@ -66,8 +74,8 @@ export const openrouterImageProvider: ImageProvider = {
   listModels: (cfg, transport) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'images/models'), undefined, (r) => mapOpenRouterImageModel(r, cfg.id)),
   async loadPricing(m, cfg, transport) {
     const res = await sendImageRequest(transport, joinUrl(cfg.baseUrl, `images/models/${m.id}/endpoints`), { method: 'GET', headers: { Accept: 'application/json' } }, undefined);
-    const price = priceFromEndpoints(await res.json());
-    return price === undefined ? m : { ...m, pricing: { generation: price } };
+    const pricing = pricingFromEndpoints(await res.json());
+    return Object.keys(pricing).length ? { ...m, pricing } : m;
   },
   async generate(p, m, c) {
     const body: Record<string, unknown> = { model: p.model, prompt: p.prompt, response_format: 'b64_json', output_format: p.format };

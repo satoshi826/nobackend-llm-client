@@ -56,6 +56,24 @@ describe('Venice image API', () => {
     expect(widthModel.constraints.sizes.map((s) => s.id)).toEqual(['1:1', '4:3', '3:4', '16:9', '9:16']);
   });
 
+  it('lists image models and edit models (type inpaint), each from its own list', async () => {
+    const urls: string[] = [];
+    const transport: Transport = {
+      async fetch(url) {
+        urls.push(url);
+        const type = new URL(url).searchParams.get('type');
+        // An entry of another type is not taken for one of this list
+        return new Response(JSON.stringify({ data: [{ id: `${type}-1`, type, model_spec: {} }, { id: 'chat', type: 'text', model_spec: {} }] }));
+      }
+    };
+    const list = await veniceImageProvider.listModels({ id: 'venice', baseUrl: 'https://v/api/v1' }, transport);
+    expect(urls).toEqual(['https://v/api/v1/models?type=image', 'https://v/api/v1/models?type=inpaint']);
+    expect(list.map((m) => [m.id, !!m.references?.content?.required])).toEqual([
+      ['image-1', false],
+      ['inpaint-1', true]
+    ]);
+  });
+
   it('sends width/height or aspect ratio depending on the model', () => {
     const w = buildGenerateBody(params({ aspectRatio: '16:9', seed: 5, negativePrompt: ' blur ', style: 'Anime' }), widthModel);
     expect(w).toMatchObject({ model: 'flux', prompt: 'a cat', variants: 2, format: 'webp', safe_mode: true, seed: 5, negative_prompt: 'blur', style_preset: 'Anime', width: 1024, height: 576, hide_watermark: true });

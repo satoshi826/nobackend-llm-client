@@ -38,9 +38,9 @@ export function mapGeminiImageModel(raw: any, providerId = 'gemini'): ImageModel
       defaultSize: sized(id) ? '1:1 1K' : '1:1',
       tierLabel: 'resolution'
     },
-    pricing: price ? { generation: price.generation } : {},
-    // An image and an instruction in one request edits it
-    edits: 'also',
+    // Images go in the same request, billed by their tokens (Gemini 2.5 Flash Image works best with up to 3)
+    pricing: { ...(price ? { generation: price.generation } : {}), referencesUnpriced: true },
+    references: { content: { max: id.startsWith('gemini-2.5-flash-image') ? 3 : 14 } },
     options: { seed: true, negativePrompt: false, styles: false, enhance: false }
   };
 }

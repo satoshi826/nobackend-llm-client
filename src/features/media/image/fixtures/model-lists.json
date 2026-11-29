@@ -1,0 +1,913 @@
+{
+ "_note": "Entries cut from the providers' keyless model lists on 2026-11-29 (descriptions dropped)",
+ "veniceImage": [
+  {
+   "id": "krea-v2-large",
+   "model_spec": {
+    "pricing": {
+     "generation": {
+      "usd": 0.07,
+      "diem": 0.07
+     },
+     "upscale": {
+      "2x": {
+       "usd": 0.02,
+       "diem": 0.02
+      },
+      "4x": {
+       "usd": 0.08,
+       "diem": 0.08
+      }
+     }
+    },
+    "constraints": {
+     "promptCharacterLimit": 5000,
+     "aspectRatios": [
+      "1:1",
+      "3:2",
+      "16:9",
+      "2:3",
+      "9:16"
+     ],
+     "defaultAspectRatio": "1:1",
+     "steps": {
+      "default": 20,
+      "max": 50
+     },
+     "widthHeightDivisor": 1,
+     "maxStyleReferences": 3,
+     "supportsStyleReferenceStrength": true
+    },
+    "supportsWebSearch": false,
+    "supportsOptimizePromptThinking": false,
+    "supportsStyleReferences": true,
+    "name": "Krea v2 Large",
+    "offline": false,
+    "privacy": "anonymized",
+    "traits": []
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "image"
+  },
+  {
+   "id": "luma-uni-1",
+   "model_spec": {
+    "pricing": {
+     "generation": {
+      "usd": 0.05,
+      "diem": 0.05
+     },
+     "upscale": {
+      "2x": {
+       "usd": 0.02,
+       "diem": 0.02
+      },
+      "4x": {
+       "usd": 0.08,
+       "diem": 0.08
+      }
+     }
+    },
+    "constraints": {
+     "promptCharacterLimit": 6000,
+     "aspectRatios": [
+      "1:1",
+      "3:2",
+      "16:9",
+      "9:16",
+      "2:3"
+     ],
+     "defaultAspectRatio": "1:1",
+     "steps": {
+      "default": 20,
+      "max": 50
+     },
+     "widthHeightDivisor": 1,
+     "maxStyleReferences": 3,
+     "supportsStyleReferenceStrength": false
+    },
+    "supportsWebSearch": false,
+    "supportsOptimizePromptThinking": false,
+    "supportsStyleReferences": true,
+    "name": "Luma Uni-1",
+    "offline": false,
+    "privacy": "anonymized",
+    "traits": []
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "image"
+  }
+ ],
+ "veniceInpaint": [
+  {
+   "id": "gpt-image-2-edit",
+   "model_spec": {
+    "pricing": {
+     "inpaint": {
+      "usd": 0.34,
+      "diem": 0.34
+     },
+     "resolutions": {
+      "1K": {
+       "usd": 0.34,
+       "diem": 0.34
+      },
+      "2K": {
+       "usd": 0.52,
+       "diem": 0.52
+      },
+      "4K": {
+       "usd": 0.84,
+       "diem": 0.84
+      }
+     },
+     "inputImages": {
+      "included": 1,
+      "additional": {
+       "usd": 0.009200000000000002,
+       "diem": 0.009200000000000002
+      }
+     },
+     "quality": {
+      "1K": {
+       "high": {
+        "usd": 0.34,
+        "diem": 0.34
+       },
+       "low": {
+        "usd": 0.03,
+        "diem": 0.03
+       },
+       "medium": {
+        "usd": 0.08,
+        "diem": 0.08
+       }
+      },
+      "2K": {
+       "high": {
+        "usd": 0.52,
+        "diem": 0.52
+       },
+       "low": {
+        "usd": 0.03,
+        "diem": 0.03
+       },
+       "medium": {
+        "usd": 0.14,
+        "diem": 0.14
+       }
+      },
+      "4K": {
+       "high": {
+        "usd": 0.84,
+        "diem": 0.84
+       },
+       "low": {
+        "usd": 0.04,
+        "diem": 0.04
+       },
+       "medium": {
+        "usd": 0.22,
+        "diem": 0.22
+       }
+      }
+     }
+    },
+    "constraints": {
+     "aspectRatios": [
+      "1:1",
+      "5:4",
+      "4:3",
+      "3:2",
+      "16:9",
+      "21:9",
+      "4:5",
+      "3:4",
+      "2:3",
+      "9:16",
+      "9:21"
+     ],
+     "promptCharacterLimit": 10000,
+     "combineImages": true,
+     "maxInputImages": 16,
+     "singleImageAspectRatio": true,
+     "defaultResolution": "1K",
+     "resolutions": [
+      "1K",
+      "2K",
+      "4K"
+     ],
+     "defaultQuality": "high",
+     "qualities": [
+      "low",
+      "medium",
+      "high"
+     ]
+    },
+    "supportsOptimizePromptThinking": false,
+    "name": "GPT Image 2",
+    "offline": false,
+    "privacy": "anonymized",
+    "traits": []
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "inpaint"
+  },
+  {
+   "id": "seedream-v5-5-edit",
+   "model_spec": {
+    "pricing": {
+     "inpaint": {
+      "usd": 0.0255,
+      "diem": 0.0255
+     },
+     "resolutions": {
+      "1K": {
+       "usd": 0.0255,
+       "diem": 0.0255
+      },
+      "1.5K": {
+       "usd": 0.034,
+       "diem": 0.034
+      },
+      "2K": {
+       "usd": 0.051,
+       "diem": 0.051
+      },
+      "4K": {
+       "usd": 0.102,
+       "diem": 0.102
+      }
+     },
+     "inputImages": {
+      "included": 0,
+      "additional": {
+       "usd": 0.010199235000000001,
+       "diem": 0.010199235000000001
+      }
+     }
+    },
+    "constraints": {
+     "aspectRatios": [
+      "auto",
+      "1:1",
+      "3:2",
+      "16:9",
+      "21:9",
+      "9:16",
+      "2:3",
+      "3:4",
+      "4:3"
+     ],
+     "promptCharacterLimit": 10000,
+     "combineImages": true,
+     "maxInputImages": 10,
+     "singleImageAspectRatio": true,
+     "defaultResolution": "1K",
+     "resolutions": [
+      "1K",
+      "1.5K",
+      "2K",
+      "4K"
+     ],
+     "supportsTransparentBackground": true
+    },
+    "supportsOptimizePromptThinking": false,
+    "name": "Seedream V5.5",
+    "offline": false,
+    "privacy": "anonymized",
+    "traits": [],
+    "uncensored": true
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "inpaint"
+  },
+  {
+   "id": "firered-image-edit",
+   "model_spec": {
+    "pricing": {
+     "inpaint": {
+      "usd": 0.04,
+      "diem": 0.04
+     }
+    },
+    "constraints": {
+     "aspectRatios": [
+      "auto",
+      "1:1",
+      "5:4",
+      "4:3",
+      "3:2",
+      "16:9",
+      "21:9",
+      "4:5",
+      "3:4",
+      "2:3",
+      "9:16",
+      "9:21"
+     ],
+     "promptCharacterLimit": 1500,
+     "combineImages": true,
+     "singleImageAspectRatio": true
+    },
+    "supportsOptimizePromptThinking": false,
+    "name": "FireRed",
+    "offline": false,
+    "privacy": "private",
+    "traits": []
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "inpaint"
+  },
+  {
+   "id": "luma-uni-1-edit",
+   "model_spec": {
+    "pricing": {
+     "inpaint": {
+      "usd": 0.06,
+      "diem": 0.06
+     }
+    },
+    "constraints": {
+     "aspectRatios": [
+      "auto",
+      "1:1",
+      "3:2",
+      "16:9",
+      "21:9",
+      "9:16",
+      "2:3",
+      "3:4",
+      "4:3",
+      "4:5"
+     ],
+     "promptCharacterLimit": 6000,
+     "combineImages": false,
+     "singleImageAspectRatio": false
+    },
+    "supportsOptimizePromptThinking": false,
+    "name": "Luma Uni-1",
+    "offline": false,
+    "privacy": "anonymized",
+    "traits": []
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "inpaint"
+  }
+ ],
+ "openrouter": [
+  {
+   "id": "bytedance-seed/seedream-5-5",
+   "name": "ByteDance Seed: Seedream 5.5",
+   "architecture": {
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "image"
+    ]
+   },
+   "supported_parameters": {
+    "resolution": {
+     "type": "enum",
+     "values": [
+      "1K",
+      "1.5K",
+      "2K"
+     ]
+    },
+    "aspect_ratio": {
+     "type": "enum",
+     "values": [
+      "1:1",
+      "1:2",
+      "2:1",
+      "2:3",
+      "3:2",
+      "3:4",
+      "4:3",
+      "4:5",
+      "5:4",
+      "9:16",
+      "16:9",
+      "9:19.5",
+      "19.5:9",
+      "9:20",
+      "20:9",
+      "9:21",
+      "21:9",
+      "auto"
+     ]
+    },
+    "output_format": {
+     "type": "enum",
+     "values": [
+      "png",
+      "jpeg"
+     ]
+    },
+    "background": {
+     "type": "enum",
+     "values": [
+      "auto",
+      "transparent",
+      "opaque"
+     ]
+    },
+    "n": {
+     "type": "range",
+     "min": 1,
+     "max": 1
+    },
+    "input_references": {
+     "type": "range",
+     "min": 0,
+     "max": 10
+    },
+    "seed": {
+     "type": "boolean"
+    }
+   },
+   "supports_streaming": false
+  },
+  {
+   "id": "krea/k3-edit",
+   "name": "Krea: K3 Edit",
+   "architecture": {
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "image"
+    ]
+   },
+   "supported_parameters": {
+    "resolution": {
+     "type": "enum",
+     "values": [
+      "1K",
+      "2K"
+     ]
+    },
+    "aspect_ratio": {
+     "type": "enum",
+     "values": [
+      "1:1",
+      "4:3",
+      "3:2",
+      "16:9",
+      "4:5",
+      "2:3",
+      "9:16"
+     ]
+    },
+    "input_references": {
+     "type": "range",
+     "min": 1,
+     "max": 8
+    },
+    "seed": {
+     "type": "boolean"
+    }
+   },
+   "supports_streaming": false
+  },
+  {
+   "id": "recraft/recraft-v4.1-flash",
+   "name": "Recraft: Recraft V4.1 Flash",
+   "architecture": {
+    "input_modalities": [
+     "text"
+    ],
+    "output_modalities": [
+     "image"
+    ]
+   },
+   "supported_parameters": {
+    "aspect_ratio": {
+     "type": "enum",
+     "values": [
+      "1:1",
+      "2:1",
+      "1:2",
+      "3:2",
+      "2:3",
+      "4:3",
+      "3:4",
+      "5:4",
+      "4:5",
+      "16:9",
+      "9:16",
+      "auto"
+     ]
+    },
+    "n": {
+     "type": "range",
+     "min": 1,
+     "max": 6
+    }
+   },
+   "supports_streaming": false
+  }
+ ],
+ "openrouterEndpoints": {
+  "bytedance-seed/seedream-5-5": {
+   "endpoints": [
+    {
+     "pricing": [
+      {
+       "billable": "output_image",
+       "unit": "image",
+       "cost_usd": 0.02
+      },
+      {
+       "billable": "output_image",
+       "unit": "image",
+       "cost_usd": 0.035,
+       "variant": "high_resolution"
+      },
+      {
+       "billable": "input_image",
+       "unit": "image",
+       "cost_usd": 0.008
+      }
+     ]
+    }
+   ]
+  },
+  "black-forest-labs/flux.2-flex": {
+   "endpoints": [
+    {
+     "pricing": [
+      {
+       "billable": "input_image",
+       "unit": "megapixel",
+       "cost_usd": 0.06
+      },
+      {
+       "billable": "output_image",
+       "unit": "megapixel",
+       "cost_usd": 0.06
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "nanogpt": [
+  {
+   "id": "nano-banana-2",
+   "object": "model",
+   "owned_by": "gemini",
+   "name": "Nano Banana 2",
+   "architecture": {
+    "modality": "text+image->image",
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "image"
+    ]
+   },
+   "pricing": {
+    "per_image": {
+     "1k": 0.08,
+     "2k": 0.12,
+     "4k": 0.16
+    },
+    "currency": "USD"
+   },
+   "capabilities": {
+    "image_generation": true,
+    "image_to_image": true,
+    "inpainting": false,
+    "nsfw": false
+   },
+   "supported_parameters": {
+    "max_prompt_characters": null,
+    "prompt_length": {
+     "status": "unknown",
+     "unit": null,
+     "trim_whitespace": null
+    },
+    "resolutions": [
+     "1k",
+     "2k",
+     "4k"
+    ],
+    "aspect_ratio": [
+     "auto",
+     "1:1",
+     "3:2",
+     "2:3",
+     "3:4",
+     "4:3",
+     "4:5",
+     "5:4",
+     "9:16",
+     "16:9",
+     "21:9"
+    ],
+    "max_images": 4,
+    "max_output_images": 4,
+    "max_input_images": 14,
+    "input_image_constraints": {
+     "max_items": 14,
+     "route": {
+      "min_width": 8,
+      "min_height": 8,
+      "max_width": 16384,
+      "max_height": 16384,
+      "max_bytes": 31457280,
+      "formats": [
+       "png",
+       "jpeg",
+       "webp"
+      ],
+      "source": "route-preflight",
+      "note": "NanoGPT route-level validation before provider submission."
+     }
+    }
+   },
+   "tags": [
+    "text-to-image",
+    "image-edit",
+    "4k"
+   ],
+   "category": "image"
+  },
+  {
+   "id": "flux-2-flex",
+   "object": "model",
+   "owned_by": "flux",
+   "name": "FLUX.2 [flex]",
+   "architecture": {
+    "modality": "text->image",
+    "input_modalities": [
+     "text"
+    ],
+    "output_modalities": [
+     "image"
+    ]
+   },
+   "pricing": {
+    "per_image": {
+     "1024*1024": 0.06,
+     "1280*720": 0.06,
+     "720*1280": 0.06,
+     "1536*1024": 0.06,
+     "1024*1536": 0.06
+    },
+    "per_image_with_references": 0.12,
+    "currency": "USD"
+   },
+   "capabilities": {
+    "image_generation": true,
+    "image_to_image": false,
+    "inpainting": false,
+    "nsfw": false
+   },
+   "supported_parameters": {
+    "max_prompt_characters": null,
+    "prompt_length": {
+     "status": "unknown",
+     "unit": null,
+     "trim_whitespace": null
+    },
+    "resolutions": [
+     "1024*1024",
+     "1280*720",
+     "720*1280",
+     "1536*1024",
+     "1024*1536"
+    ],
+    "max_images": 4,
+    "max_output_images": 4
+   },
+   "icon_invert_dark": true,
+   "tags": [
+    "text-to-image",
+    "image-edit"
+   ],
+   "category": "image"
+  },
+  {
+   "id": "recraft-ai/recraft-v4-style/text-to-image",
+   "object": "model",
+   "owned_by": "recraft",
+   "name": "Recraft V4 Style",
+   "architecture": {
+    "modality": "text+image->image",
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "image"
+    ]
+   },
+   "pricing": {
+    "per_image": {
+     "1024x1024": 0.0385,
+     "1024x768": 0.0385,
+     "1024x576": 0.0385,
+     "768x1024": 0.0385,
+     "576x1024": 0.0385
+    },
+    "currency": "USD"
+   },
+   "capabilities": {
+    "image_generation": true,
+    "image_to_image": true,
+    "inpainting": false,
+    "nsfw": false
+   },
+   "supported_parameters": {
+    "max_prompt_characters": null,
+    "prompt_length": {
+     "status": "unknown",
+     "unit": null,
+     "trim_whitespace": null
+    },
+    "resolutions": [
+     "1024x1024",
+     "1024x768",
+     "1024x576",
+     "768x1024",
+     "576x1024"
+    ],
+    "max_images": 8,
+    "max_output_images": 8,
+    "max_input_images": 10,
+    "input_image_constraints": {
+     "max_items": 10,
+     "route": {
+      "min_width": 8,
+      "min_height": 8,
+      "max_width": 16384,
+      "max_height": 16384,
+      "max_bytes": 31457280,
+      "formats": [
+       "png",
+       "jpeg",
+       "webp"
+      ],
+      "source": "route-preflight",
+      "note": "NanoGPT route-level validation before provider submission."
+     }
+    }
+   },
+   "tags": [
+    "text-to-image",
+    "style-reference",
+    "recraft",
+    "typography",
+    "design"
+   ],
+   "category": "image"
+  },
+  {
+   "id": "flux-2-flex-image-to-image",
+   "object": "model",
+   "owned_by": "flux",
+   "name": "FLUX.2 [flex] Edit",
+   "architecture": {
+    "modality": "text+image->image",
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "image"
+    ]
+   },
+   "pricing": {
+    "per_image": {
+     "auto": 0.12
+    },
+    "per_image_with_references": 0.12,
+    "currency": "USD"
+   },
+   "capabilities": {
+    "image_generation": true,
+    "image_to_image": true,
+    "inpainting": false,
+    "nsfw": false
+   },
+   "supported_parameters": {
+    "max_prompt_characters": null,
+    "prompt_length": {
+     "status": "unknown",
+     "unit": null,
+     "trim_whitespace": null
+    },
+    "resolutions": [
+     "auto"
+    ],
+    "max_images": 1,
+    "max_output_images": 1
+   },
+   "icon_invert_dark": true,
+   "tags": [
+    "image-edit"
+   ],
+   "category": "image"
+  },
+  {
+   "id": "qwen-image-2.1/edit",
+   "object": "model",
+   "owned_by": "qwen",
+   "name": "Qwen Image 2.1 Edit",
+   "architecture": {
+    "modality": "text+image->image",
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "image"
+    ]
+   },
+   "pricing": {
+    "per_image": {
+     "1k": 0.03,
+     "1.5k": 0.06,
+     "2k": 0.09,
+     "auto": 0.03
+    },
+    "currency": "USD"
+   },
+   "capabilities": {
+    "image_generation": true,
+    "image_to_image": true,
+    "inpainting": false,
+    "nsfw": false
+   },
+   "supported_parameters": {
+    "max_prompt_characters": null,
+    "prompt_length": {
+     "status": "unknown",
+     "unit": null,
+     "trim_whitespace": null
+    },
+    "resolutions": [
+     "1k",
+     "1.5k",
+     "2k"
+    ],
+    "aspect_ratio": [
+     "auto",
+     "1:1",
+     "1:2",
+     "2:1",
+     "1:3",
+     "3:1",
+     "2:3",
+     "3:2",
+     "3:4",
+     "4:3",
+     "4:5",
+     "5:4",
+     "9:16",
+     "16:9",
+     "9:21",
+     "21:9"
+    ],
+    "max_images": 4,
+    "max_output_images": 4,
+    "max_input_images": 10,
+    "input_image_constraints": {
+     "max_items": 10,
+     "route": {
+      "min_width": 8,
+      "min_height": 8,
+      "max_width": 16384,
+      "max_height": 16384,
+      "max_bytes": 31457280,
+      "formats": [
+       "png",
+       "jpeg",
+       "webp"
+      ],
+      "source": "route-preflight",
+      "note": "NanoGPT route-level validation before provider submission."
+     }
+    }
+   },
+   "tags": [
+    "image-edit",
+    "qwen"
+   ],
+   "category": "Featured"
+  }
+ ]
+}

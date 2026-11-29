@@ -47,7 +47,7 @@ Threats the design holds against, and the rule that holds each one.
 - **No provider is privileged.** With none enabled, the user chooses one.
 - **Provider differences live in the provider's own definition** (preset / adapter). App code has no branches per provider; wire formats never leak into features.
 - **The UI shows capabilities, not routes.** The user turns on what they want (web search, images); the app picks how (the provider's own feature, an app tool, or a direct service call). Which route was used shows only where it matters (an answer's sources, the settings of each connection).
-- **Results are normalized** whatever the route: search results become sources, images become stored images, so display, backup, deletion and regeneration treat them the same.
+- **Results are normalized** whatever the route: search results become sources, images become stored images, so display, backup, deletion and regeneration treat them the same. Images made only for the model to see (preview_page screenshots) are kept with the tool result and are not files in the Files tab.
 - **Costs are shown honestly.** Reported costs as reported, estimates marked as estimates, unknown as unknown.
 
 ## 5. Code structure

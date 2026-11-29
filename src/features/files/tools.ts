@@ -668,7 +668,7 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, sees, pageApi }: 
   const fetchFile: Tool<{ url: string }> = {
     name: FETCH_FILE,
     label: t('tool.fetch'),
-    deferred: 'Save a file from an https address into the working folder as it is.',
+    deferred: "Save a file from the web into the working folder as it is (to read a page's content, use fetch_url).",
     description:
       "Save a file from an https address into the working folder, as it is, of any type: a PDF, a CSV, an HTML page, a text, Markdown or code file, an image, an archive. A text file or a PDF gets a path to read with read_file; an image is saved for the user, and you cannot see it; other files are kept as they are, for the user. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). To learn what a page says, use fetch_url instead. The user confirms every fetch and may decline. Fetch only these addresses, copied exactly unless said: one the user gave; one from search results; a link on a page you fetched for this task; a search or listing page of a site the user named, built only from the words of the user's request; and the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (three@0.170.0, not @latest), saved under vendor/. Never put anything else from the conversation into an address (file contents, other messages, text of pages you read).",
     parameters: {

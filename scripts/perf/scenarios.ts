@@ -216,6 +216,26 @@ export const SCENARIOS: Scenario[] = [
     }
   },
   {
+    name: 'picker',
+    label: 'Choosing a saved file among 2,000 texts and 5,000 images: opening the list, and filtering it',
+    async run(probe, base, cpu) {
+      await prepare(probe, base, cpu, { ...SEED, images: 5000 });
+      await probe.load(`${base}/#/c/perf-c0`, shown('perf-c0-a'));
+      const out: Record<string, Metrics> = {};
+      const rows = `document.querySelectorAll('[role="dialog"] li')`;
+      out.open = await probe.action(async () => {
+        await probe.page.getByRole('button', { name: 'Attach', exact: true }).click();
+        await probe.page.getByRole('menuitem', { name: 'From saved files…' }).click();
+      }, `${rows}.length >= 30`);
+      out.filter = await probe.action(
+        () => probe.page.getByRole('textbox', { name: 'Filter by file name' }).fill('image-49'),
+        `${rows}.length >= 100 && [...${rows}].every((li) => li.textContent.includes('image-49'))`
+      );
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  },
+  {
     name: 'imagePage',
     label: 'An image among 1,500, and the next ones',
     async run(probe, base, cpu) {

@@ -114,8 +114,6 @@ export const t = defineMessages(
     'attach.long': '長いファイルです。先頭 {n} 文字を送り、続きはモデルが read_file で読みます（ツール対応モデルのみ）。',
     'attach.remove': '{name} を外す',
     'picker.title': '保存済みのファイルを添付',
-    'picker.filter': 'ファイル名で絞り込む',
-    'picker.noMatch': '見つかりません',
     'picker.empty': 'まだファイルはありません。モデルに文書を作ってもらうか、この端末から添付すると、ここに並びます。',
 
     // messages
@@ -335,8 +333,6 @@ export const t = defineMessages(
       'attach.long': 'Long file. The first {n} characters are sent, and the model reads the rest with read_file (models with tool calling only).',
       'attach.remove': 'Remove {name}',
       'picker.title': 'Attach saved files',
-      'picker.filter': 'Filter by file name',
-      'picker.noMatch': 'No matches',
       'picker.empty': 'No files yet. They appear here when a model writes a document for you or you attach one from this device.',
 
       'msg.partial': 'Sent the first {sent} of {total} characters',
@@ -549,8 +545,6 @@ export const t = defineMessages(
       'attach.long': '文件较长。将发送前 {n} 个字符，其余部分由模型用 read_file 读取（仅限支持工具调用的模型）。',
       'attach.remove': '移除 {name}',
       'picker.title': '附加已保存的文件',
-      'picker.filter': '按文件名筛选',
-      'picker.noMatch': '没有找到',
       'picker.empty': '还没有文件。让模型撰写文档，或从此设备添加附件后，文件会显示在这里。',
 
       'msg.partial': '已发送前 {sent} 个字符（共 {total} 个字符）',

@@ -1,10 +1,10 @@
 // Input box pieces: the attach button (device / saved files) and the list of attached files
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import type { Conversation } from '../../../lib/db/schema';
-import { Button, EmptyState, Icon, Modal, SearchField, Spinner, cx } from '../../../components/ui';
+import { Button, Icon, Spinner, cx } from '../../../components/ui';
 import { MenuItem, Popover } from '../../../components/menu';
-import { ATTACH_INLINE_CHARS, attachExisting, detach, fileList, openFolder, pendingAttachments, refreshFiles, uploadFiles } from '../state';
-import { formatDate, FileIcon, typeLabel } from './common';
+import { FilePicker } from '../../../components/FilePicker';
+import { ATTACH_INLINE_CHARS, attachExisting, detach, openFolder, pendingAttachments, uploadFiles } from '../state';
 import { MediaImage } from '../../../components/media/Thumb';
 import { modelOf } from '../../../state/models';
 import { formatBytes } from '../../../lib/i18n';
@@ -67,55 +67,16 @@ export function AttachButton({ conv }: { conv: Conversation }) {
           if (files.length) void uploadFiles(files, conv);
         }}
       />
-      {picker && <FilePicker onClose={() => setPicker(false)} />}
-    </div>
-  );
-}
-
-/** Choose files already in the Files tab */
-function FilePicker({ onClose }: { onClose(): void }) {
-  const [q, setQ] = useState('');
-  useEffect(() => {
-    void refreshFiles();
-  }, []);
-  const list = fileList.value;
-  const ql = q.trim().toLowerCase();
-  const shown = (list ?? []).filter((f) => !ql || f.path.toLowerCase().includes(ql));
-  const picked = new Set(pendingAttachments.value.map((a) => a.fileId));
-  return (
-    <Modal fixed title={t('picker.title')} onClose={onClose}>
-      <SearchField class="mb-3" placeholder={t('picker.filter')} label={t('picker.filter')} value={q} onInput={setQ} />
-      {!list ? (
-        <p class="flex items-center gap-2 text-sm text-muted">
-          <Spinner class="size-4" />
-          {t('loading')}
-        </p>
-      ) : shown.length === 0 ? (
-        <EmptyState icon={list.length ? 'search' : 'files'}>{list.length ? t('picker.noMatch') : t('picker.empty')}</EmptyState>
-      ) : (
-        <ul class="space-y-1">
-          {shown.map((f) => (
-            <li key={f.id}>
-              <button
-                type="button"
-                disabled={picked.has(f.id)}
-                class="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-glass disabled:opacity-50"
-                onClick={() => {
-                  void attachExisting(f.id);
-                  onClose();
-                }}
-              >
-                <FileIcon f={f} class="size-4 shrink-0 text-muted" />
-                <span class="min-w-0 flex-1 truncate">{f.path}</span>
-                <span class="shrink-0 text-xs text-muted tabular-nums">
-                  {typeLabel(f)} · {formatBytes(f.bytes)} · {formatDate(f.updatedAt)}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+      {picker && (
+        <FilePicker
+          title={t('picker.title')}
+          empty={t('picker.empty')}
+          picked={new Set(pendingAttachments.value.map((a) => a.fileId))}
+          onPick={(f) => void attachExisting(f.id)}
+          onClose={() => setPicker(false)}
+        />
       )}
-    </Modal>
+    </div>
   );
 }
 

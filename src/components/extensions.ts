@@ -29,6 +29,8 @@ export interface ComposerMode {
   /** Whether sending can work now (e.g. a model with a key is chosen); the send button waits for it */
   ready: boolean;
   send(text: string, conv: Conversation): void | Promise<void>;
+  /** Files dropped or pasted into the input box while the mode is on; false when it takes none of them */
+  takeFiles?(files: File[]): boolean;
   /** Inside the box, before the text (where attaching is in a chat) and after it (before the send button) */
   Start?: ComponentType<{ api: ComposerApi }>;
   End?: ComponentType<{ api: ComposerApi }>;

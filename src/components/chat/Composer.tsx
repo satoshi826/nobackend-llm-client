@@ -86,12 +86,15 @@ export function Composer() {
     // Not sent (e.g. it could not be saved): what was typed comes back, unless something new was typed meanwhile
     if (!(await sendMessage(sent, await collectComposerExtras(conv)))) composerText.value ||= sent;
   };
+  // Files dropped or pasted: to the active mode when it takes them, else to the add-on that takes files (attaching)
   const takeFiles = (files: File[]) => {
-    const target = !active && addons.find((a) => a.onFiles);
-    if (!files.length || !target) return false;
-    target.onFiles!(files, conv);
-    return true;
+    if (!files.length) return false;
+    if (active) return !!active.mode.takeFiles?.(files);
+    const target = addons.find((a) => a.onFiles);
+    target?.onFiles!(files, conv);
+    return !!target;
   };
+  const dropsFiles = active ? !!active.mode.takeFiles : addons.some((a) => a.onFiles);
   const placeholder = active ? (touchDevice ? active.mode.touchPlaceholder : active.mode.placeholder) : t('composer.placeholder');
   const inside = addons.filter((a) => a.Button && a.placement === 'inside');
   const below = addons.filter((a) => a.Button && a.placement !== 'inside');
@@ -114,14 +117,14 @@ export function Composer() {
           dragging && 'border-accent! ring-2 ring-accent/40'
         )}
         onDragOver={(e) => {
-          if (active || !e.dataTransfer?.types.includes('Files')) return;
+          if (!dropsFiles || !e.dataTransfer?.types.includes('Files')) return;
           e.preventDefault();
           setDragging(true);
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={(e) => {
           setDragging(false);
-          if (active || !e.dataTransfer?.files.length) return;
+          if (!dropsFiles || !e.dataTransfer?.files.length) return;
           e.preventDefault();
           takeFiles([...e.dataTransfer.files]);
         }}

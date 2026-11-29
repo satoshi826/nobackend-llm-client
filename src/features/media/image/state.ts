@@ -3,8 +3,8 @@
 // Providers are reached only through the ImageProvider interface.
 import { computed, effect, signal } from '@preact/signals';
 import * as repo from '../../../lib/db/repo';
-import type { Conversation, ImageParams, ImageResult, MessageError, MessageRecord } from '../../../lib/db/schema';
-import { readBytes } from '../../../lib/db/files';
+import type { Conversation, ImageParams, ImageReference, ImageResult, MessageError, MessageRecord } from '../../../lib/db/schema';
+import { readBytes, storeBytes } from '../../../lib/db/files';
 import { providerConfigOf } from '../../../lib/keys/accounts';
 import { plainTransport } from '../../../lib/providers/transport';
 import { providerToolError } from '../../../lib/providers/errors';
@@ -23,7 +23,7 @@ import { veniceImageProvider } from './providers/venice';
 import { openrouterImageProvider } from './providers/openrouter';
 import { geminiImageProvider } from './providers/gemini';
 import { openaiImageProvider } from './providers/openai';
-import { ImageApiError, generationCost, hasOption, promptLength, referenceTrouble, sizeOf, type ImageModelInfo, type TagFamily } from './providers/common';
+import { ImageApiError, generationCost, hasOption, promptLength, referenceRole, referenceTrouble, sizeOf, type ImageModelInfo, type TagFamily } from './providers/common';
 import { fitReference } from './fit';
 import { deepinfraImageProvider, nanogptImageProvider, togetherImageProvider } from './providers/hosts';
 import { imageProviderList, imageProviderOf, registerImageProvider, type ImageCallContext, type ImageProvider, type SentReference } from './providers/types';
@@ -61,12 +61,15 @@ export interface ImageDefaults {
   qualityTags: boolean;
   /** The quality tags of each family the user changed; a family left out gets the recommended ones (presets.ts) */
   qualityTagsByFamily: QualityTagsByFamily;
+  /** How far a result may move from its content references, and how strongly style references apply (models that take them) */
+  strength: number;
+  styleStrength: number;
 }
 const DEFAULT_IMAGE_SETTINGS = {
   /** Format images are saved in */
   imageFormat: 'webp' as 'webp' | 'png' | 'jpeg',
   /** Last-used options (image mode starts from these) */
-  imageDefaults: { providerId: '', model: '', size: '', aspectRatio: '1:1', variants: 1, style: '', negativePrompt: '', enhancePrompt: false, seed: '', qualityTags: true, qualityTagsByFamily: {} } as ImageDefaults,
+  imageDefaults: { providerId: '', model: '', size: '', aspectRatio: '1:1', variants: 1, style: '', negativePrompt: '', enhancePrompt: false, seed: '', qualityTags: true, qualityTagsByFamily: {}, strength: 0.6, styleStrength: 0.5 } as ImageDefaults,
   /** Write how an image made here was made (prompt, settings) into the copy the user downloads */
   downloadParameters: true,
   /** Let chat models create images with the generate_image tool */
@@ -275,6 +278,59 @@ export async function setImageMode(on: boolean) {
   }
 }
 
+/** A reference image attached in image mode: its file, and its name for the tooltip */
+export interface ModeReference {
+  fileId: string;
+  name?: string;
+}
+
+/** Image mode's reference images, in the order attached (the numbers a prompt names them by); at most 16 */
+export const modeReferences = signal<ModeReference[]>([]);
+// They belong to the conversation they were attached in
+effect(() => {
+  void currentId.value;
+  modeReferences.value = [];
+});
+
+const MAX_REFERENCES = 16;
+
+/** Add reference images to image mode (those already attached are left as they are) */
+export function addReferences(items: ModeReference[]) {
+  const now = modeReferences.peek();
+  const added = items.filter((x, i) => !now.some((r) => r.fileId === x.fileId) && items.findIndex((y) => y.fileId === x.fileId) === i);
+  modeReferences.value = [...now, ...added].slice(0, MAX_REFERENCES);
+}
+
+/** Reference images from the user's device: kept in the Files tab like any image brought in (with a temporary chat's, in memory) */
+export async function addReferenceFiles(files: File[]) {
+  const temporary = !!currentConv.peek().temporary;
+  const stored = await Promise.all(
+    files.map(async (file) => {
+      const id = repo.newId();
+      await storeBytes({ id, mime: file.type, origin: { kind: 'upload' }, name: file.name }, file, temporary);
+      return { fileId: id, name: file.name };
+    })
+  );
+  addReferences(stored);
+}
+
+export function removeReferences(ids: string[]) {
+  modeReferences.value = modeReferences.peek().filter((r) => !ids.includes(r.fileId));
+}
+
+/** Image mode with an image as its reference (the viewer, the Files tab) */
+export async function addAsReference(fileId: string, name?: string) {
+  addReferences([{ fileId, name }]);
+  if (!currentConv.peek().imageMode) await setImageMode(true);
+}
+
+/** The reference images image mode sends to a model, with the role the model takes them in; those it cannot take: why */
+export function modeReferencesFor(m: ImageModelInfo | undefined): { references: ImageReference[]; trouble?: TranslatedError } {
+  const refs = modeReferences.value;
+  const role = referenceRole(m) ?? 'content';
+  return { references: refs.map((r) => ({ fileId: r.fileId, role })), trouble: referenceTrouble(m, refs.length) };
+}
+
 /** Parameters for a new request with a conversation's model and image mode's options (options the model lacks are left out) */
 export function paramsFor(conv: Conversation | undefined, prompt: string): ImageParams {
   const d = imageDefaults.value;
@@ -300,9 +356,19 @@ export function paramsFor(conv: Conversation | undefined, prompt: string): Image
   };
 }
 
-/** Parameters for a new request from image mode (the current conversation) */
+/** Parameters for a new request from image mode (the current conversation), with its reference images and their strengths */
 export function modeParams(prompt: string): ImageParams {
-  return paramsFor(currentConv.value, prompt);
+  const p = paramsFor(currentConv.value, prompt);
+  const m = imageModelFor(currentConv.value);
+  const { references } = modeReferencesFor(m);
+  if (!references.length) return p;
+  const d = imageDefaults.value;
+  return {
+    ...p,
+    references,
+    ...(m?.references?.content?.strength ? { strength: d.strength } : {}),
+    ...(m?.references?.style?.strength ? { styleStrength: d.styleStrength } : {})
+  };
 }
 
 /** Send an image prompt from the input box */
@@ -317,6 +383,8 @@ export async function sendImagePrompt(prompt: string) {
   }
   cancelSuggestions();
   const conv = await persistDraft(prompt);
+  // Like attachments, they go with the message they were sent with
+  modeReferences.value = [];
   await addUserRequest(conv, p, prompt.trim());
 }
 
@@ -407,7 +475,11 @@ async function sentReferences(provider: ImageProvider, m: ImageModelInfo | undef
     refs.map(async (r) => {
       const blob = await readBytes(r.fileId);
       if (!blob) throw new ImageApiError({ kind: 'bad-request', message: t('err.noReference') });
-      return { role: r.role, image: await fitReference(blob, provider.referenceLimit!, refs.length) };
+      // A file that is no picture the browser can draw
+      const image = await fitReference(blob, provider.referenceLimit!, refs.length).catch(() => {
+        throw new ImageApiError({ kind: 'bad-request', message: t('err.badReference') });
+      });
+      return { role: r.role, image };
     })
   );
 }

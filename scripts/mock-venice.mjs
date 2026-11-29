@@ -7,7 +7,7 @@
 //   "#err:<kind>" → the failure each chat API sends for it (see FAILURES): auth, balance, rate, daily (a rate limit with no
 //   wait given), model, context, policy, overloaded, server, timeout, network (the connection is dropped), stream (an
 //   error after the answer started)
-// Image API: /models?type=image, /image/generate (prompt "違反" → 422, "ぼかし" → blurred, "#err:<kind>" as in chat), /image/styles, /image/upscale, /image/edit, /image/background-remove
+// Image API: /models?type=image and ?type=inpaint (edit models), /image/generate (prompt "違反" → 422, "ぼかし" → blurred, "#err:<kind>" as in chat; style_references for the style model), /image/multi-edit (a colour by the number of images), /image/styles, /image/upscale, /image/edit, /image/background-remove; fields an endpoint does not know → 400, as Venice answers
 // Video API (Venice, OpenRouter, Gemini): a job answers after a few asks with scripts/mock-video.mp4; prompt "違反" → 422
 import http from 'node:http';
 import zlib from 'node:zlib';
@@ -111,8 +111,42 @@ const IMAGE_MODELS = [
       constraints: { promptCharacterLimit: 300, steps: { default: 25, max: 30 }, widthHeightDivisor: 16 },
       pricing: { generation: { usd: 0.01, diem: 0.01 } }
     }
+  },
+  {
+    // Takes style references (with a strength), as Krea does
+    id: 'mock-image-style',
+    type: 'image',
+    model_spec: {
+      name: 'Mock Image Style',
+      privacy: 'private',
+      traits: [],
+      supportsStyleReferences: true,
+      constraints: { promptCharacterLimit: 2048, steps: { default: 20, max: 50 }, widthHeightDivisor: 1, aspectRatios: ['1:1', '16:9'], defaultAspectRatio: '1:1', maxStyleReferences: 2, supportsStyleReferenceStrength: true },
+      pricing: { generation: { usd: 0.02, diem: 0.02 } }
+    }
   }
 ];
+/** Edit models (/image/multi-edit): need an image, take up to maxInputImages, the first included in the price */
+const INPAINT_MODELS = [
+  {
+    id: 'mock-image-edit',
+    type: 'inpaint',
+    model_spec: {
+      name: 'Mock Image Edit',
+      privacy: 'private',
+      traits: [],
+      constraints: { aspectRatios: ['auto', '1:1', '16:9'], promptCharacterLimit: 1500, combineImages: true, maxInputImages: 3 },
+      pricing: { inpaint: { usd: 0.05, diem: 0.05 }, inputImages: { included: 1, additional: { usd: 0.01, diem: 0.01 } } }
+    }
+  }
+];
+/** The fields each endpoint takes (Venice refuses any other: additionalProperties false) */
+const VENICE_FIELDS = {
+  '/image/generate': 'anon_user_id cfg_scale embed_exif_metadata format height hide_watermark inpaint lora_strength model negative_prompt prompt return_binary variants safe_mode seed steps style_preset aspect_ratio resolution quality transparent_background enable_web_search disable_prompt_optimization_thinking enhance_prompt width style_references',
+  '/image/multi-edit': 'anon_user_id aspect_ratio modelId output_format prompt images quality resolution safe_mode disable_prompt_optimization_thinking enhance_prompt transparent_background'
+};
+const unknownField = (path, body) => Object.keys(body).find((k) => VENICE_FIELDS[path] && !VENICE_FIELDS[path].split(' ').includes(k));
+
 function sizeOf(body) {
   if (body.aspect_ratio) {
     const [a, b] = String(body.aspect_ratio).split(':').map(Number);
@@ -306,6 +340,7 @@ const server = http.createServer(async (req, res) => {
 
   // ---- Image API mocks (key mock-key). Prompt keywords: "違反" → 422 with a suggestion, "ぼかし" → blurred header ----
   if (path === '/models' && req.method === 'GET' && url.searchParams.get('type') === 'image') return json(res, 200, { object: 'list', type: 'image', data: IMAGE_MODELS });
+  if (path === '/models' && req.method === 'GET' && url.searchParams.get('type') === 'inpaint') return json(res, 200, { object: 'list', type: 'inpaint', data: INPAINT_MODELS });
   if (path === '/api_keys/rate_limits' && req.method === 'GET') {
     if (!authed(req)) return json(res, 401, { error: 'Authentication failed' });
     return json(res, 200, { data: { balances: { USD: 42.5, DIEM: 0 } } });
@@ -338,7 +373,18 @@ const server = http.createServer(async (req, res) => {
     if (path === '/image/styles' && req.method === 'GET') return json(res, 200, { object: 'list', data: ['3D Model', 'Anime', 'Cinematic', 'Comic Book'] });
     const body = await readBody(req);
     await sleep(1200);
+    const unknown = unknownField(path, body);
+    if (unknown) return json(res, 400, { error: `Unrecognized key in body: ${unknown}` });
+    if (path === '/image/multi-edit') {
+      const model = INPAINT_MODELS.find((m) => m.id === body.modelId);
+      const n = Array.isArray(body.images) ? body.images.length : 0;
+      if (!model || !n || n > model.model_spec.constraints.maxInputImages) return json(res, 400, { error: `Invalid images for ${body.modelId}: ${n}` });
+      return binaryImage(res, makePng(256, 256, colourFor(n * 31)));
+    }
     if (path === '/image/generate') {
+      const refs = Array.isArray(body.style_references) ? body.style_references.length : 0;
+      const max = IMAGE_MODELS.find((m) => m.id === body.model)?.model_spec.constraints.maxStyleReferences ?? 0;
+      if (refs > max) return json(res, 400, { error: `${body.model} takes at most ${max} style references` });
       if (fail(res, req, 'venice', failureAsked(body.prompt, body))) return;
       if (String(body.prompt).includes('違反'))
         return json(res, 422, { error: 'Your prompt violates the content policy', suggested_prompt: String(body.prompt).replace(/違反/g, '').trim() || 'a calm landscape', recommended_model: 'mock-image-aspect', retryable: true });
@@ -516,10 +562,12 @@ const server = http.createServer(async (req, res) => {
     ] });
     if (p === '/images/models') return json(res, 200, { data: [
       { id: 'mock/seedream', name: 'Mock Seedream', architecture: { input_modalities: ['text'], output_modalities: ['image'] }, supported_parameters: { resolution: { type: 'enum', values: ['1K', '2K'] }, seed: { type: 'boolean' }, aspect_ratio: { type: 'enum', values: ['1:1', '16:9', '9:16'] } } },
-      { id: 'mock/flux', name: 'Mock Flux', architecture: { input_modalities: ['text'], output_modalities: ['image'] }, supported_parameters: {} }
+      { id: 'mock/flux', name: 'Mock Flux', architecture: { input_modalities: ['text'], output_modalities: ['image'] }, supported_parameters: {} },
+      { id: 'mock/kontext', name: 'Mock Kontext', architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] }, supported_parameters: { input_references: { type: 'range', min: 0, max: 4 } } },
+      { id: 'mock/edit', name: 'Mock Edit', architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] }, supported_parameters: { input_references: { type: 'range', min: 1, max: 2 } } }
     ] });
     const ep = /^\/images\/models\/(.+)\/endpoints$/.exec(p);
-    if (ep) return json(res, 200, { id: ep[1], endpoints: [{ provider_name: 'Mock', provider_slug: 'mock', provider_tag: 'mock', supported_parameters: {}, allowed_passthrough_parameters: [], supports_streaming: false, pricing: [{ billable: 'output_image', unit: 'image', cost_usd: ep[1].includes('seedream') ? 0.03 : 0.05 }] }] });
+    if (ep) return json(res, 200, { id: ep[1], endpoints: [{ provider_name: 'Mock', provider_slug: 'mock', provider_tag: 'mock', supported_parameters: {}, allowed_passthrough_parameters: [], supports_streaming: false, pricing: [{ billable: 'output_image', unit: 'image', cost_usd: ep[1].includes('seedream') ? 0.03 : 0.05 }, ...(ep[1].includes('kontext') ? [{ billable: 'input_image', unit: 'image', cost_usd: 0.01 }] : [])] }] });
     if (p === '/models') return json(res, 200, { data: [{ id: 'mock/chat', name: 'Mock OR Chat', architecture: { input_modalities: ['text'], output_modalities: ['text'] }, supported_parameters: ['tools'], pricing: { prompt: '0.000001', completion: '0.000002' }, context_length: 32000 }] });
     if (req.headers.authorization !== 'Bearer mock-or') return json(res, 401, { error: { message: 'No auth credentials found', code: 401 } });
     if (p === '/key') return json(res, 200, { data: { label: 'mock', limit: 10, usage: 1, limit_remaining: 9 } });
@@ -541,7 +589,9 @@ const server = http.createServer(async (req, res) => {
       const b = await readBody(req);
       await sleep(700);
       const [w, h] = (b.aspect_ratio ?? '1:1').split(':').map(Number);
-      return json(res, 200, { created: 1, data: [{ b64_json: makePng(w >= h ? 320 : Math.round((320 * w) / h), h >= w ? 320 : Math.round((320 * h) / w), colourFor((Number(b.seed) || 3) + 1)).toString('base64'), media_type: 'image/png' }], usage: { cost: String(b.model).includes('seedream') ? 0.03 : 0.05 } });
+      // Reference images change the colour
+      const refs = Array.isArray(b.input_references) ? b.input_references.length : 0;
+      return json(res, 200, { created: 1, data: [{ b64_json: makePng(w >= h ? 320 : Math.round((320 * w) / h), h >= w ? 320 : Math.round((320 * h) / w), colourFor((Number(b.seed) || 3) + 1 + refs * 17)).toString('base64'), media_type: 'image/png' }], usage: { cost: (String(b.model).includes('seedream') ? 0.03 : 0.05) + refs * 0.01 } });
     }
     return json(res, 404, { error: { message: 'not found' } });
   }
@@ -551,9 +601,10 @@ const server = http.createServer(async (req, res) => {
     if (req.headers.authorization !== 'Bearer mock-oai') return json(res, 401, { error: { message: 'Incorrect API key provided', type: 'invalid_request_error' } });
     const p = url.pathname.slice('/openai/v1'.length);
     if (p === '/models') return json(res, 200, { object: 'list', data: ['gpt-mock-4o', 'gpt-image-1', 'dall-e-3', 'text-embedding-3-small', 'whisper-1'].map((id) => ({ id, object: 'model' })) });
-    if (p === '/images/generations' && req.method === 'POST') {
+    if ((p === '/images/generations' || p === '/images/edits') && req.method === 'POST') {
       const b = await readBody(req);
       await sleep(700);
+      if (p === '/images/edits' && !b.images?.length) return json(res, 400, { error: { message: 'images is required', type: 'invalid_request_error' } });
       const [w, h] = String(b.size ?? '1024x1024').split('x').map((n) => Math.round(Number(n) / 4));
       return json(res, 200, { created: 1, data: Array.from({ length: Math.max(1, Number(b.n) || 1) }, (_, i) => ({ b64_json: makePng(w, h, colourFor(i + 21)).toString('base64') })) });
     }

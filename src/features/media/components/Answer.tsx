@@ -14,6 +14,7 @@ import { t as ti } from '../image/messages';
 import { resumeVideoJob, runVideoJob, videoModelOf, videoProgress, videoProviderReady } from '../video/state';
 import { videoProviderOf } from '../video/providers/types';
 import { t as tv } from '../video/messages';
+import { RequestReferences } from './References';
 import { t } from '../messages';
 
 type FilePart = Extract<Part, { type: 'file' }>;
@@ -210,7 +211,9 @@ export function UserMediaRequest({ m }: { m: MessageRecord }) {
   if (!r && !v) return null;
   const text = r
     ? r.op === 'generate'
-      ? [ti('request.image'), r.aspectRatio ?? r.size, r.variants > 1 && ti('countMany', { n: formatNumber(r.variants) }), r.qualityTags && ti('request.qualityTags')].filter(Boolean).join(' · ')
+      ? [ti('request.image'), r.aspectRatio ?? r.size, r.variants > 1 && ti('countMany', { n: formatNumber(r.variants) }), r.qualityTags && ti('request.qualityTags'), !!r.references?.length && ti('bar.refs', { n: formatNumber(r.references.length) })]
+          .filter(Boolean)
+          .join(' · ')
       : r.op === 'upscale'
         ? ti('request.upscale')
         : r.op === 'edit'
@@ -218,9 +221,12 @@ export function UserMediaRequest({ m }: { m: MessageRecord }) {
           : ti('request.removeBg')
     : [tv('request.video'), seconds(v!.duration), v!.resolution, v!.aspectRatio, v!.startFileId && tv('request.fromImage')].filter(Boolean).join(' · ');
   return (
-    <div class="mb-1 flex items-center gap-1 text-xs text-accent-text" data-tip={r ? (r.qualityTags ? `${ti('request.title')}\n${r.qualityTags.text}` : ti('request.title')) : tv('request.title')}>
-      <Icon name={r ? 'image' : 'video'} class="size-3.5" />
-      {text}
-    </div>
+    <>
+      <div class="mb-1 flex items-center gap-1 text-xs text-accent-text" data-tip={r ? (r.qualityTags ? `${ti('request.title')}\n${r.qualityTags.text}` : ti('request.title')) : tv('request.title')}>
+        <Icon name={r ? 'image' : 'video'} class="size-3.5" />
+        {text}
+      </div>
+      {!!r?.references?.length && <RequestReferences refs={r.references} providerId={r.providerId} model={r.model} />}
+    </>
   );
 }

@@ -1,11 +1,12 @@
-// What the viewer offers to make from an image: an edit by instructions, an upscale, the background removed, a video.
+// What the viewer offers to make from an image: an edit by instructions, image mode with it as a reference, an upscale,
+// the background removed, a video.
 // Edits run where the image was made when that provider offers them (editTargetFor)
 import { registerMediaAction } from '../../components/extensions';
 import type { ImageParams } from '../../lib/db/schema';
 import { formatUsd } from '../../lib/i18n';
 import { messages } from '../../state/conversations';
 import type { MediaItem } from '../../state/media';
-import { editTargetFor, estimateCost, imageAction, imageModelOf, type EditOp } from './image/state';
+import { addAsReference, editTargetFor, estimateCost, imageAction, imageModelOf, imageReady, type EditOp } from './image/state';
 import { t as ti } from './image/messages';
 import { makeVideoFrom, videoReady } from './video/state';
 import { t as tv } from './video/messages';
@@ -37,6 +38,13 @@ export function registerMediaActions() {
       return { title: ti('lb.editTitle', { model: name, cost: costText({ op: 'edit', providerId: e.provider.id, model: e.model }) }) };
     },
     run: (item, text) => imageAction('edit', item.fileId, { prompt: text, from: madeBy(item) })
+  });
+  registerMediaAction({
+    id: 'reference',
+    icon: 'image',
+    label: () => ti('lb.reference'),
+    offer: () => (imageReady.value ? { title: ti('lb.referenceTitle') } : undefined),
+    run: (item) => addAsReference(item.fileId, item.name)
   });
   for (const scale of [2, 4] as const)
     registerMediaAction({

@@ -1340,6 +1340,88 @@ const video: Flow = {
   }
 };
 
+const imageReferences: Flow = {
+  name: 'imageReferences',
+  label:
+    'image mode: a reference image from the device and one pasted → a model that cannot use them keeps them faded, says why and cannot generate → the list offers the edit model, whose price adds the second → the request sends both, the message shows them, regenerating sends them again → a style model labels them as styles with a strength → taken off, the edit model asks for one → "Use as reference" in the viewer turns image mode on with the image',
+  async run({ page, url, a11y, shot }) {
+    const sent: number[] = [];
+    page.on('request', (r) => {
+      if (r.url().endsWith('/image/multi-edit')) sent.push((r.postDataJSON() as { images: string[] }).images.length);
+    });
+    await page.goto(url);
+    await addVenice(page);
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByRole('button', { name: 'Image model: Mock Image Flux' }).waitFor();
+    // One from the device, one pasted into the box
+    await page.getByRole('button', { name: 'Reference images', exact: true }).click();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('menuitem', { name: 'From this device…' }).click();
+    await (await chooser).setFiles({ name: 'room.png', mimeType: 'image/png', buffer: samplePng() });
+    await page.getByText('Ref 1', { exact: true }).waitFor();
+    await composer(page).evaluate((box, bytes) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(bytes)], 'chair.png', { type: 'image/png' }));
+      box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }, [...samplePng()]);
+    await page.getByText('Ref 2', { exact: true }).waitFor();
+    // Mock Image Flux takes none: they stay, the notice says why, and Generate waits
+    await page.getByText("This model can't use reference images. Remove them, or choose a model that can.").waitFor();
+    await composer(page).fill('Put the chair in the room');
+    if (await page.getByRole('button', { name: 'Generate', exact: true }).isEnabled()) throw new Error('Generate is enabled with references the model cannot use');
+    await a11y('references the model cannot use');
+    await shot('references the model cannot use');
+    // The list shows the edit model while images are attached, and says which models cannot use them
+    await page.getByRole('button', { name: /^Image model:/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: /Mock Image Flux/ }).getByText(/Can't use reference images/).waitFor();
+    await page.getByRole('menuitemcheckbox', { name: /Mock Image Edit/ }).click();
+    await page.getByRole('button', { name: 'Image model: Mock Image Edit' }).waitFor();
+    // $0.05 with one image included, $0.01 for the second
+    await page.getByRole('button', { name: /^Image settings: .*2 refs.*\$0\.06/ }).waitFor();
+    await page.getByRole('button', { name: 'Generate', exact: true }).click();
+    const answer = page.locator('[data-message-id] img').first();
+    await answer.waitFor();
+    await settled(page);
+    await until('the request with both images', () => sent[0] === 2);
+    // The message keeps them; regenerating sends them again
+    const request = page.locator('[data-message-id]').filter({ hasText: 'Put the chair in the room' }).first();
+    await request.getByRole('button', { name: 'Ref 2' }).waitFor();
+    await a11y('a request made from references');
+    await shot('a request made from references');
+    await page.getByRole('button', { name: 'Regenerate' }).last().click();
+    await until('the second request with both images', () => sent[1] === 2, 20_000);
+    await settled(page);
+    // A style model: both used as styles, with their strength
+    await page.getByRole('button', { name: 'Reference images', exact: true }).click();
+    const again = page.waitForEvent('filechooser');
+    await page.getByRole('menuitem', { name: 'From this device…' }).click();
+    await (await again).setFiles([
+      { name: 'ink.png', mimeType: 'image/png', buffer: samplePng() },
+      { name: 'paper.png', mimeType: 'image/png', buffer: samplePng() }
+    ]);
+    await page.getByRole('button', { name: /^Image model:/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: /Mock Image Style/ }).click();
+    await until('both labelled as styles', async () => (await page.getByText('Style', { exact: true }).count()) === 2);
+    await page.getByRole('button', { name: /^Image settings/ }).click();
+    await page.getByRole('slider', { name: /Style strength/ }).waitFor();
+    await a11y('style references');
+    await page.keyboard.press('Escape');
+    // Taken off, the edit model asks for one
+    await page.getByRole('button', { name: /^Image model:/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: /Mock Image Edit/ }).click();
+    for (const name of ['ink.png', 'paper.png']) await page.getByRole('button', { name: `Remove ${name}` }).click();
+    await page.getByText('This model needs a reference image. Attach one, or choose another model.').waitFor();
+    if (await page.getByRole('button', { name: 'Generate', exact: true }).isEnabled()) throw new Error('Generate is enabled for an edit model without an image');
+    // From the viewer, back in chat: image mode comes on with the image attached
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByRole('button', { name: 'Send' }).waitFor();
+    await page.locator('[data-message-id]').last().locator('img').first().click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Use as reference' }).click();
+    await page.getByRole('button', { name: 'Reference images: 1' }).waitFor();
+    await page.getByRole('button', { name: 'Generate', exact: true }).waitFor();
+  }
+};
+
 const sidebar: Flow = {
   name: 'sidebar',
   label: 'three conversations → search finds one → rename it in place → delete another, asked first',
@@ -1496,4 +1578,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, sidebar, branches, stepLimit, deferredTools, aboutApp];
+export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, imageReferences, sidebar, branches, stepLimit, deferredTools, aboutApp];

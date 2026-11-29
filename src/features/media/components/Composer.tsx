@@ -4,14 +4,15 @@
 import type { ComposerApi, ComposerMode } from '../../../components/extensions';
 import type { Conversation } from '../../../lib/db/schema';
 import { composerText } from '../../../state/ui';
-import { currentImageModel, imageReady, modeParams as imageParams, promptUse, sendImagePrompt, setImageMode } from '../image/state';
+import { addReferenceFiles, currentImageModel, imageReady, modeParams as imageParams, modeReferencesFor, promptUse, sendImagePrompt, setImageMode } from '../image/state';
 import { t as ti } from '../image/messages';
-import { currentVideoModel, sendVideoPrompt, setVideoMode, videoReady } from '../video/state';
+import { currentVideoModel, pickFirstFrame, sendVideoPrompt, setVideoMode, videoReady } from '../video/state';
 import { t as tv } from '../video/messages';
 import { ImageEnd, ImageModel, ImageNotice, ImageOptions } from './ImageMode';
 import { VideoModel, VideoNotice, VideoOptions, VideoStart } from './VideoMode';
 import { TagSuggestions } from './TagSuggestions';
 import { ModeChip } from './Mode';
+import { ReferenceButton, ReferenceStrip } from './References';
 import { t } from '../messages';
 
 /** The mode chips: shown while a provider can make it; while one mode is on, only its chip, to turn it off */
@@ -32,6 +33,7 @@ export function MediaAbove({ conv, api }: { conv: Conversation; api: ComposerApi
     return (
       <>
         <ImageNotice />
+        <ReferenceStrip />
         <TagSuggestions api={api} />
       </>
     );
@@ -44,6 +46,13 @@ function promptTooLong(text: string) {
   return !!use && use.n > use.limit;
 }
 
+/** Hand the images among files dropped or pasted to a mode; false when there are none (the box then leaves them) */
+function takeImages(files: File[], take: (images: File[]) => void): boolean {
+  const images = files.filter((f) => f.type.startsWith('image/'));
+  if (images.length) take(images);
+  return images.length > 0;
+}
+
 export function mediaMode(conv: Conversation): ComposerMode | null {
   if (conv.imageMode)
     return {
@@ -52,8 +61,11 @@ export function mediaMode(conv: Conversation): ComposerMode | null {
       sendIcon: 'sparkle',
       placeholder: ti('mode.placeholder'),
       touchPlaceholder: ti('mode.touchPlaceholder'),
-      ready: imageReady.value && !!currentImageModel.value && !promptTooLong(composerText.value),
+      ready: imageReady.value && !!currentImageModel.value && !promptTooLong(composerText.value) && !modeReferencesFor(currentImageModel.value).trouble,
       send: (text) => sendImagePrompt(text),
+      // Images dropped or pasted into the box become reference images
+      takeFiles: (files) => takeImages(files, (images) => void addReferenceFiles(images)),
+      Start: ReferenceButton,
       End: ImageEnd,
       Options: ImageOptions,
       Model: ImageModel
@@ -67,6 +79,8 @@ export function mediaMode(conv: Conversation): ComposerMode | null {
       touchPlaceholder: tv('mode.touchPlaceholder'),
       ready: videoReady.value && !!currentVideoModel.value,
       send: (text) => sendVideoPrompt(text),
+      // An image dropped or pasted into the box becomes the first frame
+      takeFiles: (files) => takeImages(files, (images) => void pickFirstFrame(images[0])),
       Start: VideoStart,
       Options: VideoOptions,
       Model: VideoModel

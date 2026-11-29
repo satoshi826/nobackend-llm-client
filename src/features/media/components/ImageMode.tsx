@@ -1,9 +1,9 @@
 // Image mode's parts of the input box: its options, its model, and what goes beside the text (characters left)
 import { useEffect } from 'preact/hooks';
 import type { ComposerApi } from '../../../components/extensions';
-import { Button, Collapse, Icon, Segmented, Select, TextArea, TextField, cx } from '../../../components/ui';
+import { Button, Collapse, Icon, Segmented, Select, Slider, TextArea, TextField, cx } from '../../../components/ui';
 import { formatNumber, formatUsd } from '../../../lib/i18n';
-import { hasOption, sizeOf, type TagFamily } from '../image/providers/common';
+import { hasOption, referenceMax, referencesUnpriced, sizeOf, type TagFamily } from '../image/providers/common';
 import { imageProviderOf } from '../image/providers/types';
 import { TAG_PRESETS, tagModelLabel } from '../image/presets';
 import {
@@ -12,12 +12,14 @@ import {
   estimateCost,
   generationModels,
   imageDefaults,
+  imageModels,
   imageSettings,
   imageModelsError,
   imageReady,
   imageStyles,
   loadImageModels,
   loadImageStyles,
+  modeReferences,
   modelRef,
   modeParams,
   privacyLabelOf,
@@ -99,15 +101,23 @@ export function ImageOptions() {
   const counts = [1, 2, 3, 4].slice(0, m.maxImages ?? 4);
   const variants = Math.min(d.variants, counts.length);
   const styles = hasOption(m, 'styles') ? imageStyles.value : [];
-  const cost = estimateCost(modeParams(''));
+  const p = modeParams('');
+  const refs = p.references?.length ?? 0;
+  const cost = estimateCost(p);
   const costText = cost !== undefined ? t('cost.estimate', { cost: formatUsd(cost) }) : t('cost.unknown');
-  const summary = [size?.aspect ?? size?.id, tiers.length > 1 && size?.tier, variants > 1 && imageCount(variants), styles.length > 0 && d.style].filter(Boolean).join(' · ');
+  // What the estimate leaves out: the enhancement's fee, what reference images cost (billed by tokens or size)
+  const enhance = !!d.enhancePrompt && hasOption(m, 'enhance');
+  const unpriced = referencesUnpriced(p, m);
+  const more = cost !== undefined && (enhance || unpriced);
+  const summary = [size?.aspect ?? size?.id, tiers.length > 1 && size?.tier, variants > 1 && imageCount(variants), styles.length > 0 && d.style, refs > 0 && ti('bar.refs', { n: formatNumber(refs) })]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <OptionsButton
       label={ti('bar.group')}
       summary={summary}
-      cost={d.enhancePrompt && cost !== undefined ? `${costText}+` : costText}
-      costTitle={d.enhancePrompt && cost !== undefined ? ti('bar.costEnhance', { cost: formatUsd(cost) }) : ti('bar.costTitle')}
+      cost={more ? `${costText}+` : costText}
+      costTitle={[enhance && cost !== undefined ? ti('bar.costEnhance', { cost: formatUsd(cost) }) : ti('bar.costTitle'), unpriced && ti('bar.costRefs')].filter(Boolean).join('\n')}
     >
       {aspects.length > 1 && (
         <OptionRow label={ti('bar.aspect')}>
@@ -145,6 +155,16 @@ export function ImageOptions() {
             ))}
           </Select>
         </OptionRow>
+      )}
+      {p.strength !== undefined && (
+        <div class="py-2.5">
+          <Slider label={ti('bar.strength')} desc={ti('bar.strengthHint')} value={p.strength} min={0} max={1} step={0.05} format={(v) => formatNumber(v, { maximumFractionDigits: 2 })} onChange={(v) => void setImageDefaults({ strength: v })} />
+        </div>
+      )}
+      {p.styleStrength !== undefined && (
+        <div class="py-2.5">
+          <Slider label={ti('bar.styleStrength')} value={p.styleStrength} min={0.1} max={1} step={0.05} format={(v) => formatNumber(v, { maximumFractionDigits: 2 })} onChange={(v) => void setImageDefaults({ styleStrength: v })} />
+        </div>
       )}
       {hasOption(m, 'negativePrompt') && (
         <OptionRow label={ti('bar.negative')} wide>
@@ -199,17 +219,26 @@ export function ImageModel() {
     void loadImageModels();
   }, [ready]);
   const m = currentImageModel.value;
-  const list = generationModels.value;
+  // While reference images are attached, also the models that need one; the list is not cut to those that can use them
+  const refs = modeReferences.value.length;
+  const list = refs ? imageModels.value : generationModels.value;
   const def = defaultImageModel.value;
   const groups = new Map<string, ModelEntry[]>();
+  const base = modeParams('');
   for (const x of list) {
     const p = imageProviderOf(x.providerId);
-    const cost = estimateCost({ ...modeParams(''), providerId: x.providerId, model: x.id, variants: 1, size: undefined });
+    const cost = estimateCost({ ...base, providerId: x.providerId, model: x.id, variants: 1, size: undefined });
+    const max = referenceMax(x);
     const kind = tagModelLabel(x);
     const entry: ModelEntry = {
       ref: modelRef(x),
       name: x.name,
-      sub: cost !== undefined ? ti('model.perImage', { cost: formatUsd(cost) }) : t('cost.unknown'),
+      sub: [
+        cost !== undefined ? ti('model.perImage', { cost: formatUsd(cost) }) : t('cost.unknown'),
+        refs > 0 && (!max ? ti('model.noRefs') : refs > max && ti('model.fewerRefs', { n: formatNumber(max) }))
+      ]
+        .filter(Boolean)
+        .join(' · '),
       relayed: x.privacy === 'anonymized',
       isDefault: !!def && modelRef(def) === modelRef(x),
       badge: kind ? { label: kind, title: ti('model.tagsTitle') } : undefined
@@ -238,7 +267,7 @@ export function ImageModel() {
 /** Above the text while image mode cannot send */
 export function ImageNotice() {
   if (!imageReady.value) return <ModeNotice text={ti('bar.needKey')} action="key" />;
-  if (!generationModels.value.length && imageModelsError.value) return <ModeNotice tone="danger" text={t('model.failed', { error: imageModelsError.value })} action={() => void loadImageModels(true)} />;
+  if (!generationModels.value.length && imageModelsError.value) return <ModeNotice tone="danger" text={t('model.failed', { error: imageModelsError.value })} action={{ label: t('model.retry'), icon: 'refresh', run: () => void loadImageModels(true) }} />;
   return null;
 }
 

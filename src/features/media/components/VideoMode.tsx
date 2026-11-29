@@ -110,7 +110,7 @@ export function VideoModel() {
 /** Above the text while video mode cannot send */
 export function VideoNotice() {
   if (!videoReady.value) return <ModeNotice text={tv('bar.needKey')} action="key" />;
-  if (!videoModels.value.length && videoModelsError.value) return <ModeNotice tone="danger" text={t('model.failed', { error: videoModelsError.value })} action={() => void loadVideoModels(true)} />;
+  if (!videoModels.value.length && videoModelsError.value) return <ModeNotice tone="danger" text={t('model.failed', { error: videoModelsError.value })} action={{ label: t('model.retry'), icon: 'refresh', run: () => void loadVideoModels(true) }} />;
   if (videoModels.value.length && !offeredModels.value.length) return <ModeNotice text={firstFrame.value ? tv('bar.noFrameModels') : tv('bar.noModels')} />;
   return null;
 }

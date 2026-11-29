@@ -184,8 +184,11 @@ export function ModelButton({
   );
 }
 
-/** Above the text while the mode cannot send: no provider has a key, or no model list could be loaded */
-export function ModeNotice({ text, tone = 'warn', action }: { text: string; tone?: 'warn' | 'danger'; action?: 'key' | (() => void) }) {
+/**
+ * Above the text while the mode cannot send (no provider has a key, no model list could be loaded, the model cannot
+ * use what is attached), with what can be done about it: set a key, or the action given
+ */
+export function ModeNotice({ text, tone = 'warn', action }: { text: string; tone?: 'warn' | 'danger'; action?: 'key' | { label: string; icon: IconName; run(): void } }) {
   return (
     <div class={cx('flex flex-wrap items-center gap-2 px-3 pt-2.5 text-xs', tone === 'warn' ? 'text-warn' : 'text-danger')} role="status">
       <span class="min-w-0 flex-1">{text}</span>
@@ -196,9 +199,9 @@ export function ModeNotice({ text, tone = 'warn', action }: { text: string; tone
         </Button>
       ) : (
         action && (
-          <Button class="text-xs" variant="outline" onClick={action}>
-            <Icon name="refresh" class="size-3.5" />
-            {t('model.retry')}
+          <Button class="text-xs" variant="outline" onClick={action.run}>
+            <Icon name={action.icon} class="size-3.5" />
+            {action.label}
           </Button>
         )
       )}

@@ -87,8 +87,8 @@ API キーを読む・保存する・表示する・送るのは、キー金庫�
 | ページ | スクリプト | 通信先（`connect-src`） | そのほか |
 |---|---|---|---|
 | アプリ | `'self'` のみ、インライン不可 | `'self'` と、キーなしで呼ぶ接続先 | `img-src 'self' data: blob:`、`media-src blob:`、`form-action 'none'`、`frame-ancestors 'none'`、`webrtc 'block'`、Trusted Types |
-| キー金庫 | `'self'` のみ | キーを使う接続先と Tavily | `frame-ancestors` はアプリだけ、ポリシーなしの Trusted Types |
-| 取得用ページ | `'self'` のみ | `https:` | `frame-ancestors` はアプリだけ、ポリシーなしの Trusted Types |
+| キー金庫 | `'self'` のみ | キーを使う接続先と Tavily | `frame-ancestors` はアプリだけ、`webrtc 'block'`、ポリシーなしの Trusted Types |
+| 取得用ページ | `'self'` のみ | `https:` | `frame-ancestors` はアプリだけ、`webrtc 'block'`、ポリシーなしの Trusted Types |
 | サンドボックス | インラインと `eval` を許可 | `'none'` | `frame-src 'none'`、`form-action 'none'`、`webrtc 'block'` |
 | PDF 用 Worker | 何も読み込まない（`default-src 'none'`） | `'none'` | `eval` と WebAssembly は不可、ポリシーなしの Trusted Types |
 

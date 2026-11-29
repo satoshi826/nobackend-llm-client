@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fetchableUrl, nameFor, pageApiOn, pagesReachWeb, parseFailure } from './protocol';
-import { appCsp, appHeadersFile, appPagePolicies, cspMetaTag, fetchCsp, sandboxCsp } from '../../../csp.config';
+import { appCsp, appHeadersFile, appPagePolicies, cspMetaTag, fetchCsp, sandboxCsp, vaultCsp } from '../../../csp.config';
 
 describe('fetch page', () => {
   it('takes pages\' requests only in a build with the experimental flag and a relay', () => {
@@ -36,8 +36,8 @@ describe('fetch page', () => {
     expect(nameFor(new URL('https://img.example/abc'), null, 'image/png')).toBe('abc.png');
     expect(nameFor(new URL('https://img.example/'), null, 'image/jpeg')).toBe('img.example.jpg');
   });
-  it('blocks peer connections in the app, as in the sandbox', () => {
-    expect(appCsp({})).toContain("webrtc 'block'");
+  it('blocks peer connections in every page', () => {
+    for (const p of [appCsp({}), vaultCsp({}, ["'self'"]), fetchCsp(["'self'"]), sandboxCsp()]) expect(p).toContain("webrtc 'block'");
   });
   it('is the only document that may reach any https address', () => {
     expect(fetchCsp(["'self'"])).toContain('connect-src https:');
@@ -65,7 +65,6 @@ describe('fetch page', () => {
     expect(p).toContain("form-action 'none'");
     expect(p).toContain('img-src data: blob:');
     expect(p).not.toMatch(/https?:|\*/);
-    expect(p).toContain("webrtc 'block'");
     expect(appHeadersFile({})).toMatch(/\/sandbox\/\*\n[^/]*X-DNS-Prefetch-Control: off/);
     // the app may frame it ('self') even with the vault and fetch page elsewhere
     expect(appCsp({}, 'https://v.example', 'https://f.example')).toContain("frame-src 'self'");

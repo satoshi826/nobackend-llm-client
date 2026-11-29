@@ -103,6 +103,7 @@ export function fetchCsp(appOrigins: string[]): string {
     "form-action 'none'",
     `frame-ancestors ${appOrigins.join(' ')}`,
     "object-src 'none'",
+    "webrtc 'block'",
     "require-trusted-types-for 'script'",
     "trusted-types 'none'"
   ].join('; ');
@@ -120,6 +121,7 @@ export function vaultCsp(env: Env, appOrigins: string[]): string {
     "form-action 'none'",
     `frame-ancestors ${appOrigins.join(' ')}`,
     "object-src 'none'",
+    "webrtc 'block'",
     "require-trusted-types-for 'script'",
     "trusted-types 'none'"
   ].join('; ');

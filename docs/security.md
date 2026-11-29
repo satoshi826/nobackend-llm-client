@@ -87,8 +87,8 @@ Every document gets a strict Content Security Policy, built in one place (`csp.c
 | Page | Scripts | Network (`connect-src`) | Other |
 |---|---|---|---|
 | App | `'self'` only, no inline | `'self'` and the providers it calls without a key | `img-src 'self' data: blob:`, `media-src blob:`, `form-action 'none'`, `frame-ancestors 'none'`, `webrtc 'block'`, Trusted Types |
-| Key vault | `'self'` only | providers that take a key, and Tavily | `frame-ancestors`: the app; Trusted Types with no policy |
-| Fetch page | `'self'` only | `https:` | `frame-ancestors`: the app; Trusted Types with no policy |
+| Key vault | `'self'` only | providers that take a key, and Tavily | `frame-ancestors`: the app; `webrtc 'block'`; Trusted Types with no policy |
+| Fetch page | `'self'` only | `https:` | `frame-ancestors`: the app; `webrtc 'block'`; Trusted Types with no policy |
 | Sandbox | inline and `eval` allowed | `'none'` | `frame-src 'none'`, `form-action 'none'`, `webrtc 'block'` |
 | PDF worker | none loaded (`default-src 'none'`) | `'none'` | no `eval` or WebAssembly; Trusted Types with no policy |
 

@@ -18,6 +18,8 @@ export interface FlowContext {
   deploy(): void;
   /** Runs the accessibility checks on what the page shows now (a11y.ts) */
   a11y(screen: string): Promise<void>;
+  /** Goes through what the page shows now with Tab and Shift+Tab, and checks that what takes the focus is in view (focus.ts) */
+  focus(screen: string): Promise<void>;
   /** Saves a screenshot of what the page shows now, at its width and (unless phone is false) at a phone's, for a person to look at */
   shot(name: string, o?: { phone?: boolean }): Promise<void>;
 }
@@ -473,6 +475,37 @@ const settings: Flow = {
       await icon.waitFor();
       if (!(await icon.boundingBox())?.width) throw new Error(`The delete button in "${frame}" shows no trash icon`);
     }
+  }
+};
+
+const keyboard: Flow = {
+  name: 'keyboard',
+  label: 'Tab and Shift+Tab through a conversation, the model picker, each Settings tab and the Files tab (cards, list, a file), at both sizes: nothing that takes the focus is under a sticky or floating part, or cut off at the edge of its area',
+  async run({ page, url, focus }) {
+    await conversation(page, url, 'First question for the keyboard');
+    await ask(page, 'Second question for the keyboard');
+    await focus('chat');
+    await modelButton(page).click();
+    await focus('model picker');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Settings' }).click();
+    const dialog = page.getByRole('dialog');
+    for (const name of await dialog.getByRole('tab').allInnerTexts()) {
+      await dialog.getByRole('tab', { name, exact: true }).click();
+      await focus(`settings: ${name}`);
+    }
+    await page.keyboard.press('Escape');
+    // More files than a screen holds
+    await page.getByRole('tab', { name: 'Files' }).click();
+    const main = page.getByRole('main');
+    await main.locator('input[type="file"]').setInputFiles(Array.from({ length: 24 }, (_, i) => ({ name: `note-${i}.md`, mimeType: 'text/markdown', buffer: Buffer.from(`# Note ${i}\n\nSome text.`) })));
+    await main.getByText('note-23.md').waitFor();
+    await focus('files: cards');
+    await page.getByRole('tab', { name: 'Show as list' }).click();
+    await focus('files: list');
+    await main.getByText('note-0.md').click();
+    await main.getByRole('heading', { name: 'Note 0' }).waitFor();
+    await focus('files: a file');
   }
 };
 
@@ -1657,4 +1690,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, imageReferences, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];
+export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, keyboard, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, imageReferences, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];

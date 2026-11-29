@@ -1,7 +1,8 @@
 // End-to-end tests on the production build: builds the app against the mock providers, serves it with the real
 // security headers (CSP, Trusted Types), and runs each flow in a fresh browser with no CSP violation, console error,
 // uncaught error or request to another origin than the app's and the mock's allowed in any of its pages (the app, the
-// key vault, the fetch page, the sandbox) and workers, and accessibility checks on the screens they reach (a11y.ts).
+// key vault, the fetch page, the sandbox) and workers, and accessibility checks (a11y.ts) and keyboard focus checks
+// (focus.ts) on the screens they reach.
 //
 //   npm run e2e                       every flow
 //   npm run e2e -- --flows chat,lock  some of them
@@ -17,6 +18,7 @@ import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
 import { check, describe, failing, report, type Finding } from './a11y.ts';
+import { checkFocus } from './focus.ts';
 import { FLOWS } from './flows.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
@@ -191,6 +193,9 @@ async function main() {
         findings.push(...found);
         for (const f of found.filter(failing)) problems.add(`accessibility: ${describe(f)}`);
       };
+      const focus = async (screen: string) => {
+        for (const p of await checkFocus(page, screen)) problems.add(`focus hidden: ${p}`);
+      };
       let shots = 0;
       const shot = async (name: string, { phone = true } = {}) => {
         const n = String(++shots).padStart(2, '0');
@@ -208,7 +213,7 @@ async function main() {
         await still(page);
       };
       try {
-        await flow.run({ page, url, newContext: open, tmp: TMP, deploy, a11y, shot });
+        await flow.run({ page, url, newContext: open, tmp: TMP, deploy, a11y, focus, shot });
         // Off any tooltip
         await page.mouse.move(0, 0);
         await page.screenshot({ path: join(screens, `${flow.name}.png`), animations: 'disabled' });

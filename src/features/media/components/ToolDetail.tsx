@@ -7,7 +7,7 @@ import { formatUsd } from '../../../lib/i18n';
 import { useEffect, useState } from 'preact/hooks';
 import type { ImageReference } from '../../../lib/db/schema';
 import { currentImageModel, estimateCost, imageModelFor, privacyLabelOf, toolParams, toolReferenceIds } from '../image/state';
-import { referenceMax, referenceRole } from '../image/providers/common';
+import { referenceMax, referenceRole, referencesUnpriced } from '../image/providers/common';
 import { RequestReferences } from './References';
 import { imageProviderOf } from '../image/providers/types';
 import { sentPrompt } from '../image/presets';
@@ -75,7 +75,8 @@ function ToolRequestDetails({ p, ran }: { p: ToolPart; ran?: ToolRequest & { mod
       resolution: params.resolution,
       size: params.size,
       references: planned,
-      costUsd: estimateCost({ ...params, references: planned }),
+      // Unknown when what the references add is (billed by tokens or by size, or not listed)
+      costUsd: referencesUnpriced({ ...params, references: planned }, m) ? undefined : estimateCost({ ...params, references: planned }),
       costEstimated: true
     };
   }

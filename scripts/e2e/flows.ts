@@ -1366,7 +1366,7 @@ const video: Flow = {
 const imageReferences: Flow = {
   name: 'imageReferences',
   label:
-    'image mode: a reference image from the device and one pasted → a model that cannot use them keeps them faded, says why and cannot generate → the list offers the edit model, whose price adds the second → the request sends both, the message shows them, regenerating sends them again → a style model labels them as styles with a strength → taken off, the edit model asks for one → "Use as reference" in the viewer turns image mode on with the image → generate_image, called by a chat model on a photo attached to the chat, shows it on its card and sends it',
+    'image mode: a reference image from the device and one pasted → a model that cannot use them keeps them faded, says why and cannot generate → the list offers the edit model, whose price adds the second → the request sends both, the message shows them, the image made is attached for the next edit, regenerating sends them again → a style model labels them as styles with a strength → taken off, the edit model asks for one → "Use as reference" in the viewer turns image mode on with the image → generate_image, called by a chat model on a photo attached to the chat, shows it on its card and sends it',
   async run({ page, url, a11y, shot }) {
     const sent: number[] = [];
     page.on('request', (r) => {
@@ -1409,11 +1409,14 @@ const imageReferences: Flow = {
     // The message keeps them; regenerating sends them again
     const request = page.locator('[data-message-id]').filter({ hasText: 'Put the chair in the room' }).first();
     await request.getByRole('button', { name: 'Ref 2' }).waitFor();
+    // The edit model needs an image: the one it made is attached, so the next prompt edits it
+    await page.getByRole('button', { name: 'Reference images: 1' }).waitFor();
     await a11y('a request made from references');
     await shot('a request made from references');
     await page.getByRole('button', { name: 'Regenerate' }).last().click();
     await until('the second request with both images', () => sent[1] === 2, 20_000);
     await settled(page);
+    await page.getByRole('list', { name: 'Reference images' }).getByRole('button', { name: /^Remove / }).click();
     // A style model: both used as styles, with their strength
     await page.getByRole('button', { name: 'Reference images', exact: true }).click();
     const again = page.waitForEvent('filechooser');

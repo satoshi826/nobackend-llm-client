@@ -148,7 +148,11 @@ describe('reference images a model takes in, read from its list', () => {
   it('NanoGPT: image_to_image with its count, style-reference models, those that need an image, and prices with references', () => {
     const m = byId(lists.nanogpt.map((r) => mapNanoImageModel(r)));
     expect(m.get('nano-banana-2')?.references).toEqual({ content: { max: 14 } });
+    // No price with references in the list: what they add is unknown, not nothing
+    expect(m.get('nano-banana-2')?.pricing).toEqual({ referencesUnpriced: true });
+    expect(m.get('qwen-image-2.1/edit')?.pricing).toEqual({ referencesUnpriced: true });
     expect(m.get('flux-2-flex')?.references).toBeUndefined();
+    expect(m.get('flux-2-flex')?.pricing).toEqual({});
     expect(m.get('recraft-ai/recraft-v4-style/text-to-image')?.references).toEqual({ style: { max: 10 } });
     expect(m.get('flux-2-flex-image-to-image')).toMatchObject({ references: { content: { max: 1, required: true } }, pricing: { withReferences: 0.12 } });
     expect(m.get('qwen-image-2.1/edit')?.references).toEqual({ content: { max: 10, required: true } });

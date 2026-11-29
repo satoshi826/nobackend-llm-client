@@ -58,10 +58,14 @@ function nanoReferences(raw: any): ReferenceCapability {
   return { content: { max, ...(required ? { required: true as const } : {}), ...('strength' in sp ? { strength: true as const } : {}) } };
 }
 
-/** What images put in cost: a price per image made with them, and a price for each beyond those included */
+/**
+ * What images put in cost: a price per image made with them, and a price for each beyond those included; unknown
+ * when the list gives neither (a size's price may not be the price with images)
+ */
 function nanoReferencePricing(p: any): ImageModelInfo['pricing'] {
   const withRefs = num(p.per_image_with_references);
   const extra = num(p.extra_reference_image_per_output);
+  if (withRefs === undefined && extra === undefined) return { referencesUnpriced: true };
   return { ...(withRefs !== undefined ? { withReferences: withRefs } : {}), ...(extra !== undefined ? { perReference: { usd: extra, included: num(p.included_reference_images) ?? 0 } } : {}) };
 }
 
@@ -75,6 +79,7 @@ export function mapNanoImageModel(raw: any, providerId = 'nanogpt'): ImageModelI
   // Ids do not always match the model (animagine-xl-31 is "Crystal Clear XL"), so the style comes from the name
   const name = typeof raw.name === 'string' ? raw.name : id;
   const limit = num(raw?.supported_parameters?.max_prompt_characters);
+  const takesImages = !!raw?.capabilities?.image_to_image;
   return {
     providerId,
     id,
@@ -86,8 +91,8 @@ export function mapNanoImageModel(raw: any, providerId = 'nanogpt'): ImageModelI
     // The provider's own size names (e.g. square_hd, landscape_16_9, 2048x2048), each with its price
     constraints: { sizes: names.map((n) => ({ id: n, price: num(prices[n]) })), defaultSize: names[0] },
     maxImages: num(raw?.supported_parameters?.max_images),
-    pricing: nanoReferencePricing(raw?.pricing ?? {}),
-    ...(raw?.capabilities?.image_to_image ? { references: nanoReferences(raw) } : {}),
+    pricing: takesImages ? nanoReferencePricing(raw?.pricing ?? {}) : {},
+    ...(takesImages ? { references: nanoReferences(raw) } : {}),
     // A seed where the model lists one (negative_prompt is listed too, but the API reference does not document it)
     options: { seed: !!raw?.supported_parameters?.seed, negativePrompt: false, styles: false, enhance: false }
   };

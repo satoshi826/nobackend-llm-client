@@ -380,10 +380,15 @@ export async function sendImagePrompt(prompt: string) {
   const conv = await persistDraft(prompt);
   // Like attachments, they go with the message they were sent with
   modeReferences.value = [];
-  await addUserRequest(conv, p, prompt.trim());
+  const answer = await addUserRequest(conv, p, prompt.trim());
+  // A model that needs an image goes on from the one it made, so the next prompt edits that (unless the user has
+  // attached others, changed to a model that needs none, or left the chat meanwhile)
+  const made = answer?.status === 'done' ? answer.parts.find((x) => x.type === 'file') : undefined;
+  if (made && currentId.peek() === conv.id && !modeReferences.peek().length && currentImageModel.peek()?.references?.content?.required) addReferences([{ fileId: made.fileId, name: made.name }]);
 }
 
-async function addUserRequest(conv: Conversation, p: ImageParams, text: string) {
+/** Add a request and run it; its answer as it ended */
+async function addUserRequest(conv: Conversation, p: ImageParams, text: string): Promise<MessageRecord | undefined> {
   const user: MessageRecord = {
     id: repo.newId(),
     conversationId: conv.id,
@@ -395,7 +400,7 @@ async function addUserRequest(conv: Conversation, p: ImageParams, text: string) 
     imageRequest: p
   };
   await saveMessage(user);
-  await runImageJob(conv.id, user.id);
+  return runImageJob(conv.id, user.id);
 }
 
 /** Upscale an image or remove its background. from: the provider that made it (see editProviderFor) */
@@ -518,7 +523,8 @@ function recordImageUsage(conv: Conversation, p: ImageParams, count: number, rep
   return est;
 }
 
-export async function runImageJob(convId: string, userMsgId: string, override: Partial<ImageParams> = {}) {
+/** Run the image job of a request; its answer as it ended (undefined when it could not start) */
+export async function runImageJob(convId: string, userMsgId: string, override: Partial<ImageParams> = {}): Promise<MessageRecord | undefined> {
   const conv = conversations.value.find((c) => c.id === convId);
   const user = messages.value.find((m) => m.id === userMsgId);
   if (!conv || !user?.imageRequest || !ensureImageKey()) return;
@@ -565,6 +571,7 @@ export async function runImageJob(convId: string, userMsgId: string, override: P
   }
   await saveMessage(final);
   await updateConversation({ updatedAt: Date.now() }, conv.id);
+  return final;
 }
 
 // Regenerating / editing an image request runs the image job again (with a new seed). Upscaling and background
@@ -572,7 +579,9 @@ export async function runImageJob(convId: string, userMsgId: string, override: P
 registerUserRequestHandler({
   id: 'images',
   matches: (m) => !!m.imageRequest,
-  run: (convId, userMsgId) => runImageJob(convId, userMsgId, { seed: undefined }),
+  run: async (convId, userMsgId) => {
+    await runImageJob(convId, userMsgId, { seed: undefined });
+  },
   ready: (m) => !!m.imageRequest && imageProviderReady(m.imageRequest.providerId),
   edit: (orig, text) => (orig.imageRequest?.op === 'generate' ? { imageRequest: { ...orig.imageRequest, prompt: text } } : undefined)
 });

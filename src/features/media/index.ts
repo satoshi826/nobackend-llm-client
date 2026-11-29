@@ -51,7 +51,7 @@ registerToolView({
   label: () => ti('tool.label'),
   icon: 'image',
   editableField: { key: 'prompt', label: () => ti('tool.promptField') },
-  approvalNote: () => imageToolNote(),
+  approvalNote: imageToolNote,
   doneStatus: (p) => imageCount((p.uiDetails as { fileIds?: string[] } | undefined)?.fileIds?.length ?? 0),
   Detail: ImageToolDetail
 });

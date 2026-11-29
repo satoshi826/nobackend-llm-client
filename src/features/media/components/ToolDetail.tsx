@@ -14,11 +14,15 @@ import { sentPrompt } from '../image/presets';
 import type { ImageToolDetails, ImageToolRequest } from '../image/tool';
 import { t } from '../image/messages';
 
-/** Approval card note for generate_image: model, who sees the prompt, and the estimated price */
-export function imageToolNote(): string {
+/** Approval card note for generate_image: model, who sees the prompt, and the estimated price with the images it names */
+export function imageToolNote(p: ToolPart): string {
   const m = currentImageModel.value;
   if (!m) return t('tool.noteNoModel');
-  const cost = estimateCost(toolParams(currentConv.value, {}));
+  const role = referenceRole(m) ?? 'content';
+  const refs = ((p.input ?? {}) as { reference_images?: string[] }).reference_images?.map((fileId): ImageReference => ({ fileId, role })) ?? [];
+  const req = { ...toolParams(currentConv.value, {}), ...(refs.length ? { references: refs } : {}) };
+  // Unknown when what the references add is
+  const cost = referencesUnpriced(req, m) ? undefined : estimateCost(req);
   const params = { model: m.name, privacy: privacyLabelOf(m).label || (imageProviderOf(m.providerId)?.label ?? '') };
   return cost !== undefined ? t('tool.noteCost', { ...params, cost: formatUsd(cost) }) : t('tool.noteCostUnknown', params);
 }

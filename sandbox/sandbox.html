@@ -352,7 +352,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, compile, (kind, te
             // An image fetched through the app instead: told only if that fails
             if (proxied.has(raw)) return;
             const ref = named(raw);
-            note('resource', 'Did not load: ' + ref + (/^(https?:)?\/\//i.test(ref) ? ' (the sandbox has no network)' : /^(data|blob):/i.test(ref) ? '' : ' (no such file in the site)'));
+            note('resource', 'Did not load: ' + ref + (/^(https?:)?\/\//i.test(ref) ? ' (the sandbox has no network: save it with fetch_file and use a relative path)' : /^(data|blob):/i.test(ref) ? '' : ' (no such file in the site)'));
           };
           addEventListener('pagehide', sendStorage);
           // What the CSP blocks: a file (a script, a stylesheet's image or font) is told as one that did not load

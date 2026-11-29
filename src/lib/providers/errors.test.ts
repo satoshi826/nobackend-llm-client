@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ProviderErrorKind } from './types';
-import { classifyError, detailOf, errorFromFetchFailure, errorFromResponse, failureOf, isAbort, ProviderFailure } from './errors';
+import { classifyError, detailOf, errorFromFetchFailure, errorFromResponse, failureOf, isAbort, ProviderFailure, providerToolError } from './errors';
+import { inEnglish } from '../i18n';
 import { t as tp } from './messages';
 
 type Case = [label: string, status: number | undefined, body: unknown, kind: ProviderErrorKind, retryAfter?: string];
@@ -254,5 +255,19 @@ describe('errorFromFetchFailure and failureOf', () => {
     expect(failureOf(new ProviderFailure({ kind: 'network-or-cors', message: 'vault words' }), 'hint')).toMatchObject({ kind: 'network-or-cors', message: tp('error.network'), hint: 'hint' });
     const mismatch = { kind: 'host-mismatch' as const, message: 'not this host' };
     expect(failureOf(new ProviderFailure(mismatch), 'hint')).toEqual(mismatch);
+  });
+});
+
+describe("a provider's error from a tool", () => {
+  it('stays as it is on the card, and is read by the model in English with the provider\'s words', () => {
+    const e = classifyError(429, { error: { message: 'Slow down: 5 per minute', code: 'rate_limit_exceeded' } }, '12');
+    const err = providerToolError(e);
+    expect(err.message).toBe(e.message);
+    expect(err.message).toBe(tp('error.rateLimitAfter', { seconds: 12 }));
+    expect(err.english).toBe(`${inEnglish(() => tp('error.rateLimitAfter', { seconds: 12 }))} The provider said: Slow down: 5 per minute`);
+    // A message of the app's own (an image provider's) keeps its card text; the model reads what its kind says
+    const own = providerToolError({ kind: 'content-policy', message: '独自の文' });
+    expect(own.message).toBe('独自の文');
+    expect(own.english).toBe(inEnglish(() => tp('error.policy')));
   });
 });

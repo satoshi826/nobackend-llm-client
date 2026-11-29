@@ -3,6 +3,7 @@
 // the page can at worst bend the answer, never call a tool.
 import type { AuthRef, ChatMessage, ProviderConfig, ProviderPreset, Transport, Usage } from '../providers/types';
 import { getAdapter } from '../providers/registry';
+import { ProviderFailure } from '../providers/errors';
 import { TranslatedError } from '../i18n';
 import { t } from './messages';
 
@@ -60,7 +61,7 @@ export async function completeText(messages: ChatMessage[], o: ExtractOptions): 
     if (ev.type === 'text-delta') out += ev.delta;
     else if (ev.type === 'usage') o.onUsage?.(ev.usage, ev.costUsd);
     else if (ev.type === 'done') cut = ev.reason === 'length';
-    else if (ev.type === 'error') throw new Error(ev.error.message);
+    else if (ev.type === 'error') throw new ProviderFailure(ev.error);
   }
   if (cut) throw new TranslatedError(() => t('side.cut'));
   return out.trim();

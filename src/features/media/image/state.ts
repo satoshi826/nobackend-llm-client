@@ -7,6 +7,7 @@ import type { Conversation, ImageParams, ImageResult, MessageError, MessageRecor
 import { readBytes } from '../../../lib/db/files';
 import { providerConfigOf } from '../../../lib/keys/accounts';
 import { plainTransport } from '../../../lib/providers/transport';
+import { providerToolError } from '../../../lib/providers/errors';
 import { vaultTransport as transport } from '../../../lib/vault/client';
 import { authFor } from '../../../state/keys';
 import { accountInUse } from '../../../state/models';
@@ -502,12 +503,16 @@ export function toolParams(conv: Conversation | undefined, input: Partial<ImageT
 async function runImageTool(conv: Conversation, messageId: string, input: ImageToolInput, signal: AbortSignal) {
   if (!imageModels.value.length) await loadImageModels();
   const p = toolParams(conv, input);
-  // The app's own errors are read by the chat model in English (TranslatedError)
+  // The app's own errors and the provider's are read by the chat model in English (TranslatedError)
   if (!p.model) throw new TranslatedError(() => t('err.modelsFailed'));
   const tooLong = promptTooLong(p);
   if (tooLong) throw tooLong;
   const model = imageModelOf(p.providerId, p.model);
-  const r = await providerFor(p.providerId).generate({ ...p, prompt: sentPrompt(p) }, model, callContext(p.providerId, signal));
+  const r = await providerFor(p.providerId)
+    .generate({ ...p, prompt: sentPrompt(p) }, model, callContext(p.providerId, signal))
+    .catch((e: unknown) => {
+      throw e instanceof ImageApiError ? providerToolError(e.error) : e;
+    });
   if (!r.images.length) throw new TranslatedError(() => (r.violations ? t('err.policy') : t('err.noImage')));
   // As the chat is now: a file written earlier in this answer may have made its working folder
   const now = conversations.value.find((c) => c.id === conv.id) ?? conv;

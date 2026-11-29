@@ -4,6 +4,7 @@ import * as repo from '../../lib/db/repo';
 import type { Conversation, MessageRecord } from '../../lib/db/schema';
 import { getPreset } from '../../lib/providers/registry';
 import { extractFromPage } from '../../lib/chat/extract';
+import { ProviderFailure, providerToolError } from '../../lib/providers/errors';
 import type { ToolResult } from '../../lib/tools/types';
 import { vaultTransport as transport } from '../../lib/vault/client';
 import { authFor, keyReady, keyStatus } from '../../state/keys';
@@ -89,6 +90,8 @@ function pageReader(conv: Conversation, history: MessageRecord[]) {
       providerOptions: providerOptionsFor(cfg.id, 'summary'),
       signal,
       onUsage: (usage, costUsd) => recordUsage({ id: repo.newId(), conversationId: conv.id, providerId: cfg.id, model: ref.modelId, kind: 'summary', usage, costUsd, temporary: conv.temporary })
+    }).catch((e: unknown) => {
+      throw e instanceof ProviderFailure ? providerToolError(e.error) : e;
     });
     const reader = modelOf(cfg.id, ref.modelId)?.name ?? ref.modelId;
     return {

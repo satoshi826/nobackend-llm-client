@@ -1,5 +1,6 @@
 import type { ProviderError, ProviderErrorKind } from './types';
 import { t as tp } from './messages';
+import { inEnglish, TranslatedError } from '../i18n';
 
 export class ProviderFailure extends Error {
   constructor(public readonly error: ProviderError) {
@@ -88,9 +89,20 @@ export function classifyError(status: number | undefined, body: any, retryAfter?
   return { kind, status: httpStatus, message: messageOf(kind, retryAfterMs), ...(retryAfterMs !== undefined ? { retryAfterMs } : {}), detail: detailOf(said) };
 }
 
+/**
+ * A provider's error as a tool's (web_search, generate_image, a page reader's call): its card shows it as it is, the
+ * model reads its kind's text in English with the provider's own words
+ */
+export function providerToolError(e: ProviderError): TranslatedError {
+  const said = inEnglish(() => messageOf(e.kind, e.retryAfterMs));
+  return new TranslatedError(() => e.message, e.detail ? `${said} The provider said: ${e.detail}` : said);
+}
+
 /** The text of each kind: what happened, then what to do */
 function messageOf(kind: ProviderErrorKind, retryAfterMs?: number): string {
   switch (kind) {
+    case 'aborted':
+      return tp('stream.stopped');
     case 'auth':
       return tp('error.auth');
     case 'insufficient-balance':

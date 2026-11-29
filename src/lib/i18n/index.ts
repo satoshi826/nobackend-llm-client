@@ -79,13 +79,14 @@ export function inEnglish<T>(fn: () => T): T {
 
 /**
  * An error both the user and a model read (a tool's): its message is in the UI language, `english` is the same text
- * in English, for the model. `text` makes the message, and is called once in each language
+ * in English, for the model. `text` makes the message, and is called once in each language unless `english` is given
+ * (an error whose message was made before, with what it says in English)
  */
 export class TranslatedError extends Error {
   readonly english: string;
-  constructor(text: () => string) {
+  constructor(text: () => string, english = inEnglish(text)) {
     super(text());
-    this.english = inEnglish(text);
+    this.english = english;
   }
 }
 

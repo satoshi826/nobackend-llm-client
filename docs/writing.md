@@ -28,7 +28,7 @@ Sentence case, short, verb first on buttons ("Export backup"), no "please", no e
 
 ## Simplified Chinese
 
-Natural mainland UI wording, full-width punctuation, no space between Chinese and Latin text except around product names when it reads better.
+Natural mainland UI wording, full-width punctuation, and a half-width space between Chinese and Latin letters or digits, as in Japanese (API 密钥, 3 条).
 
 ## Glossary
 

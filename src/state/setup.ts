@@ -41,8 +41,9 @@ export const shownSetup = computed(() => {
 });
 
 /**
- * Before a message is sent: when the chat cannot send yet (no provider or key), show what is missing and return true
- * (the message is not sent). The passphrase offer never holds a message back
+ * Before a message is sent (a new one, an edited one, or a question asked again for another answer): when the chat
+ * cannot send yet (no provider or key), show what is missing and return true (nothing is sent). The passphrase offer
+ * never holds a message back
  */
 export function needsSetup(): boolean {
   const s = chatSetup.value;

@@ -22,6 +22,7 @@ import { recordingTransport } from './sent-requests';
 import { providerOptionsFor, recordUsage } from './request-helpers';
 import { waitForApproval } from './approvals';
 import { cancelSuggestions, suggestReplies } from './suggestions';
+import { needsSetup } from './setup';
 import { compactConversation, contextUsage } from './compaction';
 import { t } from './messages';
 import { saveReplyImage } from './media';
@@ -210,7 +211,7 @@ export async function regenerate(assistantId: string) {
   // Requests a feature answers itself (e.g. images) go back to that feature
   const handler = requestHandlerFor(messages.value.find((x) => x.id === m.parentId));
   if (handler) return handler.run(currentId.value, m.parentId);
-  if (!ensureKey(conv.providerId)) return;
+  if (needsSetup() || !ensureKey(conv.providerId)) return;
   await generateReply(currentId.value, m.parentId);
 }
 
@@ -227,7 +228,7 @@ export async function editUserMessage(userId: string, newText: string) {
   const conv = currentConv.value;
   const orig = messages.value.find((x) => x.id === userId);
   const handler = requestHandlerFor(orig);
-  if (!currentId.value || !orig || !newText.trim() || (handler ? !handler.ready(orig) : !ensureKey(conv.providerId))) return;
+  if (!currentId.value || !orig || !newText.trim() || (handler ? !handler.ready(orig) : needsSetup() || !ensureKey(conv.providerId))) return;
   const user: MessageRecord = {
     ...orig,
     id: repo.newId(),

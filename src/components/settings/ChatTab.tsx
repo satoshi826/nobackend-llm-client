@@ -31,6 +31,19 @@ export function ChatTab() {
             />
           }
         />
+        <Row
+          label={t('chat.toolSteps')}
+          hint={t('chat.toolStepsHint')}
+          control={
+            <Select aria-label={t('chat.toolSteps')} value={String(s.maxToolSteps)} onChange={(e) => saveSettings({ maxToolSteps: Number((e.target as HTMLSelectElement).value) })}>
+              {[10, 25, 50, 100].map((n) => (
+                <option key={n} value={n}>
+                  {t('chat.toolStepsOption', { n: formatNumber(n) })}
+                </option>
+              ))}
+            </Select>
+          }
+        />
       </Group>
 
       <Group title={t('chat.suggestions')} footer={t('chat.suggestionsNote')}>

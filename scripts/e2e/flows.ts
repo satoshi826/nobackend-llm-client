@@ -568,6 +568,39 @@ const vision: Flow = {
   }
 };
 
+const stepLimit: Flow = {
+  name: 'step-limit',
+  label: 'with the tool use limit set to 10 in Settings → Chat, an answer that uses tools 12 times stops at 10 and says so → Continue goes on with the same answer, followed to its end, which has its text and the usage of every step',
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('dialog').getByRole('tab', { name: 'Chat', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Tool uses per answer' }).selectOption('10');
+    await shot('tool use limit in settings');
+    await page.keyboard.press('Escape');
+    // The mock calls write_file 12 times (each step reports 200 / 20 tokens), then answers
+    await send(page, 'ツールを何度も使って');
+    await settled(page);
+    const reply = page.locator('[data-message-id]').last();
+    await reply.getByText('Stopped after using tools 10 times.').waitFor();
+    await reply.getByText('2,000 / 200 tokens').waitFor();
+    await a11y('stopped at the tool use limit');
+    await shot('stopped at the limit');
+    await reply.getByRole('button', { name: 'Continue' }).click();
+    await reply.getByText('ツールを 12 回使い終えました。').waitFor();
+    await settled(page);
+    await reply.getByText('2,400 / 240 tokens').waitFor();
+    // The list followed the answer as it went on
+    await until('the list to show the end of the answer', () => page.locator('.chat-scroll').evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight < 2));
+    if (await reply.getByText('Stopped after using tools').count()) throw new Error('The note stayed after the answer went on to its end');
+    if ((await page.locator('[data-message-id]').count()) !== 2) throw new Error('Continue made another message instead of going on with the answer');
+    const files = new Set((await reply.innerText()).match(/step-\d+\.txt/g));
+    if (files.size !== 12) throw new Error(`The answer shows ${files.size} files written, not 12`);
+    await shot('went on to the end');
+  }
+};
+
 /** A small zip archive (one stored entry), as bytes */
 function sampleZip(): Buffer {
   const name = Buffer.from('day1.txt');
@@ -1283,4 +1316,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, pdf, binaryFiles, vision, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, sidebar, branches];
+export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, fetchPage, fetchLeak, pdf, binaryFiles, vision, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, sidebar, branches, stepLimit];

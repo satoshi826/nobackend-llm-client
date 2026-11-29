@@ -24,6 +24,8 @@ export interface Settings {
   /** Provider-specific settings (the preset's settings). { [providerId]: { [key]: value } } */
   providerSettings: Record<string, Record<string, boolean>>;
   temperature: number | null;
+  /** Steps an answer takes with tools before it stops for the user to go on (lib/chat/runner.ts maxSteps) */
+  maxToolSteps: number;
   lastBackupAt: number | null;
   /**
    * Connections turned on. A provider is a connection while its key is stored (state/models.ts connections); one that
@@ -76,6 +78,7 @@ export const DEFAULT_SETTINGS: Settings = {
   language: 'auto',
   providerSettings: {},
   temperature: null,
+  maxToolSteps: 25,
   lastBackupAt: null,
   enabledProviders: [],
   resendReasoning: true,

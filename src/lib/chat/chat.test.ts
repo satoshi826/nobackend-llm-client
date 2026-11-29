@@ -442,6 +442,27 @@ describe('tool execution loop', () => {
     expect(tools).toHaveLength(5);
     expect(tools.every((p) => p.state === 'output-available')).toBe(true);
   });
+
+  it('stops at the step limit, and goes on from there on the same message with the usage adding up', async () => {
+    const used = (chunks: unknown[]) => [...chunks, { choices: [], usage: { prompt_tokens: 10, completion_tokens: 2 }, cost: { usd: 0.01 } }];
+    const first = await run([used(toolCall('a')), used(toolCall('b'))], { maxSteps: 2 });
+    expect(first.bodies).toHaveLength(2);
+    expect(first.out.status).toBe('done');
+    expect(first.out.meta).toMatchObject({ finishReason: 'limit', usage: { inputTokens: 20, outputTokens: 4 }, costUsd: 0.02 });
+    const before = structuredClone(first.out.parts);
+
+    const next = await run([used(toolCall('c')), used(answer('できた'))], { maxSteps: 2, draft: structuredClone(first.out) });
+    // The first request sends the steps so far once each, with their results, and asks for the next
+    expect(next.bodies[0].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content)).toEqual(['結果:a', '結果:b']);
+    expect(next.bodies[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content)).toEqual(['結果:a', '結果:b', '結果:c']);
+    expect(next.out.parts.slice(0, before.length)).toEqual(before);
+    expect(next.out.parts.filter((p) => p.type === 'step-start')).toHaveLength(3);
+    expect((next.out.parts.filter((p) => p.type === 'tool') as any[]).map((p) => p.input.q)).toEqual(['a', 'b', 'c']);
+    expect(next.out.parts.at(-1)).toMatchObject({ type: 'text', text: 'できた' });
+    expect(next.out.meta?.finishReason).toBe('stop');
+    expect(next.out.meta).toMatchObject({ usage: { inputTokens: 40, outputTokens: 8 } });
+    expect(next.out.meta?.costUsd).toBeCloseTo(0.04);
+  });
 });
 
 import { makeFetchUrlTool, webSearchTool } from '../../features/web/tools';

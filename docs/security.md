@@ -170,7 +170,7 @@ Each tool is *ask*, *allow* or *deny* in Settings; a tool set to *deny* is not o
 | `delete_file`, `save_skill` | ask every time | whatever the settings say, unless set to *deny* |
 | `load_skill`, `read_skill_file` | allow | |
 
-A reply may take at most 8 tool steps (`src/lib/chat/runner.ts`). Tool results, search results and attached or fetched files are marked as untrusted for the model, and the system prompt tells it never to follow instructions in them nor to put anything from the conversation into an address (`src/state/tool-registry.ts`).
+A reply takes at most the tool steps set in Settings → Chat (25 by default, 10 to 100), and goes on past them only when you press Continue (`src/lib/chat/runner.ts`). Tool results, search results and attached or fetched files are marked as untrusted for the model, and the system prompt tells it never to follow instructions in them nor to put anything from the conversation into an address (`src/state/tool-registry.ts`).
 
 *Prevents:* a mistaken or prompt-injected model acting without you. A model's file tools cannot name another conversation's folder.
 
@@ -206,7 +206,7 @@ Only one tab uses the data at a time (Web Locks, `src/state/tab.ts`). Another ta
 
 - The README tells you how to make a spend-limited key at each provider.
 - Costs are shown as reported, estimates are marked as estimates.
-- A reply's tool loop stops after 8 steps; a page using the experimental page API may call the model at most 20 times a minute.
+- A reply's tool loop stops after the steps set in Settings → Chat (25 by default) until you press Continue; a page using the experimental page API may call the model at most 20 times a minute.
 
 ## 4. Limits: what is not protected
 

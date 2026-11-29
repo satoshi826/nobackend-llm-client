@@ -680,6 +680,12 @@ const server = http.createServer(async (req, res) => {
       const shot = turn.flatMap((m) => (Array.isArray(m.content) ? m.content.filter((c) => c.type === 'image_url') : [])).map((c) => imageSize(c.image_url?.url ?? ''))[0];
       return finishText(shot ? `スクリーンショット: ${shot.width}×${shot.height} (${shot.mime})` : 'スクリーンショットが届きませんでした');
     }
+    // "ツールを何度も使って": write_file 12 times in one answer (a new file each time), then the answer
+    if (userText.includes('ツールを何度も使って') && toolNames.includes('write_file')) {
+      const calls = msgs.slice(ownIndex + 1).filter((m) => m.tool_calls?.length).length;
+      if (calls < 12) return finishTools('write_file', { name: `step-${calls + 1}.txt`, folder: 'steps', content: `${calls + 1}\n` });
+      return finishText(`ツールを ${calls} 回使い終えました。`);
+    }
     // "… を見て" (a model that sees): with a file name, save it from files.example with fetch_file and read it with
     // read_file (a PDF's first page); then tell how many images came, in the user's message or in what a tool showed
     if (userText.includes('を見て')) {

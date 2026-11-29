@@ -1,4 +1,5 @@
 // Execution loop: repeats "generate → run tools (with approval if needed) → regenerate with the results" up to the step limit (maxSteps).
+// A draft that has parts already (an answer stopped at the limit) goes on from where it stopped.
 import type { AuthRef, ChatParams, ProviderConfig, ProviderEvent, ProviderPreset, Transport } from '../providers/types';
 import type { Part } from '../providers/types';
 import { getAdapter } from '../providers/registry';
@@ -30,6 +31,7 @@ export interface RunOptions {
   onUpdate(m: MessageRecord): void;
   onEvent?(ev: ProviderEvent): void;
   persist(m: MessageRecord): Promise<void>;
+  /** Steps before the answer stops with finishReason 'limit' (with tools; 25 when not given) */
   maxSteps?: number;
   persistIntervalMs?: number;
   /** The model's context length. If known, old messages are dropped so it is not exceeded */
@@ -94,13 +96,24 @@ function deny(call: ToolPart, auto: boolean, reason: () => string) {
 export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
   const msg = o.draft;
   msg.status = 'streaming';
-  msg.meta = { ...msg.meta, providerId: o.provider.id, model: o.model };
+  const { finishReason: _ended, ...meta } = msg.meta ?? {};
+  msg.meta = { ...meta, providerId: o.provider.id, model: o.model };
   const adapter = getAdapter(o.provider);
   const baseTools = o.tools ?? [];
-  const maxSteps = o.maxSteps ?? (baseTools.length || o.dynamicTools ? 8 : 1);
+  const maxSteps = o.maxSteps ?? (baseTools.length || o.dynamicTools ? 25 : 1);
   const interval = o.persistIntervalMs ?? 1500;
   let lastPersist = Date.now();
-  const total = { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cachedInputTokens: 0, webSearches: 0, cost: 0, hasCost: false };
+  // Summed across steps, from what an answer that goes on had already
+  const had = msg.meta.usage;
+  const total = {
+    inputTokens: had?.inputTokens ?? 0,
+    outputTokens: had?.outputTokens ?? 0,
+    reasoningTokens: had?.reasoningTokens ?? 0,
+    cachedInputTokens: had?.cachedInputTokens ?? 0,
+    webSearches: had?.webSearches ?? 0,
+    cost: msg.meta.costUsd ?? 0,
+    hasCost: msg.meta.costUsd !== undefined
+  };
   // A provider may pause a long server-side turn (pause_turn); it is continued a few times at most
   let pauses = 0;
   let steps = maxSteps;
@@ -117,7 +130,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
     const blocks: BlockMap = {};
     const extra = o.dynamicTools?.(msg) ?? [];
     const tools = [...baseTools.filter((t) => !extra.some((x) => x.name === t.name)), ...extra];
-    if (step > 0) msg.parts.push({ type: 'step-start' });
+    if (msg.parts.length) msg.parts.push({ type: 'step-start' });
     const segStart = msg.parts.length;
     const req = {
       model: o.model,
@@ -135,7 +148,6 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
     try {
       for await (let ev of adapter.chat(o.provider, o.preset, o.auth, req, o.transport)) {
         if (ev.type === 'usage') {
-          // Sum across steps
           total.inputTokens += ev.usage.inputTokens ?? 0;
           total.outputTokens += ev.usage.outputTokens ?? 0;
           total.reasoningTokens += ev.usage.reasoningTokens ?? 0;
@@ -284,7 +296,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
       break;
     }
     if (stop) break;
-    if (step === maxSteps - 1) msg.meta = { ...msg.meta, finishReason: 'limit' };
+    if (step === steps - 1) msg.meta = { ...msg.meta, finishReason: 'limit' };
   }
   if (msg.status === 'streaming') msg.status = 'done';
   // The provider's raw blocks were only needed while the turn ran

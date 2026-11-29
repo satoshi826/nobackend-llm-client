@@ -4,7 +4,7 @@ import { computed, useComputed } from '@preact/signals';
 import type { MessageRecord } from '../lib/db/schema';
 import type { Part } from '../lib/providers/types';
 import { messages, messagesById, writingOf } from '../state/conversations';
-import { editUserMessage, regenerate, switchSibling } from '../state/generation';
+import { continueReply, editUserMessage, regenerate, switchSibling } from '../state/generation';
 import { requestHandlerFor } from '../state/tool-registry';
 import { IdleButton, IdleIconButton } from './IdleButton';
 import { suggestingFor } from '../state/suggestions';
@@ -239,7 +239,8 @@ function UserText({ text }: { text: string }) {
   );
 }
 
-function AssistantMessage({ m }: { m: MessageRecord }) {
+/** last: the latest message of the conversation (only it can go on) */
+function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
   const streaming = m.status === 'streaming';
   const model = modelOf(m.meta?.providerId, m.meta?.model);
   const sources = m.parts.filter((p) => p.type === 'source') as Extract<Part, { type: 'source' }>[];
@@ -295,6 +296,17 @@ function AssistantMessage({ m }: { m: MessageRecord }) {
       )}
       {m.meta?.finishReason === 'length' && <div class="mt-1 text-xs text-warn">{t('msg.lengthLimit')}</div>}
       {m.meta?.finishReason === 'content-filter' && <div class="mt-1 text-xs text-warn">{t('msg.contentFilter')}</div>}
+      {m.meta?.finishReason === 'limit' && (
+        <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span class="text-xs text-warn">{t('msg.stepLimit', { n: formatNumber(m.parts.filter((p) => p.type === 'step-start').length + 1) })}</span>
+          {last && (
+            <IdleButton class="text-xs" variant="outline" onClick={() => void continueReply(m.id)}>
+              <Icon name="play" class="size-3.5" />
+              {t('msg.continue')}
+            </IdleButton>
+          )}
+        </div>
+      )}
       <Sources parts={sources} />
       {!streaming && (
         <div class="mt-1.5 flex flex-wrap items-center gap-0.5 text-xs text-muted opacity-70 transition group-hover:opacity-100 focus-within:opacity-100">
@@ -430,7 +442,7 @@ export const MessageItem = memo(function MessageItem({ m: stored, isLast }: { m:
   if (m.compaction) return <CompactionDivider m={m} />;
   return (
     <div class={cx('py-3', Date.now() - m.createdAt < 4000 && 'rise')} data-message-id={m.id}>
-      {m.role === 'user' ? <UserMessage m={m} /> : <AssistantMessage m={m} />}
+      {m.role === 'user' ? <UserMessage m={m} /> : <AssistantMessage m={m} last={isLast} />}
       {isLast && m.role === 'assistant' && m.status !== 'streaming' && <Suggestions m={m} />}
     </div>
   );

@@ -11,10 +11,10 @@ import { vaultTransport as transport } from '../lib/vault/client';
 import { settings, saveSettings } from './settings';
 import { authFor } from './keys';
 import { accountInUse, modelOf, providerById } from './models';
-import { conversations, currentConv, currentId, endWriting, messages, persistDraft, saveMessage, showMessage, touchConversation, updateConversation } from './conversations';
+import { conversations, currentConv, currentId, endWriting, messages, messagesById, persistDraft, saveMessage, showMessage, touchConversation, updateConversation } from './conversations';
 import { openSettings, showToast } from './ui';
 import { chatOptionsOf } from './chat-options';
-import type { ChatParams } from '../lib/providers/types';
+import type { ChatParams, ProviderConfig, Usage } from '../lib/providers/types';
 import { contributedBuiltinWebSearch, contributedDynamicTools, contributedTools, permissionOf, requestHandlerFor, systemPromptFor, type ToolProviderContext } from './tool-registry';
 import { beginRun, endRun, runs } from './runs';
 import { observeProviderBalance } from './balance';
@@ -112,14 +112,44 @@ async function generateReply(convId: string, parentUserId: string) {
     status: 'streaming',
     meta: { providerId: cfg.id, model: conv.modelId }
   };
-  const history = pathToLeaf(new Map(messages.value.map((m) => [m.id, m])), parentUserId);
   // Write the (empty) reply before pointing the conversation at it, so closing the tab right now
   // cannot leave the conversation pointing at a message that does not exist
   await saveMessage(draft);
   await updateConversation({ currentLeafId: draft.id, updatedAt: Date.now() }, conv.id);
+  await runReply(conv, cfg, conv.modelId, draft, draft.id);
+}
 
+/** Go on with an answer that stopped at the limit of tool steps: more steps on the same message, with its model */
+export async function continueReply(assistantId: string) {
+  const m = messages.value.find((x) => x.id === assistantId);
+  const conv = conversations.value.find((c) => c.id === m?.conversationId);
+  const { providerId, model: modelId, finishReason } = m?.meta ?? {};
+  if (!m || !conv || finishReason !== 'limit' || !providerId || !modelId || runs.value.has(conv.id) || !ensureKey(providerId)) return;
+  const cfg = providerById(providerId);
+  if (!cfg) return;
+  cancelSuggestions();
+  // Suggestions for where it stopped go; its usage is logged apart from what was logged then
+  const { suggestions: _old, ...draft } = structuredClone(m);
+  await runReply(conv, cfg, modelId, draft, repo.newId());
+}
+
+/** What a run added to an answer's usage (an answer that goes on counts on from what it had) */
+function addedUsage(before: MessageRecord['meta'], after: MessageRecord['meta']): { usage?: Usage; costUsd?: number } {
+  const was = before?.usage ?? {};
+  const now = after?.usage;
+  const more = (k: Exclude<keyof Usage, 'priceFactor'>) => (now?.[k] ?? 0) - (was[k] ?? 0) || undefined;
+  return {
+    usage: now && { inputTokens: more('inputTokens'), outputTokens: more('outputTokens'), reasoningTokens: more('reasoningTokens'), cachedInputTokens: more('cachedInputTokens'), webSearches: more('webSearches') },
+    costUsd: after?.costUsd === undefined ? undefined : after.costUsd - (before?.costUsd ?? 0)
+  };
+}
+
+/** Run a reply's steps (an empty draft, or one that goes on); its usage goes to the log as usageId */
+async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string, draft: MessageRecord, usageId: string) {
+  const before = draft.meta;
+  const history = pathToLeaf(messagesById.value, draft.parentId);
   const ctrl = beginRun(conv.id);
-  const model = modelOf(cfg.id, conv.modelId);
+  const model = modelOf(cfg.id, modelId);
   // Tools, system prompt notes and built-in search come from the features through the tool registry
   const toolCtx: ToolProviderContext = { conv, messageId: draft.id, model, history };
   const tools = contributedTools(toolCtx);
@@ -133,7 +163,7 @@ async function generateReply(convId: string, parentUserId: string) {
       preset: getPreset(cfg.id),
       auth: authFor(cfg.id),
       transport: settings.value.developerMode ? recordingTransport(transport, draft.id) : transport,
-      model: conv.modelId,
+      model: modelId,
       history,
       systemPrompt,
       params: replyParams(conv.id),
@@ -146,6 +176,7 @@ async function generateReply(convId: string, parentUserId: string) {
       maxOutputTokens: model?.maxOutputTokens,
       resendReasoning: chatOptionsOf(conv.id).resendReasoning ?? settings.value.resendReasoning,
       cacheKey: conv.id,
+      maxSteps: settings.value.maxToolSteps,
       tools,
       dynamicTools: (turn) => contributedDynamicTools(toolCtx, turn),
       toolContext: { transport, authFor },
@@ -160,7 +191,7 @@ async function generateReply(convId: string, parentUserId: string) {
       // Shown already by onUpdate
       persist: (m) => repo.putMessage(m)
     });
-    recordUsage({ id: final.id, conversationId: conv.id, providerId: cfg.id, model: conv.modelId, kind: 'chat', usage: final.meta?.usage, costUsd: final.meta?.costUsd, temporary: conv.temporary });
+    recordUsage({ id: usageId, conversationId: conv.id, providerId: cfg.id, model: modelId, kind: 'chat', ...addedUsage(before, final.meta), temporary: conv.temporary });
     // The answer shows the error; a conversation not on screen tells it in a toast
     if (final.status === 'error' && final.error && currentId.value !== conv.id) showToast(final.error.message, 'error');
     void suggestReplies(conv, final, history);

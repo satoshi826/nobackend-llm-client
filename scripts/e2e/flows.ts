@@ -1294,7 +1294,7 @@ const sidebar: Flow = {
 
 const branches: Flow = {
   name: 'branches',
-  label: 'regenerate an answer and edit a message → each makes a version → switch between versions, also after a reload',
+  label: 'regenerate an answer and edit a message → each makes a version → switch between versions, back to the answer last seen under one, also after a reload',
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -1326,15 +1326,15 @@ const branches: Flow = {
     await shot('edited');
     await edited.getByRole('button', { name: 'Previous version' }).click();
     await mine.getByText('1/2').waitFor();
-    // With the newest answer of that version: the regenerated one
-    await reply.getByText('2/2').waitFor();
+    // With the answer last seen under that version (the first), not its newest
+    await reply.getByText('1/2').waitFor();
     // Reloaded once the version shown is saved
     const leaf = await reply.getAttribute('data-message-id');
     await until('the version shown to be saved', () => stored(page, `"currentLeafId":"${leaf}"`));
     await page.reload();
     // The versions last shown are the ones shown again
     await mine.getByText('1/2').waitFor();
-    await reply.getByText('2/2').waitFor();
+    await reply.getByText('1/2').waitFor();
     await shot('after a reload');
   }
 };

@@ -1430,6 +1430,34 @@ const skillScripts: Flow = {
   }
 };
 
+const skillSaveFiles: Flow = {
+  name: 'skill-save-files',
+  label: "with skill-creator, a model writes fill.js in the working folder and saves a skill with it as scripts/fill.js → the approval card lists the file with its size and its text → saved → the model runs the script with run_skill_script (approved) → what it printed is shown",
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await page.getByRole('button', { name: 'Skills', exact: true }).click();
+    await page.getByRole('menuitemcheckbox', { name: /skill-creator/ }).click();
+    await page.keyboard.press('Escape');
+    await send(page, 'スクリプト付きのスキルを作って');
+    const card = page.getByRole('group', { name: 'Confirm saving the skill' });
+    await card.getByText('Save this new skill?').waitFor();
+    await card.getByRole('button', { name: /scripts\/fill\.js/ }).click();
+    await card.getByText("console.log('Filled the form for ' + process.argv[2]);").waitFor();
+    await a11y('save skill with files');
+    await shot('save skill with files');
+    await card.getByRole('button', { name: 'Save', exact: true }).click();
+    const approval = page.getByRole('group', { name: 'Confirm tool run' });
+    await approval.getByText('Runs scripts/fill.js of the skill "form-filler" in an isolated space').waitFor();
+    await approval.getByRole('button', { name: 'Run', exact: true }).click();
+    await page.locator('[data-message-id]').last().getByText('Filled the form for Ada').first().waitFor();
+    await settled(page);
+    await shot('saved skill script run');
+    await openSettings(page, 'Skills');
+    await page.getByRole('button', { name: 'Edit form-filler' }).waitFor();
+  }
+};
+
 const usage: Flow = {
   name: 'usage',
   label: 'a few answers from two models → the header\'s cost opens Usage → its totals, and its split by model and by use',
@@ -1816,4 +1844,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, keyboard, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];
+export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, keyboard, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillSaveFiles, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];

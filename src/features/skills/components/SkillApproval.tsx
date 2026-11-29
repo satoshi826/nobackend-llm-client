@@ -1,10 +1,14 @@
-// Approval card for save_skill: shows the full draft for editing, and the changes when updating an existing skill. There is no "Always allow".
-import { useState } from 'preact/hooks';
+// Approval card for save_skill: shows the full draft for editing, and the changes when updating an existing skill, with
+// every file it copies in (a text one readable) or removes. There is no "Always allow".
+import { useEffect, useState } from 'preact/hooks';
 import type { Part } from '../../../lib/providers/types';
 import { resolveApproval } from '../../../state/approvals';
 import { Diff } from './Diff';
 import { Button, Icon, Segmented, TextArea, TextField, Checkbox } from '../../../components/ui';
-import { allSkills } from '../state';
+import { allSkills, plannedSkillFiles } from '../state';
+import type { SkillFileCopy, SkillFilesChange } from '../tools';
+import { isTextMime } from '../../../lib/paths';
+import { FileRow } from './FileRow';
 import { t } from '../messages';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
@@ -16,14 +20,65 @@ interface Draft {
   model_invocable: boolean;
 }
 
+/** The files of the skill as the save will change them: read again whenever the name (so the skill) changes */
+function useFilesChange(name: string, copies: SkillFileCopy[], remove: string[]): SkillFilesChange | string | null {
+  const [change, setChange] = useState<SkillFilesChange | string | null>(null);
+  const key = JSON.stringify([name, copies, remove]);
+  useEffect(() => {
+    if (!copies.length && !remove.length) return;
+    let alive = true;
+    // Until the new one arrives the last one stays, so the card does not jump while the name is typed
+    void plannedSkillFiles(name, copies, remove).then(
+      (c) => alive && setChange(c),
+      (e: Error) => alive && setChange(e.message)
+    );
+    return () => {
+      alive = false;
+    };
+    // oxlint-disable-next-line react/exhaustive-deps -- by their text
+  }, [key]);
+  return change;
+}
+
+function FilesReview({ change, update }: { change: SkillFilesChange | string; update: boolean }) {
+  if (typeof change === 'string')
+    return (
+      <p role="alert" class="mt-3 text-xs text-danger">
+        {change}
+      </p>
+    );
+  const count = (s: string) => change.copied.filter((f) => f.status === s).length;
+  return (
+    <section class="mt-3 space-y-1.5">
+      <h3 class="text-xs font-medium text-muted">{t('approval.files')}</h3>
+      {update && (
+        <p class="text-xs">{t('approval.filesSummary', { added: String(count('added')), changed: String(count('changed')), same: String(count('same') + change.kept.length), removed: String(change.removed.length) })}</p>
+      )}
+      <ul class="divide-y divide-line rounded-xl border border-line bg-glass">
+        {change.copied.map((f) => (
+          <FileRow key={f.path} path={f.path} bytes={f.bytes} status={update ? f.status : undefined} text={isTextMime(f.mime) ? () => f.data.text() : undefined} />
+        ))}
+        {change.removed.map((f) => (
+          <FileRow key={`removed:${f.id}`} path={f.path} bytes={f.bytes} status="removed" />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function SkillApproval({ p }: { p: ToolPart }) {
-  const init = (p.input ?? {}) as Partial<Draft>;
+  const init = (p.input ?? {}) as Partial<Draft> & { files?: SkillFileCopy[]; remove?: string[] };
+  const copies = init.files ?? [];
+  const remove = init.remove ?? [];
   const [d, setD] = useState<Draft>({ name: init.name ?? '', description: init.description ?? '', body: init.body ?? '', model_invocable: init.model_invocable !== false });
   const [reason, setReason] = useState('');
   const existing = allSkills.value.find((s) => s.name === d.name.trim());
   const [view, setView] = useState<'diff' | 'edit'>(existing ? 'diff' : 'edit');
   const set = (patch: Partial<Draft>) => setD({ ...d, ...patch });
   const descChanged = existing && existing.description !== d.description.trim();
+  const change = useFilesChange(d.name.trim(), copies, remove);
+  // Shown once the files are read, so what is below does not move as they arrive
+  if ((copies.length || remove.length) && !change) return null;
 
   return (
     <div role="group" aria-label={t('approval.group')} class="my-2 rounded-lg border border-accent bg-accent-soft p-3 text-sm">
@@ -80,8 +135,9 @@ export function SkillApproval({ p }: { p: ToolPart }) {
           </Checkbox>
         </div>
       )}
+      {change && <FilesReview change={change} update={!!existing} />}
       <div class="mt-2 flex flex-wrap items-center gap-2">
-        <Button variant="primary" onClick={() => resolveApproval(p.toolCallId, { approved: true, input: d })}>
+        <Button variant="primary" onClick={() => resolveApproval(p.toolCallId, { approved: true, input: { ...d, files: copies, remove } })}>
           <Icon name="check" />
           {existing ? t('approval.update') : t('save')}
         </Button>

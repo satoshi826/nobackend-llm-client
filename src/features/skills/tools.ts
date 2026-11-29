@@ -1,16 +1,19 @@
 // The skill tools: load_skill loads the body of a skill listed in the system prompt (and lists the files of its folder),
 // read_skill_file reads a file of a loaded skill, run_skill_script runs one of its scripts in the sandbox, save_skill
-// creates or fixes one. They run entirely in the browser; nothing is sent out
+// creates or fixes one (with files copied from the working folder). They run entirely in the browser; nothing is sent out
 import type { Skill } from '../../lib/db/schema';
 import { skillBlock, validateSkill, type SkillDraft } from '../../lib/skills/skill';
-import { cleanSkillPath, type SkillFile } from '../../lib/skills/files';
+import { cleanSkillPath, MAX_SKILL_FILES, SKILL_MD, type SkillFile } from '../../lib/skills/files';
+import type { PackageFile } from '../../lib/skills/package';
+import type { SkillFileEntry, SkillFileWrite } from '../../lib/db/skills';
+import { t as tl } from '../../lib/skills/messages';
 import { cleanFileName, extOf, fileMime, isTextMime, pathKey } from '../../lib/paths';
 import { MAX_FILE_BYTES, MAX_FILE_CHARS } from '../../lib/db/files';
 import { RUN_TIMEOUT_MS, stoppedText, type ScriptJob, type ScriptResult, type Stopped } from '../../lib/sandbox/client';
 import type { Tool } from '../../lib/tools/types';
 import { READ_CHUNK, READ_LINES, readLines } from '../../lib/tools/lines';
 import { t } from './messages';
-import { formatBytes, TranslatedError } from '../../lib/i18n';
+import { formatBytes, formatNumber, TranslatedError } from '../../lib/i18n';
 
 export const LOAD_SKILL = 'load_skill';
 
@@ -142,6 +145,8 @@ const STDERR_CHARS = 4000;
 const MAX_SAVED = 50;
 const MAX_INPUTS = 10;
 
+const isScript = (path: string) => ['js', 'cjs', 'mjs'].includes(extOf(path));
+
 /** A file a script wrote that may be saved in the working folder */
 export interface ScriptOutputFile {
   /** Its path in the working folder */
@@ -230,7 +235,7 @@ export function makeRunSkillScriptTool(deps: ScriptDeps): Tool<{ skill: string; 
       const r = obj(raw);
       const { skill, path } = skillPath(r);
       if (!path) throw new TranslatedError(() => t('tool.missingPath'));
-      if (!['js', 'cjs', 'mjs'].includes(extOf(path))) throw new TranslatedError(() => t('script.notJs', { path }));
+      if (!isScript(path)) throw new TranslatedError(() => t('script.notJs', { path }));
       const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
       return { skill, path, args: strings(r.args), file_ids: strings(r.file_ids).filter((x) => x.trim()).slice(0, MAX_INPUTS) };
     },
@@ -318,16 +323,37 @@ export function makeRunSkillScriptTool(deps: ScriptDeps): Tool<{ skill: string; 
 
 export const SAVE_SKILL = 'save_skill';
 
+/** A working-folder file save_skill copies into the skill: its path inside the skill, and the file's path or id */
+export interface SkillFileCopy {
+  path: string;
+  from: string;
+}
+
 export interface SaveSkillInput {
   name: string;
   description: string;
   body: string;
   model_invocable: boolean;
+  files: SkillFileCopy[];
+  /** Paths inside the skill of files to delete */
+  remove: string[];
+}
+
+/** What a save does to a skill's files */
+export interface SkillFilesChange {
+  /** The files copied in, each new, different from the skill's file at its path, or the same */
+  copied: (PackageFile & { status: 'added' | 'changed' | 'same' })[];
+  /** The skill's files left as they are */
+  kept: SkillFileEntry[];
+  removed: SkillFileEntry[];
 }
 
 export interface SaveSkillDeps {
   find(name: string): Pick<Skill, 'id' | 'name' | 'builtin'> | undefined;
-  save(draft: SkillDraft, id: string | undefined): Promise<unknown>;
+  /** The change to the files of the skill `name` (a new one when there is none); throws on a file not found or past the limits */
+  files(name: string, copies: SkillFileCopy[], remove: string[]): Promise<SkillFilesChange>;
+  /** files: the skill's files after the save (left out: they stay as they are) */
+  save(draft: SkillDraft, id: string | undefined, files?: SkillFileWrite[]): Promise<unknown>;
 }
 
 /** save_skill: create or fix a skill (always goes through user approval) */
@@ -343,7 +369,17 @@ export function makeSaveSkillTool(deps: SaveSkillDeps): Tool<SaveSkillInput> {
         name: { type: 'string', description: 'lowercase letters, digits and hyphens, e.g. meeting-notes. Same name = update.' },
         description: { type: 'string', description: 'What the skill does and when to use it (1-2 sentences). Models decide from this alone.' },
         body: { type: 'string', description: 'The instructions in Markdown.' },
-        model_invocable: { type: 'boolean', description: 'Let models load it on their own (default true).' }
+        model_invocable: { type: 'boolean', description: 'Let models load it on their own (default true).' },
+        files: {
+          type: 'array',
+          description: 'Optional. Working-folder files to copy into the skill (its other files stay).',
+          items: {
+            type: 'object',
+            properties: { path: { type: 'string', description: 'Its path inside the skill, e.g. "scripts/fill.js".' }, from: { type: 'string', description: 'The working-folder file\'s path or id.' } },
+            required: ['path', 'from']
+          }
+        },
+        remove: { type: 'array', items: { type: 'string' }, description: 'Optional. Paths inside the skill of files to delete.' }
       },
       required: ['name', 'description', 'body']
     },
@@ -352,12 +388,28 @@ export function makeSaveSkillTool(deps: SaveSkillDeps): Tool<SaveSkillInput> {
     alwaysAsk: true,
     summarize: (i) => i.name,
     prepare(raw) {
-      const r = (raw ?? {}) as Record<string, unknown>;
+      const r = obj(raw);
+      const path = (v: unknown) => {
+        const p = cleanSkillPath(typeof v === 'string' ? v : '');
+        if (pathKey(p) === pathKey(SKILL_MD)) throw new TranslatedError(() => tl('files.reserved'));
+        return p;
+      };
+      const files = (Array.isArray(r.files) ? r.files : []).map((f): SkillFileCopy => {
+        const from = typeof obj(f).from === 'string' ? (obj(f).from as string).trim() : '';
+        if (!from) throw new TranslatedError(() => t('tool.missingFrom'));
+        return { path: path(obj(f).path), from };
+      });
+      if (files.length > MAX_SKILL_FILES) throw new TranslatedError(() => tl('files.tooMany', { max: formatNumber(MAX_SKILL_FILES) }));
+      // A path copied to is replaced anyway
+      const copied = new Set(files.map((f) => pathKey(f.path)));
+      const remove = [...new Set((Array.isArray(r.remove) ? r.remove : []).map(path))].filter((p) => !copied.has(pathKey(p)));
       const input: SaveSkillInput = {
         name: typeof r.name === 'string' ? r.name.trim().toLowerCase() : '',
         description: typeof r.description === 'string' ? r.description.trim() : '',
         body: typeof r.body === 'string' ? r.body : '',
-        model_invocable: r.model_invocable !== false
+        model_invocable: r.model_invocable !== false,
+        files,
+        remove
       };
       const draft = { name: input.name, description: input.description, body: input.body, modelInvocable: input.model_invocable };
       if (validateSkill(draft)) throw new TranslatedError(() => validateSkill(draft)!);
@@ -366,9 +418,18 @@ export function makeSaveSkillTool(deps: SaveSkillDeps): Tool<SaveSkillInput> {
     },
     async execute(i) {
       const existing = deps.find(i.name);
-      await deps.save({ name: i.name, description: i.description, body: i.body, modelInvocable: i.model_invocable }, existing?.id);
+      const draft = { name: i.name, description: i.description, body: i.body, modelInvocable: i.model_invocable };
       // For the model only: English, like the descriptions
-      return { content: `${existing ? 'Updated' : 'Created'} the skill ${JSON.stringify(i.name)}.`, details: { name: i.name, updated: !!existing } };
+      const out = [`${existing ? 'Updated' : 'Created'} the skill ${JSON.stringify(i.name)}.`];
+      if (!i.files.length && !i.remove.length) await deps.save(draft, existing?.id);
+      else {
+        const change = await deps.files(i.name, i.files, i.remove);
+        await deps.save(draft, existing?.id, [...change.kept.map(({ id, path }) => ({ id, path })), ...change.copied.map(({ path, mime, data }) => ({ path, mime, data }))]);
+        const all = [...change.kept, ...change.copied].sort((a, b) => a.path.localeCompare(b.path));
+        out.push(all.length ? `Its files (${all.length}):\n${fileLines(all, Infinity)}` : 'It has no files.');
+        if (change.copied.some((f) => isScript(f.path))) out.push('run_skill_script can run its scripts now.');
+      }
+      return { content: out.join('\n'), details: { name: i.name, updated: !!existing } };
     }
   };
 }

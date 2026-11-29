@@ -37,6 +37,7 @@ export const t = defineMessages(
     'tool.runScript': 'スキルのスクリプト',
     'script.notJs': 'このアプリで実行できるのは JavaScript のスクリプト（.js・.cjs・.mjs）だけです。「{path}」は実行できません。run_javascript で同じことをするか、スキルの指示に沿って進めてください。',
     'script.noInput': 'ファイル「{ref}」はこの会話にありません。作業フォルダのパスか ID を指定してください。',
+    'tool.missingFrom': 'files の from（コピーする作業フォルダのファイル）がありません。',
     'script.approvalNote': 'スキル「{skill}」の {path} を、隔離された環境で実行します。ネットへの接続や、このアプリ・ほかのファイルへのアクセスはできません。書き出したファイルを作業フォルダに保存するかは、あとで確認します。',
     'script.exit': '終了コード {code}',
     'script.output': '出力',
@@ -80,6 +81,8 @@ export const t = defineMessages(
     'approval.update': '更新',
     'approval.deny': '拒否',
     'approval.reason': '拒否の理由・直してほしい点（任意・モデルに伝わります）',
+    'approval.files': 'ファイル',
+    'approval.filesSummary': '追加 {added}・変更 {changed}・変更なし {same}・削除 {removed}',
 
     // settings tab
     'tab.saved': '「{name}」を保存しました',
@@ -188,6 +191,7 @@ export const t = defineMessages(
       'tool.runScript': 'Skill script',
       'script.notJs': 'Only JavaScript scripts (.js, .cjs, .mjs) run in this app, so "{path}" can\'t be run. Do the same with run_javascript, or follow the skill\'s instructions yourself.',
       'script.noInput': 'There is no file "{ref}" in this conversation. Give a path in the working folder, or an id.',
+      'tool.missingFrom': 'from (the working-folder file to copy) is missing in files.',
       'script.approvalNote': 'Runs {path} of the skill "{skill}" in an isolated space: no network, and no access to this app or your other files. You choose afterwards whether to save the files it writes in the working folder.',
       'script.exit': 'Exit code {code}',
       'script.output': 'Output',
@@ -228,6 +232,8 @@ export const t = defineMessages(
       'approval.update': 'Update',
       'approval.deny': 'Deny',
       'approval.reason': 'Reason or what to fix (optional, sent to the model)',
+      'approval.files': 'Files',
+      'approval.filesSummary': '{added} added, {changed} changed, {same} unchanged, {removed} removed',
 
       'tab.saved': 'Saved "{name}"',
       'tab.created': 'Created the skill "{name}"',
@@ -333,6 +339,7 @@ export const t = defineMessages(
       'tool.runScript': '技能脚本',
       'script.notJs': '本应用只能运行 JavaScript 脚本（.js、.cjs、.mjs），因此无法运行“{path}”。请用 run_javascript 完成同样的操作，或按照技能的说明自行处理。',
       'script.noInput': '此对话中没有文件“{ref}”。请指定工作文件夹中的路径或 ID。',
+      'tool.missingFrom': 'files 中缺少 from（要复制的工作文件夹文件）。',
       'script.approvalNote': '在隔离的环境中运行技能“{skill}”的 {path}：无法连接网络，也无法访问本应用或你的其他文件。是否将它写出的文件保存到工作文件夹，之后再由你确认。',
       'script.exit': '退出代码 {code}',
       'script.output': '输出',
@@ -373,6 +380,8 @@ export const t = defineMessages(
       'approval.update': '更新',
       'approval.deny': '拒绝',
       'approval.reason': '拒绝理由或需要修改的地方（可选，会转告模型）',
+      'approval.files': '文件',
+      'approval.filesSummary': '新增 {added}、已更改 {changed}、未更改 {same}、已删除 {removed}',
 
       'tab.saved': '已保存“{name}”',
       'tab.created': '已创建技能“{name}”',

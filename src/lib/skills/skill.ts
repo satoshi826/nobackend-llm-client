@@ -112,13 +112,16 @@ export function serializeSkillMd(s: SkillDraft): string {
 
 // ---- Tools that skills make available ----
 
-/** Skills loaded in this conversation: picked in the input box (MessageRecord.skills), or loaded by the model with load_skill */
+/**
+ * Skills loaded in this conversation: picked in the input box (MessageRecord.skills), loaded by the model with
+ * load_skill, or saved by it with save_skill (it wrote the instructions, so it has them)
+ */
 export function loadedSkills(messages: MessageRecord[]): Set<string> {
   const out = new Set<string>();
   for (const m of messages) {
     if (m.role === 'user') for (const s of m.skills ?? []) out.add(s.name);
     for (const p of m.parts) {
-      const name = p.type === 'tool' && p.name === 'load_skill' && p.state === 'output-available' ? (p.input as { name?: unknown } | undefined)?.name : undefined;
+      const name = p.type === 'tool' && (p.name === 'load_skill' || p.name === 'save_skill') && p.state === 'output-available' ? (p.input as { name?: unknown } | undefined)?.name : undefined;
       if (typeof name === 'string') out.add(name);
     }
   }

@@ -132,11 +132,11 @@ describe('creating and editing skills from a conversation', () => {
   it('save_skill validates, protects built-ins, creates and updates', async () => {
     const saved: { draft: unknown; id?: string }[] = [];
     const existing = new Map([['notes', { id: 'n1', name: 'notes' }], ['skill-creator', { id: 'b', name: 'skill-creator', builtin: true }]]);
-    const tool = makeSaveSkillTool({ find: (n) => existing.get(n), save: async (draft, id) => void saved.push({ draft, id }) });
+    const tool = makeSaveSkillTool({ find: (n) => existing.get(n), files: async () => ({ copied: [], kept: [], removed: [] }), save: async (draft, id) => void saved.push({ draft, id }) });
     expect(() => tool.prepare({ name: 'Bad Name', description: 'd', body: 'b' })).toThrow();
     expect(() => tool.prepare({ name: 'skill-creator', description: 'd', body: 'b' })).toThrow(/組み込み/);
     const input = tool.prepare({ name: ' New-One ', description: ' does x ', body: 'steps' });
-    expect(input).toEqual({ name: 'new-one', description: 'does x', body: 'steps', model_invocable: true });
+    expect(input).toEqual({ name: 'new-one', description: 'does x', body: 'steps', model_invocable: true, files: [], remove: [] });
     expect((await tool.execute(input, ctx)).content).toBe('Created the skill "new-one".');
     const upd = await tool.execute(tool.prepare({ name: 'notes', description: 'd', body: 'b2', model_invocable: false }), ctx);
     expect(upd.content).toContain('Updated the skill');

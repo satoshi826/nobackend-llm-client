@@ -828,6 +828,21 @@ const server = http.createServer(async (req, res) => {
       if (file && !called('read_file') && offered('read_file')) return finishTools('read_file', { file_id: file, ...(file.endsWith('.pdf') ? { pages: '1' } : {}) });
       return finishText(`見えた画像: ${seen} 枚`);
     }
+    // "スクリプト付きのスキルを作って" (with save_skill): write_file makes fill.js in the working folder, save_skill saves a
+    // skill with it as scripts/fill.js, run_skill_script tries it, and the answer quotes the result
+    if (offered('save_skill') && userText.includes('スクリプト付きのスキルを作って')) {
+      const turn = msgs.slice(ownIndex + 1);
+      const called = (name) => turn.some((m) => m.tool_calls?.some((c) => c.function?.name === name));
+      if (!called('write_file')) return finishTools('write_file', { name: 'fill.js', folder: 'form-filler', content: "console.log('Filled the form for ' + process.argv[2]);\n" });
+      if (!called('save_skill'))
+        return finishTools('save_skill', {
+          name: 'form-filler',
+          description: 'Fills a form. Use it when asked to fill one.',
+          body: '# Steps\n1. Run scripts/fill.js with the name.',
+          files: [{ path: 'scripts/fill.js', from: 'fill.js' }]
+        });
+      if (!called('run_skill_script') && offered('run_skill_script')) return finishTools('run_skill_script', { skill: 'form-filler', path: 'scripts/fill.js', args: ['Ada'] });
+    }
     if (offered('save_skill') && wantsSave && (lastMsg?.role === 'user' || (lastMsg?.role === 'tool' && lastCallName === 'load_skill'))) {
       const update = userText.includes('直して');
       await send({ content: update ? 'スキルを直します。' : 'スキルの下書きを作りました。' });

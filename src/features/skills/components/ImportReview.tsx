@@ -3,57 +3,15 @@
 // removed). Skills come from others: what they tell a model is read here first
 import { createPortal } from 'preact/compat';
 import { useEffect, useState } from 'preact/hooks';
-import { Badge, Button, Chevron, Collapse, Icon, Modal, Spinner } from '../../../components/ui';
+import { Button, Icon, Modal, Spinner } from '../../../components/ui';
 import { SKILL_MD } from '../../../lib/skills/files';
 import { isTextMime } from '../../../lib/paths';
 import type { SkillPackage } from '../../../lib/skills/package';
 import { formatBytes } from '../../../lib/i18n';
 import { reviewImport, type ImportReview as Review } from '../state';
 import { Diff } from './Diff';
+import { FileRow } from './FileRow';
 import { t } from '../messages';
-
-type Status = 'added' | 'changed' | 'same' | 'removed';
-
-const BADGE: Record<Status, 'green' | 'amber' | 'zinc' | 'rose'> = { added: 'green', changed: 'amber', same: 'zinc', removed: 'rose' };
-
-/** A file of the skill: its path, size and what happens to it; a text one opens to show its content */
-function FileRow({ path, bytes, status, text }: { path: string; bytes: number; status?: Status; text?: () => Promise<string> }) {
-  const [open, setOpen] = useState(false);
-  const [content, setContent] = useState<string | null>(null);
-  const toggle = () => {
-    setOpen(!open);
-    if (!content && text) void text().then(setContent);
-  };
-  const head = (
-    <>
-      <Icon name="file" class="size-4 shrink-0 text-faint" />
-      <span class="min-w-0 flex-1 truncate font-mono text-xs">{path}</span>
-      {status && <Badge tone={BADGE[status]}>{t(`review.${status}`)}</Badge>}
-      <span class="shrink-0 text-xs text-muted tabular-nums">{formatBytes(bytes)}</span>
-    </>
-  );
-  return (
-    <li class="px-3 py-2">
-      {text ? (
-        <button type="button" class="flex w-full items-center gap-2 text-left" aria-expanded={open} data-tip={t('review.showFile', { path })} onClick={toggle}>
-          {head}
-          <Chevron open={open} />
-        </button>
-      ) : (
-        <div class="flex items-center gap-2">
-          {head}
-          {/* Space of the chevron, so sizes line up */}
-          <span class="w-4 shrink-0" />
-        </div>
-      )}
-      {text && (
-        <Collapse open={open} class="pt-2">
-          <pre class="max-h-72 overflow-auto rounded-lg bg-sunken p-2 font-mono text-xs leading-5 whitespace-pre-wrap">{content ?? ''}</pre>
-        </Collapse>
-      )}
-    </li>
-  );
-}
 
 export function ImportReview({ pkg, left, onSave, onSkip }: { pkg: SkillPackage; left: number; onSave(): Promise<void>; onSkip(): void }) {
   const [review, setReview] = useState<Review | null>(null);

@@ -1,21 +1,21 @@
 // Skill list, editing (with the skill's files), import/export, the skills attached to the next send, and what skills
 // contribute to a reply (load_skill, the catalog in the system prompt, read_skill_file and run_skill_script once a
-// skill with files is loaded, save_skill once unlocked)
+// skill with files is loaded, save_skill once unlocked, with the files it copies from the working folder)
 import { computed, signal } from '@preact/signals';
 import * as repo from '../../lib/db/repo';
 import { deleteSkill, listSkillFiles, listSkills, putSkill, readSkillFileData, type SkillFileEntry, type SkillFileWrite } from '../../lib/db/skills';
 import type { MessageRecord, Skill } from '../../lib/db/schema';
 import { loadedSkills, serializeSkillMd, skillCatalog, unlockedTools, validateSkill, type SkillDraft } from '../../lib/skills/skill';
-import { cleanSkillPath, SKILL_MD, type SkillFile } from '../../lib/skills/files';
-import { isTextMime } from '../../lib/paths';
-import type { SkillPackage } from '../../lib/skills/package';
-import { pathKey } from '../../lib/paths';
+import { cleanSkillPath, SKILL_MD, skillFilesProblem, type SkillFile } from '../../lib/skills/files';
+import { fileMime, isTextMime, pathKey } from '../../lib/paths';
+import type { PackageFile, SkillPackage } from '../../lib/skills/package';
 import { zip } from '../../lib/zip';
 import { BUILTIN_NAMES, BUILTIN_SKILLS } from '../../lib/skills/builtin';
 import { defineFeatureSettings } from '../../state/feature-settings';
 import { registerDataLoader } from '../../state/lifecycle';
+import { currentConv, messages as shownMessages } from '../../state/conversations';
 import { registerToolProvider, type ToolProviderContext } from '../../state/tool-registry';
-import { makeReadSkillFileTool, makeRunSkillScriptTool, makeSaveSkillTool, makeSkillTool } from './tools';
+import { makeReadSkillFileTool, makeRunSkillScriptTool, makeSaveSkillTool, makeSkillTool, type SkillFileCopy, type SkillFilesChange } from './tools';
 import { askToSave } from './saving';
 import { conversationFile, filesInWorkDir, saveInWorkDir } from '../files';
 import { runScript } from '../../lib/sandbox/client';
@@ -143,10 +143,15 @@ export async function reviewImport(pkg: SkillPackage): Promise<ImportReview> {
   for (const f of pkg.files) {
     const old = byKey.get(pathKey(f.path));
     byKey.delete(pathKey(f.path));
-    if (!old) status.set(f.path, 'added');
-    else status.set(f.path, old.bytes === f.bytes && (await sameBytes(await readSkillFileData(old.id), f.data)) ? 'same' : 'changed');
+    status.set(f.path, await fileStatus(old, f));
   }
   return { existing, status, removed: [...byKey.values()] };
+}
+
+/** Whether a file is new to a skill, different from its file at the same path, or the same */
+async function fileStatus(old: SkillFileEntry | undefined, f: PackageFile): Promise<'added' | 'changed' | 'same'> {
+  if (!old) return 'added';
+  return old.bytes === f.bytes && (await sameBytes(await readSkillFileData(old.id), f.data)) ? 'same' : 'changed';
 }
 
 async function sameBytes(a: Blob | undefined, b: Blob): Promise<boolean> {
@@ -154,6 +159,47 @@ async function sameBytes(a: Blob | undefined, b: Blob): Promise<boolean> {
   const [x, y] = [new Uint8Array(await a.arrayBuffer()), new Uint8Array(await b.arrayBuffer())];
   return x.every((v, i) => v === y[i]);
 }
+
+// ---- save_skill's files ----
+
+/**
+ * What save_skill does to the files of the skill `name` (a new one when there is none): the working-folder files it copies in,
+ * read through `read` (a conversation's file by path or id), the files it removes, and the rest kept. Throws on a file
+ * not found, or files past a skill's limits
+ */
+export async function skillFilesChange(
+  name: string,
+  copies: SkillFileCopy[],
+  remove: string[],
+  read: (ref: string) => Promise<{ data: string | Blob } | undefined>
+): Promise<SkillFilesChange> {
+  const existing = skills.value.find((s) => s.name === name);
+  const had = existing ? await listSkillFiles(existing.id) : [];
+  const byKey = new Map(had.map((f) => [pathKey(f.path), f]));
+  const removed = remove.map((path) => {
+    const f = byKey.get(pathKey(path));
+    if (!f) throw new TranslatedError(() => t('tool.noFile', { skill: name, path }));
+    return f;
+  });
+  const copied: SkillFilesChange['copied'] = [];
+  for (const c of copies) {
+    const got = await read(c.from);
+    if (!got) throw new TranslatedError(() => t('script.noInput', { ref: c.from }));
+    const blob = typeof got.data === 'string' ? new Blob([got.data]) : got.data;
+    const mime = await fileMime(c.path, blob);
+    const f = { path: c.path, mime, bytes: blob.size, data: blob.slice(0, blob.size, mime) };
+    copied.push({ ...f, status: await fileStatus(byKey.get(pathKey(c.path)), f) });
+  }
+  const touched = new Set([...copies, ...removed].map((f) => pathKey(f.path)));
+  const kept = had.filter((f) => !touched.has(pathKey(f.path)));
+  const problem = () => skillFilesProblem([...kept, ...copied]);
+  if (problem()) throw new TranslatedError(() => problem()!);
+  return { copied, kept, removed };
+}
+
+/** skillFilesChange over the files of the conversation on screen (save_skill's approval card) */
+export const plannedSkillFiles = (name: string, copies: SkillFileCopy[], remove: string[]) =>
+  skillFilesChange(name, copies, remove, (ref) => conversationFile(currentConv.value, shownMessages.value, ref));
 
 /** Save a skill brought in: a new one, or the one of the same name replaced whole (its files too) */
 export async function saveImported(pkg: SkillPackage): Promise<Skill> {
@@ -229,7 +275,8 @@ registerToolProvider({
             makeSkillTool(allSkills.value, fileList),
             makeSaveSkillTool({
               find: (name) => allSkills.value.find((s) => s.name === name),
-              save: (draft, id) => saveSkill(draft, id, 'model')
+              files: (name, copies, remove) => skillFilesChange(name, copies, remove, (ref) => conversationFile(ctx.conv, ctx.history, ref)),
+              save: (draft, id, files) => saveSkill(draft, id, 'model', files)
             })
           ]
         : [])

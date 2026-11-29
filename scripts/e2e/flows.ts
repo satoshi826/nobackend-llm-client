@@ -415,7 +415,7 @@ async function tagModel(page: Page, a11y: FlowContext['a11y'], shot: FlowContext
 
 const settings: Flow = {
   name: 'settings',
-  label: 'each Settings tab opens and passes the accessibility checks',
+  label: 'each Settings tab opens and passes the accessibility checks; the vault\'s deletes show the trash icon',
   async run({ page, url, a11y }) {
     await page.goto(url);
     await addVenice(page);
@@ -424,6 +424,13 @@ const settings: Flow = {
     for (const name of await dialog.getByRole('tab').allInnerTexts()) {
       await dialog.getByRole('tab', { name, exact: true }).click();
       await a11y(`settings: ${name}`);
+    }
+    // The vault's deletes carry the trash icon, drawn in its DOM (its CSP loads no images)
+    await dialog.getByRole('tab', { name: 'Connections and keys', exact: true }).click();
+    for (const frame of ['Key settings', 'Key protection']) {
+      const icon = vault(page, frame).getByRole('button', { name: /^Delete/ }).first().locator('svg.icon');
+      await icon.waitFor();
+      if (!(await icon.boundingBox())?.width) throw new Error(`The delete button in "${frame}" shows no trash icon`);
     }
   }
 };

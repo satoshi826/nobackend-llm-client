@@ -106,6 +106,24 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, 
   return el;
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** The app's trash icon (its path is the one in src/components/ui.tsx), drawn in the DOM since the vault's CSP loads no images */
+function trashIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  const attrs = { class: 'icon', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' };
+  for (const [k, v] of Object.entries(attrs)) svg.setAttribute(k, v);
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13');
+  svg.append(path);
+  return svg;
+}
+
+/** A delete with a label: the danger button with the trash icon */
+function deleteButton(label: string, onclick?: () => void): HTMLButtonElement {
+  return h('button', { type: 'button', class: 'btn danger', ...(onclick && { onclick }) }, trashIcon(), label);
+}
+
 const root = document.getElementById('root')!;
 let message: { ok: boolean; text: string } | null = null;
 /** Action awaiting the second confirmation step (no confirm()) */
@@ -234,12 +252,12 @@ async function passkeyGroup(): Promise<HTMLElement> {
       return item({
         label: t('passkey.item', { date: formatDateTime(p.createdAt) }),
         hint: p.lastUsedAt ? t('passkey.lastUsed', { date: formatDateTime(p.lastUsedAt) }) : null,
-        control: h('button', { type: 'button', class: 'btn danger', onclick: () => {
+        control: deleteButton(t('common.delete'), () => {
           confirmingPasskey = p.credentialId;
           void render();
-        } }, t('common.delete'))
+        })
       });
-    const yes = h('button', { type: 'button', class: 'btn danger' }, t('common.delete'));
+    const yes = deleteButton(t('common.delete'));
     yes.addEventListener('click', () => {
       confirmingPasskey = null;
       void run(yes, async () => {
@@ -311,7 +329,7 @@ function revealForm(id: string): HTMLElement {
 
 /** The second step of a destructive action, under its row: what will happen, then the action or cancel */
 function confirmCard(warning: string, label: string, action: () => Promise<{ ok: boolean; message: string }>): HTMLElement {
-  const yes = h('button', { type: 'button', class: 'btn danger' }, label);
+  const yes = deleteButton(label);
   yes.addEventListener('click', () => {
     confirming = null;
     void run(yes, action);
@@ -351,10 +369,10 @@ async function renderKey(id: string): Promise<Node[]> {
           const failed = await showKey(id);
           if (failed) show({ ok: false, text: failed });
         } }, t('key.show'));
-    const del = h('button', { type: 'button', class: 'btn danger', onclick: () => {
+    const del = deleteButton(t('common.delete'), () => {
       confirming = 'delete-key';
       void render();
-    } }, t('common.delete'));
+    });
     rows.push(
       item({
         label: h('span', { class: 'strong' }, registeredLabel(last4, st.encrypted)),
@@ -507,10 +525,10 @@ async function renderSecurity(): Promise<Node[]> {
         below:
           confirming === 'clear-all'
             ? confirmCard(warning, t('security.clearAll'), clear)
-            : h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn danger', onclick: () => {
+            : h('div', { class: 'btns' }, deleteButton(t('security.clearAll'), () => {
                 confirming = 'clear-all';
                 void render();
-              } }, t('security.clearAll')))
+              }))
       })
     )
   );

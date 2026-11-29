@@ -722,7 +722,8 @@ const server = http.createServer(async (req, res) => {
     }
     // File tools: "レポートにまとめて" creates a Markdown file, "追記して" appends to the file listed in the
     // system prompt, "結論を直して" edits it, "読んで" (with a file listed) reads it
-    const fileInSys = /\(id: ([\w-]+),/.exec(String(sys ?? ''))?.[1];
+    const listed = /^- ("(?:[^"\\]|\\.)*") \(/m.exec(String(sys ?? ''))?.[1];
+    const fileInSys = listed && JSON.parse(listed);
     // write_file asks for the working folder's name while the conversation has none; the mock names it on every first
     // write of a request, as a model may, also in a chat whose folder exists (under another name: it is ignored)
     // Sandbox: "計算して" runs JavaScript, "ページを作って" creates a counter page in two files: its script (which keeps

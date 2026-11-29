@@ -1,6 +1,7 @@
 // Sending, generating / regenerating / editing / stopping answers, tool approval, compaction, balance monitoring.
 // Feature-specific behavior (tools, system prompt notes, built-in search, image requests) comes from tool-registry.ts.
 
+import { effect } from '@preact/signals';
 import type { Attachment, Conversation, MessageRecord } from '../lib/db/schema';
 import * as repo from '../lib/db/repo';
 import { getPreset } from '../lib/providers/registry';
@@ -11,7 +12,7 @@ import { vaultTransport as transport } from '../lib/vault/client';
 import { settings, saveSettings } from './settings';
 import { authFor } from './keys';
 import { accountInUse, modelOf, providerById } from './models';
-import { conversations, currentConv, currentId, endWriting, messages, messagesById, persistDraft, saveMessage, showMessage, touchConversation, updateConversation } from './conversations';
+import { conversations, currentConv, currentId, currentPath, endWriting, messages, messagesById, persistDraft, saveMessage, showMessage, touchConversation, updateConversation } from './conversations';
 import { openSettings, showToast } from './ui';
 import { chatOptionsOf } from './chat-options';
 import type { ChatParams, ProviderConfig, Usage } from '../lib/providers/types';
@@ -242,14 +243,20 @@ export async function editUserMessage(userId: string, newText: string) {
   await generateReply(conv.id, user.id);
 }
 
-/** Switch between sibling nodes (< 1/3 >) */
+/** Under each message shown in this tab, the child shown under it last: switching back to a version goes where it was */
+const shownUnder = new Map<string, string>();
+effect(() => {
+  for (const m of currentPath.value) if (m.parentId) shownUnder.set(m.parentId, m.id);
+});
+
+/** Switch between sibling nodes (< 1/3 >): to the answers last seen under the target, else its latest */
 export async function switchSibling(msgId: string, dir: -1 | 1) {
   const all = messages.value;
   const m = all.find((x) => x.id === msgId);
   if (!m) return;
   const sibs = childrenOf(all, m.parentId);
   const target = sibs[sibs.findIndex((s) => s.id === msgId) + dir];
-  if (target) await updateConversation({ currentLeafId: deepestLatestLeaf(all, target.id) });
+  if (target) await updateConversation({ currentLeafId: deepestLatestLeaf(all, target.id, shownUnder) });
 }
 
 /** Change the conversation's model (also becomes the default for new chats) */

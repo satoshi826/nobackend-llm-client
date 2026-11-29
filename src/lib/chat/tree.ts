@@ -32,15 +32,19 @@ export function moveChildren<T extends TreeNode>(all: T[], parentId: string | nu
   return childrenOf(all, parentId).map((m) => ({ ...m, parentId: nodeId }));
 }
 
-/** The leaf reached from a node by always following the newest child */
-export function deepestLatestLeaf<T extends TreeNode>(all: T[], startId: string): string {
+/**
+ * The leaf reached from a node by following, under each node, the child `shown` names for it (the one last seen there)
+ * when it is still a child, else the newest
+ */
+export function deepestLatestLeaf<T extends TreeNode>(all: T[], startId: string, shown?: ReadonlyMap<string, string>): string {
   let cur = startId;
   const seen = new Set<string>();
   while (!seen.has(cur)) {
     seen.add(cur);
     const kids = childrenOf(all, cur);
     if (kids.length === 0) return cur;
-    cur = kids[kids.length - 1].id;
+    const last = shown?.get(cur);
+    cur = kids.find((k) => k.id === last)?.id ?? kids[kids.length - 1].id;
   }
   return cur;
 }

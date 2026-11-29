@@ -25,6 +25,10 @@ describe('tree', () => {
     expect(deepestLatestLeaf(all, 'u1')).toBe('u2');
     expect(deepestLatestLeaf(all, 'a1')).toBe('a1');
   });
+  it('follows the child last shown under a node while it is still one, else the newest', () => {
+    expect(deepestLatestLeaf(all, 'u1', new Map([['u1', 'a1']]))).toBe('a1');
+    expect(deepestLatestLeaf(all, 'u1', new Map([['u1', 'gone']]))).toBe('u2');
+  });
   it('repairs a leaf that points at a message that was never written', () => {
     expect(resolveLeaf(all, 'u2')).toBe('u2');
     // closed right after switching to a new reply that was never saved

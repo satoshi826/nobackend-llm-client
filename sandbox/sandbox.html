@@ -12,7 +12,8 @@
                                            mode its doctype asks for, standards without one: pageToWrite); with
                                            files ({ path: text or Blob } of its site) and path (the page's own), its
                                            references to those files use them, and so do its fetch,
-                                           XMLHttpRequest, Worker and FontFace as it runs (sandbox/rewrite.js); with storage
+                                           XMLHttpRequest, Worker, FontFace and the media sources it sets as it
+                                           runs (sandbox/rewrite.js); with storage
                                            ({ key: value }) its localStorage starts with those items, and its changes
                                            go back as { type: 'storage', items }, at most every 0.5 s; with api
                                            (experimental: names of calls the app answers) the page gets them, see

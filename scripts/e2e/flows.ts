@@ -567,32 +567,58 @@ function samplePng(): Buffer {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
 }
 
+// A short tone as a WAV file (16-bit PCM, mono, 8 kHz), which every browser plays
+function sampleWav() {
+  const rate = 8000;
+  const data = Buffer.alloc(rate / 5);
+  for (let i = 0; i < data.length / 2; i++) data.writeInt16LE(Math.round(Math.sin(i / 4) * 8000), i * 2);
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(36 + data.length, 4);
+  head.write('WAVEfmt ', 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * 2, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write('data', 36);
+  head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+
 // A font file to serve as a site's binary file (a real one, so the browser loads it)
 const sampleFont = () => readFileSync(join(import.meta.dirname, '../../node_modules/@fontsource-variable/inter/files/inter-vietnamese-wght-normal.woff2'));
 
 const siteFiles: Flow = {
   name: 'site-files',
-  label: 'a model saves a font and a WebAssembly module with fetch_file and writes a page next to them → the page tried with preview_page reads its site files as it runs (a JSON with fetch and XMLHttpRequest, the font\'s bytes, the module with instantiateStreaming), starts a module worker of a site file that imports another, and uses the font through @font-face and FontFace, with no error',
+  label: 'a model saves a font, a WebAssembly module, a sound and an image with fetch_file and writes a page next to them → the page tried with preview_page reads its site files as it runs (a JSON with fetch and XMLHttpRequest, the font\'s bytes, the module with instantiateStreaming), starts a module worker of a site file that imports another, uses the font through @font-face and FontFace, plays the sound with new Audio, draws the image set as an img src on a canvas and sets it as a background-image from script, with no error',
   reach: ['https://files.example'],
   // The syntax check of js/worker.js as it is written parses it as a module in the sandbox, which fetches its import
   // './sum.js' from the sandbox's own address, and the CSP blocks that (src/features/files/syntax.ts)
   expected: ["/sandbox/sum.js' violates the following Content Security Policy"],
   async run({ page, url }) {
     const font = sampleFont();
-    // An empty WebAssembly module: its magic number and version
-    const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+    const served: Record<string, [string, Buffer]> = {
+      woff2: ['font/woff2', font],
+      // An empty WebAssembly module: its magic number and version
+      wasm: ['application/wasm', Buffer.from([0, 97, 115, 109, 1, 0, 0, 0])],
+      wav: ['audio/wav', sampleWav()],
+      png: ['image/png', samplePng()]
+    };
     await page.context().route('https://files.example/**', (route) => {
-      const isWasm = route.request().url().endsWith('.wasm');
-      return route.fulfill({ status: 200, headers: { 'Content-Type': isWasm ? 'application/wasm' : 'font/woff2', 'Access-Control-Allow-Origin': '*' }, body: isWasm ? wasm : font });
+      const [type, body] = served[route.request().url().split('.').pop()!];
+      return route.fulfill({ status: 200, headers: { 'Content-Type': type, 'Access-Control-Allow-Origin': '*' }, body });
     });
     await page.goto(url);
     await addVenice(page);
     await send(page, 'サイトのページを試して');
     const fetchPage = page.frameLocator('iframe[title="Fetching from the web"]');
-    for (let i = 0; i < 2; i++) await fetchPage.getByRole('button', { name: 'Fetch' }).click();
+    for (let i = 0; i < 4; i++) await fetchPage.getByRole('button', { name: 'Fetch' }).click();
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     const result = page.locator('[data-message-id]').last();
-    await result.getByText(`fetch 3, xhr 3, font bytes ${font.length}, wasm true, worker 6, @font-face 1, FontFace loaded`).waitFor();
+    await result.getByText(`fetch 3, xhr 3, font bytes ${font.length}, wasm true, worker 6, @font-face 1, FontFace loaded, audio 4, sprite 16 128, background true`).waitFor();
     await settled(page);
     if (!(await result.textContent())?.includes('No console output and no errors.')) throw new Error(`The page logged: ${await result.textContent()}`);
   }

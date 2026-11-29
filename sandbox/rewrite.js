@@ -8,7 +8,7 @@
 //   paths (no leading slash, e.g. 'site/css/style.css') to text or a Blob. names (a Map, optional) gets each blob: URL
 //   made, with the path it stands for, so messages about it can name the file. Its page(html) returns the html to
 //   write, and serve(window, notLoaded) answers the page's requests for site files as it runs (fetch, XMLHttpRequest,
-//   Worker, FontFace).
+//   Worker, FontFace, and the media sources it sets).
 // A reference resolves from the folder of the file it is in ('/' is the project root), and matches a path whatever its
 // case. Absolute URLs ('https:', 'data:', '//host', '#top') and paths not in files are left as they are.
 // - A stylesheet becomes a <style> with its text (the CSP allows no blob: styles). Its url()s resolve from the
@@ -60,6 +60,8 @@ const IMPORT = /(\b(?:import|export)\b[\w\s{},*$]*?\bfrom\s*|\bimport\s*\(\s*|\b
 const CSS_REF = /@import\s+(?:url\(\s*(['"]?)([^'")]*)\1\s*\)|(['"])([^'"]*)\3)\s*;|url\(\s*(['"]?)([^'")]*)\5\s*\)/g;
 // The URL of each srcset candidate: at the start or after a comma and a space (a data: URL has commas of its own)
 const SRCSET_URL = /(^\s*|,\s+)(\S+?)(?=,?(?:\s|$))/g;
+// The style properties whose value can have a url()
+const URL_PROPERTIES = ['background', 'background-image', 'border-image', 'border-image-source', 'list-style', 'list-style-image', 'content', 'cursor', 'mask', 'mask-image', '-webkit-mask-image'];
 
 /**
  * The html as the sandbox writes it. Its doctype stays first, so the page gets the mode its doctype asks for, as when its
@@ -316,9 +318,10 @@ async function openSite(path, files, names) {
 
   /**
    * The page's fetch and XMLHttpRequest get site files for a GET of a site URL (see siteRef), its Worker starts
-   * from them, and its FontFace loads them; everything else goes where it went (the network, which the CSP blocks). notLoaded(path) hears of a
-   * site file asked for that is not there, by its path from the page. The XMLHttpRequest of a site file answers
-   * asynchronously only, with no progress events but load and loadend
+   * from them, its FontFace loads them, and the media sources it sets name them (serveMedia); everything else goes
+   * where it went (the network, which the CSP blocks). notLoaded(path) hears of a site file asked for that is not
+   * there, by its path from the page. The XMLHttpRequest of a site file answers asynchronously only, with no progress
+   * events but load and loadend
    */
   function serve(win, notLoaded) {
     const answer = (p, head) => {
@@ -406,6 +409,75 @@ async function openSite(path, files, names) {
         super(family, typeof source === 'string' ? source.replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/g, named) : source, descriptors);
       }
     };
+    serveMedia(win);
+  }
+
+  /**
+   * Media sources the page sets as it runs name site files by their blob: URLs, as its own references do: the src
+   * of an image, audio, video, source or track (the property, setAttribute, new Audio(src)), srcset, a video's
+   * poster, and the url()s of a style set from script (style properties that take one, cssText, setProperty, the
+   * style attribute). Each is resolved when it is set, so nothing runs as the page draws. Not covered: HTML put in
+   * as text (innerHTML), stylesheets made or changed by script, SVG href, and scripts added by script
+   */
+  function serveMedia(win) {
+    const source = (v) => {
+      const p = siteRef(String(v));
+      return has(p) ? asset(p) : v;
+    };
+    const srcset = (v) => String(v).replace(SRCSET_URL, (_, sep, url) => sep + source(url));
+    const css = (v) => (typeof v === 'string' && v.includes('url(') ? rewriteCss(v, path) : v);
+    const wrap = (proto, name, fix) => {
+      const d = Object.getOwnPropertyDescriptor(proto, name);
+      Object.defineProperty(proto, name, {
+        ...d,
+        set(v) {
+          d.set.call(this, fix(v));
+        }
+      });
+    };
+    const media = [win.HTMLImageElement, win.HTMLMediaElement, win.HTMLSourceElement, win.HTMLTrackElement];
+    for (const C of media) wrap(C.prototype, 'src', source);
+    for (const C of [win.HTMLImageElement, win.HTMLSourceElement]) wrap(C.prototype, 'srcset', srcset);
+    wrap(win.HTMLVideoElement.prototype, 'poster', source);
+    const attrs = new Map([
+      ['src', source],
+      ['srcset', srcset],
+      ['poster', source]
+    ]);
+    const setAttribute = win.Element.prototype.setAttribute;
+    win.Element.prototype.setAttribute = function (name, value) {
+      const n = typeof name === 'string' && name.length < 7 ? name.toLowerCase() : '';
+      const fix = n === 'style' ? css : attrs.has(n) && media.some((C) => this instanceof C) ? attrs.get(n) : null;
+      return setAttribute.call(this, name, fix ? fix(value) : value);
+    };
+    const Audio = win.Audio;
+    win.Audio = function (src) {
+      const audio = new Audio();
+      if (src !== undefined) audio.src = src;
+      return audio;
+    };
+    win.Audio.prototype = Audio.prototype;
+    const declaration = win.CSSStyleDeclaration.prototype;
+    const setProperty = declaration.setProperty;
+    declaration.setProperty = function (name, value, priority) {
+      return setProperty.call(this, name, css(value), priority);
+    };
+    wrap(declaration, 'cssText', css);
+    // A style property that takes a url() is setProperty (as the CSSOM defines it), by both its names. Defined on the
+    // prototype of a style's declaration, whose own properties (where a browser has them) it replaces
+    const style = Object.getPrototypeOf(win.document.createElement('p').style);
+    for (const name of URL_PROPERTIES)
+      for (const key of [name, name.replace(/^-/, '').replace(/-([a-z])/g, (_, c) => c.toUpperCase())])
+        Object.defineProperty(style, key, {
+          configurable: true,
+          enumerable: true,
+          get() {
+            return this.getPropertyValue(name);
+          },
+          set(v) {
+            setProperty.call(this, name, css(v));
+          }
+        });
   }
 
   return { page, serve };

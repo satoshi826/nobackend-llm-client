@@ -761,7 +761,8 @@ const server = http.createServer(async (req, res) => {
     }
     // "サイトのページを試して": write_file and fetch_file make a site whose page, as it runs, reads its files: a JSON with
     // fetch and XMLHttpRequest, a font's bytes with fetch, a WebAssembly module with instantiateStreaming, and starts a
-    // module worker of its own that imports a site module, and uses the font through @font-face and FontFace;
+    // module worker of its own that imports a site module, uses the font through @font-face and FontFace, and sets
+    // media sources from script: new Audio, an image's src that it draws on a canvas, and a background-image;
     // preview_page tries it, and the answer quotes the result
     if (userText.includes('サイトのページを試して') && offered('write_file')) {
       const turn = msgs.slice(ownIndex + 1);
@@ -777,12 +778,19 @@ const server = http.createServer(async (req, res) => {
         "const sum = await new Promise((done) => {\n  worker.onmessage = (e) => done(e.data);\n  worker.postMessage([1, 2, 3]);\n});\n" +
         "const fonts = (await document.fonts.load('16px StandIn')).length;\n" +
         "const face = await new FontFace('StandIn2', 'url(./stand-in.woff2)').load();\n" +
-        "document.getElementById('out').textContent = `fetch ${levels.n}, xhr ${xhr.n}, font bytes ${bytes}, wasm ${wasm.instance instanceof WebAssembly.Instance}, worker ${sum}, @font-face ${fonts}, FontFace ${face.status}`;\n" +
+        "const audio = await new Promise((done) => {\n  const a = new Audio('beep.wav');\n  a.oncanplaythrough = () => done(a.readyState);\n  a.onerror = () => done('error');\n});\n" +
+        "const sprite = new Image();\nsprite.src = 'sprite.png';\nawait sprite.decode();\n" +
+        "const g = document.createElement('canvas').getContext('2d');\ng.drawImage(sprite, 0, 0);\n" +
+        "const box = document.body.appendChild(document.createElement('div'));\nbox.style.cssText = 'width: 16px; height: 16px';\nbox.style.backgroundImage = 'url(sprite.png)';\n" +
+        "const media = `audio ${audio}, sprite ${sprite.naturalWidth} ${g.getImageData(8, 8, 1, 1).data[0]}, background ${getComputedStyle(box).backgroundImage.startsWith('url(\"blob:')}`;\n" +
+        "document.getElementById('out').textContent = `fetch ${levels.n}, xhr ${xhr.n}, font bytes ${bytes}, wasm ${wasm.instance instanceof WebAssembly.Instance}, worker ${sum}, @font-face ${fonts}, FontFace ${face.status}, ${media}`;\n" +
         '</script>\n</body></html>\n';
       const plan = [
         ['write_file', { name: 'data/levels.json', folder: 'site-page', content: '{ "n": 3 }\n' }],
         ['fetch_file', { url: 'https://files.example/stand-in.woff2' }],
         ['fetch_file', { url: 'https://files.example/empty.wasm' }],
+        ['fetch_file', { url: 'https://files.example/beep.wav' }],
+        ['fetch_file', { url: 'https://files.example/sprite.png' }],
         ['write_file', { name: 'js/sum.js', content: 'export const sum = (xs) => xs.reduce((a, b) => a + b, 0);\n' }],
         ['write_file', { name: 'js/worker.js', content: "import { sum } from './sum.js';\nonmessage = (e) => postMessage(sum(e.data));\n" }],
         ['write_file', { name: 'index.html', content: page }],

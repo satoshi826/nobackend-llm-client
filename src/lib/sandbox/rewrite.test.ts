@@ -26,6 +26,12 @@ const textOf = (url: string) => blob(url).text();
 const attr = (html: string, selector: string, name: string) =>
   new DOMParser().parseFromString(html, 'text/html').querySelector(selector)!.getAttribute(name)!;
 const content = (html: string, selector: string) => new DOMParser().parseFromString(html, 'text/html').querySelector(selector)!.textContent!;
+/** A window of its own (a frame's), whose prototypes serve may change, with what the test gives it in place of its own */
+const frameWindow = <T extends object>(own: T) => {
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+  return Object.assign(frame.contentWindow!, own);
+};
 
 describe('rewritePage', () => {
   it('resolves ./, ../, bare relative and root paths from the page folder', async () => {
@@ -192,7 +198,7 @@ describe('openSite serve', () => {
   const served = async () => {
     const passed: unknown[] = [];
     const missing: string[] = [];
-    const win = { fetch: (input: unknown) => (passed.push(input), Promise.reject(new TypeError('blocked'))), Request, XMLHttpRequest, Worker: class {}, FontFace: class {} };
+    const win = frameWindow({ fetch: (input: unknown) => (passed.push(input), Promise.reject(new TypeError('blocked'))), Request, XMLHttpRequest, Worker: class {}, FontFace: class {} });
     (await openSite('site/index.html', files)).serve(win, (ref) => missing.push(ref));
     return { win: win as unknown as typeof window, passed, missing };
   };
@@ -250,7 +256,7 @@ describe('openSite workers', () => {
   it('starts a worker of a site file from its blob: URL, a module worker by importing the rewritten module', async () => {
     const files = { 'site/w.js': "import { x } from './lib/x.js';\npostMessage(x);", 'site/lib/x.js': 'export const x = 1;', 'site/c.js': 'postMessage(2)' };
     const started: [string, unknown][] = [];
-    const win = {
+    const win = frameWindow({
       fetch,
       XMLHttpRequest,
       FontFace: class {},
@@ -259,7 +265,7 @@ describe('openSite workers', () => {
           started.push([String(url), options]);
         }
       }
-    };
+    });
     const missing: string[] = [];
     (await openSite('site/index.html', files)).serve(win, (ref) => missing.push(ref));
     const W = win.Worker as unknown as new (url: string | URL, options?: object) => object;
@@ -295,7 +301,7 @@ describe('openSite fonts', () => {
 
   it('gives a FontFace source string its site fonts as data: URLs', async () => {
     const made: unknown[][] = [];
-    const win = {
+    const win = frameWindow({
       fetch,
       XMLHttpRequest,
       Worker: class {},
@@ -304,7 +310,7 @@ describe('openSite fonts', () => {
           made.push(args);
         }
       }
-    };
+    });
     (await openSite('site/index.html', { 'site/fonts/A.woff2': font() })).serve(win);
     const F = win.FontFace as unknown as new (family: string, source: string | ArrayBuffer, d?: object) => object;
     const bytes = new ArrayBuffer(1);
@@ -314,6 +320,62 @@ describe('openSite fonts', () => {
       ['A', `url("${data}") format('woff2'), url(https://x.example/b.woff2)`, { weight: '400' }],
       ['B', bytes, undefined]
     ]);
+  });
+});
+
+describe('openSite media sources', () => {
+  const files = { 'site/img/a.png': 'a', 'site/img/b.png': 'b', 'site/s/beep.wav': 'w' };
+  const served = async () => {
+    const win = frameWindow({ fetch, XMLHttpRequest, Worker: class {}, FontFace: class {} });
+    (await openSite('site/index.html', files)).serve(win);
+    return win as unknown as typeof window;
+  };
+
+  it('gives the src, srcset and poster the page sets the site files\' blob: URLs, resolved from the page', async () => {
+    const win = await served();
+    const { document: doc } = win;
+    const img = new win.Image();
+    img.src = 'img/a.png';
+    expect(blob(img.getAttribute('src')!)).toMatchObject({ type: 'image/png' });
+    expect(await textOf(img.getAttribute('src')!)).toBe('a');
+    img.srcset = 'img/a.png 1x, ./img/b.png 2x';
+    expect(img.getAttribute('srcset')).toMatch(/^blob:\d 1x, blob:\d 2x$/);
+    const audio = new win.Audio('s/beep.wav');
+    expect(audio).toBeInstanceOf(win.HTMLAudioElement);
+    expect(await textOf(audio.getAttribute('src')!)).toBe('w');
+    expect(new win.Audio().hasAttribute('src')).toBe(false);
+    const video = doc.createElement('video');
+    video.poster = new URL('img/b.png', location.href).href;
+    expect(await textOf(video.getAttribute('poster')!)).toBe('b');
+    const source = doc.createElement('source');
+    source.setAttribute('SRC', 'img/b.png');
+    expect(await textOf(source.getAttribute('src')!)).toBe('b');
+  });
+
+  it('leaves absolute URLs, missing files and the src of other elements as they are', async () => {
+    const win = await served();
+    const img = win.document.createElement('img');
+    for (const ref of ['https://x.example/a.png', 'data:image/png;base64,AA==', 'blob:null/1', 'img/gone.png']) {
+      img.src = ref;
+      expect(img.getAttribute('src')).toBe(ref);
+    }
+    const frame = win.document.createElement('iframe');
+    frame.setAttribute('src', 'img/a.png');
+    expect(frame.getAttribute('src')).toBe('img/a.png');
+    expect(blobs).toEqual([]);
+  });
+
+  it("gives the url()s of a style set from script the site files' blob: URLs", async () => {
+    const win = await served();
+    const el = win.document.createElement('p');
+    el.style.backgroundImage = 'url(img/a.png)';
+    expect(el.style.backgroundImage).toMatch(/^url\("?blob:1"?\)$/);
+    el.style.setProperty('list-style-image', "url('img/b.png')");
+    expect(el.style.getPropertyValue('list-style-image')).toMatch(/^url\("?blob:2"?\)$/);
+    el.style.cssText = 'cursor: url(img/a.png), auto; left: 1px';
+    expect(el.style.cursor).toMatch(/^url\("?blob:1"?\), auto$/);
+    el.setAttribute('style', 'background: url(img/b.png)');
+    expect(el.getAttribute('style')).toBe('background: url("blob:2")');
   });
 });
 

@@ -114,24 +114,25 @@ export function ToolCallCard({ p, live, owner }: { p: ToolPart; live: boolean; o
   const hasDetails = !!p.error || !!p.approval?.reason;
   const running = live && (p.state === 'input-available' || p.state === 'input-streaming');
   const Detail = view?.Detail;
+  const head = (
+    <span class="flex items-center gap-1.5">
+      {running ? <Spinner class="size-3.5 text-accent-text" /> : <Icon name={view?.icon ?? 'wrench'} class="size-3.5 shrink-0" />}
+      <span class="shrink-0 font-medium">{labelOf(p.name)}</span>
+      <span class="min-w-0 truncate text-muted">{summary(p)}</span>
+      <span class={cx('ml-auto shrink-0', tone)}>{running ? <Shimmer>{status}</Shimmer> : status}</span>
+      {hasDetails && <Chevron open={open} />}
+    </span>
+  );
   return (
     <div class="my-1.5 rounded-lg border border-line text-xs">
       {hasDetails ? (
-        <button type="button" class="flex w-full items-center gap-1.5 rounded-lg px-3 py-1.5 text-left hover:bg-glass-strong" onClick={() => setOpen(!open)} aria-expanded={open}>
-          {running ? <Spinner class="size-3.5 text-accent-text" /> : <Icon name={view?.icon ?? 'wrench'} class="size-3.5 shrink-0" />}
-          <span class="shrink-0 font-medium">{labelOf(p.name)}</span>
-          <span class="min-w-0 truncate text-muted">{summary(p)}</span>
-          <span class={cx('ml-auto shrink-0', tone)}>{running ? <Shimmer>{status}</Shimmer> : status}</span>
-          {hasDetails && <Chevron open={open} />}
+        <button type="button" class="block w-full rounded-lg px-3 py-1.5 text-left hover:bg-glass-strong" onClick={() => setOpen(!open)} aria-expanded={open}>
+          {head}
+          {/* Why it failed, on one line under the tool's name while closed; in full below once opened */}
+          {p.error && !open && <span class="mt-0.5 block truncate pl-5 text-danger">{p.error}</span>}
         </button>
       ) : (
-        <div class="flex w-full items-center gap-1.5 px-3 py-1.5">
-          {running ? <Spinner class="size-3.5 text-accent-text" /> : <Icon name={view?.icon ?? 'wrench'} class="size-3.5 shrink-0" />}
-          <span class="shrink-0 font-medium">{labelOf(p.name)}</span>
-          <span class="min-w-0 truncate text-muted">{summary(p)}</span>
-          <span class={cx('ml-auto shrink-0', tone)}>{running ? <Shimmer>{status}</Shimmer> : status}</span>
-          {hasDetails && <Chevron open={open} />}
-        </div>
+        <div class="px-3 py-1.5">{head}</div>
       )}
       {Detail && <Detail p={p} live={live} owner={owner} />}
       <Collapse open={open} class="border-t border-line px-3 py-2">

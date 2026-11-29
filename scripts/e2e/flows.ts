@@ -70,7 +70,7 @@ async function send(page: Page, text: string) {
 }
 
 /** The reply has ended and is saved (the composer's Stop button turns back into Send) */
-const settled = (page: Page) => page.getByRole('button', { name: 'Stop' }).waitFor({ state: 'detached' });
+const settled = (page: Page) => page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'detached' });
 
 /** The mock's plain answer to a message (scripts/mock-venice.mjs), complete */
 const answer = (page: Page, message: string) => page.locator('[data-message-id]').filter({ hasText: 'モック応答' }).filter({ hasText: message }).getByText('temperature');
@@ -338,7 +338,7 @@ const files: Flow = {
     // saying it did not run (the mock, like the real APIs, refuses a call without one)
     await send(page, 'ゲームを作って');
     await page.getByRole('button', { name: 'Run', exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Stop' }).click();
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await settled(page);
     await send(page, 'こんにちは');
     await page.locator('[data-message-id]').last().getByText('モック応答').waitFor();
@@ -921,8 +921,10 @@ const fetchFail: Flow = {
     const failed = page.locator('[data-message-id]').last();
     await failed.getByText('取得の結果: The tool failed: HTTP 404 from files.example.').waitFor();
     await settled(page);
-    // The card says why in the UI language
-    await failed.getByRole('button', { name: /Fetch from the web/ }).click();
+    // The card says why in the UI language: on one line while closed, in full once opened
+    const card = failed.getByRole('button', { name: /Fetch from the web/ });
+    await card.getByText('HTTP 404 from files.example.', { exact: true }).waitFor();
+    await card.click();
     await failed.getByText('HTTP 404 from files.example.', { exact: true }).waitFor();
     await shot('failed fetch card');
     status = 503;

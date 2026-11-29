@@ -171,6 +171,9 @@ const lock: Flow = {
     await security.getByLabel('Passphrase (confirm)').fill(passphrase);
     await security.getByRole('button', { name: 'Set passphrase' }).click();
     await security.getByText('encrypted with your passphrase (unlocked)').waitFor();
+    // The vault has the passphrase; the app then wraps its data key with it and encrypts the conversations. A reload
+    // before that ends leaves them in the clear until the next unlock, so reload once the app says it is done
+    await page.getByRole('status').filter({ hasText: 'Encrypted your conversations' }).waitFor();
     await page.reload();
     await page.getByRole('heading', { name: 'Locked' }).waitFor();
     await vault(page, 'Unlock').getByLabel('Passphrase').waitFor();

@@ -3,8 +3,10 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { render } from 'preact';
+import { act } from 'preact/test-utils';
 import type { MessageError, MessageRecord } from '../lib/db/schema';
 import { messages } from '../state/conversations';
+import { heldEdit } from '../state/ui';
 import { MessageItem } from './MessageItem';
 import { t } from './messages';
 
@@ -27,5 +29,18 @@ describe('a failed answer', () => {
     expect(regenerateControls({ kind: 'auth', message: 'Refused' })).toEqual({ again: ['notice'], other: ['notice'] });
     expect(regenerateControls({ kind: 'model-unavailable', message: 'Gone' })).toEqual({ again: [], other: ['notice'] });
     expect(regenerateControls({ kind: 'host-mismatch', message: 'Refused' })).toEqual({ again: ['footer'], other: ['footer'] });
+  });
+});
+
+describe('an edited message that could not be sent', () => {
+  it('opens its edit box again with the text when it shows', async () => {
+    const question: MessageRecord = { id: 'q', conversationId: 'c', parentId: null, role: 'user', parts: [{ type: 'text', text: 'Hi' }], createdAt: 1, status: 'done' };
+    messages.value = [question];
+    heldEdit.value = { messageId: 'q', text: 'Hi again' };
+    const box = document.createElement('div');
+    await act(() => render(<MessageItem m={question} />, box));
+    expect(box.querySelector('textarea')?.value).toBe('Hi again');
+    // Once: closing it does not bring it back
+    expect(heldEdit.value).toBeNull();
   });
 });

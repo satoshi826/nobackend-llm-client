@@ -13,7 +13,7 @@ import { settings, saveSettings } from './settings';
 import { authFor } from './keys';
 import { accountInUse, modelOf, providerById } from './models';
 import { conversations, currentConv, currentId, currentPath, endWriting, messages, messagesById, persistDraft, saveMessage, showMessage, touchConversation, updateConversation } from './conversations';
-import { openSettings, showToast } from './ui';
+import { heldEdit, openSettings, showToast } from './ui';
 import { chatOptionsOf } from './chat-options';
 import type { ChatParams, ProviderConfig, Usage } from '../lib/providers/types';
 import { contributedBuiltinWebSearch, contributedDynamicTools, contributedTools, permissionOf, requestHandlerFor, systemPromptFor, type ToolProviderContext } from './tool-registry';
@@ -229,7 +229,12 @@ export async function editUserMessage(userId: string, newText: string) {
   const conv = currentConv.value;
   const orig = messages.value.find((x) => x.id === userId);
   const handler = requestHandlerFor(orig);
-  if (!currentId.value || !orig || !newText.trim() || (handler ? !handler.ready(orig) : needsSetup() || !ensureKey(conv.providerId))) return;
+  if (!currentId.value || !orig || !newText.trim()) return;
+  // Not sendable now (no key, say: the first-run screen takes the conversation's place): the edit is kept to open again
+  if (handler ? !handler.ready(orig) : needsSetup() || !ensureKey(conv.providerId)) {
+    heldEdit.value = { messageId: userId, text: newText };
+    return;
+  }
   const user: MessageRecord = {
     ...orig,
     id: repo.newId(),

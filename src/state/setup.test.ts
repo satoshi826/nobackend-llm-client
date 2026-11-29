@@ -6,7 +6,7 @@ import { keyInfos } from './keys';
 import { DEFAULT_SETTINGS, settings } from './settings';
 import { chatSetup, needsSetup, shownSetup } from './setup';
 import { editUserMessage, regenerate } from './generation';
-import { modal } from './ui';
+import { heldEdit, modal } from './ui';
 import * as repo from '../lib/db/repo';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
 
@@ -24,6 +24,7 @@ afterEach(async () => {
   await Promise.all(['conversations', 'messages'].map((t) => db().table(t).clear()));
   conversations.value = [];
   modal.value = null;
+  heldEdit.value = null;
 });
 
 describe('setup before sending', () => {
@@ -69,5 +70,7 @@ describe('setup before sending', () => {
       expect(modal.value).toBeNull();
     }
     expect(await db().table('messages').count()).toBe(2);
+    // The edited text is kept for when the conversation shows again
+    expect(heldEdit.value).toEqual({ messageId: 'q', text: 'Hi again' });
   });
 });

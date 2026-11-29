@@ -15,6 +15,8 @@ export const settingsTab = signal<SettingsTab>('connections');
 export const sidebarOpen = signal(false);
 /** Text in the input box (filled when a reply suggestion is clicked) */
 export const composerText = signal('');
+/** An edited message that could not be sent (no key yet, say): its edit box opens again with the text when it shows */
+export const heldEdit = signal<{ messageId: string; text: string } | null>(null);
 /** Signal to move focus to the input box (moves each time the value changes) */
 export const composerFocus = signal(0);
 /** The chat header's context panel (where the context goes, and compaction) is open */

@@ -1,5 +1,5 @@
 import { memo } from 'preact/compat';
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { computed, useComputed } from '@preact/signals';
 import type { MessageRecord } from '../lib/db/schema';
 import type { Part } from '../lib/providers/types';
@@ -15,7 +15,7 @@ import { sentRequestsOf } from '../state/sent-requests';
 import { RequestView } from './RequestView';
 import { ErrorNotice, errorOffers } from './ErrorNotice';
 import { copyText } from './clipboard';
-import { composerFocus, composerText, openModelPicker } from '../state/ui';
+import { composerFocus, composerText, heldEdit, openModelPicker } from '../state/ui';
 import { Markdown } from './Markdown';
 import { ToolCallCard } from './ToolCallCard';
 import { assistantExtras, toolViewFor, userMessageExtras } from './extensions';
@@ -146,6 +146,14 @@ function UserMessage({ m }: { m: MessageRecord }) {
   // Edited in place of the message; the keyboard comes back to its Edit button
   const edit = useInPlace<HTMLButtonElement>();
   const [draft, setDraft] = useState(textOf(m));
+  // An edit that could not be sent opens again with its text
+  const held = useComputed(() => (heldEdit.value?.messageId === m.id ? heldEdit.value.text : undefined)).value;
+  useEffect(() => {
+    if (held === undefined) return;
+    heldEdit.value = null;
+    setDraft(held);
+    edit.show();
+  }, [held, edit]);
   // A request a feature answers (images, videos) can be edited only when its text means something and it can run now
   const handler = requestHandlerFor(m);
   const editable = !handler || (handler.ready(m) && !!handler.edit?.(m, textOf(m)));

@@ -198,6 +198,17 @@ export function globSource(glob: string): string {
   return `^${out}$`;
 }
 
+/** The files whose path matches a glob (case folded) */
+const globbed = (all: FolderEntry[], glob: string) => all.filter((e) => new RegExp(globSource(glob), 'i').test(e.path));
+
+/** What a model is told when a glob matches none of the folder's files: how many there are, and the usual miss */
+function noFileMatches(all: FolderEntry[], glob: string): string {
+  // "*.js" for files in subfolders
+  const deeper = `**/${glob}`;
+  const hint = glob.includes('*') && !glob.includes('**') && globbed(all, deeper).length ? `; "*" does not cross folders: try ${JSON.stringify(deeper)}` : '';
+  return `No files match ${JSON.stringify(glob)} (the folder has ${all.length} ${all.length === 1 ? 'file' : 'files'}${hint}).`;
+}
+
 /** A glob the model gave, refused when it does not make a pattern (an unclosed "{", say) */
 function checkGlob(glob: string) {
   try {
@@ -271,14 +282,8 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, sees }: { madeFil
     async execute(i) {
       const all = await deps.list();
       if (!all.length) return { content: 'The working folder is empty.' };
-      const matches = (glob: string) => all.filter((e) => new RegExp(globSource(glob), 'i').test(e.path));
-      const found = matches(i.pattern).sort((a, b) => a.path.localeCompare(b.path));
-      if (!found.length) {
-        // The usual miss: "*.js" for files in subfolders
-        const deeper = `**/${i.pattern}`;
-        const hint = i.pattern.includes('*') && !i.pattern.includes('**') && matches(deeper).length ? `; "*" does not cross folders: try ${JSON.stringify(deeper)}` : '';
-        return { content: `No files match ${JSON.stringify(i.pattern)} (the folder has ${all.length} ${all.length === 1 ? 'file' : 'files'}${hint}).` };
-      }
+      const found = globbed(all, i.pattern).sort((a, b) => a.path.localeCompare(b.path));
+      if (!found.length) return { content: noFileMatches(all, i.pattern) };
       const lines = found.slice(0, MAX_LISTED).map((e) => `${e.path} (${e.mime}, ${e.bytes} bytes)`);
       const more = found.length > MAX_LISTED ? `\n[${found.length - MAX_LISTED} more; narrow the pattern]` : '';
       return { content: lines.join('\n') + more };
@@ -316,7 +321,12 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, sees }: { madeFil
     },
     async execute(i) {
       const found = await deps.search(i.pattern, i.ignore_case, i.glob && globSource(i.glob));
-      if (!found.length) return { content: `No line matches ${JSON.stringify(i.pattern)}.` };
+      if (!found.length) {
+        // A glob that took no file at all says so, rather than that no line matched
+        const all = i.glob ? await deps.list() : [];
+        if (i.glob && !globbed(all, i.glob).length) return { content: all.length ? noFileMatches(all, i.glob) : 'The working folder is empty.' };
+        return { content: `No line matches ${JSON.stringify(i.pattern)}.` };
+      }
       const lines = found.slice(0, MAX_MATCHES).map((m) => `${m.path}:${m.line}: ${m.text.slice(0, LINE_CHARS)}`);
       const more = found.length > MAX_MATCHES ? `\n[more matches; narrow the pattern or the glob]` : '';
       return { content: lines.join('\n') + more };

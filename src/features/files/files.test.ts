@@ -290,6 +290,10 @@ describe('file tools', () => {
     expect((await run(deps, 'list_files', { pattern: '*.py' })).content).toBe('No files match "*.py" (the folder has 3 files).');
     const found = await run(deps, 'search_files', { pattern: 'render\\(', glob: '**/*.js' });
     expect(found.content).toBe('js/app.js:2: function render() {}\njs/app.js:3: render();');
+    // A glob that takes no file is told as list_files tells it; a glob that takes files without the line, as no line
+    expect((await run(deps, 'search_files', { pattern: 'render', glob: '*.js' })).content).toBe('No files match "*.js" (the folder has 3 files; "*" does not cross folders: try "**/*.js").');
+    expect((await run(deps, 'search_files', { pattern: 'nothing here', glob: '**/*.js' })).content).toBe('No line matches "nothing here".');
+    expect((await run(deps, 'search_files', { pattern: 'nothing here' })).content).toBe('No line matches "nothing here".');
     expect(() => tool(deps, 'search_files').prepare({ pattern: '(' })).toThrow(/正規表現/);
     expect(() => tool(deps, 'list_files').prepare({ pattern: '*.{html,css' })).toThrow(/波かっこ/);
     const id = [...files.values()].find((f) => f.path === 'css/style.css')!.id;

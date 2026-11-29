@@ -6,20 +6,24 @@
 //
 //   npm run e2e                       every flow
 //   npm run e2e -- --flows chat,lock  some of them
+//   npm run e2e -- --workers 1        one at a time (by default as many at once as the CPU has cores, up to 4)
 //   npm run e2e -- --headed           in a visible browser
 //
-// Starts its own mock server (scripts/mock-venice.mjs, on a free port: one already running may be an older version) and
-// stops everything it started. A screenshot at the end of each flow (and of a failing one), the screenshots a flow takes
-// at its steps (in a folder named after it, at the width it runs at and at a phone's), and the accessibility report
-// (a11y-report.json) go to .claude/artifacts/branches/<branch>/screens/e2e/.
+// Flows run side by side, each worker in a browser of its own (in one shared browser the pages wait on each other's
+// drawing, and the run is hardly faster), and a flow that deploys on a server and a copy of the build of its own. Each line is printed as its flow
+// ends. Starts its own mock server (scripts/mock-venice.mjs, on a free port: one already running may be an older
+// version) with its waits cut short, and stops everything it started. A screenshot at the end of each flow (and of a
+// failing one), the screenshots a flow takes at its steps (in a folder named after it, at the width it runs at and at
+// a phone's), and the accessibility report (a11y-report.json) go to .claude/artifacts/branches/<branch>/screens/e2e/.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, renameSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
 import { check, describe, failing, report, type Finding } from './a11y.ts';
 import { checkFocus } from './focus.ts';
-import { FLOWS } from './flows.ts';
+import { FLOWS, type Flow } from './flows.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const TMP = join(ROOT, 'tmp/e2e');
@@ -31,10 +35,18 @@ const mockEnv = (mock: string) => ({
   VITE_JINA_BASE_URL: `${mock}/jina`
 });
 
+/** The longest any mock wait lasts (scripts/mock-venice.mjs): the flows wait for what they check, not for the pace */
+const MOCK_MAX_WAIT_MS = '2';
+
 function args() {
   const a = process.argv.slice(2);
-  const i = a.indexOf('--flows');
-  return { flows: i >= 0 ? a[i + 1].split(',') : FLOWS.map((f) => f.name), headed: a.includes('--headed') };
+  const value = (flag: string) => {
+    const i = a.indexOf(flag);
+    return i >= 0 ? a[i + 1] : undefined;
+  };
+  const workers = Number(value('--workers') ?? Math.min(4, availableParallelism()));
+  if (!Number.isInteger(workers) || workers < 1) throw new Error('--workers takes a whole number from 1');
+  return { flows: value('--flows')?.split(',') ?? FLOWS.map((f) => f.name), workers, headed: a.includes('--headed') };
 }
 
 async function up(url: string) {
@@ -53,6 +65,23 @@ function freePort(): Promise<number> {
     });
     s.on('error', fail);
   });
+}
+
+/** Runs vite build into outDir with the mock providers (and env) */
+const build = (mock: string, outDir: string, extra: string[] = [], env: Record<string, string> = {}) =>
+  new Promise<void>((ok, fail) =>
+    spawn('npx', ['vite', 'build', ...extra, '--outDir', outDir, '--emptyOutDir', '--logLevel', 'error'], { cwd: ROOT, env: { ...process.env, ...mockEnv(mock), ...env }, stdio: 'inherit' })
+      .on('error', fail)
+      .on('exit', (code) => (code ? fail(new Error(`vite build ended with ${code}`)) : ok()))
+  );
+
+/** Serves dir with the real headers on a free port; the server goes in children, to be stopped */
+async function serve(dir: string, children: ChildProcess[]) {
+  const port = await freePort();
+  children.push(spawn('node', [join(ROOT, 'scripts/serve-with-headers.mjs'), dir, String(port)], { stdio: 'ignore' }));
+  const url = `http://localhost:${port}/`;
+  if (!(await up(url))) throw new Error(`The build is not served at ${url}`);
+  return url;
 }
 
 function screensDir() {
@@ -150,37 +179,38 @@ async function main() {
   try {
     const mockPort = await freePort();
     const mock = `http://localhost:${mockPort}`;
-    children.push(spawn('node', [join(ROOT, 'scripts/mock-venice.mjs'), String(mockPort)], { stdio: 'ignore' }));
+    children.push(spawn('node', [join(ROOT, 'scripts/mock-venice.mjs'), String(mockPort)], { stdio: 'ignore', env: { ...process.env, MOCK_MAX_WAIT_MS } }));
     if (!(await up(`${mock}/api/v1/models`))) throw new Error(`The mock server did not start on ${mock}`);
-    // The folder served; deploy() puts a new build in its place
-    const live = join(TMP, 'live');
-    const build = (outDir: string, extra: string[] = [], env: Record<string, string> = {}) =>
-      execFileSync('npx', ['vite', 'build', ...extra, '--outDir', outDir, '--emptyOutDir', '--logLevel', 'error'], { cwd: ROOT, env: { ...process.env, ...mockEnv(mock), ...env }, stdio: 'inherit' });
     console.error('Building the app against the mock providers…');
-    build(live);
-    let releases = 0;
-    const deploy = () => {
-      const next = join(TMP, 'next');
-      build(next, ['--config', join(ROOT, 'scripts/e2e/vite.renamed.config.ts')], { E2E_RENAME: `r${++releases}` });
-      const old = join(TMP, 'old');
-      renameSync(live, old);
-      renameSync(next, live);
-      rmSync(old, { recursive: true, force: true });
+    const app = join(TMP, 'app');
+    await build(mock, app);
+    const shared = await serve(app, children);
+    /** The build and its server for a flow: its own copy for a flow that deploys, on which deploy() puts a new release */
+    const site = async (flow: Flow) => {
+      if (!flow.deploys) return { url: shared, deploy: () => Promise.reject(new Error(`${flow.name} is not marked as one that deploys`)) };
+      const dir = join(TMP, 'sites', flow.name);
+      cpSync(app, dir, { recursive: true });
+      let releases = 0;
+      const deploy = async () => {
+        await build(mock, `${dir}-next`, ['--config', join(ROOT, 'scripts/e2e/vite.renamed.config.ts')], { E2E_RENAME: `r${++releases}` });
+        renameSync(dir, `${dir}-old`);
+        renameSync(`${dir}-next`, dir);
+        rmSync(`${dir}-old`, { recursive: true, force: true });
+      };
+      return { url: await serve(dir, children), deploy };
     };
-    const port = await freePort();
-    children.push(spawn('node', [join(ROOT, 'scripts/serve-with-headers.mjs'), live, String(port)], { stdio: 'ignore' }));
-    const url = `http://localhost:${port}/`;
-    if (!(await up(url))) throw new Error(`The build is not served at ${url}`);
-    // Where requests may go: the app (with the vault and the fetch page on its origin) and the providers it was built
-    // with, all answered by the mock
-    const allowed = new Set([new URL(url).origin, ...Object.values(mockEnv(mock)).map((u) => new URL(u).origin)]);
 
     const screens = screensDir();
-    const browser = await chromium.launch({ headless: !o.headed });
     const failed: string[] = [];
     const findings: Finding[] = [];
-    for (const flow of flows) {
+    const runFlow = async (browser: Browser, flow: Flow) => {
       const t0 = Date.now();
+      const { url, deploy } = await site(flow);
+      const tmp = join(TMP, 'flows', flow.name);
+      mkdirSync(tmp, { recursive: true });
+      // Where requests may go: the app (with the vault and the fetch page on its origin) and the providers it was built
+      // with, all answered by the mock
+      const allowed = new Set([new URL(url).origin, ...Object.values(mockEnv(mock)).map((u) => new URL(u).origin)]);
       const problems = new Set<string>();
       const contexts: BrowserContext[] = [];
       const open = async () => {
@@ -212,30 +242,40 @@ async function main() {
         // Before the flow goes on: what it clicks next is where it was
         await still(page);
       };
+      // Printed at once when the flow ends, not mixed with the lines of the flows running beside it
+      const lines: string[] = [];
       try {
-        await flow.run({ page, url, newContext: open, tmp: TMP, deploy, a11y, focus, shot });
+        await flow.run({ page, url, newContext: open, tmp, deploy, a11y, focus, shot });
         // Off any tooltip
         await page.mouse.move(0, 0);
         await page.screenshot({ path: join(screens, `${flow.name}.png`), animations: 'disabled' });
         if (problems.size) throw new Error('Problems in the pages');
-        console.error(`  ✓ ${flow.name}: ${flow.label} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+        lines.push(`  ✓ ${flow.name}: ${flow.label} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
       } catch (e) {
         failed.push(flow.name);
-        console.error(`  ✗ ${flow.name}: ${flow.label}\n    ${(e as Error).message.trim().replace(/\n+/g, '\n    ')}`);
-        for (const p of problems) console.error(`    ${p}`);
+        lines.push(`  ✗ ${flow.name}: ${flow.label} (${((Date.now() - t0) / 1000).toFixed(1)} s)`, `    ${(e as Error).message.trim().replace(/\n+/g, '\n    ')}`);
+        for (const p of problems) lines.push(`    ${p}`);
         const pages = contexts.flatMap((c) => c.pages());
         for (const [i, p] of pages.entries()) {
           const path = join(screens, `failed-${flow.name}${i ? `-${i + 1}` : ''}.png`);
           await p.screenshot({ path }).catch(() => {});
-          console.error(`    screenshot: ${path}`);
+          lines.push(`    screenshot: ${path}`);
         }
       } finally {
         for (const c of contexts) await c.close();
+        console.error(lines.join('\n'));
       }
-    }
-    await browser.close();
+    };
+    const queue = [...flows];
+    await Promise.all(
+      Array.from({ length: Math.min(o.workers, flows.length) }, async () => {
+        const browser = await chromium.launch({ headless: !o.headed });
+        for (let flow = queue.shift(); flow; flow = queue.shift()) await runFlow(browser, flow);
+        await browser.close();
+      })
+    );
     for (const line of report(findings, join(screens, 'a11y-report.json'), flows.length === FLOWS.length)) console.error(line);
-    console.error(`${flows.length - failed.length}/${flows.length} flows passed in ${Math.round((Date.now() - started) / 1000)} s. Screenshots: ${screens}`);
+    console.error(`${flows.length - failed.length}/${flows.length} flows passed in ${Math.round((Date.now() - started) / 1000)} s, ${Math.min(o.workers, flows.length)} at a time.${failed.length ? ` Failed: ${failed.join(', ')}.` : ''} Screenshots: ${screens}`);
     if (failed.length) process.exitCode = 1;
   } finally {
     stop();

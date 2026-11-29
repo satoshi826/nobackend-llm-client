@@ -7,6 +7,7 @@
 //   "#err:<kind>" → the failure each chat API sends for it (see FAILURES): auth, balance, rate, daily (a rate limit with no
 //   wait given), model, context, policy, overloaded, server, timeout, network (the connection is dropped), stream (an
 //   error after the answer started)
+//   "#slow" → streams at its usual pace even when MOCK_MAX_WAIT_MS caps the mock's waits (npm run e2e sets it)
 // Image API: /models?type=image and ?type=inpaint (edit models), /image/generate (prompt "違反" → 422, "ぼかし" → blurred, "#err:<kind>" as in chat; style_references for the style model), /image/multi-edit (a colour by the number of images), /image/styles, /image/upscale, /image/background-remove; fields an endpoint does not know → 400, as Venice answers
 // Video API (Venice, OpenRouter, Gemini): a job answers after a few asks with scripts/mock-video.mp4; prompt "違反" → 422
 import http from 'node:http';
@@ -16,6 +17,8 @@ import { readFileSync } from 'node:fs';
 const VIDEO = readFileSync(new URL('./mock-video.mp4', import.meta.url));
 /** Video jobs: how many times each was asked about (done on the third ask) */
 const videoJobs = new Map();
+/** Video jobs queued so far: in each job's id with the time, so no two are the same however many arrive at once */
+let jobs = 0;
 /** Venice jobs that hand out a download address instead of answering retrieve with the video */
 const shareJobs = new Set();
 function binaryVideo(res) {
@@ -221,7 +224,10 @@ function cors(req, res) {
   res.setHeader('Access-Control-Expose-Headers', '*');
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** MOCK_MAX_WAIT_MS (set by npm run e2e) caps every wait but a "#slow" chat answer's */
+const MAX_WAIT = Number(process.env.MOCK_MAX_WAIT_MS ?? Infinity);
+const sleep = (ms) => wait(Math.min(ms, MAX_WAIT));
 
 /** The id of a tool call no tool message right after its assistant message answers, else null */
 function unansweredCall(msgs) {
@@ -357,7 +363,7 @@ const server = http.createServer(async (req, res) => {
     if (path === '/video/quote') return json(res, 200, { quote: (parseInt(body.duration) || 5) * (body.resolution === '480p' ? 0.03 : 0.05) + (body.audio ? 0.05 : 0) });
     if (path === '/video/queue') {
       if (String(body.prompt).includes('違反')) return json(res, 422, { error: 'Your prompt violates the content policy', suggested_prompt: 'a calm landscape' });
-      const id = `vq-${Date.now().toString(36)}`;
+      const id = `vq-${Date.now().toString(36)}-${++jobs}`;
       videoJobs.set(id, 0);
       if (String(body.model).includes('private')) shareJobs.add(id);
       return json(res, 200, { model: body.model, queue_id: id, ...(shareJobs.has(id) ? { download_url: `http://localhost:${port}/share/${id}` } : {}) });
@@ -575,7 +581,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/videos' && req.method === 'POST') {
       const b = await readBody(req);
       if (String(b.prompt).includes('違反')) return json(res, 400, { error: { code: 400, message: 'Content policy violation' } });
-      const id = `ov-${Date.now().toString(36)}`;
+      const id = `ov-${Date.now().toString(36)}-${++jobs}`;
       videoJobs.set(id, 0);
       return json(res, 202, { id, polling_url: `http://localhost:${port}/openrouter/api/v1/videos/${id}`, status: 'pending' });
     }
@@ -686,7 +692,7 @@ const server = http.createServer(async (req, res) => {
     const send = async (delta, extra = {}) => {
       if (aborted) return;
       chunk(res, { id, object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason: null }], ...extra });
-      await sleep(25);
+      await (last.includes('#slow') ? wait : sleep)(25);
     };
     /** Stream ans as the answer, then the usage (and cost in USD, when given) */
     const finishText = async (ans, usage, cost) => {

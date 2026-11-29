@@ -12,10 +12,10 @@ export interface FlowContext {
   url: string;
   /** Another browser that has never opened the app, watched like the first */
   newContext(): Promise<BrowserContext>;
-  /** A folder for downloads, removed after the run */
+  /** The flow's own folder for downloads, removed after the run */
   tmp: string;
-  /** Serves a new release in place of the one served: the same app with every file under assets/ renamed */
-  deploy(): void;
+  /** For a flow that deploys: serves a new release in place of the one served, the same app with every file under assets/ renamed */
+  deploy(): Promise<void>;
   /** Runs the accessibility checks on what the page shows now (a11y.ts) */
   a11y(screen: string): Promise<void>;
   /** Goes through what the page shows now with Tab and Shift+Tab, and checks that what takes the focus is in view (focus.ts) */
@@ -31,6 +31,8 @@ export interface Flow {
   expected?: string[];
   /** Sites the flow serves itself (with routes) that the fetch page, and only it, may request */
   reach?: string[];
+  /** Calls deploy(): runs on a server and a copy of the build of its own, which no other flow loads */
+  deploys?: boolean;
   run(c: FlowContext): Promise<void>;
 }
 
@@ -83,7 +85,8 @@ const chat: Flow = {
     await page.getByRole('button', { name: /Venice\.ai/ }).waitFor();
     await a11y('first run');
     await addVenice(page, a11y);
-    const message = 'Hello from the e2e test';
+    // At the mock's usual pace (#slow), which npm run e2e otherwise cuts short
+    const message = 'Hello from the e2e test #slow';
     await send(page, message);
     // Streamed: the answer is seen growing before it is complete
     const lengths = new Set<number>();
@@ -565,22 +568,71 @@ const settings: Flow = {
   }
 };
 
-const keyboard: Flow = {
-  name: 'keyboard',
-  label: 'Tab and Shift+Tab through a conversation, the model picker, each Settings tab, a new skill and the Files tab (cards, list, a file), at both sizes: nothing that takes the focus is under a sticky or floating part, or cut off at the edge of its area; a skill\'s form and adding a provider take the focus as they open in place of their button, and give it back to that button as they close',
+/** Where the keyboard flows start: a provider, and a conversation with two complete answers */
+async function keyboardStart(page: Page, url: string) {
+  await conversation(page, url, 'First question for the keyboard');
+  await ask(page, 'Second question for the keyboard');
+}
+
+/** Tab and Shift+Tab through half of the Settings tabs (the first or the second, in their order); the dialog stays open */
+async function keyboardSettings(page: Page, url: string, focus: FlowContext['focus'], half: 0 | 1) {
+  await keyboardStart(page, url);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const dialog = page.getByRole('dialog');
+  const names = await dialog.getByRole('tab').allInnerTexts();
+  const middle = Math.ceil(names.length / 2);
+  for (const name of half ? names.slice(middle) : names.slice(0, middle)) {
+    await dialog.getByRole('tab', { name, exact: true }).click();
+    await focus(`settings: ${name}`);
+  }
+  return dialog;
+}
+
+const KEYBOARD = 'at both sizes: nothing that takes the focus is under a sticky or floating part, or cut off at the edge of its area';
+
+const keyboardChat: Flow = {
+  name: 'keyboard-chat',
+  label: `Tab and Shift+Tab through a conversation and the model picker, ${KEYBOARD}`,
   async run({ page, url, focus }) {
-    await conversation(page, url, 'First question for the keyboard');
-    await ask(page, 'Second question for the keyboard');
+    await keyboardStart(page, url);
     await focus('chat');
     await modelButton(page).click();
     await focus('model picker');
-    await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Settings' }).click();
-    const dialog = page.getByRole('dialog');
-    for (const name of await dialog.getByRole('tab').allInnerTexts()) {
-      await dialog.getByRole('tab', { name, exact: true }).click();
-      await focus(`settings: ${name}`);
-    }
+  }
+};
+
+const keyboardFiles: Flow = {
+  name: 'keyboard-files',
+  label: `Tab and Shift+Tab through the Files tab (cards, list, a file), ${KEYBOARD}`,
+  async run({ page, url, focus }) {
+    await keyboardStart(page, url);
+    // More files than a screen holds
+    await page.getByRole('tab', { name: 'Files' }).click();
+    const main = page.getByRole('main');
+    await main.locator('input[type="file"]').setInputFiles(Array.from({ length: 24 }, (_, i) => ({ name: `note-${i}.md`, mimeType: 'text/markdown', buffer: Buffer.from(`# Note ${i}\n\nSome text.`) })));
+    await main.getByText('note-23.md').waitFor();
+    await focus('files: cards');
+    await page.getByRole('tab', { name: 'Show as list' }).click();
+    await focus('files: list');
+    await main.getByText('note-0.md').click();
+    await main.getByRole('heading', { name: 'Note 0' }).waitFor();
+    await focus('files: a file');
+  }
+};
+
+const keyboardSettingsFirst: Flow = {
+  name: 'keyboard-settings-first',
+  label: `Tab and Shift+Tab through the first half of the Settings tabs, ${KEYBOARD}`,
+  async run({ page, url, focus }) {
+    await keyboardSettings(page, url, focus, 0);
+  }
+};
+
+const keyboardSettingsSecond: Flow = {
+  name: 'keyboard-settings-second',
+  label: `Tab and Shift+Tab through the second half of the Settings tabs and a new skill, ${KEYBOARD}; a skill's form and adding a provider take the focus as they open in place of their button, and give it back to that button as they close`,
+  async run({ page, url, focus }) {
+    const dialog = await keyboardSettings(page, url, focus, 1);
     // What opens in place of its button takes the keyboard (the first field), and gives it back to the button on close
     const focused = () =>
       page.evaluate(() => {
@@ -618,18 +670,6 @@ const keyboard: Flow = {
     await dialog.getByRole('group', { name: 'Add provider' }).getByRole('button', { name: 'Cancel' }).focus();
     await page.keyboard.press('Enter');
     await focusOn('Cancel', 'button Add provider');
-    await page.keyboard.press('Escape');
-    // More files than a screen holds
-    await page.getByRole('tab', { name: 'Files' }).click();
-    const main = page.getByRole('main');
-    await main.locator('input[type="file"]').setInputFiles(Array.from({ length: 24 }, (_, i) => ({ name: `note-${i}.md`, mimeType: 'text/markdown', buffer: Buffer.from(`# Note ${i}\n\nSome text.`) })));
-    await main.getByText('note-23.md').waitFor();
-    await focus('files: cards');
-    await page.getByRole('tab', { name: 'Show as list' }).click();
-    await focus('files: list');
-    await main.getByText('note-0.md').click();
-    await main.getByRole('heading', { name: 'Note 0' }).waitFor();
-    await focus('files: a file');
   }
 };
 
@@ -1109,13 +1149,14 @@ const cachedAssets = (page: Page) =>
 
 const update: Flow = {
   name: 'update',
+  deploys: true,
   label: 'a tab opened before a release still loads its build\'s later parts (code highlighting, PDF reading) → reloaded, it runs the new one',
   async run({ page, url, tmp, deploy }) {
     await page.goto(url);
     await addVenice(page);
     await swReady(page);
     const first = await cachedAssets(page);
-    deploy();
+    await deploy();
     await swUpdate(page);
     // Neither part has been loaded yet; the host has only the new release's files
     await send(page, 'コード例を見せて');
@@ -1129,7 +1170,7 @@ const update: Flow = {
     if (!renamed) throw new Error('The reloaded page does not run the new release');
     // One release later the first release's files are gone, and the second's are kept
     const second = (await cachedAssets(page)).filter((f) => !first.includes(f));
-    deploy();
+    await deploy();
     await swUpdate(page);
     const now = await cachedAssets(page);
     if (first.some((f) => now.includes(f))) throw new Error('Files of two releases ago are still cached');
@@ -1844,4 +1885,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, keyboard, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillSaveFiles, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];
+export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillSaveFiles, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];

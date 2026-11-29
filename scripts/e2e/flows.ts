@@ -540,7 +540,7 @@ const sampleFont = () => readFileSync(join(import.meta.dirname, '../../node_modu
 
 const siteFiles: Flow = {
   name: 'site-files',
-  label: 'a model saves a font and a WebAssembly module with fetch_file and writes a page next to them → the page tried with preview_page reads its site files as it runs (a JSON with fetch and XMLHttpRequest, the font\'s bytes, the module with instantiateStreaming) and starts a module worker of a site file that imports another, with no error',
+  label: 'a model saves a font and a WebAssembly module with fetch_file and writes a page next to them → the page tried with preview_page reads its site files as it runs (a JSON with fetch and XMLHttpRequest, the font\'s bytes, the module with instantiateStreaming), starts a module worker of a site file that imports another, and uses the font through @font-face and FontFace, with no error',
   reach: ['https://files.example'],
   // The syntax check of js/worker.js as it is written parses it as a module in the sandbox, which fetches its import
   // './sum.js' from the sandbox's own address, and the CSP blocks that (src/features/files/syntax.ts)
@@ -560,7 +560,7 @@ const siteFiles: Flow = {
     for (let i = 0; i < 2; i++) await fetchPage.getByRole('button', { name: 'Fetch' }).click();
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     const result = page.locator('[data-message-id]').last();
-    await result.getByText(`fetch 3, xhr 3, font bytes ${font.length}, wasm true, worker 6`).waitFor();
+    await result.getByText(`fetch 3, xhr 3, font bytes ${font.length}, wasm true, worker 6, @font-face 1, FontFace loaded`).waitFor();
     await settled(page);
     if (!(await result.textContent())?.includes('No console output and no errors.')) throw new Error(`The page logged: ${await result.textContent()}`);
   }

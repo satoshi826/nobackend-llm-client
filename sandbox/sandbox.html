@@ -12,7 +12,7 @@
                                            mode its doctype asks for, standards without one: pageToWrite); with
                                            files ({ path: text or Blob } of its site) and path (the page's own), its
                                            references to those files use them, and so do its fetch,
-                                           XMLHttpRequest and Worker as it runs (sandbox/rewrite.js); with storage
+                                           XMLHttpRequest, Worker and FontFace as it runs (sandbox/rewrite.js); with storage
                                            ({ key: value }) its localStorage starts with those items, and its changes
                                            go back as { type: 'storage', items }, at most every 0.5 s; with api
                                            (experimental: names of calls the app answers) the page gets them, see
@@ -447,24 +447,27 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, compile, (kind, te
           else if (d.type === 'stop') running.get(d.id)?.();
           else if (d.type === 'eval' && typeof d.code === 'string') void evalHere(d);
           else if (d.type === 'shot' && typeof d.code === 'string') void shotHere(d);
-          else if (d.type === 'render' && typeof d.html === 'string') {
-            noPeers();
-            const names = new Map();
-            const page = pageToWrite(d.html);
-            const site = d.files && typeof d.files === 'object' && typeof d.path === 'string' ? openSite(d.path, d.files, names) : null;
-            const html = site ? site.page(page) : page;
-            const kept = d.storage && typeof d.storage === 'object' ? d.storage : null;
-            installStorage(makeStorage(kept, kept && keepStorage), makeStorage());
-            const api = Array.isArray(d.api) ? d.api.filter((n) => typeof n === 'string') : [];
-            if (api.length) installApi(api);
-            if (d.keepDrawings) keepDrawings();
-            document.open();
-            const notLoaded = watchPage(names);
-            site?.serve(window, notLoaded);
-            if (api.includes('fetch')) watchImages();
-            document.write(html);
-            document.close();
-          }
+          else if (d.type === 'render' && typeof d.html === 'string') void render(d);
+        }
+
+        // Fonts of the site are read first (openSite), so a page waits that long before it is written
+        async function render(d) {
+          noPeers();
+          const names = new Map();
+          const page = pageToWrite(d.html);
+          const site = d.files && typeof d.files === 'object' && typeof d.path === 'string' ? await openSite(d.path, d.files, names) : null;
+          const html = site ? site.page(page) : page;
+          const kept = d.storage && typeof d.storage === 'object' ? d.storage : null;
+          installStorage(makeStorage(kept, kept && keepStorage), makeStorage());
+          const api = Array.isArray(d.api) ? d.api.filter((n) => typeof n === 'string') : [];
+          if (api.length) installApi(api);
+          if (d.keepDrawings) keepDrawings();
+          document.open();
+          const notLoaded = watchPage(names);
+          site?.serve(window, notLoaded);
+          if (api.includes('fetch')) watchImages();
+          document.write(html);
+          document.close();
         }
 
         // The one message taken from the window: the parent's port. Only once, only from the parent

@@ -11,9 +11,9 @@ interface Site {
 }
 const { pageToWrite, openSite } = new Function(`${source}\nreturn { pageToWrite, openSite };`)() as {
   pageToWrite: (html: string) => string;
-  openSite: (path: string, files: Files) => Site;
+  openSite: (path: string, files: Files) => Promise<Site>;
 };
-const rewritePage = (html: string, path: string, files: Files) => openSite(path, files).page(html);
+const rewritePage = async (html: string, path: string, files: Files) => (await openSite(path, files)).page(html);
 
 // URL.createObjectURL gives blob:1, blob:2, ... and keeps each Blob to read back
 let blobs: Blob[] = [];
@@ -28,9 +28,9 @@ const attr = (html: string, selector: string, name: string) =>
 const content = (html: string, selector: string) => new DOMParser().parseFromString(html, 'text/html').querySelector(selector)!.textContent!;
 
 describe('rewritePage', () => {
-  it('resolves ./, ../, bare relative and root paths from the page folder', () => {
+  it('resolves ./, ../, bare relative and root paths from the page folder', async () => {
     const files = { 'site/a.png': 'a', 'img/b.png': 'b', 'site/img/c.png': 'c', 'd.png': 'd' };
-    const html = rewritePage(
+    const html = await rewritePage(
       '<img id="a" src="./a.png"><img id="b" src="../img/b.png"><img id="c" src="img/c.png?v=2"><img id="d" src="/d.png">',
       'site/index.html',
       files
@@ -39,10 +39,10 @@ describe('rewritePage', () => {
     expect(blobs.map((b) => b.type)).toEqual(['image/png', 'image/png', 'image/png', 'image/png']);
   });
 
-  it('leaves absolute URLs and missing files as they are', () => {
+  it('leaves absolute URLs and missing files as they are', async () => {
     const page =
       '<img id="a" src="https://x.example/a.png"><img id="b" src="data:image/png;base64,AA=="><img id="c" src="//x.example/c.png"><img id="d" src="missing.png"><script src="#top"></script>';
-    const html = rewritePage(page, 'index.html', { 'a.png': 'a' });
+    const html = await rewritePage(page, 'index.html', { 'a.png': 'a' });
     expect(attr(html, '#a', 'src')).toBe('https://x.example/a.png');
     expect(attr(html, '#b', 'src')).toBe('data:image/png;base64,AA==');
     expect(attr(html, '#c', 'src')).toBe('//x.example/c.png');
@@ -51,21 +51,21 @@ describe('rewritePage', () => {
     expect(blobs).toEqual([]);
   });
 
-  it('keeps an image Blob as it is, and the doctype', () => {
+  it('keeps an image Blob as it is, and the doctype', async () => {
     const png = new Blob(['PNG'], { type: 'image/png' });
-    const html = rewritePage('<!doctype html><img src="logo">', 'index.html', { logo: png });
+    const html = await rewritePage('<!doctype html><img src="logo">', 'index.html', { logo: png });
     expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
     expect(blob(attr(html, 'img', 'src'))).toBe(png);
   });
 
-  it('turns a stylesheet link into a style, with url() and @import resolved from the stylesheet', () => {
+  it('turns a stylesheet link into a style, with url() and @import resolved from the stylesheet', async () => {
     const files = {
       'site/css/style.css': '@import "parts/base.css";\nbody { background: url(../img/bg.png) }\n.x { background: url("https://x.example/y.png") }',
       'site/css/parts/base.css': 'h1 { background: url(\'/icons/h.svg\') }',
       'site/img/bg.png': new Blob(['png'], { type: 'image/png' }),
       'icons/h.svg': '<svg/>'
     };
-    const html = rewritePage('<link rel="Stylesheet" href="css/style.css" media="screen">', 'site/index.html', files);
+    const html = await rewritePage('<link rel="Stylesheet" href="css/style.css" media="screen">', 'site/index.html', files);
     expect(html).not.toContain('<link');
     expect(attr(html, 'style', 'media')).toBe('screen');
     const css = content(html, 'style');
@@ -74,8 +74,8 @@ describe('rewritePage', () => {
     expect(blobs.map((b) => b.type).sort()).toEqual(['image/png', 'image/svg+xml']);
   });
 
-  it('resolves url() in style elements and attributes from the page', () => {
-    const html = rewritePage('<style>p { background: url(a.png) }</style><p style="background: url(./a.png)"></p>', 'x/i.html', { 'x/a.png': 'a' });
+  it('resolves url() in style elements and attributes from the page', async () => {
+    const html = await rewritePage('<style>p { background: url(a.png) }</style><p style="background: url(./a.png)"></p>', 'x/i.html', { 'x/a.png': 'a' });
     expect(content(html, 'style')).toBe('p { background: url("blob:1") }');
     expect(attr(html, 'p', 'style')).toBe('background: url("blob:1")');
   });
@@ -84,7 +84,7 @@ describe('rewritePage', () => {
     const files = { 'app.js': 'console.log(1)', 'a.png': 'a', 'b.png': 'b', 'v.mp4': 'v', 'p.jpg': 'p' };
     const page =
       '<script src="app.js"></script><img srcset="a.png 1x, b.png 2x, data:image/png;base64,AA 3x"><video src="v.mp4" poster="p.jpg"></video>';
-    const html = rewritePage(page, 'index.html', files);
+    const html = await rewritePage(page, 'index.html', files);
     const src = attr(html, 'script', 'src');
     expect(blob(src).type).toBe('text/javascript');
     expect(await textOf(src)).toBe('console.log(1)');
@@ -99,7 +99,7 @@ describe('rewritePage', () => {
       'js/b.js': "import {\n  c\n} from './c.js';\nexport const b = () => c;",
       'js/c.js': 'export const c = 1;'
     };
-    const html = rewritePage('<script type="module" src="js/a.js"></script>', 'index.html', files);
+    const html = await rewritePage('<script type="module" src="js/a.js"></script>', 'index.html', files);
     const a = await textOf(attr(html, 'script', 'src'));
     const [, bUrl] = /from '(blob:\d)'/.exec(a)!;
     const [, cUrl] = /from "(blob:\d)"/.exec(a)!;
@@ -113,7 +113,7 @@ describe('rewritePage', () => {
   it('rewrites inline module scripts, side-effect imports and dynamic imports', async () => {
     const files = { 'lib/x.js': "import('./y.js').then(() => {});", 'lib/y.js': 'export {}', 'data.json': '{}' };
     const page = '<script type="module">import "./lib/x.js";\nimport d from \'/data.json\' with { type: \'json\' };</script><script>import("./lib/x.js")</script>';
-    const html = rewritePage(page, 'index.html', files);
+    const html = await rewritePage(page, 'index.html', files);
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const [inline, classic] = [...doc.querySelectorAll('script')].map((s) => s.textContent!);
     const [, xUrl] = /import "(blob:\d)"/.exec(inline)!;
@@ -126,7 +126,7 @@ describe('rewritePage', () => {
 
   it('leaves the specifier that closes an import cycle as it is', async () => {
     const files = { 'a.js': "import './b.js';", 'b.js': "import './a.js';" };
-    const html = rewritePage('<script type="module" src="a.js"></script>', 'index.html', files);
+    const html = await rewritePage('<script type="module" src="a.js"></script>', 'index.html', files);
     const a = await textOf(attr(html, 'script', 'src'));
     const [, bUrl] = /import '(blob:\d)'/.exec(a)!;
     expect(await textOf(bUrl)).toBe("import './a.js';");
@@ -146,7 +146,7 @@ describe('rewritePage import maps', () => {
       'site/vendor/addons/controls/Orbit.js': "import { v } from 'three';\nexport const Orbit = v;"
     };
     const page = map({ imports: { three: './vendor/three.module.js', 'three/addons/': './vendor/addons/' } }) + '<script type="module" src="main.js"></script>';
-    const html = rewritePage(page, 'site/index.html', files);
+    const html = await rewritePage(page, 'site/index.html', files);
     const [three, orbit, unmapped] = specifiers(await entry(html));
     expect(await textOf(three)).toBe('export const v = 1;');
     // The addon gets the same module for 'three', as in a browser
@@ -162,7 +162,7 @@ describe('rewritePage import maps', () => {
       map({ imports: { a: '/a.js' }, scopes: { '/old/': { a: './old/a.js' } } }) +
       map({ imports: { a: './b.js', b: './b.js' } }) +
       "<script type=\"module\">import a from 'a';\nimport b from 'b';\nimport u from './old/user.js';</script>";
-    const html = rewritePage(page, 'index.html', files);
+    const html = await rewritePage(page, 'index.html', files);
     const [a, b, user] = specifiers(content(html, 'script[type="module"]'));
     // The first map's 'a' is kept; the second adds 'b'
     expect(await textOf(a)).toBe('export default "a"');
@@ -173,12 +173,12 @@ describe('rewritePage import maps', () => {
   it('gives a specifier mapped to an absolute URL that URL, and leaves one mapped to a missing file', async () => {
     const files = { 'main.js': "import 'cdn';\nimport 'gone';" };
     const page = map({ imports: { cdn: 'https://cdn.example/x.js', gone: './vendor/gone.js' } }) + '<script type="module" src="main.js"></script>';
-    expect(await entry(rewritePage(page, 'index.html', files))).toBe("import 'https://cdn.example/x.js';\nimport 'gone';");
+    expect(await entry(await rewritePage(page, 'index.html', files))).toBe("import 'https://cdn.example/x.js';\nimport 'gone';");
   });
 
   it('leaves the specifier that closes a cycle through the map as it is', async () => {
     const files = { 'a.js': "import 'b';", 'b.js': "import 'a';" };
-    const html = rewritePage(map({ imports: { a: './a.js', b: './b.js' } }) + '<script type="module" src="a.js"></script>', 'index.html', files);
+    const html = await rewritePage(map({ imports: { a: './a.js', b: './b.js' } }) + '<script type="module" src="a.js"></script>', 'index.html', files);
     const [, bUrl] = /import '(blob:\d)'/.exec(await entry(html))!;
     expect(await textOf(bUrl)).toBe("import 'a';");
   });
@@ -189,16 +189,16 @@ describe('openSite serve', () => {
   // Node's, which the Response here reads (jsdom's it does not)
   const files = { 'site/index.html': '<p>', 'site/data/levels.json': '{"n":3}', 'site/a.bin': new NodeBlob([new Uint8Array([1, 2, 3])]) as Blob, 'site/lib/m.wasm': new NodeBlob([new Uint8Array([0, 97, 115, 109])]) as Blob };
   /** A window whose fetch records what it was not answered with */
-  const served = () => {
+  const served = async () => {
     const passed: unknown[] = [];
     const missing: string[] = [];
-    const win = { fetch: (input: unknown) => (passed.push(input), Promise.reject(new TypeError('blocked'))), Request, XMLHttpRequest, Worker: class {} };
-    openSite('site/index.html', files).serve(win, (ref) => missing.push(ref));
+    const win = { fetch: (input: unknown) => (passed.push(input), Promise.reject(new TypeError('blocked'))), Request, XMLHttpRequest, Worker: class {}, FontFace: class {} };
+    (await openSite('site/index.html', files)).serve(win, (ref) => missing.push(ref));
     return { win: win as unknown as typeof window, passed, missing };
   };
 
   it('answers a fetch of a site file from the page folder, by relative path or by a URL on its origin', async () => {
-    const { win, passed } = served();
+    const { win, passed } = await served();
     for (const ref of ['data/levels.json', './Data/levels.json?v=1', 'http://localhost:3000/data/levels.json#x', new URL('data/levels.json', location.href)]) {
       const res = await win.fetch(ref as string);
       expect([res.status, res.headers.get('content-type'), await res.json()]).toEqual([200, 'application/json', { n: 3 }]);
@@ -208,7 +208,7 @@ describe('openSite serve', () => {
   });
 
   it('answers bytes, HEAD and a Request; 404 for a missing site file, which it tells', async () => {
-    const { win, missing } = served();
+    const { win, missing } = await served();
     expect([...new Uint8Array(await (await win.fetch('a.bin')).arrayBuffer())]).toEqual([1, 2, 3]);
     expect(await (await win.fetch('a.bin', { method: 'HEAD' })).text()).toBe('');
     expect((await win.fetch('lib/m.wasm')).headers.get('content-type')).toBe('application/wasm');
@@ -219,14 +219,14 @@ describe('openSite serve', () => {
   });
 
   it('passes on other origins, other methods and URLs that are not site paths', async () => {
-    const { win, passed } = served();
+    const { win, passed } = await served();
     for (const [ref, init] of [['https://x.example/a.json'], ['data/levels.json', { method: 'POST' }], ['blob:null/1'], ['data:,x']] as const)
       await expect(win.fetch(ref, init)).rejects.toThrow('blocked');
     expect(passed).toEqual(['https://x.example/a.json', 'data/levels.json', 'blob:null/1', 'data:,x']);
   });
 
   it('answers an XMLHttpRequest GET of a site file, as text or as the responseType asks', async () => {
-    const { win } = served();
+    const { win } = await served();
     const get = (url: string, responseType: XMLHttpRequestResponseType = '') =>
       new Promise<XMLHttpRequest>((done) => {
         const xhr = new win.XMLHttpRequest();
@@ -253,6 +253,7 @@ describe('openSite workers', () => {
     const win = {
       fetch,
       XMLHttpRequest,
+      FontFace: class {},
       Worker: class {
         constructor(url: string, options?: unknown) {
           started.push([String(url), options]);
@@ -260,7 +261,7 @@ describe('openSite workers', () => {
       }
     };
     const missing: string[] = [];
-    openSite('site/index.html', files).serve(win, (ref) => missing.push(ref));
+    (await openSite('site/index.html', files)).serve(win, (ref) => missing.push(ref));
     const W = win.Worker as unknown as new (url: string | URL, options?: object) => object;
     new W(new URL('w.js', location.href), { type: 'module' });
     new W('./c.js');
@@ -280,17 +281,53 @@ describe('openSite workers', () => {
   });
 });
 
+describe('openSite fonts', () => {
+  const font = () => new Blob([new Uint8Array([119, 79, 70, 50])]);
+  const data = 'data:font/woff2;base64,d09GMg==';
+
+  it('gives a stylesheet\'s site fonts as data: URLs, the only ones the CSP allows fonts from', async () => {
+    const files = { 'site/css/a.css': '@font-face { font-family: A; src: url(../fonts/A.woff2) format("woff2"), url(gone.ttf) }', 'site/fonts/A.woff2': font() };
+    const html = await rewritePage('<link rel="stylesheet" href="css/a.css"><p style="background: url(fonts/A.woff2)">', 'site/index.html', files);
+    expect(content(html, 'style')).toBe(`@font-face { font-family: A; src: url("${data}") format("woff2"), url(gone.ttf) }`);
+    expect(attr(html, 'p', 'style')).toBe(`background: url("${data}")`);
+    expect(blobs).toEqual([]);
+  });
+
+  it('gives a FontFace source string its site fonts as data: URLs', async () => {
+    const made: unknown[][] = [];
+    const win = {
+      fetch,
+      XMLHttpRequest,
+      Worker: class {},
+      FontFace: class {
+        constructor(...args: unknown[]) {
+          made.push(args);
+        }
+      }
+    };
+    (await openSite('site/index.html', { 'site/fonts/A.woff2': font() })).serve(win);
+    const F = win.FontFace as unknown as new (family: string, source: string | ArrayBuffer, d?: object) => object;
+    const bytes = new ArrayBuffer(1);
+    new F('A', "url('fonts/A.woff2') format('woff2'), url(https://x.example/b.woff2)", { weight: '400' });
+    new F('B', bytes);
+    expect(made).toEqual([
+      ['A', `url("${data}") format('woff2'), url(https://x.example/b.woff2)`, { weight: '400' }],
+      ['B', bytes, undefined]
+    ]);
+  });
+});
+
 describe('openSite modules', () => {
   it("gives a module that uses import.meta its file's URL from the page, on its first line", async () => {
     const files = { 'site/js/m.js': "fetch(new URL('../data.json', import.meta.url));\nexport {};" };
-    const html = rewritePage('<script type="module" src="js/m.js"></script>', 'site/index.html', files);
+    const html = await rewritePage('<script type="module" src="js/m.js"></script>', 'site/index.html', files);
     expect(await textOf(attr(html, 'script', 'src'))).toBe(`import.meta.url = "http://localhost:3000/js/m.js"; ${files['site/js/m.js']}`);
   });
 });
 
 describe('rewritePage paths', () => {
-  it('finds a site file whatever the case of the reference, as the app compares paths', () => {
-    const html = rewritePage('<img id="a" src="IMG/Logo.PNG">', 'index.html', { 'img/logo.png': 'x' });
+  it('finds a site file whatever the case of the reference, as the app compares paths', async () => {
+    const html = await rewritePage('<img id="a" src="IMG/Logo.PNG">', 'index.html', { 'img/logo.png': 'x' });
     expect(attr(html, '#a', 'src')).toMatch(/^blob:/);
   });
 });
@@ -336,8 +373,8 @@ describe('pageToWrite', () => {
     expect(parse(pageToWrite('<!doctype html><html lang="ja" class="dark"><body></body></html>')).documentElement.outerHTML).toMatch(/^<html lang="ja" class="dark">/);
   });
 
-  it('keeps the doctype and the meta first when the page is rewritten too', () => {
-    const doc = parse(rewritePage(pageToWrite('<script src="a.js"></script>'), 'index.html', { 'a.js': 'x()' }));
+  it('keeps the doctype and the meta first when the page is rewritten too', async () => {
+    const doc = parse(await rewritePage(pageToWrite('<script src="a.js"></script>'), 'index.html', { 'a.js': 'x()' }));
     expect(doc.compatMode).toBe('CSS1Compat');
     expect(doc.head.firstElementChild!.outerHTML).toBe(NO_PREFETCH);
     expect(doc.querySelector('script')!.getAttribute('src')).toMatch(/^blob:/);

@@ -711,19 +711,23 @@ const server = http.createServer(async (req, res) => {
     }
     // "サイトのページを試して": write_file and fetch_file make a site whose page, as it runs, reads its files: a JSON with
     // fetch and XMLHttpRequest, a font's bytes with fetch, a WebAssembly module with instantiateStreaming, and starts a
-    // module worker of its own that imports a site module; preview_page tries it, and the answer quotes the result
+    // module worker of its own that imports a site module, and uses the font through @font-face and FontFace;
+    // preview_page tries it, and the answer quotes the result
     if (userText.includes('サイトのページを試して') && offered('write_file')) {
       const turn = msgs.slice(ownIndex + 1);
       const steps = turn.filter((m) => m.tool_calls?.length).length;
       const page =
-        '<!doctype html>\n<html><body>\n<p id="out">not run</p>\n<script type="module">\n' +
+        '<!doctype html>\n<html><head>\n<style>@font-face { font-family: StandIn; src: url(stand-in.woff2) format("woff2"); }\np { font-family: StandIn, sans-serif; }</style>\n' +
+        '</head><body>\n<p id="out">not run</p>\n<script type="module">\n' +
         "const levels = await (await fetch('data/levels.json')).json();\n" +
         "const bytes = (await (await fetch('./stand-in.woff2')).arrayBuffer()).byteLength;\n" +
         "const xhr = await new Promise((done) => {\n  const x = new XMLHttpRequest();\n  x.open('GET', 'data/levels.json');\n  x.responseType = 'json';\n  x.onload = () => done(x.response);\n  x.send();\n});\n" +
         "const wasm = await WebAssembly.instantiateStreaming(fetch('empty.wasm'));\n" +
         "const worker = new Worker(new URL('./js/worker.js', import.meta.url), { type: 'module' });\n" +
         "const sum = await new Promise((done) => {\n  worker.onmessage = (e) => done(e.data);\n  worker.postMessage([1, 2, 3]);\n});\n" +
-        "document.getElementById('out').textContent = `fetch ${levels.n}, xhr ${xhr.n}, font bytes ${bytes}, wasm ${wasm.instance instanceof WebAssembly.Instance}, worker ${sum}`;\n" +
+        "const fonts = (await document.fonts.load('16px StandIn')).length;\n" +
+        "const face = await new FontFace('StandIn2', 'url(./stand-in.woff2)').load();\n" +
+        "document.getElementById('out').textContent = `fetch ${levels.n}, xhr ${xhr.n}, font bytes ${bytes}, wasm ${wasm.instance instanceof WebAssembly.Instance}, worker ${sum}, @font-face ${fonts}, FontFace ${face.status}`;\n" +
         '</script>\n</body></html>\n';
       const plan = [
         ['write_file', { name: 'data/levels.json', folder: 'site-page', content: '{ "n": 3 }\n' }],

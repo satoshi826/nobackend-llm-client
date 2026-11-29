@@ -2,18 +2,20 @@
 // project files it uses (stylesheets, scripts, ES modules, images, media, and what it fetches as it runs) come from what
 // the app passed in, not from the network, which the sandbox's CSP blocks. The build puts this file into the sandbox
 // page's own script (vite.config.ts), so it uses only what that page has (DOMParser, Blob, URL.createObjectURL,
-// Response). It must not contain a closing script tag.
+// FileReader, Response). It must not contain a closing script tag.
 //   pageToWrite(html): the html with its doctype first, then a meta that asks DNS prefetch off.
-//   openSite(path, files, names): path is the page's own project path ('site/index.html'); files maps project paths
-//   (no leading slash, e.g. 'site/css/style.css') to text or a Blob. names (a Map, optional) gets each blob: URL made,
-//   with the path it stands for, so messages about it can name the file. Its page(html) returns the html to write, and
-//   serve(window, notLoaded) answers the page's requests for site files (fetch, XMLHttpRequest, Worker).
+//   openSite(path, files, names) (async): path is the page's own project path ('site/index.html'); files maps project
+//   paths (no leading slash, e.g. 'site/css/style.css') to text or a Blob. names (a Map, optional) gets each blob: URL
+//   made, with the path it stands for, so messages about it can name the file. Its page(html) returns the html to
+//   write, and serve(window, notLoaded) answers the page's requests for site files as it runs (fetch, XMLHttpRequest,
+//   Worker, FontFace).
 // A reference resolves from the folder of the file it is in ('/' is the project root), and matches a path whatever its
 // case. Absolute URLs ('https:', 'data:', '//host', '#top') and paths not in files are left as they are.
 // - A stylesheet becomes a <style> with its text (the CSP allows no blob: styles). Its url()s resolve from the
 //   stylesheet's own path, and an @import of a project stylesheet without conditions is inlined in its place (one with
 //   a media list or other conditions is not, and fails).
-// - Scripts, images and media get blob: URLs of the files. Fonts would too, but the CSP allows them only from data:.
+// - Scripts, images and media get blob: URLs of the files. Fonts get data: URLs, the only ones the CSP allows them
+//   from: each font file of the site is read as one when the site is opened (a few hundred KB each at most, as a rule).
 // - In module scripts, the specifiers of static and dynamic imports and of `export ... from` get blob: URLs of the
 //   rewritten modules. A module whose import leads back to a module still being rewritten keeps that specifier (a
 //   cycle cannot be built from blob: URLs; the browser then reports the failed import).
@@ -44,7 +46,11 @@ const TYPES = {
   ogg: 'audio/ogg',
   mp4: 'video/mp4',
   webm: 'video/webm',
-  vtt: 'text/vtt'
+  vtt: 'text/vtt',
+  woff2: 'font/woff2',
+  woff: 'font/woff',
+  ttf: 'font/ttf',
+  otf: 'font/otf'
 };
 const typeOf = (path) => TYPES[path.slice(path.lastIndexOf('.') + 1).toLowerCase()] || '';
 
@@ -156,7 +162,7 @@ function importMaps(scripts, path) {
  * site files find them as it runs. Its URL is this document's (the sandbox's), so a URL on its origin names a site
  * file the way a relative reference from the page does
  */
-function openSite(path, files, names) {
+async function openSite(path, files, names) {
   const assets = new Map(); // path → blob: URL of the file as it is
   const modules = new Map(); // path → blob: URL of the rewritten module
   const inProgress = new Set(); // modules and stylesheets being rewritten: a reference back to one is a cycle
@@ -170,6 +176,20 @@ function openSite(path, files, names) {
   const has = (p) => p !== null && Object.hasOwn(files, p);
   const text = (p) => (typeof files[p] === 'string' ? files[p] : null);
   let resolve = importMaps([], path);
+  const fonts = new Map(); // path → data: URL
+  await Promise.all(
+    Object.keys(files)
+      .filter((p) => typeOf(p).startsWith('font/'))
+      .map(
+        (p) =>
+          new Promise((done) => {
+            const reader = new FileReader();
+            reader.onload = () => done(fonts.set(p, reader.result));
+            reader.onerror = () => done(); // then not found: the CSP blocks its blob: URL, and the log tells it
+            reader.readAsDataURL(new Blob([files[p]], { type: typeOf(p) }));
+          })
+      )
+  );
 
   // The page's URL, and the path of its folder in it
   const here = new URL(location.href);
@@ -247,7 +267,7 @@ function openSite(path, files, names) {
     return css.replace(CSS_REF, (all, _q1, importUrl, _q2, importText, _q3, url) => {
       const p = at(url ?? importUrl ?? importText, from);
       if (!has(p)) return all;
-      return url === undefined ? (stylesheet(p) ?? all) : `url("${asset(p)}")`;
+      return url === undefined ? (stylesheet(p) ?? all) : `url("${fonts.get(p) ?? asset(p)}")`;
     });
   }
 
@@ -295,8 +315,8 @@ function openSite(path, files, names) {
   }
 
   /**
-   * The page's fetch and XMLHttpRequest get site files for a GET of a site URL (see siteRef), and its Worker starts
-   * from them; everything else goes where it went (the network, which the CSP blocks). notLoaded(path) hears of a
+   * The page's fetch and XMLHttpRequest get site files for a GET of a site URL (see siteRef), its Worker starts
+   * from them, and its FontFace loads them; everything else goes where it went (the network, which the CSP blocks). notLoaded(path) hears of a
    * site file asked for that is not there, by its path from the page. The XMLHttpRequest of a site file answers
    * asynchronously only, with no progress events but load and loadend
    */
@@ -374,6 +394,16 @@ function openSite(path, files, names) {
             '  (err) => setTimeout(() => {\n    throw err;\n  })\n);';
           super(URL.createObjectURL(new Blob([start], { type: 'text/javascript' })), { ...options, type: 'classic' });
         }
+      }
+    };
+    // A font source string ('url(fonts/a.woff2)') names its site fonts by their data: URLs
+    win.FontFace = class extends win.FontFace {
+      constructor(family, source, descriptors) {
+        const named = (all, _q, ref) => {
+          const p = siteRef(ref);
+          return fonts.has(p) ? `url("${fonts.get(p)}")` : all;
+        };
+        super(family, typeof source === 'string' ? source.replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/g, named) : source, descriptors);
       }
     };
   }

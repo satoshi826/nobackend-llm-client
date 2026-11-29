@@ -290,7 +290,7 @@ describe('images in conversations', () => {
       image: { params: params() }
     };
     const out = buildRequestMessages([a], '');
-    expect((out[0].parts[0] as { text: string }).text).toBe('[Generated an image: a cat]');
+    expect((out[0].parts[0] as { text: string }).text).toBe('[Generated an image (id: b): a cat]');
   });
 
   it('backups keep image parts and requests', () => {

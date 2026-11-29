@@ -5,6 +5,8 @@ import { computed, effect, signal } from '@preact/signals';
 import * as repo from '../../../lib/db/repo';
 import type { Conversation, ImageParams, ImageReference, ImageResult, MessageError, MessageRecord } from '../../../lib/db/schema';
 import { readBytes, storeBytes } from '../../../lib/db/files';
+import { atPath, catalogFile, ensureCatalog } from '../../../lib/db/catalog';
+import { conversationFile } from '../../files';
 import { providerConfigOf } from '../../../lib/keys/accounts';
 import { plainTransport } from '../../../lib/providers/transport';
 import { providerToolError } from '../../../lib/providers/errors';
@@ -23,12 +25,12 @@ import { veniceImageProvider } from './providers/venice';
 import { openrouterImageProvider } from './providers/openrouter';
 import { geminiImageProvider } from './providers/gemini';
 import { openaiImageProvider } from './providers/openai';
-import { ImageApiError, generationCost, hasOption, promptLength, referenceRole, referenceTrouble, sizeOf, type ImageModelInfo, type TagFamily } from './providers/common';
+import { ImageApiError, generationCost, hasOption, promptLength, referenceMax, referenceRole, referenceTrouble, sizeOf, type ImageModelInfo, type TagFamily } from './providers/common';
 import { fitReference } from './fit';
 import { deepinfraImageProvider, nanogptImageProvider, togetherImageProvider } from './providers/hosts';
 import { imageProviderList, imageProviderOf, registerImageProvider, type ImageCallContext, type ImageProvider, type SentReference } from './providers/types';
 import { imageStems, makeImageTool, type ImageToolInput } from './tool';
-import { extOfMime } from '../../../lib/paths';
+import { extOfMime, isInside } from '../../../lib/paths';
 import { TAG_PRESETS, isPresetNegative, qualityTagsAdded, qualityTagsText, sentPrompt, withQualityTags, type QualityTagsByFamily } from './presets';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
 import { modelLists } from '../models';
@@ -587,16 +589,36 @@ export function toolParams(conv: Conversation | undefined, input: Partial<ImageT
   return { ...base, ...sized, variants: 1, negativePrompt: hasOption(m, 'negativePrompt') ? negative : undefined, seed: hasOption(m, 'seed') ? randomSeed() : undefined, enhancePrompt: false };
 }
 
-async function runImageTool(conv: Conversation, messageId: string, input: ImageToolInput, signal: AbortSignal) {
+/**
+ * The images a chat model named as references (file ids, or paths in the working folder), by file id: those it may
+ * read in this conversation (in its working folder, or attached), and images made in it that lie in no other chat's
+ * working folder. Refused (by the name given) when one is none of these, or no image
+ */
+export async function toolReferenceIds(conv: Conversation, history: MessageRecord[], refs: string[]): Promise<string[]> {
+  await ensureCatalog();
+  return Promise.all(
+    refs.map(async (ref) => {
+      const f = catalogFile(ref) ?? (conv.workDir ? atPath(conv.workDir + ref) : undefined);
+      const madeHere = f?.conversationId === conv.id && !conversations.value.some((c) => c.id !== conv.id && c.workDir && isInside(f.path, c.workDir));
+      if (f?.kind === 'image' && (madeHere || (await conversationFile(conv, history, f.id)))) return f.id;
+      throw new TranslatedError(() => t('err.toolReference', { ref }));
+    })
+  );
+}
+
+async function runImageTool(conv: Conversation, history: MessageRecord[], messageId: string, input: ImageToolInput, signal: AbortSignal) {
   if (!imageModels.value.length) await loadImageModels();
-  const p = toolParams(conv, input);
+  const model = imageModelFor(conv);
+  const ids = await toolReferenceIds(conv, history, input.reference_images ?? []);
+  const role = referenceRole(model) ?? 'content';
+  const p: ImageParams = { ...toolParams(conv, input), ...(ids.length ? { references: ids.map((fileId) => ({ fileId, role })) } : {}) };
   // The app's own errors and the provider's are read by the chat model in English (TranslatedError)
   if (!p.model) throw new TranslatedError(() => t('err.modelsFailed'));
   const tooLong = promptTooLong(p);
   if (tooLong) throw tooLong;
-  const model = imageModelOf(p.providerId, p.model);
-  const r = await providerFor(p.providerId)
-    .generate({ ...p, prompt: sentPrompt(p) }, model, callContext(p.providerId, signal))
+  const provider = providerFor(p.providerId);
+  const r = await sentReferences(provider, model, p)
+    .then((refs) => provider.generate({ ...p, prompt: sentPrompt(p) }, model, callContext(p.providerId, signal), refs))
     .catch((e: unknown) => {
       throw e instanceof ImageApiError ? providerToolError(e.error) : e;
     });
@@ -614,7 +636,17 @@ async function runImageTool(conv: Conversation, messageId: string, input: ImageT
     inWorkDir: !!dir,
     model: model?.name ?? p.model,
     blurred: !!r.blurred,
-    request: { provider: imageProviderOf(p.providerId)?.label ?? p.providerId, prompt: sentPrompt(p), negativePrompt: p.negativePrompt, aspectRatio: p.aspectRatio, resolution: p.resolution, size: p.size, costUsd: cost, costEstimated: r.costUsd === undefined }
+    request: {
+      provider: provider.label,
+      prompt: sentPrompt(p),
+      negativePrompt: p.negativePrompt,
+      aspectRatio: p.aspectRatio,
+      resolution: p.resolution,
+      size: p.size,
+      references: p.references,
+      costUsd: cost,
+      costEstimated: r.costUsd === undefined
+    }
   };
 }
 
@@ -622,13 +654,19 @@ async function runImageTool(conv: Conversation, messageId: string, input: ImageT
 registerToolProvider({
   id: 'images',
   label: () => t('settings.title'),
-  tools: ({ conv, messageId }) => {
+  tools: ({ conv, messageId, history }) => {
     if (!imageSettings.value.value.imageTool || !imageReady.value) return [];
     // Load the model list now, so the approval card can name the model and its price
     if (!imageModels.value.length) void loadImageModels();
     const m = imageModelFor(conv);
     const p = toolParams(conv, {});
-    return [makeImageTool((input, signal) => runImageTool(conv, messageId, input, signal), m && { promptStyle: m.promptStyle, promptLimit: promptRoom(p), qualityTags: p.qualityTags?.text })];
+    const role = referenceRole(m);
+    return [
+      makeImageTool(
+        (input, signal) => runImageTool(conv, history, messageId, input, signal),
+        m && { promptStyle: m.promptStyle, promptLimit: promptRoom(p), qualityTags: p.qualityTags?.text, ...(role ? { references: { max: referenceMax(m), role } } : {}) }
+      )
+    ];
   }
 });
 

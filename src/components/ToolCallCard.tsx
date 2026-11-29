@@ -49,6 +49,12 @@ function ApprovalCard({ p }: { p: ToolPart }) {
       <p class="mt-1.5 text-xs text-muted">
         {sentences(note, !!field && t('tool.editableNote'))}
       </p>
+      {/* What the tool's own view shows before it runs (generate_image: the whole request, its reference images) */}
+      {view?.Detail && (
+        <div class="-mx-3 mt-2 text-xs">
+          <view.Detail p={p} live />
+        </div>
+      )}
       <div class="mt-2 flex flex-wrap items-center gap-2">
         <Button variant="primary" onClick={() => resolveApproval(p.toolCallId, { approved: true, input: edited })}>
           <Icon name="check" />

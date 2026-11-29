@@ -14,6 +14,8 @@ export interface ImageToolInput {
   negative_prompt?: string;
   /** Where to save it in the working folder ('assets/hero.png'), cleaned as write_file cleans names */
   path?: string;
+  /** Images to make it from: file ids, or paths in the working folder (offered while the image model takes them) */
+  reference_images?: string[];
 }
 
 /** An image's width and height, by its file id */
@@ -58,8 +60,25 @@ function promptAdvice(m: ImageToolModel | undefined): { how: string; param: stri
     : { how: `Write the prompt in English when possible, describing subject, style, composition and lighting.${limit}`, param: `A detailed description of the image, in English when possible.${limit}` };
 }
 
-/** What the description tells the chat model about the image model: its prompt style, the room left, the quality tags the app adds */
-export type ImageToolModel = Pick<ImageModelInfo, 'promptStyle' | 'promptLimit'> & { qualityTags?: string };
+/**
+ * What the description tells the chat model about the image model: its prompt style, the room left, the quality tags
+ * the app adds, and how many images it takes in, as what
+ */
+export type ImageToolModel = Pick<ImageModelInfo, 'promptStyle' | 'promptLimit'> & { qualityTags?: string; references?: { max: number; role: 'content' | 'style' } };
+
+/** The reference_images parameter, for an image model that takes them (for the model only: English) */
+function referencesParam(r: NonNullable<ImageToolModel['references']>) {
+  const which = 'by file id, or by path in the working folder: images attached to this conversation, made in it, or in the working folder';
+  return {
+    type: 'array',
+    items: { type: 'string' },
+    maxItems: r.max,
+    description:
+      r.role === 'content'
+        ? `Optional. Up to ${r.max} images to make it from, ${which}. Sent in this order; the prompt can name them "image 1", "image 2". Only when the user wants an image made from these (change this photo, put this person in that scene).`
+        : `Optional. Up to ${r.max} images whose style it takes (not their content), ${which}.`
+  };
+}
 
 export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<ImageToolInput> {
   const advice = promptAdvice(model);
@@ -79,7 +98,8 @@ export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<I
           type: 'string',
           description:
             'Optional. Where to save it in the working folder, e.g. "assets/hero.png", when a page there will load it; default a name from the time. The extension follows the image\'s type, and a path already taken gets a number. Without a working folder it is saved in the Files tab; move it in with move_file and its id when a page needs it.'
-        }
+        },
+        ...(model?.references ? { reference_images: referencesParam(model.references) } : {})
       },
       required: ['prompt']
     },
@@ -92,13 +112,20 @@ export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<I
       const aspect = typeof r.aspect_ratio === 'string' && ASPECTS.includes(r.aspect_ratio) ? r.aspect_ratio : undefined;
       const negative = typeof r.negative_prompt === 'string' && r.negative_prompt.trim() ? r.negative_prompt.trim() : undefined;
       const path = typeof r.path === 'string' && r.path.trim() ? cleanFileName(r.path, 'png') : undefined;
-      return { prompt: prompt.slice(0, 7000), ...(aspect ? { aspect_ratio: aspect } : {}), ...(negative ? { negative_prompt: negative } : {}), ...(path ? { path } : {}) };
+      const refs = Array.isArray(r.reference_images) ? [...new Set(r.reference_images.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim()))].slice(0, 16) : [];
+      return {
+        prompt: prompt.slice(0, 7000),
+        ...(aspect ? { aspect_ratio: aspect } : {}),
+        ...(negative ? { negative_prompt: negative } : {}),
+        ...(path ? { path } : {}),
+        ...(refs.length ? { reference_images: refs } : {})
+      };
     },
     async execute(input, ctx) {
       const r = await run(input, ctx.signal);
       return {
         // For the model only: English, like the descriptions
-        content: `Created ${r.fileIds.length} image(s) with ${r.model}; they are shown to the user.${r.blurred ? ' The provider blurred them (safe mode).' : ''} You cannot see them, so do not describe them as if you could. ${savedNote(input.path, r)}`,
+        content: `Created ${r.fileIds.length} image(s) with ${r.model}${input.reference_images?.length ? ` from ${input.reference_images.length} reference image(s)` : ''}; they are shown to the user.${r.blurred ? ' The provider blurred them (safe mode).' : ''} You cannot see them, so do not describe them as if you could. ${savedNote(input.path, r)}`,
         // sizes: the card shows each image in its shape; request: what was sent and what it cost (shown in full on the card)
         details: { fileIds: r.fileIds, sizes: r.sizes, model: r.model, blurred: r.blurred, request: r.request }
       };

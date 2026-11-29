@@ -1343,7 +1343,7 @@ const video: Flow = {
 const imageReferences: Flow = {
   name: 'imageReferences',
   label:
-    'image mode: a reference image from the device and one pasted → a model that cannot use them keeps them faded, says why and cannot generate → the list offers the edit model, whose price adds the second → the request sends both, the message shows them, regenerating sends them again → a style model labels them as styles with a strength → taken off, the edit model asks for one → "Use as reference" in the viewer turns image mode on with the image',
+    'image mode: a reference image from the device and one pasted → a model that cannot use them keeps them faded, says why and cannot generate → the list offers the edit model, whose price adds the second → the request sends both, the message shows them, regenerating sends them again → a style model labels them as styles with a strength → taken off, the edit model asks for one → "Use as reference" in the viewer turns image mode on with the image → generate_image, called by a chat model on a photo attached to the chat, shows it on its card and sends it',
   async run({ page, url, a11y, shot }) {
     const sent: number[] = [];
     page.on('request', (r) => {
@@ -1419,6 +1419,23 @@ const imageReferences: Flow = {
     await page.getByRole('dialog').getByRole('button', { name: 'Use as reference' }).click();
     await page.getByRole('button', { name: 'Reference images: 1' }).waitFor();
     await page.getByRole('button', { name: 'Generate', exact: true }).waitFor();
+    // A chat model makes one from a photo attached to the chat (with this chat's image model, the edit model): the
+    // approval card shows it before anything is sent
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByRole('button', { name: 'Attach', exact: true }).click();
+    const photo = page.waitForEvent('filechooser');
+    await page.getByRole('menuitem', { name: 'From this device…' }).click();
+    await (await photo).setFiles({ name: 'portrait.png', mimeType: 'image/png', buffer: samplePng() });
+    await page.getByRole('button', { name: 'Remove portrait.png' }).waitFor();
+    await send(page, 'この写真をイラストにして');
+    const card = page.locator('[data-message-id]').last();
+    await card.getByText('Reference images').waitFor();
+    await card.getByRole('button', { name: 'Ref 1' }).waitFor();
+    await a11y('generate_image with a reference image');
+    await shot('generate_image with a reference image');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await until('the tool request with the photo', () => sent[2] === 1, 20_000);
+    await settled(page);
   }
 };
 

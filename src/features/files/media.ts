@@ -44,7 +44,8 @@ async function resolve(m: MediaPart & { fileId: string }, caps: MediaCaps): Prom
   if (f.kind === 'image') {
     if (!caps.vision) return unseen(m, `[${m.name} (${size}) is an image, and this model cannot see images, so it was not sent.]`);
     const out = await sendable(data);
-    return { media: [{ ...m, mimeType: out.type, data: await blobToBase64(out) }] };
+    // Its id after it: tools reach it by that (generate_image's reference_images, move_file)
+    return { media: [{ ...m, mimeType: out.type, data: await blobToBase64(out) }], text: `[${m.name} (id: ${f.id})]` };
   }
   if (f.kind === 'pdf') {
     if (caps.pdf) return { media: [{ ...m, mimeType: f.mime, data: await blobToBase64(data) }] };

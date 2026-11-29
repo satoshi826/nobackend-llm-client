@@ -165,7 +165,7 @@ HTML・SVG ファイル、実行できるコードブロック、`run_javascript
 |---|---|---|
 | `web_search`（Tavily） | 許可 | 検索語は確認なしで Tavily に送られる。既定で確認なしに外へ出る唯一のもの |
 | `fetch_url`、`fetch_file` | 取得用ページで確認 | アプリでは重ねて確認しない。設定の「使わない」は有効。「確認しない」は取得用ページでサイトごとにだけ選べる |
-| `run_javascript`、`run_skill_script`、`preview_page`、`generate_image` | 確認する | `generate_image` は料金がかかる。スキルのスクリプトが書き出したファイルの保存は、設定に関係なく毎回そのカードで確認する |
+| `run_javascript`、`run_skill_script`、`preview_page`、`generate_image` | 確認する | `generate_image` は料金がかかる。参照画像として画像の接続先に送るのは、その会話の画像（作業フォルダ・添付・その会話で作った画像）だけで、カードに表示する。スキルのスクリプトが書き出したファイルの保存は、設定に関係なく毎回そのカードで確認する |
 | ファイルのツール | 許可 | 会話の作業フォルダの中だけ |
 | `delete_file`、`save_skill` | 毎回確認 | 設定に関係なく（「使わない」のときを除く） |
 | `load_skill`、`read_skill_file` | 許可 | |

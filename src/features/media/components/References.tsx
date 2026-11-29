@@ -10,7 +10,7 @@ import { Button, Icon, cx } from '../../../components/ui';
 import { lightbox } from '../../../state/media';
 import { formatNumber } from '../../../lib/i18n';
 import { referenceMax, referenceRole } from '../image/providers/common';
-import { addReferenceFiles, addReferences, currentImageModel, imageModelOf, modeReferences, modeReferencesFor, removeReferences } from '../image/state';
+import { addReferenceFiles, addReferences, currentImageModel, modeReferences, modeReferencesFor, removeReferences } from '../image/state';
 import { t as ti } from '../image/messages';
 import { ModeNotice } from './Mode';
 
@@ -158,12 +158,14 @@ function RequestThumb({ fileId, label, open }: { fileId: string; label: string; 
   );
 }
 
-/** Under the label of a request made from reference images: each one with what it was used as */
-export function RequestReferences({ refs, providerId, model }: { refs: ImageReference[]; providerId: string; model: string }) {
-  const max = referenceMax(imageModelOf(providerId, model)) || refs.length;
+/**
+ * The reference images of a request (under its label, on generate_image's card): each one with what it was used as.
+ * max: how many its model takes, when known (one is its source)
+ */
+export function RequestReferences({ refs, max = refs.length, align = 'end' }: { refs: ImageReference[]; max?: number; align?: 'start' | 'end' }) {
   const ids = refs.map((r) => r.fileId);
   return (
-    <div class="mb-1.5 flex flex-wrap justify-end gap-1.5">
+    <div class={cx('flex flex-wrap gap-1.5', align === 'end' ? 'mb-1.5 justify-end' : 'mt-0.5')}>
       {refs.map((r, i) => (
         <RequestThumb key={r.fileId} fileId={r.fileId} label={roleLabel(r.role, i, max)} open={() => openViewer(ids, i)} />
       ))}

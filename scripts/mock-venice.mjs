@@ -822,6 +822,15 @@ const server = http.createServer(async (req, res) => {
       await send({ content: '描いてみます。' });
       return finishTools('generate_image', { prompt: 'a cute cat sitting by the window, watercolor', aspect_ratio: '4:3', path: 'assets/cat.png' });
     }
+    // "この写真をイラストにして" with an image attached: generate_image from it, by the id the app gives with the image
+    if (offered('generate_image') && lastMsg?.role === 'user' && userText.includes('この写真をイラストにして')) {
+      const text = Array.isArray(lastMsg.content) ? lastMsg.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n') : String(lastMsg.content ?? '');
+      const photo = /\(id: ([\w-]+)\)\]|<file [^>]*id="([\w-]+)"[^>]*type="image\//.exec(text);
+      if (photo) {
+        await send({ content: 'イラストにします。' });
+        return finishTools('generate_image', { prompt: 'the person in image 1 as a watercolor illustration', reference_images: [photo[1] ?? photo[2]] });
+      }
+    }
     if (lastMsg?.role === 'tool' && lastCallName === 'generate_image') {
       const ans = `窓辺の猫の絵を描きました。\n\n${String(lastMsg.content ?? '')}`;
       return finishText(ans, { prompt_tokens: 200, completion_tokens: ans.length });

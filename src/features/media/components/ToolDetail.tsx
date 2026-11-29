@@ -2,9 +2,13 @@
 import type { ToolPart } from '../../../components/extensions';
 import { Disclosure, cx } from '../../../components/ui';
 import { MediaGrid } from '../../../components/media/Thumb';
-import { conversations, currentConv } from '../../../state/conversations';
+import { conversations, currentConv, messages } from '../../../state/conversations';
 import { formatUsd } from '../../../lib/i18n';
-import { currentImageModel, estimateCost, imageModelFor, privacyLabelOf, toolParams } from '../image/state';
+import { useEffect, useState } from 'preact/hooks';
+import type { ImageReference } from '../../../lib/db/schema';
+import { currentImageModel, estimateCost, imageModelFor, privacyLabelOf, toolParams, toolReferenceIds } from '../image/state';
+import { referenceMax, referenceRole } from '../image/providers/common';
+import { RequestReferences } from './References';
 import { imageProviderOf } from '../image/providers/types';
 import { sentPrompt } from '../image/presets';
 import type { ImageSizes } from '../image/tool';
@@ -27,15 +31,36 @@ interface ToolRequest {
   resolution?: string;
   /** The size id, shown for sizes without an aspect ratio */
   size?: string;
+  references?: ImageReference[];
   costUsd?: number;
   costEstimated?: boolean;
 }
 
 
+/** The reference images a call will send, as the model named them (by file id); undefined while they are looked up */
+function usePlannedReferences(refs: string[] | undefined): ImageReference[] | undefined {
+  const [ids, setIds] = useState<string[]>();
+  const key = refs?.join('\n') ?? '';
+  useEffect(() => {
+    setIds(undefined);
+    if (!refs?.length) return;
+    let alive = true;
+    // Those the call may not send are left out here; it fails on them when it runs
+    void Promise.all(refs.map((r) => toolReferenceIds(currentConv.value, messages.value, [r]).then(([id]) => id, () => undefined))).then((found) => alive && setIds(found.filter((x): x is string => !!x)));
+    return () => {
+      alive = false;
+    };
+    // oxlint-disable-next-line react/exhaustive-deps -- refs by their text
+  }, [key]);
+  const role = referenceRole(currentImageModel.value) ?? 'content';
+  return ids?.map((fileId) => ({ fileId, role }));
+}
+
 /** The full request of a generate_image call: before it runs (what it will send) and after (what was sent and its cost) */
 function ToolRequestDetails({ p, ran }: { p: ToolPart; ran?: ToolRequest & { model: string } }) {
   const conv = conversations.value.find((c) => c.id === currentConv.value.id) ?? currentConv.value;
-  const input = (p.input ?? {}) as { prompt?: string; negative_prompt?: string; aspect_ratio?: string };
+  const input = (p.input ?? {}) as { prompt?: string; negative_prompt?: string; aspect_ratio?: string; reference_images?: string[] };
+  const planned = usePlannedReferences(ran ? undefined : input.reference_images);
   let req: ToolRequest & { model: string };
   if (ran) req = ran;
   else {
@@ -49,7 +74,8 @@ function ToolRequestDetails({ p, ran }: { p: ToolPart; ran?: ToolRequest & { mod
       aspectRatio: params.aspectRatio,
       resolution: params.resolution,
       size: params.size,
-      costUsd: estimateCost(params),
+      references: planned,
+      costUsd: estimateCost({ ...params, references: planned }),
       costEstimated: true
     };
   }
@@ -68,6 +94,14 @@ function ToolRequestDetails({ p, ran }: { p: ToolPart; ran?: ToolRequest & { mod
         {row(t('detail.prompt'), req.prompt, true)}
         {row(t('detail.negative'), req.negativePrompt, true)}
         {row(t('detail.size'), [req.aspectRatio, req.resolution].filter(Boolean).join(' / ') || req.size)}
+        {!!req.references?.length && (
+          <div class="grid gap-0.5 sm:grid-cols-[8rem_1fr] sm:gap-2">
+            <dt class="text-muted">{t('detail.references')}</dt>
+            <dd class="min-w-0">
+              <RequestReferences refs={req.references} max={ran ? undefined : referenceMax(imageModelFor(conv)) || undefined} align="start" />
+            </dd>
+          </div>
+        )}
         {row(t('detail.cost'), cost)}
       </dl>
       {!ran && <p class="mt-2 text-faint">{t('detail.planned')}</p>}

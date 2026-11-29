@@ -1,7 +1,11 @@
 // Image mode's reference images: what is attached, and the role and trouble a model gives them
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { addReferences, modeReferences, modeReferencesFor, removeReferences } from './state';
+import { addReferences, modeReferences, modeReferencesFor, removeReferences, toolReferenceIds } from './state';
+import { makeImageTool } from './tool';
+import { storeBytes } from '../../../lib/db/files';
+import { conversations } from '../../../state/conversations';
+import type { Conversation, MessageRecord } from '../../../lib/db/schema';
 import { mapImageModel } from './providers/venice';
 import lists from './fixtures/model-lists.json';
 
@@ -33,5 +37,33 @@ describe("image mode's reference images", () => {
     removeReferences(['a', 'b']);
     expect(modeReferencesFor(edit).trouble?.message).toBe('このモデルには参照画像が要ります。');
     expect(modeReferencesFor(plain)).toEqual({ references: [], trouble: undefined });
+  });
+});
+
+describe('reference images a chat model names for generate_image', () => {
+  const conv = { id: 'c1', title: '', createdAt: 0, updatedAt: 0, currentLeafId: null, providerId: '', modelId: '', workDir: 'trip/' } as Conversation;
+  const image = (id: string, path: string, conversationId?: string) => {
+    const [folder, name] = path.includes('/') ? [path.slice(0, path.lastIndexOf('/') + 1), path.slice(path.lastIndexOf('/') + 1)] : [undefined, path];
+    return storeBytes({ id, mime: 'image/png', origin: { kind: conversationId ? 'made' : 'upload' }, name, folder, conversationId }, new Blob(['png'], { type: 'image/png' }), false);
+  };
+  it('are images this conversation may use: in its working folder (by path or id), attached, or made in it', async () => {
+    conversations.value = [conv];
+    await image('in-dir', 'trip/map.png');
+    await image('attached', 'photo.png');
+    await image('made', 'made.png', 'c1');
+    await image('other', 'other.png', 'c2');
+    const history = [{ id: 'u', conversationId: 'c1', role: 'user', parts: [], createdAt: 1, attachments: [{ fileId: 'attached', name: 'photo.png', mime: 'image/png', bytes: 3 }] }] as unknown as MessageRecord[];
+    expect(await toolReferenceIds(conv, history, ['map.png', 'in-dir', 'attached', 'made'])).toEqual(['in-dir', 'in-dir', 'attached', 'made']);
+    // Another chat's image, or one never attached here: refused by the name given
+    await expect(toolReferenceIds(conv, history, ['other'])).rejects.toThrow('参照画像「other」');
+    await expect(toolReferenceIds(conv, [], ['attached'])).rejects.toThrow('参照画像「attached」');
+  });
+  it('are offered only for an image model that takes them, and cleaned', () => {
+    const run = async () => ({ fileIds: [], sizes: {}, paths: [], inWorkDir: false, model: 'm', blurred: false });
+    const params = (tool: ReturnType<typeof makeImageTool>) => (tool.parameters as { properties: Record<string, { maxItems?: number }> }).properties;
+    expect(params(makeImageTool(run, { promptStyle: 'natural' }))).not.toHaveProperty('reference_images');
+    expect(params(makeImageTool(run, { promptStyle: 'natural', references: { max: 3, role: 'content' } })).reference_images.maxItems).toBe(3);
+    const input = makeImageTool(run).prepare!({ prompt: 'a cat', reference_images: [' a ', 'a', '', 4, 'b'] });
+    expect(input).toMatchObject({ reference_images: ['a', 'b'] });
   });
 });

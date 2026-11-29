@@ -15,6 +15,7 @@ import { resumeVideoJob, runVideoJob, videoModelOf, videoProgress, videoProvider
 import { videoProviderOf } from '../video/providers/types';
 import { t as tv } from '../video/messages';
 import { RequestReferences } from './References';
+import { referenceMax } from '../image/providers/common';
 import { t } from '../messages';
 
 type FilePart = Extract<Part, { type: 'file' }>;
@@ -224,7 +225,7 @@ export function UserMediaRequest({ m }: { m: MessageRecord }) {
         <Icon name={r ? 'image' : 'video'} class="size-3.5" />
         {text}
       </div>
-      {!!r?.references?.length && <RequestReferences refs={r.references} providerId={r.providerId} model={r.model} />}
+      {!!r?.references?.length && <RequestReferences refs={r.references} max={referenceMax(imageModelOf(r.providerId, r.model)) || undefined} />}
     </>
   );
 }

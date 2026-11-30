@@ -7,4 +7,5 @@ export * from './navigation';
 export * from './manage';
 export * from './imports';
 export * from './workdir';
+export * from './attachments';
 export * from './saving';

@@ -4,9 +4,11 @@ import type { MessageRecord } from '../db/schema';
 
 /**
  * A feature's change to what is sent for one stored message (e.g. images become a short note,
- * attached files and skills are put before the text). Transforms run in registration order.
+ * attached files and skills are put before the text). Transforms run in registration order. history: the messages
+ * the request is built from (the message alone for an estimate), for what depends on the whole conversation (the
+ * paths its files go by)
  */
-export type MessageTransform = (m: MessageRecord, parts: Part[]) => Part[];
+export type MessageTransform = (m: MessageRecord, parts: Part[], history: readonly MessageRecord[]) => Part[];
 const transforms: MessageTransform[] = [];
 
 export function registerMessageTransform(t: MessageTransform) {
@@ -63,7 +65,7 @@ export async function resolveMedia(messages: ChatMessage[], caps: MediaCaps): Pr
 }
 
 /** The files a stored message shows the model as themselves (a feature's: attached images and PDFs), before its text */
-export type MessageMedia = (m: MessageRecord) => MediaPart[];
+export type MessageMedia = (m: MessageRecord, history: readonly MessageRecord[]) => MediaPart[];
 const mediaSources: MessageMedia[] = [];
 
 export function registerMessageMedia(f: MessageMedia) {
@@ -99,7 +101,7 @@ export function buildRequestMessages(history: MessageRecord[], systemPrompt: str
   const out: ChatMessage[] = [];
   if (sys) out.push({ id: 'system', role: 'system', parts: [{ type: 'text', text: sys }] });
   for (const m of rest) {
-    const sent = requestMessage(m, opts);
+    const sent = requestMessage(m, opts, history);
     if (sent) out.push(sent);
   }
   return out;
@@ -114,13 +116,16 @@ export function afterCompaction(history: MessageRecord[]): { summary: string | n
   return { summary: null, rest: history };
 }
 
-/** What is sent for one stored message (null when nothing is: compaction nodes, failed answers without text) */
-export function requestMessage(m: MessageRecord, opts: BuildOptions = {}): ChatMessage | null {
+/**
+ * What is sent for one stored message (null when nothing is: compaction nodes, failed answers without text); history:
+ * the whole conversation it is sent in (the message alone for an estimate)
+ */
+export function requestMessage(m: MessageRecord, opts: BuildOptions = {}, history: readonly MessageRecord[] = [m]): ChatMessage | null {
   if (m.compaction) return null;
   if (m.role === 'assistant' && m.status === 'error' && !m.parts.some((p) => p.type === 'text' && p.text)) return null;
   let parts: Part[] = m.parts.filter((p) => p.type === 'text' || p.type === 'tool');
-  for (const t of transforms) parts = t(m, parts);
-  parts = [...mediaSources.flatMap((f) => f(m)), ...parts];
+  for (const t of transforms) parts = t(m, parts, history);
+  parts = [...mediaSources.flatMap((f) => f(m, history)), ...parts];
   if (parts.length === 0) return null;
   const sameModel = !!opts.model && m.meta?.providerId === opts.providerId && m.meta?.model === opts.model;
   return { id: m.id, role: m.role, parts, vendorState: opts.resendReasoning && sameModel ? m.vendorState : undefined };

@@ -11,14 +11,14 @@ const MAX_OUTPUT = 20_000;
 
 export interface RunInput {
   code: string;
-  /** Files to read as `files`, by path or id, as the model gave them */
+  /** Files to read as `files`, by path, as the model gave them */
   paths: string[];
   dom: boolean;
 }
 
 /**
- * A text file of the conversation by path or id, as file tools take them (undefined when there is none); throws a
- * TranslatedError that says what to name instead for a path out of reach
+ * A text file of the conversation by path, as file tools take them (undefined when it is not text); throws a
+ * TranslatedError that says what to name instead when there is none within reach
  */
 export type FileReader = (path: string) => Promise<{ text: string } | undefined>;
 
@@ -33,7 +33,7 @@ export function makeRunJavaScriptTool(readFile: FileReader): Tool<RunInput> {
       type: 'object',
       properties: {
         code: { type: 'string', description: 'The JavaScript to run, as the body of an async function (end with `return value` to get a result back).' },
-        paths: { type: 'array', items: { type: 'string' }, description: 'Optional. Paths or ids of text files of the conversation to read as `files`, at most 10.' },
+        paths: { type: 'array', items: { type: 'string' }, description: 'Optional. Paths of text files to read as `files`, as file tools take them, at most 10.' },
         dom: { type: 'boolean', description: 'Optional. true to have DOMParser and document (for parsing HTML); default false.' }
       },
       required: ['code']
@@ -51,7 +51,7 @@ export function makeRunJavaScriptTool(readFile: FileReader): Tool<RunInput> {
       const files: Record<string, string> = {};
       for (const path of i.paths) {
         const f = await readFile(path);
-        if (!f) return { content: `No text file ${JSON.stringify(path)} in this conversation's working folder or attachments: list_files lists the folder's files.`, isError: true, details: { output: '', failed: true } };
+        if (!f) return { content: `${JSON.stringify(path)} is not a text file, so the code cannot read it as \`files\`.`, isError: true, details: { output: '', failed: true } };
         files[path] = f.text;
       }
       const r = await runJavaScript(i.code, { files, dom: i.dom, signal: ctx.signal });

@@ -1,9 +1,11 @@
 // The working folder: the one folder a conversation's model reads and writes, its file tools (which also reach the
-// skills' folders, as the skills feature gives them) and run_skill_script, and loading the data
+// skills' folders, as the skills feature gives them, and the conversation's other files at /attachments/) and
+// run_skill_script, and loading the data
 import { effect } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
 import { moveIntoWorkDirs, renumberTakenPaths } from '../../../lib/db/paths';
 import { atPath, catalogFile, ensureCatalog, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
+import { attachmentNamesOf, attachmentsOf, modelPathOf } from './attachments';
 import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, folderNameFor, freeFolder, freePath, isInside, isTextMime, textMimeFromName, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord } from '../../../lib/db/schema';
@@ -14,7 +16,7 @@ import { registerToolProvider } from '../../../state/tool-registry';
 import { filesNote, makeFileTools, MAX_MATCHES, NO_FOLDER_NOTE, type Match, type SkillFolders } from '../tools';
 import { makeRunSkillScriptTool } from '../script';
 import { askToSave } from './saving';
-import { userPath } from '../../../lib/model-path';
+import { resolveModelPath, skillPath, userPath } from '../../../lib/model-path';
 import { loadedSkills } from '../../../lib/skills/skill';
 import type { ToolProviderContext } from '../../../state/tool-registry';
 import type { Tool } from '../../../lib/tools/types';
@@ -139,11 +141,6 @@ export async function saveInWorkDir(
   return out;
 }
 
-/** Files attached to the conversation's messages: the model may read them, wherever they are */
-function attachedIds(history: MessageRecord[]): Set<string> {
-  return new Set(history.flatMap((m) => (m.attachments ?? []).map((a) => a.fileId)));
-}
-
 /** A file in the working folder by its path there (as given, then with the extension a text file gets) */
 async function inDirAt(dir: string, ref: string): Promise<FileEntry | undefined> {
   if (!dir) return undefined;
@@ -151,50 +148,28 @@ async function inDirAt(dir: string, ref: string): Promise<FileEntry | undefined>
   return atPath(dir + cleanFileName(ref, extOf(ref) || 'md'));
 }
 
-/** A file the model of a conversation may reach by its id: one in its working folder, or attached (else undefined) */
-async function reachableById(convId: string, history: MessageRecord[], id: string): Promise<FileEntry | undefined> {
-  const dir = workDirOf(convId);
-  const f = await fdb.getFile(id);
-  return f && ((dir && isInside(f.path, dir)) || attachedIds(history).has(f.id)) ? f : undefined;
-}
-
-/** A file the model of a conversation may reach: by id, or by path in its working folder (else undefined) */
-async function readableFile(convId: string, history: MessageRecord[], ref: string): Promise<FileEntry | undefined> {
-  return (await fdb.getFile(ref)) ? reachableById(convId, history, ref) : inDirAt(workDirOf(convId), ref);
-}
+/** A file's text, or its bytes when it is not text */
+const dataOf = async (f: FileEntry): Promise<string | Blob> => (f.kind === 'text' ? fdb.readText(f.id) : ((await fdb.readBytes(f.id)) ?? new Blob([], { type: f.mime })));
 
 /**
- * A file the conversation's model may move by its id (else undefined): one in its working folder, or one made in the
- * conversation while it lies in no other chat's working folder (that is theirs now)
+ * The file a conversation's model names by a path, as file tools read it (history: its messages, this answer's too),
+ * for other features' tools: its path as the model sees it, its entry when it is a file of the Files tab (not a
+ * skill's), and its text, or its bytes. Throws why there is none the model may read
  */
-async function movableFile(convId: string, id: string): Promise<FileEntry | undefined> {
-  const dir = workDirOf(convId);
+export async function conversationFile(conv: Conversation, history: readonly MessageRecord[], raw: string): Promise<{ path: string; file?: FileEntry; data: string | Blob }> {
   await ensureCatalog();
-  const f = catalogFile(id);
-  if (!f || (dir && isInside(f.path, dir))) return f;
-  const others = conversations.value.some((c) => c.id !== convId && c.workDir && isInside(f.path, c.workDir));
-  return f.conversationId === convId && !others ? f : undefined;
+  const dir = workDirOf(conv.id);
+  const outside = attachmentsOf(conv.id, history);
+  const w = resolveModelPath(raw, { workDir: dir, skills: skillFolders.list(), attachments: attachmentNamesOf(outside) }, 'read');
+  if (w.store === 'skill') {
+    const data = await skillFolders.read(w.skill, w.inner);
+    if (data === undefined) throw new TranslatedError(() => t('tool.noSkillFile', { path: skillPath(w.skill, w.inner), pattern: skillPath(w.skill, '**') }));
+    return { path: skillPath(w.skill, w.inner), data };
+  }
+  const f = w.store === 'attachment' ? catalogFile(w.id) : await inDirAt(dir, w.inner);
+  if (!f) throw new TranslatedError(() => t('tool.noFile', { path: raw }));
+  return { path: modelPathOf(conv.id, history, f.id) ?? f.path, file: f, data: await dataOf(f) };
 }
-
-/**
- * Whether these messages show files made outside the working folder (an image or a video answer, generate_image's
- * card), which move_file may bring into the folder
- */
-const showsMadeFiles = (msgs: MessageRecord[]) =>
-  msgs.some((m) => m.parts.some((p) => p.type === 'file' || (p.type === 'tool' && !!(p.uiDetails as { fileIds?: string[] } | undefined)?.fileIds?.length)));
-
-/**
- * A file this conversation's model may reach (in its working folder, or attached), for other features' tools: its path
- * as the model sees it, and its text, or the bytes of a file that is not text
- */
-export async function conversationFile(conv: Conversation, history: MessageRecord[], ref: string): Promise<{ name: string; data: string | Blob } | undefined> {
-  const f = await readableFile(conv.id, history, ref);
-  const data = f && (f.kind === 'text' ? await fdb.readText(f.id) : await fdb.readBytes(f.id));
-  return f && data !== null && data !== undefined ? { name: relativeTo(workDirOf(conv.id), f.path), data } : undefined;
-}
-
-/** A path as the model sees it: relative to the working folder (whole when outside it) */
-const relativeTo = (dir: string, path: string) => (dir && isInside(path, dir) ? path.slice(dir.length) : path);
 
 /**
  * Lines of these texts (by path) that match a pattern from the model. It runs in a sandbox worker, stopped after
@@ -243,6 +218,7 @@ const listInWorkDir = async (dir: string) =>
  */
 function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, messages: MessageRecord[]) {
   const dir = () => workDirOf(conv.id);
+  const attachments = () => attachmentsOf(conv.id, messages);
   /** A file the model may change: one in the working folder (one attached from outside is only read) */
   const inFolder = async (id: string) => {
     const f = await fdb.getFile(id);
@@ -263,7 +239,7 @@ function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, 
         return { file, links: fileLinks(r) };
       },
       write: (path, data, makes) => (typeof data === 'string' ? writeInWorkDir(conv, path, data, makes) : writeBytesInWorkDir(conv, path, data, data.type, makes)),
-      byId: (id) => reachableById(conv.id, history, id),
+      attachments,
       at: (path) => inDirAt(dir(), path),
       text: (f, previous) => (previous ? fdb.readText(f.id, 'previous') : textOf(f)),
       async bytes(f) {
@@ -280,16 +256,13 @@ function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, 
         return Object.fromEntries(picked.map((f) => [userPath(f.path), texts.get(f.id) ?? '']));
       },
       search: searchTexts,
-      async movable(id) {
-        const f = await movableFile(conv.id, id);
-        return f && { file: f, inFolder: !!dir() && isInside(f.path, dir()) };
-      },
       move(id, to, makes) {
         return inWorkDir(conv.id, to, makes ?? '', async (dir, space) => {
           const full = dir + to;
           // Read inside the queue: an edit or a move waiting before this one is kept
-          const f = await movableFile(conv.id, id);
-          if (!f) throw new TranslatedError(() => t('tool.moveNotHere', { id }));
+          const f = catalogFile(id);
+          const here = f && ((!!workDirOf(conv.id) && isInside(f.path, workDirOf(conv.id))) || attachments().some((a) => a.movable && a.file.id === id));
+          if (!f || !here) throw new TranslatedError(() => t('tool.moveNotHere', { name: f?.path ?? id }));
           if (!pathFree(full, space, id)) throw new TranslatedError(() => t('tool.moveTaken', { name: userPath(full) }));
           // A text file takes the type its new name says; any other keeps its own
           return fdb.putFile({ ...f, path: full, ...(f.kind === 'text' ? { mime: textMimeFromName(full) } : {}) });
@@ -311,7 +284,7 @@ function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, 
       syntax: (path, text) => syntaxProblem(path, text, parseInSandbox),
       skills: skillFolders
     },
-    { madeFiles: showsMadeFiles(messages), skillLoaded, sees, ...(PAGE_API ? { pageApi: { web: PAGE_WEB } } : {}) }
+    { skillLoaded, sees, ...(PAGE_API ? { pageApi: { web: PAGE_WEB } } : {}) }
   );
 }
 
@@ -353,8 +326,8 @@ const offered = ({ conv, history, model }: ToolProviderContext, turn?: MessageRe
 registerToolProvider({
   id: 'files',
   label: () => t('files'),
-  // Until the working folder exists only list_files, write_file, fetch_file, and move_file once the chat made files (in
-  // this answer too); once a file made it, or a skill is loaded (in this answer too), all
+  // Until the working folder exists only list_files, write_file, fetch_file, and read_file and move_file once the chat
+  // has files outside it (in this answer too); once a file made it, or a skill is loaded (in this answer too), all
   tools: (ctx) => offered(ctx),
   dynamicTools: (ctx, turn) => [...offered(ctx, turn), ...scriptTools(ctx, [...ctx.history, turn])],
   systemNote({ conv }) {

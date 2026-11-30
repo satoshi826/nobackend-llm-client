@@ -5,8 +5,8 @@ import { computed, effect, signal } from '@preact/signals';
 import * as repo from '../../../lib/db/repo';
 import type { Conversation, ImageExtras, ImageParams, ImageReference, ImageResult, MessageError, MessageRecord } from '../../../lib/db/schema';
 import { readBytes, storeBytes } from '../../../lib/db/files';
-import { atPath, catalogFile, ensureCatalog } from '../../../lib/db/catalog';
-import { conversationFile } from '../../files';
+import { catalogFile, ensureCatalog } from '../../../lib/db/catalog';
+import { conversationFile, modelPathOf } from '../../files';
 import { providerConfigOf } from '../../../lib/keys/accounts';
 import { plainTransport } from '../../../lib/providers/transport';
 import { providerToolError } from '../../../lib/providers/errors';
@@ -16,8 +16,8 @@ import { accountInUse } from '../../../state/models';
 import { defineFeatureSettings, pickLegacy } from '../../../state/feature-settings';
 import { composerFocus, composerText, openSettings, showToast } from '../../../state/ui';
 import { recordUsage } from '../../../state/request-helpers';
-import { conversations, currentConv, currentId, messages, persistDraft, saveMessage, updateConversation } from '../../../state/conversations';
-import { savedPathOf, storeImages } from '../../../state/media';
+import { conversations, currentConv, currentId, messages, persistDraft, saveMessage, updateConversation, writingOf } from '../../../state/conversations';
+import { storeImages } from '../../../state/media';
 import { beginRun, endRun } from '../../../state/runs';
 import { cancelSuggestions } from '../../../state/suggestions';
 import { registerToolProvider, registerUserRequestHandler } from '../../../state/tool-registry';
@@ -30,7 +30,7 @@ import { fitReference } from './fit';
 import { deepinfraImageProvider, nanogptImageProvider, togetherImageProvider } from './providers/hosts';
 import { imageProviderList, imageProviderOf, registerImageProvider, type ImageCallContext, type ImageProvider, type SentReference } from './providers/types';
 import { imageStems, makeImageTool, type ImageToolInput } from './tool';
-import { baseName, cleanFileName, extOfMime, isInside } from '../../../lib/paths';
+import { baseName, cleanFileName, extOfMime } from '../../../lib/paths';
 import { isSkillPath, resolveModelPath, userPath } from '../../../lib/model-path';
 import { TAG_PRESETS, isPresetNegative, qualityTagsAdded, qualityTagsText, sentPrompt, withQualityTags, type QualityTagsByFamily } from './presets';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
@@ -671,40 +671,28 @@ export function toolParams(conv: Conversation | undefined, input: Partial<ImageT
 const convNow = (conv: Conversation) => conversations.value.find((c) => c.id === conv.id) ?? conv;
 
 /**
- * The path in the working folder `dir` that a model's path names (as file tools take paths), undefined before the
- * chat has one. Refused as file tools refuse it, and when it names a skill's file, which generate_image neither sends
- * nor writes (skill: why, and what to do instead)
- */
-function inWorkDir(raw: string, dir: string, use: 'read' | 'write', skill: () => string): string | undefined {
-  if (isSkillPath(raw)) throw new TranslatedError(skill);
-  return dir ? resolveModelPath(raw, { workDir: dir, skills: [] }, use).inner : undefined;
-}
-
-/**
  * Where in the working folder `dir` generate_image saves at the path a model gave ('assets/hero.png', cleaned as
- * write_file cleans names): undefined before the chat has one, the path then ignored. Refused as inWorkDir refuses it
+ * write_file cleans names): undefined before the chat has one, the path then ignored. Refused as file tools refuse
+ * it, and in a skill's folder, where images are not saved
  */
 export function imageSavePath(raw: string, dir: string): string | undefined {
-  const path = inWorkDir(raw, dir, 'write', () => t('err.toolPathSkill', { path: raw }));
-  return path && cleanFileName(path, 'png');
+  if (isSkillPath(raw)) throw new TranslatedError(() => t('err.toolPathSkill', { path: raw }));
+  const w = dir ? resolveModelPath(raw, { workDir: dir, skills: [], attachments: [] }, 'write') : undefined;
+  return w?.store === 'work' ? cleanFileName(w.inner, 'png') : undefined;
 }
 
 /**
- * The images a chat model named as references (file ids, or paths as file tools take them), by file id: those it
- * may read in this conversation (in its working folder, or attached), and images made in it that lie in no other
- * chat's working folder. Refused (by the name given) when one is none of these, or no image
+ * The images a chat model named as references (paths as file tools read them: in the working folder or
+ * /attachments/; seen: the conversation's messages, this answer's too), by file id. Refused (by the path given) as file
+ * tools refuse a path, and when one is a skill's file, which is not sent, or no image
  */
-export async function toolReferenceIds(conv: Conversation, history: MessageRecord[], refs: string[]): Promise<string[]> {
-  await ensureCatalog();
-  const dir = convNow(conv).workDir ?? '';
+export async function toolReferenceIds(conv: Conversation, seen: readonly MessageRecord[], refs: string[]): Promise<string[]> {
   return Promise.all(
     refs.map(async (ref) => {
-      const byId = catalogFile(ref);
-      const path = byId ? undefined : inWorkDir(ref, dir, 'read', () => t('err.toolReferenceSkill', { ref }));
-      const f = byId ?? (path ? atPath(dir + path) : undefined);
-      const madeHere = f?.conversationId === conv.id && !conversations.value.some((c) => c.id !== conv.id && c.workDir && isInside(f.path, c.workDir));
-      if (f?.kind === 'image' && (madeHere || (await conversationFile(conv, history, f.id)))) return f.id;
-      throw new TranslatedError(() => t('err.toolReference', { ref }));
+      const { file } = await conversationFile(conv, seen, ref);
+      if (!file) throw new TranslatedError(() => t('err.toolReferenceSkill', { ref }));
+      if (file.kind !== 'image') throw new TranslatedError(() => t('err.toolReference', { ref }));
+      return file.id;
     })
   );
 }
@@ -716,7 +704,10 @@ async function runImageTool(conv: Conversation, history: MessageRecord[], messag
   const asked = input.path ? imageSavePath(input.path, dir) : undefined;
   if (!imageModels.value.length) await loadImageModels();
   const model = imageModelFor(conv);
-  const ids = await toolReferenceIds(conv, history, input.reference_images ?? []);
+  // With this answer so far: an image made earlier in it is one of the conversation's files
+  const turn = writingOf(messageId)?.value;
+  const seen = turn ? [...history, turn] : history;
+  const ids = await toolReferenceIds(conv, seen, input.reference_images ?? []);
   const role = referenceRole(model) ?? 'content';
   const p: ImageParams = { ...toolParams(conv, input), ...(ids.length ? { references: ids.map((fileId) => ({ fileId, role })) } : {}) };
   // The app's own errors and the provider's are read by the chat model in English (TranslatedError)
@@ -736,10 +727,7 @@ async function runImageTool(conv: Conversation, history: MessageRecord[], messag
   return {
     fileIds: parts.map((x) => x.fileId),
     sizes: Object.fromEntries(parts.flatMap((x) => (x.width && x.height ? [[x.fileId, { width: x.width, height: x.height }]] : []))),
-    paths: parts.map((x) => {
-      const path = savedPathOf(x.fileId) ?? x.name;
-      return dir ? userPath(path) : path;
-    }),
+    paths: parts.map((x) => modelPathOf(conv.id, seen, x.fileId) ?? x.name),
     ...(asked ? { asked: userPath(dir + asked) } : {}),
     inWorkDir: !!dir,
     model: model?.name ?? p.model,

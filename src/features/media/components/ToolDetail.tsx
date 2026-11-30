@@ -28,7 +28,7 @@ export function imageToolNote(p: ToolPart): string {
 }
 
 
-/** The reference images a call will send, as the model named them (by file id); undefined while they are looked up */
+/** The reference images a call will send, as the model named them (by path); undefined while they are looked up */
 function usePlannedReferences(refs: string[] | undefined): ImageReference[] | undefined {
   const [ids, setIds] = useState<string[]>();
   const key = refs?.join('\n') ?? '';

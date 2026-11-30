@@ -47,24 +47,28 @@ describe('reference images a chat model names for generate_image', () => {
     const [folder, name] = path.includes('/') ? [path.slice(0, path.lastIndexOf('/') + 1), path.slice(path.lastIndexOf('/') + 1)] : [undefined, path];
     return storeBytes({ id, mime: 'image/png', origin: { kind: conversationId ? 'made' : 'upload' }, name, folder, conversationId }, new Blob(['png'], { type: 'image/png' }), false);
   };
-  it('are images this conversation may use: in its working folder (by path or id), attached, or made in it', async () => {
+  it('are images this conversation may use, by path: in its working folder, attached, or made in it (/attachments/)', async () => {
     conversations.value = [conv];
     await image('in-dir', 'trip/map.png');
     await image('attached', 'photo.png');
     await image('made', 'made.png', 'c1');
     await image('other', 'other.png', 'c2');
-    const history = [{ id: 'u', conversationId: 'c1', role: 'user', parts: [], createdAt: 1, attachments: [{ fileId: 'attached', name: 'photo.png', mime: 'image/png', bytes: 3 }] }] as unknown as MessageRecord[];
-    expect(await toolReferenceIds(conv, history, ['map.png', '/user/trip/map.png', 'in-dir', 'attached', 'made'])).toEqual(['in-dir', 'in-dir', 'in-dir', 'attached', 'made']);
-    // Another chat's image, or one never attached here: refused by the name given
-    await expect(toolReferenceIds(conv, history, ['other'])).rejects.toThrow('参照画像「other」');
-    await expect(toolReferenceIds(conv, [], ['attached'])).rejects.toThrow('参照画像「attached」');
-    // A path out of reach, as file tools refuse it; a skill's image, with the way to send it
+    const history = [
+      { id: 'u', conversationId: 'c1', role: 'user', parts: [], createdAt: 1, attachments: [{ fileId: 'attached', name: 'photo.png', mime: 'image/png', bytes: 3 }] },
+      { id: 'a', conversationId: 'c1', role: 'assistant', parts: [{ type: 'file', fileId: 'made', name: 'made.png', mimeType: 'image/png' }], createdAt: 2 }
+    ] as unknown as MessageRecord[];
+    expect(await toolReferenceIds(conv, history, ['map.png', '/user/trip/map.png', '/attachments/photo.png', '/attachments/made.png'])).toEqual(['in-dir', 'in-dir', 'attached', 'made']);
+    // An id is no path; another chat's image, or one never attached here, is not among them
+    await expect(toolReferenceIds(conv, history, ['in-dir'])).rejects.toMatchObject({ english: expect.stringContaining('There is no file "in-dir" in the working folder') });
+    await expect(toolReferenceIds(conv, history, ['/attachments/other.png'])).rejects.toMatchObject({ english: expect.stringContaining('There is no "/attachments/other.png"') });
+    await expect(toolReferenceIds(conv, [], ['/attachments/photo.png'])).rejects.toMatchObject({ english: expect.stringContaining('no files outside its working folder') });
+    // A path out of reach, as file tools refuse it
     await expect(toolReferenceIds(conv, history, ['/user/other/map.png'])).rejects.toMatchObject({ english: expect.stringContaining('only /user/trip/') });
-    await expect(toolReferenceIds(conv, history, ['/skills/brand/logo.png'])).rejects.toMatchObject({ english: expect.stringContaining('move_file and copy: true') });
-    // A chat with no working folder (it may have been made since the tools were given): by id only
+    await expect(toolReferenceIds(conv, history, ['/skills/brand/logo.png'])).rejects.toMatchObject({ english: expect.stringContaining('There is no skill "brand"') });
+    // A chat with no working folder (it may have been made since the tools were given): /attachments/ only
     conversations.value = [{ ...conv, workDir: undefined }];
-    await expect(toolReferenceIds(conv, history, ['map.png'])).rejects.toThrow('参照画像「map.png」');
-    expect(await toolReferenceIds({ ...conv, workDir: undefined }, history, ['attached'])).toEqual(['attached']);
+    await expect(toolReferenceIds(conv, history, ['map.png'])).rejects.toThrow(/作業フォルダがありません/);
+    expect(await toolReferenceIds({ ...conv, workDir: undefined }, history, ['/attachments/photo.png'])).toEqual(['attached']);
   });
   it('are saved at a path in the working folder as file tools take it, or nowhere in particular before there is one', () => {
     expect(imageSavePath('assets//hero', 'game/')).toBe('assets/hero.png');

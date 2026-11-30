@@ -15,7 +15,7 @@ export interface ImageToolInput {
   negative_prompt?: string;
   /** Where to save it in the working folder, as file tools take paths ('assets/hero.png', '/user/game/assets/hero.png') */
   path?: string;
-  /** Images to make it from: file ids, or paths as file tools take them (offered while the image model takes them) */
+  /** Images to make it from: paths as file tools take them (offered while the image model takes them) */
   reference_images?: string[];
 }
 
@@ -70,16 +70,16 @@ export function imageStems(path: string, count: number): string[] {
   return count === 1 ? [stem] : Array.from({ length: count }, (_, i) => `${stem}-${i + 1}`);
 }
 
-/** The images' paths with their ids: '"/user/game/assets/hero.png" (id: b1)' */
-const listed = (r: { paths: string[]; fileIds: string[] }) => r.paths.map((n, i) => `${JSON.stringify(n)} (id: ${r.fileIds[i]})`).join(', ');
+/** The images' paths: '"/user/game/assets/hero.png"' */
+const listed = (r: { paths: string[] }) => r.paths.map((n) => JSON.stringify(n)).join(', ');
 
 /**
  * Where the images went, for the model: the paths to load them by, and why they differ from the path it asked for
  * (given: the path in its call, ignored without a working folder)
  */
-function savedNote(given: string | undefined, r: { paths: string[]; fileIds: string[]; asked?: string; inWorkDir: boolean }): string {
+function savedNote(given: string | undefined, r: { paths: string[]; asked?: string; inWorkDir: boolean }): string {
   if (!r.inWorkDir)
-    return `Saved in the Files tab as ${listed(r)}, outside any working folder${given ? ' (there is none yet), so the path was ignored' : ''}. For a page to load one, move it into the working folder with move_file and its id${given ? ' (to that path)' : ''}.`;
+    return `Saved as ${listed(r)}, outside any working folder${given ? ' (there is none yet), so the path was ignored' : ''}. For a page to load one, move it into the working folder with move_file${given ? ' (to that path)' : ''}.`;
   const { asked } = r;
   const stems = asked ? imageStems(asked, r.paths.length) : [];
   const differs = !!asked && r.paths.some((p, i) => extOf(p) !== extOf(asked) || p.slice(0, -extOf(p).length - 1) !== stems[i]);
@@ -107,7 +107,7 @@ export type ImageToolModel = Pick<ImageModelInfo, 'promptStyle' | 'promptLimit'>
 
 /** The reference_images parameter, for an image model that takes them (for the model only: English) */
 function referencesParam(r: NonNullable<ImageToolModel['references']>) {
-  const which = 'by file id, or by path in the working folder: images attached to this conversation, made in it, or in the working folder';
+  const which = 'by path: images in the working folder or /attachments/ (attached to this conversation, or made in it)';
   return {
     type: 'array',
     items: { type: 'string' },
@@ -136,7 +136,7 @@ export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<I
         path: {
           type: 'string',
           description:
-            'Optional. Where to save it in the working folder, e.g. "assets/hero.png", when a page there will load it; default a name from the time. The extension follows the image\'s type, and a path already taken gets a number. Without a working folder it is saved in the Files tab; move it in with move_file and its id when a page needs it.'
+            'Optional. Where to save it in the working folder, e.g. "assets/hero.png", when a page there will load it; default a name from the time. The extension follows the image\'s type, and a path already taken gets a number. Without a working folder it is saved at /attachments/; move it in with move_file when a page needs it.'
         },
         ...(model?.references ? { reference_images: referencesParam(model.references) } : {})
       },

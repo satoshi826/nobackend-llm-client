@@ -865,10 +865,10 @@ const server = http.createServer(async (req, res) => {
       await send({ content: '描いてみます。' });
       return finishTools('generate_image', { prompt: 'a cute cat sitting by the window, watercolor', aspect_ratio: '4:3', path: 'assets/cat.png' });
     }
-    // "この写真をイラストにして" with an image attached: generate_image from it, by the id the app gives with the image
+    // "この写真をイラストにして" with an image attached: generate_image from it, by the path the app gives with the image
     if (offered('generate_image') && lastMsg?.role === 'user' && userText.includes('この写真をイラストにして')) {
       const text = Array.isArray(lastMsg.content) ? lastMsg.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n') : String(lastMsg.content ?? '');
-      const photo = /\(id: ([\w-]+)\)\]|<file [^>]*id="([\w-]+)"[^>]*type="image\//.exec(text);
+      const photo = /\[(\/attachments\/[^\]]+)\]|<file name="([^"]+)" type="image\//.exec(text);
       if (photo) {
         await send({ content: 'イラストにします。' });
         return finishTools('generate_image', { prompt: 'the person in image 1 as a watercolor illustration', reference_images: [photo[1] ?? photo[2]] });
@@ -878,12 +878,13 @@ const server = http.createServer(async (req, res) => {
       const ans = `窓辺の猫の絵を描きました。\n\n${String(lastMsg.content ?? '')}`;
       return finishText(ans, { prompt_tokens: 200, completion_tokens: ans.length });
     }
-    // "絵をページに入れて" after "絵を描いて" in a chat without a working folder: move_file brings the image in by the id
-    // generate_image gave (to /user/cat-page/…, which makes the folder), then write_file makes the page that shows it
-    const madeImage = [...msgs].reverse().map((m) => m.role === 'tool' && /Saved in the Files tab as "[^"]*\.(\w+)" \(id: ([\w-]+)\)/.exec(String(m.content ?? ''))).find(Boolean);
+    // "絵をページに入れて" after "絵を描いて" in a chat without a working folder: move_file brings the image in from the
+    // /attachments/ path generate_image gave (to /user/cat-page/…, which makes the folder), then write_file makes the
+    // page that shows it
+    const madeImage = [...msgs].reverse().map((m) => m.role === 'tool' && /Saved as "(\/attachments\/[^"]*\.(\w+))"/.exec(String(m.content ?? ''))).find(Boolean);
     if (offered('move_file') && lastMsg?.role === 'user' && userText.includes('絵をページに入れて') && madeImage) {
       await send({ content: '絵を作業フォルダに入れて、ページを作ります。' });
-      return finishTools('move_file', { path: madeImage[2], to: `/user/cat-page/assets/cat.${madeImage[1]}` });
+      return finishTools('move_file', { path: madeImage[1], to: `/user/cat-page/assets/cat.${madeImage[2]}` });
     }
     if (lastMsg?.role === 'tool' && lastCallName === 'move_file' && userText.includes('絵をページに入れて')) {
       // The path in the result, relative to the page

@@ -102,7 +102,7 @@ export function makeRunSkillScriptTool(deps: ScriptDeps): Tool<{ path: string; a
   /** The skill a script path names: refused when it is not a skill's .js, .cjs or .mjs file */
   const scriptOf = (raw: string) => {
     if (!isSkillPath(raw)) throw new TranslatedError(() => t('script.notSkill', { path: raw }));
-    const w = resolveModelPath(raw, { workDir: deps.workDir(), skills: deps.skills.list() }, 'read');
+    const w = resolveModelPath(raw, { workDir: deps.workDir(), skills: deps.skills.list(), attachments: [] }, 'read');
     if (w.store !== 'skill') throw new TranslatedError(() => t('script.notSkill', { path: raw }));
     const path = skillPath(w.skill, w.inner);
     if (!isScript(w.inner)) throw new TranslatedError(() => t('script.notJs', { path }));

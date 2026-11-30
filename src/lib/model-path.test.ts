@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setLang, TranslatedError } from './i18n';
-import { isSkillPath, resolveModelGlob, resolveModelPath, skillMdOf, skillPath, userPath } from './model-path';
+import { attachmentNames, isSkillPath, resolveModelGlob, resolveModelPath, skillMdOf, skillPath, userPath } from './model-path';
 
 // Messages are matched in English
 beforeAll(() => setLang('en'));
@@ -10,7 +10,11 @@ const skills = [
   { name: 'pdf-filler', builtin: false },
   { name: 'skill-creator', builtin: true }
 ];
-const at = (workDir: string) => ({ workDir, skills });
+const attachments = [
+  { id: 'p1', name: 'photo.png', movable: true },
+  { id: 'p2', name: 'photo (2).png', movable: false }
+];
+const at = (workDir: string) => ({ workDir, skills, attachments });
 const ctx = at('todo-app/');
 
 /** The English text a refusal gives the model */
@@ -86,7 +90,7 @@ describe('paths in skills', () => {
 
   it('refuses a skill it does not know, naming those there are (R6)', () => {
     expect(refusal(() => resolveModelPath('/skills/nope/x.md', ctx, 'read'))).toBe('There is no skill "nope". Available skills: pdf-filler, skill-creator');
-    expect(refusal(() => resolveModelPath('/skills/nope/x.md', { workDir: '', skills: [] }, 'delete'))).toBe('There is no skill "nope", and no skills are available.');
+    expect(refusal(() => resolveModelPath('/skills/nope/x.md', { workDir: '', skills: [], attachments: [] }, 'delete'))).toBe('There is no skill "nope", and no skills are available.');
   });
 
   it('keeps built-in skills read-only (R8)', () => {
@@ -154,6 +158,27 @@ describe('the paths a model sees', () => {
     expect(userPath('todo-app/js/app.js')).toBe('/user/todo-app/js/app.js');
     expect(userPath('todo-app/')).toBe('/user/todo-app/');
     expect(skillPath('pdf-filler', 'scripts/fill.js')).toBe('/skills/pdf-filler/scripts/fill.js');
+  });
+});
+
+describe('the conversation\'s files outside its working folder', () => {
+  it('are named in the order they came, a name in use numbered, and keep their names as more come', () => {
+    expect(attachmentNames(['photo.png', 'notes.md', 'Photo.png', 'photo.png', 'photo (2).png', 'README'])).toEqual(['photo.png', 'notes.md', 'Photo (2).png', 'photo (3).png', 'photo (2) (2).png', 'README']);
+    expect(attachmentNames(['photo.png', 'Photo.PNG'])).toEqual(['photo.png', 'Photo (2).PNG']);
+    expect(attachmentNames(['a.png', 'a.png', 'b.md']).slice(0, 2)).toEqual(attachmentNames(['a.png', 'a.png']));
+  });
+
+  it('are read, copied, and moved when made here, by their names in /attachments/; never written or deleted', () => {
+    for (const dir of ['todo-app/', '']) expect(resolveModelPath('/attachments/Photo.png', at(dir), 'read')).toEqual({ store: 'attachment', id: 'p1' });
+    expect(resolveModelPath('/attachments/photo (2).png', ctx, 'read')).toEqual({ store: 'attachment', id: 'p2' });
+    expect(resolveModelPath('/attachments/photo.png', ctx, 'move')).toEqual({ store: 'attachment', id: 'p1' });
+    expect(refusal(() => resolveModelPath('/attachments/photo (2).png', ctx, 'move'))).toMatch(/attached from elsewhere, so it can't be moved: copy it/);
+    expect(refusal(() => resolveModelPath('/attachments/photo.png', ctx, 'write'))).toMatch(/read-only: to change it, copy it into the working folder/);
+    expect(refusal(() => resolveModelPath('/attachments/photo.png', ctx, 'delete'))).toMatch(/read-only/);
+    expect(refusal(() => resolveModelPath('/attachments/x.png', ctx, 'read'))).toBe('There is no "/attachments/x.png": list_files with the pattern "/attachments/*" lists this conversation\'s files outside its working folder.');
+    expect(refusal(() => resolveModelPath('/attachments/x.png', { ...ctx, attachments: [] }, 'read'))).toMatch(/has no files outside its working folder/);
+    expect(refusal(() => resolveModelPath('/attachments/', ctx, 'read'))).toMatch(/is a folder/);
+    expect(resolveModelGlob('/attachments/*.png', '', 'list')).toEqual({ store: 'attachments', glob: '/attachments/*.png' });
   });
 });
 

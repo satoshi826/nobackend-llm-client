@@ -5,7 +5,6 @@ export const t = defineMessages(
   {
     'tool.label': 'JavaScript の実行',
     'tool.noCode': '実行するコード（code）が空です。コードを指定してください。',
-    'tool.skillFile': '「{path}」はスキルのファイルなので、JavaScript の実行では読めません。read_file で読んだ中身をコードに入れるか、move_file に copy: true を付けて作業フォルダに複製し、そのパスを指定してください。',
     'tool.codeField': 'コード',
     'tool.approvalNote': '隔離された環境で実行します。ネットへの接続や、このアプリ・ファイルへのアクセスはできません。',
     'tool.failed': 'エラー',
@@ -24,7 +23,6 @@ export const t = defineMessages(
     en: {
       'tool.label': 'Run JavaScript',
       'tool.noCode': 'The code to run (code) is empty. Provide the code.',
-      'tool.skillFile': '"{path}" is a file of a skill, which run_javascript does not read. Put its text (from read_file) into the code, or copy it into the working folder with move_file and copy: true and give that path.',
       'tool.codeField': 'Code',
       'tool.approvalNote': 'Runs in an isolated space: no network, and no access to this app or your files.',
       'tool.failed': 'Error',
@@ -42,7 +40,6 @@ export const t = defineMessages(
     zh: {
       'tool.label': '运行 JavaScript',
       'tool.noCode': '要运行的代码（code）为空。请提供代码。',
-      'tool.skillFile': '“{path}”是技能的文件，run_javascript 无法读取。请把用 read_file 读到的内容放进代码，或用 move_file 并加上 copy: true 复制到工作文件夹，再指定该路径。',
       'tool.codeField': '代码',
       'tool.approvalNote': '在隔离的环境中运行：无法连接网络，也无法访问本应用或你的文件。',
       'tool.failed': '错误',

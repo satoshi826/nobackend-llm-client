@@ -61,4 +61,13 @@ describe('a file\'s type where it comes in', () => {
     expect(await fileMime('a.svg', blob('<svg/>'), 'image/svg+xml')).toBe('image/svg+xml');
     expect(isTextMime('image/svg+xml') && isTextMime('application/json') && !isTextMime('image/png')).toBe(true);
   });
+  it('takes the application types that hold text as text, as servers send them (a library from a CDN, say)', async () => {
+    for (const mime of ['application/javascript', 'application/x-javascript', 'application/ecmascript', 'application/ld+json', 'application/atom+xml', 'application/yaml', 'application/x-sh'])
+      expect(isTextMime(mime), mime).toBe(true);
+    for (const mime of ['application/octet-stream', 'application/pdf', 'application/zip', 'application/wasm', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/epub+zip'])
+      expect(isTextMime(mime), mime).toBe(false);
+    expect(await fileMime('three.min.js', blob('var THREE = {};'), 'application/javascript')).toBe('application/javascript');
+    // Bytes that are not text are not kept as text, whatever the type says
+    expect(await fileMime('three.min.js', blob(new Uint8Array([0, 1, 2])), 'application/javascript')).toBe('application/octet-stream');
+  });
 });

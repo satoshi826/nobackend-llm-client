@@ -101,6 +101,19 @@ describe('working folder', () => {
     expect(await fetchAt('list.csv')).toMatch(/^Saved "\/user\/prices\/list \(2\).csv" from [^\n]*$/);
   });
 
+  it('keeps a script fetched with the type application/javascript (as a CDN sends it) as text, which the model reads', async () => {
+    const c = conv('cj');
+    await putConversation(c);
+    conversations.value = [c];
+    const saved = toolsFor(c).run('fetch_file', { url: 'https://cdn.example/three.min.js', path: '/user/scene/vendor/three.min.js' });
+    await until(() => fetchRequest.value);
+    fetchRequest.value!.done({ name: 'three.min.js', mime: 'application/javascript', data: new TextEncoder().encode('var THREE = {};\n').buffer as ArrayBuffer, url: 'https://cdn.example/three.min.js', via: 'direct' });
+    expect((await saved).content).toBe('Saved "/user/scene/vendor/three.min.js" from https://cdn.example/three.min.js (application/javascript, 16 bytes). Read it with read_file.\nThis made the working folder /user/scene/; from your next step on you also have search_files, read_file, edit_file, append_file, move_file, delete_file and preview_page.');
+    const f = (await listFiles()).find((x) => x.path === 'scene/vendor/three.min.js')!;
+    expect(f.kind).toBe('text');
+    expect(await readText(f.id)).toBe('var THREE = {};\n');
+  });
+
   it('is not made by a first save that fails (storage full): a fetched file or a written one', async () => {
     const c = conv('cq');
     await putConversation(c);

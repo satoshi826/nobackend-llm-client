@@ -64,8 +64,28 @@ export function textMimeFromName(name: string): string {
   return TEXT_MIME[extOf(name)] ?? 'text/plain';
 }
 
-/** Whether a file of this type holds text (it opens as text, and a model reads it as text) */
-export const isTextMime = (mime: string): boolean => mime.startsWith('text/') || mime === 'application/json' || mime === 'application/xml' || mime === 'image/svg+xml';
+/** Types outside text/ that hold text: JavaScript (by its older names too, as servers still send it), data and shell scripts */
+const TEXT_APPLICATION = new Set([
+  'application/javascript',
+  'application/x-javascript',
+  'application/ecmascript',
+  'application/x-ecmascript',
+  'application/json',
+  'application/x-ndjson',
+  'application/xml',
+  'application/yaml',
+  'application/x-yaml',
+  'application/toml',
+  'application/sql',
+  'application/x-sh',
+  'application/x-shellscript'
+]);
+
+/**
+ * Whether a file of this type holds text (it opens as text, and a model reads it as text): text/*, the application
+ * types that are text, and any type in JSON or XML (+json, +xml: SVG, Atom, JSON-LD, ...)
+ */
+export const isTextMime = (mime: string): boolean => mime.startsWith('text/') || TEXT_APPLICATION.has(mime) || /\+(json|xml)$/.test(mime);
 
 /** The type a name's extension says, when it is a known one */
 const mimeFromName = (name: string): string | undefined => TEXT_MIME[extOf(name)] ?? BINARY_MIME[extOf(name)];

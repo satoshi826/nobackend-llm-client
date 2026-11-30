@@ -843,7 +843,7 @@ const sampleFont = () => readFileSync(join(import.meta.dirname, '../../node_modu
 
 const siteFiles: Flow = {
   name: 'site-files',
-  label: 'a model saves a font, a WebAssembly module, a sound and an image with fetch_file and writes a page next to them → the page tried with preview_page reads its site files as it runs (a JSON with fetch and XMLHttpRequest, the font\'s bytes, the module with instantiateStreaming), starts a module worker of a site file that imports another, uses the font through @font-face and FontFace, plays the sound with new Audio, draws the image set as an img src on a canvas and sets it as a background-image from script, adds a classic and a module script (which imports another), and puts the image in as HTML text (innerHTML, insertAdjacentHTML as a background-image, createContextualFragment) with nothing blocked and the innerHTML script not run, with no error',
+  label: 'a model saves a font, a WebAssembly module, a sound, an image and a module sent as application/javascript with fetch_file and writes a page next to them → the page tried with preview_page reads its site files as it runs (a JSON with fetch and XMLHttpRequest, the font\'s bytes, the module with instantiateStreaming), imports the fetched module, which imports a site file, starts a module worker of a site file that imports another, uses the font through @font-face and FontFace, plays the sound with new Audio, draws the image set as an img src on a canvas and sets it as a background-image from script, adds a classic and a module script (which imports another), and puts the image in as HTML text (innerHTML, insertAdjacentHTML as a background-image, createContextualFragment) with nothing blocked and the innerHTML script not run, with no error',
   reach: ['https://files.example'],
   async run({ page, url }) {
     const font = sampleFont();
@@ -852,7 +852,9 @@ const siteFiles: Flow = {
       // An empty WebAssembly module: its magic number and version
       wasm: ['application/wasm', Buffer.from([0, 97, 115, 109, 1, 0, 0, 0])],
       wav: ['audio/wav', sampleWav()],
-      png: ['image/png', samplePng()]
+      png: ['image/png', samplePng()],
+      // A module as a CDN sends it (cdnjs: application/javascript), importing a site file
+      js: ['application/javascript', Buffer.from("import { sum } from './js/sum.js';\nexport const total = sum([4, 5]);\n")]
     };
     await page.context().route('https://files.example/**', (route) => {
       const [type, body] = served[route.request().url().split('.').pop()!];
@@ -862,10 +864,10 @@ const siteFiles: Flow = {
     await addVenice(page);
     await send(page, 'サイトのページを試して');
     const fetchPage = page.frameLocator('iframe[title="Fetching from the web"]');
-    for (let i = 0; i < 4; i++) await fetchPage.getByRole('button', { name: 'Fetch' }).click();
+    for (let i = 0; i < 5; i++) await fetchPage.getByRole('button', { name: 'Fetch' }).click();
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     const result = page.locator('[data-message-id]').last();
-    await result.getByText(`fetch 3, xhr 3, font bytes ${font.length}, wasm true, worker 6, @font-face 1, FontFace loaded, audio 4, sprite 16 128, background true, scripts 1 6, html 16 16 true false`).waitFor();
+    await result.getByText(`fetch 3, xhr 3, font bytes ${font.length}, wasm true, worker 6, @font-face 1, FontFace loaded, audio 4, sprite 16 128, background true, scripts 1 6, fetched 9, html 16 16 true false`).waitFor();
     await settled(page);
     if (!(await result.textContent())?.includes('No console output and no errors.')) throw new Error(`The page logged: ${await result.textContent()}`);
   }

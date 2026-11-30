@@ -310,7 +310,10 @@ export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): Ex
   const out: ExportedFile[] = [];
   for (const f of raw as any[]) {
     if (!f || !isStr(f.id) || !isStr(f.path) || !isStr(f.mime) || !MIME.test(f.mime)) continue;
-    const text = isTextMime(f.mime);
+    // Development only, goes before the first release: a type taken as text only now (application/javascript, say),
+    // held as bytes in a backup from before, comes in as bytes and is kept as text as the catalog loads it (convert.ts)
+    const wasBytes = !/^(text\/|application\/(json|xml)$|image\/svg\+xml$)/.test(f.mime) && isStr(f.current?.data?.file);
+    const text = isTextMime(f.mime) && !wasBytes;
     const version = (v: any): ExportedVersion | undefined => {
       if (!v || typeof v !== 'object') return undefined;
       const stamp: Stamp = { at: Number.isFinite(v.at) ? v.at : Date.now(), by: v.by === 'user' || v.by === 'upload' ? v.by : 'model' };

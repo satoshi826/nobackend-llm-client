@@ -1,13 +1,13 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { cleanFiles, createFile, deleteFiles, getFile, listFiles, newFile, readText, setText } from '../../lib/db/files';
+import { cleanFiles, createFile, deleteFiles, filesTable, getFile, listFiles, newFile, readText, setText } from '../../lib/db/files';
 import { baseName, cleanFileName, folderOf } from '../../lib/paths';
 import { entryOf, resetCatalog, type FileEntry, type TextEntry } from '../../lib/db/catalog';
 import { seal, setDataKey, unseal } from '../../lib/db/sealed';
 import { generateDataKey } from '../../lib/crypto/data';
 import { exportBackup, type ExportFile, importAll } from '../../lib/db/export';
 import { db } from '../../lib/db/schema';
-import { storedFileIds } from '../../lib/db/contents';
+import { storedFileIds, writeContents } from '../../lib/db/contents';
 import { textBytes, type MessageRecord } from '../../lib/db/schema';
 import { buildRequestMessages } from '../../lib/chat/request';
 import { attachmentsTransform, fileBlock, withAttachments } from './transform';
@@ -861,6 +861,45 @@ describe('file storage and backups', () => {
     } finally {
       setDataKey(null);
     }
+  });
+  it('keeps a file whose type says text but that was stored as bytes as text, as the catalog loads it (encrypted too)', async () => {
+    // Without the records the tests before left, encrypted with their keys
+    await db().files.clear();
+    await db().fileData.clear();
+    const key = await generateDataKey();
+    setDataKey(key);
+    try {
+      // Saved while application/javascript was not taken as text: its bytes, and those before its last change
+      const at = { at: 1, by: 'upload' as const };
+      const js = { id: 'js', path: 'scene/three.min.js', mime: 'application/javascript', origin: { kind: 'web' as const, url: 'https://cdn.example/three.min.js' }, createdAt: 1, updatedAt: 2, bytes: 16, current: at, previous: at };
+      // One that is no text at all keeps its bytes, under a type that says so
+      const odd = { id: 'odd', path: 'scene/odd.js', mime: 'application/javascript', origin: { kind: 'made' as const }, createdAt: 1, updatedAt: 2, bytes: 3, current: at };
+      await db().files.bulkPut([await seal('files', js), await seal('files', odd)]);
+      await writeContents('js', { current: new Blob(['var THREE = {};\n']), previous: new Blob(['var OLD;']) }, key);
+      await writeContents('odd', { current: new Blob([new Uint8Array([0, 1, 2])]) }, key);
+      resetCatalog();
+      const f = (await getFile('js'))!;
+      expect(f.kind === 'text' && f.preview).toBe('var THREE = {};\n');
+      expect(f.mime).toBe('application/javascript');
+      expect(await readText('js')).toBe('var THREE = {};\n');
+      expect(await readText('js', 'previous')).toBe('var OLD;');
+      expect((await getFile('odd'))!.mime).toBe('application/octet-stream');
+      // Written back so: the next load reads it as it is
+      resetCatalog();
+      expect((await unseal((await db().files.get('js'))!)).preview).toBe('var THREE = {};\n');
+      expect(await readText('js')).toBe('var THREE = {};\n');
+      await deleteFiles(['js', 'odd']);
+    } finally {
+      setDataKey(null);
+    }
+  });
+  it('takes in a backup\'s file whose type says text but that it holds as bytes, as text', async () => {
+    const rows = cleanFiles([{ id: 'b-js', path: 'lib/a.js', mime: 'application/javascript', origin: { kind: 'upload' }, current: { at: 1, data: { file: 'files/b-js' } } }], new Map([['files/b-js', new Blob(['let a = 1;'])]]));
+    expect(rows.map((r) => [r.path, r.mime])).toEqual([['lib/a.js', 'application/javascript']]);
+    expect(await filesTable.importRows(rows)).toBe(1);
+    expect((await getFile('b-js'))!.kind).toBe('text');
+    expect(await readText('b-js')).toBe('let a = 1;');
+    await deleteFiles(['b-js']);
   });
   it('drops malformed file records on import', () => {
     const entries = new Map([['media/1.zip', new Blob(['PK'])]]);

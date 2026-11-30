@@ -5,7 +5,7 @@
 import { db, type FileRecord } from './schema';
 import { unseal } from './sealed';
 import { isTextMime, pathKey, type PathSpace } from '../paths';
-import { convertFile, convertImage, isOldFile } from './convert';
+import { convertFile, convertImage, convertTextAsBytes, isOldFile, isTextAsBytes } from './convert';
 
 /** What a file holds, from its type: text is read and written as text; the rest are bytes */
 export type FileKind = 'text' | 'image' | 'video' | 'pdf' | 'other';
@@ -84,7 +84,7 @@ function index(id: string, path: string | undefined) {
 async function load() {
   // Opened together (decrypting is cheap); only records in an older shape are converted, one by one
   const opened = await Promise.all((await db().files.toArray()).map((r) => unseal(r)));
-  for (const f of opened) putFile(isOldFile(f) ? await convertFile(f) : f);
+  for (const f of opened) putFile(isOldFile(f) ? await convertFile(f) : isTextAsBytes(f) ? await convertTextAsBytes(f) : f);
   // Images and videos from the table before files held them all, one by one, so one given a path takes it before
   // the next one looks for a free one
   for (const id of (await db().blobs.toCollection().primaryKeys()) as string[]) {

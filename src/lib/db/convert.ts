@@ -6,7 +6,7 @@ import { db, PREVIEW_CHARS, textBytes, type BlobRecord, type FileRecord, type Me
 import { currentDataKey, DataLockedError, seal, unseal } from './sealed';
 import { moveStoredBytes, readContent, writeContents } from './contents';
 import { openJSON } from '../crypto/data';
-import { cleanFileName, extOfMime, freePath, timeName, type PathSpace } from '../paths';
+import { cleanFileName, extOfMime, fileMime, freePath, isTextMime, timeName, type PathSpace } from '../paths';
 
 /** A file record in a shape from before: named (not given a path), texts inside it, versions, a history, kind / source / url */
 export const isOldFile = (r: object): boolean => !('path' in r) || !('origin' in r) || 'versions' in r || 'history' in r || !('bytes' in r);
@@ -71,6 +71,35 @@ export async function convertFile(r: Old): Promise<FileRecord> {
     await db().fileVersions.where('fileId').equals(r.id).delete();
     await db().files.put(rec);
   });
+  return record;
+}
+
+/**
+ * A file whose type says text but whose contents are kept as bytes: saved while its type was not taken as text
+ * (application/javascript, say). Every text record has a preview; no record kept as bytes has one
+ */
+export const isTextAsBytes = (r: FileRecord): boolean => isTextMime(r.mime) && r.preview === undefined;
+
+/**
+ * Keep such a file as text and write it back: its type as a file coming in gets it from its name and bytes, its
+ * contents as texts when that type is text, else its bytes stay, under that type
+ */
+export async function convertTextAsBytes(r: FileRecord): Promise<FileRecord> {
+  const key = currentDataKey();
+  const asText = async (c: string | Blob | undefined) => (c instanceof Blob ? c.text() : c);
+  const stored = await readContent(r.id, 'current', r.mime);
+  const current = stored ?? '';
+  const mime = typeof current === 'string' ? r.mime : await fileMime(r.path, current, r.mime);
+  if (!isTextMime(mime)) {
+    const record = { ...r, mime };
+    await db().files.put(await seal('files', record, key));
+    return record;
+  }
+  const text = (await asText(current)) ?? '';
+  const previous = r.previous ? await asText(await readContent(r.id, 'previous', r.mime)) : undefined;
+  const record: FileRecord = { ...r, mime, bytes: textBytes(text), preview: text.slice(0, PREVIEW_CHARS) };
+  const rec = await seal('files', record, key);
+  await writeContents(r.id, { current: text, ...(previous !== undefined ? { previous } : {}) }, key, () => db().files.put(rec));
   return record;
 }
 

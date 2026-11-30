@@ -39,6 +39,9 @@ describe('page text', () => {
     expect(fileLinks({ name: 'm.md', mime: 'text/markdown', data: md, url: 'https://x/' })).toEqual(['https://a.example/guide', 'https://b.example/p']);
     expect(fileLinks({ name: 'i.html', mime: 'text/html', data: bytes('<a href="/n">n</a>'), url: 'https://x.example/a/' })).toEqual(['https://x.example/n']);
     expect(fileLinks({ name: 'a.png', mime: 'image/png', data: bytes('https://a.example/'), url: 'https://x/a.png' })).toEqual([]);
+    // Text and not text as the Files tab tells them: a script is, an Office document (its type names xml) is not
+    expect(fileLinks({ name: 'a.js', mime: 'application/javascript', data: bytes('// https://a.example/'), url: 'https://x/a.js' })).toEqual(['https://a.example/']);
+    expect(fileLinks({ name: 'a.docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', data: bytes('https://a.example/'), url: 'https://x/a.docx' })).toEqual([]);
   });
   it('reads text as is, refuses what is not text, and caps the length', async () => {
     const pdf = async () => 'pdf text';

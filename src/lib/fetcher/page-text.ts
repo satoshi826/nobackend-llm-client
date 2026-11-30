@@ -2,6 +2,7 @@
 // DOMPurify (nothing runs, nothing loads) and walked into headings, paragraphs, lists, tables, code and links.
 import DOMPurify from 'dompurify';
 import { keptLinks, urlsIn } from './provenance';
+import { isTextMime } from '../paths';
 
 export interface PageText {
   title: string;
@@ -151,7 +152,6 @@ function decodeEntities(s: string): string {
 type Fetched = { name: string; mime: string; data: ArrayBuffer; url: string };
 
 const isHtml = (mime: string) => mime === 'text/html' || mime === 'application/xhtml+xml';
-const isText = (mime: string) => mime.startsWith('text/') || /json|xml|javascript|csv/.test(mime);
 
 /**
  * A fetched file as text to read. pdfText reads a PDF (the files feature's extractor, passed in). Kinds that are not
@@ -162,7 +162,7 @@ export async function pageText(f: Fetched, pdfText: (file: File) => Promise<stri
   let page: PageText;
   if (isHtml(mime)) page = htmlToText(decode(f.data, true), f.url);
   else if (mime === 'application/pdf') page = plain(f.name, await pdfText(new File([f.data], f.name, { type: mime })));
-  else if (isText(mime)) {
+  else if (isTextMime(mime)) {
     const text = decode(f.data, false);
     // Markdown (Jina Reader's answer too) names itself in its first heading
     page = plain(mime === 'text/markdown' ? (/^# (.+)$/m.exec(text)?.[1].trim() ?? '') : '', text);
@@ -178,5 +178,5 @@ const plain = (title: string, text: string): PageText => ({ title, text, links: 
 export function fileLinks(f: Fetched): string[] {
   const mime = f.mime.toLowerCase();
   if (isHtml(mime)) return htmlToText(decode(f.data, true), f.url).links;
-  return isText(mime) ? keptLinks(urlsIn(decode(f.data, false))) : [];
+  return isTextMime(mime) ? keptLinks(urlsIn(decode(f.data, false))) : [];
 }

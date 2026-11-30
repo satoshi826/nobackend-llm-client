@@ -1,8 +1,9 @@
 // run_javascript: run JavaScript as Node would, in a sandbox worker (or on the sandbox page, for code that needs the
 // DOM): code given inline as `node -e` runs it, or a .js file by its path as `node <path>` runs it. It starts in the
-// working folder at /user/<folder>, with every file a model reaches: the folder's, the skills' at /skills/<name>/ and
-// the conversation's other files at /attachments/ (those two read-only); then the files it wrote in the working
-// folder are offered to the user to save. Pure definition: storage comes in through ScriptDeps
+// working folder at /user/<folder> (with none yet, in an empty /tmp), with every file a model reaches: the folder's,
+// the skills' at /skills/<name>/ and the conversation's other files at /attachments/ (those two read-only); then the
+// files it wrote in the working folder are offered to the user to save. Pure definition: storage comes in through
+// ScriptDeps
 import type { FileEntry } from '../../lib/db/catalog';
 import { cleanFileName, extOf, fileMime, isTextMime, pathKey } from '../../lib/paths';
 import { attachmentPath, resolveModelPath, skillPath, userPath } from '../../lib/model-path';
@@ -15,6 +16,8 @@ import { t } from './messages';
 
 export const RUN_JAVASCRIPT = 'run_javascript';
 
+/** Where a run starts in a conversation with no working folder yet: an empty folder, which is not kept */
+const NO_FOLDER_CWD = '/tmp';
 /** Where nothing may be written: the skills' folders and the conversation's other files */
 const READ_ONLY = ['/skills', '/attachments'];
 /** Characters of stdout (its start) and of stderr (its end, where errors are) given back to the model */
@@ -167,9 +170,9 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
     },
     async execute(i, ctx) {
       const script = 'path' in i ? scriptPath(i.path) : undefined;
-      // The working folder, where it starts (one empty, named after the skill whose script it is, before there is one)
+      // The working folder, where it starts
       const dir = deps.workDir();
-      const cwd = userPath(dir || `${script?.skill ?? 'output'}/`).slice(0, -1);
+      const cwd = dir ? userPath(dir).slice(0, -1) : NO_FOLDER_CWD;
       const listing = dir ? await deps.list() : [];
       const total = listing.reduce((n, e) => n + e.bytes, 0);
       if (listing.length > MAX_MOUNT_FILES || total > MAX_MOUNT_BYTES)
@@ -236,12 +239,14 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
       );
       /** A path of the working folder as the model sees it */
       const shown = (path: string) => JSON.stringify(userPath(deps.workDir() + path));
-      if (!wrote.length) out.push(`It wrote no files in ${cwd}.`);
+      if (!wrote.length) out.push(dir ? `It wrote no files in ${cwd}.` : 'It wrote no files.');
       else out.push(`It wrote ${wrote.length === 1 ? '1 file' : `${wrote.length} files`}: ${wrote.map((f) => `${cwd}/${f.path} (${f.bytes} bytes)`).join(', ')}.`);
       if (elsewhere.length) out.push(`Not offered for saving, being outside the working folder: ${elsewhere.join(', ')}.`);
-      // Only into a working folder the model made by naming it: never one named after a skill or "output"
-      if (wrote.length && !deps.workDir())
-        out.push('Not offered for saving: there is no working folder yet. Write, copy or fetch its first file into /user/<folder>/<path> to make it, naming <folder> after what you are making, then run this again.');
+      // Saved only into a working folder the model made by naming it. With none, a run that wrote files or failed (a
+      // file it reads may be missing) is told where it ran and how the folder is made; one that only printed is not
+      const noFolder = `there is no working folder yet, so it started in ${cwd}, an empty folder that is not kept. Write, copy or fetch its first file into /user/<folder>/<path> to make it, naming <folder> after what you are making, then run this again: it starts there, with the folder's files.`;
+      if (!dir && wrote.length) out.push(`Not offered for saving: ${noFolder}`);
+      else if (!dir && r.code !== 0) out.push(`If it failed because a file is missing: ${noFolder}`);
       else if (wrote.length) {
         const fits = (f: (typeof wrote)[number]) => ('text' in f ? f.text!.length <= MAX_FILE_CHARS : f.bytes <= MAX_FILE_BYTES);
         const offered = wrote.filter(fits).slice(0, MAX_SAVED);

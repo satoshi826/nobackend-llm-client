@@ -111,7 +111,7 @@ describe('run_javascript', () => {
     expect(r.details).toMatchObject({ code: 0, saved: ['out.txt', 'notes.md'] });
   });
 
-  it('starts in /user/<skill> with no working folder, and offers nothing for saving until the model makes one', async () => {
+  it('starts in an empty /tmp with no working folder, and offers nothing for saving until the model makes one', async () => {
     saved.length = 0;
     asked.length = 0;
     let job: ScriptJob | undefined;
@@ -123,12 +123,26 @@ describe('run_javascript', () => {
       run: (j) => ((job = j), nodeScript(j, host))
     });
     const r = await run(d, { path: HELLO, args: ['a'] });
-    expect(job?.cwd).toBe('/user/greeter');
-    expect(Object.keys(job!.files).filter((p) => p.startsWith('/user/'))).toEqual([]);
-    expect(r.content).toContain('It wrote 3 files: /user/greeter/out.txt (16 bytes), /user/greeter/notes.md (7 bytes), /user/greeter/logo.bin (3 bytes).');
-    expect(r.content).toMatch(/\nNot offered for saving: there is no working folder yet\. Write, copy or fetch its first file into \/user\/<folder>\/<path> to make it, naming <folder> after what you are making, then run this again\.$/);
+    expect(job?.cwd).toBe('/tmp');
+    expect(Object.keys(job!.files).filter((p) => p.startsWith('/user/') || p.startsWith('/tmp/'))).toEqual([]);
+    expect(r.content).toContain('It wrote 3 files: /tmp/out.txt (16 bytes), /tmp/notes.md (7 bytes), /tmp/logo.bin (3 bytes).');
+    expect(r.content).toMatch(
+      /\nNot offered for saving: there is no working folder yet, so it started in \/tmp, an empty folder that is not kept\. Write, copy or fetch its first file into \/user\/<folder>\/<path> to make it, naming <folder> after what you are making, then run this again: it starts there, with the folder's files\.$/
+    );
     expect(asked).toEqual([]);
     expect(saved).toEqual([]);
+  });
+
+  it('with no working folder, tells a run that failed where it started and how the folder is made, and one that only printed nothing more', async () => {
+    const d = deps(null, { workDir: () => '', run: (j) => nodeScript(j, host) });
+    const failed = await run(d, { code: "require('fs').readFileSync('x.csv')" });
+    expect(failed.isError).toBe(true);
+    expect(failed.content).toContain("ENOENT: no such file or directory, open '/tmp/x.csv'");
+    // No folder is named but the one to make
+    expect(failed.content.replaceAll('/user/<folder>/', '')).not.toContain('/user/');
+    expect(failed.content).toMatch(/\nIt wrote no files\.\nIf it failed because a file is missing: there is no working folder yet, so it started in \/tmp, an empty folder that is not kept\. Write, copy or fetch/);
+    const printed = await run(d, { code: 'console.log(6 * 7)' });
+    expect(printed.content).toBe('Ran the code: exit code 0.\nstdout:\n42\n\nIt wrote no files.');
   });
 
   it('saves nothing when the user declines, or only the files chosen', async () => {

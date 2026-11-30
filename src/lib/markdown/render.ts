@@ -170,13 +170,15 @@ export function renderMarkdownCached(src: string, opts: { highlight: boolean; ci
 /**
  * While a reply streams in, where the part that later text can no longer change ends: after the last blank line
  * outside a code fence that is followed by the start of a new top-level block (not an indented line or a list item,
- * which could still belong to the block above). `from` is an earlier result, so each call scans only the new text.
+ * which could still belong to the block above). `from` is an earlier `end`, so each call scans only the text after it.
  * Rendering the settled part once and only the rest on every update keeps long replies cheap; the finished reply
- * is rendered whole again.
+ * is rendered whole again. `code`: when the text ends inside a code fence that starts a line and whose first line is
+ * complete, where its code starts (else -1): the code then only grows, as long as no line closes the fence
  */
-export function settledEnd(src: string, from = 0): number {
+export function settledEnd(src: string, from = 0): { end: number; code: number } {
   let end = from;
   let fence: RegExp | null = null;
+  let code = -1;
   let blank = -1;
   for (let pos = from; pos < src.length; ) {
     const nl = src.indexOf('\n', pos);
@@ -189,10 +191,13 @@ export function settledEnd(src: string, from = 0): number {
       if (blank >= 0 && !LIST_OR_INDENT.test(line)) end = blank;
       blank = -1;
       const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-      if (f) fence = new RegExp(`^ {0,3}${f[1][0] === '`' ? '`' : '~'}{${f[1].length},}\\s*$`);
+      if (f) {
+        fence = new RegExp(`^ {0,3}${f[1][0] === '`' ? '`' : '~'}{${f[1].length},}\\s*$`);
+        code = line[0] !== ' ' && nl >= 0 ? nl + 1 : -1;
+      }
     }
     if (nl < 0) break;
     pos = nl + 1;
   }
-  return end;
+  return { end, code: fence ? code : -1 };
 }

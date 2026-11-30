@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { renderMarkdown as renderNodes, renderMarkdownCached, settledEnd } from './render';
+import { renderMarkdown as renderNodes, renderMarkdownCached, settledEnd as settle } from './render';
 
 /** The rendered nodes as HTML, for assertions */
 function renderMarkdown(src: string, opts: Parameters<typeof renderNodes>[1]): string {
@@ -51,6 +51,7 @@ describe('linkCitations', () => {
 });
 
 describe('settledEnd', () => {
+  const settledEnd = (src: string, from?: number) => settle(src, from).end;
   it('settles everything before a blank line followed by a new paragraph', () => {
     const src = 'First paragraph.\n\nSecond';
     expect(src.slice(0, settledEnd(src))).toBe('First paragraph.\n\n');
@@ -69,6 +70,13 @@ describe('settledEnd', () => {
     expect(settledEnd('- one\n\n- two')).toBe(0);
     expect(settledEnd('1. one\n\n2')).toBe(0);
     expect(settledEnd('- one\n\n  more of one')).toBe(0);
+  });
+  it('tells where the code of a fence still open at the end starts', () => {
+    expect(settle('Intro.\n\n```ts\nconst a = 1;\n').code).toBe('Intro.\n\n```ts\n'.length);
+    // Not before its first line is complete, nor once closed, nor for an indented fence (its code loses the indent)
+    expect(settle('Intro.\n\n```ts').code).toBe(-1);
+    expect(settle('```ts\na\n```').code).toBe(-1);
+    expect(settle('  ```ts\na\n').code).toBe(-1);
   });
   it('continues from an earlier result', () => {
     const src = 'A.\n\nB.\n\nC';

@@ -56,8 +56,9 @@ export function Markdown({ text, streaming, citations, class: className }: { tex
   if (kept.current.cites !== cites) kept.current = { cites, citations };
   const cited = kept.current.citations;
 
-  // While streaming: the source already rendered for good (see settledEnd) and how many child nodes it made
-  const settled = useRef<{ src: string; cites: string; nodes: number } | null>(null);
+  // While streaming: the source already rendered for good (see settledEnd) and how many child nodes it made; and the
+  // code fence still open at the end, once drawn: where its code starts in the source, and the text node holding it
+  const settled = useRef<{ src: string; cites: string; nodes: number; open: { at: number; code: Text } | null } | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -74,18 +75,33 @@ export function Markdown({ text, streaming, citations, class: className }: { tex
     let s = settled.current;
     if (!s || s.cites !== cites || !text.startsWith(s.src)) {
       el.textContent = '';
-      s = settled.current = { src: '', cites, nodes: 0 };
+      s = settled.current = { src: '', cites, nodes: 0, open: null };
+    }
+    const { end, code } = md.settledEnd(text, s.src.length);
+    // Code is shown as it is, but for the last line end (a carriage return or a NUL is left to the parser)
+    const codeEnd = text.endsWith('\n') ? -1 : undefined;
+    // The code of a block still being written: the new code is added to what is drawn, not the block parsed again
+    const o = s.open;
+    const added = o && o.at === code && end === s.src.length ? text.slice(code + o.code.length, codeEnd) : null;
+    if (added !== null && !/[\r\0]/.test(added)) {
+      o!.code.appendData(added);
+      return;
     }
     // No highlighting while streaming (expensive, and the code is incomplete)
     const render = (src: string) => md.renderMarkdown(src, { highlight: false, citations: cited });
     while (el.childNodes.length > s.nodes) el.lastChild!.remove();
-    const end = md.settledEnd(text, s.src.length);
     if (end > s.src.length) {
       el.append(render(text.slice(s.src.length, end)));
       s.src = text.slice(0, end);
       s.nodes = el.childNodes.length;
     }
     el.append(render(text.slice(end)));
+    // The open block drawn here as its code is, ready for more (citations may change the text: not then)
+    const shown = code < 0 || cited?.length ? null : el.lastElementChild?.matches('.code-block') ? el.lastElementChild.querySelector('code') : null;
+    if (shown && shown.textContent === text.slice(code, codeEnd) && shown.childNodes.length <= 1) {
+      if (!shown.firstChild) shown.append('');
+      s.open = { at: code, code: shown.firstChild as Text };
+    } else s.open = null;
   }, [md, text, streaming, hlReady, cites, cited]);
 
   const onClick = async (e: MouseEvent) => {

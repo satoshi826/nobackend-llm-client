@@ -257,7 +257,7 @@ const SCENES: Scene[] = [
   },
   {
     name: 'attachment',
-    about: 'A conversation whose working folder /user/trip-blog/ holds index.html, in which the user attached photos/beach.png from the Files tab (outside the folder) in an earlier message.',
+    about: 'A conversation whose working folder /user/trip-blog/ holds index.html, in which the user attached a photo from the Files tab (outside the folder) in an earlier message: the model reaches it as /attachments/beach.png.',
     conv: conversation('c-attached', { workDir: 'trip-blog/' }),
     async setup(conv) {
       await text('trip-blog/index.html', '<!doctype html>\n<html><body><h1>Trip</h1></body></html>\n', conv.id);

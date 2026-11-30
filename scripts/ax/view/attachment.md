@@ -1,6 +1,6 @@
 # Scene: attachment
 
-A conversation whose working folder /user/trip-blog/ holds index.html, in which the user attached photos/beach.png from the Files tab (outside the folder) in an earlier message.
+A conversation whose working folder /user/trip-blog/ holds index.html, in which the user attached a photo from the Files tab (outside the folder) in an earlier message: the model reaches it as /attachments/beach.png.
 
 Written by `src/model-view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
 

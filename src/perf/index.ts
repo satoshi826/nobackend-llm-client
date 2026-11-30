@@ -2,12 +2,14 @@
 // Loaded only in perf mode (src/main.tsx), where the app uses a database of its own: nothing here touches real data.
 import * as repo from '../lib/db/repo';
 import { createFile, newFile, storeBytes } from '../lib/db/files';
+import { withTakenPaths } from '../lib/db/catalog';
+import { moveFolder as moveStoredFolder } from '../lib/db/paths';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
 import { currentId, currentPath, showMessage, touchConversation } from '../state/conversations';
 import { beginRun, endRun } from '../state/runs';
 import { saveSettings } from '../state/settings';
 import { openModelPicker, openSettings } from '../state/ui';
-import type { ModelInfo } from '../lib/providers/types';
+import type { ModelInfo, Part } from '../lib/providers/types';
 import type { PerfCounts } from './counter';
 import { generateDataKey } from '../lib/crypto/data';
 import { currentDataKey, seal, setDataKey } from '../lib/db/sealed';
@@ -209,29 +211,45 @@ async function addFiles(n: number) {
   }
 }
 
+/** A folder moved with everything in it, as renaming it in the Files tab moves it */
+async function moveFolder(from: string, to: string) {
+  if (!(await withTakenPaths(() => moveStoredFolder(from, to)))) throw new Error(`Could not move ${from} to ${to}`);
+}
+
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+
+/** An answer that is one long code block, as when a model writes a whole file */
+const codeAnswer = () => 'Here is the file:\n\n```ts\n' + Array.from({ length: 600 }, (_, i) => `  const value${i} = compute(${i}, items[${i}] ?? null); // line ${i}`).join('\n') + '\n```\n\nThat is all.';
+
+/** A tool call the model made and that ran, as an answer shows it above its text */
+const toolCall = (i: number): Part => {
+  const input = { path: `/user/work/notes-${i}.md` };
+  return { type: 'tool', toolCallId: `perf-tool-${i}`, name: 'read_file', argsText: JSON.stringify(input), input, state: 'output-available', modelOutput: `Line 1 of notes ${i}`, startedAt: 1, endedAt: 2 };
+};
 
 /**
  * Write the open conversation's last answer again, as if it streamed: `tokens` pieces of text, `perFrame` of them in
- * each frame, through the same updates a real answer uses. Resolves when it is done
+ * each frame, through the same updates a real answer uses (code: the answer is one long code block; tools: tool calls
+ * that ran before the text). Resolves when it is done
  */
-async function stream(o: { tokens: number; perFrame?: number }) {
+async function stream(o: { tokens: number; perFrame?: number; code?: boolean; tools?: number }) {
   const conv = currentId.value;
   const last = currentPath.value.at(-1);
   if (!conv || !last || last.role !== 'assistant') throw new Error('Open a conversation that ends with an answer');
-  const words = answer(7).split(/(\s+)/);
+  const words = (o.code ? codeAnswer() : answer(7)).split(/(\s+)/);
   const per = o.perFrame ?? 3;
+  const tools = Array.from({ length: o.tools ?? 0 }, (_, i) => toolCall(i));
   let text = '';
   beginRun(conv);
   try {
     for (let i = 0; i < o.tokens; i++) {
       text += words[i % words.length];
       if ((i + 1) % per === 0) {
-        showMessage({ ...last, status: 'streaming', parts: [{ type: 'text', text, state: 'streaming' }] });
+        showMessage({ ...last, status: 'streaming', parts: [...tools, { type: 'text', text, state: 'streaming' }] });
         await nextFrame();
       }
     }
-    showMessage({ ...last, status: 'done', parts: [{ type: 'text', text, state: 'done' }] });
+    showMessage({ ...last, status: 'done', parts: [...tools, { type: 'text', text, state: 'done' }] });
     await nextFrame();
   } finally {
     endRun(conv);
@@ -263,5 +281,5 @@ function stop() {
 }
 
 export function exposePerfTools() {
-  (window as unknown as { __perf: unknown }).__perf = { seed, stream, touch, addFiles, encrypt, search, openModels, settingsTab, start, stop, LONG_CONVERSATION, PERF_PROVIDER };
+  (window as unknown as { __perf: unknown }).__perf = { seed, stream, touch, addFiles, moveFolder, encrypt, search, openModels, settingsTab, start, stop, LONG_CONVERSATION, PERF_PROVIDER };
 }

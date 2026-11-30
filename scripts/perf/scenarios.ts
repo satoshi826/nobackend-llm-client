@@ -25,11 +25,12 @@ async function prepare(probe: Probe, base: string, cpu: number, seed: object = S
 }
 
 const shown = (id: string) => `!!document.querySelector('[data-message-id="${id}"]')`;
-type Tools = { __perf: { touch(id: string): void; openModels(): void; settingsTab(tab: string): void; addFiles(n: number): Promise<void>; encrypt(): Promise<void>; seed(s: unknown): Promise<void>; search(q: string): Promise<number> } };
+type Tools = { __perf: { touch(id: string): void; openModels(): void; settingsTab(tab: string): void; addFiles(n: number): Promise<void>; moveFolder(from: string, to: string): Promise<void>; encrypt(): Promise<void>; seed(s: unknown): Promise<void>; search(q: string): Promise<number> } };
 const touch = (probe: Probe, id: string) => probe.page.evaluate((x) => (window as unknown as Tools).__perf.touch(x), id);
 const entries = () => `document.querySelectorAll('[data-entry]').length`;
 const MODELS = 600;
 const UNLOCK_FILES = 5000;
+const MOVE_FILES = 5000;
 const PASSPHRASE = 'perf-passphrase';
 const modelRows = () => `document.querySelectorAll('[role="dialog"] li').length`;
 
@@ -51,6 +52,37 @@ export const SCENARIOS: Scenario[] = [
         await probe.page.locator('textarea').first().click();
         await probe.page.keyboard.type(text);
       }, `document.querySelector('textarea')?.value.length === ${text.length}`);
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  },
+  {
+    name: 'code',
+    label: 'An answer that is one long code block (600 lines), written',
+    async run(probe, base, cpu) {
+      await prepare(probe, base, cpu, { conversations: 3 });
+      await probe.load(`${base}/#/c/perf-c0`, shown('perf-c0-a'));
+      const out: Record<string, Metrics> = {};
+      // 7,200 pieces of text, 8 a frame, through the app's own updates
+      out.stream = await probe.action(
+        () => probe.page.evaluate(() => (window as unknown as { __perf: { stream(o: unknown): Promise<void> } }).__perf.stream({ tokens: 7200, perFrame: 8, code: true })),
+        'true'
+      );
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  },
+  {
+    name: 'tools',
+    label: 'An answer written below 12 tool calls that ran',
+    async run(probe, base, cpu) {
+      await prepare(probe, base, cpu, { conversations: 3 });
+      await probe.load(`${base}/#/c/perf-c0`, shown('perf-c0-a'));
+      const out: Record<string, Metrics> = {};
+      out.stream = await probe.action(
+        () => probe.page.evaluate(() => (window as unknown as { __perf: { stream(o: unknown): Promise<void> } }).__perf.stream({ tokens: 1200, perFrame: 3, tools: 12 })),
+        'true'
+      );
       out.heap = { heap: await probe.heap() };
       return out;
     }
@@ -116,6 +148,22 @@ export const SCENARIOS: Scenario[] = [
     }
   },
   {
+    name: 'move',
+    label: `Moving a folder of ${MOVE_FILES / 5} files among ${MOVE_FILES}`,
+    async run(probe, base, cpu) {
+      await prepare(probe, base, cpu, { conversations: 3, files: MOVE_FILES, folders: 5 });
+      const out: Record<string, Metrics> = {};
+      await probe.load(`${base}/#/files`, `${entries()} >= 5`);
+      // As renaming it in the Files tab moves it, until the list shows it under its new name
+      out.move = await probe.action(
+        () => probe.page.evaluate(() => (window as unknown as Tools).__perf.moveFolder('folder-1/', 'moved/')),
+        `[...document.querySelectorAll('[data-entry]')].some((e) => e.textContent.includes('moved'))`
+      );
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  },
+  {
     name: 'unlock',
     label: `Unlocking with a passphrase (${UNLOCK_FILES} encrypted files), then the Files tab`,
     async run(probe, base, cpu) {
@@ -145,31 +193,8 @@ export const SCENARIOS: Scenario[] = [
       return out;
     }
   },
-  {
-    name: 'search',
-    label: 'Full-text search with a passphrase (5000 conversations, 10,000 messages)',
-    async run(probe, base, cpu) {
-      // In one page: the data key lives only in the page, as after unlocking
-      await probe.page.goto(`${base}/`);
-      await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
-      await probe.page.evaluate(async () => {
-        const { __perf } = window as unknown as Tools;
-        await __perf.encrypt();
-        await __perf.seed({ conversations: 5000 });
-      });
-      await probe.throttle(cpu);
-      const search = (q: string) => () => probe.page.evaluate((x) => (window as unknown as Tools).__perf.search(x), q);
-      const out: Record<string, Metrics> = {};
-      // The first search decrypts every message; later ones read what it kept
-      out.first = await probe.action(search('step 4321'), 'true');
-      out.again = await probe.action(search('step 1234'), 'true');
-      // Found nowhere: every message is looked at
-      out.none = await probe.action(search('no such words'), 'true');
-      out.heap = { heap: await probe.heap() };
-      return out;
-    }
-  }
-,
+  searchScenario('search', true),
+  searchScenario('searchPlain', false),
   {
     name: 'models',
     label: `Model picker (${MODELS} models)`,
@@ -358,3 +383,31 @@ export const SCENARIOS: Scenario[] = [
     }
   }
 ];
+
+/** The full-text search of the sidebar over 5000 conversations (10,000 messages), with a passphrase or without */
+function searchScenario(name: string, passphrase: boolean): Scenario {
+  return {
+    name,
+    label: `Full-text search ${passphrase ? 'with' : 'without'} a passphrase (5000 conversations, 10,000 messages)`,
+    async run(probe, base, cpu) {
+      // In one page: the data key lives only in the page, as after unlocking
+      await probe.page.goto(`${base}/`);
+      await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
+      await probe.page.evaluate(async (encrypt) => {
+        const { __perf } = window as unknown as Tools;
+        if (encrypt) await __perf.encrypt();
+        await __perf.seed({ conversations: 5000 });
+      }, passphrase);
+      await probe.throttle(cpu);
+      const search = (q: string) => () => probe.page.evaluate((x) => (window as unknown as Tools).__perf.search(x), q);
+      const out: Record<string, Metrics> = {};
+      // The first search reads (and with a passphrase decrypts) every message; later ones read what it kept
+      out.first = await probe.action(search('step 4321'), 'true');
+      out.again = await probe.action(search('step 1234'), 'true');
+      // Found nowhere: every message is looked at
+      out.none = await probe.action(search('no such words'), 'true');
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  };
+}

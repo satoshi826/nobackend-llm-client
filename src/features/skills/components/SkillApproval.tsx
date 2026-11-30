@@ -3,12 +3,12 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { Part } from '../../../lib/providers/types';
 import { resolveApproval } from '../../../state/approvals';
-import { Diff } from './Diff';
+import { Diff } from '../../../components/Diff';
 import { Button, Icon, Segmented, TextArea, TextField, Checkbox } from '../../../components/ui';
 import { allSkills, plannedSkillFiles } from '../state';
 import type { SkillFileCopy, SkillFilesChange } from '../tools';
 import { isTextMime } from '../../../lib/paths';
-import { FileRow } from './FileRow';
+import { FileRow } from '../../../components/FileRow';
 import { t } from '../messages';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;

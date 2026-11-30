@@ -37,6 +37,15 @@ export const t = defineMessages(
     'md.copied': 'コピーしました',
     'md.copyFailed': 'コピーできません',
 
+    // Diff, FileRow (reviewing changes to files)
+    'diff.noChange': '本文の変更はありません。',
+    'diff.label': '本文の変更点',
+    'fileRow.show': '{path} の内容を表示',
+    'fileRow.added': '追加',
+    'fileRow.changed': '変更',
+    'fileRow.same': '変更なし',
+    'fileRow.removed': '削除',
+
     // KeyPanel
     'keys.frameKeys': 'キーの設定',
     'keys.frameSecurity': 'キーの保護',
@@ -304,6 +313,14 @@ export const t = defineMessages(
       'md.copied': 'Copied',
       'md.copyFailed': "Can't copy",
 
+      'diff.noChange': 'No changes to the instructions.',
+      'diff.label': 'Changes to the instructions',
+      'fileRow.show': 'Show the content of {path}',
+      'fileRow.added': 'Added',
+      'fileRow.changed': 'Changed',
+      'fileRow.same': 'Unchanged',
+      'fileRow.removed': 'Removed',
+
       'keys.frameKeys': 'Key settings',
       'keys.frameSecurity': 'Key protection',
       'keys.frameUnlock': 'Unlock',
@@ -561,6 +578,14 @@ export const t = defineMessages(
       'md.copy': '复制',
       'md.copied': '已复制',
       'md.copyFailed': '无法复制',
+
+      'diff.noChange': '指令正文没有变化。',
+      'diff.label': '指令正文的变更',
+      'fileRow.show': '显示 {path} 的内容',
+      'fileRow.added': '新增',
+      'fileRow.changed': '已更改',
+      'fileRow.same': '未更改',
+      'fileRow.removed': '已删除',
 
       'keys.frameKeys': '密钥设置',
       'keys.frameSecurity': '密钥保护',

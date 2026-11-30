@@ -9,8 +9,8 @@ import { isTextMime } from '../../../lib/paths';
 import type { SkillPackage } from '../../../lib/skills/package';
 import { formatBytes } from '../../../lib/i18n';
 import { reviewImport, type ImportReview as Review } from '../state';
-import { Diff } from './Diff';
-import { FileRow } from './FileRow';
+import { Diff } from '../../../components/Diff';
+import { FileRow } from '../../../components/FileRow';
 import { t } from '../messages';
 
 export function ImportReview({ pkg, left, onSave, onSkip }: { pkg: SkillPackage; left: number; onSave(): Promise<void>; onSkip(): void }) {

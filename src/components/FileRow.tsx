@@ -1,9 +1,9 @@
-// A file of a skill in a list that reviews it (an import, save_skill's approval): its path, size and what happens to
-// it; a text one opens to show its content
+// A file in a list that reviews changes to files: its path, size and what happens to it; a text one opens to show its
+// content
 import { useState } from 'preact/hooks';
-import { Badge, Chevron, Collapse, Icon } from '../../../components/ui';
-import { formatBytes } from '../../../lib/i18n';
-import { t } from '../messages';
+import { Badge, Chevron, Collapse, Icon } from './ui';
+import { formatBytes } from '../lib/i18n';
+import { t } from './messages';
 
 type Status = 'added' | 'changed' | 'same' | 'removed';
 
@@ -20,14 +20,14 @@ export function FileRow({ path, bytes, status, text }: { path: string; bytes: nu
     <>
       <Icon name="file" class="size-4 shrink-0 text-faint" />
       <span class="min-w-0 flex-1 truncate font-mono text-xs">{path}</span>
-      {status && <Badge tone={BADGE[status]}>{t(`review.${status}`)}</Badge>}
+      {status && <Badge tone={BADGE[status]}>{t(`fileRow.${status}`)}</Badge>}
       <span class="shrink-0 text-xs text-muted tabular-nums">{formatBytes(bytes)}</span>
     </>
   );
   return (
     <li class="px-3 py-2">
       {text ? (
-        <button type="button" class="flex w-full items-center gap-2 text-left" aria-expanded={open} data-tip={t('review.showFile', { path })} onClick={toggle}>
+        <button type="button" class="flex w-full items-center gap-2 text-left" aria-expanded={open} data-tip={t('fileRow.show', { path })} onClick={toggle}>
           {head}
           <Chevron open={open} />
         </button>

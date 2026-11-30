@@ -1,4 +1,4 @@
-// Line-based diff (for reviewing skill updates). A naive LCS that is good enough even for long bodies.
+// Line-based diff (for reviewing a change to a text). A naive LCS that is good enough even for long bodies.
 export interface DiffLine {
   type: 'same' | 'add' | 'del';
   text: string;

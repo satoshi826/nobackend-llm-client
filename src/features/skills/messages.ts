@@ -67,8 +67,6 @@ export const t = defineMessages(
     'composer.picked': '指定したスキル',
 
     // approval card for save_skill
-    'approval.noBodyChange': '本文の変更はありません。',
-    'approval.diffLabel': '本文の変更点',
     'approval.group': 'スキルの保存の確認',
     'approval.updateQuestion': 'スキル「{name}」を更新してよいですか？',
     'approval.saveQuestion': '新しいスキルを保存してよいですか？',
@@ -148,11 +146,6 @@ export const t = defineMessages(
     'review.warning': 'スキルの指示はそのままモデルに渡ります。他の人が作ったスキルは、SKILL.md と各ファイルを開いて中身を確認してから取り込んでください。',
     'review.changes': '今のスキルからの変更点',
     'review.files': 'ファイル（{n} 個・{size}）',
-    'review.showFile': '{path} の内容を表示',
-    'review.added': '追加',
-    'review.changed': '変更',
-    'review.same': '変更なし',
-    'review.removed': '削除',
     'review.left': 'ほかに {n} 件あります',
     'review.skip': 'スキップ',
     'review.import': '取り込む'
@@ -218,8 +211,6 @@ export const t = defineMessages(
       'composer.suggestions': 'Skill suggestions',
       'composer.picked': 'Chosen skill',
 
-      'approval.noBodyChange': 'No changes to the instructions.',
-      'approval.diffLabel': 'Changes to the instructions',
       'approval.group': 'Confirm saving the skill',
       'approval.updateQuestion': 'Update the skill "{name}"?',
       'approval.saveQuestion': 'Save this new skill?',
@@ -297,11 +288,6 @@ export const t = defineMessages(
       'review.warning': 'A skill\'s instructions go to the model as they are. For skills made by others, open SKILL.md and each file and check them before you import.',
       'review.changes': 'Changes from the current skill',
       'review.files': 'Files ({n}, {size})',
-      'review.showFile': 'Show the content of {path}',
-      'review.added': 'Added',
-      'review.changed': 'Changed',
-      'review.same': 'Unchanged',
-      'review.removed': 'Removed',
       'review.left': '{n} more to go',
       'review.skip': 'Skip',
       'review.import': 'Import'
@@ -366,8 +352,6 @@ export const t = defineMessages(
       'composer.suggestions': '技能候选',
       'composer.picked': '已指定的技能',
 
-      'approval.noBodyChange': '指令正文没有变化。',
-      'approval.diffLabel': '指令正文的变更',
       'approval.group': '确认保存技能',
       'approval.updateQuestion': '要更新技能“{name}”吗？',
       'approval.saveQuestion': '要保存这个新技能吗？',
@@ -444,11 +428,6 @@ export const t = defineMessages(
       'review.warning': '技能的指令会原样交给模型。对于他人制作的技能，请打开 SKILL.md 和每个文件，确认内容后再导入。',
       'review.changes': '与当前技能相比的变更',
       'review.files': '文件（{n} 个，{size}）',
-      'review.showFile': '显示 {path} 的内容',
-      'review.added': '新增',
-      'review.changed': '已更改',
-      'review.same': '未更改',
-      'review.removed': '已删除',
       'review.left': '还有 {n} 个',
       'review.skip': '跳过',
       'review.import': '导入'

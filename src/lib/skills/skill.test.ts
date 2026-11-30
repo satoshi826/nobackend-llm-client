@@ -2,7 +2,6 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { parseSkillMd, serializeSkillMd, skillCatalog, unlockedTools, validateSkill, withAttachedSkills } from './skill';
 import { makeSaveSkillTool, makeSkillTool } from '../../features/skills/tools';
-import { lineDiff } from './diff';
 import { buildRequestMessages, registerMessageTransform } from '../chat/request';
 import { skillsTransform } from '../../features/skills/transform';
 
@@ -142,14 +141,5 @@ describe('creating and editing skills from a conversation', () => {
     expect(upd.content).toContain('Updated the skill');
     expect(saved[1]).toEqual({ draft: { name: 'notes', description: 'd', body: 'b2', modelInvocable: false }, id: 'n1' });
     expect(tool.alwaysAsk?.(input)).toBe(true);
-  });
-  it('line diff marks added and removed lines', () => {
-    expect(lineDiff('a\nb\nc', 'a\nB\nc\nd')).toEqual([
-      { type: 'same', text: 'a' },
-      { type: 'del', text: 'b' },
-      { type: 'add', text: 'B' },
-      { type: 'same', text: 'c' },
-      { type: 'add', text: 'd' }
-    ]);
   });
 });

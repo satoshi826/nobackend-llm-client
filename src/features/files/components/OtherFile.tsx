@@ -1,6 +1,6 @@
 // A file that is neither text nor a picture, on its own page: a PDF's pages (or its text), or what any other is (an
 // archive, a document of another app), where it came from, and what can be done with it; a sound plays
-import { folderOf } from '../../../lib/paths';
+import { baseName, folderOf } from '../../../lib/paths';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { formatBytes, formatDateTime } from '../../../lib/i18n';
 import { Button, Icon, IconButton } from '../../../components/ui';
@@ -23,7 +23,7 @@ export function OtherFile({ f }: { f: FileEntry }) {
       <FilesHeader
         title={
           <div class="flex min-w-0 flex-1 items-center px-1">
-            <FolderCrumbs folder={folder} />
+            <FolderCrumbs folder={folder} name={baseName(f.path)} />
           </div>
         }
         searchIn={folder}

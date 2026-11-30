@@ -1,7 +1,7 @@
 // A text file on its page: read, edit, undo the last change, download, print (to PDF), use in a chat
 import { createPortal } from 'preact/compat';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { extOf, folderOf } from '../../../lib/paths';
+import { baseName, extOf, folderOf } from '../../../lib/paths';
 import type { TextEntry } from '../../../lib/db/catalog';
 import { showChat } from '../../../state/conversations';
 import { showToast } from '../../../state/ui';
@@ -65,7 +65,7 @@ export function FileView({ f }: { f: TextEntry }) {
       <FilesHeader
         title={
           <div class="flex min-w-0 flex-1 items-center px-1">
-            <FolderCrumbs folder={folderOf(f.path)} />
+            <FolderCrumbs folder={folderOf(f.path)} name={baseName(f.path)} />
           </div>
         }
         searchIn={folderOf(f.path)}

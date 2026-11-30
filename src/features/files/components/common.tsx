@@ -143,18 +143,30 @@ export function SubBar({ start, center, end }: { start: ComponentChildren; cente
   );
 }
 
-/** The path of the folder something is in ('' is the top), as the Files tab shows it there: each part leads back to that folder */
-export function FolderCrumbs({ folder }: { folder: string }) {
+/**
+ * The path of the folder something is in ('' is the top), as the Files tab shows it there: each part leads back to that
+ * folder. name: the file's own name, the last part on narrow screens, where the row below (SubBar) has no room for it
+ */
+export function FolderCrumbs({ folder, name }: { folder: string; name?: string }) {
   const parts = folder.slice(0, -1).split('/').filter(Boolean);
   return (
     <nav class="flex min-w-0 items-center gap-0.5 text-sm text-muted" aria-label={t('folder.path')}>
       <Crumb folder="">{t('folder.top')}</Crumb>
+      {/* The folders keep their width (each is a button with its name); the file's name gives way */}
       {parts.map((p, i) => (
-        <span key={i} class="flex min-w-0 items-center gap-0.5">
+        <span key={i} class="flex shrink-0 items-center gap-0.5">
           <Icon name="chevron-right" class="size-3.5 shrink-0 text-faint" />
           <Crumb folder={`${parts.slice(0, i + 1).join('/')}/`}>{p}</Crumb>
         </span>
       ))}
+      {name && (
+        <span class="flex min-w-0 items-center gap-0.5 sm:hidden">
+          <Icon name="chevron-right" class="size-3.5 shrink-0 text-faint" />
+          <span class="min-w-0 truncate px-1.5 font-medium text-ink-strong" aria-current="page">
+            {name}
+          </span>
+        </span>
+      )}
     </nav>
   );
 }

@@ -303,7 +303,8 @@ const files: Flow = {
     await page.getByRole('main').getByText('counter-page').waitFor();
     await a11y('files tab');
     await page.getByRole('main').getByText('counter-page').dblclick();
-    await page.getByRole('main').getByText('counter.html').dblclick();
+    // Visible only: a file's page also has its name as the last part of the path, shown on phones
+    await page.getByRole('main').getByText('counter.html').filter({ visible: true }).dblclick();
     const preview = page.frameLocator('iframe[src*="/sandbox/"]');
     await preview.getByRole('heading', { name: 'Counter' }).waitFor();
     await preview.getByRole('button', { name: '+1' }).click();

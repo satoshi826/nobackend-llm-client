@@ -1,5 +1,5 @@
 import { memo } from 'preact/compat';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { computed, useComputed } from '@preact/signals';
 import type { MessageRecord } from '../lib/db/schema';
 import type { Part } from '../lib/providers/types';
@@ -272,6 +272,8 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
     return !handler || handler.ready(request!);
   }).value;
   const compacted = useComputed(() => compactedSinceFailed.value.has(m.id)).value;
+  // The same object while the message is the same, so tool cards are not drawn again for each piece of text
+  const toolOwner = useMemo(() => ({ conversationId: m.conversationId, messageId: m.id }), [m.conversationId, m.id]);
   // A failed answer's ways to regenerate are in its error notice when it shows any: the footer then has none (its ↻
   // or ▾ alone, next to the notice's buttons, would read as something else)
   const offers = m.status === 'error' && m.error ? errorOffers(m.error, compacted) : undefined;
@@ -285,7 +287,7 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
         if (p.type === 'reasoning') return <Reasoning key={i} part={p} streaming={streaming} />;
         if (p.type === 'text') return <Markdown key={i} text={p.text} streaming={streaming && p.state === 'streaming'} citations={sources.map((s) => s.url)} />;
         // Loading deferred tools is the model's own bookkeeping: the user sees the tools it then calls
-        if (p.type === 'tool') return p.name === LOAD_TOOLS ? null : <ToolCallCard key={i} p={p} live={streaming} owner={{ conversationId: m.conversationId, messageId: m.id }} />;
+        if (p.type === 'tool') return p.name === LOAD_TOOLS ? null : <ToolCallCard key={i} p={p} live={streaming} owner={toolOwner} />;
         if (p.type === 'server-tool') return <ServerToolLine key={i} p={p} />;
         return null;
       })}

@@ -1,5 +1,6 @@
 // Tool call display (running, result, error, denied), and the approval card while awaiting approval.
 // What is shown for each tool (label, icon, summary, details, approval note) comes from the tool views features register.
+import { memo } from 'preact/compat';
 import { useState } from 'preact/hooks';
 import { pendingApprovals, resolveApproval } from '../state/approvals';
 import { Button, Chevron, Collapse, Disclosure, Icon, Shimmer, Spinner, TextArea, TextField, cx } from './ui';
@@ -93,7 +94,8 @@ function ApprovalCard({ p }: { p: ToolPart }) {
   );
 }
 
-export function ToolCallCard({ p, live, owner }: { p: ToolPart; live: boolean; owner?: { conversationId: string; messageId: string } }) {
+/** Drawn again only when its part (kept the same while it does not change: showMessage), live or owner change */
+export const ToolCallCard = memo(function ToolCallCard({ p, live, owner }: { p: ToolPart; live: boolean; owner?: { conversationId: string; messageId: string } }) {
   const [open, setOpen] = useState(false);
   const view = toolViewFor(p.name);
   if (p.state === 'approval-requested' && live && pendingApprovals.value[p.toolCallId]) {
@@ -155,4 +157,4 @@ export function ToolCallCard({ p, live, owner }: { p: ToolPart; live: boolean; o
       </Collapse>
     </div>
   );
-}
+});

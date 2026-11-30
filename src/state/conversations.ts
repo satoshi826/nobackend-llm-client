@@ -168,8 +168,10 @@ function flushPending() {
  * being written is kept in memory until it ends, and its changes are shown once per frame; any other change at once
  */
 export function showMessage(m: MessageRecord) {
-  // The runner keeps changing the message it writes
-  const copy = { ...m, parts: m.parts.map((p) => ({ ...p })) };
+  // The runner keeps changing the message it writes (each part's own fields): a part that did not change since it was
+  // last shown stays the same object, so what shows it is not drawn again
+  const before = liveMessages.get(m.id)?.parts;
+  const copy = { ...m, parts: m.parts.map((p, i) => (before?.[i] && sameFields(before[i], p) ? before[i] : { ...p })) };
   if (copy.status === 'streaming') liveMessages.set(copy.id, copy);
   else endWriting(copy.id);
   if (copy.conversationId !== currentId.value) return;
@@ -181,6 +183,13 @@ export function showMessage(m: MessageRecord) {
     pending.delete(copy.id);
     messages.value = messages.value.map((x) => (x.id === copy.id ? copy : x));
   }
+}
+
+function sameFields(a: object, b: object): boolean {
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  const keys = Object.keys(x);
+  return keys.length === Object.keys(y).length && keys.every((k) => x[k] === y[k]);
 }
 
 /** Save a message and show it (a temporary conversation's stays in memory: the storage decides from its conversation) */

@@ -19,6 +19,8 @@ function fromAnswer(m: MessageRecord, fileId: string): ImageParameters | undefin
   return {
     prompt: sentPrompt(p),
     negativePrompt: p.negativePrompt,
+    steps: p.extra?.steps,
+    guidance: p.extra?.guidance,
     seed: r.seed ?? p.seed,
     width: part?.type === 'file' ? part.width : undefined,
     height: part?.type === 'file' ? part.height : undefined,
@@ -33,7 +35,8 @@ function fromTool(m: MessageRecord, fileId: string): ImageParameters | undefined
     if (part.type !== 'tool' || part.name !== GENERATE_IMAGE) continue;
     const d = (part.uiDetails ?? {}) as ImageToolDetails;
     if (!d.fileIds?.includes(fileId) || !d.request?.prompt) continue;
-    return { prompt: d.request.prompt, negativePrompt: d.request.negativePrompt, ...d.sizes?.[fileId], model: d.model ?? '', provider: d.request.provider };
+    const { prompt, negativePrompt, extra, provider } = d.request;
+    return { prompt, negativePrompt, steps: extra?.steps, guidance: extra?.guidance, ...d.sizes?.[fileId], model: d.model ?? '', provider };
   }
   return undefined;
 }

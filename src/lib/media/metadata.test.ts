@@ -89,6 +89,7 @@ describe('parametersText', () => {
   });
   it('leaves out what is not known, and quotes a value that would break the line', () => {
     expect(parametersText({ prompt: 'cat', model: 'a/b:c', provider: 'OpenAI' })).toBe('cat\nModel: "a/b:c", Provider: OpenAI');
+    expect(parametersText({ prompt: 'cat', steps: 30, guidance: 4.5, seed: 1, model: 'm', provider: 'NanoGPT' })).toBe('cat\nSteps: 30, CFG scale: 4.5, Seed: 1, Model: m, Provider: NanoGPT');
   });
 });
 

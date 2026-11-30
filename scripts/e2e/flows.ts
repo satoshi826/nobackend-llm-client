@@ -433,7 +433,7 @@ const images: Flow = {
 const imageParams: Flow = {
   name: 'imageParams',
   label:
-    "image mode: the model's own settings under Advanced, closed at first → changed, they show beside it, go with the request and show under the answer → regenerating with the same seed sends them again → changed again, \"Use these settings\" on the answer, and in the viewer with image mode off, puts the prompt, the seed and the settings back without sending",
+    "image mode: the model's own settings under Advanced, closed at first → changed, they show beside it, go with the request and show under the answer → regenerating with the same seed sends them again → changed again, \"Use these settings\" on the answer, and in the viewer with image mode off, puts the prompt, the seed and the settings back without sending → the download carries the steps",
   async run({ page, url, a11y, shot }) {
     const sent: Record<string, unknown>[] = [];
     page.on('request', (r) => {
@@ -504,6 +504,10 @@ const imageParams: Flow = {
     await answer.locator('img').first().click();
     await page.getByRole('dialog').getByRole('button', { name: 'Use these settings' }).waitFor();
     await shot('the viewer');
+    const download = page.waitForEvent('download');
+    await page.getByRole('dialog').getByRole('button', { name: 'Download' }).click();
+    const written = pngParameters(readFileSync(await (await download).path()));
+    if (!written?.includes(`\nSteps: 20, Seed: ${sent[0].seed}, `)) throw new Error(`The downloaded PNG's parameters are ${JSON.stringify(written)}`);
     await page.getByRole('dialog').getByRole('button', { name: 'Use these settings' }).click();
     await page.getByRole('button', { name: 'Generate', exact: true }).waitFor();
     await putBack();

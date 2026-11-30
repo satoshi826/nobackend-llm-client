@@ -51,8 +51,12 @@ describe('downloaded images', () => {
     expect(out.type).toBe('image/png');
     expect(await parameters(out)).toBe('masterpiece, a lighthouse\nNegative prompt: blurry\nSeed: 42, Size: 3x2, Model: flux-dev, Provider: Venice');
   });
-  it('made by generate_image carry what its card kept: the prompt as sent, the negative prompt, size, model and provider (no seed)', async () => {
-    const request = { provider: 'Venice', prompt: 'masterpiece, a lighthouse', negativePrompt: 'blurry' };
+  it('carry the steps and CFG scale the request set', async () => {
+    await answer({ extra: { steps: 30, guidance: 4.5, quality: 'high' } }, { seed: 42 });
+    expect(await parameters(await withImageParameters(file(), png()))).toBe('a lighthouse\nSteps: 30, CFG scale: 4.5, Seed: 42, Size: 3x2, Model: flux-dev, Provider: Venice');
+  });
+  it('made by generate_image carry what its card kept: the prompt as sent, the negative prompt, steps and CFG scale, size, model and provider (no seed)', async () => {
+    const request = { provider: 'Venice', prompt: 'masterpiece, a lighthouse', negativePrompt: 'blurry', extra: { steps: 30, guidance: 4.5 } };
     await repo.putMessage({
       id: 'm1',
       conversationId: 'c1',
@@ -65,7 +69,7 @@ describe('downloaded images', () => {
       createdAt: 1,
       status: 'done'
     });
-    expect(await parameters(await withImageParameters(file(), png()))).toBe('masterpiece, a lighthouse\nNegative prompt: blurry\nSize: 3x2, Model: Flux Dev, Provider: Venice');
+    expect(await parameters(await withImageParameters(file(), png()))).toBe('masterpiece, a lighthouse\nNegative prompt: blurry\nSteps: 30, CFG scale: 4.5, Size: 3x2, Model: Flux Dev, Provider: Venice');
   });
   it('are left as they are with the setting off', async () => {
     await answer({});

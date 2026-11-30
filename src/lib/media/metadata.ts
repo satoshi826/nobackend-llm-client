@@ -8,6 +8,9 @@ export interface ImageParameters {
   /** The prompt as it was sent */
   prompt: string;
   negativePrompt?: string;
+  /** Denoising steps and CFG scale, when the request set them */
+  steps?: number;
+  guidance?: number;
   seed?: number;
   width?: number;
   height?: number;
@@ -18,9 +21,11 @@ export interface ImageParameters {
 /** A value in the settings line, quoted the way the web UI quotes one that would break the line */
 const quote = (v: string) => (/[,:\n]/.test(v) ? JSON.stringify(v) : v);
 
-/** The text: the prompt, its negative prompt, then one line of settings ("Seed: 1, Size: 1024x1024, Model: …") */
+/** The text: the prompt, its negative prompt, then one line of settings ("Steps: 30, CFG scale: 7, Seed: 1, Size: 1024x1024, Model: …") */
 export function parametersText(p: ImageParameters): string {
   const settings: [string, string | number | undefined][] = [
+    ['Steps', p.steps],
+    ['CFG scale', p.guidance],
     ['Seed', p.seed],
     ['Size', p.width && p.height ? `${p.width}x${p.height}` : undefined],
     ['Model', p.model],

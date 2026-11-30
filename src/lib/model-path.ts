@@ -137,15 +137,26 @@ export function resolveModelPath(raw: string, ctx: PathContext, use: PathUse): M
   throw outside(raw, ctx.workDir);
 }
 
+/** What a glob looks through, and the glob over the paths a model sees there */
+export interface ModelGlob {
+  store: 'work' | 'skills';
+  glob: string;
+}
+
 /**
  * What a glob of list_files or search_files looks through, and the glob over the paths a model sees ('**\/*.js' in
  * 'todo-app/' → '/user/todo-app/**\/*.js'), to match against userPath / skillPath of each file: the working folder,
- * or every skill for a glob in /skills. Refused as resolveModelPath refuses: a glob outside /user and /skills, a ".."
- * part, and one under /user naming another folder than the working folder, or any before it exists
+ * or every skill for a glob in /skills. A list of the top ('/', '/*' or '/**') is of the top's folders, as `ls /` is:
+ * the working folder and /skills, never their files. Refused as resolveModelPath refuses: a glob outside /user and
+ * /skills (a search of the top too), a ".." part, and one under /user naming another folder than the working folder,
+ * or any before it exists
  */
-export function resolveModelGlob(raw: string, workDir: string): { store: 'work' | 'skills'; glob: string } {
+export function resolveModelGlob(raw: string, workDir: string, use: 'search'): ModelGlob;
+export function resolveModelGlob(raw: string, workDir: string, use: 'list'): ModelGlob | { store: 'top' };
+export function resolveModelGlob(raw: string, workDir: string, use: 'list' | 'search'): ModelGlob | { store: 'top' } {
   const { absolute, parts } = partsOf(raw);
   if (escapes(parts)) throw escaping(raw);
+  if (absolute && use === 'list' && (!parts.length || (parts.length === 1 && /^\*\*?$/.test(parts[0])))) return { store: 'top' };
   if (!absolute) {
     if (!workDir) throw noFolder();
     return { store: 'work', glob: userPath(workDir) + (parts.join('/') || '**') };

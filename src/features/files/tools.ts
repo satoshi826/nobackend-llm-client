@@ -7,7 +7,7 @@
 import type { FileEntry } from '../../lib/db/catalog';
 import { MAX_FILE_CHARS } from '../../lib/db/files';
 import { baseName, cleanFileName, extOf, extOfMime, folderOf, isTextMime, pathKey } from '../../lib/paths';
-import { isSkillPath, resolveModelGlob, resolveModelPath, skillPath, userPath, type ModelPath } from '../../lib/model-path';
+import { isSkillPath, resolveModelGlob, resolveModelPath, skillPath, userPath, type ModelGlob, type ModelPath } from '../../lib/model-path';
 import { SKILL_MD, type SkillFile } from '../../lib/skills/files';
 import { parseSkillMd, skillMdFor, type SkillDraft } from '../../lib/skills/skill';
 import type { Tool } from '../../lib/tools/types';
@@ -239,9 +239,10 @@ const pageApiNote = (web: boolean) =>
   ` In this build a page the user opens (not one preview_page shows) also has window.nbl, whose calls return promises: nbl.files.list(), nbl.files.read(path) (text, a Blob, or null) and nbl.files.write(path, text) for the files of its site (paths from the site's top), and nbl.chat(prompt, { system }) for the text of one model answer (no tools)${web ? '; and its fetch() makes GET requests to https addresses the user allows' : ''}.`;
 
 /**
- * The file tools. Without a working folder or a loaded skill only write_file (whose first file makes the folder, at
- * the path the model gives), fetch_file, and move_file when the conversation has made files outside it (it can bring
- * one in, making the folder): the others have nothing to work on until then; preview_page only with the folder.
+ * The file tools. Without a working folder or a loaded skill only list_files (of the top), write_file (whose first
+ * file makes the folder, at the path the model gives), fetch_file, and move_file when the conversation has made files
+ * outside it (it can bring one in, making the folder): the others have nothing to work on until then; preview_page
+ * only with the folder.
  * skillLoaded: a skill is loaded in the conversation, so its folder is something to work on. sees: the conversation's
  * model sees images (preview_page offers a screenshot). pageApi: the build gives shown pages the experimental page
  * API (web: with a relay)
@@ -334,29 +335,39 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, skillLoaded, sees
     deps.skills.list().flatMap((s) => deps.skills.files(s.name).map((f) => ({ path: skillPath(s.name, f.path), mime: f.mime, bytes: f.bytes, ...(s.builtin ? { builtin: true } : {}) })));
 
   /** The files a glob looks through, at the paths the model sees, and the glob over those paths */
-  async function globbed(raw: string): Promise<{ store: 'work' | 'skills'; glob: string; all: Listed[] }> {
-    const g = resolveModelGlob(raw, deps.workDir());
+  async function globbed(g: ModelGlob): Promise<ModelGlob & { all: Listed[] }> {
     const all = g.store === 'work' ? (await deps.list()).map((e) => ({ ...e, path: workPath(e.path) })) : skillFiles();
     return { ...g, all };
+  }
+
+  /** The top's folders, as `ls /` lists them: the working folder (none yet: how the first file makes it) and /skills */
+  async function topList(): Promise<string> {
+    const dir = deps.workDir();
+    const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+    const skills = `/skills/ (${count(deps.skills.list().length, 'skill')})`;
+    if (!dir) return `${skills}\nThis conversation has no working folder yet: writing its first file at /user/<folder>/<path> makes it.`;
+    const folder = userPath(dir);
+    return `${folder} (${count((await deps.list()).length, 'file')})\n${skills}\nList what one holds with a glob in it, e.g. "${folder}**" or "/skills/*/SKILL.md".`;
   }
 
   const list: Tool<{ pattern: string }> = {
     name: LIST_FILES,
     label: t('tool.list'),
-    deferred: 'List the files whose path matches a glob.',
     description:
-      'List the files whose path matches a glob, with their types and sizes. "**" matches across folders, "*" within one (e.g. "**/*.js", "css/*"); a relative glob starts in the working folder, and one in /skills/ lists the skills\' files (e.g. "/skills/*/SKILL.md"). Files of every type are listed; read_file reads text files and PDFs. To find text inside files, use search_files.',
-    parameters: { type: 'object', properties: { pattern: { type: 'string', description: 'Optional. A glob for paths; default "**" (every file in the working folder).' } } },
+      'List the files whose path matches a glob, with their types and sizes. "**" matches across folders, "*" within one (e.g. "**/*.js", "css/*"); a relative glob starts in the working folder, one in /skills/ lists the skills\' files (e.g. "/skills/*/SKILL.md"), and "/" lists the places file tools reach. Files of every type are listed; read_file reads text files and PDFs. To find text inside files, use search_files.',
+    parameters: { type: 'object', properties: { pattern: { type: 'string', description: `Optional. A glob for paths; default ${hasFolder ? '"**" (every file in the working folder)' : '"/"'}.` } } },
     risk: 'read',
     defaultPermission: FILE_TOOLS_DEFAULT,
     summarize: (i) => i.pattern,
     prepare(raw) {
-      const pattern = str(obj(raw), 'pattern').trim() || '**';
+      const pattern = str(obj(raw), 'pattern').trim() || (hasFolder ? '**' : '/');
       checkGlob(pattern);
       return { pattern };
     },
     async execute(i) {
-      const { store, glob, all } = await globbed(i.pattern);
+      const g = resolveModelGlob(i.pattern, deps.workDir(), 'list');
+      if (g.store === 'top') return { content: await topList() };
+      const { store, glob, all } = await globbed(g);
       if (!all.length) return { content: store === 'work' ? 'The working folder is empty.' : 'There are no skills.' };
       const re = new RegExp(globSource(glob), 'i');
       const found = all.filter((e) => re.test(e.path)).sort((a, b) => a.path.localeCompare(b.path));
@@ -397,7 +408,7 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, skillLoaded, sees
       return { pattern, glob: glob || null, ignore_case: r.ignore_case === true };
     },
     async execute(i) {
-      const { store, glob, all } = await globbed(i.glob ?? '');
+      const { store, glob, all } = await globbed(resolveModelGlob(i.glob ?? '', deps.workDir(), 'search'));
       const re = new RegExp(globSource(glob), 'i');
       const texts: Record<string, string> = {};
       if (store === 'work') Object.assign(texts, await deps.texts((p) => re.test(p)));
@@ -478,7 +489,7 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, skillLoaded, sees
   const write: Tool<{ path: string; content: string }> = {
     name: WRITE_FILE,
     label: t('tool.create'),
-    description: `Write a text file: a new file, or the whole new text of one there is.${hasFolder ? '' : ' This conversation has no working folder yet: write its first file at /user/<folder>/<path>, which makes the folder (<folder>: a few lowercase words joined by hyphens that say what it holds, e.g. /user/todo-app/index.html).'} Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file use edit_file; write a long document in parts with append_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox with no network: it loads the files of its site by relative path (CSS, JavaScript modules, images), not CDN scripts, web fonts or other addresses. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site (a JSON object of strings you can read and edit); sessionStorage lasts while it is shown; IndexedDB and cookies are not available. The result gives the first syntax error in a .js, .mjs or .json file or an .html page's inline scripts.${pageApi ? pageApiNote(pageApi.web) : ''} Afterwards tell the user briefly what the file holds instead of repeating it.`,
+    description: `Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file use edit_file; write a long document in parts with append_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox with no network: it loads the files of its site by relative path (CSS, JavaScript modules, images), not CDN scripts, web fonts or other addresses. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site (a JSON object of strings you can read and edit); sessionStorage lasts while it is shown; IndexedDB and cookies are not available. The result gives the first syntax error in a .js, .mjs or .json file or an .html page's inline scripts.${pageApi ? pageApiNote(pageApi.web) : ''} Afterwards tell the user briefly what the file holds instead of repeating it.`,
     parameters: {
       type: 'object',
       properties: {
@@ -871,7 +882,7 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, skillLoaded, sees
 
   if (hasFolder) return [list, search, read, write, edit, append, move, del, preview, fetchFile];
   if (skillLoaded) return [list, search, read, write, edit, append, move, del, fetchFile];
-  return [write, ...(madeFiles ? [move] : []), fetchFile];
+  return [list, write, ...(madeFiles ? [move] : []), fetchFile];
 }
 /** A view's size as the model reads it ('1024×768') */
 const viewSize = (view: InspectView) => `${INSPECT_VIEWS[view].width}×${INSPECT_VIEWS[view].height}`;
@@ -910,6 +921,9 @@ export function layoutText(l: PageLayout, view: InspectView): string {
   return lines.length ? `${head}\n${lines.join('\n')}${more}` : 'The page has no key elements (headings, buttons, form fields, images, canvases, elements with an id).';
 }
 
+/** System prompt note for a conversation with no working folder yet: how its first file makes one */
+export const NO_FOLDER_NOTE =
+  '## Files\nThis conversation has no working folder yet: write its first file at /user/<folder>/<path> to make it (<folder>: a few lowercase words joined by hyphens that say what it holds, e.g. /user/todo-app/index.html).';
 
 /** System prompt note on the working folder and the files in it (paths relative to it), at most `max` of them */
 export function filesNote(folder: string, files: FolderEntry[] | null, max = Infinity): string {

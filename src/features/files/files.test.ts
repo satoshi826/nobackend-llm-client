@@ -16,7 +16,7 @@ import { registerMessageTransform } from '../../lib/chat/request';
 registerMessageTransform(attachmentsTransform);
 import { parseDelimited } from './csv';
 import { checkArguments } from '../../lib/tools/check';
-import { filesNote, globSource, logText, makeFileTools, type FileToolDeps, type PlannedChange } from './tools';
+import { filesNote, globSource, logText, makeFileTools, NO_FOLDER_NOTE, type FileToolDeps, type PlannedChange } from './tools';
 import { READ_CHUNK, READ_LINES } from '../../lib/tools/lines';
 import { missError } from '../../lib/fetcher/miss';
 import { t as tm } from '../../lib/fetcher/messages';
@@ -535,18 +535,20 @@ describe('file tools', () => {
     expect(described({ web: false })).not.toContain('fetch()');
     expect(described({ web: true })).toContain('fetch() makes GET requests');
   });
-  it('offers only write_file and fetch_file until the working folder exists or a skill is loaded', async () => {
+  it('offers only list_files, write_file and fetch_file until the working folder exists or a skill is loaded', async () => {
     const offered = (folder: string, o: { madeFiles?: boolean; skillLoaded?: boolean } = {}) =>
       makeFileTools(memDeps(new Set(), folder).deps, { madeFiles: false, skillLoaded: false, sees: false, ...o }).map((t) => t.name);
-    expect(offered('')).toEqual(['write_file', 'fetch_file']);
-    expect(offered('', { madeFiles: true })).toEqual(['write_file', 'move_file', 'fetch_file']);
+    expect(offered('')).toEqual(['list_files', 'write_file', 'fetch_file']);
+    expect(offered('', { madeFiles: true })).toEqual(['list_files', 'write_file', 'move_file', 'fetch_file']);
     // A loaded skill is something to work on; a page to try needs the folder
     expect(offered('', { skillLoaded: true })).toEqual(['list_files', 'search_files', 'read_file', 'write_file', 'edit_file', 'append_file', 'move_file', 'delete_file', 'fetch_file']);
     expect(offered('work/')).toEqual(['list_files', 'search_files', 'read_file', 'write_file', 'edit_file', 'append_file', 'move_file', 'delete_file', 'preview_page', 'fetch_file']);
-    const write = tool(memDeps(new Set(), '').deps, 'write_file');
-    expect((write.parameters as { required: string[] }).required).toEqual(['path', 'content']);
-    expect(write.description).toContain('write its first file at /user/<folder>/<path>, which makes the folder');
-    expect(tool(memDeps().deps, 'write_file').description).not.toContain('first file');
+    expect((tool(memDeps(new Set(), '').deps, 'write_file').parameters as { required: string[] }).required).toEqual(['path', 'content']);
+    // Sent in full from the start, listing the top by default until there is a working folder
+    const noFolder = memDeps(new Set(), '').deps;
+    expect(tool(noFolder, 'list_files').deferred).toBeUndefined();
+    expect((await run(noFolder, 'list_files', {})).content).toMatch(/^\/skills\/ \(2 skills\)\nThis conversation has no working folder yet/);
+    expect(NO_FOLDER_NOTE).toContain('write its first file at /user/<folder>/<path> to make it');
   });
   it('brings a file made in the chat into a working folder it makes, by its id', async () => {
     const { deps, images } = memDeps(new Set(), '');
@@ -571,6 +573,17 @@ describe('file tools in skills', () => {
       `/skills/pdf-filler/SKILL.md (text/markdown, ${textBytes(FILLER_MD)} bytes)`
     ]);
     expect((await run(deps, 'list_files', {})).content).toBe('The working folder is empty.');
+    // The top lists its folders as `ls /` does, never the skills' files; no other chat's folder is in it
+    await run(deps, 'write_file', { path: 'a.md', content: 'a' });
+    const top = '/user/work/ (1 file)\n/skills/ (2 skills)\nList what one holds with a glob in it, e.g. "/user/work/**" or "/skills/*/SKILL.md".';
+    for (const pattern of ['/', '/*', '/**']) expect((await run(deps, 'list_files', { pattern })).content).toBe(top);
+    expect((await run(memDeps(new Set(), '').deps, 'list_files', { pattern: '/' })).content).toBe(
+      '/skills/ (2 skills)\nThis conversation has no working folder yet: writing its first file at /user/<folder>/<path> makes it.'
+    );
+    expect(await refusal(deps, 'search_files', { pattern: 'a', glob: '/**' })).toMatch(/is not a place file tools reach/);
+    // Nor is the top a file to read or write
+    expect(await refusal(deps, 'read_file', { path: '/' })).toMatch(/is not a place file tools reach/);
+    expect(await refusal(deps, 'write_file', { path: '/', content: 'x' })).toMatch(/is not a place file tools reach/);
     expect((await run(deps, 'search_files', { pattern: 'fill', glob: '/skills/**/*.js' })).content).toBe('/skills/pdf-filler/scripts/fill.js:1: fill(a + b);');
     const md = await run(deps, 'read_file', { path: '/skills/skill-creator/SKILL.md' });
     expect(md.content).toBe(`<file name="/skills/skill-creator/SKILL.md">\n     1\t---\n     2\tname: skill-creator\n     3\tdescription: "Makes skills."\n     4\t---\n     5\t\n     6\tSteps.\n     7\t\n</file>\n[end of file; 7 lines]`);

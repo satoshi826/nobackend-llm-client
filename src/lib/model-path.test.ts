@@ -159,23 +159,29 @@ describe('the paths a model sees', () => {
 
 describe('globs of list_files and search_files', () => {
   it('looks through the working folder, a relative glob starting there', () => {
-    expect(resolveModelGlob('**/*.js', 'todo-app/')).toEqual({ store: 'work', glob: '/user/todo-app/**/*.js' });
-    expect(resolveModelGlob('', 'todo-app/')).toEqual({ store: 'work', glob: '/user/todo-app/**' });
-    expect(resolveModelGlob('/user/**', 'todo-app/')).toEqual({ store: 'work', glob: '/user/**' });
-    expect(resolveModelGlob('/user/todo-app/css/*', 'todo-app/')).toEqual({ store: 'work', glob: '/user/todo-app/css/*' });
-    expect(resolveModelGlob('/user/projects/*/x', 'projects/todo/')).toEqual({ store: 'work', glob: '/user/projects/*/x' });
+    expect(resolveModelGlob('**/*.js', 'todo-app/', 'list')).toEqual({ store: 'work', glob: '/user/todo-app/**/*.js' });
+    expect(resolveModelGlob('', 'todo-app/', 'list')).toEqual({ store: 'work', glob: '/user/todo-app/**' });
+    expect(resolveModelGlob('/user/**', 'todo-app/', 'list')).toEqual({ store: 'work', glob: '/user/**' });
+    expect(resolveModelGlob('/user/todo-app/css/*', 'todo-app/', 'list')).toEqual({ store: 'work', glob: '/user/todo-app/css/*' });
+    expect(resolveModelGlob('/user/projects/*/x', 'projects/todo/', 'list')).toEqual({ store: 'work', glob: '/user/projects/*/x' });
   });
 
   it('looks through every skill for a glob in /skills', () => {
-    expect(resolveModelGlob('/skills/*/SKILL.md', '')).toEqual({ store: 'skills', glob: '/skills/*/SKILL.md' });
+    expect(resolveModelGlob('/skills/*/SKILL.md', '', 'list')).toEqual({ store: 'skills', glob: '/skills/*/SKILL.md' });
+  });
+
+  it('lists the top as `ls /` does, never their files; a search of the top is refused', () => {
+    for (const g of ['/', '/*', '/**', ' //** ']) for (const dir of ['todo-app/', '']) expect(resolveModelGlob(g, dir, 'list')).toEqual({ store: 'top' });
+    expect(refusal(() => resolveModelGlob('/**', 'todo-app/', 'search'))).toMatch(/is not a place file tools reach/);
+    expect(refusal(() => resolveModelGlob('/*.md', 'todo-app/', 'list'))).toMatch(/is not a place file tools reach/);
   });
 
   it('refuses another folder under /user, a glob outside both, "..", and the working folder before it exists', () => {
-    expect(refusal(() => resolveModelGlob('/user/other/**', 'todo-app/'))).toMatch(/outside this conversation's working folder/);
-    expect(refusal(() => resolveModelGlob('/user/projects/other/**', 'projects/todo/'))).toMatch(/outside this conversation's working folder/);
-    expect(refusal(() => resolveModelGlob('/etc/*', 'todo-app/'))).toMatch(/is not a place file tools reach/);
-    expect(refusal(() => resolveModelGlob('../**', 'todo-app/'))).toMatch(/drive-letter part/);
-    expect(refusal(() => resolveModelGlob('**', ''))).toMatch(/no working folder yet/);
-    expect(refusal(() => resolveModelGlob('/user/**', ''))).toMatch(/no working folder yet/);
+    expect(refusal(() => resolveModelGlob('/user/other/**', 'todo-app/', 'list'))).toMatch(/outside this conversation's working folder/);
+    expect(refusal(() => resolveModelGlob('/user/projects/other/**', 'projects/todo/', 'list'))).toMatch(/outside this conversation's working folder/);
+    expect(refusal(() => resolveModelGlob('/etc/*', 'todo-app/', 'list'))).toMatch(/is not a place file tools reach/);
+    expect(refusal(() => resolveModelGlob('../**', 'todo-app/', 'list'))).toMatch(/drive-letter part/);
+    expect(refusal(() => resolveModelGlob('**', '', 'list'))).toMatch(/no working folder yet/);
+    expect(refusal(() => resolveModelGlob('/user/**', '', 'list'))).toMatch(/no working folder yet/);
   });
 });

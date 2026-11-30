@@ -11,7 +11,7 @@ import { conversations, currentConv, updateConversation } from '../../../state/c
 import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings, pickLegacy } from '../../../state/feature-settings';
 import { registerToolProvider } from '../../../state/tool-registry';
-import { filesNote, makeFileTools, MAX_MATCHES, type Match, type SkillFolders } from '../tools';
+import { filesNote, makeFileTools, MAX_MATCHES, NO_FOLDER_NOTE, type Match, type SkillFolders } from '../tools';
 import { makeRunSkillScriptTool } from '../script';
 import { askToSave } from './saving';
 import { userPath } from '../../../lib/model-path';
@@ -353,13 +353,14 @@ const offered = ({ conv, history, model }: ToolProviderContext, turn?: MessageRe
 registerToolProvider({
   id: 'files',
   label: () => t('files'),
-  // Until the working folder exists only write_file, fetch_file, and move_file once the chat made files (in this answer
-  // too); once a file made it, or a skill is loaded (in this answer too), all
+  // Until the working folder exists only list_files, write_file, fetch_file, and move_file once the chat made files (in
+  // this answer too); once a file made it, or a skill is loaded (in this answer too), all
   tools: (ctx) => offered(ctx),
   dynamicTools: (ctx, turn) => [...offered(ctx, turn), ...scriptTools(ctx, [...ctx.history, turn])],
   systemNote({ conv }) {
     const dir = workDirOf(conv.id);
-    if (!fileSettings.value.value.fileTools || !dir) return undefined;
+    if (!fileSettings.value.value.fileTools) return undefined;
+    if (!dir) return NO_FOLDER_NOTE;
     // The list is loaded with the conversation (below); while it loads, only the folder is named
     const files = fileList.value?.filter((f) => isInside(f.path, dir)).map((f) => ({ path: f.path.slice(dir.length), mime: f.mime, bytes: f.bytes })) ?? null;
     return filesNote(dir, files, NOTE_FILES);

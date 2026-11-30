@@ -104,7 +104,7 @@ describe('working folder', () => {
     await putConversation(c);
     conversations.value = [c];
     const first = toolsFor(c);
-    expect(first.names).toEqual(['write_file', 'fetch_file']);
+    expect(first.names).toEqual(['list_files', 'write_file', 'fetch_file']);
     // Until then a relative path has nowhere to go: the refusal says how the first file makes the folder
     await expect(first.run('write_file', { path: 'index.html', content: 'x' })).rejects.toMatchObject({ english: expect.stringContaining('Writing its first file at /user/<folder>/<path> makes the folder') });
     await first.run('write_file', { path: '/user/Todo App/index.html', content: '<p>hi</p>' });
@@ -200,10 +200,10 @@ describe('working folder', () => {
     // Made here, but the user put it in another chat's folder: theirs now
     await putImage({ id: 'given', mime: 'image/png', conversationId: 'c', folder: 'theirs/', name: 'g.png' }, png());
     // Offered without a folder only once the chat made images with a tool
-    expect(toolsFor(c).names).toEqual(['write_file', 'fetch_file']);
+    expect(toolsFor(c).names).toEqual(['list_files', 'write_file', 'fetch_file']);
     const made = [{ parts: [{ type: 'tool', name: 'generate_image', uiDetails: { fileIds: ['made'] } }] } as unknown as MessageRecord];
     const tools = toolsFor(c, made);
-    expect(tools.names).toEqual(['write_file', 'move_file', 'fetch_file']);
+    expect(tools.names).toEqual(['list_files', 'write_file', 'move_file', 'fetch_file']);
     await expect(tools.run('move_file', { path: 'foreign', to: '/user/cat-page/cat.png' })).rejects.toThrow(/作業フォルダがありません|no working folder/);
     await expect(tools.run('move_file', { path: 'given', to: '/user/cat-page/cat.png' })).rejects.toThrow(/作業フォルダがありません|no working folder/);
     // By its path in the Files tab it is not found: only by id

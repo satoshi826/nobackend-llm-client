@@ -98,6 +98,8 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
       return next;
     },
     pathOf: (f) => (dir && f.path.startsWith(dir) ? userPath(f.path) : undefined),
+    // As the registry offers them: the file tools as they are now
+    toolNames: () => makeFileTools(deps, { skillLoaded: false, sees: false }).map((x) => x.name),
     // As the sandbox would find it: a .js file whose text has "oops" fails at its first line
     syntax: async (path, text) => (path.endsWith('.js') && text.includes('oops') ? { line: 1, col: 5, message: "Unexpected identifier 'oops'" } : undefined),
     // As the sandbox would report a page that throws while it starts
@@ -145,12 +147,12 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
       scope.delete(id);
     },
     // Stands in for the fetch page: "decline" in the address means the user said no; .png is an image, .zip an archive
-    async fetch(url) {
+    async fetch(url, _signal, to) {
       if (url.includes('decline')) throw missError({ miss: 'declined' });
       const bytes = (path: string, mime: string, kind: 'image' | 'other'): FileEntry => ({ id: `b${++n}`, path: dir + path, mime, kind, origin: { kind: 'web', url }, createdAt: 1, updatedAt: 1, bytes: 3, current: { at: 1, by: 'upload' } });
       if (url.endsWith('.png')) return { file: bytes('cat.png', 'image/png', 'image'), links: [] };
       if (url.endsWith('.zip')) return { file: bytes('data.zip', 'application/zip', 'other'), links: [] };
-      return { file: (await deps.write('page.txt', 'fetched text')).file, links: ['https://a.example/next'] };
+      return { file: (await deps.write(to ? cleanFileName(to.path, 'txt') : 'page.txt', 'fetched text', to?.makes)).file, links: ['https://a.example/next'] };
     },
     skills: {
       list: () => [...skills.keys()].map((name) => ({ name, builtin: name === 'skill-creator' })),
@@ -579,7 +581,10 @@ describe('file tools', () => {
     );
     const move = tools.find((x) => x.name === 'move_file')!;
     const r = await move.execute(move.prepare({ path: '/attachments/20261127-160816.webp', to: '/user/cat-page/assets/cat', copy: true }), ctx);
-    expect(r.content).toBe('Copied "/attachments/20261127-160816.webp" to "/user/cat-page/assets/cat.webp".');
+    // The system prompt still says there is no folder: the result says it was made, and which tools came with it
+    expect(r.content).toBe(
+      'Copied "/attachments/20261127-160816.webp" to "/user/cat-page/assets/cat.webp".\nThis made the working folder /user/cat-page/; from your next step on you also have search_files, edit_file, append_file, delete_file and preview_page.'
+    );
     const c = await run(deps, 'move_file', { path: '/attachments/a.md', to: 'a.md', copy: true });
     expect(c.content).toBe('Copied "/attachments/a.md" to "/user/cat-page/a.md".');
     expect(paths()).toContain('cat-page/a.md');
@@ -895,5 +900,20 @@ describe('fetch_file', () => {
     expect((await run(deps, 'fetch_file', { url: 'https://example.com/data.zip' })).content).toMatch(/application\/zip.*It is not text, so you cannot read it/);
     // Nothing fetched: why comes as the tool's error
     await expect(run(deps, 'fetch_file', { url: 'https://example.com/decline' })).rejects.toThrow(tm('miss.declined'));
+  });
+  it('saves at the path given, as write_file takes paths, never in a skill; the first one makes the folder', async () => {
+    const { deps } = memDeps();
+    expect((await run(deps, 'fetch_file', { url: 'https://example.com/a', path: 'data/prices' })).content).toMatch(/^Saved "\/user\/work\/data\/prices.txt" from/);
+    expect((await run(deps, 'fetch_file', { url: 'https://example.com/a', path: '/user/work/b.csv' })).content).toMatch(/^Saved "\/user\/work\/b.csv" from/);
+    expect(await refusal(deps, 'fetch_file', { url: 'https://example.com/a', path: '/skills/pdf-filler/a.txt' })).toMatch(/saves into the working folder only: save it there, then copy it into the skill/);
+    expect(await refusal(deps, 'fetch_file', { url: 'https://example.com/a', path: '/user/other/a.txt' })).toMatch(/outside this conversation's working folder/);
+    const none = memDeps(new Set(), '').deps;
+    // The model names the folder it makes: never after the file fetched
+    expect(await refusal(none, 'fetch_file', { url: 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js' })).toBe(
+      'There is no working folder yet: give path "/user/<project-name>/three.module.js" (a library under /user/<project-name>/vendor/), naming the folder after what you are making.'
+    );
+    expect((await run(none, 'fetch_file', { url: 'https://example.com/a', path: '/user/prices/list.csv' })).content).toMatch(
+      /^Saved "\/user\/prices\/list.csv" from .*Read it with read_file\.\nThis made the working folder \/user\/prices\/; from your next step on you also have search_files, read_file, /
+    );
   });
 });

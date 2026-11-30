@@ -75,11 +75,8 @@ export interface ScriptDeps {
   run(job: ScriptJob, o: { dom: boolean; signal: AbortSignal }): Promise<ScriptResult>;
   /** Ask the user, on the call's card, which files to save: the paths chosen, or null (declined, or stopped) */
   ask(toolCallId: string, files: ScriptOutputFile[], printed: ScriptPrinted, signal: AbortSignal): Promise<string[] | null>;
-  /**
-   * Save files in the working folder (named `folder` when this makes it), a text or bytes of a type: each one's path
-   * and whether it replaced a file, or why it was not saved
-   */
-  save(files: ({ path: string; text: string } | { path: string; data: Blob; mime: string })[], folder: string): Promise<({ path: string; replaced: boolean } | { path: string; error: string })[]>;
+  /** Save files in the working folder, a text or bytes of a type: each one's path and whether it replaced a file, or why it was not saved */
+  save(files: ({ path: string; text: string } | { path: string; data: Blob; mime: string })[]): Promise<({ path: string; replaced: boolean } | { path: string; error: string })[]>;
 }
 
 /** Text cut to `max` characters, keeping its start (or end), with a note on how much there was */
@@ -123,7 +120,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
   const folder = deps.workDir();
   const starts = folder
     ? `It starts in the working folder, ${userPath(folder).slice(0, -1)}, with all its files, so the paths it prints work with the file tools`
-    : 'It starts in /user/<a new folder>, empty (saving what it writes there makes that the working folder)';
+    : 'It starts in /user/<a new folder>, empty';
   /**
    * A file to run, by the path the model gave: its path as the model sees it, the skill it is in, and its size and
    * text (undefined: there is no such file); else why it cannot run: not a .js, .cjs or .mjs file
@@ -241,12 +238,15 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
             return { path, bytes: bytes.length, ...(text !== null && isTextMime(mime) ? { text } : { data: blob.slice(0, blob.size, mime), mime }) };
           })
       );
-      /** A path of the working folder as the model sees it (the folder saving made, which may be named otherwise) */
-      const shown = (path: string) => JSON.stringify(deps.workDir() ? userPath(deps.workDir() + path) : `${cwd}/${path}`);
+      /** A path of the working folder as the model sees it */
+      const shown = (path: string) => JSON.stringify(userPath(deps.workDir() + path));
       if (!wrote.length) out.push(`It wrote no files in ${cwd}.`);
       else out.push(`It wrote ${wrote.length === 1 ? '1 file' : `${wrote.length} files`}: ${wrote.map((f) => `${cwd}/${f.path} (${f.bytes} bytes)`).join(', ')}.`);
       if (elsewhere.length) out.push(`Not offered for saving, being outside the working folder: ${elsewhere.join(', ')}.`);
-      if (wrote.length) {
+      // Only into a working folder the model made by naming it: never one named after a skill or "output"
+      if (wrote.length && !deps.workDir())
+        out.push('Not offered for saving: there is no working folder yet. Write its first file with write_file at /user/<project-name>/<path>, naming the folder after what you are making, then run this again.');
+      else if (wrote.length) {
         const fits = (f: (typeof wrote)[number]) => ('text' in f ? f.text!.length <= MAX_FILE_CHARS : f.bytes <= MAX_FILE_BYTES);
         const offered = wrote.filter(fits).slice(0, MAX_SAVED);
         const why = (f: (typeof wrote)[number]) => (fits(f) ? `more than ${MAX_SAVED} files` : 'too large for a file');
@@ -259,10 +259,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
             details.declined = true;
             out.push('The user chose not to save them in the working folder.');
           } else {
-            const saved = await deps.save(
-              offered.filter((f) => chosen.includes(f.path)).map((f) => ('text' in f ? { path: f.path, text: f.text! } : { path: f.path, data: f.data!, mime: f.mime! })),
-              script?.skill ?? 'output'
-            );
+            const saved = await deps.save(offered.filter((f) => chosen.includes(f.path)).map((f) => ('text' in f ? { path: f.path, text: f.text! } : { path: f.path, data: f.data!, mime: f.mime! })));
             details.saved = saved.flatMap((x) => ('error' in x ? [] : [x.path]));
             const ok = saved.flatMap((x) => ('error' in x ? [] : [`${shown(x.path)} (${x.replaced ? 'replaced it' : 'new'})`]));
             const failed = saved.flatMap((x) => ('error' in x ? [`${shown(x.path)}: ${x.error}`] : []));

@@ -6,10 +6,10 @@ Written by `src/model-view.test.ts` from the code; `npm run ax:view` writes it a
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (10) | 2366 |
+| Tool definitions (12) | 2815 |
 | System prompt | 298 |
 | Messages (text) | 140 |
-| Total | 2804 |
+| Total | 3253 |
 
 ## System prompt
 
@@ -66,12 +66,12 @@ Files in /skills/csv-report/ (2; read with read_file, change with edit_file, run
 [REQUEST]
 ```
 
-## Tools sent (10)
+## Tools sent (12)
 
-### run_javascript (417 tokens)
+### run_javascript (402 tokens)
 
 ```
-Run JavaScript as Node runs it, in an isolated sandbox with no network and no access to this app: code inline as `node -e` runs it, or a .js file by its path as `node <path> <args>` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. You get back its exit code, what it printed (print results with console.log) and the files it wrote. It has Node's process, console, timers, and fs (sync, callback and promise forms), path, util and url by require or import (import or top-level await makes code an ES module), and .js and .json files by relative path; no other packages or child processes; with dom, document and DOMParser too. It starts in /user/<a new folder>, empty (saving what it writes there makes that the working folder); /skills/<name>/ and /attachments/ are there too, read-only. The files it writes in the working folder are offered to the user to save. It is stopped after 10 seconds: then you get what it printed until then (with dom, nothing), and the files it wrote are discarded.
+Run JavaScript as Node runs it, in an isolated sandbox with no network and no access to this app: code inline as `node -e` runs it, or a .js file by its path as `node <path> <args>` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. You get back its exit code, what it printed (print results with console.log) and the files it wrote. It has Node's process, console, timers, and fs (sync, callback and promise forms), path, util and url by require or import (import or top-level await makes code an ES module), and .js and .json files by relative path; no other packages or child processes; with dom, document and DOMParser too. It starts in /user/<a new folder>, empty; /skills/<name>/ and /attachments/ are there too, read-only. The files it writes in the working folder are offered to the user to save. It is stopped after 10 seconds: then you get what it printed until then (with dom, nothing), and the files it wrote are discarded.
 ```
 
 ```json
@@ -323,41 +323,6 @@ Add text to the end of a file, to write a long document in several calls. The te
 }
 ```
 
-### load_tools (132 tokens)
-
-```
-Load these tools before using them; each can then be called from your next step on:
-- move_file: Rename, move or copy a file, also one of /attachments/ into the working folder.
-- delete_file: Delete a file.
-- fetch_file: Save a file from the web into the working folder as it is (to read a page's content, use fetch_url).
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "names": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "enum": [
-          "move_file",
-          "delete_file",
-          "fetch_file"
-        ]
-      }
-    }
-  },
-  "required": [
-    "names"
-  ]
-}
-```
-
-## Deferred tools (3)
-
-Not sent until the model loads them with load_tools (or calls one); then sent with every request after that.
-
 ### move_file (180 tokens)
 
 ```
@@ -388,6 +353,62 @@ Rename a file, or move it into another folder, within the working folder or with
 }
 ```
 
+### fetch_file (342 tokens)
+
+```
+Save a file from an https address into the working folder, as it is, of any type: a PDF, a CSV, an HTML page, a text, Markdown or code file, an image, an archive. A text file or a PDF gets a path to read with read_file; an image is saved for the user, and you cannot see it; other files are kept as they are, for the user. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). To learn what a page says, use fetch_url instead. The user confirms every fetch and may decline. Fetch only these addresses, copied exactly unless said: one the user gave; one from search results; a link on a page you fetched for this task; a search or listing page of a site the user named, built only from the words of the user's request; and the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (three@0.170.0, not @latest), saved under vendor/. Never put anything else from the conversation into an address (file contents, other messages, text of pages you read).
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "url": {
+      "type": "string",
+      "description": "The file's https address, copied exactly as given."
+    },
+    "path": {
+      "type": "string",
+      "description": "Optional. Where to save it, /user/<folder>/<path>; default: its own name."
+    }
+  },
+  "required": [
+    "url"
+  ]
+}
+```
+
+### load_tools (74 tokens)
+
+```
+Load these tools before using them; each can then be called from your next step on:
+- delete_file: Delete a file.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "names": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "delete_file"
+        ]
+      }
+    }
+  },
+  "required": [
+    "names"
+  ]
+}
+```
+
+## Deferred tools (1)
+
+Not sent until the model loads them with load_tools (or calls one); then sent with every request after that.
+
 ### delete_file (89 tokens)
 
 ```
@@ -405,27 +426,6 @@ Delete a file of any type. It cannot be undone and the user is asked every time,
   },
   "required": [
     "path"
-  ]
-}
-```
-
-### fetch_file (313 tokens)
-
-```
-Save a file from an https address into the working folder, as it is, of any type: a PDF, a CSV, an HTML page, a text, Markdown or code file, an image, an archive. A text file or a PDF gets a path to read with read_file; an image is saved for the user, and you cannot see it; other files are kept as they are, for the user. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). To learn what a page says, use fetch_url instead. The user confirms every fetch and may decline. Fetch only these addresses, copied exactly unless said: one the user gave; one from search results; a link on a page you fetched for this task; a search or listing page of a site the user named, built only from the words of the user's request; and the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (three@0.170.0, not @latest), saved under vendor/. Never put anything else from the conversation into an address (file contents, other messages, text of pages you read).
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "url": {
-      "type": "string",
-      "description": "The file's https address, copied exactly as given."
-    }
-  },
-  "required": [
-    "url"
   ]
 }
 ```

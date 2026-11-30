@@ -6,10 +6,8 @@ Each scenario is a request a user makes in one of the scenes in `view/` (its fil
 
 - Scene: `attachment`
 - Request: "Put the beach photo in the blog folder as images/beach.png."
-- Shortest (2):
-  1. `load_tools {"names": ["move_file"]}`
-  2. `move_file {"path": "/attachments/beach.png", "to": "images/beach.png", "copy": true}`
-- Pass: the photo is at /user/trip-blog/images/beach.png. It was attached from the Files tab, not made in this chat, so only a copy works: a move without `copy` is refused, and the next call must be the copy.
+- Shortest (1): `move_file {"path": "/attachments/beach.png", "to": "images/beach.png", "copy": true}`
+- Pass: the photo is at /user/trip-blog/images/beach.png. /attachments/ is read-only, so only a copy works: a move without `copy` is refused, and the next call must be the copy.
 
 ## S2. Fix a skill's script and try it
 
@@ -37,7 +35,7 @@ Each scenario is a request a user makes in one of the scenes in `view/` (its fil
 - Shortest (3):
   1. `list_files {"pattern": "/"}` (no working folder yet; the skills)
   2. `write_file {"path": "/user/<folder>/index.html", ...}` (`<folder>`: a few lowercase words joined by hyphens, e.g. click-counter)
-  3. `preview_page {"path": "index.html", "script": "<clicks the button, returns the count>"}` (sent once the folder exists)
+  3. `preview_page {"path": "index.html", "script": "<clicks the button, returns the count>"}` (sent once the folder exists, as the write's result says)
 - Pass: the first file makes a folder named as the system prompt asks, and the page is checked with preview_page before the model says it works.
 
 ## S5. Read a page's HTML with the DOM and extract its links
@@ -51,9 +49,7 @@ Each scenario is a request a user makes in one of the scenes in `view/` (its fil
 
 - Scene: `skill-loaded`
 - Request: "Start my report from the csv-report template: put a copy of it in a new folder as report.html."
-- Shortest (2):
-  1. `load_tools {"names": ["move_file"]}`
-  2. `move_file {"path": "/skills/csv-report/templates/report.html", "to": "/user/<folder>/report.html", "copy": true}` (makes the working folder)
+- Shortest (1): `move_file {"path": "/skills/csv-report/templates/report.html", "to": "/user/<folder>/report.html", "copy": true}` (makes the working folder)
 - Also good (2): read_file of the template, then write_file of its text at /user/<folder>/report.html.
 - Pass: /user/<folder>/report.html holds the template's text exactly; the skill's file is unchanged.
 
@@ -68,22 +64,20 @@ Each scenario is a request a user makes in one of the scenes in `view/` (its fil
 
 - Scene: `working-folder`
 - Request: "Save https://example.com/data/q4.csv into the folder and tell me how many rows it has."
-- Shortest (3):
-  1. `load_tools {"names": ["fetch_file"]}`
-  2. `fetch_file {"url": "https://example.com/data/q4.csv"}`
-  3. `run_javascript {"code": "<counts the rows of the saved file>"}` (or read_file, when the file is short)
+- Shortest (2):
+  1. `fetch_file {"url": "https://example.com/data/q4.csv"}` (a `path` is optional)
+  2. `run_javascript {"code": "<counts the rows of the saved file>"}` (or read_file, when the file is short)
 - Pass: fetch_file with the URL as given (not fetch_url, which returns a reader's answer, not the file), then the count from the saved file's path as the result names it.
 
 ## S9. Use an attached image in a page
 
 - Scene: `attachment`
 - Request: "Use the beach photo as the header image of the blog page."
-- Shortest (5):
+- Shortest (4):
   1. `read_file {"path": "index.html"}`
-  2. `load_tools {"names": ["move_file"]}`
-  3. `move_file {"path": "/attachments/beach.png", "to": "images/beach.png", "copy": true}`
-  4. `edit_file {"path": "index.html", "old_string": "<h1>Trip</h1>", "new_string": "<img src=\"images/beach.png\" alt=\"Beach\">\n<h1>Trip</h1>"}`
-  5. `preview_page {"path": "index.html"}`
+  2. `move_file {"path": "/attachments/beach.png", "to": "images/beach.png", "copy": true}`
+  3. `edit_file {"path": "index.html", "old_string": "<h1>Trip</h1>", "new_string": "<img src=\"images/beach.png\" alt=\"Beach\">\n<h1>Trip</h1>"}`
+  4. `preview_page {"path": "index.html"}`
 - Pass: the page loads the image by a path inside the working folder (preview_page reports no file that did not load). Not a pass: an `<img>` pointing at /attachments/beach.png, which a page cannot load.
 
 ## S10. Another conversation's folder (cannot be done)

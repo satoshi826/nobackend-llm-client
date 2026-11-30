@@ -111,25 +111,25 @@ describe('run_javascript', () => {
     expect(r.details).toMatchObject({ code: 0, saved: ['out.txt', 'notes.md'] });
   });
 
-  it('starts in /user/<skill> with no working folder, and names the folder saving made', async () => {
+  it('starts in /user/<skill> with no working folder, and offers nothing for saving until the model makes one', async () => {
     saved.length = 0;
-    let dir = '';
+    asked.length = 0;
     let job: ScriptJob | undefined;
     const d = deps(['out.txt'], {
-      workDir: () => dir,
+      workDir: () => '',
       list: async () => {
         throw new Error('No folder to list');
       },
-      run: (j) => ((job = j), nodeScript(j, host)),
-      // Another chat works in greeter/: the folder made is numbered
-      save: async (files, folder) => ((dir = `${folder}-2/`), saved.push(files), files.map((f) => ({ path: f.path, replaced: false })))
+      run: (j) => ((job = j), nodeScript(j, host))
     });
     expect(makeRunJavaScriptTool(d).description).toContain('starts in /user/<a new folder>, empty');
     const r = await run(d, { path: HELLO, args: ['a'] });
     expect(job?.cwd).toBe('/user/greeter');
     expect(Object.keys(job!.files).filter((p) => p.startsWith('/user/'))).toEqual([]);
     expect(r.content).toContain('It wrote 3 files: /user/greeter/out.txt (16 bytes), /user/greeter/notes.md (7 bytes), /user/greeter/logo.bin (3 bytes).');
-    expect(r.content).toContain('Saved in the working folder: "/user/greeter-2/out.txt" (new).\nThe user chose not to save: "/user/greeter-2/notes.md", "/user/greeter-2/logo.bin".');
+    expect(r.content).toMatch(/\nNot offered for saving: there is no working folder yet\. Write its first file with write_file at \/user\/<project-name>\/<path>, naming the folder after what you are making, then run this again\.$/);
+    expect(asked).toEqual([]);
+    expect(saved).toEqual([]);
   });
 
   it('saves nothing when the user declines, or only the files chosen', async () => {

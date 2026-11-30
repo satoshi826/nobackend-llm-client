@@ -835,7 +835,7 @@ const server = http.createServer(async (req, res) => {
       const called = (name) => turn.some((m) => m.tool_calls?.some((c) => c.function?.name === name));
       const seen = msgs.slice(ownIndex).reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((c) => c.type === 'image_url').length : 0), 0);
       const file = /([\w.-]+\.(?:png|pdf)) を見て/.exec(userText)?.[1];
-      if (file && !called('fetch_file') && offered('fetch_file')) return finishTools('fetch_file', { url: `https://files.example/${file}` });
+      if (file && !called('fetch_file') && offered('fetch_file')) return finishTools('fetch_file', { url: `https://files.example/${file}`, path: at('seen', file) });
       if (file && !called('read_file') && offered('read_file')) return finishTools('read_file', { path: file, ...(file.endsWith('.pdf') ? { pages: '1' } : {}) });
       return finishText(`見えた画像: ${seen} 枚`);
     }
@@ -895,11 +895,10 @@ const server = http.createServer(async (req, res) => {
     // system prompt, "結論を直して" edits it, "読んで" (with a file listed) reads it
     const listed = /^- ("(?:[^"\\]|\\.)*") \(/m.exec(String(sys ?? ''))?.[1];
     const fileInSys = listed && JSON.parse(listed);
-    // Deferred tools: "名前を変えて" loads move_file, then renames the file listed in the system prompt with it (and
-    // says which tools it was sent then); "消して" calls delete_file without loading it
+    // "名前を変えて" renames the file listed in the system prompt with move_file, sent in full (and says which tools it
+    // was sent then); "消して" calls delete_file, a deferred tool, without loading it
     if (userText.includes('名前を変えて') && fileInSys) {
-      if (lastMsg?.role === 'user') return finishTools('load_tools', { names: ['move_file'] });
-      if (lastCallName === 'load_tools') return toolNames.includes('move_file') ? finishTools('move_file', { path: fileInSys, to: 'report.md' }) : finishText('move_file が読み込まれていません');
+      if (lastMsg?.role === 'user') return toolNames.includes('move_file') ? finishTools('move_file', { path: fileInSys, to: 'report.md' }) : finishText('move_file が送られていません');
       return finishText(`名前を変えました (${toolNames.join(', ')}): ${String(lastMsg?.content ?? '')}`);
     }
     // "このアプリについて教えて": loads about_app, calls it, and answers with its heading and the session's setup line
@@ -986,7 +985,7 @@ const server = http.createServer(async (req, res) => {
       const ans = `ページを試しました。${/frames: \d+/.exec(String(lastMsg.content ?? ''))?.[0] ?? '描画されませんでした。'}`;
       return finishText(ans, { prompt_tokens: 300, completion_tokens: ans.length }, COST);
     }
-    if (lastMsg?.role === 'tool' && ['write_file', 'append_file', 'edit_file', 'read_file'].includes(lastCallName)) {
+    if (lastMsg?.role === 'tool' && ['write_file', 'append_file', 'edit_file', 'read_file'].includes(lastCallName) && !userText.includes('スクリプトを実行して')) {
       const ans = lastCallName === 'read_file' ? `読みました（${String(lastMsg.content ?? '').length} 文字）。` : `ファイルに保存しました。${String(lastMsg.content ?? '').slice(0, 60)}`;
       return finishText(ans, { prompt_tokens: 300, completion_tokens: ans.length }, COST);
     }
@@ -997,14 +996,19 @@ const server = http.createServer(async (req, res) => {
       return finishText(ans, { prompt_tokens: 400, completion_tokens: ans.length }, COST);
     }
     // A skill's script: "<skill> のスクリプトを実行して" loads the skill named, then (its tools offered once it is loaded)
-    // runs its scripts/hello.js (scripts/loop.js for "止まらない", scripts/hello.mjs for "モジュール") with run_javascript,
-    // and the answer quotes the result
+    // makes the working folder, named after the skill, with a first file when there is none (what a script writes is
+    // saved only there), runs its scripts/hello.js (scripts/loop.js for "止まらない", scripts/hello.mjs for "モジュール")
+    // with run_javascript, and the answer quotes the result
     if (offered('load_skill') && lastMsg?.role === 'user' && userText.includes('スクリプトを実行して')) {
       const names = body.tools.find((t) => t.function?.name === 'load_skill').function.parameters?.properties?.name?.enum ?? [];
       await send({ content: 'スキルを読み込みます。' });
       return finishTools('load_skill', { name: names.find((n) => userText.includes(n)) ?? names.at(-1) });
     }
-    if (offered('run_javascript') && lastMsg?.role === 'tool' && lastCallName === 'load_skill' && userText.includes('スクリプトを実行して')) {
+    if (!hasFolder && lastMsg?.role === 'tool' && lastCallName === 'load_skill' && userText.includes('スクリプトを実行して')) {
+      const skill = JSON.parse(msgs.findLast((m) => m.tool_calls?.some((c) => c.function?.name === 'load_skill')).tool_calls[0].function.arguments).name;
+      return finishTools('write_file', { path: `/user/${skill}/README.md`, content: `# ${skill}\n` });
+    }
+    if (offered('run_javascript') && lastMsg?.role === 'tool' && ['load_skill', 'write_file'].includes(lastCallName) && userText.includes('スクリプトを実行して')) {
       const loadCall = msgs.findLast((m) => m.tool_calls?.some((c) => c.function?.name === 'load_skill')).tool_calls.find((c) => c.function?.name === 'load_skill');
       const skill = JSON.parse(loadCall.function.arguments).name;
       await send({ content: 'スクリプトを実行します。' });
@@ -1053,7 +1057,7 @@ const server = http.createServer(async (req, res) => {
     if (offered('fetch_file') && userText.includes('ないファイルを保存して')) {
       if (lastMsg?.role === 'user') {
         await send({ content: 'ファイルを保存します。' });
-        return finishTools('fetch_file', { url: 'https://files.example/missing.zip' });
+        return finishTools('fetch_file', { url: 'https://files.example/missing.zip', path: at('saved', 'missing.zip') });
       }
       return finishText(`取得の結果: ${String(lastMsg?.content ?? '').slice(0, 300)}`);
     }
@@ -1061,7 +1065,7 @@ const server = http.createServer(async (req, res) => {
     if (offered('fetch_file') && userText.includes('ファイルを保存して')) {
       if (lastMsg?.role === 'user') {
         await send({ content: 'ファイルを保存します。' });
-        return finishTools('fetch_file', { url: 'https://files.example/data.zip' });
+        return finishTools('fetch_file', { url: 'https://files.example/data.zip', path: at('saved', 'data.zip') });
       }
       if (lastMsg?.role === 'tool' && lastCallName === 'fetch_file') {
         await send({ content: `保存の結果: ${String(lastMsg.content).slice(0, 300)}\n\n` });

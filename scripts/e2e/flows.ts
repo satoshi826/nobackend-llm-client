@@ -1391,7 +1391,7 @@ const skillFiles: Flow = {
 
 const skillScripts: Flow = {
   name: 'skill-scripts',
-  label: "import a skill zip with a script that reads its skill's data and writes a text and a png → a chat loads the skill and runs the script (approved) → what it printed is shown → saving the files it wrote is asked, and both are saved in the working folder (the png listed with the images) → a script that prints, writes and never ends is always allowed → stopped after 10 s, what it printed is shown, nothing is offered for saving, and the setting shows Always allow → a script written as an ES module runs as Node runs it, reading the files saved in the working folder",
+  label: "import a skill zip with a script that reads its skill's data and writes a text and a png → a chat loads the skill, makes its working folder with a first file and runs the script (approved) → what it printed is shown → saving the files it wrote is asked, and both are saved in the working folder (the png listed with the images) → a script that prints, writes and never ends is always allowed → stopped after 10 s, what it printed is shown, nothing is offered for saving, and the setting shows Always allow → a script written as an ES module runs as Node runs it, reading the files saved in the working folder",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -1931,20 +1931,19 @@ const branches: Flow = {
 
 const deferredTools: Flow = {
   name: 'deferred-tools',
-  label: 'a model is sent move_file only as a name in load_tools → it loads it and renames a file with it, with no card for the load → it calls delete_file without loading it, and once the user approves the file is deleted and the tool is sent in full from then on',
+  label: 'a model is sent move_file in full and renames a file with it → it is sent delete_file only as a name in load_tools, calls it without loading it, and once the user approves the file is deleted and the tool is sent in full from then on',
   async run({ page, url }) {
     await page.goto(url);
     await addVenice(page);
     await send(page, 'レポートにまとめて');
     await page.getByText('research-report/調査レポート.md').first().waitFor();
     await settled(page);
-    // The mock loads move_file, renames with it, then answers with the tools it was sent for that last step
+    // The mock renames with move_file, then answers with the tools it was sent for that last step
     await send(page, '名前を変えて');
     const renamed = page.locator('[data-message-id]').last();
     await renamed.getByText(/^名前を変えました \(.*\bmove_file\b.*\): Moved "\/user\/research-report\/調査レポート\.md" to "\/user\/research-report\/report\.md"\.$/).waitFor();
     await settled(page);
     await renamed.getByText('Move file', { exact: true }).waitFor();
-    if (await renamed.getByText(/^(load_tools|Load tools)$/).count()) throw new Error('Loading tools is shown as a tool card');
     // delete_file without loading: it runs once approved (a delete is asked every time), and is sent in full after that
     await send(page, '消して');
     await page.getByRole('button', { name: 'Run', exact: true }).click();

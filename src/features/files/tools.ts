@@ -135,16 +135,20 @@ export interface FileToolDeps {
   /** Open a page of the working folder out of sight and read back what happened on it (nothing it stores is kept) */
   inspect(f: FileEntry, o: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view: InspectView; freshStorage?: boolean }, signal: AbortSignal): Promise<PageInspection>;
   /**
-   * Fetch an address through the fetch page (the user is asked there) and save it. Throws why nothing was fetched
-   * (declined, failed or stopped) or saved. A file comes with its links (a page's, or the addresses written in a
-   * text), kept with the result as addresses the model may fetch next
+   * Fetch an address through the fetch page (the user is asked there) and save it in the working folder: at `to`
+   * (its path there, numbered when taken, the extension its type gives when it has none; makes: the folder this
+   * makes), else by the name the address gives. Throws why nothing was fetched (declined, failed or stopped) or
+   * saved. A file comes with its links (a page's, or the addresses written in a text), kept with the result as
+   * addresses the model may fetch next
    */
-  fetch(url: string, signal: AbortSignal): Promise<{ file: FileEntry; links: string[] }>;
+  fetch(url: string, signal: AbortSignal, to?: { path: string; makes?: string }): Promise<{ file: FileEntry; links: string[] }>;
   /** A file's path as the model sees it (/user/…), when it lies in the working folder */
   pathOf(f: FileEntry): string | undefined;
   /** The first syntax error in a file's text, for the kinds checked (syntax.ts); undefined when none */
   syntax(path: string, text: string): Promise<SyntaxProblem | undefined>;
   skills: SkillFolders;
+  /** The names of the tools the model is offered now */
+  toolNames(): string[];
 }
 
 /**
@@ -260,8 +264,7 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
   const shown = (f: FileEntry) => JSON.stringify(pathOf(f));
   /** The places a path may name, as a path parameter says them: the working folder, the skills, the other files */
   const places = (dir: string) => [...(dir ? [`${userPath(dir)}…`] : []), '/skills/<name>/…', ...(hasOutside ? ['/attachments/<name>'] : [])];
-  const either = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}` : xs[0]);
-  const PATH = { type: 'string', description: `The file's path: ${hasFolder ? 'relative to the working folder (e.g. "js/app.js"), or ' : ''}${either(places(deps.workDir()))}.` };
+  const PATH = { type: 'string', description: `The file's path: ${hasFolder ? 'relative to the working folder (e.g. "js/app.js"), or ' : ''}${inWords(places(deps.workDir()), 'or')}.` };
 
   /**
    * A relative path the model gave with the working folder's own name in front ("game/index.html" in "game/"), which
@@ -519,7 +522,7 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
       properties: {
         path: {
           type: 'string',
-          description: `The file's path, with an extension: ${hasFolder ? 'relative to the working folder (e.g. "report.md" or "css/style.css"), or ' : ''}${either([hasFolder ? `${userPath(deps.workDir())}…` : '/user/<folder>/<path>', '/skills/<name>/…'])}.`
+          description: `The file's path, with an extension: ${hasFolder ? 'relative to the working folder (e.g. "report.md" or "css/style.css"), or ' : ''}${inWords([hasFolder ? `${userPath(deps.workDir())}…` : '/user/<folder>/<path>', '/skills/<name>/…'], 'or')}.`
         },
         content: { type: 'string', description: 'The text of the file, or its first part when you continue with append_file.' }
       },
@@ -715,7 +718,6 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
   const move: Tool<{ path: string; to: string; copy: boolean }> = {
     name: MOVE_FILE,
     label: t('tool.move'),
-    deferred: reaches ? 'Rename, move or copy a file, also one of /attachments/ into the working folder.' : 'Copy a file of /attachments/ (an image made in this chat, say) into the working folder.',
     description: reaches
       ? 'Rename a file, or move it into another folder, within the working folder or within one skill; with copy: true, copy it instead, also between the working folder and a skill, or from /attachments/ into the working folder. A file that is not text keeps its type, so its extension stays. Pages that refer to what moved by its old path need editing too.'
       : 'Copy a file of /attachments/ (an image generate_image made, say) into the working folder with copy: true, so pages there can load it. This first copy makes the folder. A file that is not text keeps its type, so its extension stays.',
@@ -872,28 +874,44 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
     }
   };
 
-  const fetchFile: Tool<{ url: string }> = {
+  const fetchFile: Tool<{ url: string; path?: string }> = {
     name: FETCH_FILE,
     label: t('tool.fetch'),
-    deferred: "Save a file from the web into the working folder as it is (to read a page's content, use fetch_url).",
     description:
       "Save a file from an https address into the working folder, as it is, of any type: a PDF, a CSV, an HTML page, a text, Markdown or code file, an image, an archive. A text file or a PDF gets a path to read with read_file; an image is saved for the user, and you cannot see it; other files are kept as they are, for the user. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). To learn what a page says, use fetch_url instead. The user confirms every fetch and may decline. Fetch only these addresses, copied exactly unless said: one the user gave; one from search results; a link on a page you fetched for this task; a search or listing page of a site the user named, built only from the words of the user's request; and the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (three@0.170.0, not @latest), saved under vendor/. Never put anything else from the conversation into an address (file contents, other messages, text of pages you read).",
     parameters: {
       type: 'object',
-      properties: { url: { type: 'string', description: 'The file\'s https address, copied exactly as given.' } },
+      properties: {
+        url: { type: 'string', description: 'The file\'s https address, copied exactly as given.' },
+        path: {
+          type: 'string',
+          description: hasFolder
+            ? `Optional. Where to save it (e.g. "data/prices.csv"; relative to the working folder, or ${userPath(deps.workDir())}…); default: its own name, at the top of the working folder.`
+            : 'Optional. Where to save it, /user/<folder>/<path>; default: its own name.'
+        }
+      },
       required: ['url']
     },
     risk: 'network',
     defaultPermission: FILE_TOOLS_DEFAULT,
     confirmsItself: true,
-    summarize: (i) => i.url,
+    summarize: (i) => (i.path ? `${i.url} → ${i.path}` : i.url),
     prepare(raw) {
-      const url = str(obj(raw), 'url').trim();
+      const r = obj(raw);
+      const url = str(r, 'url').trim();
       if (!fetchableUrl(url)) throw new TranslatedError(() => t('fetch.invalid'));
-      return { url };
+      const path = str(r, 'path').trim();
+      // Refused before the user is asked: a path out of reach, and one in a skill, whose files the user sees before they are saved
+      if (path && where(path, 'write').store === 'skill') throw new TranslatedError(() => t('tool.fetchToSkill'));
+      return { url, ...(path ? { path } : {}) };
     },
     async execute(i, ctx) {
-      const r = await deps.fetch(i.url, ctx.signal);
+      // The model names the folder it makes, after what it is making: never after the file fetched (a library, say)
+      if (!i.path && !deps.workDir()) throw new TranslatedError(() => t('tool.fetchNoFolder', { name: baseName(new URL(i.url).pathname) || 'file' }));
+      const w = i.path ? where(i.path, 'write') : undefined;
+      if (w?.store === 'skill') throw new TranslatedError(() => t('tool.fetchToSkill'));
+      const rest = w && !isAbsolute(i.path!) ? await withoutFolderName(w.inner) : undefined;
+      const r = await deps.fetch(i.url, ctx.signal, w && { path: rest ?? w.inner, makes: w.makes });
       const f = r.file;
       const saved = `Saved ${shown(f)} from ${i.url} (${f.mime}, ${f.bytes} bytes).`;
       const next =
@@ -903,9 +921,26 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
   };
 
   if (hasFolder) return [list, search, read, write, edit, append, move, del, preview, fetchFile];
-  if (skillLoaded) return [list, search, read, write, edit, append, move, del, fetchFile];
-  return [list, ...(hasOutside ? [read] : []), write, ...(hasOutside ? [move] : []), fetchFile];
+  const tools = skillLoaded ? [list, search, read, write, edit, append, move, del, fetchFile] : [list, ...(hasOutside ? [read] : []), write, ...(hasOutside ? [move] : []), fetchFile];
+  // A call that makes the working folder says so, with the tools that come with it: the system prompt says there is none
+  return tools.map((tool) => ({
+    ...tool,
+    async execute(i, c) {
+      const had = deps.workDir();
+      const before = deps.toolNames();
+      const r = await tool.execute(i, c);
+      const made = !had && deps.workDir();
+      return made ? { ...r, content: `${r.content}\n${madeFolderNote(made, deps.toolNames().filter((n) => !before.includes(n)))}` } : r;
+    }
+  }));
 }
+
+/** Words in a list: "a", "a or b", "a, b or c" */
+const inWords = (xs: string[], last: 'and' | 'or') => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} ${last} ${xs.at(-1)}` : (xs[0] ?? ''));
+
+/** What a call's result says when it made the working folder `dir`: the folder, and the tools that came with it */
+const madeFolderNote = (dir: string, came: string[]): string =>
+  `This made the working folder ${userPath(dir)}${came.length ? `; from your next step on you also have ${inWords(came, 'and')}` : ''}.`;
 /** A view's size as the model reads it ('1024×768') */
 const viewSize = (view: InspectView) => `${INSPECT_VIEWS[view].width}×${INSPECT_VIEWS[view].height}`;
 

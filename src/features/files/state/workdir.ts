@@ -6,13 +6,13 @@ import * as fdb from '../../../lib/db/files';
 import { moveIntoWorkDirs, renumberTakenPaths } from '../../../lib/db/paths';
 import { atPath, catalogFile, ensureCatalog, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
 import { attachmentNamesOf, attachmentsOf, modelPathOf } from './attachments';
-import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, folderNameFor, freeFolder, freePath, isInside, isTextMime, textMimeFromName, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
+import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, freeFolder, freePath, isInside, isTextMime, textMimeFromName, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord } from '../../../lib/db/schema';
 import { conversations, currentConv, updateConversation, writingOf } from '../../../state/conversations';
 import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings, pickLegacy } from '../../../state/feature-settings';
-import { registerToolProvider } from '../../../state/tool-registry';
+import { contributedDynamicTools, contributedTools, registerToolProvider } from '../../../state/tool-registry';
 import { filesNote, makeFileTools, MAX_MATCHES, NO_FOLDER_NOTE, type Match, type SkillFolders } from '../tools';
 import { makeRunJavaScriptTool } from '../script';
 import { askToSave } from './saving';
@@ -21,6 +21,7 @@ import { loadedSkills } from '../../../lib/skills/skill';
 import type { ToolProviderContext } from '../../../state/tool-registry';
 import type { Tool } from '../../../lib/tools/types';
 import { t } from '../messages';
+import { t as tm } from '../../../lib/messages';
 import { fetchFromWeb } from '../../../state/fetch-page';
 import { checkFetch } from '../../../state/fetch-check';
 import type { Fetched } from '../../../lib/fetcher/protocol';
@@ -39,16 +40,18 @@ export const fileSettings = defineFeatureSettings('files', { fileTools: true }, 
 
 /**
  * Keep what was fetched, as it is, in the conversation's working folder (so its tools can reach it): a text file as
- * text (its beginning, when it is too long), anything else as its bytes, at a free path. Throws when it cannot be saved
+ * text (its beginning, when it is too long), anything else as its bytes, at a free path: `to` (its path in the folder;
+ * makes: the folder this makes when there is none), else the name the address gives. Throws when it cannot be saved
  */
-async function saveFetched(r: Fetched, conv: Conversation): Promise<FileEntry> {
+async function saveFetched(r: Fetched, conv: Conversation, to?: { path: string; makes?: string }): Promise<FileEntry> {
+  const name = to?.path ?? r.name;
   const data = new Blob([r.data]);
-  const mime = await fileMime(r.name, data, r.mime);
+  const mime = await fileMime(name, data, r.mime);
   const whole = isTextMime(mime) ? await data.text() : undefined;
   const text = whole?.slice(0, fdb.MAX_FILE_CHARS);
   const base = { id: newId(), mime, origin: { kind: 'web' as const, url: r.url }, conversationId: conv.id };
-  const file = await inWorkDir(conv.id, r.name, '', async (dir, space) => {
-    const path = freePath(cleanFileName(dir + r.name, text === undefined ? extOfMime(mime) : 'txt'), space);
+  const file = await inWorkDir(conv.id, to?.makes ?? '', async (dir, space) => {
+    const path = freePath(cleanFileName(dir + name, text === undefined ? extOfMime(mime) : 'txt'), space);
     if (text !== undefined) return fdb.createFile(fdb.newFile({ ...base, path, text, by: 'upload' }), text, !!conv.temporary);
     const now = Date.now();
     return fdb.createBytes({ ...base, path, createdAt: now, updatedAt: now, bytes: data.size, current: { at: now, by: 'upload' } }, data, !!conv.temporary);
@@ -64,16 +67,17 @@ export function workDirOf(convId: string): string {
 
 /**
  * Run `write` with the conversation's working folder and the paths in use, in one turn of the path queue. A
- * conversation that has none gets one, named `name` (one level: the folder a model's /user/<name>/ path makes, or a
- * skill's name), else after the file that makes it
- * (`firstFile`), only once `write` succeeded: a failed first save leaves no empty folder. Not one that another chat
- * works in, even while it is empty
+ * conversation that has none gets one, named `name` (one level: the folder a model's /user/<name>/ path makes), only
+ * once `write` succeeded: a failed first save leaves no empty folder. Not one that another chat works in, even while
+ * it is empty. Never one named after a file: with no name and no folder it is refused
  */
-function inWorkDir<T>(convId: string, firstFile: string, name: string, write: (dir: string, space: PathSpace) => Promise<T>): Promise<T> {
+function inWorkDir<T>(convId: string, name: string, write: (dir: string, space: PathSpace) => Promise<T>): Promise<T> {
   return withTakenPaths(async (space) => {
     const had = workDirOf(convId);
     const used = (k: string) => conversations.value.some((c) => c.id !== convId && !!c.workDir && (pathKey(c.workDir).startsWith(k) || k.startsWith(pathKey(c.workDir))));
-    const dir = had || freeFolder(cleanFolderName(name.replace(/\/$/, '').replace(/[\\/]/g, '-')) || folderNameFor(firstFile, Date.now()), space, used);
+    const named = cleanFolderName(name.replace(/\/$/, '').replace(/[\\/]/g, '-'));
+    if (!had && !named) throw new TranslatedError(() => tm('modelPath.noFolder'));
+    const dir = had || freeFolder(named, space, used);
     const r = await write(dir, space);
     if (!had) await updateConversation({ workDir: dir }, convId);
     return r;
@@ -82,12 +86,12 @@ function inWorkDir<T>(convId: string, firstFile: string, name: string, write: (d
 
 /**
  * Write a text file at `path` (cleaned, relative to the working folder, which this makes when there is none: named
- * `folder`, else after the file), as write_file writes: one file per path, so a path the folder has gets the new text
+ * `folder`), as write_file writes: one file per path, so a path the folder has gets the new text
  * (the one before stays for undo; the same text again saves nothing). Throws when a file that is not text, or a folder,
  * has the path
  */
 function writeInWorkDir(conv: Conversation, path: string, text: string, folder = ''): Promise<{ file: TextEntry; replaced: boolean; unchanged?: boolean }> {
-  return inWorkDir(conv.id, path, folder, async (d, space) => {
+  return inWorkDir(conv.id, folder, async (d, space) => {
     const full = d + path;
     const at = atPath(full);
     if (at?.kind === 'text' && (await fdb.readText(at.id)) === text) return { file: at, replaced: true, unchanged: true };
@@ -106,7 +110,7 @@ function writeInWorkDir(conv: Conversation, path: string, text: string, folder =
  * a folder has the path
  */
 function writeBytesInWorkDir(conv: Conversation, path: string, data: Blob, mime: string, folder = ''): Promise<{ file: FileEntry; replaced: boolean }> {
-  return inWorkDir(conv.id, path, folder, async (d, space) => {
+  return inWorkDir(conv.id, folder, async (d, space) => {
     const full = d + path;
     const at = atPath(full);
     // A file stays what it is: bytes are not written over a text, and a file keeps its type
@@ -120,19 +124,15 @@ function writeBytesInWorkDir(conv: Conversation, path: string, data: Blob, mime:
 }
 
 /**
- * Files run_javascript made, saved in the conversation's working folder as write_file saves a text (the user agreed;
- * `folder` names the folder when this makes it): a text, or bytes of a type. For each, whether it replaced a file, or
- * why it was not saved (a file of the other kind or another type, or a folder, at its path)
+ * Files run_javascript made, saved in the conversation's working folder as write_file saves a text (the user agreed):
+ * a text, or bytes of a type. For each, whether it replaced a file, or why it was not saved (a file of the other kind
+ * or another type, or a folder, at its path)
  */
-export async function saveInWorkDir(
-  conv: Conversation,
-  files: ({ path: string; text: string } | { path: string; data: Blob; mime: string })[],
-  folder?: string
-): Promise<({ path: string; replaced: boolean } | { path: string; error: string })[]> {
+export async function saveInWorkDir(conv: Conversation, files: ({ path: string; text: string } | { path: string; data: Blob; mime: string })[]): Promise<({ path: string; replaced: boolean } | { path: string; error: string })[]> {
   const out: ({ path: string; replaced: boolean } | { path: string; error: string })[] = [];
   for (const f of files) {
     try {
-      const r = 'text' in f ? await writeInWorkDir(conv, f.path, f.text, folder) : await writeBytesInWorkDir(conv, f.path, f.data, f.mime, folder);
+      const r = 'text' in f ? await writeInWorkDir(conv, f.path, f.text) : await writeBytesInWorkDir(conv, f.path, f.data, f.mime);
       out.push({ path: f.path, replaced: r.replaced });
     } catch (e) {
       out.push({ path: f.path, error: e instanceof TranslatedError ? e.english : String(e) });
@@ -212,11 +212,18 @@ export const provideSkillFolders = (f: SkillFolders) => {
 const listInWorkDir = async (dir: string) =>
   (await fdb.listFiles()).filter((f) => isInside(f.path, dir)).map((f) => ({ path: f.path.slice(dir.length), mime: f.mime, bytes: f.bytes }));
 
+/** The names of the tools a reply's model is offered now (as its answer so far makes them), as the runner sends them */
+function toolsNow(ctx: ToolProviderContext): string[] {
+  const turn = writingOf(ctx.messageId)?.value;
+  return [...new Set([...contributedTools(ctx), ...(turn ? contributedDynamicTools(ctx, turn) : [])].map((x) => x.name))];
+}
+
 /**
  * The file tools of a conversation; messages: its history and the answer so far (a file it made or a skill it loaded
  * offers more of them)
  */
-function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, messages: MessageRecord[]) {
+function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRecord[]) {
+  const { conv, history } = ctx;
   const dir = () => workDirOf(conv.id);
   const attachments = () => attachmentsOf(conv.id, messages);
   /** A file the model may change: one in the working folder (one attached from outside is only read) */
@@ -231,9 +238,9 @@ function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, 
   return makeFileTools(
     {
       workDir: dir,
-      async fetch(url, signal) {
+      async fetch(url, signal, to) {
         const r = await fetchFromWeb(url, 'save', signal, await checkFetch(url, conv, history));
-        const file = await saveFetched(r, conv);
+        const file = await saveFetched(r, conv, to);
         // Its own chunk (with DOMPurify), as when a page is read
         const { fileLinks } = await import('../../../lib/fetcher/page-text');
         return { file, links: fileLinks(r) };
@@ -257,7 +264,7 @@ function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, 
       },
       search: searchTexts,
       move(id, to) {
-        return inWorkDir(conv.id, to, '', async (dir, space) => {
+        return inWorkDir(conv.id, '', async (dir, space) => {
           const full = dir + to;
           // Read inside the queue: an edit or a move waiting before this one is kept
           const f = catalogFile(id);
@@ -281,7 +288,8 @@ function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, 
       },
       pathOf: (f) => (dir() && isInside(f.path, dir()) ? userPath(f.path) : undefined),
       syntax: (path, text) => syntaxProblem(path, text, parseInSandbox),
-      skills: skillFolders
+      skills: skillFolders,
+      toolNames: () => toolsNow(ctx)
     },
     { skillLoaded, sees, ...(PAGE_API ? { pageApi: { web: PAGE_WEB } } : {}) }
   );
@@ -310,7 +318,7 @@ export function javascriptTool({ conv, history, messageId }: ToolProviderContext
     libraryNames: libraryNames(),
     run: (job, o) => runScript(job, o),
     ask: askToSave,
-    save: (files, folder) => saveInWorkDir(conv, files, folder)
+    save: (files) => saveInWorkDir(conv, files)
   });
 }
 
@@ -318,8 +326,8 @@ export function javascriptTool({ conv, history, messageId }: ToolProviderContext
 const NOTE_FILES = 100;
 
 /** The file tools for a reply (turn: the answer so far), when the settings let models use them */
-const offered = ({ conv, history, model }: ToolProviderContext, turn?: MessageRecord) =>
-  fileSettings.value.value.fileTools ? fileTools(conv, history, !!model?.capabilities.vision, turn ? [...history, turn] : history) : [];
+const offered = (ctx: ToolProviderContext, turn?: MessageRecord) =>
+  fileSettings.value.value.fileTools ? fileTools(ctx, !!ctx.model?.capabilities.vision, turn ? [...ctx.history, turn] : ctx.history) : [];
 
 registerToolProvider({
   id: 'files',

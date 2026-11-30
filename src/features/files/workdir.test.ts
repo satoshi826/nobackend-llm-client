@@ -68,18 +68,37 @@ describe('working folder', () => {
       await until(() => fetchRequest.value);
       fetchRequest.value!.done(r);
     };
-    const failed = toolsFor(c).run('fetch_file', { url: 'https://files.example/missing.zip' });
+    // Never named after the file: without a path it is refused before the fetch page asks, with the next step
+    await expect(toolsFor(c).run('fetch_file', { url: 'https://files.example/three.module.js' })).rejects.toThrow('/user/<プロジェクト名>/three.module.js');
+    expect(fetchRequest.value).toBeFalsy();
+    const failed = toolsFor(c).run('fetch_file', { url: 'https://files.example/missing.zip', path: '/user/a/missing.zip' });
     await answer({ miss: 'failed', failure: { kind: 'status', host: 'files.example', status: 404 } });
     await expect(failed).rejects.toThrow(/404/);
-    const declined = toolsFor(c).run('fetch_file', { url: 'https://files.example/a.txt' });
+    const declined = toolsFor(c).run('fetch_file', { url: 'https://files.example/a.txt', path: '/user/a/a.txt' });
     await answer({ miss: 'declined' });
     await expect(declined).rejects.toThrow();
     expect(workDirOf('cf')).toBe('');
     expect(await listFiles()).toEqual([]);
-    const saved = toolsFor(c).run('fetch_file', { url: 'https://files.example/a.txt' });
+    const saved = toolsFor(c).run('fetch_file', { url: 'https://files.example/a.txt', path: '/user/a/a.txt' });
     await answer({ name: 'a.txt', mime: 'text/plain', data: new TextEncoder().encode('hi').buffer as ArrayBuffer, url: 'https://files.example/a.txt', via: 'direct' });
     expect((await saved).content).toMatch(/^Saved "\/user\/a\/a.txt"/);
     expect(workDirOf('cf')).not.toBe('');
+  });
+
+  it('is made by fetch_file at the path the model gives, the result naming the tools that came with it; a path taken gets a number', async () => {
+    const c = conv('cp');
+    await putConversation(c);
+    conversations.value = [c];
+    const fetchAt = async (path: string) => {
+      const saved = toolsFor(c).run('fetch_file', { url: 'https://files.example/data.csv', path });
+      await until(() => fetchRequest.value);
+      fetchRequest.value!.done({ name: 'data.csv', mime: 'text/csv', data: new TextEncoder().encode('a,b\n1,2\n').buffer as ArrayBuffer, url: 'https://files.example/data.csv', via: 'direct' });
+      return (await saved).content;
+    };
+    const first = await fetchAt('/user/prices/list.csv');
+    expect(first).toMatch(/^Saved "\/user\/prices\/list.csv" from https:\/\/files.example\/data.csv \(text\/csv, 8 bytes\)\. Read it with read_file\.\nThis made the working folder \/user\/prices\/; from your next step on you also have search_files, read_file, edit_file, append_file, move_file, delete_file and preview_page\.$/);
+    expect(workDirOf('cp')).toBe('prices/');
+    expect(await fetchAt('list.csv')).toMatch(/^Saved "\/user\/prices\/list \(2\).csv" from [^\n]*$/);
   });
 
   it('is not made by a first save that fails (storage full): a fetched file or a written one', async () => {
@@ -91,7 +110,7 @@ describe('working folder', () => {
     };
     db().files.hook('creating', full);
     try {
-      const fetched = toolsFor(c).run('fetch_file', { url: 'https://files.example/a.txt' });
+      const fetched = toolsFor(c).run('fetch_file', { url: 'https://files.example/a.txt', path: '/user/notes/a.txt' });
       await until(() => fetchRequest.value);
       fetchRequest.value!.done({ name: 'a.txt', mime: 'text/plain', data: new TextEncoder().encode('hi').buffer as ArrayBuffer, url: 'https://files.example/a.txt', via: 'direct' });
       await expect(fetched).rejects.toThrow(/quota/);
@@ -312,11 +331,17 @@ describe('sites', () => {
 
 describe('saving what other tools made', () => {
   it('saves a text or bytes; bytes replace bytes of the same type (the ones before kept), and nothing replaces another kind', async () => {
-    const c = conv('c');
+    // With no working folder nothing is saved: a folder is never named for the model
+    const none = conv('n');
+    await putConversation(none);
+    conversations.value = [none];
+    expect((await saveInWorkDir(none, [{ path: 'out.txt', text: 'hi' }])).map((r) => 'error' in r)).toEqual([true]);
+    expect(await listFiles()).toEqual([]);
+    const c = conv('c', { workDir: 'made/' });
     await putConversation(c);
     conversations.value = [c];
     const png = (b: number) => new Blob([new Uint8Array([137, 80, 78, 71, b])], { type: 'image/png' });
-    expect(await saveInWorkDir(c, [{ path: 'out.txt', text: 'hi' }, { path: 'badge.png', data: png(1), mime: 'image/png' }], 'made')).toEqual([
+    expect(await saveInWorkDir(c, [{ path: 'out.txt', text: 'hi' }, { path: 'badge.png', data: png(1), mime: 'image/png' }])).toEqual([
       { path: 'out.txt', replaced: false },
       { path: 'badge.png', replaced: false }
     ]);

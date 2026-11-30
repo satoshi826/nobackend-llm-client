@@ -9,10 +9,12 @@ interface Site {
   page(html: string): string;
   serve(win: object, notLoaded?: (ref: string) => void): void;
   missingImport(url: string): { path: string; by: string; byPage: boolean } | undefined;
+  nameOf(ref: string): string | null;
+  named(text: string): string;
 }
 const { pageToWrite, openSite } = new Function(`${source}\nreturn { pageToWrite, openSite };`)() as {
   pageToWrite: (html: string) => string;
-  openSite: (path: string, files: Files) => Promise<Site>;
+  openSite: (path: string, files: Files, names?: Map<string, string>, root?: string) => Promise<Site>;
 };
 const rewritePage = async (html: string, path: string, files: Files) => (await openSite(path, files)).page(html);
 
@@ -142,6 +144,29 @@ describe('rewritePage', () => {
     expect(site.missingImport('http://localhost:3000/vendor/three.core.js')).toEqual({ path: 'vendor/three.core.js', by: 'vendor/three.module.js', byPage: false });
     expect(site.missingImport('http://localhost:3000/app.js')).toEqual({ path: 'app.js', by: 'index.html', byPage: true });
     expect(site.missingImport('http://localhost:3000/vendor/three.module.js')).toBeUndefined();
+  });
+
+  it('names site files under the root given, else from the page: what is missing, what a module imports, and the URLs in a text', async () => {
+    // The page's URL is this document's (jsdom: http://localhost:3000/), as the sandbox's is; blob: URLs as the browser makes them
+    URL.createObjectURL = (b: Blob) => `blob:null/${blobs.push(b)}`;
+    const files = { 'game/js/util.js': 'export const x = 1;', 'game/vendor/three.module.js': "export * from './three.core.js';" };
+    const names = new Map<string, string>();
+    const site = await openSite('game/levels/one.html', files, names, '/user/x/');
+    site.page('<script type="module">import "../js/util.js";\nimport "../vendor/three.module.js";\nimport "./gone.js";</script>');
+    expect(site.missingImport('http://localhost:3000/vendor/three.core.js')).toEqual({ path: '/user/x/game/vendor/three.core.js', by: '/user/x/game/vendor/three.module.js', byPage: false });
+    expect(site.missingImport('http://localhost:3000/gone.js')).toEqual({ path: '/user/x/game/levels/gone.js', by: '/user/x/game/levels/one.html', byPage: true });
+    const util = [...names].find(([, p]) => p === 'game/js/util.js')![0];
+    expect(site.nameOf(util)).toBe('/user/x/game/js/util.js');
+    expect(site.nameOf('../img/a.png')).toBe('/user/x/game/img/a.png');
+    expect(site.nameOf('http://localhost:3000/img/a.png')).toBe('/user/x/game/levels/img/a.png');
+    expect(site.nameOf('https://cdn.example/a.js')).toBeNull();
+    // A stack frame keeps its line and column; a URL that names no site file stays
+    const stack = `Error: boom\n    at boom (${util}:2:9)\n    at load (http://localhost:3000/data.json:1)\n    at blob:null/99:1:1\n    at https://cdn.example/a.js:3:4`;
+    expect(site.named(stack)).toBe('Error: boom\n    at boom (/user/x/game/js/util.js:2:9)\n    at load (/user/x/game/levels/data.json:1)\n    at blob:null/99:1:1\n    at https://cdn.example/a.js:3:4');
+    // With no root, from the page
+    const own = await openSite('game/levels/one.html', files, names);
+    expect(own.nameOf(util)).toBe('../js/util.js');
+    expect(own.named(`at ${util}:2:9`)).toBe('at ../js/util.js:2:9');
   });
 
   it('leaves the specifier that closes an import cycle as it is', async () => {

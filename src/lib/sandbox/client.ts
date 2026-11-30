@@ -41,6 +41,8 @@ export interface SandboxPage {
   path: string;
   /** Text, or a Blob (images, media) */
   files: Record<string, string | Blob>;
+  /** What its site's files are named under in its log and what is read of it ('/user/game/'); without it, from the page */
+  root?: string;
   /** Its localStorage: the items it starts with (asked at each showing), and where its changes go (checked: STORAGE_LIMIT) */
   storage?: { items(): Record<string, string>; save(items: Record<string, string>): void };
   /** Experimental: what it may ask the app for (only a page the user shows; the page gets each as nbl.* or fetch) */
@@ -154,7 +156,7 @@ export function renderInFrame(frame: HTMLIFrameElement, html: string, onStuck: (
     };
     // With page: path and files (Blobs go across without copying their bytes), the localStorage it starts with, and
     // the calls it may make
-    port.postMessage({ type: 'render', html, ...(page ? { path: page.path, files: page.files, storage: page.storage?.items(), api: page.api && apiNames(page.api) } : {}) });
+    port.postMessage({ type: 'render', html, ...(page ? { path: page.path, files: page.files, root: page.root, storage: page.storage?.items(), api: page.api && apiNames(page.api) } : {}) });
     timer = setInterval(() => {
       if (Date.now() - last <= STUCK_MS) return port.postMessage({ type: 'ping', n: ++n });
       clearInterval(timer);
@@ -218,7 +220,8 @@ const LAYOUT_BOXES = 30;
 
 /**
  * Run on a tried page: its key elements (headings, buttons, form fields, images, canvases, those with an id), in
- * document order, with their boxes
+ * document order, with their boxes. An image with no alt is told by the whole URL it loads, which the sandbox names
+ * as its file (a data: URL is cut like any label)
  */
 const LAYOUT_CODE = `const all = [...document.querySelectorAll('[id], h1, h2, h3, h4, h5, h6, button, input, select, textarea, img, canvas, video, svg')].filter((el) => !el.closest('svg') || el.tagName.toLowerCase() === 'svg');
 const short = (s) => { s = String(s || '').replace(/\\s+/g, ' ').trim(); return s.length > 40 ? s.slice(0, 40) + '…' : s; };
@@ -226,9 +229,10 @@ const boxes = all.slice(0, ${LAYOUT_BOXES}).map((el) => {
   const r = el.getBoundingClientRect();
   const cs = getComputedStyle(el);
   const tag = el.tagName.toLowerCase();
+  const src = tag === 'img' && !el.getAttribute('alt') && !/^data:/.test(el.src) ? el.src : '';
   const label = tag === 'img' ? el.getAttribute('alt') || el.getAttribute('src') : tag === 'canvas' ? el.width + '×' + el.height + ' px drawing' : tag === 'input' || tag === 'select' || tag === 'textarea' ? el.getAttribute('placeholder') || el.value || el.type : el.innerText || el.getAttribute('aria-label');
   const hidden = !r.width || !r.height || cs.visibility !== 'visible' || Number(cs.opacity) === 0 ? 'hidden' : r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight ? 'outside' : undefined;
-  return { name: tag + (el.id ? '#' + el.id : ''), label: short(label), x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height), hidden };
+  return { name: tag + (el.id ? '#' + el.id : ''), label: src || short(label), x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height), hidden };
 });
 const root = document.scrollingElement || document.documentElement;
 return { page: { width: root.scrollWidth, height: root.scrollHeight }, boxes, more: Math.max(0, all.length - boxes.length) };`;
@@ -238,10 +242,11 @@ function cleanLayout(raw: string | undefined): PageLayout | undefined {
   try {
     const v = JSON.parse(raw ?? '') as { page?: { width?: unknown; height?: unknown }; boxes?: unknown; more?: unknown };
     const num = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : 0);
-    const str = (x: unknown) => (typeof x === 'string' ? x.slice(0, 60) : '');
+    const str = (x: unknown, max = 60) => (typeof x === 'string' ? x.slice(0, max) : '');
     const boxes = (Array.isArray(v.boxes) ? v.boxes.slice(0, LAYOUT_BOXES) : []).map((b: Record<string, unknown>): LayoutBox => ({
       name: str(b?.name),
-      label: str(b?.label),
+      // An image's file: a whole path
+      label: str(b?.label, 300),
       x: num(b?.x),
       y: num(b?.y),
       width: num(b?.width),
@@ -343,7 +348,7 @@ export async function inspectPage(
     port.postMessage({
       type: 'render',
       html,
-      ...(page ? { path: page.path, files: page.files, storage: freshStorage ? undefined : page.storage?.items() } : {}),
+      ...(page ? { path: page.path, files: page.files, root: page.root, storage: freshStorage ? undefined : page.storage?.items() } : {}),
       ...(screenshot ? { keepDrawings: true } : {})
     });
     await sleep(waitMs, signal);

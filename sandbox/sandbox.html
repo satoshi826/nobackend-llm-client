@@ -7,13 +7,14 @@
   Talking to the app: this page says { type: 'sandbox-ready' } to its parent once; the parent answers with
   { type: 'connect' } and a MessagePort, and everything after goes over that port, which the HTML shown here cannot
   reach (so a page that replaced this one cannot talk to the app):
-    { type: 'render', html, path?, files?, storage?, api?, keepDrawings? }
+    { type: 'render', html, path?, files?, root?, storage?, api?, keepDrawings? }
                                            replace this page with the html (its scripts run under the same CSP; in the
                                            mode its doctype asks for, standards without one: pageToWrite); with
                                            files ({ path: text or Blob } of its site) and path (the page's own), its
                                            references to those files use them, and so do its fetch,
                                            XMLHttpRequest, Worker, FontFace and the media sources it sets as it
-                                           runs (sandbox/rewrite.js); with storage
+                                           runs (sandbox/rewrite.js), and what is told of the page names them under
+                                           root ('/user/game/') if given, else from the page; with storage
                                            ({ key: value }) its localStorage starts with those items, and its changes
                                            go back as { type: 'storage', items }, at most every 0.5 s; with api
                                            (experimental: names of calls the app answers) the page gets them, see
@@ -25,10 +26,11 @@
     { type: 'log', entries }               (sent) the shown page's console output and errors, as { level, text }
                                            ('log', 'info', 'warn', 'error', 'debug'; 'exception' for an error not
                                            caught or a rejection; 'resource' for a file that did not load; 'csp' for
-                                           what the sandbox blocked), file names in place of blob: URLs, at most 500
+                                           what the sandbox blocked), site files named in place of their URLs, at
+                                           most 500
     { type: 'eval', id, code }             run code on the shown page as the body of an async function and answer
                                            { type: 'evalResult', id, result?, error? } (preview_page: a model trying
-                                           its page)
+                                           its page), site files named in its strings and error as in the log
     { type: 'shot', id, code }             picture the shown page's view, scrolled to the top, with the library whose
                                            source is code (modern-screenshot's UMD build), and answer
                                            { type: 'shotResult', id, image? (an ImageBitmap), error? }
@@ -315,13 +317,16 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
           storageTimer ||= setTimeout(sendStorage, 500);
         }
 
-        const showValue = (v) => {
+        /** A value as text; fix(s) changes each string in it */
+        const showValue = (v, fix = (s) => s) => {
           try {
-            return typeof v === 'string' ? v : (JSON.stringify(v) ?? String(v));
+            return typeof v === 'string' ? fix(v) : (JSON.stringify(v, (_, x) => (typeof x === 'string' ? fix(x) : x)) ?? String(v));
           } catch {
             return String(v);
           }
         };
+        // A text the sandbox sends about the shown page, with its site files named (openSite's named; set by render)
+        let named = (text) => text;
         // The console as this page found it: each shown page's console is wrapped anew around these
         const plainConsole = {};
         for (const level of ['log', 'info', 'warn', 'error', 'debug']) plainConsole[level] = console[level];
@@ -334,16 +339,8 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
           let sent = 0;
           let timer = 0;
           const seen = new Set();
-          // A reference to no file of the site resolves against this page's own address: shown as the reference
-          const base = location.href.replace(/[^/]*$/, '');
-          const named = (text) =>
-            String(text)
-              .replace(/blob:null\/[\w-]+/g, (u) => names.get(u) || u)
-              .split(base)
-              .join('')
-              .slice(0, 1000);
           const note = (level, text) => {
-            text = named(text);
+            text = named(String(text)).slice(0, 1000);
             // A file that did not load, or a block, is told once (both copies of the CSP report it; a blocked file errors
             // too); what the page logs is told every time
             if (sent >= 500) return;
@@ -387,7 +384,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             const imported = site?.missingImport(raw);
             if (imported)
               return note('resource', 'Did not load: ' + imported.path + ', imported by ' + imported.by + ' (no such file in the site' + (imported.byPage ? ')' : ': save it at that path, e.g. with fetch_file from the folder of the address ' + imported.by + ' came from)'));
-            const ref = named(raw);
+            const ref = site?.nameOf(raw) ?? named(raw);
             note('resource', 'Did not load: ' + ref + (/^(https?:)?\/\//i.test(ref) ? ' (the sandbox has no network: save it with fetch_file and use a relative path)' : /^(data|blob):/i.test(ref) ? '' : ' (no such file in the site)'));
           };
           addEventListener('pagehide', sendStorage);
@@ -455,16 +452,16 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             const image = await createImageBitmap(canvas);
             port.postMessage({ type: 'shotResult', id: d.id, image }, [image]);
           } catch (err) {
-            port.postMessage({ type: 'shotResult', id: d.id, error: String((err && err.message) || err) });
+            port.postMessage({ type: 'shotResult', id: d.id, error: named(String((err && err.message) || err)) });
           }
         }
 
         async function evalHere(d) {
           try {
             const value = await new Function('return (async () => {\n' + d.code + '\n})()')();
-            port.postMessage({ type: 'evalResult', id: d.id, result: value === undefined ? undefined : showValue(value) });
+            port.postMessage({ type: 'evalResult', id: d.id, result: value === undefined ? undefined : showValue(value, named) });
           } catch (err) {
-            port.postMessage({ type: 'evalResult', id: d.id, error: String((err && err.stack) || err) });
+            port.postMessage({ type: 'evalResult', id: d.id, error: named(String((err && err.stack) || err)) });
           }
         }
 
@@ -491,7 +488,10 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
           noPeers();
           const names = new Map();
           const page = pageToWrite(d.html);
-          const site = d.files && typeof d.files === 'object' && typeof d.path === 'string' ? await openSite(d.path, d.files, names) : null;
+          const site = d.files && typeof d.files === 'object' && typeof d.path === 'string' ? await openSite(d.path, d.files, names, typeof d.root === 'string' ? d.root : undefined) : null;
+          // With no site, a reference resolves against this page's own address: named as the reference
+          const base = location.href.replace(/[^/]*$/, '');
+          named = site ? site.named : (text) => text.split(base).join('');
           const html = site ? site.page(page) : page;
           const kept = d.storage && typeof d.storage === 'object' ? d.storage : null;
           installStorage(makeStorage(kept, kept && keepStorage), makeStorage());

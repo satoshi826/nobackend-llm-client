@@ -4,12 +4,14 @@
 // page's own script (vite.config.ts), so it uses only what that page has (DOMParser, Blob, URL.createObjectURL,
 // FileReader, Response). It must not contain a closing script tag.
 //   pageToWrite(html): the html with its doctype first, then a meta that asks DNS prefetch off.
-//   openSite(path, files, names) (async): path is the page's own project path ('site/index.html'); files maps project
-//   paths (no leading slash, e.g. 'site/css/style.css') to text or a Blob. names (a Map, optional) gets each blob: URL
-//   made, with the path it stands for, so messages about it can name the file. Its page(html) returns the html to
-//   write, serve(window, notLoaded) answers the page's requests for site files as it runs (fetch, XMLHttpRequest,
-//   Worker, FontFace, the media sources and scripts it sets, and the HTML it puts in as text), and missingImport(url)
-//   tells which site file that is not there a module imports at that URL.
+//   openSite(path, files, names, root) (async): path is the page's own project path ('site/index.html'); files maps
+//   project paths (no leading slash, e.g. 'site/css/style.css') to text or a Blob. names (a Map, optional) gets each
+//   blob: URL made, with the path it stands for. root (optional) is what the site's files are named under in what the
+//   sandbox tells of the page ('/user/game/'); without it, they are named from the page ('../css/style.css'). Its
+//   page(html) returns the html to write, serve(window, notLoaded) answers the page's requests for site files as it
+//   runs (fetch, XMLHttpRequest, Worker, FontFace, the media sources and scripts it sets, and the HTML it puts in as
+//   text), missingImport(url) tells which site file that is not there a module imports at that URL, nameOf(ref) names
+//   the site file a reference or URL from the page stands for, and named(text) names those its URLs stand for.
 // A reference resolves from the folder of the file it is in ('/' is the project root), and matches a path whatever its
 // case. Absolute URLs ('https:', 'data:', '//host', '#top') and paths not in files are left as they are, but in imports.
 // - A stylesheet becomes a <style> with its text (the CSP allows no blob: styles). Its url()s resolve from the
@@ -167,7 +169,7 @@ function importMaps(scripts, path) {
  * site files find them as it runs. Its URL is this document's (the sandbox's), so a URL on its origin names a site
  * file the way a relative reference from the page does
  */
-async function openSite(path, files, names = new Map()) {
+async function openSite(path, files, names = new Map(), root) {
   const assets = new Map(); // path → blob: URL of the file as it is
   const modules = new Map(); // path → blob: URL of the rewritten module
   const inProgress = new Set(); // modules and stylesheets being rewritten: a reference back to one is a cycle
@@ -209,6 +211,8 @@ async function openSite(path, files, names = new Map()) {
     return '../'.repeat(from.length - i) + to.slice(i).join('/');
   }
   const siteUrl = (p) => new URL(siteRel(p).split('/').map(encodeURIComponent).join('/'), here).href;
+  /** How what the sandbox tells of the page names a site file: under root ('/user/game/js/a.js'), else from the page */
+  const fileName = (p) => (root === undefined ? siteRel(p) : root + p);
   /** The site path a URL from the page names (whether or not the file exists), or null when it is not on its origin */
   function siteRef(ref) {
     if (!/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(ref.trim())) return at(ref, path);
@@ -259,7 +263,7 @@ async function openSite(path, files, names = new Map()) {
       // in a blob: module fails with an error about its base instead)
       if (p !== null && !has(p)) {
         const url = siteUrl(p);
-        if (!missing.has(url)) missing.set(url, { path: siteRel(p), by: siteRel(from), byPage: from === path });
+        if (!missing.has(url)) missing.set(url, { path: fileName(p), by: fileName(from), byPage: from === path });
         return head + q + url + q;
       }
       const url = p === null ? r : moduleUrl(p);
@@ -583,8 +587,27 @@ async function openSite(path, files, names = new Map()) {
     };
   }
 
-  /** The site file that is not there imported at a URL: its path and its importer's from the page, and whether the importer is the page */
+  /** The site file that is not there imported at a URL: its name and its importer's, and whether the importer is the page */
   const missingImport = (url) => missing.get(url);
 
-  return { page, serve, missingImport };
+  /**
+   * The name of the site file a reference or URL from the page stands for, whether or not it is there (a reference, a
+   * URL on the page's origin, a blob: URL made for a site file), or null
+   */
+  function nameOf(ref) {
+    const p = names.get(ref) ?? siteRef(ref);
+    return p === null ? null : fileName(p);
+  }
+  // URLs in a text that may stand for site files: blob: URLs, and URLs on the page's origin
+  const origin = here.origin.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  const urls = new RegExp(`blob:null/[\\w-]+|${origin}/[^\\s'"\`()<>]*`, 'g');
+  /** A text (a log line, an error's stack) with each URL that stands for a site file named, keeping a line and column after it */
+  const named = (text) =>
+    text.replace(urls, (u) => {
+      const [, url, at] = /^(.+?)((?::\d+){0,2})$/.exec(u);
+      const name = nameOf(url);
+      return name === null ? u : name + at;
+    });
+
+  return { page, serve, missingImport, nameOf, named };
 }

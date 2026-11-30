@@ -3,6 +3,7 @@ import { effect } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
 import { atPath, withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
 import { folderOf, isInside, pathFree, pathKey } from '../../../lib/paths';
+import { userPath } from '../../../lib/model-path';
 import { newId } from '../../../lib/db/repo';
 import { showToast } from '../../../state/ui';
 import { t } from '../messages';
@@ -89,8 +90,8 @@ function parseStorage(text: string): Record<string, string> {
 /**
  * What a page's preview may load by relative path: the files of its site, keyed by their path in it ('/' in the page
  * is the site's top), texts as text and the rest as bytes, and its localStorage. Nothing outside the site, so a page
- * cannot read unrelated files; with `within` (a model trying a page), nothing outside that folder either. Texts stop
- * at PAGE_TEXT_LIMIT
+ * cannot read unrelated files; with `within` (a model trying a page), nothing outside that folder either, and what is
+ * told of the page names its files by the paths a model uses. Texts stop at PAGE_TEXT_LIMIT
  */
 export async function pageOf(page: FileEntry, within?: string): Promise<SandboxPage> {
   const files = await fdb.listFiles();
@@ -118,6 +119,7 @@ export async function pageOf(page: FileEntry, within?: string): Promise<SandboxP
   return {
     path: page.path.slice(site.length),
     files: out,
+    ...(within === undefined ? {} : { root: userPath(site) }),
     storage: {
       // What it saved last, so showing the page again (or over the whole window) starts from its latest data
       items: () => storageItems.get(storageKey) ?? first,

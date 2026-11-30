@@ -482,29 +482,29 @@ export async function revealKey(id: string, pass = ''): Promise<{ ok: true; key:
 }
 
 // ---- Sending with keys attached ----
-/** Whether one path segment fits a pattern segment, where `*` stands for one parameter (without `:`) */
+/**
+ * What a segment of an allowed path is made of: the letters, digits and `-._~:` the API paths and their parameters
+ * (ids, model names) use, and nothing a server might decode again or read apart: no `%` (so no encoded, or doubly
+ * encoded, `.`, `/` or `\`), no `;` (parameters some servers cut off), no `\`
+ */
+const SEGMENT = /^[A-Za-z0-9._~:-]+$/;
+const DOTS = /^\.+$/;
+
+/** Whether one path segment fits a pattern segment, where `*` stands for one parameter (without `:`, not only dots) */
 function segmentFits(pattern: string, seg: string): boolean {
   const [head, tail] = pattern.split('*');
   if (tail === undefined) return seg === pattern;
-  return seg.length > head.length + tail.length && seg.startsWith(head) && seg.endsWith(tail) && !seg.slice(head.length, seg.length - tail.length).includes(':');
+  const param = seg.slice(head.length, seg.length - tail.length);
+  return seg.length > head.length + tail.length && seg.startsWith(head) && seg.endsWith(tail) && !param.includes(':') && !DOTS.test(param);
 }
 
 /**
- * Whether a URL's path is one of these patterns. Segments are compared decoded, so an encoded `/` or `\`, a dot
+ * Whether a URL's path is one of these patterns, segment by segment as it is sent. A segment outside SEGMENT, a dot
  * segment or an empty one (`//`, a trailing `/`) never matches; the query is not part of it
  */
 function pathFits(patterns: string[], pathname: string): boolean {
-  const segs: string[] = [];
-  for (const raw of pathname.slice(1).split('/')) {
-    let seg: string;
-    try {
-      seg = decodeURIComponent(raw);
-    } catch {
-      return false;
-    }
-    if (!seg || seg === '.' || seg === '..' || /[/\\]/.test(seg)) return false;
-    segs.push(seg);
-  }
+  const segs = pathname.slice(1).split('/');
+  if (!segs.every((seg) => SEGMENT.test(seg) && !DOTS.test(seg))) return false;
   return patterns.some((p) => {
     const ps = p.slice(1).split('/');
     return ps.length === segs.length && ps.every((x, i) => segmentFits(x, segs[i]));

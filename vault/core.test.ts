@@ -112,7 +112,19 @@ const USED: Record<string, string[]> = {
 
 // Other APIs on the same hosts: key management above all (an app page taken over must not get a new key)
 const REFUSED: Record<string, string[]> = {
-  openrouter: ['https://openrouter.ai/api/v1/keys', 'https://openrouter.ai/api/v1/keys/abc', 'https://openrouter.ai/api/v1/credits', 'https://openrouter.ai/api/v1/videos//content'],
+  openrouter: [
+    'https://openrouter.ai/api/v1/keys',
+    'https://openrouter.ai/api/v1/keys/abc',
+    'https://openrouter.ai/api/v1/credits',
+    'https://openrouter.ai/api/v1/videos//content',
+    // A parameter a server may decode again, or cut at `;`, into another path
+    'https://openrouter.ai/api/v1/videos/%252e%252e%252fkeys',
+    'https://openrouter.ai/api/v1/videos/%2e%2e%2fkeys',
+    'https://openrouter.ai/api/v1/videos/..;/content',
+    'https://openrouter.ai/api/v1/videos/job;x=1/content',
+    'https://openrouter.ai/api/v1/videos/job%201',
+    'https://openrouter.ai/api/v1/videos/...'
+  ],
   openai: ['https://api.openai.com/v1/organization/admin_api_keys', 'https://api.openai.com/v1/organization/projects/p/api_keys', 'https://api.openai.com/v1/files', 'https://api.openai.com/v1/chat/completions/abc'],
   anthropic: ['https://api.anthropic.com/v1/organizations/api_keys', 'https://api.anthropic.com/v1/organizations/users', 'https://api.anthropic.com/v1/files'],
   gemini: [
@@ -121,7 +133,9 @@ const REFUSED: Record<string, string[]> = {
     'https://generativelanguage.googleapis.com/upload/v1beta/files',
     'https://generativelanguage.googleapis.com/v1beta/models/x:batchGenerateContent',
     'https://generativelanguage.googleapis.com/v1beta/models/x%3AbatchGenerateContent:streamGenerateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/a%2F..%2Fx:generateContent'
+    'https://generativelanguage.googleapis.com/v1beta/models/a%2F..%2Fx:generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/..:generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/%252e%252e%252ffiles:generateContent'
   ],
   venice: [
     'https://api.venice.ai/api/v1/api_keys',
@@ -129,6 +143,7 @@ const REFUSED: Record<string, string[]> = {
     // Tricks that resolve to, or a server may read as, another path
     'https://api.venice.ai/api/v1/image/../api_keys',
     'https://api.venice.ai/api/v1/image/%2e%2e/api_keys',
+    'https://api.venice.ai/api/v1/%63hat/completions',
     'https://api.venice.ai/api/v1/image\\..\\api_keys',
     'https://api.venice.ai/api/v1/image%2Fgenerate',
     'https://api.venice.ai/api/v1/image%5cgenerate',

@@ -2,7 +2,7 @@
 // With a passphrase, the content of conversations, messages, saved prompts and skills is stored encrypted (sealed.ts).
 import { db, type Conversation, type MessageRecord, type SavedPrompt, type ModelRecord, type SettingRecord } from './schema';
 import type { UsageRecord } from '../usage';
-import { currentDataKey, openValue, seal, sealValue, unseal, type SealedTable } from './sealed';
+import { openValue, seal, sealValue, unseal, type SealedTable } from './sealed';
 import type { Sealed } from '../crypto/data';
 import type { DataKey } from '../crypto/data';
 import { DATA_TABLES } from './data-tables';
@@ -89,11 +89,9 @@ export async function putMessage(m: MessageRecord): Promise<void> {
     return;
   }
   const copy = structuredClone(m);
-  // Decrypted text for search is kept only when stored text is encrypted (else search reads the database)
-  if (currentDataKey()) {
-    searchIndex.set(copy.id, searchableOf(copy));
-    searchOrder = null;
-  }
+  // Search keeps the text it reads (a message saved while it reads them is the newer)
+  searchIndex.set(copy.id, searchableOf(copy));
+  searchOrder = null;
   await db().messages.put(await seal('messages', copy));
 }
 
@@ -142,15 +140,7 @@ export async function searchMessages(query: string, signal?: AbortSignal, limit 
     if (hit) hits.set(m.conversationId, hit);
   };
   for (const m of memMessages.values()) consider(searchableOf(m));
-  if (!currentDataKey()) {
-    await db()
-      .messages.orderBy('createdAt')
-      .reverse()
-      .until(() => hits.size >= limit || !!signal?.aborted)
-      .each((m) => consider(searchableOf(m)));
-    return [...hits.values()];
-  }
-  // When encrypted, search the decrypted text kept in memory (decrypted once, the first time)
+  // The text of every message is read (decrypted with a passphrase) the first time, and kept in memory
   searchLoad ??= loadSearchIndex().catch((e) => {
     searchLoad = null;
     throw e;
@@ -164,14 +154,14 @@ export async function searchMessages(query: string, signal?: AbortSignal, limit 
   return [...hits.values()];
 }
 
-/** Decrypted text for search while encrypted (searchable form only). Gone on lock, since the whole page is reloaded */
+/** The text of the stored messages for search (searchable form only). Gone on lock, since the whole page is reloaded */
 const searchIndex = new Map<string, Searchable>();
 /** searchIndex newest first; null after a change, sorted again by the next search */
 let searchOrder: Searchable[] | null = null;
-/** The first decryption of every message, shared by the searches started while it runs */
+/** The first reading of every message, shared by the searches started while it runs */
 let searchLoad: Promise<void> | null = null;
 
-/** Decrypt every stored message for search, a batch at a time, letting the page draw and take input every 30 ms */
+/** Read every stored message for search, a batch at a time, letting the page draw and take input every 30 ms */
 async function loadSearchIndex() {
   const rows = await db().messages.toArray();
   let since = performance.now();

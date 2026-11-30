@@ -61,6 +61,8 @@ export async function importFromFile(file: File, password?: string) {
   } catch (e) {
     throw outOfMemory(e) ? new Error(t('data.importTooLarge')) : e;
   }
+  // Search reads the messages again, the imported ones with them
+  repo.clearSearchCache();
   await loadConversations();
   await loadFeatureData();
   await loadLaterData();

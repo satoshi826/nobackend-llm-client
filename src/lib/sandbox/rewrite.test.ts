@@ -11,6 +11,7 @@ interface Site {
   missingImport(url: string): { path: string; by: string; byPage: boolean } | undefined;
   nameOf(ref: string): string | null;
   named(text: string): string;
+  name: string;
 }
 const { pageToWrite, openSite } = new Function(`${source}\nreturn { pageToWrite, openSite };`)() as {
   pageToWrite: (html: string) => string;
@@ -146,7 +147,7 @@ describe('rewritePage', () => {
     expect(site.missingImport('http://localhost:3000/vendor/three.module.js')).toBeUndefined();
   });
 
-  it('names site files under the root given, else from the page: what is missing, what a module imports, and the URLs in a text', async () => {
+  it('names the page and its site files under the root given, else from the page: what is missing, what a module imports, and the URLs in a text', async () => {
     // The page's URL is this document's (jsdom: http://localhost:3000/), as the sandbox's is; blob: URLs as the browser makes them
     URL.createObjectURL = (b: Blob) => `blob:null/${blobs.push(b)}`;
     const files = { 'game/js/util.js': 'export const x = 1;', 'game/vendor/three.module.js': "export * from './three.core.js';" };
@@ -156,6 +157,7 @@ describe('rewritePage', () => {
     expect(site.missingImport('http://localhost:3000//game/vendor/three.core.js')).toEqual({ path: '/user/x/game/vendor/three.core.js', by: '/user/x/game/vendor/three.module.js', byPage: false });
     expect(site.missingImport('http://localhost:3000//game/levels/gone.js')).toEqual({ path: '/user/x/game/levels/gone.js', by: '/user/x/game/levels/one.html', byPage: true });
     const util = [...names].find(([, p]) => p === 'game/js/util.js')![0];
+    expect(site.name).toBe('/user/x/game/levels/one.html');
     expect(site.nameOf(util)).toBe('/user/x/game/js/util.js');
     expect(site.nameOf('../img/a.png')).toBe('/user/x/game/img/a.png');
     expect(site.nameOf('http://localhost:3000/img/a.png')).toBe('/user/x/game/levels/img/a.png');
@@ -166,6 +168,7 @@ describe('rewritePage', () => {
     expect(site.named(stack)).toBe('Error: boom\n    at boom (/user/x/game/js/util.js:2:9)\n    at load (/user/x/game/levels/data.json:1)\n    at blob:null/99:1:1\n    at https://cdn.example/a.js:3:4');
     // With no root, from the page
     const own = await openSite('game/levels/one.html', files, names);
+    expect(own.name).toBe('one.html');
     expect(own.nameOf(util)).toBe('../js/util.js');
     expect(own.named(`at ${util}:2:9`)).toBe('at ../js/util.js:2:9');
   });

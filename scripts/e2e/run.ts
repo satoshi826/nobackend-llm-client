@@ -129,7 +129,7 @@ const EXPECTED = [
 
 /**
  * Collects what must not happen in any page or frame of the context: console errors, which include every CSP and
- * Trusted Types violation (the sandbox's too), uncaught errors and rejections, and requests (fetches, navigations,
+ * Trusted Types violation (the sandbox's too), uncaught errors and rejections (but those the flow expects), and requests (fetches, navigations,
  * windows, workers' and the Service Worker's requests, web sockets) to an origin not in allowed, or, for the sites a
  * flow serves (reach), from anything but the fetch page (fetchPage). The violation listener adds a plain line naming
  * the directive and the page; the browser runs it before each document's own scripts, out of the CSP's reach (not in
@@ -154,7 +154,9 @@ async function watch(context: BrowserContext, problems: Set<string>, allowed: Se
   context.on('console', (m) => {
     if (m.type() === 'error' && ![...EXPECTED, ...expected].some((x) => m.text().includes(x))) problems.add(`console error${m.location().url ? ` in ${m.location().url}` : ''}: ${m.text()}`);
   });
-  context.on('weberror', (e) => problems.add(`uncaught: ${e.error().message}`));
+  context.on('weberror', (e) => {
+    if (!expected.some((x) => e.error().message.includes(x))) problems.add(`uncaught: ${e.error().message}`);
+  });
   await context.addInitScript(() =>
     document.addEventListener('securitypolicyviolation', (e) => console.error(`CSP violation: ${e.effectiveDirective} blocked ${e.blockedURI || 'inline'} in ${location.href.split(/[?#]/)[0]}`))
   );

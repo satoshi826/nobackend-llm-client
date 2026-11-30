@@ -27,7 +27,7 @@ export interface FlowContext {
 export interface Flow {
   name: string;
   label: string;
-  /** Console errors the flow causes on purpose (parts of their text) */
+  /** Console errors and uncaught errors the flow causes on purpose (parts of their text) */
   expected?: string[];
   /** Sites the flow serves itself (with routes) that the fetch page, and only it, may request */
   reach?: string[];
@@ -363,19 +363,22 @@ const files: Flow = {
 
 const missingFiles: Flow = {
   name: 'missing-files',
-  label: 'a model tries a page with preview_page whose module imports a saved library that imports a file not saved beside it → the result tells that file by its /user path and its importer\'s, and nothing for the module script that failed with it',
-  // The sandbox's CSP refuses the file's URL, and the browser says so
-  expected: ["vendor/three.core.js' violates"],
+  label: 'a model tries a page with preview_page whose module imports a saved library that imports a file not saved beside it, and whose classic script has a syntax error → the result tells that file by its /user path and its importer\'s, and nothing for the module script that failed with it, and the syntax error as it is, with the page\'s /user path, which inline script and the line in it',
+  // The sandbox's CSP refuses the file's URL, and the browser says so; the page's syntax error is the browser's too
+  expected: ["vendor/three.core.js' violates", 'missing ) after argument list'],
   async run({ page, url }) {
     await page.goto(url);
     await addVenice(page);
     await send(page, '欠けたライブラリを試して');
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     const result = page.locator('[data-message-id]').last();
-    await result.getByText('Console and errors (1):').waitFor();
+    await result.getByText('Console and errors (2):').waitFor();
     await settled(page);
-    const line = '[resource] Did not load: /user/missing-library/vendor/three.core.js, imported by /user/missing-library/vendor/three.module.js (no such file in the site: save it at that path, e.g. with fetch_file from the folder of the address /user/missing-library/vendor/three.module.js came from)';
-    if (!(await result.textContent())?.includes(line)) throw new Error(`The page did not log ${line}: ${await result.textContent()}`);
+    const lines = [
+      '[exception] Uncaught SyntaxError: missing ) after argument list (/user/missing-library/index.html, inline script 2, line 2)',
+      '[resource] Did not load: /user/missing-library/vendor/three.core.js, imported by /user/missing-library/vendor/three.module.js (no such file in the site: save it at that path, e.g. with fetch_file from the folder of the address /user/missing-library/vendor/three.module.js came from)'
+    ];
+    for (const line of lines) if (!(await result.textContent())?.includes(line)) throw new Error(`The page did not log ${line}: ${await result.textContent()}`);
   }
 };
 

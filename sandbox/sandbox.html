@@ -335,6 +335,17 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
         // document.open() (which drops every listener of the window and the document) and the page's own scripts.
         // Returns notLoaded(ref), which tells of a file the page asked for and did not get
         function watchPage(names, site) {
+          // An error the page did not catch, and where: its file and line, or for an inline script of the page, which
+          // one among its scripts with no src (known while it runs as the page is written) and the line in it. Chrome
+          // puts "Failed to execute 'write' on 'Document': " before the error of a script that runs as the page is
+          // written: the sandbox's doing, not the page's
+          const exception = (e) => {
+            const message = (e.message || 'Error').replace("Failed to execute 'write' on 'Document': ", '');
+            if (!e.filename) return message;
+            if (e.filename !== location.href) return message + ' (' + e.filename + ', line ' + e.lineno + ')';
+            const n = [...document.querySelectorAll('script:not([src])')].indexOf(document.currentScript) + 1;
+            return message + ' (' + (site ? site.name + ', ' : '') + 'inline script' + (n ? ' ' + n : '') + ', line ' + e.lineno + ')';
+          };
           const pending = [];
           let sent = 0;
           let timer = 0;
@@ -372,7 +383,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
                 // names no file, and one of a site file names one that is there
                 const ref = el.getAttribute('src') || el.getAttribute('href');
                 if (ref && !(el.localName === 'script' && names.has(ref))) notLoaded(ref);
-              } else note('exception', (e.message || 'Error') + (e.filename ? ' (' + (e.filename === location.href ? 'inline script' : e.filename) + ', line ' + e.lineno + ')' : ''));
+              } else note('exception', exception(e));
             },
             true
           );

@@ -11,7 +11,8 @@
 //   page(html) returns the html to write, serve(window, notLoaded) answers the page's requests for site files as it
 //   runs (fetch, XMLHttpRequest, Worker, FontFace, the media sources and scripts it sets, and the HTML it puts in as
 //   text), missingImport(url) tells which site file that is not there a module imports at that URL, nameOf(ref) names
-//   the site file a reference or URL from the page stands for, and named(text) names those its URLs stand for.
+//   the site file a reference or URL from the page stands for, named(text) names those its URLs stand for, and name is
+//   the page's own name.
 // A reference resolves from the folder of the file it is in ('/' is the project root), and matches a path whatever its
 // case. Absolute URLs ('https:', 'data:', '//host', '#top') are left as they are. A path not in files gets its URL on
 // the page's origin, which the CSP blocks, so the page's log names the file by its path (a stylesheet's @import of one
@@ -624,5 +625,5 @@ async function openSite(path, files, names = new Map(), root) {
       return name === null ? u : name + at;
     });
 
-  return { page, serve, missingImport, nameOf, named };
+  return { page, serve, missingImport, nameOf, named, name: fileName(path) };
 }

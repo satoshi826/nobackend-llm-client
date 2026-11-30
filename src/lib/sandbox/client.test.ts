@@ -345,7 +345,7 @@ describe('running a skill\'s script in the sandbox', () => {
       if (m.type === 'stop') s.send({ type: 'scriptResult', id: m.id, stdout: 'until the stop', stopped: 'user' });
     };
     const ctrl = new AbortController();
-    const p = runScript(job, ctrl.signal);
+    const p = runScript(job, { signal: ctrl.signal });
     await vi.waitFor(() => expect(sandboxes[0].got.length).toBe(2));
     ctrl.abort();
     expect(await p).toMatchObject({ stdout: 'until the stop', stopped: 'user' });

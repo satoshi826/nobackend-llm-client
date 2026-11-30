@@ -1457,8 +1457,8 @@ const skillScripts: Flow = {
     await a11y('skill script stopped');
     await shot('skill script stopped');
     await openSettings(page, 'Running code');
-    const allowed = await page.getByRole('combobox', { name: "Let models run skills' scripts" }).inputValue();
-    if (allowed !== 'allow') throw new Error(`The skill script setting is ${allowed}, not allow`);
+    const allowed = await page.getByRole('combobox', { name: 'Let models run JavaScript' }).inputValue();
+    if (allowed !== 'allow') throw new Error(`The JavaScript setting is ${allowed}, not allow`);
     await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
     // An ES module runs too, as Node runs it, in the working folder with the files saved there
     await send(page, 'greeter のモジュールのスクリプトを実行して');
@@ -1473,7 +1473,7 @@ const skillScripts: Flow = {
 
 const skillWrite: Flow = {
   name: 'skill-write',
-  label: "with skill-creator, a model makes a skill by writing /skills/form-filler/SKILL.md and then its scripts/fill.js with write_file → each write is asked, with no Always allow, and the card shows the whole text → the model runs the script with run_skill_script (approved) → what it printed is shown → the skill is in Settings → Skills",
+  label: "with skill-creator, a model makes a skill by writing /skills/form-filler/SKILL.md and then its scripts/fill.js with write_file → each write is asked, with no Always allow, and the card shows the whole text → the model runs the script with run_javascript (approved) → what it printed is shown → the skill is in Settings → Skills",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);

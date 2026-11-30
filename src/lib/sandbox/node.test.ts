@@ -47,6 +47,17 @@ const run = (files: Record<string, string | Uint8Array>, o: { main?: string; arg
     o.onPrint
   );
 
+describe('code given inline, as node -e runs it', () => {
+  it('runs as [eval] in cwd, with its arguments after node, requiring files there; an import or top-level await makes it a module', async () => {
+    const files = { '/work/lib.js': 'module.exports = 2;', '/work/m.mjs': 'export const three = 3;' };
+    const job = (code: string) => ({ code, args: ['x'], cwd: '/work', files, readOnly: [], libraries: {}, libraryNames: [] });
+    const cjs = await nodeScript(job("console.log(__filename, __dirname, process.argv.slice(1), require('./lib') + require('./lib.js'), require('fs').readdirSync('.'))"), host);
+    expect(cjs.stdout).toBe("[eval] . [ 'x' ] 4 [ 'lib.js', 'm.mjs' ]\n");
+    const esm = await nodeScript(job("import { three } from './m.mjs';\nconst n = await Promise.resolve(three);\nconsole.log(n, typeof require)"), host);
+    expect(esm).toMatchObject({ code: 0, stdout: '3 undefined\n' });
+  });
+});
+
 describe('a skill script in the Node-like shim', () => {
   it('gets argv, __dirname, its skill files to read, and writes files that come back', async () => {
     const r = await run(

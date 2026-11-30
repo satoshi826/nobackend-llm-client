@@ -1,5 +1,5 @@
-// Files feature: documents the model writes, files the user attaches, skills' scripts run in the working folder, and
-// the Files tab.
+// Files feature: documents the model writes, files the user attaches, JavaScript run in the working folder
+// (run_javascript, which the sandbox feature offers), and the Files tab.
 // Importing this module registers everything with the core through extension points;
 // the core never imports anything from here.
 import { registerComposerAddon, registerMainView, registerSettingsTab, registerSidebarTab, registerToolView, registerUserMessageExtra } from '../../components/extensions';
@@ -9,9 +9,9 @@ import { FilesPanel } from './components/FilesPanel';
 import { FileToolDetail, UserAttachments } from './components/Message';
 import { pendingAttachments, selectFilesTab, takeAttachments, uploadFiles } from './state';
 import { APPEND_FILE, DELETE_FILE, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, MOVE_FILE, WRITE_FILE } from './tools';
-import { PlannedFileChange } from './components/PlannedChange';
+import { PlannedFileChange, PlannedScriptRun } from './components/PlannedChange';
 import { skillOfPath } from '../../lib/model-path';
-import { RUN_SKILL_SCRIPT, type ScriptDetails } from './script';
+import { RUN_JAVASCRIPT, type ScriptDetails } from './script';
 import { ScriptRun } from './components/ScriptRun';
 import { t } from './messages';
 import { registerMessageMedia, registerMessageTransform } from '../../lib/chat/request';
@@ -21,9 +21,9 @@ import './media';
 /** The file tools that change files: their approval cards show the change planned */
 const CHANGES = new Set([WRITE_FILE, EDIT_FILE, APPEND_FILE, MOVE_FILE, DELETE_FILE]);
 
-export { conversationFile, modelPathOf, openFile, openFiler, provideSkillFolders } from './state';
+export { conversationFile, javascriptTool, modelPathOf, openFile, openFiler, provideSkillFolders } from './state';
 export type { SkillFolders } from './tools';
-export { RUN_SKILL_SCRIPT } from './script';
+export { RUN_JAVASCRIPT } from './script';
 /** Text of a PDF (or other attachable file), for reading pages fetched from the web */
 export { extractText } from './extract';
 
@@ -60,14 +60,19 @@ registerToolView({
   Detail: FileToolDetail
 });
 registerToolView({
-  names: [RUN_SKILL_SCRIPT],
+  names: [RUN_JAVASCRIPT],
   label: () => t('script.label'),
   icon: 'code',
   summary: (p) => {
     const i = (p.input ?? {}) as { path?: string; args?: string[] };
     return i.path ? [i.path, ...(i.args ?? [])].join(' ') : undefined;
   },
-  approvalNote: (p) => t('script.approvalNote', { path: (p.input as { path?: string } | undefined)?.path ?? '' }),
+  editableField: { key: 'code', label: () => t('script.codeField') },
+  approvalNote: (p) => {
+    const path = (p.input as { path?: string } | undefined)?.path;
+    return path ? t('script.approvalNote', { path }) : t('script.approvalNoteCode');
+  },
+  Plan: PlannedScriptRun,
   doneStatus: (p) => {
     const code = (p.uiDetails as ScriptDetails | undefined)?.code;
     return code ? t('script.exit', { code }) : undefined;

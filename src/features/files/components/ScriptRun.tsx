@@ -1,5 +1,6 @@
-// Under a run_skill_script card: what the script printed, and, once it ended having written files, the question which
-// of them to save in the working folder (then what was saved); or that it was stopped before it ended
+// Under a run_javascript card: the code given inline and what it printed, and, once it ended having written files,
+// the question which of them to save in the working folder (then what was saved); or that it was stopped before it
+// ended
 import { useState } from 'preact/hooks';
 import type { ToolPart } from '../../../components/extensions';
 import { Button, Checkbox, Disclosure, Icon } from '../../../components/ui';
@@ -51,10 +52,12 @@ export function ScriptRun({ p, live }: { p: ToolPart; live: boolean }) {
   const q = live ? saveQuestions.value[p.toolCallId] : undefined;
   const d = p.uiDetails as ScriptDetails | undefined;
   const printed = q?.printed ?? d;
+  const code = (p.input as { code?: string } | undefined)?.code;
   return (
     <>
-      {printed && (printed.stdout || printed.stderr) && (
+      {printed && (code || printed.stdout || printed.stderr) && (
         <Disclosure class="border-t border-line px-3 py-2 text-xs" summary={t('script.output')} defaultOpen>
+          {code && <pre class="mt-1 max-h-60 overflow-auto rounded-lg bg-sunken p-2 font-mono whitespace-pre-wrap text-ink">{code}</pre>}
           {printed.stdout && <pre class="mt-1 max-h-60 overflow-auto rounded-lg bg-sunken p-2 font-mono whitespace-pre-wrap text-ink">{printed.stdout}</pre>}
           {printed.stderr && <pre class="mt-1 max-h-60 overflow-auto rounded-lg bg-sunken p-2 font-mono whitespace-pre-wrap text-danger">{printed.stderr}</pre>}
         </Disclosure>

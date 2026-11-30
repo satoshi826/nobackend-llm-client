@@ -69,7 +69,7 @@ npm run dev
 - ツール方式の Web 検索: `検索`、`読んで`（検索のあと）。ページを直接読む: `ページを読んで`
 - 内蔵の検索（Anthropic と Gemini のモック）: `検索` / `天気`。`一時停止` も含めると、Anthropic のモックは検索のあとでターンを一時停止します（`pause_turn`）
 - スキル: `スキル` で一覧の先頭のスキルを読み込む
-- skill-creator を使った会話: `作って` / `直して` で write_file を呼び `/skills/mock-notes/SKILL.md` を書く。`スクリプト付きのスキルを作って` で `/skills/form-filler/SKILL.md` と `scripts/fill.js` を書き、run_skill_script で実行する
+- skill-creator を使った会話: `作って` / `直して` で write_file を呼び `/skills/mock-notes/SKILL.md` を書く。`スクリプト付きのスキルを作って` で `/skills/form-filler/SKILL.md` と `scripts/fill.js` を書き、run_javascript で実行する
 - ファイル: `レポートにまとめて` で write_file を呼ぶ。会話にファイルがあれば、`追記して` / `結論を直して` / `全部読んで` で append_file / edit_file / read_file を呼ぶ
 - サンドボックス: `実行できる例` で実行できる JS と HTML のコードブロックを返し、`計算して` で run_javascript を呼び、`ページを作って` で HTML ページとそれが読み込むスクリプトを作り、`ゲームを作って` でアニメーションのフレームを数えるページを書いて preview_page で試す。Mock Anonymized Frontier（画像を見られる）では `ページの見た目を確かめて` でページをスクリーンショット付きで試し、届いた画像の大きさを答える
 

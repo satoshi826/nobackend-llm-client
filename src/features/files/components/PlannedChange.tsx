@@ -1,11 +1,13 @@
 // On a file tool's approval card, what the call will change (the tool's plan): a text file's lines added and removed
-// (a SKILL.md's fields above its instructions'), a file deleted, or a file moved or copied
+// (a SKILL.md's fields above its instructions'), a file deleted, or a file moved or copied; and the file
+// run_javascript runs
 import type { ComponentChildren } from 'preact';
 import { Diff, FieldChange } from '../../../components/Diff';
 import { FileRow } from '../../../components/FileRow';
 import { textBytes } from '../../../lib/db/schema';
 import type { SkillDraft } from '../../../lib/skills/skill';
 import type { PlannedChange } from '../tools';
+import type { PlannedScript } from '../script';
 import { t } from '../messages';
 
 const Files = ({ children }: { children: ComponentChildren }) => <ul class="divide-y divide-line rounded-xl border border-line bg-glass">{children}</ul>;
@@ -50,5 +52,15 @@ export function PlannedFileChange({ plan }: { plan: unknown }) {
       {s && <SkillFields before={s.before} after={s.after} />}
       <Diff before={s ? (s.before?.body ?? '') : (c.before ?? '')} after={s ? s.after.body : c.after} />
     </div>
+  );
+}
+
+/** On run_javascript's approval card, for a file run by its path: the file, its text one press away */
+export function PlannedScriptRun({ plan }: { plan: unknown }) {
+  const s = plan as PlannedScript;
+  return (
+    <Files>
+      <FileRow path={s.path} bytes={s.bytes} text={s.text} />
+    </Files>
   );
 }

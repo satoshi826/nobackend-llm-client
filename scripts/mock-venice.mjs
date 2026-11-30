@@ -840,15 +840,15 @@ const server = http.createServer(async (req, res) => {
       return finishText(`見えた画像: ${seen} 枚`);
     }
     // "スクリプト付きのスキルを作って": write_file makes the skill form-filler by its SKILL.md, then its scripts/fill.js,
-    // run_skill_script tries it, and the answer quotes the result
+    // run_javascript tries it, and the answer quotes the result
     if (offered('write_file') && userText.includes('スクリプト付きのスキルを作って')) {
       const turn = msgs.slice(ownIndex + 1);
       const wrote = (path) => turn.some((m) => m.tool_calls?.some((c) => c.function?.name === 'write_file' && JSON.parse(c.function.arguments).path === path));
-      const ran = turn.some((m) => m.tool_calls?.some((c) => c.function?.name === 'run_skill_script'));
+      const ran = turn.some((m) => m.tool_calls?.some((c) => c.function?.name === 'run_javascript'));
       if (!wrote('/skills/form-filler/SKILL.md'))
         return finishTools('write_file', { path: '/skills/form-filler/SKILL.md', content: '---\nname: form-filler\ndescription: Fills a form. Use it when asked to fill one.\n---\n\n# Steps\n1. Run scripts/fill.js with the name.\n' });
       if (!wrote('/skills/form-filler/scripts/fill.js')) return finishTools('write_file', { path: '/skills/form-filler/scripts/fill.js', content: "console.log('Filled the form for ' + process.argv[2]);\n" });
-      if (!ran && offered('run_skill_script')) return finishTools('run_skill_script', { path: '/skills/form-filler/scripts/fill.js', args: ['Ada'] });
+      if (!ran && offered('run_javascript')) return finishTools('run_javascript', { path: '/skills/form-filler/scripts/fill.js', args: ['Ada'] });
     }
     // In a conversation using skill-creator (picked, or loaded: its body is in a message), "作って" creates the skill
     // mock-notes by its SKILL.md and "直して" writes it again with more steps
@@ -924,7 +924,7 @@ const server = http.createServer(async (req, res) => {
     // the count in localStorage and logs), then the HTML that loads it by a relative path
     if (offered('run_javascript') && lastMsg?.role === 'user' && userText.includes('計算して')) {
       await send({ content: '計算します。' });
-      return finishTools('run_javascript', { code: "const xs = [3, 1, 4, 1, 5, 9, 2, 6];\nconst sum = xs.reduce((a, b) => a + b, 0);\nconsole.log('sum', sum);\nreturn { mean: sum / xs.length, max: Math.max(...xs) };" });
+      return finishTools('run_javascript', { code: "const xs = [3, 1, 4, 1, 5, 9, 2, 6];\nconst sum = xs.reduce((a, b) => a + b, 0);\nconsole.log('sum', sum, 'mean', sum / xs.length, 'max', Math.max(...xs));" });
     }
     if (offered('write_file') && lastMsg?.role === 'user' && userText.includes('ページを作って')) {
       await send({ content: 'ページを作ります。' });
@@ -997,21 +997,21 @@ const server = http.createServer(async (req, res) => {
       return finishText(ans, { prompt_tokens: 400, completion_tokens: ans.length }, COST);
     }
     // A skill's script: "<skill> のスクリプトを実行して" loads the skill named, then (its tools offered once it is loaded)
-    // runs its scripts/hello.js (scripts/loop.js for "止まらない", scripts/hello.mjs for "モジュール") with run_skill_script,
+    // runs its scripts/hello.js (scripts/loop.js for "止まらない", scripts/hello.mjs for "モジュール") with run_javascript,
     // and the answer quotes the result
     if (offered('load_skill') && lastMsg?.role === 'user' && userText.includes('スクリプトを実行して')) {
       const names = body.tools.find((t) => t.function?.name === 'load_skill').function.parameters?.properties?.name?.enum ?? [];
       await send({ content: 'スキルを読み込みます。' });
       return finishTools('load_skill', { name: names.find((n) => userText.includes(n)) ?? names.at(-1) });
     }
-    if (offered('run_skill_script') && lastMsg?.role === 'tool' && lastCallName === 'load_skill' && userText.includes('スクリプトを実行して')) {
+    if (offered('run_javascript') && lastMsg?.role === 'tool' && lastCallName === 'load_skill' && userText.includes('スクリプトを実行して')) {
       const loadCall = msgs.findLast((m) => m.tool_calls?.some((c) => c.function?.name === 'load_skill')).tool_calls.find((c) => c.function?.name === 'load_skill');
       const skill = JSON.parse(loadCall.function.arguments).name;
       await send({ content: 'スクリプトを実行します。' });
       const script = userText.includes('止まらない') ? 'scripts/loop.js' : userText.includes('モジュール') ? 'scripts/hello.mjs' : 'scripts/hello.js';
-      return finishTools('run_skill_script', { path: `/skills/${skill}/${script}`, args: ['world'] });
+      return finishTools('run_javascript', { path: `/skills/${skill}/${script}`, args: ['world'] });
     }
-    if (lastMsg?.role === 'tool' && lastCallName === 'run_skill_script') {
+    if (lastMsg?.role === 'tool' && lastCallName === 'run_javascript') {
       const ans = `スクリプトの結果:\n\n\`\`\`\n${String(lastMsg.content ?? '')}\n\`\`\``;
       return finishText(ans, { prompt_tokens: 300, completion_tokens: ans.length }, COST);
     }

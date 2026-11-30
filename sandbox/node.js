@@ -1,11 +1,13 @@
-// Runs a skill's script as Node would run it, as far as a browser worker can: CommonJS and ES modules, process, console
-// and fs/path/util/url/module over files held in memory. The build puts this file into the sandbox page's script
-// (vite.config.ts); the page gives its source to a worker of its own for each run, so it must keep to one function and
-// use only what a worker has. It must not contain a closing script tag. It changes no global but the one ES modules
-// reach it by (Symbol.for('nodeScript')): what a script sees as process, console and the timers are given to each
-// CommonJS module, as Node gives require and module, and declared on the first line of each ES module.
-//   nodeScript(job, host, onPrint): job is { main, args, cwd, files, readOnly, libraries, libraryNames }:
-//     main: the script's absolute path ('/skills/x/scripts/fill.js'); args: its arguments (strings); cwd: the directory
+// Runs JavaScript as Node would run it, as far as a browser worker can: CommonJS and ES modules, process, console and
+// fs/path/util/url/module over files held in memory. The build puts this file into the sandbox page's script
+// (vite.config.ts); the page gives its source to a worker of its own for each run (or runs it on itself, for code that
+// needs the DOM), so it must keep to one function and use only what a worker has. It must not contain a closing script
+// tag. It changes no global but the one ES modules reach it by (Symbol.for('nodeScript')): what a script sees as
+// process, console and the timers are given to each CommonJS module, as Node gives require and module, and declared on
+// the first line of each ES module.
+//   nodeScript(job, host, onPrint): job is { main or code, args, cwd, files, readOnly, libraries, libraryNames }:
+//     main: the script's absolute path ('/skills/x/scripts/fill.js'), or code: the code itself, run as `node -e` runs
+//     it (named [eval]); args: its arguments (strings); cwd: the directory
 //     relative paths start from; files: { absolute path: text or Uint8Array }, the files it starts with; readOnly:
 //     directories nothing may be written in ('/skills'); libraries: { name: source of a CommonJS module } that require
 //     gives by name; libraryNames: every library the app could have given (to tell one not loaded from an unknown one).
@@ -24,6 +26,9 @@ function nodeScript(job, host, onPrint) {
   const dec = new TextDecoder();
   const plainTimeout = setTimeout;
   let cwd = job.cwd;
+  /** Code given inline, as `node -e` names it: a module of no file (require and import start in cwd) */
+  const EVAL = '[eval]';
+  const main = typeof job.code === 'string' ? EVAL : job.main;
 
   // ---- path (POSIX) ----
   const join2 = (parts, abs) => {
@@ -363,7 +368,7 @@ function nodeScript(job, host, onPrint) {
     return process;
   };
   const process = {
-    argv: ['node', job.main, ...job.args],
+    argv: main === EVAL ? ['node', ...job.args] : ['node', main, ...job.args],
     argv0: 'node',
     execArgv: [],
     execPath: '/usr/local/bin/node',
@@ -555,11 +560,13 @@ function nodeScript(job, host, onPrint) {
     const JSON_ATTRIBUTES = /(['"])([^'"\n]+)\1(\s*(?:with|assert)\s*\{[^}]*\}|\s*,\s*\{\s*(?:with|assert)\s*:\s*\{[^}]*\}\s*\})/g;
     const inProgress = new Set(); // modules being rewritten: an import back to one is a cycle, left as it is
     function textOf(file) {
+      if (file === EVAL) return job.code;
       const raw = files.get(file);
       return typeof raw === 'string' ? raw : dec.decode(raw);
     }
     /** 'module' or 'commonjs' when the name or the nearest package.json tells, else null */
     function typeByName(file) {
+      if (file === EVAL) return null;
       if (file.endsWith('.mjs')) return 'module';
       if (!file.endsWith('.js')) return 'commonjs';
       for (let d = path.dirname(file); ; d = path.dirname(d)) {
@@ -665,8 +672,8 @@ function nodeScript(job, host, onPrint) {
     };
     try {
       // A module ends its loading once its top-level await has: then the run waits for its timers
-      if (isModule(job.main)) return void host.load(moduleUrl(job.main)).then(() => plainTimeout(idle, 0), crash);
-      load(job.main);
+      if (isModule(main)) return void host.load(moduleUrl(main)).then(() => plainTimeout(idle, 0), crash);
+      load(main);
     } catch (e) {
       return crash(e);
     }

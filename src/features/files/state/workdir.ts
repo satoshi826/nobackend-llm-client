@@ -1,6 +1,6 @@
 // The working folder: the one folder a conversation's model reads and writes, its file tools (which also reach the
 // skills' folders, as the skills feature gives them, and the conversation's other files at /attachments/) and
-// run_skill_script, and loading the data
+// run_javascript, and loading the data
 import { effect } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
 import { moveIntoWorkDirs, renumberTakenPaths } from '../../../lib/db/paths';
@@ -9,12 +9,12 @@ import { attachmentNamesOf, attachmentsOf, modelPathOf } from './attachments';
 import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, folderNameFor, freeFolder, freePath, isInside, isTextMime, textMimeFromName, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord } from '../../../lib/db/schema';
-import { conversations, currentConv, updateConversation } from '../../../state/conversations';
+import { conversations, currentConv, updateConversation, writingOf } from '../../../state/conversations';
 import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings, pickLegacy } from '../../../state/feature-settings';
 import { registerToolProvider } from '../../../state/tool-registry';
 import { filesNote, makeFileTools, MAX_MATCHES, NO_FOLDER_NOTE, type Match, type SkillFolders } from '../tools';
-import { makeRunSkillScriptTool } from '../script';
+import { makeRunJavaScriptTool } from '../script';
 import { askToSave } from './saving';
 import { resolveModelPath, skillPath, userPath } from '../../../lib/model-path';
 import { loadedSkills } from '../../../lib/skills/skill';
@@ -120,7 +120,7 @@ function writeBytesInWorkDir(conv: Conversation, path: string, data: Blob, mime:
 }
 
 /**
- * Files run_skill_script made, saved in the conversation's working folder as write_file saves a text (the user agreed;
+ * Files run_javascript made, saved in the conversation's working folder as write_file saves a text (the user agreed;
  * `folder` names the folder when this makes it): a text, or bytes of a type. For each, whether it replaced a file, or
  * why it was not saved (a file of the other kind or another type, or a folder, at its path)
  */
@@ -193,7 +193,7 @@ return out;`;
 }
 
 /**
- * The skills' folders file tools and run_skill_script reach, given by the skills feature (provideSkillFolders): until
+ * The skills' folders file tools and run_javascript reach, given by the skills feature (provideSkillFolders): until
  * it does, none. Given, not imported: importing the skills feature here would register it before this one
  */
 let skillFolders: SkillFolders = {
@@ -289,31 +289,30 @@ function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, 
 }
 
 /**
- * run_skill_script, once a skill with files is loaded (in this answer too), whatever the file tools' setting says: it
- * runs any skill's script, in the working folder
+ * run_javascript for a reply, for the sandbox feature to offer: it runs in the working folder as it is when it runs,
+ * with the skills and the conversation's other files (this answer's too)
  */
-function scriptTools({ conv }: ToolProviderContext, messages: MessageRecord[]): Tool[] {
-  const loaded = loadedSkills(messages);
-  // A skill's folder lists its SKILL.md first: one with more has files
-  if (!skillFolders.list().some((s) => loaded.has(s.name) && skillFolders.files(s.name).length > 1)) return [];
+export function javascriptTool({ conv, history, messageId }: ToolProviderContext): Tool {
   const dir = () => workDirOf(conv.id);
-  return [
-    makeRunSkillScriptTool({
-      workDir: dir,
-      list: async () => (dir() ? listInWorkDir(dir()) : []),
-      async read(path) {
-        const f = atPath(dir() + path);
-        const data = f && (f.kind === 'text' ? await fdb.readText(f.id) : await fdb.readBytes(f.id));
-        return data ?? undefined;
-      },
-      skills: skillFolders,
-      libraries: librariesFor,
-      libraryNames: libraryNames(),
-      run: runScript,
-      ask: askToSave,
-      save: (files, folder) => saveInWorkDir(conv, files, folder)
-    })
-  ];
+  return makeRunJavaScriptTool({
+    workDir: dir,
+    list: async () => (dir() ? listInWorkDir(dir()) : []),
+    async read(path) {
+      const f = atPath(dir() + path);
+      return f && dataOf(f);
+    },
+    attachments() {
+      const turn = writingOf(messageId)?.value;
+      return attachmentsOf(conv.id, turn ? [...history, turn] : history);
+    },
+    data: dataOf,
+    skills: skillFolders,
+    libraries: librariesFor,
+    libraryNames: libraryNames(),
+    run: (job, o) => runScript(job, o),
+    ask: askToSave,
+    save: (files, folder) => saveInWorkDir(conv, files, folder)
+  });
 }
 
 /** Files of the working folder listed in the system prompt at most (the rest are found with list_files) */
@@ -329,7 +328,7 @@ registerToolProvider({
   // Until the working folder exists only list_files, write_file, fetch_file, and read_file and move_file once the chat
   // has files outside it (in this answer too); once a file made it, or a skill is loaded (in this answer too), all
   tools: (ctx) => offered(ctx),
-  dynamicTools: (ctx, turn) => [...offered(ctx, turn), ...scriptTools(ctx, [...ctx.history, turn])],
+  dynamicTools: (ctx, turn) => offered(ctx, turn),
   systemNote({ conv }) {
     const dir = workDirOf(conv.id);
     if (!fileSettings.value.value.fileTools) return undefined;

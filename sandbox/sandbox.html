@@ -37,10 +37,13 @@
                                            (stopped after timeoutMs), or with dom on this page itself, where DOMParser
                                            exists (the app removes the frame if it does not answer in time); files is
                                            { name: text } for the code to read as \`files\`
-    { type: 'script', id, job, timeoutMs } run a skill's script as Node would (sandbox/node.js, job as nodeScript
-                                           takes it) in a worker of its own, stopped after timeoutMs, and answer
-                                           { type: 'scriptResult', id, code, stdout, stderr, stdoutChars, stderrChars,
-                                           written } or { type: 'scriptResult', id, stdout, stderr, error }
+    { type: 'script', id, job, dom?, timeoutMs }
+                                           run JavaScript as Node would (sandbox/node.js, job as nodeScript takes it)
+                                           in a worker of its own, stopped after timeoutMs, or with dom on this page
+                                           itself, where document and DOMParser exist (the app removes the frame if it
+                                           does not answer in time), and answer { type: 'scriptResult', id, code,
+                                           stdout, stderr, stdoutChars, stderrChars, written } or { type:
+                                           'scriptResult', id, stdout, stderr, error }
     { type: 'stop', id }                   stop the run or script with that id at once
                                            A worker's run stopped (after timeoutMs, or by stop) is answered with what it
                                            printed until then (logs, or stdout and stderr) and stopped: 'time' or 'user'
@@ -124,6 +127,18 @@ const host = {
   load: (url) => import(url)
 };
 onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text) => postMessage({ printed: { kind, text } })));`;
+        // On this page (dom): a CommonJS module runs by indirect eval, named for its stack frames as importScripts names
+        // it in a worker; an ES module is a blob: URL imported here
+        let evalNames = 0;
+        const pageHost = {
+          compile(code) {
+            const name = 'nodescript-' + ++evalNames;
+            (0, eval)(code + '\n//# sourceURL=' + name);
+            return name;
+          },
+          module: (code) => URL.createObjectURL(new Blob([code], { type: 'text/javascript' })),
+          load: (url) => import(url)
+        };
         let port = null;
 
         // ---- experimental: the shown page's api (only when the app gives one: a page the user shows, in a build
@@ -268,6 +283,10 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
         async function runHere(d) {
           noPeers();
           port.postMessage({ ...(await runCode(d.code, d.files)), type: 'result', id: d.id });
+        }
+        async function scriptHere(d) {
+          noPeers();
+          port.postMessage({ ...(await nodeScript(d.job, pageHost)), type: 'scriptResult', id: d.id });
         }
 
         // A peer connection could carry data out past the CSP in browsers that do not enforce its webrtc directive
@@ -450,7 +469,10 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             const files = d.files && typeof d.files === 'object' ? d.files : {};
             if (d.dom) void runHere({ id: d.id, code: d.code, files });
             else run({ id: d.id, code: d.code, files, timeoutMs: d.timeoutMs });
-          } else if (d.type === 'script' && d.job && typeof d.job === 'object') inWorker(NODE_WORKER, d, d.job, 'scriptResult', outputSoFar());
+          } else if (d.type === 'script' && d.job && typeof d.job === 'object') {
+            if (d.dom) void scriptHere(d);
+            else inWorker(NODE_WORKER, d, d.job, 'scriptResult', outputSoFar());
+          }
           else if (d.type === 'stop') running.get(d.id)?.();
           else if (d.type === 'eval' && typeof d.code === 'string') void evalHere(d);
           else if (d.type === 'shot' && typeof d.code === 'string') void shotHere(d);

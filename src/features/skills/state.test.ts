@@ -76,16 +76,14 @@ describe('skills brought in, and their files for the tools', () => {
     expect((await skillFileList(s.id)).map((f) => f.path)).toEqual(['a.md']);
   });
 
-  it('offers run_skill_script once a skill with files is loaded in the conversation', async () => {
+  it('offers the file tools without a working folder once a skill is loaded in the conversation', async () => {
     await saveImported(await pkgOf({ 'SKILL.md': md('Steps.'), 'a.js': 'a()' }));
-    await saveSkill({ name: 'plain', description: 'Plain.', body: 'Plain steps.', modelInvocable: true });
-    const names = (turn: MessageRecord, history: MessageRecord[] = []) => contributedDynamicTools({ ...ctx, history }, turn).map((x) => x.name).filter((x) => x.includes('skill'));
-    expect(names(msg({ role: 'assistant' }))).toEqual([]);
-    expect(names(call('load_skill', { name: 'plain' }))).toEqual([]);
-    expect(names(call('load_skill', { name: 'forms' }))).toEqual(['run_skill_script']);
+    const reads = (turn: MessageRecord, history: MessageRecord[] = []) => contributedDynamicTools({ ...ctx, history }, turn).some((x) => x.name === 'read_file');
+    expect(reads(msg({ role: 'assistant' }))).toBe(false);
+    expect(reads(call('load_skill', { name: 'forms' }))).toBe(true);
     // Its SKILL.md read with read_file, or picked in the input box of an earlier message
-    expect(names(call('read_file', { path: '/skills/forms/SKILL.md' }))).toEqual(['run_skill_script']);
-    expect(names(msg({ role: 'assistant' }), [msg({ skills: [{ name: 'forms', body: 'Steps.' }] })])).toEqual(['run_skill_script']);
+    expect(reads(call('read_file', { path: '/skills/forms/SKILL.md' }))).toBe(true);
+    expect(reads(msg({ role: 'assistant' }), [msg({ skills: [{ name: 'forms', body: 'Steps.' }] })])).toBe(true);
   });
 });
 

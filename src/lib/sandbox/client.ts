@@ -509,11 +509,11 @@ export function runText(r: RunResult): string {
   return [...r.logs, ...(r.result !== undefined ? [`→ ${r.result}`] : []), ...(r.error ? [`Error: ${r.error}`] : [])].join('\n');
 }
 
-// ---- a skill's script, run as Node would run it (sandbox/node.js) ----
+// ---- JavaScript run as Node would run it (sandbox/node.js) ----
 /** What a script runs with: paths are absolute; the files are in memory only, for this run */
-export interface ScriptJob {
-  /** The script's path ('/skills/x/scripts/fill.js') */
-  main: string;
+export type ScriptJob = ScriptRun & ({ /** The script's path ('/skills/x/scripts/fill.js') */ main: string } | { /** The code itself, run as `node -e` runs it */ code: string });
+
+interface ScriptRun {
   args: string[];
   /** Where relative paths start */
   cwd: string;
@@ -560,7 +560,11 @@ function cleanScriptResult(d: Record<string, unknown>): ScriptResult {
   return { code: num('code', 1), ...printed, written };
 }
 
-/** Run a script in a sandbox worker of its own: no requests, no access to the app, stopped after RUN_TIMEOUT_MS */
-export function runScript(job: ScriptJob, signal?: AbortSignal): Promise<ScriptResult> {
-  return sandboxJob({ type: 'script', job }, { signal }, cleanScriptResult);
+/**
+ * Run a script in a sandbox worker of its own, or on the sandbox page itself with dom (document and DOMParser; stopped
+ * by removing the frame, and then what it printed is lost): no requests, no access to the app, stopped after
+ * RUN_TIMEOUT_MS
+ */
+export function runScript(job: ScriptJob, { dom = false, signal }: { dom?: boolean; signal?: AbortSignal } = {}): Promise<ScriptResult> {
+  return sandboxJob({ type: 'script', job, dom }, { dom, signal }, cleanScriptResult);
 }

@@ -2,7 +2,7 @@
 import { signal } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
 import { withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
-import { cleanFileName, fileMime, freePath, isTextMime } from '../../../lib/paths';
+import { cleanFileName, fileMime, fitPath, freePath, isTextMime } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Attachment, Conversation, Origin } from '../../../lib/db/schema';
 import { currentConv, showChat, updateConversation } from '../../../state/conversations';
@@ -58,7 +58,7 @@ export async function importFile(file: File, id: string, into: Into): Promise<Fi
     const whole = await file.text();
     const text = whole.slice(0, fdb.MAX_FILE_CHARS);
     const rec = await withTakenPaths(async (space) => {
-      const path = freePath(cleanFileName((into.folder ?? '') + file.name, 'txt'), space);
+      const path = freePath(fitPath(cleanFileName((into.folder ?? '') + file.name, 'txt')), space);
       return fdb.createFile(fdb.newFile({ id, path, mime, text, by: 'upload', ...base }), text, into.temporary);
     });
     if (text.length < whole.length) showToast(t('import.truncated', { name: file.name, n: formatNumber(fdb.MAX_FILE_CHARS) }), 'error');

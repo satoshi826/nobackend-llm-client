@@ -10,7 +10,7 @@ import type { DataKey } from '../crypto/data';
 import type { DataTable } from './data-tables';
 import { filesChanged } from './changes';
 import { allFiles, catalogFile, dropFile, ensureCatalog, isTemporary, putFile as catalogPut, recordOf, resetCatalog, withTakenPaths, type FileEntry, type TextEntry } from './catalog';
-import { baseName, cleanFileName, extOfMime, freePath, isTextMime, textMimeFromName, timeName } from '../paths';
+import { baseName, cleanFileName, extOfMime, fitPath, freePath, isTextMime, pathFits, textMimeFromName, timeName } from '../paths';
 import { forgetContents, holdContents, readContent, readCurrentTexts, removeContents, resealContents, writeContents, type Contents } from './contents';
 
 /** Upper bound for one file's text */
@@ -98,7 +98,7 @@ export interface NewBytes {
 
 /**
  * Save a new file of bytes at a free path (a taken name gets a number). An image gets a thumbnail; poster: a frame to
- * make a video's from
+ * make a video's from. Throws when the path is too deep or too long
  */
 export async function storeBytes(meta: NewBytes, blob: Blob, temporary: boolean, poster?: Blob): Promise<FileEntry> {
   const now = Date.now();
@@ -109,7 +109,7 @@ export async function storeBytes(meta: NewBytes, blob: Blob, temporary: boolean,
     const want = (meta.folder ?? '') + (meta.name ?? timeName(now, ext));
     const f: FileRecord = {
       id: meta.id,
-      path: freePath(cleanFileName(want, ext), space),
+      path: freePath(fitPath(cleanFileName(want, ext)), space),
       mime: meta.mime,
       origin: meta.origin,
       ...(meta.conversationId ? { conversationId: meta.conversationId } : {}),
@@ -303,7 +303,7 @@ async function exportFiles(binary: boolean): Promise<ExportedFile[]> {
 
 const MIME = /^[\w.+-]{1,60}\/[\w.+-]{1,60}$/;
 
-/** Keep only well-formed files: a text file with texts, any other with bytes (a zip entry the backup has) */
+/** Keep only well-formed files: a path that fits, and a text file with texts, any other with bytes (a zip entry the backup has) */
 export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): ExportedFile[] {
   if (!Array.isArray(raw)) return [];
   const isStr = (x: unknown): x is string => typeof x === 'string';
@@ -325,6 +325,7 @@ export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): Ex
     if (!current) continue;
     const previous = version(f.previous);
     const path = cleanFileName(f.path, text ? 'md' : extOfMime(f.mime));
+    if (!pathFits(path)) continue;
     const o = f.origin;
     const origin: Origin = o?.kind === 'web' && isStr(o.url) && o.url.startsWith('https://') ? { kind: 'web', url: o.url.slice(0, 2000) } : o?.kind === 'upload' ? { kind: 'upload' } : { kind: 'made' };
     out.push({

@@ -1,17 +1,13 @@
 // A skill's files: what a skill keeps beside its SKILL.md (scripts/fill.js, reference/forms.md, assets/logo.png), at
 // paths inside the skill's folder. Pure functions: cleaning a path, the limits, and whether a file is text.
 import { formatBytes, formatNumber, TranslatedError } from '../i18n';
-import { baseName, folderOf, pathKey } from '../paths';
+import { baseName, folderOf, MAX_FOLDERS, MAX_PATH, pathKey } from '../paths';
 import { t } from './messages';
 
 /** One file's size, all of a skill's files together, and how many files one skill keeps */
 export const MAX_SKILL_FILE_BYTES = 5 * 1024 ** 2;
 export const MAX_SKILL_BYTES = 20 * 1024 ** 2;
 export const MAX_SKILL_FILES = 200;
-/** Folders a path may hold, and the length of a whole path (as for working folders: lib/paths.ts) */
-const MAX_FOLDERS = 7;
-const MAX_PATH = 200;
-
 /** A skill's body, at the top of its folder: never one of its files */
 export const SKILL_MD = 'SKILL.md';
 

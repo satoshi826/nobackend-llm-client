@@ -114,6 +114,24 @@ describe('working folder', () => {
     expect(await readText(f.id)).toBe('var THREE = {};\n');
   });
 
+  it('never saves outside a deep folder the user gave: a path too long is refused, asking for a shorter name', async () => {
+    const dir = `${'a'.repeat(60)}/${'b'.repeat(60)}/${'c'.repeat(40)}/`;
+    const c = conv('cd', { workDir: dir });
+    await putConversation(c);
+    conversations.value = [c];
+    const name = `${'n'.repeat(60)}.txt`;
+    const fetched = toolsFor(c).run('fetch_file', { url: `https://files.example/${name}` });
+    await until(() => fetchRequest.value);
+    fetchRequest.value!.done({ name, mime: 'text/plain', data: new TextEncoder().encode('hi').buffer as ArrayBuffer, url: `https://files.example/${name}`, via: 'direct' });
+    await expect(fetched).rejects.toThrow(`/user/${dir}${name}`);
+    // A script's file there is refused on its own, the others saved
+    expect(await saveInWorkDir(c, [{ path: name, text: 'x' }, { path: 'ok.txt', text: 'y' }])).toEqual([
+      { path: name, error: expect.stringContaining('Use a shorter name') },
+      { path: 'ok.txt', replaced: false }
+    ]);
+    expect((await listFiles()).map((f) => f.path)).toEqual([`${dir}ok.txt`]);
+  });
+
   it('is not made by a first save that fails (storage full): a fetched file or a written one', async () => {
     const c = conv('cq');
     await putConversation(c);

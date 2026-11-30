@@ -6,7 +6,7 @@ import * as fdb from '../../../lib/db/files';
 import { moveIntoWorkDirs, renumberTakenPaths } from '../../../lib/db/paths';
 import { atPath, catalogFile, ensureCatalog, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
 import { attachmentNamesOf, attachmentsOf, modelPathOf } from './attachments';
-import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, freeFolder, freePath, isInside, isTextMime, textMimeFromName, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
+import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, textMimeFromName, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord } from '../../../lib/db/schema';
 import { conversations, currentConv, updateConversation, writingOf } from '../../../state/conversations';
@@ -51,7 +51,7 @@ async function saveFetched(r: Fetched, conv: Conversation, to?: { path: string; 
   const text = whole?.slice(0, fdb.MAX_FILE_CHARS);
   const base = { id: newId(), mime, origin: { kind: 'web' as const, url: r.url }, conversationId: conv.id };
   const file = await inWorkDir(conv.id, to?.makes ?? '', async (dir, space) => {
-    const path = freePath(cleanFileName(dir + name, text === undefined ? extOfMime(mime) : 'txt'), space);
+    const path = freePath(fitPath(cleanFileName(dir + name, text === undefined ? extOfMime(mime) : 'txt'), userPath), space);
     if (text !== undefined) return fdb.createFile(fdb.newFile({ ...base, path, text, by: 'upload' }), text, !!conv.temporary);
     const now = Date.now();
     return fdb.createBytes({ ...base, path, createdAt: now, updatedAt: now, bytes: data.size, current: { at: now, by: 'upload' } }, data, !!conv.temporary);
@@ -92,7 +92,7 @@ function inWorkDir<T>(convId: string, name: string, write: (dir: string, space: 
  */
 function writeInWorkDir(conv: Conversation, path: string, text: string, folder = ''): Promise<{ file: TextEntry; replaced: boolean; unchanged?: boolean }> {
   return inWorkDir(conv.id, folder, async (d, space) => {
-    const full = d + path;
+    const full = fitPath(d + path, userPath);
     const at = atPath(full);
     if (at?.kind === 'text' && (await fdb.readText(at.id)) === text) return { file: at, replaced: true, unchanged: true };
     if (at?.kind === 'text') return { file: await fdb.setText(at.id, text, 'model'), replaced: true };
@@ -111,7 +111,7 @@ function writeInWorkDir(conv: Conversation, path: string, text: string, folder =
  */
 function writeBytesInWorkDir(conv: Conversation, path: string, data: Blob, mime: string, folder = ''): Promise<{ file: FileEntry; replaced: boolean }> {
   return inWorkDir(conv.id, folder, async (d, space) => {
-    const full = d + path;
+    const full = fitPath(d + path, userPath);
     const at = atPath(full);
     // A file stays what it is: bytes are not written over a text, and a file keeps its type
     if (at && (at.kind === 'text' || at.mime !== mime)) throw new TranslatedError(() => t('tool.otherKind', { name: path, mime: at.mime }));
@@ -265,7 +265,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
       search: searchTexts,
       move(id, to) {
         return inWorkDir(conv.id, '', async (dir, space) => {
-          const full = dir + to;
+          const full = fitPath(dir + to, userPath);
           // Read inside the queue: an edit or a move waiting before this one is kept
           const f = catalogFile(id);
           if (!f || !isInside(f.path, dir)) throw new TranslatedError(() => t('tool.moveNotHere', { name: f?.path ?? id }));

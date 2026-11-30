@@ -2,10 +2,12 @@
 // ('todo-app/js/app.js'); a folder is the shared start of names, with a closing '/'. Two paths are the same when they
 // match in NFC with case folded (so 'Todo/' and 'todo/' are never two folders, which would collide on a disk or in a
 // zip), and a file's path is never another's folder. Pure functions: what is taken comes in as a PathSpace.
+import { TranslatedError } from './i18n';
+import { t } from './messages';
 
 /** Folders a path may hold, and the length of a whole path */
-const MAX_FOLDERS = 7;
-const MAX_PATH = 200;
+export const MAX_FOLDERS = 7;
+export const MAX_PATH = 200;
 
 /** Types of text files by extension */
 const TEXT_MIME: Record<string, string> = {
@@ -144,16 +146,24 @@ export function cleanFolderName(raw: string): string {
 
 /**
  * Clean a file name coming from a model, a disk or a backup into a path: folders separated by `/` (a `\` counts as
- * one), in NFC, with no empty, `.` or `..` parts and no control characters, at most 7 folders deep and 200 characters
- * long; the last part gets an extension when it has none
+ * one), in NFC, with no empty, `.` or `..` parts and no control characters; the last part gets an extension when it
+ * has none. Every folder is kept: a path too deep or too long (pathFits) is the caller's to refuse, since dropping a
+ * folder would put the file somewhere else, outside the folder it was meant for
  */
 export function cleanFileName(raw: string, fallbackExt = 'md'): string {
   const parts = pathParts(raw);
   let name = (parts.pop() ?? '').slice(0, 120) || 'untitled';
   if (!extOf(name)) name = `${name}.${fallbackExt}`;
-  const folders = parts.slice(0, MAX_FOLDERS).map((p) => p.slice(0, 60));
-  while (folders.length && [...folders, name].join('/').length > MAX_PATH) folders.pop();
-  return [...folders, name].join('/');
+  return [...parts.map((p) => p.slice(0, 60)), name].join('/');
+}
+
+/** Whether a path may be a file's: at most MAX_FOLDERS folders deep and MAX_PATH characters long */
+export const pathFits = (path: string): boolean => path.split('/').length - 1 <= MAX_FOLDERS && path.length <= MAX_PATH;
+
+/** A path that fits (pathFits), else a TranslatedError asking for a shorter name (shownAs: the path as its reader names it) */
+export function fitPath(path: string, shownAs = (p: string) => p): string {
+  if (!pathFits(path)) throw new TranslatedError(() => t('paths.tooLong', { path: shownAs(path), folders: MAX_FOLDERS, max: MAX_PATH }));
+  return path;
 }
 
 /** The last part of a path: the name to show alone or to download as */

@@ -3,7 +3,7 @@ import { effect, signal } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
 import { moveFolder } from '../../../lib/db/paths';
 import { catalogSpace, withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
-import { baseName, cleanFileName, cleanFolderName, extOf, folderOf, freeFolder, freePath, isInside, textMimeFromName, pathFree, pathKey } from '../../../lib/paths';
+import { baseName, cleanFileName, cleanFolderName, extOf, fitPath, folderOf, freeFolder, freePath, isInside, textMimeFromName, pathFree, pathKey } from '../../../lib/paths';
 import { downloadStored, removeFiles } from '../../../state/media';
 import { conversations, showChat, startNewChat, updateConversation } from '../../../state/conversations';
 import { mainView, showToast } from '../../../state/ui';
@@ -143,14 +143,21 @@ export async function saveUserText(id: string, text: string) {
 }
 
 /**
- * Rename a file (the name may move it into other folders); false when another file has that path. A text file takes
- * the type its new extension says; any other keeps its type, its bytes being what they are
+ * Rename a file (the name may move it into other folders); false (after a toast) when another file has that path, or
+ * it is too deep or too long. A text file takes the type its new extension says; any other keeps its type, its bytes
+ * being what they are
  */
 export async function renameFile(id: string, name: string): Promise<boolean> {
   return withTakenPaths(async (space) => {
     const f = await fdb.getFile(id);
     if (!f) return false;
-    const clean = cleanFileName(name, extOf(f.path) || 'md');
+    let clean: string;
+    try {
+      clean = fitPath(cleanFileName(name, extOf(f.path) || 'md'));
+    } catch (e) {
+      showToast((e as Error).message, 'error');
+      return false;
+    }
     if (!pathFree(clean, space, id)) {
       showToast(t('rename.taken', { name: clean }), 'error');
       return false;

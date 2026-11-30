@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { cleanFiles, createFile, deleteFiles, filesTable, getFile, listFiles, newFile, readText, setText } from '../../lib/db/files';
-import { baseName, cleanFileName, folderOf } from '../../lib/paths';
+import { baseName, cleanFileName, fitPath, folderOf, pathFits } from '../../lib/paths';
 import { entryOf, resetCatalog, type FileEntry, type TextEntry } from '../../lib/db/catalog';
 import { seal, setDataKey, unseal } from '../../lib/db/sealed';
 import { generateDataKey } from '../../lib/crypto/data';
@@ -198,8 +198,14 @@ describe('file names and versions', () => {
     expect(cleanFileName('/site//css/./style.css')).toBe('site/css/style.css');
     expect(cleanFileName('  ', 'txt')).toBe('untitled.txt');
     expect(cleanFileName('a\u0000b.md')).toBe('ab.md');
-    expect(cleanFileName('a/b/c/d/e/f/g/h/i/j.js').split('/')).toHaveLength(8);
-    expect(cleanFileName(`${'x'.repeat(60)}/`.repeat(5) + 'f.md').length).toBeLessThanOrEqual(200);
+    // Every folder is kept: one too deep or too long is refused, never cut short into another folder
+    expect(cleanFileName('a/b/c/d/e/f/g/h/i/j.js')).toBe('a/b/c/d/e/f/g/h/i/j.js');
+    expect(pathFits('a/b/c/d/e/f/g/h.js')).toBe(true);
+    expect(pathFits('a/b/c/d/e/f/g/h/i.js')).toBe(false);
+    const long = cleanFileName(`${'x'.repeat(60)}/`.repeat(3) + `${'f'.repeat(30)}.md`);
+    expect(long.startsWith(`${'x'.repeat(60)}/`.repeat(3))).toBe(true);
+    expect(() => fitPath(long, (p) => `/user/${p}`)).toThrow(`/user/${long}`);
+    expect(fitPath('site/a.md')).toBe('site/a.md');
     expect(baseName('site/css/style.css')).toBe('style.css');
     expect(folderOf('site/css/style.css')).toBe('site/css/');
     expect(folderOf('style.css')).toBe('');
@@ -911,7 +917,9 @@ describe('file storage and backups', () => {
       { id: 'c', path: 'c.md', mime: 'text/markdown', current: { at: 1, data: { file: 'media/1.zip' } } },
       { id: 'd', path: 'd.zip', mime: 'application/zip', current: { at: 1, data: { file: 'media/9.zip' } } },
       { id: 'e', path: 'e.zip', mime: 'zip', current: { at: 1, data: { file: 'media/1.zip' } } },
-      { id: 'f', path: 'f.zip', mime: 'application/zip', current: { at: 1, data: { file: 'media/1.zip' } } }
+      { id: 'f', path: 'f.zip', mime: 'application/zip', current: { at: 1, data: { file: 'media/1.zip' } } },
+      // A path too deep for a file
+      { id: 'g', path: 'a/b/c/d/e/f/g/h/g.md', mime: 'text/markdown', current: { at: 1, text: 'ok' } }
     ];
     expect(cleanFiles(rows, entries).map((f) => [f.path, f.mime])).toEqual([['x.md', 'text/markdown'], ['f.zip', 'application/zip']]);
   });

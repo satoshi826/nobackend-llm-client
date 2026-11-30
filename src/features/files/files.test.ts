@@ -564,7 +564,7 @@ describe('file tools', () => {
     const tools = makeFileTools(deps, { skillLoaded: false, sees: false });
     expect(tools.map((x) => x.name)).toEqual(['list_files', 'read_file', 'write_file', 'move_file', 'fetch_file']);
     expect((await run(deps, 'list_files', { pattern: '/' })).content).toBe(
-      "/skills/ (2 skills, writing asks the user)\n/attachments/ (3 files, read-only)\nThis conversation has no working folder yet: writing its first file at /user/<folder>/<path> makes it."
+      "/skills/ (2 skills, writing asks the user)\n/attachments/ (3 files, read-only)\nThis conversation has no working folder yet: write, copy or fetch its first file into /user/<folder>/<path> to make it."
     );
     expect((await run(deps, 'list_files', { pattern: '/attachments/*' })).content.split('\n')).toEqual([
       '/attachments/20261127-160816.webp (image/webp, 3 bytes)',
@@ -610,7 +610,7 @@ describe('file tools in skills', () => {
     const top = '/user/work/ (1 file)\n/skills/ (2 skills, writing asks the user)\nList what one holds with a glob in it, e.g. "/user/work/**" or "/skills/*/SKILL.md".';
     for (const pattern of ['/', '/*', '/**']) expect((await run(deps, 'list_files', { pattern })).content).toBe(top);
     expect((await run(memDeps(new Set(), '').deps, 'list_files', { pattern: '/' })).content).toBe(
-      '/skills/ (2 skills, writing asks the user)\nThis conversation has no working folder yet: writing its first file at /user/<folder>/<path> makes it.'
+      '/skills/ (2 skills, writing asks the user)\nThis conversation has no working folder yet: write, copy or fetch its first file into /user/<folder>/<path> to make it.'
     );
     expect(await refusal(deps, 'search_files', { pattern: 'a', glob: '/**' })).toMatch(/is not a place file tools reach/);
     // Nor is the top a file to read or write
@@ -911,7 +911,7 @@ describe('fetch_file', () => {
     const none = memDeps(new Set(), '').deps;
     // The model names the folder it makes: never after the file fetched
     expect(await refusal(none, 'fetch_file', { url: 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js' })).toBe(
-      'There is no working folder yet: give path "/user/<project-name>/three.module.js" (a library under /user/<project-name>/vendor/), naming the folder after what you are making.'
+      'There is no working folder yet: give path "/user/<folder>/three.module.js" (a library under /user/<folder>/vendor/), naming <folder> after what you are making.'
     );
     expect((await run(none, 'fetch_file', { url: 'https://example.com/a', path: '/user/prices/list.csv' })).content).toMatch(
       /^Saved "\/user\/prices\/list.csv" from .*Read it with read_file\.\nThis made the working folder \/user\/prices\/; from your next step on you also have search_files, read_file, /

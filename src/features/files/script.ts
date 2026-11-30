@@ -241,7 +241,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
       if (elsewhere.length) out.push(`Not offered for saving, being outside the working folder: ${elsewhere.join(', ')}.`);
       // Only into a working folder the model made by naming it: never one named after a skill or "output"
       if (wrote.length && !deps.workDir())
-        out.push('Not offered for saving: there is no working folder yet. Write its first file with write_file at /user/<project-name>/<path>, naming the folder after what you are making, then run this again.');
+        out.push('Not offered for saving: there is no working folder yet. Write, copy or fetch its first file into /user/<folder>/<path> to make it, naming <folder> after what you are making, then run this again.');
       else if (wrote.length) {
         const fits = (f: (typeof wrote)[number]) => ('text' in f ? f.text!.length <= MAX_FILE_CHARS : f.bytes <= MAX_FILE_BYTES);
         const offered = wrote.filter(fits).slice(0, MAX_SAVED);

@@ -65,7 +65,7 @@ describe('a conversation with no working folder yet', () => {
   });
 
   it('refuses reads, deletes and relative writes, saying how the folder is made (R4)', () => {
-    const r4 = /no working folder yet\. Writing its first file at \/user\/<folder>\/<path> makes the folder/;
+    const r4 = /no working folder yet: write, copy or fetch its first file into \/user\/<folder>\/<path> to make it, naming <folder> after what you are making/;
     expect(refusal(() => resolveModelPath('index.html', none, 'write'))).toMatch(r4);
     expect(refusal(() => resolveModelPath('/user/a/x.md', none, 'read'))).toMatch(r4);
     expect(refusal(() => resolveModelPath('/user/a/x.md', none, 'delete'))).toMatch(r4);
@@ -114,7 +114,7 @@ describe('paths in skills', () => {
 describe('paths refused anywhere', () => {
   it('refuses a top other than /user and /skills, telling both (R1)', () => {
     expect(refusal(() => resolveModelPath('/index.html', ctx, 'read'))).toBe('"/index.html" is not a place file tools reach. This conversation\'s files are at /user/todo-app/… (a relative path starts there), and each skill is at /skills/<name>/….');
-    expect(refusal(() => resolveModelPath('/foo/x', at(''), 'write'))).toMatch(/no working folder yet, and writing its first file at \/user\/<folder>\/<path> makes it/);
+    expect(refusal(() => resolveModelPath('/foo/x', at(''), 'write'))).toMatch(/no working folder yet: write, copy or fetch its first file into \/user\/<folder>\/<path> to make it\.$/);
     expect(refusal(() => resolveModelPath('/', ctx, 'read'))).toMatch(/is not a place file tools reach/);
   });
 

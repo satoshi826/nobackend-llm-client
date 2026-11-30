@@ -126,7 +126,7 @@ describe('run_javascript', () => {
     expect(job?.cwd).toBe('/user/greeter');
     expect(Object.keys(job!.files).filter((p) => p.startsWith('/user/'))).toEqual([]);
     expect(r.content).toContain('It wrote 3 files: /user/greeter/out.txt (16 bytes), /user/greeter/notes.md (7 bytes), /user/greeter/logo.bin (3 bytes).');
-    expect(r.content).toMatch(/\nNot offered for saving: there is no working folder yet\. Write its first file with write_file at \/user\/<project-name>\/<path>, naming the folder after what you are making, then run this again\.$/);
+    expect(r.content).toMatch(/\nNot offered for saving: there is no working folder yet\. Write, copy or fetch its first file into \/user\/<folder>\/<path> to make it, naming <folder> after what you are making, then run this again\.$/);
     expect(asked).toEqual([]);
     expect(saved).toEqual([]);
   });

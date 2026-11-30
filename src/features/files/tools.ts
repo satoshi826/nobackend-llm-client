@@ -375,7 +375,7 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
     ];
     const next = dir
       ? `List what one holds with a glob in it, e.g. "${userPath(dir)}**" or "/skills/*/SKILL.md".`
-      : 'This conversation has no working folder yet: writing its first file at /user/<folder>/<path> makes it.';
+      : 'This conversation has no working folder yet: write, copy or fetch its first file into /user/<folder>/<path> to make it.';
     return `${lines.join('\n')}\n${next}`;
   }
 

@@ -69,7 +69,7 @@ describe('working folder', () => {
       fetchRequest.value!.done(r);
     };
     // Never named after the file: without a path it is refused before the fetch page asks, with the next step
-    await expect(toolsFor(c).run('fetch_file', { url: 'https://files.example/three.module.js' })).rejects.toThrow('/user/<プロジェクト名>/three.module.js');
+    await expect(toolsFor(c).run('fetch_file', { url: 'https://files.example/three.module.js' })).rejects.toThrow('/user/<フォルダ名>/three.module.js');
     expect(fetchRequest.value).toBeFalsy();
     const failed = toolsFor(c).run('fetch_file', { url: 'https://files.example/missing.zip', path: '/user/a/missing.zip' });
     await answer({ miss: 'failed', failure: { kind: 'status', host: 'files.example', status: 404 } });
@@ -129,7 +129,7 @@ describe('working folder', () => {
     const first = toolsFor(c);
     expect(first.names).toEqual(['list_files', 'write_file', 'fetch_file']);
     // Until then a relative path has nowhere to go: the refusal says how the first file makes the folder
-    await expect(first.run('write_file', { path: 'index.html', content: 'x' })).rejects.toMatchObject({ english: expect.stringContaining('Writing its first file at /user/<folder>/<path> makes the folder') });
+    await expect(first.run('write_file', { path: 'index.html', content: 'x' })).rejects.toMatchObject({ english: expect.stringContaining('write, copy or fetch its first file into /user/<folder>/<path> to make it') });
     await first.run('write_file', { path: '/user/Todo App/index.html', content: '<p>hi</p>' });
     expect(workDirOf('c1')).toBe('Todo App/');
     const next = toolsFor(c);

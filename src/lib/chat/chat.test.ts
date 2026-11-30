@@ -386,12 +386,14 @@ describe('tool execution loop', () => {
   });
 
   it('returns output-denied to the model and continues when approval is denied', async () => {
+    const asked: unknown[] = [];
     const { out, bodies } = await run([toolCall('犬'), answer('検索できませんでした')], {
-      permissionFor: () => 'ask',
+      permissionFor: (_tool, input) => (asked.push(input), 'ask'),
       requestApproval: async () => ({ approved: false, reason: '不要' })
     });
     const tool = out.parts.find((p) => p.type === 'tool') as any;
     expect(tool.state).toBe('output-denied');
+    expect(asked).toEqual([{ q: '犬' }]);
     expect(bodies[1].messages.find((m: any) => m.role === 'tool').content).toBe('The user denied running this tool. 不要');
   });
 

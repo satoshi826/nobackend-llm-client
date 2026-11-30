@@ -141,7 +141,7 @@ describe('creating and editing skills from a conversation', () => {
     const upd = await tool.execute(tool.prepare({ name: 'notes', description: 'd', body: 'b2', model_invocable: false }), ctx);
     expect(upd.content).toContain('Updated the skill');
     expect(saved[1]).toEqual({ draft: { name: 'notes', description: 'd', body: 'b2', modelInvocable: false }, id: 'n1' });
-    expect(tool.alwaysAsk).toBe(true);
+    expect(tool.alwaysAsk?.(input)).toBe(true);
   });
   it('line diff marks added and removed lines', () => {
     expect(lineDiff('a\nb\nc', 'a\nB\nc\nd')).toEqual([

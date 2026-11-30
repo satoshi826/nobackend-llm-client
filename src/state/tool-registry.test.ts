@@ -73,15 +73,15 @@ describe('a chat’s tool options', () => {
     }
   });
 
-  it('asks or not as the settings say; “Don’t use” holds even for a tool that always asks or asks itself', () => {
+  it('asks or not as the settings say; “Don’t use” holds even for a call that always asks or a tool that asks itself', () => {
     const perms = (p: Record<string, 'allow' | 'ask' | 'deny'>) => (settings.value = { ...settings.value, toolPermissions: p });
-    const always = { ...tool('del'), alwaysAsk: true };
+    const always = { ...tool('del'), alwaysAsk: (i: { path: string }) => i.path.startsWith('/skills/') };
     const itself = { ...tool('fetch'), confirmsItself: true };
     try {
       perms({ del: 'allow', fetch: 'ask' });
-      expect([permissionOf(always), permissionOf(itself), permissionOf({ ...tool('x'), defaultPermission: 'allow' })]).toEqual(['ask', 'allow', 'allow']);
+      expect([permissionOf(always, { path: '/skills/a' }), permissionOf(always, { path: 'a' }), permissionOf(itself, {}), permissionOf({ ...tool('x'), defaultPermission: 'allow' }, {})]).toEqual(['ask', 'allow', 'allow', 'allow']);
       perms({ del: 'deny', fetch: 'deny' });
-      expect([permissionOf(always), permissionOf(itself)]).toEqual(['deny', 'deny']);
+      expect([permissionOf(always), permissionOf(always, { path: '/skills/a' }), permissionOf(itself)]).toEqual(['deny', 'deny', 'deny']);
     } finally {
       settings.value = { ...settings.value, toolPermissions: DEFAULT_SETTINGS.toolPermissions };
     }

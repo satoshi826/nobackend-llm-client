@@ -50,7 +50,8 @@ export interface RunOptions {
    */
   dynamicTools?(turn: MessageRecord): Tool[];
   toolContext?: Omit<ToolContext, 'signal' | 'toolCallId'>;
-  permissionFor?(tool: Tool): Permission;
+  /** For a call, with its prepared input */
+  permissionFor?(tool: Tool, input: unknown): Permission;
   requestApproval?(req: ApprovalRequest): Promise<ApprovalDecision>;
   /** Use the provider's own web search for this reply */
   webSearch?: 'auto' | 'on';
@@ -239,7 +240,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
         stop = true;
         continue;
       }
-      const perm = o.permissionFor?.(tool) ?? 'ask';
+      const perm = o.permissionFor?.(tool, input) ?? 'ask';
       if (perm === 'deny') {
         deny(call, true, () => t('run.forbidden'));
         continue;

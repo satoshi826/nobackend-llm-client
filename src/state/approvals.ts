@@ -17,7 +17,7 @@ export function waitForApproval(req: ApprovalRequest): Promise<ApprovalDecision>
       resolve(d);
     };
     approvalResolvers.set(req.toolCallId, done);
-    pendingApprovals.value = { ...pendingApprovals.value, [req.toolCallId]: { toolName: req.tool.name, canAlwaysAllow: !req.tool.alwaysAsk && !req.tool.allowOnlyInSettings } };
+    pendingApprovals.value = { ...pendingApprovals.value, [req.toolCallId]: { toolName: req.tool.name, canAlwaysAllow: !req.tool.alwaysAsk?.(req.input) && !req.tool.allowOnlyInSettings } };
     req.signal.addEventListener('abort', () => done({ approved: false, reason: t('approval.stopped') }), { once: true });
   });
 }

@@ -385,7 +385,7 @@ export function makeSaveSkillTool(deps: SaveSkillDeps): Tool<SaveSkillInput> {
     },
     risk: 'write',
     // Saving a skill always goes through the user, whatever the settings say
-    alwaysAsk: true,
+    alwaysAsk: () => true,
     summarize: (i) => i.name,
     prepare(raw) {
       const r = obj(raw);

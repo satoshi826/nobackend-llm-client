@@ -329,7 +329,7 @@ describe('file tools', () => {
     await run(deps, 'move_file', { file_id: 'js/app.js', to: 'main' });
     expect([...files.values()].some((f) => f.path === 'main.js')).toBe(true);
     // Deleting is asked every time
-    expect(tool(deps, 'delete_file').alwaysAsk).toBe(true);
+    expect(tool(deps, 'delete_file').alwaysAsk?.({ file_id: 'style.css' })).toBe(true);
     await run(deps, 'delete_file', { file_id: 'style.css' });
     expect(files.has(id)).toBe(false);
   });

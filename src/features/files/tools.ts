@@ -586,7 +586,7 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, sees, pageApi }: 
     risk: 'write',
     defaultPermission: FILE_TOOLS_DEFAULT,
     // Gone for good: asked every time, whatever the settings say
-    alwaysAsk: true,
+    alwaysAsk: () => true,
     summarize: (i) => i.file_id,
     prepare: (raw) => ({ file_id: requireId(obj(raw)) }),
     async execute(i) {

@@ -87,7 +87,7 @@ const Row = memo(function Row({ c, active, snippet }: { c: Conversation; active:
         {c.pinned ? <Icon name="pin" class="size-3.5 shrink-0 text-faint" /> : null}
         <span class="min-w-0">
           <span class="block truncate">{c.title}</span>
-          {snippet && <span class="block truncate text-xs text-muted">{snippet}</span>}
+          {snippet && <span class={cx('block truncate text-xs', active ? 'text-ink' : 'text-muted')}>{snippet}</span>}
         </span>
         {live && <span class="ml-auto size-1.5 shrink-0 motion-safe:animate-pulse rounded-full bg-accent" aria-label={t('side.generating')} />}
       </button>
@@ -228,7 +228,7 @@ function Chats() {
         </button>
         {lines.slice(0, batches.limit).map((x) =>
           'heading' in x ? (
-            <h3 key={`h:${x.heading}`} class="mt-3 px-2.5 py-1 text-xs font-medium text-muted">
+            <h3 key={`h:${x.heading}`} class="mt-3 px-2.5 py-1 text-xs font-medium text-ink">
               {x.heading}
             </h3>
           ) : (

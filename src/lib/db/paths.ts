@@ -7,7 +7,7 @@ import { filesChanged } from './changes';
 import { allFiles, catalogFile, catalogSpace, isTemporary, putFile as catalogPut, recordOf, withTakenPaths, type FileEntry } from './catalog';
 import { putFile } from './files';
 import { TranslatedError } from '../i18n';
-import { fitPath, folderNameFor, freeFolder, freePath, isInside, pathFree, pathKey, type PathSpace } from '../paths';
+import { fitPath, folderNameFor, freeFolder, freePath, isInside, pathFree, pathKey, spaceOf } from '../paths';
 
 /**
  * Give everything inside folder `from` ('a/b/') the folder `to` instead ('c/'), keeping their paths below it (and
@@ -16,17 +16,12 @@ import { fitPath, folderNameFor, freeFolder, freePath, isInside, pathFree, pathK
  * conversations whose working folder it was are the caller's to change
  */
 export async function moveFolder(from: string, to: string): Promise<boolean> {
-  const moving = allFiles().filter((f) => isInside(f.path, from));
+  const files = allFiles();
+  const moving = files.filter((f) => isInside(f.path, from));
   const ids = new Set(moving.map((f) => f.id));
   const renamed = moving.map((f) => ({ ...recordOf(f), path: fitPath(to + f.path.slice(from.length)) }));
   // Free against what stays: the moving paths do not block each other
-  const staying: PathSpace = {
-    ownerOf: (k) => {
-      const id = catalogSpace.ownerOf(k);
-      return id && !ids.has(id) ? id : undefined;
-    },
-    holds: (f) => allFiles().some((x) => !ids.has(x.id) && pathKey(x.path).startsWith(f))
-  };
+  const staying = spaceOf(files.filter((f) => !ids.has(f.id)));
   if (!renamed.length || renamed.some((r) => !pathFree(r.path, staying))) return false;
   const stored: FileRecord[] = [];
   for (const r of renamed) {

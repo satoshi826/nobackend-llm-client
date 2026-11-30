@@ -76,7 +76,7 @@ describe('skills brought in, and their files for the tools', () => {
     expect((await skillFileList(s.id)).map((f) => f.path)).toEqual(['a.md']);
   });
 
-  it('offers run_skill_script once a skill with files is loaded in the conversation, over those skills only', async () => {
+  it('offers run_skill_script once a skill with files is loaded in the conversation', async () => {
     await saveImported(await pkgOf({ 'SKILL.md': md('Steps.'), 'a.js': 'a()' }));
     await saveSkill({ name: 'plain', description: 'Plain.', body: 'Plain steps.', modelInvocable: true });
     const names = (turn: MessageRecord, history: MessageRecord[] = []) => contributedDynamicTools({ ...ctx, history }, turn).map((x) => x.name).filter((x) => x.includes('skill'));
@@ -85,8 +85,7 @@ describe('skills brought in, and their files for the tools', () => {
     expect(names(call('load_skill', { name: 'forms' }))).toEqual(['run_skill_script']);
     // Its SKILL.md read with read_file, or picked in the input box of an earlier message
     expect(names(call('read_file', { path: '/skills/forms/SKILL.md' }))).toEqual(['run_skill_script']);
-    const tool = contributedDynamicTools({ ...ctx, history: [msg({ skills: [{ name: 'forms', body: 'Steps.' }] })] }, msg({ role: 'assistant' })).find((x) => x.name === 'run_skill_script')!;
-    expect((tool.parameters as any).properties.skill.enum).toEqual(['forms']);
+    expect(names(msg({ role: 'assistant' }), [msg({ skills: [{ name: 'forms', body: 'Steps.' }] })])).toEqual(['run_skill_script']);
   });
 });
 

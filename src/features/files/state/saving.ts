@@ -1,7 +1,7 @@
 // The question a run of run_skill_script asks on its card once the script ended: which of the files it wrote to save
 // in the working folder. Asked every time it wrote any; nothing is saved without an answer
 import { signal } from '@preact/signals';
-import type { ScriptOutputFile, ScriptPrinted } from './tools';
+import type { ScriptOutputFile, ScriptPrinted } from '../script';
 
 export interface SaveQuestion {
   files: ScriptOutputFile[];

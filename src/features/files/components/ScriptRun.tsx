@@ -5,8 +5,8 @@ import type { ToolPart } from '../../../components/extensions';
 import { Button, Checkbox, Disclosure, Icon } from '../../../components/ui';
 import { formatBytes } from '../../../lib/i18n';
 import { RUN_TIMEOUT_MS } from '../../../lib/sandbox/client';
-import { saveQuestions, type SaveQuestion } from '../saving';
-import type { ScriptDetails } from '../tools';
+import { saveQuestions, type SaveQuestion } from '../state';
+import type { ScriptDetails } from '../script';
 import { t } from '../messages';
 
 function SaveFiles({ q }: { q: SaveQuestion }) {

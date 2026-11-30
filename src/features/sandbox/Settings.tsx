@@ -3,7 +3,7 @@
 import { saveSettings, settings } from '../../state/settings';
 import { Group, PermissionRow, ToggleRow } from '../../components/settings-ui';
 import { RUN_JAVASCRIPT } from './tool';
-import { RUN_SKILL_SCRIPT } from '../skills';
+import { RUN_SKILL_SCRIPT } from '../files';
 import { t } from './messages';
 
 export function SandboxSettings() {

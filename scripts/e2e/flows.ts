@@ -1391,7 +1391,7 @@ const skillFiles: Flow = {
 
 const skillScripts: Flow = {
   name: 'skill-scripts',
-  label: "import a skill zip with a script that reads its skill's data and writes a text and a png → a chat loads the skill and runs the script (approved) → what it printed is shown → saving the files it wrote is asked, and both are saved in the working folder (the png listed with the images) → a script that prints, writes and never ends is always allowed → stopped after 10 s, what it printed is shown, nothing is offered for saving, and the setting shows Always allow → a script written as an ES module runs as Node runs it",
+  label: "import a skill zip with a script that reads its skill's data and writes a text and a png → a chat loads the skill and runs the script (approved) → what it printed is shown → saving the files it wrote is asked, and both are saved in the working folder (the png listed with the images) → a script that prints, writes and never ends is always allowed → stopped after 10 s, what it printed is shown, nothing is offered for saving, and the setting shows Always allow → a script written as an ES module runs as Node runs it, reading the files saved in the working folder",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -1406,8 +1406,8 @@ const skillScripts: Flow = {
       'greeter/scripts/loop.js': "console.log('Counting up');\nrequire('fs').writeFileSync('half.txt', 'half done');\nlet i = 0;\nwhile (true) i++;\n",
       // An ES module: imports by node: and relative specifiers, a JSON module, top-level await, import.meta
       'greeter/scripts/hello.mjs':
-        "import { readdirSync } from 'node:fs';\nimport { shout } from './lib/shout.js';\nimport data from '../reference/data.json' with { type: 'json' };\n" +
-        "const name = await Promise.resolve(process.argv[2]);\nconsole.log(shout(`hello, ${name}`), data.greeting, readdirSync(import.meta.dirname).length, 'scripts');\n",
+        "import { readdirSync, readFileSync } from 'node:fs';\nimport { shout } from './lib/shout.js';\nimport data from '../reference/data.json' with { type: 'json' };\n" +
+        "const name = await Promise.resolve(process.argv[2]);\nconsole.log(shout(`hello, ${name}`), data.greeting, readdirSync(import.meta.dirname).length, 'scripts', readFileSync('out.txt', 'utf8').trim(), readFileSync('badge.png').length);\n",
       'greeter/scripts/lib/shout.js': 'export const shout = (s) => s.toUpperCase() + "!";\n',
       'greeter/reference/data.json': '{"greeting": "Nice to meet you."}'
     });
@@ -1421,7 +1421,7 @@ const skillScripts: Flow = {
     // The mock loads the skill named, then runs its script: asked by default, and it may be allowed always
     await send(page, 'greeter のスクリプトを実行して');
     const approval = page.getByRole('group', { name: 'Confirm tool run' });
-    await approval.getByText('Runs scripts/hello.js of the skill "greeter" in an isolated space').waitFor();
+    await approval.getByText('Runs /skills/greeter/scripts/hello.js in an isolated space').waitFor();
     await approval.getByRole('button', { name: 'Always allow' }).waitFor();
     await a11y('skill script approval');
     await shot('skill script approval');
@@ -1434,7 +1434,7 @@ const skillScripts: Flow = {
     await shot('skill script save');
     await save.getByText('badge.png').waitFor();
     await save.getByRole('button', { name: 'Save', exact: true }).click();
-    await page.locator('[data-message-id]').last().getByText('Saved in the working folder: "out.txt" (new), "badge.png" (new).').waitFor();
+    await page.locator('[data-message-id]').last().getByText('Saved in the working folder: "/user/greeter/out.txt" (new), "/user/greeter/badge.png" (new).').waitFor();
     await settled(page);
     await shot('skill script saved');
     // The png is kept as an image of the working folder
@@ -1447,7 +1447,7 @@ const skillScripts: Flow = {
     // A script that never ends, allowed always: stopped by the time limit, with what it printed until then; what it
     // wrote is not offered
     await send(page, 'greeter の止まらないスクリプトを実行して');
-    await approval.getByText('Runs scripts/loop.js of the skill "greeter" in an isolated space').waitFor();
+    await approval.getByText('Runs /skills/greeter/scripts/loop.js in an isolated space').waitFor();
     await approval.getByRole('button', { name: 'Always allow' }).click();
     const looped = page.locator('[data-message-id]').last();
     await looped.getByText('Stopped after 10 seconds. The output is what it printed until then').waitFor({ timeout: 20_000 });
@@ -1460,9 +1460,9 @@ const skillScripts: Flow = {
     const allowed = await page.getByRole('combobox', { name: "Let models run skills' scripts" }).inputValue();
     if (allowed !== 'allow') throw new Error(`The skill script setting is ${allowed}, not allow`);
     await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
-    // An ES module runs too, as Node runs it
+    // An ES module runs too, as Node runs it, in the working folder with the files saved there
     await send(page, 'greeter のモジュールのスクリプトを実行して');
-    await page.locator('[data-message-id]').last().getByText('HELLO, WORLD! Nice to meet you. 4 scripts').first().waitFor();
+    await page.locator('[data-message-id]').last().getByText(`HELLO, WORLD! Nice to meet you. 4 scripts Greeted world ${samplePng().length}`).first().waitFor();
     await settled(page);
     await page.getByRole('tab', { name: 'Files' }).click();
     await page.getByRole('main').getByText('greeter', { exact: true }).click();
@@ -1491,7 +1491,7 @@ const skillWrite: Flow = {
     await approval.getByText("console.log('Filled the form for ' + process.argv[2]);").first().waitFor();
     if (await approval.getByRole('button', { name: 'Always allow' }).count()) throw new Error('A write to a skill offers Always allow');
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
-    await approval.getByText('Runs scripts/fill.js of the skill "form-filler" in an isolated space').waitFor();
+    await approval.getByText('Runs /skills/form-filler/scripts/fill.js in an isolated space').waitFor();
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
     await page.locator('[data-message-id]').last().getByText('Filled the form for Ada').first().waitFor();
     await settled(page);

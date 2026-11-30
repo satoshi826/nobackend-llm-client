@@ -1,5 +1,5 @@
-// Skills feature (SKILL.md-compatible instructions with the files of their folder, which file tools reach at
-// /skills/<name>/; load_skill, run_skill_script).
+// Skills feature (SKILL.md-compatible instructions with the files of their folder, which file tools and
+// run_skill_script reach at /skills/<name>/; load_skill).
 // Importing this module registers it with the core through extension points.
 import { registerComposerAddon, registerSettingsTab, registerToolView, registerUserMessageExtra } from '../../components/extensions';
 import { registerMessageTransform } from '../../lib/chat/request';
@@ -7,12 +7,10 @@ import { skillsTransform } from './transform';
 import { SkillButton, SkillsAbove, UserSkills, skillKeys } from './components/Composer';
 import { lazyComponent } from '../../components/lazy';
 import { attachedSkills, takeAttachedSkills } from './state';
-import { LOAD_SKILL, RUN_SKILL_SCRIPT, type ScriptDetails } from './tools';
-import { ScriptRun } from './components/ScriptRun';
+import { LOAD_SKILL } from './tools';
 import { t } from './messages';
 
 export { allSkills } from './state';
-export { RUN_SKILL_SCRIPT } from './tools';
 
 registerComposerAddon({
   id: 'skills',
@@ -29,24 +27,6 @@ registerToolView({
   icon: 'book',
   editableField: { key: 'name', label: () => t('nameField') },
   doneStatus: () => t('tool.loaded')
-});
-registerToolView({
-  names: [RUN_SKILL_SCRIPT],
-  label: () => t('tool.runScript'),
-  icon: 'code',
-  summary: (p) => {
-    const i = (p.input ?? {}) as { skill?: string; path?: string; args?: string[] };
-    return i.skill && i.path ? [`${i.skill}/${i.path}`, ...(i.args ?? [])].join(' ') : undefined;
-  },
-  approvalNote: (p) => {
-    const i = (p.input ?? {}) as { skill?: string; path?: string };
-    return t('script.approvalNote', { skill: i.skill ?? '', path: i.path ?? '' });
-  },
-  doneStatus: (p) => {
-    const code = (p.uiDetails as ScriptDetails | undefined)?.code;
-    return code ? t('script.exit', { code }) : undefined;
-  },
-  Detail: ScriptRun
 });
 registerSettingsTab({ id: 'skills', label: () => t('tabLabel'), icon: 'book', Component: lazyComponent(() => import('./components/SkillsTab').then((m) => m.SkillsTab)) });
 

@@ -1,11 +1,11 @@
 // Skill list, editing (with the skill's files), import/export, the skills attached to the next send, each skill's
 // folder as file tools reach it (/skills/<name>/, given to the files feature), and what skills contribute to a reply
-// (load_skill, the catalog in the system prompt, and run_skill_script once a skill with files is loaded)
+// (load_skill, and the catalog in the system prompt)
 import { computed, signal } from '@preact/signals';
 import * as repo from '../../lib/db/repo';
 import { deleteSkill, listSkillFiles, listSkills, putSkill, readSkillFileData, type SkillFileEntry, type SkillFileWrite } from '../../lib/db/skills';
 import { textBytes, type Skill } from '../../lib/db/schema';
-import { loadedSkills, serializeSkillMd, skillCatalog, skillMdFor, validateSkill, type SkillDraft } from '../../lib/skills/skill';
+import { serializeSkillMd, skillCatalog, skillMdFor, validateSkill, type SkillDraft } from '../../lib/skills/skill';
 import { cleanSkillPath, SKILL_MD, type SkillFile } from '../../lib/skills/files';
 import { fileMime, isTextMime, pathKey } from '../../lib/paths';
 import type { PackageFile, SkillPackage } from '../../lib/skills/package';
@@ -14,11 +14,8 @@ import { BUILTIN_NAMES, BUILTIN_SKILLS } from '../../lib/skills/builtin';
 import { defineFeatureSettings } from '../../state/feature-settings';
 import { registerDataLoader } from '../../state/lifecycle';
 import { registerToolProvider } from '../../state/tool-registry';
-import { makeRunSkillScriptTool, makeSkillTool } from './tools';
-import { askToSave } from './saving';
-import { conversationFile, filesInWorkDir, provideSkillFolders, saveInWorkDir } from '../files';
-import { runScript } from '../../lib/sandbox/client';
-import { librariesFor, libraryNames } from '../../lib/sandbox/libraries';
+import { makeSkillTool } from './tools';
+import { provideSkillFolders } from '../files';
 import { t } from './messages';
 import { t as tm } from '../../lib/messages';
 import { TranslatedError } from '../../lib/i18n';
@@ -265,25 +262,5 @@ registerToolProvider({
   id: 'skills',
   label: () => t('tabLabel'),
   tools: () => (modelSkills.value.length ? [makeSkillTool(modelSkills.value, fileList)] : []),
-  // run_skill_script once a skill with files is loaded (in this answer too), over those skills
-  dynamicTools({ conv, history }, turn) {
-    const loaded = loadedSkills([...history, turn]);
-    const withFiles = allSkills.value.filter((s) => loaded.has(s.name) && filesOf(s.id).length);
-    if (!withFiles.length) return [];
-    return [
-      makeRunSkillScriptTool({
-        skills: withFiles,
-        files: fileList,
-        read: readSkillFile,
-        input: (ref) => conversationFile(conv, history, ref),
-        libraries: librariesFor,
-        libraryNames: libraryNames(),
-        run: runScript,
-        existing: (paths) => filesInWorkDir(conv, paths),
-        ask: askToSave,
-        save: (files, folder) => saveInWorkDir(conv, files, folder)
-      })
-    ];
-  },
   systemNote: ({ model }) => (model?.capabilities.tools ? skillCatalog(modelSkills.value) || undefined : undefined)
 });

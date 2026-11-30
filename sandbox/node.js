@@ -5,9 +5,9 @@
 // reach it by (Symbol.for('nodeScript')): what a script sees as process, console and the timers are given to each
 // CommonJS module, as Node gives require and module, and declared on the first line of each ES module.
 //   nodeScript(job, host, onPrint): job is { main, args, cwd, files, readOnly, libraries, libraryNames }:
-//     main: the script's absolute path ('/skill/scripts/fill.js'); args: its arguments (strings); cwd: the directory
+//     main: the script's absolute path ('/skills/x/scripts/fill.js'); args: its arguments (strings); cwd: the directory
 //     relative paths start from; files: { absolute path: text or Uint8Array }, the files it starts with; readOnly:
-//     directories nothing may be written in ('/skill'); libraries: { name: source of a CommonJS module } that require
+//     directories nothing may be written in ('/skills'); libraries: { name: source of a CommonJS module } that require
 //     gives by name; libraryNames: every library the app could have given (to tell one not loaded from an unknown one).
 //   host: host.compile(code) runs a classic script and returns the name its stack frames carry (a blob: URL in the
 //   worker); host.module(code) returns a URL that an import loads JavaScript code from, and host.load(url) imports it.

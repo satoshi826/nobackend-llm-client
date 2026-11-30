@@ -844,7 +844,7 @@ const server = http.createServer(async (req, res) => {
       if (!wrote('/skills/form-filler/SKILL.md'))
         return finishTools('write_file', { path: '/skills/form-filler/SKILL.md', content: '---\nname: form-filler\ndescription: Fills a form. Use it when asked to fill one.\n---\n\n# Steps\n1. Run scripts/fill.js with the name.\n' });
       if (!wrote('/skills/form-filler/scripts/fill.js')) return finishTools('write_file', { path: '/skills/form-filler/scripts/fill.js', content: "console.log('Filled the form for ' + process.argv[2]);\n" });
-      if (!ran && offered('run_skill_script')) return finishTools('run_skill_script', { skill: 'form-filler', path: 'scripts/fill.js', args: ['Ada'] });
+      if (!ran && offered('run_skill_script')) return finishTools('run_skill_script', { path: '/skills/form-filler/scripts/fill.js', args: ['Ada'] });
     }
     // In a conversation using skill-creator (picked, or loaded: its body is in a message), "作って" creates the skill
     // mock-notes by its SKILL.md and "直して" writes it again with more steps
@@ -1000,9 +1000,11 @@ const server = http.createServer(async (req, res) => {
       return finishTools('load_skill', { name: names.find((n) => userText.includes(n)) ?? names.at(-1) });
     }
     if (offered('run_skill_script') && lastMsg?.role === 'tool' && lastCallName === 'load_skill' && userText.includes('スクリプトを実行して')) {
-      const skill = body.tools.find((t) => t.function?.name === 'run_skill_script').function.parameters.properties.skill.enum[0];
+      const loadCall = msgs.findLast((m) => m.tool_calls?.some((c) => c.function?.name === 'load_skill')).tool_calls.find((c) => c.function?.name === 'load_skill');
+      const skill = JSON.parse(loadCall.function.arguments).name;
       await send({ content: 'スクリプトを実行します。' });
-      return finishTools('run_skill_script', { skill, path: userText.includes('止まらない') ? 'scripts/loop.js' : userText.includes('モジュール') ? 'scripts/hello.mjs' : 'scripts/hello.js', args: ['world'] });
+      const script = userText.includes('止まらない') ? 'scripts/loop.js' : userText.includes('モジュール') ? 'scripts/hello.mjs' : 'scripts/hello.js';
+      return finishTools('run_skill_script', { path: `/skills/${skill}/${script}`, args: ['world'] });
     }
     if (lastMsg?.role === 'tool' && lastCallName === 'run_skill_script') {
       const ans = `スクリプトの結果:\n\n\`\`\`\n${String(lastMsg.content ?? '')}\n\`\`\``;

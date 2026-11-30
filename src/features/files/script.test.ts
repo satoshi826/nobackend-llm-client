@@ -1,0 +1,224 @@
+import { runInThisContext } from 'node:vm';
+import { describe, expect, it } from 'vitest';
+import type { SkillFile } from '../../lib/skills/files';
+import type { ScriptJob, ScriptResult } from '../../lib/sandbox/client';
+import { makeRunSkillScriptTool, MAX_MOUNT_FILES, type ScriptDeps, type ScriptOutputFile } from './script';
+import nodeSource from '../../../sandbox/node.js?raw';
+
+const ctx = { signal: new AbortController().signal, toolCallId: 'call-1' } as any;
+const file = (path: string, mime = 'text/markdown', bytes = 3): SkillFile => ({ path, mime, bytes });
+
+// The sandbox's shim, run here as the worker runs it (each CommonJS module a script of its own, an ES module a data:
+// URL, its quotes encoded as it goes into a quoted specifier)
+const nodeScript = new Function(`${nodeSource}\nreturn nodeScript;`)() as (job: ScriptJob, host: object) => Promise<ScriptResult>;
+let n = 0;
+const host = {
+  compile(code: string) {
+    const url = `blob:null/tool-${++n}`;
+    runInThisContext(code, { filename: url });
+    return url;
+  },
+  module: (code: string) => `data:text/javascript,${encodeURIComponent(code).replace(/'/g, '%27')}`,
+  load: (url: string) => import(/* @vite-ignore */ url)
+};
+
+const skillFiles: Record<string, string | Blob> = {
+  'SKILL.md': '---\nname: greeter\ndescription: Greets.\n---\nRun scripts/hello.js.\n',
+  'scripts/hello.js': `const fs = require('fs');
+const path = require('path');
+const data = JSON.parse(fs.readFileSync(path.join(__dirname, '../reference/data.json'), 'utf8'));
+const input = fs.existsSync('notes.md') ? fs.readFileSync('notes.md', 'utf8') : '';
+console.log('Hello, ' + process.argv[2] + '! ' + data.greeting + (input ? ' / ' + input : ''));
+fs.writeFileSync('out.txt', 'made by hello.js');
+fs.writeFileSync('notes.md', input + ' (seen)');
+fs.writeFileSync('logo.bin', new Uint8Array([0, 159, 146]));
+console.log(path.resolve('out.txt'));
+if (process.argv[3] === 'fail') { console.error('failing on purpose'); process.exit(2); }`,
+  'scripts/elsewhere.js': `const fs = require('fs');
+fs.mkdirSync('/tmp');
+fs.writeFileSync('/tmp/x.txt', 'x');
+try { fs.writeFileSync(__dirname + '/y.js', 'y'); } catch (e) { console.log(e.code); }`,
+  'reference/data.json': '{"greeting":"from the skill"}',
+  'assets/logo.png': new Blob([new Uint8Array([137, 80])], { type: 'image/png' })
+};
+const mimeOf = (path: string, v: string | Blob) => (typeof v !== 'string' ? v.type : path.endsWith('.js') ? 'text/javascript' : path.endsWith('.json') ? 'application/json' : 'text/markdown');
+
+const asked: { id: string; files: ScriptOutputFile[] }[] = [];
+const saved: Parameters<ScriptDeps['save']>[0][] = [];
+const deps = (answer: string[] | null, over: Partial<ScriptDeps> = {}): ScriptDeps => ({
+  workDir: () => 'todo/',
+  list: async () => [{ path: 'notes.md', mime: 'text/markdown', bytes: 8 }],
+  read: async (path) => (path === 'notes.md' ? 'my notes' : undefined),
+  skills: {
+    list: () => [
+      { name: 'greeter', builtin: false },
+      { name: 'skill-creator', builtin: true }
+    ],
+    files: (name) => (name === 'greeter' ? Object.entries(skillFiles).map(([path, v]) => file(path, mimeOf(path, v), 1)) : [file('SKILL.md')]),
+    read: async (_name, path) => skillFiles[path]
+  },
+  libraries: async () => ({}),
+  libraryNames: [],
+  run: (job) => nodeScript(job, host),
+  ask: async (id, files) => (asked.push({ id, files }), answer),
+  save: async (files) => (saved.push(files), files.map((f) => ({ path: f.path, replaced: f.path === 'notes.md' }))),
+  ...over
+});
+const run = async (d: ScriptDeps, raw: unknown) => {
+  const tool = makeRunSkillScriptTool(d);
+  return tool.execute(tool.prepare(raw), ctx);
+};
+const HELLO = '/skills/greeter/scripts/hello.js';
+
+describe('run_skill_script', () => {
+  it("runs a skill's script with its arguments in the working folder, with the skill's files and the folder's, then saves what the user chose", async () => {
+    asked.length = saved.length = 0;
+    let job: ScriptJob | undefined;
+    const d = deps(['out.txt', 'notes.md'], { run: (j) => ((job = j), nodeScript(j, host)) });
+    const tool = makeRunSkillScriptTool(d);
+    expect(tool.alwaysAsk).toBeUndefined();
+    expect(tool.risk).toBe('exec');
+    expect(tool.description).not.toContain('libraries');
+    expect(tool.description).toContain('starts in the working folder, /user/todo, with all its files');
+    expect(tool.summarize(tool.prepare({ path: HELLO, args: ['world'] }))).toBe('/skills/greeter/scripts/hello.js world');
+    const r = await run(d, { path: HELLO, args: ['world'] });
+    expect(job).toMatchObject({ main: HELLO, cwd: '/user/todo', readOnly: ['/skills'] });
+    expect(Object.keys(job!.files).sort()).toEqual([
+      '/skills/greeter/SKILL.md',
+      '/skills/greeter/assets/logo.png',
+      '/skills/greeter/reference/data.json',
+      '/skills/greeter/scripts/elsewhere.js',
+      '/skills/greeter/scripts/hello.js',
+      '/user/todo/notes.md'
+    ]);
+    expect(r.isError).toBe(false);
+    expect(r.content).toBe(
+      [
+        'Ran /skills/greeter/scripts/hello.js: exit code 0.',
+        'stdout:\nHello, world! from the skill / my notes\n/user/todo/out.txt\n',
+        'It wrote 3 files: /user/todo/out.txt (16 bytes), /user/todo/notes.md (15 bytes), /user/todo/logo.bin (3 bytes).',
+        'Saved in the working folder: "/user/todo/out.txt" (new), "/user/todo/notes.md" (replaced it).',
+        'The user chose not to save: "/user/todo/logo.bin".'
+      ].join('\n')
+    );
+    // Bytes are offered too: the working folder keeps any type
+    expect(asked).toEqual([{ id: 'call-1', files: [{ path: 'out.txt', bytes: 16, replaces: false }, { path: 'notes.md', bytes: 15, replaces: true }, { path: 'logo.bin', bytes: 3, replaces: false }] }]);
+    expect(saved).toEqual([[{ path: 'out.txt', text: 'made by hello.js' }, { path: 'notes.md', text: 'my notes (seen)' }]]);
+    expect(r.details).toMatchObject({ code: 0, saved: ['out.txt', 'notes.md'] });
+  });
+
+  it('starts in /user/<skill> with no working folder, and names the folder saving made', async () => {
+    saved.length = 0;
+    let dir = '';
+    let job: ScriptJob | undefined;
+    const d = deps(['out.txt'], {
+      workDir: () => dir,
+      list: async () => {
+        throw new Error('No folder to list');
+      },
+      run: (j) => ((job = j), nodeScript(j, host)),
+      // Another chat works in greeter/: the folder made is numbered
+      save: async (files, folder) => ((dir = `${folder}-2/`), saved.push(files), files.map((f) => ({ path: f.path, replaced: false })))
+    });
+    expect(makeRunSkillScriptTool(d).description).toContain('starts in /user/<skill name>, empty');
+    const r = await run(d, { path: HELLO, args: ['a'] });
+    expect(job?.cwd).toBe('/user/greeter');
+    expect(Object.keys(job!.files).filter((p) => p.startsWith('/user/'))).toEqual([]);
+    expect(r.content).toContain('It wrote 3 files: /user/greeter/out.txt (16 bytes), /user/greeter/notes.md (7 bytes), /user/greeter/logo.bin (3 bytes).');
+    expect(r.content).toContain('Saved in the working folder: "/user/greeter-2/out.txt" (new).\nThe user chose not to save: "/user/greeter-2/notes.md", "/user/greeter-2/logo.bin".');
+  });
+
+  it('saves nothing when the user declines, or only the files chosen', async () => {
+    saved.length = 0;
+    const declined = await run(deps(null), { path: HELLO, args: ['a'] });
+    expect(declined.content).toContain('The user chose not to save them in the working folder.');
+    expect(declined.details).toMatchObject({ declined: true });
+    // Bytes go as they are, typed by their name and bytes
+    await run(deps(['logo.bin']), { path: HELLO, args: ['a'] });
+    const [bin] = saved[0] as { path: string; data: Blob; mime: string }[];
+    expect([bin.path, bin.mime, [...new Uint8Array(await bin.data.arrayBuffer())]]).toEqual(['logo.bin', 'application/octet-stream', [0, 159, 146]]);
+  });
+
+  it("offers nothing written outside the working folder, and the skill's folder cannot be written", async () => {
+    asked.length = 0;
+    const r = await run(deps(null), { path: '/skills/greeter/scripts/elsewhere.js' });
+    expect(r.content).toBe(['Ran /skills/greeter/scripts/elsewhere.js: exit code 0.', 'stdout:\nEROFS\n', 'It wrote no files in /user/todo.', 'Not offered for saving, being outside the working folder: /tmp/x.txt.'].join('\n'));
+    expect(asked).toEqual([]);
+  });
+
+  it("gives a failing script's exit code and stderr as an error", async () => {
+    const r = await run(deps(null), { path: HELLO, args: ['a', 'fail'] });
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain('exit code 2.');
+    expect(r.content).toContain('stderr:\nfailing on purpose\n');
+    expect(r.details).toMatchObject({ code: 2, stderr: 'failing on purpose\n' });
+  });
+
+  it('gives what a run printed until it was stopped, and saves nothing it wrote', async () => {
+    asked.length = saved.length = 0;
+    const stopped = { code: 1, stdout: 'started\n', stderr: 'warned\n', stdoutChars: 8, stderrChars: 7, written: {}, stopped: 'time' as const };
+    const r = await run(deps(['out.txt'], { run: async () => stopped }), { path: HELLO });
+    expect(r).toEqual({
+      content: '/skills/greeter/scripts/hello.js did not finish: Stopped after 10 s. What it printed until then:\nstdout:\nstarted\n\nstderr:\nwarned\n\nFiles it wrote, if any, were discarded.',
+      isError: true,
+      details: { stdout: 'started\n', stderr: 'warned\n', stopped: 'time' }
+    });
+    const byUser = await run(deps(null, { run: async () => ({ ...stopped, stdout: '', stderr: '', stopped: 'user' as const }) }), { path: HELLO });
+    expect(byUser.content).toBe('/skills/greeter/scripts/hello.js did not finish: Stopped by the user. What it printed until then:\nstdout:\n(nothing)\nFiles it wrote, if any, were discarded.');
+    const failed = await run(deps(null, { run: async () => ({ ...stopped, stopped: undefined, error: 'Stopped: no answer within 12000 ms.' }) }), { path: HELLO });
+    expect(failed).toMatchObject({ isError: true, details: { error: 'Stopped: no answer within 12000 ms.' } });
+    expect(asked).toEqual([]);
+    expect(saved).toEqual([]);
+  });
+
+  it('cuts long output for the model: the start of stdout, the end of stderr', async () => {
+    const long = { code: 0, stdout: 'o'.repeat(9000), stderr: 'e'.repeat(4500) + 'END', stdoutChars: 2_000_000, stderrChars: 4503, written: {} };
+    const r = await run(deps(null, { run: async () => long }), { path: HELLO });
+    expect(r.content).toContain(`${'o'.repeat(8000)}\n[stdout is cut at 8000 of its 2000000 characters]`);
+    expect(r.content).toContain('[the first 503 characters of stderr are left out]\n');
+    expect(r.content).toMatch(/eEND\nIt wrote no files in \/user\/todo\.$/);
+  });
+
+  it("refuses what is not a JavaScript file (.js, .cjs, .mjs) of a skill before running anything", async () => {
+    const tool = makeRunSkillScriptTool(deps(null));
+    expect(() => tool.prepare({ path: '/skills/greeter/scripts/fill.py' })).toThrow(
+      expect.objectContaining({ english: expect.stringMatching(/^Only JavaScript scripts \(\.js, \.cjs, \.mjs\) run in this app, so "\/skills\/greeter\/scripts\/fill\.py" can't be run/) })
+    );
+    expect(() => tool.prepare({ path: '/skills/greeter/run.sh' })).toThrow(/JavaScript/);
+    expect(tool.prepare({ path: ' /skills/greeter/./scripts/x.mjs ' })).toMatchObject({ path: '/skills/greeter/scripts/x.mjs' });
+    // A built-in skill's folder is read like any other
+    expect(tool.prepare({ path: '/skills/skill-creator/x.js' })).toMatchObject({ path: '/skills/skill-creator/x.js' });
+    for (const path of ['scripts/hello.js', '/user/todo/app.js'])
+      expect(() => tool.prepare({ path })).toThrow(expect.objectContaining({ english: `run_skill_script runs only a skill's scripts (/skills/<name>/….js), so "${path}" can't be run. Run code of the working folder with run_javascript.` }));
+    expect(() => tool.prepare({ path: '/skills/greeter/../other/x.js' })).toThrow();
+    expect(() => tool.prepare({ path: '/skills/other/a.js' })).toThrow(expect.objectContaining({ english: expect.stringContaining('There is no skill "other"') }));
+    expect(() => tool.prepare({})).toThrow(expect.objectContaining({ english: "path (the file's path) is missing." }));
+    await expect(run(deps(null), { path: '/skills/greeter/scripts/none.js' })).rejects.toMatchObject({
+      english: 'There is no file "/skills/greeter/scripts/none.js". list_files with the pattern "/skills/greeter/**" lists the skill\'s files.'
+    });
+  });
+
+  it('refuses a working folder too large to give to a run, before running it', async () => {
+    let ran = false;
+    const many = Array.from({ length: MAX_MOUNT_FILES + 1 }, (_, i) => ({ path: `f${i}.md`, mime: 'text/markdown', bytes: 1 }));
+    const d = deps(null, { list: async () => many, run: async (j) => ((ran = true), nodeScript(j, host)) });
+    await expect(run(d, { path: HELLO })).rejects.toMatchObject({ english: expect.stringMatching(/^The working folder is too large to give to a script: 1,001 files, 1,001 B \(at most 1,000 files and 50.0 MB\)/) });
+    await expect(run(deps(null, { list: async () => [{ path: 'big.bin', mime: 'application/octet-stream', bytes: 51 * 1024 * 1024 }] }), { path: HELLO })).rejects.toMatchObject({ english: expect.stringContaining('1 files, 51.0 MB') });
+    expect(ran).toBe(false);
+  });
+
+  it("names the libraries there are, and hands the ones the skill's scripts require to the run", async () => {
+    let job: ScriptJob | undefined;
+    const d = deps(null, {
+      libraryNames: ['tiny'],
+      libraries: async (sources): Promise<Record<string, string>> => (sources.some((x) => x.includes("require('tiny')")) ? { tiny: 'exports.n = 1;' } : {}),
+      skills: { ...deps(null).skills, read: async (_name, path) => (path === 'scripts/hello.js' ? "console.log(require('tiny').n)" : skillFiles[path]) },
+      run: async (j) => ((job = j), nodeScript(j, host))
+    });
+    expect(makeRunSkillScriptTool(d).description).toContain('the libraries tiny by name');
+    const r = await run(d, { path: HELLO });
+    expect(job?.libraries).toEqual({ tiny: 'exports.n = 1;' });
+    expect(job?.files['/skills/greeter/assets/logo.png']).toEqual(new Uint8Array([137, 80]));
+    expect(r.content).toContain('stdout:\n1\n');
+  });
+});

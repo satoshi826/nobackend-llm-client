@@ -512,7 +512,7 @@ export function runText(r: RunResult): string {
 // ---- a skill's script, run as Node would run it (sandbox/node.js) ----
 /** What a script runs with: paths are absolute; the files are in memory only, for this run */
 export interface ScriptJob {
-  /** The script's path ('/skill/scripts/fill.js') */
+  /** The script's path ('/skills/x/scripts/fill.js') */
   main: string;
   args: string[];
   /** Where relative paths start */

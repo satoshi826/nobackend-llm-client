@@ -1503,7 +1503,7 @@ const skillWrite: Flow = {
 
 const approvalPlan: Flow = {
   name: 'approval-plan',
-  label: "with a skill picked, file tools asked about change it → each card shows the change first and the call's arguments closed under View arguments: an edit of its script as a diff, a new file as all lines added, its SKILL.md with the description and the switch that change above the instructions' diff and the note that every conversation using it gets the change, a delete with the file's content, a copy and a move with where the file goes → an edit that would break the SKILL.md is refused without asking",
+  label: "with a skill picked, file tools asked about change it → each card shows the change first and the call's arguments closed under View arguments: an edit of its script as a diff (run_javascript then runs the new version by its path, its card showing the file), a new file as all lines added, its SKILL.md with the description and the switch that change above the instructions' diff and the note that every conversation using it gets the change, a delete with the file's content, a copy and a move with where the file goes → an edit that would break the SKILL.md is refused without asking → list_files \"/\" lists the working folder and the skills → inline code reads a working-folder file with fs, and with dom parses HTML → a file attached from the device is read and copied in by its /attachments/ path",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -1547,6 +1547,13 @@ const approvalPlan: Flow = {
     await approval.getByText('"old_string"').waitFor();
     await shot('arguments opened');
     await run();
+    // run_javascript runs the script by its path as it is now: its card shows the file, its new text one press away
+    await call('run_javascript', { path: '/skills/greeter/scripts/hello.js', args: ['Ada'] });
+    await approval.getByRole('button', { name: /scripts\/hello\.js/ }).click();
+    await approval.getByText("console.log('Hello, ' + name + '! Nice to meet you.');").waitFor();
+    await shot('run a skill script by its path');
+    await run();
+    await page.locator('[data-message-id]').last().getByText('Hello, Ada! Nice to meet you.').first().waitFor();
     // A new file: every line added
     await call('write_file', { path: '/skills/greeter/reference/notes.md', content: '# Notes\n\n- Greet by name.\n- Keep it short.\n' });
     await approval.getByText('/skills/greeter/reference/notes.md').waitFor();
@@ -1589,6 +1596,34 @@ const approvalPlan: Flow = {
     await approval.getByText('/skills/greeter/data/greeting.json').waitFor();
     await shot('move a file');
     await run();
+    // list_files "/" lists the places file tools reach: the working folder the copy made, and the skills
+    const answered = () => page.locator('[data-message-id]').last();
+    await call('list_files', { pattern: '/' });
+    await answered().getByText(/\/user\/greeter-work\/ \(1 file\)/).first().waitFor();
+    await answered().getByText(/\/skills\/ \(\d+ skills\)/).first().waitFor();
+    await settled(page);
+    // Code given inline reads the working folder's files with fs, where it starts
+    await call('run_javascript', { code: "const fs = require('fs');\nconsole.log('lines:', fs.readFileSync('hello.js', 'utf8').split('\\n').length);" });
+    await run();
+    await answered().getByText('lines: 3').first().waitFor();
+    // With dom it runs on the sandbox page, where DOMParser parses HTML
+    await call('run_javascript', { code: "console.log('parsed:', new DOMParser().parseFromString('<p>from the DOM</p>', 'text/html').querySelector('p').textContent);", dom: true });
+    await run();
+    await answered().getByText('parsed: from the DOM').first().waitFor();
+    // A file attached from the device is at /attachments/, read and copied into the working folder by that path
+    const chooser2 = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Attach' }).click();
+    await page.getByRole('menuitem', { name: 'From this device…' }).click();
+    await (await chooser2).setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('An attached note\n') });
+    await page.getByRole('button', { name: 'Remove notes.txt' }).locator('xpath=..').getByText(/\d+ B/).waitFor();
+    await send(page, '添付します');
+    await settled(page);
+    await call('read_file', { path: '/attachments/notes.txt' });
+    await answered().getByText(/<file name="\/attachments\/notes\.txt">/).first().waitFor();
+    await settled(page);
+    // A copy into the working folder is allowed by default, as other working-folder changes are
+    await call('move_file', { path: '/attachments/notes.txt', to: 'notes.txt', copy: true });
+    await answered().getByText('Copied "/attachments/notes.txt" to "/user/greeter-work/notes.txt".').first().waitFor();
   }
 };
 

@@ -70,10 +70,20 @@ function SiblingNav({ m }: { m: MessageRecord }) {
 function Reasoning({ part, streaming }: { part: Extract<Part, { type: 'reasoning' }>; streaming: boolean }) {
   const [open, setOpen] = useState(false);
   const active = streaming && part.state === 'streaming';
+  const icon = <Icon name="brain" class={cx('size-3.5 shrink-0', active && 'text-accent-text motion-safe:animate-pulse')} />;
+  // Thinking whose text the provider did not return (Anthropic's thinking display "omitted", say): that it thought, and nothing to open
+  if (!part.text) {
+    return (
+      <div class="mb-3 flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-xs text-muted">
+        {icon}
+        {active ? <Shimmer>{t('msg.thinking')}</Shimmer> : <span>{t('msg.reasoningNotReturned')}</span>}
+      </div>
+    );
+  }
   return (
     <div class="mb-3 rounded-lg border border-line">
       <button type="button" class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs text-muted hover:text-ink" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <Icon name="brain" class={cx('size-3.5', active && 'text-accent-text motion-safe:animate-pulse')} />
+        {icon}
         {active ? <Shimmer>{t('msg.thinking')}</Shimmer> : <span>{t('msg.reasoning')}</span>}
         <span class="text-faint">{t('msg.chars', { n: formatNumber(part.text.length) })}</span>
         <Chevron open={open} class="ml-auto" />

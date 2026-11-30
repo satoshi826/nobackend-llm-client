@@ -1,7 +1,9 @@
 // Adapter for the Anthropic Messages API (not OpenAI-compatible, so a separate implementation).
 // - the vault attaches the key in the x-api-key header (preset.keyHeader)
 // - calling directly from the browser needs the anthropic-dangerous-direct-browser-access header (the connection's headers)
-// - extended thinking is not used (combined with tool calls it would require sending signed thinking blocks back)
+// - thinking is never turned on. Models that think unless told otherwise (Claude 5 and later) are asked for it as a
+//   readable summary (display "summarized"): their default, "omitted", streams thinking blocks with no text.
+//   Thinking blocks are sent back only inside a step kept verbatim (provider-content, below)
 // - web search is Anthropic's server tool. The basic version is used:
 //   the dynamic-filtering versions add code execution blocks and a container to echo back.
 //   A step that used server tools is kept verbatim (provider-content) and sent back as is while the turn runs
@@ -69,6 +71,15 @@ export function toAnthropic(messages: ChatMessage[]): { system: string; messages
   return { system: system.join('\n\n'), messages: out };
 }
 
+/**
+ * Whether the model thinks when the request says nothing about thinking: Claude 5 and later (claude-<family>-<major>…).
+ * They reject thinking turned off or given a budget, and take adaptive thinking; older models do not think unless asked
+ */
+function thinksByDefault(model: string): boolean {
+  const major = /^claude-[a-z]+-(\d+)/.exec(model)?.[1];
+  return !!major && Number(major) >= 5;
+}
+
 /** Block types a cache breakpoint may be put on */
 const CACHEABLE = new Set(['text', 'tool_use', 'tool_result', 'image', 'document']);
 
@@ -86,6 +97,8 @@ export function buildAnthropicBody(req: ChatRequest): Record<string, any> {
     stream: true
   };
   if (system) body.system = [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }];
+  // The same thinking, billed the same, with its summary shown instead of an empty block
+  if (thinksByDefault(req.model)) body.thinking = { type: 'adaptive', display: 'summarized' };
   if (p.temperature !== undefined) body.temperature = Math.min(1, p.temperature);
   if (p.topP !== undefined) body.top_p = p.topP;
   if (p.stop?.length) body.stop_sequences = p.stop;

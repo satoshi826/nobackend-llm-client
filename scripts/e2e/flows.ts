@@ -50,12 +50,15 @@ async function until<T>(what: string, check: () => Promise<T> | T, timeout = 10_
 const vault = (page: Page, title: string) => page.frameLocator(`iframe[title="${title}"]`);
 
 /** First run: choose Venice, save the mock key in the key vault, and skip the passphrase; a11y, when given, checks each step */
-async function addVenice(page: Page, a11y?: FlowContext['a11y']) {
-  await page.getByRole('button', { name: /Venice\.ai/ }).click();
+const addVenice = (page: Page, a11y?: FlowContext['a11y']) => addFirstProvider(page, /Venice\.ai/, 'mock-key', a11y);
+
+/** First run: choose a provider, save its mock key in the key vault, and skip the passphrase */
+async function addFirstProvider(page: Page, name: RegExp, key: string, a11y?: FlowContext['a11y']) {
+  await page.getByRole('button', { name }).click();
   const keys = vault(page, 'Key settings');
   await keys.getByRole('textbox').waitFor();
   await a11y?.('key entry');
-  await keys.getByRole('textbox').fill('mock-key');
+  await keys.getByRole('textbox').fill(key);
   await keys.getByRole('button', { name: /save/i }).click();
   await page.getByRole('button', { name: 'Later' }).waitFor();
   await a11y?.('passphrase offer');
@@ -2080,4 +2083,30 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, missingFiles, images, settings, keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillWrite, approvalPlan, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];
+const thinking: Flow = {
+  name: 'thinking',
+  label: 'an Anthropic model that thinks by default is asked for a summary of its thinking: the answer shows it with its length and opens to its text → thinking that comes back with no text shows that the model thought, with no count and nothing to open',
+  async run({ page, url, a11y }) {
+    await page.goto(url);
+    await addFirstProvider(page, /^Anthropic/, 'mock-ant');
+    await pickModel(page, 'Claude Mock 5');
+    const reply = (message: string) => page.locator('[data-message-id]').filter({ hasText: 'Anthropic モックの応答' }).filter({ hasText: message });
+    // The request asks for the summary (display "summarized"): the mock gives one only then
+    await send(page, 'Think it over');
+    await reply('Think it over').waitFor();
+    await settled(page);
+    const summary = reply('Think it over').getByRole('button', { name: /^Reasoning [\d,]+ characters/ });
+    await summary.click();
+    await reply('Think it over').getByText('思考の要約').waitFor();
+    // A model that leaves the text out whatever was asked
+    await send(page, '思考を省略して答えて');
+    await reply('思考を省略して').waitFor();
+    await settled(page);
+    await reply('思考を省略して').getByText('Reasoning (not returned)').waitFor();
+    if (await reply('思考を省略して').getByRole('button', { name: /Reasoning/ }).count()) throw new Error('Thinking with no text can be opened');
+    if (await reply('思考を省略して').getByText(/\b0 characters/).count()) throw new Error('Thinking with no text shows a count of 0');
+    await a11y('answers with thinking');
+  }
+};
+
+export const FLOWS: Flow[] = [chat, lock, backup, files, missingFiles, images, settings, keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillWrite, approvalPlan, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels, thinking];

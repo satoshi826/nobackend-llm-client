@@ -8,6 +8,8 @@
 //   wait given), model, context, policy, overloaded, server, timeout, network (the connection is dropped), stream (an
 //   error after the answer started)
 //   "#slow" → streams at its usual pace even when MOCK_MAX_WAIT_MS caps the mock's waits (npm run e2e sets it)
+// Anthropic (/anthropic/v1, key "mock-ant"): Claude Mock 5 thinks as Claude 5 models do (text only with display
+//   "summarized"; "思考を省略" → no text whatever was asked)
 // Image API: /models?type=image and ?type=inpaint (edit models), /image/generate (prompt "違反" → 422, "ぼかし" → blurred, "#err:<kind>" as in chat; style_references for the style model), /image/multi-edit (a colour by the number of images), /image/styles, /image/upscale, /image/background-remove; fields an endpoint does not know → 400, as Venice answers
 // Video API (Venice, OpenRouter, Gemini): a job answers after a few asks with scripts/mock-video.mp4; prompt "違反" → 422
 import http from 'node:http';
@@ -420,13 +422,23 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname.startsWith('/anthropic/v1/')) {
     if (req.headers['x-api-key'] !== 'mock-ant') return json(res, 401, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } });
     if (!req.headers['anthropic-version']) return json(res, 400, { type: 'error', error: { type: 'invalid_request_error', message: 'anthropic-version header is required' } });
-    if (url.pathname === '/anthropic/v1/models') return json(res, 200, { data: [{ id: 'claude-mock-1', display_name: 'Claude Mock', max_input_tokens: 200000, max_tokens: 8192 }] });
+    if (url.pathname === '/anthropic/v1/models')
+      return json(res, 200, {
+        data: [
+          { id: 'claude-mock-1', display_name: 'Claude Mock', max_input_tokens: 200000, max_tokens: 8192 },
+          { id: 'claude-mock-5', display_name: 'Claude Mock 5', max_input_tokens: 1000000, max_tokens: 128000 }
+        ]
+      });
     if (url.pathname === '/anthropic/v1/messages' && req.method === 'POST') {
       const b = await readBody(req);
       const lastUser = [...b.messages].reverse().find((m) => m.role === 'user');
       const text = (lastUser?.content ?? []).map((c) => c.text ?? '').join('');
       const failure = failureAsked(lastUser, b);
       if (fail(res, req, 'anthropic', failure)) return;
+      // A model of Claude 5 and later thinks unless told otherwise, and refuses thinking turned off or given a budget
+      const thinks = Number(/^claude-[a-z]+-(\d+)/.exec(b.model)?.[1]) >= 5;
+      if (thinks && b.thinking && b.thinking.type !== 'adaptive')
+        return json(res, 400, { type: 'error', error: { type: 'invalid_request_error', message: `thinking.type "${b.thinking.type}" is not supported for this model; use "adaptive"` } });
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       const ev = (o) => res.write(`event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`);
       ev({ type: 'message_start', message: { usage: { input_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 0, output_tokens: 1 } } });
@@ -477,10 +489,20 @@ const server = http.createServer(async (req, res) => {
         ev({ type: 'message_stop' });
         return res.end();
       }
-      ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+      // Its thinking: a summary with display "summarized", else (the default, "omitted") a block with no text, only a
+      // signature; "思考を省略" leaves the text out whatever was asked, as a model that ignores display would
+      let at = 0;
+      if (thinks) {
+        ev({ type: 'content_block_start', index: at, content_block: { type: 'thinking', thinking: '', signature: '' } });
+        if (b.thinking?.display === 'summarized' && !text.includes('思考を省略'))
+          for (const p of chunked('質問の要点を確かめてから答えます（思考の要約）。')) { ev({ type: 'content_block_delta', index: at, delta: { type: 'thinking_delta', thinking: p } }); await sleep(15); }
+        ev({ type: 'content_block_delta', index: at, delta: { type: 'signature_delta', signature: 'MOCKSIG' } });
+        ev({ type: 'content_block_stop', index: at++ });
+      }
+      ev({ type: 'content_block_start', index: at, content_block: { type: 'text', text: '' } });
       const ans = 'Anthropic モックの応答です。system: ' + (b.system ? 'あり' : 'なし') + ' / max_tokens: ' + b.max_tokens + ' / あなた: ' + text.slice(0, 40);
-      for (const p of chunked(ans)) { ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: p } }); await sleep(15); }
-      ev({ type: 'content_block_stop', index: 0 });
+      for (const p of chunked(ans)) { ev({ type: 'content_block_delta', index: at, delta: { type: 'text_delta', text: p } }); await sleep(15); }
+      ev({ type: 'content_block_stop', index: at });
       ev({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: ans.length } });
       ev({ type: 'message_stop' });
       return res.end();

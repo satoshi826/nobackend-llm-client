@@ -50,6 +50,35 @@ describe('Anthropic adapter', () => {
     expect(b.tools[0]).toEqual({ name: 'echo', description: 'd', input_schema: { type: 'object' } });
   });
 
+  it('asks models that think by default (Claude 5 and later) for a summary of their thinking, and leaves older ones as they are', () => {
+    const body = (model: string) => buildAnthropicBody({ model, messages: [msg('user', [{ type: 'text', text: 'hi' }])], signal: new AbortController().signal });
+    for (const model of ['claude-opus-5-5', 'claude-fable-5-2', 'claude-mythos-5-1', 'claude-sonnet-5', 'claude-haiku-5-5', 'claude-opus-6'])
+      expect(body(model).thinking, model).toEqual({ type: 'adaptive', display: 'summarized' });
+    for (const model of ['claude-opus-4-8', 'claude-sonnet-4-6', 'claude-haiku-4-5', 'claude-3-5-sonnet-20241022', 'm']) expect(body(model).thinking, model).toBeUndefined();
+  });
+
+  it('streams a thinking summary as reasoning, and keeps its signature in a step sent back as received', async () => {
+    const evs: ProviderEvent[] = [];
+    const turn = sse([
+      { data: { type: 'message_start', message: { usage: { input_tokens: 5, output_tokens: 1 } } } },
+      { data: { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } } },
+      { data: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Weighing it.' } } },
+      { data: { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'SIG' } } },
+      { data: { type: 'content_block_stop', index: 0 } },
+      { data: { type: 'content_block_start', index: 1, content_block: { type: 'server_tool_use', id: 's1', name: 'web_search', input: {} } } },
+      { data: { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"query":"q"}' } } },
+      { data: { type: 'content_block_stop', index: 1 } },
+      { data: { type: 'message_delta', delta: { stop_reason: 'pause_turn' }, usage: { output_tokens: 3 } } }
+    ]);
+    const req = { model: 'claude-opus-5-5', messages: [msg('user', [{ type: 'text', text: 'x' }])], webSearch: 'auto' as const, signal: new AbortController().signal };
+    for await (const ev of anthropicAdapter.chat(providerConfigOf('anthropic')!, anthropicPreset, undefined, req, { fetch: async () => turn })) evs.push(ev);
+    expect(evs.filter((e) => e.type === 'reasoning-delta').map((e: any) => e.delta).join('')).toBe('Weighing it.');
+    const raw = (evs.find((e) => e.type === 'provider-content') as Extract<ProviderEvent, { type: 'provider-content' }>).content;
+    expect(raw[0]).toEqual({ type: 'thinking', thinking: 'Weighing it.', signature: 'SIG' });
+    const sent = toAnthropic([msg('user', [{ type: 'text', text: 'x' }]), { ...msg('assistant', []), vendorState: { providerContent: { provider: 'anthropic', content: raw } } }]);
+    expect(sent.messages[1].content).toEqual(raw);
+  });
+
   it('streams text, tool calls and usage', async () => {
     let sent: { url: string; init: RequestInit; auth?: unknown } | null = null;
     const t: Transport = {

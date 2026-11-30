@@ -1,0 +1,52 @@
+// Texts of the files at the top of lib (model-path.ts: why a model's path names no file it may use)
+import { defineMessages } from './i18n';
+
+export const t = defineMessages(
+  {
+    'modelPath.noPath': 'ファイルのパスがありません。/user/… か /skills/<スキル名>/… のパスか、作業フォルダからの相対パスを指定してください。',
+    'modelPath.outside': '「{path}」はファイルツールが扱える場所ではありません。この会話のファイルは {dir}…（相対パスはここから）、スキルは /skills/<スキル名>/… で指定してください。',
+    'modelPath.outsideNoFolder': '「{path}」はファイルツールが扱える場所ではありません。スキルは /skills/<スキル名>/… で指定してください。この会話にはまだ作業フォルダがなく、最初のファイルを /user/<フォルダ名>/<パス> に書くとできます。',
+    'modelPath.noFolder': 'この会話にはまだ作業フォルダがありません。最初のファイルを /user/<フォルダ名>/<パス> に書くと、そのフォルダができます（フォルダ名は中身を表す小文字の英単語をハイフンでつないだもの。例: /user/todo-app/index.html）。',
+    'modelPath.otherFolder': '「{path}」はこの会話の作業フォルダの外です。ファイルツールが扱えるのは {dir}… だけです（相対パスはここから）。',
+    'modelPath.folder': '「{path}」はファイルではなくフォルダです。中のファイルは list_files にパターン「{pattern}」を渡すと一覧できます。',
+    'modelPath.escapes': '「{path}」に「..」かドライブ名が含まれています。/user/… か /skills/<スキル名>/… の中のパスを、これらを使わずに指定してください。',
+    'modelPath.unknownSkill': 'スキル「{name}」はありません。使えるスキル: {names}',
+    'modelPath.noSkills': 'スキル「{name}」はありません。使えるスキルはありません。',
+    'modelPath.newSkill': 'スキル「{name}」はまだありません。先に /skills/{name}/SKILL.md を書くと、スキルができます。',
+    'modelPath.builtin': '「{name}」は組み込みスキルなので、変更も削除もできません。新しいスキルにするなら別の名前にしてください。',
+    'modelPath.badName': '「{name}」はスキルのフォルダ名にできません。{problem}',
+    'modelPath.deleteSkill': 'スキルを削除できるのはユーザーだけです（設定 → スキル）。delete_file で消せるのは、スキルの SKILL.md とフォルダ以外のファイルです。'
+  },
+  {
+    en: {
+      'modelPath.noPath': 'No path given. Name the file as /user/… or /skills/<name>/…, or by its path relative to the working folder.',
+      'modelPath.outside': '"{path}" is not a place file tools reach. This conversation\'s files are at {dir}… (a relative path starts there), and each skill is at /skills/<name>/….',
+      'modelPath.outsideNoFolder': '"{path}" is not a place file tools reach. Each skill is at /skills/<name>/…; this conversation has no working folder yet, and writing its first file at /user/<folder>/<path> makes it.',
+      'modelPath.noFolder': 'This conversation has no working folder yet. Writing its first file at /user/<folder>/<path> makes the folder (<folder>: lowercase words joined by hyphens that say what it holds, e.g. /user/todo-app/index.html).',
+      'modelPath.otherFolder': '"{path}" is outside this conversation\'s working folder: file tools reach only {dir}… (a relative path starts there).',
+      'modelPath.folder': '"{path}" is a folder, not a file: list_files with the pattern "{pattern}" lists its files.',
+      'modelPath.escapes': '"{path}" has a ".." or drive-letter part: name the file by its path in /user/… or /skills/<name>/…, without them.',
+      'modelPath.unknownSkill': 'There is no skill "{name}". Available skills: {names}',
+      'modelPath.noSkills': 'There is no skill "{name}", and no skills are available.',
+      'modelPath.newSkill': 'There is no skill "{name}" yet: write /skills/{name}/SKILL.md first, which makes it.',
+      'modelPath.builtin': '"{name}" is a built-in skill, so it can\'t be changed or deleted. A new skill needs another name.',
+      'modelPath.badName': '"{name}" can\'t be the folder name of a skill. {problem}',
+      'modelPath.deleteSkill': 'Only the user deletes a skill, in Settings → Skills: delete_file removes a skill\'s files other than its SKILL.md, not the skill or its folder.'
+    },
+    zh: {
+      'modelPath.noPath': '没有文件路径。请使用 /user/… 或 /skills/<技能名>/… 的路径，或相对于工作文件夹的路径。',
+      'modelPath.outside': '“{path}”不是文件工具可以访问的位置。此对话的文件在 {dir}…（相对路径从这里开始），技能在 /skills/<技能名>/…。',
+      'modelPath.outsideNoFolder': '“{path}”不是文件工具可以访问的位置。技能在 /skills/<技能名>/…。此对话还没有工作文件夹，把第一个文件写到 /user/<文件夹名>/<路径> 即可创建。',
+      'modelPath.noFolder': '此对话还没有工作文件夹。把第一个文件写到 /user/<文件夹名>/<路径> 即可创建该文件夹（文件夹名用连字符连接表示内容的小写英文单词，例如 /user/todo-app/index.html）。',
+      'modelPath.otherFolder': '“{path}”在此对话的工作文件夹之外。文件工具只能访问 {dir}…（相对路径从这里开始）。',
+      'modelPath.folder': '“{path}”是文件夹，不是文件。用 list_files 并传入模式“{pattern}”可以列出其中的文件。',
+      'modelPath.escapes': '“{path}”包含“..”或驱动器名。请使用 /user/… 或 /skills/<技能名>/… 中不含这些部分的路径。',
+      'modelPath.unknownSkill': '没有技能“{name}”。可用的技能：{names}',
+      'modelPath.noSkills': '没有技能“{name}”，也没有可用的技能。',
+      'modelPath.newSkill': '还没有技能“{name}”。请先写入 /skills/{name}/SKILL.md，即可创建该技能。',
+      'modelPath.builtin': '“{name}”是内置技能，无法修改或删除。新技能请使用其他名称。',
+      'modelPath.badName': '“{name}”不能用作技能的文件夹名。{problem}',
+      'modelPath.deleteSkill': '只有用户可以删除技能（设置 → 技能）。delete_file 只能删除技能中 SKILL.md 以外的文件，不能删除技能本身或其文件夹。'
+    }
+  }
+);

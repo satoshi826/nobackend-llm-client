@@ -1,0 +1,156 @@
+// The paths a model names files by: /user/<working folder>/… for its conversation's working folder (a relative path
+// starts there) and /skills/<name>/… for a skill's folder (its SKILL.md and files). Only this file decides which store
+// a model's path names, so a path means the same file in every tool. Pure functions: a path that names nothing the
+// model may use is refused with a TranslatedError that says what to name instead. Ids are not paths: tools look a
+// file up by id themselves.
+import { TranslatedError } from './i18n';
+import { t } from './messages';
+import { cleanFolderName, pathKey } from './paths';
+import { cleanSkillPath, SKILL_MD } from './skills/files';
+import { validateSkill } from './skills/skill';
+
+const USER = '/user/';
+const SKILLS = '/skills/';
+
+/** The file a model's path names */
+export type ModelPath =
+  /** inner: its path in the working folder; makes: the folder this write makes, the conversation having none yet */
+  | { store: 'work'; inner: string; makes?: string }
+  /** inner: its path in the skill's folder (SKILL_MD for the skill's body) */
+  | { store: 'skill'; skill: string; inner: string };
+
+interface PathContext {
+  /** The conversation's working folder ('todo-app/'; '' before its first file) */
+  workDir: string;
+  /** The skills a model reaches */
+  skills: readonly { name: string; builtin: boolean }[];
+}
+
+/** What a path is used for: a write may make the working folder or a skill, a delete never removes a skill */
+type PathUse = 'read' | 'write' | 'delete';
+
+/** The path a model sees for a file or folder of the Files tab ('todo-app/x.md' → '/user/todo-app/x.md') */
+export const userPath = (path: string): string => USER + path;
+
+/** The path a model sees for a file of a skill ('' for the skill's folder) */
+export const skillPath = (skill: string, inner: string): string => `${SKILLS}${skill}/${inner}`;
+
+/** A raw path's parts (NFC, trimmed, `\` as `/`, without empty and '.' ones), and whether it starts at the top */
+function partsOf(raw: string): { absolute: boolean; parts: string[] } {
+  const s = raw.normalize('NFC').trim();
+  return {
+    absolute: /^[\\/]/.test(s),
+    parts: s
+      .split(/[\\/]/)
+      .map((p) => p.trim())
+      .filter((p) => p && p !== '.')
+  };
+}
+
+/** Whether a path names something in /skills (writing there asks the user every time), as resolveModelPath reads it */
+export function isSkillPath(raw: string): boolean {
+  const { absolute, parts } = partsOf(raw);
+  return absolute && parts[0]?.toLowerCase() === 'skills';
+}
+
+const escapes = (parts: string[]) => parts.some((p) => p === '..' || /^[a-z]:$/i.test(p));
+
+/** inner's path in `dir` (cleaned, within the depth and length a Files tab path has), '' when it names `dir` itself */
+const pathIn = (dir: string, inner: string[]) => (inner.length ? cleanSkillPath(dir + inner.join('/')).slice(dir.length) : '');
+
+const noFolder = () => new TranslatedError(() => t('modelPath.noFolder'));
+const isFolder = (path: string, folder: string) => new TranslatedError(() => t('modelPath.folder', { path, pattern: `${folder}**` }));
+const outside = (path: string, dir: string) => new TranslatedError(() => (dir ? t('modelPath.outside', { path, dir: userPath(dir) }) : t('modelPath.outsideNoFolder', { path })));
+const otherFolder = (path: string, dir: string) => new TranslatedError(() => t('modelPath.otherFolder', { path, dir: userPath(dir) }));
+const escaping = (path: string) => new TranslatedError(() => t('modelPath.escapes', { path }));
+/** A part of a glob that may match more than one name */
+const WILD = /[*?{]/;
+
+function inWorkDir(dir: string, inner: string[], raw: string): ModelPath {
+  if (!dir) throw noFolder();
+  const path = pathIn(dir, inner);
+  if (!path) throw isFolder(raw, userPath(dir));
+  return { store: 'work', inner: path };
+}
+
+/** rest: the parts after /user/. With no working folder yet, a write names the folder it makes, one level */
+function inUser(rest: string[], dir: string, use: PathUse, raw: string): ModelPath {
+  if (!dir) {
+    const [folder = '', ...inner] = rest;
+    const makes = use === 'write' ? cleanFolderName(folder) : '';
+    const path = makes ? pathIn(makes, inner) : '';
+    if (!path) throw noFolder();
+    return { store: 'work', inner: path, makes };
+  }
+  // The folder's own parts, compared as paths are: no other folder under /user is reached, whether it exists or not
+  const own = dir.slice(0, -1).split('/');
+  if (rest.length < own.length || own.some((p, i) => pathKey(p) !== pathKey(rest[i]))) throw otherFolder(raw, dir);
+  return inWorkDir(dir, rest.slice(own.length), raw);
+}
+
+/** Why a name can't be a skill's (validateSkill checks the name before anything else), or null */
+const nameProblem = (name: string) => validateSkill({ name, description: '-', body: '-', modelInvocable: false });
+
+/** rest: the parts after /skills/ */
+function inSkills(rest: string[], skills: PathContext['skills'], use: PathUse, raw: string): ModelPath {
+  const [name = '', ...inner] = rest;
+  if (!name) throw isFolder(raw, SKILLS);
+  const skill = skills.find((s) => s.name === name);
+  if (!skill && use !== 'write') {
+    const names = skills.map((s) => s.name).join(', ');
+    throw new TranslatedError(() => (names ? t('modelPath.unknownSkill', { name, names }) : t('modelPath.noSkills', { name })));
+  }
+  if (skill?.builtin && use !== 'read') throw new TranslatedError(() => t('modelPath.builtin', { name }));
+  if (!skill && nameProblem(name)) throw new TranslatedError(() => t('modelPath.badName', { name, problem: nameProblem(name) ?? '' }));
+  const path = inner.length ? cleanSkillPath(inner.join('/')) : '';
+  const body = pathKey(path) === pathKey(SKILL_MD);
+  // A skill is made by writing its SKILL.md, and deleted only by the user
+  if (!skill && !body) throw new TranslatedError(() => t('modelPath.newSkill', { name }));
+  if (use === 'delete' && (!path || body)) throw new TranslatedError(() => t('modelPath.deleteSkill'));
+  if (!path) throw isFolder(raw, skillPath(name, ''));
+  return { store: 'skill', skill: name, inner: body ? SKILL_MD : path };
+}
+
+/**
+ * The file a model's path names (absolute, or relative to the working folder), for a use. Refused: a path outside
+ * /user and /skills, a folder, a ".." or drive-letter part, a path too deep or long, any folder under /user but the
+ * working folder (or any at all before it exists, except the one a write makes), a skill not in `skills` (a write may
+ * make one by its SKILL.md, under a valid name), a write or delete in a built-in skill, and a delete of a skill's
+ * SKILL.md or folder
+ */
+export function resolveModelPath(raw: string, ctx: PathContext, use: PathUse): ModelPath {
+  if (!raw.trim()) throw new TranslatedError(() => t('modelPath.noPath'));
+  const { absolute, parts } = partsOf(raw);
+  if (escapes(parts)) throw escaping(raw);
+  if (!absolute) return inWorkDir(ctx.workDir, parts, raw);
+  const [top = '', ...rest] = parts;
+  if (top.toLowerCase() === 'user') return inUser(rest, ctx.workDir, use, raw);
+  if (top.toLowerCase() === 'skills') return inSkills(rest, ctx.skills, use, raw);
+  throw outside(raw, ctx.workDir);
+}
+
+/**
+ * What a glob of list_files or search_files looks through, and the glob over the paths a model sees ('**\/*.js' in
+ * 'todo-app/' → '/user/todo-app/**\/*.js'), to match against userPath / skillPath of each file: the working folder,
+ * or every skill for a glob in /skills. Refused as resolveModelPath refuses: a glob outside /user and /skills, a ".."
+ * part, and one under /user naming another folder than the working folder, or any before it exists
+ */
+export function resolveModelGlob(raw: string, workDir: string): { store: 'work' | 'skills'; glob: string } {
+  const { absolute, parts } = partsOf(raw);
+  if (escapes(parts)) throw escaping(raw);
+  if (!absolute) {
+    if (!workDir) throw noFolder();
+    return { store: 'work', glob: userPath(workDir) + (parts.join('/') || '**') };
+  }
+  const [top = '', ...rest] = parts;
+  const glob = `/${parts.join('/')}`;
+  if (top.toLowerCase() === 'skills') return { store: 'skills', glob };
+  if (top.toLowerCase() !== 'user') throw outside(raw, workDir);
+  if (!workDir) throw noFolder();
+  // The parts before a wildcard name the working folder's; the glob is matched against its files only anyway
+  const own = workDir.slice(0, -1).split('/');
+  const wild = rest.findIndex((p) => WILD.test(p));
+  const named = rest.slice(0, wild < 0 ? own.length : Math.min(wild, own.length));
+  if (named.some((p, i) => pathKey(p) !== pathKey(own[i]))) throw otherFolder(raw, workDir);
+  return { store: 'work', glob };
+}

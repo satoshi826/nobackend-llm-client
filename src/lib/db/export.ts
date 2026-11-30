@@ -12,7 +12,7 @@ import type { Part } from '../providers/types';
 import { t } from './messages';
 import { cleanFolderName, extOf, extOfMime, textMimeFromName, timeName } from '../paths';
 import { base64ToBlob } from '../base64';
-import { isZip, unzip, zip, ZipError, type ZipEntry } from '../zip';
+import { isZip, unzip, zip, ZipError, ZipTooLargeError, type ZipEntry } from '../zip';
 
 const openAll = <T extends object>(rows: T[]) => Promise.all(rows.map((r) => unseal(r)));
 
@@ -24,6 +24,12 @@ export const EXPORT_FORMAT = 'nobackend-llm-client/export';
 export const EXPORT_VERSION = 9;
 /** The JSON document's name in a zip backup */
 export const BACKUP_ENTRY = 'backup.json';
+/**
+ * What a zip backup may hold, so a crafted one fails at once instead of stalling the tab: its entries (one per content
+ * of a file that is not text, or of a skill's file), and the bytes its deflated entries open to in memory (this app
+ * stores entries as they are: deflated ones come from a backup zipped again by another tool)
+ */
+export const BACKUP_ZIP_LIMITS = { entries: 500_000, bytes: 512 * 1024 ** 2 };
 
 export interface ExportFile {
   format: typeof EXPORT_FORMAT;
@@ -103,8 +109,9 @@ export async function importBackup(file: Blob): Promise<ImportResult> {
   let doc: Blob | undefined = file;
   if (await isZip(file)) {
     try {
-      files = await unzip(file);
+      files = await unzip(file, BACKUP_ZIP_LIMITS);
     } catch (e) {
+      if (e instanceof ZipTooLargeError) throw new Error(t('export.tooLarge'));
       throw e instanceof ZipError ? new Error(t('export.badFormat')) : e;
     }
     doc = files.get(BACKUP_ENTRY);

@@ -15,6 +15,9 @@ const READ_SIZE = 1 << 22;
 /** The file is not a zip this app can read (damaged, or compressed other than by deflate) */
 export class ZipError extends Error {}
 
+/** The zip holds more than its reader takes: too many entries, or more bytes than it may inflate */
+export class ZipTooLargeError extends ZipError {}
+
 export interface ZipEntry {
   name: string;
   data: Blob;
@@ -137,11 +140,13 @@ export interface ZipItem {
   name: string;
   /** The size the zip gives for the opened bytes (an entry that inflates past it fails to open) */
   size: number;
+  /** Inflated when opened, into memory (else it is a slice of the file) */
+  deflated: boolean;
   open(): Promise<Blob>;
 }
 
-/** The entries of a zip, in its order, without reading their bytes */
-export async function listZip(file: Blob): Promise<ZipItem[]> {
+/** The entries of a zip, in its order, without reading their bytes; more than maxEntries are refused before any is read */
+export async function listZip(file: Blob, maxEntries = Infinity): Promise<ZipItem[]> {
   // The end record is in the last 22 bytes, unless a comment (up to 64 KiB) follows it
   const tailStart = Math.max(0, file.size - 22 - MAX16 - 20);
   const tail = await view(file, tailStart, file.size);
@@ -159,6 +164,7 @@ export async function listZip(file: Blob): Promise<ZipItem[]> {
     cdSize = Number(z.getBigUint64(40, true));
     cdStart = Number(z.getBigUint64(48, true));
   }
+  if (count > maxEntries) throw new ZipTooLargeError(`more than ${maxEntries} entries`);
   const cd = await view(file, cdStart, cdStart + cdSize);
   const dec = new TextDecoder();
   const out: ZipItem[] = [];
@@ -188,7 +194,7 @@ export async function listZip(file: Blob): Promise<ZipItem[]> {
       if (offset === MAX32) offset = Number(cd.getBigUint64(q, true));
     }
     const name = dec.decode(new Uint8Array(cd.buffer, p + 46, nameLen));
-    out.push({ name, size, open: () => openEntry(file, offset, packed, size, method === 8) });
+    out.push({ name, size, deflated: method === 8, open: () => openEntry(file, offset, packed, size, method === 8) });
     p += 46 + nameLen + extraLen + commentLen;
   }
   return out;
@@ -224,7 +230,14 @@ async function openEntry(file: Blob, offset: number, packed: number, size: numbe
   return new Blob(parts as BlobPart[]);
 }
 
-/** Every entry of a zip, by name: slices of the file for stored entries (read only when used), inflated ones in memory */
-export async function unzip(file: Blob): Promise<Map<string, Blob>> {
-  return new Map(await Promise.all((await listZip(file)).map(async (e) => [e.name, await e.open()] as const)));
+/**
+ * Every entry of a zip, by name: slices of the file for stored entries (read only when used), inflated ones in memory.
+ * Refused before anything is read: more than `limits.entries` entries, or deflated entries that would open to more than
+ * `limits.bytes` in all (each one stops at the size it gives)
+ */
+export async function unzip(file: Blob, limits: { entries: number; bytes: number }): Promise<Map<string, Blob>> {
+  const items = await listZip(file, limits.entries);
+  const inflated = items.reduce((n, e) => n + (e.deflated ? e.size : 0), 0);
+  if (inflated > limits.bytes) throw new ZipTooLargeError(`opens to more than ${limits.bytes} bytes`);
+  return new Map(await Promise.all(items.map(async (e) => [e.name, await e.open()] as const)));
 }

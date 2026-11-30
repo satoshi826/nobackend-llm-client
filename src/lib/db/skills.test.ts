@@ -5,7 +5,7 @@ import { setDataKey } from './sealed';
 import { db, type Skill } from './schema';
 import * as repo from './repo';
 import { deleteSkill, listSkillFiles, listSkills, putSkill, readSkillFileData } from './skills';
-import { EXPORT_VERSION, exportBackup, importBackup } from './export';
+import { BACKUP_ZIP_LIMITS, EXPORT_VERSION, exportBackup, importBackup } from './export';
 import { unzip } from '../zip';
 
 const skill = (id: string, name = id): Skill => ({ id, name, description: 'Fills forms.', body: 'Use scripts/fill.js.', modelInvocable: true, createdAt: 1, updatedAt: 1 });
@@ -84,7 +84,7 @@ describe('skill files', () => {
     setDataKey(await generateDataKey());
     await putSkill(skill('s1', 'forms'), [text('reference/a.md', '# A'), { path: 'assets/x.png', mime: 'image/png', data: new Blob([new Uint8Array([137, 80, 0, 1])]) }]);
     const backup = await exportBackup();
-    const entries = await unzip(backup);
+    const entries = await unzip(backup, BACKUP_ZIP_LIMITS);
     const doc = JSON.parse(await entries.get('backup.json')!.text());
     expect(doc.version).toBe(EXPORT_VERSION);
     // Each file keeps its extension in the zip

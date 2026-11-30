@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { BACKUP_ENTRY, EXPORT_FORMAT, EXPORT_VERSION, exportBackup, importBackup, upgradeBackup, validate } from './export';
+import { BACKUP_ENTRY, BACKUP_ZIP_LIMITS, EXPORT_FORMAT, EXPORT_VERSION, exportBackup, importBackup, upgradeBackup, validate } from './export';
 import { resetCatalog } from './catalog';
 import { readBytes, storeBytes } from './files';
 import { t } from './messages';
@@ -181,7 +181,7 @@ describe('exportBackup', () => {
     expect(JSON.parse(await json.text())).toMatchObject({ format: EXPORT_FORMAT, version: EXPORT_VERSION, conversations: [{ id: 'c1' }] });
     const zipped = await exportBackup(true);
     expect(zipped.type).toBe('application/zip');
-    const files = await unzip(zipped);
+    const files = await unzip(zipped, BACKUP_ZIP_LIMITS);
     expect([...files.keys()]).toEqual([BACKUP_ENTRY, 'media/1.webp']);
     expect(JSON.parse(await files.get(BACKUP_ENTRY)!.text()).files).toMatchObject([{ id: 'i1', mime: 'image/webp', current: { data: { file: 'media/1.webp' } } }]);
     await Promise.all(db().tables.map((t) => t.clear()));
@@ -193,5 +193,15 @@ describe('exportBackup', () => {
   it('refuses files that are not backups, zipped or not', async () => {
     await expect(importBackup(new Blob(['not json']))).rejects.toThrow(t('export.notBackup'));
     await expect(importBackup(await zip([{ name: 'other.json', data: new Blob(['{}']) }]))).rejects.toThrow(t('export.notBackup'));
+  });
+
+  it('refuses a zip whose entries would inflate past what a backup may, before opening any', async () => {
+    const buf = new Uint8Array(await (await zip([{ name: BACKUP_ENTRY, data: new Blob(['{}']) }])).arrayBuffer());
+    const cd = buf.findIndex((_, i) => buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 1 && buf[i + 3] === 2);
+    // Its central record says deflated, opening to 4 GiB
+    const v = new DataView(buf.buffer);
+    v.setUint16(cd + 10, 8, true);
+    v.setUint32(cd + 24, 0xfffffffe, true);
+    await expect(importBackup(new Blob([buf]))).rejects.toThrow(t('export.tooLarge'));
   });
 });

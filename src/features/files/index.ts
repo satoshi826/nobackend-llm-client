@@ -68,10 +68,7 @@ registerToolView({
     return i.path ? [i.path, ...(i.args ?? [])].join(' ') : undefined;
   },
   editableField: { key: 'code', label: () => t('script.codeField') },
-  approvalNote: (p) => {
-    const path = (p.input as { path?: string } | undefined)?.path;
-    return path ? t('script.approvalNote', { path }) : t('script.approvalNoteCode');
-  },
+  approvalNote: () => t('script.approvalNote'),
   Plan: PlannedScriptRun,
   doneStatus: (p) => {
     const code = (p.uiDetails as ScriptDetails | undefined)?.code;

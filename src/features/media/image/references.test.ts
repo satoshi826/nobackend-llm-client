@@ -1,13 +1,14 @@
 // Image mode's reference images: what is attached, and the role and trouble a model gives them
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { addReferences, modeReferences, modeReferencesFor, removeReferences, toolReferenceIds } from './state';
+import { addReferences, imageSavePath, modeReferences, modeReferencesFor, removeReferences, toolReferenceIds } from './state';
 import { makeImageTool } from './tool';
 import { storeBytes } from '../../../lib/db/files';
 import { conversations } from '../../../state/conversations';
 import type { Conversation, MessageRecord } from '../../../lib/db/schema';
 import { mapImageModel } from './providers/venice';
 import lists from './fixtures/model-lists.json';
+import { TranslatedError } from '../../../lib/i18n';
 
 const edit = mapImageModel(lists.veniceInpaint[3])!;
 const style = mapImageModel(lists.veniceImage[0])!;
@@ -53,10 +54,26 @@ describe('reference images a chat model names for generate_image', () => {
     await image('made', 'made.png', 'c1');
     await image('other', 'other.png', 'c2');
     const history = [{ id: 'u', conversationId: 'c1', role: 'user', parts: [], createdAt: 1, attachments: [{ fileId: 'attached', name: 'photo.png', mime: 'image/png', bytes: 3 }] }] as unknown as MessageRecord[];
-    expect(await toolReferenceIds(conv, history, ['map.png', 'in-dir', 'attached', 'made'])).toEqual(['in-dir', 'in-dir', 'attached', 'made']);
+    expect(await toolReferenceIds(conv, history, ['map.png', '/user/trip/map.png', 'in-dir', 'attached', 'made'])).toEqual(['in-dir', 'in-dir', 'in-dir', 'attached', 'made']);
     // Another chat's image, or one never attached here: refused by the name given
     await expect(toolReferenceIds(conv, history, ['other'])).rejects.toThrow('参照画像「other」');
     await expect(toolReferenceIds(conv, [], ['attached'])).rejects.toThrow('参照画像「attached」');
+    // A path out of reach, as file tools refuse it; a skill's image, with the way to send it
+    await expect(toolReferenceIds(conv, history, ['/user/other/map.png'])).rejects.toMatchObject({ english: expect.stringContaining('only /user/trip/') });
+    await expect(toolReferenceIds(conv, history, ['/skills/brand/logo.png'])).rejects.toMatchObject({ english: expect.stringContaining('move_file and copy: true') });
+    // A chat with no working folder (it may have been made since the tools were given): by id only
+    conversations.value = [{ ...conv, workDir: undefined }];
+    await expect(toolReferenceIds(conv, history, ['map.png'])).rejects.toThrow('参照画像「map.png」');
+    expect(await toolReferenceIds({ ...conv, workDir: undefined }, history, ['attached'])).toEqual(['attached']);
+  });
+  it('are saved at a path in the working folder as file tools take it, or nowhere in particular before there is one', () => {
+    expect(imageSavePath('assets//hero', 'game/')).toBe('assets/hero.png');
+    expect(imageSavePath('/user/game/assets/hero.webp', 'game/')).toBe('assets/hero.webp');
+    expect(imageSavePath('/user/game/assets/hero.png', '')).toBeUndefined();
+    expect(() => imageSavePath('/user/other/hero.png', 'game/')).toThrow(TranslatedError);
+    expect(() => imageSavePath('../hero.png', 'game/')).toThrow(TranslatedError);
+    // Not in a skill, folder or none: saved in the working folder, then copied there
+    for (const dir of ['game/', '']) expect(() => imageSavePath('/skills/brand/hero.png', dir)).toThrow(expect.objectContaining({ english: expect.stringContaining('copy it into the skill') }));
   });
   it('are offered only for an image model that takes them, and cleaned', () => {
     const run = async () => ({ fileIds: [], sizes: {}, paths: [], inWorkDir: false, model: 'm', blurred: false });

@@ -10,8 +10,8 @@ describe('sandbox', () => {
     expect(() => runJavaScriptTool.prepare({ code: '  ' })).toThrow();
     const i = runJavaScriptTool.prepare({ code: '\nconst a = 1;\nreturn a;' });
     expect(runJavaScriptTool.summarize(i)).toBe('const a = 1;');
-    expect(i).toMatchObject({ file_ids: [], dom: false });
-    expect(runJavaScriptTool.prepare({ code: 'x', file_ids: ['f1', 3, ''], dom: true })).toMatchObject({ file_ids: ['f1'], dom: true });
+    expect(i).toMatchObject({ paths: [], dom: false });
+    expect(runJavaScriptTool.prepare({ code: 'x', paths: ['f1', 3, ''], dom: true })).toMatchObject({ paths: ['f1'], dom: true });
   });
   it('offers to run only HTML, SVG and JavaScript code blocks', () => {
     expect(RUNNABLE.html).toBe('html');

@@ -30,7 +30,8 @@ import { fitReference } from './fit';
 import { deepinfraImageProvider, nanogptImageProvider, togetherImageProvider } from './providers/hosts';
 import { imageProviderList, imageProviderOf, registerImageProvider, type ImageCallContext, type ImageProvider, type SentReference } from './providers/types';
 import { imageStems, makeImageTool, type ImageToolInput } from './tool';
-import { baseName, extOfMime, isInside } from '../../../lib/paths';
+import { baseName, cleanFileName, extOfMime, isInside } from '../../../lib/paths';
+import { isSkillPath, resolveModelPath, userPath } from '../../../lib/model-path';
 import { TAG_PRESETS, isPresetNegative, qualityTagsAdded, qualityTagsText, sentPrompt, withQualityTags, type QualityTagsByFamily } from './presets';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
 import { modelLists } from '../models';
@@ -666,16 +667,41 @@ export function toolParams(conv: Conversation | undefined, input: Partial<ImageT
   return { ...base, ...sized, variants: 1, negativePrompt: hasOption(m, 'negativePrompt') ? negative : undefined, seed: hasOption(m, 'seed') ? randomSeed() : undefined, enhancePrompt: false };
 }
 
+/** The chat as it is now: a file written earlier in this answer may have made its working folder */
+const convNow = (conv: Conversation) => conversations.value.find((c) => c.id === conv.id) ?? conv;
+
 /**
- * The images a chat model named as references (file ids, or paths in the working folder), by file id: those it may
- * read in this conversation (in its working folder, or attached), and images made in it that lie in no other chat's
- * working folder. Refused (by the name given) when one is none of these, or no image
+ * The path in the working folder `dir` that a model's path names (as file tools take paths), undefined before the
+ * chat has one. Refused as file tools refuse it, and when it names a skill's file, which generate_image neither sends
+ * nor writes (skill: why, and what to do instead)
+ */
+function inWorkDir(raw: string, dir: string, use: 'read' | 'write', skill: () => string): string | undefined {
+  if (isSkillPath(raw)) throw new TranslatedError(skill);
+  return dir ? resolveModelPath(raw, { workDir: dir, skills: [] }, use).inner : undefined;
+}
+
+/**
+ * Where in the working folder `dir` generate_image saves at the path a model gave ('assets/hero.png', cleaned as
+ * write_file cleans names): undefined before the chat has one, the path then ignored. Refused as inWorkDir refuses it
+ */
+export function imageSavePath(raw: string, dir: string): string | undefined {
+  const path = inWorkDir(raw, dir, 'write', () => t('err.toolPathSkill', { path: raw }));
+  return path && cleanFileName(path, 'png');
+}
+
+/**
+ * The images a chat model named as references (file ids, or paths as file tools take them), by file id: those it
+ * may read in this conversation (in its working folder, or attached), and images made in it that lie in no other
+ * chat's working folder. Refused (by the name given) when one is none of these, or no image
  */
 export async function toolReferenceIds(conv: Conversation, history: MessageRecord[], refs: string[]): Promise<string[]> {
   await ensureCatalog();
+  const dir = convNow(conv).workDir ?? '';
   return Promise.all(
     refs.map(async (ref) => {
-      const f = catalogFile(ref) ?? (conv.workDir ? atPath(conv.workDir + ref) : undefined);
+      const byId = catalogFile(ref);
+      const path = byId ? undefined : inWorkDir(ref, dir, 'read', () => t('err.toolReferenceSkill', { ref }));
+      const f = byId ?? (path ? atPath(dir + path) : undefined);
       const madeHere = f?.conversationId === conv.id && !conversations.value.some((c) => c.id !== conv.id && c.workDir && isInside(f.path, c.workDir));
       if (f?.kind === 'image' && (madeHere || (await conversationFile(conv, history, f.id)))) return f.id;
       throw new TranslatedError(() => t('err.toolReference', { ref }));
@@ -684,6 +710,10 @@ export async function toolReferenceIds(conv: Conversation, history: MessageRecor
 }
 
 async function runImageTool(conv: Conversation, history: MessageRecord[], messageId: string, input: ImageToolInput, signal: AbortSignal) {
+  const now = convNow(conv);
+  const dir = now.workDir ?? '';
+  // Refused before anything is sent
+  const asked = input.path ? imageSavePath(input.path, dir) : undefined;
   if (!imageModels.value.length) await loadImageModels();
   const model = imageModelFor(conv);
   const ids = await toolReferenceIds(conv, history, input.reference_images ?? []);
@@ -700,16 +730,17 @@ async function runImageTool(conv: Conversation, history: MessageRecord[], messag
       throw e instanceof ImageApiError ? providerToolError(e.error) : e;
     });
   if (!r.images.length) throw new TranslatedError(() => (r.violations ? t('err.policy') : t('err.noImage')));
-  // As the chat is now: a file written earlier in this answer may have made its working folder
-  const now = conversations.value.find((c) => c.id === conv.id) ?? conv;
-  const dir = now.workDir ?? '';
-  const stems = dir && input.path ? imageStems(input.path, r.images.length) : undefined;
+  const stems = asked ? imageStems(asked, r.images.length) : undefined;
   const parts = await storeImages(now, messageId, r.images, stems?.map((s, i) => `${s}.${extOfMime(r.images[i].type || 'image/png')}`));
   const cost = recordImageUsage(now, p, r.images.length, r.costUsd);
   return {
     fileIds: parts.map((x) => x.fileId),
     sizes: Object.fromEntries(parts.flatMap((x) => (x.width && x.height ? [[x.fileId, { width: x.width, height: x.height }]] : []))),
-    paths: parts.map((x) => (savedPathOf(x.fileId) ?? x.name).slice(dir.length)),
+    paths: parts.map((x) => {
+      const path = savedPathOf(x.fileId) ?? x.name;
+      return dir ? userPath(path) : path;
+    }),
+    ...(asked ? { asked: userPath(dir + asked) } : {}),
     inWorkDir: !!dir,
     model: model?.name ?? p.model,
     blurred: !!r.blurred,

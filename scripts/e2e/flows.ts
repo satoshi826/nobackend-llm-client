@@ -310,7 +310,7 @@ const files: Flow = {
     // An image the model names goes into the working folder at that path
     await send(page, '絵を描いて');
     await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await page.getByText(/Saved in the working folder as "assets\/cat\.(png|webp|jpg)"/).waitFor();
+    await page.getByText(/Saved in the working folder as "\/user\/counter-page\/assets\/cat\.(png|webp|jpg)"/).waitFor();
     await settled(page);
     // In a chat with no working folder the image goes to the Files tab; move_file brings it in by its id later,
     // making the folder, and the page written next to it shows it

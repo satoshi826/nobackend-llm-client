@@ -7,15 +7,22 @@ import { RunOutput } from './RunOutput';
 import { conversationFile } from '../files';
 import { makeRunJavaScriptTool, RUN_JAVASCRIPT } from './tool';
 import { t } from './messages';
+import { conversations } from '../../state/conversations';
+import { isSkillPath, resolveModelPath } from '../../lib/model-path';
+import { TranslatedError } from '../../lib/i18n';
 
 registerToolProvider({
   id: 'sandbox',
   label: () => t('tabLabel'),
-  // The code reads files as text: one that is not text is not found for it
+  // The code reads files as text: one that is not text is not found for it. By id or path in the working folder (the
+  // folder as it is now: a file written earlier in this answer may have made it), absolute paths as the resolver reads
+  // them, whose refusals say what to name instead; not a skill's files
   tools: ({ conv, history }) => [
-    makeRunJavaScriptTool(async (id) => {
-      const f = await conversationFile(conv, history, id);
-      return f && typeof f.data === 'string' ? { name: f.name, text: f.data } : undefined;
+    makeRunJavaScriptTool(async (path) => {
+      if (isSkillPath(path)) throw new TranslatedError(() => t('tool.skillFile', { path }));
+      const dir = conversations.value.find((c) => c.id === conv.id)?.workDir ?? '';
+      const f = (await conversationFile(conv, history, path)) ?? (await conversationFile(conv, history, resolveModelPath(path, { workDir: dir, skills: [] }, 'read').inner));
+      return f && typeof f.data === 'string' ? { text: f.data } : undefined;
     })
   ]
 });

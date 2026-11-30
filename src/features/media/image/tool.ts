@@ -1,7 +1,7 @@
 // generate_image: lets a chat model create images with the default image model. Off by default; asks before running.
 import type { Tool } from '../../../lib/tools/types';
 import type { ImageExtras, ImageReference } from '../../../lib/db/schema';
-import { cleanFileName, extOf } from '../../../lib/paths';
+import { extOf } from '../../../lib/paths';
 import type { ImageModelInfo } from './providers/common';
 import { t } from './messages';
 import { TranslatedError } from '../../../lib/i18n';
@@ -13,9 +13,9 @@ export interface ImageToolInput {
   prompt: string;
   aspect_ratio?: string;
   negative_prompt?: string;
-  /** Where to save it in the working folder ('assets/hero.png'), cleaned as write_file cleans names */
+  /** Where to save it in the working folder, as file tools take paths ('assets/hero.png', '/user/game/assets/hero.png') */
   path?: string;
-  /** Images to make it from: file ids, or paths in the working folder (offered while the image model takes them) */
+  /** Images to make it from: file ids, or paths as file tools take them (offered while the image model takes them) */
   reference_images?: string[];
 }
 
@@ -51,8 +51,14 @@ export interface ImageToolDetails {
 }
 
 export interface ImageToolRun {
-  /** paths: where they were saved, relative to the working folder when inWorkDir (else in the Files tab); sizes: those known */
-  (input: ImageToolInput, signal: AbortSignal): Promise<{ fileIds: string[]; sizes: ImageSizes; paths: string[]; inWorkDir: boolean; model: string; blurred: boolean; request?: ImageToolRequest }>;
+  /**
+   * paths: where they were saved, as the model sees them when inWorkDir (/user/…; else in the Files tab); asked: the
+   * path asked for, as the model sees it, when they went to it; sizes: those known
+   */
+  (
+    input: ImageToolInput,
+    signal: AbortSignal
+  ): Promise<{ fileIds: string[]; sizes: ImageSizes; paths: string[]; asked?: string; inWorkDir: boolean; model: string; blurred: boolean; request?: ImageToolRequest }>;
 }
 
 /**
@@ -64,16 +70,20 @@ export function imageStems(path: string, count: number): string[] {
   return count === 1 ? [stem] : Array.from({ length: count }, (_, i) => `${stem}-${i + 1}`);
 }
 
-/** The images' paths with their ids: '"assets/hero.png" (id: b1)' */
+/** The images' paths with their ids: '"/user/game/assets/hero.png" (id: b1)' */
 const listed = (r: { paths: string[]; fileIds: string[] }) => r.paths.map((n, i) => `${JSON.stringify(n)} (id: ${r.fileIds[i]})`).join(', ');
 
-/** Where the images went, for the model: the paths to load them by, and why they differ from the path it gave */
-function savedNote(asked: string | undefined, r: { paths: string[]; fileIds: string[]; inWorkDir: boolean }): string {
+/**
+ * Where the images went, for the model: the paths to load them by, and why they differ from the path it asked for
+ * (given: the path in its call, ignored without a working folder)
+ */
+function savedNote(given: string | undefined, r: { paths: string[]; fileIds: string[]; asked?: string; inWorkDir: boolean }): string {
   if (!r.inWorkDir)
-    return `Saved in the Files tab as ${listed(r)}, outside any working folder${asked ? ' (there is none yet), so the path was ignored' : ''}. For a page to load one, move it into the working folder with move_file and its id${asked ? ' (to that path)' : ''}.`;
+    return `Saved in the Files tab as ${listed(r)}, outside any working folder${given ? ' (there is none yet), so the path was ignored' : ''}. For a page to load one, move it into the working folder with move_file and its id${given ? ' (to that path)' : ''}.`;
+  const { asked } = r;
   const stems = asked ? imageStems(asked, r.paths.length) : [];
   const differs = !!asked && r.paths.some((p, i) => extOf(p) !== extOf(asked) || p.slice(0, -extOf(p).length - 1) !== stems[i]);
-  return `Saved in the working folder as ${listed(r)}: pages there can load them by that path.${
+  return `Saved in the working folder as ${listed(r)}: a page there loads one by its relative path.${
     differs ? " That is not exactly the path you gave: the extension follows the image's type, and a path already taken gets a number (nothing is replaced)." : ''
   }`;
 }
@@ -140,7 +150,8 @@ export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<I
       if (!prompt) throw new TranslatedError(() => t('tool.noPrompt'));
       const aspect = typeof r.aspect_ratio === 'string' && ASPECTS.includes(r.aspect_ratio) ? r.aspect_ratio : undefined;
       const negative = typeof r.negative_prompt === 'string' && r.negative_prompt.trim() ? r.negative_prompt.trim() : undefined;
-      const path = typeof r.path === 'string' && r.path.trim() ? cleanFileName(r.path, 'png') : undefined;
+      // Resolved when it runs: a file written before it may make the working folder
+      const path = typeof r.path === 'string' && r.path.trim() ? r.path.trim() : undefined;
       const refs = Array.isArray(r.reference_images) ? [...new Set(r.reference_images.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim()))].slice(0, 16) : [];
       return {
         prompt: prompt.slice(0, 7000),

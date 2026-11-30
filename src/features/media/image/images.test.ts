@@ -312,7 +312,7 @@ describe('images in conversations', () => {
   });
 
   it('generate_image tool validates input', async () => {
-    const tool = makeImageTool(async (input) => ({ fileIds: ['b1'], sizes: { b1: { width: 1024, height: 768 } }, paths: ['20261127-160816.webp'], inWorkDir: true, model: 'Flux', blurred: false, ...(input as object) }) as never);
+    const tool = makeImageTool(async (input) => ({ fileIds: ['b1'], sizes: { b1: { width: 1024, height: 768 } }, paths: ['/user/game/20261127-160816.webp'], inWorkDir: true, model: 'Flux', blurred: false, ...(input as object) }) as never);
     // The chat model reads the app's own errors in English, whatever the UI language
     expect(() => tool.prepare({})).toThrow(TranslatedError);
     expect(tool.prepare({ prompt: ' a cat ', aspect_ratio: '5:7' })).toEqual({ prompt: 'a cat' });
@@ -320,24 +320,28 @@ describe('images in conversations', () => {
     // Each image's size, so the card shows it in its shape
     expect(r.details).toMatchObject({ fileIds: ['b1'], sizes: { b1: { width: 1024, height: 768 } } });
     // The model learns where it went, to use it from a page in the working folder
-    expect(r.content).toContain('Saved in the working folder as "20261127-160816.webp"');
+    expect(r.content).toContain('Saved in the working folder as "/user/game/20261127-160816.webp"');
   });
 
-  it('generate_image saves at the path the model gives, cleaned as write_file cleans names', async () => {
-    const ran = (paths: string[], inWorkDir = true) => makeImageTool(async () => ({ fileIds: paths.map((_, i) => `b${i + 1}`), sizes: {}, paths, inWorkDir, model: 'Flux', blurred: false }));
+  it('generate_image saves at the path the model gives, and says where it went', async () => {
+    const asked = '/user/game/assets/hero.png';
+    const ran = (paths: string[], inWorkDir = true) =>
+      makeImageTool(async () => ({ fileIds: paths.map((_, i) => `b${i + 1}`), sizes: {}, paths, ...(inWorkDir ? { asked } : {}), inWorkDir, model: 'Flux', blurred: false }));
     const tool = ran([]);
-    expect(tool.prepare({ prompt: 'a', path: '../assets//hero' })).toEqual({ prompt: 'a', path: 'assets/hero.png' });
+    // Resolved when it runs (imageSavePath), as file tools take paths
+    expect(tool.prepare({ prompt: 'a', path: ' assets/hero ' })).toEqual({ prompt: 'a', path: 'assets/hero' });
     expect(tool.prepare({ prompt: 'a', path: ' ' })).toEqual({ prompt: 'a' });
     expect(imageStems('assets/hero.png', 1)).toEqual(['assets/hero']);
     expect(imageStems('assets/hero.png', 2)).toEqual(['assets/hero-1', 'assets/hero-2']);
     const exec = (paths: string[], path: string, inWorkDir = true) => ran(paths, inWorkDir).execute({ prompt: 'a', path }, { signal: new AbortController().signal } as never);
-    // As asked: only the paths
-    const same = await exec(['assets/hero-1.png', 'assets/hero-2.png'], 'assets/hero.png');
-    expect(same.content).toContain('Saved in the working folder as "assets/hero-1.png" (id: b1), "assets/hero-2.png" (id: b2)');
+    // As asked: only the paths, as the model names files
+    const same = await exec(['/user/game/assets/hero-1.png', '/user/game/assets/hero-2.png'], 'assets/hero.png');
+    expect(same.content).toContain('Saved in the working folder as "/user/game/assets/hero-1.png" (id: b1), "/user/game/assets/hero-2.png" (id: b2)');
     expect(same.content).not.toContain('not exactly');
+    expect((await exec(['/user/game/assets/hero.png'], asked)).content).not.toContain('not exactly');
     // Another type, or a path taken: told why the path differs
-    expect((await exec(['assets/hero.webp'], 'assets/hero.png')).content).toContain('not exactly the path you gave');
-    expect((await exec(['assets/hero (2).png'], 'assets/hero.png')).content).toContain('a path already taken gets a number');
+    expect((await exec(['/user/game/assets/hero.webp'], 'assets/hero.png')).content).toContain('not exactly the path you gave');
+    expect((await exec(['/user/game/assets/hero (2).png'], 'assets/hero.png')).content).toContain('a path already taken gets a number');
     // No working folder yet: saved in the Files tab, with the id that move_file brings it into the folder by
     const loose = await exec(['20261127-160816.webp'], 'assets/hero.png', false);
     expect(loose.content).toContain('Saved in the Files tab as "20261127-160816.webp" (id: b1), outside any working folder (there is none yet), so the path was ignored.');

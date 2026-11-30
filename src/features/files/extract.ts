@@ -54,12 +54,14 @@ export async function extractText(file: File): Promise<Extracted> {
 
 // ---- PDF ----
 let workerPort: Worker | null = null;
+/** The worker's URL as Trusted Types lets it through, made once: a page may create a policy of one name only once */
+let workerScriptUrl: string | undefined;
 
 /** pdf.js worker created through a Trusted Types policy that allows only the bundled worker URL */
 function pdfWorker(url: string): Worker {
   if (workerPort) return workerPort;
   const tt = (globalThis as any).trustedTypes;
-  const scriptUrl = tt?.createPolicy
+  const scriptUrl: string = (workerScriptUrl ??= tt?.createPolicy
     ? tt
         .createPolicy('app-pdf', {
           createScriptURL: (u: string) => {
@@ -68,7 +70,7 @@ function pdfWorker(url: string): Worker {
           }
         })
         .createScriptURL(url)
-    : url;
+    : url);
   const w = new Worker(scriptUrl, { type: 'module' });
   // A worker that fails to load is dropped so the next attempt starts a fresh one
   w.addEventListener('error', () => {

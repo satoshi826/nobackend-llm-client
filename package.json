@@ -13,6 +13,7 @@
     "preview:csp": "node scripts/serve-with-headers.mjs dist 4173",
     "mock": "node scripts/mock-venice.mjs 8787",
     "test": "vitest run",
+    "ax:view": "vitest run src/model-view.test.ts -u",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
     "lint:deps": "node scripts/check-deps.mjs",

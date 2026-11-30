@@ -46,13 +46,15 @@ and the definitions of the tools you can call. The last user message, [REQUEST],
 "[the scenario's request]"
 
 Work as you would in the app. Each turn, give one step:
-- Reasoning: what you think the request needs and why you choose this step (say what you are unsure of).
+- Note: in a line or two, which description or parameter this step rests on, and anything unclear or missing.
 - Call: the tool and its arguments as JSON, exactly as you would send them; or Answer: your text to the user.
 Then stop and wait: I reply with the tool's result. Use only what the definitions and results say; do not assume
 anything about the app beyond them.
 
 [the scene file]
 ```
+
+Ask for a short note on why each step was chosen, not for the model's thinking as it happens: a request to write out one's thinking can be refused by a model's safeguards (it stopped two Sonnet runs on 2026-11-30).
 
 Faster, less exact: ask for every step at once, with the result the subagent expects after each; then mark where the app would have answered differently, and rerun from the first such step. Use it to screen many scenarios; use the step-by-step form for the ones that fail.
 

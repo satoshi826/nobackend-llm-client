@@ -34,7 +34,7 @@ function ApprovalCard({ p }: { p: ToolPart }) {
       {/* The tool's name and the state, as on the card once it runs: a name may already say what it does ("Run JavaScript") */}
       <div class="mb-2 flex items-center gap-1.5">
         <Icon name={view?.icon ?? 'wrench'} class="size-4 shrink-0" />
-        <span class="min-w-0 font-medium">{labelOf(p.name)}</span>
+        <span class="min-w-0 font-medium break-words">{labelOf(p.name)}</span>
         <span class="ml-auto shrink-0 text-xs text-muted">{t('tool.awaiting')}</span>
       </div>
       {Plan ? (
@@ -129,14 +129,16 @@ export function ToolCallCard({ p, live, owner }: { p: ToolPart; live: boolean; o
   const head = (
     <span class="flex items-center gap-1.5">
       {running ? <Spinner class="size-3.5 text-accent-text" /> : <Icon name={view?.icon ?? 'wrench'} class="size-3.5 shrink-0" />}
-      <span class="shrink-0 font-medium">{labelOf(p.name)}</span>
-      <span class="min-w-0 truncate text-muted">{summary(p)}</span>
-      <span class={cx('ml-auto shrink-0', tone)}>{running ? <Shimmer>{status}</Shimmer> : status}</span>
+      {/* One line: the name keeps up to half of it, the status what it needs, the summary what is left (each cut
+          off with an ellipsis, shown in full on hover) */}
+      <span class="max-w-1/2 shrink-0 truncate font-medium">{labelOf(p.name)}</span>
+      <span class="min-w-0 flex-1 basis-0 truncate text-muted">{summary(p)}</span>
+      <span class={cx('min-w-0 truncate', tone)}>{running ? <Shimmer>{status}</Shimmer> : status}</span>
       {hasDetails && <Chevron open={open} />}
     </span>
   );
   return (
-    <div class="my-1.5 rounded-lg border border-line text-xs">
+    <div class="my-1.5 rounded-lg border border-line text-xs break-words">
       {hasDetails ? (
         <button type="button" class="block w-full rounded-lg px-3 py-1.5 text-left hover:bg-glass-strong" onClick={() => setOpen(!open)} aria-expanded={open}>
           {head}

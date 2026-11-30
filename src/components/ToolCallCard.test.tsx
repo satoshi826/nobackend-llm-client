@@ -23,6 +23,6 @@ describe('a failed tool card', () => {
   it('adds no line to a card that did not fail', () => {
     const box = document.createElement('div');
     render(<ToolCallCard p={{ ...failed, state: 'output-denied', error: undefined, approval: { approved: false, reason: 'Not now', auto: false } }} live={false} />, box);
-    expect(box.querySelector('button')!.querySelectorAll('.truncate')).toHaveLength(1);
+    expect(box.querySelector('button')!.querySelector('.text-danger')).toBeNull();
   });
 });

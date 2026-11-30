@@ -78,7 +78,7 @@ function Reasoning({ part, streaming }: { part: Extract<Part, { type: 'reasoning
         <span class="text-faint">{t('msg.chars', { n: formatNumber(part.text.length) })}</span>
         <Chevron open={open} class="ml-auto" />
       </button>
-      <Collapse open={open} class="border-t border-line px-3 py-2 text-[13px] whitespace-pre-wrap text-muted">
+      <Collapse open={open} class="border-t border-line px-3 py-2 text-[13px] break-words whitespace-pre-wrap text-muted">
         {part.text}
       </Collapse>
     </div>
@@ -92,12 +92,13 @@ function ServerToolLine({ p }: { p: Extract<Part, { type: 'server-tool' }> }) {
   return (
     <div class="my-1.5 flex min-w-0 items-center gap-2 text-xs text-muted">
       {p.state === 'running' ? <Spinner class="size-3.5 shrink-0" /> : <Icon name={view?.icon ?? 'globe'} class={cx('size-3.5 shrink-0', p.state === 'error' && 'text-danger')} />}
-      <span class="shrink-0 font-medium text-ink">{label}</span>
-      {p.query && <span class="min-w-0 truncate">{p.query}</span>}
+      {/* Laid out as a tool card's line: the name keeps up to half, the state what it needs, the query what is left */}
+      <span class="max-w-1/2 shrink-0 truncate font-medium text-ink">{label}</span>
+      <span class="min-w-0 flex-1 basis-0 truncate">{p.query}</span>
       {p.state === 'running' ? (
-        <Shimmer>{t('msg.searching')}</Shimmer>
+        <Shimmer class="shrink-0">{t('msg.searching')}</Shimmer>
       ) : p.state === 'error' ? (
-        <span class="text-danger">{t('msg.serverToolFailed', { error: p.error ?? '' })}</span>
+        <span class="min-w-0 truncate text-danger">{t('msg.serverToolFailed', { error: p.error ?? '' })}</span>
       ) : (
         p.resultCount != null && <span class="shrink-0 tabular-nums">{t('msg.results', { n: formatNumber(p.resultCount) })}</span>
       )}
@@ -132,7 +133,7 @@ function Sources({ parts }: { parts: Extract<Part, { type: 'source' }>[] }) {
               >
                 <span class="text-faint">{i + 1}</span>
                 <span class="truncate">{s.title || host}</span>
-                <span class="shrink-0 text-faint">{host}</span>
+                <span class="max-w-28 shrink-0 truncate text-faint">{host}</span>
               </a>
             </li>
           );

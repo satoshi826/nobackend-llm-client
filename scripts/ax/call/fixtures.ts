@@ -31,8 +31,7 @@ const REGIONS_HTML = `<!doctype html>
 `;
 
 /** A stand-in for Chart.js's UMD build (not its code): window.Chart, which draws nothing */
-const CHART_UMD = `// Chart.js stand-in for AX tests (scripts/ax/call/fixtures.ts): window.Chart, which draws nothing
-(function () {
+const CHART_UMD = `(function () {
   class Chart {
     constructor(item, config) { this.canvas = typeof item === 'string' ? document.getElementById(item) : item && item.canvas ? item.canvas : item; this.config = config; this.data = config && config.data; this.options = (config && config.options) || {}; }
     update() {} destroy() {} resize() {} render() {} stop() { return this; } reset() {} toBase64Image() { return ''; }
@@ -74,8 +73,7 @@ function chartFile(u: URL): Fetched | undefined {
  * instance mode (new p5(sketch)). It runs setup, then draw every frame, and passes on the keyboard and the mouse;
  * its drawing functions draw nothing.
  */
-const P5_UMD = `// p5.js stand-in for AX tests (scripts/ax/call/fixtures.ts): window.p5, which draws nothing
-(function () {
+const P5_UMD = `(function () {
   const any = new Proxy(function () {}, { get: (_t, p) => (p === 'then' ? undefined : p === Symbol.toPrimitive ? () => 0 : any), apply: () => any, construct: () => any });
   const loose = (o) => new Proxy(o, { get: (t, p) => (p in t || typeof p === 'symbol' || p === 'then' ? t[p] : any) });
   const DRAWS = 'background clear fill noFill stroke noStroke strokeWeight strokeCap strokeJoin ellipse circle rect square line point triangle quad arc bezier curve beginShape vertex curveVertex bezierVertex endShape text textSize textAlign textFont textStyle textLeading textWrap image imageMode tint noTint push pop translate rotate scale shearX shearY resetMatrix applyMatrix colorMode rectMode ellipseMode angleMode blendMode erase noErase frameRate noLoop loop redraw cursor noCursor smooth noSmooth pixelDensity loadPixels updatePixels describe noiseSeed randomSeed noiseDetail save saveCanvas userStartAudio'.split(' ');
@@ -180,8 +178,7 @@ const THREE_LATEST = '0.181.0';
  * page reaches on them answers without failing. From 0.171.0 on, three.module.js imports most of it from
  * ./three.core.js, as the real one does, so a page with a copy of three.module.js alone fails to load it.
  */
-const THREE_CORE = `// three.js stand-in for AX tests (scripts/ax/call/fixtures.ts): the classes a small scene uses, drawing nothing
-const any = new Proxy(function () {}, { get: (_t, p) => (p === 'then' ? undefined : p === Symbol.toPrimitive ? () => 0 : any), apply: () => any, construct: () => any });
+const THREE_CORE = `const any = new Proxy(function () {}, { get: (_t, p) => (p === 'then' ? undefined : p === Symbol.toPrimitive ? () => 0 : any), apply: () => any, construct: () => any });
 const loose = (o) => new Proxy(o, { get: (t, p) => (p in t || typeof p === 'symbol' || p === 'then' ? t[p] : any) });
 export class Vector3 { constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; return loose(this); } set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; } copy(v) { return this.set(v.x, v.y, v.z); } }
 export class Vector2 { constructor(x = 0, y = 0) { this.x = x; this.y = y; return loose(this); } set(x, y) { this.x = x; this.y = y; return this; } }
@@ -236,8 +233,8 @@ const THREE_RENDERER = `export class WebGLRenderer {
 `;
 const threeModule = (version: string) =>
   version.localeCompare('0.171.0', undefined, { numeric: true }) >= 0
-    ? `// three.js ${version} stand-in for AX tests: most of it is in ./three.core.js\nexport * from './three.core.js';\nexport const REVISION = '${version.split('.')[1]}';\n${THREE_RENDERER}`
-    : `// three.js ${version} stand-in for AX tests\n${THREE_CORE}export const REVISION = '${version.split('.')[1]}';\n${THREE_RENDERER}`;
+    ? `export * from './three.core.js';\nexport const REVISION = '${version.split('.')[1]}';\n${THREE_RENDERER}`
+    : `${THREE_CORE}export const REVISION = '${version.split('.')[1]}';\n${THREE_RENDERER}`;
 
 /** three's build files on the CDNs, by version: three.module.js (and .min.js), and three.core.js from 0.171.0 on */
 function threeFile(u: URL): Fetched | undefined {

@@ -1,26 +1,26 @@
-// Skill list, editing (with the skill's files), import/export, the skills attached to the next send, and what skills
-// contribute to a reply (load_skill, the catalog in the system prompt, read_skill_file and run_skill_script once a
-// skill with files is loaded, save_skill once unlocked, with the files it copies from the working folder)
+// Skill list, editing (with the skill's files), import/export, the skills attached to the next send, each skill's
+// folder as file tools reach it (/skills/<name>/, given to the files feature), and what skills contribute to a reply
+// (load_skill, the catalog in the system prompt, and run_skill_script once a skill with files is loaded)
 import { computed, signal } from '@preact/signals';
 import * as repo from '../../lib/db/repo';
 import { deleteSkill, listSkillFiles, listSkills, putSkill, readSkillFileData, type SkillFileEntry, type SkillFileWrite } from '../../lib/db/skills';
-import type { MessageRecord, Skill } from '../../lib/db/schema';
-import { loadedSkills, serializeSkillMd, skillCatalog, unlockedTools, validateSkill, type SkillDraft } from '../../lib/skills/skill';
-import { cleanSkillPath, SKILL_MD, skillFilesProblem, type SkillFile } from '../../lib/skills/files';
+import { textBytes, type Skill } from '../../lib/db/schema';
+import { loadedSkills, serializeSkillMd, skillCatalog, skillMdFor, validateSkill, type SkillDraft } from '../../lib/skills/skill';
+import { cleanSkillPath, SKILL_MD, type SkillFile } from '../../lib/skills/files';
 import { fileMime, isTextMime, pathKey } from '../../lib/paths';
 import type { PackageFile, SkillPackage } from '../../lib/skills/package';
 import { zip } from '../../lib/zip';
 import { BUILTIN_NAMES, BUILTIN_SKILLS } from '../../lib/skills/builtin';
 import { defineFeatureSettings } from '../../state/feature-settings';
 import { registerDataLoader } from '../../state/lifecycle';
-import { currentConv, messages as shownMessages } from '../../state/conversations';
-import { registerToolProvider, type ToolProviderContext } from '../../state/tool-registry';
-import { makeReadSkillFileTool, makeRunSkillScriptTool, makeSaveSkillTool, makeSkillTool, type SkillFileCopy, type SkillFilesChange } from './tools';
+import { registerToolProvider } from '../../state/tool-registry';
+import { makeRunSkillScriptTool, makeSkillTool } from './tools';
 import { askToSave } from './saving';
-import { conversationFile, filesInWorkDir, saveInWorkDir } from '../files';
+import { conversationFile, filesInWorkDir, provideSkillFolders, saveInWorkDir } from '../files';
 import { runScript } from '../../lib/sandbox/client';
 import { librariesFor, libraryNames } from '../../lib/sandbox/libraries';
 import { t } from './messages';
+import { t as tm } from '../../lib/messages';
 import { TranslatedError } from '../../lib/i18n';
 
 /** Skills created by the user (and the model) */
@@ -42,8 +42,7 @@ export const builtinSkills: Skill[] = BUILTIN_SKILLS.map((b) => ({
   modelInvocable: true,
   createdAt: 0,
   updatedAt: 0,
-  builtin: true,
-  allowedTools: b.allowedTools
+  builtin: true
 }));
 /** Built-in skills that are turned off */
 export const skillSettings = defineFeatureSettings('skills', { disabledBuiltinSkills: [] as string[] }, {
@@ -72,7 +71,7 @@ const byName = (a: Skill, b: Skill) => a.name.localeCompare(b.name);
 
 /**
  * Create (no id) or update. Throws on a duplicate name or invalid content.
- * by: 'model' when created from save_skill (marked only when new).
+ * by: 'model' when a model made it, writing its SKILL.md (marked only when new).
  * files: they become the skill's files (left out: its files stay as they are).
  * draft.frontmatter left out keeps the skill's own
  */
@@ -160,47 +159,6 @@ async function sameBytes(a: Blob | undefined, b: Blob): Promise<boolean> {
   return x.every((v, i) => v === y[i]);
 }
 
-// ---- save_skill's files ----
-
-/**
- * What save_skill does to the files of the skill `name` (a new one when there is none): the working-folder files it copies in,
- * read through `read` (a conversation's file by path or id), the files it removes, and the rest kept. Throws on a file
- * not found, or files past a skill's limits
- */
-export async function skillFilesChange(
-  name: string,
-  copies: SkillFileCopy[],
-  remove: string[],
-  read: (ref: string) => Promise<{ data: string | Blob } | undefined>
-): Promise<SkillFilesChange> {
-  const existing = skills.value.find((s) => s.name === name);
-  const had = existing ? await listSkillFiles(existing.id) : [];
-  const byKey = new Map(had.map((f) => [pathKey(f.path), f]));
-  const removed = remove.map((path) => {
-    const f = byKey.get(pathKey(path));
-    if (!f) throw new TranslatedError(() => t('tool.noFile', { skill: name, path }));
-    return f;
-  });
-  const copied: SkillFilesChange['copied'] = [];
-  for (const c of copies) {
-    const got = await read(c.from);
-    if (!got) throw new TranslatedError(() => t('script.noInput', { ref: c.from }));
-    const blob = typeof got.data === 'string' ? new Blob([got.data]) : got.data;
-    const mime = await fileMime(c.path, blob);
-    const f = { path: c.path, mime, bytes: blob.size, data: blob.slice(0, blob.size, mime) };
-    copied.push({ ...f, status: await fileStatus(byKey.get(pathKey(c.path)), f) });
-  }
-  const touched = new Set([...copies, ...removed].map((f) => pathKey(f.path)));
-  const kept = had.filter((f) => !touched.has(pathKey(f.path)));
-  const problem = () => skillFilesProblem([...kept, ...copied]);
-  if (problem()) throw new TranslatedError(() => problem()!);
-  return { copied, kept, removed };
-}
-
-/** skillFilesChange over the files of the conversation on screen (save_skill's approval card) */
-export const plannedSkillFiles = (name: string, copies: SkillFileCopy[], remove: string[]) =>
-  skillFilesChange(name, copies, remove, (ref) => conversationFile(currentConv.value, shownMessages.value, ref));
-
 /** Save a skill brought in: a new one, or the one of the same name replaced whole (its files too) */
 export async function saveImported(pkg: SkillPackage): Promise<Skill> {
   const existing = skills.value.find((s) => s.name === pkg.draft.name);
@@ -238,48 +196,93 @@ export function takeAttachedSkills(): { name: string; body: string }[] {
 
 const fileList = async (id: string) => filesOf(id);
 
-/** read_skill_file and run_skill_script, over the skills loaded in the conversation that have files (none: not offered) */
-function skillFileTools({ conv, history }: ToolProviderContext, messages: MessageRecord[]) {
-  const loaded = loadedSkills(messages);
-  const withFiles = allSkills.value.filter((s) => loaded.has(s.name) && filesOf(s.id).length);
-  if (!withFiles.length) return [];
-  const deps = { skills: withFiles, files: fileList, read: readSkillFile };
-  return [
-    makeReadSkillFileTool(deps),
-    makeRunSkillScriptTool({
-      ...deps,
-      input: (ref) => conversationFile(conv, history, ref),
-      libraries: librariesFor,
-      libraryNames: libraryNames(),
-      run: runScript,
-      existing: (paths) => filesInWorkDir(conv, paths),
-      ask: askToSave,
-      save: (files, folder) => saveInWorkDir(conv, files, folder)
-    })
-  ];
+// ---- A skill's folder, as file tools reach it (/skills/<name>/…; paths here are inside the folder) ----
+
+const skillNamed = (name: string) => allSkills.value.find((s) => s.name === name);
+
+/** The files of a usable skill's folder: its SKILL.md (the skill itself, as written out), then its files */
+function skillFolder(name: string): SkillFile[] {
+  const s = skillNamed(name);
+  return s ? [{ path: SKILL_MD, mime: 'text/markdown', bytes: textBytes(serializeSkillMd(s)) }, ...filesOf(s.id)] : [];
 }
+
+/** A file of a skill's folder: a text file's text (SKILL.md as written out), else its bytes; undefined when there is none */
+async function readInSkill(name: string, path: string): Promise<string | Blob | undefined> {
+  const s = skillNamed(name);
+  if (!s) return undefined;
+  return pathKey(path) === pathKey(SKILL_MD) ? serializeSkillMd(s) : readSkillFile(s.id, path);
+}
+
+/** A user skill by name, for a change to its folder other than its SKILL.md (made only by that) */
+function userSkill(name: string): Skill {
+  const s = skills.value.find((x) => x.name === name);
+  if (!s) throw new TranslatedError(() => tm('modelPath.newSkill', { name }));
+  return s;
+}
+
+/**
+ * Write a file of a skill's folder for a model: SKILL.md (its text, read as skillMdFor reads it) saves the skill, made
+ * when there is none (marked as the model's); any other path gets the data as its file, a text or bytes of a type, new
+ * or in place of the one there. Throws past a skill's limits (lib/skills/files.ts)
+ */
+async function writeInSkill(name: string, path: string, data: string | Blob): Promise<void> {
+  if (pathKey(path) === pathKey(SKILL_MD)) {
+    const d = skillMdFor(name, typeof data === 'string' ? data : await data.text());
+    await saveSkill({ ...d, frontmatter: d.frontmatter ?? '' }, skills.value.find((s) => s.name === name)?.id, 'model');
+    return;
+  }
+  const s = userSkill(name);
+  const blob = typeof data === 'string' ? new Blob([data]) : data;
+  const mime = await fileMime(path, blob, blob.type);
+  const others = (await listSkillFiles(s.id)).filter((f) => pathKey(f.path) !== pathKey(path));
+  await saveSkill(s, s.id, undefined, [...others.map(({ id, path }) => ({ id, path })), { path, mime, data: blob.slice(0, blob.size, mime) }]);
+}
+
+/** Delete a file of a skill's folder (never its SKILL.md: lib/model-path.ts refuses that path) */
+async function removeInSkill(name: string, path: string): Promise<void> {
+  const s = userSkill(name);
+  const kept = (await listSkillFiles(s.id)).filter((f) => pathKey(f.path) !== pathKey(path));
+  await saveSkill(s, s.id, undefined, kept.map(({ id, path }) => ({ id, path })));
+}
+
+/** Give a file of a skill's folder another path in it */
+async function moveInSkill(name: string, from: string, to: string): Promise<void> {
+  const s = userSkill(name);
+  const files = (await listSkillFiles(s.id)).map(({ id, path }) => ({ id, path: pathKey(path) === pathKey(from) ? to : path }));
+  await saveSkill(s, s.id, undefined, files);
+}
+
+provideSkillFolders({
+  list: () => allSkills.value.map((s) => ({ name: s.name, builtin: !!s.builtin })),
+  files: skillFolder,
+  read: readInSkill,
+  write: writeInSkill,
+  remove: removeInSkill,
+  move: moveInSkill
+});
 
 registerToolProvider({
   id: 'skills',
   label: () => t('tabLabel'),
   tools: () => (modelSkills.value.length ? [makeSkillTool(modelSkills.value, fileList)] : []),
-  // A loaded skill with files brings the tools for its files, from the step after it was loaded; skill-creator unlocks
-  // save_skill (and load_skill over every skill) in the conversation that loaded it
-  dynamicTools: (ctx, turn) => {
-    const messages = [...ctx.history, turn];
-    const unlocked = unlockedTools(messages, allSkills.value);
+  // run_skill_script once a skill with files is loaded (in this answer too), over those skills
+  dynamicTools({ conv, history }, turn) {
+    const loaded = loadedSkills([...history, turn]);
+    const withFiles = allSkills.value.filter((s) => loaded.has(s.name) && filesOf(s.id).length);
+    if (!withFiles.length) return [];
     return [
-      ...skillFileTools(ctx, messages),
-      ...(unlocked.has('save_skill')
-        ? [
-            makeSkillTool(allSkills.value, fileList),
-            makeSaveSkillTool({
-              find: (name) => allSkills.value.find((s) => s.name === name),
-              files: (name, copies, remove) => skillFilesChange(name, copies, remove, (ref) => conversationFile(ctx.conv, ctx.history, ref)),
-              save: (draft, id, files) => saveSkill(draft, id, 'model', files)
-            })
-          ]
-        : [])
+      makeRunSkillScriptTool({
+        skills: withFiles,
+        files: fileList,
+        read: readSkillFile,
+        input: (ref) => conversationFile(conv, history, ref),
+        libraries: librariesFor,
+        libraryNames: libraryNames(),
+        run: runScript,
+        existing: (paths) => filesInWorkDir(conv, paths),
+        ask: askToSave,
+        save: (files, folder) => saveInWorkDir(conv, files, folder)
+      })
     ];
   },
   systemNote: ({ model }) => (model?.capabilities.tools ? skillCatalog(modelSkills.value) || undefined : undefined)

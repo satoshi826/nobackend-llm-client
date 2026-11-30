@@ -88,7 +88,7 @@ export function ImportReview({ pkg, left, onSave, onSkip }: { pkg: SkillPackage;
             </Button>
             <Button variant="primary" disabled={busy} onClick={() => void save()}>
               {busy ? <Spinner /> : <Icon name="check" />}
-              {existing ? t('approval.update') : t('review.import')}
+              {existing ? t('review.update') : t('review.import')}
             </Button>
           </div>
         </div>

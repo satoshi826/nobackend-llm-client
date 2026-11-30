@@ -13,7 +13,8 @@ import { registerMessageMedia, registerMessageTransform } from '../../lib/chat/r
 import { attachmentsMedia, attachmentsTransform } from './transform';
 import './media';
 
-export { conversationFile, filesInWorkDir, openFile, openFiler, saveInWorkDir } from './state';
+export { conversationFile, filesInWorkDir, openFile, openFiler, provideSkillFolders, saveInWorkDir } from './state';
+export type { SkillFolders } from './tools';
 /** Text of a PDF (or other attachable file), for reading pages fetched from the web */
 export { extractText } from './extract';
 
@@ -36,8 +37,8 @@ registerToolView({
   icon: 'file',
   summary: (p) => {
     const d = p.uiDetails as { name?: string } | undefined;
-    const i = (p.input ?? {}) as { name?: string; file_id?: string; pattern?: string };
-    return d?.name ?? i.name ?? i.file_id ?? i.pattern ?? '';
+    const i = (p.input ?? {}) as { path?: string; pattern?: string };
+    return d?.name ?? i.path ?? i.pattern ?? '';
   },
   doneStatus: (p) => (p.name === 'read_file' ? t('tool.readDone') : undefined),
   Detail: FileToolDetail

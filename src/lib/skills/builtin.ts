@@ -1,12 +1,10 @@
 // Built-in skills shipped with the app (read-only; can be turned off in settings).
-// allowedTools: tools that become available only in conversations that loaded (or picked) this skill
 import { t } from './messages';
 
 export interface BuiltinSkill {
   name: string;
   description: string;
   body: string;
-  allowedTools: string[];
 }
 
 export const BUILTIN_SKILLS: BuiltinSkill[] = [
@@ -18,8 +16,7 @@ export const BUILTIN_SKILLS: BuiltinSkill[] = [
     },
     get body() {
       return t('creator.body');
-    },
-    allowedTools: ['save_skill']
+    }
   }
 ];
 

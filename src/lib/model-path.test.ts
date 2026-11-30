@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setLang, TranslatedError } from './i18n';
-import { isSkillPath, resolveModelGlob, resolveModelPath, skillPath, userPath } from './model-path';
+import { isSkillPath, resolveModelGlob, resolveModelPath, skillMdOf, skillPath, userPath } from './model-path';
 
 // Messages are matched in English
 beforeAll(() => setLang('en'));
@@ -118,9 +118,9 @@ describe('paths refused anywhere', () => {
     for (const p of ['../x.md', '/user/todo-app/../other/x.md', '/skills/pdf-filler/../../user/x', 'C:\\x.md', '/user/todo-app/a/C:/x'])
       expect(refusal(() => resolveModelPath(p, ctx, 'write'))).toMatch(/has a "\.\." or drive-letter part/);
     // The working folder's own folders count, as in the Files tab
-    expect(refusal(() => resolveModelPath('a/b/c/d/e/f/g/x.md', ctx, 'write'))).toMatch(/too deep/);
+    expect(refusal(() => resolveModelPath('a/b/c/d/e/f/g/x.md', ctx, 'write'))).toMatch(/^"\/user\/todo-app\/a\/b\/c\/d\/e\/f\/g\/x\.md" is too deep/);
     expect(resolveModelPath('a/b/c/d/e/f/x.md', ctx, 'write')).toEqual({ store: 'work', inner: 'a/b/c/d/e/f/x.md' });
-    expect(refusal(() => resolveModelPath(`/skills/pdf-filler/${'x'.repeat(201)}.md`, ctx, 'write'))).toMatch(/too deep/);
+    expect(refusal(() => resolveModelPath(`/skills/pdf-filler/${'x'.repeat(201)}.md`, ctx, 'write'))).toMatch(/^"\/skills\/pdf-filler\/x+\.md" is too deep/);
   });
 
   it('refuses no path', () => {
@@ -139,6 +139,13 @@ describe('isSkillPath', () => {
       expect(resolveModelPath(p, ctx, 'write').store).toBe('skill');
       expect(isSkillPath(p)).toBe(true);
     }
+  });
+});
+
+describe('skillMdOf', () => {
+  it('names the skill whose SKILL.md a path names, as resolveModelPath reads it', () => {
+    for (const p of ['/skills/notes/SKILL.md', ' /Skills//notes/skill.md', '\\skills\\notes\\SKILL.md']) expect(skillMdOf(p)).toBe('notes');
+    for (const p of ['/skills/notes/ref/SKILL.md', 'skills/notes/SKILL.md', '/user/notes/SKILL.md', '/skills/notes/a.md', '/skills/SKILL.md']) expect(skillMdOf(p)).toBeUndefined();
   });
 });
 

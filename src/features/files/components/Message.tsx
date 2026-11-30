@@ -32,8 +32,9 @@ function useFile(id: string): FileEntry | null | undefined {
 
 export function FileToolDetail({ p }: { p: ToolPart }) {
   const d = p.uiDetails as FileToolDetails | undefined;
-  const file = useFile(d?.fileId ?? '');
-  if (!d?.fileId || p.name === 'read_file') return null;
+  const id = d?.fileId;
+  const file = useFile(id ?? '');
+  if (!d || !id || p.name === 'read_file') return null;
   return (
     <div class="border-t border-line px-3 py-2">
       {file === null ? (
@@ -46,7 +47,7 @@ export function FileToolDetail({ p }: { p: ToolPart }) {
         <button
           type="button"
           class="flex w-full items-center gap-2 rounded-lg border border-line bg-glass px-3 py-2 text-left hover:bg-glass-strong"
-          onClick={() => void openFile(d.fileId)}
+          onClick={() => void openFile(id)}
         >
           <Icon name="file" class="size-5 shrink-0 text-accent-text" />
           <span class="min-w-0 flex-1">

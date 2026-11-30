@@ -724,10 +724,12 @@ const server = http.createServer(async (req, res) => {
       res.write('data: [DONE]\n\n');
       res.end();
     };
-    // save_skill (only passed in conversations using skill-creator): "作って" creates, "直して" updates
     const userText = String(last).split('\n---\n').pop();
     const lastCallName = [...msgs].reverse().find((m) => m.role === 'assistant' && m.tool_calls?.length)?.tool_calls?.[0]?.function?.name;
-    const wantsSave = /作って|直して/.test(userText);
+    // A file's path: in the working folder once there is one (named in the system prompt, or made by a write in this
+    // answer), else under /user/<folder>/, which makes it
+    const hasFolder = /working folder is \/user\//.test(String(sys ?? '')) || msgs.some((m) => m.role === 'tool' && /"\/user\//.test(String(m.content ?? '')));
+    const at = (folder, name) => (hasFolder ? name : `/user/${folder}/${name}`);
     // "ページの見た目を確かめて" (a model that sees): write_file makes a page with a WebGL canvas drawn red once and a
     // heading, preview_page tries it with a screenshot, and the answer gives the size and type of the image that came
     // with the result (or says none came)
@@ -736,12 +738,11 @@ const server = http.createServer(async (req, res) => {
       const called = (name) => turn.some((m) => m.tool_calls?.some((c) => c.function?.name === name));
       if (!called('write_file'))
         return finishTools('write_file', {
-          name: 'look.html',
-          folder: 'look-check',
+          path: at('look-check', 'look.html'),
           content:
             '<!doctype html>\n<html><body style="margin:0;background:#fff">\n<canvas id="scene" width="400" height="300" style="display:block"></canvas>\n<h1>Look check</h1>\n<script>\nconst gl = document.getElementById(\'scene\').getContext(\'webgl\');\nif (gl) {\n  gl.clearColor(1, 0, 0, 1);\n  gl.clear(gl.COLOR_BUFFER_BIT);\n} else console.error(\'no WebGL\');\n</script>\n</body></html>\n'
         });
-      if (!called('preview_page')) return finishTools('preview_page', { file_id: 'look.html', wait_ms: 500, screenshot: true });
+      if (!called('preview_page')) return finishTools('preview_page', { path: 'look.html', wait_ms: 500, screenshot: true });
       const shot = turn.flatMap((m) => (Array.isArray(m.content) ? m.content.filter((c) => c.type === 'image_url') : [])).map((c) => imageSize(c.image_url?.url ?? ''))[0];
       return finishText(shot ? `スクリーンショット: ${shot.width}×${shot.height} (${shot.mime})` : 'スクリーンショットが届きませんでした');
     }
@@ -763,8 +764,8 @@ const server = http.createServer(async (req, res) => {
             '<!doctype html>\n<html><body>\n<p id="out">not run</p>\n<script type="importmap">\n{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }\n</script>\n<script type="module">\nimport * as THREE from \'three\';\nimport { OrbitControls } from \'three/addons/controls/OrbitControls.js\';\nconst controls = new OrbitControls(new THREE.Scene());\ndocument.getElementById(\'out\').textContent = `three ${THREE.REVISION}, one module: ${controls.shared}`;\n</script>\n</body></html>\n'
         }
       ];
-      if (writes < pageFiles.length) return finishTools('write_file', { ...pageFiles[writes], folder: 'importmap-page' });
-      if (lastCallName === 'write_file') return finishTools('preview_page', { file_id: 'index.html', wait_ms: 500 });
+      if (writes < pageFiles.length) return finishTools('write_file', { path: at('importmap-page', pageFiles[writes].name), content: pageFiles[writes].content });
+      if (lastCallName === 'write_file') return finishTools('preview_page', { path: 'index.html', wait_ms: 500 });
       return finishText(`結果:\n\n\`\`\`\n${String(lastMsg?.content ?? '')}\n\`\`\``);
     }
     // "サイトのページを試して": write_file and fetch_file make a site whose page, as it runs, reads its files: a JSON with
@@ -802,17 +803,17 @@ const server = http.createServer(async (req, res) => {
         "document.getElementById('out').textContent = `fetch ${levels.n}, xhr ${xhr.n}, font bytes ${bytes}, wasm ${wasm.instance instanceof WebAssembly.Instance}, worker ${sum}, @font-face ${fonts}, FontFace ${face.status}, ${media}, ${scripts}, ${markup}`;\n" +
         '</script>\n</body></html>\n';
       const plan = [
-        ['write_file', { name: 'data/levels.json', folder: 'site-page', content: '{ "n": 3 }\n' }],
+        ['write_file', { path: at('site-page', 'data/levels.json'), content: '{ "n": 3 }\n' }],
         ['fetch_file', { url: 'https://files.example/stand-in.woff2' }],
         ['fetch_file', { url: 'https://files.example/empty.wasm' }],
         ['fetch_file', { url: 'https://files.example/beep.wav' }],
         ['fetch_file', { url: 'https://files.example/sprite.png' }],
-        ['write_file', { name: 'js/sum.js', content: 'export const sum = (xs) => xs.reduce((a, b) => a + b, 0);\n' }],
-        ['write_file', { name: 'js/worker.js', content: "import { sum } from './sum.js';\nonmessage = (e) => postMessage(sum(e.data));\n" }],
-        ['write_file', { name: 'js/added.js', content: 'window.added = 1;\n' }],
-        ['write_file', { name: 'js/added-module.js', content: "import { sum } from './sum.js';\nwindow.addedModule = sum([1, 2, 3]);\n" }],
-        ['write_file', { name: 'index.html', content: page }],
-        ['preview_page', { file_id: 'index.html', wait_ms: 1000 }]
+        ['write_file', { path: 'js/sum.js', content: 'export const sum = (xs) => xs.reduce((a, b) => a + b, 0);\n' }],
+        ['write_file', { path: 'js/worker.js', content: "import { sum } from './sum.js';\nonmessage = (e) => postMessage(sum(e.data));\n" }],
+        ['write_file', { path: 'js/added.js', content: 'window.added = 1;\n' }],
+        ['write_file', { path: 'js/added-module.js', content: "import { sum } from './sum.js';\nwindow.addedModule = sum([1, 2, 3]);\n" }],
+        ['write_file', { path: 'index.html', content: page }],
+        ['preview_page', { path: 'index.html', wait_ms: 1000 }]
       ];
       if (steps < plan.length) return finishTools(...plan[steps]);
       return finishText(`結果:\n\n\`\`\`\n${String(lastMsg?.content ?? '')}\n\`\`\``);
@@ -820,7 +821,7 @@ const server = http.createServer(async (req, res) => {
     // "ツールを何度も使って": write_file 12 times in one answer (a new file each time), then the answer
     if (userText.includes('ツールを何度も使って') && offered('write_file')) {
       const calls = msgs.slice(ownIndex + 1).filter((m) => m.tool_calls?.length).length;
-      if (calls < 12) return finishTools('write_file', { name: `step-${calls + 1}.txt`, folder: 'steps', content: `${calls + 1}\n` });
+      if (calls < 12) return finishTools('write_file', { path: at('steps', `step-${calls + 1}.txt`), content: `${calls + 1}\n` });
       return finishText(`ツールを ${calls} 回使い終えました。`);
     }
     // "… を見て" (a model that sees): with a file name, save it from files.example with fetch_file and read it with
@@ -831,32 +832,29 @@ const server = http.createServer(async (req, res) => {
       const seen = msgs.slice(ownIndex).reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((c) => c.type === 'image_url').length : 0), 0);
       const file = /([\w.-]+\.(?:png|pdf)) を見て/.exec(userText)?.[1];
       if (file && !called('fetch_file') && offered('fetch_file')) return finishTools('fetch_file', { url: `https://files.example/${file}` });
-      if (file && !called('read_file') && offered('read_file')) return finishTools('read_file', { file_id: file, ...(file.endsWith('.pdf') ? { pages: '1' } : {}) });
+      if (file && !called('read_file') && offered('read_file')) return finishTools('read_file', { path: file, ...(file.endsWith('.pdf') ? { pages: '1' } : {}) });
       return finishText(`見えた画像: ${seen} 枚`);
     }
-    // "スクリプト付きのスキルを作って" (with save_skill): write_file makes fill.js in the working folder, save_skill saves a
-    // skill with it as scripts/fill.js, run_skill_script tries it, and the answer quotes the result
-    if (offered('save_skill') && userText.includes('スクリプト付きのスキルを作って')) {
+    // "スクリプト付きのスキルを作って": write_file makes the skill form-filler by its SKILL.md, then its scripts/fill.js,
+    // run_skill_script tries it, and the answer quotes the result
+    if (offered('write_file') && userText.includes('スクリプト付きのスキルを作って')) {
       const turn = msgs.slice(ownIndex + 1);
-      const called = (name) => turn.some((m) => m.tool_calls?.some((c) => c.function?.name === name));
-      if (!called('write_file')) return finishTools('write_file', { name: 'fill.js', folder: 'form-filler', content: "console.log('Filled the form for ' + process.argv[2]);\n" });
-      if (!called('save_skill'))
-        return finishTools('save_skill', {
-          name: 'form-filler',
-          description: 'Fills a form. Use it when asked to fill one.',
-          body: '# Steps\n1. Run scripts/fill.js with the name.',
-          files: [{ path: 'scripts/fill.js', from: 'fill.js' }]
-        });
-      if (!called('run_skill_script') && offered('run_skill_script')) return finishTools('run_skill_script', { skill: 'form-filler', path: 'scripts/fill.js', args: ['Ada'] });
+      const wrote = (path) => turn.some((m) => m.tool_calls?.some((c) => c.function?.name === 'write_file' && JSON.parse(c.function.arguments).path === path));
+      const ran = turn.some((m) => m.tool_calls?.some((c) => c.function?.name === 'run_skill_script'));
+      if (!wrote('/skills/form-filler/SKILL.md'))
+        return finishTools('write_file', { path: '/skills/form-filler/SKILL.md', content: '---\nname: form-filler\ndescription: Fills a form. Use it when asked to fill one.\n---\n\n# Steps\n1. Run scripts/fill.js with the name.\n' });
+      if (!wrote('/skills/form-filler/scripts/fill.js')) return finishTools('write_file', { path: '/skills/form-filler/scripts/fill.js', content: "console.log('Filled the form for ' + process.argv[2]);\n" });
+      if (!ran && offered('run_skill_script')) return finishTools('run_skill_script', { skill: 'form-filler', path: 'scripts/fill.js', args: ['Ada'] });
     }
-    if (offered('save_skill') && wantsSave && (lastMsg?.role === 'user' || (lastMsg?.role === 'tool' && lastCallName === 'load_skill'))) {
+    // In a conversation using skill-creator (picked, or loaded: its body is in a message), "作って" creates the skill
+    // mock-notes by its SKILL.md and "直して" writes it again with more steps
+    const creator = msgs.some((m) => String(m.content ?? '').includes('<skill name="skill-creator">'));
+    if (creator && offered('write_file') && /作って|直して/.test(userText) && (lastMsg?.role === 'user' || (lastMsg?.role === 'tool' && lastCallName === 'load_skill'))) {
       const update = userText.includes('直して');
       await send({ content: update ? 'スキルを直します。' : 'スキルの下書きを作りました。' });
-      return finishTools('save_skill', {
-        name: 'mock-notes',
-        description: update ? '会議のメモを要点・決定事項・宿題に分けて整理する。「議事録にして」と頼まれたとき。' : '会議のメモを整理する。「議事録にして」と頼まれたとき。',
-        body: update ? '# 手順\n1. 要点を 3 行で書く\n2. 決定事項を箇条書き\n3. 宿題を担当者つきで書く' : '# 手順\n1. 要点を書く\n2. 決定事項を箇条書き'
-      });
+      const description = update ? '会議のメモを要点・決定事項・宿題に分けて整理する。「議事録にして」と頼まれたとき。' : '会議のメモを整理する。「議事録にして」と頼まれたとき。';
+      const body = update ? '# 手順\n1. 要点を 3 行で書く\n2. 決定事項を箇条書き\n3. 宿題を担当者つきで書く' : '# 手順\n1. 要点を書く\n2. 決定事項を箇条書き';
+      return finishTools('write_file', { path: '/skills/mock-notes/SKILL.md', content: `---\nname: mock-notes\ndescription: ${description}\n---\n\n${body}\n` });
     }
     // generate_image tool: "絵を描いて" asks for an image at a path, then the answer acknowledges it with the result
     if (offered('generate_image') && lastMsg?.role === 'user' && userText.includes('絵を描いて')) {
@@ -877,15 +875,16 @@ const server = http.createServer(async (req, res) => {
       return finishText(ans, { prompt_tokens: 200, completion_tokens: ans.length });
     }
     // "絵をページに入れて" after "絵を描いて" in a chat without a working folder: move_file brings the image in by the id
-    // generate_image gave (naming the folder it makes), then write_file makes the page that shows it
+    // generate_image gave (to /user/cat-page/…, which makes the folder), then write_file makes the page that shows it
     const madeImage = [...msgs].reverse().map((m) => m.role === 'tool' && /Saved in the Files tab as "[^"]*\.(\w+)" \(id: ([\w-]+)\)/.exec(String(m.content ?? ''))).find(Boolean);
     if (offered('move_file') && lastMsg?.role === 'user' && userText.includes('絵をページに入れて') && madeImage) {
       await send({ content: '絵を作業フォルダに入れて、ページを作ります。' });
-      return finishTools('move_file', { file_id: madeImage[2], to: `assets/cat.${madeImage[1]}`, folder: 'cat-page' });
+      return finishTools('move_file', { path: madeImage[2], to: `/user/cat-page/assets/cat.${madeImage[1]}` });
     }
     if (lastMsg?.role === 'tool' && lastCallName === 'move_file' && userText.includes('絵をページに入れて')) {
-      const to = /as "([^"]+)"/.exec(String(lastMsg.content ?? ''))?.[1] ?? 'assets/cat.png';
-      return finishTools('write_file', { name: 'index.html', content: `<!doctype html>\n<html><body>\n<h1>Cat</h1>\n<img src="${to}" alt="A cat">\n</body></html>\n` });
+      // The path in the result, relative to the page
+      const to = (/as "([^"]+)"/.exec(String(lastMsg.content ?? ''))?.[1] ?? 'assets/cat.png').replace(/^\/user\/[^/]+\//, '');
+      return finishTools('write_file', { path: 'index.html', content: `<!doctype html>\n<html><body>\n<h1>Cat</h1>\n<img src="${to}" alt="A cat">\n</body></html>\n` });
     }
     // File tools: "レポートにまとめて" creates a Markdown file, "追記して" appends to the file listed in the
     // system prompt, "結論を直して" edits it, "読んで" (with a file listed) reads it
@@ -895,7 +894,7 @@ const server = http.createServer(async (req, res) => {
     // says which tools it was sent then); "消して" calls delete_file without loading it
     if (userText.includes('名前を変えて') && fileInSys) {
       if (lastMsg?.role === 'user') return finishTools('load_tools', { names: ['move_file'] });
-      if (lastCallName === 'load_tools') return toolNames.includes('move_file') ? finishTools('move_file', { file_id: fileInSys, to: 'report.md' }) : finishText('move_file が読み込まれていません');
+      if (lastCallName === 'load_tools') return toolNames.includes('move_file') ? finishTools('move_file', { path: fileInSys, to: 'report.md' }) : finishText('move_file が読み込まれていません');
       return finishText(`名前を変えました (${toolNames.join(', ')}): ${String(lastMsg?.content ?? '')}`);
     }
     // "このアプリについて教えて": loads about_app, calls it, and answers with its heading and the session's setup line
@@ -913,11 +912,9 @@ const server = http.createServer(async (req, res) => {
       return finishText(`画像モデル: ${/^- (\S+) /m.exec(String(lastMsg?.content ?? ''))?.[1] ?? 'none listed'}`);
     }
     if (userText.includes('消して') && offered('delete_file')) {
-      if (lastMsg?.role === 'user') return finishTools('delete_file', { file_id: 'report.md' });
+      if (lastMsg?.role === 'user') return finishTools('delete_file', { path: 'report.md' });
       return finishText(`消しました (${toolNames.join(', ')}): ${String(lastMsg?.content ?? '')}`);
     }
-    // write_file asks for the working folder's name while the conversation has none; the mock names it on every first
-    // write of a request, as a model may, also in a chat whose folder exists (under another name: it is ignored)
     // Sandbox: "計算して" runs JavaScript, "ページを作って" creates a counter page in two files: its script (which keeps
     // the count in localStorage and logs), then the HTML that loads it by a relative path
     if (offered('run_javascript') && lastMsg?.role === 'user' && userText.includes('計算して')) {
@@ -927,47 +924,43 @@ const server = http.createServer(async (req, res) => {
     if (offered('write_file') && lastMsg?.role === 'user' && userText.includes('ページを作って')) {
       await send({ content: 'ページを作ります。' });
       return finishTools('write_file', {
-        name: 'counter.js',
-        folder: 'counter-page',
+        path: at('counter-page', 'counter.js'),
         content: "const n = document.getElementById('n');\nlet c = Number(localStorage.getItem('count') || 0);\nn.textContent = c;\ndocument.getElementById('b').onclick = () => {\n  n.textContent = ++c;\n  localStorage.setItem('count', String(c));\n};\nconsole.log('Counter ready in ' + document.compatMode);\n"
       });
     }
-    if (lastMsg?.role === 'tool' && msgs.at(-2)?.tool_calls?.[0]?.function?.arguments?.includes('"counter.js"')) {
+    if (lastMsg?.role === 'tool' && msgs.at(-2)?.tool_calls?.[0]?.function?.arguments?.includes('counter.js"')) {
       return finishTools('write_file', {
-        name: 'counter.html',
-        // Named again after the folder exists: taken, and ignored
-        folder: 'counter-page',
+        path: 'counter.html',
         content: '<!doctype html>\n<html><body style="font:16px sans-serif;padding:16px">\n<h1>Counter</h1>\n<button id="b">+1</button> <span id="n">0</span>\n<script src="counter.js"></script>\n</body></html>\n'
       });
     }
     if (offered('write_file') && lastMsg?.role === 'user' && userText.includes('レポートにまとめて')) {
       await send({ content: 'レポートをファイルにまとめます。' });
       return finishTools('write_file', {
-        name: '調査レポート.md',
-        folder: 'research-report',
+        path: at('research-report', '調査レポート.md'),
         content: '# 調査レポート\n\n## 概要\nモックで作ったレポートです。\n\n## 比較\n\n| 項目 | A | B |\n|---|---|---|\n| 価格 | 安い | 高い |\n| 速度 | 速い | 普通 |\n\n## 結論\n結論は未定です。\n'
       });
     }
     if (offered('append_file') && lastMsg?.role === 'user' && userText.includes('追記して') && fileInSys) {
       await send({ content: '続きを書き足します。' });
-      return finishTools('append_file', { file_id: fileInSys, content: '\n## 補足\n追記した段落です。\n' });
+      return finishTools('append_file', { path: fileInSys, content: '\n## 補足\n追記した段落です。\n' });
     }
     if (offered('edit_file') && lastMsg?.role === 'user' && userText.includes('結論を直して') && fileInSys) {
       await send({ content: '結論を書き直します。' });
-      return finishTools('edit_file', { file_id: fileInSys, old_string: '結論は未定です。', new_string: '結論: 用途によっては A がおすすめです。' });
+      return finishTools('edit_file', { path: fileInSys, old_string: '結論は未定です。', new_string: '結論: 用途によっては A がおすすめです。' });
     }
     if (offered('read_file') && lastMsg?.role === 'user' && userText.includes('全部読んで') && fileInSys) {
       await send({ content: 'ファイルを読みます。' });
-      return finishTools('read_file', { file_id: fileInSys });
+      return finishTools('read_file', { path: fileInSys });
     }
     // A script with a syntax error, then its fix: the answer shows the whole result (the error, the changed lines)
     if (offered('write_file') && lastMsg?.role === 'user' && userText.includes('スクリプトを書いて')) {
       await send({ content: 'スクリプトを書きます。' });
-      return finishTools('write_file', { name: 'score.js', content: 'let score = 0;\nfunction add() {\n  score +;\n}\n' });
+      return finishTools('write_file', { path: at('scripts', 'score.js'), content: 'let score = 0;\nfunction add() {\n  score +;\n}\n' });
     }
     if (offered('edit_file') && lastMsg?.role === 'user' && userText.includes('スクリプトを直して')) {
       await send({ content: 'スクリプトを直します。' });
-      return finishTools('edit_file', { file_id: 'score.js', old_string: '  score +;', new_string: '  score++;' });
+      return finishTools('edit_file', { path: 'score.js', old_string: '  score +;', new_string: '  score++;' });
     }
     if (lastMsg?.role === 'tool' && /スクリプトを(書いて|直して)/.test(userText)) {
       const ans = `結果:\n\n\`\`\`\n${String(lastMsg.content ?? '')}\n\`\`\``;
@@ -978,13 +971,12 @@ const server = http.createServer(async (req, res) => {
     if (offered('write_file') && lastMsg?.role === 'user' && userText.includes('ゲームを作って')) {
       await send({ content: 'ゲームを作って試します。' });
       return finishTools('write_file', {
-        name: 'game.html',
-        folder: 'raf-game',
+        path: at('raf-game', 'game.html'),
         content:
           "<!doctype html>\n<html><body>\n<h1>Game</h1>\n<p id=\"n\">counting</p>\n<script>\nconst t0 = performance.now();\nlet frames = 0;\nfunction loop() {\n  if (performance.now() - t0 < 1000) {\n    frames++;\n    requestAnimationFrame(loop);\n  } else document.getElementById('n').textContent = 'frames: ' + frames;\n}\nrequestAnimationFrame(loop);\n</script>\n</body></html>\n"
       });
     }
-    if (lastMsg?.role === 'tool' && lastCallName === 'write_file' && userText.includes('ゲームを作って')) return finishTools('preview_page', { file_id: 'game.html', wait_ms: 1500 });
+    if (lastMsg?.role === 'tool' && lastCallName === 'write_file' && userText.includes('ゲームを作って')) return finishTools('preview_page', { path: 'game.html', wait_ms: 1500 });
     if (lastMsg?.role === 'tool' && lastCallName === 'preview_page') {
       const ans = `ページを試しました。${/frames: \d+/.exec(String(lastMsg.content ?? ''))?.[0] ?? '描画されませんでした。'}`;
       return finishText(ans, { prompt_tokens: 300, completion_tokens: ans.length }, COST);
@@ -998,10 +990,6 @@ const server = http.createServer(async (req, res) => {
     if (att.length && lastMsg?.role === 'user') {
       const ans = att.map((m) => `添付「${m[1]}」を受け取りました（${m[2].length} 文字）。冒頭: ${m[2].slice(0, 40).replace(/\n/g, ' ')}`).join('\n\n');
       return finishText(ans, { prompt_tokens: 400, completion_tokens: ans.length }, COST);
-    }
-    if (lastMsg?.role === 'tool' && lastCallName === 'save_skill') {
-      const ans = `結果: ${String(lastMsg.content ?? '').slice(0, 80)}`;
-      return finishText(ans, { prompt_tokens: 300, completion_tokens: ans.length }, COST);
     }
     // A skill's script: "<skill> のスクリプトを実行して" loads the skill named, then (its tools offered once it is loaded)
     // runs its scripts/hello.js (scripts/loop.js for "止まらない", scripts/hello.mjs for "モジュール") with run_skill_script,

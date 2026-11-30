@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { parseSkillMd, serializeSkillMd, skillCatalog, unlockedTools, validateSkill, withAttachedSkills } from './skill';
-import { makeSaveSkillTool, makeSkillTool } from '../../features/skills/tools';
+import { loadedSkills, parseSkillMd, serializeSkillMd, skillCatalog, skillMdFor, validateSkill, withAttachedSkills } from './skill';
+import { makeSkillTool } from '../../features/skills/tools';
+import { setLang } from '../i18n';
 import { buildRequestMessages, registerMessageTransform } from '../chat/request';
 import { skillsTransform } from '../../features/skills/transform';
 
@@ -54,6 +55,7 @@ describe('skills sent to the model', () => {
     const cat = skillCatalog([{ name: 'a', description: 'does A\nwell' }]);
     expect(cat).toContain('- a: does A well');
     expect(cat).toContain('load_skill');
+    expect(cat).toContain('Each skill is the folder /skills/<name>/ (its SKILL.md and files).');
   });
   it('attached skills are prepended to the user message', () => {
     const t = withAttachedSkills('please review', [{ name: 'review', body: 'Check bugs' }]);
@@ -117,29 +119,26 @@ describe('skills in backups', () => {
   });
 });
 
-describe('creating and editing skills from a conversation', () => {
-  const list = [{ name: 'skill-creator', allowedTools: ['save_skill'] }, { name: 'plain' }];
+describe('skills in a conversation', () => {
   const msg = (o: Partial<MessageRecord>): MessageRecord => ({ id: 'x', conversationId: 'c', parentId: null, role: 'user', parts: [], createdAt: 1, status: 'done', ...o });
-  it('unlocks save_skill only after skill-creator is attached or loaded', () => {
-    expect(unlockedTools([msg({ skills: [{ name: 'plain', body: 'b' }] })], list).size).toBe(0);
-    expect(unlockedTools([msg({ skills: [{ name: 'skill-creator', body: 'b' }] })], list).has('save_skill')).toBe(true);
-    const loaded = (state: string) =>
-      msg({ role: 'assistant', parts: [{ type: 'tool', toolCallId: 't', name: 'load_skill', argsText: '', input: { name: 'skill-creator' }, state } as any] });
-    expect(unlockedTools([loaded('output-available')], list).has('save_skill')).toBe(true);
-    expect(unlockedTools([loaded('output-error')], list).size).toBe(0);
+  const call = (name: string, input: unknown, state = 'output-available') => msg({ role: 'assistant', parts: [{ type: 'tool', toolCallId: 't', name, argsText: '', input, state } as any] });
+  it('counts as loaded a skill picked, loaded with load_skill, or whose SKILL.md a file tool read or wrote', () => {
+    expect([...loadedSkills([msg({ skills: [{ name: 'plain', body: 'b' }] })])]).toEqual(['plain']);
+    expect([...loadedSkills([call('load_skill', { name: 'notes' })])]).toEqual(['notes']);
+    expect([...loadedSkills([call('load_skill', { name: 'notes' }, 'output-error')])]).toEqual([]);
+    expect([...loadedSkills([call('read_file', { path: '/skills/notes/SKILL.md' }), call('write_file', { path: '/Skills/new\\skill.md' })])]).toEqual(['notes', 'new']);
+    // Another file of a skill, or a SKILL.md elsewhere, is not its instructions
+    expect(loadedSkills([call('read_file', { path: '/skills/notes/ref/a.md' }), call('read_file', { path: 'notes/SKILL.md' }), call('run_javascript', { path: '/skills/x/SKILL.md' })]).size).toBe(0);
   });
-  it('save_skill validates, protects built-ins, creates and updates', async () => {
-    const saved: { draft: unknown; id?: string }[] = [];
-    const existing = new Map([['notes', { id: 'n1', name: 'notes' }], ['skill-creator', { id: 'b', name: 'skill-creator', builtin: true }]]);
-    const tool = makeSaveSkillTool({ find: (n) => existing.get(n), files: async () => ({ copied: [], kept: [], removed: [] }), save: async (draft, id) => void saved.push({ draft, id }) });
-    expect(() => tool.prepare({ name: 'Bad Name', description: 'd', body: 'b' })).toThrow();
-    expect(() => tool.prepare({ name: 'skill-creator', description: 'd', body: 'b' })).toThrow(/組み込み/);
-    const input = tool.prepare({ name: ' New-One ', description: ' does x ', body: 'steps' });
-    expect(input).toEqual({ name: 'new-one', description: 'does x', body: 'steps', model_invocable: true, files: [], remove: [] });
-    expect((await tool.execute(input, ctx)).content).toBe('Created the skill "new-one".');
-    const upd = await tool.execute(tool.prepare({ name: 'notes', description: 'd', body: 'b2', model_invocable: false }), ctx);
-    expect(upd.content).toContain('Updated the skill');
-    expect(saved[1]).toEqual({ draft: { name: 'notes', description: 'd', body: 'b2', modelInvocable: false }, id: 'n1' });
-    expect(tool.alwaysAsk?.(input)).toBe(true);
+  it('reads a SKILL.md a model wrote only as the skill of its folder', () => {
+    setLang('en');
+    try {
+      expect(skillMdFor('notes', '---\nname: notes\ndescription: Takes notes.\n---\nBody')).toMatchObject({ name: 'notes', description: 'Takes notes.', body: 'Body' });
+      expect(() => skillMdFor('notes', 'Body')).toThrow(/enclosed in "---"/);
+      expect(() => skillMdFor('notes', '---\nname: notes\n---\nBody')).toThrow(/description/);
+      expect(() => skillMdFor('notes', '---\nname: other\ndescription: d\n---\nBody')).toThrow('The name in SKILL.md ("other") must be its folder\'s name, "notes". Only the user renames a skill, in Settings → Skills.');
+    } finally {
+      setLang('ja');
+    }
   });
 });

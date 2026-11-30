@@ -4,7 +4,8 @@ import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { memo } from 'preact/compat';
 import { showToast } from '../../../state/ui';
 import type { Skill } from '../../../lib/db/schema';
-import { DESCRIPTION_MAX, NAME_MAX, type SkillDraft } from '../../../lib/skills/skill';
+import { DESCRIPTION_MAX, type SkillDraft } from '../../../lib/skills/skill';
+import { NAME_MAX } from '../../../lib/skills/files';
 import { askConfirm } from '../../../components/ConfirmDialog';
 import { Button, Chevron, Collapse, EmptyState, Icon, IconButton, MoreMark, ScrollArea, TextArea, TextField, Checkbox, cx, useBatches, useInPlace } from '../../../components/ui';
 import { skillSettings, builtinSkills, downloadSkill, removeSkill, saveImported, saveSkill, setBuiltinEnabled, setModelInvocable, skills } from '../state';
@@ -114,9 +115,6 @@ function BuiltinRow({ s }: { s: Skill }) {
             <span class="rounded bg-glass-strong px-1.5 py-0.5 text-[11px] text-muted">{t('tab.builtin')}</span>
           </div>
           <p class="mt-0.5 text-xs text-muted">{s.description}</p>
-          {s.allowedTools?.includes('save_skill') && (
-            <p class="mt-1 text-xs text-muted">{t('tab.unlocksSave')}</p>
-          )}
           <div class="mt-2 flex flex-wrap items-center gap-3 text-xs">
             <Checkbox checked={on} onChange={(v) => void setBuiltinEnabled(s.name, v)}>
               {t('tab.use')}

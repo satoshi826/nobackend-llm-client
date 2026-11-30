@@ -74,7 +74,7 @@ describe('working folder', () => {
     expect(await listFiles()).toEqual([]);
     const saved = toolsFor(c).run('fetch_file', { url: 'https://files.example/a.txt' });
     await answer({ name: 'a.txt', mime: 'text/plain', data: new TextEncoder().encode('hi').buffer as ArrayBuffer, url: 'https://files.example/a.txt', via: 'direct' });
-    expect((await saved).content).toContain('Saved "a.txt"');
+    expect((await saved).content).toMatch(/^Saved "\/user\/a\/a.txt"/);
     expect(workDirOf('cf')).not.toBe('');
   });
 
@@ -91,7 +91,7 @@ describe('working folder', () => {
       await until(() => fetchRequest.value);
       fetchRequest.value!.done({ name: 'a.txt', mime: 'text/plain', data: new TextEncoder().encode('hi').buffer as ArrayBuffer, url: 'https://files.example/a.txt', via: 'direct' });
       await expect(fetched).rejects.toThrow(/quota/);
-      await expect(toolsFor(c).run('write_file', { name: 'a.md', content: 'x', folder: 'notes' })).rejects.toThrow(/quota/);
+      await expect(toolsFor(c).run('write_file', { path: '/user/notes/a.md', content: 'x' })).rejects.toThrow(/quota/);
     } finally {
       db().files.hook('creating').unsubscribe(full);
     }
@@ -105,32 +105,39 @@ describe('working folder', () => {
     conversations.value = [c];
     const first = toolsFor(c);
     expect(first.names).toEqual(['write_file', 'fetch_file']);
-    await first.run('write_file', { name: 'index.html', content: '<p>hi</p>', folder: 'Todo App' });
+    // Until then a relative path has nowhere to go: the refusal says how the first file makes the folder
+    await expect(first.run('write_file', { path: 'index.html', content: 'x' })).rejects.toMatchObject({ english: expect.stringContaining('Writing its first file at /user/<folder>/<path> makes the folder') });
+    await first.run('write_file', { path: '/user/Todo App/index.html', content: '<p>hi</p>' });
     expect(workDirOf('c1')).toBe('Todo App/');
     const next = toolsFor(c);
     expect(next.names).toContain('read_file');
-    // Paths are relative to the folder; a leading "/" means the folder too. A model that keeps naming the folder is
-    // not refused: the name is ignored
-    await next.run('write_file', { name: '/js/app.js', content: 'x', folder: 'Todo App' });
+    // Paths are absolute under /user/<folder>/, or relative to the folder
+    await next.run('write_file', { path: '/user/todo app/js/app.js', content: 'x' });
     expect((await listFiles()).map((f) => f.path).sort()).toEqual(['Todo App/index.html', 'Todo App/js/app.js']);
-    expect((await next.run('read_file', { file_id: 'JS/APP.js' })).content).toContain('x');
+    expect((await next.run('read_file', { path: 'JS/APP.js' })).content).toContain('x');
     // The same path again is the same file
-    const again = await next.run('write_file', { name: 'index.html', content: '<p>2</p>' });
+    const again = await next.run('write_file', { path: 'index.html', content: '<p>2</p>' });
     expect(again.content).toMatch(/^Replaced/);
     // The same text again saves nothing: the text from before the last change stays for undoing it
-    expect((await next.run('write_file', { name: 'index.html', content: '<p>2</p>' })).content).toMatch(/^"index.html" \(id: [\w-]+, 8 bytes\) has this text already: nothing changed\.$/);
-    expect((await next.run('read_file', { file_id: 'index.html', previous: true })).content).toContain('<p>hi</p>');
+    expect((await next.run('write_file', { path: 'index.html', content: '<p>2</p>' })).content).toMatch(/^"\/user\/Todo App\/index.html" \(id: [\w-]+, 8 bytes\) has this text already: nothing changed\.$/);
+    expect((await next.run('read_file', { path: 'index.html', previous: true })).content).toContain('<p>hi</p>');
+    // list_files of /user shows this folder's files only, and no path names another one
+    expect((await next.run('list_files', { pattern: '/user/**' })).content.split('\n')).toHaveLength(2);
+    await expect(next.run('read_file', { path: '/user/other/x.md' })).rejects.toMatchObject({ english: expect.stringContaining('file tools reach only /user/Todo App/') });
   });
 
-  it('gets a number when another conversation has a folder of that name, and must be named by the model', async () => {
+  it('gets a number when another conversation has a folder of that name, and is named by the model', async () => {
     const a = conv('a');
     const b = conv('b');
     const d = conv('d');
     conversations.value = [a, b, d];
-    await toolsFor(a).run('write_file', { name: 'x.md', content: '1', folder: 'notes' });
-    await toolsFor(b).run('write_file', { name: 'x.md', content: '2', folder: 'Notes' });
+    await toolsFor(a).run('write_file', { path: '/user/notes/x.md', content: '1' });
+    // The path it was saved at is said: the folder took a number
+    expect((await toolsFor(b).run('write_file', { path: '/user/Notes/x.md', content: '2' })).content).toContain('Created "/user/Notes (2)/x.md"');
     expect([workDirOf('a'), workDirOf('b')]).toEqual(['notes/', 'Notes (2)/']);
-    await expect(toolsFor(d).run('write_file', { name: 'x.md', content: '3' })).rejects.toThrow(/folder/);
+    // The other chat's folder is out of reach, under its name before or after: the folder is this chat's own
+    await expect(toolsFor(b).run('read_file', { path: '/user/notes/x.md' })).rejects.toThrow();
+    await expect(toolsFor(d).run('write_file', { path: 'x.md', content: '3' })).rejects.toThrow(/作業フォルダがありません/);
     expect(workDirOf('d')).toBe('');
     // When no one chose a name (a fetched file came first): after the file, and the date only for nothing better
     expect(folderNameFor('Market Report.pdf', 0)).toBe('Market Report/');
@@ -143,16 +150,18 @@ describe('working folder', () => {
     await make({ id: 'out', path: 'theirs/secret.md', origin: { kind: 'made' }, text: 'secret', by: 'model', conversationId: 'other' });
     await make({ id: 'in', path: 'mine/a.md', origin: { kind: 'made' }, text: 'a', by: 'model', conversationId: 'c' });
     const plain = toolsFor(c);
-    await expect(plain.run('read_file', { file_id: 'out' })).rejects.toThrow(/ありません|No file "out"/);
-    await expect(plain.run('read_file', { file_id: '../theirs/secret.md' })).rejects.toThrow();
-    // A file written to a path outside lands inside: there is no way to name another folder
-    await plain.run('write_file', { name: '../theirs/secret.md', content: 'overwrite?' });
+    await expect(plain.run('read_file', { path: 'out' })).rejects.toThrow(/ありません|No file "out"/);
+    await expect(plain.run('read_file', { path: '../theirs/secret.md' })).rejects.toThrow();
+    // No path leaves the folder: not "..", not another folder under /user
+    await expect(plain.run('write_file', { path: '../theirs/secret.md', content: 'overwrite?' })).rejects.toThrow(/\.\./);
+    await expect(plain.run('write_file', { path: '/user/theirs/secret.md', content: 'overwrite?' })).rejects.toThrow();
     expect(await readText('out')).toBe('secret');
-    expect((await listFiles()).some((f) => f.path === 'mine/theirs/secret.md')).toBe(true);
     const history = [{ attachments: [{ fileId: 'out' }], parts: [] } as unknown as MessageRecord];
     const attached = toolsFor(c, history);
-    expect((await attached.run('read_file', { file_id: 'out' })).content).toContain('secret');
-    await expect(attached.run('edit_file', { file_id: 'out', old_string: 'secret', new_string: 'changed' })).rejects.toThrow(/読むことしか|only be read/);
+    const read = await attached.run('read_file', { path: 'out' });
+    expect(read.content).toContain('secret');
+    expect(read.content).toContain('<file name="secret.md" id="out">');
+    await expect(attached.run('edit_file', { path: 'out', old_string: 'secret', new_string: 'changed' })).rejects.toThrow(/読むことしか|only be read/);
   });
 
   it('moves an image of its folder by path or id, only to a free path, and no image outside it', async () => {
@@ -165,19 +174,19 @@ describe('working folder', () => {
     const tools = toolsFor(c);
     const pathOf = async (id: string) => (await listImages()).find((im) => im.id === id)!.path;
     // The text tools tell a file that is not text from a missing one
-    expect((await tools.run('read_file', { file_id: 'hero.png' })).media).toMatchObject([{ fileId: 'hero', mimeType: 'image/png' }]);
-    await expect(tools.run('edit_file', { file_id: 'hero.png', old_string: 'x', new_string: 'y' })).rejects.toThrow(/image\/png/);
-    await expect(tools.run('write_file', { name: 'hero.png', content: 'x' })).rejects.toThrow(/image\/png/);
-    await expect(tools.run('read_file', { file_id: 'hero.md' })).rejects.toThrow(/No file "hero.md"|ありません/);
-    await tools.run('move_file', { file_id: 'HERO.png', to: 'assets/hero.png' });
+    expect((await tools.run('read_file', { path: 'hero.png' })).media).toMatchObject([{ fileId: 'hero', mimeType: 'image/png' }]);
+    await expect(tools.run('edit_file', { path: 'hero.png', old_string: 'x', new_string: 'y' })).rejects.toThrow(/image\/png/);
+    await expect(tools.run('write_file', { path: 'hero.png', content: 'x' })).rejects.toThrow(/image\/png/);
+    await expect(tools.run('read_file', { path: 'hero.md' })).rejects.toThrow(/No file "hero.md"|ありません/);
+    await tools.run('move_file', { path: 'HERO.png', to: 'assets/hero.png' });
     expect(await pathOf('hero')).toBe('game/assets/hero.png');
-    await expect(tools.run('move_file', { file_id: 'hero', to: 'index.html' })).rejects.toThrow(/拡張子|extension/);
-    await expect(tools.run('move_file', { file_id: 'hero', to: 'index.png' })).resolves.toBeTruthy();
+    await expect(tools.run('move_file', { path: 'hero', to: 'index.html' })).rejects.toThrow(/拡張子|extension/);
+    await expect(tools.run('move_file', { path: 'hero', to: 'index.png' })).resolves.toBeTruthy();
     await putImage({ id: 'other', mime: 'image/png', conversationId: 'c', folder: 'game/', name: 'b.png' }, png());
-    await expect(tools.run('move_file', { file_id: 'other', to: 'index.png' })).rejects.toThrow(/使っています|is used/);
+    await expect(tools.run('move_file', { path: 'other', to: 'index.png' })).rejects.toThrow(/使っています|is used/);
     // Not one outside the folder, by id or by a path that leaves it
-    await expect(tools.run('move_file', { file_id: 'out', to: 'cat.png' })).rejects.toThrow(/移動できません|can't be moved/);
-    await expect(tools.run('move_file', { file_id: '../cat.png', to: 'cat.png' })).rejects.toThrow(/移動できません|can't be moved/);
+    await expect(tools.run('move_file', { path: 'out', to: 'cat.png' })).rejects.toThrow(/ありません|No file/);
+    await expect(tools.run('move_file', { path: '../cat.png', to: 'cat.png' })).rejects.toThrow(/\.\./);
     expect(await pathOf('out')).toBe('cat.png');
   });
 
@@ -195,18 +204,18 @@ describe('working folder', () => {
     const made = [{ parts: [{ type: 'tool', name: 'generate_image', uiDetails: { fileIds: ['made'] } }] } as unknown as MessageRecord];
     const tools = toolsFor(c, made);
     expect(tools.names).toEqual(['write_file', 'move_file', 'fetch_file']);
-    await expect(tools.run('move_file', { file_id: 'foreign', to: 'cat.png', folder: 'cat-page' })).rejects.toThrow(/移動できません|can't be moved/);
-    await expect(tools.run('move_file', { file_id: 'given', to: 'cat.png', folder: 'cat-page' })).rejects.toThrow(/移動できません|can't be moved/);
+    await expect(tools.run('move_file', { path: 'foreign', to: '/user/cat-page/cat.png' })).rejects.toThrow(/作業フォルダがありません|no working folder/);
+    await expect(tools.run('move_file', { path: 'given', to: '/user/cat-page/cat.png' })).rejects.toThrow(/作業フォルダがありません|no working folder/);
     // By its path in the Files tab it is not found: only by id
-    await expect(tools.run('move_file', { file_id: at, to: 'cat.png', folder: 'cat-page' })).rejects.toThrow(/移動できません|can't be moved/);
+    await expect(tools.run('move_file', { path: at, to: '/user/cat-page/cat.png' })).rejects.toThrow(/作業フォルダがありません|no working folder/);
     expect(workDirOf('c')).toBe('');
-    const r = await tools.run('move_file', { file_id: 'made', to: 'assets/cat.png', folder: 'cat-page' });
-    expect(r.content).toContain('into the working folder as "assets/cat.png"');
+    const r = await tools.run('move_file', { path: 'made', to: '/user/cat-page/assets/cat.png' });
+    expect(r.content).toContain('into the working folder as "/user/cat-page/assets/cat.png"');
     expect(workDirOf('c')).toBe('cat-page/');
     const paths = Object.fromEntries((await listImages()).map((im) => [im.id, im.path]));
     expect(paths).toEqual({ made: 'cat-page/assets/cat.png', foreign: expect.not.stringMatching(/^cat-page/), given: 'theirs/g.png' });
     // Now in the folder: list_files shows it
-    expect((await toolsFor(c).run('list_files', {})).content).toContain('assets/cat.png (image/png, 1 bytes)');
+    expect((await toolsFor(c).run('list_files', {})).content).toContain('/user/cat-page/assets/cat.png (image/png, 1 bytes)');
   });
 });
 

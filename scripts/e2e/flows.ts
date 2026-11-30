@@ -300,7 +300,7 @@ const files: Flow = {
     // Back in the chat, a script with a syntax error: the write tells where; the fix shows the changed line and no error
     await page.getByRole('tab', { name: 'Chats' }).click();
     await send(page, 'スクリプトを書いて');
-    await page.getByText('Syntax error at score.js:3:10').waitFor();
+    await page.getByText('Syntax error at /user/counter-page/score.js:3:10').waitFor();
     await settled(page);
     await send(page, 'スクリプトを直して');
     const fixed = page.locator('[data-message-id]').last();
@@ -1010,9 +1010,9 @@ const binaryFiles: Flow = {
     await shot('fetch save question');
     await fetchPage.getByRole('button', { name: 'Fetch' }).click();
     const answer = page.locator('[data-message-id]').last();
-    await answer.getByText(/保存の結果: Saved "data\.zip" .*application\/zip/).waitFor();
+    await answer.getByText(/保存の結果: Saved "\/user\/[^"]+\/data\.zip" .*application\/zip/).waitFor();
     // list_files gives each file's type
-    await answer.getByText(/一覧: data\.zip \(application\/zip, \d+ bytes\)/).waitFor();
+    await answer.getByText(/一覧: \/user\/[^ ]+\/data\.zip \(application\/zip, \d+ bytes\)/).waitFor();
     await settled(page);
   }
 };
@@ -1471,9 +1471,9 @@ const skillScripts: Flow = {
   }
 };
 
-const skillSaveFiles: Flow = {
-  name: 'skill-save-files',
-  label: "with skill-creator, a model writes fill.js in the working folder and saves a skill with it as scripts/fill.js → the approval card lists the file with its size and its text → saved → the model runs the script with run_skill_script (approved) → what it printed is shown",
+const skillWrite: Flow = {
+  name: 'skill-write',
+  label: "with skill-creator, a model makes a skill by writing /skills/form-filler/SKILL.md and then its scripts/fill.js with write_file → each write is asked, with no Always allow, and the card shows the whole text → the model runs the script with run_skill_script (approved) → what it printed is shown → the skill is in Settings → Skills",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -1481,19 +1481,21 @@ const skillSaveFiles: Flow = {
     await page.getByRole('menuitemcheckbox', { name: /skill-creator/ }).click();
     await page.keyboard.press('Escape');
     await send(page, 'スクリプト付きのスキルを作って');
-    const card = page.getByRole('group', { name: 'Confirm saving the skill' });
-    await card.getByText('Save this new skill?').waitFor();
-    await card.getByRole('button', { name: /scripts\/fill\.js/ }).click();
-    await card.getByText("console.log('Filled the form for ' + process.argv[2]);").waitFor();
-    await a11y('save skill with files');
-    await shot('save skill with files');
-    await card.getByRole('button', { name: 'Save', exact: true }).click();
     const approval = page.getByRole('group', { name: 'Confirm tool run' });
+    // A write under /skills is asked every time: no Always allow, whatever the settings say
+    await approval.getByText('/skills/form-filler/SKILL.md').first().waitFor();
+    if (await approval.getByRole('button', { name: 'Always allow' }).count()) throw new Error('A write to a skill offers Always allow');
+    await a11y('write a skill');
+    await shot('write a skill');
+    await approval.getByRole('button', { name: 'Run', exact: true }).click();
+    await approval.getByText("console.log('Filled the form for ' + process.argv[2]);").first().waitFor();
+    if (await approval.getByRole('button', { name: 'Always allow' }).count()) throw new Error('A write to a skill offers Always allow');
+    await approval.getByRole('button', { name: 'Run', exact: true }).click();
     await approval.getByText('Runs scripts/fill.js of the skill "form-filler" in an isolated space').waitFor();
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
     await page.locator('[data-message-id]').last().getByText('Filled the form for Ada').first().waitFor();
     await settled(page);
-    await shot('saved skill script run');
+    await shot('written skill script run');
     await openSettings(page, 'Skills');
     await page.getByRole('button', { name: 'Edit form-filler' }).waitFor();
   }
@@ -1813,14 +1815,14 @@ const deferredTools: Flow = {
     // The mock loads move_file, renames with it, then answers with the tools it was sent for that last step
     await send(page, '名前を変えて');
     const renamed = page.locator('[data-message-id]').last();
-    await renamed.getByText(/^名前を変えました \(.*\bmove_file\b.*\): Moved "調査レポート\.md" to "report\.md"\.$/).waitFor();
+    await renamed.getByText(/^名前を変えました \(.*\bmove_file\b.*\): Moved "\/user\/research-report\/調査レポート\.md" to "\/user\/research-report\/report\.md"\.$/).waitFor();
     await settled(page);
     await renamed.getByText('Move file', { exact: true }).waitFor();
     if (await renamed.getByText(/^(load_tools|Load tools)$/).count()) throw new Error('Loading tools is shown as a tool card');
     // delete_file without loading: it runs once approved (a delete is asked every time), and is sent in full after that
     await send(page, '消して');
     await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await page.locator('[data-message-id]').last().getByText(/^消しました \(.*\bdelete_file\b.*\): Deleted "report\.md"\.$/).waitFor();
+    await page.locator('[data-message-id]').last().getByText(/^消しました \(.*\bdelete_file\b.*\): Deleted "\/user\/research-report\/report\.md"\.$/).waitFor();
     await settled(page);
   }
 };
@@ -1885,4 +1887,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillSaveFiles, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];
+export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillWrite, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];

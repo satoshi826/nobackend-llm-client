@@ -15,6 +15,17 @@ const MAX_PATH = 200;
 /** A skill's body, at the top of its folder: never one of its files */
 export const SKILL_MD = 'SKILL.md';
 
+/** A skill's name, which is also its folder's: lowercase letters, digits and hyphens */
+export const NAME_MAX = 64;
+const NAME_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+
+/** Why a name can't be a skill's (and its folder's), or null */
+export function skillNameProblem(name: string): string | null {
+  if (!name) return t('validate.nameRequired');
+  if (name.length > NAME_MAX || !NAME_RE.test(name)) return t('validate.nameFormat', { max: NAME_MAX });
+  return null;
+}
+
 /** A file of a skill, as lists show it */
 export interface SkillFile {
   path: string;
@@ -25,9 +36,10 @@ export interface SkillFile {
 /**
  * Clean a path inside a skill's folder ('scripts\\fill.js' → 'scripts/fill.js'): NFC, no control characters, `\` as
  * `/`, no empty or `.` parts. Throws when it would leave the folder (`..`, a leading `/`, a drive letter), is empty, or
- * is deeper or longer than a working folder's paths may be: nothing is cut or renamed, since other files may name it
+ * is deeper or longer than a working folder's paths may be: nothing is cut or renamed, since other files may name it.
+ * shownAs: how the error names the path (a model sees it under /user/… or /skills/<name>/…)
  */
-export function cleanSkillPath(raw: string): string {
+export function cleanSkillPath(raw: string, shownAs = (path: string) => path): string {
   // oxlint-disable-next-line no-control-regex -- control characters are what it removes
   const s = raw.normalize('NFC').replace(/[\u0000-\u001f\u007f]/g, '');
   const parts = s.split(/[\\/]/).map((p) => p.trim());
@@ -35,7 +47,7 @@ export function cleanSkillPath(raw: string): string {
   const kept = parts.filter((p) => p && p !== '.');
   if (!kept.length) throw new TranslatedError(() => t('files.noPath'));
   const path = kept.join('/');
-  if (kept.length - 1 > MAX_FOLDERS || path.length > MAX_PATH) throw new TranslatedError(() => t('files.tooDeep', { path, folders: MAX_FOLDERS, max: MAX_PATH }));
+  if (kept.length - 1 > MAX_FOLDERS || path.length > MAX_PATH) throw new TranslatedError(() => t('files.tooDeep', { path: shownAs(path), folders: MAX_FOLDERS, max: MAX_PATH }));
   return path;
 }
 

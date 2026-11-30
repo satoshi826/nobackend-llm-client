@@ -6,8 +6,7 @@
 import { TranslatedError } from './i18n';
 import { t } from './messages';
 import { cleanFolderName, pathKey } from './paths';
-import { cleanSkillPath, SKILL_MD } from './skills/files';
-import { validateSkill } from './skills/skill';
+import { cleanSkillPath, SKILL_MD, skillNameProblem } from './skills/files';
 
 const USER = '/user/';
 const SKILLS = '/skills/';
@@ -53,10 +52,16 @@ export function isSkillPath(raw: string): boolean {
   return absolute && parts[0]?.toLowerCase() === 'skills';
 }
 
+/** The skill whose SKILL.md a path names ('/skills/x/SKILL.md' → 'x'), as resolveModelPath reads it; else undefined */
+export function skillMdOf(raw: string): string | undefined {
+  const { absolute, parts } = partsOf(raw);
+  return absolute && parts.length === 3 && parts[0].toLowerCase() === 'skills' && pathKey(parts[2]) === pathKey(SKILL_MD) ? parts[1] : undefined;
+}
+
 const escapes = (parts: string[]) => parts.some((p) => p === '..' || /^[a-z]:$/i.test(p));
 
 /** inner's path in `dir` (cleaned, within the depth and length a Files tab path has), '' when it names `dir` itself */
-const pathIn = (dir: string, inner: string[]) => (inner.length ? cleanSkillPath(dir + inner.join('/')).slice(dir.length) : '');
+const pathIn = (dir: string, inner: string[]) => (inner.length ? cleanSkillPath(dir + inner.join('/'), userPath).slice(dir.length) : '');
 
 const noFolder = () => new TranslatedError(() => t('modelPath.noFolder'));
 const isFolder = (path: string, folder: string) => new TranslatedError(() => t('modelPath.folder', { path, pattern: `${folder}**` }));
@@ -88,9 +93,6 @@ function inUser(rest: string[], dir: string, use: PathUse, raw: string): ModelPa
   return inWorkDir(dir, rest.slice(own.length), raw);
 }
 
-/** Why a name can't be a skill's (validateSkill checks the name before anything else), or null */
-const nameProblem = (name: string) => validateSkill({ name, description: '-', body: '-', modelInvocable: false });
-
 /** rest: the parts after /skills/ */
 function inSkills(rest: string[], skills: PathContext['skills'], use: PathUse, raw: string): ModelPath {
   const [name = '', ...inner] = rest;
@@ -101,8 +103,8 @@ function inSkills(rest: string[], skills: PathContext['skills'], use: PathUse, r
     throw new TranslatedError(() => (names ? t('modelPath.unknownSkill', { name, names }) : t('modelPath.noSkills', { name })));
   }
   if (skill?.builtin && use !== 'read') throw new TranslatedError(() => t('modelPath.builtin', { name }));
-  if (!skill && nameProblem(name)) throw new TranslatedError(() => t('modelPath.badName', { name, problem: nameProblem(name) ?? '' }));
-  const path = inner.length ? cleanSkillPath(inner.join('/')) : '';
+  if (!skill && skillNameProblem(name)) throw new TranslatedError(() => t('modelPath.badName', { name, problem: skillNameProblem(name) ?? '' }));
+  const path = inner.length ? cleanSkillPath(inner.join('/'), (p) => skillPath(name, p)) : '';
   const body = pathKey(path) === pathKey(SKILL_MD);
   // A skill is made by writing its SKILL.md, and deleted only by the user
   if (!skill && !body) throw new TranslatedError(() => t('modelPath.newSkill', { name }));

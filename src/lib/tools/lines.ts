@@ -1,5 +1,5 @@
-// Reading a text with line numbers, a page at a time, as the read tools give it to the model (read_file,
-// read_skill_file): the numbered lines, and a note on where to go on
+// Reading a text with line numbers, a page at a time, as read_file gives it to the model: the numbered lines, and a
+// note on where to go on
 
 /** Lines returned by one read at most, and characters (a line is given whole unless it alone is longer) */
 export const READ_LINES = 2000;

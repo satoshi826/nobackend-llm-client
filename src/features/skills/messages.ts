@@ -22,22 +22,13 @@ export const t = defineMessages(
 
     // tools (results and errors go to the model and are shown to the user)
     'tool.load': 'スキルの読み込み',
-    'tool.save': 'スキルの保存',
     'tool.loaded': '読み込みました',
-    'tool.created': '作成しました',
-    'tool.updated': '更新しました',
     'tool.missingName': 'name（スキル名）がありません。',
-    'tool.unknown': 'スキル「{name}」はありません。使えるスキル: {names}',
-    'tool.unknownNone': 'スキル「{name}」はありません。使えるスキルはありません。',
-    'tool.builtinReadOnly': '「{name}」は組み込みスキルなので変更できません。別の名前にしてください。',
-    'tool.readFile': 'スキルのファイルの読み込み',
     'tool.missingPath': 'path（ファイルのパス）がありません。',
     'tool.noFile': 'スキル「{skill}」にファイル「{path}」はありません。load_skill の結果に並ぶパスを指定してください。',
-    'tool.binary': '「{path}」はテキストのファイルではないため読めません（{mime}、{size}）。',
     'tool.runScript': 'スキルのスクリプト',
     'script.notJs': 'このアプリで実行できるのは JavaScript のスクリプト（.js・.cjs・.mjs）だけです。「{path}」は実行できません。run_javascript で同じことをするか、スキルの指示に沿って進めてください。',
     'script.noInput': 'ファイル「{ref}」はこの会話にありません。作業フォルダのパスか ID を指定してください。',
-    'tool.missingFrom': 'files の from（コピーする作業フォルダのファイル）がありません。',
     'script.approvalNote': 'スキル「{skill}」の {path} を、隔離された環境で実行します。ネットへの接続や、このアプリ・ほかのファイルへのアクセスはできません。書き出したファイルを作業フォルダに保存するかは、あとで確認します。',
     'script.exit': '終了コード {code}',
     'script.output': '出力',
@@ -66,22 +57,6 @@ export const t = defineMessages(
     'composer.suggestions': 'スキルの候補',
     'composer.picked': '指定したスキル',
 
-    // approval card for save_skill
-    'approval.group': 'スキルの保存の確認',
-    'approval.updateQuestion': 'スキル「{name}」を更新してよいですか？',
-    'approval.saveQuestion': '新しいスキルを保存してよいですか？',
-    'approval.help':
-      '保存すると、今後の会話でモデルがこの指示を読み込みます。内容を確認し、必要なら直してから保存してください。Web ページなど、あなた以外から来た指示が混ざっていないかにも注意してください。',
-    'approval.tabDiff': '変更点',
-    'approval.tabEdit': '全文・編集',
-    'approval.viewLabel': '表示する内容',
-    'approval.invocableChange': 'モデルが必要に応じて使う: {before} → {after}',
-    'approval.update': '更新',
-    'approval.deny': '拒否',
-    'approval.reason': '拒否の理由・直してほしい点（任意・モデルに伝わります）',
-    'approval.files': 'ファイル',
-    'approval.filesSummary': '追加 {added}・変更 {changed}・変更なし {same}・削除 {removed}',
-
     // settings tab
     'tab.saved': '「{name}」を保存しました',
     'tab.created': 'スキル「{name}」を作りました',
@@ -94,7 +69,6 @@ export const t = defineMessages(
     'tab.bodyPlaceholder': '# 手順\n1. ...\n2. ...',
     'tab.invocableHelp': 'オフにすると、入力欄から指定したときだけ使います。',
     'tab.builtin': '組み込み',
-    'tab.unlocksSave': 'このスキルを使った会話では、モデルがスキルを保存できるようになります（保存の前に毎回あなたの確認が入ります）。',
     'tab.use': '使う',
     'tab.body': '指示',
     'tab.byModel': 'モデルが作成',
@@ -112,7 +86,7 @@ export const t = defineMessages(
       'スキルは、特定の作業のやり方をまとめた指示書です。依頼に合うときにモデルが読み込みます。入力欄の「スキル」や「/名前」で、自分で指定することもできます。',
     'tab.warning':
       'スキルの指示はそのままモデルに渡ります。他の人が作ったスキルは、中身を確認してから取り込んでください。',
-    'tab.details': 'モデルには名前と説明だけを渡し、本文は依頼に合うときだけ読み込ませます（ツール呼び出しに対応したモデルのみ）。会話の中で「この手順をスキルにして」と頼むと、組み込みの skill-creator を使ってモデルが下書きし、あなたの確認のあとで保存します（既存のスキルの手直しも同じ）。Claude のスキル（SKILL.md と、同じフォルダのスクリプトや参照ファイル）を取り込めます。ファイルはスキルと一緒に保存され、書き出しとバックアップにも含まれます。スキルを読み込んだ会話では、モデルがそのファイルを読み、JavaScript のスクリプトを隔離された環境で実行できます（実行の前の確認は「コードの実行」の設定で選べます。書き出したファイルを保存するかは毎回確認します）。',
+    'tab.details': 'モデルには名前と説明だけを渡し、本文は依頼に合うときだけ読み込ませます（ツール呼び出しに対応したモデルのみ）。モデルはファイルのツールで、各スキルを /skills/<名前>/ のフォルダ（SKILL.md とファイル）として読み書きできます。スキルへの書き込みは、設定に関係なく毎回あなたの確認のあとで保存されます。会話の中で「この手順をスキルにして」と頼むと、組み込みの skill-creator の手順でモデルが下書きします（既存のスキルの手直しも同じ）。Claude のスキル（SKILL.md と、同じフォルダのスクリプトや参照ファイル）を取り込めます。ファイルはスキルと一緒に保存され、書き出しとバックアップにも含まれます。スキルを読み込んだ会話では、モデルが JavaScript のスクリプトを隔離された環境で実行できます（実行の前の確認は「コードの実行」の設定で選べます。書き出したファイルを保存するかは毎回確認します）。',
     'tab.about': 'スキルについて',
     'tab.import': 'ファイルから取り込む',
     'tab.importFolder': 'フォルダから取り込む',
@@ -148,7 +122,8 @@ export const t = defineMessages(
     'review.files': 'ファイル（{n} 個・{size}）',
     'review.left': 'ほかに {n} 件あります',
     'review.skip': 'スキップ',
-    'review.import': '取り込む'
+    'review.import': '取り込む',
+    'review.update': '更新'
   },
   {
     en: {
@@ -169,22 +144,13 @@ export const t = defineMessages(
       delete: 'Delete',
 
       'tool.load': 'Load skill',
-      'tool.save': 'Save skill',
       'tool.loaded': 'Loaded',
-      'tool.created': 'Created',
-      'tool.updated': 'Updated',
       'tool.missingName': 'name (the skill name) is missing.',
-      'tool.unknown': 'There is no skill "{name}". Available skills: {names}',
-      'tool.unknownNone': 'There is no skill "{name}", and no skills are available.',
-      'tool.builtinReadOnly': "\"{name}\" is a built-in skill and can't be changed. Use a different name.",
-      'tool.readFile': 'Read skill file',
       'tool.missingPath': "path (the file's path) is missing.",
       'tool.noFile': 'The skill "{skill}" has no file "{path}". Use a path listed in load_skill\'s result.',
-      'tool.binary': '"{path}" is not a text file, so it can\'t be read ({mime}, {size}).',
       'tool.runScript': 'Skill script',
       'script.notJs': 'Only JavaScript scripts (.js, .cjs, .mjs) run in this app, so "{path}" can\'t be run. Do the same with run_javascript, or follow the skill\'s instructions yourself.',
       'script.noInput': 'There is no file "{ref}" in this conversation. Give a path in the working folder, or an id.',
-      'tool.missingFrom': 'from (the working-folder file to copy) is missing in files.',
       'script.approvalNote': 'Runs {path} of the skill "{skill}" in an isolated space: no network, and no access to this app or your other files. You choose afterwards whether to save the files it writes in the working folder.',
       'script.exit': 'Exit code {code}',
       'script.output': 'Output',
@@ -211,20 +177,6 @@ export const t = defineMessages(
       'composer.suggestions': 'Skill suggestions',
       'composer.picked': 'Chosen skill',
 
-      'approval.group': 'Confirm saving the skill',
-      'approval.updateQuestion': 'Update the skill "{name}"?',
-      'approval.saveQuestion': 'Save this new skill?',
-      'approval.help':
-        'Once saved, models load these instructions in future conversations. Review the content and fix it if needed before saving. Also check that no instructions from anyone but you (from a web page, for example) are mixed in.',
-      'approval.tabDiff': 'Changes',
-      'approval.tabEdit': 'Full text and editing',
-      'approval.viewLabel': 'View',
-      'approval.invocableChange': 'Let models use it when needed: {before} → {after}',
-      'approval.update': 'Update',
-      'approval.deny': 'Deny',
-      'approval.reason': 'Reason or what to fix (optional, sent to the model)',
-      'approval.files': 'Files',
-      'approval.filesSummary': '{added} added, {changed} changed, {same} unchanged, {removed} removed',
 
       'tab.saved': 'Saved "{name}"',
       'tab.created': 'Created the skill "{name}"',
@@ -237,7 +189,6 @@ export const t = defineMessages(
       'tab.bodyPlaceholder': '# Steps\n1. ...\n2. ...',
       'tab.invocableHelp': "When off, it's used only when you choose it in the input box.",
       'tab.builtin': 'Built-in',
-      'tab.unlocksSave': 'In conversations that use this skill, models can save skills (you confirm every save).',
       'tab.use': 'Use',
       'tab.body': 'Instructions',
       'tab.byModel': 'Made by a model',
@@ -256,7 +207,7 @@ export const t = defineMessages(
       'tab.warning':
         "A skill's instructions go to the model as they are. Check skills made by others before you import them.",
       'tab.details':
-        'Models get only a skill\'s name and description, and load the instructions when a request matches (models with tool calling only). Ask in a conversation to "turn these steps into a skill" and a model drafts it with the built-in skill-creator; it is saved after you confirm (fixing an existing skill works the same way). You can import Claude skills (a SKILL.md with the scripts and reference files in its folder). The files are saved with the skill and included when you export it or back up. In a conversation that loaded the skill, the model can read its files and run its JavaScript scripts in an isolated space (whether you confirm each run is set in Running code; whether to save the files a script writes is asked every time).',
+        'Models get only a skill\'s name and description, and load the instructions when a request matches (models with tool calling only). With the file tools, models read and write each skill as the folder /skills/<name>/ (its SKILL.md and files); a write to a skill is saved only after you confirm it, every time, whatever the settings say. Ask in a conversation to "turn these steps into a skill" and a model drafts it following the built-in skill-creator (fixing an existing skill works the same way). You can import Claude skills (a SKILL.md with the scripts and reference files in its folder). The files are saved with the skill and included when you export it or back up. In a conversation that loaded the skill, the model can run its JavaScript scripts in an isolated space (whether you confirm each run is set in Running code; whether to save the files a script writes is asked every time).',
       'tab.about': 'About skills',
       'tab.import': 'Import from files',
       'tab.importFolder': 'Import a folder',
@@ -290,7 +241,8 @@ export const t = defineMessages(
       'review.files': 'Files ({n}, {size})',
       'review.left': '{n} more to go',
       'review.skip': 'Skip',
-      'review.import': 'Import'
+      'review.import': 'Import',
+      'review.update': 'Update'
     },
     zh: {
       skill: '技能',
@@ -310,22 +262,13 @@ export const t = defineMessages(
       delete: '删除',
 
       'tool.load': '加载技能',
-      'tool.save': '保存技能',
       'tool.loaded': '已加载',
-      'tool.created': '已创建',
-      'tool.updated': '已更新',
       'tool.missingName': '缺少 name（技能名称）。',
-      'tool.unknown': '没有技能“{name}”。可用的技能：{names}',
-      'tool.unknownNone': '没有技能“{name}”，也没有可用的技能。',
-      'tool.builtinReadOnly': '“{name}”是内置技能，无法修改。请使用其他名称。',
-      'tool.readFile': '读取技能文件',
       'tool.missingPath': '缺少 path（文件路径）。',
       'tool.noFile': '技能“{skill}”中没有文件“{path}”。请使用 load_skill 结果中列出的路径。',
-      'tool.binary': '“{path}”不是文本文件，无法读取（{mime}，{size}）。',
       'tool.runScript': '技能脚本',
       'script.notJs': '本应用只能运行 JavaScript 脚本（.js、.cjs、.mjs），因此无法运行“{path}”。请用 run_javascript 完成同样的操作，或按照技能的说明自行处理。',
       'script.noInput': '此对话中没有文件“{ref}”。请指定工作文件夹中的路径或 ID。',
-      'tool.missingFrom': 'files 中缺少 from（要复制的工作文件夹文件）。',
       'script.approvalNote': '在隔离的环境中运行技能“{skill}”的 {path}：无法连接网络，也无法访问本应用或你的其他文件。是否将它写出的文件保存到工作文件夹，之后再由你确认。',
       'script.exit': '退出代码 {code}',
       'script.output': '输出',
@@ -352,20 +295,6 @@ export const t = defineMessages(
       'composer.suggestions': '技能候选',
       'composer.picked': '已指定的技能',
 
-      'approval.group': '确认保存技能',
-      'approval.updateQuestion': '要更新技能“{name}”吗？',
-      'approval.saveQuestion': '要保存这个新技能吗？',
-      'approval.help':
-        '保存后，模型会在今后的对话中加载这些指令。请检查内容，必要时修改后再保存。也请注意其中是否混入了并非来自你的指令（例如来自网页的内容）。',
-      'approval.tabDiff': '变更',
-      'approval.tabEdit': '全文与编辑',
-      'approval.viewLabel': '显示内容',
-      'approval.invocableChange': '允许模型按需使用：{before} → {after}',
-      'approval.update': '更新',
-      'approval.deny': '拒绝',
-      'approval.reason': '拒绝理由或需要修改的地方（可选，会转告模型）',
-      'approval.files': '文件',
-      'approval.filesSummary': '新增 {added}、已更改 {changed}、未更改 {same}、已删除 {removed}',
 
       'tab.saved': '已保存“{name}”',
       'tab.created': '已创建技能“{name}”',
@@ -378,7 +307,6 @@ export const t = defineMessages(
       'tab.bodyPlaceholder': '# 步骤\n1. ...\n2. ...',
       'tab.invocableHelp': '关闭后，仅在输入框中指定时使用。',
       'tab.builtin': '内置',
-      'tab.unlocksSave': '在使用此技能的对话中，模型可以保存技能（每次保存前都需要你确认）。',
       'tab.use': '启用',
       'tab.body': '指令',
       'tab.byModel': '模型创建',
@@ -396,7 +324,7 @@ export const t = defineMessages(
         '技能是把某类工作的做法整理成的指令。请求相符时，模型会加载它。也可以通过输入框中的“技能”或输入“/名称”自行指定。',
       'tab.warning':
         '技能的指令会原样传给模型。导入他人制作的技能前，请先检查其内容。',
-      'tab.details': '模型只会收到技能的名称和描述，仅在请求相符时才加载正文（仅限支持工具调用的模型）。在对话中让模型“把这些步骤做成技能”，模型会用内置的 skill-creator 起草，经你确认后保存（修改现有技能也一样）。可以导入 Claude 的技能（SKILL.md 及同一文件夹中的脚本和参考文件）。文件与技能一起保存，导出和备份时也会包含。在加载了该技能的对话中，模型可以读取其文件，并在隔离的环境中运行其 JavaScript 脚本（运行前是否确认可在“运行代码”中设置；是否保存脚本写出的文件每次都会由你确认）。',
+      'tab.details': '模型只会收到技能的名称和描述，仅在请求相符时才加载正文（仅限支持工具调用的模型）。模型可以用文件工具把每个技能当作文件夹 /skills/<名称>/（SKILL.md 及其文件）来读写；对技能的写入无论设置如何，每次都要经你确认后才会保存。在对话中让模型“把这些步骤做成技能”，模型会按照内置的 skill-creator 起草（修改现有技能也一样）。可以导入 Claude 的技能（SKILL.md 及同一文件夹中的脚本和参考文件）。文件与技能一起保存，导出和备份时也会包含。在加载了该技能的对话中，模型可以在隔离的环境中运行其 JavaScript 脚本（运行前是否确认可在“运行代码”中设置；是否保存脚本写出的文件每次都会由你确认）。',
       'tab.about': '关于技能',
       'tab.import': '从文件导入',
       'tab.importFolder': '从文件夹导入',
@@ -430,7 +358,8 @@ export const t = defineMessages(
       'review.files': '文件（{n} 个，{size}）',
       'review.left': '还有 {n} 个',
       'review.skip': '跳过',
-      'review.import': '导入'
+      'review.import': '导入',
+      'review.update': '更新'
     }
   }
 );

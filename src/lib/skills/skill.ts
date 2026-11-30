@@ -1,17 +1,18 @@
 // Skills: work instructions made of a name, a description and a body (compatible with SKILL.md of Claude's Agent Skills),
 // with the files of their folder beside them (files.ts).
-// - the model sees only the list of names and descriptions, and reads the body with the load_skill tool when needed (progressive loading)
+// - the model sees only the list of names and descriptions, and reads the body with the load_skill tool when needed
+//   (progressive loading); file tools reach each skill as the folder /skills/<name>/ (lib/model-path.ts)
 // - skills the user picks in the input box are sent with their body attached to that message
 import type { MessageRecord, Skill } from '../db/schema';
-import { formatNumber } from '../i18n';
+import { formatNumber, TranslatedError } from '../i18n';
 import { t } from './messages';
+import { skillNameProblem, SKILL_MD } from './files';
+import { skillMdOf } from '../model-path';
 
 export type { Skill } from '../db/schema';
 
-export const NAME_MAX = 64;
 export const DESCRIPTION_MAX = 1024;
 export const BODY_MAX = 200_000;
-const NAME_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
 export interface SkillDraft {
   name: string;
@@ -27,8 +28,8 @@ export const FRONTMATTER_MAX = 10_000;
 
 /** Validate the content. Returns a message if there is a problem */
 export function validateSkill(s: SkillDraft): string | null {
-  if (!s.name) return t('validate.nameRequired');
-  if (s.name.length > NAME_MAX || !NAME_RE.test(s.name)) return t('validate.nameFormat', { max: NAME_MAX });
+  const name = skillNameProblem(s.name);
+  if (name) return name;
   if (!s.description.trim()) return t('validate.descriptionRequired');
   if (s.description.length > DESCRIPTION_MAX) return t('validate.descriptionTooLong', { max: formatNumber(DESCRIPTION_MAX) });
   if (!s.body.trim()) return t('validate.bodyRequired');
@@ -110,28 +111,43 @@ export function serializeSkillMd(s: SkillDraft): string {
   return lines.join('\n');
 }
 
-// ---- Tools that skills make available ----
+// ---- Skills in a conversation ----
+
+/** The file tools whose success at a skill's SKILL.md means the model has its instructions */
+const SKILL_MD_TOOLS = new Set(['read_file', 'write_file', 'edit_file', 'append_file']);
 
 /**
  * Skills loaded in this conversation: picked in the input box (MessageRecord.skills), loaded by the model with
- * load_skill, or saved by it with save_skill (it wrote the instructions, so it has them)
+ * load_skill, or whose /skills/<name>/SKILL.md a file tool read or wrote (then it has the instructions)
  */
 export function loadedSkills(messages: MessageRecord[]): Set<string> {
   const out = new Set<string>();
   for (const m of messages) {
     if (m.role === 'user') for (const s of m.skills ?? []) out.add(s.name);
     for (const p of m.parts) {
-      const name = p.type === 'tool' && (p.name === 'load_skill' || p.name === 'save_skill') && p.state === 'output-available' ? (p.input as { name?: unknown } | undefined)?.name : undefined;
+      if (p.type !== 'tool' || p.state !== 'output-available') continue;
+      const input = p.input as { name?: unknown; path?: unknown } | undefined;
+      const name = p.name === 'load_skill' ? input?.name : SKILL_MD_TOOLS.has(p.name) && typeof input?.path === 'string' ? skillMdOf(input.path) : undefined;
       if (typeof name === 'string') out.add(name);
     }
   }
   return out;
 }
 
-/** Tools that became available in this conversation: those of its loaded skills that have allowedTools (e.g. built-in skill-creator → save_skill) */
-export function unlockedTools(messages: MessageRecord[], list: Pick<Skill, 'name' | 'allowedTools'>[]): Set<string> {
-  const loaded = loadedSkills(messages);
-  return new Set(list.flatMap((s) => (loaded.has(s.name) ? (s.allowedTools ?? []) : [])));
+/**
+ * The draft of a SKILL.md a model wrote for the skill whose folder is `name`; throws why it can't be that skill's:
+ * no front matter, a field missing or too long, or another name (a skill keeps its folder's name)
+ */
+export function skillMdFor(name: string, text: string): SkillDraft {
+  let d: SkillDraft;
+  try {
+    d = parseSkillMd(text);
+  } catch {
+    throw new TranslatedError(() => t('parse.noFrontmatter'));
+  }
+  if (validateSkill(d)) throw new TranslatedError(() => validateSkill(d)!);
+  if (d.name !== name) throw new TranslatedError(() => t('validate.nameIsFolder', { name: d.name, folder: name, md: SKILL_MD }));
+  return d;
 }
 
 // ---- Text passed to the model ----
@@ -141,7 +157,7 @@ export function skillCatalog(list: Pick<Skill, 'name' | 'description'>[]): strin
   if (!list.length) return '';
   return [
     '## Skills',
-    'These skills are step-by-step guides for tasks. When a request matches one, load its instructions with load_skill before you start, and follow them. If none fits, you do not need one.',
+    'These skills are step-by-step guides for tasks. When a request matches one, load its instructions with load_skill before you start, and follow them. If none fits, you do not need one. Each skill is the folder /skills/<name>/ (its SKILL.md and files).',
     '',
     ...list.map((s) => `- ${s.name}: ${s.description.replace(/\s+/g, ' ')}`)
   ].join('\n');

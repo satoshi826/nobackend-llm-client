@@ -270,14 +270,12 @@ export interface Skill {
   modelInvocable: boolean;
   createdAt: number;
   updatedAt: number;
-  /** Skill created by the model via save_skill (omitted for user-created ones) */
+  /** Skill created by the model, by writing its SKILL.md (omitted for user-created ones) */
   createdBy?: 'model';
   /** Front matter of its SKILL.md that the app does not use (license, allowed-tools, ...), kept for exporting it */
   frontmatter?: string;
-  // Only built-in skills have the following (not stored)
+  /** Only built-in skills have it (not stored) */
   builtin?: boolean;
-  /** Tools that become available only in conversations that loaded this skill */
-  allowedTools?: string[];
 }
 
 /**

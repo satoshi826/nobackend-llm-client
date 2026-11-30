@@ -31,9 +31,11 @@ function ApprovalCard({ p }: { p: ToolPart }) {
   const Plan = pending.plan !== undefined ? view?.Plan : undefined;
   return (
     <div role="group" aria-label={t('tool.approvalLabel')} class="my-2 rounded-lg border border-accent bg-accent-soft p-3 text-sm">
-      <div class="mb-2 flex items-center gap-1.5 font-medium">
-        <Icon name={view?.icon ?? 'wrench'} class="size-4" />
-        {t('tool.askRun', { tool: labelOf(p.name) })}
+      {/* The tool's name and the state, as on the card once it runs: a name may already say what it does ("Run JavaScript") */}
+      <div class="mb-2 flex items-center gap-1.5">
+        <Icon name={view?.icon ?? 'wrench'} class="size-4 shrink-0" />
+        <span class="min-w-0 font-medium">{labelOf(p.name)}</span>
+        <span class="ml-auto shrink-0 text-xs text-muted">{t('tool.awaiting')}</span>
       </div>
       {Plan ? (
         // What it will do first; what it is given, in full, one press away

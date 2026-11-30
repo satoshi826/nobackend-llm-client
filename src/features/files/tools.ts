@@ -981,7 +981,7 @@ export function layoutText(l: PageLayout, view: InspectView): string {
 
 /** System prompt note for a conversation with no working folder yet: how its first file makes one */
 export const NO_FOLDER_NOTE =
-  '## Files\nThis conversation has no working folder yet: write its first file at /user/<folder>/<path> to make it (<folder>: a few lowercase words joined by hyphens that say what it holds, e.g. /user/todo-app/index.html).';
+  '## Files\nThis conversation has no working folder yet: write its first file at /user/<folder>/<path> to make it, naming <folder> after what you are making, not after a file in it (a few lowercase words joined by hyphens, e.g. /user/space-game/index.html, /user/space-game/vendor/three.module.js).';
 
 /**
  * System prompt note on the working folder and the files in it (paths relative to it), at most `max` of them, and the

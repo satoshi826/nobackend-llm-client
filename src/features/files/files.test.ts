@@ -551,7 +551,7 @@ describe('file tools', () => {
     const noFolder = memDeps(new Set(), '').deps;
     expect(tool(noFolder, 'list_files').deferred).toBeUndefined();
     expect((await run(noFolder, 'list_files', {})).content).toMatch(/^\/skills\/ \(2 skills, writing asks the user\)\nThis conversation has no working folder yet/);
-    expect(NO_FOLDER_NOTE).toContain('write its first file at /user/<folder>/<path> to make it');
+    expect(NO_FOLDER_NOTE).toContain('write its first file at /user/<folder>/<path> to make it, naming <folder> after what you are making, not after a file in it');
   });
   it('reads the files of /attachments/ and copies them into a working folder the first copy makes, never changing or moving them', async () => {
     const { deps, images, files, texts, scope, paths } = memDeps(new Set(), '');

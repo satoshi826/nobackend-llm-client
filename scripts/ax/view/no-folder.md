@@ -7,15 +7,15 @@ Written by `src/model-view.test.ts` from the code; `npm run ax:view` writes it a
 | Sent with every request | Tokens |
 | --- | --- |
 | Tool definitions (6) | 1244 |
-| System prompt | 278 |
+| System prompt | 297 |
 | Messages (text) | 3 |
-| Total | 1525 |
+| Total | 1544 |
 
 ## System prompt
 
 ```
 ## Files
-This conversation has no working folder yet: write its first file at /user/<folder>/<path> to make it (<folder>: a few lowercase words joined by hyphens that say what it holds, e.g. /user/todo-app/index.html).
+This conversation has no working folder yet: write its first file at /user/<folder>/<path> to make it, naming <folder> after what you are making, not after a file in it (a few lowercase words joined by hyphens, e.g. /user/space-game/index.html, /user/space-game/vendor/three.module.js).
 
 ## Skills
 These skills are step-by-step guides for tasks. When a request matches one, load its instructions with load_skill before you start, and follow them. If none fits, you do not need one. Each skill is the folder /skills/<name>/ (its SKILL.md and files).

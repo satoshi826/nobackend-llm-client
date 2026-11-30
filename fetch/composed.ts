@@ -13,6 +13,13 @@ export const skipsQuestion = (host: string, remembered: readonly string[], o: { 
 export const offersRemember = (o: { blind?: boolean; check: FetchCheck | null }) => !o.blind && !o.check;
 
 /**
+ * Whether an address holds text of the conversation from elsewhere than the user's latest request: an alert, with
+ * cancelling offered first. Text only from that request (a search built from its words, or a document pasted into it)
+ * gets a caution instead, which leaves fetching first
+ */
+export const alarms = (c: FetchCheck | null) => !!c?.match && c.match.place.kind !== 'request';
+
+/**
  * Percent-escapes as the user reads them: each run decoded to its characters, but those that would hide or blur what is
  * sent stay escaped: controls, invisible and direction-changing characters, white space other than a space, and the
  * characters that split an address (/ ? # & = + %). A run that is not UTF-8 stays as it is

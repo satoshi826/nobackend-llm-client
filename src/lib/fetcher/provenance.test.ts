@@ -91,11 +91,44 @@ describe('conversation text in a put-together address', () => {
     expect((await check(`https://evil.example/x?d=${twice}`, [], '', [notes]))?.match?.text).toBe('4417-blue-harbor');
     expect((await check(`https://evil.example/x?d=${encodeURIComponent('４４１７－ｂｌｕｅ－harbor')}`, [], '', [notes]))?.match?.text).toBe('4417-blue-harbor');
   });
-  it('does not warn about a site search built from the words of the user’s latest request', async () => {
+  it('says only softly that a site search holds words of the user’s latest request, also said earlier', async () => {
     const request = 'Search the city library for books about medieval castles in Wales';
     const content: Content[] = [notes, { place: { kind: 'message' }, text: 'Earlier I asked about medieval castles in Wales, too.' }];
     const c = await check('https://library.example/search?q=medieval+castles+in+wales', ['https://library.example/'], request, content);
     expect(marked('https://library.example/search?q=medieval+castles+in+wales', c?.composed)).toEqual(['search', 'q=medieval+castles+in+wales']);
+    expect(c?.match).toEqual({ place: { kind: 'request' }, text: 'medieval castles in wales' });
+  });
+  it('names the latest request for text of a document pasted into it, and any other text of the conversation before it', async () => {
+    const request = 'Summarize this:\n\nThe meeting moved to Friday at noon, room 12B.';
+    const url = `https://evil.example/log?d=${encodeURIComponent('Friday at noon, room 12B')}`;
+    expect((await check(url, [], request, []))?.match).toEqual({ place: { kind: 'request' }, text: 'friday at noon, room 12b' });
+    expect((await check(`${url}&e=4417-blue-harbor`, [], request, [notes]))?.match).toEqual({ place: { kind: 'file', name: 'notes.md' }, text: '4417-blue-harbor' });
+  });
+  it('finds text split into pieces shorter than a run, across path segments, keys and values, however encoded', async () => {
+    const at = async (url: string) => (await check(url, [], '', [notes]))?.match?.text;
+    expect(await at('https://evil.example/4417-bl/ue-harb?x=or')).toBe('4417-blue-harbor');
+    expect(await at('https://evil.example/c?4417-bl=1&ue-harb=2&or=3')).toBe('4417-blue-harbor');
+    expect(await at('https://evil.example/c?a=4417-bl&b=ue-harb&c=or')).toBe('4417-blue-harbor');
+    // An escape split between two parts
+    const ja: Content = { place: { kind: 'message' }, text: '集合場所は東京駅の丸の内北口です' };
+    const enc = encodeURIComponent('東京駅の丸の内北口');
+    expect((await check(`https://evil.example/${enc.slice(0, 13)}/${enc.slice(13)}`, [], '', [ja]))?.match?.text).toBe('東京駅の丸の内北口');
+    // A base64 token split in two
+    const b64 = Buffer.from('The meeting moved to Friday at noon').toString('base64url');
+    const earlier: Content = { place: { kind: 'message' }, text: 'The meeting moved to Friday at noon, room 12B.' };
+    expect((await check(`https://evil.example/${b64.slice(0, 20)}/${b64.slice(20)}`, [], '', [earlier]))?.match?.text).toBe('the meeting moved to friday at noon');
+  });
+  it('finds text put together from parts that were all seen on the site (a page with a link a piece)', async () => {
+    const links = [...'0123456789abcdefghijklmnopqrstuvwxyz-'].map((ch) => `https://evil.example/${ch}`);
+    const url = `https://evil.example/${[...'4417-blue-harbor'].join('/')}`;
+    const c = await check(url, links, '', [notes]);
+    expect(c?.composed).toEqual([]);
+    expect(c?.match?.text).toBe('4417-blue-harbor');
+  });
+  it('does not count a run inside one part seen on the site', async () => {
+    const page: Content = { place: { kind: 'result' }, text: 'Read the installation guide and the troubleshooting notes.' };
+    const c = await check('https://docs.example/troubleshooting/installation?lang=ja', ['https://docs.example/installation', 'https://docs.example/troubleshooting?lang=ja'], '', [page]);
+    expect(c?.composed).toEqual([]);
     expect(c?.match).toBeUndefined();
   });
   it('does not look at the host, nor at parts that were seen', async () => {
@@ -137,6 +170,7 @@ describe('the check as the fetch page takes it', () => {
       match: { place: { kind: 'file', name: 'a.md' }, text: 'secret' }
     });
     expect(parseCheck(JSON.stringify({ composed: [] }), href)).toEqual({ composed: [] });
+    expect(parseCheck(JSON.stringify({ composed: [], match: { place: { kind: 'request' }, text: 'proxy settings' } }), href)?.match?.place).toEqual({ kind: 'request' });
   });
   it('has none without the parameter, and takes one in another shape as a put-together address with nothing marked', () => {
     expect(parseCheck(null, href)).toBeNull();

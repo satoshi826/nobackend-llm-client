@@ -27,8 +27,8 @@ function* seenUrls(msgs: MessageRecord[]): Generator<string> {
 }
 
 /**
- * Text of the conversation a model could leak: the instructions, the messages (but the words of the user's latest
- * request), their attachments, tool results, and the text files of the working folder
+ * Text of the conversation a model could leak: the instructions, the messages (the user's latest request apart: it is
+ * checked as such), their attachments, tool results, and the text files of the working folder
  */
 async function content(conv: Conversation, msgs: MessageRecord[], latest: MessageRecord | undefined): Promise<Content[]> {
   const out: Content[] = [];

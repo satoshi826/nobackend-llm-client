@@ -1,8 +1,8 @@
 // Where an address the model asks to fetch came from. Addresses it may fetch as they are: ones that appeared in the
 // conversation (the user's messages, search results, links on pages fetched) and library files on the CDNs at an
 // exact version. Any other was put together by the model: the fetch page asks about it even on a site not asked
-// about, marks the parts that appeared nowhere, and warns when those parts hold text of the conversation (the request
-// itself would carry it out, in the site's logs).
+// about, marks the parts that appeared nowhere, and warns when it holds text of the conversation, also split over its
+// parts (the request itself would carry it out, in the site's logs).
 import type { FetchCheck, LeakPlace } from './protocol';
 import { MAX_MATCH_CHARS } from './protocol';
 
@@ -153,14 +153,21 @@ export const MIN_RUN = 8;
 // (The pattern matches only runs that are not already one space: much faster on long texts than \s+)
 export const fold = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\S ]\s*| \s+/g, ' ');
 
-/** Repeated percent-decoding (an address may be encoded twice), stopping at a broken escape */
+/**
+ * Repeated percent-decoding (an address may be encoded twice), each run of escapes on its own: a run that is not UTF-8
+ * stays as it is, and the rest is still decoded
+ */
 function unescapeAll(s: string): string {
   for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(s); i++) {
-    try {
-      s = decodeURIComponent(s);
-    } catch {
-      break;
-    }
+    const next = s.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+      try {
+        return decodeURIComponent(run);
+      } catch {
+        return run;
+      }
+    });
+    if (next === s) break;
+    s = next;
   }
   return s;
 }
@@ -181,26 +188,56 @@ function fromBase64(token: string): string | null {
   }
 }
 
-/**
- * The texts an address's put-together parts may carry: each path segment and query key and value decoded, and its
- * long base64 tokens decoded. Not the host: a site named earlier in the conversation is no leak, and a host name
- * holds only letters, digits and hyphens, so text would be in it encoded
- */
-function candidates(href: string, parts: Piece[]): string[] {
-  const out: string[] = [];
-  for (const p of parts) {
-    if (p.kind === 'host') continue;
-    const raw = href.slice(p.start, p.end);
-    const texts = p.kind === 'query' ? raw.replace(/\+/g, ' ').split('=') : [raw];
-    for (const t of texts.map(unescapeAll)) {
-      out.push(t);
-      for (const m of t.matchAll(/[A-Za-z0-9+/_-]{16,}={0,2}/g)) {
-        const d = fromBase64(m[0]);
-        if (d) out.push(d);
-      }
-    }
+/** A text as compared: decoded, folded, and with its long base64 tokens decoded */
+function readings(raw: string): string[] {
+  const t = unescapeAll(raw);
+  const out = [t];
+  for (const m of t.matchAll(/[A-Za-z0-9+/_-]{16,}={0,2}/g)) {
+    const d = fromBase64(m[0]);
+    if (d) out.push(d);
   }
-  return out.map(fold).filter((t) => t.length >= MIN_RUN);
+  return out.map(fold);
+}
+
+/** A text in an address: a path segment, or a query parameter's key or value ("+" a space); one with no "=" is both */
+interface Field {
+  raw: string;
+  key: boolean;
+  value: boolean;
+  /** In a part the model added (not seen on the site) */
+  added: boolean;
+}
+
+function fieldsOf(href: string, p: Piece, added: boolean): Field[] {
+  const raw = href.slice(p.start, p.end);
+  if (p.kind === 'path') return [{ raw, key: true, value: true, added }];
+  const q = raw.replace(/\+/g, ' ');
+  const eq = q.indexOf('=');
+  if (eq < 0) return [{ raw: q, key: true, value: true, added }];
+  return [
+    { raw: q.slice(0, eq), key: true, value: false, added },
+    { raw: q.slice(eq + 1), key: false, value: true, added }
+  ];
+}
+
+/**
+ * The texts an address may carry, and the runs that are no text the model added. Not the host: a site named earlier in
+ * the conversation is no leak, and a host name holds only letters, digits and hyphens, so text would be in it encoded.
+ * Each added part's texts, and the parts' texts run together (all, the path with the keys, the path with the values,
+ * the added ones): text split into pieces shorter than a run is found whole, also when every piece was a part seen on
+ * the site (a page listing one link a piece). A run inside one seen part is that part's, not added
+ */
+function candidates(href: string, added: Piece[]): { texts: string[]; seenRuns: Set<string> } {
+  const isAdded = new Set(added.map((p) => p.start));
+  const fields = pieces(new URL(href))
+    .filter((p) => p.kind !== 'host')
+    .flatMap((p) => fieldsOf(href, p, isAdded.has(p.start)));
+  const joined = (pick: (f: Field) => boolean) => fields.filter(pick).map((f) => f.raw).join('');
+  const raws = new Set([...fields.filter((f) => f.added).map((f) => f.raw), joined(() => true), joined((f) => f.key), joined((f) => f.value), joined((f) => f.added)]);
+  const seenRuns = new Set<string>();
+  for (const f of fields) if (!f.added) for (const t of readings(f.raw)) for (let i = 0; i + MIN_RUN <= t.length; i++) seenRuns.add(t.slice(i, i + MIN_RUN));
+  const texts = new Set([...raws].flatMap(readings).filter((t) => t.length >= MIN_RUN));
+  return { texts: [...texts], seenRuns };
 }
 
 // A polynomial rolling hash of MIN_RUN characters (mod 2^32)
@@ -237,34 +274,14 @@ const sameRun = (a: string, i: number, b: string, j: number) => {
   return true;
 };
 
-/**
- * The longest run of at least MIN_RUN characters of an address's put-together parts (decoded) that also occurs in
- * the conversation's content, and where. Runs that occur in the user's latest request do not count: a search built
- * from its words is what the user asked for. One pass over each text, with a rolling hash of the address's runs
- */
-export function contentIn(href: string, parts: Piece[], request: string, content: Iterable<Content>): FetchCheck['match'] {
-  const cands = candidates(href, parts);
-  /** The address's runs by hash: [candidate, offset] */
-  const runs = new Map<number, [number, number][]>();
-  cands.forEach((c, ci) => eachRun(c, (i, h) => runs.set(h, [...(runs.get(h) ?? []), [ci, i]])));
-  if (!runs.size) return undefined;
-  const filter = filterOf(runs.keys());
-  const req = fold(request);
+type Runs = Map<number, [number, number][]>;
+type Match = NonNullable<FetchCheck['match']>;
+
+/** The longest run of the address's texts (by their runs) that also occurs in a folded text, when longer than best */
+function longest(s: string, place: LeakPlace, cands: string[], runs: Runs, filter: Uint32Array, best: Match | undefined): Match | undefined {
   eachRun(
-    req,
+    s,
     (i, h) => {
-      const at = runs.get(h);
-      if (!at) return;
-      const rest = at.filter(([ci, j]) => !sameRun(req, i, cands[ci], j));
-      if (rest.length) runs.set(h, rest);
-      else runs.delete(h);
-    },
-    filter
-  );
-  let best: { place: LeakPlace; text: string } | undefined;
-  for (const { place, text } of content) {
-    const s = fold(text);
-    eachRun(s, (i, h) => {
       for (const [ci, j] of runs.get(h) ?? []) {
         const c = cands[ci];
         if (!sameRun(s, i, c, j)) continue;
@@ -272,18 +289,61 @@ export function contentIn(href: string, parts: Piece[], request: string, content
         while (j + n < c.length && i + n < s.length && s.charCodeAt(i + n) === c.charCodeAt(j + n)) n++;
         if (!best || n > best.text.length) best = { place, text: c.slice(j, j + n) };
       }
-    }, filter);
-  }
+    },
+    filter
+  );
+  return best;
+}
+
+/**
+ * The longest run of at least MIN_RUN characters of an address's texts (decoded; candidates) that also occurs in the
+ * conversation's content, and where. A run that also occurs in the user's latest request is reported only when no
+ * other is found, as the request's (place 'request', a softer note): a search built from its words is what the user
+ * asked for, but a document pasted into it is no less the user's data. One pass over each text, with a rolling hash
+ * of the address's runs
+ */
+export function contentIn(href: string, added: Piece[], request: string, content: Iterable<Content>): FetchCheck['match'] {
+  const { texts: cands, seenRuns } = candidates(href, added);
+  /** The address's runs by hash: [candidate, offset] */
+  const runs: Runs = new Map();
+  cands.forEach((c, ci) =>
+    eachRun(c, (i, h) => {
+      if (!seenRuns.has(c.slice(i, i + MIN_RUN))) runs.set(h, [...(runs.get(h) ?? []), [ci, i]]);
+    })
+  );
+  if (!runs.size) return undefined;
+  const filter = filterOf(runs.keys());
+  // The runs also in the request, put aside
+  const req = fold(request);
+  const asked: Runs = new Map();
+  eachRun(
+    req,
+    (i, h) => {
+      const at = runs.get(h);
+      if (!at) return;
+      const hit = at.filter(([ci, j]) => sameRun(req, i, cands[ci], j));
+      if (!hit.length) return;
+      asked.set(h, [...(asked.get(h) ?? []), ...hit]);
+      const rest = at.filter((r) => !hit.includes(r));
+      if (rest.length) runs.set(h, rest);
+      else runs.delete(h);
+    },
+    filter
+  );
+  let best: Match | undefined;
+  for (const { place, text } of content) best = longest(fold(text), place, cands, runs, filter, best);
+  best ??= asked.size ? longest(req, { kind: 'request' }, cands, asked, filter, undefined) : undefined;
   return best && { place: best.place, text: best.text.slice(0, MAX_MATCH_CHARS) };
 }
 
 /**
  * What the fetch page is told about an address: undefined when it may be fetched as it is; else its put-together
- * parts, and text of the conversation found in them. content is read only for such an address
+ * parts, and text of the conversation found in it. content is read only for such an address
  */
 export async function checkAddress(u: URL, seen: Seen, request: string, content: () => Promise<Iterable<Content>>): Promise<FetchCheck | undefined> {
   const parts = composedParts(u, seen);
   if (!parts) return undefined;
-  const match = parts.some((p) => p.kind !== 'host') ? contentIn(u.href, parts, request, await content()) : undefined;
+  // Every address with a path or a query: one put together from parts all seen on the site still says what it chose
+  const match = pieces(u).some((p) => p.kind !== 'host') ? contentIn(u.href, parts, request, await content()) : undefined;
   return { composed: parts.map((p) => [p.start, p.end]), ...(match ? { match } : {}) };
 }

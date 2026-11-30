@@ -34,11 +34,11 @@ describe('the check for an address a model asks to fetch', () => {
     expect(await checkFetch('https://docs.example/guide/install#step-2', conv, history)).toBeUndefined();
     expect(await checkFetch('https://cdn.jsdelivr.net/npm/marked@18.3.0/lib/marked.esm.js', conv, history)).toBeUndefined();
   });
-  it('marks what the model added to a known address, with no warning for the words of the latest request, and does not take addresses from its own messages', async () => {
+  it('marks what the model added to a known address, names the latest request as where its words are, and does not take addresses from its own messages', async () => {
     const url = 'https://docs.example/guide/search?q=proxy+settings';
     const c = await checkFetch(url, conv, history);
     expect(c?.composed.map(([s, e]) => url.slice(s, e))).toEqual(['search', 'q=proxy+settings']);
-    expect(c?.match).toBeUndefined();
+    expect(c?.match).toEqual({ place: { kind: 'request' }, text: 'proxy settings' });
     expect((await checkFetch('https://docs.example/guide/faq', conv, history))?.composed).toHaveLength(1);
   });
   it('takes the links of a page fetched in the reply being written', async () => {

@@ -16,7 +16,7 @@ import { fetchableUrl, fetchRoutes, MAX_FETCH_BYTES, nameFor, pagesReachWeb, par
 import '../vault/style.css';
 import { trashIcon } from '../vault/trash-icon';
 import './style.css';
-import { markedPieces, offersRemember, skipsQuestion } from './composed';
+import { alarms, markedPieces, offersRemember, skipsQuestion } from './composed';
 import { t } from './messages';
 import { MAX_REDIRECTS, redirectStep } from './redirect';
 import { mayRetry } from './retry';
@@ -490,14 +490,14 @@ const address = (u: URL, c: FetchCheck | null) =>
   h('p', { class: 'mono secret' }, ...markedPieces(u.href, c?.composed ?? []).map((p) => (p.marked ? h('mark', {}, p.text) : p.text)));
 
 /** Where the conversation's text found in an address is */
-const LEAK = { message: 'leakMessage', result: 'leakResult', instructions: 'leakInstructions' } as const;
+const LEAK = { message: 'leakMessage', result: 'leakResult', instructions: 'leakInstructions', request: 'leakRequest' } as const;
 const leakWhere = (p: LeakPlace) => (p.kind === 'file' ? t('leakFile', { name: p.name }) : t(LEAK[p.kind]));
 
 /** Why an address the model put together is asked about, and which text of the conversation it holds */
 function composedNote(u: URL, c: FetchCheck, remembered: boolean): Child[] {
   const m = c.match;
   return [
-    m && h('div', { class: 'alert', role: 'alert' }, h('strong', {}, leakWhere(m.place)), h('p', { class: 'mono secret' }, m.text), h('p', {}, t('leakNote', { host: u.host }))),
+    m && h('div', alarms(c) ? { class: 'alert', role: 'alert' } : { class: 'caution' }, h('strong', {}, leakWhere(m.place)), h('p', { class: 'mono secret' }, m.text), h('p', {}, t('leakNote', { host: u.host }))),
     h('div', { class: 'caution' }, h('p', {}, t('composed')), remembered && h('p', {}, t('composedRemembered', { host: u.host })))
   ];
 }
@@ -517,8 +517,9 @@ function question(r: Req) {
   const c = r.hops === 0 ? check : null;
   const status = h('p', { class: 'muted', role: 'status', 'aria-live': 'polite' });
   // With the conversation's text in the address, cancelling is the action offered first
-  const cancel = h('button', { type: 'button', class: c?.match ? 'btn primary' : 'btn outline', onClick: close }, t('cancel'));
-  const go = h('button', { type: 'button', class: c?.match ? 'btn outline' : 'btn primary' }, t(mode === 'read' ? 'read' : 'fetch'));
+  const alarm = alarms(c);
+  const cancel = h('button', { type: 'button', class: alarm ? 'btn primary' : 'btn outline', onClick: close }, t('cancel'));
+  const go = h('button', { type: 'button', class: alarm ? 'btn outline' : 'btn primary' }, t(mode === 'read' ? 'read' : 'fetch'));
   const remember = h('input', { type: 'checkbox' });
   const run = async () => {
     go.disabled = true;
@@ -586,7 +587,7 @@ function question(r: Req) {
   }
   // Fetching needs the user's own action; start on the button offered first (no focus on touch, like the vault), with the
   // address and any warning at the top still in view
-  if (!matchMedia('(pointer: coarse)').matches) (c?.match ? cancel : go).focus({ preventScroll: true });
+  if (!matchMedia('(pointer: coarse)').matches) (alarm ? cancel : go).focus({ preventScroll: true });
 }
 
 // Nothing is shown until the frame's parent proves it is the app it claims to be (it says hello once this page has

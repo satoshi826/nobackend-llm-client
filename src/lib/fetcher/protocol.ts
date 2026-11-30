@@ -38,8 +38,11 @@ export interface Fetched {
   via: FetchVia;
 }
 
-/** Where text of the conversation found in an address is: a file (its path), a message, a tool's result, the instructions */
-export type LeakPlace = { kind: 'file'; name: string } | { kind: 'message' } | { kind: 'result' } | { kind: 'instructions' };
+/**
+ * Where text of the conversation found in an address is: a file (its path), a message, a tool's result, the
+ * instructions, or only the user's latest request
+ */
+export type LeakPlace = { kind: 'file'; name: string } | { kind: 'message' } | { kind: 'result' } | { kind: 'instructions' } | { kind: 'request' };
 
 /**
  * What the app found about an address the model asked for that did not appear in the conversation as it is (it was
@@ -77,7 +80,7 @@ export function parseCheck(raw: string | null, href: string): FetchCheck | null 
   if (m === undefined) return { composed };
   const p = m?.place;
   const place: LeakPlace | null =
-    p?.kind === 'file' && typeof p.name === 'string' ? { kind: 'file', name: p.name.slice(0, 200) } : p?.kind === 'message' || p?.kind === 'result' || p?.kind === 'instructions' ? { kind: p.kind } : null;
+    p?.kind === 'file' && typeof p.name === 'string' ? { kind: 'file', name: p.name.slice(0, 200) } : ['message', 'result', 'instructions', 'request'].includes(p?.kind) ? { kind: p.kind } : null;
   if (!place || typeof m.text !== 'string' || !m.text) return { composed };
   return { composed, match: { place, text: m.text.slice(0, MAX_MATCH_CHARS) } };
 }

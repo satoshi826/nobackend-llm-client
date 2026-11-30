@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { markedPieces, offersRemember, readable, skipsQuestion } from './composed';
+import { alarms, markedPieces, offersRemember, readable, skipsQuestion } from './composed';
 
 describe('a put-together address', () => {
   it('is asked about even on a site not asked about; one from the conversation is not', () => {
@@ -19,6 +19,12 @@ describe('a put-together address', () => {
       { text: 'd=secret', marked: true }
     ]);
     expect(markedPieces(href, [])).toEqual([{ text: href, marked: false }]);
+  });
+  it('alerts, cancelling first, about text of the conversation, but only cautions about text of the latest request', () => {
+    expect(alarms({ composed: [], match: { place: { kind: 'file', name: 'a.md' }, text: 'secret-text' } })).toBe(true);
+    expect(alarms({ composed: [], match: { place: { kind: 'request' }, text: 'proxy settings' } })).toBe(false);
+    expect(alarms({ composed: [] })).toBe(false);
+    expect(alarms(null)).toBe(false);
   });
 });
 

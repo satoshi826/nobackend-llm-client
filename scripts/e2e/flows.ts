@@ -1941,7 +1941,7 @@ const deferredTools: Flow = {
     // The mock renames with move_file, then answers with the tools it was sent for that last step
     await send(page, '名前を変えて');
     const renamed = page.locator('[data-message-id]').last();
-    await renamed.getByText(/^名前を変えました \(.*\bmove_file\b.*\): Moved "\/user\/research-report\/調査レポート\.md" to "\/user\/research-report\/report\.md"\.$/).waitFor();
+    await renamed.getByText(/^名前を変えました \(.*\bmove_file\b.*\): Moved "\/user\/research-report\/調査レポート\.md" to "\/user\/research-report\/report\.md"\. Pages that refer to it by its old path need editing\.$/).waitFor();
     await settled(page);
     await renamed.getByText('Move file', { exact: true }).waitFor();
     // delete_file without loading: it runs once approved (a delete is asked every time), and is sent in full after that

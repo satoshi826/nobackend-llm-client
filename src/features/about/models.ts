@@ -169,7 +169,7 @@ export function makeListModelsTool(): Tool<ListModelsInput> {
     get label() {
       return t('listModels');
     },
-    description: `Lists the models this app can use now, one line each, from the model lists it has loaded: id, [provider], kind, prices (USD per MTok in/out for chat, per image, per second of video), context length, capabilities, release date and privacy (no data retention, relayed, or unknown); for image models also reference images and prompt style. At most ${MAX_MODELS}; narrow with the arguments, all optional. Call it when the user asks which model to use, or about models' prices or features.`,
+    description: `Lists the models this app can use now, one line each with its prices, context length, capabilities, release date and privacy, at most ${MAX_MODELS}; narrow with the arguments, all optional. Call it when the user asks which model to use, or about models' prices or features.`,
     deferred: 'the models the app can use now, with prices, capabilities and privacy, to compare or suggest one',
     parameters: {
       type: 'object',

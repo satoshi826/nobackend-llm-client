@@ -336,13 +336,13 @@ registerToolProvider({
   // has files outside it (in this answer too); once a file made it, or a skill is loaded (in this answer too), all
   tools: (ctx) => offered(ctx),
   dynamicTools: (ctx, turn) => offered(ctx, turn),
-  systemNote({ conv }) {
+  systemNote({ conv, history }) {
     const dir = workDirOf(conv.id);
     if (!fileSettings.value.value.fileTools) return undefined;
     if (!dir) return NO_FOLDER_NOTE;
     // The list is loaded with the conversation (below); while it loads, only the folder is named
     const files = fileList.value?.filter((f) => isInside(f.path, dir)).map((f) => ({ path: f.path.slice(dir.length), mime: f.mime, bytes: f.bytes })) ?? null;
-    return filesNote(dir, files, NOTE_FILES);
+    return filesNote(dir, files, { max: NOTE_FILES, outside: attachmentsOf(conv.id, history).length > 0 });
   }
 });
 

@@ -119,7 +119,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
   const libs = deps.libraryNames.length ? `, the libraries ${deps.libraryNames.join(', ')} by name` : '';
   const folder = deps.workDir();
   const starts = folder
-    ? `It starts in the working folder, ${userPath(folder).slice(0, -1)}, with all its files, so the paths it prints work with the file tools`
+    ? `It starts in the working folder, ${userPath(folder).slice(0, -1)}, with all its files`
     : 'It starts in /user/<a new folder>, empty';
   /**
    * A file to run, by the path the model gave: its path as the model sees it, the skill it is in, and its size and
@@ -142,14 +142,14 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
   return {
     name: RUN_JAVASCRIPT,
     label: t('script.label'),
-    description: `Run JavaScript as Node runs it, in an isolated sandbox with no network and no access to this app: code inline as \`node -e\` runs it, or a .js file by its path as \`node <path> <args>\` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. You get back its exit code, what it printed (print results with console.log) and the files it wrote. It has Node's process, console, timers, and fs (sync, callback and promise forms), path, util and url${libs} by require or import (import or top-level await makes code an ES module), and .js and .json files by relative path; no other packages or child processes; with dom, document and DOMParser too. ${starts}; /skills/<name>/ and /attachments/ are there too, read-only. The files it writes in the working folder are offered to the user to save. It is stopped after ${RUN_TIMEOUT_MS / 1000} seconds: then you get what it printed until then (with dom, nothing), and the files it wrote are discarded.`,
+    description: `Run JavaScript as Node runs it, in an isolated sandbox with no network: code inline as \`node -e\` runs it, or a .js file by its path as \`node <path> <args>\` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. Print results with console.log. It has Node's process, console, timers, fs, path, util and url${libs} by require or import, and .js and .json files by relative path; no other packages or child processes; with dom, document and DOMParser too. ${starts}; /skills/<name>/ and /attachments/ are there too, read-only. The files it writes in the working folder are offered to the user to save. It is stopped after ${RUN_TIMEOUT_MS / 1000} seconds.`,
     parameters: {
       type: 'object',
       properties: {
         code: { type: 'string', description: 'The JavaScript to run. Give code or path.' },
         path: { type: 'string', description: 'A .js file to run instead, as file tools take paths, e.g. "/skills/form-filler/scripts/fill.js".' },
         args: { type: 'array', items: { type: 'string' }, description: 'Optional, with path: its command-line arguments (process.argv.slice(2)).' },
-        dom: { type: 'boolean', description: 'Optional. true for document and DOMParser (to parse HTML).' }
+        dom: { type: 'boolean', description: 'Optional. true for document and DOMParser.' }
       }
     },
     risk: 'exec',

@@ -52,6 +52,11 @@ export interface Tool<I = any> {
    * loads it with load_tools or calls it (deferred.ts)
    */
   deferred?: string;
+  /**
+   * Parameters the tool takes in another setup but not in this one (left out of parameters): what a call that gives one
+   * is told instead of "unknown parameter", why and the next step (e.g. reference images with an image model that takes none)
+   */
+  withheld?: Record<string, () => string>;
   /** Summary shown on the approval card (e.g. the search query) */
   summarize(input: I): string;
   /** Repair and validate broken arguments. Throws if there is a problem */

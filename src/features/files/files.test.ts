@@ -472,13 +472,12 @@ describe('file tools', () => {
     ]);
     const failed = preview(shooting({ error: 'boom' }), true);
     expect((await failed.execute(failed.prepare({ path: 'index.html', screenshot: true }), ctx)).content).toContain('The screenshot could not be taken: boom.');
-    // A model that cannot see is not offered one, and is told when it asks anyway; nothing is pictured
+    // A model that cannot see is not offered one, and is told why when it asks anyway
     const blind = preview(shooting({ image }), false);
     expect((blind.parameters as { properties: Record<string, unknown> }).properties.screenshot).toBeUndefined();
-    const b = await blind.execute(blind.prepare({ path: 'index.html', screenshot: true }), ctx);
-    expect(asked.at(-1)).toMatchObject({ screenshot: false, view: 'desktop' });
-    expect(b.content).toContain('No screenshot: this model cannot see images.');
-    expect(b.media).toBeUndefined();
+    expect(() => checkArguments(blind, { path: 'index.html', screenshot: true })).toThrow(
+      expect.objectContaining({ english: expect.stringMatching(/^This model cannot see images, so preview_page gives no screenshot\./) })
+    );
   });
   it('tries a page without its text, or with where its key elements are', async () => {
     const { deps } = memDeps();

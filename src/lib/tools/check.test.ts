@@ -20,7 +20,7 @@ const readFile = {
 };
 
 /** What the model reads when the arguments do not fit (undefined when they do) */
-function refusal(raw: unknown, tool: { name: string; parameters: Record<string, unknown> } = readFile): string | undefined {
+function refusal(raw: unknown, tool: Parameters<typeof checkArguments>[0] = readFile): string | undefined {
   try {
     checkArguments(tool, raw);
     return undefined;
@@ -40,6 +40,12 @@ describe('checking a call against its parameters', () => {
   it('names an unknown parameter and lists what the tool takes', () => {
     expect(refusal({ file_id: 'a', name: 'x' })).toBe('Unknown parameter "name". read_file takes: file_id (required), offset, limit, previous, mode, ids, note.');
     expect(refusal({ x: 1 }, { name: 'list', parameters: { type: 'object' } })).toBe('Unknown parameter "x". list takes: nothing.');
+  });
+
+  it('tells a parameter the tool withholds in this setup with what the tool says about it', () => {
+    const tool = { ...readFile, withheld: { pages: () => 'This model reads no pages.' } };
+    expect(refusal({ file_id: 'a', pages: '1' }, tool)).toBe('This model reads no pages.');
+    expect(refusal({ file_id: 'a', name: 'x' }, tool)).toMatch(/^Unknown parameter "name"/);
   });
 
   it('names a missing required parameter, null counting as missing', () => {

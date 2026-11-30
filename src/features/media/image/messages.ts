@@ -31,6 +31,7 @@ export const t = defineMessages(
     'tool.costEach': '1 枚あたり約 {cost}。',
     'model.perImage': '1 枚 約 {cost}',
     'tool.noPrompt': 'prompt（画像の説明）がありません。prompt を指定してください。',
+    'tool.noReferences': 'この会話の画像モデルは参照画像を使えません。参照画像から作るには、使えるモデルをユーザーが設定 → 画像（この会話だけなら画像モード）で選びます。プロンプトだけで作るなら、reference_images を外してもう一度呼んでください。',
     deleted: '（画像は削除されました）',
     // settings
     'settings.title': '画像',
@@ -233,6 +234,7 @@ export const t = defineMessages(
       'tool.costEach': 'About {cost} per image.',
       'model.perImage': '~{cost} per image',
       'tool.noPrompt': 'prompt (the image description) is missing. Provide a prompt.',
+      'tool.noReferences': "This conversation's image model takes no reference images. To make an image from them, the user chooses a model that takes them in Settings → Images (for this conversation only, in image mode). To make one from the prompt alone, call again without reference_images.",
       deleted: '(Image deleted)',
       'settings.title': 'Images',
       'settings.desc': 'Turn on "Image" in the input box to create images from your text, with the image models of the providers turned on in Connections and keys.',
@@ -428,6 +430,7 @@ export const t = defineMessages(
       'tool.costEach': '每张约 {cost}。',
       'model.perImage': '每张约 {cost}',
       'tool.noPrompt': '缺少 prompt（图像描述）。请提供 prompt。',
+      'tool.noReferences': '此对话的图像模型不能使用参考图像。要用参考图像生成，需由用户在“设置 → 图像”中（仅此对话则在图像模式中）选择能使用参考图像的模型。只用提示词生成时，请去掉 reference_images 再调用一次。',
       deleted: '（图像已删除）',
       'settings.title': '图像',
       'settings.desc': '在输入框中打开“图像”后，会根据输入的文字生成图像。使用在“连接与密钥”中开启的服务商的图像模型。',

@@ -142,6 +142,7 @@ export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<I
       },
       required: ['prompt']
     },
+    ...(model && !model.references ? { withheld: { reference_images: () => t('tool.noReferences') } } : {}),
     risk: 'network',
     summarize: (i) => i.prompt,
     prepare(raw) {

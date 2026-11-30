@@ -836,6 +836,7 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
       },
       required: ['path']
     },
+    ...(sees ? {} : { withheld: { screenshot: () => t('tool.noScreenshot') } }),
     risk: 'exec',
     summarize: (i) => i.path,
     prepare(raw) {
@@ -859,7 +860,7 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
       if (found.store === 'skill' || !deps.pathOf(found.file)) throw new TranslatedError(() => t('tool.previewOutside'));
       const f = found.file;
       if (!/\.html?$/i.test(f.path)) throw new TranslatedError(() => t('tool.notPage'));
-      const r = await deps.inspect(f, { waitMs: i.wait_ms, script: i.script, layout: i.layout, screenshot: i.screenshot && sees, view: i.viewport, freshStorage: i.fresh_storage }, ctx.signal);
+      const r = await deps.inspect(f, { waitMs: i.wait_ms, script: i.script, layout: i.layout, screenshot: i.screenshot, view: i.viewport, freshStorage: i.fresh_storage }, ctx.signal);
       const out = [`Opened ${shown(f)} in the ${viewSize(i.viewport)} view for ${i.wait_ms} ms.`];
       if (r.stuck) out.push('The page stopped answering (an endless loop?), and was closed.');
       out.push(r.logs.length ? `Console and errors (${r.logs.length}):\n${logText(r.logs)}` : 'No console output and no errors.');
@@ -867,8 +868,7 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
       if (!r.stuck && i.include_text) out.push(r.text.trim() ? `Text on the page:\n${clip(r.text, 'the text')}` : 'The page shows no text.');
       if (!r.stuck && i.layout) out.push(r.layout ? layoutText(r.layout, i.viewport) : 'The layout could not be read.');
       const shot = r.screenshot && 'image' in r.screenshot ? r.screenshot.image : undefined;
-      if (i.screenshot && !sees) out.push('No screenshot: this model cannot see images.');
-      else if (i.screenshot && !r.stuck) out.push(shot ? 'The screenshot of the view follows.' : `The screenshot could not be taken: ${r.screenshot && 'error' in r.screenshot ? r.screenshot.error : 'no picture came back'}.`);
+      if (i.screenshot && !r.stuck) out.push(shot ? 'The screenshot of the view follows.' : `The screenshot could not be taken: ${r.screenshot && 'error' in r.screenshot ? r.screenshot.error : 'no picture came back'}.`);
       return {
         content: out.join('\n\n'),
         // A picture with no file: it holds its own data (lib/chat/request.ts resolveMedia)

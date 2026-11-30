@@ -43,9 +43,10 @@ function misfit(name: string, s: Schema, v: unknown): TranslatedError | undefine
 /**
  * The call's arguments when they fit the tool's parameters schema, with optional parameters given as null left out (some
  * models send null for what they leave out); throws a TranslatedError saying what does not fit. Unknown parameters are
- * refused unless the schema allows other properties (additionalProperties other than false)
+ * refused unless the schema allows other properties (additionalProperties other than false); one the tool withholds in
+ * this setup, with what it says about it
  */
-export function checkArguments(tool: Pick<Tool, 'name' | 'parameters'>, raw: unknown): Record<string, unknown> {
+export function checkArguments(tool: Pick<Tool, 'name' | 'parameters' | 'withheld'>, raw: unknown): Record<string, unknown> {
   const schema = tool.parameters as Schema;
   const props = (isObject(schema.properties) ? schema.properties : {}) as Record<string, Schema>;
   const required = Array.isArray(schema.required) ? schema.required.filter((x): x is string => typeof x === 'string') : [];
@@ -57,6 +58,8 @@ export function checkArguments(tool: Pick<Tool, 'name' | 'parameters'>, raw: unk
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(args)) {
     if (!(k in props)) {
+      const withheld = tool.withheld?.[k];
+      if (withheld) throw new TranslatedError(withheld);
       if (open) out[k] = v;
       else throw new TranslatedError(() => t('check.unknown', { name: k, tool: tool.name, params: takes() }));
       continue;

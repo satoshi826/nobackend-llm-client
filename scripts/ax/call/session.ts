@@ -1,21 +1,27 @@
-// An AX tester's calls run by the app (npm run ax:call): a scene set up as scripts/ax/scenes.ts sets it up, then one
-// reply in which the model makes the session's calls in turn, each run by the real tool (the argument check, prepare,
-// plan, approval, execute) with the app's default settings, and its result read from the next request, as the model
-// gets it. What the app would ask the user is answered here (yes, unless the step says no), and the web answers from
-// fixtures.ts. The callers load the features (src/features) first.
+// An AX tester's calls run by the app (npm run ax:call): a scene set up as scripts/ax/scenes.ts sets it up, then a
+// reply per turn in which the model makes the turn's calls in order, each run by the real tool (the argument check,
+// prepare, plan, approval, execute) with the app's default settings, and its result read from the next request, as the
+// model gets it. What the app would ask the user is answered here (yes, unless the step says no), and the web answers
+// from fixtures.ts. The callers load the features (src/features) first.
 import { effect } from '@preact/signals';
 import type { ApprovalRequest } from '../../../src/lib/chat/runner';
+import { estimateTokens } from '../../../src/lib/chat/context';
+import { allFiles, ensureCatalog } from '../../../src/lib/db/catalog';
+import { readText } from '../../../src/lib/db/files';
+import type { MessageRecord } from '../../../src/lib/db/schema';
 import type { FetchMiss } from '../../../src/lib/fetcher/miss';
+import { serializeSkillMd } from '../../../src/lib/skills/skill';
 import type { Tool } from '../../../src/lib/tools/types';
 import { SERVICES } from '../../../src/lib/tools/services';
 import { joinUrl } from '../../../src/lib/providers/openai-compatible';
 import type { Transport } from '../../../src/lib/providers/types';
-import { currentId, messages, showMessage } from '../../../src/state/conversations';
+import { conversations, currentId, messages, showMessage } from '../../../src/state/conversations';
 import { fetchFromWeb, fetchRequest } from '../../../src/state/fetch-page';
 import { checkFetch } from '../../../src/state/fetch-check';
 import { permissionOf } from '../../../src/state/tool-registry';
 import { saveQuestions } from '../../../src/features/files/state/saving';
-import { answer, call, reply, SCENES, setUpScene, type WireMessage, type WireTool } from '../scenes';
+import { allSkills, readSkillFile, skillFileList, skills } from '../../../src/features/skills/state';
+import { answer, call, reply, SCENES, setUpScene, userMessage, type WireBody, type WireMessage, type WireTool } from '../scenes';
 import { fetchFixture, searchFixture } from './fixtures';
 
 /** A call the tester makes, and how the user answers what the app asks about it */
@@ -29,6 +35,14 @@ export interface Step {
   noSave?: boolean;
 }
 
+/** A turn of the conversation: the user's message (the first in place of the scene's [REQUEST]), the calls, the answer */
+export interface Turn {
+  request?: string;
+  steps: Step[];
+  /** The model's answer in text that ends the turn (else "Done.") */
+  answer?: string;
+}
+
 /** What came of a call */
 export interface StepResult {
   /** What the app asked the user while the call ran, and the answer */
@@ -39,16 +53,78 @@ export interface StepResult {
   tools?: { added: WireTool[]; changed: WireTool[]; removed: string[] };
 }
 
+/** A file as a scenario's check sees it: a text file's text, else its type and size */
+export interface FileState {
+  mime: string;
+  bytes: number;
+  text?: string;
+}
+/** Files by path: the app's by their path in the whole app ('sales-report/notes.md'), the skills' by their model path ('/skills/csv-report/SKILL.md') */
+export type Files = Record<string, FileState>;
+
+/** A call and what came of it, as a scenario's check sees it */
+export interface CallRecord {
+  name: string;
+  /** Its arguments (parsed, when the model wrote JSON) */
+  arguments: unknown;
+  result?: { content: string; isError: boolean };
+  asked: string[];
+}
+
+/** What a session left, for a scenario's check (scripts/ax/scenarios.ts) */
+export interface AxState {
+  /** The files as the scene has them, before any call */
+  before: Files;
+  /** Each turn's calls, the files after it, and its answer */
+  turns: { calls: CallRecord[]; files: Files; answer?: string }[];
+  /** The conversation's working folder at the end ('click-counter/') */
+  workDir?: string;
+  /** The requests sent, and the tokens they carried in all (estimated as the app estimates them) */
+  tokens: { requests: number; sent: number };
+}
+
+/** The files of the app and of the skills now */
+async function filesNow(): Promise<Files> {
+  await ensureCatalog();
+  const out: [string, FileState][] = [];
+  for (const f of allFiles()) out.push([f.path, { mime: f.mime, bytes: f.bytes, ...(f.kind === 'text' ? { text: await readText(f.id) } : {}) }]);
+  for (const s of allSkills.value) {
+    const md = serializeSkillMd(s);
+    out.push([`/skills/${s.name}/SKILL.md`, { mime: 'text/markdown', bytes: new TextEncoder().encode(md).length, text: md }]);
+    if (!skills.value.includes(s)) continue;
+    for (const f of await skillFileList(s.id)) {
+      const data = await readSkillFile(s.id, f.path);
+      out.push([`/skills/${s.name}/${f.path}`, { mime: f.mime, bytes: f.bytes, ...(typeof data === 'string' ? { text: data } : {}) }]);
+    }
+  }
+  return Object.fromEntries(out.sort(([a], [b]) => a.localeCompare(b)));
+}
+
 /** A message the model reads, as text; an image is named, its data left out */
 function textOf(m: WireMessage): string {
   if (typeof m.content === 'string') return m.content;
   return (m.content ?? []).map((p) => (p.type === 'text' ? p.text! : `[${p.type}: ${p.image_url?.url.split(',')[0] ?? ''}]`)).join('\n');
 }
 
+/** The tokens a request carries, estimated as scripts/ax/view/ estimates them */
+const tokensOf = (b: WireBody) =>
+  (b.tools ?? []).reduce((n, t) => n + estimateTokens(JSON.stringify(t.function)), 0) +
+  b.messages.reduce((n, m) => n + estimateTokens(textOf(m)) + (m.tool_calls ?? []).reduce((k, c) => k + estimateTokens(c.function.arguments), 0), 0);
+
 /** A plan for an approval card, short: its strings cut, functions (text loaded when the card opens) left out */
 function brief(plan: unknown): string {
   const s = JSON.stringify(plan, (_k, v) => (typeof v === 'string' && v.length > 120 ? `${v.slice(0, 120)}… (${v.length} chars)` : v));
   return s === undefined ? 'none' : s.length > 600 ? `${s.slice(0, 600)}…` : s;
+}
+
+/** Arguments as the model wrote them: parsed when they are JSON */
+function parsed(args: unknown): unknown {
+  if (typeof args !== 'string') return args;
+  try {
+    return JSON.parse(args);
+  } catch {
+    return args;
+  }
 }
 
 /** The tools' services: Tavily's search answers from the fixtures; nothing else is reached */
@@ -62,22 +138,27 @@ const services: Transport = {
   }
 };
 
-/** Run a session's calls in a scene, the user's last message saying `request` (else [REQUEST]); one result per call */
-export async function runSession(sceneName: string, steps: Step[], request?: string): Promise<StepResult[]> {
+/**
+ * Run a session's turns in a scene: one result per call (of all turns, in order), and what the session left for a
+ * scenario's check
+ */
+export async function runSession(sceneName: string, turns: Turn[]): Promise<{ results: StepResult[]; state: AxState }> {
   const scene = SCENES.find((s) => s.name === sceneName);
   if (!scene) throw new Error(`No scene ${sceneName}: ${SCENES.map((s) => s.name).join(', ')}`);
   const set = await setUpScene(scene);
-  const { conv } = set;
+  const cid = set.conv.id;
   const last = set.history.at(-1)!;
-  const history = request === undefined ? set.history : [...set.history.slice(0, -1), { ...last, parts: [{ type: 'text' as const, text: request }] }];
-  // Open, as the user has it while the reply is written (what the tools read of the reply so far comes from there)
-  currentId.value = conv.id;
-  messages.value = history;
+  const request = turns[0]?.request;
+  let history: MessageRecord[] = request === undefined ? set.history : [...set.history.slice(0, -1), { ...last, parts: [{ type: 'text', text: request }] }];
+  const steps = turns.flatMap((t) => t.steps);
   const out: StepResult[] = steps.map(() => ({ asked: [] }));
+  const state: AxState = { before: await filesNow(), turns: [], tokens: { requests: 0, sent: 0 } };
   const callId = (i: number) => `ax_${i + 1}`;
-  // The call running now: the one the last request was answered with
+  // The call running now (counted over all turns): the one the last request was answered with
   let now = -1;
   const ask = (line: string) => out[now]?.asked.push(line);
+  // The conversation as it is now (a call may have given it a working folder)
+  const conv = () => conversations.value.find((c) => c.id === cid)!;
 
   // The fetch page asks the user before each fetch, and gets the address from the fixtures
   const stopFetch = effect(() => {
@@ -106,7 +187,7 @@ export async function runSession(sceneName: string, steps: Step[], request?: str
       : {
           ...t,
           async execute(i: { url: string; prompt: string }, ctx) {
-            const got = await fetchFromWeb(i.url, 'read', ctx.signal, await checkFetch(i.url, conv, history));
+            const got = await fetchFromWeb(i.url, 'read', ctx.signal, await checkFetch(i.url, conv(), history));
             const text = new TextDecoder().decode(got.data);
             return { content: `[Not run in ax:call: fetch_url's answer is written by a separate reader model. The page it would read (${got.mime}) begins:]\n\n${text.slice(0, 3000)}` };
           }
@@ -118,34 +199,54 @@ export async function runSession(sceneName: string, steps: Step[], request?: str
   }
 
   try {
-    const answers = [...steps.map((s, i) => call(callId(i), s.name, s.arguments)), answer('Done.')];
-    const { message, requests } = await reply(conv, history, answers, {
-      permissionFor: permissionOf,
-      requestApproval,
-      onUpdate: showMessage,
-      toolTransport: services,
-      tool: standIn,
-      onRequest: (_body, n) => {
-        now = n;
+    // Open, as the user has it while the reply is written (what the tools read of the reply so far comes from there)
+    currentId.value = cid;
+    let offset = 0;
+    for (const [n, turn] of turns.entries()) {
+      if (n > 0) history = [...history, userMessage(conv(), history.at(-1)!.id, turn.request ?? '')];
+      messages.value = history;
+      const first = offset;
+      const answers = [...turn.steps.map((s, i) => call(callId(first + i), s.name, s.arguments)), answer(turn.answer ?? 'Done.')];
+      const { message, requests } = await reply(conv(), history, answers, {
+        permissionFor: permissionOf,
+        requestApproval,
+        onUpdate: showMessage,
+        toolTransport: services,
+        tool: standIn,
+        onRequest: (_body, i) => {
+          now = first + i;
+        }
+      });
+      state.tokens.requests += requests.length;
+      state.tokens.sent += requests.reduce((k, b) => k + tokensOf(b), 0);
+      for (const i of turn.steps.keys()) {
+        const r = out[first + i];
+        // The results come after the model's message with the call, at the end of the next request
+        const next = requests[i + 1];
+        const part = message.parts.find((p) => p.type === 'tool' && p.toolCallId === callId(first + i));
+        if (!next || !part || part.type !== 'tool') continue;
+        const results = next.messages.slice(next.messages.findLastIndex((m) => m.role === 'assistant') + 1);
+        r.result = { content: results.map(textOf).join('\n\n'), isError: part.state === 'output-error' || part.state === 'output-denied' };
+        const before = new Map((requests[i].tools ?? []).map((t) => [t.function.name, JSON.stringify(t)]));
+        const after = next.tools ?? [];
+        const tools = {
+          added: after.filter((t) => !before.has(t.function.name)),
+          changed: after.filter((t) => before.has(t.function.name) && before.get(t.function.name) !== JSON.stringify(t)),
+          removed: [...before.keys()].filter((name) => !after.some((t) => t.function.name === name))
+        };
+        if (tools.added.length || tools.changed.length || tools.removed.length) r.tools = tools;
       }
-    });
-    for (const [i, step] of out.entries()) {
-      // The results come after the model's message with the call, at the end of the next request
-      const next = requests[i + 1];
-      const part = message.parts.find((p) => p.type === 'tool' && p.toolCallId === callId(i));
-      if (!next || !part || part.type !== 'tool') continue;
-      const results = next.messages.slice(next.messages.findLastIndex((m) => m.role === 'assistant') + 1);
-      step.result = { content: results.map(textOf).join('\n\n'), isError: part.state === 'output-error' || part.state === 'output-denied' };
-      const before = new Map((requests[i].tools ?? []).map((t) => [t.function.name, JSON.stringify(t)]));
-      const after = next.tools ?? [];
-      const tools = {
-        added: after.filter((t) => !before.has(t.function.name)),
-        changed: after.filter((t) => before.has(t.function.name) && before.get(t.function.name) !== JSON.stringify(t)),
-        removed: [...before.keys()].filter((n) => !after.some((t) => t.function.name === n))
-      };
-      if (tools.added.length || tools.changed.length || tools.removed.length) step.tools = tools;
+      const calls = turn.steps.map((s, i): CallRecord => {
+        const r = out[first + i];
+        return { name: s.name, arguments: parsed(s.arguments), ...(r.result ? { result: r.result } : {}), asked: r.asked };
+      });
+      state.turns.push({ calls, files: await filesNow(), ...(turn.answer !== undefined ? { answer: turn.answer } : {}) });
+      history = [...history, { ...message, status: 'done' }];
+      offset += turn.steps.length;
     }
-    return out;
+    const workDir = conv().workDir;
+    if (workDir) state.workDir = workDir;
+    return { results: out, state };
   } finally {
     stopFetch();
     stopSave();

@@ -61,12 +61,13 @@ export const call = (id: string, name: string, args: unknown) => [
 
 export const MODEL: ModelInfo = { providerId: 'venice', id: 'mock-model', name: 'Mock Model', capabilities: { tools: true, vision: true }, source: 'fetched' };
 const provider = providerConfigOf('venice')!;
-/** Stands for the request of the scenario an AX test gives (scripts/ax/scenarios.md) */
+/** Stands for the request of the scenario an AX test gives (scripts/ax/scenarios.ts) */
 export const REQUEST = '[REQUEST]';
 
 let ids = 0;
 const id = (p: string) => `${p}-${++ids}`;
-const userMessage = (conv: Conversation, parentId: string | null, text: string, extra: Partial<MessageRecord> = {}): MessageRecord => ({
+/** A message of the user's, after parentId's */
+export const userMessage = (conv: Conversation, parentId: string | null, text: string, extra: Partial<MessageRecord> = {}): MessageRecord => ({
   id: id('u'),
   conversationId: conv.id,
   parentId,
@@ -161,6 +162,12 @@ const REPORT_SKILL = {
 const REPORT_JS = "const fs = require('fs');\nconst [file] = process.argv.slice(2);\nconst [head, ...rows] = fs.readFileSync(file, 'utf8').trim().split('\\n').map((l) => l.split(','));\nconst totals = head.map((h, i) => [h, rows.reduce((n, r) => n + Number(r[i]), 0)]);\nconsole.log(JSON.stringify(Object.fromEntrie(totals)));\n";
 const REPORT_HTML = '<!doctype html>\n<html><body><table>{{rows}}</table></body></html>\n';
 
+/** A page of the trip blog left blank by a syntax error in its script (a scenario has the model fix it) */
+const DAYS_HTML =
+  '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Days</title></head>\n<body>\n<ul id="days"></ul>\n<script>\nconst days = [\'Beach\', \'Old town\', \'Hills\'];\ndocument.getElementById(\'days\').innerHTML = days.map((d, i) => `<li>Day ${i + 1}: ${d}</li>`.join(\'\');\n</script>\n</body>\n</html>\n';
+/** What the trip cost, attached as a CSV */
+const COSTS_CSV = 'item,amount\nflights,420\nhotel,380\nfood,150\ntours,90\n';
+
 /** A small PNG (1×1) */
 const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
 
@@ -215,14 +222,20 @@ export const SCENES: Scene[] = [
   },
   {
     name: 'attachment',
-    about: 'A conversation whose working folder /user/trip-blog/ holds index.html, in which the user attached a photo from the Files tab (outside the folder) in an earlier message: the model reaches it as /attachments/beach.png.',
+    about:
+      'A conversation whose working folder /user/trip-blog/ holds index.html and days.html (blank: its script, which writes the page’s list, has a syntax error), in which the user attached a photo from the Files tab and a CSV of the trip’s costs (both outside the folder) in an earlier message: the model reaches them as /attachments/beach.png and /attachments/costs.csv.',
     conv: conversation('c-attached', { workDir: 'trip-blog/' }),
     async setup(conv) {
       await text('trip-blog/index.html', '<!doctype html>\n<html><body><h1>Trip</h1></body></html>\n', conv.id);
+      await text('trip-blog/days.html', DAYS_HTML, conv.id);
       const photo = await storeBytes({ id: id('f'), mime: 'image/png', origin: { kind: 'upload' }, folder: 'photos/', name: 'beach.png' }, new Blob([PNG], { type: 'image/png' }), false);
-      const attachment: Attachment = { fileId: photo.id, name: 'beach.png', mime: 'image/png', bytes: photo.bytes };
-      const first = userMessage(conv, null, 'A photo from the trip.', { attachments: [attachment] });
-      const said = (await reply(conv, [first], [answer('A sunny beach.')])).message;
+      const costs = await createFile(newFile({ id: id('f'), path: 'trip/costs.csv', origin: { kind: 'upload' }, text: COSTS_CSV, by: 'upload' }), COSTS_CSV);
+      const attachments: Attachment[] = [
+        { fileId: photo.id, name: 'beach.png', mime: 'image/png', bytes: photo.bytes },
+        { fileId: costs.id, name: 'costs.csv', mime: 'text/csv', text: COSTS_CSV, totalChars: COSTS_CSV.length }
+      ];
+      const first = userMessage(conv, null, 'A photo from the trip, and what it cost.', { attachments });
+      const said = (await reply(conv, [first], [answer('A sunny beach; the trip cost 1040 in all.')])).message;
       return [first, { ...said, status: 'done' }, userMessage(conv, said.id, REQUEST)];
     }
   },

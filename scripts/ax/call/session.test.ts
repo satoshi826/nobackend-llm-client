@@ -13,6 +13,9 @@ beforeAll(() => {
   vi.stubGlobal('requestAnimationFrame', (f: () => void) => setTimeout(f, 0));
 });
 
+/** A session of one turn: each call's result */
+const results = async (scene: string, steps: Step[], request?: string) => (await runSession(scene, [{ ...(request ? { request } : {}), steps }])).results;
+
 const exists = async (path: string) => {
   await ensureCatalog();
   return atPath(path);
@@ -24,7 +27,7 @@ describe('a session of calls in a scene', () => {
       { name: 'move_file', arguments: { path: '/attachments/beach.png', to: 'images/beach.png' } },
       { name: 'move_file', arguments: { path: '/attachments/beach.png', to: 'images/beach.png', copy: true } }
     ];
-    const [moved, copied] = await runSession('attachment', steps);
+    const [moved, copied] = await results('attachment', steps);
     expect(moved.result).toEqual({ content: expect.stringContaining('copy: true'), isError: true });
     expect(copied.result).toEqual({ content: 'Copied "/attachments/beach.png" to "/user/trip-blog/images/beach.png".', isError: false });
     expect((await exists('trip-blog/images/beach.png'))?.mime).toBe('image/png');
@@ -32,7 +35,7 @@ describe('a session of calls in a scene', () => {
   });
 
   it('starts every session from the scene: what an earlier one made is gone', async () => {
-    const [listed] = await runSession('attachment', [{ name: 'list_files', arguments: {} }]);
+    const [listed] = await results('attachment', [{ name: 'list_files', arguments: {} }]);
     expect(listed.result?.content).toContain('index.html');
     expect(listed.result?.content).not.toContain('images/beach.png');
   });
@@ -42,7 +45,7 @@ describe('a session of calls in a scene', () => {
       { name: 'write_file', arguments: { path: 'index.html', content: '<p>1</p>' } },
       { name: 'write_file', arguments: { path: '/user/click-counter/index.html', content: '<p>1</p>' } }
     ];
-    const [unnamed, made] = await runSession('no-folder', steps);
+    const [unnamed, made] = await results('no-folder', steps);
     expect(unnamed.result?.isError).toBe(true);
     expect(unnamed.tools).toBeUndefined();
     expect(made.result?.content).toContain('This made the working folder /user/click-counter/');
@@ -53,7 +56,7 @@ describe('a session of calls in a scene', () => {
   });
 
   it('shows the approval card and the user’s answer: approved by default, declined when the step says so', async () => {
-    const [declined, deleted] = await runSession('working-folder', [
+    const [declined, deleted] = await results('working-folder', [
       { name: 'delete_file', arguments: { path: 'notes.md' }, decline: true },
       { name: 'delete_file', arguments: { path: 'notes.md' } }
     ]);
@@ -65,7 +68,7 @@ describe('a session of calls in a scene', () => {
 
   it('answers a fetch from the fixtures, after the fetch page asked; an address not there fails as a fetch fails', async () => {
     const request = 'Save https://example.com/data/q4.csv into the folder and tell me how many rows it has.';
-    const [saved, missing, declined] = await runSession('working-folder', [
+    const [saved, missing, declined] = await results('working-folder', [
       { name: 'fetch_file', arguments: { url: 'https://example.com/data/q4.csv' } },
       { name: 'fetch_file', arguments: { url: 'https://example.com/data/q3.csv' } },
       { name: 'fetch_file', arguments: { url: 'https://example.com/data/q4.csv', path: 'q4-again.csv' }, decline: true }
@@ -80,9 +83,27 @@ describe('a session of calls in a scene', () => {
   });
 
   it('gives arguments that are not JSON back as the app does', async () => {
-    const [r] = await runSession('no-folder', [{ name: 'list_files', arguments: '{"pattern": "/"' }]);
+    const [r] = await results('no-folder', [{ name: 'list_files', arguments: '{"pattern": "/"' }]);
     expect(r.result?.isError).toBe(true);
     expect(r.result?.content).toContain('Could not parse the arguments');
+  });
+});
+
+describe('what a session leaves', () => {
+  it('runs turn after turn, each after the answer that ended the one before, and gives the files before and after each', async () => {
+    const page = '/user/click-counter/index.html';
+    const { results: r, state } = await runSession('no-folder', [
+      { request: 'Make a page.', steps: [{ name: 'write_file', arguments: { path: page, content: '<button>1</button>' } }], answer: 'Made it.' },
+      { request: 'Make the button bigger.', steps: [{ name: 'edit_file', arguments: { path: 'index.html', old_string: '<button>', new_string: '<button style="font-size:2em">' } }] }
+    ]);
+    expect(r.map((x) => x.result?.isError)).toEqual([false, false]);
+    expect(state.before['click-counter/index.html']).toBeUndefined();
+    expect(state.before['/skills/skill-creator/SKILL.md']?.text).toContain('name: skill-creator');
+    expect(state.turns.map((t) => t.files['click-counter/index.html']?.text)).toEqual(['<button>1</button>', '<button style="font-size:2em">1</button>']);
+    expect(state.turns.map((t) => t.answer)).toEqual(['Made it.', undefined]);
+    expect(state.turns[1].calls[0]).toMatchObject({ name: 'edit_file', arguments: { path: 'index.html' }, result: { isError: false } });
+    expect(state.workDir).toBe('click-counter/');
+    expect(state.tokens.requests).toBe(4);
   });
 });
 

@@ -487,15 +487,15 @@ export function useSelectedBox(ref: RefObject<HTMLElement | null>, selector: str
 }
 
 /**
- * The background that slides to the selected row of a list (conversations, file views). Put it first inside the
- * list, which must be `relative isolate`; `box` comes from useSelectedBox on that list.
+ * The background that slides to the selected row of a column (settings tabs, conversations, file views). Put it
+ * first inside the column, which must be `relative isolate`; `box` comes from useSelectedBox on that column.
  */
 export function RowHighlight({ box, class: className }: { box: Box | null; class?: string }) {
   if (!box) return null;
   return (
     <span
       aria-hidden="true"
-      class={cx('absolute top-0 -z-10 rounded-lg bg-glass-strong transition-[translate,height] duration-300 ease-[cubic-bezier(.2,.8,.2,1)]', className)}
+      class={cx('absolute top-0 -z-10 rounded-[10px] border border-line bg-glass-strong transition-[translate,height] duration-300 ease-[cubic-bezier(.2,.8,.2,1)]', className)}
       style={{ height: `${box.h}px`, translate: `0 ${box.y}px` }}
     />
   );
@@ -506,14 +506,8 @@ export function SideTabs<T extends string>({ tabs, value, onChange, label, class
   const ref = useRef<HTMLDivElement>(null);
   const bar = useSelectedBox(ref, '[aria-selected="true"]');
   return (
-    <div ref={ref} role="tablist" aria-orientation="vertical" aria-label={label} class={cx('relative flex flex-col gap-0.5', className)}>
-      {bar && (
-        <span
-          aria-hidden="true"
-          class="absolute inset-x-0 top-0 rounded-[10px] border border-line bg-glass-strong transition-[translate,height] duration-300 ease-[cubic-bezier(.2,.8,.2,1)]"
-          style={{ height: `${bar.h}px`, translate: `0 ${bar.y}px` }}
-        />
-      )}
+    <div ref={ref} role="tablist" aria-orientation="vertical" aria-label={label} class={cx('relative isolate flex flex-col gap-0.5', className)}>
+      <RowHighlight box={bar} class="inset-x-0" />
       {tabs.map((x) => (
         <button
           key={x.id}
@@ -522,7 +516,7 @@ export function SideTabs<T extends string>({ tabs, value, onChange, label, class
           aria-selected={value === x.id}
           onClick={() => onChange(x.id)}
           {...tabKeys(ref, tabs, x.id, value, onChange, 'ArrowUp', 'ArrowDown')}
-          class={cx('relative z-10 flex items-center gap-2 rounded-[10px] px-3 py-2 text-left text-sm', value === x.id ? 'text-ink-strong' : 'text-muted hover:text-ink')}
+          class={cx('flex items-center gap-2 rounded-[10px] px-3 py-2 text-left text-sm', value === x.id ? 'text-ink-strong' : 'text-muted hover:text-ink')}
         >
           {x.icon && <Icon name={x.icon} class="size-4 shrink-0" />}
           {x.label}

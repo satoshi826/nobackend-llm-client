@@ -43,7 +43,8 @@ export function FilesPanel() {
   const row = (active: boolean) => cx('flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm', active ? 'text-ink-strong' : 'hover:bg-glass-strong');
   return (
     <nav ref={navRef} class="scroll-thin relative isolate min-h-0 flex-1 space-y-3 overflow-y-auto px-2 pb-2" aria-label={t('panel.nav')}>
-      <RowHighlight box={current} class="inset-x-2" />
+      {/* TODO(owner): kept as it was until it is decided whether this list follows the settings tabs too */}
+      <RowHighlight box={current} class="inset-x-2 rounded-lg! border-0!" />
       <section>
         <h3 class="px-2.5 py-1 text-xs font-medium text-muted">{t('panel.byFolder')}</h3>
         <ul>

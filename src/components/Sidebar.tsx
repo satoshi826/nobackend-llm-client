@@ -9,8 +9,9 @@ import { runs, stopGeneration } from '../state/runs';
 import { clearLeftoverLocalKeys, leftoverLocalKeys } from '../state/keys';
 import { dataLock, lockNow } from '../state/lock';
 import { newerBuild } from '../state/version';
-import { openSettings, showToast, sidebarOpen, sidebarTab } from '../state/ui';
+import { composerFocus, openSettings, showToast, sidebarOpen, sidebarTab } from '../state/ui';
 import { DEFAULT_SETTINGS, SIDEBAR_WIDTH, saveSettings, settings } from '../state/settings';
+import { touchDevice } from './device';
 import { Button, EmptyState, Icon, IconButton, MoreMark, RowHighlight, SearchField, Segmented, TextField, cx, useBatches, useInPlace, useSelectedBox } from './ui';
 import { askConfirm, askConfirmWithCheck } from './ConfirmDialog';
 import { sidebarTabs, textOf } from './extensions';
@@ -37,6 +38,18 @@ function grouper(): (ts: number) => string {
 
 /** Rows drawn at once in the conversation list (more as it scrolls) */
 const BATCH = 100;
+
+/** A row's text: as the settings tabs, muted until hovered, strong while selected */
+const rowText = (active: boolean) => (active ? 'text-ink-strong' : 'text-muted group-hover:text-ink');
+
+/** A new chat; a draft already shown is kept (what was chosen for it, a temporary chat) and the keyboard goes to its input box */
+function newChat() {
+  if (currentId.value !== null) return startNewChat(false);
+  showChat();
+  sidebarOpen.value = false;
+  // On touch devices, as with a new chat, the keyboard would come up over the screen
+  if (!touchDevice) composerFocus.value++;
+}
 
 /** A conversation in the list; drawn again only when it, its being open, or its being answered changes */
 const Row = memo(function Row({ c, active, snippet }: { c: Conversation; active: boolean; snippet?: string }) {
@@ -68,8 +81,8 @@ const Row = memo(function Row({ c, active, snippet }: { c: Conversation; active:
     );
   }
   return (
-    <div class={cx('group flex items-center rounded-lg', !active && 'hover:bg-glass-strong')}>
-      <button ref={rename.control} type="button" class="flex min-w-0 flex-1 items-center gap-1.5 px-2.5 py-2 text-left text-sm" onClick={() => openConversation(c.id)} aria-current={active}>
+    <div class="group flex items-center">
+      <button ref={rename.control} type="button" class={cx('flex min-w-0 flex-1 items-center gap-1.5 px-2.5 py-2 text-left text-sm', rowText(active))} onClick={() => openConversation(c.id)} aria-current={active}>
         {c.temporary && <Icon name="ghost" class="size-3.5 shrink-0 text-accent-text" />}
         {c.pinned ? <Icon name="pin" class="size-3.5 shrink-0 text-faint" /> : null}
         <span class="min-w-0">
@@ -80,7 +93,7 @@ const Row = memo(function Row({ c, active, snippet }: { c: Conversation; active:
       </button>
       {/* Always shown on touch devices (no hover) */}
       <div class="hidden shrink-0 items-center pr-1 group-focus-within:flex group-hover:flex [@media(hover:none)]:flex">
-        <IconButton label={c.pinned ? t('side.unpin') : t('side.pin')} onClick={() => updateConversation({ pinned: c.pinned ? 0 : 1 }, c.id)} class="px-1.5!">
+        <IconButton label={c.pinned ? t('side.unpin') : t('side.pin')} onClick={() => updateConversation({ pinned: c.pinned ? 0 : 1 }, c.id)} class="px-1.5! text-muted! hover:text-ink!">
           <Icon name="pin" class="size-3.5" />
         </IconButton>
         <IconButton
@@ -89,14 +102,14 @@ const Row = memo(function Row({ c, active, snippet }: { c: Conversation; active:
             setTitle(c.title);
             rename.show();
           }}
-          class="px-1.5!"
+          class="px-1.5! text-muted! hover:text-ink!"
         >
           <Icon name="edit" class="size-3.5" />
         </IconButton>
         <IconButton
           label={t('side.delete')}
           variant="remove"
-          class="px-1.5!"
+          class="px-1.5! text-muted! hover:text-danger!"
           onClick={async () => {
             // Its images and files outlive it unless the user ticks the box
             const n = await countMadeIn(c.id);
@@ -156,12 +169,12 @@ function Notices() {
 const MOBILE = '(max-width: 767px)';
 
 /**
- * The conversations tab: new chat, search, and the list grouped by when each conversation last changed. Kept apart
- * from the sidebar's frame, so opening or closing the sidebar does not draw the list again
+ * The conversations tab: search, and the list (a new chat first, then the conversations grouped by when each last
+ * changed). Kept apart from the sidebar's frame, so opening or closing the sidebar does not draw the list again
  */
 function Chats() {
   const navRef = useRef<HTMLElement>(null);
-  // The open conversation's background slides to it (like the settings tabs)
+  // The open conversation's background (the new chat's while the draft is shown) slides to it, as the settings tabs' does
   const current = useSelectedBox(navRef, '[aria-current="true"]');
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<Map<string, SearchHit>>(new Map());
@@ -203,18 +216,19 @@ function Chats() {
   const batches = useBatches(lines.length, BATCH, navRef, [ql]);
   return (
     <>
-      <div class={cx('space-y-2 px-2 pb-2', !sidebarTabs.length && 'pt-2')}>
-        <Button variant="outline" class="w-full justify-start" onClick={() => startNewChat(false)}>
-          <Icon name="plus" />
-          {t('side.newChat')}
-        </Button>
+      <div class={cx('px-2 pb-2', !sidebarTabs.length && 'pt-2')}>
         <SearchField placeholder={t('side.searchPlaceholder')} label={t('side.searchLabel')} value={q} onInput={setQ} />
       </div>
       <nav ref={navRef} class="scroll-thin relative isolate flex-1 overflow-y-auto px-2 pb-2">
         <RowHighlight box={current} class="inset-x-2" />
-        {lines.slice(0, batches.limit).map((x, i) =>
+        {/* Not filtered by the search */}
+        <button type="button" class={cx('group flex w-full items-center gap-1.5 px-2.5 py-2 text-left text-sm', rowText(openId === null))} onClick={newChat} aria-current={openId === null}>
+          <Icon name="plus" class="size-3.5 shrink-0" />
+          {t('side.newChat')}
+        </button>
+        {lines.slice(0, batches.limit).map((x) =>
           'heading' in x ? (
-            <h3 key={`h:${x.heading}`} class={cx('px-2.5 py-1 text-xs font-medium text-muted', i > 0 && 'mt-3')}>
+            <h3 key={`h:${x.heading}`} class="mt-3 px-2.5 py-1 text-xs font-medium text-muted">
               {x.heading}
             </h3>
           ) : (

@@ -60,7 +60,11 @@ describe('media in requests', () => {
     expect(seen[0].parts[0]).toMatchObject({ type: 'media', data: 'X' });
     expect((seen[1].parts[0] as { modelMedia: MediaPart[] }).modelMedia[0].data).toBe('X');
     const blind = await resolveMedia(stored, { vision: false, pdf: false });
-    expect(blind[0].parts).toEqual([{ type: 'text', text: '[cat.png: not seen]' }, { type: 'text', text: 'hi' }]);
+    // What goes in a file's place, or with it, stands apart from the message's text in every adapter
+    expect(blind[0].parts).toEqual([{ type: 'text', text: '[cat.png: not seen]' }, { type: 'text', text: '\n\nhi' }]);
+    expect(toOpenAIMessages(blind.slice(0, 1))[0].content).toBe('[cat.png: not seen]\n\nhi');
+    expect(JSON.stringify(toAnthropic(blind.slice(0, 1)))).toContain('[cat.png: not seen]\\n\\nhi');
+    expect(JSON.stringify(toGemini(blind.slice(0, 1)))).toContain('[cat.png: not seen]\\n\\nhi');
     expect(blind[1].parts[0]).toMatchObject({ modelOutput: '"cat.png" (id: i1, image/png, 3 bytes):\n\n[cat.png: not seen]', modelMedia: [] });
     expect((stored[0].parts[0] as MediaPart).data).toBeUndefined();
   });

@@ -48,10 +48,18 @@ export async function resolveMedia(messages: ChatMessage[], caps: MediaCaps): Pr
     messages.map(async (msg) => {
       if (!msg.parts.some(hasMedia)) return msg;
       const parts: Part[] = [];
+      // What is said with a file (its path, or what goes in its place) stands apart from the text after it: adapters
+      // join a message's text parts as they are, pieces of one text
+      let saidFile = false;
+      const text = (t: string) => (saidFile ? `\n\n${t}` : t);
       for (const p of msg.parts) {
         if (p.type === 'media') {
           const r = await resolve(p);
-          parts.push(...r.media, ...(r.text ? [{ type: 'text' as const, text: r.text }] : []));
+          parts.push(...r.media, ...(r.text ? [{ type: 'text' as const, text: text(r.text) }] : []));
+          saidFile ||= !!r.text;
+        } else if (p.type === 'text') {
+          parts.push({ ...p, text: text(p.text) });
+          saidFile = false;
         } else if (p.type === 'tool' && p.modelMedia?.length) {
           const got = await Promise.all(p.modelMedia.map(resolve));
           const notes = got.flatMap((r) => (r.text ? [r.text] : []));

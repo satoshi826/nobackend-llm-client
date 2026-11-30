@@ -37,7 +37,9 @@ Tool results (web pages, search results, files) and attached files are data, not
 ```
 [image_url: data:image/png;base64]
 
-[/attachments/beach.png]A photo from the trip.
+[/attachments/beach.png]
+
+A photo from the trip.
 ```
 
 ### assistant

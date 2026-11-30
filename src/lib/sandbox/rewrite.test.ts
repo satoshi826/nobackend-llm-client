@@ -48,14 +48,14 @@ describe('rewritePage', () => {
     expect(blobs.map((b) => b.type)).toEqual(['image/png', 'image/png', 'image/png', 'image/png']);
   });
 
-  it('leaves absolute URLs and missing files as they are', async () => {
+  it('leaves absolute URLs as they are, and gives a missing file its URL on the page origin', async () => {
     const page =
       '<img id="a" src="https://x.example/a.png"><img id="b" src="data:image/png;base64,AA=="><img id="c" src="//x.example/c.png"><img id="d" src="missing.png"><script src="#top"></script>';
     const html = await rewritePage(page, 'index.html', { 'a.png': 'a' });
     expect(attr(html, '#a', 'src')).toBe('https://x.example/a.png');
     expect(attr(html, '#b', 'src')).toBe('data:image/png;base64,AA==');
     expect(attr(html, '#c', 'src')).toBe('//x.example/c.png');
-    expect(attr(html, '#d', 'src')).toBe('missing.png');
+    expect(attr(html, '#d', 'src')).toBe('http://localhost:3000//missing.png');
     expect(attr(html, 'script', 'src')).toBe('#top');
     expect(blobs).toEqual([]);
   });
@@ -139,10 +139,10 @@ describe('rewritePage', () => {
     const site = await openSite('site/index.html', files);
     const html = site.page('<script type="module">import "./vendor/three.module.js";\nimport "./app.js";</script>');
     const [, three] = /import "(blob:\d)"/.exec(content(html, 'script'))!;
-    expect(content(html, 'script')).toContain('import "http://localhost:3000/app.js";');
-    expect(await textOf(three)).toBe('export * from \'http://localhost:3000/vendor/three.core.js\';');
-    expect(site.missingImport('http://localhost:3000/vendor/three.core.js')).toEqual({ path: 'vendor/three.core.js', by: 'vendor/three.module.js', byPage: false });
-    expect(site.missingImport('http://localhost:3000/app.js')).toEqual({ path: 'app.js', by: 'index.html', byPage: true });
+    expect(content(html, 'script')).toContain('import "http://localhost:3000//site/app.js";');
+    expect(await textOf(three)).toBe('export * from \'http://localhost:3000//site/vendor/three.core.js\';');
+    expect(site.missingImport('http://localhost:3000//site/vendor/three.core.js')).toEqual({ path: 'vendor/three.core.js', by: 'vendor/three.module.js', byPage: false });
+    expect(site.missingImport('http://localhost:3000//site/app.js')).toEqual({ path: 'app.js', by: 'index.html', byPage: true });
     expect(site.missingImport('http://localhost:3000/vendor/three.module.js')).toBeUndefined();
   });
 
@@ -153,12 +153,13 @@ describe('rewritePage', () => {
     const names = new Map<string, string>();
     const site = await openSite('game/levels/one.html', files, names, '/user/x/');
     site.page('<script type="module">import "../js/util.js";\nimport "../vendor/three.module.js";\nimport "./gone.js";</script>');
-    expect(site.missingImport('http://localhost:3000/vendor/three.core.js')).toEqual({ path: '/user/x/game/vendor/three.core.js', by: '/user/x/game/vendor/three.module.js', byPage: false });
-    expect(site.missingImport('http://localhost:3000/gone.js')).toEqual({ path: '/user/x/game/levels/gone.js', by: '/user/x/game/levels/one.html', byPage: true });
+    expect(site.missingImport('http://localhost:3000//game/vendor/three.core.js')).toEqual({ path: '/user/x/game/vendor/three.core.js', by: '/user/x/game/vendor/three.module.js', byPage: false });
+    expect(site.missingImport('http://localhost:3000//game/levels/gone.js')).toEqual({ path: '/user/x/game/levels/gone.js', by: '/user/x/game/levels/one.html', byPage: true });
     const util = [...names].find(([, p]) => p === 'game/js/util.js')![0];
     expect(site.nameOf(util)).toBe('/user/x/game/js/util.js');
     expect(site.nameOf('../img/a.png')).toBe('/user/x/game/img/a.png');
     expect(site.nameOf('http://localhost:3000/img/a.png')).toBe('/user/x/game/levels/img/a.png');
+    expect(site.nameOf('http://localhost:3000//game/img/a.png')).toBe('/user/x/game/img/a.png');
     expect(site.nameOf('https://cdn.example/a.js')).toBeNull();
     // A stack frame keeps its line and column; a URL that names no site file stays
     const stack = `Error: boom\n    at boom (${util}:2:9)\n    at load (http://localhost:3000/data.json:1)\n    at blob:null/99:1:1\n    at https://cdn.example/a.js:3:4`;
@@ -218,7 +219,7 @@ describe('rewritePage import maps', () => {
   it('gives a specifier mapped to an absolute URL that URL, and one mapped to a missing file its URL on the page origin', async () => {
     const files = { 'main.js': "import 'cdn';\nimport 'gone';" };
     const page = map({ imports: { cdn: 'https://cdn.example/x.js', gone: './vendor/gone.js' } }) + '<script type="module" src="main.js"></script>';
-    expect(await entry(await rewritePage(page, 'index.html', files))).toBe("import 'https://cdn.example/x.js';\nimport 'http://localhost:3000/vendor/gone.js';");
+    expect(await entry(await rewritePage(page, 'index.html', files))).toBe("import 'https://cdn.example/x.js';\nimport 'http://localhost:3000//vendor/gone.js';");
   });
 
   it('leaves the specifier that closes a cycle through the map as it is', async () => {
@@ -247,7 +248,7 @@ describe('openSite serve', () => {
     for (const ref of ['data/levels.json', './Data/levels.json?v=1', 'http://localhost:3000/data/levels.json#x', new URL('data/levels.json', location.href)]) {
       const res = await win.fetch(ref as string);
       expect([res.status, res.headers.get('content-type'), await res.json()]).toEqual([200, 'application/json', { n: 3 }]);
-      expect(res.url).toBe('http://localhost:3000/data/levels.json');
+      expect(res.url).toBe('http://localhost:3000//site/data/levels.json');
     }
     expect(passed).toEqual([]);
   });
@@ -333,7 +334,7 @@ describe('openSite fonts', () => {
   it('gives a stylesheet\'s site fonts as data: URLs, the only ones the CSP allows fonts from', async () => {
     const files = { 'site/css/a.css': '@font-face { font-family: A; src: url(../fonts/A.woff2) format("woff2"), url(gone.ttf) }', 'site/fonts/A.woff2': font() };
     const html = await rewritePage('<link rel="stylesheet" href="css/a.css"><p style="background: url(fonts/A.woff2)">', 'site/index.html', files);
-    expect(content(html, 'style')).toBe(`@font-face { font-family: A; src: url("${data}") format("woff2"), url(gone.ttf) }`);
+    expect(content(html, 'style')).toBe(`@font-face { font-family: A; src: url("${data}") format("woff2"), url("http://localhost:3000//site/css/gone.ttf") }`);
     expect(attr(html, 'p', 'style')).toBe(`background: url("${data}")`);
     expect(blobs).toEqual([]);
   });
@@ -391,13 +392,15 @@ describe('openSite media sources', () => {
     expect(await textOf(source.getAttribute('src')!)).toBe('b');
   });
 
-  it('leaves absolute URLs, missing files and the src of other elements as they are', async () => {
+  it('leaves absolute URLs and the src of other elements as they are, and gives a missing file its URL on the page origin', async () => {
     const win = await served();
     const img = win.document.createElement('img');
-    for (const ref of ['https://x.example/a.png', 'data:image/png;base64,AA==', 'blob:null/1', 'img/gone.png']) {
+    for (const ref of ['https://x.example/a.png', 'data:image/png;base64,AA==', 'blob:null/1']) {
       img.src = ref;
       expect(img.getAttribute('src')).toBe(ref);
     }
+    img.src = 'img/gone.png';
+    expect(img.getAttribute('src')).toBe('http://localhost:3000//site/img/gone.png');
     const frame = win.document.createElement('iframe');
     frame.setAttribute('src', 'img/a.png');
     expect(frame.getAttribute('src')).toBe('img/a.png');
@@ -444,15 +447,15 @@ describe('openSite scripts', () => {
     expect(await textOf(later.getAttribute('src')!)).toMatch(/^import \{ x \} from '\.\/x\.js';/);
   });
 
-  it('leaves absolute URLs and missing files as they are', async () => {
+  it('leaves absolute URLs as they are, and gives a missing file its URL on the page origin', async () => {
     const { document: doc } = await served();
     const s = doc.createElement('script');
-    for (const ref of ['https://x.example/a.js', 'js/gone.js']) {
-      s.src = ref;
-      expect(s.getAttribute('src')).toBe(ref);
-    }
+    s.src = 'https://x.example/a.js';
+    expect(s.getAttribute('src')).toBe('https://x.example/a.js');
+    s.src = 'js/gone.js';
+    expect(s.getAttribute('src')).toBe('http://localhost:3000//site/js/gone.js');
     s.type = 'module';
-    expect(s.getAttribute('src')).toBe('js/gone.js');
+    expect(s.getAttribute('src')).toBe('http://localhost:3000//site/js/gone.js');
     expect(blobs).toEqual([]);
   });
 });
@@ -559,10 +562,27 @@ describe('openSite HTML put in as text', () => {
 });
 
 describe('openSite modules', () => {
-  it("gives a module that uses import.meta its file's URL from the page, on its first line", async () => {
+  it("gives a module that uses import.meta its file's URL, on its first line", async () => {
     const files = { 'site/js/m.js': "fetch(new URL('../data.json', import.meta.url));\nexport {};" };
     const html = await rewritePage('<script type="module" src="js/m.js"></script>', 'site/index.html', files);
-    expect(await textOf(attr(html, 'script', 'src'))).toBe(`import.meta.url = "http://localhost:3000/js/m.js"; ${files['site/js/m.js']}`);
+    expect(await textOf(attr(html, 'script', 'src'))).toBe(`import.meta.url = "http://localhost:3000//site/js/m.js"; ${files['site/js/m.js']}`);
+  });
+
+  it('names and serves the files that the URLs made for a page folders deep, and from them, stand for', async () => {
+    // The page's URL is this document's (jsdom: http://localhost:3000/), at the origin's top, as the sandbox's is a
+    // folder below it: a URL from the page cannot go above its own folder, one made from import.meta.url can
+    const files = { 'game/levels/deep/m.js': 'import.meta;\nimport "../../lib/gone.js";', 'game/lib/data.json': '{"n":1}' };
+    const site = await openSite('game/levels/deep/one.html', files, new Map(), '/user/x/');
+    const html = site.page('<img src="../../img/gone.png"><script type="module" src="m.js"></script>');
+    expect(site.nameOf(attr(html, 'img', 'src'))).toBe('/user/x/game/img/gone.png');
+    const [, meta] = /^import\.meta\.url = "([^"]+)";/.exec(await textOf(attr(html, 'script', 'src')))!;
+    expect(site.nameOf(meta)).toBe('/user/x/game/levels/deep/m.js');
+    const data = new URL('../../lib/data.json', meta).href;
+    expect(site.nameOf(data)).toBe('/user/x/game/lib/data.json');
+    expect(site.named(`at ${new URL('../../lib/gone.js', meta).href}:1:1`)).toBe('at /user/x/game/lib/gone.js:1:1');
+    const win = frameWindow({ fetch: () => Promise.reject(new TypeError('blocked')), Request, XMLHttpRequest, Worker: class {}, FontFace: class {} });
+    site.serve(win);
+    expect(await (await (win as unknown as typeof window).fetch(data)).json()).toEqual({ n: 1 });
   });
 });
 

@@ -13,7 +13,9 @@
 //   text), missingImport(url) tells which site file that is not there a module imports at that URL, nameOf(ref) names
 //   the site file a reference or URL from the page stands for, and named(text) names those its URLs stand for.
 // A reference resolves from the folder of the file it is in ('/' is the project root), and matches a path whatever its
-// case. Absolute URLs ('https:', 'data:', '//host', '#top') and paths not in files are left as they are, but in imports.
+// case. Absolute URLs ('https:', 'data:', '//host', '#top') are left as they are. A path not in files gets its URL on
+// the page's origin, which the CSP blocks, so the page's log names the file by its path (a stylesheet's @import of one
+// is left as it is).
 // - A stylesheet becomes a <style> with its text (the CSP allows no blob: styles). Its url()s resolve from the
 //   stylesheet's own path, and an @import of a project stylesheet without conditions is inlined in its place (one with
 //   a media list or other conditions is not, and fails).
@@ -167,7 +169,7 @@ function importMaps(scripts, path) {
 /**
  * The site of the page at `path`: page(html) rewrites the page, serve(win, notLoaded) makes the page's requests for
  * site files find them as it runs. Its URL is this document's (the sandbox's), so a URL on its origin names a site
- * file the way a relative reference from the page does
+ * file the way a relative reference from the page does, but for the URLs made for site files (siteUrl)
  */
 async function openSite(path, files, names = new Map(), root) {
   const assets = new Map(); // path → blob: URL of the file as it is
@@ -202,7 +204,7 @@ async function openSite(path, files, names = new Map(), root) {
   // The page's URL, and the path of its folder in it
   const here = new URL(location.href);
   const dir = here.pathname.split('/').slice(1, -1);
-  /** A site file's path relative to the page ('img/a.png', '../a.png'), and the URL from the page that stands for it */
+  /** A site file's path relative to the page ('img/a.png', '../a.png') */
   function siteRel(p) {
     const from = path.split('/').slice(0, -1);
     const to = p.split('/');
@@ -210,10 +212,18 @@ async function openSite(path, files, names = new Map(), root) {
     while (i < from.length && i < to.length - 1 && from[i] === to[i]) i++;
     return '../'.repeat(from.length - i) + to.slice(i).join('/');
   }
-  const siteUrl = (p) => new URL(siteRel(p).split('/').map(encodeURIComponent).join('/'), here).href;
+  // The URL made for a site file (a module's import.meta.url, a response's url, a file that is not there) has the
+  // project root at this document's folder followed by an empty segment ('/sandbox//site/js/a.js'), which no project
+  // path has, so it names a file at any depth, and so do the URLs made from it ('../../a.js'). A URL from the page's own
+  // address (this document's) names a file from the page's folder, and goes up only as far as the origin's top
+  const top = here.pathname.replace(/[^/]*$/, '/');
+  const siteUrl = (p) => here.origin + top + p.split('/').map(encodeURIComponent).join('/');
   /** How what the sandbox tells of the page names a site file: under root ('/user/game/js/a.js'), else from the page */
   const fileName = (p) => (root === undefined ? siteRel(p) : root + p);
-  /** The site path a URL from the page names (whether or not the file exists), or null when it is not on its origin */
+  /**
+   * The site path a reference or URL names, whether or not the file exists: a URL made for a site file from the project
+   * root, anything else from the page; null when it is not on the page's origin
+   */
   function siteRef(ref) {
     if (!/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(ref.trim())) return at(ref, path);
     let u;
@@ -223,6 +233,7 @@ async function openSite(path, files, names = new Map(), root) {
       return null;
     }
     if (u.origin !== here.origin) return null;
+    if (u.pathname.startsWith(top)) return at(u.pathname.slice(top.length - 1), path);
     const segs = u.pathname.split('/').slice(1);
     let i = 0;
     while (i < dir.length && i < segs.length - 1 && dir[i] === segs[i]) i++;
@@ -283,15 +294,19 @@ async function openSite(path, files, names = new Map(), root) {
   function rewriteCss(css, from) {
     return css.replace(CSS_REF, (all, _q1, importUrl, _q2, importText, _q3, url) => {
       const p = at(url ?? importUrl ?? importText, from);
-      if (!has(p)) return all;
-      return url === undefined ? (stylesheet(p) ?? all) : `url("${fonts.get(p) ?? asset(p)}")`;
+      if (url === undefined) return (has(p) && stylesheet(p)) || all;
+      return p === null ? all : `url("${has(p) ? (fonts.get(p) ?? asset(p)) : siteUrl(p)}")`;
     });
   }
 
-  /** The URL for a reference from the page (see siteRef): the file's blob: URL when it is a site file, else the reference */
+  /**
+   * The URL for a reference from the page (see siteRef): the file's blob: URL when it is a site file, its URL when it is
+   * a site path with no file (see siteUrl), else the reference
+   */
   const ref = (r, make = asset) => {
     const p = siteRef(r);
-    return (has(p) && make(p)) || r;
+    if (p === null) return r;
+    return has(p) ? make(p) || r : siteUrl(p);
   };
   const srcset = (v) => String(v).replace(SRCSET_URL, (_, sep, url) => sep + ref(url));
   const isModule = (script) => (script.getAttribute('type') || '').trim().toLowerCase() === 'module';

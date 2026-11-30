@@ -23,7 +23,7 @@ How nobackend-llm-client protects your API keys, your conversations and your mon
 | A leaked key | A key copied out of anywhere |
 | A malicious backup or skill file | A file someone sends you to import |
 
-**Out of scope** (see §4): a modified build served by whoever hosts the app, a compromised browser, extension or operating system, and what the providers do with your prompts.
+**Out of scope** (see §4): a modified build served by whoever hosts the app, a compromised browser, extension or operating system, what the providers do with your prompts, and what a backup you import holds (it is restored as your own data).
 
 ## 2. Pages and origins
 
@@ -224,7 +224,7 @@ Only one tab uses the data at a time (Web Locks, `src/state/tab.ts`). Another ta
 - **What the address checks miss** (§3.6). They tell an address that appeared in the conversation from one the model put together, and look in the latter for text of the conversation as it is, percent-encoded or in base64. They miss text encoded another way (hex, a cipher, a translation or a summary), runs shorter than 8 characters (a PIN, a short number), text in a host name, data told by which address is fetched (a page listing one link per possible value for the model to choose from, or a choice among search results), data spread over several requests, and data in the path of a library's file on a CDN (the CDN sees it). A word of 8 or more characters from earlier in the conversation in a search the model builds is flagged too.
 - **Sites you chose not to be asked about again.** An address on such a site that appeared in the conversation (a link on a page read, say) is fetched without asking; one the model put together is asked about. Its redirects to other sites are asked about, but Jina Reader fetches pages itself and follows their redirects: a page read through it can lead anywhere without asking.
 - **Untrusted content still reaches models.** Marking content as untrusted, the separate reader and the system prompt reduce prompt injection; they do not remove it. A web search query is sent without asking by default.
-- **Skills and backups you import.** A skill's body is followed as instructions; a conversation imported from a backup brings its own instructions (its system prompt). Import only files you trust.
+- **Skills and backups you import.** A skill's body is followed as instructions. A backup is restored as your own data: its conversations keep their instructions (system prompts), summaries and working folders (which may name a folder you already have), and its files keep the origin it gives them (one it says was made in the app is not marked as outside data). Import only backups you made or trust.
 - **Data kept plain** (§3.4): the usage log, settings, skill names, timestamps, record sizes, the background picture, and the fetch page's data, even with a passphrase.
 - **Weak passphrases.** A copy of the browser profile can be attacked offline; PBKDF2 slows guessing but does not stop it for a short passphrase. A passkey makes unlocking as strong as the device's own unlock (PIN, fingerprint, face).
 - **Hosts that cannot send headers** (GitHub Pages and the like): the `<meta>` CSP cannot carry `frame-ancestors`, so other sites can frame the pages (the vault and fetch page still accept messages only from the app), and `nosniff`, `Referrer-Policy` and COOP are lost. The PDF worker runs without its CSP (a `<meta>` CSP does not reach workers). Project sites under one `*.github.io` share one origin, so your other project sites can read what the app stores.
@@ -244,7 +244,7 @@ Only one tab uses the data at a time (Web Locks, `src/state/tab.ts`). Another ta
 - **Encrypt backups** with a password, and keep them where only you can read them.
 - **Read what you approve**: the address in the fetch page, the code or skill script before you run it, the files a script wrote before you save them, the skill draft before you save it.
 - Allow a site without asking only if you trust it with anything the model might put in an address.
-- Import skills and backups only from people you trust.
+- Import skills only from people you trust, and backups only if you made them or trust whoever did.
 - Ask for **persistent storage** in Settings → Privacy and data.
 - Prefer a deployment that uses the strict setup, run by someone you trust, or by yourself.
 

@@ -28,7 +28,7 @@ Threats the design holds against, and the rule that holds each one.
 - **What the user approves is shown in full.** An approval card shows everything the tool will be given, nothing cut short (the change it makes first, its arguments one press away), a file a tool runs by its path with its text, and what comes from someone else (a skill from a file, a zip or a folder) shows every file before it is saved. A change to a file already there is also shown as the lines it adds and removes. *Why:* approving what could not be seen approves nothing, and the part left out is where an injected instruction would hide.
 - **Leaked keys are limited.** The app tells users to use spend-limited keys.
 - **One commit always builds the same files.** Nothing in the build depends on the clock or the machine, so anyone can rebuild a release and compare it with what a host serves. *Why:* "self-deploy instead of trusting a distributor" can only be checked when a build can be reproduced. *Check:* `npm run build:verify` (README).
-- **Out of scope:** a malicious build of the app itself (self-deploy instead of trusting a distributor), a compromised browser or OS, and a conversation while it is unlocked and on screen.
+- **Out of scope:** a malicious build of the app itself (self-deploy instead of trusting a distributor), a compromised browser or OS, a conversation while it is unlocked and on screen, and what an imported backup holds (it is restored as the user's own data: import only backups you made or trust).
 
 ## 3. Data
 

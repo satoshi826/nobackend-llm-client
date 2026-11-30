@@ -47,9 +47,17 @@ const APP_ORIGINS: string[] = [
   // never 'null', the origin of every sandboxed frame
   ...(location.origin !== 'null' ? [location.origin] : [])
 ];
-/** Origin of the embedding app (only available in Chromium-based browsers) */
-const parentOrigin: string | undefined = (location as any).ancestorOrigins?.[0];
-const isolated = parentOrigin ? parentOrigin !== location.origin : undefined;
+/**
+ * Whether the app around us is on another origin, so that a script in it cannot reach the keys: reading its location
+ * throws exactly then, in every browser (location.ancestorOrigins is Chromium's only). Opened directly, the vault shows nothing.
+ */
+const isolated: boolean = (() => {
+  try {
+    return window.parent.location.origin !== location.origin;
+  } catch {
+    return true;
+  }
+})();
 
 const params = new URLSearchParams(location.search);
 /** Touch-first device (same test as the app's components/device.ts, which the vault cannot import) */
@@ -339,7 +347,7 @@ async function renderKey(id: string): Promise<Node[]> {
   const [st, vs, last4] = await Promise.all([status(id), vaultState(), lastFour(id)]);
   const name = providerLabel(id);
   // Where the key is kept; inside the app's settings this is told once for every key, above them
-  const where = compact ? null : isolated === false ? t('key.sameOrigin') : h('span', {}, ...withCode(t('key.isolated'), '{host}', location.host));
+  const where = compact ? null : isolated ? h('span', {}, ...withCode(t('key.isolated'), '{host}', location.host)) : t('key.sameOrigin');
   if (vs.locked) return [group({ note: where }, item({ below: unlockForm(t('key.unlockAll'), (await listPasskeys()).length > 0) }))];
   const rows: Node[] = [];
   if (st.present) {
@@ -383,7 +391,7 @@ async function renderKey(id: string): Promise<Node[]> {
   rows.push(
     item({
       label: st.present ? t('key.replace') : t('key.label', { name }),
-      hint: vs.hasPassphrase ? t('key.encryptNote') : isolated === false ? t('key.plainNoteBrowser') : t('key.plainNoteVault'),
+      hint: vs.hasPassphrase ? t('key.encryptNote') : isolated ? t('key.plainNoteVault') : t('key.plainNoteBrowser'),
       below: h(
         'form',
         { class: 'inline', onsubmit: (e: Event) => {
@@ -398,7 +406,7 @@ async function renderKey(id: string): Promise<Node[]> {
   const optional = accountById(id)?.keyOptional && !st.present ? t('key.optional') : null;
   return [
     group(
-      { note: where || optional ? h('span', {}, where, where && optional && ' ', optional) : null, footer: t(isolated === false ? 'key.scope' : 'key.scopeIsolated', { hosts: formatList(allowedHosts(id)) }) },
+      { note: where || optional ? h('span', {}, where, where && optional && ' ', optional) : null, footer: t(isolated ? 'key.scopeIsolated' : 'key.scope', { hosts: formatList(allowedHosts(id)) }) },
       ...rows
     )
   ];

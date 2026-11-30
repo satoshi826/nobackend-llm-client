@@ -589,11 +589,12 @@ const fieldSize = (compact?: boolean) => (compact ? 'px-2.5 py-1 text-xs' : 'px-
 
 /**
  * A ref whose element takes focus when it is drawn with `on`, or when `on` turns true: autoFocus for what is drawn
- * after the page loaded (the browser's own autofocus works once per page, so a second rename in place would get none)
+ * after the page loaded (the browser's own autofocus works once per page, so a second rename in place would get none).
+ * The focus moves as it is drawn (a layout effect), not a frame later, when what is typed meanwhile would go elsewhere
  */
 export function useFocusWhen<T extends HTMLElement>(on: unknown) {
   const ref = useRef<T>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (on) ref.current?.focus();
   }, [on]);
   return ref;
@@ -610,14 +611,15 @@ export function TextField({ compact, class: className, autoFocus, ...rest }: Inp
  * focus as it opens and brings it into view: its first field, or the form itself (tabIndex -1) when it has none or on a
  * touch device (a field would bring up the on-screen keyboard); a single field focuses itself instead (autoFocus).
  * close(true), for Enter, Esc and the buttons of what opened, puts focus back on the control (`control`): what opened
- * took it away with it
+ * took it away with it. The focus moves as what opens is drawn (a layout effect), not a frame later, when what is typed
+ * meanwhile would go to another field
  */
 export function useInPlace<T extends HTMLElement>() {
   const [open, setOpen] = useState(false);
   const control = useRef<T>(null);
   const area = useRef<HTMLDivElement>(null);
   const back = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = area.current;
     if (open) {
       if (!el) return;

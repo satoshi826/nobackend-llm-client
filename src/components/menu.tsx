@@ -112,9 +112,10 @@ export function Popover({
     };
   }, [anchor, opener, role]);
 
-  // Focus the first item (a dialog's first control) once placed: it is hidden, and cannot take focus, until then
+  // Focus the first item (a dialog's first control) once placed, as it is drawn: it is hidden, and cannot take focus,
+  // until then
   const placed = !!pos;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current;
     if (placed && autoFocus && el) (role === 'dialog' ? focusables(el)[0] : el.querySelector<HTMLElement>(ITEM))?.focus();
   }, [placed, autoFocus, role]);

@@ -1,7 +1,7 @@
 // The Files tab's header, the same for the list and for a file shown on its own: where the user is on the left (title),
 // the search on the right. On narrow screens the search is an icon that opens over the title
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { PageHeader } from '../../../components/PageHeader';
 import { Icon, IconButton, SearchField } from '../../../components/ui';
 import { filerQuery } from '../state';
@@ -38,10 +38,11 @@ export function FilesHeader({ title, searchIn, onSearch, children }: { title: Co
     clearTimeout(timer.current);
     timer.current = window.setTimeout(handOver, HANDOVER_MS);
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!carryFocus) return;
     carryFocus = false;
-    // The field on screen (the wide one or the narrow one), with the caret after what was typed
+    // The field on screen (the wide one or the narrow one), with the caret after what was typed; as it is drawn, so what
+    // is typed next goes on in it
     const field = [...(wrap.current?.querySelectorAll('input') ?? [])].find((el) => el.offsetParent !== null);
     field?.focus();
     field?.setSelectionRange(field.value.length, field.value.length);

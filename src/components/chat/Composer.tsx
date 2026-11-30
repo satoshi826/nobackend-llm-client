@@ -3,7 +3,7 @@
 // Layout: inside the box, one line by default = 'inside' add-ons (attach) | text | send;
 // below the box = a row of chips for the other add-ons, and the model on the right.
 // A mode (image, video) puts its own parts in the box before and after the text, and its model in place of the chat's.
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { currentConv } from '../../state/conversations';
 import { modelOf, providerById } from '../../state/models';
 import { openModelPicker } from '../../state/ui';
@@ -56,8 +56,9 @@ export function Composer() {
   const [dragging, setDragging] = useState(false);
   const streaming = isStreaming.value;
 
+  // The focus moves as the input box is drawn, not a frame later, when what is typed meanwhile would be lost
   const focusAsked = composerFocus.value;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (focusAsked) ref.current?.focus();
   }, [focusAsked]);
   useEffect(() => {
@@ -66,7 +67,7 @@ export function Composer() {
     el.style.height = 'auto';
     el.style.height = Math.min(el.scrollHeight, 240) + 'px';
   }, [text]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!touchDevice) ref.current?.focus(); // on touch devices it would bring up the keyboard over the conversation
   }, [conv.id]);
 

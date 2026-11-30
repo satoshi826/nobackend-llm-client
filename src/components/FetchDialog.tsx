@@ -1,6 +1,6 @@
 // Shows the fetch page (a separate page, see fetch/main.ts): while an address the model asked for is fetched, or with its
 // own settings open. The page itself asks the user, fetches and keeps its settings; this only frames it and takes its answer.
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { FETCH_ORIGIN, fetchPageUrl } from '../lib/fetcher/config';
 import { FETCH_HELLO, parseFailure, type FetchFailure, type Fetched, type FromFetcher } from '../lib/fetcher/protocol';
 import type { FetchMiss } from '../lib/fetcher/miss';
@@ -83,8 +83,8 @@ function PageFetchFrame({ asking }: { asking: boolean }) {
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
   }, []);
-  // Keys go to the question (Esc declines it there)
-  useEffect(() => {
+  // Keys go to the question (Esc declines it there), from when it shows: not a frame later
+  useLayoutEffect(() => {
     if (asking) ref.current?.focus();
   }, [asking]);
   const title = t('fetchPage.title');

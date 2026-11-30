@@ -35,11 +35,13 @@ describe('files encrypted a chunk at a time', () => {
   // Over two chunks of 4 MiB, with every byte value
   const plain = new Uint8Array(9 * MiB).map((_, i) => (i * 7) & 0xff);
   const open = async (file: Blob, pass = 'correct horse') => decryptFile(file, (await readFileHeader(file))!, pass);
+  /** Whether bytes are plain's: compared as one buffer, since toEqual walks 9 million elements one by one (seconds on a busy CI machine) */
+  const isPlain = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).equals(Buffer.from(plain.buffer));
 
   it('decrypts to the same bytes, with the format named on its first line', async () => {
     const file = await encryptFile(new Blob([plain]), 'correct horse', 'test/format', MIN_ITERATIONS);
     expect((await readFileHeader(file))?.header).toMatchObject({ format: 'test/format', version: 2, iter: MIN_ITERATIONS, chunk: 4 * MiB });
-    expect(new Uint8Array(await (await open(file)).arrayBuffer())).toEqual(plain);
+    expect(isPlain(new Uint8Array(await (await open(file)).arrayBuffer()))).toBe(true);
     expect(await (await open(await encryptFile(new Blob([]), 'correct horse', 'f', MIN_ITERATIONS))).text()).toBe('');
     expect(await readFileHeader(new Blob(['{"format":"x"}']))).toBeNull();
   });
@@ -61,7 +63,7 @@ describe('files encrypted a chunk at a time', () => {
       aad[4] = i === n - 1 ? 1 : 0;
       out.push(await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, await file.slice(start + i * sealed, start + (i + 1) * sealed).arrayBuffer()));
     }
-    expect(new Uint8Array(await new Blob(out).arrayBuffer())).toEqual(plain);
+    expect(isPlain(new Uint8Array(await new Blob(out).arrayBuffer()))).toBe(true);
   });
 
   it('refuses a wrong passphrase, and a file cut off, reordered or out of range', async () => {

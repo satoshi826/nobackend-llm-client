@@ -329,7 +329,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
         // What the shown page logs, what goes wrong in it, and what the sandbox blocks, back to the app. Called between
         // document.open() (which drops every listener of the window and the document) and the page's own scripts.
         // Returns notLoaded(ref), which tells of a file the page asked for and did not get
-        function watchPage(names) {
+        function watchPage(names, site) {
           const pending = [];
           let sent = 0;
           let timer = 0;
@@ -370,8 +370,12 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
               const el = e.target;
               // An image fetched through the app (proxyImage) tells its own failure
               if (el && el.dataset && el.dataset.nblSrc) return;
-              if (el && el !== window && el.nodeType === 1) notLoaded(el.getAttribute('src') || el.getAttribute('href') || el.tagName.toLowerCase());
-              else note('exception', (e.message || 'Error') + (e.filename ? ' (' + (e.filename === location.href ? 'inline script' : e.filename) + ', line ' + e.lineno + ')' : ''));
+              if (el && el !== window && el.nodeType === 1) {
+                // A module script fails when what it imports does not load, which is told on its own: an inline one
+                // names no file, and one of a site file names one that is there
+                const ref = el.getAttribute('src') || el.getAttribute('href');
+                if (ref && !(el.localName === 'script' && names.has(ref))) notLoaded(ref);
+              } else note('exception', (e.message || 'Error') + (e.filename ? ' (' + (e.filename === location.href ? 'inline script' : e.filename) + ', line ' + e.lineno + ')' : ''));
             },
             true
           );
@@ -380,6 +384,9 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
           const notLoaded = (raw) => {
             // An image fetched through the app instead: told only if that fails
             if (proxied.has(raw)) return;
+            const imported = site?.missingImport(raw);
+            if (imported)
+              return note('resource', 'Did not load: ' + imported.path + ', imported by ' + imported.by + ' (no such file in the site' + (imported.byPage ? ')' : ': save it at that path, e.g. with fetch_file from the folder of the address ' + imported.by + ' came from)'));
             const ref = named(raw);
             note('resource', 'Did not load: ' + ref + (/^(https?:)?\/\//i.test(ref) ? ' (the sandbox has no network: save it with fetch_file and use a relative path)' : /^(data|blob):/i.test(ref) ? '' : ' (no such file in the site)'));
           };
@@ -492,7 +499,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
           if (api.length) installApi(api);
           if (d.keepDrawings) keepDrawings();
           document.open();
-          const notLoaded = watchPage(names);
+          const notLoaded = watchPage(names, site);
           site?.serve(window, notLoaded);
           if (api.includes('fetch')) watchImages();
           document.write(html);

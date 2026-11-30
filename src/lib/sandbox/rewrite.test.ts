@@ -8,6 +8,7 @@ type Files = Record<string, string | Blob>;
 interface Site {
   page(html: string): string;
   serve(win: object, notLoaded?: (ref: string) => void): void;
+  missingImport(url: string): { path: string; by: string; byPage: boolean } | undefined;
 }
 const { pageToWrite, openSite } = new Function(`${source}\nreturn { pageToWrite, openSite };`)() as {
   pageToWrite: (html: string) => string;
@@ -130,6 +131,19 @@ describe('rewritePage', () => {
     expect(classic).toBe('import("./lib/x.js")');
   });
 
+  it('imports a site file that is not there from its URL on the page origin, which tells the path and the importer', async () => {
+    // The page's URL is this document's (jsdom: http://localhost:3000/), as the sandbox's is
+    const files = { 'site/vendor/three.module.js': "export * from './three.core.js';" };
+    const site = await openSite('site/index.html', files);
+    const html = site.page('<script type="module">import "./vendor/three.module.js";\nimport "./app.js";</script>');
+    const [, three] = /import "(blob:\d)"/.exec(content(html, 'script'))!;
+    expect(content(html, 'script')).toContain('import "http://localhost:3000/app.js";');
+    expect(await textOf(three)).toBe('export * from \'http://localhost:3000/vendor/three.core.js\';');
+    expect(site.missingImport('http://localhost:3000/vendor/three.core.js')).toEqual({ path: 'vendor/three.core.js', by: 'vendor/three.module.js', byPage: false });
+    expect(site.missingImport('http://localhost:3000/app.js')).toEqual({ path: 'app.js', by: 'index.html', byPage: true });
+    expect(site.missingImport('http://localhost:3000/vendor/three.module.js')).toBeUndefined();
+  });
+
   it('leaves the specifier that closes an import cycle as it is', async () => {
     const files = { 'a.js': "import './b.js';", 'b.js': "import './a.js';" };
     const html = await rewritePage('<script type="module" src="a.js"></script>', 'index.html', files);
@@ -176,10 +190,10 @@ describe('rewritePage import maps', () => {
     expect(await textOf(specifiers(await textOf(user))[0])).toBe('export default "old"');
   });
 
-  it('gives a specifier mapped to an absolute URL that URL, and leaves one mapped to a missing file', async () => {
+  it('gives a specifier mapped to an absolute URL that URL, and one mapped to a missing file its URL on the page origin', async () => {
     const files = { 'main.js': "import 'cdn';\nimport 'gone';" };
     const page = map({ imports: { cdn: 'https://cdn.example/x.js', gone: './vendor/gone.js' } }) + '<script type="module" src="main.js"></script>';
-    expect(await entry(await rewritePage(page, 'index.html', files))).toBe("import 'https://cdn.example/x.js';\nimport 'gone';");
+    expect(await entry(await rewritePage(page, 'index.html', files))).toBe("import 'https://cdn.example/x.js';\nimport 'http://localhost:3000/vendor/gone.js';");
   });
 
   it('leaves the specifier that closes a cycle through the map as it is', async () => {

@@ -361,6 +361,24 @@ const files: Flow = {
   }
 };
 
+const missingFiles: Flow = {
+  name: 'missing-files',
+  label: 'a model tries a page with preview_page whose module imports a saved library that imports a file not saved beside it → the result tells that file by its path and its importer\'s, and nothing for the module script that failed with it',
+  // The sandbox's CSP refuses the file's URL, and the browser says so
+  expected: ["vendor/three.core.js' violates"],
+  async run({ page, url }) {
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, '欠けたライブラリを試して');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const result = page.locator('[data-message-id]').last();
+    await result.getByText('Console and errors (1):').waitFor();
+    await settled(page);
+    const line = '[resource] Did not load: vendor/three.core.js, imported by vendor/three.module.js (no such file in the site: save it at that path, e.g. with fetch_file from the folder of the address vendor/three.module.js came from)';
+    if (!(await result.textContent())?.includes(line)) throw new Error(`The page did not log ${line}: ${await result.textContent()}`);
+  }
+};
+
 const images: Flow = {
   name: 'images',
   label:
@@ -2012,4 +2030,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillWrite, approvalPlan, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];
+export const FLOWS: Flow[] = [chat, lock, backup, files, missingFiles, images, settings, keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillWrite, approvalPlan, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];

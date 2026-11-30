@@ -772,6 +772,23 @@ const server = http.createServer(async (req, res) => {
       if (lastCallName === 'write_file') return finishTools('preview_page', { path: 'index.html', wait_ms: 500 });
       return finishText(`結果:\n\n\`\`\`\n${String(lastMsg?.content ?? '')}\n\`\`\``);
     }
+    // "欠けたライブラリを試して": write_file makes a page whose module imports, through an import map, a saved stand-in of
+    // three.js that imports a file not saved beside it; preview_page tries it, and the answer quotes the result
+    if (userText.includes('欠けたライブラリを試して') && offered('write_file')) {
+      const turn = msgs.slice(ownIndex + 1);
+      const writes = turn.filter((m) => m.tool_calls?.some((c) => c.function?.name === 'write_file')).length;
+      const pageFiles = [
+        { name: 'vendor/three.module.js', content: "export * from './three.core.js';\n" },
+        {
+          name: 'index.html',
+          content:
+            '<!doctype html>\n<html><body>\n<script type="importmap">\n{ "imports": { "three": "./vendor/three.module.js" } }\n</script>\n<script type="module">\nimport * as THREE from \'three\';\n</script>\n</body></html>\n'
+        }
+      ];
+      if (writes < pageFiles.length) return finishTools('write_file', { path: at('missing-library', pageFiles[writes].name), content: pageFiles[writes].content });
+      if (lastCallName === 'write_file') return finishTools('preview_page', { path: 'index.html', wait_ms: 500 });
+      return finishText(`結果:\n\n\`\`\`\n${String(lastMsg?.content ?? '')}\n\`\`\``);
+    }
     // "サイトのページを試して": write_file and fetch_file make a site whose page, as it runs, reads its files: a JSON with
     // fetch and XMLHttpRequest, a font's bytes with fetch, a WebAssembly module with instantiateStreaming, and starts a
     // module worker of its own that imports a site module, uses the font through @font-face and FontFace, sets

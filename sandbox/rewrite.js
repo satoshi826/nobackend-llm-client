@@ -7,10 +7,11 @@
 //   openSite(path, files, names) (async): path is the page's own project path ('site/index.html'); files maps project
 //   paths (no leading slash, e.g. 'site/css/style.css') to text or a Blob. names (a Map, optional) gets each blob: URL
 //   made, with the path it stands for, so messages about it can name the file. Its page(html) returns the html to
-//   write, and serve(window, notLoaded) answers the page's requests for site files as it runs (fetch, XMLHttpRequest,
-//   Worker, FontFace, the media sources and scripts it sets, and the HTML it puts in as text).
+//   write, serve(window, notLoaded) answers the page's requests for site files as it runs (fetch, XMLHttpRequest,
+//   Worker, FontFace, the media sources and scripts it sets, and the HTML it puts in as text), and missingImport(url)
+//   tells which site file that is not there a module imports at that URL.
 // A reference resolves from the folder of the file it is in ('/' is the project root), and matches a path whatever its
-// case. Absolute URLs ('https:', 'data:', '//host', '#top') and paths not in files are left as they are.
+// case. Absolute URLs ('https:', 'data:', '//host', '#top') and paths not in files are left as they are, but in imports.
 // - A stylesheet becomes a <style> with its text (the CSP allows no blob: styles). Its url()s resolve from the
 //   stylesheet's own path, and an @import of a project stylesheet without conditions is inlined in its place (one with
 //   a media list or other conditions is not, and fails).
@@ -18,7 +19,9 @@
 //   from: each font file of the site is read as one when the site is opened (a few hundred KB each at most, as a rule).
 // - In module scripts, the specifiers of static and dynamic imports and of `export ... from` get blob: URLs of the
 //   rewritten modules. A module whose import leads back to a module still being rewritten keeps that specifier (a
-//   cycle cannot be built from blob: URLs; the browser then reports the failed import).
+//   cycle cannot be built from blob: URLs; the browser then reports the failed import). An import of a site file that
+//   is not there gets its URL on the page's origin, which the CSP blocks: the page's log tells it as a file that did
+//   not load, by its path and its importer's (missingImport).
 // - A specifier resolves through the page's import maps (<script type="importmap">: imports, prefix keys ending in
 //   '/', scopes), as a browser resolves it from the module's own path, since a blob: URL has no path the browser could
 //   match. A specifier mapped to an absolute URL gets that URL; a bare one that is not mapped stays as it is. The maps
@@ -168,6 +171,7 @@ async function openSite(path, files, names = new Map()) {
   const assets = new Map(); // path → blob: URL of the file as it is
   const modules = new Map(); // path → blob: URL of the rewritten module
   const inProgress = new Set(); // modules and stylesheets being rewritten: a reference back to one is a cycle
+  const missing = new Map(); // URL imported in place of a site file that is not there → its path and its importer's
   // Paths match whatever their case (in NFC), as in the app: 'CSS/Style.css' finds 'css/style.css'
   const keys = new Map(Object.keys(files).map((k) => [k.normalize('NFC').toLowerCase(), k]));
   const find = (p) => (Object.hasOwn(files, p) ? p : (keys.get(p.normalize('NFC').toLowerCase()) ?? p));
@@ -251,7 +255,14 @@ async function openSite(path, files, names = new Map()) {
       const r = resolve(spec, from);
       if (r === null) return all;
       const p = /^\/(?!\/)/.test(r) ? find(r.slice(1)) : null;
-      const url = p === null ? r : has(p) ? moduleUrl(p) : null;
+      // A site file that is not there: its URL, which the CSP blocks, so the log names it (a relative specifier left
+      // in a blob: module fails with an error about its base instead)
+      if (p !== null && !has(p)) {
+        const url = siteUrl(p);
+        if (!missing.has(url)) missing.set(url, { path: siteRel(p), by: siteRel(from), byPage: from === path });
+        return head + q + url + q;
+      }
+      const url = p === null ? r : moduleUrl(p);
       return url ? head + q + url + q : all;
     });
   }
@@ -572,5 +583,8 @@ async function openSite(path, files, names = new Map()) {
     };
   }
 
-  return { page, serve };
+  /** The site file that is not there imported at a URL: its path and its importer's from the page, and whether the importer is the page */
+  const missingImport = (url) => missing.get(url);
+
+  return { page, serve, missingImport };
 }

@@ -96,12 +96,15 @@ export type PdfDoc = Awaited<ReturnType<(typeof import('pdfjs-dist'))['getDocume
 /** Open a PDF with pdf.js (in its worker, under the worker's CSP), use it, and let it go */
 async function withPdf<T>(data: ArrayBuffer, work: (doc: PdfDoc) => Promise<T>): Promise<T> {
   const [pdfjs, { default: workerUrl }] = await Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')]);
-  const worker = pdfWorker(new URL(workerUrl, location.href).href);
-  pdfjs.GlobalWorkerOptions.workerPort = worker;
+  const port = pdfWorker(new URL(workerUrl, location.href).href);
   const failed = new Promise<never>((_, reject) =>
-    worker.addEventListener('error', () => reject(new UnsupportedFileError(t('extract.pdfWorker'))), { once: true })
+    port.addEventListener('error', () => reject(new UnsupportedFileError(t('extract.pdfWorker'))), { once: true })
   );
   const task = pdfjs.getDocument({
+    // One pdf.js worker on the port for every document, given here so that no document owns it: one that pdf.js made
+    // for a document goes down with that document, and while it closes no other opens on it (read_file reads a PDF's
+    // text, and the request right after draws its pages)
+    worker: pdfjs.PDFWorker.create({ port }),
     data: new Uint8Array(data),
     cMapUrl: `${import.meta.env.BASE_URL}pdfjs/cmaps/`,
     cMapPacked: true,

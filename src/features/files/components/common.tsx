@@ -5,7 +5,7 @@ import type { FileEntry } from '../../../lib/db/catalog';
 import { baseName, extOf, folderOf } from '../../../lib/paths';
 import { formatDate as fmtDate, formatTime } from '../../../lib/i18n';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { Badge, Button, Icon, IconButton, Spinner, TextField, cx, useInPlace, type IconName } from '../../../components/ui';
+import { Badge, Button, Icon, IconButton, Spinner, TextField, WebLink, cx, useInPlace, type IconName } from '../../../components/ui';
 import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
 import { askConfirm } from '../../../components/ConfirmDialog';
 import { deleteFiles, openFolder, renameFile } from '../state';
@@ -272,9 +272,9 @@ export function WebSource({ f }: { f: FileEntry }) {
       <Icon name="link" class="size-3.5 shrink-0" />
       {/* The label keeps its width; the address gives way, cut short */}
       <span class="shrink-0">{t('fetch.source')}:</span>
-      <a href={f.origin.url} target="_blank" rel="noopener noreferrer nofollow" class="truncate underline hover:text-ink">
+      <WebLink href={f.origin.url} class="truncate underline hover:text-ink">
         {f.origin.url}
-      </a>
+      </WebLink>
     </p>
   );
 }

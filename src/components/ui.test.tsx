@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-// What opens in place of its button takes the focus, and gives it back to the button as it closes
+// What opens in place of its button takes the focus, and gives it back to the button as it closes; links to the web are
+// links only for http(s)
 import { describe, expect, it } from 'vitest';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
-import { useInPlace } from './ui';
+import { useInPlace, WebLink } from './ui';
 
 function Editable() {
   const edit = useInPlace<HTMLButtonElement>();
@@ -34,5 +35,24 @@ describe('a form in place of its button', () => {
     expect(document.activeElement?.textContent).toBe('Edit');
     render(null, box);
     box.remove();
+  });
+});
+
+describe('a link to the web', () => {
+  it('links only an http(s) address, in a new tab without a referrer, and shows any other as text', () => {
+    const box = document.createElement('div');
+    render(
+      <>
+        <WebLink href="https://news.example/story" tip="Snippet">Story</WebLink>
+        <WebLink href="javascript:alert(1)">Script</WebLink>
+        <WebLink href={'java\tscript:alert(1)'}>Tabbed</WebLink>
+        <WebLink href="data:text/html,<p>x</p>">Data</WebLink>
+        <WebLink href="/relative">Relative</WebLink>
+      </>,
+      box
+    );
+    const links = [...box.querySelectorAll('a')];
+    expect(links.map((a) => [a.textContent, a.getAttribute('href'), a.target, a.rel, a.dataset.tip])).toEqual([['Story', 'https://news.example/story', '_blank', 'noopener noreferrer nofollow', 'Snippet']]);
+    expect([...box.querySelectorAll('span')].map((s) => s.textContent)).toEqual(['Script', 'Tabbed', 'Data', 'Relative']);
   });
 });

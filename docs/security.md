@@ -96,6 +96,7 @@ Also on every response: `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-
 
 - **Trusted Types** (`require-trusted-types-for 'script'`): in browsers that enforce it, a string can become HTML or a script address only through three named policies: DOMPurify's, and two that each allow one fixed URL (the Service Worker in `src/main.tsx`, the PDF worker in `src/features/files/extract.ts`).
 - **Markdown** (`src/lib/markdown/render.ts`): raw HTML in a model's answer is shown as text; links keep only `http(s)`, `mailto` and `#` and open in a new tab with `noopener noreferrer`; images from addresses are not loaded but shown as links; DOMPurify sanitizes with a short list of tags and attributes and returns DOM nodes, so no HTML string is parsed into the page.
+- **Other links from outside the app** (sources of an answer, search results, the address a file was fetched from; `WebLink` in `src/components/ui.tsx`): only an `http(s)` address is a link, opened in a new tab with `noopener noreferrer`; any other shows as text.
 
 *Prevents:* script injection in the first place; an answer that loads an image from `https://attacker/?data=…` (it is never fetched); scripts injected by the host (Cloudflare Web Analytics, Rocket Loader and the like are blocked, and the README says to turn them off).
 

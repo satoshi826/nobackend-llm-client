@@ -19,7 +19,7 @@ import { composerFocus, composerText, heldEdit, openModelPicker } from '../state
 import { Markdown } from './Markdown';
 import { ToolCallCard } from './ToolCallCard';
 import { assistantExtras, toolViewFor, userMessageExtras } from './extensions';
-import { Button, Chevron, Collapse, Dots, Icon, IconButton, Shimmer, Spinner, TextArea, cx, useInPlace } from './ui';
+import { Button, Chevron, Collapse, Dots, Icon, IconButton, Shimmer, Spinner, TextArea, WebLink, cx, useInPlace } from './ui';
 import { t } from './messages';
 import { formatNumber, formatUsd } from '../lib/i18n';
 import { estimateCost } from '../lib/usage';
@@ -134,17 +134,11 @@ function Sources({ parts }: { parts: Extract<Part, { type: 'source' }>[] }) {
           }
           return (
             <li key={s.url}>
-              <a
-                href={s.url}
-                target="_blank"
-                rel="noopener noreferrer nofollow"
-                data-tip={s.snippet ?? s.url}
-                class="flex max-w-64 items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs hover:bg-glass"
-              >
+              <WebLink href={s.url} tip={s.snippet ?? s.url} class="flex max-w-64 items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs hover:bg-glass">
                 <span class="text-faint">{i + 1}</span>
                 <span class="truncate">{s.title || host}</span>
                 <span class="max-w-28 shrink-0 truncate text-faint">{host}</span>
-              </a>
+              </WebLink>
             </li>
           );
         })}

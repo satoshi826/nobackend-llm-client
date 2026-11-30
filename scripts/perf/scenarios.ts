@@ -29,6 +29,8 @@ type Tools = { __perf: { touch(id: string): void; openModels(): void; settingsTa
 const touch = (probe: Probe, id: string) => probe.page.evaluate((x) => (window as unknown as Tools).__perf.touch(x), id);
 const entries = () => `document.querySelectorAll('[data-entry]').length`;
 const MODELS = 600;
+const UNLOCK_FILES = 5000;
+const PASSPHRASE = 'perf-passphrase';
 const modelRows = () => `document.querySelectorAll('[role="dialog"] li').length`;
 
 export const SCENARIOS: Scenario[] = [
@@ -109,6 +111,36 @@ export const SCENARIOS: Scenario[] = [
         () => probe.page.evaluate(() => (window as unknown as Tools).__perf.addFiles(50)),
         'true'
       );
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  },
+  {
+    name: 'unlock',
+    label: `Unlocking with a passphrase (${UNLOCK_FILES} encrypted files), then the Files tab`,
+    async run(probe, base, cpu) {
+      await probe.page.goto(`${base}/`);
+      await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
+      await probe.page.evaluate((spec) => (window as unknown as Tools).__perf.seed(spec), { conversations: 150, longMessages: 40, files: UNLOCK_FILES, folders: 50 });
+      // A passphrase set as a person sets it: the app then encrypts everything stored
+      await probe.page.goto('about:blank');
+      await probe.page.goto(`${base}/#/c/perf-long`);
+      await probe.page.waitForFunction(shown('perf-long-39'), undefined, { timeout: 60_000 });
+      await probe.page.evaluate(() => (window as unknown as Tools).__perf.settingsTab('connections'));
+      const security = probe.page.frameLocator('iframe[title="Key protection"]');
+      await security.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
+      await security.getByLabel('Passphrase (confirm)').fill(PASSPHRASE);
+      await security.getByRole('button', { name: 'Set passphrase' }).click();
+      await probe.page.getByRole('status').filter({ hasText: 'Encrypted your conversations' }).waitFor({ timeout: 120_000 });
+      await probe.page.goto('about:blank');
+      await probe.throttle(cpu);
+      const out: Record<string, Metrics> = {};
+      const unlock = probe.page.frameLocator('iframe[title="Unlock"]');
+      out.locked = await probe.load(`${base}/#/c/perf-long`, `!!document.querySelector('iframe[title="Unlock"]')`);
+      await unlock.getByLabel('Passphrase').fill(PASSPHRASE);
+      // Until the conversation that was open shows again
+      out.unlock = await probe.action(() => unlock.getByRole('button', { name: 'Unlock' }).click(), shown('perf-long-39'));
+      out.files = await probe.action(() => probe.page.evaluate(() => (location.hash = '#/files?type=text')), `${entries()} >= 60`);
       out.heap = { heap: await probe.heap() };
       return out;
     }

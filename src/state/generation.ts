@@ -27,6 +27,7 @@ import { needsSetup } from './setup';
 import { compactConversation, contextUsage } from './compaction';
 import { t } from './messages';
 import { saveReplyImage } from './media';
+import { laterDataLoaded } from './lifecycle';
 
 // ---- Sending and generation ----
 /** If the connection cannot be used now (removed, turned off, or locked), open settings and return false */
@@ -148,6 +149,8 @@ function addedUsage(before: MessageRecord['meta'], after: MessageRecord['meta'])
 
 /** Run a reply's steps (an empty draft, or one that goes on); its usage goes to the log as usageId */
 async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string, draft: MessageRecord, usageId: string) {
+  // What the tools and the messages sent are made from (the files, say) may still be loading after the first screen
+  await laterDataLoaded();
   const before = draft.meta;
   const history = pathToLeaf(messagesById.value, draft.parentId);
   const ctrl = beginRun(conv.id);

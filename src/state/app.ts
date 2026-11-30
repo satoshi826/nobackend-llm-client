@@ -10,7 +10,7 @@ import { keyInfos, vaultState } from './keys';
 import { saveSettings, settings } from './settings';
 import { loadConversations, startNewChat } from './conversations';
 import { restoreRoute } from './router';
-import { loadFeatureData } from './lifecycle';
+import { loadFeatureData, loadLaterData } from './lifecycle';
 import { dataLock, initDataLock, setBusyCheck } from './lock';
 import { isStreaming } from './runs';
 import { holdData, tabState } from './tab';
@@ -54,6 +54,7 @@ async function start() {
     await loadFeatureData();
     startNewChat();
     await restoreRoute(openHash);
+    void loadLaterData();
   };
   await initDataLock(loadData);
   setBusyCheck(() => isStreaming.value);

@@ -359,12 +359,16 @@ effect(() => {
   if (currentConv.value.workDir && !fileList.peek()) void refreshFiles();
 });
 
-// Once the data can be read (and after an import): the catalog loads (converting data in older shapes), conversations
-// from before working folders get one (development only, goes before release), and paths two things share get a number
-registerDataLoader(async () => {
-  await fdb.listFiles();
-  const moved = await moveIntoWorkDirs(conversations.value);
-  if (moved.length) conversations.value = conversations.value.map((c) => moved.find((m) => m.id === c.id) ?? c);
-  await renumberTakenPaths();
-  if (fileList.peek()) await refreshFiles();
-});
+// Once the data can be read (and after an import), after the first screen: the catalog loads (converting data in older
+// shapes), conversations from before working folders get one (development only, goes before release), and paths two
+// things share get a number
+registerDataLoader(
+  async () => {
+    await fdb.listFiles();
+    const moved = await moveIntoWorkDirs(conversations.value);
+    if (moved.length) conversations.value = conversations.value.map((c) => moved.find((m) => m.id === c.id) ?? c);
+    await renumberTakenPaths();
+    if (fileList.peek()) await refreshFiles();
+  },
+  { later: true }
+);

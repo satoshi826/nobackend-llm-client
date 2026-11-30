@@ -4,7 +4,7 @@ import { exportBackup, importBackup } from '../lib/db/export';
 import { fileUsage } from '../lib/db/files';
 import { saveSettings, settings } from './settings';
 import { loadConversations } from './conversations';
-import { loadFeatureData } from './lifecycle';
+import { loadFeatureData, loadLaterData } from './lifecycle';
 import { stopAll } from './runs';
 import { clearAllKeys } from './keys';
 import { decryptFile, decryptSecret, encryptFile, readFileHeader, UnsupportedBlobError, type EncryptedBlob } from '../lib/crypto/passphrase';
@@ -63,6 +63,7 @@ export async function importFromFile(file: File, password?: string) {
   }
   await loadConversations();
   await loadFeatureData();
+  await loadLaterData();
   return r;
 }
 

@@ -452,7 +452,7 @@ const imageParams: Flow = {
     await options.getByRole('slider', { name: /Steps/ }).fill('20');
     await options.getByRole('tab', { name: 'High' }).click();
     await options.getByRole('tab', { name: 'Transparent' }).click();
-    await options.getByRole('switch', { name: /Let the model refine the prompt/ }).click();
+    await options.getByRole('switch', { name: /Let the model refine the prompt internally/ }).click();
     const changed = '20 steps · Quality High · Background Transparent · Prompt as written';
     await advanced.getByText(changed).waitFor();
     await a11y('advanced image settings');

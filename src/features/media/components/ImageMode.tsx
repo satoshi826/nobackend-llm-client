@@ -260,7 +260,7 @@ export function ImageOptions() {
           onChange={(v) => void imageSettings.save({ tagSuggestions: v })}
         />
       </OptionRow>
-      {hasOption(m, 'enhance') && <SwitchRow label={ti('bar.enhance')} checked={d.enhancePrompt} onChange={(v) => void setImageDefaults({ enhancePrompt: v })} />}
+      {hasOption(m, 'enhance') && <SwitchRow label={ti('bar.enhance')} hint={ti('bar.enhanceHint')} checked={d.enhancePrompt} onChange={(v) => void setImageDefaults({ enhancePrompt: v })} />}
       <Extras m={m} p={p} />
     </OptionsButton>
   );

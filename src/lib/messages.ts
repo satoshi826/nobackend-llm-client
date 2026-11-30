@@ -19,7 +19,7 @@ export const t = defineMessages(
     'modelPath.attachmentReadOnly': '「{path}」は作業フォルダの外にあるこの会話のファイルで、読むだけです。変えるなら、move_file に copy: true を付けて作業フォルダに複製し、複製を変えてください。',
     'modelPath.noAttachment': '「{path}」はありません。list_files にパターン「{pattern}」を渡すと、作業フォルダの外にあるこの会話のファイルを一覧できます。',
     'modelPath.noAttachments': '「{path}」はありません。この会話には、作業フォルダの外にあるファイルがありません。',
-    'modelPath.attachmentStays': '「{path}」はほかの場所から添付されたファイルなので、移動できません。move_file に copy: true を付けて複製してください。'
+    'modelPath.attachmentStays': '「{path}」は読むだけのファイルなので、移動できません。move_file に copy: true を付けて作業フォルダに複製してください。'
   },
   {
     en: {
@@ -39,7 +39,7 @@ export const t = defineMessages(
       'modelPath.attachmentReadOnly': '"{path}" is a file of this conversation outside its working folder, read-only: to change it, copy it into the working folder with move_file and copy: true, and change the copy.',
       'modelPath.noAttachment': 'There is no "{path}": list_files with the pattern "{pattern}" lists this conversation\'s files outside its working folder.',
       'modelPath.noAttachments': 'There is no "{path}": this conversation has no files outside its working folder.',
-      'modelPath.attachmentStays': '"{path}" was attached from elsewhere, so it can\'t be moved: copy it with move_file and copy: true.'
+      'modelPath.attachmentStays': '"{path}" is read-only, so it can\'t be moved: copy it into the working folder with move_file and copy: true.'
     },
     zh: {
       'modelPath.noPath': '没有文件路径。请使用 /user/… 或 /skills/<技能名>/… 的路径，或相对于工作文件夹的路径。',
@@ -58,7 +58,7 @@ export const t = defineMessages(
       'modelPath.attachmentReadOnly': '“{path}”是此对话在工作文件夹之外的文件，只能读取。要修改，请用 move_file 并加上 copy: true 把它复制到工作文件夹，再修改副本。',
       'modelPath.noAttachment': '没有“{path}”。用 list_files 并传入模式“{pattern}”可以列出此对话在工作文件夹之外的文件。',
       'modelPath.noAttachments': '没有“{path}”。此对话在工作文件夹之外没有文件。',
-      'modelPath.attachmentStays': '“{path}”是从别处附加的文件，无法移动。请用 move_file 并加上 copy: true 复制它。'
+      'modelPath.attachmentStays': '“{path}”是只读文件，无法移动。请用 move_file 并加上 copy: true 把它复制到工作文件夹。'
     }
   }
 );

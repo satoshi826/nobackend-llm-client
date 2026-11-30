@@ -201,7 +201,7 @@ describe('working folder', () => {
     expect(await pathOf('out')).toBe('cat.png');
   });
 
-  it('brings in an image made in the conversation from /attachments/, making the folder; never another conversation’s', async () => {
+  it('copies in an image made in the conversation from /attachments/, making the folder; never another conversation’s', async () => {
     const c = conv('c');
     const o = conv('o', { workDir: 'theirs/' });
     conversations.value = [c, o];
@@ -218,13 +218,16 @@ describe('working folder', () => {
     // Only its own: one in another chat's folder is theirs now; by an id or its Files tab path none is found
     expect((await tools.run('list_files', { pattern: '/attachments/*' })).content).toBe(`/attachments/${at} (image/png, 1 bytes)`);
     for (const path of ['foreign', 'given', 'made', at, '/attachments/g.png'])
-      await expect(tools.run('move_file', { path, to: '/user/cat-page/cat.png' })).rejects.toThrow(/作業フォルダがありません|ありません/);
+      await expect(tools.run('move_file', { path, to: '/user/cat-page/cat.png', copy: true })).rejects.toThrow(/作業フォルダがありません|ありません/);
+    // Read-only: moved, it stays where it is
+    await expect(tools.run('move_file', { path: `/attachments/${at}`, to: '/user/cat-page/cat.png' })).rejects.toThrow(/移動できません/);
     expect(workDirOf('c')).toBe('');
-    const r = await tools.run('move_file', { path: `/attachments/${at}`, to: '/user/cat-page/assets/cat.png' });
-    expect(r.content).toContain('into the working folder as "/user/cat-page/assets/cat.png"');
+    const r = await tools.run('move_file', { path: `/attachments/${at}`, to: '/user/cat-page/assets/cat.png', copy: true });
+    expect(r.content).toContain('Copied "/attachments/' + at + '" to "/user/cat-page/assets/cat.png".');
     expect(workDirOf('c')).toBe('cat-page/');
-    const paths = Object.fromEntries((await listImages()).map((im) => [im.id, im.path]));
-    expect(paths).toEqual({ made: 'cat-page/assets/cat.png', foreign: expect.not.stringMatching(/^cat-page/), given: 'theirs/g.png' });
+    const paths = (await listImages()).map((im) => im.path);
+    expect(paths).toEqual(expect.arrayContaining(['cat-page/assets/cat.png', 'theirs/g.png']));
+    expect(paths).toHaveLength(4);
     // Now in the folder: list_files shows it
     expect((await toolsFor(c).run('list_files', {})).content).toContain('/user/cat-page/assets/cat.png (image/png, 1 bytes)');
   });

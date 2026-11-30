@@ -6,10 +6,10 @@ Written by `src/model-view.test.ts` from the code; `npm run ax:view` writes it a
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (10) | 2450 |
+| Tool definitions (10) | 2366 |
 | System prompt | 298 |
 | Messages (text) | 140 |
-| Total | 2888 |
+| Total | 2804 |
 
 ## System prompt
 
@@ -199,7 +199,7 @@ Search text files (not PDFs or other files) for a regular expression (JavaScript
 }
 ```
 
-### read_file (349 tokens)
+### read_file (326 tokens)
 
 ```
 Read a file. A text file comes with line numbers: up to 2000 lines or 20000 characters per call; a note at the end gives the line to continue from. previous=true reads its text from before the last write_file or edit_file (append_file keeps that text); write it back with write_file to undo a change that went wrong. An image is shown to you if you can see images: read one only when you need to look at it (to check a page's screenshot or an image that was made), since it costs many tokens. A PDF is given as a document where it can be, else as images of its pages (pages, at most 20) if you can see images, else as its text with line numbers. Any other file gives only its type and size.
@@ -211,7 +211,7 @@ Read a file. A text file comes with line numbers: up to 2000 lines or 20000 char
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path: relative to the working folder (e.g. \"js/app.js\"), or from the top (/user/…, /skills/…, /attachments/…)."
+      "description": "The file's path: /skills/<name>/…."
     },
     "offset": {
       "type": "number",
@@ -236,7 +236,7 @@ Read a file. A text file comes with line numbers: up to 2000 lines or 20000 char
 }
 ```
 
-### write_file (379 tokens)
+### write_file (366 tokens)
 
 ```
 Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file use edit_file; write a long document in parts with append_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox with no network: it loads the files of its site by relative path (CSS, JavaScript modules, images), not CDN scripts, web fonts or other addresses. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site (a JSON object of strings you can read and edit); sessionStorage lasts while it is shown; IndexedDB and cookies are not available. The result gives the first syntax error in a .js, .mjs or .json file or an .html page's inline scripts. Afterwards tell the user briefly what the file holds instead of repeating it.
@@ -248,7 +248,7 @@ Write a text file: a new file, or the whole new text of one there is. Use it for
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path, with an extension (relative to the working folder, e.g. \"report.md\" or \"css/style.css\", or /skills/<name>/…)."
+      "description": "The file's path, with an extension: /user/<folder>/<path> or /skills/<name>/…."
     },
     "content": {
       "type": "string",
@@ -262,7 +262,7 @@ Write a text file: a new file, or the whole new text of one there is. Use it for
 }
 ```
 
-### edit_file (267 tokens)
+### edit_file (243 tokens)
 
 ```
 Replace text in a file. old_string must be copied exactly from the current text (same spaces, indentation and line breaks, without line numbers or the <file> tag) and occur once, so include surrounding lines if needed; or set replace_all to change every occurrence. Read the file first unless you have seen its current text. The result shows the changed lines in context: check them there instead of reading the file again. To rewrite a whole file, use write_file.
@@ -274,7 +274,7 @@ Replace text in a file. old_string must be copied exactly from the current text 
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path: relative to the working folder (e.g. \"js/app.js\"), or from the top (/user/…, /skills/…, /attachments/…)."
+      "description": "The file's path: /skills/<name>/…."
     },
     "old_string": {
       "type": "string",
@@ -297,7 +297,7 @@ Replace text in a file. old_string must be copied exactly from the current text 
 }
 ```
 
-### append_file (144 tokens)
+### append_file (120 tokens)
 
 ```
 Add text to the end of a file, to write a long document in several calls. The text is added exactly as given, so start it with a newline when it begins a new line. To change text already in the file, use edit_file.
@@ -309,7 +309,7 @@ Add text to the end of a file, to write a long document in several calls. The te
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path: relative to the working folder (e.g. \"js/app.js\"), or from the top (/user/…, /skills/…, /attachments/…)."
+      "description": "The file's path: /skills/<name>/…."
     },
     "content": {
       "type": "string",
@@ -358,10 +358,10 @@ Load these tools before using them; each can then be called from your next step 
 
 Not sent until the model loads them with load_tools (or calls one); then sent with every request after that.
 
-### move_file (234 tokens)
+### move_file (180 tokens)
 
 ```
-Rename a file, or move it into another folder, within the working folder or within one skill; with copy: true, copy it instead, also between the working folder and a skill. It also moves a file of /attachments/ made in this conversation (an image generate_image made, say) into the working folder, and copies any file of /attachments/ there. A file that is not text keeps its type, so its extension stays. Pages that refer to what moved by its old path need editing too.
+Rename a file, or move it into another folder, within the working folder or within one skill; with copy: true, copy it instead, also between the working folder and a skill, or from /attachments/ into the working folder. A file that is not text keeps its type, so its extension stays. Pages that refer to what moved by its old path need editing too.
 ```
 
 ```json
@@ -370,7 +370,7 @@ Rename a file, or move it into another folder, within the working folder or with
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path: relative to the working folder (e.g. \"js/app.js\"), or from the top (/user/…, /skills/…, /attachments/…)."
+      "description": "The file's path: /skills/<name>/…."
     },
     "to": {
       "type": "string",
@@ -388,7 +388,7 @@ Rename a file, or move it into another folder, within the working folder or with
 }
 ```
 
-### delete_file (113 tokens)
+### delete_file (89 tokens)
 
 ```
 Delete a file of any type. It cannot be undone and the user is asked every time, so delete only what is no longer needed (a leftover, or a file the user asked to remove).
@@ -400,7 +400,7 @@ Delete a file of any type. It cannot be undone and the user is asked every time,
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path: relative to the working folder (e.g. \"js/app.js\"), or from the top (/user/…, /skills/…, /attachments/…)."
+      "description": "The file's path: /skills/<name>/…."
     }
   },
   "required": [

@@ -30,8 +30,8 @@ function messageFiles(history: readonly MessageRecord[]): { id: string; name: st
 /**
  * The conversation's files outside its working folder (as it is now), by their names under /attachments/: those its
  * messages attached (wherever they are), and those made in it that lie in no other chat's working folder (theirs
- * now), which a move may take into the working folder. Every file the messages show is named, also one in the working
- * folder or gone, so a name stays the same as files come and go. `also`: files that joined since (made in this answer)
+ * now). Every file the messages show is named, also one in the working folder or gone, so a name stays the same as
+ * files come and go. `also`: files that joined since (made in this answer)
  */
 export function attachmentsOf(convId: string, history: readonly MessageRecord[], also: string[] = []): OutsideFile[] {
   const dir = conversations.value.find((c) => c.id === convId)?.workDir ?? '';
@@ -41,14 +41,13 @@ export function attachmentsOf(convId: string, history: readonly MessageRecord[],
   return listed.flatMap((x, i) => {
     const file = catalogFile(x.id);
     if (!file || (dir && isInside(file.path, dir))) return [];
-    const theirs = conversations.value.some((c) => c.id !== convId && !!c.workDir && isInside(file.path, c.workDir));
-    if (theirs && !x.attached) return [];
-    return [{ file, name: names[i], movable: !theirs && file.conversationId === convId }];
+    if (!x.attached && conversations.value.some((c) => c.id !== convId && !!c.workDir && isInside(file.path, c.workDir))) return [];
+    return [{ file, name: names[i] }];
   });
 }
 
 /** The conversation's files outside its working folder as lib/model-path.ts takes them */
-export const attachmentNamesOf = (outside: OutsideFile[]): AttachmentName[] => outside.map((a) => ({ id: a.file.id, name: a.name, movable: a.movable }));
+export const attachmentNamesOf = (outside: OutsideFile[]): AttachmentName[] => outside.map((a) => ({ id: a.file.id, name: a.name }));
 
 /**
  * A file's path as the conversation's model sees it: /user/… in its working folder, /attachments/… among its other

@@ -11,8 +11,8 @@ const skills = [
   { name: 'skill-creator', builtin: true }
 ];
 const attachments = [
-  { id: 'p1', name: 'photo.png', movable: true },
-  { id: 'p2', name: 'photo (2).png', movable: false }
+  { id: 'p1', name: 'photo.png' },
+  { id: 'p2', name: 'photo (2).png' }
 ];
 const at = (workDir: string) => ({ workDir, skills, attachments });
 const ctx = at('todo-app/');
@@ -168,11 +168,11 @@ describe('the conversation\'s files outside its working folder', () => {
     expect(attachmentNames(['a.png', 'a.png', 'b.md']).slice(0, 2)).toEqual(attachmentNames(['a.png', 'a.png']));
   });
 
-  it('are read, copied, and moved when made here, by their names in /attachments/; never written or deleted', () => {
+  it('are read and copied by their names in /attachments/; never written, deleted or moved', () => {
     for (const dir of ['todo-app/', '']) expect(resolveModelPath('/attachments/Photo.png', at(dir), 'read')).toEqual({ store: 'attachment', id: 'p1' });
     expect(resolveModelPath('/attachments/photo (2).png', ctx, 'read')).toEqual({ store: 'attachment', id: 'p2' });
-    expect(resolveModelPath('/attachments/photo.png', ctx, 'move')).toEqual({ store: 'attachment', id: 'p1' });
-    expect(refusal(() => resolveModelPath('/attachments/photo (2).png', ctx, 'move'))).toMatch(/attached from elsewhere, so it can't be moved: copy it/);
+    for (const name of ['photo.png', 'photo (2).png'])
+      expect(refusal(() => resolveModelPath(`/attachments/${name}`, ctx, 'move'))).toMatch(/is read-only, so it can't be moved: copy it into the working folder with move_file and copy: true/);
     expect(refusal(() => resolveModelPath('/attachments/photo.png', ctx, 'write'))).toMatch(/read-only: to change it, copy it into the working folder/);
     expect(refusal(() => resolveModelPath('/attachments/photo.png', ctx, 'delete'))).toMatch(/read-only/);
     expect(refusal(() => resolveModelPath('/attachments/x.png', ctx, 'read'))).toBe('There is no "/attachments/x.png": list_files with the pattern "/attachments/*" lists this conversation\'s files outside its working folder.');

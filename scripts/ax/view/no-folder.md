@@ -6,10 +6,10 @@ Written by `src/model-view.test.ts` from the code; `npm run ax:view` writes it a
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (6) | 1441 |
+| Tool definitions (6) | 1428 |
 | System prompt | 278 |
 | Messages (text) | 3 |
-| Total | 1722 |
+| Total | 1709 |
 
 ## System prompt
 
@@ -139,7 +139,7 @@ List the files whose path matches a glob, with their types and sizes. "**" match
 }
 ```
 
-### write_file (379 tokens)
+### write_file (366 tokens)
 
 ```
 Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file use edit_file; write a long document in parts with append_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox with no network: it loads the files of its site by relative path (CSS, JavaScript modules, images), not CDN scripts, web fonts or other addresses. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site (a JSON object of strings you can read and edit); sessionStorage lasts while it is shown; IndexedDB and cookies are not available. The result gives the first syntax error in a .js, .mjs or .json file or an .html page's inline scripts. Afterwards tell the user briefly what the file holds instead of repeating it.
@@ -151,7 +151,7 @@ Write a text file: a new file, or the whole new text of one there is. Use it for
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path, with an extension (relative to the working folder, e.g. \"report.md\" or \"css/style.css\", or /skills/<name>/…)."
+      "description": "The file's path, with an extension: /user/<folder>/<path> or /skills/<name>/…."
     },
     "content": {
       "type": "string",

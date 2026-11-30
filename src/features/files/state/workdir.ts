@@ -256,13 +256,12 @@ function fileTools(conv: Conversation, history: MessageRecord[], sees: boolean, 
         return Object.fromEntries(picked.map((f) => [userPath(f.path), texts.get(f.id) ?? '']));
       },
       search: searchTexts,
-      move(id, to, makes) {
-        return inWorkDir(conv.id, to, makes ?? '', async (dir, space) => {
+      move(id, to) {
+        return inWorkDir(conv.id, to, '', async (dir, space) => {
           const full = dir + to;
           // Read inside the queue: an edit or a move waiting before this one is kept
           const f = catalogFile(id);
-          const here = f && ((!!workDirOf(conv.id) && isInside(f.path, workDirOf(conv.id))) || attachments().some((a) => a.movable && a.file.id === id));
-          if (!f || !here) throw new TranslatedError(() => t('tool.moveNotHere', { name: f?.path ?? id }));
+          if (!f || !isInside(f.path, dir)) throw new TranslatedError(() => t('tool.moveNotHere', { name: f?.path ?? id }));
           if (!pathFree(full, space, id)) throw new TranslatedError(() => t('tool.moveTaken', { name: userPath(full) }));
           // A text file takes the type its new name says; any other keeps its own
           return fdb.putFile({ ...f, path: full, ...(f.kind === 'text' ? { mime: textMimeFromName(full) } : {}) });

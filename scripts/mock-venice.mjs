@@ -878,17 +878,17 @@ const server = http.createServer(async (req, res) => {
       const ans = `窓辺の猫の絵を描きました。\n\n${String(lastMsg.content ?? '')}`;
       return finishText(ans, { prompt_tokens: 200, completion_tokens: ans.length });
     }
-    // "絵をページに入れて" after "絵を描いて" in a chat without a working folder: move_file brings the image in from the
+    // "絵をページに入れて" after "絵を描いて" in a chat without a working folder: move_file copies the image in from the
     // /attachments/ path generate_image gave (to /user/cat-page/…, which makes the folder), then write_file makes the
     // page that shows it
     const madeImage = [...msgs].reverse().map((m) => m.role === 'tool' && /Saved as "(\/attachments\/[^"]*\.(\w+))"/.exec(String(m.content ?? ''))).find(Boolean);
     if (offered('move_file') && lastMsg?.role === 'user' && userText.includes('絵をページに入れて') && madeImage) {
       await send({ content: '絵を作業フォルダに入れて、ページを作ります。' });
-      return finishTools('move_file', { path: madeImage[1], to: `/user/cat-page/assets/cat.${madeImage[2]}` });
+      return finishTools('move_file', { path: madeImage[1], to: `/user/cat-page/assets/cat.${madeImage[2]}`, copy: true });
     }
     if (lastMsg?.role === 'tool' && lastCallName === 'move_file' && userText.includes('絵をページに入れて')) {
       // The path in the result, relative to the page
-      const to = (/as "([^"]+)"/.exec(String(lastMsg.content ?? ''))?.[1] ?? 'assets/cat.png').replace(/^\/user\/[^/]+\//, '');
+      const to = (/ to "([^"]+)"/.exec(String(lastMsg.content ?? ''))?.[1] ?? 'assets/cat.png').replace(/^\/user\/[^/]+\//, '');
       return finishTools('write_file', { path: 'index.html', content: `<!doctype html>\n<html><body>\n<h1>Cat</h1>\n<img src="${to}" alt="A cat">\n</body></html>\n` });
     }
     // File tools: "レポートにまとめて" creates a Markdown file, "追記して" appends to the file listed in the

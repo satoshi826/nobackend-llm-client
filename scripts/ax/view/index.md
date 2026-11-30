@@ -4,8 +4,8 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 
 | Scene | Tools | System prompt | Messages | Total |
 | --- | --- | --- | --- | --- |
-| [no-folder](no-folder.md) | 1441 | 278 | 3 | 1722 |
-| [working-folder](working-folder.md) | 3033 | 347 | 3 | 3383 |
-| [skill-loaded](skill-loaded.md) | 2450 | 298 | 140 | 2888 |
-| [attachment](attachment.md) | 3032 | 312 | 19 | 3363 |
-| [all-tools](all-tools.md) | 3301 | 347 | 3 | 3651 |
+| [no-folder](no-folder.md) | 1428 | 278 | 3 | 1709 |
+| [working-folder](working-folder.md) | 3028 | 347 | 3 | 3378 |
+| [skill-loaded](skill-loaded.md) | 2366 | 298 | 140 | 2804 |
+| [attachment](attachment.md) | 3044 | 312 | 19 | 3375 |
+| [all-tools](all-tools.md) | 3296 | 347 | 3 | 3646 |

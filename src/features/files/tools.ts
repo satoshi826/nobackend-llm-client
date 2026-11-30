@@ -80,8 +80,6 @@ export interface FolderEntry {
 export interface OutsideFile {
   file: FileEntry;
   name: string;
-  /** Made in the conversation: move_file may move it into the working folder (else only copy it) */
-  movable: boolean;
 }
 
 /** A line search_files found */
@@ -130,11 +128,8 @@ export interface FileToolDeps {
   texts(pick: (path: string) => boolean): Promise<Record<string, string>>;
   /** Lines of these texts (by path) that match a regular expression, run where a pattern that never ends can't hang the app */
   search(pattern: string, ignoreCase: boolean, files: Record<string, string>): Promise<Match[]>;
-  /**
-   * Give a file of the working folder, or a movable one outside it, a path in the working folder (made when there is
-   * none: named `makes`); throws when that path is taken
-   */
-  move(id: string, to: string, makes?: string): Promise<FileEntry>;
+  /** Give a file of the working folder another path in it; throws when that path is taken */
+  move(id: string, to: string): Promise<FileEntry>;
   /** Delete a file in the working folder */
   remove(id: string): Promise<void>;
   /** Open a page of the working folder out of sight and read back what happened on it (nothing it stores is kept) */
@@ -232,8 +227,6 @@ function noFileMatches(all: Listed[], glob: string): string {
   return `No files match ${JSON.stringify(glob)} (there ${all.length === 1 ? 'is 1 file' : `are ${all.length} files`} where it looks${hint}).`;
 }
 
-const PATH = { type: 'string', description: 'The file\'s path: relative to the working folder (e.g. "js/app.js"), or from the top (/user/…, /skills/…, /attachments/…).' };
-
 /**
  * What a page the user shows may call in a build with the experimental page API (VITE_EXPERIMENTAL_PAGE_API), for
  * the model writing it; web: with a relay, its fetch reaches https addresses
@@ -244,7 +237,7 @@ const pageApiNote = (web: boolean) =>
 /**
  * The file tools. Without a working folder or a loaded skill only list_files (of the top), write_file (whose first
  * file makes the folder, at the path the model gives), fetch_file, and read_file and move_file when the conversation
- * has files outside it (move_file can bring one in, making the folder): the others have nothing to work on until
+ * has files outside it (move_file can copy one in, making the folder): the others have nothing to work on until
  * then; preview_page only with the folder.
  * skillLoaded: a skill is loaded in the conversation, so its folder is something to work on. sees: the conversation's
  * model sees images (preview_page offers a screenshot). pageApi: the build gives shown pages the experimental page
@@ -254,7 +247,7 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
   const hasFolder = !!deps.workDir();
   const reaches = hasFolder || skillLoaded;
   const hasOutside = deps.attachments().length > 0;
-  const ctx = () => ({ workDir: deps.workDir(), skills: deps.skills.list(), attachments: deps.attachments().map((a) => ({ id: a.file.id, name: a.name, movable: a.movable })) });
+  const ctx = () => ({ workDir: deps.workDir(), skills: deps.skills.list(), attachments: deps.attachments().map((a) => ({ id: a.file.id, name: a.name })) });
   const where = <U extends PathUse>(raw: string, use: U) => resolveModelPath(raw, ctx(), use);
   /** A path of the working folder as the model sees it */
   const workPath = (path: string) => userPath(deps.workDir() + path);
@@ -265,6 +258,10 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
   };
   /** How a result names a file of the Files tab */
   const shown = (f: FileEntry) => JSON.stringify(pathOf(f));
+  /** The places a path may name, as a path parameter says them: the working folder, the skills, the other files */
+  const places = (dir: string) => [...(dir ? [`${userPath(dir)}…`] : []), '/skills/<name>/…', ...(hasOutside ? ['/attachments/<name>'] : [])];
+  const either = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}` : xs[0]);
+  const PATH = { type: 'string', description: `The file's path: ${hasFolder ? 'relative to the working folder (e.g. "js/app.js"), or ' : ''}${either(places(deps.workDir()))}.` };
 
   /**
    * A relative path the model gave with the working folder's own name in front ("game/index.html" in "game/"), which
@@ -356,8 +353,9 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
     store === 'work' ? 'The working folder is empty.' : store === 'skills' ? 'There are no skills.' : 'This conversation has no files outside its working folder.';
 
   /**
-   * The top's folders, as `ls /` lists them: the working folder (none yet: how the first file makes it), /skills, and
-   * /attachments when the conversation has files outside the working folder
+   * The top's folders, as `ls /` lists them, each with what it holds and, where it is not plain, how it may be
+   * changed: the working folder (none yet: how the first file makes it), /skills, and /attachments when the
+   * conversation has files outside the working folder
    */
   async function topList(): Promise<string> {
     const dir = deps.workDir();
@@ -365,8 +363,8 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
     const outside = deps.attachments().length;
     const lines = [
       ...(dir ? [`${userPath(dir)} (${count((await deps.list()).length, 'file')})`] : []),
-      `/skills/ (${count(deps.skills.list().length, 'skill')})`,
-      ...(outside ? [`/attachments/ (${count(outside, 'file')}: this conversation's files outside the working folder, read-only)`] : [])
+      `/skills/ (${count(deps.skills.list().length, 'skill')}, writing asks the user)`,
+      ...(outside ? [`/attachments/ (${count(outside, 'file')}, read-only)`] : [])
     ];
     const next = dir
       ? `List what one holds with a glob in it, e.g. "${userPath(dir)}**" or "/skills/*/SKILL.md".`
@@ -396,7 +394,7 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
       const re = new RegExp(globSource(glob), 'i');
       const found = all.filter((e) => re.test(e.path)).sort((a, b) => a.path.localeCompare(b.path));
       if (!found.length) return { content: noFileMatches(all, glob) };
-      const lines = found.slice(0, MAX_LISTED).map((e) => `${e.path} (${e.mime}, ${e.bytes} bytes${e.builtin ? ', built-in: read-only' : ''})`);
+      const lines = found.slice(0, MAX_LISTED).map((e) => `${e.path} (${e.mime}, ${e.bytes} bytes${e.builtin ? ', read-only' : ''})`);
       const more = found.length > MAX_LISTED ? `\n[${found.length - MAX_LISTED} more; narrow the pattern]` : '';
       return { content: lines.join('\n') + more };
     }
@@ -519,7 +517,10 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
     parameters: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'The file\'s path, with an extension (relative to the working folder, e.g. "report.md" or "css/style.css", or /skills/<name>/…).' },
+        path: {
+          type: 'string',
+          description: `The file's path, with an extension: ${hasFolder ? 'relative to the working folder (e.g. "report.md" or "css/style.css"), or ' : ''}${either([hasFolder ? `${userPath(deps.workDir())}…` : '/user/<folder>/<path>', '/skills/<name>/…'])}.`
+        },
         content: { type: 'string', description: 'The text of the file, or its first part when you continue with append_file.' }
       },
       required: ['path', 'content']
@@ -685,12 +686,11 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
   };
 
   /**
-   * What move_file moves or copies and where, else why it cannot: the file (inFolder: false for one brought into the
-   * working folder from /attachments/), whether it is text, its new path in the destination's store (to; rest: the
-   * path taken without the folder's name in front) and as the model sees it (shown), and whether a copy replaces a
-   * file there
+   * What move_file moves or copies and where, else why it cannot: the file, whether it is text, its new path in the
+   * destination's store (to; rest: the path taken without the folder's name in front) and as the model sees it
+   * (shown), and whether a copy replaces a file there
    */
-  async function moving(i: { path: string; to: string; copy: boolean }): Promise<{ src: Found; inFolder: boolean; text: boolean; dest: PathFor<'write'>; to: string; rest?: string; shown: string; replaces: boolean }> {
+  async function moving(i: { path: string; to: string; copy: boolean }): Promise<{ src: Found; text: boolean; dest: PathFor<'write'>; to: string; rest?: string; shown: string; replaces: boolean }> {
     const src = await find(i.path, i.copy ? 'read' : 'move');
     const dest = where(i.to, 'write');
     const sameSkill = src.store === 'skill' && dest.store === 'skill' && src.skill === dest.skill;
@@ -701,7 +701,7 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
       const there = deps.skills.files(dest.skill).find((f) => pathKey(f.path) === pathKey(dest.inner));
       if (there && !i.copy) throw new TranslatedError(() => t('tool.moveTaken', { name: shown }));
       if (there && isTextMime(there.mime) !== text) throw new TranslatedError(() => t('tool.otherKind', { name: shown, mime: there.mime }));
-      return { src, inFolder: true, text, dest, to: dest.inner, shown, replaces: !!there };
+      return { src, text, dest, to: dest.inner, shown, replaces: !!there };
     }
     // A path given without an extension keeps the file's type; one that is not text keeps its type whatever is given
     const ext = extOf(src.file.path) || (text ? 'md' : extOfMime(src.file.mime));
@@ -709,16 +709,16 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
     const rest = isAbsolute(i.to) ? undefined : await withoutFolderName(asked);
     const to = rest ?? asked;
     if (!text && extOf(to) !== ext && extOf(to) !== extOfMime(src.file.mime)) throw new TranslatedError(() => t('tool.keepsType', { name: to, ext }));
-    return { src, inFolder: src.store === 'skill' || !!deps.pathOf(src.file), text, dest, to, rest, shown: userPath((deps.workDir() || dest.makes) + to), replaces: i.copy && !!(await deps.at(to)) };
+    return { src, text, dest, to, rest, shown: userPath((deps.workDir() || dest.makes) + to), replaces: i.copy && !!(await deps.at(to)) };
   }
 
   const move: Tool<{ path: string; to: string; copy: boolean }> = {
     name: MOVE_FILE,
     label: t('tool.move'),
-    deferred: reaches ? 'Rename, move or copy a file, also one of /attachments/ into the working folder.' : 'Move or copy a file of /attachments/ (an image made in this chat, say) into the working folder.',
+    deferred: reaches ? 'Rename, move or copy a file, also one of /attachments/ into the working folder.' : 'Copy a file of /attachments/ (an image made in this chat, say) into the working folder.',
     description: reaches
-      ? 'Rename a file, or move it into another folder, within the working folder or within one skill; with copy: true, copy it instead, also between the working folder and a skill. It also moves a file of /attachments/ made in this conversation (an image generate_image made, say) into the working folder, and copies any file of /attachments/ there. A file that is not text keeps its type, so its extension stays. Pages that refer to what moved by its old path need editing too.'
-      : 'Move a file of /attachments/ made in this conversation (an image generate_image made, say) into the working folder, so pages there can load it, or copy it there with copy: true (any file of /attachments/). This first move makes the folder. A file that is not text keeps its type, so its extension stays.',
+      ? 'Rename a file, or move it into another folder, within the working folder or within one skill; with copy: true, copy it instead, also between the working folder and a skill, or from /attachments/ into the working folder. A file that is not text keeps its type, so its extension stays. Pages that refer to what moved by its old path need editing too.'
+      : 'Copy a file of /attachments/ (an image generate_image made, say) into the working folder with copy: true, so pages there can load it. This first copy makes the folder. A file that is not text keeps its type, so its extension stays.',
     parameters: {
       type: 'object',
       properties: {
@@ -748,7 +748,7 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
       return { kind: i.copy ? 'copy' : 'move', from: mv.src.path, to: mv.shown, bytes: mv.src.file.bytes, replaces: mv.replaces, ...(mv.text ? { text: () => textOf(mv.src) } : {}) };
     },
     async execute(i) {
-      const { src, dest, text, to, rest, shown: shownTo, inFolder } = await moving(i);
+      const { src, dest, text, to, rest, shown: shownTo } = await moving(i);
       const data = async () =>
         src.store === 'work' ? (text ? deps.text(src.file) : deps.bytes(src.file)) : ((await deps.skills.read(src.skill, src.file.path)) ?? '');
       if (dest.store === 'skill') {
@@ -768,11 +768,8 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
         return { content: `Copied ${JSON.stringify(src.path)} to ${shown(u)}.${taken}`, details: details(u) };
       }
       const f = src.file;
-      const u = await deps.move(f.id, to, dest.makes);
-      const moved = inFolder
-        ? `Moved ${JSON.stringify(src.path)} to ${shown(u)}.${f.kind === 'text' ? '' : ' Pages that load it by its old path need editing.'}`
-        : `Moved ${JSON.stringify(src.path)} into the working folder as ${shown(u)}: pages there can load it by that path.`;
-      return { content: moved + taken, details: details(u) };
+      const u = await deps.move(f.id, to);
+      return { content: `Moved ${JSON.stringify(src.path)} to ${shown(u)}.${f.kind === 'text' ? '' : ' Pages that load it by its old path need editing.'}${taken}`, details: details(u) };
     }
   };
 

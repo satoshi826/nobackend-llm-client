@@ -130,7 +130,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
    */
   const scriptPath = (raw: string) => {
     const outside = deps.attachments();
-    const w = resolveModelPath(raw, { workDir: deps.workDir(), skills: deps.skills.list(), attachments: outside.map((a) => ({ id: a.file.id, name: a.name, movable: a.movable })) }, 'read');
+    const w = resolveModelPath(raw, { workDir: deps.workDir(), skills: deps.skills.list(), attachments: outside.map((a) => ({ id: a.file.id, name: a.name })) }, 'read');
     const a = w.store === 'attachment' ? outside.find((x) => x.file.id === w.id)! : undefined;
     const path = w.store === 'work' ? userPath(deps.workDir() + w.inner) : w.store === 'skill' ? skillPath(w.skill, w.inner) : attachmentPath(a!.name);
     if (!isScript(path)) throw new TranslatedError(() => t('script.notJs', { path }));

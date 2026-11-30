@@ -84,7 +84,7 @@ export const t = defineMessages(
     'tool.notFound': 'ファイルが見つかりません。',
     'tool.readOnly': '「{name}」は作業フォルダの外にあるため、読むことしかできません。変えた内容は作業フォルダに新しいファイルとして作ってください。',
     'tool.pathTaken': '「{name}」は使えません（作業フォルダの中のフォルダや、テキストではないファイルと同じ名前です）。別の名前にしてください。',
-    'tool.moveNotHere': '「{name}」は移動できません。作業フォルダにも、作業フォルダの外にあるこの会話のファイルにも、もうありません。',
+    'tool.moveNotHere': '「{name}」は移動できません。作業フォルダにもうありません。',
     'tool.keepsType': 'テキストではないファイルは種類が変わらないため、「{name}」にはできません。拡張子は .{ext} にしてください。',
 
     // reading files from the device
@@ -335,7 +335,7 @@ export const t = defineMessages(
       'tool.notFound': 'File not found.',
       'tool.readOnly': '"{name}" is outside the working folder, so it can only be read. Write the changed text as a new file in the working folder.',
       'tool.pathTaken': "\"{name}\" can't be used (a folder, or a file that is not text, in the working folder has that name). Choose another name.",
-      'tool.moveNotHere': '"{name}" can\'t be moved: it is no longer in the working folder or among this conversation\'s files outside it.',
+      'tool.moveNotHere': '"{name}" can\'t be moved: it is no longer in the working folder.',
       'tool.keepsType': "A file that is not text keeps its type, so it can't become \"{name}\". Use the extension .{ext}.",
 
       'import.truncated': '"{name}" is too long, so only the first {n} characters were imported.',
@@ -577,7 +577,7 @@ export const t = defineMessages(
       'tool.notFound': '找不到文件。',
       'tool.readOnly': '“{name}”位于工作文件夹之外，只能读取。请把修改后的内容作为新文件写入工作文件夹。',
       'tool.pathTaken': '无法使用“{name}”（与工作文件夹中的文件夹或非文本文件同名）。请换一个名称。',
-      'tool.moveNotHere': '无法移动“{name}”：它已不在工作文件夹中，也不在此对话于工作文件夹之外的文件中。',
+      'tool.moveNotHere': '无法移动“{name}”：它已不在工作文件夹中。',
       'tool.keepsType': '非文本文件的类型不会改变，因此不能改为“{name}”。请使用扩展名 .{ext}。',
 
       'import.truncated': '“{name}”过长，仅导入了前 {n} 个字符。',

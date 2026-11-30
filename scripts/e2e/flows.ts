@@ -268,7 +268,7 @@ const backup: Flow = {
 
 const files: Flow = {
   name: 'files',
-  label: 'a model writes an HTML page and its script with a tool → open the page from the Files tab → it is shown in standards mode, and the script it loads by a relative path runs, logs, and keeps its count in localStorage.json for the next showing → a script with a syntax error is told, and its fix shows the changed line → an image is saved at the path the model gives → one made in a chat without a working folder is moved in by its id, making the folder, and the page next to it shows it → a page the model tries with preview_page runs its animation frames → stopped while a call waits for approval, the chat goes on → a page that loads modules through an import map runs with no error',
+  label: 'a model writes an HTML page and its script with a tool → open the page from the Files tab → it is shown in standards mode, and the script it loads by a relative path runs, logs, and keeps its count in localStorage.json for the next showing → a script with a syntax error is told, and its fix shows the changed line → an image is saved at the path the model gives → one made in a chat without a working folder is copied in by its /attachments/ path, making the folder, and the page next to it shows it → a page the model tries with preview_page runs its animation frames → stopped while a call waits for approval, the chat goes on → a page that loads modules through an import map runs with no error',
   async run({ page, url, a11y }) {
     await page.goto(url);
     await addVenice(page);
@@ -312,7 +312,7 @@ const files: Flow = {
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await page.getByText(/Saved in the working folder as "\/user\/counter-page\/assets\/cat\.(png|webp|jpg)"/).waitFor();
     await settled(page);
-    // In a chat with no working folder the image goes to /attachments/; move_file brings it in from there later,
+    // In a chat with no working folder the image goes to /attachments/; move_file copies it in from there later,
     // making the folder, and the page written next to it shows it
     await page.getByRole('button', { name: 'New chat' }).click();
     await send(page, '絵を描いて');
@@ -328,7 +328,7 @@ const files: Flow = {
     await page.getByRole('main').getByText('index.html').dblclick();
     const shown = page.frameLocator('iframe[src*="/sandbox/"]').getByRole('img', { name: 'A cat' });
     await shown.waitFor();
-    await until('the moved image to load in the page', () => shown.evaluate((e: HTMLImageElement) => e.complete && e.naturalWidth > 0));
+    await until('the copied image to load in the page', () => shown.evaluate((e: HTMLImageElement) => e.complete && e.naturalWidth > 0));
     // A page tried with preview_page is drawn out of sight, so its requestAnimationFrame loop runs (a game's would
     // otherwise stand still): the mock's page counts its frames for a second
     await page.getByRole('tab', { name: 'Chats' }).click();
@@ -1600,7 +1600,7 @@ const approvalPlan: Flow = {
     const answered = () => page.locator('[data-message-id]').last();
     await call('list_files', { pattern: '/' });
     await answered().getByText(/\/user\/greeter-work\/ \(1 file\)/).first().waitFor();
-    await answered().getByText(/\/skills\/ \(\d+ skills\)/).first().waitFor();
+    await answered().getByText(/\/skills\/ \(\d+ skills, writing asks the user\)/).first().waitFor();
     await settled(page);
     // Code given inline reads the working folder's files with fs, where it starts
     await call('run_javascript', { code: "const fs = require('fs');\nconsole.log('lines:', fs.readFileSync('hello.js', 'utf8').split('\\n').length);" });

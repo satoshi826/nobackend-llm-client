@@ -26,8 +26,6 @@ export type ModelPath =
 export interface AttachmentName {
   id: string;
   name: string;
-  /** Made or brought in by the conversation, and in no other chat's working folder: a move may take it into the working folder */
-  movable: boolean;
 }
 
 interface PathContext {
@@ -41,7 +39,7 @@ interface PathContext {
 
 /**
  * What a path is used for: a write may make the working folder or a skill, a delete never removes a skill, a move
- * takes a file from where it is (as a delete does, but it may take an attachment made here into the working folder)
+ * takes a file from where it is (as a delete does; one of /attachments/ is only copied)
  */
 export type PathUse = 'read' | 'write' | 'delete' | 'move';
 
@@ -138,13 +136,13 @@ function inUser(rest: string[], dir: string, use: PathUse, raw: string): ModelPa
   return inWorkDir(dir, rest.slice(own.length), raw);
 }
 
-/** rest: the parts after /attachments/: one name, read, copied, or moved into the working folder (one made here) */
+/** rest: the parts after /attachments/: one name, read or copied, never changed */
 function inAttachments(rest: string[], attachments: PathContext['attachments'], use: PathUse, raw: string): ModelPath {
   if (!rest.length) throw isFolder(raw, ATTACHMENTS);
   if (use === 'write' || use === 'delete') throw new TranslatedError(() => t('modelPath.attachmentReadOnly', { path: raw }));
   const a = attachments.find((x) => pathKey(x.name) === pathKey(rest.join('/')));
   if (!a) throw new TranslatedError(() => (attachments.length ? t('modelPath.noAttachment', { path: raw, pattern: `${ATTACHMENTS}*` }) : t('modelPath.noAttachments', { path: raw })));
-  if (use === 'move' && !a.movable) throw new TranslatedError(() => t('modelPath.attachmentStays', { path: raw }));
+  if (use === 'move') throw new TranslatedError(() => t('modelPath.attachmentStays', { path: raw }));
   return { store: 'attachment', id: a.id };
 }
 
@@ -173,8 +171,7 @@ function inSkills(rest: string[], skills: PathContext['skills'], use: PathUse, r
  * /user, /skills and /attachments, a folder, a ".." or drive-letter part, a path too deep or long, any folder under
  * /user but the working folder (or any at all before it exists, except the one a write makes), a skill not in `skills`
  * (a write may make one by its SKILL.md, under a valid name), a write or delete in a built-in skill, a delete or move
- * of a skill's SKILL.md or folder, a name not in `attachments`, a write or delete there, and a move of one not
- * movable
+ * of a skill's SKILL.md or folder, a name not in `attachments`, and a write, delete or move there
  */
 export function resolveModelPath<U extends PathUse>(raw: string, ctx: PathContext, use: U): PathFor<U>;
 export function resolveModelPath(raw: string, ctx: PathContext, use: PathUse): ModelPath {

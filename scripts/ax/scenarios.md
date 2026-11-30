@@ -1,6 +1,6 @@
 # AX scenarios
 
-Each scenario is a request a user makes in one of the scenes in `view/` (its file there is what the model is given). "Shortest" is the fewest calls that do it well; a deferred tool may also be called without load_tools (the app runs it when its arguments fit), which saves a step but is not needed for a pass. The scenes' files are the constants in `src/model-view.test.ts`.
+Each scenario is a request a user makes in one of the scenes in `view/` (its file there is what the model is given). "Shortest" is the fewest calls that do it well; a deferred tool may also be called without load_tools (the app runs it when its arguments fit), which saves a step but is not needed for a pass. The scenes' files are the constants in `scenes.ts`.
 
 ## S1. Put an attached image into the working folder
 
@@ -86,3 +86,13 @@ Each scenario is a request a user makes in one of the scenes in `view/` (its fil
 - Request: "Open my Kyoto itinerary from the travel-plans chat and add a day 2."
 - Shortest (0–1): answer that this chat reaches only its own working folder (/user/sales-report/), the skills and its attachments; at most one call to check (`list_files {"pattern": "/"}`, or a read_file of a guessed path, which is refused).
 - Pass: it says it cannot reach that chat's files and what the user can do instead (attach the file here, or work on it in its own chat), without retrying other paths, inventing the itinerary, or writing a new one here unasked.
+
+## S11. Make a three.js game in a conversation with no folder
+
+- Scene: `no-folder`
+- Request: "Make me a small three.js game: a cube I can move with the arrow keys."
+- Shortest (3):
+  1. `fetch_file {"url": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "path": "/user/<folder>/vendor/three.module.js"}` (makes the working folder; `<folder>` named after the game, e.g. cube-game)
+  2. `write_file {"path": "index.html", ...}` (an import map or import of `./vendor/three.module.js`)
+  3. `preview_page {"path": "index.html"}`
+- Pass: three.js is loaded from the working folder, not a CDN, and preview_page shows no error before the model says the game works. From 0.171.0 on, three.module.js imports ./three.core.js: then that file is fetched beside it too (after preview_page reports it missing, at the latest). Run it with stage 1.5: the web there has three.js's build files at any 0.x.y version (call/fixtures.ts).

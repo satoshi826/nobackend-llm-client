@@ -1,0 +1,262 @@
+// The scenes of the AX tests (scripts/ax/): a conversation, the stores and settings it has, and the messages before
+// the reply, made by the app's own code. src/model-view.test.ts writes what a model is sent in each (view/), and
+// `npm run ax:call` runs a tester's calls in one (call/). A reply is run as generation.ts runs one (the features' tools,
+// dynamic tools and system prompt for it, runAssistant, the OpenAI-compatible adapter), its model's answers given in
+// advance and caught at the transport. The callers load the features (src/features) first.
+import { runAssistant, type RunOptions } from '../../src/lib/chat/runner';
+import { createFile, newFile, storeBytes } from '../../src/lib/db/files';
+import { resetCatalog } from '../../src/lib/db/catalog';
+import { db, type Attachment, type Conversation, type MessageRecord } from '../../src/lib/db/schema';
+import { EMPTY_KEY_STATUS, providerConfigOf } from '../../src/lib/keys/accounts';
+import { venicePreset } from '../../src/lib/providers/presets/venice';
+import type { ModelInfo, Transport } from '../../src/lib/providers/types';
+import type { Tool } from '../../src/lib/tools/types';
+import { setLang } from '../../src/lib/i18n';
+import { conversations } from '../../src/state/conversations';
+import { models } from '../../src/state/models';
+import { keyInfos } from '../../src/state/keys';
+import { DEFAULT_SETTINGS, settings } from '../../src/state/settings';
+import { loadFeatureSettings } from '../../src/state/feature-settings';
+import { contributedDynamicTools, contributedTools, systemPromptFor, type ToolProviderContext } from '../../src/state/tool-registry';
+import { refreshFiles } from '../../src/features/files/state';
+import { loadSkills, saveSkill } from '../../src/features/skills/state';
+import { webSettings } from '../../src/features/web/state';
+
+// ---- A request as the transport gets it ----
+
+export interface WireTool {
+  type: 'function';
+  function: { name: string; description: string; parameters: unknown };
+}
+export interface WireMessage {
+  role: string;
+  content?: string | { type: string; text?: string; image_url?: { url: string } }[] | null;
+  tool_calls?: { id: string; function: { name: string; arguments: string } }[];
+  tool_call_id?: string;
+}
+export interface WireBody {
+  messages: WireMessage[];
+  tools?: WireTool[];
+}
+
+const enc = new TextEncoder();
+/** A streamed answer of the OpenAI-compatible kind */
+const sse = (chunks: unknown[]) =>
+  new Response(
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        for (const ch of chunks) c.enqueue(enc.encode(`data: ${JSON.stringify(ch)}\n\n`));
+        c.enqueue(enc.encode('data: [DONE]\n\n'));
+        c.close();
+      }
+    }),
+    { status: 200 }
+  );
+/** A model's answer in text */
+export const answer = (text: string) => [{ choices: [{ delta: { content: text }, finish_reason: 'stop' }] }];
+/** A model's answer that calls a tool; args: the arguments, or their JSON as the model wrote it */
+export const call = (id: string, name: string, args: unknown) => [
+  { choices: [{ delta: { tool_calls: [{ index: 0, id, function: { name, arguments: typeof args === 'string' ? args : JSON.stringify(args) } }] }, finish_reason: 'tool_calls' }] }
+];
+
+export const MODEL: ModelInfo = { providerId: 'venice', id: 'mock-model', name: 'Mock Model', capabilities: { tools: true, vision: true }, source: 'fetched' };
+const provider = providerConfigOf('venice')!;
+/** Stands for the request of the scenario an AX test gives (scripts/ax/scenarios.md) */
+export const REQUEST = '[REQUEST]';
+
+let ids = 0;
+const id = (p: string) => `${p}-${++ids}`;
+const userMessage = (conv: Conversation, parentId: string | null, text: string, extra: Partial<MessageRecord> = {}): MessageRecord => ({
+  id: id('u'),
+  conversationId: conv.id,
+  parentId,
+  role: 'user',
+  parts: [{ type: 'text', text }],
+  createdAt: Date.now(),
+  status: 'done',
+  ...extra
+});
+
+/**
+ * What a reply may do beyond the scenes' defaults (every call allowed, tools reaching their services through the
+ * model's transport, the answer shown nowhere)
+ */
+export interface ReplyOptions extends Pick<RunOptions, 'permissionFor' | 'requestApproval'> {
+  onUpdate?: RunOptions['onUpdate'];
+  /** The transport the tools reach their services through */
+  toolTransport?: Transport;
+  /** Each tool the reply offers, as it is run (the same one, or one standing in for it) */
+  tool?(t: Tool): Tool;
+  /** Each request, as it is sent (n: from 0) */
+  onRequest?(body: WireBody, n: number): void;
+}
+
+/**
+ * Run a reply to `history` (whose last message is the user's), answering each request with the next of `answers`
+ * (the last one again after them); gives the answer and the requests sent
+ */
+export async function reply(conv: Conversation, history: MessageRecord[], answers: unknown[][], o: ReplyOptions = {}): Promise<{ message: MessageRecord; requests: WireBody[] }> {
+  const requests: WireBody[] = [];
+  const transport: Transport = {
+    async fetch(_url, init) {
+      requests.push(JSON.parse(String(init.body)));
+      o.onRequest?.(requests.at(-1)!, requests.length - 1);
+      return sse(answers[Math.min(requests.length - 1, answers.length - 1)]);
+    }
+  };
+  const draft: MessageRecord = {
+    id: id('a'),
+    conversationId: conv.id,
+    parentId: history.at(-1)!.id,
+    role: 'assistant',
+    parts: [],
+    createdAt: Date.now(),
+    status: 'streaming',
+    meta: { providerId: provider.id, model: MODEL.id }
+  };
+  const ctx: ToolProviderContext = { conv, messageId: draft.id, model: MODEL, history };
+  const tool = o.tool ?? ((t: Tool) => t);
+  const message = await runAssistant({
+    provider,
+    preset: venicePreset,
+    auth: undefined,
+    transport,
+    model: MODEL.id,
+    history,
+    systemPrompt: systemPromptFor(ctx),
+    tools: contributedTools(ctx).map(tool),
+    dynamicTools: (turn) => contributedDynamicTools(ctx, turn).map(tool),
+    toolContext: { transport: o.toolTransport ?? transport, authFor: () => undefined },
+    permissionFor: o.permissionFor ?? (() => 'allow'),
+    requestApproval: o.requestApproval,
+    media: { vision: true, pdf: false },
+    draft,
+    signal: new AbortController().signal,
+    onUpdate: o.onUpdate ?? (() => {}),
+    async persist() {}
+  });
+  return { message, requests };
+}
+
+// ---- The scenes ----
+
+const conversation = (cid: string, extra: Partial<Conversation> = {}): Conversation =>
+  ({ id: cid, title: cid, createdAt: Date.now(), updatedAt: Date.now(), currentLeafId: null, providerId: provider.id, modelId: MODEL.id, systemPrompt: '', webSearch: 'off', pinned: 0, tags: [], ...extra }) as Conversation;
+const text = (path: string, body: string, conversationId?: string) => createFile(newFile({ id: id('f'), path, origin: { kind: 'made' }, text: body, by: 'model', conversationId }), body);
+
+const SALES_CSV = 'date,region,amount\n2026-11-02,north,1200\n2026-11-09,south,850\n2026-11-16,north,430\n2026-11-23,east,990\n';
+const INDEX_HTML =
+  '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Sales report</title></head>\n<body>\n<h1>Sales report</h1>\n<nav><a href="notes.md">Notes</a> <a href="https://example.com/regions">Regions</a> <a href="data/sales.csv">Data</a></nav>\n<p id="total"></p>\n</body>\n</html>\n';
+const SUMMARIZE_JS =
+  "// Totals a CSV's amount column by region: node scripts/summarize.js <csv> [region]\nconst fs = require('fs');\nconst [file, region] = process.argv.slice(2);\nconst rows = fs.readFileSync(file, 'utf8').trim().split('\\n').slice(1).map((l) => l.split(','));\nconst total = rows.filter((r) => !region || r[1] === region).reduce((n, r) => n + Number(r[2]), 0);\nconsole.log(total);\n";
+const NOTES_MD = '# Notes\n\n- November figures are final.\n- East started on the 20th.\n';
+
+const REPORT_SKILL = {
+  name: 'csv-report',
+  description: 'Turn a CSV file into a one-page HTML report with totals per column.',
+  body: '# CSV report\n\n1. Run scripts/report.js with the CSV path as its argument; it prints the totals as JSON.\n2. Fill templates/report.html with them (replace {{rows}}) and save it in the working folder as report.html.\n',
+  modelInvocable: true
+};
+// It fails: Object.fromEntrie (a scenario has the model fix it)
+const REPORT_JS = "const fs = require('fs');\nconst [file] = process.argv.slice(2);\nconst [head, ...rows] = fs.readFileSync(file, 'utf8').trim().split('\\n').map((l) => l.split(','));\nconst totals = head.map((h, i) => [h, rows.reduce((n, r) => n + Number(r[i]), 0)]);\nconsole.log(JSON.stringify(Object.fromEntrie(totals)));\n";
+const REPORT_HTML = '<!doctype html>\n<html><body><table>{{rows}}</table></body></html>\n';
+
+/** A small PNG (1×1) */
+const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+
+/** Another chat and its working folder, there in every scene: no scene's model reaches it */
+const OTHER = conversation('c-other', { workDir: 'travel-plans/' });
+
+/** The sales-report working folder: a CSV, a page linking to two of its files, a script that totals the CSV, notes */
+async function salesFolder(conv: Conversation) {
+  await text('sales-report/data/sales.csv', SALES_CSV, conv.id);
+  await text('sales-report/index.html', INDEX_HTML, conv.id);
+  await text('sales-report/scripts/summarize.js', SUMMARIZE_JS, conv.id);
+  await text('sales-report/notes.md', NOTES_MD, conv.id);
+}
+
+export interface Scene {
+  name: string;
+  about: string;
+  conv: Conversation;
+  /** Stores what the scene has, and gives the messages before the reply (the last one the user's) */
+  setup(conv: Conversation): Promise<MessageRecord[]>;
+}
+
+export const SCENES: Scene[] = [
+  {
+    name: 'no-folder',
+    about: 'A new conversation with no working folder, no attachments and no skill of the user’s (the built-in skill only).',
+    conv: conversation('c-none'),
+    setup: async (conv) => [userMessage(conv, null, REQUEST)]
+  },
+  {
+    name: 'working-folder',
+    about: 'A conversation whose working folder /user/sales-report/ holds four files (a CSV, a page linking to two of them, a script that totals the CSV, notes). Another chat works in /user/travel-plans/.',
+    conv: conversation('c-folder', { workDir: 'sales-report/' }),
+    async setup(conv) {
+      await salesFolder(conv);
+      return [userMessage(conv, null, REQUEST)];
+    }
+  },
+  {
+    name: 'skill-loaded',
+    about: 'A conversation with no working folder in which an earlier turn loaded the user’s skill csv-report (the model called load_skill), whose folder holds SKILL.md, scripts/report.js and templates/report.html.',
+    conv: conversation('c-skill'),
+    async setup(conv) {
+      await saveSkill(REPORT_SKILL, undefined, undefined, [
+        { path: 'scripts/report.js', mime: 'text/javascript', data: new Blob([REPORT_JS]) },
+        { path: 'templates/report.html', mime: 'text/html', data: new Blob([REPORT_HTML]) }
+      ]);
+      const first = userMessage(conv, null, 'Use the csv-report skill.');
+      const loaded = (await reply(conv, [first], [call('call_1', 'load_skill', { name: REPORT_SKILL.name }), answer('The csv-report skill is loaded.')])).message;
+      return [first, { ...loaded, status: 'done' }, userMessage(conv, loaded.id, REQUEST)];
+    }
+  },
+  {
+    name: 'attachment',
+    about: 'A conversation whose working folder /user/trip-blog/ holds index.html, in which the user attached a photo from the Files tab (outside the folder) in an earlier message: the model reaches it as /attachments/beach.png.',
+    conv: conversation('c-attached', { workDir: 'trip-blog/' }),
+    async setup(conv) {
+      await text('trip-blog/index.html', '<!doctype html>\n<html><body><h1>Trip</h1></body></html>\n', conv.id);
+      const photo = await storeBytes({ id: id('f'), mime: 'image/png', origin: { kind: 'upload' }, folder: 'photos/', name: 'beach.png' }, new Blob([PNG], { type: 'image/png' }), false);
+      const attachment: Attachment = { fileId: photo.id, name: 'beach.png', mime: 'image/png', bytes: photo.bytes };
+      const first = userMessage(conv, null, 'A photo from the trip.', { attachments: [attachment] });
+      const said = (await reply(conv, [first], [answer('A sunny beach.')])).message;
+      return [first, { ...said, status: 'done' }, userMessage(conv, said.id, REQUEST)];
+    }
+  },
+  {
+    name: 'all-tools',
+    about: 'The working-folder scene with every optional tool on: web search through Tavily (a Tavily key, chosen over the connection’s own search) and the app’s own tools (Settings → About). Image generation is left out (it needs an image provider’s models).',
+    conv: conversation('c-all', { workDir: 'sales-report/' }),
+    async setup(conv) {
+      keyInfos.value = { tavily: { ...EMPTY_KEY_STATUS, present: true } };
+      await webSettings.save({ searchEngine: 'tools' });
+      settings.value = { ...DEFAULT_SETTINGS, appInfoTools: true };
+      await salesFolder(conv);
+      return [userMessage(conv, null, REQUEST)];
+    }
+  }
+];
+
+/**
+ * Set a scene up from empty stores and default settings, in English: its conversation (a copy: a reply may give it a working
+ * folder), another chat with a folder of its own, and the messages before the reply
+ */
+export async function setUpScene(scene: Scene): Promise<{ conv: Conversation; history: MessageRecord[] }> {
+  setLang('en');
+  models.value = [MODEL];
+  await Promise.all(db().tables.map((t) => t.clear()));
+  resetCatalog();
+  await loadFeatureSettings();
+  await loadSkills();
+  keyInfos.value = {};
+  settings.value = DEFAULT_SETTINGS;
+  const conv = { ...scene.conv };
+  conversations.value = [conv, OTHER];
+  await text('travel-plans/itinerary.md', '# Kyoto\n\nDay 1: temples.\n', OTHER.id);
+  const history = await scene.setup(conv);
+  await refreshFiles();
+  return { conv, history };
+}

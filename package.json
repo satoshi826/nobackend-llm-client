@@ -14,6 +14,7 @@
     "mock": "node scripts/mock-venice.mjs 8787",
     "test": "vitest run",
     "ax:view": "vitest run src/model-view.test.ts -u",
+    "ax:call": "node --no-warnings=ExperimentalWarning scripts/ax/call/cli.ts",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
     "lint:deps": "node scripts/check-deps.mjs",

@@ -1,0 +1,54 @@
+// On a file tool's approval card, what the call will change (the tool's plan): a text file's lines added and removed
+// (a SKILL.md's fields above its instructions'), a file deleted, or a file moved or copied
+import type { ComponentChildren } from 'preact';
+import { Diff, FieldChange } from '../../../components/Diff';
+import { FileRow } from '../../../components/FileRow';
+import { textBytes } from '../../../lib/db/schema';
+import type { SkillDraft } from '../../../lib/skills/skill';
+import type { PlannedChange } from '../tools';
+import { t } from '../messages';
+
+const Files = ({ children }: { children: ComponentChildren }) => <ul class="divide-y divide-line rounded-xl border border-line bg-glass">{children}</ul>;
+
+/** A SKILL.md's fields: all of a new skill's, else the ones that change */
+function SkillFields({ before, after }: { before: SkillDraft | null; after: SkillDraft }) {
+  const onOff = (v: boolean) => (v ? t('plan.on') : t('plan.off'));
+  const other = (d: SkillDraft | null) => d?.frontmatter ?? '';
+  return (
+    <>
+      {!before && <FieldChange label={t('plan.skillName')} after={after.name} />}
+      {before?.description !== after.description && <FieldChange label={t('plan.description')} before={before?.description} after={after.description} />}
+      {(!before || before.modelInvocable !== after.modelInvocable) && <FieldChange label={t('plan.invocable')} before={before ? onOff(before.modelInvocable) : undefined} after={onOff(after.modelInvocable)} />}
+      {other(before) !== other(after) && <FieldChange label={t('plan.frontmatter')} before={before ? other(before) : undefined} after={other(after)} />}
+    </>
+  );
+}
+
+export function PlannedFileChange({ plan }: { plan: unknown }) {
+  const c = plan as PlannedChange;
+  if (c.kind === 'delete')
+    return (
+      <Files>
+        <FileRow path={c.path} bytes={c.bytes} status="removed" text={c.text} />
+      </Files>
+    );
+  if (c.kind !== 'text')
+    return (
+      <div class="space-y-2">
+        <Files>
+          <FileRow path={c.from} bytes={c.bytes} text={c.text} />
+        </Files>
+        {c.kind === 'move' ? <FieldChange label={t('plan.path')} before={c.from} after={c.to} /> : <FieldChange label={c.replaces ? t('plan.copyReplaces') : t('plan.copyTo')} after={c.to} />}
+      </div>
+    );
+  const s = c.skill;
+  return (
+    <div class="space-y-2">
+      <Files>
+        <FileRow path={c.path} bytes={textBytes(c.after)} status={c.before === null ? 'added' : c.before === c.after ? 'same' : 'changed'} />
+      </Files>
+      {s && <SkillFields before={s.before} after={s.after} />}
+      <Diff before={s ? (s.before?.body ?? '') : (c.before ?? '')} after={s ? s.after.body : c.after} />
+    </div>
+  );
+}

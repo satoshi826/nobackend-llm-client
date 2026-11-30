@@ -8,13 +8,18 @@ import { AttachButton, AttachmentChips } from './components/Composer';
 import { FilesPanel } from './components/FilesPanel';
 import { FileToolDetail, UserAttachments } from './components/Message';
 import { pendingAttachments, selectFilesTab, takeAttachments, uploadFiles } from './state';
-import { FILE_TOOL_NAMES, fileToolLabel } from './tools';
+import { APPEND_FILE, DELETE_FILE, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, MOVE_FILE, WRITE_FILE } from './tools';
+import { PlannedFileChange } from './components/PlannedChange';
+import { skillOfPath } from '../../lib/model-path';
 import { RUN_SKILL_SCRIPT, type ScriptDetails } from './script';
 import { ScriptRun } from './components/ScriptRun';
 import { t } from './messages';
 import { registerMessageMedia, registerMessageTransform } from '../../lib/chat/request';
 import { attachmentsMedia, attachmentsTransform } from './transform';
 import './media';
+
+/** The file tools that change files: their approval cards show the change planned */
+const CHANGES = new Set([WRITE_FILE, EDIT_FILE, APPEND_FILE, MOVE_FILE, DELETE_FILE]);
 
 export { conversationFile, openFile, openFiler, provideSkillFolders } from './state';
 export type { SkillFolders } from './tools';
@@ -45,6 +50,13 @@ registerToolView({
     return d?.name ?? i.path ?? i.pattern ?? '';
   },
   doneStatus: (p) => (p.name === 'read_file' ? t('tool.readDone') : undefined),
+  // A change to a skill (where a copy or a move puts the file) reaches every conversation that uses it
+  approvalNote: (p) => {
+    const i = (p.input ?? {}) as { path?: string; to?: string };
+    const skill = CHANGES.has(p.name) ? skillOfPath(i.to ?? i.path ?? '') : undefined;
+    return skill ? t('plan.skillNote', { skill }) : '';
+  },
+  Plan: PlannedFileChange,
   Detail: FileToolDetail
 });
 registerToolView({

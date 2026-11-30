@@ -104,6 +104,11 @@ export interface ToolView {
   editableField?: { key: string; label: Text };
   /** Approval card: where the input goes and what it costs */
   approvalNote?(p: ToolPart): string;
+  /**
+   * Approval card: what the call will do, from the tool's plan (lib/tools/types.ts), shown first; the arguments then
+   * open under a disclosure, closed
+   */
+  Plan?: ComponentType<{ plan: unknown }>;
   /** A whole approval card of its own (replaces the default one) */
   Approval?: ComponentType<{ p: ToolPart }>;
 }

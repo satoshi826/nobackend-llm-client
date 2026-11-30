@@ -1501,6 +1501,97 @@ const skillWrite: Flow = {
   }
 };
 
+const approvalPlan: Flow = {
+  name: 'approval-plan',
+  label: "with a skill picked, file tools asked about change it → each card shows the change first and the call's arguments closed under View arguments: an edit of its script as a diff, a new file as all lines added, its SKILL.md with the description and the switch that change above the instructions' diff and the note that every conversation using it gets the change, a delete with the file's content, a copy and a move with where the file goes → an edit that would break the SKILL.md is refused without asking",
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await openSettings(page, 'Skills');
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Import from files' }).click();
+    await (await chooser).setFiles({
+      name: 'greeter.zip',
+      mimeType: 'application/zip',
+      buffer: deflatedZip({
+        'greeter/SKILL.md': '---\nname: greeter\ndescription: Greets someone.\n---\nRun scripts/hello.js with the name to greet.\n',
+        'greeter/scripts/hello.js': "const name = process.argv[2];\nconsole.log('Hello, ' + name + '!');\n",
+        'greeter/reference/data.json': '{"greeting": "Nice to meet you."}'
+      })
+    });
+    const review = page.getByRole('dialog', { name: 'Import the skill "greeter"' });
+    await review.getByRole('button', { name: 'Import', exact: true }).click();
+    await review.waitFor({ state: 'detached' });
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('button', { name: 'Skills', exact: true }).click();
+    await page.getByRole('menuitemcheckbox', { name: /greeter/ }).click();
+    await page.keyboard.press('Escape');
+
+    const approval = page.getByRole('group', { name: 'Confirm tool run' });
+    const call = (tool: string, args: object) => send(page, `#call ${tool} ${JSON.stringify(args)}`);
+    const diff = approval.getByLabel('Changes');
+    const run = async () => {
+      await approval.getByRole('button', { name: 'Run', exact: true }).click();
+      await approval.waitFor({ state: 'detached' });
+      await settled(page);
+    };
+    // An edit of the skill's script: its diff, and the arguments only once opened
+    await call('edit_file', { path: '/skills/greeter/scripts/hello.js', old_string: "console.log('Hello, ' + name + '!');", new_string: "console.log('Hello, ' + name + '! Nice to meet you.');" });
+    await diff.getByText("- console.log('Hello, ' + name + '!');").waitFor();
+    await diff.getByText("+ console.log('Hello, ' + name + '! Nice to meet you.');").waitFor();
+    await approval.getByText('This changes the skill "greeter" for every conversation that uses it.').waitFor();
+    if (await approval.getByText('"old_string"').count()) throw new Error('The arguments show before they are opened');
+    await a11y('approval with a diff');
+    await shot('edit a skill script');
+    await approval.getByRole('button', { name: 'View arguments' }).click();
+    await approval.getByText('"old_string"').waitFor();
+    await shot('arguments opened');
+    await run();
+    // A new file: every line added
+    await call('write_file', { path: '/skills/greeter/reference/notes.md', content: '# Notes\n\n- Greet by name.\n- Keep it short.\n' });
+    await approval.getByText('/skills/greeter/reference/notes.md').waitFor();
+    await approval.getByText('Added', { exact: true }).waitFor();
+    await diff.getByText('+ - Keep it short.').waitFor();
+    await shot('write a new file');
+    await run();
+    // Its SKILL.md: the description and the switch that change, above the instructions' diff
+    await call('write_file', {
+      path: '/skills/greeter/SKILL.md',
+      content: '---\nname: greeter\ndescription: Greets someone by name, with a line from its data.\ndisable-model-invocation: true\n---\nRun scripts/hello.js with the name to greet.\nThen read reference/notes.md.\n'
+    });
+    await approval.getByText('Greets someone by name, with a line from its data.').waitFor();
+    await approval.getByText('Let models use it when needed').waitFor();
+    await diff.getByText('+ Then read reference/notes.md.').waitFor();
+    await shot('change a SKILL.md');
+    await run();
+    // An edit that would break it: refused before anyone is asked
+    await call('edit_file', { path: '/skills/greeter/SKILL.md', old_string: 'name: greeter', new_string: 'name: welcomer' });
+    const refused = page.locator('[data-message-id]').last();
+    await refused.getByText('must be its folder\'s name').first().waitFor();
+    await settled(page);
+    if (await approval.count()) throw new Error('A change that breaks a SKILL.md was asked about');
+    await shot('invalid SKILL.md refused');
+    // A delete: the file, its content one press away
+    await call('delete_file', { path: '/skills/greeter/reference/notes.md' });
+    await approval.getByText('Removed', { exact: true }).waitFor();
+    await approval.getByRole('button', { name: /reference\/notes\.md/ }).click();
+    await approval.getByText('- Greet by name.').waitFor();
+    await approval.getByRole('button', { name: 'Run', exact: true }).scrollIntoViewIfNeeded();
+    await shot('delete a file');
+    await run();
+    // A copy into a new working folder, and a move within the skill: where the file goes
+    await call('move_file', { path: '/skills/greeter/scripts/hello.js', to: '/user/greeter-work/hello.js', copy: true });
+    await approval.getByText('Copy to', { exact: true }).waitFor();
+    await approval.getByText('/user/greeter-work/hello.js').waitFor();
+    await shot('copy a file');
+    await run();
+    await call('move_file', { path: '/skills/greeter/reference/data.json', to: '/skills/greeter/data/greeting.json' });
+    await approval.getByText('/skills/greeter/data/greeting.json').waitFor();
+    await shot('move a file');
+    await run();
+  }
+};
+
 const usage: Flow = {
   name: 'usage',
   label: 'a few answers from two models → the header\'s cost opens Usage → its totals, and its split by model and by use',
@@ -1887,4 +1978,4 @@ const phone: Flow = {
   }
 };
 
-export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillWrite, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];
+export const FLOWS: Flow[] = [chat, lock, backup, files, images, settings, keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillWrite, approvalPlan, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels];

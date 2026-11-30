@@ -730,6 +730,10 @@ const server = http.createServer(async (req, res) => {
     // answer), else under /user/<folder>/, which makes it
     const hasFolder = /working folder is \/user\//.test(String(sys ?? '')) || msgs.some((m) => m.role === 'tool' && /"\/user\//.test(String(m.content ?? '')));
     const at = (folder, name) => (hasFolder ? name : `/user/${folder}/${name}`);
+    // "#call <tool> <JSON arguments>": calls that tool with those arguments, then answers with the start of its result
+    const byHand = /^#call (\w+) (\{[\s\S]*\})$/.exec(userText.trim());
+    if (byHand && lastMsg?.role === 'user') return finishTools(byHand[1], JSON.parse(byHand[2]));
+    if (byHand && lastMsg?.role === 'tool') return finishText(`結果: ${String(lastMsg.content ?? '').slice(0, 200)}`);
     // "ページの見た目を確かめて" (a model that sees): write_file makes a page with a WebGL canvas drawn red once and a
     // heading, preview_page tries it with a screenshot, and the answer gives the size and type of the image that came
     // with the result (or says none came)

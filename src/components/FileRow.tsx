@@ -19,7 +19,7 @@ export function FileRow({ path, bytes, status, text }: { path: string; bytes: nu
   const head = (
     <>
       <Icon name="file" class="size-4 shrink-0 text-faint" />
-      <span class="min-w-0 flex-1 truncate font-mono text-xs">{path}</span>
+      <span class="min-w-0 flex-1 font-mono text-xs break-all">{path}</span>
       {status && <Badge tone={BADGE[status]}>{t(`fileRow.${status}`)}</Badge>}
       <span class="shrink-0 text-xs text-muted tabular-nums">{formatBytes(bytes)}</span>
     </>

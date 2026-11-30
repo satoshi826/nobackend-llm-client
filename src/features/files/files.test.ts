@@ -16,7 +16,7 @@ import { registerMessageTransform } from '../../lib/chat/request';
 registerMessageTransform(attachmentsTransform);
 import { parseDelimited } from './csv';
 import { checkArguments } from '../../lib/tools/check';
-import { filesNote, globSource, logText, makeFileTools, type FileToolDeps } from './tools';
+import { filesNote, globSource, logText, makeFileTools, type FileToolDeps, type PlannedChange } from './tools';
 import { READ_CHUNK, READ_LINES } from '../../lib/tools/lines';
 import { missError } from '../../lib/fetcher/miss';
 import { t as tm } from '../../lib/fetcher/messages';
@@ -638,6 +638,54 @@ describe('file tools in skills', () => {
   });
 });
 
+describe("what a change will do, for its approval card (the tools' plan)", () => {
+  const plan = async (deps: FileToolDeps, name: string, raw: unknown) => {
+    const t = tool(deps, name, { madeFiles: true, skillLoaded: true });
+    return (await t.plan!(t.prepare(checkArguments(t, raw)))) as PlannedChange;
+  };
+  const planRefusal = (deps: FileToolDeps, name: string, raw: unknown) => plan(deps, name, raw).then(() => 'not refused', (e) => (e as { english?: string }).english ?? String(e));
+
+  it("gives a text file's text before and after: none before for a new file, which a first write's folder holds", async () => {
+    const { deps } = memDeps(new Set(), '');
+    expect(await plan(deps, 'write_file', { path: '/user/notes/a.md', content: 'A\n' })).toEqual({ kind: 'text', path: '/user/notes/a.md', before: null, after: 'A\n' });
+    await run(deps, 'write_file', { path: '/user/notes/a.md', content: 'A\nB\n' });
+    expect(await plan(deps, 'write_file', { path: 'a.md', content: 'A\n' })).toEqual({ kind: 'text', path: '/user/notes/a.md', before: 'A\nB\n', after: 'A\n' });
+    expect(await plan(deps, 'edit_file', { path: 'a.md', old_string: 'B', new_string: 'C' })).toMatchObject({ before: 'A\nB\n', after: 'A\nC\n' });
+    expect(await plan(deps, 'append_file', { path: 'a.md', content: 'D\n' })).toMatchObject({ before: 'A\nB\n', after: 'A\nB\nD\n' });
+    // An edit that cannot be made is refused before anyone is asked
+    expect(await planRefusal(deps, 'edit_file', { path: 'a.md', old_string: 'Z', new_string: 'C' })).toMatch(/^old_string isn't in the file/);
+    expect(await plan(deps, 'edit_file', { path: '/skills/pdf-filler/scripts/fill.js', old_string: 'a + b', new_string: 'a - b' })).toEqual({
+      kind: 'text',
+      path: '/skills/pdf-filler/scripts/fill.js',
+      before: 'fill(a + b);\n',
+      after: 'fill(a - b);\n'
+    });
+  });
+
+  it("gives a SKILL.md's fields too, and refuses before anyone is asked a change that would not make the skill", async () => {
+    const { deps, skills } = memDeps();
+    const c = await plan(deps, 'edit_file', { path: '/skills/pdf-filler/SKILL.md', old_string: '"Fills forms."', new_string: 'Fills PDF forms.\ndisable-model-invocation: true' });
+    expect(c).toMatchObject({ kind: 'text', skill: { before: { name: 'pdf-filler', description: 'Fills forms.', modelInvocable: true, body: 'Run scripts/fill.js.' }, after: { description: 'Fills PDF forms.', modelInvocable: false } } });
+    expect(await plan(deps, 'write_file', { path: '/skills/notes/SKILL.md', content: '---\nname: notes\ndescription: Takes notes.\n---\nBody' })).toMatchObject({ before: null, skill: { before: null, after: { name: 'notes', body: 'Body' } } });
+    expect(await planRefusal(deps, 'edit_file', { path: '/skills/pdf-filler/SKILL.md', old_string: 'name: pdf-filler', new_string: 'name: filler' })).toMatch(/must be its folder's name, "pdf-filler"/);
+    expect(skills.get('pdf-filler')!.get('SKILL.md')).toBe(FILLER_MD);
+  });
+
+  it('gives the file a delete removes, and where a move or a copy puts one, with its text to read', async () => {
+    const { deps } = memDeps();
+    await run(deps, 'write_file', { path: 'form.md', content: 'Form' });
+    const del = await plan(deps, 'delete_file', { path: '/skills/pdf-filler/scripts/fill.js' });
+    expect(del).toMatchObject({ kind: 'delete', path: '/skills/pdf-filler/scripts/fill.js', bytes: 13 });
+    expect(await (del as Extract<PlannedChange, { kind: 'delete' }>).text!()).toBe('fill(a + b);\n');
+    expect(await plan(deps, 'delete_file', { path: '/skills/pdf-filler/assets/logo.png' })).toEqual({ kind: 'delete', path: '/skills/pdf-filler/assets/logo.png', bytes: 3 });
+    expect(await plan(deps, 'move_file', { path: 'form.md', to: 'forms/form.md' })).toMatchObject({ kind: 'move', from: '/user/work/form.md', to: '/user/work/forms/form.md', bytes: 4, replaces: false });
+    const copy = await plan(deps, 'move_file', { path: 'form.md', to: '/skills/pdf-filler/reference/form.md', copy: true });
+    expect(copy).toMatchObject({ kind: 'copy', from: '/user/work/form.md', to: '/skills/pdf-filler/reference/form.md', replaces: false });
+    expect(await (copy as Extract<PlannedChange, { kind: 'move' | 'copy' }>).text!()).toBe('Form');
+    expect(await plan(deps, 'move_file', { path: '/skills/pdf-filler/scripts/fill.js', to: 'form.md', copy: true })).toMatchObject({ kind: 'copy', replaces: true });
+    expect(await planRefusal(deps, 'move_file', { path: '/skills/pdf-filler/scripts/fill.js', to: 'fill.js' })).toMatch(/^move_file moves a file only within/);
+  });
+});
 
 describe('file text for the model', () => {
   it('marks outside text as data, and keeps names and text from breaking the block', () => {

@@ -52,6 +52,12 @@ export function isSkillPath(raw: string): boolean {
   return absolute && parts[0]?.toLowerCase() === 'skills';
 }
 
+/** The skill a path names a file of ('/skills/x/a.js' → 'x'), as resolveModelPath reads it; else undefined */
+export function skillOfPath(raw: string): string | undefined {
+  const { absolute, parts } = partsOf(raw);
+  return absolute && parts[0]?.toLowerCase() === 'skills' && parts.length > 2 ? parts[1] : undefined;
+}
+
 /** The skill whose SKILL.md a path names ('/skills/x/SKILL.md' → 'x'), as resolveModelPath reads it; else undefined */
 export function skillMdOf(raw: string): string | undefined {
   const { absolute, parts } = partsOf(raw);

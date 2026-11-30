@@ -56,6 +56,11 @@ export interface Tool<I = any> {
   summarize(input: I): string;
   /** Repair and validate broken arguments. Throws if there is a problem */
   prepare(raw: unknown): I;
+  /**
+   * Before the user is asked: what the call will do, for its approval card (a file's new text beside its current one),
+   * from what prepare cannot read; throws why it can only fail, and then the user is not asked
+   */
+  plan?(input: I): Promise<unknown>;
   execute(input: I, ctx: ToolContext): Promise<ToolResult>;
 }
 

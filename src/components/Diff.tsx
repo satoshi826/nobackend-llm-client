@@ -1,4 +1,4 @@
-// The lines a text gains and loses (reviewing a change before it is saved)
+// The lines a text gains and loses, and a field's old and new value (reviewing a change before it is saved)
 import { useMemo } from 'preact/hooks';
 import { lineDiff } from '../lib/diff';
 import { cx } from './ui';
@@ -24,5 +24,16 @@ export function Diff({ before, after }: { before: string; after: string }) {
         </div>
       ))}
     </pre>
+  );
+}
+
+/** A field's value before (struck out) and after, under its name; a new one shows its value only */
+export function FieldChange({ label, before, after }: { label: string; before?: string; after: string }) {
+  return (
+    <div class="text-xs">
+      <div class="text-muted">{label}</div>
+      {before !== undefined && <div class="whitespace-pre-wrap text-danger line-through">{before}</div>}
+      <div class="whitespace-pre-wrap text-ok">{after}</div>
+    </div>
   );
 }

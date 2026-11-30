@@ -38,8 +38,8 @@ export const t = defineMessages(
     'md.copyFailed': 'コピーできません',
 
     // Diff, FileRow (reviewing changes to files)
-    'diff.noChange': '本文の変更はありません。',
-    'diff.label': '本文の変更点',
+    'diff.noChange': '内容は変わりません。',
+    'diff.label': '変更点',
     'fileRow.show': '{path} の内容を表示',
     'fileRow.added': '追加',
     'fileRow.changed': '変更',
@@ -264,6 +264,7 @@ export const t = defineMessages(
     // ToolCallCard
     'tool.approvalLabel': 'ツールの実行の確認',
     'tool.askRun': '{tool} を実行してよいですか？',
+    'tool.arguments': '引数を見る',
     'tool.editableLabel': '{label}（編集できます）',
     'tool.editableNote': '内容は編集してから実行できます。',
     'tool.run': '実行',
@@ -313,8 +314,8 @@ export const t = defineMessages(
       'md.copied': 'Copied',
       'md.copyFailed': "Can't copy",
 
-      'diff.noChange': 'No changes to the instructions.',
-      'diff.label': 'Changes to the instructions',
+      'diff.noChange': 'The text does not change.',
+      'diff.label': 'Changes',
       'fileRow.show': 'Show the content of {path}',
       'fileRow.added': 'Added',
       'fileRow.changed': 'Changed',
@@ -531,6 +532,7 @@ export const t = defineMessages(
 
       'tool.approvalLabel': 'Confirm tool run',
       'tool.askRun': 'Run {tool}?',
+      'tool.arguments': 'View arguments',
       'tool.editableLabel': '{label} (editable)',
       'tool.editableNote': 'You can edit it before running.',
       'tool.run': 'Run',
@@ -579,8 +581,8 @@ export const t = defineMessages(
       'md.copied': '已复制',
       'md.copyFailed': '无法复制',
 
-      'diff.noChange': '指令正文没有变化。',
-      'diff.label': '指令正文的变更',
+      'diff.noChange': '内容没有变化。',
+      'diff.label': '变更',
       'fileRow.show': '显示 {path} 的内容',
       'fileRow.added': '新增',
       'fileRow.changed': '已更改',
@@ -796,6 +798,7 @@ export const t = defineMessages(
 
       'tool.approvalLabel': '确认运行工具',
       'tool.askRun': '要运行 {tool} 吗？',
+      'tool.arguments': '查看参数',
       'tool.editableLabel': '{label}（可编辑）',
       'tool.editableNote': '可以先编辑内容再运行。',
       'tool.run': '运行',

@@ -68,6 +68,8 @@ export interface ApprovalRequest {
   toolCallId: string;
   tool: Tool;
   input: unknown;
+  /** What the tool's plan says the call will do */
+  plan?: unknown;
   signal: AbortSignal;
 }
 export interface ApprovalDecision {
@@ -250,10 +252,17 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
           deny(call, false, () => t('run.noApprovalUi'));
           continue;
         }
+        let plan: unknown;
+        try {
+          plan = await tool.plan?.(input);
+        } catch (e) {
+          fail(call, e);
+          continue;
+        }
         call.state = 'approval-requested';
         o.onUpdate(msg);
         await o.persist(msg);
-        const d = await o.requestApproval({ toolCallId: call.toolCallId, tool, input, signal: o.signal });
+        const d = await o.requestApproval({ toolCallId: call.toolCallId, tool, input, plan, signal: o.signal });
         if (o.signal.aborted) break;
         if (!d.approved) {
           call.state = 'output-denied';

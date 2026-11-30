@@ -397,6 +397,26 @@ describe('tool execution loop', () => {
     expect(bodies[1].messages.find((m: any) => m.role === 'tool').content).toBe('The user denied running this tool. 不要');
   });
 
+  it("asks with what the tool's plan says the call will do, and refuses without asking a call its plan says can only fail", async () => {
+    const planned: Tool<{ q: string }> = {
+      ...echo,
+      plan: async (i) => {
+        if (i.q === '壊す') throw new Error('It would break the file.');
+        return { change: i.q };
+      }
+    };
+    const plans: unknown[] = [];
+    const { out, bodies } = await run([toolCall('犬'), toolCall('壊す'), answer('ok')], {
+      tools: [planned],
+      permissionFor: () => 'ask',
+      requestApproval: async (req) => (plans.push(req.plan), { approved: true })
+    });
+    expect(plans).toEqual([{ change: '犬' }]);
+    const tools = out.parts.filter((p) => p.type === 'tool') as any[];
+    expect(tools.map((p) => p.state)).toEqual(['output-available', 'output-error']);
+    expect(bodies[2].messages.filter((m: any) => m.role === 'tool').at(-1).content).toBe('The tool failed: It would break the file.');
+  });
+
   it('gives the model tool errors and denials in English whatever the UI language, and the card the UI language', async () => {
     const blocked: Tool = { ...echo, name: 'blocked', label: 'blocked' };
     const calls = [{ choices: [{ delta: { tool_calls: [['nope', '{}'], ['blocked', '{"q":""}'], ['web_search', '{"query":""}'], ['echo', '{"q":']].map(([name, args], index) => ({ index, id: 'c' + index, function: { name, arguments: args } })) }, finish_reason: 'tool_calls' }] }];

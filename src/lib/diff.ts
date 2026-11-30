@@ -5,8 +5,9 @@ export interface DiffLine {
 }
 
 export function lineDiff(before: string, after: string): DiffLine[] {
-  const a = before.split('\n');
-  const b = after.split('\n');
+  // An empty text has no lines: a new one is all added
+  const a = before ? before.split('\n') : [];
+  const b = after ? after.split('\n') : [];
   // When too large, treat it as replacing the whole thing
   if (a.length * b.length > 4_000_000) return [...a.map((text) => ({ type: 'del' as const, text })), ...b.map((text) => ({ type: 'add' as const, text }))];
   const n = a.length;

@@ -2,7 +2,7 @@
 // What is shown for each tool (label, icon, summary, details, approval note) comes from the tool views features register.
 import { useState } from 'preact/hooks';
 import { pendingApprovals, resolveApproval } from '../state/approvals';
-import { Button, Chevron, Collapse, Icon, Shimmer, Spinner, TextArea, TextField, cx } from './ui';
+import { Button, Chevron, Collapse, Disclosure, Icon, Shimmer, Spinner, TextArea, TextField, cx } from './ui';
 import { textOf, toolViewFor, type ToolPart } from './extensions';
 import { sentences, t } from './messages';
 
@@ -26,13 +26,24 @@ function ApprovalCard({ p }: { p: ToolPart }) {
   if (!pending) return null;
   const edited = field && value !== summary(p) ? { ...((p.input ?? {}) as object), [field.key]: value } : undefined;
   const note = view?.approvalNote?.(p) ?? '';
+  // Wrapped in full: what the tool is given is read whole before it runs
+  const args = <pre class="rounded bg-glass p-2 text-xs break-all whitespace-pre-wrap">{p.argsText}</pre>;
+  const Plan = pending.plan !== undefined ? view?.Plan : undefined;
   return (
     <div role="group" aria-label={t('tool.approvalLabel')} class="my-2 rounded-lg border border-accent bg-accent-soft p-3 text-sm">
       <div class="mb-2 flex items-center gap-1.5 font-medium">
         <Icon name={view?.icon ?? 'wrench'} class="size-4" />
         {t('tool.askRun', { tool: labelOf(p.name) })}
       </div>
-      {field ? (
+      {Plan ? (
+        // What it will do first; what it is given, in full, one press away
+        <>
+          <Plan plan={pending.plan} />
+          <Disclosure class="mt-2 text-xs" summary={t('tool.arguments')}>
+            <div class="pt-1.5">{args}</div>
+          </Disclosure>
+        </>
+      ) : field ? (
         // Wrapped in full (a long address must not hide its end); one line of text, so Enter adds no line break
         <TextArea
           rows={1}
@@ -43,8 +54,7 @@ function ApprovalCard({ p }: { p: ToolPart }) {
           aria-label={t('tool.editableLabel', { label: textOf(field.label) })}
         />
       ) : (
-        // Wrapped in full too: what the tool is given is read whole before it runs
-        <pre class="rounded bg-glass p-2 text-xs break-all whitespace-pre-wrap">{p.argsText}</pre>
+        args
       )}
       <p class="mt-1.5 text-xs text-muted">
         {sentences(note, !!field && t('tool.editableNote'))}

@@ -9,7 +9,7 @@ import { isTextMime } from '../../../lib/paths';
 import type { SkillPackage } from '../../../lib/skills/package';
 import { formatBytes } from '../../../lib/i18n';
 import { reviewImport, type ImportReview as Review } from '../state';
-import { Diff } from '../../../components/Diff';
+import { Diff, FieldChange } from '../../../components/Diff';
 import { FileRow } from '../../../components/FileRow';
 import { t } from '../messages';
 
@@ -55,11 +55,7 @@ export function ImportReview({ pkg, left, onSave, onSkip }: { pkg: SkillPackage;
             <section class="space-y-2">
               <h3 class="text-xs font-semibold text-muted">{t('review.changes')}</h3>
               {existing.description !== pkg.draft.description && (
-                <div class="text-xs">
-                  <div class="text-muted">{t('description')}</div>
-                  <div class="text-danger line-through">{existing.description}</div>
-                  <div class="text-ok">{pkg.draft.description}</div>
-                </div>
+                <FieldChange label={t('description')} before={existing.description} after={pkg.draft.description} />
               )}
               <Diff before={existing.body} after={pkg.draft.body} />
             </section>

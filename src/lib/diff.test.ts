@@ -11,4 +11,13 @@ describe('lineDiff', () => {
       { type: 'add', text: 'd' }
     ]);
   });
+  it('gives a new text as all added, an emptied one as all removed', () => {
+    expect(lineDiff('', 'a\n\nb')).toEqual([
+      { type: 'add', text: 'a' },
+      { type: 'add', text: '' },
+      { type: 'add', text: 'b' }
+    ]);
+    expect(lineDiff('a', '')).toEqual([{ type: 'del', text: 'a' }]);
+    expect(lineDiff('', '')).toEqual([]);
+  });
 });

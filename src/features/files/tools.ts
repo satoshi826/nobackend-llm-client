@@ -1,14 +1,15 @@
 // File tools: the model works on files much as a coding agent works in a directory (list, search, read with line
 // numbers, write, edit, append, move or copy, delete), and saves files from the web. It names them by the paths
 // lib/model-path.ts maps to a store: its conversation's working folder at /user/<folder>/ (a relative path starts
-// there) and each skill's folder at /skills/<name>/. Everything stays in the browser. Pure definitions: storage and
-// access rules come in through FileToolDeps.
+// there) and each skill's folder at /skills/<name>/. A call that changes files says first what it will change (its
+// plan, shown on its approval card). Everything stays in the browser. Pure definitions: storage and access rules come
+// in through FileToolDeps.
 import type { FileEntry } from '../../lib/db/catalog';
 import { MAX_FILE_CHARS } from '../../lib/db/files';
 import { baseName, cleanFileName, extOf, extOfMime, folderOf, isTextMime, pathKey } from '../../lib/paths';
 import { isSkillPath, resolveModelGlob, resolveModelPath, skillPath, userPath, type ModelPath } from '../../lib/model-path';
 import { SKILL_MD, type SkillFile } from '../../lib/skills/files';
-import { skillMdFor } from '../../lib/skills/skill';
+import { parseSkillMd, skillMdFor, type SkillDraft } from '../../lib/skills/skill';
 import type { Tool } from '../../lib/tools/types';
 import { READ_CHUNK, READ_LINES, readLines } from '../../lib/tools/lines';
 import { INSPECT_VIEWS, isProblem, type InspectView, type PageInspection, type PageLayout, type PageLog } from '../../lib/sandbox/client';
@@ -148,6 +149,15 @@ export interface FileToolDeps {
   skills: SkillFolders;
 }
 
+/**
+ * What a call that changes files will do, for its approval card (the tools' plan): a text file's text before (null
+ * for a new file) and after, with a SKILL.md's fields; a file deleted; or a file moved or copied (replacing one there)
+ */
+export type PlannedChange =
+  | { kind: 'text'; path: string; before: string | null; after: string; skill?: { before: SkillDraft | null; after: SkillDraft } }
+  | { kind: 'delete'; path: string; bytes: number; text?: () => Promise<string> }
+  | { kind: 'move' | 'copy'; from: string; to: string; bytes: number; text?: () => Promise<string>; replaces: boolean };
+
 /** What the tool card shows: the file of the Files tab it opens (none for a skill's), and its name */
 export interface FileToolDetails {
   fileId?: string;
@@ -279,13 +289,25 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, skillLoaded, sees
     return { store: 'work', file: f, path: userPath(f.path) };
   }
 
+  /** A text file's text */
+  const textOf = async (found: Found): Promise<string> =>
+    found.store === 'work' ? deps.text(found.file) : (((await deps.skills.read(found.skill, found.file.path)) as string | undefined) ?? '');
+
   /** A text file the model may change, with its text, else why not: it is not text, or there is no such file within reach */
   async function findText(raw: string): Promise<{ found: Found; text: string }> {
     const found = await find(raw, 'write');
     if (!textFound(found)) throw new TranslatedError(() => t('tool.notText', { name: found.path, mime: found.file.mime }));
-    const text = found.store === 'work' ? await deps.text(found.file) : ((await deps.skills.read(found.skill, found.file.path)) as string);
-    return { found, text };
+    return { found, text: await textOf(found) };
   }
+
+  /**
+   * A text file's planned new text (path: as the model sees it). skillMd: the skill whose SKILL.md it is, shown by its
+   * fields too, and refused when the new text would not make that skill
+   */
+  const textPlan = (path: string, before: string | null, after: string, skillMd?: string): PlannedChange =>
+    skillMd ? { kind: 'text', path, before, after, skill: { before: before === null ? null : parseSkillMd(before), after: skillMdFor(skillMd, after) } } : { kind: 'text', path, before, after };
+  /** The skill whose SKILL.md a file found is */
+  const skillMdIn = (found: Found) => (found.store === 'skill' && isSkillMd(found.file.path) ? found.skill : undefined);
 
   /** Save a text file's new text; a skill's SKILL.md only when it still makes that skill */
   async function saveText(found: Found, next: string, append?: boolean): Promise<{ bytes: number; card: FileToolDetails }> {
@@ -481,6 +503,21 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, skillLoaded, sees
       if (w.store === 'skill' && isSkillMd(w.inner)) skillMdFor(w.skill, content);
       return { path, content };
     },
+    async plan(i) {
+      const w = where(i.path, 'write');
+      if (w.store === 'skill') {
+        const path = skillPath(w.skill, w.inner);
+        const had = deps.skills.files(w.skill).find((f) => pathKey(f.path) === pathKey(w.inner));
+        if (had && !isTextMime(had.mime)) throw new TranslatedError(() => t('tool.notText', { name: path, mime: had.mime }));
+        const before = had ? (((await deps.skills.read(w.skill, had.path)) as string | undefined) ?? '') : null;
+        return textPlan(path, before, i.content, isSkillMd(w.inner) ? w.skill : undefined);
+      }
+      const asked = cleanFileName(w.inner);
+      const path = (isAbsolute(i.path) ? undefined : await withoutFolderName(asked)) ?? asked;
+      const f = await deps.at(path);
+      if (f && f.kind !== 'text') throw new TranslatedError(() => t('tool.notText', { name: path, mime: f.mime }));
+      return textPlan(userPath((deps.workDir() || w.makes) + path), f ? await deps.text(f) : null, i.content);
+    },
     async execute(i) {
       const w = where(i.path, 'write');
       if (w.store === 'skill') return writeSkill(w, i.content);
@@ -509,6 +546,24 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, skillLoaded, sees
         : `Created ${JSON.stringify(path)} (${bytes} bytes).`
       : `Replaced the text of ${JSON.stringify(path)} (${bytes} bytes).`;
     return { content: saved + (await syntaxNote(path, content)), details: { name: path } };
+  }
+
+  /** edit_file's new text, else why it cannot be made: old_string is not there, or is there more than once without replace_all */
+  async function edited(i: { path: string; old_string: string; new_string: string; replace_all: boolean }) {
+    const { found, text: cur } = await findText(i.path);
+    const at: number[] = [];
+    for (let p = cur.indexOf(i.old_string); p >= 0 && (i.replace_all || at.length < 2); p = cur.indexOf(i.old_string, p + i.old_string.length)) at.push(p);
+    if (!at.length) {
+      const near = nearMatch(cur, i.old_string);
+      if (near) throw new TranslatedError(() => t('tool.findNear', { from: near.from, to: near.to, count: near.count, lines: near.lines }));
+      throw new TranslatedError(() => t('tool.findMissing'));
+    }
+    if (at.length > 1 && !i.replace_all) {
+      const lines = occurrenceLines(cur, i.old_string);
+      const count = cur.split(i.old_string).length - 1;
+      throw new TranslatedError(() => t('tool.findAmbiguous', { count, lines: lines.slice(0, 10).join(', ') + (lines.length > 10 ? ', …' : '') }));
+    }
+    return { found, cur, at, next: cur.split(i.old_string).join(i.new_string) };
   }
 
   const edit: Tool<{ path: string; old_string: string; new_string: string; replace_all: boolean }> = {
@@ -540,24 +595,15 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, skillLoaded, sees
       checkSize(r.new_string);
       return { path, old_string, new_string: r.new_string, replace_all: r.replace_all === true };
     },
+    async plan(i) {
+      const { found, cur, next } = await edited(i);
+      return textPlan(found.path, cur, next, skillMdIn(found));
+    },
     async execute(i) {
-      const { found, text: cur } = await findText(i.path);
-      const at: number[] = [];
-      for (let p = cur.indexOf(i.old_string); p >= 0 && (i.replace_all || at.length < 2); p = cur.indexOf(i.old_string, p + i.old_string.length)) at.push(p);
-      if (!at.length) {
-        const near = nearMatch(cur, i.old_string);
-        if (near) throw new TranslatedError(() => t('tool.findNear', { from: near.from, to: near.to, count: near.count, lines: near.lines }));
-        throw new TranslatedError(() => t('tool.findMissing'));
-      }
-      if (at.length > 1 && !i.replace_all) {
-        const lines = occurrenceLines(cur, i.old_string);
-        const count = cur.split(i.old_string).length - 1;
-        throw new TranslatedError(() => t('tool.findAmbiguous', { count, lines: lines.slice(0, 10).join(', ') + (lines.length > 10 ? ', …' : '') }));
-      }
+      const { found, cur, at, next } = await edited(i);
       const name = JSON.stringify(found.path);
       // Saving the same text would only push out the text from before the last change
       if (i.new_string === i.old_string) return { content: `new_string is the same as old_string: nothing changed in ${name}.`, details: found.store === 'work' ? details(found.file) : { name: found.path } };
-      const next = cur.split(i.old_string).join(i.new_string);
       const u = await saveText(found, next);
       const view = editView(cur, next, at, i.old_string.length, i.new_string.length);
       return {
@@ -589,6 +635,10 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, skillLoaded, sees
       checkSize(content);
       return { path, content };
     },
+    async plan(i) {
+      const { found, text } = await findText(i.path);
+      return textPlan(found.path, text, text + i.content, skillMdIn(found));
+    },
     async execute(i) {
       const { found, text } = await findText(i.path);
       const next = text + i.content;
@@ -596,6 +646,35 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, skillLoaded, sees
       return { content: `Appended ${i.content.length} chars to ${JSON.stringify(found.path)} (now ${u.bytes} bytes).${await syntaxNote(found.path, next)}`, details: u.card };
     }
   };
+
+  /**
+   * What move_file moves or copies and where, else why it cannot: the file (inFolder: false for one brought into the
+   * working folder by its id), whether it is text, its new path in the destination's store (to; rest: the path taken
+   * without the folder's name in front) and as the model sees it (shown), and whether a copy replaces a file there
+   */
+  async function moving(i: { path: string; to: string; copy: boolean }): Promise<{ src: Found; inFolder: boolean; text: boolean; dest: ModelPath; to: string; rest?: string; shown: string; replaces: boolean }> {
+    // By id, a file made in this conversation outside the working folder too
+    const m = await deps.movable(i.path.trim());
+    const src: Found = m ? { store: 'work', file: m.file, path: deps.pathOf(m.file) ?? baseName(m.file.path) } : await find(i.path, i.copy ? 'read' : 'delete');
+    const dest = where(i.to, 'write');
+    const sameSkill = src.store === 'skill' && dest.store === 'skill' && src.skill === dest.skill;
+    if (!i.copy && !(src.store === 'work' && dest.store === 'work') && !sameSkill) throw new TranslatedError(() => t('tool.crossMove'));
+    const text = textFound(src);
+    if (dest.store === 'skill') {
+      const shown = skillPath(dest.skill, dest.inner);
+      const there = deps.skills.files(dest.skill).find((f) => pathKey(f.path) === pathKey(dest.inner));
+      if (there && !i.copy) throw new TranslatedError(() => t('tool.moveTaken', { name: shown }));
+      if (there && isTextMime(there.mime) !== text) throw new TranslatedError(() => t('tool.otherKind', { name: shown, mime: there.mime }));
+      return { src, inFolder: true, text, dest, to: dest.inner, shown, replaces: !!there };
+    }
+    // A path given without an extension keeps the file's type; one that is not text keeps its type whatever is given
+    const ext = extOf(src.file.path) || (text ? 'md' : extOfMime(src.file.mime));
+    const asked = cleanFileName(dest.inner, ext);
+    const rest = isAbsolute(i.to) ? undefined : await withoutFolderName(asked);
+    const to = rest ?? asked;
+    if (!text && extOf(to) !== ext && extOf(to) !== extOfMime(src.file.mime)) throw new TranslatedError(() => t('tool.keepsType', { name: to, ext }));
+    return { src, inFolder: m ? m.inFolder : true, text, dest, to, rest, shown: userPath((deps.workDir() || dest.makes) + to), replaces: i.copy && !!(await deps.at(to)) };
+  }
 
   const move: Tool<{ path: string; to: string; copy: boolean }> = {
     name: MOVE_FILE,
@@ -627,44 +706,32 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, skillLoaded, sees
       where(to, 'write');
       return { path, to, copy };
     },
+    async plan(i): Promise<PlannedChange> {
+      const mv = await moving(i);
+      if (i.copy && mv.text && mv.dest.store === 'skill' && isSkillMd(mv.dest.inner)) skillMdFor(mv.dest.skill, await textOf(mv.src));
+      return { kind: i.copy ? 'copy' : 'move', from: mv.src.path, to: mv.shown, bytes: mv.src.file.bytes, replaces: mv.replaces, ...(mv.text ? { text: () => textOf(mv.src) } : {}) };
+    },
     async execute(i) {
-      // By id, a file made in this conversation outside the working folder too
-      const m = await deps.movable(i.path.trim());
-      const src: Found = m ? { store: 'work', file: m.file, path: deps.pathOf(m.file) ?? baseName(m.file.path) } : await find(i.path, i.copy ? 'read' : 'delete');
-      const dest = where(i.to, 'write');
-      const sameSkill = src.store === 'skill' && dest.store === 'skill' && src.skill === dest.skill;
-      if (!i.copy && !(src.store === 'work' && dest.store === 'work') && !sameSkill) throw new TranslatedError(() => t('tool.crossMove'));
-      const text = textFound(src);
+      const { src, dest, text, to, rest, shown: shownTo, inFolder } = await moving(i);
       const data = async () =>
         src.store === 'work' ? (text ? deps.text(src.file) : deps.bytes(src.file)) : ((await deps.skills.read(src.skill, src.file.path)) ?? '');
       if (dest.store === 'skill') {
-        const to = skillPath(dest.skill, dest.inner);
-        const there = deps.skills.files(dest.skill).find((f) => pathKey(f.path) === pathKey(dest.inner));
         if (!i.copy) {
-          if (there) throw new TranslatedError(() => t('tool.moveTaken', { name: to }));
-          await deps.skills.move(dest.skill, src.file.path, dest.inner);
-          return { content: `Moved ${JSON.stringify(src.path)} to ${JSON.stringify(to)}.`, details: { name: to } };
+          await deps.skills.move(dest.skill, src.file.path, to);
+          return { content: `Moved ${JSON.stringify(src.path)} to ${JSON.stringify(shownTo)}.`, details: { name: shownTo } };
         }
-        if (there && isTextMime(there.mime) !== text) throw new TranslatedError(() => t('tool.otherKind', { name: to, mime: there.mime }));
         const d = await data();
-        if (isSkillMd(dest.inner)) skillMdFor(dest.skill, typeof d === 'string' ? d : await d.text());
-        await deps.skills.write(dest.skill, dest.inner, d);
-        return { content: `Copied ${JSON.stringify(src.path)} to ${JSON.stringify(to)}.`, details: { name: to } };
+        if (isSkillMd(to)) skillMdFor(dest.skill, typeof d === 'string' ? d : await d.text());
+        await deps.skills.write(dest.skill, to, d);
+        return { content: `Copied ${JSON.stringify(src.path)} to ${JSON.stringify(shownTo)}.`, details: { name: shownTo } };
       }
-      // A path given without an extension keeps the file's type; one that is not text keeps its type whatever is given
-      const ext = extOf(src.file.path) || (text ? 'md' : extOfMime(src.file.mime));
-      const asked = cleanFileName(dest.inner, ext);
-      const rest = isAbsolute(i.to) ? undefined : await withoutFolderName(asked);
-      const to = rest ?? asked;
-      if (!text && extOf(to) !== ext && extOf(to) !== extOfMime(src.file.mime)) throw new TranslatedError(() => t('tool.keepsType', { name: to, ext }));
       const taken = rest ? takenAs(rest) : '';
-      // A move from a skill into the working folder was refused above
+      // A move from a skill into the working folder was refused
       if (i.copy || src.store === 'skill') {
         const { file: u } = await deps.write(to, await data(), dest.makes);
         return { content: `Copied ${JSON.stringify(src.path)} to ${shown(u)} (id: ${u.id}).${taken}`, details: details(u) };
       }
       const f = src.file;
-      const inFolder = m ? m.inFolder : true;
       const u = await deps.move(f.id, to, dest.makes);
       const moved = inFolder
         ? `Moved ${JSON.stringify(src.path)} to ${shown(u)}.${f.kind === 'text' ? '' : ' Pages that load it by its old path need editing.'}`
@@ -688,6 +755,10 @@ export function makeFileTools(deps: FileToolDeps, { madeFiles, skillLoaded, sees
       const path = requirePath(obj(raw));
       if (isAbsolute(path)) where(path, 'delete');
       return { path };
+    },
+    async plan(i): Promise<PlannedChange> {
+      const found = await find(i.path, 'delete');
+      return { kind: 'delete', path: found.path, bytes: found.file.bytes, ...(textFound(found) ? { text: () => textOf(found) } : {}) };
     },
     async execute(i) {
       const found = await find(i.path, 'delete');

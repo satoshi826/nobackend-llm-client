@@ -55,5 +55,5 @@ else if (at('--changed') >= 0) {
   if (changed.prompts.length) console.log(`The system prompt differs in: ${changed.prompts.join(', ')} (pick scenarios of those scenes by hand if the change bears on them).`);
 }
 const picked = SCENARIOS.filter((s) => !tools || s.tools.some((t) => tools.has(t)));
-for (const s of picked) console.log(`${s.id.padEnd(4)} ${s.scene.padEnd(15)} ${String(s.shortest).padStart(2)} calls  ${s.tools.join(', ')}  ${s.title}`);
+for (const s of picked) console.log(`${s.id.padEnd(4)} ${s.scene.padEnd(15)} ${String(s.shortest).padStart(2)} calls  ${s.tools.join(', ')}  ${s.title}${s.heldOut ? ` (held out from ${s.heldOut})` : ''}`);
 if (tools) console.log(`ids: ${picked.map((s) => s.id).join(',') || 'none'}`);

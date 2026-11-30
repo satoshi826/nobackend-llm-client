@@ -44,11 +44,129 @@ const CHART_UMD = `// Chart.js stand-in for AX tests (scripts/ax/call/fixtures.t
 })();
 `;
 
-/** Chart.js's UMD build on the CDNs, at an exact 3.x or 4.x version: dist/chart.umd(.min).js (4.x), dist/chart(.min).js (3.x) */
+/** An npm package's path on jsDelivr (/npm/<name>…) or unpkg (/<name>…): the rest after the name, or undefined */
+function npmPath(u: URL, name: string): string | undefined {
+  const prefix = { 'cdn.jsdelivr.net': `/npm/${name}`, 'unpkg.com': `/${name}` }[u.host];
+  return prefix && u.pathname.startsWith(prefix) ? u.pathname.slice(prefix.length) : undefined;
+}
+
+/** The version a CDN serves for a package's version in an address: none or "latest" is `latest`, a major alone its latest */
+const resolve = (version: string | undefined, latest: string) => (!version || version === 'latest' ? latest : /^\d+$/.test(version) ? `${version}.0.0` : version);
+
+/** The version of Chart.js that "latest" and an address without one stand for */
+const CHART_LATEST = '4.5.1';
+
+/**
+ * Chart.js's UMD build on the CDNs, 3.x or 4.x: dist/chart.umd(.min).js (4.x), dist/chart(.min).js (3.x), the package's
+ * address alone (its default file, the UMD build), and cdnjs's Chart.js/<version>/chart.umd(.min).js or chart(.min).js
+ */
 function chartFile(u: URL): Fetched | undefined {
-  const m = /^\/(?:npm\/)?chart\.js@(\d+)\.\d+\.\d+\/dist\/(chart\.umd|chart)(?:\.min)?\.js$/.exec(u.pathname);
-  if (!m || !['cdn.jsdelivr.net', 'unpkg.com'].includes(u.host) || (u.host === 'cdn.jsdelivr.net') !== u.pathname.startsWith('/npm/')) return undefined;
-  return (m[1] === '4') === (m[2] === 'chart.umd') && ['3', '4'].includes(m[1]) ? file(u, 'text/javascript', CHART_UMD) : undefined;
+  const cdnjs = u.host === 'cdnjs.cloudflare.com' ? /^\/ajax\/libs\/Chart\.js\/(\d+\.\d+\.\d+)\/(chart\.umd|chart)(?:\.min)?\.js$/.exec(u.pathname) : null;
+  const npm = /^(?:@([^/]+))?(?:\/dist\/(chart\.umd|chart)(?:\.min)?\.js)?\/?$/.exec(npmPath(u, 'chart.js') ?? '-');
+  const [version, build] = cdnjs ? [cdnjs[1], cdnjs[2]] : npm ? [resolve(npm[1], CHART_LATEST), npm[2]] : [];
+  const major = version?.split('.')[0];
+  if (!major || !['3', '4'].includes(major) || (build && (major === '4') !== (build === 'chart.umd'))) return undefined;
+  return file(u, 'text/javascript', CHART_UMD);
+}
+
+/**
+ * A stand-in for p5.js (not its code): window.p5, in global mode (setup and draw as globals, started on load) or
+ * instance mode (new p5(sketch)). It runs setup, then draw every frame, and passes on the keyboard and the mouse;
+ * its drawing functions draw nothing.
+ */
+const P5_UMD = `// p5.js stand-in for AX tests (scripts/ax/call/fixtures.ts): window.p5, which draws nothing
+(function () {
+  const any = new Proxy(function () {}, { get: (_t, p) => (p === 'then' ? undefined : p === Symbol.toPrimitive ? () => 0 : any), apply: () => any, construct: () => any });
+  const loose = (o) => new Proxy(o, { get: (t, p) => (p in t || typeof p === 'symbol' || p === 'then' ? t[p] : any) });
+  const DRAWS = 'background clear fill noFill stroke noStroke strokeWeight strokeCap strokeJoin ellipse circle rect square line point triangle quad arc bezier curve beginShape vertex curveVertex bezierVertex endShape text textSize textAlign textFont textStyle textLeading textWrap image imageMode tint noTint push pop translate rotate scale shearX shearY resetMatrix applyMatrix colorMode rectMode ellipseMode angleMode blendMode erase noErase frameRate noLoop loop redraw cursor noCursor smooth noSmooth pixelDensity loadPixels updatePixels describe noiseSeed randomSeed noiseDetail save saveCanvas userStartAudio'.split(' ');
+  const CONSTANTS = { PI: Math.PI, TWO_PI: Math.PI * 2, TAU: Math.PI * 2, HALF_PI: Math.PI / 2, QUARTER_PI: Math.PI / 4, LEFT_ARROW: 37, UP_ARROW: 38, RIGHT_ARROW: 39, DOWN_ARROW: 40, ENTER: 13, RETURN: 13, ESCAPE: 27, BACKSPACE: 8, DELETE: 46, SHIFT: 16, CONTROL: 17, ALT: 18, TAB: 9, LEFT: 'left', RIGHT: 'right', CENTER: 'center', TOP: 'top', BOTTOM: 'bottom', BASELINE: 'alphabetic', CORNER: 'corner', CORNERS: 'corners', RADIUS: 'radius', CLOSE: 'close', ROUND: 'round', SQUARE: 'butt', PROJECT: 'square', RGB: 'rgb', HSB: 'hsb', HSL: 'hsl', DEGREES: 'degrees', RADIANS: 'radians', WEBGL: 'webgl', P2D: 'p2d', BOLD: 'bold', ITALIC: 'italic', NORMAL: 'normal' };
+  class Vector {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    set(x = 0, y = 0, z = 0) { if (x instanceof Vector) return this.set(x.x, x.y, x.z); this.x = x; this.y = y; this.z = z; return this; }
+    copy() { return new Vector(this.x, this.y, this.z); }
+    add(x, y = 0, z = 0) { if (x instanceof Vector) return this.add(x.x, x.y, x.z); this.x += x; this.y += y; this.z += z; return this; }
+    sub(x, y = 0, z = 0) { if (x instanceof Vector) return this.sub(x.x, x.y, x.z); this.x -= x; this.y -= y; this.z -= z; return this; }
+    mult(n) { this.x *= n; this.y *= n; this.z *= n; return this; }
+    div(n) { this.x /= n; this.y /= n; this.z /= n; return this; }
+    mag() { return Math.hypot(this.x, this.y, this.z); }
+    magSq() { return this.x * this.x + this.y * this.y + this.z * this.z; }
+    setMag(n) { return this.normalize().mult(n); }
+    normalize() { const m = this.mag(); return m ? this.div(m) : this; }
+    limit(n) { const m = this.mag(); return m > n ? this.mult(n / m) : this; }
+    heading() { return Math.atan2(this.y, this.x); }
+    rotate(a) { const h = this.heading() + a, m = this.mag(); this.x = Math.cos(h) * m; this.y = Math.sin(h) * m; return this; }
+    dist(v) { return Math.hypot(this.x - v.x, this.y - v.y, this.z - v.z); }
+    dot(v) { return this.x * v.x + this.y * v.y + this.z * v.z; }
+    static add(a, b) { return a.copy().add(b); } static sub(a, b) { return a.copy().sub(b); } static mult(a, n) { return a.copy().mult(n); } static div(a, n) { return a.copy().div(n); }
+    static dist(a, b) { return a.dist(b); } static fromAngle(a, m = 1) { return new Vector(Math.cos(a) * m, Math.sin(a) * m); } static random2D() { return Vector.fromAngle(Math.random() * Math.PI * 2); }
+  }
+  const element = (tag, text) => { const elt = document.createElement(tag); if (text !== undefined) elt.textContent = text; document.body.append(elt); return wrap(elt); };
+  const wrap = (elt) => { const w = loose({ elt, parent(p) { (typeof p === 'string' ? document.getElementById(p) : p && p.elt ? p.elt : p)?.append(elt); return w; }, position() { return w; }, size() { return w; }, style() { return w; }, class(c) { elt.className = c; return w; }, id(i) { elt.id = i; return w; }, html(h) { if (h === undefined) return elt.innerHTML; elt.innerHTML = h; return w; }, value(v) { if (v === undefined) return elt.value; elt.value = v; return w; }, mousePressed(f) { elt.addEventListener('click', f); return w; }, input(f) { elt.addEventListener('input', f); return w; }, changed(f) { elt.addEventListener('change', f); return w; }, show() { elt.hidden = false; return w; }, hide() { elt.hidden = true; return w; }, remove() { elt.remove(); } }); return w; };
+  const random = (a, b) => (Array.isArray(a) ? a[Math.floor(Math.random() * a.length)] : a === undefined ? Math.random() : b === undefined ? Math.random() * a : a + Math.random() * (b - a));
+  // What a sketch reaches, on the instance (instance mode) or as globals (global mode); state is kept on the same object
+  function bind(t, node) {
+    let canvas, looping = true, last = performance.now();
+    const keys = new Set();
+    Object.assign(t, CONSTANTS, { width: 100, height: 100, frameCount: 0, deltaTime: 0, mouseX: 0, mouseY: 0, pmouseX: 0, pmouseY: 0, mouseIsPressed: false, mouseButton: 'left', key: '', keyCode: 0, keyIsPressed: false, windowWidth: innerWidth, windowHeight: innerHeight, displayWidth: screen.width, displayHeight: screen.height });
+    for (const name of DRAWS) t[name] = () => {};
+    Object.assign(t, {
+      createCanvas(w = 100, h = 100) { canvas = document.createElement('canvas'); canvas.width = t.width = w; canvas.height = t.height = h; (node || document.querySelector('main') || document.body).append(canvas); canvas.getContext('2d'); return wrap(canvas); },
+      resizeCanvas(w, h) { t.width = w; t.height = h; if (canvas) { canvas.width = w; canvas.height = h; } },
+      createGraphics: () => any, loadImage: (_p, done) => { const img = loose({ width: 1, height: 1 }); if (done) setTimeout(() => done(img)); return img; }, loadFont: () => any, loadJSON: () => any, loadStrings: () => [], loadSound: () => any,
+      createVector: (x, y, z) => new Vector(x, y, z), color: (...levels) => loose({ levels, toString: () => 'rgba(0,0,0,1)', setAlpha() {} }), lerpColor: (a) => a,
+      red: () => 0, green: () => 0, blue: () => 0, alpha: () => 255, hue: () => 0, saturation: () => 0, brightness: () => 0,
+      random, noise: () => 0.5, randomGaussian: (m = 0, s = 1) => m + s * (Math.random() + Math.random() + Math.random() - 1.5),
+      map: (v, a, b, c, d) => c + ((v - a) * (d - c)) / (b - a), constrain: (v, a, b) => Math.min(b, Math.max(a, v)), lerp: (a, b, k) => a + (b - a) * k, norm: (v, a, b) => (v - a) / (b - a),
+      dist: (...p) => (p.length === 4 ? Math.hypot(p[2] - p[0], p[3] - p[1]) : Math.hypot(p[3] - p[0], p[4] - p[1], p[5] - p[2])), mag: (x, y) => Math.hypot(x, y), sq: (n) => n * n,
+      abs: Math.abs, ceil: Math.ceil, floor: Math.floor, round: Math.round, sqrt: Math.sqrt, pow: Math.pow, exp: Math.exp, log: Math.log, sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan, atan2: Math.atan2, min: (...a) => Math.min(...a.flat()), max: (...a) => Math.max(...a.flat()),
+      radians: (d) => (d * Math.PI) / 180, degrees: (r) => (r * 180) / Math.PI, int: (n) => parseInt(n, 10), float: parseFloat, str: String, millis: () => performance.now(), second: () => new Date().getSeconds(), minute: () => new Date().getMinutes(), hour: () => new Date().getHours(),
+      textWidth: (s) => String(s).length * 7, textAscent: () => 10, textDescent: () => 3, keyIsDown: (code) => keys.has(code), get: () => [0, 0, 0, 255], set() {},
+      createButton: (label) => element('button', label), createP: (s) => element('p', s), createDiv: (s) => element('div', s), createSpan: (s) => element('span', s), createSlider: (min, max, value) => { const w = element('input'); Object.assign(w.elt, { type: 'range', min, max, value }); return w; }, createInput: (v = '') => { const w = element('input'); w.elt.value = v; return w; }, select: (s) => { const e = document.querySelector(s); return e ? wrap(e) : null; },
+      noLoop() { looping = false; }, loop() { looping = true; }, redraw() { t.draw?.(); }
+    });
+    const call = (name, e) => { if (typeof t[name] === 'function' && t[name](e) === false) e?.preventDefault(); };
+    const at = (e) => { const r = canvas?.getBoundingClientRect() ?? { left: 0, top: 0 }; t.pmouseX = t.mouseX; t.pmouseY = t.mouseY; t.mouseX = e.clientX - r.left; t.mouseY = e.clientY - r.top; };
+    addEventListener('keydown', (e) => { keys.add(e.keyCode); Object.assign(t, { key: e.key, keyCode: e.keyCode, keyIsPressed: true }); call('keyPressed', e); if (e.key.length === 1) call('keyTyped', e); });
+    addEventListener('keyup', (e) => { keys.delete(e.keyCode); t.keyIsPressed = keys.size > 0; call('keyReleased', e); });
+    addEventListener('mousemove', (e) => { at(e); call(t.mouseIsPressed ? 'mouseDragged' : 'mouseMoved', e); });
+    addEventListener('mousedown', (e) => { at(e); t.mouseIsPressed = true; call('mousePressed', e); });
+    addEventListener('mouseup', (e) => { at(e); t.mouseIsPressed = false; call('mouseReleased', e); call('mouseClicked', e); });
+    addEventListener('resize', (e) => { t.windowWidth = innerWidth; t.windowHeight = innerHeight; call('windowResized', e); });
+    return () => {
+      t.preload?.();
+      t.setup?.();
+      const step = (now) => {
+        requestAnimationFrame(step);
+        t.deltaTime = now - last; last = now;
+        if (!looping || typeof t.draw !== 'function') return;
+        t.frameCount++;
+        t.draw();
+      };
+      requestAnimationFrame(step);
+    };
+  }
+  let instance = false;
+  function p5(sketch, node) {
+    instance = true;
+    const start = bind(this, typeof node === 'string' ? document.getElementById(node) : node);
+    if (sketch) sketch(this);
+    if (document.readyState === 'complete') setTimeout(start); else addEventListener('load', start);
+  }
+  p5.Vector = Vector;
+  window.p5 = p5;
+  addEventListener('load', () => { if (!instance && (typeof window.setup === 'function' || typeof window.draw === 'function')) bind(window)(); });
+})();
+`;
+
+/** The version of p5.js that "latest" and an address without one stand for */
+const P5_LATEST = '2.0.5';
+
+/** p5.js's build on the CDNs, 1.x or 2.x: lib/p5(.min).js, and cdnjs's p5.js/<version>/p5(.min).js */
+function p5File(u: URL): Fetched | undefined {
+  const cdnjs = u.host === 'cdnjs.cloudflare.com' ? /^\/ajax\/libs\/p5\.js\/(\d+\.\d+\.\d+)\/p5(?:\.min)?\.js$/.exec(u.pathname) : null;
+  const npm = /^(?:@([^/]+))?(?:\/lib\/p5(?:\.min)?\.js)?\/?$/.exec(npmPath(u, 'p5') ?? '-');
+  const version = cdnjs ? cdnjs[1] : npm ? resolve(npm[1], P5_LATEST) : undefined;
+  return version && /^[12]\.\d+\.\d+$/.test(version) ? file(u, 'text/javascript', P5_UMD) : undefined;
 }
 
 /** S8: the CSV the user names (12 rows under its header) */
@@ -139,13 +257,13 @@ const PAGES: Record<string, [string, string]> = {
 };
 
 /** Hosts whose other addresses are not found (404); any other host cannot be reached */
-const HOSTS = ['example.com', 'cdn.jsdelivr.net', 'unpkg.com'];
+const HOSTS = ['example.com', 'cdn.jsdelivr.net', 'unpkg.com', 'cdnjs.cloudflare.com'];
 
 /** What the fetch page gives for an address: the file, or the failure it reports */
 export function fetchFixture(raw: string): Fetched | FetchMiss {
   const u = new URL(raw);
   const page = PAGES[u.href];
-  const got = page ? file(u, page[0], page[1]) : (threeFile(u) ?? chartFile(u));
+  const got = page ? file(u, page[0], page[1]) : (threeFile(u) ?? chartFile(u) ?? p5File(u));
   if (got) return got;
   return { miss: 'failed', failure: HOSTS.includes(u.host) ? { kind: 'status', host: u.host, status: 404 } : { kind: 'unreachable', host: u.host, relay: false } };
 }

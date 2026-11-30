@@ -14,7 +14,7 @@ What we take from them: run scenarios, keep the transcripts, score each run the 
 
 - `scenes.ts`: the scenes (a conversation, its files and skills, the messages before the reply), set up by the app's own code.
 - `view/`: what a chat model is sent in each scene (tool definitions, system prompt, messages, token counts), written by `src/model-view.test.ts`. `npm test` fails when the code and these files differ; `npm run ax:view` writes them again.
-- `scenarios.ts`: the scenarios: a scene, the request (one per turn), the tools it is meant to use, the fewest calls, what the user turns down, and the check that judges what a session left.
+- `scenarios.ts`: the scenarios: a scene, the request (one per turn), the tools it is meant to use, the fewest calls, what the user turns down, and the check that judges what a session left. A held-out scenario (`heldOut`) is a variant of another with other specifics, there to check fixes (below).
 - `call/`: `npm run ax:call`, which runs a tester's calls in the app and prints the results the model would get.
 - `list.ts`, `check.ts`: `npm run ax:list` picks the scenarios of a change; `npm run ax:check` grades a session.
 - `results/`: the runs, one file per day and commit.
@@ -69,7 +69,7 @@ Ask for a short note on what each call rests on, never for the model's thinking 
 - Each call sets the scene up again and makes every call of the session so far, turn by turn, in a headless Chromium on the dev server: the argument check, prepare, plan, approval and execute are the app's, with its default settings, and files, run_javascript, preview_page and search_files run as in the app. The dev server and the browser start with the first call and are kept until 10 minutes pass without one (`tmp/ax/app.json`; a change to `call/server.ts` starts them again); a call then takes under a second.
 - What the app would ask the user is answered yes, unless the scenario declines it (its approval cards and fetches, or the files run_javascript wrote), and shown in a line that starts with `[app]`.
 - When the tools sent from the next request on differ (a call made the working folder, or loaded a tool), an `[app]` line names them, with their definitions.
-- The web is not reached: fetch_file, fetch_url and web_search get what `call/fixtures.ts` has (the scenarios' files and pages; stand-ins for three.js and Chart.js on cdn.jsdelivr.net and unpkg.com by version, which draw nothing), and any other address fails as a missing or unreachable one does. fetch_url's answer comes from a separate reader model, which is not run: its result says so and gives the beginning of the page instead.
+- The web is not reached: fetch_file, fetch_url and web_search get what `call/fixtures.ts` has (the scenarios' files and pages; stand-ins for three.js, Chart.js and p5.js on cdn.jsdelivr.net and unpkg.com, the last two also on cdnjs.cloudflare.com, by version, which draw nothing), and any other address fails as a missing or unreachable one does. fetch_url's answer comes from a separate reader model, which is not run: its result says so and gives the beginning of the page instead.
 - Image generation (the `images` scenes) runs OpenRouter's own code with its image API answered from `call/fixtures.ts`: two models, one that takes reference images and one that does not, and each image made is the same small PNG.
 - When an earlier call of the session gives another result this time (a script that prints the time), it is printed again, marked.
 - `--scene <scene> --request "<text>"` in place of `--scenario` starts a session with no scenario, to try a call.
@@ -84,6 +84,12 @@ Ask for a short note on what each call rests on, never for the model's thinking 
 - **Tokens:** what the requests carried in all, estimated as `view/` estimates them.
 
 With `--record <model>` it adds a row to `results/<date>-<commit>.md` (scenario, model, pass, calls, refusals, tokens, and the same scenario and model in the last results file), and under it the calls with the tester's notes and its answer. A row that differs from the last run's: rerun it before blaming the change (one run is one sample), and say which change in `view/` is the likely cause (`git diff <last commit> -- scripts/ax/view`).
+
+## Fixing what a run finds
+
+- A scenario's specifics (library, file and folder names, versions, paths, styles) never go into a tool description or the system prompt. A fix that names them passes that scenario and helps no other request.
+- A tester's note asking for "say X in the description" shows where it stumbled, not the fix to make. Fix it by what the tool does or by the text of its result.
+- A fix is checked on the scenario that prompted it and on a held-out variant it was not written for (`heldOut`; `ax:list` marks them). A held-out scenario is never fixed against: when it fails, look for a fix that holds for both.
 
 ## Later: stage 2
 

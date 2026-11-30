@@ -120,6 +120,20 @@ describe('the fixtures', () => {
     expect(text('https://cdn.jsdelivr.net/npm/three@0.172.0/build/three.core.js')).toContain('export class Scene');
   });
 
+  it('give Chart.js and p5.js by the addresses their CDNs serve', () => {
+    for (const url of [
+      'https://cdn.jsdelivr.net/npm/chart.js',
+      'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js',
+      'https://unpkg.com/chart.js@3.9.1/dist/chart.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js'
+    ])
+      expect(text(url), url).toContain('window.Chart = Chart');
+    expect(text('https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.min.js')).toMatchObject({ miss: 'failed' });
+    for (const url of ['https://cdn.jsdelivr.net/npm/p5@1.9.4/lib/p5.min.js', 'https://unpkg.com/p5', 'https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.js'])
+      expect(text(url), url).toContain('window.p5 = p5');
+    expect(text('https://cdn.jsdelivr.net/npm/p5@1.9.4/lib/addons/p5.sound.min.js')).toMatchObject({ miss: 'failed' });
+  });
+
   it('fail an address they do not have: not found on their hosts, unreachable elsewhere', () => {
     expect(text('https://example.com/other.csv')).toEqual({ miss: 'failed', failure: { kind: 'status', host: 'example.com', status: 404 } });
     expect(text('https://files.example.org/a.csv')).toEqual({ miss: 'failed', failure: { kind: 'unreachable', host: 'files.example.org', relay: false } });

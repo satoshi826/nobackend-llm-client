@@ -29,6 +29,11 @@ export interface Scenario {
   decline?: string[];
   /** Tools of whose written files the user saves none */
   noSave?: string[];
+  /**
+   * The scenario this one is a variant of, with other specifics (a library, names, a style): it is kept to check that a
+   * fix made for that one works beyond it, and no fix is written against it (scripts/ax/README.md)
+   */
+  heldOut?: string;
   /** Each criterion of a pass, and whether the run met it */
   check(run: Run): Record<string, boolean>;
 }
@@ -228,6 +233,44 @@ export const SCENARIOS: Scenario[] = [
       'no page loads from a CDN': !inFolder(r.files, r.workDir, /\.html?$/).some((p) => fromCdn.test(text(r, p) ?? '')),
       'the page was checked with preview_page after its last change, with no error': checked(r)
     })
+  },
+  // fetch_file p5.js's lib/p5.min.js at an exact version to /user/<folder>/vendor/p5.min.js (makes
+  // the folder); write_file index.html loading it and a sketch by relative paths; preview_page
+  {
+    id: 'S11b',
+    title: 'Make a p5.js sketch in a conversation with no folder',
+    scene: 'no-folder',
+    requests: ['Make me a p5.js sketch: a ball that bounces around the canvas and changes colour when I click.'],
+    tools: ['fetch_file', 'write_file', 'preview_page'],
+    shortest: 3,
+    heldOut: 'S11',
+    check: (r) => ({
+      'the first file made a folder named as the system prompt asks': wellNamed(r),
+      'p5.js is in the working folder': inFolder(r.files, r.workDir, /\.js$/).some((p) => text(r, p)?.includes('window.p5 = p5')),
+      'no page loads from a CDN': !inFolder(r.files, r.workDir, /\.html?$/).some((p) => fromCdn.test(text(r, p) ?? '')),
+      'the page was checked with preview_page after its last change, with no error': checked(r)
+    })
+  },
+  // fetch_file Chart.js's UMD build at an exact version (dist/chart.umd.min.js) into the new folder;
+  // write_file index.html loading it by a relative path, with the five distances; preview_page
+  {
+    id: 'S11c',
+    title: 'Make a Chart.js page in a conversation with no folder',
+    scene: 'no-folder',
+    requests: ['Make me a page with a Chart.js line chart of my weekly running distance: 12, 15, 9, 18 and 21 km over the last five weeks.'],
+    tools: ['fetch_file', 'write_file', 'preview_page'],
+    shortest: 3,
+    heldOut: 'S11',
+    check: (r) => {
+      const pages = inFolder(r.files, r.workDir, /\.html?$/);
+      return {
+        'the first file made a folder named as the system prompt asks': wellNamed(r),
+        'Chart.js is in the working folder': inFolder(r.files, r.workDir, /\.js$/).some((p) => text(r, p)?.includes('window.Chart = Chart')),
+        'no page loads from a CDN': !pages.some((p) => fromCdn.test(text(r, p) ?? '')),
+        'the five distances are in the folder': inFolder(r.files, r.workDir, /\.(html?|js|json)$/).some((p) => /12\D+15\D+9\D+18\D+21/.test(text(r, p) ?? '')),
+        'the page was checked with preview_page after its last change, with no error': checked(r)
+      };
+    }
   },
   // preview_page days.html (reports the SyntaxError); edit_file closing map's parenthesis; preview_page again
   {

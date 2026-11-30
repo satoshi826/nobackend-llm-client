@@ -22,6 +22,7 @@ describe('the scenarios', () => {
     for (const s of SCENARIOS) {
       expect(SCENES.map((x) => x.name)).toContain(s.scene);
       for (const t of [...s.tools, ...(s.decline ?? []), ...(s.noSave ?? [])]) expect(TOOLS, `${s.id}: ${t}`).toContain(t);
+      if (s.heldOut) expect(SCENARIOS.map((x) => x.id), `${s.id} is held out from`).toContain(s.heldOut);
     }
   });
 

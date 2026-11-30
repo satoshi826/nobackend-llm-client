@@ -6,19 +6,19 @@ Written by `src/model-view.test.ts` from the code; `npm run ax:view` writes it a
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (12) | 2203 |
-| System prompt | 317 |
+| Tool definitions (12) | 2234 |
+| System prompt | 327 |
 | Messages (text) | 140 |
-| Total | 2660 |
+| Total | 2701 |
 
 ## System prompt
 
 ```
 ## Files
-This conversation has no working folder yet: write its first file at /user/<folder>/<path> to make it, naming <folder> after what you are making, not after a file in it (a few lowercase words joined by hyphens, e.g. /user/space-game/index.html, /user/space-game/vendor/three.module.js).
+This conversation has no working folder yet: write, copy or fetch its first file into /user/<folder>/<path> to make it, naming <folder> after what you are making, not after a file in it (a few lowercase words joined by hyphens, e.g. /user/space-game/index.html, /user/space-game/vendor/three.module.js).
 
 ## Skills
-These skills are step-by-step guides for tasks. When a request matches one, load its instructions with load_skill before you start, and follow them. If none fits, you do not need one. Each skill is the folder /skills/<name>/ (its SKILL.md and files).
+These skills are step-by-step guides for tasks. When a request matches one, load its instructions with load_skill before you start, and follow them. If none fits, you do not need one. Each skill is the folder /skills/<name>/ (its SKILL.md and files; writing asks the user).
 
 - skill-creator: Use when creating a new skill or fixing an existing one. When asked things like "turn these steps into a skill", "make a skill" or "fix the ... skill".
 - csv-report: Turn a CSV file into a one-page HTML report with totals per column.
@@ -68,10 +68,10 @@ Files in /skills/csv-report/ (2; read with read_file, change with edit_file, run
 
 ## Tools sent (12)
 
-### run_javascript (327 tokens)
+### run_javascript (329 tokens)
 
 ```
-Run JavaScript as Node runs it, in an isolated sandbox with no network: code inline as `node -e` runs it, or a .js file by its path as `node <path> <args>` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. Print results with console.log. It has Node's process, console, timers, fs, path, util and url by require or import, and .js and .json files by relative path; no other packages or child processes; with dom, document and DOMParser too. It starts in /user/<a new folder>, empty; /skills/<name>/ and /attachments/ are there too, read-only. The files it writes in the working folder are offered to the user to save. It is stopped after 10 seconds.
+Run JavaScript as Node runs it, in an isolated sandbox with no network: code inline as `node -e` runs it, or a .js file by its path as `node <path> <args>` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. Print results with console.log. It has Node's process, console, timers, fs, path, util and url by require or import, and .js and .json files by relative path; with dom: true, also document and DOMParser; no other packages or child processes. It starts in the working folder, with its files; /skills/<name>/ and /attachments/ are there too, read-only. What it writes in the working folder is offered to the user to save. It is stopped after 10 seconds.
 ```
 
 ```json
@@ -199,7 +199,7 @@ Search text files (not PDFs or other files) for a regular expression (JavaScript
 }
 ```
 
-### read_file (235 tokens)
+### read_file (240 tokens)
 
 ```
 Read a file. A text file comes with line numbers, up to 2000 lines or 20000 characters a call. An image is shown to you: read one only when you need to look at it, since it costs many tokens. A PDF is given as a document where it can be, else as images of its pages, else as its text.
@@ -211,7 +211,7 @@ Read a file. A text file comes with line numbers, up to 2000 lines or 20000 char
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path: /skills/<name>/…."
+      "description": "The file's path: /user/<folder>/… or /skills/<name>/…."
     },
     "offset": {
       "type": "number",
@@ -248,7 +248,7 @@ Write a text file: a new file, or the whole new text of one there is. Use it for
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path, with an extension: /user/<folder>/<path> or /skills/<name>/…."
+      "description": "The file's path, with an extension: /user/<folder>/… or /skills/<name>/…."
     },
     "content": {
       "type": "string",
@@ -262,7 +262,7 @@ Write a text file: a new file, or the whole new text of one there is. Use it for
 }
 ```
 
-### edit_file (202 tokens)
+### edit_file (208 tokens)
 
 ```
 Replace text in a file: old_string, copied exactly from its current text (same spaces, indentation and line breaks, without line numbers or the <file> tag), must occur once unless replace_all is set. Read the file first unless you have seen its current text. The result shows the changed lines: check them there instead of reading the file again.
@@ -274,7 +274,7 @@ Replace text in a file: old_string, copied exactly from its current text (same s
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path: /skills/<name>/…."
+      "description": "The file's path: /user/<folder>/… or /skills/<name>/…."
     },
     "old_string": {
       "type": "string",
@@ -297,7 +297,7 @@ Replace text in a file: old_string, copied exactly from its current text (same s
 }
 ```
 
-### append_file (108 tokens)
+### append_file (113 tokens)
 
 ```
 Add text to the end of a file, to write a long document in several calls. The text is added exactly as given, so start it with a newline when it begins a new line.
@@ -309,7 +309,7 @@ Add text to the end of a file, to write a long document in several calls. The te
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path: /skills/<name>/…."
+      "description": "The file's path: /user/<folder>/… or /skills/<name>/…."
     },
     "content": {
       "type": "string",
@@ -323,7 +323,7 @@ Add text to the end of a file, to write a long document in several calls. The te
 }
 ```
 
-### move_file (139 tokens)
+### move_file (153 tokens)
 
 ```
 Rename a file, or move it into another folder, within the working folder or within one skill; with copy: true, copy it instead, also from a skill or /attachments/ into the working folder, or into a skill.
@@ -335,11 +335,11 @@ Rename a file, or move it into another folder, within the working folder or with
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path: /skills/<name>/…."
+      "description": "The file's path: /user/<folder>/… or /skills/<name>/…."
     },
     "to": {
       "type": "string",
-      "description": "Its new path, e.g. \"js/app.js\"."
+      "description": "Its new path, in the same forms as path; missing folders are made."
     },
     "copy": {
       "type": "boolean",
@@ -353,7 +353,7 @@ Rename a file, or move it into another folder, within the working folder or with
 }
 ```
 
-### fetch_file (213 tokens)
+### fetch_file (212 tokens)
 
 ```
 Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). Fetch only these addresses, copied exactly unless said: one the user gave; one from search results; a link on a page you fetched for this task; a search or listing page of a site the user named, built only from the words of the user's request; and the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (three@0.170.0, not @latest), saved under vendor/.
@@ -369,7 +369,7 @@ Save a file of any type from an https address into the working folder, as it is.
     },
     "path": {
       "type": "string",
-      "description": "Where to save it, /user/<folder>/<path>."
+      "description": "Where to save it: /user/<folder>/…."
     }
   },
   "required": [
@@ -409,7 +409,7 @@ Load these tools before using them; each can then be called from your next step 
 
 Not sent until the model loads them with load_tools (or calls one); then sent with every request after that.
 
-### delete_file (81 tokens)
+### delete_file (86 tokens)
 
 ```
 Delete a file of any type. It cannot be undone, so delete only what is no longer needed (a leftover, or a file the user asked to remove).
@@ -421,7 +421,7 @@ Delete a file of any type. It cannot be undone, so delete only what is no longer
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path: /skills/<name>/…."
+      "description": "The file's path: /user/<folder>/… or /skills/<name>/…."
     }
   },
   "required": [

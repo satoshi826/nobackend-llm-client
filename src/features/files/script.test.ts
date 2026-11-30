@@ -82,7 +82,7 @@ describe('run_javascript', () => {
     expect(tool.alwaysAsk).toBeUndefined();
     expect(tool.risk).toBe('exec');
     expect(tool.description).not.toContain('libraries');
-    expect(tool.description).toContain('starts in the working folder, /user/todo, with all its files');
+    expect(tool.description).toContain('It starts in the working folder, with its files');
     expect(tool.summarize(tool.prepare({ path: HELLO, args: ['world'] }))).toBe('/skills/greeter/scripts/hello.js world');
     const r = await run(d, { path: HELLO, args: ['world'] });
     expect(job).toMatchObject({ main: HELLO, cwd: '/user/todo', readOnly: ['/skills', '/attachments'] });
@@ -122,7 +122,6 @@ describe('run_javascript', () => {
       },
       run: (j) => ((job = j), nodeScript(j, host))
     });
-    expect(makeRunJavaScriptTool(d).description).toContain('starts in /user/<a new folder>, empty');
     const r = await run(d, { path: HELLO, args: ['a'] });
     expect(job?.cwd).toBe('/user/greeter');
     expect(Object.keys(job!.files).filter((p) => p.startsWith('/user/'))).toEqual([]);

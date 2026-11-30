@@ -124,7 +124,8 @@ describe('conversation text in a put-together address', () => {
     const ms = performance.now() - t0;
     expect(c?.match).toEqual({ place: { kind: 'file', name: 'f9.md' }, text: 'vault phrase is quiet-otter-91' });
     console.log(`content check over 10 MB: ${ms.toFixed(0)} ms`);
-    expect(ms).toBeLessThan(2000);
+    // Catches a check that grows with the text squared (minutes), not a slow machine: about 120 ms on a laptop
+    expect(ms).toBeLessThan(10_000);
   });
 });
 

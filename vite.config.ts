@@ -196,6 +196,9 @@ export default defineConfig(({ mode, command }) => {
     },
     test: {
       environment: 'node',
+      // These are correctness tests run by every deploy's build: a shared build machine may run them several times slower than
+      // a laptop, and a timeout there would stop the deploy over nothing (speed is checked by npm run perf)
+      testTimeout: 30_000,
       include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'vault/**/*.test.ts', 'fetch/**/*.test.ts', 'relay/**/*.test.ts', 'scripts/ax/**/*.test.ts']
     }
   } as any;

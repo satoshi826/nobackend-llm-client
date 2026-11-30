@@ -6,18 +6,19 @@ import { seal } from './sealed';
 import { filesChanged } from './changes';
 import { allFiles, catalogFile, catalogSpace, isTemporary, putFile as catalogPut, recordOf, withTakenPaths, type FileEntry } from './catalog';
 import { putFile } from './files';
-import { folderNameFor, freeFolder, freePath, isInside, pathFree, pathKey, type PathSpace } from '../paths';
+import { TranslatedError } from '../i18n';
+import { fitPath, folderNameFor, freeFolder, freePath, isInside, pathFree, pathKey, type PathSpace } from '../paths';
 
 /**
  * Give everything inside folder `from` ('a/b/') the folder `to` instead ('c/'), keeping their paths below it (and
- * their dates). Refused (false) when a path it would take belongs to something that stays. Stored records change in
- * one transaction. Call it inside withTakenPaths; the conversations whose working folder it was are the caller's to
- * change
+ * their dates). Refused (false) when a path it would take belongs to something that stays; throws (fitPath) when one
+ * would be too deep or too long. Stored records change in one transaction. Call it inside withTakenPaths; the
+ * conversations whose working folder it was are the caller's to change
  */
 export async function moveFolder(from: string, to: string): Promise<boolean> {
   const moving = allFiles().filter((f) => isInside(f.path, from));
   const ids = new Set(moving.map((f) => f.id));
-  const renamed = moving.map((f) => ({ ...recordOf(f), path: to + f.path.slice(from.length) }));
+  const renamed = moving.map((f) => ({ ...recordOf(f), path: fitPath(to + f.path.slice(from.length)) }));
   // Free against what stays: the moving paths do not block each other
   const staying: PathSpace = {
     ownerOf: (k) => {
@@ -39,7 +40,10 @@ export async function moveFolder(from: string, to: string): Promise<boolean> {
   return true;
 }
 
-/** Give a number to every path that another file already has (two tabs at once, imports). Returns how many */
+/**
+ * Give a number to every path that another file already has (two tabs at once, imports), except one in a folder too
+ * long to leave room for a number. Returns how many it numbered
+ */
 export async function renumberTakenPaths(): Promise<number> {
   return withTakenPaths(async () => {
     const seen = new Map<string, string>();
@@ -49,13 +53,21 @@ export async function renumberTakenPaths(): Promise<number> {
       seen.set(k, f.id);
       return false;
     });
+    let n = 0;
     for (const o of clash) {
-      // Not excepting itself: the index may list this one or the other under the shared path, and both count as taken
-      const path = freePath(o.path, catalogSpace);
+      let path: string;
+      try {
+        // Not excepting itself: the index may list this one or the other under the shared path, and both count as taken
+        path = freePath(o.path, catalogSpace);
+      } catch (e) {
+        if (e instanceof TranslatedError) continue;
+        throw e;
+      }
       const f = catalogFile(o.id);
       if (f) await putFile({ ...f, path });
+      n++;
     }
-    return clash.length;
+    return n;
   });
 }
 

@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFile, getFile, listFiles, newFile, readBytes, readText, storeBytes, type NewBytes } from '../../lib/db/files';
 import { resetCatalog } from '../../lib/db/catalog';
 import { folderNameFor } from '../../lib/paths';
@@ -12,10 +12,11 @@ import { checkArguments } from '../../lib/tools/check';
 import { buildRequestMessages, registerMessageTransform } from '../../lib/chat/request';
 import { attachmentsTransform } from './transform';
 import type { ModelInfo } from '../../lib/providers/types';
-import { moveItems, planRemoval, refreshFiles, saveInWorkDir, siteOf, siteSignature, workDirOf, writeAsPage } from './state';
+import { moveItems, planRemoval, renameFolder, refreshFiles, saveInWorkDir, siteOf, siteSignature, workDirOf, writeAsPage } from './state';
 import { pageApi } from './state/page-api';
 import { setText } from '../../lib/db/files';
 import { fetchRequest } from '../../state/fetch-page';
+import { toast } from '../../state/ui';
 import type { Fetched } from '../../lib/fetcher/protocol';
 import type { FetchMiss } from '../../lib/fetcher/miss';
 
@@ -398,6 +399,25 @@ describe('moving into folders', () => {
     await make({ id: 'g', path: 'other/notes.md', origin: { kind: 'made' }, text: 'y', by: 'model' });
     await moveItems(['g'], 'pics/');
     expect((await getFile('g'))!.path).toBe('pics/notes (2).md');
+  });
+
+  it('refuses a move or a folder rename that would make a path too deep or too long, moving nothing', async () => {
+    const name = `${'n'.repeat(100)}.md`;
+    await make({ id: 'h', path: `top/${name}`, origin: { kind: 'made' }, text: 'x', by: 'model' });
+    const deep = `${'d'.repeat(60)}/${'e'.repeat(60)}/`;
+    // The toast that says why
+    vi.stubGlobal('window', globalThis);
+    try {
+      await moveItems(['h'], deep);
+      expect(toast.value?.text).toContain(`${deep}${name}`);
+      expect((await getFile('h'))!.path).toBe(`top/${name}`);
+      expect(await renameFolder('top/', deep)).toBe(false);
+      expect((await getFile('h'))!.path).toBe(`top/${name}`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(await renameFolder('top/', 'short/')).toBe(true);
+    expect((await getFile('h'))!.path).toBe(`short/${name}`);
   });
   it('plans a delete: a folder goes with everything inside it, chosen items once', async () => {
     await make({ id: 'a', path: 'pics/a.md', origin: { kind: 'made' }, text: 'x', by: 'model' });

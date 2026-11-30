@@ -8,6 +8,8 @@ import { t } from './messages';
 /** Folders a path may hold, and the length of a whole path */
 export const MAX_FOLDERS = 7;
 export const MAX_PATH = 200;
+/** What a folder's path leaves of MAX_PATH for the names inside it */
+const NAME_ROOM = 20;
 
 /** Types of text files by extension */
 const TEXT_MIME: Record<string, string> = {
@@ -135,12 +137,12 @@ function pathParts(raw: string): string[] {
   );
 }
 
-/** Clean a folder path ('Site / css' → 'Site/css/'); '' when nothing is left */
+/**
+ * Clean a folder path ('Site / css' → 'Site/css/'); '' when nothing is left. Every part is kept: one too deep or too
+ * long (pathFits) is the caller's to refuse
+ */
 export function cleanFolderName(raw: string): string {
-  const parts = pathParts(raw)
-    .slice(0, MAX_FOLDERS)
-    .map((p) => p.slice(0, 60));
-  while (parts.length && parts.join('/').length > MAX_PATH - 20) parts.pop();
+  const parts = pathParts(raw).map((p) => p.slice(0, 60));
   return parts.length ? `${parts.join('/')}/` : '';
 }
 
@@ -157,12 +159,15 @@ export function cleanFileName(raw: string, fallbackExt = 'md'): string {
   return [...parts.map((p) => p.slice(0, 60)), name].join('/');
 }
 
-/** Whether a path may be a file's: at most MAX_FOLDERS folders deep and MAX_PATH characters long */
-export const pathFits = (path: string): boolean => path.split('/').length - 1 <= MAX_FOLDERS && path.length <= MAX_PATH;
+/** The length a path may have: a file's MAX_PATH, a folder's ('a/b/') less, leaving room for a name in it */
+const maxLength = (path: string) => (path.endsWith('/') ? MAX_PATH - NAME_ROOM : MAX_PATH);
+
+/** Whether a path may be a file's, or a folder's: at most MAX_FOLDERS folders deep and maxLength characters long */
+export const pathFits = (path: string): boolean => path.split('/').length - 1 <= MAX_FOLDERS && path.length <= maxLength(path);
 
 /** A path that fits (pathFits), else a TranslatedError asking for a shorter name (shownAs: the path as its reader names it) */
 export function fitPath(path: string, shownAs = (p: string) => p): string {
-  if (!pathFits(path)) throw new TranslatedError(() => t('paths.tooLong', { path: shownAs(path), folders: MAX_FOLDERS, max: MAX_PATH }));
+  if (!pathFits(path)) throw new TranslatedError(() => t('paths.tooLong', { path: shownAs(path), folders: MAX_FOLDERS, max: maxLength(path) }));
   return path;
 }
 
@@ -263,10 +268,14 @@ export function freeFolder(folder: string, space: PathSpace, alsoUsed: (folderKe
 
 /**
  * `path`, or the first free 'name (2).ext', 'name (3).ext', ... When one of its folders is a file, that folder gets the
- * number instead ('x.md/y.md' with a file 'x.md' → 'x.md (2)/y.md'), since no name inside it could ever be free
+ * number instead ('x.md/y.md' with a file 'x.md' → 'x.md (2)/y.md'), since no name inside it could ever be free. A
+ * path that fits stays within the limit: the number takes its room from the name's own base, never from a folder, and
+ * when even that cannot make room it is refused (fitPath)
  */
 export function freePath(path: string, space: PathSpace, exceptId?: string): string {
   if (pathFree(path, space, exceptId)) return path;
+  const fits = pathFits(path);
+  const done = (p: string) => (fits ? fitPath(p) : p);
   let dir = folderOf(path);
   const parts = dir.split('/').slice(0, -1);
   for (let i = 0; i < parts.length; i++) {
@@ -280,10 +289,12 @@ export function freePath(path: string, space: PathSpace, exceptId?: string): str
   const base = baseName(path);
   const dot = base.lastIndexOf('.');
   const [stem, ext] = dot > 0 ? [base.slice(0, dot), base.slice(dot)] : [base, ''];
-  if (pathFree(dir + base, space, exceptId)) return dir + base;
+  if (pathFree(dir + base, space, exceptId)) return done(dir + base);
   for (let n = 2; n < 10_000; n++) {
-    const next = `${dir}${stem} (${n})${ext}`;
-    if (pathFree(next, space, exceptId)) return next;
+    const tag = ` (${n})`;
+    const room = MAX_PATH - dir.length - tag.length - ext.length;
+    const next = `${dir}${fits && stem.length > room ? stem.slice(0, Math.max(1, room)) : stem}${tag}${ext}`;
+    if (pathFree(next, space, exceptId)) return done(next);
   }
   throw new Error(`No free path for ${path}`);
 }

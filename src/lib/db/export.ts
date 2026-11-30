@@ -10,7 +10,7 @@ import { editAsGeneration, renameFields } from './convert';
 import type { Attachment } from './schema';
 import type { Part } from '../providers/types';
 import { t } from './messages';
-import { cleanFolderName, extOf, extOfMime, textMimeFromName, timeName } from '../paths';
+import { cleanFolderName, extOf, extOfMime, pathFits, textMimeFromName, timeName } from '../paths';
 import { base64ToBlob } from '../base64';
 import { isZip, unzip, zip, ZipError, ZipTooLargeError, type ZipEntry } from '../zip';
 
@@ -271,6 +271,12 @@ function cleanAttachments(x: unknown): Attachment[] | undefined {
   return out.length ? out : undefined;
 }
 
+/** A conversation's working folder, cleaned: none when nothing is left of it or it is too deep or too long */
+function cleanWorkDir(x: unknown): { workDir?: string } {
+  const dir = isStr(x) ? cleanFolderName(x) : '';
+  return dir && pathFits(dir) ? { workDir: dir } : {};
+}
+
 function isStr(x: unknown): x is string {
   return typeof x === 'string';
 }
@@ -380,7 +386,7 @@ export function validate(raw: unknown, files: ReadonlyMap<string, Blob> = new Ma
     webSearch: c.webSearch === 'auto' || c.webSearch === 'on' ? c.webSearch : 'off',
     pinned: c.pinned ? 1 : 0,
     tags: Array.isArray(c.tags) ? c.tags.filter(isStr) : [],
-    ...(isStr(c.workDir) && cleanFolderName(c.workDir) ? { workDir: cleanFolderName(c.workDir) } : {})
+    ...cleanWorkDir(c.workDir)
   } as Conversation));
   const convIds = new Set(conversations.map((c) => c.id));
   const messages = f.messages

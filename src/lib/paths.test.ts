@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanFileName, cleanFolderName, fileMime, freeFolder, freePath, isInside, isTextMime, pathFree, pathKey, spaceOf } from './paths';
+import { cleanFileName, cleanFolderName, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, pathFits, pathFree, pathKey, spaceOf } from './paths';
 
 const owners = [
   { id: '1', path: 'Todo/index.html' },
@@ -44,6 +44,29 @@ describe('paths', () => {
   it('numbers the folder when one of a path\'s folders is a file, instead of trying names forever', () => {
     expect(freePath('notes.md/y.md', taken)).toBe('notes.md (2)/y.md');
     expect(freePath('notes.md/sub/y.md', taken)).toBe('notes.md (2)/sub/y.md');
+  });
+
+  it('keeps every part of a folder, refusing one too deep or too long (a folder leaves room for a name)', () => {
+    expect(cleanFolderName('a/b/c/d/e/f/g/h')).toBe('a/b/c/d/e/f/g/h/');
+    expect(pathFits('a/b/c/d/e/f/g/')).toBe(true);
+    expect(pathFits('a/b/c/d/e/f/g/h/')).toBe(false);
+    expect(pathFits(`${'x'.repeat(179)}/`)).toBe(true);
+    expect(pathFits(`${'x'.repeat(180)}/`)).toBe(false);
+    expect(() => fitPath(`${'x'.repeat(180)}/`)).toThrow('180');
+  });
+
+  it('takes the room a number needs from the name\'s own base, never from a folder, and refuses when there is none', () => {
+    const dir = `${'d'.repeat(60)}/${'e'.repeat(60)}/`;
+    const full = `${dir}${'n'.repeat(200 - dir.length - 3)}.md`;
+    const numbered = freePath(full, spaceOf([{ id: '1', path: full }]));
+    expect(numbered.length).toBe(200);
+    expect(numbered.startsWith(dir) && numbered.endsWith(' (2).md')).toBe(true);
+    const deep = `${'d'.repeat(60)}/${'e'.repeat(60)}/${'f'.repeat(60)}/${'g'.repeat(12)}/a.md`;
+    expect(deep.length).toBe(200);
+    expect(() => freePath(deep, spaceOf([{ id: '1', path: deep }]))).toThrow('200');
+    // A path already too long is numbered as it is (the caller refuses it)
+    const over = `${dir}${'n'.repeat(150)}.md`;
+    expect(freePath(over, spaceOf([{ id: '1', path: over }]))).toBe(`${dir}${'n'.repeat(150)} (2).md`);
   });
 });
 

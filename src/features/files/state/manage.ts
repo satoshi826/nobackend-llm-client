@@ -11,6 +11,18 @@ import { t } from '../messages';
 import { pendingAttachments } from './imports';
 import { fileList } from './lists';
 import { closeFileView, filerFolder, openFolder } from './navigation';
+import { TranslatedError } from '../../../lib/i18n';
+
+/** The path `make` gives, when it fits (pathFits); else undefined, after a toast asking for a shorter name */
+function fitting(make: () => string): string | undefined {
+  try {
+    return fitPath(make());
+  } catch (e) {
+    if (!(e instanceof TranslatedError)) throw e;
+    showToast(e.message, 'error');
+    return undefined;
+  }
+}
 
 /** Folders made with "New folder" that nothing was put in yet (until the app is opened again) */
 export const newFolders = signal<string[]>([]);
@@ -32,11 +44,14 @@ export function dropNewFolders(folders: string[]) {
   for (const f of folders) moveNewFolders(f, null);
 }
 
-/** Make a new folder in `parent` (shown there, empty, to drop or move things into); false (after a toast) when that name is in use */
+/**
+ * Make a new folder in `parent` (shown there, empty, to drop or move things into); false (after a toast) when that
+ * name is in use, or too deep or too long
+ */
 export async function createFolder(parent: string, raw: string): Promise<boolean> {
   const name = cleanFolderName(raw);
-  if (!name) return false;
-  const path = parent + name;
+  const path = name && fitting(() => parent + name);
+  if (!path) return false;
   return withTakenPaths(async (space) => {
     if (freeFolder(path, space) !== path || newFolders.value.some((f) => pathKey(f) === pathKey(path))) {
       showToast(t('folder.exists', { name: path }), 'error');
@@ -49,7 +64,8 @@ export async function createFolder(parent: string, raw: string): Promise<boolean
 
 /**
  * Rename or move a folder: everything inside it, the new folders in it, and the working folder of the chats that use
- * it, follow. False (after a toast) when the new place is not free. A change of case alone is a rename too
+ * it, follow. False (after a toast) when the new place is not free, or a path it would give is too deep or too long. A
+ * change of case alone is a rename too
  */
 export async function renameFolder(from: string, raw: string): Promise<boolean> {
   const to = cleanFolderName(raw);
@@ -59,15 +75,25 @@ export async function renameFolder(from: string, raw: string): Promise<boolean> 
     showToast(t('folder.intoItself'), 'error');
     return false;
   }
-  const ok = await withTakenPaths(async (space) => {
-    const holds = space.holds(pathKey(from));
-    if (!holds) {
-      // Only a new folder, with nothing in it yet: a name on screen
-      if (pathKey(to) !== pathKey(from) && freeFolder(to, space) !== to) return false;
-      return newFolders.value.some((p) => isInside(p, from));
-    }
-    return moveFolder(from, to);
-  });
+  // The folders that move (the files inside are checked as they move)
+  const folders = [from, ...newFolders.value, ...conversations.value.flatMap((c) => (c.workDir ? [c.workDir] : []))].filter((f) => isInside(f, from));
+  if (!folders.every((f) => fitting(() => to + f.slice(from.length)))) return false;
+  let ok: boolean;
+  try {
+    ok = await withTakenPaths(async (space) => {
+      const holds = space.holds(pathKey(from));
+      if (!holds) {
+        // Only a new folder, with nothing in it yet: a name on screen
+        if (pathKey(to) !== pathKey(from) && freeFolder(to, space) !== to) return false;
+        return newFolders.value.some((p) => isInside(p, from));
+      }
+      return moveFolder(from, to);
+    });
+  } catch (e) {
+    if (!(e instanceof TranslatedError)) throw e;
+    showToast(e.message, 'error');
+    return false;
+  }
   if (!ok) {
     showToast(t('folder.taken', { name: to }), 'error');
     return false;
@@ -78,15 +104,18 @@ export async function renameFolder(from: string, raw: string): Promise<boolean> 
   return true;
 }
 
-/** Move files into `folder` ('' is the top), keeping their names; a name already there gets a number */
+/**
+ * Move files into `folder` ('' is the top), keeping their names; a name already there gets a number. One whose path
+ * there would be too deep or too long stays (after a toast)
+ */
 export async function moveItems(ids: string[], folder: string) {
   await withTakenPaths(async (space) => {
     for (const id of ids) {
       // Read inside the queue: what is saved now, not what was listed
       const f = await fdb.getFile(id);
       if (!f) continue;
-      const path = freePath(folder + baseName(f.path), space, id);
-      if (f.path !== path) await fdb.putFile({ ...f, path });
+      const path = fitting(() => freePath(folder + baseName(f.path), space, id));
+      if (path && f.path !== path) await fdb.putFile({ ...f, path });
     }
   });
 }
@@ -151,13 +180,8 @@ export async function renameFile(id: string, name: string): Promise<boolean> {
   return withTakenPaths(async (space) => {
     const f = await fdb.getFile(id);
     if (!f) return false;
-    let clean: string;
-    try {
-      clean = fitPath(cleanFileName(name, extOf(f.path) || 'md'));
-    } catch (e) {
-      showToast((e as Error).message, 'error');
-      return false;
-    }
+    const clean = fitting(() => cleanFileName(name, extOf(f.path) || 'md'));
+    if (!clean) return false;
     if (!pathFree(clean, space, id)) {
       showToast(t('rename.taken', { name: clean }), 'error');
       return false;

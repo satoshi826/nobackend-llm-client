@@ -130,6 +130,8 @@ describe('validate (backup files)', () => {
     expect(kept('todo / ../app')).toBe('todo/app/');
     expect(kept('..')).toBeUndefined();
     expect(kept(3)).toBeUndefined();
+    // Too deep: no folder, never a shallower one
+    expect(kept('a/b/c/d/e/f/g/h')).toBeUndefined();
   });
 
   it('cleans attachments and drops broken ones', () => {

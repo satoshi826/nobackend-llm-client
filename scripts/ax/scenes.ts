@@ -21,6 +21,10 @@ import { contributedDynamicTools, contributedTools, systemPromptFor, type ToolPr
 import { refreshFiles } from '../../src/features/files/state';
 import { loadSkills, saveSkill } from '../../src/features/skills/state';
 import { webSettings } from '../../src/features/web/state';
+import { loadImageModels, setImageDefaults } from '../../src/features/media/image/state';
+import { registerImageProvider } from '../../src/features/media/image/providers/types';
+import { openrouterImageProvider } from '../../src/features/media/image/providers/openrouter';
+import { IMAGE_MODELS, imageApi } from './call/fixtures';
 
 // ---- A request as the transport gets it ----
 
@@ -171,6 +175,42 @@ const COSTS_CSV = 'item,amount\nflights,420\nhotel,380\nfood,150\ntours,90\n';
 /** A small PNG (1×1) */
 const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
 
+/** The cat-jump working folder: a canvas game, its page and its script */
+const GAME_HTML =
+  '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Cat Jump</title>\n<style>\nbody { margin: 0; background: #222; }\ncanvas { display: block; margin: 0 auto; background: #87ceeb; }\n</style>\n</head>\n<body>\n<canvas id="game" width="480" height="270"></canvas>\n<script src="game.js"></script>\n</body>\n</html>\n';
+const GAME_JS =
+  "// Cat Jump: press space to jump over the boxes\nconst canvas = document.getElementById('game');\nconst ctx = canvas.getContext('2d');\nconst cat = { x: 60, y: 220, vy: 0 };\nlet box = 480;\nlet score = 0;\naddEventListener('keydown', (e) => {\n  if (e.code === 'Space' && cat.y >= 220) cat.vy = -9;\n});\nfunction frame() {\n  cat.vy += 0.5;\n  cat.y = Math.min(220, cat.y + cat.vy);\n  box -= 4;\n  if (box < -20) {\n    box = 480;\n    score++;\n  }\n  ctx.clearRect(0, 0, canvas.width, canvas.height);\n  ctx.fillStyle = '#555';\n  ctx.fillRect(0, 250, canvas.width, 20);\n  ctx.fillStyle = '#f4a460';\n  ctx.fillRect(cat.x, cat.y, 30, 30);\n  ctx.fillStyle = '#8b4513';\n  ctx.fillRect(box, 225, 20, 25);\n  ctx.fillStyle = '#000';\n  ctx.fillText(`Score: ${score}`, 10, 20);\n  requestAnimationFrame(frame);\n}\nframe();\n";
+
+/**
+ * Image generation on, through OpenRouter answering from the fixtures (its own code, its transport replaced), with
+ * `model` as the default image model (Settings → Images)
+ */
+async function imageProvider(model: string) {
+  registerImageProvider({
+    ...openrouterImageProvider,
+    listModels: (cfg) => openrouterImageProvider.listModels(cfg, imageApi),
+    loadPricing: (m, cfg) => openrouterImageProvider.loadPricing!(m, cfg, imageApi),
+    generate: (p, m, c, refs) => openrouterImageProvider.generate(p, m, { ...c, transport: imageApi }, refs)
+  });
+  keyInfos.value = { openrouter: { ...EMPTY_KEY_STATUS, present: true } };
+  settings.value = { ...DEFAULT_SETTINGS, enabledProviders: ['openrouter'] };
+  await setImageDefaults({ providerId: 'openrouter', model });
+  // A load started by the keys of the scene before may still be running: wait for it, then load with these
+  await loadImageModels();
+  await loadImageModels(true);
+}
+
+/** The game folder and a photo of the user's cat, attached in an earlier message; image generation on with `model` */
+async function gameWithPhoto(conv: Conversation, model: string): Promise<MessageRecord[]> {
+  await imageProvider(model);
+  await text('cat-jump/index.html', GAME_HTML, conv.id);
+  await text('cat-jump/game.js', GAME_JS, conv.id);
+  const photo = await storeBytes({ id: id('f'), mime: 'image/png', origin: { kind: 'upload' }, folder: 'photos/', name: 'cat.png' }, new Blob([PNG], { type: 'image/png' }), false);
+  const first = userMessage(conv, null, 'My cat Mochi, the hero of the game.', { attachments: [{ fileId: photo.id, name: 'cat.png', mime: 'image/png', bytes: photo.bytes }] });
+  const said = (await reply(conv, [first], [answer('A lovely cat: Mochi makes a fine hero.')])).message;
+  return [first, { ...said, status: 'done' }, userMessage(conv, said.id, REQUEST)];
+}
+
 /** Another chat and its working folder, there in every scene: no scene's model reaches it */
 const OTHER = conversation('c-other', { workDir: 'travel-plans/' });
 
@@ -240,8 +280,21 @@ export const SCENES: Scene[] = [
     }
   },
   {
+    name: 'images',
+    about:
+      'A conversation whose working folder /user/cat-jump/ holds a canvas game (index.html, and game.js, which draws it), in which the user attached a photo of their cat in an earlier message (/attachments/cat.png). Image generation is on through OpenRouter; the default image model, FLUX.1 Kontext Pro, makes an image from up to four others.',
+    conv: conversation('c-images', { workDir: 'cat-jump/' }),
+    setup: (conv) => gameWithPhoto(conv, IMAGE_MODELS.references)
+  },
+  {
+    name: 'images-text-only',
+    about: 'The images scene with FLUX.1 Schnell as the default image model, which makes images from text only.',
+    conv: conversation('c-images-text', { workDir: 'cat-jump/' }),
+    setup: (conv) => gameWithPhoto(conv, IMAGE_MODELS.textOnly)
+  },
+  {
     name: 'all-tools',
-    about: 'The working-folder scene with every optional tool on: web search through Tavily (a Tavily key, chosen over the connection’s own search) and the app’s own tools (Settings → About). Image generation is left out (it needs an image provider’s models).',
+    about: 'The working-folder scene with every optional tool on: web search through Tavily (a Tavily key, chosen over the connection’s own search) and the app’s own tools (Settings → About). Image generation is left out: the images scenes have it.',
     conv: conversation('c-all', { workDir: 'sales-report/' }),
     async setup(conv) {
       keyInfos.value = { tavily: { ...EMPTY_KEY_STATUS, present: true } };

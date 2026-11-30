@@ -1,8 +1,9 @@
 // What the web gives an AX tester's calls (npm run ax:call), which never reach the network: the files and pages the
 // scenarios (scripts/ax/scenarios.ts) fetch, and search results. An address not here fails as the fetch page reports a failure (not found on a host
-// listed here, unreachable on any other).
+// listed here, unreachable on any other). Also what the scenes' image provider answers (imageApi).
 import { nameFor, type Fetched } from '../../../src/lib/fetcher/protocol';
 import type { FetchMiss } from '../../../src/lib/fetcher/miss';
+import type { Transport } from '../../../src/lib/providers/types';
 
 const enc = new TextEncoder();
 const file = (url: URL, mime: string, text: string): Fetched => ({ name: nameFor(url, null, mime), mime, data: enc.encode(text).buffer as ArrayBuffer, url: url.href, via: 'direct' });
@@ -158,3 +159,28 @@ export function searchFixture(query: string) {
   const words = query.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
   return RESULTS.filter((r) => words.some((w) => `${r.title} ${r.content}`.toLowerCase().includes(w)));
 }
+
+// ---- The image provider ----
+
+/** The image models of the scenes with image generation (scenes.ts), by what they take */
+export const IMAGE_MODELS = { references: 'black-forest-labs/flux.1-kontext-pro', textOnly: 'black-forest-labs/flux.1-schnell' };
+const ASPECTS = { type: 'enum', values: ['1:1', '4:3', '3:4', '16:9', '9:16'] };
+/** OpenRouter's /images/models, in its shape (scripts/mock-venice.mjs has the same): one model that makes an image from up to four others, one from text only */
+const OPENROUTER_IMAGE_MODELS = [
+  { id: IMAGE_MODELS.references, name: 'FLUX.1 Kontext Pro', architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] }, supported_parameters: { aspect_ratio: ASPECTS, input_references: { type: 'range', min: 0, max: 4 } } },
+  { id: IMAGE_MODELS.textOnly, name: 'FLUX.1 Schnell', architecture: { input_modalities: ['text'], output_modalities: ['image'] }, supported_parameters: { aspect_ratio: ASPECTS, seed: { type: 'boolean' } } }
+];
+/** What every image made is: a small PNG (8×8, one colour), the same each time */
+const MADE_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mNwa9qCFTEMLQkAA3NfAXI24n8AAAAASUVORK5CYII=';
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+/** OpenRouter's image API (its model list, a model's prices, POST /images), as the scenes' image provider reaches it */
+export const imageApi: Transport = {
+  async fetch(url, init) {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/images/models')) return json({ data: OPENROUTER_IMAGE_MODELS });
+    if (path.endsWith('/endpoints')) return json({ endpoints: [{ provider_name: 'Fixture', pricing: [{ billable: 'output_image', unit: 'image', cost_usd: 0.04 }] }] });
+    if (path.endsWith('/images') && init.method === 'POST') return json({ created: 1, data: [{ b64_json: MADE_PNG, media_type: 'image/png' }], usage: { cost: 0.04 } });
+    return json({ error: { message: `No route ${path}` } }, 404);
+  }
+};

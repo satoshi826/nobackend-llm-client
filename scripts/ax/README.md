@@ -70,6 +70,7 @@ Ask for a short note on what each call rests on, never for the model's thinking 
 - What the app would ask the user is answered yes, unless the scenario declines it (its approval cards and fetches, or the files run_javascript wrote), and shown in a line that starts with `[app]`.
 - When the tools sent from the next request on differ (a call made the working folder, or loaded a tool), an `[app]` line names them, with their definitions.
 - The web is not reached: fetch_file, fetch_url and web_search get what `call/fixtures.ts` has (the scenarios' files and pages; stand-ins for three.js and Chart.js on cdn.jsdelivr.net and unpkg.com by version, which draw nothing), and any other address fails as a missing or unreachable one does. fetch_url's answer comes from a separate reader model, which is not run: its result says so and gives the beginning of the page instead.
+- Image generation (the `images` scenes) runs OpenRouter's own code with its image API answered from `call/fixtures.ts`: two models, one that takes reference images and one that does not, and each image made is the same small PNG.
 - When an earlier call of the session gives another result this time (a script that prints the time), it is printed again, marked.
 - `--scene <scene> --request "<text>"` in place of `--scenario` starts a session with no scenario, to try a call.
 

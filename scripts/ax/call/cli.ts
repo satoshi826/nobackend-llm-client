@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs';
 import { loadSession, runInApp, saveSession, type Session, type SessionStep } from './app.ts';
 import { SCENARIOS } from '../scenarios.ts';
 
-const SCENES = ['no-folder', 'working-folder', 'skill-loaded', 'attachment', 'all-tools'];
+const SCENES = ['no-folder', 'working-folder', 'skill-loaded', 'attachment', 'images', 'images-text-only', 'all-tools'];
 
 function fail(message: string): never {
   console.error(message);

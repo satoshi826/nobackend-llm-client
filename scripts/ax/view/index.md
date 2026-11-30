@@ -8,4 +8,6 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 | [working-folder](working-folder.md) | 2846 | 323 | 3 | 3172 |
 | [skill-loaded](skill-loaded.md) | 2234 | 327 | 140 | 2701 |
 | [attachment](attachment.md) | 2864 | 313 | 85 | 3262 |
+| [images](images.md) | 3257 | 314 | 28 | 3599 |
+| [images-text-only](images-text-only.md) | 3155 | 314 | 28 | 3497 |
 | [all-tools](all-tools.md) | 3084 | 323 | 3 | 3410 |

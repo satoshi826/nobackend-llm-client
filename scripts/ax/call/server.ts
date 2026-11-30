@@ -64,7 +64,8 @@ const http = createHttpServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
     const { scene, turns } = JSON.parse(body) as { scene: string; turns: Turn[] };
-    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(await run(scene, turns)));
+    const out = JSON.stringify(await run(scene, turns));
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(out);
   } catch (e) {
     res.writeHead(500).end(String(e));
   } finally {

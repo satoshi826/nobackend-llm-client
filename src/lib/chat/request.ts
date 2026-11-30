@@ -86,7 +86,10 @@ export function joinedText(parts: Part[]): string {
 }
 
 export interface BuildOptions {
-  /** Send earlier reasoning (reasoning_content etc.) back to the model. Only for messages from the same provider and model */
+  /**
+   * Send earlier reasoning back to the model: reasoning_content etc. only for messages from the same provider and model,
+   * signed reasoning always (its provider drops what the model cannot read)
+   */
   resendReasoning?: boolean;
   providerId?: string;
   model?: string;
@@ -94,8 +97,9 @@ export interface BuildOptions {
 
 /**
  * History → messages sent to the provider.
- * - reasoning text (reasoning parts) is never sent
- * - vendorState (reasoning_content etc.) is sent back only when resendReasoning is on and the message is from the same model
+ * - reasoning is sent back only when resendReasoning is on: reasoning parts with a provider's signature, and
+ *   vendorState (reasoning_content etc.) when the message is from the same model
+ * - the steps of an answer stay apart (step-start), for providers that take them one by one
  * - if there are compaction nodes, the range summarized by the last one is replaced by the summary
  *   (the summary is appended to the system prompt, since some APIs dislike multiple system messages)
  */
@@ -131,17 +135,22 @@ export function afterCompaction(history: MessageRecord[]): { summary: string | n
 export function requestMessage(m: MessageRecord, opts: BuildOptions = {}, history: readonly MessageRecord[] = [m]): ChatMessage | null {
   if (m.compaction) return null;
   if (m.role === 'assistant' && m.status === 'error' && !m.parts.some((p) => p.type === 'text' && p.text)) return null;
-  let parts: Part[] = m.parts.filter((p) => p.type === 'text' || p.type === 'tool');
+  let parts: Part[] = m.parts.filter((p) => p.type === 'text' || p.type === 'tool' || p.type === 'step-start' || (opts.resendReasoning && signed(p)));
   for (const t of transforms) parts = t(m, parts, history);
   parts = [...mediaSources.flatMap((f) => f(m, history)), ...parts];
-  if (parts.length === 0) return null;
+  // Reasoning alone, or steps with nothing in them, are no message
+  if (!parts.some((p) => p.type !== 'step-start' && p.type !== 'reasoning')) return null;
   const sameModel = !!opts.model && m.meta?.providerId === opts.providerId && m.meta?.model === opts.model;
   return { id: m.id, role: m.role, parts, vendorState: opts.resendReasoning && sameModel ? m.vendorState : undefined };
 }
 
+/** Reasoning its provider signed, to be sent back to it unchanged */
+const signed = (p: Part): boolean => p.type === 'reasoning' && !!p.signature;
+
 /**
  * Converts the steps of this turn (separated by step-start) into assistant messages and tool results for sending.
- * Reasoning within the same turn is sent back as vendorState, since some models need it to continue after a tool call.
+ * Reasoning within the same turn is sent back, since some models need it to continue after a tool call: signed
+ * reasoning in its place among the step's parts, the rest as vendorState.
  */
 export function turnMessages(msg: MessageRecord): ChatMessage[] {
   const out: ChatMessage[] = [];
@@ -156,7 +165,7 @@ export function turnMessages(msg: MessageRecord): ChatMessage[] {
       out.push({
         id: `${msg.id}-s${out.length}`,
         role: 'assistant',
-        parts: seg.filter((p) => p.type === 'text' || p.type === 'tool'),
+        parts: seg.filter((p) => p.type === 'text' || p.type === 'tool' || signed(p)),
         vendorState: reasoning || raw ? { ...(reasoning ? { reasoning_content: reasoning } : {}), ...(raw ? { providerContent: raw } : {}) } : undefined
       });
     }

@@ -76,10 +76,21 @@ export interface MediaPart {
   data?: string;
 }
 
+/**
+ * A provider's seal on a piece of reasoning (Anthropic's thinking signature). The provider wants the reasoning back
+ * with it, unchanged; no other provider reads it
+ */
+export interface ReasoningSignature {
+  /** The adapter that made it ('anthropic') */
+  provider: string;
+  value: string;
+}
+
 export type Part =
   | { type: 'text'; text: string; state?: 'streaming' | 'done' }
   | MediaPart
-  | { type: 'reasoning'; text: string; state?: 'streaming' | 'done' }
+  /** signature: the provider's seal on it, when the provider gives one; it then goes back to that provider unchanged */
+  | { type: 'reasoning'; text: string; state?: 'streaming' | 'done'; signature?: ReasoningSignature }
   /** An image or a video stored in the app (a stored file, by its id) */
   | { type: 'file'; fileId: string; name: string; mimeType: string; width?: number; height?: number }
   | { type: 'source'; url: string; title?: string; snippet?: string }
@@ -170,7 +181,9 @@ export type ProviderEvent =
   | { type: 'start'; responseId?: string }
   | { type: 'text-start' | 'reasoning-start'; index: number }
   | { type: 'text-delta' | 'reasoning-delta'; index: number; delta: string }
-  | { type: 'text-end' | 'reasoning-end'; index: number }
+  | { type: 'text-end'; index: number }
+  /** signature: given only when the block arrived whole */
+  | { type: 'reasoning-end'; index: number; signature?: ReasoningSignature }
   | { type: 'tool-call-start'; index: number; toolCallId: string; name: string }
   | { type: 'tool-call-delta'; index: number; argsDelta: string }
   | { type: 'tool-call-end'; index: number; input: unknown; parseError?: string }

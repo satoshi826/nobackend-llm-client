@@ -15,7 +15,7 @@ export function estimateTokens(text: string): number {
 export function messageTokens(m: ChatMessage): number {
   let n = 4; // overhead for the role etc.
   for (const p of m.parts) {
-    if (p.type === 'text') n += estimateTokens(p.text);
+    if (p.type === 'text' || p.type === 'reasoning') n += estimateTokens(p.text);
     else if (p.type === 'tool') n += estimateTokens(p.argsText) + estimateTokens(typeof p.modelOutput === 'string' ? p.modelOutput : JSON.stringify(p.modelOutput ?? ''));
   }
   return n;

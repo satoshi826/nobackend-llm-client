@@ -9,7 +9,9 @@
 //   error after the answer started)
 //   "#slow" → streams at its usual pace even when MOCK_MAX_WAIT_MS caps the mock's waits (npm run e2e sets it)
 // Anthropic (/anthropic/v1, key "mock-ant"): Claude Mock 5 thinks as Claude 5 models do (text only with display
-//   "summarized"; "思考を省略" → no text whatever was asked)
+//   "summarized"; "思考を省略" → no text whatever was asked). Thinking blocks sent back must carry the signature the mock
+//   gave them, and with thinking on, a turn continued after tool calls must start with its thinking block (else 400);
+//   "道具" → it calls list_files first. Every answer tells how many thinking blocks came back
 // Image API: /models?type=image and ?type=inpaint (edit models), /image/generate (prompt "違反" → 422, "ぼかし" → blurred, "#err:<kind>" as in chat; style_references for the style model), /image/multi-edit (a colour by the number of images), /image/styles, /image/upscale, /image/background-remove; fields an endpoint does not know → 400, as Venice answers
 // Video API (Venice, OpenRouter, Gemini): a job answers after a few asks with scripts/mock-video.mp4; prompt "違反" → 422
 import http from 'node:http';
@@ -262,6 +264,11 @@ function chunk(res, obj) {
   res.write(`data: ${JSON.stringify(obj)}\n\n`);
 }
 
+/** The signature the mock gives a thinking block: bound to its text, as a real one is */
+function mockSignature(thinking) {
+  return 'MOCKSIG.' + Buffer.from(thinking).toString('base64');
+}
+
 function chunked(text, size = 6) {
   const out = [];
   for (let i = 0; i < text.length; i += size) out.push(text.slice(i, i + size));
@@ -435,10 +442,23 @@ const server = http.createServer(async (req, res) => {
       const text = (lastUser?.content ?? []).map((c) => c.text ?? '').join('');
       const failure = failureAsked(lastUser, b);
       if (fail(res, req, 'anthropic', failure)) return;
+      const refuse = (message) => json(res, 400, { type: 'error', error: { type: 'invalid_request_error', message } });
       // A model of Claude 5 and later thinks unless told otherwise, and refuses thinking turned off or given a budget
       const thinks = Number(/^claude-[a-z]+-(\d+)/.exec(b.model)?.[1]) >= 5;
-      if (thinks && b.thinking && b.thinking.type !== 'adaptive')
-        return json(res, 400, { type: 'error', error: { type: 'invalid_request_error', message: `thinking.type "${b.thinking.type}" is not supported for this model; use "adaptive"` } });
+      if (thinks && b.thinking && b.thinking.type !== 'adaptive') return refuse(`thinking.type "${b.thinking.type}" is not supported for this model; use "adaptive"`);
+      if (b.thinking?.block_binding && !String(req.headers['anthropic-beta'] ?? '').split(',').includes('thinking-binding-controls-2026-08-01')) return refuse('thinking.block_binding: Extra inputs are not permitted');
+      // Thinking sent back: unchanged, with its signature
+      const thoughts = b.messages.flatMap((m, i) => (m.role === 'assistant' && Array.isArray(m.content) ? m.content.map((c, j) => ({ c, at: `messages.${i}.content.${j}` })) : [])).filter(({ c }) => c.type === 'thinking');
+      const forged = thoughts.find(({ c }) => c.signature !== mockSignature(c.thinking));
+      if (forged) return refuse(`${forged.at}: Invalid \`signature\` in \`thinking\` block`);
+      // A turn continued after its tool calls starts with the thinking that led to them
+      const toolTurn = b.messages.at(-1)?.role === 'user' && b.messages.at(-1).content?.some?.((c) => c.type === 'tool_result');
+      const lastAssistant = b.messages.findLastIndex((m) => m.role === 'assistant');
+      if (thinks && b.thinking && toolTurn && b.messages[lastAssistant]?.content?.[0]?.type !== 'thinking')
+        return refuse(
+          `messages.${lastAssistant}.content.0.type: Expected \`thinking\` or \`redacted_thinking\`, but found \`${b.messages[lastAssistant]?.content?.[0]?.type}\`. When \`thinking\` is enabled, a final \`assistant\` message must start with a thinking block (preceeding the lastmost set of \`tool_use\` and \`tool_result\` blocks).`
+        );
+      const returned = ` / 送り返された思考: ${thoughts.length}`;
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       const ev = (o) => res.write(`event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`);
       ev({ type: 'message_start', message: { usage: { input_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 0, output_tokens: 1 } } });
@@ -493,14 +513,28 @@ const server = http.createServer(async (req, res) => {
       // signature; "思考を省略" leaves the text out whatever was asked, as a model that ignores display would
       let at = 0;
       if (thinks) {
+        const thought = b.thinking?.display === 'summarized' && !text.includes('思考を省略') ? (toolTurn ? '道具の結果を見て答えます（思考の要約）。' : '質問の要点を確かめてから答えます（思考の要約）。') : '';
         ev({ type: 'content_block_start', index: at, content_block: { type: 'thinking', thinking: '', signature: '' } });
-        if (b.thinking?.display === 'summarized' && !text.includes('思考を省略'))
-          for (const p of chunked('質問の要点を確かめてから答えます（思考の要約）。')) { ev({ type: 'content_block_delta', index: at, delta: { type: 'thinking_delta', thinking: p } }); await sleep(15); }
-        ev({ type: 'content_block_delta', index: at, delta: { type: 'signature_delta', signature: 'MOCKSIG' } });
+        for (const p of chunked(thought)) { ev({ type: 'content_block_delta', index: at, delta: { type: 'thinking_delta', thinking: p } }); await sleep(15); }
+        ev({ type: 'content_block_delta', index: at, delta: { type: 'signature_delta', signature: mockSignature(thought) } });
         ev({ type: 'content_block_stop', index: at++ });
       }
+      // "道具": list_files first (it runs without asking), then the answer
+      if (text.includes('道具') && (b.tools ?? []).some((t) => t.name === 'list_files') && !toolTurn) {
+        ev({ type: 'content_block_start', index: at, content_block: { type: 'text', text: '' } });
+        ev({ type: 'content_block_delta', index: at, delta: { type: 'text_delta', text: 'ファイルを見ます。' } });
+        ev({ type: 'content_block_stop', index: at++ });
+        ev({ type: 'content_block_start', index: at, content_block: { type: 'tool_use', id: 'toolu_mock' + Date.now(), name: 'list_files', input: {} } });
+        ev({ type: 'content_block_delta', index: at, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ pattern: '**' }) } });
+        ev({ type: 'content_block_stop', index: at });
+        ev({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 20 } });
+        ev({ type: 'message_stop' });
+        return res.end();
+      }
       ev({ type: 'content_block_start', index: at, content_block: { type: 'text', text: '' } });
-      const ans = 'Anthropic モックの応答です。system: ' + (b.system ? 'あり' : 'なし') + ' / max_tokens: ' + b.max_tokens + ' / あなた: ' + text.slice(0, 40);
+      const ans = toolTurn
+        ? '道具の結果を受け取りました' + returned
+        : 'Anthropic モックの応答です。system: ' + (b.system ? 'あり' : 'なし') + ' / max_tokens: ' + b.max_tokens + returned + ' / あなた: ' + text.slice(0, 40);
       for (const p of chunked(ans)) { ev({ type: 'content_block_delta', index: at, delta: { type: 'text_delta', text: p } }); await sleep(15); }
       ev({ type: 'content_block_stop', index: at });
       ev({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: ans.length } });

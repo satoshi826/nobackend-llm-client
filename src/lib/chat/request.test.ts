@@ -64,6 +64,16 @@ describe('requestMessage', () => {
     expect(requestMessage(m, { resendReasoning: true })?.vendorState).toBeUndefined();
   });
 
+  it('sends signed reasoning back with resendReasoning, whatever model the answer came from, and keeps the steps apart', () => {
+    const thought: Part = { type: 'reasoning', text: 'r', signature: { provider: 'anthropic', value: 'S' } };
+    const tool: Part = { type: 'tool', toolCallId: 't', name: 'x', argsText: '{}', state: 'output-available', modelOutput: 'o' };
+    const m = rec('a', 'assistant', [thought, tool, { type: 'step-start' }, { type: 'reasoning', text: 'unsigned' }, text('done')], { meta: { providerId: 'p', model: 'm' } });
+    expect(requestMessage(m, { resendReasoning: true, providerId: 'q', model: 'other' })?.parts).toEqual([thought, tool, { type: 'step-start' }, text('done')]);
+    expect(requestMessage(m, { resendReasoning: false })?.parts).toEqual([tool, { type: 'step-start' }, text('done')]);
+    // Reasoning alone is no message
+    expect(requestMessage(rec('b', 'assistant', [thought, { type: 'step-start' }]), { resendReasoning: true })).toBeNull();
+  });
+
   it('runs registered transforms once each, in registration order, and drops a message they empty', () => {
     const calls: string[] = [];
     const first = (m: MessageRecord, parts: Part[]) => {
@@ -84,13 +94,15 @@ describe('requestMessage', () => {
 });
 
 describe('turnMessages', () => {
-  it('turns each step with a tool call into an assistant message, carrying that step’s reasoning and raw content', () => {
+  it('turns each step with a tool call into an assistant message, carrying that step’s reasoning (signed reasoning in its place) and raw content', () => {
     const tool = (id: string): Part => ({ type: 'tool', toolCallId: id, name: 'x', argsText: '{}', state: 'output-available', modelOutput: 'r' });
     const raw: Part = { type: 'provider-content', provider: 'anthropic', content: [{ type: 'text' }] };
+    const signedThought: Part = { type: 'reasoning', text: 'sealed', signature: { provider: 'anthropic', value: 'S' } };
     const msg = rec('a', 'assistant', [
       { type: 'step-start' },
       { type: 'reasoning', text: 'think ' },
       { type: 'reasoning', text: 'more' },
+      signedThought,
       text('looking'),
       tool('t1'),
       { type: 'step-start' },
@@ -101,7 +113,7 @@ describe('turnMessages', () => {
     ]);
     const out = turnMessages(msg);
     expect(out).toEqual([
-      { id: 'a-s0', role: 'assistant', parts: [text('looking'), tool('t1')], vendorState: { reasoning_content: 'think more' } },
+      { id: 'a-s0', role: 'assistant', parts: [signedThought, text('looking'), tool('t1')], vendorState: { reasoning_content: 'think moresealed' } },
       { id: 'a-s1', role: 'assistant', parts: [tool('t2')], vendorState: { providerContent: raw } }
     ]);
   });

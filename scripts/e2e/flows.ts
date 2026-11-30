@@ -2087,7 +2087,8 @@ const phone: Flow = {
 
 const thinking: Flow = {
   name: 'thinking',
-  label: 'an Anthropic model that thinks by default is asked for a summary of its thinking: the answer shows it with its length and opens to its text → thinking that comes back with no text shows that the model thought, with no count and nothing to open',
+  label:
+    'an Anthropic model that thinks by default is asked for a summary of its thinking: the answer shows it with its length and opens to its text → thinking that comes back with no text shows that the model thought, with no count and nothing to open → its thinking goes back unchanged with every later request: before the tool call it led to, in later turns, and to another model',
   async run({ page, url, a11y }) {
     await page.goto(url);
     await addFirstProvider(page, /^Anthropic/, 'mock-ant');
@@ -2108,6 +2109,18 @@ const thinking: Flow = {
     if (await reply('思考を省略して').getByRole('button', { name: /Reasoning/ }).count()) throw new Error('Thinking with no text can be opened');
     if (await reply('思考を省略して').getByText(/\b0 characters/).count()) throw new Error('Thinking with no text shows a count of 0');
     await a11y('answers with thinking');
+    // The mock refuses a turn continued after a tool call without the thinking that led to it, and any thinking changed
+    // on the way; it counts the blocks sent back: the two earlier answers' and the first step's
+    await send(page, '道具を使って答えて');
+    await page.locator('[data-message-id]').filter({ hasText: '道具の結果を受け取りました / 送り返された思考: 3' }).waitFor();
+    await settled(page);
+    // Another model gets them too (its API drops what it cannot read): the four of the three answers
+    await modelButton(page).click();
+    await page.getByRole('dialog', { name: 'Choose a model' }).getByRole('button', { name: /^Claude Mock(?! 5)/ }).click();
+    await page.getByRole('button', { name: /^Choose a model: Claude Mock$/ }).waitFor();
+    await send(page, '別のモデルで');
+    await reply('別のモデルで').filter({ hasText: '送り返された思考: 4' }).waitFor();
+    await settled(page);
   }
 };
 

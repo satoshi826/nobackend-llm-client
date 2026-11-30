@@ -30,6 +30,7 @@ export function applyEvent(msg: MessageRecord, ev: ProviderEvent, blocks: BlockM
     case 'reasoning-end': {
       const p = msg.parts[blocks[ev.index]] as Extract<Part, { type: 'text' | 'reasoning' }> | undefined;
       if (p) p.state = 'done';
+      if (p?.type === 'reasoning' && ev.type === 'reasoning-end' && ev.signature) p.signature = ev.signature;
       break;
     }
     case 'tool-call-start': {

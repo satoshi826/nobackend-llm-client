@@ -53,7 +53,7 @@ describe('Anthropic adapter', () => {
   it('asks models that think by default (Claude 5 and later) for a summary of their thinking, and leaves older ones as they are', () => {
     const body = (model: string) => buildAnthropicBody({ model, messages: [msg('user', [{ type: 'text', text: 'hi' }])], signal: new AbortController().signal });
     for (const model of ['claude-opus-5-5', 'claude-fable-5-2', 'claude-mythos-5-1', 'claude-sonnet-5', 'claude-haiku-5-5', 'claude-opus-6'])
-      expect(body(model).thinking, model).toEqual({ type: 'adaptive', display: 'summarized' });
+      expect(body(model).thinking, model).toEqual({ type: 'adaptive', display: 'summarized', block_binding: { prefix_mismatch_behavior: 'drop_block' } });
     for (const model of ['claude-opus-4-8', 'claude-sonnet-4-6', 'claude-haiku-4-5', 'claude-3-5-sonnet-20241022', 'm']) expect(body(model).thinking, model).toBeUndefined();
   });
 
@@ -77,6 +77,69 @@ describe('Anthropic adapter', () => {
     expect(raw[0]).toEqual({ type: 'thinking', thinking: 'Weighing it.', signature: 'SIG' });
     const sent = toAnthropic([msg('user', [{ type: 'text', text: 'x' }]), { ...msg('assistant', []), vendorState: { providerContent: { provider: 'anthropic', content: raw } } }]);
     expect(sent.messages[1].content).toEqual(raw);
+  });
+
+  it('keeps each whole thinking block with its signature, and sends it back unchanged before the step\'s tool call, in later turns and to another model too', async () => {
+    let sent: { init: RequestInit } | undefined;
+    const turn = sse([
+      { data: { type: 'message_start', message: { usage: { input_tokens: 5, output_tokens: 1 } } } },
+      { data: { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: 'Check ', signature: '' } } },
+      { data: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'the file.' } } },
+      { data: { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'SIG1' } } },
+      { data: { type: 'content_block_stop', index: 0 } },
+      { data: { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } } },
+      { data: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Reading it.' } } },
+      { data: { type: 'content_block_stop', index: 1 } },
+      { data: { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'tu1', name: 'read_file', input: {} } } },
+      { data: { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"path":"a"}' } } },
+      { data: { type: 'content_block_stop', index: 2 } },
+      { data: { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 9 } } }
+    ]);
+    const req = { model: 'claude-opus-5-5', messages: [msg('user', [{ type: 'text', text: 'x' }])], signal: new AbortController().signal };
+    const evs: ProviderEvent[] = [];
+    for await (const ev of anthropicAdapter.chat(providerConfigOf('anthropic')!, anthropicPreset, undefined, req, { fetch: async (_u, init) => ((sent = { init }), turn) })) evs.push(ev);
+    // block_binding goes with its beta
+    expect((sent!.init.headers as Record<string, string>)['anthropic-beta']).toBe('thinking-binding-controls-2026-08-01');
+    expect(evs.find((e) => e.type === 'reasoning-end')).toEqual({ type: 'reasoning-end', index: 0, signature: { provider: 'anthropic', value: 'SIG1' } });
+    // No step kept as received: the thinking goes back from its part
+    expect(evs.some((e) => e.type === 'provider-content')).toBe(false);
+
+    const thought = { type: 'reasoning' as const, text: 'Check the file.', signature: { provider: 'anthropic', value: 'SIG1' } };
+    const call = { type: 'tool' as const, toolCallId: 'tu1', name: 'read_file', argsText: '{"path":"a"}', input: { path: 'a' }, state: 'output-available' as const, modelOutput: 'contents' };
+    const answer = msg('assistant', [thought, { type: 'text', text: 'Reading it.' }, call, { type: 'step-start' }, { ...thought, text: '', signature: { provider: 'anthropic', value: 'SIG2' } }, { type: 'text', text: 'Done.' }]);
+    const r = toAnthropic([msg('user', [{ type: 'text', text: 'x' }]), answer, msg('user', [{ type: 'text', text: 'next' }], 'u2')]);
+    expect(r.messages).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'x' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'thinking', thinking: 'Check the file.', signature: 'SIG1' }, { type: 'text', text: 'Reading it.' }, { type: 'tool_use', id: 'tu1', name: 'read_file', input: { path: 'a' } }]
+      },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'contents' }] },
+      // Thinking that came back without text is sent back as it came
+      { role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'SIG2' }, { type: 'text', text: 'Done.' }] },
+      { role: 'user', content: [{ type: 'text', text: 'next' }] }
+    ]);
+    // An older model is sent the same blocks (its API drops what it cannot read) and asked for no thinking
+    const older = buildAnthropicBody({ model: 'claude-opus-4-8', messages: [msg('user', [{ type: 'text', text: 'x' }]), answer], signal: new AbortController().signal });
+    expect(older.thinking).toBeUndefined();
+    expect(older.messages[1].content[0]).toEqual({ type: 'thinking', thinking: 'Check the file.', signature: 'SIG1' });
+    // Reasoning without a signature, or signed by another provider, is not sent
+    const others = toAnthropic([msg('user', [{ type: 'text', text: 'x' }]), msg('assistant', [{ type: 'reasoning', text: 'plain' }, { type: 'reasoning', text: 'g', signature: { provider: 'gemini', value: 'G' } }, { type: 'text', text: 'ok' }])]);
+    expect(others.messages[1].content).toEqual([{ type: 'text', text: 'ok' }]);
+  });
+
+  it('gives no signature for a thinking block the stream cut off', async () => {
+    const cut = sse([
+      { data: { type: 'message_start', message: { usage: { input_tokens: 5, output_tokens: 1 } } } },
+      { data: { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } } },
+      { data: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Half' } } },
+      { data: { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'SI' } } },
+      { event: 'error', data: { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } } }
+    ]);
+    const req = { model: 'claude-opus-5-5', messages: [msg('user', [{ type: 'text', text: 'x' }])], signal: new AbortController().signal };
+    const evs: ProviderEvent[] = [];
+    for await (const ev of anthropicAdapter.chat(providerConfigOf('anthropic')!, anthropicPreset, undefined, req, { fetch: async () => cut })) evs.push(ev);
+    expect(evs.find((e) => e.type === 'reasoning-end')).toEqual({ type: 'reasoning-end', index: 0 });
   });
 
   it('streams text, tool calls and usage', async () => {

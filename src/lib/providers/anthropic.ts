@@ -3,7 +3,10 @@
 // - calling directly from the browser needs the anthropic-dangerous-direct-browser-access header (the connection's headers)
 // - thinking is never turned on. Models that think unless told otherwise (Claude 5 and later) are asked for it as a
 //   readable summary (display "summarized"): their default, "omitted", streams thinking blocks with no text.
-//   Thinking blocks are sent back only inside a step kept verbatim (provider-content, below)
+//   Each thinking block that arrived whole is kept with its signature (a reasoning part) and sent back unchanged, in
+//   its place in its step, on every later request: within the turn, in later turns (unless the user turned resending
+//   reasoning off) and after a switch to another model, whose API drops the blocks it cannot read. Blocks whose
+//   conversation changed since (the tools of the turn, the history) are dropped too (drop_block), not refused
 // - web search is Anthropic's server tool. The basic version is used:
 //   the dynamic-filtering versions add code execution blocks and a container to echo back.
 //   A step that used server tools is kept verbatim (provider-content) and sent back as is while the turn runs
@@ -19,6 +22,7 @@ export const ANTHROPIC_DEFAULT_MAX_TOKENS = 8192;
 /** Searches per request at most (each one is billed) */
 const MAX_SEARCHES = 5;
 const WEB_SEARCH_TOOL = { type: 'web_search_20250305', name: 'web_search', max_uses: MAX_SEARCHES };
+const THINKING_BINDING_BETA = 'thinking-binding-controls-2026-08-01';
 
 function toolResultText(t: ToolPart): string {
   return toolFailureText(t) ?? (typeof t.modelOutput === 'string' ? t.modelOutput : JSON.stringify(t.modelOutput ?? null));
@@ -45,6 +49,14 @@ export function toAnthropic(messages: ChatMessage[]): { system: string; messages
     if (last?.role === role) last.content.push(...blocks);
     else out.push({ role, content: blocks });
   };
+  // Every call gets its result (one a stopped answer left unfinished says so): a call without one is refused
+  const pushResults = (parts: Part[]) =>
+    push(
+      'user',
+      parts
+        .filter((p): p is ToolPart => p.type === 'tool')
+        .map((t) => ({ type: 'tool_result', tool_use_id: t.toolCallId, content: toolResultContent(t), ...(t.state !== 'output-available' ? { is_error: true } : {}) }))
+    );
   for (const m of messages) {
     const text = textOf(m.parts);
     if (m.role === 'system') {
@@ -55,18 +67,36 @@ export function toAnthropic(messages: ChatMessage[]): { system: string; messages
       push('user', [...mediaOf(m.parts).map(anthropicMedia), ...(text.trim() ? [{ type: 'text', text }] : [])]);
       continue;
     }
-    const tools = m.parts.filter((p): p is ToolPart => p.type === 'tool');
     // A step that used server tools goes back exactly as received
     const raw = (m.vendorState?.providerContent as { provider?: string; content?: unknown[] } | undefined)?.content;
-    if (Array.isArray(raw) && raw.length) push('assistant', structuredClone(raw));
-    else {
-      const blocks: any[] = text.trim() ? [{ type: 'text', text }] : [];
-      for (const t of tools) blocks.push({ type: 'tool_use', id: t.toolCallId, name: t.name, input: t.input && typeof t.input === 'object' ? t.input : {} });
-      push('assistant', blocks);
+    if (Array.isArray(raw) && raw.length) {
+      push('assistant', structuredClone(raw));
+      pushResults(m.parts);
+      continue;
     }
-    // Every call gets its result (one a stopped answer left unfinished says so): a call without one is refused
-    const results = tools.map((t) => ({ type: 'tool_result', tool_use_id: t.toolCallId, content: toolResultContent(t), ...(t.state !== 'output-available' ? { is_error: true } : {}) }));
-    push('user', results);
+    // Step by step, as the model answered: its thinking (signed by Anthropic), text and calls in their order, then the
+    // calls' results
+    let step: Part[] = [];
+    const flush = () => {
+      const blocks: any[] = [];
+      for (const p of step) {
+        if (p.type === 'reasoning') {
+          if (p.signature?.provider === 'anthropic') blocks.push({ type: 'thinking', thinking: p.text, signature: p.signature.value });
+        } else if (p.type === 'tool') blocks.push({ type: 'tool_use', id: p.toolCallId, name: p.name, input: p.input && typeof p.input === 'object' ? p.input : {} });
+        else {
+          const text = textOf([p]);
+          if (text.trim()) blocks.push({ type: 'text', text });
+        }
+      }
+      push('assistant', blocks);
+      pushResults(step);
+      step = [];
+    };
+    for (const p of m.parts) {
+      if (p.type === 'step-start') flush();
+      else step.push(p);
+    }
+    flush();
   }
   return { system: system.join('\n\n'), messages: out };
 }
@@ -97,8 +127,10 @@ export function buildAnthropicBody(req: ChatRequest): Record<string, any> {
     stream: true
   };
   if (system) body.system = [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }];
-  // The same thinking, billed the same, with its summary shown instead of an empty block
-  if (thinksByDefault(req.model)) body.thinking = { type: 'adaptive', display: 'summarized' };
+  // The same thinking, billed the same, with its summary shown instead of an empty block. A thinking block sent back
+  // after what came before it changed is dropped, not refused (accounts made since 2026-08-31 are refused by default):
+  // a turn's tools change when it loads some, and older answers are sent in a shape of their own
+  if (thinksByDefault(req.model)) body.thinking = { type: 'adaptive', display: 'summarized', block_binding: { prefix_mismatch_behavior: 'drop_block' } };
   if (p.temperature !== undefined) body.temperature = Math.min(1, p.temperature);
   if (p.topP !== undefined) body.top_p = p.topP;
   if (p.stop?.length) body.stop_sequences = p.stop;
@@ -153,10 +185,12 @@ export const anthropicAdapter: ProviderAdapter = {
   async *chat(cfg, preset, auth, req, transport): AsyncGenerator<ProviderEvent> {
     let res: Response;
     try {
+      const body = buildAnthropicBody(req);
       res = await send(cfg, preset, transport, auth, 'messages', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify(buildAnthropicBody(req)),
+        // block_binding is taken only with its beta
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...(body.thinking ? { 'anthropic-beta': THINKING_BINDING_BETA } : {}) },
+        body: JSON.stringify(body),
         signal: req.signal
       });
     } catch (e) {
@@ -181,7 +215,8 @@ export const anthropicAdapter: ProviderAdapter = {
         return { input: {}, parseError: String(e) };
       }
     };
-    const finish = function* (index: number, b: Block): Generator<ProviderEvent> {
+    /** whole: the block's stop arrived (a thinking block's signature is complete only then) */
+    const finish = function* (index: number, b: Block, whole = false): Generator<ProviderEvent> {
       if (b.kind === 'tool') {
         const { input, parseError } = parseArgs(b.args);
         b.raw.input = input;
@@ -190,7 +225,9 @@ export const anthropicAdapter: ProviderAdapter = {
         const { input } = parseArgs(b.args);
         b.raw.input = input;
         yield { type: 'server-tool', id: String(b.raw.id), name: String(b.raw.name), query: queryOf(input), state: 'running' };
-      } else if (b.kind === 'text' || b.kind === 'reasoning') yield { type: b.kind === 'text' ? 'text-end' : 'reasoning-end', index };
+      } else if (b.kind === 'text') yield { type: 'text-end', index };
+      else if (b.kind === 'reasoning')
+        yield { type: 'reasoning-end', index, ...(whole && typeof b.raw.signature === 'string' && b.raw.signature ? { signature: { provider: 'anthropic', value: b.raw.signature } } : {}) };
     };
     const closeAll = function* (): Generator<ProviderEvent> {
       for (const [index, b] of blocks) yield* finish(index, b);
@@ -233,6 +270,7 @@ export const anthropicAdapter: ProviderAdapter = {
             } else if (cb.type === 'thinking') {
               blocks.set(index, { kind: 'reasoning', raw: cb });
               yield { type: 'reasoning-start', index };
+              if (cb.thinking) yield { type: 'reasoning-delta', index, delta: cb.thinking };
             } else if (cb.type === 'text') {
               blocks.set(index, { kind: 'text', raw: cb });
               yield { type: 'text-start', index };
@@ -267,7 +305,7 @@ export const anthropicAdapter: ProviderAdapter = {
             const b = blocks.get(index);
             if (!b) break;
             blocks.delete(index);
-            yield* finish(index, b);
+            yield* finish(index, b, true);
             break;
           }
           case 'message_delta': {

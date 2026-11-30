@@ -20,9 +20,10 @@ describe('inputBudget', () => {
 });
 
 describe('messageTokens', () => {
-  it('counts text, tool arguments and tool results, plus a fixed overhead', () => {
+  it('counts text, reasoning sent back, tool arguments and tool results, plus a fixed overhead', () => {
     const tool: Part = { type: 'tool', toolCallId: 't', name: 'x', argsText: 'abcd', state: 'output-available', modelOutput: { ok: true } };
-    expect(messageTokens(m('a', 'assistant', [text('abcdefgh'), tool, { type: 'reasoning', text: 'ignored' }]))).toBe(4 + 2 + 1 + estimateTokens(JSON.stringify({ ok: true })));
+    const thought: Part = { type: 'reasoning', text: 'abcdefgh', signature: { provider: 'anthropic', value: 'SIG' } };
+    expect(messageTokens(m('a', 'assistant', [thought, text('abcdefgh'), tool]))).toBe(4 + 2 + 2 + 1 + estimateTokens(JSON.stringify({ ok: true })));
   });
 });
 

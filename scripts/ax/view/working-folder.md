@@ -6,10 +6,10 @@ Written by `src/model-view.test.ts` from the code; `npm run ax:view` writes it a
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (13) | 2846 |
+| Tool definitions (13) | 2840 |
 | System prompt | 323 |
 | Messages (text) | 3 |
-| Total | 3172 |
+| Total | 3166 |
 
 ## System prompt
 
@@ -380,10 +380,10 @@ Open an .html page of the working folder as the user would see it, in the sandbo
 }
 ```
 
-### fetch_file (246 tokens)
+### fetch_file (240 tokens)
 
 ```
-Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). Fetch only these addresses, copied exactly unless said: one the user gave; one from search results; a link on a page you fetched for this task; a search or listing page of a site the user named, built only from the words of the user's request; and the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (three@0.170.0, not @latest), saved under vendor/.
+Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). Fetch only these addresses, copied exactly unless said: one the user gave; one from search results; a link on a page you fetched for this task; a search or listing page of a site the user named, built only from the words of the user's request; and the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (name@1.2.3, not @latest).
 ```
 
 ```json

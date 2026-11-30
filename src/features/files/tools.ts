@@ -882,7 +882,7 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
     name: FETCH_FILE,
     label: t('tool.fetch'),
     description:
-      "Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). Fetch only these addresses, copied exactly unless said: one the user gave; one from search results; a link on a page you fetched for this task; a search or listing page of a site the user named, built only from the words of the user's request; and the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (three@0.170.0, not @latest), saved under vendor/.",
+      "Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). Fetch only these addresses, copied exactly unless said: one the user gave; one from search results; a link on a page you fetched for this task; a search or listing page of a site the user named, built only from the words of the user's request; and the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (name@1.2.3, not @latest).",
     parameters: {
       type: 'object',
       properties: {
@@ -984,7 +984,7 @@ export function layoutText(l: PageLayout, view: InspectView): string {
 
 /** System prompt note for a conversation with no working folder yet: how its first file (written, copied or fetched) makes one */
 export const NO_FOLDER_NOTE =
-  '## Files\nThis conversation has no working folder yet: write, copy or fetch its first file into /user/<folder>/<path> to make it, naming <folder> after what you are making, not after a file in it (a few lowercase words joined by hyphens, e.g. /user/space-game/index.html, /user/space-game/vendor/three.module.js).';
+  '## Files\nThis conversation has no working folder yet: write, copy or fetch its first file into /user/<folder>/<path> to make it, naming <folder> after what you are making, not after a file in it (a few lowercase words joined by hyphens, e.g. /user/<what-you-make>/index.html, /user/<what-you-make>/vendor/<library file>).';
 
 /**
  * System prompt note on the working folder and the files in it (paths relative to it), at most `max` of them, and the

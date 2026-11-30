@@ -396,7 +396,10 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             if (imported)
               return note('resource', 'Did not load: ' + imported.path + ', imported by ' + imported.by + ' (no such file in the site' + (imported.byPage ? ')' : ': save it at that path, e.g. with fetch_file from the folder of the address ' + imported.by + ' came from)'));
             const ref = site?.nameOf(raw) ?? named(raw);
-            note('resource', 'Did not load: ' + ref + (/^(https?:)?\/\//i.test(ref) ? ' (the sandbox has no network: save it with fetch_file and use a relative path)' : /^(data|blob):/i.test(ref) ? '' : ' (no such file in the site)'));
+            // A script from another site: its file name, for where to save it
+            const script = /^(?:https?:)?\/\/[^?#]*\/([^/?#]+\.m?js)(?:[?#]|$)/i.exec(ref)?.[1];
+            const away = ' (the sandbox has no network: save it with fetch_file' + (script ? ', e.g. at vendor/' + script + ',' : '') + ' and load it by a relative path)';
+            note('resource', 'Did not load: ' + ref + (/^(https?:)?\/\//i.test(ref) ? away : /^(data|blob):/i.test(ref) ? '' : ' (no such file in the site)'));
           };
           addEventListener('pagehide', sendStorage);
           // What the CSP blocks: a file (a script, a worker, a stylesheet's image or font) is told as one that did not load

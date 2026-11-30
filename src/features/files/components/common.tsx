@@ -270,7 +270,8 @@ export function WebSource({ f }: { f: FileEntry }) {
   return (
     <p class="mx-3 mt-2 flex min-w-0 items-center gap-1.5 text-xs text-muted md:ml-1">
       <Icon name="link" class="size-3.5 shrink-0" />
-      {t('fetch.source')}:
+      {/* The label keeps its width; the address gives way, cut short */}
+      <span class="shrink-0">{t('fetch.source')}:</span>
       <a href={f.origin.url} target="_blank" rel="noopener noreferrer nofollow" class="truncate underline hover:text-ink">
         {f.origin.url}
       </a>

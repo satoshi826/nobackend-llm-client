@@ -12,7 +12,7 @@ import { newerBuild } from '../state/version';
 import { composerFocus, openSettings, showToast, sidebarOpen, sidebarTab } from '../state/ui';
 import { DEFAULT_SETTINGS, SIDEBAR_WIDTH, saveSettings, settings } from '../state/settings';
 import { touchDevice } from './device';
-import { Button, EmptyState, Icon, IconButton, MoreMark, RowHighlight, SearchField, Segmented, TextField, cx, useBatches, useInPlace, useSelectedBox } from './ui';
+import { Button, EmptyState, Icon, IconButton, MoreMark, RowHighlight, SearchField, Segmented, TextField, cx, useBatches, useInPlace, useMediaQuery, useSelectedBox } from './ui';
 import { askConfirm, askConfirmWithCheck } from './ConfirmDialog';
 import { sidebarTabs, textOf } from './extensions';
 import { t } from './messages';
@@ -301,13 +301,7 @@ export function Sidebar() {
   const saved = settings.value.sidebarWidth;
   const width = dragged ?? saved;
   useEffect(() => setWidth(null), [saved]);
-  const [mobile, setMobile] = useState(() => typeof matchMedia !== 'undefined' && matchMedia(MOBILE).matches);
-  useEffect(() => {
-    const mq = matchMedia(MOBILE);
-    const f = () => setMobile(mq.matches);
-    mq.addEventListener('change', f);
-    return () => mq.removeEventListener('change', f);
-  }, []);
+  const mobile = useMediaQuery(MOBILE);
   // On phones the sidebar is a drawer: a dialog while open, and out of the tab order while closed
   const open = sidebarOpen.value;
   useDialog(asideRef, { onClose: () => (sidebarOpen.value = false), active: mobile && open });

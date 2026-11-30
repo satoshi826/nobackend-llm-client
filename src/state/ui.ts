@@ -11,7 +11,8 @@ export type MainViewState = { kind: string; id?: string };
 export const mainView = signal<MainViewState>({ kind: 'chat' });
 /** Selected sidebar tab ('chats' or a feature's tab id) */
 export const sidebarTab = signal('chats');
-export const settingsTab = signal<SettingsTab>('connections');
+/** The settings tab shown: null opens on the list of tabs on a phone, and on the first tab elsewhere */
+export const settingsTab = signal<SettingsTab | null>(null);
 export const sidebarOpen = signal(false);
 /** Text in the input box (filled when a reply suggestion is clicked) */
 export const composerText = signal('');
@@ -32,7 +33,8 @@ export function openModelPicker(target: ModelPickerTarget = { kind: 'conversatio
   modal.value = 'models';
 }
 
-export function openSettings(tab: SettingsTab = 'connections') {
+/** Opens the settings at a tab, or without one where they start (see settingsTab) */
+export function openSettings(tab: SettingsTab | null = null) {
   settingsTab.value = tab;
   modal.value = 'settings';
 }

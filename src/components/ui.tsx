@@ -526,51 +526,6 @@ export function SideTabs<T extends string>({ tabs, value, onChange, label, class
   );
 }
 
-/** A row of tabs with an underline that slides to the selected tab */
-export function TabStrip<T extends string>({ tabs, value, onChange, label, class: className }: { tabs: { id: T; label: string }[]; value: T; onChange(id: T): void; label?: string; class?: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const bar = useSelectedBox(ref, '[aria-selected="true"]');
-  useLayoutEffect(() => {
-    ref.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
-  }, [value]);
-  return (
-    // A tab reached by keyboard scrolls into view: the browser leaves one that is partly in view where it is. Not on a
-    // click, which would move the tab away from under the pointer. A tab scrolled into view stops short of the edge,
-    // so its focus ring shows in full
-    <div
-      ref={ref}
-      role="tablist"
-      aria-label={label}
-      class={cx('relative flex scroll-px-3 gap-1 overflow-x-auto border-b border-line [scrollbar-width:none]', className)}
-      onFocusIn={(e) => {
-        const tab = e.target as HTMLElement;
-        if (tab.matches(':focus-visible')) tab.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
-      }}
-    >
-      {tabs.map((x) => (
-        <button
-          key={x.id}
-          type="button"
-          role="tab"
-          aria-selected={value === x.id}
-          onClick={() => onChange(x.id)}
-          {...tabKeys(ref, tabs, x.id, value, onChange, 'ArrowLeft', 'ArrowRight')}
-          class={cx('shrink-0 rounded-t-lg px-3 py-2 text-sm', value === x.id ? 'text-ink-strong' : 'text-muted hover:bg-glass hover:text-ink')}
-        >
-          {x.label}
-        </button>
-      ))}
-      {bar && (
-        <span
-          aria-hidden="true"
-          class="absolute bottom-0 left-0 h-0.5 rounded-full bg-accent transition-[translate,width] duration-300 ease-[cubic-bezier(.2,.8,.2,1)]"
-          style={{ width: `${bar.w}px`, translate: `${bar.x}px 0` }}
-        />
-      )}
-    </div>
-  );
-}
-
 /** What a list or screen shows when it has nothing: centered and muted, an icon above, an optional action below */
 export function EmptyState({ icon, compact, class: className, children }: { icon?: IconName; compact?: boolean; class?: string; children: ComponentChildren }) {
   return (
@@ -586,6 +541,19 @@ const FIELD =
   'rounded-xl border border-line bg-sunken text-ink placeholder:text-faint transition hover:border-line-strong focus:border-line-strong focus:outline-none disabled:cursor-not-allowed disabled:opacity-50';
 const SELECT = 'rounded-[10px] border border-line bg-sunken text-ink transition hover:border-line-strong disabled:cursor-not-allowed disabled:opacity-50';
 const fieldSize = (compact?: boolean) => (compact ? 'px-2.5 py-1 text-xs' : 'px-3 py-2 text-sm');
+
+/** Whether the media query matches now, following it as the window changes */
+export function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => typeof matchMedia !== 'undefined' && matchMedia(query).matches);
+  useEffect(() => {
+    const mq = matchMedia(query);
+    const f = () => setMatches(mq.matches);
+    f();
+    mq.addEventListener('change', f);
+    return () => mq.removeEventListener('change', f);
+  }, [query]);
+  return matches;
+}
 
 /**
  * A ref whose element takes focus when it is drawn with `on`, or when `on` turns true: autoFocus for what is drawn
@@ -758,6 +726,8 @@ export function Chip({ on, class: className, children, title, ...rest }: ButtonH
  * fixed: a fixed size (the same for every content, so switching what is inside causes no layout shift).
  * bare: the content lays itself out (no padding, no scroll area of the modal's own).
  * fullOnPhone: full screen on phones (large dialogs such as settings and the model picker); a centred window from sm up.
+ * page: a page below the dialog's first screen (settings on a phone): the header shows its title after a back button,
+ * and the dialog keeps its own name. The back button takes the focus as it appears, since the page replaced what had it.
  */
 export function Modal({
   title,
@@ -766,7 +736,8 @@ export function Modal({
   wide,
   fixed,
   bare,
-  fullOnPhone
+  fullOnPhone,
+  page
 }: {
   title: string;
   onClose(): void;
@@ -775,9 +746,11 @@ export function Modal({
   fixed?: boolean;
   bare?: boolean;
   fullOnPhone?: boolean;
+  page?: { title: string; backLabel: string; onBack(): void };
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const back = useFocusWhen<HTMLButtonElement>(!!page);
   useDialog(ref, { onClose });
   return (
     <div class="backdrop fixed inset-0 z-40 flex items-end justify-center sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -794,8 +767,17 @@ export function Modal({
           fixed ? (fullOnPhone ? 'h-dvh' : 'h-[92dvh]') + ' sm:h-[min(44rem,92dvh)]' : fullOnPhone && 'h-dvh sm:h-auto'
         )}
       >
-        <div class="flex items-center justify-between border-b border-line px-5 py-3">
-          <h2 class="font-semibold text-ink-strong">{title}</h2>
+        <div class="flex items-center justify-between gap-2 border-b border-line px-5 py-3">
+          {page ? (
+            <div class="flex min-w-0 items-center gap-1">
+              <IconButton ref={back} class="-ml-2" onClick={page.onBack} label={page.backLabel}>
+                <Icon name="chevron-left" />
+              </IconButton>
+              <h2 class="font-semibold text-ink-strong">{page.title}</h2>
+            </div>
+          ) : (
+            <h2 class="font-semibold text-ink-strong">{title}</h2>
+          )}
           <IconButton onClick={onClose} label={t('ui.close')} data-dialog-close>
             <Icon name="x" />
           </IconButton>

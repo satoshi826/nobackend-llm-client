@@ -154,10 +154,30 @@ const stored = (page: Page, text: string) =>
     return null;
   }, text);
 
+/** Below sm, Settings open on a list of the tabs, each a button that opens its page */
+const onPhone = (page: Page) => page.viewportSize()!.width < 640;
+
+/** A tab of the open Settings: a tab beside the page, or on a phone a row of the list (named by its label and what it shows) */
+const settingsTab = (page: Page, tab: string) =>
+  onPhone(page) ? page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: new RegExp(`^${tab}`) }) : page.getByRole('tab', { name: tab });
+
 async function openSettings(page: Page, tab: string) {
   await page.getByRole('button', { name: 'Settings' }).click();
-  await page.getByRole('tab', { name: tab }).click();
+  await settingsTab(page, tab).click();
 }
+
+/** The name of the focused element, for checks of where the focus went */
+const focusedName = (page: Page) =>
+  page.evaluate(() => {
+    const el = document.activeElement;
+    return el?.getAttribute('aria-label') || el?.textContent?.trim() || '';
+  });
+
+/** Waits for the focus to be on an element whose name starts with name */
+const focusMovesTo = (page: Page, step: string, name: string) =>
+  until(`the focus on "${name}" after ${step}`, async () => (await focusedName(page)).startsWith(name), 2000).catch(async () => {
+    throw new Error(`After ${step}, the focus is on "${await focusedName(page)}", not "${name}"`);
+  });
 
 const lock: Flow = {
   name: 'lock',
@@ -573,12 +593,13 @@ async function tagModel(page: Page, a11y: FlowContext['a11y'], shot: FlowContext
 
 const settings: Flow = {
   name: 'settings',
-  label: 'each Settings tab opens and passes the accessibility checks; the vault\'s deletes show the trash icon',
+  label: 'Settings as they open (the list of tabs on a phone) and each Settings tab pass the accessibility checks; the vault\'s deletes show the trash icon',
   async run({ page, url, a11y }) {
     await page.goto(url);
     await addVenice(page);
     await page.getByRole('button', { name: 'Settings' }).click();
     const dialog = page.getByRole('dialog');
+    await a11y('settings: as they open');
     for (const name of await dialog.getByRole('tab').allInnerTexts()) {
       await dialog.getByRole('tab', { name, exact: true }).click();
       await a11y(`settings: ${name}`);
@@ -599,11 +620,15 @@ async function keyboardStart(page: Page, url: string) {
   await ask(page, 'Second question for the keyboard');
 }
 
-/** Tab and Shift+Tab through half of the Settings tabs (the first or the second, in their order); the dialog stays open */
+/**
+ * Tab and Shift+Tab through half of the Settings tabs (the first or the second, in their order; the first half starts
+ * with Settings as they open, the list of tabs on a phone); the dialog stays open
+ */
 async function keyboardSettings(page: Page, url: string, focus: FlowContext['focus'], half: 0 | 1) {
   await keyboardStart(page, url);
   await page.getByRole('button', { name: 'Settings' }).click();
   const dialog = page.getByRole('dialog');
+  if (!half) await focus('settings: as they open');
   const names = await dialog.getByRole('tab').allInnerTexts();
   const middle = Math.ceil(names.length / 2);
   for (const name of half ? names.slice(middle) : names.slice(0, middle)) {
@@ -2018,15 +2043,21 @@ const listModels: Flow = {
 /** At a phone's width the sidebar is a drawer, opened by the header's Menu button, which every screen has */
 const phone: Flow = {
   name: 'phone',
-  label: 'on a phone, the first-run screen leads to the sidebar and Settings (a backup can be imported before any key) → the new chat passes the accessibility checks',
+  label: "on a phone, the first-run screen leads to the sidebar and Settings (a backup can be imported before any key): Settings' list opens a tab's page, whose back button returns to it with the focus on that tab's row → the new chat passes the accessibility checks → Settings opened at a tab (Chat, from the context meter) show its page, and back shows the list",
   async run({ page, url, a11y }) {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto(url);
     await page.getByRole('button', { name: /Venice\.ai/ }).waitFor();
     await page.getByRole('button', { name: 'Menu' }).click();
+    // Settings open on the list of tabs; a row opens its page, whose back button takes the focus and returns it to the row
     await openSettings(page, 'Privacy and data');
     await page.getByRole('button', { name: 'Import', exact: true }).waitFor();
-    // Settings, then the sidebar: Esc closes the topmost
+    await focusMovesTo(page, 'opening a page', 'Back to settings');
+    await page.keyboard.press('Enter');
+    await focusMovesTo(page, 'going back', 'Privacy and data');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Import', exact: true }).waitFor();
+    // Settings, then the sidebar: Esc closes the topmost (from a page, too)
     await page.keyboard.press('Escape');
     // Once focus is back on the sidebar's Settings button, the sidebar is the topmost
     await until('focus to return to Settings', () => page.getByRole('button', { name: 'Settings' }).evaluate((e) => e === document.activeElement));
@@ -2034,6 +2065,18 @@ const phone: Flow = {
     await addVenice(page);
     await composer(page).waitFor();
     await a11y('new chat');
+    // Opened at a tab (Chat, from the context meter), Settings show its page; back shows the list, the focus on its row.
+    // At a phone's size again: the accessibility checks end at the desktop's
+    await page.setViewportSize({ width: 375, height: 812 });
+    await send(page, 'A message for the context meter');
+    await settled(page);
+    await page.getByRole('button', { name: /^Context usage/ }).click();
+    await page.getByRole('dialog', { name: 'Context usage' }).getByRole('button', { name: 'Settings' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    await dialog.getByRole('heading', { name: 'Chat' }).waitFor();
+    await dialog.getByRole('button', { name: 'Back to settings' }).click();
+    await focusMovesTo(page, 'going back', 'Chat');
+    await a11y('settings: the list');
   }
 };
 

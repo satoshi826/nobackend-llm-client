@@ -584,7 +584,7 @@ export const SCENES: Scene[] = [
     name: 'garden-site',
     about:
       'A conversation whose working folder /user/garden-site/ holds a small site: index.html (a chart of the harvest drawn by a module that imports vendor/chartkit-legend.js, a plugin of vendor/chartkit.js), stats.html (a module that imports a library saved in lib/tiny-stats/), timer.html and notes.html (a note with a Save button).',
-    conv: conversation('c-garden', { workDir: 'garden-site/' }),
+    conv: conversation('c-garden', 'garden-site/'),
     async setup(conv) {
       for (const [path, body] of Object.entries(GARDEN_FILES)) await text(path, body, conv.id);
       return [userMessage(conv, null, REQUEST)];
@@ -605,7 +605,7 @@ export const SCENES: Scene[] = [
   {
     name: 'weekly-notes',
     about: 'A conversation whose working folder /user/team-notes/ holds five weekly meeting notes named by date with a space ("2026-11-02 Weekly.md" to "2026-11-30 Weekly.md") and a README.',
-    conv: conversation('c-weekly', { workDir: 'team-notes/' }),
+    conv: conversation('c-weekly', 'team-notes/'),
     async setup(conv) {
       for (const day of WEEKS) await text(`team-notes/2026-11-${day} Weekly.md`, weeklyNote(day), conv.id);
       await text('team-notes/README.md', '# Team notes\n\nOne file per weekly meeting.\n', conv.id);

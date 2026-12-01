@@ -9,6 +9,7 @@
 compile_error!("the desktop shell is built for macOS only for now");
 
 mod endpoints;
+mod files;
 mod headers;
 mod macos;
 #[cfg(debug_assertions)]

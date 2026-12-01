@@ -1,8 +1,10 @@
-// What the shell asks of macOS and WebKit directly: the WebView's settings, the WebKit version, the language, alerts
+// What the shell asks of macOS and WebKit directly: the WebView's settings, the WebKit version, the language, alerts,
+// the Trash, and Unicode's composed form
 
 use objc2::{msg_send, rc::Retained, runtime::NSObjectProtocol, sel, ClassType, MainThreadMarker};
 use objc2_app_kit::{NSAlert, NSAlertStyle};
-use objc2_foundation::{NSBundle, NSLocale, NSString};
+use objc2_foundation::{NSBundle, NSFileManager, NSLocale, NSString, NSURL};
+use std::path::{Path, PathBuf};
 use objc2_web_kit::{WKWebView, WKWebViewConfiguration};
 
 /// Safari 26.0's WebKit (build 20622.1.22), the first with Trusted Types: below it the pages' CSP loses that layer
@@ -65,6 +67,19 @@ pub fn alert(title: &str, text: &str, critical: bool) {
   alert.setInformativeText(&NSString::from_str(text));
   alert.setAlertStyle(if critical { NSAlertStyle::Critical } else { NSAlertStyle::Warning });
   alert.runModal();
+}
+
+/// Move a file to the Trash (the Finder can put it back); returns where it went
+pub fn trash(path: &Path) -> Result<PathBuf, String> {
+  let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+  let mut went: Option<Retained<NSURL>> = None;
+  NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, Some(&mut went)).map_err(|e| e.localizedDescription().to_string())?;
+  Ok(went.and_then(|u| u.path()).map(|p| PathBuf::from(p.to_string())).unwrap_or_default())
+}
+
+/// A text in Unicode's composed form (NFC), as the app compares names
+pub fn nfc(s: &str) -> String {
+  NSString::from_str(s).precomposedStringWithCanonicalMapping().to_string()
 }
 
 #[cfg(test)]

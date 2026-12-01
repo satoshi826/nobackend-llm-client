@@ -34,6 +34,8 @@ fn table() -> Vec<Endpoint> {
     // The fetch page's one way to the web (its CSP allows no other)
     Endpoint { page: Page::Fetch, method: "GET", path: "/__relay", handle: crate::relay::handle },
   ];
+  // The app's Files folder
+  all.extend(crate::files::endpoints());
   #[cfg(debug_assertions)]
   all.extend(crate::probe::endpoints());
   all

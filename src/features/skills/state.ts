@@ -1,6 +1,6 @@
 // Skill list, editing (with the skill's files), import/export, the skills attached to the next send, each skill's
 // folder as file tools reach it (/skills/<name>/, given to the files feature), and what skills contribute to a reply
-// (load_skill, and the catalog in the system prompt)
+// (load_skill, and the catalog in the note sent with the user's message)
 import { computed, signal } from '@preact/signals';
 import * as repo from '../../lib/db/repo';
 import { deleteSkill, listSkillFiles, listSkills, putSkill, readSkillFileData, type SkillFileEntry, type SkillFileWrite } from '../../lib/db/skills';
@@ -264,5 +264,5 @@ registerToolProvider({
   id: 'skills',
   label: () => t('tabLabel'),
   tools: () => (modelSkills.value.length ? [makeSkillTool(modelSkills.value, fileList)] : []),
-  systemNote: ({ model }) => (model?.capabilities.tools ? skillCatalog(modelSkills.value) || undefined : undefined)
+  note: ({ model }) => (model?.capabilities.tools ? skillCatalog(modelSkills.value) || undefined : undefined)
 });

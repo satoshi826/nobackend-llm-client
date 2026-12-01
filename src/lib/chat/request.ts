@@ -1,6 +1,8 @@
-// Builds the messages to send (history, compaction, tool calls within the same turn)
+// Builds the messages to send (history, compaction, the notes sent with user messages, fitting the budget, tool calls
+// within the same turn)
 import type { ChatMessage, MediaPart, Part } from '../providers/types';
 import type { MessageRecord } from '../db/schema';
+import { fitToContext } from './context';
 
 /**
  * A feature's change to what is sent for one stored message (e.g. images become a short note,
@@ -93,30 +95,60 @@ export interface BuildOptions {
   resendReasoning?: boolean;
   providerId?: string;
   model?: string;
+  /** The input's token budget (context.ts inputBudget): the oldest messages are dropped to fit it. None: no limit */
+  budget?: number | null;
 }
 
 /**
- * History → messages sent to the provider.
+ * History → messages sent to the provider, and how many of the oldest were dropped to fit the budget.
  * - reasoning is sent back only when resendReasoning is on: reasoning parts with a provider's signature, and
  *   vendorState (reasoning_content etc.) when the message is from the same model
  * - the steps of an answer stay apart (step-start), for providers that take them one by one
  * - if there are compaction nodes, the range summarized by the last one is replaced by the summary
  *   (the summary is appended to the system prompt, since some APIs dislike multiple system messages)
+ * - a user message goes with its notes that changed since the ones sent before it (all of them, for the first)
  */
-export function buildRequestMessages(history: MessageRecord[], systemPrompt: string, opts: BuildOptions = {}): ChatMessage[] {
+export function buildRequestMessages(history: MessageRecord[], systemPrompt: string, opts: BuildOptions = {}): { messages: ChatMessage[]; dropped: number } {
   let sys = systemPrompt.trim();
   const { summary, rest } = afterCompaction(history);
   if (summary !== null) {
     const summaryBlock = `## Summary of the conversation so far\nThe earlier part of this conversation was summarized as follows. Treat it as context for the rest of the conversation.\n\n${summary}`;
     sys = sys ? `${sys}\n\n${summaryBlock}` : summaryBlock;
   }
-  const out: ChatMessage[] = [];
-  if (sys) out.push({ id: 'system', role: 'system', parts: [{ type: 'text', text: sys }] });
-  for (const m of rest) {
-    const sent = requestMessage(m, opts, history);
-    if (sent) out.push(sent);
+  const system: ChatMessage[] = sys ? [{ id: 'system', role: 'system', parts: [{ type: 'text', text: sys }] }] : [];
+  const sent = rest.flatMap((m) => {
+    const c = requestMessage(m, opts, history);
+    return c ? [{ m, c }] : [];
+  });
+  const { dropped } = fitToContext([...system, ...sent.map((x) => x.c)], opts.budget ?? null);
+  const kept = sent.slice(dropped);
+  const notes = notesToSend(kept.map((x) => x.m));
+  return {
+    messages: [...system, ...kept.map(({ m, c }) => (notes.has(m.id) ? { ...c, parts: [{ type: 'text' as const, text: `${notesBlock(notes.get(m.id)!)}\n\n` }, ...c.parts] } : c))],
+    dropped
+  };
+}
+
+/**
+ * For each user message among these (in order), its notes that differ from the ones before it, which go with it: the
+ * first message with notes goes with all of them
+ */
+export function notesToSend(messages: readonly MessageRecord[]): Map<string, string[]> {
+  const told = new Map<string, string>();
+  const out = new Map<string, string[]>();
+  for (const m of messages) {
+    if (m.role !== 'user' || !m.notes) continue;
+    const changed = Object.entries(m.notes).filter(([k, v]) => told.get(k) !== v);
+    for (const [k, v] of changed) told.set(k, v);
+    if (changed.length) out.set(m.id, changed.map(([, v]) => v));
   }
   return out;
+}
+
+/** What the app tells the model with a user's message (its notes), set apart from what the user wrote */
+export function notesBlock(notes: string[]): string {
+  // Nothing in a note (a file's name) can end the block early
+  return `<app-context>\n${notes.join('\n\n').replace(/<\/app-context/gi, '</ app-context')}\n</app-context>`;
 }
 
 /** The summary in effect (the last compaction's) and the messages after the range it covers */

@@ -1,4 +1,4 @@
-// The skill tool: load_skill loads the body of a skill listed in the system prompt, and lists the files of its folder,
+// The skill tool: load_skill loads the body of a skill listed in the note sent with the user's message, and lists the files of its folder,
 // which file tools and run_javascript reach at /skills/<name>/. It runs entirely in the browser; nothing is sent out
 import type { Skill } from '../../lib/db/schema';
 import { skillBlock } from '../../lib/skills/skill';
@@ -25,10 +25,12 @@ export function makeSkillTool(list: Pick<Skill, 'id' | 'name' | 'body'>[], files
   return {
     name: LOAD_SKILL,
     label: t('tool.load'),
-    description: 'Load the full instructions of a skill listed under "Skills" in the system prompt.',
+    description: 'Load the full instructions of a skill listed under "Skills".',
+    // No enum of the names: the definition stays the same when a skill is added (prompt cache); a name there is not is
+    // refused with the names there are
     parameters: {
       type: 'object',
-      properties: { name: { type: 'string', enum: names, description: 'The skill name exactly as listed.' } },
+      properties: { name: { type: 'string', description: 'The skill name exactly as listed.' } },
       required: ['name']
     },
     risk: 'read',

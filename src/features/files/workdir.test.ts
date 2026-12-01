@@ -346,7 +346,7 @@ describe('files in requests', () => {
       attachments: fileIds.map((fileId) => ({ fileId, name: 'a.md', mime: 'text/markdown', text: 'x', totalChars: 1 }))
     });
     const history = [user('u1', 1, ['in', 'x1']), user('u2', 2, ['x2'])];
-    const sent = buildRequestMessages(history, '').map((m) => (m.parts[0] as { text: string }).text);
+    const sent = buildRequestMessages(history, '').messages.map((m) => (m.parts[0] as { text: string }).text);
     expect(sent[0]).toContain('<file name="/user/mine/a.md">');
     // The file in the folder keeps its name's place, so the others' names never change as files move
     expect(sent[0]).toContain('<file name="/attachments/a (2).md">');

@@ -7,7 +7,11 @@ import { COST } from './venice.mjs';
  * Answers with a tool call, or with what came of the calls, when the conversation is one of the keywords': true when it
  * answered (finishTools and finishText return true), else false
  */
-export async function answerWithTools({ body, sys, last, ownIndex, send, finishText, finishTools }) {
+/**
+ * sys: the system prompt; told: what the app told with the user's messages (their notes: the files, the skills), the
+ * latest last; last: the user's own last message
+ */
+export async function answerWithTools({ body, sys, told, last, ownIndex, send, finishText, finishTools }) {
   // Tools are passed and the last message is from the user and contains "検索" → call web_search
   // Last message is a tool result → if the request contains "読んで" and nothing was fetched yet, call fetch_url; otherwise answer with citations
   const toolNames = (body.tools ?? []).map((t) => t.function?.name);
@@ -18,10 +22,12 @@ export async function answerWithTools({ body, sys, last, ownIndex, send, finishT
   const lastMsg = msgs[msgs.length - 1];
   const userText = String(last).split('\n---\n').pop();
   const lastCallName = [...msgs].reverse().find((m) => m.role === 'assistant' && m.tool_calls?.length)?.tool_calls?.[0]?.function?.name;
-  // A file's path: in the working folder once there is one (named in the system prompt, or made by a write in this
-  // answer), else under /user/<folder>/, which makes it
-  const hasFolder = /working folder is \/user\//.test(String(sys ?? '')) || msgs.some((m) => m.role === 'tool' && /"\/user\//.test(String(m.content ?? '')));
+  // A file's path: in the working folder once there is one (named in a note, or made by a write in this answer), else
+  // under /user/<folder>/, which makes it
+  const hasFolder = /working folder is \/user\//.test(told) || msgs.some((m) => m.role === 'tool' && /"\/user\//.test(String(m.content ?? '')));
   const at = (folder, name) => (hasFolder ? name : `/user/${folder}/${name}`);
+  // The skills the latest list of them names
+  const skillNames = [...(told.split('## Skills').at(-1) ?? '').matchAll(/^- ([a-z0-9-]+): /gm)].map((m) => m[1]);
   // "#call <tool> <JSON arguments>": calls that tool with those arguments, then answers with the start of its result
   const byHand = /^#call (\w+) (\{[\s\S]*\})$/.exec(userText.trim());
   if (byHand && lastMsg?.role === 'user') return finishTools(byHand[1], JSON.parse(byHand[2]));
@@ -206,14 +212,14 @@ export async function answerWithTools({ body, sys, last, ownIndex, send, finishT
     const to = (/ to "([^"]+)"/.exec(String(lastMsg.content ?? ''))?.[1] ?? 'assets/cat.png').replace(/^\/user\/[^/]+\//, '');
     return finishTools('write_file', { path: 'index.html', content: `<!doctype html>\n<html><body>\n<h1>Cat</h1>\n<img src="${to}" alt="A cat">\n</body></html>\n` });
   }
-  // File tools: "レポートにまとめて" creates a Markdown file, "追記して" appends to the file listed in the
-  // system prompt, "結論を直して" edits it, "読んで" (with a file listed) reads it
-  const listed = /^- ("(?:[^"\\]|\\.)*") \(/m.exec(String(sys ?? ''))?.[1];
-  const fileInSys = listed && JSON.parse(listed);
-  // "名前を変えて" renames the file listed in the system prompt with move_file, sent in full (and says which tools it
+  // File tools: "レポートにまとめて" creates a Markdown file, "追記して" appends to the first file the latest list of
+  // the working folder names, "結論を直して" edits it, "読んで" (with a file listed) reads it
+  const listed = /^- ("(?:[^"\\]|\\.)*") \(/m.exec(told.split('Files in it').at(-1))?.[1];
+  const listedFile = listed && JSON.parse(listed);
+  // "名前を変えて" renames that file with move_file, sent in full (and says which tools it
   // was sent then); "消して" calls delete_file, a deferred tool, without loading it
-  if (userText.includes('名前を変えて') && fileInSys) {
-    if (lastMsg?.role === 'user') return toolNames.includes('move_file') ? finishTools('move_file', { path: fileInSys, to: 'report.md' }) : finishText('move_file が送られていません');
+  if (userText.includes('名前を変えて') && listedFile) {
+    if (lastMsg?.role === 'user') return toolNames.includes('move_file') ? finishTools('move_file', { path: listedFile, to: 'report.md' }) : finishText('move_file が送られていません');
     return finishText(`名前を変えました (${toolNames.join(', ')}): ${String(lastMsg?.content ?? '')}`);
   }
   // "このアプリについて教えて": loads about_app, calls it, and answers with its heading and the session's setup line
@@ -260,17 +266,17 @@ export async function answerWithTools({ body, sys, last, ownIndex, send, finishT
       content: '# 調査レポート\n\n## 概要\nモックで作ったレポートです。\n\n## 比較\n\n| 項目 | A | B |\n|---|---|---|\n| 価格 | 安い | 高い |\n| 速度 | 速い | 普通 |\n\n## 結論\n結論は未定です。\n'
     });
   }
-  if (offered('append_file') && lastMsg?.role === 'user' && userText.includes('追記して') && fileInSys) {
+  if (offered('append_file') && lastMsg?.role === 'user' && userText.includes('追記して') && listedFile) {
     await send({ content: '続きを書き足します。' });
-    return finishTools('append_file', { path: fileInSys, content: '\n## 補足\n追記した段落です。\n' });
+    return finishTools('append_file', { path: listedFile, content: '\n## 補足\n追記した段落です。\n' });
   }
-  if (offered('edit_file') && lastMsg?.role === 'user' && userText.includes('結論を直して') && fileInSys) {
+  if (offered('edit_file') && lastMsg?.role === 'user' && userText.includes('結論を直して') && listedFile) {
     await send({ content: '結論を書き直します。' });
-    return finishTools('edit_file', { path: fileInSys, old_string: '結論は未定です。', new_string: '結論: 用途によっては A がおすすめです。' });
+    return finishTools('edit_file', { path: listedFile, old_string: '結論は未定です。', new_string: '結論: 用途によっては A がおすすめです。' });
   }
-  if (offered('read_file') && lastMsg?.role === 'user' && userText.includes('全部読んで') && fileInSys) {
+  if (offered('read_file') && lastMsg?.role === 'user' && userText.includes('全部読んで') && listedFile) {
     await send({ content: 'ファイルを読みます。' });
-    return finishTools('read_file', { path: fileInSys });
+    return finishTools('read_file', { path: listedFile });
   }
   // A script with a syntax error, then its fix: the answer shows the whole result (the error, the changed lines)
   if (offered('write_file') && lastMsg?.role === 'user' && userText.includes('スクリプトを書いて')) {
@@ -315,9 +321,8 @@ export async function answerWithTools({ body, sys, last, ownIndex, send, finishT
   // saved only there), runs its scripts/hello.js (scripts/loop.js for "止まらない", scripts/hello.mjs for "モジュール")
   // with run_javascript, and the answer quotes the result
   if (offered('load_skill') && lastMsg?.role === 'user' && userText.includes('スクリプトを実行して')) {
-    const names = body.tools.find((t) => t.function?.name === 'load_skill').function.parameters?.properties?.name?.enum ?? [];
     await send({ content: 'スキルを読み込みます。' });
-    return finishTools('load_skill', { name: names.find((n) => userText.includes(n)) ?? names.at(-1) });
+    return finishTools('load_skill', { name: skillNames.find((n) => userText.includes(n)) ?? skillNames.at(-1) });
   }
   if (!hasFolder && lastMsg?.role === 'tool' && lastCallName === 'load_skill' && userText.includes('スクリプトを実行して')) {
     const skill = JSON.parse(msgs.findLast((m) => m.tool_calls?.some((c) => c.function?.name === 'load_skill')).tool_calls[0].function.arguments).name;
@@ -334,12 +339,10 @@ export async function answerWithTools({ body, sys, last, ownIndex, send, finishT
     const ans = `スクリプトの結果:\n\n\`\`\`\n${String(lastMsg.content ?? '')}\n\`\`\``;
     return finishText(ans, { prompt_tokens: 300, completion_tokens: ans.length }, COST);
   }
-  // If load_skill is passed and the user wrote "スキル", load the first skill in the list
+  // If load_skill is passed and the user wrote "スキル", load the first skill listed
   if (offered('load_skill') && lastMsg?.role === 'user' && last.includes('スキル')) {
-    const skillTool = body.tools.find((t) => t.function?.name === 'load_skill');
-    const name = skillTool.function.parameters?.properties?.name?.enum?.[0] ?? 'unknown';
     await send({ content: 'スキルを確認します。' });
-    return finishTools('load_skill', { name });
+    return finishTools('load_skill', { name: skillNames[0] ?? 'unknown' });
   }
   const lastCall = [...msgs].reverse().find((m) => m.role === 'assistant' && m.tool_calls?.length)?.tool_calls?.[0]?.function?.name;
   if (lastMsg?.role === 'tool' && lastCall === 'load_skill') {

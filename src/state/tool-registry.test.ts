@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { OUTSIDE_CONTENT_NOTE, contributedBuiltinWebSearch, contributedSystemNotes, contributedTools, permissionOf, registerToolProvider, systemPromptFor, toolGroups } from './tool-registry';
+import { OUTSIDE_CONTENT_NOTE, contributedBuiltinWebSearch, contributedNotes, contributedTools, permissionOf, registerToolProvider, systemPromptFor, toolGroups, withNotes } from './tool-registry';
 import { DEFAULT_SETTINGS, settings } from './settings';
 import { setChatOptions } from './chat-options';
 import type { Tool } from '../lib/tools/types';
@@ -19,13 +19,21 @@ describe('system prompt', () => {
     const attached = [{ attachments: [{ fileId: 'f' }] }] as unknown as MessageRecord[];
     expect(systemPromptFor({ conv, messageId: 'm', model: model({}), history: attached })).toContain(OUTSIDE_CONTENT_NOTE);
   });
-  it('gives them today’s date on this device, the same in every language', () => {
+  it('gives them today’s date on this device in a note, the same in every language, and keeps it out of the system prompt', () => {
     vi.useFakeTimers({ now: new Date(2026, 10, 28, 23, 59) });
     try {
-      expect(systemPromptFor({ conv, messageId: 'm', model: model({ webSearch: true }), history: [] })).toBe(`Be brief.\n\nToday's date: 2026-11-28 (Saturday).\n\n${OUTSIDE_CONTENT_NOTE}`);
+      const ctx = { conv, messageId: 'm', model: model({ webSearch: true }), history: [] };
+      expect(systemPromptFor(ctx)).toBe(`Be brief.\n\n${OUTSIDE_CONTENT_NOTE}`);
+      expect(contributedNotes(ctx).date).toBe("Today's date: 2026-11-28 (Saturday).");
+      expect(contributedNotes({ ...ctx, model: model({}) }).date).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }
+  });
+  it('keeps the notes with the user’s message a reply answers, in place of the ones it had', () => {
+    const user = { id: 'u', role: 'user', parts: [], notes: { old: 'x' } } as unknown as MessageRecord;
+    expect(withNotes({ conv, messageId: 'm', model: model({ tools: true }), history: [user] }).notes).toEqual({ date: expect.stringMatching(/^Today's date: /) });
+    expect(withNotes({ conv, messageId: 'm', model: model({}), history: [user] })).not.toHaveProperty('notes');
   });
   it('leaves it out of a plain chat with no tools, search or files', () => {
     expect(systemPromptFor({ conv, messageId: 'm', model: model({}), history: [] })).toBe('Be brief.');
@@ -36,11 +44,16 @@ describe('a chat’s tool options', () => {
   const tool = (name: string) => ({ name, label: name.toUpperCase(), description: `does ${name}`, parameters: { type: 'object' }, risk: 'read' }) as unknown as Tool;
   // Registered for these tests only (the registry is shared: the tests above must not see them)
   beforeAll(() => {
-    registerToolProvider({ id: 'test-a', label: () => 'A', tools: () => [tool('a1'), tool('a2')], systemNote: () => 'note A' });
-    registerToolProvider({ id: 'test-b', label: () => 'B', tools: () => [tool('b1')], systemNote: () => 'note B', builtinWebSearch: () => 'auto' });
+    registerToolProvider({ id: 'test-a', label: () => 'A', tools: () => [tool('a1'), tool('a2')], note: () => 'note A' });
+    registerToolProvider({ id: 'test-b', label: () => 'B', tools: () => [tool('b1')], note: () => 'note B', builtinWebSearch: () => 'auto' });
   });
   const ctx = (id: string) => ({ conv: { ...conv, id } as Conversation, messageId: 'm', model: model({ tools: true }), history: [] });
   const names = (id: string) => contributedTools(ctx(id)).map((x) => x.name);
+  /** The groups' notes (not the date) */
+  const notes = (id: string) => {
+    const { date: _date, ...rest } = contributedNotes(ctx(id));
+    return rest;
+  };
 
   it('offers everything by default, and lists each group with what it costs', () => {
     expect(names('c0')).toEqual(['a1', 'a2', 'b1']);
@@ -52,10 +65,10 @@ describe('a chat’s tool options', () => {
   it('leaves out a tool or a whole group, and a group’s note and built-in search once all of it is off', () => {
     setChatOptions('c1', { off: new Set(['a1']) });
     expect(names('c1')).toEqual(['a2', 'b1']);
-    expect(contributedSystemNotes(ctx('c1'))).toBe('note A\n\nnote B');
+    expect(notes('c1')).toEqual({ 'test-a': 'note A', 'test-b': 'note B' });
     setChatOptions('c1', { off: new Set(['a1', 'a2', 'test-b']) });
     expect(names('c1')).toEqual([]);
-    expect(contributedSystemNotes(ctx('c1'))).toBe('');
+    expect(notes('c1')).toEqual({});
     expect(contributedBuiltinWebSearch(ctx('c1'))).toBe('off');
     // Other chats are not touched
     expect(names('c0')).toEqual(['a1', 'a2', 'b1']);
@@ -66,7 +79,7 @@ describe('a chat’s tool options', () => {
     try {
       expect(names('c3')).toEqual(['a2']);
       expect(toolGroups(ctx('c3')).map((g) => g.tools.map((x) => x.name))).toEqual([['a2']]);
-      expect(contributedSystemNotes(ctx('c3'))).toBe('note A');
+      expect(notes('c3')).toEqual({ 'test-a': 'note A' });
       expect(contributedBuiltinWebSearch(ctx('c3'))).toBe('off');
     } finally {
       settings.value = { ...settings.value, toolPermissions: DEFAULT_SETTINGS.toolPermissions };

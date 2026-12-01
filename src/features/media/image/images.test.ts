@@ -292,7 +292,7 @@ describe('images in conversations', () => {
       status: 'done',
       image: { params: params() }
     };
-    const out = buildRequestMessages([a], '');
+    const out = buildRequestMessages([a], '').messages;
     // Named by its path when it is one of the conversation's files, else by its name
     expect((out[0].parts[0] as { text: string }).text).toBe('[Generated an image (image-1.webp): a cat]');
   });

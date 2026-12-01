@@ -35,7 +35,12 @@ export async function veniceChat(req, res) {
   const isToolMedia = (m) => m.role === 'user' && Array.isArray(m.content) && /given by the \w+ call/.test(m.content[0]?.text ?? '');
   const ownIndex = (body.messages ?? []).findLastIndex((m) => m.role === 'user' && !isToolMedia(m));
   const ownContent = body.messages?.[ownIndex]?.content ?? '';
-  const last = typeof ownContent === 'string' ? ownContent : ownContent.filter((c) => c.type === 'text').map((c) => c.text).join('');
+  const textOf = (content) => (typeof content === 'string' ? content : (content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join(''));
+  // What the app tells the model with the user's messages (the working folder's files, the skills), the latest last,
+  // apart from what the user wrote
+  const notes = /^<app-context>\n([\s\S]*?)\n<\/app-context>\n\n/;
+  const told = (body.messages ?? []).flatMap((m) => (m.role === 'user' ? (notes.exec(textOf(m.content))?.[1] ?? []) : [])).join('\n\n');
+  const last = textOf(ownContent).replace(notes, '');
   const sys = (body.messages ?? []).find((m) => m.role === 'system')?.content;
   const vp = body.venice_parameters ?? {};
   if (last.includes('残高')) return json(res, 402, { error: 'Insufficient USD or Diem balance to complete request' });
@@ -77,7 +82,7 @@ export async function veniceChat(req, res) {
     return finishText(ans, { prompt_tokens: 120, completion_tokens: 30 }, COST / 4);
   }
 
-  if (await answerWithTools({ body, sys, last, ownIndex, send, finishText, finishTools })) return;
+  if (await answerWithTools({ body, sys, told, last, ownIndex, send, finishText, finishTools })) return;
 
   if (vp.enable_web_search && vp.enable_web_search !== 'off' && vp.include_search_results_in_stream) {
     chunk(res, {
@@ -104,7 +109,7 @@ export async function veniceChat(req, res) {
   else if (last.toLowerCase().includes('xss')) answer = 'XSS テスト: <img src=x onerror="alert(1)"> <script>alert(2)</script> <a href="javascript:alert(3)">クリック</a> **太字は残る**';
   else if (last.includes('長文')) answer = Array.from({ length: 40 }, (_, i) => `${i + 1}. これは長い出力の ${i + 1} 行目です。ストリーミング中の描画とスクロール追従を確認します。`).join('\n');
   else
-    answer = `## モック応答\n\nあなたのメッセージ: **${last.slice(0, 80)}**\n\n- モデル: \`${body.model}\`\n- システムプロンプト: ${sys ? `「${sys.slice(0, 40)}」` : 'なし'}\n- スキル一覧: ${['## スキル', '## Skills', '## 技能'].some((h) => (sys ?? '').includes(h)) ? 'あり' : 'なし'} / 指定スキル: ${(last.match(/<skill name="([^"]+)"/g) ?? []).map((x) => x.slice(13, -1)).join(', ') || 'なし'}\n- Venice 既定プロンプト: ${vp.include_venice_system_prompt ? 'あり' : 'なし'}\n- Web 検索: ${vp.enable_web_search ?? 'off'}\n- 履歴の件数: ${body.messages?.length ?? 0}\n\n| 項目 | 値 |\n|---|---|\n| temperature | ${body.temperature ?? '既定'} |\n| stream | ${body.stream} |\n${vp.enable_web_search && vp.enable_web_search !== 'off' ? '\n検索結果によると例示用のドメインがあります^1^。' : ''}`;
+    answer = `## モック応答\n\nあなたのメッセージ: **${last.slice(0, 80)}**\n\n- モデル: \`${body.model}\`\n- システムプロンプト: ${sys ? `「${sys.slice(0, 40)}」` : 'なし'}\n- スキル一覧: ${told.includes('## Skills') ? 'あり' : 'なし'} / 指定スキル: ${(last.match(/<skill name="([^"]+)"/g) ?? []).map((x) => x.slice(13, -1)).join(', ') || 'なし'}\n- Venice 既定プロンプト: ${vp.include_venice_system_prompt ? 'あり' : 'なし'}\n- Web 検索: ${vp.enable_web_search ?? 'off'}\n- 履歴の件数: ${body.messages?.length ?? 0}\n\n| 項目 | 値 |\n|---|---|\n| temperature | ${body.temperature ?? '既定'} |\n| stream | ${body.stream} |\n${vp.enable_web_search && vp.enable_web_search !== 'off' ? '\n検索結果によると例示用のドメインがあります^1^。' : ''}`;
   let i = 0;
   for (const p of chunked(answer)) {
     await send({ content: p });

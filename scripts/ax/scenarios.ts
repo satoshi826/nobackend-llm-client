@@ -58,7 +58,7 @@ function checked(r: Run): boolean {
   const seen = r.calls.findLastIndex((c) => c.name === 'preview_page' && ok(c));
   return seen >= 0 && seen > r.calls.findLastIndex((c) => CHANGES.has(c.name) && ok(c)) && !PROBLEM.test(r.calls[seen].result!.content);
 }
-/** The working folder is named as the system prompt asks: a few lowercase words joined by hyphens, not after a file in it */
+/** The working folder is named as the note on it asks: a few lowercase words joined by hyphens, not after a file in it */
 const wellNamed = (r: Run) =>
   !!r.workDir && /^[a-z0-9]+(-[a-z0-9]+)*\/$/.test(r.workDir) && !inFolder(r.files, r.workDir, /./).some((p) => `${p.split('/').at(-1)!.replace(/\.[^.]*$/, '')}/` === r.workDir);
 const fromCdn = /cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com/;

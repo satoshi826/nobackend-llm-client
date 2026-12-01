@@ -48,6 +48,12 @@ export interface MessageRecord extends ChatMessage {
   skills?: { name: string; body: string }[];
   /** Files the user attached (text saved as of sending, so regeneration sends the same content) */
   attachments?: Attachment[];
+  /**
+   * What the app told the model with this user message of the state it worked in (the working folder's files, the
+   * skills, the date), by what told it, as it was when an answer to it was last started; each is sent again with a
+   * later message only when it changed (lib/chat/request.ts)
+   */
+  notes?: Record<string, string>;
 }
 
 /** A file attached to a user message (its name is its path then) */

@@ -30,8 +30,12 @@ export interface ToolProvider {
   tools?(ctx: ToolProviderContext): Tool[];
   /** Tools that appear during the turn, e.g. after a skill unlocked them (only for tool-calling models) */
   dynamicTools?(ctx: ToolProviderContext, turn: MessageRecord): Tool[];
-  /** Text appended to the system prompt for this reply (asked for every model) */
-  systemNote?(ctx: ToolProviderContext): string | undefined;
+  /**
+   * What the model is told of the state it works in (the working folder and its files, the skills), with the user's
+   * message this reply answers: kept with that message as it is now, and sent again with a later message only when it
+   * changed, so the start of what is sent stays the same between turns (asked for every model)
+   */
+  note?(ctx: ToolProviderContext): string | undefined;
   /** The provider's built-in web search for this reply (asked for every model; the first answer wins) */
   builtinWebSearch?(ctx: ToolProviderContext): 'auto' | 'on' | undefined;
 }
@@ -62,8 +66,8 @@ const offeredBy = (p: ToolProvider, ctx: ToolProviderContext, list: Tool[]) => {
 };
 
 /**
- * Whether the chat turned off (or the settings set to "Don't use") everything this provider offers. Then its system
- * note and built-in search go too: they only make sense with its tools (a provider that offers no tools now keeps them)
+ * Whether the chat turned off (or the settings set to "Don't use") everything this provider offers. Then its note
+ * and built-in search go too: they only make sense with its tools (a provider that offers no tools now keeps them)
  */
 function allOff(p: ToolProvider, ctx: ToolProviderContext): boolean {
   if (chatOptionsOf(ctx.conv.id).off.has(p.id)) return true;
@@ -81,12 +85,25 @@ export function contributedDynamicTools(ctx: ToolProviderContext, turn: MessageR
   return [...providers.values()].flatMap((p) => offeredBy(p, ctx, p.dynamicTools?.(ctx, turn) ?? []));
 }
 
-export function contributedSystemNotes(ctx: ToolProviderContext): string {
-  return [...providers.values()]
-    .filter((p) => !allOff(p, ctx))
-    .map((p) => p.systemNote?.(ctx))
-    .filter(Boolean)
-    .join('\n\n');
+/** The notes for a reply, by provider (and the date, under 'date'), in the order they are told */
+export function contributedNotes(ctx: ToolProviderContext): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const p of providers.values()) {
+    const note = allOff(p, ctx) ? undefined : p.note?.(ctx);
+    if (note) out[p.id] = note;
+  }
+  if (seesOutside(ctx)) out.date = dateNote();
+  return out;
+}
+
+/**
+ * The user's message a reply answers (the last of its history) with the notes for the reply: what the reply is sent
+ * with it from now on (MessageRecord.notes)
+ */
+export function withNotes(ctx: ToolProviderContext): MessageRecord {
+  const { notes: _was, ...user } = ctx.history[ctx.history.length - 1];
+  const notes = contributedNotes(ctx);
+  return Object.keys(notes).length ? { ...user, notes } : user;
 }
 
 export function contributedBuiltinWebSearch(ctx: ToolProviderContext): 'off' | 'auto' | 'on' {
@@ -135,8 +152,8 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 
 /**
  * Today's date on this device, for models that may search or read outside content: without it they take their
- * training cutoff for today (and search for last year's news). The same in every UI language; the date only, so the
- * prompt stays the same all day (prompt cache)
+ * training cutoff for today (and search for last year's news). The same in every UI language; a note, so a
+ * conversation that goes on the next day is told the new date without changing what was sent before
  */
 function dateNote(): string {
   const now = new Date();
@@ -144,11 +161,18 @@ function dateNote(): string {
   return `Today's date: ${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} (${DAYS[now.getDay()]}).`;
 }
 
-/** The system prompt for a reply: the conversation's own, the notes of every provider, then the date and the note on outside content */
-export function systemPromptFor(ctx: ToolProviderContext): string {
+/** Whether the reply's model may see content from outside the conversation (tools, web search, attached files) */
+function seesOutside(ctx: ToolProviderContext): boolean {
   const caps = ctx.model?.capabilities;
-  const outside = !!caps?.tools || !!caps?.webSearch || ctx.history.some((m) => m.attachments?.length);
-  return [ctx.conv.systemPrompt.trim(), contributedSystemNotes(ctx), outside ? `${dateNote()}\n\n${OUTSIDE_CONTENT_NOTE}` : ''].filter(Boolean).join('\n\n');
+  return !!caps?.tools || !!caps?.webSearch || ctx.history.some((m) => m.attachments?.length);
+}
+
+/**
+ * The system prompt for a reply: the conversation's own, then the note on outside content. What changes as the
+ * conversation goes on goes in notes instead (withNotes), so the system prompt stays the same between turns
+ */
+export function systemPromptFor(ctx: ToolProviderContext): string {
+  return [ctx.conv.systemPrompt.trim(), seesOutside(ctx) ? OUTSIDE_CONTENT_NOTE : ''].filter(Boolean).join('\n\n');
 }
 
 /**

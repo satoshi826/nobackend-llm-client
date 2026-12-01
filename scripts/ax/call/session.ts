@@ -207,12 +207,13 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
       messages.value = history;
       const first = offset;
       const answers = [...turn.steps.map((s, i) => call(callId(first + i), s.name, s.arguments)), answer(turn.answer ?? 'Done.')];
-      const { message, requests } = await reply(conv(), history, answers, {
+      const { message, requests, history: answered } = await reply(conv(), history, answers, {
         permissionFor: permissionOf,
         requestApproval,
         onUpdate: showMessage,
         toolTransport: services,
         tool: standIn,
+        contextLength: scene.contextLength,
         onRequest: (_body, i) => {
           now = first + i;
         }
@@ -241,7 +242,7 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
         return { name: s.name, arguments: parsed(s.arguments), ...(r.result ? { result: r.result } : {}), asked: r.asked };
       });
       state.turns.push({ calls, files: await filesNow(), ...(turn.answer !== undefined ? { answer: turn.answer } : {}) });
-      history = [...history, { ...message, status: 'done' }];
+      history = answered;
       offset += turn.steps.length;
     }
     const workDir = conv().workDir;

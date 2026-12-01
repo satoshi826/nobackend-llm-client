@@ -4,7 +4,7 @@ import type { AuthRef, ChatParams, ProviderConfig, ProviderEvent, ProviderPreset
 import type { Part } from '../providers/types';
 import { getAdapter } from '../providers/registry';
 import type { MessageRecord } from '../db/schema';
-import { fitToContext, inputBudget } from './context';
+import { inputBudget } from './context';
 import { toDefinition, type Permission, type Tool, type ToolContext } from '../tools/types';
 import { checkArguments } from '../tools/check';
 import { loadedTools, stepTools } from '../tools/deferred';
@@ -124,10 +124,12 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
   // The same call made three times stops the turn (it is going in circles); a change made in between starts the count
   // again, since reading or trying the same thing after a change is progress
   const callCounts = new Map<string, number>();
-  const base = fitToContext(
-    buildRequestMessages(o.history, o.systemPrompt, { resendReasoning: o.resendReasoning, providerId: o.provider.id, model: o.model }),
-    inputBudget(o.contextLength, o.maxOutputTokens)
-  );
+  const base = buildRequestMessages(o.history, o.systemPrompt, {
+    resendReasoning: o.resendReasoning,
+    providerId: o.provider.id,
+    model: o.model,
+    budget: inputBudget(o.contextLength, o.maxOutputTokens)
+  });
   if (base.dropped > 0) msg.meta = { ...msg.meta, truncated: base.dropped };
 
   for (let step = 0; step < steps; step++) {

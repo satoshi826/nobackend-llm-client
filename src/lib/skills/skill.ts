@@ -152,7 +152,7 @@ export function skillMdFor(name: string, text: string): SkillDraft {
 
 // ---- Text passed to the model ----
 
-/** Skill list appended to the end of the system prompt (without bodies) */
+/** The skills listed for the model (without bodies), in the note sent with the user's message */
 export function skillCatalog(list: Pick<Skill, 'name' | 'description'>[]): string {
   if (!list.length) return '';
   return [

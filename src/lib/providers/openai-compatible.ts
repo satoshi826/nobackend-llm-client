@@ -67,15 +67,35 @@ const openAIMedia = (m: MediaPart) =>
     ? { type: 'file', file: { filename: m.name, file_data: `data:${m.mimeType};base64,${m.data}` } }
     : { type: 'image_url', image_url: { url: `data:${m.mimeType};base64,${m.data}` } };
 
+/**
+ * An answer's steps (split at step-start), each with its parts in order: an earlier answer is sent step by step, as
+ * its steps were sent while it was written, so a request starts as the one before it did (prompt cache)
+ */
+export function stepsOf(parts: Part[]): Part[][] {
+  const out: Part[][] = [[]];
+  for (const p of parts) {
+    if (p.type === 'step-start') out.push([]);
+    else out[out.length - 1].push(p);
+  }
+  return out.filter((s) => s.length);
+}
+
 /** Normalized messages → OpenAI format */
 export function toOpenAIMessages(messages: ChatMessage[]): any[] {
   const out: any[] = [];
   for (const m of messages) {
-    const text = textOf(m.parts);
-    if (m.role === 'assistant') {
-      const toolParts = m.parts.filter((p) => p.type === 'tool') as Extract<ChatMessage['parts'][number], { type: 'tool' }>[];
-      const msg: any = { role: 'assistant', content: text };
-      if (typeof m.vendorState?.reasoning_content === 'string') msg.reasoning_content = m.vendorState.reasoning_content;
+    if (m.role !== 'assistant') {
+      const text = textOf(m.parts);
+      const media = m.role === 'user' ? mediaOf(m.parts) : [];
+      out.push({ role: m.role, content: media.length ? [...media.map(openAIMedia), ...(text ? [{ type: 'text', text }] : [])] : text });
+      continue;
+    }
+    const steps = stepsOf(m.parts);
+    steps.forEach((step, i) => {
+      const toolParts = step.filter((p) => p.type === 'tool') as Extract<ChatMessage['parts'][number], { type: 'tool' }>[];
+      const msg: any = { role: 'assistant', content: textOf(step) };
+      // The answer's reasoning is its last step's (each step's replaces the one before)
+      if (i === steps.length - 1 && typeof m.vendorState?.reasoning_content === 'string') msg.reasoning_content = m.vendorState.reasoning_content;
       if (toolParts.length > 0) {
         msg.tool_calls = toolParts.map((t) => ({
           id: t.toolCallId,
@@ -96,10 +116,7 @@ export function toOpenAIMessages(messages: ChatMessage[]): any[] {
           role: 'user',
           content: shown.flatMap(({ call, media }) => [{ type: 'text', text: `[${media.name}, given by the ${call.name} call ${call.toolCallId}:]` }, openAIMedia(media)])
         });
-    } else {
-      const media = m.role === 'user' ? mediaOf(m.parts) : [];
-      out.push({ role: m.role, content: media.length ? [...media.map(openAIMedia), ...(text ? [{ type: 'text', text }] : [])] : text });
-    }
+    });
   }
   return out;
 }

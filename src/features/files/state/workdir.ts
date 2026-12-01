@@ -1,16 +1,15 @@
 // The working folder: the one folder a conversation's model reads and writes, its file tools (which also reach the
 // skills' folders, as the skills feature gives them, and the conversation's other files at /attachments/) and
 // run_javascript, and loading the data
-import { effect } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
 import { moveIntoWorkDirs, renumberTakenPaths } from '../../../lib/db/paths';
-import { atPath, catalogFile, ensureCatalog, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
+import { allFiles, atPath, catalogFile, ensureCatalog, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
 import { changedOutside } from '../../../lib/db/file-store';
 import { attachmentsOf, fileUses, modelPathOf } from './attachments';
 import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, textMimeFromName, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord, Origin } from '../../../lib/db/schema';
-import { conversations, currentConv, updateConversation, writingOf } from '../../../state/conversations';
+import { conversations, updateConversation, writingOf } from '../../../state/conversations';
 import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings, pickLegacy } from '../../../state/feature-settings';
 import { contributedDynamicTools, contributedTools, registerToolProvider } from '../../../state/tool-registry';
@@ -375,7 +374,7 @@ export function javascriptTool({ conv, history, messageId }: ToolProviderContext
   });
 }
 
-/** Files of the working folder listed in the system prompt at most (the rest are found with list_files) */
+/** Files of the working folder listed in its note at most (the rest are found with list_files) */
 const NOTE_FILES = 100;
 
 /** The file tools for a reply (turn: the answer so far), when the settings let models use them */
@@ -389,20 +388,15 @@ registerToolProvider({
   // this answer too: makeFileTools)
   tools: (ctx) => offered(ctx),
   dynamicTools: (ctx, turn) => offered(ctx, turn),
-  systemNote({ conv, history }) {
+  note({ conv, history }) {
     const dir = workDirOf(conv.id);
     if (!fileSettings.value.value.fileTools) return undefined;
     if (!dir) return NO_FOLDER_NOTE;
-    // The list is loaded with the conversation (below); while it loads, only the folder is named
-    const files = fileList.value?.filter((f) => isInside(f.path, dir)).map((f) => ({ path: f.path.slice(dir.length), mime: f.mime, bytes: f.bytes })) ?? null;
+    // The catalog is loaded before a reply starts (generation.ts waits for the data)
+    const files = allFiles().filter((f) => isInside(f.path, dir)).map((f) => ({ path: f.path.slice(dir.length), mime: f.mime }));
     const outside = attachmentsOf(conv.id, history).files;
     return filesNote(dir, files, { max: NOTE_FILES, ...(outside.length ? { outside: { own: outside.some((a) => a.own) } } : {}) });
   }
-});
-
-// The system note lists the working folder's files from the file list: loaded once a conversation with one is open
-effect(() => {
-  if (currentConv.value.workDir && !fileList.peek()) void refreshFiles();
 });
 
 // Once the data can be read (and after an import), after the first screen: the catalog loads (converting data in older

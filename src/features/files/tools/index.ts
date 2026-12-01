@@ -53,7 +53,8 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
     fetchTool(c)
   ];
   if (c.hasFolder) return tools;
-  // A call that makes the working folder says so, with the tools that come with it: the system prompt says there is none
+  // A call that makes the working folder says so, with the tools that come with it: the note sent with the user's
+  // message says there is none
   return tools.map((tool) => ({
     ...tool,
     async execute(i, ctx) {

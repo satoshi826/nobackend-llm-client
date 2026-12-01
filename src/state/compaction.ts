@@ -13,7 +13,6 @@ import { authFor } from './keys';
 import { accountInUse, modelOf, providerById } from './models';
 import { currentConv, currentId, currentPath, messages, saveMessage, updateConversation } from './conversations';
 import { showToast } from './ui';
-import { contributedSystemNotes } from './tool-registry';
 import { beginRun, endRun, runs } from './runs';
 import { parseModelRef, providerOptionsFor, recordUsage } from './request-helpers';
 import { t } from './messages';
@@ -23,7 +22,7 @@ export const compactingConv = signal<string | null>(null);
 export const contextUsage = computed<RequestEstimate & { limit: number | null; ratio: number | null }>(() => {
   const conv = currentConv.value;
   const model = modelOf(conv.providerId, conv.modelId);
-  const e = estimateRequest(currentPath.value, conv.systemPrompt.trim(), contributedSystemNotes({ conv, messageId: '', model, history: currentPath.value }));
+  const e = estimateRequest(currentPath.value, conv.systemPrompt.trim());
   const limit = model?.contextLength ?? null;
   return { ...e, limit, ratio: limit ? e.total / limit : null };
 });

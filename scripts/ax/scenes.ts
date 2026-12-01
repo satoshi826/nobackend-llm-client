@@ -17,7 +17,7 @@ import { models } from '../../src/state/models';
 import { keyInfos } from '../../src/state/keys';
 import { DEFAULT_SETTINGS, settings } from '../../src/state/settings';
 import { loadFeatureSettings } from '../../src/state/feature-settings';
-import { contributedDynamicTools, contributedTools, systemPromptFor, type ToolProviderContext } from '../../src/state/tool-registry';
+import { contributedDynamicTools, contributedTools, systemPromptFor, withNotes, type ToolProviderContext } from '../../src/state/tool-registry';
 import { refreshFiles } from '../../src/features/files/state';
 import { loadSkills, saveSkill } from '../../src/features/skills/state';
 import { webSettings } from '../../src/features/web/state';
@@ -100,10 +100,11 @@ export interface ReplyOptions extends Pick<RunOptions, 'permissionFor' | 'reques
 }
 
 /**
- * Run a reply to `history` (whose last message is the user's), answering each request with the next of `answers`
- * (the last one again after them); gives the answer and the requests sent
+ * Run a reply to `history` (whose last message is the user's, given the notes of now as generation.ts gives them),
+ * answering each request with the next of `answers` (the last one again after them); gives the answer, the requests
+ * sent, and the conversation after it (the history as answered, then the answer)
  */
-export async function reply(conv: Conversation, history: MessageRecord[], answers: unknown[][], o: ReplyOptions = {}): Promise<{ message: MessageRecord; requests: WireBody[] }> {
+export async function reply(conv: Conversation, asked: MessageRecord[], answers: unknown[][], o: ReplyOptions = {}): Promise<{ message: MessageRecord; requests: WireBody[]; history: MessageRecord[] }> {
   const requests: WireBody[] = [];
   const transport: Transport = {
     async fetch(_url, init) {
@@ -112,6 +113,7 @@ export async function reply(conv: Conversation, history: MessageRecord[], answer
       return sse(answers[Math.min(requests.length - 1, answers.length - 1)]);
     }
   };
+  const history = [...asked.slice(0, -1), withNotes({ conv, messageId: '', model: MODEL, history: asked })];
   const draft: MessageRecord = {
     id: id('a'),
     conversationId: conv.id,
@@ -144,7 +146,7 @@ export async function reply(conv: Conversation, history: MessageRecord[], answer
     onUpdate: o.onUpdate ?? (() => {}),
     async persist() {}
   });
-  return { message, requests };
+  return { message, requests, history: [...history, { ...message, status: 'done' }] };
 }
 
 // ---- The scenes ----
@@ -211,8 +213,8 @@ async function gameWithPhoto(conv: Conversation, model: string): Promise<Message
   await text('cat-jump/game.js', GAME_JS, conv.id);
   const photo = await storeBytes({ id: id('f'), mime: 'image/png', origin: { kind: 'upload' }, folder: 'photos/', name: 'cat.png' }, new Blob([PNG], { type: 'image/png' }), false);
   const first = userMessage(conv, null, 'My cat Mochi, the hero of the game.', { attachments: [{ fileId: photo.id, name: 'cat.png', mime: 'image/png', bytes: photo.bytes }] });
-  const said = (await reply(conv, [first], [answer('A lovely cat: Mochi makes a fine hero.')])).message;
-  return [first, { ...said, status: 'done' }, userMessage(conv, said.id, REQUEST)];
+  const { history } = await reply(conv, [first], [answer('A lovely cat: Mochi makes a fine hero.')]);
+  return [...history, userMessage(conv, history.at(-1)!.id, REQUEST)];
 }
 
 /** Run `fn` with the clock stopped at `time`, so what is named by the time (an image saved with no path) is named the same in every run */
@@ -235,18 +237,16 @@ async function madeImages(conv: Conversation): Promise<MessageRecord[]> {
   await imageProvider(IMAGE_MODELS.references);
   const photo = await storeBytes({ id: id('f'), mime: 'image/png', origin: { kind: 'upload' }, folder: 'photos/', name: 'garden.png' }, new Blob([PNG], { type: 'image/png' }), false);
   const first = userMessage(conv, null, 'A photo of my garden.', { attachments: [{ fileId: photo.id, name: 'photos/garden.png', mime: 'image/png', bytes: photo.bytes }] });
-  const said = { ...(await reply(conv, [first], [answer('A lovely garden.')])).message, status: 'done' as const };
-  const ask = userMessage(conv, said.id, 'Make two images: a sunset over the sea, and a mountain lake at dawn.');
-  const made = (
-    await stopped(new Date(2026, 10, 30, 10, 0, 0).getTime(), () =>
-      reply(conv, [first, said, ask], [
+  const said = (await reply(conv, [first], [answer('A lovely garden.')])).history;
+  const ask = userMessage(conv, said.at(-1)!.id, 'Make two images: a sunset over the sea, and a mountain lake at dawn.');
+  const { history } = await stopped(new Date(2026, 10, 30, 10, 0, 0).getTime(), () =>
+    reply(conv, [...said, ask], [
         call('call_1', 'generate_image', { prompt: 'A sunset over the sea, warm orange sky, calm water', aspect_ratio: '16:9' }),
         call('call_2', 'generate_image', { prompt: 'A mountain lake at dawn, mist over the water, pine trees', aspect_ratio: '16:9' }),
-        answer('Here are the two images: the sunset over the sea, then the mountain lake at dawn.')
-      ])
-    )
-  ).message;
-  return [first, said, ask, { ...made, status: 'done' }, userMessage(conv, made.id, REQUEST)];
+      answer('Here are the two images: the sunset over the sea, then the mountain lake at dawn.')
+    ])
+  );
+  return [...history, userMessage(conv, history.at(-1)!.id, REQUEST)];
 }
 
 /** Another chat and its working folder, there in every scene: no scene's model reaches it */
@@ -270,10 +270,195 @@ async function changedOutside(path: string, body: string) {
   await putFile({ ...atPath(path)!, origin: { kind: 'upload' } });
 }
 
+// ---- A long editing session ----
+// Eight turns in the sales-report folder, played as the app plays them: the model reads, writes and edits files, runs
+// the folder's script, searches, loads a deferred tool and deletes a file; before the third turn the user adds a skill.
+// run_javascript and search_files, which need a browser's sandbox, give fixed results. The scene long-session is the
+// conversation after them; session.ts measures its requests
+
+/** The chart page the model writes in the first turn and reads again later (about 3,000 characters) */
+const CHART_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sales by region</title>
+<style>
+body { font-family: system-ui, sans-serif; margin: 2rem; color: #222; }
+h1 { font-size: 1.4rem; margin-bottom: 1rem; }
+.chart { display: flex; align-items: flex-end; gap: 1rem; height: 240px; border-bottom: 1px solid #999; padding: 0 1rem; }
+.bar { width: 64px; background: #e07a5f; position: relative; transition: height 0.3s; }
+.bar span { position: absolute; top: -1.4rem; left: 0; right: 0; text-align: center; font-size: 0.8rem; }
+.labels { display: flex; gap: 1rem; padding: 0.4rem 1rem; }
+.labels div { width: 64px; text-align: center; font-size: 0.85rem; color: #555; }
+table { margin-top: 2rem; border-collapse: collapse; }
+td, th { border: 1px solid #ccc; padding: 0.3rem 0.8rem; text-align: right; }
+th:first-child, td:first-child { text-align: left; }
+</style>
+</head>
+<body>
+<h1>Sales by region</h1>
+<div class="chart" id="chart"></div>
+<div class="labels" id="labels"></div>
+<table id="table"><thead><tr><th>Region</th><th>Amount</th><th>Share</th></tr></thead><tbody></tbody></table>
+<script>
+async function load() {
+  const res = await fetch('data/sales.csv');
+  const text = await res.text();
+  const rows = text.trim().split('\\n').slice(1).map((line) => line.split(','));
+  const totals = {};
+  for (const [, region, amount] of rows) totals[region] = (totals[region] || 0) + Number(amount);
+  return totals;
+}
+function draw(totals) {
+  const chart = document.getElementById('chart');
+  const labels = document.getElementById('labels');
+  const body = document.querySelector('#table tbody');
+  const max = Math.max(...Object.values(totals));
+  const sum = Object.values(totals).reduce((a, b) => a + b, 0);
+  for (const [region, amount] of Object.entries(totals).sort((a, b) => b[1] - a[1])) {
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    bar.style.height = Math.round((amount / max) * 220) + 'px';
+    const value = document.createElement('span');
+    value.textContent = amount.toLocaleString();
+    bar.append(value);
+    chart.append(bar);
+    const label = document.createElement('div');
+    label.textContent = region;
+    labels.append(label);
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td>' + region + '</td><td>' + amount.toLocaleString() + '</td><td>' + Math.round((amount / sum) * 100) + '%</td>';
+    body.append(tr);
+  }
+}
+load().then(draw).catch((e) => {
+  document.getElementById('chart').textContent = 'Could not load the data: ' + e.message;
+});
+</script>
+</body>
+</html>
+`;
+
+const README = `# Sales report
+
+- index.html: the report's front page, linking to the notes, the regions page and the data.
+- chart.html: a bar chart and a table of the sales by region, read from data/sales.csv.
+- data/sales.csv: the sales, one row per week and region.
+- scripts/summarize.js: totals the amount column, for one region or all (node scripts/summarize.js data/sales.csv north).
+`;
+
+/** A turn: the user's message, the model's calls in order, its answer; before: what the user does before sending it */
+interface SessionTurn {
+  request: string;
+  calls: [name: string, args: unknown][];
+  answer: string;
+  before?: () => Promise<unknown>;
+}
+
+export const SESSION_TURNS: SessionTurn[] = [
+  {
+    request: 'Make a page that charts the sales by region.',
+    calls: [
+      ['read_file', { path: 'data/sales.csv' }],
+      ['read_file', { path: 'index.html' }],
+      ['write_file', { path: 'chart.html', content: CHART_HTML }]
+    ],
+    answer: 'I made chart.html: a bar chart of the sales by region, largest first, with a table of the amounts and shares under it.'
+  },
+  {
+    request: 'Make the bars blue.',
+    calls: [
+      ['read_file', { path: 'chart.html' }],
+      ['edit_file', { path: 'chart.html', old_string: 'background: #e07a5f;', new_string: 'background: #3d5a80;' }]
+    ],
+    answer: 'The bars are blue now (#3d5a80).'
+  },
+  {
+    request: 'Which region sold the most, and how much did north sell?',
+    before: () => saveSkill(REPORT_SKILL),
+    calls: [
+      ['run_javascript', { path: 'scripts/summarize.js', args: ['data/sales.csv', 'north'] }],
+      ['search_files', { pattern: 'north' }]
+    ],
+    answer: 'North sold the most: 1,630 in two weeks (1,200 and 430). East sold 990 and south 850.'
+  },
+  {
+    request: 'Delete notes.md, it is out of date.',
+    calls: [
+      ['load_tools', { names: ['delete_file'] }],
+      ['delete_file', { path: 'notes.md' }]
+    ],
+    answer: 'I deleted notes.md.'
+  },
+  {
+    request: 'Add a README that says what each file is.',
+    calls: [
+      ['list_files', {}],
+      ['read_file', { path: 'scripts/summarize.js' }],
+      ['write_file', { path: 'README.md', content: README }]
+    ],
+    answer: 'I wrote README.md, with a line for each file.'
+  },
+  {
+    request: 'Does the chart page still read the data from data/sales.csv?',
+    calls: [['read_file', { path: 'chart.html' }]],
+    answer: 'Yes: load() fetches data/sales.csv and totals its amount column by region.'
+  },
+  {
+    request: 'Add a link to the chart on the front page.',
+    calls: [
+      ['read_file', { path: 'index.html' }],
+      ['edit_file', { path: 'index.html', old_string: '<a href="data/sales.csv">Data</a>', new_string: '<a href="data/sales.csv">Data</a> <a href="chart.html">Chart</a>' }]
+    ],
+    answer: 'The front page links to the chart now.'
+  },
+  {
+    request: 'Thanks, that is all.',
+    calls: [],
+    answer: 'Glad to help.'
+  }
+];
+
+/** Results of the tools that need a browser's sandbox */
+const FIXED: Record<string, string> = {
+  run_javascript: '1630',
+  search_files: 'data/sales.csv:2: 2026-11-02,north,1200\ndata/sales.csv:4: 2026-11-16,north,430'
+};
+const standIn = (t: Tool): Tool => (t.name in FIXED ? { ...t, plan: undefined, execute: async () => ({ content: FIXED[t.name] }) } : t);
+
+/** A request of the session: its turn (from 1), its step in the turn (from 1), and what it sent */
+export interface SessionRequest {
+  turn: number;
+  step: number;
+  body: WireBody;
+}
+
+/**
+ * Play the session's turns in `conv` (its folder set up: salesFolder), as the app runs them: the conversation at the
+ * end, and each request given to onRequest
+ */
+export async function playSession(conv: Conversation, o: { contextLength?: number; onRequest?(r: SessionRequest): void } = {}): Promise<MessageRecord[]> {
+  let history: MessageRecord[] = [];
+  let n = 0;
+  for (const [i, turn] of SESSION_TURNS.entries()) {
+    await turn.before?.();
+    history = [...history, userMessage(conv, history.at(-1)?.id ?? null, turn.request)];
+    const answers = [...turn.calls.map(([name, args]) => call(`call_${++n}`, name, args)), answer(turn.answer)];
+    ({ history } = await reply(conv, history, answers, {
+      tool: standIn,
+      contextLength: o.contextLength,
+      onRequest: (body, step) => o.onRequest?.({ turn: i + 1, step: step + 1, body })
+    }));
+  }
+  return history;
+}
+
 export interface Scene {
   name: string;
   about: string;
   conv: Conversation;
+  /** The model's context length (none: not known, as for a model whose list gives none) */
+  contextLength?: number;
   /** Stores what the scene has, and gives the messages before the reply (the last one the user's) */
   setup(conv: Conversation): Promise<MessageRecord[]>;
 }
@@ -304,8 +489,8 @@ export const SCENES: Scene[] = [
         { path: 'templates/report.html', mime: 'text/html', data: new Blob([REPORT_HTML]) }
       ]);
       const first = userMessage(conv, null, 'Use the csv-report skill.');
-      const loaded = (await reply(conv, [first], [call('call_1', 'load_skill', { name: REPORT_SKILL.name }), answer('The csv-report skill is loaded.')])).message;
-      return [first, { ...loaded, status: 'done' }, userMessage(conv, loaded.id, REQUEST)];
+      const { history } = await reply(conv, [first], [call('call_1', 'load_skill', { name: REPORT_SKILL.name }), answer('The csv-report skill is loaded.')]);
+      return [...history, userMessage(conv, history.at(-1)!.id, REQUEST)];
     }
   },
   {
@@ -323,8 +508,8 @@ export const SCENES: Scene[] = [
         { fileId: costs.id, name: 'costs.csv', mime: 'text/csv', text: COSTS_CSV, totalChars: COSTS_CSV.length }
       ];
       const first = userMessage(conv, null, 'A photo from the trip, and what it cost.', { attachments });
-      const said = (await reply(conv, [first], [answer('A sunny beach; the trip cost 1040 in all.')])).message;
-      return [first, { ...said, status: 'done' }, userMessage(conv, said.id, REQUEST)];
+      const { history } = await reply(conv, [first], [answer('A sunny beach; the trip cost 1040 in all.')]);
+      return [...history, userMessage(conv, history.at(-1)!.id, REQUEST)];
     }
   },
   {
@@ -357,16 +542,26 @@ export const SCENES: Scene[] = [
     async setup(conv) {
       await salesFolder(conv);
       const first = userMessage(conv, null, 'What do the notes and the page say?');
-      const read = (
-        await reply(conv, [first], [
-          call('call_1', 'read_file', { path: 'notes.md' }),
-          call('call_2', 'read_file', { path: 'index.html' }),
-          answer('The notes say the November figures are final and East started on the 20th. The page is titled "Sales report" and links to the notes, a regions page and the data.')
-        ])
-      ).message;
+      const { history } = await reply(conv, [first], [
+        call('call_1', 'read_file', { path: 'notes.md' }),
+        call('call_2', 'read_file', { path: 'index.html' }),
+        answer('The notes say the November figures are final and East started on the 20th. The page is titled "Sales report" and links to the notes, a regions page and the data.')
+      ]);
       await changedOutside('sales-report/notes.md', `${NOTES_MD}- West opens in January.\n`);
       await changedOutside('sales-report/index.html', INDEX_HTML.replace(/Sales report/g, 'Sales report 2026').replace('</body>', '<footer>Prepared by the finance team</footer>\n</body>'));
-      return [first, { ...read, status: 'done' }, userMessage(conv, read.id, REQUEST)];
+      return [...history, userMessage(conv, history.at(-1)!.id, REQUEST)];
+    }
+  },
+  {
+    name: 'long-session',
+    about:
+      'The working-folder scene after the eight turns of the session in view/session.md, in which the model wrote chart.html (a bar chart of the sales by region), made its bars blue, ran the folder\u2019s script, deleted notes.md, wrote README.md and linked the chart from index.html; the user added the skill csv-report along the way. The model\u2019s context length is 10,000 tokens.',
+    conv: conversation('c-long', { workDir: 'sales-report/' }),
+    contextLength: 10_000,
+    async setup(conv) {
+      await salesFolder(conv);
+      const history = await playSession(conv, { contextLength: 10_000 });
+      return [...history, userMessage(conv, history.at(-1)!.id, REQUEST)];
     }
   },
   {

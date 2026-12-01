@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildTranscript, estimateRequest, planCompaction, summarize, summaryInstruction, type CompactionPlan } from './compact';
 import { estimateTokens } from './context';
+import { notesBlock } from './request';
 import type { MessageRecord } from '../db/schema';
 import type { Part, ProviderConfig, Transport } from '../providers/types';
 import { venicePreset } from '../providers/presets/venice';
@@ -98,16 +99,18 @@ describe('estimateRequest', () => {
       rec('u1', 'user', [text('summarized away')]),
       rec('a1', 'assistant', [text('also away')]),
       rec('k', 'system', [text('S')], { compaction: { summary: 'the summary', coversUntilId: 'a1', count: 2 } }),
-      rec('u2', 'user', [text('hello')]),
+      rec('u2', 'user', [text('hello')], { notes: { files: 'the files' } }),
       rec('a2', 'assistant', [{ type: 'reasoning', text: 'not sent' }]),
-      rec('a3', 'assistant', [text('done'), tool])
+      rec('a3', 'assistant', [text('done'), tool]),
+      // The same note again is not sent again
+      rec('u3', 'user', [text('more')], { notes: { files: 'the files' } })
     ];
-    const e = estimateRequest(path, 'instructions', 'notes');
-    expect(e.count).toBe(2);
+    const e = estimateRequest(path, 'instructions');
+    expect(e.count).toBe(3);
     expect(e.summary).toBe(estimateTokens('the summary'));
     expect(e.instructions).toBe(estimateTokens('instructions'));
-    expect(e.notes).toBe(estimateTokens('notes'));
-    expect(e.messages).toBe(estimateTokens('hello') + 4 + estimateTokens('done') + 4);
+    expect(e.notes).toBe(estimateTokens(notesBlock(['the files'])));
+    expect(e.messages).toBe(estimateTokens('hello') + 4 + estimateTokens('done') + 4 + estimateTokens('more') + 4);
     expect(e.tools).toBe(estimateTokens('{"q":"abcd"}') + estimateTokens('result text'));
     expect(e.attachments).toBe(0);
     expect(e.total).toBe(e.instructions + e.notes + e.summary + e.messages + e.attachments + e.tools);

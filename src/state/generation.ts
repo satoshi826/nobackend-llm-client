@@ -16,7 +16,7 @@ import { conversations, currentConv, currentId, currentPath, endWriting, message
 import { heldEdit, openSettings, showToast } from './ui';
 import { chatOptionsOf } from './chat-options';
 import type { ChatParams, ProviderConfig, Usage } from '../lib/providers/types';
-import { contributedBuiltinWebSearch, contributedDynamicTools, contributedTools, permissionOf, requestHandlerFor, systemPromptFor, type ToolProviderContext } from './tool-registry';
+import { contributedBuiltinWebSearch, contributedDynamicTools, contributedTools, permissionOf, requestHandlerFor, systemPromptFor, withNotes, type ToolProviderContext } from './tool-registry';
 import { beginRun, endRun, runs } from './runs';
 import { observeProviderBalance } from './balance';
 import { recordingTransport } from './sent-requests';
@@ -105,6 +105,9 @@ async function generateReply(convId: string, parentUserId: string) {
   const conv = conversations.value.find((c) => c.id === convId);
   const cfg = conv ? providerById(conv.providerId) : undefined;
   if (!conv || !cfg || runs.value.has(convId)) return;
+  // The question goes with the notes of now (the files, the skills): taken again when it is answered again
+  await laterDataLoaded();
+  await saveMessage(withNotes({ conv, messageId: '', model: modelOf(cfg.id, conv.modelId), history: pathToLeaf(messagesById.value, parentUserId) }));
   const draft: MessageRecord = {
     id: repo.newId(),
     conversationId: conv.id,
@@ -238,8 +241,10 @@ export async function editUserMessage(userId: string, newText: string) {
     heldEdit.value = { messageId: userId, text: newText };
     return;
   }
+  // Its notes are taken when it is answered
+  const { notes: _notes, ...copied } = orig;
   const user: MessageRecord = {
-    ...orig,
+    ...copied,
     id: repo.newId(),
     parts: [{ type: 'text', text: newText }],
     createdAt: Date.now(),

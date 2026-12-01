@@ -26,7 +26,7 @@ describe('afterCompaction', () => {
 describe('buildRequestMessages with a summary', () => {
   it('appends the summary to the system prompt and drops what it covers', () => {
     const path = [rec('u1', 'user', [text('old')]), rec('a1', 'assistant', [text('old answer')]), compaction('k', 'a1', 'SUMMARY'), rec('u2', 'user', [text('new')])];
-    const out = buildRequestMessages(path, '  Be brief.  ');
+    const out = buildRequestMessages(path, '  Be brief.  ').messages;
     expect(out.map((m) => m.role)).toEqual(['system', 'user']);
     const sys = (out[0].parts[0] as { text: string }).text;
     expect(sys.startsWith('Be brief.\n\n')).toBe(true);
@@ -36,9 +36,9 @@ describe('buildRequestMessages with a summary', () => {
 
   it('makes the summary the whole system prompt when there is none, and sends no system message otherwise', () => {
     const path = [rec('u1', 'user', [text('a')]), rec('a1', 'assistant', [text('b')]), compaction('k', 'a1', 'S'), rec('u2', 'user', [text('c')])];
-    const out = buildRequestMessages(path, '   ');
+    const out = buildRequestMessages(path, '   ').messages;
     expect((out[0].parts[0] as { text: string }).text).toContain('S');
-    expect(buildRequestMessages([rec('u1', 'user', [text('a')])], ' ').map((m) => m.role)).toEqual(['user']);
+    expect(buildRequestMessages([rec('u1', 'user', [text('a')])], ' ').messages.map((m) => m.role)).toEqual(['user']);
   });
 });
 

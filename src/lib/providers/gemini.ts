@@ -8,7 +8,7 @@
 import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, Part, ProviderAdapter, ProviderEvent } from './types';
 import { parseSSE } from './sse';
 import { classifyError, failureOf, isAbort } from './errors';
-import { mediaOf, send, textOf, toolFailureText } from './openai-compatible';
+import { mediaOf, send, stepsOf, textOf, toolFailureText } from './openai-compatible';
 import { t as tp } from './messages';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
@@ -44,18 +44,21 @@ export function toGemini(messages: ChatMessage[]): { systemInstruction?: any; co
       push('user', [...mediaOf(m.parts).map(inline), ...(text.trim() ? [{ text }] : [])]);
       continue;
     }
-    const tools = m.parts.filter((p): p is ToolPart => p.type === 'tool');
-    const raw = (m.vendorState?.providerContent as { provider?: string; content?: unknown[] } | undefined);
-    if (raw?.provider === 'gemini' && Array.isArray(raw.content) && raw.content.length) push('model', structuredClone(raw.content));
-    else {
-      const parts: any[] = text.trim() ? [{ text }] : [];
-      for (const t of tools) parts.push({ functionCall: { name: t.name, args: t.input && typeof t.input === 'object' ? t.input : {} } });
-      push('model', parts);
+    const pc = m.vendorState?.providerContent as { provider?: string; content?: unknown[] } | undefined;
+    const raw = pc?.provider === 'gemini' && Array.isArray(pc.content) && pc.content.length ? pc.content : undefined;
+    // A step of this answer goes back as received; an earlier answer step by step, as its steps were sent
+    for (const step of raw ? [m.parts] : stepsOf(m.parts)) {
+      const tools = step.filter((p): p is ToolPart => p.type === 'tool');
+      if (raw) push('model', structuredClone(raw));
+      else {
+        const said = textOf(step);
+        push('model', [...(said.trim() ? [{ text: said }] : []), ...tools.map((t) => ({ functionCall: { name: t.name, args: t.input && typeof t.input === 'object' ? t.input : {} } }))]);
+      }
+      // Every call gets its result (one a stopped answer left unfinished says so): a call without one is refused
+      const results = tools.map((t) => ({ functionResponse: { ...(t.toolCallId.startsWith('gemini-') ? {} : { id: t.toolCallId }), name: t.name, response: toolResult(t) } }));
+      // What the results show as files follows them in the same turn, as inline data
+      push('user', [...results, ...tools.flatMap((t) => mediaOf(t.modelMedia ?? []).map(inline))]);
     }
-    // Every call gets its result (one a stopped answer left unfinished says so): a call without one is refused
-    const results = tools.map((t) => ({ functionResponse: { ...(t.toolCallId.startsWith('gemini-') ? {} : { id: t.toolCallId }), name: t.name, response: toolResult(t) } }));
-    // What the results show as files follows them in the same turn, as inline data
-    push('user', [...results, ...tools.flatMap((t) => mediaOf(t.modelMedia ?? []).map(inline))]);
   }
   return { ...(system.length ? { systemInstruction: { parts: [{ text: system.join('\n\n') }] } } : {}), contents };
 }

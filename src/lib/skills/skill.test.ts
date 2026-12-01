@@ -74,7 +74,7 @@ describe('skills sent to the model', () => {
       status: 'done',
       skills: [{ name: 'greet', body: 'Reply in haiku' }]
     };
-    const out = buildRequestMessages([u], '');
+    const out = buildRequestMessages([u], '').messages;
     expect(out).toHaveLength(1);
     const text = (out[0].parts[0] as { text: string }).text;
     expect(text).toContain('Reply in haiku');
@@ -83,7 +83,8 @@ describe('skills sent to the model', () => {
   });
   it('load_skill returns the body, or an error listing available skills', async () => {
     const tool = makeSkillTool([{ id: 'a1', name: 'a', body: 'Body A' }], async () => []);
-    expect((tool.parameters as any).properties.name.enum).toEqual(['a']);
+    // The names are not in the definition, which stays the same when a skill is added
+    expect((tool.parameters as any).properties.name.enum).toBeUndefined();
     expect(tool.prepare({ name: 'a' })).toEqual({ name: 'a' });
     expect(() => tool.prepare({})).toThrow();
     const ok = await tool.execute({ name: 'a' }, ctx);

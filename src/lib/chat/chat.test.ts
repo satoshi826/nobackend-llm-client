@@ -70,7 +70,7 @@ describe('buildRequestMessages', () => {
       rec('u1', null, 'user', 'q', 1),
       { ...rec('a1', 'u1', 'assistant', 'ans', 2), parts: [{ type: 'reasoning' as const, text: 'think' }, { type: 'text' as const, text: 'ans' }], vendorState: { reasoning_content: 'think' }, meta: { providerId: 'p', model: 'other' } }
     ];
-    const out = buildRequestMessages(h, 'sys');
+    const out = buildRequestMessages(h, 'sys').messages;
     expect(out[0].role).toBe('system');
     expect(out[2].parts).toEqual([{ type: 'text', text: 'ans' }]);
     expect(out[2].vendorState).toBeUndefined();
@@ -210,7 +210,7 @@ describe('compaction', () => {
     const p = path();
     const node: MessageRecord = { ...rec('c1', 'm9', 'assistant', 'S', 20), role: 'system', compaction: { summary: '要約本文', coversUntilId: 'm5', count: 6 } };
     const after = rec('m10', 'c1', 'user', '続き', 21);
-    const out = buildRequestMessages([...p, node, after], 'あなたは助手です');
+    const out = buildRequestMessages([...p, node, after], 'あなたは助手です').messages;
     expect(out[0].role).toBe('system');
     expect((out[0].parts[0] as any).text).toContain('要約本文');
     expect((out[0].parts[0] as any).text).toContain('あなたは助手です');
@@ -236,7 +236,7 @@ describe('compaction', () => {
     const edited = rec('m8c', 'c1', 'user', '直した質問', 22);
     const byId = new Map([...tree, regenerated, edited].map((m) => [m.id, m]));
     for (const leaf of ['m9', 'm9b', 'm8b', 'm8c']) expect(pathToLeaf(byId, leaf).map((m) => m.id)).toContain('c1');
-    const sent = buildRequestMessages(pathToLeaf(byId, 'm8'), '');
+    const sent = buildRequestMessages(pathToLeaf(byId, 'm8'), '').messages;
     expect((sent[0].parts[0] as any).text).toContain('要約本文');
     expect(sent.slice(1).map((m) => m.id)).toEqual(['m4', 'm5', 'm6', 'm7', 'm8']);
   });
@@ -261,11 +261,11 @@ describe('resending reasoning', () => {
     { ...rec('a1', 'u1', 'assistant', 'ans', 2), vendorState: { reasoning_content: 'think' }, meta: { providerId: 'p', model: 'm' } }
   ];
   it('does not send by default (off)', () => {
-    expect(buildRequestMessages(h, '', { providerId: 'p', model: 'm' })[1].vendorState).toBeUndefined();
+    expect(buildRequestMessages(h, '', { providerId: 'p', model: 'm' }).messages[1].vendorState).toBeUndefined();
   });
   it('when on, sends for the same model but not for a different one', () => {
-    expect(buildRequestMessages(h, '', { resendReasoning: true, providerId: 'p', model: 'm' })[1].vendorState).toEqual({ reasoning_content: 'think' });
-    expect(buildRequestMessages(h, '', { resendReasoning: true, providerId: 'p', model: 'other' })[1].vendorState).toBeUndefined();
+    expect(buildRequestMessages(h, '', { resendReasoning: true, providerId: 'p', model: 'm' }).messages[1].vendorState).toEqual({ reasoning_content: 'think' });
+    expect(buildRequestMessages(h, '', { resendReasoning: true, providerId: 'p', model: 'other' }).messages[1].vendorState).toBeUndefined();
   });
 });
 
@@ -468,7 +468,7 @@ describe('tool execution loop', () => {
         rec('a', 'u', 'assistant', '', 1, { parts: [{ type: 'tool', toolCallId: 'c', name: 'echo', argsText: '{}', state: 'output-error', error: '失敗' }] })
       ],
       ''
-    );
+    ).messages;
     expect(toOpenAIMessages(msgs).find((m: any) => m.role === 'tool').content).toBe('The tool failed: 失敗');
   });
 
@@ -481,7 +481,7 @@ describe('tool execution loop', () => {
         rec('u2', 'a', 'user', 'go on', 2)
       ],
       ''
-    );
+    ).messages;
     const said = ['The answer was stopped before this call finished, so whether it ran is unknown.', 'The tool did not run: the answer was stopped before it did.'];
     // Each provider refuses a call without a result, so every call gets one
     expect(toOpenAIMessages(msgs).filter((m: any) => m.role === 'tool').map((m: any) => m.content)).toEqual(said);

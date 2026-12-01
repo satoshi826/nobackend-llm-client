@@ -6,7 +6,7 @@ import type { MessageRecord } from '../db/schema';
 import type { ChatMessage, Part } from '../providers/types';
 import { getLang, LANG_ENGLISH_NAMES } from '../i18n';
 import { estimateTokens, inputBudget } from './context';
-import { afterCompaction, requestMessage } from './request';
+import { afterCompaction, notesBlock, notesToSend, requestMessage } from './request';
 import { completeText, type ExtractOptions } from './extract';
 import { t as tc } from './messages';
 
@@ -113,7 +113,7 @@ export async function summarize(plan: CompactionPlan, o: SummarizeOptions): Prom
 export interface RequestEstimate {
   /** The conversation's own instructions (system prompt) */
   instructions: number;
-  /** What features add to the system prompt */
+  /** What features tell the model with the user's messages (the working folder's files, the skills, the date) */
   notes: number;
   /** The last compaction's summary */
   summary: number;
@@ -152,8 +152,8 @@ function estimateMessage(m: MessageRecord): MessageEstimate {
   return e;
 }
 
-export function estimateRequest(path: MessageRecord[], instructions: string, notes: string): RequestEstimate {
-  const e = { instructions: estimateTokens(instructions), notes: estimateTokens(notes), summary: 0, messages: 0, attachments: 0, tools: 0, count: 0, total: 0 };
+export function estimateRequest(path: MessageRecord[], instructions: string): RequestEstimate {
+  const e = { instructions: estimateTokens(instructions), notes: 0, summary: 0, messages: 0, attachments: 0, tools: 0, count: 0, total: 0 };
   const { summary, rest } = afterCompaction(path);
   if (summary !== null) e.summary = estimateTokens(summary);
   for (const m of rest) {
@@ -164,6 +164,7 @@ export function estimateRequest(path: MessageRecord[], instructions: string, not
     e.attachments += x.attachments;
     e.tools += x.tools;
   }
+  for (const notes of notesToSend(rest).values()) e.notes += estimateTokens(notesBlock(notes));
   e.total = e.instructions + e.notes + e.summary + e.messages + e.attachments + e.tools;
   return e;
 }

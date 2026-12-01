@@ -31,13 +31,13 @@ export function addReferences(items: ModeReference[]) {
   modeReferences.value = [...now, ...added].slice(0, MAX_REFERENCES);
 }
 
-/** Reference images from the user's device: kept in the Files tab like any image brought in (with a temporary chat's, in memory) */
+/** Reference images from the user's device: kept in the Files tab like any file brought into the chat (a temporary chat's in memory) */
 export async function addReferenceFiles(files: File[]) {
-  const temporary = !!currentConv.peek().temporary;
+  const conv = currentConv.peek();
   const stored = await Promise.all(
     files.map(async (file) => {
       const id = repo.newId();
-      await storeBytes({ id, mime: file.type, origin: { kind: 'upload' }, name: file.name }, file, temporary);
+      await storeBytes({ id, mime: file.type, origin: { kind: 'upload' }, conversationId: conv.id, name: file.name }, file, !!conv.temporary);
       return { fileId: id, name: file.name };
     })
   );

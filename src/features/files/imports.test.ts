@@ -13,7 +13,7 @@ async function upload(name: string): Promise<string> {
 
 /** Send what the input box holds, as the input box does: attachments taken for the open chat, then the chat saved */
 async function send() {
-  const attachments = await takeAttachments(currentConv.value);
+  const attachments = await takeAttachments();
   const conv = await persistDraft('a message');
   return { conv, attachments };
 }
@@ -24,10 +24,8 @@ beforeEach(() => {
 });
 
 describe('files uploaded from the input box', () => {
-  it('belong to the conversation they are sent in from then on, and go with it when its files are deleted with it', async () => {
+  it('belong to the conversation they are brought into, and go with it when its files are deleted with it', async () => {
     const id = await upload('notes.md');
-    // Not sent yet: it belongs to no conversation
-    expect((await getFile(id))?.conversationId).toBeUndefined();
     const { conv, attachments } = await send();
     expect(attachments).toMatchObject([{ fileId: id, name: 'notes.md', text: 'text of notes.md' }]);
     expect((await getFile(id))?.conversationId).toBe(conv.id);

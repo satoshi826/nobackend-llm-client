@@ -81,10 +81,11 @@ export function videoModelOf(providerId: string | undefined, id: string | undefi
 /** The first frame chosen in video mode (an image of the Files tab); models are then those that start from an image */
 export const firstFrame = signal<{ fileId: string; name?: string } | null>(null);
 
-/** Use an image from the user's device as the first frame: kept in the Files tab like any image brought in */
+/** Use an image from the user's device as the first frame: kept in the Files tab like any file brought into the chat (a temporary chat's in memory) */
 export async function pickFirstFrame(file: File) {
   const id = repo.newId();
-  await storeBytes({ id, mime: file.type, origin: { kind: 'upload' }, name: file.name }, file, false);
+  const conv = currentConv.peek();
+  await storeBytes({ id, mime: file.type, origin: { kind: 'upload' }, conversationId: conv.id, name: file.name }, file, !!conv.temporary);
   firstFrame.value = { fileId: id, name: file.name };
 }
 // It belongs to the conversation it was chosen in

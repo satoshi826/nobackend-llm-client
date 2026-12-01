@@ -24,8 +24,6 @@ export interface PendingAttachment {
   /** Longer than is sent whole (the rest is read with read_file) */
   long?: boolean;
   reading?: boolean;
-  /** Uploaded from this input box: it becomes a file of the conversation it is sent in */
-  uploaded?: boolean;
 }
 
 export const pendingAttachments = signal<PendingAttachment[]>([]);
@@ -104,13 +102,16 @@ async function sizeOf(f: FileEntry): Promise<Pick<PendingAttachment, 'mime' | 'b
   }
 }
 
-/** Read files of any type from the user's device, keep them in the Files tab, and attach them to the next message */
+/**
+ * Read files of any type from the user's device, keep them in the Files tab as brought into `conv` (they go with it),
+ * and attach them to the next message
+ */
 export async function uploadFiles(files: File[], conv: Conversation) {
   await Promise.all(
     files.map(async (file) => {
       const id = newId();
-      pendingAttachments.value = [...pendingAttachments.value, { fileId: id, name: file.name, reading: true, uploaded: true }];
-      const rec = await importFile(file, id, { origin: { kind: 'upload' }, temporary: !!conv.temporary });
+      pendingAttachments.value = [...pendingAttachments.value, { fileId: id, name: file.name, reading: true }];
+      const rec = await importFile(file, id, { origin: { kind: 'upload' }, conversationId: conv.id, temporary: !!conv.temporary });
       const size = rec && (await sizeOf(rec));
       setPending(id, size ? { reading: false, ...size } : null);
     })
@@ -137,19 +138,15 @@ export function detach(id: string) {
   setPending(id, null);
 }
 
-/**
- * Snapshot the attached files for the message being sent in `conv`, and clear the input box's list. A file uploaded
- * here is recorded as brought into `conv` (its record only), so it goes with the conversation like what was made in it
- */
-export async function takeAttachments(conv: Conversation): Promise<Attachment[]> {
+/** Snapshot the attached files for the message being sent, and clear the input box's list */
+export async function takeAttachments(): Promise<Attachment[]> {
   const ready = pendingAttachments.value.filter((a) => !a.reading);
   if (!ready.length) return [];
   pendingAttachments.value = pendingAttachments.value.filter((a) => a.reading);
   const out: Attachment[] = [];
   for (const a of ready) {
-    const found = await fdb.getFile(a.fileId);
-    if (!found) continue;
-    const f = a.uploaded ? await fdb.putFile({ ...found, conversationId: conv.id }) : found;
+    const f = await fdb.getFile(a.fileId);
+    if (!f) continue;
     if (!asText(f)) {
       out.push({ fileId: f.id, name: f.path, mime: f.mime, bytes: f.bytes });
       continue;

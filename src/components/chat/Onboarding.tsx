@@ -3,12 +3,26 @@ import { currentConv, updateConversation } from '../../state/conversations';
 import { vaultState } from '../../state/keys';
 import { providerById } from '../../state/models';
 import { saveSettings } from '../../state/settings';
-import { openSettings } from '../../state/ui';
+import { openSettings, type SettingsTab } from '../../state/ui';
 import { KeyPanel, VaultSecurityPanel } from '../KeyPanel';
 import { AddConnection } from '../AddConnection';
 import { Button, Icon } from '../ui';
 import { t } from './messages';
 import { around } from '../messages';
+
+/** A sentence whose {link} is a button that opens a tab of the settings */
+export function WithSettingsLink({ text, label, tab }: { text: string; label: string; tab: SettingsTab }) {
+  const [before, after] = around(text, 'link');
+  return (
+    <>
+      {before}
+      <button type="button" class="underline underline-offset-2" onClick={() => openSettings(tab)}>
+        {label}
+      </button>
+      {after}
+    </>
+  );
+}
 
 export function EmptyState() {
   const temp = !!currentConv.value.temporary;
@@ -58,6 +72,10 @@ export function ProviderChooser() {
           }}
         />
         <p class="mt-4 text-xs text-muted">{t('onb.addLater')}</p>
+        {/* A first start, or one after the browser cleared the site: the data comes back only from a backup */}
+        <p class="mt-2 text-xs text-muted">
+          <WithSettingsLink text={t('onb.backup')} label={t('onb.backupLink')} tab="privacy" />
+        </p>
       </div>
     </div>
   );
@@ -97,7 +115,6 @@ export function PassphrasePrompt() {
 export function KeySetup({ providerId }: { providerId: string }) {
   const p = providerById(providerId);
   const locked = vaultState.value.locked;
-  const [otherBefore, otherAfter] = around(t('onb.otherProvider'), 'link');
   return (
     <div class="scroll-thin flex-1 overflow-y-auto">
       <div class="mx-auto max-w-lg px-5 py-10">
@@ -122,11 +139,7 @@ export function KeySetup({ providerId }: { providerId: string }) {
         </div>
         {!locked && (
           <p class="mt-4 text-xs text-muted">
-            {otherBefore}
-            <button type="button" class="underline underline-offset-2" onClick={() => openSettings('connections')}>
-              {t('onb.settingsLink')}
-            </button>
-            {otherAfter}
+            <WithSettingsLink text={t('onb.otherProvider')} label={t('onb.settingsLink')} tab="connections" />
           </p>
         )}
       </div>

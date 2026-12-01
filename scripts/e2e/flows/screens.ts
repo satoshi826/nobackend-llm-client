@@ -21,7 +21,7 @@ export const settings: Flow = {
   async run({ page, url, a11y }) {
     await page.goto(url);
     await addVenice(page);
-    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await a11y('settings: as they open');
     for (const name of await dialog.getByRole('tab').allInnerTexts()) {
@@ -50,7 +50,7 @@ async function keyboardStart(page: Page, url: string) {
  */
 async function keyboardSettings(page: Page, url: string, focus: FlowContext['focus'], half: 0 | 1) {
   await keyboardStart(page, url);
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const dialog = page.getByRole('dialog');
   if (!half) await focus('settings: as they open');
   const names = await dialog.getByRole('tab').allInnerTexts();
@@ -167,7 +167,7 @@ export const phone: Flow = {
     // Settings, then the sidebar: Esc closes the topmost (from a page, too)
     await page.keyboard.press('Escape');
     // Once focus is back on the sidebar's Settings button, the sidebar is the topmost
-    await until('focus to return to Settings', () => page.getByRole('button', { name: 'Settings' }).evaluate((e) => e === document.activeElement));
+    await until('focus to return to Settings', () => page.getByRole('button', { name: 'Settings', exact: true }).evaluate((e) => e === document.activeElement));
     await page.keyboard.press('Escape');
     await addVenice(page);
     await composer(page).waitFor();

@@ -7,7 +7,7 @@ export const stepLimit: Flow = {
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
-    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('dialog').getByRole('tab', { name: 'Chat', exact: true }).click();
     await page.getByRole('combobox', { name: 'Tool uses per answer' }).selectOption('10');
     await shot('tool use limit in settings');

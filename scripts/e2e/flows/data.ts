@@ -192,3 +192,66 @@ export const install: Flow = {
     await other.close();
   }
 };
+
+/** Empties IndexedDB as the browser does (every database of the origin), and localStorage too when the whole site is cleared */
+const clearSiteData = (page: Page, withLocalStorage: boolean) =>
+  page.evaluate(async (all) => {
+    if (all) localStorage.clear();
+    for (const { name } of await indexedDB.databases())
+      await new Promise<void>((done) => {
+        const req = indexedDB.deleteDatabase(name!);
+        // Blocked while a page holds it open: deleted once the reload closes it, before anything opens it again
+        req.onsuccess = req.onerror = req.onblocked = () => done();
+      });
+  }, withLocalStorage);
+
+/** The copy in localStorage holds the text (written a moment after the data changes) */
+const copied = (page: Page, text: string) =>
+  until(`the copy to hold ${text}`, () => page.evaluate((t) => Object.keys(localStorage).some((k) => /:mirror:/.test(k) && localStorage.getItem(k)!.includes(t)), text));
+
+export const mirror: Flow = {
+  name: 'mirror',
+  label: 'make a skill and change a setting → the browser empties IndexedDB but keeps localStorage → reload → the app says the data is gone and offers the copy → restored, the skill and the setting are back; with localStorage cleared too → no notice, the first run mentions backups',
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await openSettings(page, 'Skills');
+    await page.getByRole('button', { name: 'New skill' }).click();
+    const form = page.getByRole('group', { name: 'New skill' });
+    await form.getByLabel('Name').fill('meeting-notes');
+    await form.getByLabel('Description').fill('Turns rough meeting notes into decisions and to-dos.');
+    await form.getByLabel('Instructions (Markdown)').fill('# Steps\n1. List the decisions');
+    await form.getByRole('button', { name: 'Save' }).click();
+    await page.getByRole('button', { name: 'Edit meeting-notes' }).waitFor();
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    const suggestions = page.getByRole('switch', { name: 'Suggest replies after each answer' });
+    await suggestions.uncheck();
+    await page.keyboard.press('Escape');
+    await copied(page, 'meeting-notes');
+    await copied(page, '"replySuggestions":false');
+
+    await clearSiteData(page, false);
+    await page.reload();
+    const note = page.getByRole('region', { name: "This browser's data is gone" });
+    await note.getByText('conversations: 0, skills: 1, files: 0').waitFor();
+    await a11y('data gone');
+    await shot('data gone');
+    await note.getByRole('button', { name: 'Restore', exact: true }).click();
+    const restored = page.getByRole('region', { name: 'Restored from the copy' });
+    await restored.waitFor();
+    await shot('restored');
+    await restored.getByRole('button', { name: 'Close' }).click();
+    await restored.waitFor({ state: 'detached' });
+    await openSettings(page, 'Skills');
+    await page.getByRole('button', { name: 'Edit meeting-notes' }).waitFor();
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    if (await suggestions.isChecked()) throw new Error('The setting did not come back from the copy');
+    await page.keyboard.press('Escape');
+
+    // The whole site cleared: nothing tells that there was data, and the first run points to backups
+    await clearSiteData(page, true);
+    await page.reload();
+    await page.getByRole('button', { name: 'Settings → Privacy and data' }).waitFor();
+    if (await note.count()) throw new Error('The notice shows with nothing to compare against');
+  }
+};

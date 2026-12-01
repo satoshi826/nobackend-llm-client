@@ -8,6 +8,7 @@ import { chatProviderId, shownSetup } from '../state/setup';
 import { Header } from './chat/Header';
 import { Composer } from './chat/Composer';
 import { InstallNote } from './chat/InstallNote';
+import { LossNote } from './chat/LossNote';
 import { MessageList } from './chat/MessageList';
 import { EmptyState, KeySetup, PassphrasePrompt, ProviderChooser } from './chat/Onboarding';
 
@@ -53,6 +54,8 @@ export function ChatView() {
         <MessageList key={conv.id} />
       ) : (
         <div class="flex min-h-0 flex-1 flex-col" style={{ paddingTop: 'var(--chat-top)', paddingBottom: 'var(--chat-bottom)' }}>
+          {/* The data was emptied: told above whichever setup screen follows (state/mirror.ts) */}
+          <LossNote />
           {body === 'choose' ? <ProviderChooser /> : body === 'key' ? <KeySetup providerId={chatProviderId.value} /> : body === 'passphrase' ? <PassphrasePrompt /> : <EmptyState />}
         </div>
       )}

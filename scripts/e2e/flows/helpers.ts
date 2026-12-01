@@ -130,7 +130,7 @@ const settingsTab = (page: Page, tab: string) =>
   onPhone(page) ? page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: new RegExp(`^${tab}`) }) : page.getByRole('tab', { name: tab });
 
 export async function openSettings(page: Page, tab: string) {
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await settingsTab(page, tab).click();
 }
 

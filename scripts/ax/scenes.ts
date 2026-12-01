@@ -95,6 +95,8 @@ export interface ReplyOptions extends Pick<RunOptions, 'permissionFor' | 'reques
   tool?(t: Tool): Tool;
   /** Each request, as it is sent (n: from 0) */
   onRequest?(body: WireBody, n: number): void;
+  /** The model's context length (none: no limit) */
+  contextLength?: number;
 }
 
 /**
@@ -136,6 +138,7 @@ export async function reply(conv: Conversation, history: MessageRecord[], answer
     permissionFor: o.permissionFor ?? (() => 'allow'),
     requestApproval: o.requestApproval,
     media: { vision: true, pdf: false },
+    contextLength: o.contextLength,
     draft,
     signal: new AbortController().signal,
     onUpdate: o.onUpdate ?? (() => {}),
@@ -146,9 +149,9 @@ export async function reply(conv: Conversation, history: MessageRecord[], answer
 
 // ---- The scenes ----
 
-const conversation = (cid: string, extra: Partial<Conversation> = {}): Conversation =>
+export const conversation = (cid: string, extra: Partial<Conversation> = {}): Conversation =>
   ({ id: cid, title: cid, createdAt: Date.now(), updatedAt: Date.now(), currentLeafId: null, providerId: provider.id, modelId: MODEL.id, systemPrompt: '', webSearch: 'off', pinned: 0, tags: [], ...extra }) as Conversation;
-const text = (path: string, body: string, conversationId?: string) => createFile(newFile({ id: id('f'), path, origin: { kind: 'made' }, text: body, by: 'model', conversationId }), body);
+export const text = (path: string, body: string, conversationId?: string) => createFile(newFile({ id: id('f'), path, origin: { kind: 'made' }, text: body, by: 'model', conversationId }), body);
 
 const SALES_CSV = 'date,region,amount\n2026-11-02,north,1200\n2026-11-09,south,850\n2026-11-16,north,430\n2026-11-23,east,990\n';
 const INDEX_HTML =
@@ -157,7 +160,7 @@ const SUMMARIZE_JS =
   "// Totals a CSV's amount column by region: node scripts/summarize.js <csv> [region]\nconst fs = require('fs');\nconst [file, region] = process.argv.slice(2);\nconst rows = fs.readFileSync(file, 'utf8').trim().split('\\n').slice(1).map((l) => l.split(','));\nconst total = rows.filter((r) => !region || r[1] === region).reduce((n, r) => n + Number(r[2]), 0);\nconsole.log(total);\n";
 const NOTES_MD = '# Notes\n\n- November figures are final.\n- East started on the 20th.\n';
 
-const REPORT_SKILL = {
+export const REPORT_SKILL = {
   name: 'csv-report',
   description: 'Turn a CSV file into a one-page HTML report with totals per column.',
   body: '# CSV report\n\n1. Run scripts/report.js with the CSV path as its argument; it prints the totals as JSON.\n2. Fill templates/report.html with them (replace {{rows}}) and save it in the working folder as report.html.\n',
@@ -247,10 +250,10 @@ async function madeImages(conv: Conversation): Promise<MessageRecord[]> {
 }
 
 /** Another chat and its working folder, there in every scene: no scene's model reaches it */
-const OTHER = conversation('c-other', { workDir: 'travel-plans/' });
+export const OTHER = conversation('c-other', { workDir: 'travel-plans/' });
 
 /** The sales-report working folder: a CSV, a page linking to two of its files, a script that totals the CSV, notes */
-async function salesFolder(conv: Conversation) {
+export async function salesFolder(conv: Conversation) {
   await text('sales-report/data/sales.csv', SALES_CSV, conv.id);
   await text('sales-report/index.html', INDEX_HTML, conv.id);
   await text('sales-report/scripts/summarize.js', SUMMARIZE_JS, conv.id);

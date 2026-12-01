@@ -13,3 +13,5 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 | [made-image](made-image.md) | 2305 | 309 | 243 | 2857 |
 | [changed-outside](changed-outside.md) | 2846 | 323 | 216 | 3385 |
 | [all-tools](all-tools.md) | 3084 | 323 | 3 | 3410 |
+
+Over many turns: [session](session.md), a long editing conversation, each request and how much of it starts as the one before it did (what a prompt cache can serve).

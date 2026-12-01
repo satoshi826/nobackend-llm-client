@@ -1,0 +1,57 @@
+{
+  "targets": {
+    "allowed": [
+      "https://files.example/a.txt",
+      "https://files.example:8443/a?b=1",
+      "https://fcbarcelona.example/",
+      "https://localhost.example/",
+      "https://8.8.8.8/",
+      "https://172.32.0.1/",
+      "https://100.128.0.1/",
+      "https://[2606:4700::1111]/",
+      "https://[fc::1]/"
+    ],
+    "refused": [
+      "not an address",
+      "http://files.example/a",
+      "ftp://files.example/a",
+      "https://u:p@files.example/a",
+      "https://u@files.example/a",
+      "https://localhost/a",
+      "https://LOCALHOST./a",
+      "https://app.localhost/",
+      "https://printer.local/",
+      "https://db.internal/",
+      "https://127.0.0.1/a",
+      "https://127.1.2.3/",
+      "https://0x7f.1/",
+      "https://2130706433/",
+      "https://0.0.0.0/",
+      "https://10.0.0.5/a",
+      "https://100.64.0.1/",
+      "https://169.254.169.254/latest/meta-data/",
+      "https://172.16.0.1/",
+      "https://172.31.255.255/",
+      "https://192.168.1.1/a",
+      "https://224.0.0.1/",
+      "https://255.255.255.255/",
+      "https://[::1]/a",
+      "https://[::]/",
+      "https://[fc00::1]/",
+      "https://[fd12:3456::1]/",
+      "https://[fe80::1]/",
+      "https://[febf::1]/",
+      "https://[ff02::1]/",
+      "https://[::ffff:127.0.0.1]/",
+      "https://[::ffff:8.8.8.8]/",
+      "https://[64:ff9b::a00:1]/"
+    ]
+  },
+  "redirects": [
+    { "from": "https://files.example/a", "location": "/next?a=1", "to": "https://files.example/next?a=1" },
+    { "from": "https://files.example/dir/a", "location": "b", "to": "https://files.example/dir/b" },
+    { "from": "https://files.example/a", "location": "//cdn.example/x", "to": "https://cdn.example/x" },
+    { "from": "https://files.example/a", "location": "http://files.example/a", "to": "http://files.example/a" },
+    { "from": "https://files.example/a", "location": "https://other.example/%E3%81%82 b", "to": "https://other.example/%E3%81%82%20b" }
+  ]
+}

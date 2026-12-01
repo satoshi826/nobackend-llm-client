@@ -4,6 +4,7 @@
 // cookies or headers of the caller, answers only to the fetch page's origin(s) in ALLOWED_ORIGINS, and limits
 // requests per client IP (LIMITER in wrangler.jsonc). It follows no redirect: it answers with where one leads
 // (X-Redirect-To), and the fetch page decides whether to go on, as it does for a direct fetch (fetch/redirect.ts).
+// The desktop app's relay (desktop/src-tauri/src/relay.rs) keeps the same rules; both are tested on rules.test.json.
 const MAX_BYTES = 20 * 1024 * 1024;
 
 /** Hosts the relay never reaches: this machine, private networks, link-local and similar */
@@ -16,7 +17,9 @@ function isPrivateHost(host) {
     const [a, b] = [Number(v4[1]), Number(v4[2])];
     return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224;
   }
-  return h.includes(':') && (h === '::1' || h === '::' || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80') || h.startsWith('::ffff:') || h.startsWith('64:ff9b:'));
+  // IPv6 as the URL writes it (lowercase, no leading zeros): unspecified, loopback, unique local (fc00::/7), link-local
+  // (fe80::/10), multicast, IPv4-mapped and NAT64
+  return h.includes(':') && (h === '::1' || h === '::' || /^(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]|ff[0-9a-f]{2}):/.test(h) || h.startsWith('::ffff:') || h.startsWith('64:ff9b:'));
 }
 
 /** Only public https addresses, without credentials */

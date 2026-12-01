@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error plain JavaScript Worker without types
 import worker from './worker.js';
+// The address rules of both relays (this one and the desktop shell's, desktop/src-tauri/src/relay.rs)
+import rules from './rules.test.json';
 
 const env = { ALLOWED_ORIGINS: 'https://app.example' };
 const call = (url: string, origin = 'https://app.example', method = 'GET') => worker.fetch(new Request(`https://relay.example/?url=${encodeURIComponent(url)}`, { method, headers: { Origin: origin } }), env);
@@ -14,8 +16,10 @@ describe('fetch relay', () => {
   it('reaches only public https addresses', async () => {
     const upstream = vi.fn(async () => new Response('x'));
     vi.stubGlobal('fetch', upstream);
-    for (const bad of ['http://files.example/a', 'https://localhost/a', 'https://127.0.0.1/a', 'https://10.0.0.5/a', 'https://192.168.1.1/a', 'https://[::1]/a', 'https://u:p@files.example/a']) expect((await call(bad)).status).toBe(400);
+    for (const bad of rules.targets.refused) expect((await call(bad)).status, bad).toBe(400);
     expect(upstream).not.toHaveBeenCalled();
+    for (const good of rules.targets.allowed) expect((await call(good)).status, good).toBe(200);
+    expect(upstream).toHaveBeenCalledTimes(rules.targets.allowed.length);
   });
   it('relays the file without the caller\'s headers, with CORS for the fetch page', async () => {
     const upstream = vi.fn(async (_u: string, _init: RequestInit) => new Response('hello', { headers: { 'Content-Type': 'text/plain', 'Content-Disposition': 'attachment; filename="a.txt"' } }));
@@ -41,5 +45,12 @@ describe('fetch relay', () => {
     expect(res.headers.get('access-control-expose-headers')).toContain('X-Redirect-To');
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(upstream.mock.calls[0][1].redirect).toBe('manual');
+  });
+  it('tells where a redirect leads as an absolute address', async () => {
+    for (const r of rules.redirects) {
+      vi.stubGlobal('fetch', async () => new Response(null, { status: 302, headers: { Location: r.location } }));
+      const res = await call(r.from);
+      expect(res.headers.get('x-redirect-to'), r.location).toBe(r.to);
+    }
   });
 });

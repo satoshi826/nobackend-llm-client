@@ -16,7 +16,7 @@ import { registerMessageTransform } from '../../lib/chat/request';
 registerMessageTransform(attachmentsTransform);
 import { parseDelimited } from './csv';
 import { checkArguments } from '../../lib/tools/check';
-import { filesNote, globSource, logText, makeFileTools, NO_FOLDER_NOTE, type FileToolDeps, type PlannedChange } from './tools';
+import { filesNote, globSource, logText, makeFileTools, NO_FOLDER_NOTE, type FileToolDeps, type FileUses, type PlannedChange } from './tools';
 import { READ_CHUNK, READ_LINES } from '../../lib/tools/lines';
 import { missError } from '../../lib/fetcher/miss';
 import { t as tm } from '../../lib/fetcher/messages';
@@ -42,6 +42,8 @@ const FILLER_MD = '---\nname: pdf-filler\ndescription: "Fills forms."\n---\n\nRu
  */
 function memDeps(scope = new Set<string>(), folder = 'work/') {
   const own = new Set<string>();
+  /** What else deleting a file takes away, as the files feature would find it (nothing when not set) */
+  const uses = new Map<string, FileUses>();
   let dir = folder;
   const files = new Map<string, TextEntry>();
   const texts = new Map<string, string>();
@@ -165,6 +167,7 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
       images.delete(id);
       scope.delete(id);
     },
+    usesOf: async (f) => uses.get(f.id) ?? { here: false, others: 0 },
     // Stands in for the fetch page: "decline" in the address means the user said no; .png is an image, .zip an archive
     async fetch(url, _signal, to) {
       if (url.includes('decline')) throw missError({ miss: 'declined' });
@@ -190,7 +193,7 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
       }
     }
   };
-  return { deps, files, texts, scope, own, images, skills, paths: () => inFolder().map((f) => f.path).sort() };
+  return { deps, files, texts, scope, own, uses, images, skills, paths: () => inFolder().map((f) => f.path).sort() };
 }
 
 const tool = (deps: FileToolDeps, name: string, o: { skillLoaded?: boolean } = {}) =>
@@ -859,6 +862,14 @@ describe("what a change will do, for its approval card (the tools' plan)", () =>
     expect(await (copy as Extract<PlannedChange, { kind: 'move' | 'copy' }>).text!()).toBe('Form');
     expect(await plan(deps, 'move_file', { path: '/skills/pdf-filler/scripts/fill.js', to: 'form.md', copy: true })).toMatchObject({ kind: 'copy', replaces: true });
     expect(await planRefusal(deps, 'move_file', { path: '/skills/pdf-filler/scripts/fill.js', to: 'fill.js' })).toMatch(/^move_file moves a file within/);
+  });
+
+  it("says what else a delete takes away from a file of the Files tab: its answer's place here, the other conversations that have it", async () => {
+    const { deps, uses } = memDeps();
+    const { file } = await deps.write('cat.png', new Blob(['PNG'], { type: 'image/png' }));
+    expect(await plan(deps, 'delete_file', { path: 'cat.png' })).toEqual({ kind: 'delete', path: '/user/work/cat.png', bytes: 3, uses: { here: false, others: 0 } });
+    uses.set(file.id, { here: true, others: 2 });
+    expect(await plan(deps, 'delete_file', { path: 'cat.png' })).toMatchObject({ uses: { here: true, others: 2 } });
   });
 });
 

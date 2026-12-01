@@ -95,23 +95,33 @@ export async function putMessage(m: MessageRecord): Promise<void> {
   await db().messages.put(await seal('messages', copy));
 }
 
-// ---- Full-text search ----
+// ---- Full-text search, and the files messages attach ----
 export interface SearchHit {
   conversationId: string;
   messageId: string;
   snippet: string;
 }
 
-/** A message as search reads it: only its text parts */
+/** A message as search and conversationsAttaching read it: its text parts, and the files it attaches */
 interface Searchable {
   id: string;
   conversationId: string;
   createdAt: number;
   texts: string[];
+  files: readonly string[];
 }
 
+/** The files of every message that attaches none: one array, so the index keeps no copy per message */
+const NO_FILES: readonly string[] = [];
+
 function searchableOf(m: MessageRecord): Searchable {
-  return { id: m.id, conversationId: m.conversationId, createdAt: m.createdAt, texts: m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])) };
+  return {
+    id: m.id,
+    conversationId: m.conversationId,
+    createdAt: m.createdAt,
+    texts: m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])),
+    files: m.attachments?.length ? m.attachments.map((a) => a.fileId) : NO_FILES
+  };
 }
 
 /** Where `q` (lowercased) first shows in a message, with a little text around it */
@@ -140,12 +150,7 @@ export async function searchMessages(query: string, signal?: AbortSignal, limit 
     if (hit) hits.set(m.conversationId, hit);
   };
   for (const m of memMessages.values()) consider(searchableOf(m));
-  // The text of every message is read (decrypted with a passphrase) the first time, and kept in memory
-  searchLoad ??= loadSearchIndex().catch((e) => {
-    searchLoad = null;
-    throw e;
-  });
-  await searchLoad;
+  await indexLoaded();
   searchOrder ??= [...searchIndex.values()].sort((a, b) => b.createdAt - a.createdAt);
   for (const m of searchOrder) {
     if (signal?.aborted || hits.size >= limit) break;
@@ -154,14 +159,35 @@ export async function searchMessages(query: string, signal?: AbortSignal, limit 
   return [...hits.values()];
 }
 
-/** The text of the stored messages for search (searchable form only). Gone on lock, since the whole page is reloaded */
+/** The conversations whose messages attach a file, temporary ones too */
+export async function conversationsAttaching(fileId: string): Promise<Set<string>> {
+  const out = new Set<string>();
+  const consider = (m: Searchable) => {
+    if (m.files.includes(fileId)) out.add(m.conversationId);
+  };
+  for (const m of memMessages.values()) consider(searchableOf(m));
+  await indexLoaded();
+  for (const m of searchIndex.values()) consider(m);
+  return out;
+}
+
+/** Every stored message is read (decrypted with a passphrase) the first time, and kept in memory */
+function indexLoaded(): Promise<void> {
+  searchLoad ??= loadSearchIndex().catch((e) => {
+    searchLoad = null;
+    throw e;
+  });
+  return searchLoad;
+}
+
+/** The stored messages for search and conversationsAttaching (searchable form only). Gone on lock, since the whole page is reloaded */
 const searchIndex = new Map<string, Searchable>();
 /** searchIndex newest first; null after a change, sorted again by the next search */
 let searchOrder: Searchable[] | null = null;
-/** The first reading of every message, shared by the searches started while it runs */
+/** The first reading of every message, shared by the reads started while it runs */
 let searchLoad: Promise<void> | null = null;
 
-/** Read every stored message for search, a batch at a time, letting the page draw and take input every 30 ms */
+/** Read every stored message for the index, a batch at a time, letting the page draw and take input every 30 ms */
 async function loadSearchIndex() {
   const rows = await db().messages.toArray();
   let since = performance.now();

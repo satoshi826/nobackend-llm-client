@@ -123,6 +123,30 @@ describe('searchMessages', () => {
   });
 });
 
+describe('conversationsAttaching', () => {
+  it('gives the conversations whose messages attach a file, temporary ones and those read after a reload too, until deleted', async () => {
+    const attaching = (id: string, conversationId: string, fileIds: string[]): MessageRecord => ({
+      ...msg(id, conversationId, 'see'),
+      attachments: fileIds.map((fileId) => ({ fileId, name: `${fileId}.png`, mime: 'image/png', bytes: 3 }))
+    });
+    for (const id of ['a', 'b', 'c']) await repo.putConversation(conv(id));
+    await repo.putConversation(conv('t', { temporary: true }));
+    await repo.putMessage(attaching('a1', 'a', ['f1', 'f2']));
+    await repo.putMessage(attaching('a2', 'a', ['f1']));
+    await repo.putMessage(attaching('b1', 'b', ['f2']));
+    await repo.putMessage(msg('c1', 'c', 'f1'));
+    await repo.putMessage(attaching('t1', 't', ['f1']));
+    // As after a reload: what is stored is read by the first call
+    repo.clearSearchCache();
+    expect([...(await repo.conversationsAttaching('f1'))].sort()).toEqual(['a', 't']);
+    await repo.putMessage(attaching('c2', 'c', ['f1']));
+    expect([...(await repo.conversationsAttaching('f1'))].sort()).toEqual(['a', 'c', 't']);
+    await repo.deleteConversation('a');
+    expect([...(await repo.conversationsAttaching('f1'))].sort()).toEqual(['c', 't']);
+    expect([...(await repo.conversationsAttaching('f3'))]).toEqual([]);
+  });
+});
+
 describe('model cache', () => {
   it('replaces only the fetched models of one provider, and keeps manual ones', async () => {
     await repo.replaceModels('p', [model('p', 'old', 'fetched'), model('p', 'mine', 'manual')]);

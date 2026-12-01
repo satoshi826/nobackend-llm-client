@@ -28,6 +28,15 @@ export interface OutsideFiles {
   moved: MovedName[];
 }
 
+/**
+ * What else deleting a file of the Files tab takes away: its place in an answer of this conversation (here), and the
+ * other conversations that attach it or show it in an answer (others: how many)
+ */
+export interface FileUses {
+  here: boolean;
+  others: number;
+}
+
 /** A line search_files found */
 export interface Match {
   path: string;
@@ -83,6 +92,8 @@ export interface FileToolDeps {
   move(id: string, to: string, makes?: string): Promise<FileEntry>;
   /** Delete a file of the working folder, or one of the conversation's own outside it */
   remove(id: string): Promise<void>;
+  /** What else deleting a file takes away */
+  usesOf(f: FileEntry): Promise<FileUses>;
   /** Open a page of the working folder out of sight and read back what happened on it (nothing it stores is kept) */
   inspect(f: FileEntry, o: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view: InspectView; freshStorage?: boolean }, signal: AbortSignal): Promise<PageInspection>;
   /**
@@ -104,11 +115,12 @@ export interface FileToolDeps {
 
 /**
  * What a call that changes files will do, for its approval card (the tools' plan): a text file's text before (null
- * for a new file) and after, with a SKILL.md's fields; a file deleted; or a file moved or copied (replacing one there)
+ * for a new file) and after, with a SKILL.md's fields; a file deleted (with what else that takes away, for a file of the
+ * Files tab); or a file moved or copied (replacing one there)
  */
 export type PlannedChange =
   | { kind: 'text'; path: string; before: string | null; after: string; skill?: { before: SkillDraft | null; after: SkillDraft } }
-  | { kind: 'delete'; path: string; bytes: number; text?: () => Promise<string> }
+  | { kind: 'delete'; path: string; bytes: number; text?: () => Promise<string>; uses?: FileUses }
   | { kind: 'move' | 'copy'; from: string; to: string; bytes: number; text?: () => Promise<string>; replaces: boolean };
 
 /** What the tool card shows: the file of the Files tab it opens (none for a skill's), and its name */

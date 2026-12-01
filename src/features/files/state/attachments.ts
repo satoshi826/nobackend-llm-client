@@ -1,13 +1,15 @@
 // The conversation's files outside its working folder, as its model reaches them at /attachments/<name>: those its
 // messages attached, and those made in it (an image answer, generate_image's images), named in the order they first
 // appear (lib/model-path.ts attachmentNames); each the conversation's own (made or uploaded in it, still at the top of
-// the Files tab) or attached from elsewhere. Read from the file catalog, loaded with the data
-import { catalogFile } from '../../../lib/db/catalog';
+// the Files tab) or attached from elsewhere. Read from the file catalog, loaded with the data. And what else deleting
+// a file takes away from conversations (for delete_file's approval card)
+import { catalogFile, type FileEntry } from '../../../lib/db/catalog';
+import { conversationsAttaching } from '../../../lib/db/repo';
 import type { MessageRecord } from '../../../lib/db/schema';
 import { attachmentNames, attachmentPath, userPath } from '../../../lib/model-path';
 import { baseName, folderOf, isInside } from '../../../lib/paths';
 import { conversations } from '../../../state/conversations';
-import type { OutsideFiles } from '../tools';
+import type { FileUses, OutsideFiles } from '../tools';
 
 /** The files these messages attached or made, each once, in the order they first appear, with the name each had then ('' for a tool's) */
 function messageFiles(history: readonly MessageRecord[]): { id: string; name: string; attached: boolean }[] {
@@ -62,4 +64,17 @@ export function modelPathOf(convId: string, history: readonly MessageRecord[], f
   if (f && dir && isInside(f.path, dir)) return userPath(f.path);
   const a = attachmentsOf(convId, history, [fileId]).files.find((x) => x.file.id === fileId);
   return a && attachmentPath(a.name);
+}
+
+/**
+ * What else deleting a file takes away, seen from a conversation: its place in this conversation's answer that shows
+ * it, and the other conversations that attach it or show it in an answer (the one that made it, in a working folder
+ * shared with this one)
+ */
+export async function fileUses(convId: string, f: FileEntry): Promise<FileUses> {
+  const others = await conversationsAttaching(f.id);
+  const shownIn = f.messageId && conversations.value.some((c) => c.id === f.conversationId) ? f.conversationId : undefined;
+  if (shownIn) others.add(shownIn);
+  others.delete(convId);
+  return { here: shownIn === convId, others: others.size };
 }

@@ -5,7 +5,7 @@ import { effect } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
 import { moveIntoWorkDirs, renumberTakenPaths } from '../../../lib/db/paths';
 import { atPath, catalogFile, ensureCatalog, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
-import { attachmentsOf, modelPathOf } from './attachments';
+import { attachmentsOf, fileUses, modelPathOf } from './attachments';
 import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, textMimeFromName, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord, Origin } from '../../../lib/db/schema';
@@ -306,6 +306,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         // An answer's slot that showed it is emptied
         await deleteFiles([id]);
       },
+      usesOf: (f) => fileUses(conv.id, f),
       async inspect(f, o, signal) {
         // Only what lies in the working folder, even when the page's site reaches above it
         const page = await pageOf(f, dir());

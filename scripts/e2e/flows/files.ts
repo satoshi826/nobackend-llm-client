@@ -6,7 +6,7 @@ import { addVenice, attachPdf, type Flow, pickModel, samplePdf, samplePng, send,
 
 export const files: Flow = {
   name: 'files',
-  label: 'a model writes an HTML page and its script with a tool → open the page from the Files tab → it is shown in standards mode, and the script it loads by a relative path runs, logs, and keeps its count in localStorage.json for the next showing → a script with a syntax error is told, and its fix shows the changed line → an image is saved at the path the model gives → one made in a chat without a working folder is moved in by its /attachments/ path, making the folder, and the page next to it shows it → a page the model tries with preview_page runs its animation frames → stopped while a call waits for approval, the chat goes on → a page that loads modules through an import map runs with no error',
+  label: 'a model writes an HTML page and its script with a tool → open the page from the Files tab → it is shown in standards mode, and the script it loads by a relative path runs, logs, and keeps its count in localStorage.json for the next showing → a script with a syntax error is told, and its fix shows the changed line → an image is saved at the path the model gives → one made in a chat without a working folder: the approval card of its delete says it is shown in an answer of this chat, and it is moved in by its /attachments/ path, making the folder, and the page next to it shows it → a page the model tries with preview_page runs its animation frames → stopped while a call waits for approval, the chat goes on → a page that loads modules through an import map runs with no error',
   async run({ page, url, a11y }) {
     await page.goto(url);
     await addVenice(page);
@@ -57,7 +57,16 @@ export const files: Flow = {
     await page.getByRole('button', { name: 'New chat' }).click();
     await send(page, '絵を描いて');
     await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await page.getByText(/Saved as "\/attachments\/[^"]+", outside any working folder/).waitFor();
+    const saved = page.getByText(/Saved as "\/attachments\/[^"]+", outside any working folder/);
+    await saved.waitFor();
+    await settled(page);
+    // Its delete's approval card says that deleting it empties its place in this chat's answer
+    const made = /Saved as "(\/attachments\/[^"]+)"/.exec(await saved.innerText())![1];
+    await send(page, `#call delete_file ${JSON.stringify({ path: made })}`);
+    const approval = page.getByRole('group', { name: 'Confirm tool run' });
+    await approval.getByText('This file is shown in an answer in this conversation. Deleting it leaves an empty space in that answer.').waitFor();
+    await a11y('delete card of an image shown in this chat');
+    await approval.getByRole('button', { name: 'Deny', exact: true }).click();
     await settled(page);
     await send(page, '絵をページに入れて');
     await page.getByText('cat-page/index.html').first().waitFor();

@@ -1,12 +1,14 @@
 // On a file tool's approval card, what the call will change (the tool's plan): a text file's lines added and removed
-// (a SKILL.md's fields above its instructions'), a file deleted, or a file moved or copied; and the file
-// run_javascript runs
+// (a SKILL.md's fields above its instructions'), a file deleted (and what else that takes away), or a file moved or
+// copied; and the file run_javascript runs
 import type { ComponentChildren } from 'preact';
 import { Diff, FieldChange } from '../../../components/Diff';
 import { FileRow } from '../../../components/FileRow';
+import { sentences } from '../../../components/messages';
 import { textBytes } from '../../../lib/db/schema';
+import { formatNumber } from '../../../lib/i18n';
 import type { SkillDraft } from '../../../lib/skills/skill';
-import type { PlannedChange } from '../tools';
+import type { FileUses, PlannedChange } from '../tools';
 import type { PlannedScript } from '../script';
 import { t } from '../messages';
 
@@ -26,14 +28,23 @@ function SkillFields({ before, after }: { before: SkillDraft | null; after: Skil
   );
 }
 
+/** What else deleting a file takes away, in sentences ('' when nothing) */
+const usesNote = (u: FileUses | undefined) =>
+  sentences(u?.here && t('plan.shownHere'), !!u?.others && (u.others === 1 ? t('plan.usedElsewhereOne') : t('plan.usedElsewhere', { n: formatNumber(u.others) })));
+
 export function PlannedFileChange({ plan }: { plan: unknown }) {
   const c = plan as PlannedChange;
-  if (c.kind === 'delete')
+  if (c.kind === 'delete') {
+    const note = usesNote(c.uses);
     return (
-      <Files>
-        <FileRow path={c.path} bytes={c.bytes} status="removed" text={c.text} />
-      </Files>
+      <div class="space-y-2">
+        <Files>
+          <FileRow path={c.path} bytes={c.bytes} status="removed" text={c.text} />
+        </Files>
+        {note && <p class="text-xs text-muted">{note}</p>}
+      </div>
     );
+  }
   if (c.kind !== 'text')
     return (
       <div class="space-y-2">

@@ -21,7 +21,13 @@ export const deleteTool = (c: ToolContext): Tool<{ path: string }> => ({
   },
   async plan(i): Promise<PlannedChange> {
     const found = await c.find(i.path, 'delete');
-    return { kind: 'delete', path: found.path, bytes: found.file.bytes, ...(textFound(found) ? { text: () => c.textOf(found) } : {}) };
+    return {
+      kind: 'delete',
+      path: found.path,
+      bytes: found.file.bytes,
+      ...(textFound(found) ? { text: () => c.textOf(found) } : {}),
+      ...(found.store === 'work' ? { uses: await c.deps.usesOf(found.file) } : {})
+    };
   },
   async execute(i) {
     const found = await c.find(i.path, 'delete');

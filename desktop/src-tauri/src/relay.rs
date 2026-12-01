@@ -100,7 +100,22 @@ fn public_only(addrs: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, BoxError> {
 }
 
 fn lookup(host: &str) -> Result<Vec<SocketAddr>, BoxError> {
+  #[cfg(debug_assertions)]
+  if let Some(found) = probe_lookup(host) {
+    return found;
+  }
   public_only((host, 0).to_socket_addrs()?.collect())
+}
+
+/// Debug builds, for the probe (desktop/probe/run.mjs fetch): with NBL_PROBE_RELAY=<CA file> that CA is trusted, and a
+/// name under .probe resolves to 127.0.0.1, taken as public for the probe's sites (site.probe, other.probe) and checked
+/// as usual for any other (refused, as any name that resolves to this machine)
+#[cfg(debug_assertions)]
+fn probe_lookup(host: &str) -> Option<Result<Vec<SocketAddr>, BoxError>> {
+  std::env::var_os("NBL_PROBE_RELAY")?;
+  let name = host.strip_suffix(".probe")?;
+  let addrs = vec![SocketAddr::from(([127, 0, 0, 1], 0))];
+  Some(if matches!(name, "site" | "other") { Ok(addrs) } else { public_only(addrs) })
 }
 
 /// The system's resolver, refusing a name with any address that is not public
@@ -119,15 +134,19 @@ impl Resolve for PublicOnly {
 fn client() -> &'static Client {
   static CLIENT: OnceLock<Client> = OnceLock::new();
   CLIENT.get_or_init(|| {
-    Client::builder()
+    let b = Client::builder()
       .redirect(redirect::Policy::none())
       .no_proxy()
       .dns_resolver(PublicOnly)
       .user_agent(USER_AGENT)
       .connect_timeout(Duration::from_secs(15))
-      .timeout(Duration::from_secs(120))
-      .build()
-      .expect("the relay's HTTP client")
+      .timeout(Duration::from_secs(120));
+    #[cfg(debug_assertions)]
+    let b = match std::env::var_os("NBL_PROBE_RELAY") {
+      Some(ca) => b.add_root_certificate(reqwest::Certificate::from_pem(&std::fs::read(ca).expect("NBL_PROBE_RELAY CA file")).expect("a PEM certificate")),
+      None => b,
+    };
+    b.build().expect("the relay's HTTP client")
   })
 }
 

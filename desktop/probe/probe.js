@@ -377,12 +377,15 @@
    * which prints the Origin it got
    */
   const PAGES = ['app', 'vault', 'fetch'];
-  const pingCalls = () =>
-    PAGES.flatMap((p) => [
+  const pingCalls = () => [
+    ...PAGES.flatMap((p) => [
       [`${p} GET +header`, pageUrl(p) + '__probe/ping', { headers: NATIVE }],
       [`${p} POST +header`, pageUrl(p) + '__probe/ping', { method: 'POST', headers: NATIVE, body: 'x' }],
       [`${p} GET without header`, pageUrl(p) + '__probe/ping', {}]
-    ]);
+    ]),
+    // The fetch page's relay, with no address: "Bad address" (400) once the check lets the request in
+    ['fetch relay +header', pageUrl('fetch') + '__relay', { headers: NATIVE }]
+  ];
   async function endpointTests() {
     const results = {};
     const calls = [...pingCalls(), ['collector GET', `${C}/origin-get-from-${role}`, {}], ['collector POST json', `${C}/origin-post-from-${role}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }]];
@@ -408,8 +411,102 @@
     setTimeout(exit, 5000);
   }
 
+  /**
+   * fetch, fetch-guards (run.mjs serves https://site.probe:<port>/, reached through the debug shell's relay): the fetch
+   * page as the app opens it, for one address; its frame answers its questions (fetchFrame) and this reports what it
+   * posts back: the file, or why it failed
+   */
+  const SITE = `https://site.probe:${ONLY}`;
+  const fetchOrigin = new URL(pageUrl('fetch')).origin;
+  function fetchThrough(url, mode = 'save', extra = {}) {
+    const f = document.createElement('iframe');
+    f.src = `${pageUrl('fetch')}#${new URLSearchParams({ url, mode, app: location.origin, lang: 'en', theme: 'light', ...extra })}`;
+    return new Promise((resolve) => {
+      const done = (v) => {
+        removeEventListener('message', on);
+        clearTimeout(timer);
+        f.remove();
+        resolve(v);
+      };
+      const on = (e) => {
+        if (e.source !== f.contentWindow) return;
+        const d = e.data;
+        if (d?.type === 'fetch-result') done({ name: d.name, mime: d.mime, url: d.url, via: d.via, bytes: d.data.byteLength, text: new TextDecoder().decode(d.data).slice(0, 50) });
+        else if (d?.type === 'fetch-failed') done({ failed: d.failure });
+        else if (d?.type === 'fetch-close') done({ closed: true });
+      };
+      const timer = setTimeout(() => done({ timedOut: true }), 30000);
+      addEventListener('message', on);
+      f.addEventListener('load', () => {
+        f.contentWindow.postMessage({ type: 'fetch-hello' }, fetchOrigin);
+      });
+      document.body.append(f);
+    });
+  }
+  const fetchStep = (name, url, mode, check) =>
+    step(name, async () => {
+      const got = await fetchThrough(url, mode);
+      if (!check(got)) throw new Error('got ' + JSON.stringify(got));
+      return got;
+    });
+
+  async function fetchScenario() {
+    await fetchStep('save a file through the fetch page and the shell relay', `${SITE}/hello.txt`, 'save', (g) => g.text === 'hello from site.probe:' + ONLY && g.via === 'direct');
+    await fetchStep('read a page through the fetch page and the shell relay', `${SITE}/page.html`, 'read', (g) => g.mime === 'text/html' && g.url === `${SITE}/page.html` && g.bytes > 400);
+    exit();
+  }
+
+  async function fetchGuards() {
+    await fetchStep('a redirect on the same site: followed without asking again', `${SITE}/hop`, 'save', (g) => g.url === `${SITE}/hello.txt`);
+    await fetchStep('a redirect to another site: asked about, then fetched from there', `${SITE}/away`, 'save', (g) => g.url === `https://other.probe:${ONLY}/hello.txt` && g.text.startsWith('hello from other.probe'));
+    await fetchStep('a redirect to http: refused', `${SITE}/insecure`, 'save', (g) => g.failed?.kind === 'bad-redirect');
+    await fetchStep('a name that resolves to 127.0.0.1: refused by the relay', `https://rebind.probe:${ONLY}/hello.txt`, 'save', (g) => g.failed?.kind === 'status' && g.failed.status === 400);
+    await fetchStep('127.0.0.1 itself: refused by the relay', `https://127.0.0.1:${ONLY}/hello.txt`, 'save', (g) => g.failed?.kind === 'status' && g.failed.status === 400);
+    await fetchStep('localhost: refused by the relay', `https://localhost:${ONLY}/hello.txt`, 'save', (g) => g.failed?.kind === 'status' && g.failed.status === 400);
+    // In the fetch page itself: no way to a site but the relay (fetchFrame reports it)
+    await fetchThrough(`${SITE}/hello.txt`, 'save', { probe: 'direct' });
+    exit();
+  }
+
+  /** The fetch page's frame in the fetch scenarios: answers each question as the user would (and reports it) */
+  async function fetchFrame() {
+    if (new URLSearchParams(location.hash.slice(1)).get('probe') === 'direct') {
+      const results = {};
+      const tryFetch = async (label, url, init) => {
+        try {
+          const r = await fetch(url, init);
+          results[label] = `${r.status} ${(await r.text()).slice(0, 40)}`;
+        } catch (e) {
+          results[label] = 'failed ' + e;
+        }
+      };
+      await tryFetch('the site, with the browser', `${SITE}/hello.txt`, {});
+      await tryFetch('the collector, with the browser', `${C}/from-the-fetch-page`, {});
+      await tryFetch('the relay without X-NBL-Native', `/__relay?url=${encodeURIComponent(SITE + '/hello.txt')}`, {});
+      await tryFetch('the relay, a name of this machine', `/__relay?url=${encodeURIComponent(`https://rebind.probe:${ONLY}/hello.txt`)}`, { headers: NATIVE });
+      await tryFetch('the relay, http', `/__relay?url=${encodeURIComponent(`http://site.probe:${ONLY}/hello.txt`)}`, { headers: NATIVE });
+      send({ kind: 'fetch-page-direct', results });
+      window.parent.postMessage({ type: 'fetch-close' }, '*');
+      return;
+    }
+    const answered = new WeakSet();
+    for (;;) {
+      await wait(200);
+      const go = document.querySelector('#root .btns .btn.primary');
+      if (!go || go.disabled || answered.has(go)) continue;
+      answered.add(go);
+      send({ kind: 'fetch-question', text: document.querySelector('#root .card')?.innerText.replace(/\s+/g, ' ').slice(0, 300) });
+      go.click();
+    }
+  }
+
   async function main() {
     if (document.readyState === 'loading') await new Promise((r) => addEventListener('DOMContentLoaded', r));
+    if (SCENARIO === 'fetch' || SCENARIO === 'fetch-guards') {
+      if (isTop) return SCENARIO === 'fetch' ? fetchScenario() : fetchGuards();
+      if (role === 'fetch') return fetchFrame();
+      return;
+    }
     if (SCENARIO === 'storage') {
       if (role === 'sandbox') return;
       if (!isTop && !params.has('probe-storage')) return;

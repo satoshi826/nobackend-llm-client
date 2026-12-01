@@ -62,17 +62,32 @@ export class Probe {
     );
   }
 
-  /** Do something in the page (through Playwright); the step ends when `ready` is true */
-  action(act: () => Promise<unknown>, ready: string): Promise<Metrics> {
-    return this.measure(
+  /**
+   * Do something in the page (through Playwright); the step ends when `ready` is true. `first`: also the time until
+   * this holds (checked every frame), as `first` (the first rows of a list shown, say, before all of them)
+   */
+  async action(act: () => Promise<unknown>, ready: string, first?: string): Promise<Metrics> {
+    const m = await this.measure(
       async () => {
-        const start = await this.page.evaluate(() => performance.now());
+        const start = await this.page.evaluate((cond) => {
+          const w = window as unknown as { __perfFirst?: number };
+          const start = performance.now();
+          delete w.__perfFirst;
+          if (cond) {
+            const holds = new Function(`return (${cond})`) as () => boolean;
+            const check = () => (holds() ? (w.__perfFirst = performance.now() - start) : requestAnimationFrame(check));
+            requestAnimationFrame(check);
+          }
+          return start;
+        }, first ?? '');
         await act();
         return start;
       },
       ready,
       false
     );
+    if (first) m.first = await this.page.evaluate(() => (window as unknown as { __perfFirst?: number }).__perfFirst ?? NaN);
+    return m;
   }
 
   /** The JS heap after a garbage collection, in MB */

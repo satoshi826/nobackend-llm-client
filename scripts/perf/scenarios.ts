@@ -193,6 +193,7 @@ export const SCENARIOS: Scenario[] = [
       return out;
     }
   },
+  ...[500, 2000, 10_000].flatMap((n) => [openScenario(n, false), openScenario(n, true)]),
   searchScenario('search', true),
   searchScenario('searchPlain', false),
   {
@@ -383,6 +384,50 @@ export const SCENARIOS: Scenario[] = [
     }
   }
 ];
+
+/**
+ * Opening a conversation of `n` messages of every kind (src/perf/index.ts longMixed) from the sidebar, with a
+ * passphrase or without; then its next older page, and away to a short one and back
+ */
+function openScenario(n: number, passphrase: boolean): Scenario {
+  const last = shown(`perf-long-${n - 1}`);
+  const long = `[data-message-id^="perf-long-"]`;
+  return {
+    name: `open${n}${passphrase ? 'Pass' : ''}`,
+    label: `Opening a conversation of ${n.toLocaleString('en')} messages ${passphrase ? 'with' : 'without'} a passphrase`,
+    async run(probe, base, cpu) {
+      // The provider set up first (the chat shows it from the next start), then the data in one page: the data key
+      // lives only in the page, as after unlocking
+      await prepare(probe, base, 1, {});
+      await probe.page.goto(`${base}/`);
+      await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
+      await probe.page.evaluate(async (o) => {
+        const { __perf } = window as unknown as Tools;
+        if (o.passphrase) await __perf.encrypt();
+        await __perf.seed({ conversations: 3, longMessages: o.n, longMixed: true });
+      }, { n, passphrase });
+      const toShort = () => probe.page.getByRole('button', { name: 'Conversation 0', exact: true }).first().click();
+      const toLong = () => probe.page.getByRole('button', { name: 'Long conversation', exact: true }).first().click();
+      await toShort();
+      await probe.page.waitForFunction(shown('perf-c0-a'), undefined, { timeout: 60_000 });
+      await probe.throttle(cpu);
+      const out: Record<string, Metrics> = {};
+      // first: its first messages on screen; time: down to its last one
+      out.open = await probe.action(toLong, last, `!!document.querySelector('${long}')`);
+      out.open.heap = await probe.heap();
+      // Scrolled to the top: the page of messages above the ones shown
+      const count = `document.querySelectorAll('${long}').length`;
+      const before = await probe.page.evaluate(count);
+      out.older = await probe.action(
+        () => probe.page.evaluate(() => (document.querySelector('.chat-scroll')!.scrollTop = 0)),
+        `${count} > ${before}`
+      );
+      out.toShort = await probe.action(toShort, shown('perf-c0-a'));
+      out.back = await probe.action(toLong, last, `!!document.querySelector('${long}')`);
+      return out;
+    }
+  };
+}
 
 /** The full-text search of the sidebar over 5000 conversations (10,000 messages), with a passphrase or without */
 function searchScenario(name: string, passphrase: boolean): Scenario {

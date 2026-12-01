@@ -5,7 +5,7 @@ import { createFile, newFile, storeBytes } from '../lib/db/files';
 import { withTakenPaths } from '../lib/db/catalog';
 import { moveFolder as moveStoredFolder } from '../lib/db/paths';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
-import { currentId, currentPath, showMessage, touchConversation } from '../state/conversations';
+import { currentId, currentPath, loadConversations, showMessage, touchConversation } from '../state/conversations';
 import { beginRun, endRun } from '../state/runs';
 import { saveSettings } from '../state/settings';
 import { openModelPicker, openSettings } from '../state/ui';
@@ -20,6 +20,11 @@ export interface SeedSpec {
   conversations?: number;
   /** Messages in the long conversation (questions and answers with Markdown, code and tables) */
   longMessages?: number;
+  /**
+   * The long conversation as real ones are: questions and answers of varied sizes, answers that ran tools or thought
+   * first, and a few branches (answers written again, questions edited). Its last message is still the newest one shown
+   */
+  longMixed?: boolean;
   /** Files, spread over `folders` folders */
   files?: number;
   folders?: number;
@@ -90,6 +95,68 @@ const model = (i: number): Omit<ModelInfo, 'source'> & { source: 'fetched' } => 
   source: 'fetched'
 });
 
+const sentence = (n: number, k: number) => `Sentence ${k} about part ${n} says a little more, as an answer of a usual length does.`;
+
+/** A question: mostly short, sometimes a paragraph, now and then a pasted text */
+function question(n: number): string {
+  if (n % 20 === 7) return `Look at this text, part ${n}:\n\n` + Array.from({ length: 30 }, (_, k) => `Pasted line ${k}: some words copied from a document or a log.`).join('\n');
+  if (n % 6 === 1) return `About part ${n}: ` + Array.from({ length: 5 }, (_, k) => sentence(n, k)).join(' ') + ' What should I do next?';
+  return `Question ${n}: how does part ${n} work?`;
+}
+
+/** An answer's parts: a short reply, a usual Markdown answer, a long one with more code, or one that thought and ran tools first */
+function answerParts(n: number): Part[] {
+  const text = (t: string): Part => ({ type: 'text', text: t, state: 'done' });
+  switch (n % 10) {
+    case 0:
+    case 3:
+    case 6:
+      return [text(Array.from({ length: 3 }, (_, k) => sentence(n, k)).join(' '))];
+    case 1:
+    case 4:
+    case 8:
+      return [text(answer(n))];
+    case 7:
+      return [text(answer(n) + '\n\n```py\n' + Array.from({ length: 40 }, (_, i) => `result_${i} = transform(data[${i}], step=${n})  # line ${i}`).join('\n') + '\n```\n\n' + Array.from({ length: 6 }, (_, k) => sentence(n, k)).join(' '))];
+    default: {
+      const tools = Array.from({ length: 1 + (n % 3) }, (_, i): Part => {
+        const input = { path: `/user/work/notes-${n}-${i}.md` };
+        const output = Array.from({ length: 20 }, (_, k) => `Line ${k} of notes ${n}-${i}: what the file says.`).join('\n');
+        return { type: 'tool', toolCallId: `perf-long-tool-${n}-${i}`, name: 'read_file', argsText: JSON.stringify(input), input, state: 'output-available', modelOutput: output, startedAt: 1, endedAt: 2 };
+      });
+      return [{ type: 'reasoning', text: Array.from({ length: 4 }, (_, k) => sentence(n, k)).join(' '), state: 'done' }, { type: 'step-start' }, ...tools, { type: 'step-start' }, text(answer(n))];
+    }
+  }
+}
+
+/**
+ * The messages of a mixed long conversation (SeedSpec.longMixed), oldest first: `n` in all (an even number), the last
+ * one the leaf. Every 40th answer was written again twice (three versions), every 100th question was edited (the
+ * first version keeps its answer)
+ */
+function mixedConversation(n: number, now: number): MessageRecord[] {
+  const out: MessageRecord[] = [];
+  const add = (parentId: string | null, role: 'user' | 'assistant', turn: number): MessageRecord => {
+    const i = out.length;
+    const m = {
+      ...message(`${LONG_CONVERSATION}-${i}`, LONG_CONVERSATION, parentId, role, '', now - (n - i) * 60_000),
+      parts: role === 'user' ? [{ type: 'text', text: question(turn), state: 'done' }] : answerParts(turn),
+      ...(role === 'assistant' ? { meta: { providerId: PERF_PROVIDER, model: 'mock-private-fast', usage: { inputTokens: 2000 + turn * 40, outputTokens: 300 + (turn % 700) }, costUsd: 0.001 } } : {})
+    } as MessageRecord;
+    out.push(m);
+    return m;
+  };
+  let parent: string | null = null;
+  for (let turn = 0; out.length < n; turn++) {
+    const left = n - out.length;
+    if (turn % 100 === 50 && left >= 4) add(add(parent, 'user', turn).id, 'assistant', turn);
+    const q = add(parent, 'user', turn);
+    if (turn % 40 === 20 && left >= 4) for (let v = 0; v < 2; v++) add(q.id, 'assistant', turn + v + 1);
+    parent = add(q.id, 'assistant', turn).id;
+  }
+  return out;
+}
+
 /** Generate data for measurements (in perf mode's own database). Reload afterwards so the app starts from it */
 async function seed(spec: SeedSpec) {
   const now = Date.now();
@@ -113,7 +180,12 @@ async function seed(spec: SeedSpec) {
     await db().conversations.bulkPut(convRows);
   });
   const n = spec.longMessages ?? 0;
-  if (n) {
+  if (n && spec.longMixed) {
+    const rows = mixedConversation(n, now);
+    const sealed = key ? await Promise.all(rows.map((m) => seal('messages', m))) : rows;
+    await db().messages.bulkPut(sealed);
+    await repo.putConversation(conversation(LONG_CONVERSATION, 'Long conversation', now, rows[rows.length - 1].id));
+  } else if (n) {
     let parent: string | null = null;
     for (let i = 0; i < n; i++) {
       const id = `${LONG_CONVERSATION}-${i}`;
@@ -172,6 +244,8 @@ async function seed(spec: SeedSpec) {
     const [ext, mime] = others[i % others.length];
     await storeBytes({ id: `perf-o${i}`, mime, origin: { kind: 'upload' }, name: `other-${i}.${ext}` }, new Blob([`bytes of file ${i}`], { type: mime }), false);
   }
+  // The sidebar lists what was seeded without a reload (a data key set by encrypt() lives only in this page)
+  await loadConversations();
 }
 
 /**

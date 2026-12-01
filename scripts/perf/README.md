@@ -19,6 +19,7 @@ Each scenario fills an empty database (not measured), then measures its steps. F
 | Value | Meaning |
 | --- | --- |
 | `time` | From the start of the step until the screen is ready |
+| `first` | In some steps: from the start until the first part of the result shows (the first messages of a list, before its last one) |
 | `tbt` | Long tasks beyond 50 ms, summed: time the page could not answer input |
 | `script` / `layout` / `style` | CPU time by kind (Chrome's Performance metrics) |
 | `renders` / `mounts` / `unmounts` / `commits` | Preact's work: component renders, components made and removed, changes applied |

@@ -1,0 +1,144 @@
+import { describe, expect, it } from 'vitest';
+import { COMMANDS, FsError, makeShell, MemoryFs, type ShellFs } from '.';
+
+const shell = makeShell({ commands: COMMANDS, missing: (name) => (name === 'python3' ? 'not in this shell; use run_javascript' : undefined), limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 } });
+
+async function sh(line: string, files: Record<string, string> = {}, o: { tty?: boolean; fs?: ShellFs } = {}) {
+  const fs = o.fs ?? new MemoryFs(Object.fromEntries(Object.entries(files).map(([k, v]) => [`/w/${k}`, v])));
+  if (!(await fs.stat('/w'))) await fs.mkdir('/w');
+  const r = await shell.run(line, { fs, cwd: '/w', env: { HOME: '/w', USER: 'user', PATH: '/bin' }, tty: o.tty, signal: new AbortController().signal });
+  const dec = new TextDecoder();
+  return { out: dec.decode(r.stdout), err: dec.decode(r.stderr), code: r.code, cut: r.cut, fs };
+}
+
+describe('the shell', () => {
+  it('runs the lines models wrote in the experiment', async () => {
+    const files = { 'data/sales.csv': 'date,region,amount\n2026-11-02,north,1200\n2026-11-09,south,850\n2026-11-16,north,430\n2026-11-23,east,990\n' };
+    expect((await sh('tail -n +2 data/sales.csv | cut -d, -f2 | sort | uniq -c', files)).out).toBe('      1 east\n      2 north\n      1 south\n');
+    expect((await sh('tail -n +2 data/sales.csv | sort -t, -k3,3nr | head -n 1', files)).out).toBe('2026-11-02,north,1200\n');
+    expect((await sh('head -5 data/sales.csv; echo; wc -l data/sales.csv', files)).out).toMatch(/\n\n5 data\/sales.csv\n$/);
+  });
+
+  it('renames with a loop and parameter expansion', async () => {
+    const r = await sh('for f in *" Weekly.md"; do d="${f%% Weekly.md}"; mv "$f" "${d}-weekly.md"; done && ls', { '2026-11-02 Weekly.md': 'a', '2026-11-09 Weekly.md': 'b', 'README.md': 'r' });
+    expect(r.out).toBe('2026-11-02-weekly.md\n2026-11-09-weekly.md\nREADME.md\n');
+    expect(r.code).toBe(0);
+  });
+
+  it('says what a missing command is, and which finds only what is there', async () => {
+    const r = await sh('python3 x.py; which python3 grep cd; echo $?; command -v cd; type ls');
+    expect(r.err).toBe('bash: line 1: python3: not in this shell; use run_javascript\n');
+    expect(r.out).toBe('/bin/grep\n1\ncd\nls is /bin/ls\n');
+    expect((await sh('curl x')).err).toBe('bash: line 1: curl: command not found\n');
+    expect((await sh('curl x')).code).toBe(127);
+  });
+
+  it('stops at what it does not take, before running anything', async () => {
+    for (const line of ['sleep 1 &', 'f() { echo; }', 'a=(1 2)', 'cat <(ls)', 'eval ls', 'echo ${!x}']) {
+      const r = await sh(`touch made; ${line}`);
+      expect(r.code, line).toBe(2);
+      expect(r.err, line).toMatch(/not supported in this shell/);
+      if (!line.startsWith('eval')) expect(await r.fs.stat('/w/made'), line).toBeNull();
+    }
+  });
+
+  it('writes redirections, pipes and here-documents', async () => {
+    const r = await sh("cat > notes.md <<'EOF'\n# $HOME\nline\nEOF\nwc -l < notes.md; echo more >> notes.md; cat notes.md 2>&1 | tail -1; mkdir -p a/b && echo x > a/b/c.txt && cat a/b/c.txt");
+    expect(r.out).toBe('2\nmore\nx\n');
+    expect(r.err).toBe('');
+  });
+
+  it('keeps set -e, pipefail and exit statuses as bash does', async () => {
+    expect((await sh('set -e; false; echo no')).out).toBe('');
+    expect((await sh('set -e; false || echo yes; echo after')).out).toBe('yes\nafter\n');
+    expect((await sh('set -o pipefail; false | true; echo $?')).out).toBe('1\n');
+    expect((await sh('exit 3')).code).toBe(3);
+    expect((await sh('! true; echo $?')).out).toBe('1\n');
+  });
+
+  it('cuts long output and says so', async () => {
+    const r = await sh('seq 1 100000');
+    expect(r.out.length).toBe(8000);
+    expect(r.cut).toBe(true);
+    expect((await sh('seq 1 1000000 | head -n 2')).out).toBe('1\n2\n');
+    expect((await sh('while true; do echo x; done | head -n 1; echo $?')).out).toBe('x\n0\n');
+  });
+
+  it('can be aborted in an endless loop', async () => {
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(new Error('time')), 50);
+    await expect(shell.run('while true; do :; done', { fs: new MemoryFs(), cwd: '/', signal: ctl.signal })).rejects.toThrow('time');
+  });
+
+  it('shows the owner and its note on ls -l, stat, and on a terminal a footnote', async () => {
+    const fs = new MemoryFs({ '/w/a.txt': 'hello' });
+    const base = fs.stat.bind(fs);
+    const readdir = fs.readdir.bind(fs);
+    const note = (s: Awaited<ReturnType<typeof base>>, path: string) => (s && path.endsWith('a.txt') ? { ...s, owner: 'chat', mode: 0o444, note: 'mv it into the working folder to use it there' } : s);
+    fs.stat = async (p) => note(await base(p), p);
+    fs.readdir = async (p) => (await readdir(p)).map((e) => ({ ...e, stat: note(e.stat, e.name)! }));
+    const r = await sh('ls -l', {}, { fs, tty: true });
+    expect(r.out).toMatch(/^-r--r--r-- chat 5 \d{4}-\d\d-\d\d \d\d:\d\d a\.txt\n# chat: mv it into the working folder to use it there\n$/);
+    expect((await sh('ls -l | cat', {}, { fs, tty: true })).out).not.toMatch(/#/);
+    expect((await sh('stat a.txt', {}, { fs })).out).toMatch(/Relation: chat \(mv it into the working folder to use it there\)/);
+  });
+
+  it('answers help and --help for what is there', async () => {
+    const r = await sh('help');
+    expect(r.out).toMatch(/^ {2}grep {7}print lines that match/m);
+    expect(r.out).not.toMatch(/awk|python/);
+    expect((await sh('sort --help')).out).toMatch(/^Usage: sort .*\nsort lines \(C locale/);
+    expect((await sh('sort -z')).err).toBe("sort: invalid option -- 'z'\nTry 'sort --help' for more information.\n");
+  });
+
+  it('prints what has no bash to compare with: ls -l, tree, stat, file, du', async () => {
+    const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAEUlEQVR4nGNgYGD4z8DAwMAAAA0AAWvzK0cAAAAASUVORK5CYII='), (c) => c.charCodeAt(0));
+    const fs = new MemoryFs({ '/w/a.txt': 'x'.repeat(2048), '/w/img/p.png': png, '/w/img/.h': '' });
+    const run = (line: string) => sh(line, {}, { fs });
+    expect((await run('ls -lh')).out).toMatch(/^-rw-r--r-- user 2\.0K \S+ \S+ a\.txt\ndrwxr-xr-x user    - \S+ \S+ img\n$/);
+    expect((await run('tree')).out).toBe('.\n├── a.txt\n└── img\n    └── p.png\n\n1 directory, 2 files\n');
+    expect((await run('stat -c "%n %s %F" a.txt img')).out).toBe('a.txt 2048 regular file\nimg 0 directory\n');
+    expect((await run('file a.txt img/p.png img img/.h')).out).toBe('a.txt: ASCII text, with no line terminators\nimg/p.png: PNG image data, 2 x 3\nimg: directory\nimg/.h: empty\n'.replace(', with no line terminators', ''));
+    // Sizes in 1K blocks, each file rounded up
+    expect((await run('du -sh img; du -a | tail -1')).out).toBe('1.0K\timg\n3\t.\n');
+  });
+
+  it('keeps bytes as they are through cat, cp and redirections', async () => {
+    const bin = Uint8Array.from([0, 255, 10, 200, 1]);
+    const fs = new MemoryFs({ '/w/b.bin': bin });
+    await sh('cat b.bin > c.bin; cp b.bin d.bin; cat < b.bin | tee e.bin > /dev/null', {}, { fs });
+    for (const f of ['c', 'd', 'e']) expect(await fs.read(`/w/${f}.bin`)).toEqual(bin);
+    expect((await sh('grep . b.bin', {}, { fs })).err).toBe('grep: b.bin: binary file matches\n');
+    expect((await sh('grep -c . b.bin', {}, { fs })).out).toBe('2\n');
+  });
+
+  it('prints the errors a filesystem gives as coreutils do, and the words of one it does not know', async () => {
+    const fs = new MemoryFs({ '/w/a.txt': 'a' });
+    fs.remove = async () => {
+      throw new FsError('EROFS');
+    };
+    fs.read = async () => {
+      throw new FsError('E2BIG', 'too much to read at once: name fewer files');
+    };
+    const r = await sh('rm a.txt; cat a.txt', {}, { fs });
+    expect(r.err).toBe("rm: cannot remove 'a.txt': Read-only file system\ncat: a.txt: too much to read at once: name fewer files\n");
+    expect(r.code).toBe(1);
+  });
+
+  it('finds what changed after a file, and reads a file whole with $(< file)', async () => {
+    const fs = new MemoryFs({ '/w/old.txt': 'o', '/w/mark': '', '/w/new.txt': 'n\nm\n' });
+    expect((await sh('find . -newer mark', {}, { fs })).out).toBe('./new.txt\n');
+    expect((await sh('x=$(< new.txt); echo "$x"', {}, { fs })).out).toBe('n\nm\n');
+  });
+
+  it('lays names out in columns on a terminal only', async () => {
+    const files = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`file-${String(i).padStart(2, '0')}.md`, '']));
+    expect((await sh('ls', files, { tty: true })).out.split('\n')[0]).toBe('file-00.md  file-02.md  file-04.md  file-06.md  file-08.md  file-10.md');
+    expect((await sh('ls', files)).out.split('\n')).toHaveLength(13);
+  });
+
+  it('refuses the rest of what bash has and it does not', async () => {
+    for (const line of ['exec ls', 'source x.sh', 'time ls', 'echo > |x', 'echo ${a[0]}', 'echo $!', 'select x in a; do :; done', 'ls >| f', 'echo hi 3>f', 'set -x'])
+      expect((await sh(line)).err, line).toMatch(/not supported in this shell|syntax error/);
+  });
+});

@@ -1,7 +1,7 @@
 // Checks the dependency rules of docs/principles.md §5 (no tooling needed):
 //   lib → state → components → features, one way only; features use each other only through index.ts;
 //   only src/main.tsx loads features; the key vault and the fetch page do not depend on the app, and run only the
-//   code from outside their folder that is listed in PAGE_CODE.
+//   code from outside their folder that is listed in PAGE_CODE; the shell (src/lib/shell) imports nothing outside itself.
 // Tests are exempt (they may wire features together). Exit code 1 when a rule is broken.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -57,6 +57,9 @@ for (const file of files) {
   const from = rel(file);
   for (const { spec } of importsOf(file)) {
     const target = resolveImport(file, spec);
+    // The shell knows files only through its ShellFs and nothing of models or the app: no package, no other module
+    if (from.startsWith('src/lib/shell/') && !(target && rel(target).startsWith('src/lib/shell/')))
+      problems.push(`shell-is-alone: ${from} → ${target ? rel(target) : spec} (src/lib/shell imports nothing outside itself)`);
     if (!target) continue;
     edges++;
     const to = rel(target);

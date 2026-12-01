@@ -1,0 +1,1274 @@
+// The interpreter: runs a parsed line on a ShellFs, one new shell per run (nothing kept between runs).
+import { arith, ArithError, type ArithVars } from './arith';
+import { errno, fileTest, intTest, resolvePath, strerror } from './args';
+import { BrokenPipe, Collector, empty, fromBytes, Pipe, readLine, text, TooBig } from './io';
+import { parse, ParseError, type Cond, type Node, type Part, type Redir, type Word } from './parse';
+import { hasGlob, patternRe, patternSource, quotePattern, regexSource } from './pattern';
+import type { Command, CommandContext, RunOptions, Shell, ShellLimits, ShellResult, Sink, Source } from './types';
+
+export interface ShellConfig {
+  commands: Command[];
+  /** What "command not found" says of a name, in place of those words (the next step), or undefined */
+  missing(name: string): string | undefined;
+  limits: ShellLimits;
+}
+
+interface Io {
+  stdin: Source;
+  stdout: Sink;
+  stderr: Sink;
+  tty: boolean;
+}
+
+interface Var {
+  value: string;
+  exported: boolean;
+}
+
+/** One shell's state; a subshell ((…), a pipeline's stage, $(…)) gets a copy */
+interface State {
+  vars: Map<string, Var>;
+  /** $0, and $1 … */
+  name: string;
+  args: string[];
+  cwd: string;
+  errexit: boolean;
+  nounset: boolean;
+  pipefail: boolean;
+  /** The status of the last command ($?) */
+  status: number;
+  /** The status of the last command substitution (a line of assignments only gives it) */
+  subst: number;
+  /** Inside a condition (if, while, &&, ||, !): set -e does not stop there */
+  cond: number;
+  /** Inside a loop: break and continue mean something */
+  loops: number;
+  line: number;
+}
+
+const copy = (s: State): State => ({ ...s, vars: new Map([...s.vars].map(([k, v]) => [k, { ...v }])), args: [...s.args] });
+
+/** break, continue and exit, through the commands they leave */
+class Jump {
+  constructor(
+    readonly kind: 'break' | 'continue' | 'exit',
+    readonly n: number
+  ) {}
+}
+
+/** An error that stops the shell (a bad substitution, an unbound variable): already printed */
+class Fatal {
+  constructor(readonly code: number) {}
+}
+
+/** A piece of an expanded word: `q` quoted (no glob), `x` the result of an unquoted expansion (split); `brk` ends a field ("$@") */
+interface Seg {
+  s: string;
+  q: boolean;
+  x: boolean;
+  brk?: boolean;
+}
+
+/** The shell's own commands: they read or change its state */
+const BUILTINS = ['cd', 'export', 'unset', 'set', 'read', 'exit', 'break', 'continue', 'shift', 'let', 'local', 'return', ':', 'type', 'which', 'command', 'help', 'env', 'sh', 'bash'] as const;
+/** Commands bash has built in (type says so) */
+const BASH_BUILTINS = new Set(['echo', 'printf', 'test', '[', 'true', 'false', 'pwd', 'cd', 'export', 'unset', 'set', 'read', 'exit', 'break', 'continue', 'shift', 'let', 'local', 'return', ':', 'type', 'command', 'help']);
+/** Builtins here that are programs of their own in bash's world (which finds them) */
+const EXTERNAL = new Set(['which', 'env', 'sh', 'bash']);
+const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'case', 'esac', 'for', 'while', 'until', 'do', 'done', 'in', '!', '{', '}', '[[', ']]']);
+/** Builtins bash has and this shell does not */
+const UNSUPPORTED = new Set(['eval', 'exec', 'source', '.', 'trap', 'alias', 'unalias', 'declare', 'typeset', 'readonly', 'shopt', 'getopts', 'wait', 'jobs', 'bg', 'fg', 'disown', 'ulimit', 'umask', 'history', 'fc', 'complete', 'compgen', 'mapfile', 'readarray', 'pushd', 'popd', 'dirs', 'hash', 'enable', 'builtin', 'caller', 'suspend', 'logout', 'times', 'bind']);
+const BUILTIN_HELP: Record<string, string> = {
+  cd: 'cd [DIR] - change the working folder (- for the previous one)',
+  export: 'export [NAME[=VALUE]]... - set variables for the commands run',
+  unset: 'unset NAME... - remove variables',
+  set: 'set [-eu] [-o pipefail] - stop at the first failure (-e), on an unset variable (-u)',
+  read: 'read [-r] [-d DELIM] [NAME]... - read a line of input into variables',
+  exit: 'exit [N] - leave the shell with status N',
+  break: 'break [N] - leave a loop',
+  continue: 'continue [N] - go on with the next turn of a loop',
+  shift: 'shift [N] - drop the first arguments',
+  let: 'let EXPR... - evaluate arithmetic',
+  local: 'local - (functions are not supported)',
+  return: 'return - (functions are not supported)',
+  ':': ': - do nothing, successfully',
+  type: 'type NAME... - say what a name is',
+  which: 'which NAME... - say where a command is',
+  command: 'command [-v] NAME [ARG]... - run a command, or say whether there is one',
+  help: 'help [NAME] - list the commands, or say what one does',
+  env: 'env [NAME=VALUE]... [COMMAND [ARG]...] - print the environment, or run a command with more of it',
+  sh: 'sh -c SCRIPT [NAME [ARG]...] - run a line in a new shell',
+  bash: 'bash -c SCRIPT [NAME [ARG]...] - run a line in a new shell'
+};
+/** Commands that take --help as text */
+const NO_HELP = new Set(['echo', 'printf', 'test', '[', 'true', 'false']);
+const DEFAULT_IFS = ' \t\n';
+const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+export function makeShell(config: ShellConfig): Shell {
+  const table = new Map(config.commands.map((c) => [c.name, c]));
+  return { run: (line, o) => new Run(config, table, o).main(line) };
+}
+
+class Run {
+  private out: Collector;
+  private err: Collector;
+  private steps = 0;
+  constructor(
+    private config: ShellConfig,
+    private table: Map<string, Command>,
+    private o: RunOptions
+  ) {
+    this.out = new Collector(config.limits.stdout, 'head');
+    this.err = new Collector(config.limits.stderr, 'tail');
+  }
+
+  async main(line: string): Promise<ShellResult> {
+    const vars = new Map<string, Var>();
+    for (const [k, v] of Object.entries(this.o.env ?? {})) vars.set(k, { value: v, exported: true });
+    vars.set('PWD', { value: this.o.cwd, exported: true });
+    const st: State = { vars, name: 'bash', args: [], cwd: this.o.cwd, errexit: false, nounset: false, pipefail: false, status: 0, subst: 0, cond: 0, loops: 0, line: 1 };
+    const code = await this.script(line, st, { stdin: empty(), stdout: this.out, stderr: this.err, tty: !!this.o.tty });
+    return { code, stdout: this.out.bytes(), stderr: this.err.bytes(), cut: this.out.cut || this.err.cut };
+  }
+
+  /** Runs a line in `st` (a new shell's): its status */
+  private async script(line: string, st: State, io: Io, name = 'bash'): Promise<number> {
+    let node: Node;
+    try {
+      node = parse(line);
+    } catch (e) {
+      if (!(e instanceof ParseError)) throw e;
+      if (e.unsupported) await io.stderr.write(`${name}: line ${e.line}: ${e.message}\n`);
+      else {
+        // bash quotes the line of a misplaced token
+        const quoted = e.message.startsWith('syntax error near') ? `${name}: -c: line ${e.line}: \`${line.split('\n')[e.line - 1] ?? ''}'\n` : '';
+        await io.stderr.write(`${name}: -c: line ${e.line}: ${e.message}\n${quoted}`);
+      }
+      return 2;
+    }
+    try {
+      return await this.exec(node, st, io);
+    } catch (e) {
+      if (e instanceof Jump && e.kind === 'exit') return e.n;
+      if (e instanceof Jump) return st.status;
+      if (e instanceof Fatal) return e.code;
+      throw e;
+    }
+  }
+
+  /** Stops when the caller aborts; lets timers run now and then, so an endless loop can be aborted */
+  private async tick() {
+    if (this.o.signal.aborted) throw this.o.signal.reason ?? new Error('aborted');
+    if (++this.steps % 500 === 0) await new Promise((r) => setTimeout(r, 0));
+  }
+
+  private async say(io: Io, st: State, message: string) {
+    await io.stderr.write(`bash: line ${st.line}: ${message}\n`);
+  }
+
+  // ---- Commands ----
+
+  private async exec(n: Node, st: State, io: Io): Promise<number> {
+    await this.tick();
+    switch (n.t) {
+      case 'list': {
+        let s = 0;
+        for (const item of n.items) s = await this.stmt(item, st, io);
+        return s;
+      }
+      case 'simple':
+        return (st.status = await this.simple(n, st, io));
+      case 'andor': {
+        // Only the last command of && and || stops set -e: the others are conditions
+        let ranLast = false;
+        st.cond++;
+        let s: number;
+        try {
+          s = await this.exec(n.first, st, io);
+        } finally {
+          st.cond--;
+        }
+        for (let i = 0; i < n.rest.length; i++) {
+          const { op, node } = n.rest[i];
+          if ((op === '&&') !== (s === 0)) continue;
+          const last = i === n.rest.length - 1;
+          if (!last) st.cond++;
+          try {
+            s = await this.exec(node, st, io);
+          } finally {
+            if (!last) st.cond--;
+          }
+          ranLast = last;
+        }
+        st.status = s;
+        if (ranLast && s !== 0 && st.errexit && !st.cond) throw new Jump('exit', s);
+        return s;
+      }
+      case 'pipeline':
+        return (st.status = await this.pipeline(n, st, io));
+      case 'group':
+        return this.redirected(n.redirs, st, io, async (rio) => {
+          if (!n.subshell) return this.stmt(n.body, st, rio);
+          const sub = copy(st);
+          try {
+            return await this.stmt(n.body, sub, rio);
+          } catch (e) {
+            if (e instanceof Jump && e.kind === 'exit') return e.n;
+            if (e instanceof Fatal) return e.code;
+            throw e;
+          }
+        });
+      case 'if':
+        return this.redirected(n.redirs, st, io, async (rio) => {
+          for (const c of n.clauses) if ((await this.condition(c.cond, st, rio)) === 0) return this.stmt(c.body, st, rio);
+          return n.else ? this.stmt(n.else, st, rio) : 0;
+        });
+      case 'loop':
+        return this.redirected(n.redirs, st, io, async (rio) => {
+          let s = 0;
+          for (;;) {
+            await this.tick();
+            if (((await this.condition(n.cond, st, rio)) === 0) === n.until) break;
+            const r = await this.loopBody(n.body, st, rio);
+            if (r === 'break') break;
+            if (typeof r === 'number') s = r;
+          }
+          return s;
+        });
+      case 'for':
+        return this.redirected(n.redirs, st, io, async (rio) => {
+          st.line = n.line;
+          const items = n.words ? await this.words(n.words, st, rio) : st.args;
+          let s = 0;
+          for (const item of items) {
+            this.setVar(st, n.name, item);
+            const r = await this.loopBody(n.body, st, rio);
+            if (r === 'break') break;
+            if (typeof r === 'number') s = r;
+          }
+          return s;
+        });
+      case 'cfor':
+        return this.redirected(n.redirs, st, io, async (rio) => {
+          st.line = n.line;
+          await this.arith(n.init, st, rio);
+          let s = 0;
+          for (;;) {
+            await this.tick();
+            if (n.cond.length && !(await this.arith(n.cond, st, rio))) break;
+            const r = await this.loopBody(n.body, st, rio);
+            if (r === 'break') break;
+            if (typeof r === 'number') s = r;
+            await this.arith(n.step, st, rio);
+          }
+          return s;
+        });
+      case 'case':
+        return this.redirected(n.redirs, st, io, async (rio) => {
+          const w = await this.string(n.word, st, rio);
+          for (const item of n.items)
+            for (const p of item.patterns)
+              if (patternRe(await this.pattern(p, st, rio)).test(w)) return item.body ? this.stmt(item.body, st, rio) : 0;
+          return 0;
+        });
+      case 'arith':
+        return this.redirected(n.redirs, st, io, async (rio) => {
+          st.line = n.line;
+          return (await this.arith(n.expr, st, rio)) ? 0 : 1;
+        });
+      case 'cond':
+        return this.redirected(n.redirs, st, io, async (rio) => {
+          st.line = n.line;
+          return (await this.cond(n.expr, st, rio)) ? 0 : 1;
+        });
+    }
+  }
+
+  /** A command of a list or a body: set -e stops after it fails, outside conditions */
+  private async stmt(n: Node, st: State, io: Io): Promise<number> {
+    const s = await this.exec(n, st, io);
+    st.status = s;
+    if (s !== 0 && st.errexit && !st.cond && !(n.t === 'pipeline' && n.bang) && n.t !== 'andor') throw new Jump('exit', s);
+    return s;
+  }
+
+  private async condition(n: Node, st: State, io: Io): Promise<number> {
+    st.cond++;
+    try {
+      return await this.exec(n, st, io);
+    } finally {
+      st.cond--;
+    }
+  }
+
+  /** A loop's body: 'break', 'continue' or its status */
+  private async loopBody(body: Node, st: State, io: Io): Promise<number | 'break' | 'continue'> {
+    st.loops++;
+    try {
+      return await this.stmt(body, st, io);
+    } catch (e) {
+      if (!(e instanceof Jump) || e.kind === 'exit') throw e;
+      if (e.n > 1) throw new Jump(e.kind, e.n - 1);
+      return e.kind;
+    } finally {
+      st.loops--;
+    }
+  }
+
+  private async pipeline(n: Node & { t: 'pipeline' }, st: State, io: Io): Promise<number> {
+    if (n.cmds.length === 1) {
+      const s = await this.condition(n.cmds[0], st, io);
+      return n.bang ? Number(!s) : s;
+    }
+    const pipes = n.cmds.slice(1).map(() => new Pipe());
+    const statuses = await Promise.all(
+      n.cmds.map(async (cmd, i) => {
+        const sub = copy(st);
+        const into = pipes[i];
+        const from = pipes[i - 1];
+        const sio: Io = { stdin: from ? from.input : io.stdin, stdout: into ?? io.stdout, stderr: io.stderr, tty: !into && io.tty };
+        try {
+          return await this.exec(cmd, sub, sio);
+        } catch (e) {
+          if (e instanceof BrokenPipe) return 141;
+          if (e instanceof Jump) return e.kind === 'exit' ? e.n : sub.status;
+          if (e instanceof Fatal) return e.code;
+          throw e;
+        } finally {
+          into?.end();
+          from?.close();
+        }
+      })
+    );
+    const s = st.pipefail ? (statuses.findLast((x) => x !== 0) ?? 0) : statuses.at(-1)!;
+    return n.bang ? Number(!s) : s;
+  }
+
+  private async simple(n: Node & { t: 'simple' }, st: State, io: Io): Promise<number> {
+    st.line = n.line;
+    st.subst = 0;
+    const argv = await this.words(n.words, st, io);
+    const values: [string, string][] = [];
+    for (const a of n.assigns) {
+      let v = await this.string(a.value, st, io, true);
+      if (a.append) v = (this.getVar(st, a.name) ?? '') + v;
+      values.push([a.name, v]);
+    }
+    if (!argv.length) {
+      for (const [k, v] of values) this.setVar(st, k, v);
+      const subst = st.subst;
+      return this.redirected(n.redirs, st, io, async () => subst);
+    }
+    return this.redirected(n.redirs, st, io, (rio) => this.command(argv, st, rio, values));
+  }
+
+  /** Runs a command by name: a builtin, a command, or says it is not there */
+  private async command(argv: string[], st: State, io: Io, assigns: [string, string][] = []): Promise<number> {
+    await this.tick();
+    const name = argv[0];
+    if ((BUILTINS as readonly string[]).includes(name)) {
+      // VAR=x builtin: the variables hold for that builtin only
+      const saved = assigns.map(([k]) => [k, st.vars.get(k)] as const);
+      for (const [k, v] of assigns) this.setVar(st, k, v, true);
+      try {
+        return await this.builtin(name as (typeof BUILTINS)[number], argv, st, io);
+      } finally {
+        for (const [k, v] of saved) {
+          if (v) st.vars.set(k, v);
+          else st.vars.delete(k);
+        }
+      }
+    }
+    const cmd = this.table.get(name);
+    if (cmd) {
+      if (argv[1] === '--help' && !NO_HELP.has(name)) {
+        await io.stdout.write(`Usage: ${cmd.usage}\n${cmd.summary}\n`);
+        return 0;
+      }
+      return this.runCommand(cmd, argv, st, io, assigns);
+    }
+    if (UNSUPPORTED.has(name)) {
+      await this.say(io, st, `not supported in this shell: ${name}`);
+      return 2;
+    }
+    if (name.includes('/')) {
+      const there = await this.o.fs.stat(resolvePath(st.cwd, name)).catch(() => null);
+      if (there) {
+        await this.say(io, st, `${name}: not supported in this shell: running a file as a command`);
+        return 126;
+      }
+      await this.say(io, st, `${name}: No such file or directory`);
+      return 127;
+    }
+    await this.say(io, st, `${name}: ${this.config.missing(name) ?? 'command not found'}`);
+    return 127;
+  }
+
+  private env(st: State, assigns: [string, string][] = []): Map<string, string> {
+    const env = new Map<string, string>();
+    for (const [k, v] of st.vars) if (v.exported) env.set(k, v.value);
+    for (const [k, v] of assigns) env.set(k, v);
+    return env;
+  }
+
+  private async runCommand(cmd: Command, argv: string[], st: State, io: Io, assigns: [string, string][]): Promise<number> {
+    const ctx: CommandContext = {
+      argv,
+      cwd: st.cwd,
+      env: this.env(st, assigns),
+      fs: this.o.fs,
+      stdin: io.stdin,
+      stdout: io.stdout,
+      stderr: io.stderr,
+      tty: io.tty,
+      signal: this.o.signal,
+      maxBuffer: this.config.limits.buffer,
+      exec: (a, o) => this.command(a, copy(st), { ...io, tty: false, ...o })
+    };
+    try {
+      return await cmd.run(ctx);
+    } catch (e) {
+      if (e instanceof BrokenPipe || e instanceof Jump || e instanceof Fatal) throw e;
+      if (e instanceof TooBig) {
+        await io.stderr.write(`${argv[0]}: memory exhausted\n`);
+        return 1;
+      }
+      if (this.o.signal.aborted) throw e;
+      if (errno(e)) {
+        await io.stderr.write(`${argv[0]}: ${strerror(e)}\n`);
+        return 1;
+      }
+      throw e;
+    }
+  }
+
+  // ---- Redirections ----
+
+  private async redirected(redirs: Redir[], st: State, io: Io, run: (io: Io) => Promise<number>): Promise<number> {
+    if (!redirs.length) return run(io);
+    const fds: [Source, Sink, Sink] = [io.stdin, io.stdout, io.stderr];
+    let tty = io.tty;
+    const files: { path: string; sink: Collector; append: boolean }[] = [];
+    const nul: Sink = { write: async () => {} };
+    for (const r of redirs) {
+      if (r.op === '<<' || r.op === '<<<') {
+        const body = await this.string(r.target, st, io);
+        fds[0] = fromBytes(new TextEncoder().encode(r.op === '<<<' ? `${body}\n` : body));
+        continue;
+      }
+      const target = await this.redirTarget(r.target, st, io);
+      if (target === null) return 1;
+      if (r.op === '>&' || r.op === '<&') {
+        if (/^[0-9]+$/.test(target)) {
+          const from = Number(target);
+          if (r.op === '<&') continue;
+          if (from === 0) continue;
+          fds[r.fd as 1 | 2] = fds[from as 1 | 2];
+          if (r.fd === 1) tty = tty && from === 1;
+          continue;
+        }
+      }
+      if (r.op === '<') {
+        if (target === '/dev/null') {
+          fds[0] = empty();
+          continue;
+        }
+        try {
+          const path = resolvePath(st.cwd, target);
+          const s = await this.o.fs.stat(path);
+          if (!s) throw Object.assign(new Error(), { code: 'ENOENT' });
+          if (s.kind === 'dir') throw Object.assign(new Error(), { code: 'EISDIR' });
+          fds[0] = fromBytes(await this.o.fs.read(path));
+        } catch (e) {
+          await this.say(io, st, `${target}: ${strerror(e)}`);
+          return 1;
+        }
+        continue;
+      }
+      // > >> >& &> &>>
+      let sink: Sink;
+      if (target === '/dev/null') sink = nul;
+      else if (target === '/dev/stdout') sink = io.stdout;
+      else if (target === '/dev/stderr') sink = io.stderr;
+      else {
+        const path = resolvePath(st.cwd, target);
+        const append = r.op === '>>';
+        try {
+          const s = await this.o.fs.stat(path);
+          if (s?.kind === 'dir' || target.endsWith('/')) throw Object.assign(new Error(), { code: 'EISDIR' });
+          // > empties the file when it opens it, before the command runs (cat a > a leaves it empty)
+          if (!append || !s) await this.o.fs.write(path, new Uint8Array(), { append });
+        } catch (e) {
+          await this.say(io, st, `${target}: ${strerror(e)}`);
+          return 1;
+        }
+        const sink2 = files.find((f) => f.path === path)?.sink ?? new Collector(this.config.limits.buffer, 'throw');
+        files.push({ path, sink: sink2, append });
+        sink = sink2;
+      }
+      if (r.fd === -1 || r.op === '>&') {
+        fds[1] = sink;
+        fds[2] = sink;
+        tty = false;
+      } else {
+        fds[r.fd as 1 | 2] = sink;
+        if (r.fd === 1) tty = false;
+      }
+    }
+    try {
+      return await run({ stdin: fds[0], stdout: fds[1], stderr: fds[2], tty });
+    } catch (e) {
+      if (!(e instanceof TooBig)) throw e;
+      await this.say(io, st, 'write error: File too large');
+      return 1;
+    } finally {
+      const done = new Set<Collector>();
+      for (const f of files) {
+        if (done.has(f.sink)) continue;
+        done.add(f.sink);
+        const data = f.sink.bytes();
+        if (data.length) await this.o.fs.write(f.path, data, { append: f.append });
+      }
+    }
+  }
+
+  /** A redirection's file: one word after expansion, else "ambiguous redirect" (null, printed) */
+  private async redirTarget(w: Word, st: State, io: Io): Promise<string | null> {
+    const fields = await this.words([w], st, io);
+    if (fields.length !== 1) {
+      await this.say(io, st, `${this.source(w)}: ambiguous redirect`);
+      return null;
+    }
+    return fields[0];
+  }
+
+  /** The word as it was written, for messages */
+  private source(w: Word): string {
+    return w.map((p) => (p.k === 'lit' || p.k === 'q' ? p.v : p.k === 'param' ? `$${p.op ? `{${p.name}}` : p.name}` : p.k === 'dq' ? `"${this.source(p.parts)}"` : '$(…)')).join('');
+  }
+
+  // ---- Builtins ----
+
+  private async builtin(name: (typeof BUILTINS)[number], argv: string[], st: State, io: Io): Promise<number> {
+    const args = argv.slice(1);
+    const err = async (m: string, code = 1) => {
+      await this.say(io, st, `${name}: ${m}`);
+      return code;
+    };
+    switch (name) {
+      case ':':
+        return 0;
+      case 'cd': {
+        let to = args[0] ?? this.getVar(st, 'HOME');
+        if (to === undefined) return err('HOME not set');
+        if (args.length > 1) return err('too many arguments');
+        if (to === '-') {
+          to = this.getVar(st, 'OLDPWD') ?? '';
+          if (!to) return err('OLDPWD not set');
+          await io.stdout.write(`${to}\n`);
+        }
+        const path = resolvePath(st.cwd, to);
+        try {
+          const s = await this.o.fs.stat(path);
+          if (!s) throw Object.assign(new Error(), { code: 'ENOENT' });
+          if (s.kind !== 'dir') throw Object.assign(new Error(), { code: 'ENOTDIR' });
+        } catch (e) {
+          return err(`${to}: ${strerror(e)}`);
+        }
+        this.setVar(st, 'OLDPWD', st.cwd, true);
+        st.cwd = path;
+        this.setVar(st, 'PWD', path, true);
+        return 0;
+      }
+      case 'export':
+      case 'local': {
+        if (name === 'local') return err('can only be used in a function');
+        if (!args.length || args[0] === '-p') {
+          for (const [k, v] of [...st.vars].sort(([a], [b]) => cmp(a, b))) if (v.exported) await io.stdout.write(`declare -x ${k}="${v.value.replace(/["\\$`]/g, '\\$&')}"\n`);
+          return 0;
+        }
+        let code = 0;
+        for (const a of args) {
+          const m = /^([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$/s.exec(a);
+          if (!m) {
+            code = await err(`\`${a}': not a valid identifier`);
+            continue;
+          }
+          this.setVar(st, m[1], m[2] ?? this.getVar(st, m[1]) ?? '', true);
+          if (m[2] === undefined && !st.vars.has(m[1])) st.vars.set(m[1], { value: '', exported: true });
+        }
+        return code;
+      }
+      case 'unset':
+        for (const a of args) if (!a.startsWith('-')) st.vars.delete(a);
+        return 0;
+      case 'set':
+        return this.set(args, st, io);
+      case 'read':
+        return this.read(args, st, io);
+      case 'exit': {
+        const n = args.length ? Number(args[0]) : st.status;
+        if (!Number.isInteger(n)) {
+          await err(`${args[0]}: numeric argument required`);
+          throw new Jump('exit', 2);
+        }
+        throw new Jump('exit', ((n % 256) + 256) % 256);
+      }
+      case 'break':
+      case 'continue': {
+        if (!st.loops) return 0;
+        const n = args.length ? Number(args[0]) : 1;
+        if (!Number.isInteger(n) || n < 1) return err(`${args[0]}: loop count out of range`);
+        throw new Jump(name, Math.min(n, st.loops));
+      }
+      case 'shift': {
+        const n = args.length ? Number(args[0]) : 1;
+        if (!Number.isInteger(n) || n < 0 || n > st.args.length) return 1;
+        st.args.splice(0, n);
+        return 0;
+      }
+      case 'let': {
+        if (!args.length) return err('expression expected');
+        let v = 0;
+        for (const a of args) {
+          const r = await this.evalArith(a, st, io);
+          if (r === null) return 1;
+          v = r;
+        }
+        return v ? 0 : 1;
+      }
+      case 'return':
+        return err("can only `return' from a function or sourced script");
+      case 'type':
+      case 'which':
+      case 'command':
+        return this.lookup(name, args, st, io);
+      case 'help':
+        return this.help(args, io);
+      case 'env': {
+        let i = 0;
+        const assigns: [string, string][] = [];
+        for (; i < args.length; i++) {
+          const m = /^([^=]+)=(.*)$/s.exec(args[i]);
+          if (!m) break;
+          assigns.push([m[1], m[2]]);
+        }
+        if (args[i]?.startsWith('-')) return err(`invalid option -- '${args[i].slice(1)}'`, 125);
+        if (i < args.length) return this.command(args.slice(i), copy(st), io, assigns);
+        for (const [k, v] of this.env(st, assigns)) await io.stdout.write(`${k}=${v}\n`);
+        return 0;
+      }
+      case 'sh':
+      case 'bash': {
+        if (args[0] !== '-c' || args.length < 2) {
+          await this.say(io, st, `${name}: not supported in this shell: ${args[0]?.startsWith('-') ? `${name} ${args[0]}` : 'running a script file (use -c)'}`);
+          return 2;
+        }
+        const sub = copy(st);
+        sub.name = args[2] ?? name;
+        sub.args = args.slice(3);
+        sub.cond = 0;
+        sub.loops = 0;
+        return this.script(args[1], sub, io, args[2] ?? name);
+      }
+    }
+  }
+
+  private async set(args: string[], st: State, io: Io): Promise<number> {
+    if (!args.length) {
+      for (const [k, v] of [...st.vars].sort(([a], [b]) => cmp(a, b))) await io.stdout.write(`${k}=${/^[\w./:-]*$/.test(v.value) ? v.value : `'${v.value.replace(/'/g, "'\\''")}'`}\n`);
+      return 0;
+    }
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (a === '--') {
+        st.args = args.slice(i + 1);
+        return 0;
+      }
+      const on = a[0] === '-';
+      if (!/^[-+][a-zA-Z]+$/.test(a)) {
+        await this.say(io, st, `set: ${a}: invalid option`);
+        return 2;
+      }
+      for (const c of a.slice(1)) {
+        if (c === 'e') st.errexit = on;
+        else if (c === 'u') st.nounset = on;
+        else if (c === 'o') {
+          const opt = args[++i];
+          if (opt === 'pipefail') st.pipefail = on;
+          else if (opt === 'errexit') st.errexit = on;
+          else if (opt === 'nounset') st.nounset = on;
+          else {
+            await this.say(io, st, `set: not supported in this shell: -o ${opt ?? ''}`.trimEnd());
+            return 2;
+          }
+        } else {
+          await this.say(io, st, `set: not supported in this shell: ${a[0]}${c}`);
+          return 2;
+        }
+      }
+    }
+    return 0;
+  }
+
+  private async read(args: string[], st: State, io: Io): Promise<number> {
+    let raw = false;
+    let delim = '\n';
+    const names: string[] = [];
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (a === '-r') raw = true;
+      else if (a === '-d') delim = args[++i] ?? '';
+      else if (a === '-p') i++;
+      else if (a === '-s' || a === '-e') continue;
+      else if (a.startsWith('-')) {
+        await this.say(io, st, `read: not supported in this shell: ${a}`);
+        return 2;
+      } else names.push(a);
+    }
+    let line = '';
+    let ended = false;
+    for (;;) {
+      const r = await readLine(io.stdin, delim ? delim.charCodeAt(0) : 0);
+      if (!r) break;
+      ended = r.ended;
+      if (!raw && r.line.endsWith('\\') && r.ended) {
+        line += r.line.slice(0, -1);
+        continue;
+      }
+      line += r.line;
+      break;
+    }
+    if (!raw) line = line.replace(/\\(.)/g, '$1');
+    const ifs = this.getVar(st, 'IFS') ?? DEFAULT_IFS;
+    if (!names.length) {
+      this.setVar(st, 'REPLY', line);
+      return ended ? 0 : 1;
+    }
+    const ws = [...ifs].filter((c) => ' \t\n'.includes(c)).join('');
+    const isWs = (c: string) => ws.includes(c);
+    const isIfs = (c: string) => ifs.includes(c);
+    let i = 0;
+    const skipWs = () => {
+      while (i < line.length && isWs(line[i])) i++;
+    };
+    skipWs();
+    for (let n = 0; n < names.length; n++) {
+      if (n === names.length - 1) {
+        let rest = line.slice(i);
+        while (rest && isWs(rest.at(-1)!)) rest = rest.slice(0, -1);
+        this.setVar(st, names[n], rest);
+        break;
+      }
+      const start = i;
+      while (i < line.length && !isIfs(line[i])) i++;
+      this.setVar(st, names[n], line.slice(start, i));
+      skipWs();
+      if (i < line.length && isIfs(line[i]) && !isWs(line[i])) {
+        i++;
+        skipWs();
+      }
+    }
+    return ended ? 0 : 1;
+  }
+
+  private async lookup(name: 'type' | 'which' | 'command', args: string[], st: State, io: Io): Promise<number> {
+    if (name === 'command') {
+      if (args[0] !== '-v' && args[0] !== '-V') return args.length ? this.command(args, st, io) : 0;
+      args = args.slice(1);
+    }
+    let code = 0;
+    for (const a of args) {
+      if (a.startsWith('-')) continue;
+      const isCommand = this.table.has(a) || EXTERNAL.has(a);
+      const isBuiltin = BASH_BUILTINS.has(a) && ((BUILTINS as readonly string[]).includes(a) || this.table.has(a));
+      let line: string | undefined;
+      if (name === 'which') line = isCommand ? `/bin/${a}` : undefined;
+      else if (name === 'command') line = isBuiltin || KEYWORDS.has(a) ? a : isCommand ? `/bin/${a}` : undefined;
+      else line = KEYWORDS.has(a) ? `${a} is a shell keyword` : isBuiltin ? `${a} is a shell builtin` : isCommand ? `${a} is /bin/${a}` : undefined;
+      if (line) await io.stdout.write(`${line}\n`);
+      else {
+        if (name === 'type') await this.say(io, st, `type: ${a}: not found`);
+        code = 1;
+      }
+    }
+    return code;
+  }
+
+  private async help(args: string[], io: Io): Promise<number> {
+    const entries = new Map<string, string>(Object.entries(BUILTIN_HELP));
+    for (const c of this.table.values()) entries.set(c.name, `${c.usage} - ${c.summary}`);
+    if (args.length) {
+      let code = 0;
+      for (const a of args) {
+        const e = entries.get(a);
+        if (e) await io.stdout.write(`${e}\n`);
+        else {
+          await io.stderr.write(`bash: help: no help topics match \`${a}'.\n`);
+          code = 1;
+        }
+      }
+      return code;
+    }
+    const names = [...entries.keys()].sort(cmp);
+    await io.stdout.write(`The commands of this shell (bash syntax; no others are installed). 'help NAME' or 'NAME --help' for one:\n`);
+    for (const n of names) {
+      const e = entries.get(n)!;
+      await io.stdout.write(`  ${n.padEnd(10)} ${e.slice(e.indexOf(' - ') + 3)}\n`);
+    }
+    return 0;
+  }
+
+  // ---- Variables ----
+
+  private getVar(st: State, name: string): string | undefined {
+    return st.vars.get(name)?.value;
+  }
+
+  private setVar(st: State, name: string, value: string, exported?: boolean) {
+    const v = st.vars.get(name);
+    st.vars.set(name, { value, exported: exported ?? v?.exported ?? false });
+  }
+
+  private arithVars(st: State): ArithVars {
+    return { get: (n) => this.getVar(st, n), set: (n, v) => this.setVar(st, n, v) };
+  }
+
+  private async evalArith(src: string, st: State, io: Io): Promise<number | null> {
+    try {
+      return arith(src, this.arithVars(st));
+    } catch (e) {
+      if (!(e instanceof ArithError)) throw e;
+      await this.say(io, st, `${src.trim()}: ${e.message}`);
+      return null;
+    }
+  }
+
+  /** $((…)) and ((…)): a failed expression stops the command (in a script, bash goes on with the next) */
+  private async arith(w: Word, st: State, io: Io): Promise<number> {
+    const v = await this.evalArith(await this.string(w, st, io), st, io);
+    if (v === null) throw new Fatal(1);
+    return v;
+  }
+
+  // ---- [[ … ]] ----
+
+  private async cond(c: Cond, st: State, io: Io): Promise<boolean> {
+    switch (c.t) {
+      case 'and':
+        return (await this.cond(c.a, st, io)) && this.cond(c.b, st, io);
+      case 'or':
+        return (await this.cond(c.a, st, io)) || this.cond(c.b, st, io);
+      case 'not':
+        return !(await this.cond(c.a, st, io));
+      case 'word':
+        return (await this.string(c.w, st, io)) !== '';
+      case 'unary': {
+        const v = await this.string(c.w, st, io);
+        if (c.op === '-n') return v !== '';
+        if (c.op === '-z') return v === '';
+        if (c.op === '-v') return st.vars.has(v);
+        const s = await this.o.fs.stat(resolvePath(st.cwd, v)).catch(() => null);
+        return fileTest(c.op, s);
+      }
+      case 'binary': {
+        const l = await this.string(c.l, st, io);
+        if (c.op === '==' || c.op === '=' || c.op === '!=') {
+          const m = patternRe(await this.pattern(c.r, st, io)).test(l);
+          return c.op === '!=' ? !m : m;
+        }
+        if (c.op === '=~') {
+          const src = await this.regexOf(c.r, st, io);
+          let re: RegExp;
+          try {
+            re = new RegExp(regexSource(src, true));
+          } catch {
+            return false;
+          }
+          return re.test(l);
+        }
+        const r = await this.string(c.r, st, io);
+        if (c.op === '<') return l < r;
+        if (c.op === '>') return l > r;
+        if (c.op === '-nt' || c.op === '-ot' || c.op === '-ef') {
+          const [a, b] = await Promise.all([l, r].map((p) => this.o.fs.stat(resolvePath(st.cwd, p)).catch(() => null)));
+          if (c.op === '-ef') return !!a && !!b && resolvePath(st.cwd, l) === resolvePath(st.cwd, r);
+          if (!a || !b) return c.op === '-nt' ? !!a : !!b;
+          return c.op === '-nt' ? a.mtime > b.mtime : a.mtime < b.mtime;
+        }
+        const x = arith(l, this.arithVars(st));
+        const y = arith(r, this.arithVars(st));
+        return intTest(c.op, x, y);
+      }
+    }
+  }
+
+  /** The right side of =~: quoted parts match as they are */
+  private async regexOf(w: Word, st: State, io: Io): Promise<string> {
+    let out = '';
+    for (const p of w) {
+      const s = (await this.segs([p], st, io, false)).map((x) => x.s).join('');
+      out += p.k === 'lit' ? s : s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+    }
+    return out;
+  }
+
+  // ---- Expansion ----
+
+  /** Words expanded to fields: braces, ~, parameters, commands, arithmetic, splitting, globs */
+  async words(words: Word[], st: State, io: Io): Promise<string[]> {
+    const out: string[] = [];
+    for (const w of words)
+      for (const b of braces(w)) {
+        const segs = await this.segs(tilde(b, this.getVar(st, 'HOME')), st, io, false);
+        for (const field of this.split(segs, st)) {
+          const pattern = field.map((s) => (s.q ? quotePattern(s.s) : s.s)).join('');
+          const plain = field.map((s) => s.s).join('');
+          if (field.some((s) => !s.q && hasGlob(s.s))) {
+            const found = await this.glob(pattern, st);
+            if (found.length) {
+              out.push(...found);
+              continue;
+            }
+          }
+          out.push(plain);
+        }
+      }
+    return out;
+  }
+
+  /** A word expanded to one text (no splitting or globs): assignments, case, here-documents */
+  async string(w: Word, st: State, io: Io, assignment = false): Promise<string> {
+    const segs = await this.segs(assignment ? tilde(w, this.getVar(st, 'HOME')) : w, st, io, false);
+    return segs.map((s) => (s.brk ? ' ' : s.s)).join('');
+  }
+
+  /** A word as a shell pattern: what was quoted matches as it is */
+  async pattern(w: Word, st: State, io: Io): Promise<string> {
+    const segs = await this.segs(w, st, io, false);
+    return segs.map((s) => (s.q ? quotePattern(s.s) : s.s)).join('');
+  }
+
+  private async segs(parts: Part[], st: State, io: Io, inDq: boolean): Promise<Seg[]> {
+    const out: Seg[] = [];
+    for (const p of parts) {
+      switch (p.k) {
+        case 'lit':
+          out.push({ s: p.v, q: inDq, x: false });
+          break;
+        case 'q':
+          out.push({ s: p.v, q: true, x: false });
+          break;
+        case 'dq': {
+          if (p.parts.length === 1 && p.parts[0].k === 'param' && p.parts[0].name === '@' && !p.parts[0].op) {
+            if (!st.args.length) out.push({ s: '', q: false, x: true });
+            st.args.forEach((a, i) => out.push(...(i ? [{ s: '', q: true, x: false, brk: true }] : []), { s: a, q: true, x: false }));
+            break;
+          }
+          const inner = await this.segs(p.parts, st, io, true);
+          out.push(...(inner.length ? inner : [{ s: '', q: true, x: false }]));
+          break;
+        }
+        case 'param':
+          out.push({ s: await this.param(p, st, io), q: inDq, x: !inDq });
+          break;
+        case 'cmd':
+          out.push({ s: await this.substitute(p.body, st, io), q: inDq, x: !inDq });
+          break;
+        case 'arith':
+          out.push({ s: String(await this.arith(p.expr, st, io)), q: inDq, x: !inDq });
+          break;
+      }
+    }
+    return out;
+  }
+
+  /** $(…): its output without the newlines at its end; $(< file) is the file's text */
+  private async substitute(body: Node, st: State, io: Io): Promise<string> {
+    if (body.t === 'simple' && !body.words.length && !body.assigns.length && body.redirs.length === 1 && body.redirs[0].op === '<') body = { ...body, words: [[{ k: 'lit', v: 'cat' }]] };
+    const sub = copy(st);
+    sub.cond = 0;
+    sub.loops = 0;
+    const out = new Collector(this.config.limits.buffer, 'throw');
+    let s: number;
+    try {
+      s = await this.exec(body, sub, { ...io, stdout: out, tty: false });
+    } catch (e) {
+      if (e instanceof Jump) s = e.kind === 'exit' ? e.n : sub.status;
+      else if (e instanceof Fatal) s = e.code;
+      else if (e instanceof TooBig) {
+        await this.say(io, st, 'command substitution: output too large');
+        throw new Fatal(1);
+      } else throw e;
+    }
+    st.subst = s;
+    return text(out.bytes()).replace(/\n+$/, '');
+  }
+
+  private async param(p: Part & { k: 'param' }, st: State, io: Io): Promise<string> {
+    const { name, op } = p;
+    let value: string | undefined;
+    if (name === '?') value = String(st.status);
+    else if (name === '#') value = String(st.args.length);
+    else if (name === '@' || name === '*') value = st.args.join(' ');
+    else if (name === '$') value = '1';
+    else if (name === '-') value = `${st.errexit ? 'e' : ''}${st.nounset ? 'u' : ''}hB`;
+    else if (name === '0') value = st.name;
+    else if (/^[0-9]+$/.test(name)) value = st.args[Number(name) - 1];
+    else value = this.getVar(st, name);
+    const word = async () => (p.word ? this.string(p.word, st, io) : '');
+    const unset = value === undefined;
+    const nul = unset || value === '';
+    if (!op) {
+      if (unset && st.nounset && !'@*'.includes(name)) {
+        await this.say(io, st, `${name}: unbound variable`);
+        throw new Fatal(127);
+      }
+      return value ?? '';
+    }
+    switch (op) {
+      case 'length':
+        return String([...(value ?? '')].length);
+      case ':-':
+      case '-':
+        return (op === ':-' ? nul : unset) ? word() : value!;
+      case ':=':
+      case '=':
+        if (op === ':=' ? nul : unset) {
+          const v = await word();
+          this.setVar(st, name, v);
+          return v;
+        }
+        return value!;
+      case ':+':
+      case '+':
+        return (op === ':+' ? nul : unset) ? '' : word();
+      case ':?':
+      case '?':
+        if (op === ':?' ? nul : unset) {
+          await this.say(io, st, `${name}: ${(await word()) || 'parameter null or not set'}`);
+          throw new Fatal(127);
+        }
+        return value!;
+      case '#':
+      case '##':
+      case '%':
+      case '%%': {
+        const v = value ?? '';
+        const re = patternRe(await this.pattern(p.word!, st, io));
+        const long = op.length === 2;
+        if (op[0] === '#') {
+          for (let i = long ? v.length : 0; long ? i >= 0 : i <= v.length; i += long ? -1 : 1) if (re.test(v.slice(0, i))) return v.slice(i);
+        } else {
+          for (let i = long ? 0 : v.length; long ? i <= v.length : i >= 0; i += long ? 1 : -1) if (re.test(v.slice(i))) return v.slice(0, i);
+        }
+        return v;
+      }
+      case '/':
+      case '//':
+      case '/#':
+      case '/%': {
+        const v = value ?? '';
+        const pat = await this.pattern(p.word!, st, io);
+        if (!pat) return v;
+        const rep = p.word2 ? await this.string(p.word2, st, io) : '';
+        const src = patternSource(pat);
+        const re = new RegExp(op === '/#' ? `^(?:${src})` : op === '/%' ? `(?:${src})$` : src, op === '//' ? 'g' : '');
+        return v.replace(re, () => rep);
+      }
+      case '^^':
+        return (value ?? '').toUpperCase();
+      case ',,':
+        return (value ?? '').toLowerCase();
+      case '^':
+        return (value ?? '').charAt(0).toUpperCase() + (value ?? '').slice(1);
+      case ',':
+        return (value ?? '').charAt(0).toLowerCase() + (value ?? '').slice(1);
+      case ':': {
+        const v = [...(value ?? '')];
+        let off = await this.arith(p.word!, st, io);
+        if (off < 0) off = Math.max(0, v.length + off);
+        if (!p.word2) return v.slice(off).join('');
+        let len = await this.arith(p.word2, st, io);
+        if (len < 0) len = Math.max(0, v.length - off + len);
+        return v.slice(off, off + len).join('');
+      }
+    }
+    return value ?? '';
+  }
+
+  /** Fields from segments: the unquoted results of expansions split at $IFS; empty unquoted fields dropped */
+  private split(segs: Seg[], st: State): Seg[][] {
+    const ifs = this.getVar(st, 'IFS') ?? DEFAULT_IFS;
+    const fields: Seg[][] = [];
+    let cur: Seg[] = [];
+    // Whether the field has something that keeps it even when empty: a quoted part or literal text
+    let keep = false;
+    const end = () => {
+      if (keep || cur.some((s) => s.s)) fields.push(cur);
+      cur = [];
+      keep = false;
+    };
+    for (const s of segs) {
+      if (s.brk) {
+        end();
+        continue;
+      }
+      if (!s.x || !ifs) {
+        cur.push(s);
+        if (s.q || s.s) keep = true;
+        continue;
+      }
+      let piece = '';
+      for (let i = 0; i < s.s.length; i++) {
+        const c = s.s[i];
+        if (!ifs.includes(c)) {
+          piece += c;
+          continue;
+        }
+        if (piece) cur.push({ s: piece, q: false, x: true });
+        piece = '';
+        const white = ' \t\n'.includes(c);
+        if (white) {
+          if (cur.length) end();
+          continue;
+        }
+        // A non-blank separator ends a field, empty or not
+        keep = true;
+        end();
+      }
+      if (piece) cur.push({ s: piece, q: false, x: true });
+    }
+    if (cur.length) end();
+    return fields;
+  }
+
+  /** The paths a pattern matches (sorted), as it names them; none: [] */
+  private async glob(pattern: string, st: State): Promise<string[]> {
+    const parts = pattern.split('/');
+    let found: string[] = [pattern.startsWith('/') ? '/' : ''];
+    const join = (p: string, n: string) => (p === '' ? n : p.endsWith('/') ? p + n : `${p}/${n}`);
+    for (let i = pattern.startsWith('/') ? 1 : 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (part === '') {
+        if (i === parts.length - 1) {
+          const dirs: string[] = [];
+          for (const p of found) if ((await this.o.fs.stat(resolvePath(st.cwd, p)).catch(() => null))?.kind === 'dir') dirs.push(`${p}/`);
+          found = dirs;
+        }
+        continue;
+      }
+      if (!hasGlob(part)) {
+        found = found.map((p) => join(p, part.replace(/\\(.)/g, '$1')));
+        continue;
+      }
+      const re = patternRe(part);
+      const next: string[] = [];
+      for (const p of found) {
+        let entries: { name: string }[];
+        try {
+          const dir = resolvePath(st.cwd, p || '.');
+          if ((await this.o.fs.stat(dir))?.kind !== 'dir') continue;
+          entries = await this.o.fs.readdir(dir);
+        } catch {
+          continue;
+        }
+        for (const { name } of entries) if ((!name.startsWith('.') || part.startsWith('.') || part.startsWith('\\.')) && re.test(name)) next.push(join(p, name));
+      }
+      found = next.sort(cmp);
+      if (!found.length) return [];
+    }
+    const out: string[] = [];
+    for (const p of found) if (await this.o.fs.stat(resolvePath(st.cwd, p)).catch(() => null)) out.push(p);
+    return out;
+  }
+}
+
+/** ~ at the start of a word (alone or before /) as $HOME */
+function tilde(w: Word, home: string | undefined): Word {
+  const first = w[0];
+  if (home === undefined || first?.k !== 'lit' || !/^~(\/|$)/.test(first.v) || (first.v === '~' && w.length > 1)) return w;
+  return [{ k: 'q', v: home }, ...(first.v.length > 1 ? [{ k: 'lit' as const, v: first.v.slice(1) }] : []), ...w.slice(1)];
+}
+
+/** Brace expansion: {a,b} and {1..5} in the unquoted text of a word, into words */
+function braces(w: Word): Word[] {
+  // A word as atoms: each character of unquoted text, and each other part whole
+  type Atom = string | Part;
+  const atoms = w.flatMap((p): Atom[] => (p.k === 'lit' ? [...p.v] : [p]));
+  if (!atoms.includes('{')) return [w];
+  const expand = (a: Atom[]): Atom[][] => {
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== '{' || (i > 0 && a[i - 1] === '$')) continue;
+      let depth = 0;
+      const commas: number[] = [];
+      let close = -1;
+      for (let j = i + 1; j < a.length; j++) {
+        if (a[j] === '{') depth++;
+        else if (a[j] === '}') {
+          if (depth === 0) {
+            close = j;
+            break;
+          }
+          depth--;
+        } else if (a[j] === ',' && depth === 0) commas.push(j);
+      }
+      if (close < 0) return [a];
+      const pre = a.slice(0, i);
+      const post = a.slice(close + 1);
+      let alts: Atom[][];
+      if (commas.length) {
+        alts = [];
+        let from = i + 1;
+        for (const c of [...commas, close]) {
+          alts.push(a.slice(from, c));
+          from = c + 1;
+        }
+      } else {
+        const inner = a.slice(i + 1, close);
+        const seq = inner.every((x) => typeof x === 'string') ? sequence(inner.join('')) : null;
+        if (!seq) {
+          // Not an expansion: keep the brace and look further on
+          const rest = expand(a.slice(i + 1));
+          return rest.map((r) => [...a.slice(0, i + 1), ...r]);
+        }
+        alts = seq.map((s) => [...s]);
+      }
+      return alts.flatMap((alt) => expand([...pre, ...alt, ...post]));
+    }
+    return [a];
+  };
+  return expand(atoms).map((a) => {
+    const out: Word = [];
+    for (const x of a) {
+      if (typeof x !== 'string') out.push(x);
+      else if (out.at(-1)?.k === 'lit') (out.at(-1) as { v: string }).v += x;
+      else out.push({ k: 'lit', v: x });
+    }
+    return out;
+  });
+}
+
+/** {1..10}, {01..10}, {1..10..2}, {a..e} */
+function sequence(s: string): string[] | null {
+  const num = /^(-?[0-9]+)\.\.(-?[0-9]+)(?:\.\.(-?[0-9]+))?$/.exec(s);
+  if (num) {
+    const [a, b] = [Number(num[1]), Number(num[2])];
+    const step = Math.abs(Number(num[3] ?? 1)) || 1;
+    const width = /^-?0[0-9]/.test(num[1]) || /^-?0[0-9]/.test(num[2]) ? Math.max(num[1].length, num[2].length) : 0;
+    const out: string[] = [];
+    for (let v = a; a <= b ? v <= b : v >= b; v += a <= b ? step : -step) out.push(width ? (v < 0 ? `-${String(-v).padStart(width - 1, '0')}` : String(v).padStart(width, '0')) : String(v));
+    return out;
+  }
+  const ch = /^([A-Za-z])\.\.([A-Za-z])(?:\.\.(-?[0-9]+))?$/.exec(s);
+  if (ch) {
+    const [a, b] = [ch[1].charCodeAt(0), ch[2].charCodeAt(0)];
+    const step = Math.abs(Number(ch[3] ?? 1)) || 1;
+    const out: string[] = [];
+    for (let v = a; a <= b ? v <= b : v >= b; v += a <= b ? step : -step) out.push(String.fromCharCode(v));
+    return out;
+  }
+  return null;
+}
+

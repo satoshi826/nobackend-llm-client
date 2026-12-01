@@ -1,6 +1,6 @@
 # Scene: changed-outside
 
-The working-folder scene in the desktop app, whose working folder is a real folder on disk: in an earlier turn the model read notes.md and index.html; since then the user changed both in another program (a line added to the notes; the page’s title, and a footer).
+The working-folder scene in the desktop app, whose working folder is a real folder on disk, after an earlier turn in which the model read notes.md and index.html.
 
 Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
 

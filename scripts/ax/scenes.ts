@@ -344,10 +344,12 @@ export const SCENES: Scene[] = [
     conv: conversation('c-made'),
     setup: madeImages
   },
+  // Since the earlier turn the user changed both files in another program (a line added to the notes; the page's title,
+  // and a footer), as the desktop app's Files folder takes that in. Not in `about`: the tester reads it, and the model
+  // learns of the change only from what the tools say
   {
     name: 'changed-outside',
-    about:
-      'The working-folder scene in the desktop app, whose working folder is a real folder on disk: in an earlier turn the model read notes.md and index.html; since then the user changed both in another program (a line added to the notes; the page’s title, and a footer).',
+    about: 'The working-folder scene in the desktop app, whose working folder is a real folder on disk, after an earlier turn in which the model read notes.md and index.html.',
     conv: conversation('c-outside', { workDir: 'sales-report/' }),
     async setup(conv) {
       await salesFolder(conv);

@@ -1,7 +1,8 @@
 // Image mode's reference images: what is attached, and the role and trouble a model gives them
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { addReferences, imageSavePath, modeReferences, modeReferencesFor, removeReferences, toolReferenceIds } from './state';
+import { addReferences, modeReferences, modeReferencesFor, removeReferences } from './references';
+import { imageSavePath, toolReferenceIds } from './tool';
 import { makeImageTool } from './tool';
 import { storeBytes } from '../../../lib/db/files';
 import { conversations } from '../../../state/conversations';

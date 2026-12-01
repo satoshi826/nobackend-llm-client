@@ -7,7 +7,7 @@ import { parametersText, withParameters, type ImageParameters } from '../../../l
 import { messages } from '../../../state/conversations';
 import { sentPrompt } from './presets';
 import { imageProviderOf } from './providers/types';
-import { imageSettings } from './state';
+import { imageSettings } from './settings';
 import { GENERATE_IMAGE, type ImageToolDetails } from './tool';
 
 /** How an image answer made the image (upscales and removed backgrounds have no prompt to tell) */

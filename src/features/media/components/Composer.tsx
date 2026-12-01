@@ -4,7 +4,9 @@
 import type { ComposerApi, ComposerMode } from '../../../components/extensions';
 import type { Conversation } from '../../../lib/db/schema';
 import { composerText } from '../../../state/ui';
-import { addReferenceFiles, currentImageModel, imageReady, modeParams as imageParams, modeReferencesFor, promptUse, sendImagePrompt, setImageMode } from '../image/state';
+import { currentImageModel, imageReady, promptUse, setImageMode } from '../image/models';
+import { addReferenceFiles, modeReferencesFor } from '../image/references';
+import { modeParams as imageParams, sendImagePrompt } from '../image/requests';
 import { t as ti } from '../image/messages';
 import { currentVideoModel, pickFirstFrame, sendVideoPrompt, setVideoMode, videoReady } from '../video/state';
 import { t as tv } from '../video/messages';

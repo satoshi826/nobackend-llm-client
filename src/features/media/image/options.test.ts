@@ -2,7 +2,10 @@
 // Image mode's options as a request takes them: a model's own settings, chosen per model, and an answer's settings put back
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { imageDefaults, loadImageModels, modeParams, modeReferences, reuseImageSettings, setExtra, setImageDefaults } from './state';
+import { imageDefaults, setExtra, setImageDefaults } from './settings';
+import { loadImageModels } from './models';
+import { modeReferences } from './references';
+import { modeParams, reuseImageSettings } from './requests';
 import { DEFAULT_SETTINGS, settings } from '../../../state/settings';
 import { keyInfos } from '../../../state/keys';
 import { EMPTY_KEY_STATUS } from '../../../lib/keys/accounts';

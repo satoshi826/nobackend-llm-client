@@ -6,7 +6,9 @@ import { conversations, currentConv, messages } from '../../../state/conversatio
 import { formatUsd } from '../../../lib/i18n';
 import { useEffect, useState } from 'preact/hooks';
 import type { ImageReference } from '../records';
-import { currentImageModel, estimateCost, imageModelFor, privacyLabelOf, toolParams, toolReferenceIds } from '../image/state';
+import { currentImageModel, imageModelFor, privacyLabelOf } from '../image/models';
+import { estimateCost } from '../image/cost';
+import { toolParams, toolReferenceIds } from '../image/tool';
 import { referenceMax, referenceRole, referencesUnpriced } from '../image/providers/common';
 import { RequestReferences } from './References';
 import { imageProviderOf } from '../image/providers/types';

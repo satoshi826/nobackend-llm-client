@@ -5,7 +5,7 @@ import { db, type MessageRecord } from '../../../lib/db/schema';
 import type { ImageResult } from '../records';
 import * as repo from '../../../lib/db/repo';
 import { withImageParameters } from './download';
-import { imageSettings } from './state';
+import { imageSettings } from './settings';
 
 // A 3×2 PNG with no text chunks
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACAQMAAACnuvRZAAAAA1BMVEUzZpk7I4HSAAAADElEQVQI12NgYGAAAAAEAAEnNCcKAAAAAElFTkSuQmCC', 'base64');

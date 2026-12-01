@@ -21,7 +21,8 @@ import { contributedDynamicTools, contributedTools, systemPromptFor, type ToolPr
 import { refreshFiles } from '../../src/features/files/state';
 import { loadSkills, saveSkill } from '../../src/features/skills/state';
 import { webSettings } from '../../src/features/web/state';
-import { loadImageModels, setImageDefaults } from '../../src/features/media/image/state';
+import { setImageDefaults } from '../../src/features/media/image/settings';
+import { loadImageModels } from '../../src/features/media/image/models';
 import { registerImageProvider } from '../../src/features/media/image/providers/types';
 import { openrouterImageProvider } from '../../src/features/media/image/providers/openrouter';
 import { IMAGE_MODELS, imageApi } from './call/fixtures';

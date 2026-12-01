@@ -8,7 +8,7 @@ import { cx } from '../../../components/ui';
 import { touchDevice } from '../../../components/device';
 import { composerText } from '../../../state/ui';
 import { formatNumber } from '../../../lib/i18n';
-import { tagSuggestionsOn as offered } from '../image/state';
+import { tagSuggestionsOn as offered } from '../image/models';
 import { completeTag, loadTags, searchTags, tagLabel, tagList, tagQuery, tagText, type TagMatch } from '../image/tags';
 import { t } from '../image/messages';
 

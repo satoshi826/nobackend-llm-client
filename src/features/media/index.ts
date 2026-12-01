@@ -30,7 +30,7 @@ import { videoProviderList } from './video/providers/types';
 import { t as tv } from './video/messages';
 
 // What other features read: the image and video models as loaded (list_models)
-export { loadedImageModels } from './image/state';
+export { loadedImageModels } from './image/models';
 export { loadedVideoModels } from './video/state';
 export type { ImageModelInfo } from './image/providers/common';
 export type { VideoModelInfo } from './video/providers/types';

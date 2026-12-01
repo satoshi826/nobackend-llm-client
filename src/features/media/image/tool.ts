@@ -1,10 +1,24 @@
 // generate_image: lets a chat model create images with the default image model. Off by default; asks before running.
+// Here: the tool's definition, the request it makes for its arguments, and its registration.
 import type { Tool } from '../../../lib/tools/types';
-import type { ImageExtras, ImageReference } from '../records';
-import { extOf } from '../../../lib/paths';
-import type { ImageModelInfo } from './providers/common';
-import { t } from './messages';
+import type { Conversation, MessageRecord } from '../../../lib/db/schema';
+import type { ImageExtras, ImageParams, ImageReference } from '../records';
+import { cleanFileName, extOf, extOfMime } from '../../../lib/paths';
+import { isSkillPath, resolveModelPath, userPath } from '../../../lib/model-path';
+import { providerToolError } from '../../../lib/providers/errors';
 import { TranslatedError } from '../../../lib/i18n';
+import { conversations, writingOf } from '../../../state/conversations';
+import { storeImages } from '../../../state/media';
+import { registerToolProvider } from '../../../state/tool-registry';
+import { conversationFile, modelPathOf } from '../../files';
+import { ImageApiError, hasOption, referenceMax, referenceRole, sizeOf, type ImageModelInfo } from './providers/common';
+import { TAG_PRESETS, sentPrompt } from './presets';
+import { imageSettings } from './settings';
+import { callContext, imageModelFor, imageModels, imageReady, loadImageModels, promptRoom, promptTooLong, providerFor } from './models';
+import { paramsFor } from './requests';
+import { randomSeed, sentReferences } from './jobs';
+import { recordImageUsage } from './cost';
+import { t } from './messages';
 
 export const GENERATE_IMAGE = 'generate_image';
 const ASPECTS = ['1:1', '4:3', '3:4', '16:9', '9:16'];
@@ -173,3 +187,115 @@ export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<I
     }
   };
 }
+
+/** The request the generate_image tool makes for an input (shown in full on its card before and after running) */
+export function toolParams(conv: Conversation | undefined, input: Partial<ImageToolInput>): ImageParams {
+  const base = paramsFor(conv, input.prompt ?? '');
+  const m = imageModelFor(conv);
+  // The aspect the chat model asked for, in image mode's tier (when the image model has that aspect)
+  const asked = input.aspect_ratio ? sizeOf(m, { aspectRatio: input.aspect_ratio, resolution: base.resolution }) : undefined;
+  const sized = asked && asked.aspect === input.aspect_ratio ? { size: asked.id, aspectRatio: asked.aspect, resolution: asked.tier } : {};
+  // Without a negative prompt of the chat model's own, a tag family's recommended one
+  const negative = input.negative_prompt || (m?.family ? TAG_PRESETS[m.family].negative : '') || undefined;
+  return { ...base, ...sized, variants: 1, negativePrompt: hasOption(m, 'negativePrompt') ? negative : undefined, seed: hasOption(m, 'seed') ? randomSeed() : undefined, enhancePrompt: false };
+}
+
+/** The chat as it is now: a file written earlier in this answer may have made its working folder */
+const convNow = (conv: Conversation) => conversations.value.find((c) => c.id === conv.id) ?? conv;
+
+/**
+ * Where in the working folder `dir` generate_image saves at the path a model gave ('assets/hero.png', cleaned as
+ * write_file cleans names): undefined before the chat has one, the path then ignored. Refused as file tools refuse
+ * it, and in a skill's folder, where images are not saved
+ */
+export function imageSavePath(raw: string, dir: string): string | undefined {
+  if (isSkillPath(raw)) throw new TranslatedError(() => t('err.toolPathSkill', { path: raw }));
+  const w = dir ? resolveModelPath(raw, { workDir: dir, skills: [], attachments: [] }, 'write') : undefined;
+  return w?.store === 'work' ? cleanFileName(w.inner, 'png') : undefined;
+}
+
+/**
+ * The images a chat model named as references (paths as file tools read them: in the working folder or
+ * /attachments/; seen: the conversation's messages, this answer's too), by file id. Refused (by the path given) as file
+ * tools refuse a path, and when one is a skill's file, which is not sent, or no image
+ */
+export async function toolReferenceIds(conv: Conversation, seen: readonly MessageRecord[], refs: string[]): Promise<string[]> {
+  return Promise.all(
+    refs.map(async (ref) => {
+      const { file } = await conversationFile(conv, seen, ref);
+      if (!file) throw new TranslatedError(() => t('err.toolReferenceSkill', { ref }));
+      if (file.kind !== 'image') throw new TranslatedError(() => t('err.toolReference', { ref }));
+      return file.id;
+    })
+  );
+}
+
+async function runImageTool(conv: Conversation, history: MessageRecord[], messageId: string, input: ImageToolInput, signal: AbortSignal) {
+  const now = convNow(conv);
+  const dir = now.workDir ?? '';
+  // Refused before anything is sent
+  const asked = input.path ? imageSavePath(input.path, dir) : undefined;
+  if (!imageModels.value.length) await loadImageModels();
+  const model = imageModelFor(conv);
+  // With this answer so far: an image made earlier in it is one of the conversation's files
+  const turn = writingOf(messageId)?.value;
+  const seen = turn ? [...history, turn] : history;
+  const ids = await toolReferenceIds(conv, seen, input.reference_images ?? []);
+  const role = referenceRole(model) ?? 'content';
+  const p: ImageParams = { ...toolParams(conv, input), ...(ids.length ? { references: ids.map((fileId) => ({ fileId, role })) } : {}) };
+  // The app's own errors and the provider's are read by the chat model in English (TranslatedError)
+  if (!p.model) throw new TranslatedError(() => t('err.modelsFailed'));
+  const tooLong = promptTooLong(p);
+  if (tooLong) throw tooLong;
+  const provider = providerFor(p.providerId);
+  const r = await sentReferences(provider, model, p)
+    .then((refs) => provider.generate({ ...p, prompt: sentPrompt(p) }, model, callContext(p.providerId, signal), refs))
+    .catch((e: unknown) => {
+      throw e instanceof ImageApiError ? providerToolError(e.error) : e;
+    });
+  if (!r.images.length) throw new TranslatedError(() => (r.violations ? t('err.policy') : t('err.noImage')));
+  const stems = asked ? imageStems(asked, r.images.length) : undefined;
+  const parts = await storeImages(now, messageId, r.images, stems?.map((s, i) => `${s}.${extOfMime(r.images[i].type || 'image/png')}`));
+  const cost = recordImageUsage(now, p, r.images.length, r.costUsd);
+  return {
+    fileIds: parts.map((x) => x.fileId),
+    sizes: Object.fromEntries(parts.flatMap((x) => (x.width && x.height ? [[x.fileId, { width: x.width, height: x.height }]] : []))),
+    paths: parts.map((x) => modelPathOf(conv.id, seen, x.fileId) ?? x.name),
+    ...(asked ? { asked: userPath(dir + asked) } : {}),
+    inWorkDir: !!dir,
+    model: model?.name ?? p.model,
+    blurred: !!r.blurred,
+    request: {
+      provider: provider.label,
+      prompt: sentPrompt(p),
+      negativePrompt: p.negativePrompt,
+      aspectRatio: p.aspectRatio,
+      resolution: p.resolution,
+      size: p.size,
+      references: p.references,
+      extra: p.extra,
+      costUsd: cost,
+      costEstimated: r.costUsd === undefined
+    }
+  };
+}
+
+// Chat models can create images when the user turned it on (needs the image provider's key)
+registerToolProvider({
+  id: 'images',
+  label: () => t('settings.title'),
+  tools: ({ conv, messageId, history }) => {
+    if (!imageSettings.value.value.imageTool || !imageReady.value) return [];
+    // Load the model list now, so the approval card can name the model and its price
+    if (!imageModels.value.length) void loadImageModels();
+    const m = imageModelFor(conv);
+    const p = toolParams(conv, {});
+    const role = referenceRole(m);
+    return [
+      makeImageTool(
+        (input, signal) => runImageTool(conv, history, messageId, input, signal),
+        m && { promptStyle: m.promptStyle, promptLimit: promptRoom(p), qualityTags: p.qualityTags?.text, ...(role ? { references: { max: referenceMax(m), role } } : {}) }
+      )
+    ];
+  }
+});

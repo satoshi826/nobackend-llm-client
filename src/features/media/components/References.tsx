@@ -10,7 +10,8 @@ import { Button, Icon, cx } from '../../../components/ui';
 import { lightbox } from '../../../state/media';
 import { formatNumber } from '../../../lib/i18n';
 import { referenceMax, referenceRole } from '../image/providers/common';
-import { addReferenceFiles, addReferences, currentImageModel, modeReferences, modeReferencesFor, removeReferences } from '../image/state';
+import { currentImageModel } from '../image/models';
+import { addReferenceFiles, addReferences, modeReferences, modeReferencesFor, removeReferences } from '../image/references';
 import { t as ti } from '../image/messages';
 import { ModeNotice } from './Mode';
 

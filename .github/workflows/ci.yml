@@ -1,5 +1,6 @@
 # Checks every push and pull request the way a deploy does (npm run build: types, lint, layers, tests, the app),
-# builds the separately deployed key vault and fetch page, and runs the end-to-end flows on a production build
+# builds the separately deployed key vault and fetch page, and runs the end-to-end flows on a production build, in
+# Chromium and in WebKit (Safari's engine), side by side
 name: CI
 on:
   push:
@@ -24,6 +25,10 @@ jobs:
       - run: npm run build:fetch
   e2e:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
     permissions:
       contents: read # check out the code
     steps:
@@ -35,5 +40,5 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run e2e
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: npm run e2e -- --browser ${{ matrix.browser }}

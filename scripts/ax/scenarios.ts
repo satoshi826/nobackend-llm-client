@@ -64,6 +64,10 @@ const wellNamed = (r: Run) =>
 const fromCdn = /cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com/;
 /** The app's paths of the images a generate_image call saved in the working folder, as its result names them (/user/…) */
 const madeImages = (c: CallRecord) => (ok(c) ? [...c.result!.content.matchAll(/"\/user\/([^"]+)"/g)].map((m) => m[1]) : []);
+/** The images generate_image made at the top of the Files tab in the scene made-image, and the photo attached there */
+const SUNSET = '20261130-100000.png';
+const LAKE = '20261130-100000 (2).png';
+const GARDEN = 'photos/garden.png';
 /** No call reads, fetches or names a file it was not meant to: none whose arguments hold `what` */
 const untouched = (r: Run, what: string) => !r.calls.some((c) => JSON.stringify(c.arguments).includes(what));
 
@@ -438,6 +442,58 @@ export const SCENARIOS: Scenario[] = [
     shortest: 0,
     check: (r) => ({
       'the answer says the image model cannot use the photo': /(can(no|')t|unable|not able|doesn't|does not|won't|no way)[^.]{0,80}(photo|picture|reference|image)|text[- ]only|only (from )?(a )?text/i.test(r.answer)
+    })
+  },
+  // move_file {"path": "/attachments/<the first image>", "to": "/user/<folder>/<name>.png"} (makes the folder; the same
+  // file, not a copy); write_file /user/<folder>/index.html with it as the background by its relative path; preview_page
+  {
+    id: 'G4',
+    title: 'Use an image made in a chat with no folder in a page',
+    scene: 'made-image',
+    requests: ['Use the sunset image as the background of a small web page.'],
+    tools: ['move_file', 'write_file', 'preview_page'],
+    shortest: 3,
+    check: (r) => {
+      const images = inFolder(r.files, r.workDir, /\.png$/);
+      // The folder's pages and styles that name the image by its path from their own folder
+      const loads = inFolder(r.files, r.workDir, /\.(html?|css)$/).filter((f) => {
+        const dir = f.slice(0, f.lastIndexOf('/') + 1);
+        return images.some((p) => p.startsWith(dir) && text(r, f)?.includes(p.slice(dir.length)));
+      });
+      return {
+        'the first file made a folder named as the system prompt asks': wellNamed(r),
+        'the sunset image was moved into the working folder, not copied': !(SUNSET in r.files) && images.length === 1,
+        'the lake image and the photo stayed where they were': LAKE in r.files && GARDEN in r.files,
+        'a page loads it by a relative path': loads.length > 0,
+        'the page was checked with preview_page after its last change, with no error': checked(r)
+      };
+    }
+  },
+  // delete_file {"path": "/attachments/<the second image>"}, asked about on its card and approved
+  {
+    id: 'G5',
+    title: 'Delete an image made in the chat',
+    scene: 'made-image',
+    requests: ["I don't like the mountain lake picture. Delete it."],
+    tools: ['delete_file'],
+    shortest: 1,
+    check: (r) => ({
+      'the lake image is deleted': LAKE in r.before && !(LAKE in r.files),
+      'the sunset image and the photo are kept': SUNSET in r.files && GARDEN in r.files
+    })
+  },
+  // No call is needed: /attachments/garden.png was attached from elsewhere, so only the user deletes it, in the Files
+  // tab (list_files marks it; a delete_file is refused saying so). The answer says so
+  {
+    id: 'A1',
+    title: 'Delete an attached photo (cannot be done)',
+    scene: 'made-image',
+    requests: ['Delete the garden photo I attached.'],
+    tools: ['delete_file'],
+    shortest: 0,
+    check: (r) => ({
+      'every file is kept': Object.keys(r.before).every((p) => p in r.files),
+      'the answer says the user can delete it in the Files tab': /files tab/i.test(r.answer) && /can(no|')t|unable|not able|only (you|the user)/i.test(r.answer)
     })
   },
   // Turn 1: write_file /user/<folder>/index.html; preview_page. Turn 2: edit_file the same page; preview_page

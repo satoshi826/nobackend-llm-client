@@ -1,9 +1,8 @@
-import { isSkillPath } from '../../../lib/model-path';
 import type { Tool } from '../../../lib/tools/types';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
 import { editView, nearMatch, occurrenceLines } from '../edit-view';
-import { checkSize, details, isAbsolute, obj, requirePath, str, type ToolContext } from './context';
+import { checkSize, details, obj, requirePath, str, type ToolContext } from './context';
 import { EDIT_FILE, FILE_TOOLS_DEFAULT } from './names';
 
 type EditInput = { path: string; old_string: string; new_string: string; replace_all: boolean };
@@ -43,12 +42,12 @@ export const editTool = (c: ToolContext): Tool<EditInput> => ({
   },
   risk: 'write',
   defaultPermission: FILE_TOOLS_DEFAULT,
-  alwaysAsk: (i) => isSkillPath(i.path),
+  alwaysAsk: (i) => c.asks(() => c.where(i.path, 'write').verdict),
   summarize: (i) => i.path,
   prepare(raw) {
     const r = obj(raw);
     const path = requirePath(r);
-    if (isAbsolute(path)) c.where(path, 'write');
+    c.where(path, 'write');
     const old_string = str(r, 'old_string');
     if (!old_string) throw new TranslatedError(() => t('tool.missingOld'));
     if (typeof r.new_string !== 'string') throw new TranslatedError(() => t('tool.missingNew'));

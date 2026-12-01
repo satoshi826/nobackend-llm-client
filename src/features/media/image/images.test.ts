@@ -346,10 +346,12 @@ describe('images in conversations', () => {
     // Another type, or a path taken: told why the path differs
     expect((await exec(['/user/game/assets/hero.webp'], 'assets/hero.png')).content).toContain('not exactly the path you gave');
     expect((await exec(['/user/game/assets/hero (2).png'], 'assets/hero.png')).content).toContain('a path already taken gets a number');
-    // No working folder yet: saved at /attachments/, from where move_file brings it into the folder
-    const loose = await exec(['/attachments/20261127-160816.webp'], 'assets/hero.png', false);
-    expect(loose.content).toContain('Saved as "/attachments/20261127-160816.webp", outside any working folder (there is none yet), so the path was ignored.');
-    expect(loose.content).toContain('move it into the working folder with move_file (to that path)');
+    // No working folder and no path: saved at /attachments/, from where move_file brings it into the folder
+    const loose = await ran(['/attachments/20261127-160816.webp'], false).execute({ prompt: 'a' }, { signal: new AbortController().signal } as never);
+    expect(loose.content).toContain('Saved as "/attachments/20261127-160816.webp", outside any working folder. For a page to load one, move it into the working folder with move_file.');
+    // A path that made the folder says so
+    const made = await makeImageTool(async () => ({ fileIds: ['b1'], sizes: {}, paths: [asked], asked, inWorkDir: true, made: 'game/', model: 'Flux', blurred: false })).execute({ prompt: 'a', path: asked }, { signal: new AbortController().signal } as never);
+    expect(made.content).toContain('a page there loads one by its relative path. This made the working folder /user/game/.');
   });
 
   it('stores images at the paths given in the working folder, with a number when a path is taken', async () => {

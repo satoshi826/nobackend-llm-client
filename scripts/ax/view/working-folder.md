@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (13) | 2840 |
+| Tool definitions (13) | 2846 |
 | System prompt | 323 |
 | Messages (text) | 3 |
-| Total | 3166 |
+| Total | 3172 |
 
 ## System prompt
 
@@ -297,10 +297,10 @@ Add text to the end of a file, to write a long document in several calls. The te
 }
 ```
 
-### move_file (168 tokens)
+### move_file (174 tokens)
 
 ```
-Rename a file, or move it into another folder, within the working folder or within one skill; with copy: true, copy it instead, also from a skill or /attachments/ into the working folder, or into a skill.
+Rename a file, or move it into another folder, within the working folder or one skill, or from /attachments/ into the working folder; with copy: true, copy it instead, also from a skill into the working folder, or into a skill.
 ```
 
 ```json

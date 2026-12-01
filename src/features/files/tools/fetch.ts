@@ -6,6 +6,13 @@ import { t } from '../messages';
 import { details, isAbsolute, obj, str, type ToolContext } from './context';
 import { FETCH_FILE, FILE_TOOLS_DEFAULT } from './names';
 
+/** Where fetch_file saves at a path: one in the working folder, the only place it saves; refused where a write asks, as the fetch page can't show the change */
+function saveAt(c: ToolContext, path: string) {
+  const w = c.where(path, 'write', { canAsk: false });
+  if (w.store !== 'work') throw new Error(`fetch_file saves only in the working folder, not at ${path}`);
+  return w;
+}
+
 export const fetchTool = (c: ToolContext): Tool<{ url: string; path?: string }> => ({
   name: FETCH_FILE,
   label: t('tool.fetch'),
@@ -33,15 +40,14 @@ export const fetchTool = (c: ToolContext): Tool<{ url: string; path?: string }> 
     const url = str(r, 'url').trim();
     if (!fetchableUrl(url)) throw new TranslatedError(() => t('fetch.invalid'));
     const path = str(r, 'path').trim();
-    // Refused before the user is asked: a path out of reach, and one in a skill, whose files the user sees before they are saved
-    if (path && c.where(path, 'write').store === 'skill') throw new TranslatedError(() => t('tool.fetchToSkill'));
+    // Refused before the user is asked: a path the table does not let it write, where the fetch page can't show the change
+    if (path) saveAt(c, path);
     return { url, ...(path ? { path } : {}) };
   },
   async execute(i, ctx) {
     // The model names the folder it makes, after what it is making: never after the file fetched (a library, say)
     if (!i.path && !c.deps.workDir()) throw new TranslatedError(() => t('tool.fetchNoFolder', { name: baseName(new URL(i.url).pathname) || 'file' }));
-    const w = i.path ? c.where(i.path, 'write') : undefined;
-    if (w?.store === 'skill') throw new TranslatedError(() => t('tool.fetchToSkill'));
+    const w = i.path ? saveAt(c, i.path) : undefined;
     const rest = w && !isAbsolute(i.path!) ? await c.withoutFolderName(w.inner) : undefined;
     const r = await c.deps.fetch(i.url, ctx.signal, w && { path: rest ?? w.inner, makes: w.makes });
     const f = r.file;

@@ -1,7 +1,6 @@
-import { isSkillPath } from '../../../lib/model-path';
 import type { Tool } from '../../../lib/tools/types';
 import { t } from '../messages';
-import { checkSize, isAbsolute, obj, requirePath, str, type ToolContext } from './context';
+import { checkSize, obj, requirePath, str, type ToolContext } from './context';
 import { APPEND_FILE, FILE_TOOLS_DEFAULT } from './names';
 
 export const appendTool = (c: ToolContext): Tool<{ path: string; content: string }> => ({
@@ -16,12 +15,12 @@ export const appendTool = (c: ToolContext): Tool<{ path: string; content: string
   },
   risk: 'write',
   defaultPermission: FILE_TOOLS_DEFAULT,
-  alwaysAsk: (i) => isSkillPath(i.path),
+  alwaysAsk: (i) => c.asks(() => c.where(i.path, 'write').verdict),
   summarize: (i) => i.path,
   prepare(raw) {
     const r = obj(raw);
     const path = requirePath(r);
-    if (isAbsolute(path)) c.where(path, 'write');
+    c.where(path, 'write');
     const content = str(r, 'content');
     checkSize(content);
     return { path, content };

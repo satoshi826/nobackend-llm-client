@@ -1,5 +1,5 @@
 import { cleanFileName, extOf, extOfMime, isTextMime, pathKey } from '../../../lib/paths';
-import { isSkillPath, skillPath, userPath, type PathFor } from '../../../lib/model-path';
+import { skillPath, userPath, type PathFor } from '../../../lib/model-path';
 import { skillMdFor } from '../../../lib/skills/skill';
 import type { Tool } from '../../../lib/tools/types';
 import { TranslatedError } from '../../../lib/i18n';
@@ -16,10 +16,9 @@ type MoveInput = { path: string; to: string; copy: boolean };
  * (shown), and whether a copy replaces a file there
  */
 async function moving(c: ToolContext, i: MoveInput): Promise<{ src: Found; text: boolean; dest: PathFor<'write'>; to: string; rest?: string; shown: string; replaces: boolean }> {
-  const src = await c.find(i.path, i.copy ? 'read' : 'move');
-  const dest = c.where(i.to, 'write');
-  const sameSkill = src.store === 'skill' && dest.store === 'skill' && src.skill === dest.skill;
-  if (!i.copy && !(src.store === 'work' && dest.store === 'work') && !sameSkill) throw new TranslatedError(() => t('tool.crossMove'));
+  const m = c.whereMove(i.path, i.to, i.copy);
+  const src = await c.found(m.src, i.path);
+  const { dest } = m;
   const text = textFound(src);
   if (dest.store === 'skill') {
     const shown = skillPath(dest.skill, dest.inner);
@@ -41,7 +40,7 @@ export const moveTool = (c: ToolContext): Tool<MoveInput> => ({
   name: MOVE_FILE,
   label: t('tool.move'),
   description:
-    'Rename a file, or move it into another folder, within the working folder or within one skill; with copy: true, copy it instead, also from a skill or /attachments/ into the working folder, or into a skill.',
+    'Rename a file, or move it into another folder, within the working folder or one skill, or from /attachments/ into the working folder; with copy: true, copy it instead, also from a skill into the working folder, or into a skill.',
   parameters: {
     type: 'object',
     properties: {
@@ -53,7 +52,7 @@ export const moveTool = (c: ToolContext): Tool<MoveInput> => ({
   },
   risk: 'write',
   defaultPermission: FILE_TOOLS_DEFAULT,
-  alwaysAsk: (i) => isSkillPath(i.path) || isSkillPath(i.to),
+  alwaysAsk: (i) => c.asks(() => c.whereMove(i.path, i.to, i.copy).verdict),
   summarize: (i) => `${i.path} → ${i.to}`,
   prepare(raw) {
     const r = obj(raw);
@@ -61,8 +60,7 @@ export const moveTool = (c: ToolContext): Tool<MoveInput> => ({
     const to = str(r, 'to').trim();
     if (!to) throw new TranslatedError(() => t('tool.missingTo'));
     const copy = r.copy === true;
-    if (isAbsolute(path)) c.where(path, copy ? 'read' : 'move');
-    c.where(to, 'write');
+    c.whereMove(path, to, copy);
     return { path, to, copy };
   },
   async plan(i): Promise<PlannedChange> {
@@ -86,14 +84,15 @@ export const moveTool = (c: ToolContext): Tool<MoveInput> => ({
       return { content: `Copied ${JSON.stringify(src.path)} to ${JSON.stringify(shownTo)}.`, details: { name: shownTo } };
     }
     const taken = rest ? c.takenAs(rest) : '';
-    // A move from a skill into the working folder was refused
+    // A skill's file comes into the working folder only as a copy (lib/file-access.ts)
     if (i.copy || src.store === 'skill') {
       // A copy of a file from outside the conversation is from outside too
       const { file: u } = await deps.write(to, await data(), dest.makes, src.store === 'work' ? src.file.origin : undefined);
       return { content: `Copied ${JSON.stringify(src.path)} to ${c.shown(u)}.${taken}`, details: details(u) };
     }
-    const f = src.file;
-    const u = await deps.move(f.id, to);
-    return { content: `Moved ${JSON.stringify(src.path)} to ${c.shown(u)}. Pages that refer to it by its old path need editing.${taken}`, details: details(u) };
+    // Within the working folder, or one of the conversation's own into it (making the folder)
+    const within = !!deps.pathOf(src.file);
+    const u = await deps.move(src.file.id, to, dest.makes);
+    return { content: `Moved ${JSON.stringify(src.path)} to ${c.shown(u)}.${within ? ' Pages that refer to it by its old path need editing.' : ''}${taken}`, details: details(u) };
   }
 });

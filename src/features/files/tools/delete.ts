@@ -1,6 +1,6 @@
 import type { Tool } from '../../../lib/tools/types';
 import { t } from '../messages';
-import { isAbsolute, obj, requirePath, textFound, type ToolContext } from './context';
+import { obj, requirePath, textFound, type ToolContext } from './context';
 import { DELETE_FILE, FILE_TOOLS_DEFAULT } from './names';
 import type { PlannedChange } from './types';
 
@@ -12,12 +12,11 @@ export const deleteTool = (c: ToolContext): Tool<{ path: string }> => ({
   parameters: { type: 'object', properties: { path: c.PATH }, required: ['path'] },
   risk: 'write',
   defaultPermission: FILE_TOOLS_DEFAULT,
-  // Gone for good: asked every time, whatever the settings say
-  alwaysAsk: () => true,
+  alwaysAsk: (i) => c.asks(() => c.where(i.path, 'delete').verdict),
   summarize: (i) => i.path,
   prepare(raw) {
     const path = requirePath(obj(raw));
-    if (isAbsolute(path)) c.where(path, 'delete');
+    c.where(path, 'delete');
     return { path };
   },
   async plan(i): Promise<PlannedChange> {

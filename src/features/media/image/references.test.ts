@@ -6,6 +6,7 @@ import { imageSavePath, toolReferenceIds } from './tool';
 import { makeImageTool } from './tool';
 import { storeBytes } from '../../../lib/db/files';
 import { conversations } from '../../../state/conversations';
+import { provideSkillFolders } from '../../files';
 import type { Conversation, MessageRecord } from '../../../lib/db/schema';
 import { mapImageModel } from './providers/venice';
 import lists from './fixtures/model-lists.json';
@@ -72,14 +73,20 @@ describe('reference images a chat model names for generate_image', () => {
     await expect(toolReferenceIds(conv, history, ['map.png'])).rejects.toThrow(/作業フォルダがありません/);
     expect(await toolReferenceIds({ ...conv, workDir: undefined }, history, ['/attachments/photo.png'])).toEqual(['attached']);
   });
-  it('are saved at a path in the working folder as file tools take it, or nowhere in particular before there is one', () => {
-    expect(imageSavePath('assets//hero', 'game/')).toBe('assets/hero.png');
-    expect(imageSavePath('/user/game/assets/hero.webp', 'game/')).toBe('assets/hero.webp');
-    expect(imageSavePath('/user/game/assets/hero.png', '')).toBeUndefined();
-    expect(() => imageSavePath('/user/other/hero.png', 'game/')).toThrow(TranslatedError);
-    expect(() => imageSavePath('../hero.png', 'game/')).toThrow(TranslatedError);
-    // Not in a skill, folder or none: saved in the working folder, then copied there
-    for (const dir of ['game/', '']) expect(() => imageSavePath('/skills/brand/hero.png', dir)).toThrow(expect.objectContaining({ english: expect.stringContaining('copy it into the skill') }));
+  it('are saved at a path in the working folder as file tools take it (one under /user/ makes the folder), never where a write asks', async () => {
+    provideSkillFolders({ list: () => [{ name: 'brand', builtin: false }], files: () => [], read: async () => undefined, write: async () => {}, remove: async () => {}, move: async () => {} });
+    const at = (dir: string, raw: string) => {
+      conversations.value = [{ ...conv, workDir: dir }];
+      return imageSavePath(conv, [], raw);
+    };
+    expect(await at('game/', 'assets//hero')).toEqual({ path: 'assets/hero.png' });
+    expect(await at('game/', '/user/game/assets/hero.webp')).toEqual({ path: 'assets/hero.webp' });
+    expect(await at('', '/user/game/assets/hero.png')).toEqual({ path: 'assets/hero.png', makes: 'game/' });
+    await expect(at('', 'assets/hero.png')).rejects.toThrow(/作業フォルダがありません/);
+    await expect(at('game/', '/user/other/hero.png')).rejects.toThrow(TranslatedError);
+    await expect(at('game/', '../hero.png')).rejects.toThrow(TranslatedError);
+    // Its card can't show the change a skill's file would go through: saved in the working folder, then copied there
+    for (const dir of ['game/', '']) await expect(at(dir, '/skills/brand/hero.png')).rejects.toMatchObject({ english: expect.stringContaining('save it in the working folder, then copy it there') });
   });
   it('are offered only for an image model that takes them, and cleaned', () => {
     const run = async () => ({ fileIds: [], sizes: {}, paths: [], inWorkDir: false, model: 'm', blurred: false });

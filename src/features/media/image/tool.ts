@@ -4,13 +4,13 @@ import type { Tool } from '../../../lib/tools/types';
 import type { Conversation, MessageRecord } from '../../../lib/db/schema';
 import type { ImageExtras, ImageParams, ImageReference } from '../records';
 import { cleanFileName, extOf, extOfMime } from '../../../lib/paths';
-import { isSkillPath, resolveModelPath, userPath } from '../../../lib/model-path';
+import { userPath } from '../../../lib/model-path';
 import { providerToolError } from '../../../lib/providers/errors';
 import { TranslatedError } from '../../../lib/i18n';
 import { conversations, writingOf } from '../../../state/conversations';
 import { storeImages } from '../../../state/media';
 import { registerToolProvider } from '../../../state/tool-registry';
-import { conversationFile, modelPathOf } from '../../files';
+import { claimWorkDir, conversationFile, conversationPath, modelPathOf } from '../../files';
 import { ImageApiError, hasOption, referenceMax, referenceRole, sizeOf, type ImageModelInfo } from './providers/common';
 import { TAG_PRESETS, sentPrompt } from './presets';
 import { imageSettings } from './settings';
@@ -67,12 +67,12 @@ export interface ImageToolDetails {
 export interface ImageToolRun {
   /**
    * paths: where they were saved, as the model sees them when inWorkDir (/user/…; else in the Files tab); asked: the
-   * path asked for, as the model sees it, when they went to it; sizes: those known
+   * path asked for, as the model sees it, when they went to it; made: the working folder this made; sizes: those known
    */
   (
     input: ImageToolInput,
     signal: AbortSignal
-  ): Promise<{ fileIds: string[]; sizes: ImageSizes; paths: string[]; asked?: string; inWorkDir: boolean; model: string; blurred: boolean; request?: ImageToolRequest }>;
+  ): Promise<{ fileIds: string[]; sizes: ImageSizes; paths: string[]; asked?: string; inWorkDir: boolean; made?: string; model: string; blurred: boolean; request?: ImageToolRequest }>;
 }
 
 /**
@@ -87,19 +87,15 @@ export function imageStems(path: string, count: number): string[] {
 /** The images' paths: '"/user/game/assets/hero.png"' */
 const listed = (r: { paths: string[] }) => r.paths.map((n) => JSON.stringify(n)).join(', ');
 
-/**
- * Where the images went, for the model: the paths to load them by, and why they differ from the path it asked for
- * (given: the path in its call, ignored without a working folder)
- */
-function savedNote(given: string | undefined, r: { paths: string[]; asked?: string; inWorkDir: boolean }): string {
-  if (!r.inWorkDir)
-    return `Saved as ${listed(r)}, outside any working folder${given ? ' (there is none yet), so the path was ignored' : ''}. For a page to load one, move it into the working folder with move_file${given ? ' (to that path)' : ''}.`;
+/** Where the images went, for the model: the paths to load them by, why they differ from the path it asked for, and the folder they made */
+function savedNote(r: { paths: string[]; asked?: string; inWorkDir: boolean; made?: string }): string {
+  if (!r.inWorkDir) return `Saved as ${listed(r)}, outside any working folder. For a page to load one, move it into the working folder with move_file.`;
   const { asked } = r;
   const stems = asked ? imageStems(asked, r.paths.length) : [];
   const differs = !!asked && r.paths.some((p, i) => extOf(p) !== extOf(asked) || p.slice(0, -extOf(p).length - 1) !== stems[i]);
   return `Saved in the working folder as ${listed(r)}: a page there loads one by its relative path.${
     differs ? " That is not exactly the path you gave: the extension follows the image's type, and a path already taken gets a number (nothing is replaced)." : ''
-  }`;
+  }${r.made ? ` This made the working folder ${userPath(r.made)}.` : ''}`;
 }
 
 /** How to write the prompt for the image model (for the model only: English, like the descriptions) */
@@ -150,7 +146,7 @@ export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<I
         path: {
           type: 'string',
           description:
-            'Optional. Where to save it in the working folder, e.g. "assets/hero.png", when a page there will load it; default a name from the time. The extension follows the image\'s type, and a path already taken gets a number. Without a working folder it is saved at /attachments/; move it in with move_file when a page needs it.'
+            'Optional. Where to save it in the working folder, e.g. "assets/hero.png", when a page there will load it; default a name from the time. The extension follows the image\'s type, and a path already taken gets a number. Without a working folder it is saved at /attachments/, unless the path makes one (/user/<folder>/…).'
         },
         ...(model?.references ? { reference_images: referencesParam(model.references) } : {})
       },
@@ -180,7 +176,7 @@ export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<I
       const r = await run(input, ctx.signal);
       return {
         // For the model only: English, like the descriptions
-        content: `Created ${r.fileIds.length} image(s) with ${r.model}${input.reference_images?.length ? ` from ${input.reference_images.length} reference image(s)` : ''}; they are shown to the user.${r.blurred ? ' The provider blurred them (safe mode).' : ''} You cannot see them, so do not describe them as if you could. ${savedNote(input.path, r)}`,
+        content: `Created ${r.fileIds.length} image(s) with ${r.model}${input.reference_images?.length ? ` from ${input.reference_images.length} reference image(s)` : ''}; they are shown to the user.${r.blurred ? ' The provider blurred them (safe mode).' : ''} You cannot see them, so do not describe them as if you could. ${savedNote(r)}`,
         // sizes: the card shows each image in its shape; request: what was sent and what it cost (shown in full on the card)
         details: { fileIds: r.fileIds, sizes: r.sizes, model: r.model, blurred: r.blurred, request: r.request } satisfies ImageToolDetails
       };
@@ -204,14 +200,14 @@ export function toolParams(conv: Conversation | undefined, input: Partial<ImageT
 const convNow = (conv: Conversation) => conversations.value.find((c) => c.id === conv.id) ?? conv;
 
 /**
- * Where in the working folder `dir` generate_image saves at the path a model gave ('assets/hero.png', cleaned as
- * write_file cleans names): undefined before the chat has one, the path then ignored. Refused as file tools refuse
- * it, and in a skill's folder, where images are not saved
+ * Where generate_image saves at the path a model gave ('assets/hero.png', cleaned as write_file cleans names): its
+ * path in the working folder, and the folder it makes when the chat has none (/user/<folder>/…). Refused as file tools
+ * refuse a write, and where a write asks the user (a skill's folder), which the tool's card can't show
  */
-export function imageSavePath(raw: string, dir: string): string | undefined {
-  if (isSkillPath(raw)) throw new TranslatedError(() => t('err.toolPathSkill', { path: raw }));
-  const w = dir ? resolveModelPath(raw, { workDir: dir, skills: [], attachments: [] }, 'write') : undefined;
-  return w?.store === 'work' ? cleanFileName(w.inner, 'png') : undefined;
+export async function imageSavePath(conv: Conversation, seen: readonly MessageRecord[], raw: string): Promise<{ path: string; makes?: string }> {
+  const w = await conversationPath(conv, seen, raw, 'write', { canAsk: false });
+  if (w.store !== 'work') throw new Error(`generate_image saves only in the working folder, not at ${raw}`);
+  return { path: cleanFileName(w.inner, 'png'), makes: w.makes };
 }
 
 /**
@@ -232,14 +228,13 @@ export async function toolReferenceIds(conv: Conversation, seen: readonly Messag
 
 async function runImageTool(conv: Conversation, history: MessageRecord[], messageId: string, input: ImageToolInput, signal: AbortSignal) {
   const now = convNow(conv);
-  const dir = now.workDir ?? '';
-  // Refused before anything is sent
-  const asked = input.path ? imageSavePath(input.path, dir) : undefined;
-  if (!imageModels.value.length) await loadImageModels();
-  const model = imageModelFor(conv);
   // With this answer so far: an image made earlier in it is one of the conversation's files
   const turn = writingOf(messageId)?.value;
   const seen = turn ? [...history, turn] : history;
+  // Refused before anything is sent
+  const save = input.path ? await imageSavePath(now, seen, input.path) : undefined;
+  if (!imageModels.value.length) await loadImageModels();
+  const model = imageModelFor(conv);
   const ids = await toolReferenceIds(conv, seen, input.reference_images ?? []);
   const role = referenceRole(model) ?? 'content';
   const p: ImageParams = { ...toolParams(conv, input), ...(ids.length ? { references: ids.map((fileId) => ({ fileId, role })) } : {}) };
@@ -254,15 +249,18 @@ async function runImageTool(conv: Conversation, history: MessageRecord[], messag
       throw e instanceof ImageApiError ? providerToolError(e.error) : e;
     });
   if (!r.images.length) throw new TranslatedError(() => (r.violations ? t('err.policy') : t('err.noImage')));
-  const stems = asked ? imageStems(asked, r.images.length) : undefined;
-  const parts = await storeImages(now, messageId, r.images, stems?.map((s, i) => `${s}.${extOfMime(r.images[i].type || 'image/png')}`));
+  // The folder a path names is made once there are images to save in it
+  const dir = now.workDir || (save?.makes ? await claimWorkDir(conv.id, save.makes) : '');
+  const stems = save ? imageStems(save.path, r.images.length) : undefined;
+  const parts = await storeImages({ ...now, workDir: dir }, messageId, r.images, stems?.map((s, i) => `${s}.${extOfMime(r.images[i].type || 'image/png')}`));
   const cost = recordImageUsage(now, p, r.images.length, r.costUsd);
   return {
     fileIds: parts.map((x) => x.fileId),
     sizes: Object.fromEntries(parts.flatMap((x) => (x.width && x.height ? [[x.fileId, { width: x.width, height: x.height }]] : []))),
     paths: parts.map((x) => modelPathOf(conv.id, seen, x.fileId) ?? x.name),
-    ...(asked ? { asked: userPath(dir + asked) } : {}),
+    ...(save ? { asked: userPath(dir + save.path) } : {}),
     inWorkDir: !!dir,
+    ...(dir !== (now.workDir ?? '') ? { made: dir } : {}),
     model: model?.name ?? p.model,
     blurred: !!r.blurred,
     request: {

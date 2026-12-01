@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (14) | 3251 |
+| Tool definitions (14) | 3257 |
 | System prompt | 314 |
 | Messages (text) | 28 |
-| Total | 3593 |
+| Total | 3599 |
 
 ## System prompt
 
@@ -88,7 +88,7 @@ Create an image from a text description with the user's image model and show it 
     },
     "path": {
       "type": "string",
-      "description": "Optional. Where to save it in the working folder, e.g. \"assets/hero.png\", when a page there will load it; default a name from the time. The extension follows the image's type, and a path already taken gets a number. Without a working folder it is saved at /attachments/; move it in with move_file when a page needs it."
+      "description": "Optional. Where to save it in the working folder, e.g. \"assets/hero.png\", when a page there will load it; default a name from the time. The extension follows the image's type, and a path already taken gets a number. Without a working folder it is saved at /attachments/, unless the path makes one (/user/<folder>/…)."
     },
     "reference_images": {
       "type": "array",
@@ -359,10 +359,10 @@ Add text to the end of a file, to write a long document in several calls. The te
 }
 ```
 
-### move_file (172 tokens)
+### move_file (178 tokens)
 
 ```
-Rename a file, or move it into another folder, within the working folder or within one skill; with copy: true, copy it instead, also from a skill or /attachments/ into the working folder, or into a skill.
+Rename a file, or move it into another folder, within the working folder or one skill, or from /attachments/ into the working folder; with copy: true, copy it instead, also from a skill into the working folder, or into a skill.
 ```
 
 ```json

@@ -1,50 +1,62 @@
 // The paths a model names files by: /user/<working folder>/… for its conversation's working folder (a relative path
 // starts there), /skills/<name>/… for a skill's folder (its SKILL.md and files), and /attachments/<name> for the
-// conversation's files outside its working folder (attached, or made in it: an image generate_image made). Only this
-// file decides which store a model's path names, so a path means the same file in every tool. Pure functions: a path
-// that names nothing the model may use is refused with a TranslatedError that says what to name instead. A model never
-// sees a file's id: the app keeps ids to itself.
+// conversation's files outside its working folder (its own, made or uploaded in it, and those attached from
+// elsewhere). Only this file decides which store a model's path names, and the file's relation to the conversation,
+// so a path means the same file in every tool; what may be done to it is lib/file-access.ts's table, asked here. Pure
+// functions: a path that names nothing the model may use as asked is refused with a TranslatedError that says what to
+// do instead. A model never sees a file's id: the app keeps ids to itself.
 import { TranslatedError } from './i18n';
 import { t } from './messages';
 import { cleanFolderName, extOf, pathKey } from './paths';
 import { cleanSkillPath, SKILL_MD, skillNameProblem } from './skills/files';
+import { cellOf, checkAccess, moveOp, RELATIONS, type FileOp } from './file-access';
 
 const USER = '/user/';
 const SKILLS = '/skills/';
 const ATTACHMENTS = '/attachments/';
 
-/** The file a model's path names */
+/** The file a model's path names, and its relation to the conversation (lib/file-access.ts) */
 export type ModelPath =
   /** inner: its path in the working folder; makes: the folder this write makes, the conversation having none yet */
-  | { store: 'work'; inner: string; makes?: string }
-  /** inner: its path in the skill's folder (SKILL_MD for the skill's body) */
-  | { store: 'skill'; skill: string; inner: string }
+  | { store: 'work'; relation: 'work'; inner: string; makes?: string }
+  /** inner: its path in the skill's folder (SKILL_MD for the skill's body, and for the skill's folder itself) */
+  | { store: 'skill'; relation: 'skill' | 'skillMd' | 'builtin'; skill: string; inner: string }
   /** id: the file of the Files tab it is */
-  | { store: 'attachment'; id: string };
+  | { store: 'attachment'; relation: 'own' | 'attached'; id: string };
 
-/** A file of the conversation outside its working folder, by its name in /attachments/ (attachmentNames) */
+/** A file of the conversation outside its working folder, by its name in /attachments/ (attachmentNames); own: the conversation's own */
 export interface AttachmentName {
   id: string;
   name: string;
+  own: boolean;
 }
 
-interface PathContext {
+/** A name in /attachments/ whose file lies in the working folder now, and its path there as the model sees it (/user/…) */
+export interface MovedName {
+  name: string;
+  path: string;
+}
+
+export interface PathContext {
   /** The conversation's working folder ('todo-app/'; '' before its first file) */
   workDir: string;
   /** The skills a model reaches */
   skills: readonly { name: string; builtin: boolean }[];
   /** The conversation's files outside its working folder */
   attachments: readonly AttachmentName[];
+  /** The names of its files in the working folder now */
+  moved: readonly MovedName[];
 }
 
-/**
- * What a path is used for: a write may make the working folder or a skill, a delete never removes a skill, a move
- * takes a file from where it is (as a delete does; one of /attachments/ is only copied)
- */
-export type PathUse = 'read' | 'write' | 'delete' | 'move';
+/** The file a path names for an operation: never one of /attachments/ for a write, nor outside the working folder for a page */
+export type PathFor<O extends FileOp> = O extends 'write' ? Exclude<ModelPath, { store: 'attachment' }> : O extends 'page' ? Extract<ModelPath, { store: 'work' }> : ModelPath;
+/** allow: as the tool's setting says; ask: the user is asked every time */
+export type Verdict = 'allow' | 'ask';
 
-/** The file a path names for a use: never one of /attachments/ for a write */
-export type PathFor<U extends PathUse> = U extends 'write' ? Exclude<ModelPath, { store: 'attachment' }> : ModelPath;
+/** The tops run_javascript may not write in: those holding files the table lets no one write without asking */
+export const READ_ONLY_TOPS: readonly string[] = [
+  ...new Set(RELATIONS.filter((r) => cellOf(r, 'write') !== 'allow').map((r) => (r === 'work' ? USER : r === 'own' || r === 'attached' ? ATTACHMENTS : SKILLS).slice(0, -1)))
+];
 
 /** The path a model sees for a file or folder of the Files tab ('todo-app/x.md' → '/user/todo-app/x.md') */
 export const userPath = (path: string): string => USER + path;
@@ -83,12 +95,6 @@ function partsOf(raw: string): { absolute: boolean; parts: string[] } {
   };
 }
 
-/** Whether a path names something in /skills (writing there asks the user every time), as resolveModelPath reads it */
-export function isSkillPath(raw: string): boolean {
-  const { absolute, parts } = partsOf(raw);
-  return absolute && parts[0]?.toLowerCase() === 'skills';
-}
-
 /** The skill a path names a file of ('/skills/x/a.js' → 'x'), as resolveModelPath reads it; else undefined */
 export function skillOfPath(raw: string): string | undefined {
   const { absolute, parts } = partsOf(raw);
@@ -118,17 +124,17 @@ function inWorkDir(dir: string, inner: string[], raw: string): ModelPath {
   if (!dir) throw noFolder();
   const path = pathIn(dir, inner);
   if (!path) throw isFolder(raw, userPath(dir));
-  return { store: 'work', inner: path };
+  return { store: 'work', relation: 'work', inner: path };
 }
 
 /** rest: the parts after /user/. With no working folder yet, a write names the folder it makes, one level */
-function inUser(rest: string[], dir: string, use: PathUse, raw: string): ModelPath {
+function inUser(rest: string[], dir: string, op: FileOp, raw: string): ModelPath {
   if (!dir) {
     const [folder = '', ...inner] = rest;
-    const makes = use === 'write' ? cleanFolderName(folder) : '';
+    const makes = op === 'write' ? cleanFolderName(folder) : '';
     const path = makes ? pathIn(makes, inner) : '';
     if (!path) throw noFolder();
-    return { store: 'work', inner: path, makes };
+    return { store: 'work', relation: 'work', inner: path, makes };
   }
   // The folder's own parts, compared as paths are: no other folder under /user is reached, whether it exists or not
   const own = dir.slice(0, -1).split('/');
@@ -136,54 +142,75 @@ function inUser(rest: string[], dir: string, use: PathUse, raw: string): ModelPa
   return inWorkDir(dir, rest.slice(own.length), raw);
 }
 
-/** rest: the parts after /attachments/: one name, read or copied, never changed */
-function inAttachments(rest: string[], attachments: PathContext['attachments'], use: PathUse, raw: string): ModelPath {
+/** rest: the parts after /attachments/: one name the conversation has, nothing new */
+function inAttachments(rest: string[], ctx: PathContext, op: FileOp, raw: string): ModelPath {
   if (!rest.length) throw isFolder(raw, ATTACHMENTS);
-  if (use === 'write' || use === 'delete') throw new TranslatedError(() => t('modelPath.attachmentReadOnly', { path: raw }));
-  const a = attachments.find((x) => pathKey(x.name) === pathKey(rest.join('/')));
-  if (!a) throw new TranslatedError(() => (attachments.length ? t('modelPath.noAttachment', { path: raw, pattern: `${ATTACHMENTS}*` }) : t('modelPath.noAttachments', { path: raw })));
-  if (use === 'move') throw new TranslatedError(() => t('modelPath.attachmentStays', { path: raw }));
-  return { store: 'attachment', id: a.id };
+  const named = (x: { name: string }) => pathKey(x.name) === pathKey(rest.join('/'));
+  const a = ctx.attachments.find(named);
+  if (a) return { store: 'attachment', relation: a.own ? 'own' : 'attached', id: a.id };
+  // One file, one path: a file in the working folder now is named only there
+  const moved = ctx.moved.find(named);
+  if (moved) throw new TranslatedError(() => t('modelPath.inWorkDir', { path: raw, now: moved.path }));
+  if (op === 'write') throw new TranslatedError(() => t('modelPath.attachmentsNew'));
+  throw new TranslatedError(() => (ctx.attachments.length ? t('modelPath.noAttachment', { path: raw, pattern: `${ATTACHMENTS}*` }) : t('modelPath.noAttachments', { path: raw })));
 }
 
 /** rest: the parts after /skills/ */
-function inSkills(rest: string[], skills: PathContext['skills'], use: PathUse, raw: string): ModelPath {
+function inSkills(rest: string[], skills: PathContext['skills'], op: FileOp, raw: string): ModelPath {
   const [name = '', ...inner] = rest;
   if (!name) throw isFolder(raw, SKILLS);
   const skill = skills.find((s) => s.name === name);
-  if (!skill && use !== 'write') {
+  if (!skill && op !== 'write') {
     const names = skills.map((s) => s.name).join(', ');
     throw new TranslatedError(() => (names ? t('modelPath.unknownSkill', { name, names }) : t('modelPath.noSkills', { name })));
   }
-  if (skill?.builtin && use !== 'read') throw new TranslatedError(() => t('modelPath.builtin', { name }));
   if (!skill && skillNameProblem(name)) throw new TranslatedError(() => t('modelPath.badName', { name, problem: skillNameProblem(name) ?? '' }));
   const path = inner.length ? cleanSkillPath(inner.join('/'), (p) => skillPath(name, p)) : '';
-  const body = pathKey(path) === pathKey(SKILL_MD);
-  // A skill is made by writing its SKILL.md, and deleted only by the user
-  if (!skill && !body) throw new TranslatedError(() => t('modelPath.newSkill', { name }));
-  if ((use === 'delete' || use === 'move') && (!path || body)) throw new TranslatedError(() => t('modelPath.deleteSkill'));
-  if (!path) throw isFolder(raw, skillPath(name, ''));
-  return { store: 'skill', skill: name, inner: body ? SKILL_MD : path };
+  // A skill is made by writing its SKILL.md
+  if (!skill && pathKey(path) !== pathKey(SKILL_MD)) throw new TranslatedError(() => t('modelPath.newSkill', { name }));
+  // The skill's folder is a folder, except to a delete: then it is the skill itself, as its SKILL.md is
+  if (!path && op !== 'delete') throw isFolder(raw, skillPath(name, ''));
+  const body = !path || pathKey(path) === pathKey(SKILL_MD);
+  return { store: 'skill', relation: skill?.builtin ? 'builtin' : body ? 'skillMd' : 'skill', skill: name, inner: body ? SKILL_MD : path };
 }
 
-/**
- * The file a model's path names (absolute, or relative to the working folder), for a use. Refused: a path outside
- * /user, /skills and /attachments, a folder, a ".." or drive-letter part, a path too deep or long, any folder under
- * /user but the working folder (or any at all before it exists, except the one a write makes), a skill not in `skills`
- * (a write may make one by its SKILL.md, under a valid name), a write or delete in a built-in skill, a delete or move
- * of a skill's SKILL.md or folder, a name not in `attachments`, and a write, delete or move there
- */
-export function resolveModelPath<U extends PathUse>(raw: string, ctx: PathContext, use: U): PathFor<U>;
-export function resolveModelPath(raw: string, ctx: PathContext, use: PathUse): ModelPath {
+/** The file a path names for an operation, before the table is asked */
+function locate(raw: string, ctx: PathContext, op: FileOp): ModelPath {
   if (!raw.trim()) throw new TranslatedError(() => t('modelPath.noPath'));
   const { absolute, parts } = partsOf(raw);
   if (escapes(parts)) throw escaping(raw);
   if (!absolute) return inWorkDir(ctx.workDir, parts, raw);
   const [top = '', ...rest] = parts;
-  if (top.toLowerCase() === 'user') return inUser(rest, ctx.workDir, use, raw);
-  if (top.toLowerCase() === 'skills') return inSkills(rest, ctx.skills, use, raw);
-  if (top.toLowerCase() === 'attachments') return inAttachments(rest, ctx.attachments, use, raw);
+  if (top.toLowerCase() === 'user') return inUser(rest, ctx.workDir, op, raw);
+  if (top.toLowerCase() === 'skills') return inSkills(rest, ctx.skills, op, raw);
+  if (top.toLowerCase() === 'attachments') return inAttachments(rest, ctx, op, raw);
   throw outside(raw, ctx.workDir);
+}
+
+/**
+ * The file a model's path names (absolute, or relative to the working folder) for an operation, and whether the user
+ * is asked first (lib/file-access.ts). Refused: a path outside /user, /skills and /attachments, a folder, a ".." or
+ * drive-letter part, a path too deep or long, any folder under /user but the working folder (or any at all before it
+ * exists, except the one a write makes), a skill not in `skills` (a write may make one by its SKILL.md, under a valid
+ * name), a name not in /attachments/ (one of a file now in the working folder told where it is), and whatever the
+ * table refuses. canAsk: false for a tool that cannot show the change on an approval card
+ */
+export function resolveModelPath<O extends FileOp>(raw: string, ctx: PathContext, op: O, o?: { canAsk?: boolean }): PathFor<O> & { verdict: Verdict } {
+  const w = locate(raw, ctx, op);
+  return { ...(w as PathFor<O>), verdict: checkAccess(w.relation, op, raw, o) };
+}
+
+/**
+ * A move of the file at `from` to the path `to` (a copy: a read of it and a write there), and whether the user is
+ * asked first: what either side asks. Refused as resolveModelPath refuses either path, and a move the table does not
+ * take (lib/file-access.ts moveOp)
+ */
+export function resolveModelMove(from: string, to: string, ctx: PathContext, copy: boolean): { src: ModelPath; dest: PathFor<'write'>; verdict: Verdict } {
+  const src = locate(from, ctx, 'read');
+  const dest = resolveModelPath(to, ctx, 'write');
+  const same = (src.store === 'work' && dest.store === 'work') || (src.store === 'skill' && dest.store === 'skill' && src.skill === dest.skill);
+  const read = checkAccess(src.relation, copy ? 'read' : moveOp(dest.relation, same, from), from);
+  return { src, dest, verdict: read === 'ask' || dest.verdict === 'ask' ? 'ask' : 'allow' };
 }
 
 /** What a glob looks through, and the glob over the paths a model sees there */

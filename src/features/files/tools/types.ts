@@ -5,6 +5,7 @@ import type { Origin } from '../../../lib/db/schema';
 import type { SkillFile } from '../../../lib/skills/files';
 import type { SkillDraft } from '../../../lib/skills/skill';
 import type { InspectView, PageInspection } from '../../../lib/sandbox/client';
+import type { MovedName } from '../../../lib/model-path';
 import type { SyntaxProblem } from '../syntax';
 
 /** A file in the working folder, as list_files gives it (path: inside the folder) */
@@ -14,10 +15,17 @@ export interface FolderEntry {
   bytes: number;
 }
 
-/** A file of the conversation outside its working folder, by its name in /attachments/ */
+/** A file of the conversation outside its working folder, by its name in /attachments/; own: the conversation's own (lib/file-access.ts) */
 export interface OutsideFile {
   file: FileEntry;
   name: string;
+  own: boolean;
+}
+
+/** The conversation's files outside its working folder, and the names of those in it now */
+export interface OutsideFiles {
+  files: OutsideFile[];
+  moved: MovedName[];
 }
 
 /** A line search_files found */
@@ -45,7 +53,7 @@ export interface FileToolDeps {
   /** The working folder as it is now ('todo-app/'; '' before its first file) */
   workDir(): string;
   /** The conversation's files outside the working folder, as they are now */
-  attachments(): OutsideFile[];
+  attachments(): OutsideFiles;
   /** The working folder's file at a path inside it (as given, then with the extension a text file gets) */
   at(path: string): Promise<FileEntry | undefined>;
   /**
@@ -68,9 +76,12 @@ export interface FileToolDeps {
   texts(pick: (path: string) => boolean): Promise<Record<string, string>>;
   /** Lines of these texts (by path) that match a regular expression, run where a pattern that never ends can't hang the app */
   search(pattern: string, ignoreCase: boolean, files: Record<string, string>): Promise<Match[]>;
-  /** Give a file of the working folder another path in it; throws when that path is taken */
-  move(id: string, to: string): Promise<FileEntry>;
-  /** Delete a file in the working folder */
+  /**
+   * Give a file another path in the working folder (made when there is none: named `makes`): one of it, or one of the
+   * conversation's own outside it. Throws when that path is taken, or the file may no longer be moved (the user moved it)
+   */
+  move(id: string, to: string, makes?: string): Promise<FileEntry>;
+  /** Delete a file of the working folder, or one of the conversation's own outside it */
   remove(id: string): Promise<void>;
   /** Open a page of the working folder out of sight and read back what happened on it (nothing it stores is kept) */
   inspect(f: FileEntry, o: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view: InspectView; freshStorage?: boolean }, signal: AbortSignal): Promise<PageInspection>;

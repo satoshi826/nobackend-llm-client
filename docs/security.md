@@ -167,7 +167,7 @@ Each tool is *ask*, *allow* or *deny* in Settings; a tool set to *deny* is not o
 | `web_search` (Tavily) | allow | the query goes to Tavily without asking: the one thing sent out without asking by default |
 | `fetch_url`, `fetch_file` | confirmed in the fetch page | the app does not ask again; *deny* in settings still blocks them; "always allow" exists only in the fetch page, per site |
 | `run_javascript`, `preview_page`, `generate_image` | ask | `generate_image` costs money, and sends the image provider, as reference images, only images of the conversation (its working folder, or `/attachments/`: attached, or made in it), shown on its card; saving the files `run_javascript` wrote is asked on its card every time, whatever the settings say |
-| file tools | allow | only the conversation's working folder (`/user/<folder>/…`), its other files (`/attachments/…`, read-only: attached, or made in it), and the skills' folders (`/skills/<name>/…`; `src/lib/model-path.ts`) |
+| file tools | allow | only the conversation's working folder (`/user/<folder>/…`), its other files (`/attachments/…`: its own, made or uploaded in it, read, moved into the working folder or deleted; those attached from elsewhere read and copied), and the skills' folders (`/skills/<name>/…`); what each allows is one table (`src/lib/file-access.ts`) |
 | `delete_file`, and any write, move or delete under `/skills` | ask every time | whatever the settings say, unless set to *deny*; the card offers no "always allow" |
 | `load_skill` | allow | |
 | `about_app` | allow | offered only while Settings → About turns it on (off by default); tells how the app works, with its version, setup, browser and model: no key, conversation or file content |

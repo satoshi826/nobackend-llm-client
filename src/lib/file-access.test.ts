@@ -1,0 +1,83 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import { setLang, TranslatedError } from './i18n';
+import { accessNote, allows, cellOf, checkAccess, FILE_OPS, moveOp, RELATIONS } from './file-access';
+
+afterAll(() => setLang('ja'));
+
+/** What a call gets for a cell: allow, ask, or the English refusal */
+function outcome(fn: () => unknown): string {
+  try {
+    return String(fn());
+  } catch (e) {
+    expect(e).toBeInstanceOf(TranslatedError);
+    return (e as TranslatedError).english;
+  }
+}
+
+describe('the table of what a model may do to a file', () => {
+  it('is, row by row (a changed cell shows here)', () => {
+    const rows = RELATIONS.map((r) => `${r.padEnd(8)} ${FILE_OPS.map((op) => cellOf(r, op).padEnd(14)).join(' ')}`.trimEnd());
+    expect([`${''.padEnd(8)} ${FILE_OPS.map((op) => op.padEnd(14)).join(' ')}`.trimEnd(), ...rows].join('\n')).toBe(
+      [
+        '         read           write          rename         moveIn         delete         page',
+        'work     allow          allow          allow          allow          ask            allow',
+        'own      allow          ownStays       ownStays       allow          ask            ownStays',
+        'attached allow          attached       attached       attached       attachedDelete attached',
+        'skill    allow          ask            ask            crossMove      ask            page',
+        'skillMd  allow          ask            skillMd        crossMove      skillMd        page',
+        'builtin  allow          builtin        builtin        crossMove      builtin        page'
+      ].join('\n')
+    );
+  });
+
+  it('never deletes without asking, lets every file be read, and keeps attached and built-in files read-only', () => {
+    for (const r of RELATIONS) {
+      expect(cellOf(r, 'delete')).not.toBe('allow');
+      expect(cellOf(r, 'read')).toBe('allow');
+    }
+    for (const r of ['attached', 'builtin'] as const) for (const op of FILE_OPS) expect(allows(r, op)).toBe(op === 'read');
+    // Pages open only in the working folder
+    for (const r of RELATIONS) expect(allows(r, 'page')).toBe(r === 'work');
+  });
+
+  it('refuses with a text in every language that names the path; asks only where a tool can show the change', () => {
+    for (const lang of ['ja', 'en', 'zh'] as const) {
+      setLang(lang);
+      for (const r of RELATIONS)
+        for (const op of FILE_OPS) {
+          const cell = cellOf(r, op);
+          if (cell === 'allow' || cell === 'ask') {
+            expect(checkAccess(r, op, '/x/y.md')).toBe(cell);
+            if (cell === 'ask') expect(() => checkAccess(r, op, '/x/y.md', { canAsk: false })).toThrow(/\/x\/y\.md/);
+            continue;
+          }
+          let message = '';
+          try {
+            checkAccess(r, op, '/x/y.md');
+          } catch (e) {
+            message = (e as Error).message;
+          }
+          expect(message, `${lang} ${r} ${op}`).not.toMatch(/^access\./);
+          // The skill's own refusal names no file: only the user renames or deletes a skill
+          if (cell !== 'skillMd') expect(message, `${lang} ${r} ${op}`).toContain('/x/y.md');
+        }
+    }
+  });
+
+  it('takes a move within one place as a rename, one into the working folder as a move in, and copies the rest', () => {
+    for (const to of RELATIONS) expect(moveOp(to, true, 'a')).toBe('rename');
+    expect(moveOp('work', false, 'a')).toBe('moveIn');
+    for (const to of ['skill', 'skillMd'] as const) expect(outcome(() => moveOp(to, false, '/attachments/a.png'))).toMatch(/^move_file moves a file within .*To put "\/attachments\/a\.png" elsewhere, copy it with copy: true/);
+  });
+
+  it('marks in listings only the files that differ from their place', () => {
+    expect(RELATIONS.map((r) => accessNote(r))).toEqual([
+      undefined,
+      'from this chat: move it into the working folder to change it',
+      'attached from elsewhere: read-only, copy it to change it',
+      undefined,
+      undefined,
+      'read-only'
+    ]);
+  });
+});

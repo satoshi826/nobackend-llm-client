@@ -1,7 +1,9 @@
 // The globs of list_files and search_files, and the files they look through
 import type { FileEntry } from '../../../lib/db/catalog';
-import { baseName, folderOf } from '../../../lib/paths';
+import { baseName, folderOf, pathKey } from '../../../lib/paths';
 import { attachmentPath, skillPath, type ModelGlob } from '../../../lib/model-path';
+import { SKILL_MD } from '../../../lib/skills/files';
+import type { Relation } from '../../../lib/file-access';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
 import type { ToolContext } from './context';
@@ -35,9 +37,9 @@ export function checkGlob(glob: string) {
   }
 }
 
-/** A file listed: its path as the model sees it */
+/** A file listed: its path as the model sees it, and its relation to the conversation */
 export interface Listed extends FolderEntry {
-  builtin?: boolean;
+  relation: Relation;
 }
 
 /** What a model is told when a glob matches none of the files it looks through: how many there are, and the usual miss */
@@ -51,15 +53,19 @@ export function noFileMatches(all: Listed[], glob: string): string {
 
 /** Every file of the skills' folders, at the paths the model sees */
 const skillFiles = ({ deps }: ToolContext): Listed[] =>
-  deps.skills.list().flatMap((s) => deps.skills.files(s.name).map((f) => ({ path: skillPath(s.name, f.path), mime: f.mime, bytes: f.bytes, ...(s.builtin ? { builtin: true } : {}) })));
+  deps.skills
+    .list()
+    .flatMap((s) =>
+      deps.skills.files(s.name).map((f) => ({ path: skillPath(s.name, f.path), mime: f.mime, bytes: f.bytes, relation: s.builtin ? 'builtin' : pathKey(f.path) === pathKey(SKILL_MD) ? 'skillMd' : 'skill' }) as const)
+    );
 
 /** The conversation's files outside the working folder, at the paths the model sees */
 export const outsideFiles = ({ deps }: ToolContext): (Listed & { file: FileEntry })[] =>
-  deps.attachments().map((a) => ({ path: attachmentPath(a.name), mime: a.file.mime, bytes: a.file.bytes, file: a.file }));
+  deps.attachments().files.map((a) => ({ path: attachmentPath(a.name), mime: a.file.mime, bytes: a.file.bytes, relation: a.own ? 'own' : 'attached', file: a.file }) as const);
 
 /** The files a glob looks through, at the paths the model sees, and the glob over those paths */
 export async function globbed(c: ToolContext, g: ModelGlob): Promise<ModelGlob & { all: Listed[] }> {
-  const all = g.store === 'work' ? (await c.deps.list()).map((e) => ({ ...e, path: c.workPath(e.path) })) : g.store === 'skills' ? skillFiles(c) : outsideFiles(c);
+  const all = g.store === 'work' ? (await c.deps.list()).map((e) => ({ ...e, path: c.workPath(e.path), relation: 'work' as const })) : g.store === 'skills' ? skillFiles(c) : outsideFiles(c);
   return { ...g, all };
 }
 

@@ -3,7 +3,7 @@ import { INSPECT_VIEWS, isProblem, type InspectView, type PageLayout, type PageL
 import { blobToBase64 } from '../../../lib/base64';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
-import { details, int, isAbsolute, obj, requirePath, str, type ToolContext } from './context';
+import { details, int, obj, requirePath, str, type ToolContext } from './context';
 import { PREVIEW_PAGE } from './names';
 
 /** What preview_page gives back of a page at most: lines of its log, and characters of its text and of a script's result */
@@ -87,7 +87,7 @@ export const previewTool = (
   prepare(raw) {
     const r = obj(raw);
     const path = requirePath(r);
-    if (isAbsolute(path)) c.where(path, 'read');
+    c.where(path, 'page');
     const script = str(r, 'script').trim();
     return {
       path,
@@ -101,8 +101,7 @@ export const previewTool = (
     };
   },
   async execute(i, ctx) {
-    const found = await c.find(i.path, 'read');
-    if (found.store === 'skill' || !c.deps.pathOf(found.file)) throw new TranslatedError(() => t('tool.previewOutside'));
+    const found = await c.found(c.where(i.path, 'page'), i.path);
     const f = found.file;
     if (!/\.html?$/i.test(f.path)) throw new TranslatedError(() => t('tool.notPage'));
     const r = await c.deps.inspect(f, { waitMs: i.wait_ms, script: i.script, layout: i.layout, screenshot: i.screenshot, view: i.viewport, freshStorage: i.fresh_storage }, ctx.signal);

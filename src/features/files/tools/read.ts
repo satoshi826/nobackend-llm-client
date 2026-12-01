@@ -4,7 +4,7 @@ import { READ_CHUNK, READ_LINES, readLines } from '../../../lib/tools/lines';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
 import { fileBlock } from '../transform';
-import { details, int, isAbsolute, obj, requirePath, str, type ToolContext } from './context';
+import { details, int, obj, requirePath, str, type ToolContext } from './context';
 import { FILE_TOOLS_DEFAULT, READ_FILE } from './names';
 
 /** Pages of a PDF shown as images at most */
@@ -32,7 +32,7 @@ export const readTool = (c: ToolContext, sees: boolean): Tool<{ path: string; of
   prepare(raw) {
     const r = obj(raw);
     const path = requirePath(r);
-    if (isAbsolute(path)) c.where(path, 'read');
+    c.where(path, 'read');
     const pages = str(r, 'pages').replace(/\s+/g, '');
     if (pages && !/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(pages)) throw new TranslatedError(() => t('tool.badPages', { pages }));
     return { path, offset: int(r.offset, 1) ?? 1, limit: Math.min(READ_LINES, int(r.limit, 1) ?? READ_LINES), previous: r.previous === true, ...(pages ? { pages } : {}) };

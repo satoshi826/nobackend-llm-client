@@ -3,12 +3,13 @@
 import type { FileEntry } from '../../../lib/db/catalog';
 import { MAX_FILE_CHARS } from '../../../lib/db/files';
 import { baseName, isTextMime, pathKey } from '../../../lib/paths';
-import { attachmentPath, resolveModelPath, skillPath, userPath, type PathUse } from '../../../lib/model-path';
+import { attachmentPath, resolveModelMove, resolveModelPath, skillPath, userPath, type ModelPath, type PathContext, type Verdict } from '../../../lib/model-path';
+import { allows, type FileOp, type Relation } from '../../../lib/file-access';
 import { SKILL_MD, type SkillFile } from '../../../lib/skills/files';
 import { parseSkillMd, skillMdFor } from '../../../lib/skills/skill';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
-import type { FileToolDeps, FileToolDetails, PlannedChange } from './types';
+import type { FileToolDeps, FileToolDetails, OutsideFiles, PlannedChange } from './types';
 
 /** Characters accepted in one write call */
 const MAX_WRITE = 200_000;
@@ -34,6 +35,12 @@ export function requirePath(r: Record<string, unknown>): string {
 /** Words in a list: "a", "a or b", "a, b or c" */
 export const inWords = (xs: string[], last: 'and' | 'or') => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} ${last} ${xs.at(-1)}` : (xs[0] ?? ''));
 
+/** What lib/model-path.ts takes of the conversation's files outside its working folder */
+export const outsideNames = (o: OutsideFiles): Pick<PathContext, 'attachments' | 'moved'> => ({
+  attachments: o.files.map((a) => ({ id: a.file.id, name: a.name, own: a.own })),
+  moved: o.moved
+});
+
 /** A file a tool found (path: as the model sees it): one of the Files tab (in the working folder, or one of the conversation's outside it), or one of a skill's folder */
 export type Found = { store: 'work'; file: FileEntry; path: string } | { store: 'skill'; skill: string; file: SkillFile; path: string };
 
@@ -44,14 +51,33 @@ export type ToolContext = ReturnType<typeof toolContext>;
 /** What the file tools of one conversation share. skillLoaded: a skill is loaded in it, so its folder is something to work on */
 export function toolContext(deps: FileToolDeps, skillLoaded: boolean) {
   const hasFolder = !!deps.workDir();
-  const hasOutside = deps.attachments().length > 0;
-  const ctx = () => ({ workDir: deps.workDir(), skills: deps.skills.list(), attachments: deps.attachments().map((a) => ({ id: a.file.id, name: a.name })) });
-  const where = <U extends PathUse>(raw: string, use: U) => resolveModelPath(raw, ctx(), use);
+  const outside = deps.attachments().files;
+  const hasOutside = outside.length > 0;
+  /** The relations of the files the tools have to work on now */
+  const present: Relation[] = [
+    ...(hasFolder ? (['work'] as const) : []),
+    ...(skillLoaded ? (['skill', 'skillMd', 'builtin'] as const) : []),
+    ...outside.map((a): Relation => (a.own ? 'own' : 'attached'))
+  ];
+  const ctx = (): PathContext => ({ workDir: deps.workDir(), skills: deps.skills.list(), ...outsideNames(deps.attachments()) });
+  const where = <O extends FileOp>(raw: string, op: O, o?: { canAsk?: boolean }) => resolveModelPath(raw, ctx(), op, o);
+  const whereMove = (from: string, to: string, copy: boolean) => resolveModelMove(from, to, ctx(), copy);
+  /**
+   * Whether a call asks the user every time, by what the table says of the paths it takes as they resolve now (one that
+   * no longer resolves asks: its plan then fails, and nothing is asked)
+   */
+  const asks = (verdict: () => Verdict) => {
+    try {
+      return verdict() === 'ask';
+    } catch {
+      return true;
+    }
+  };
   /** A path of the working folder as the model sees it */
   const workPath = (path: string) => userPath(deps.workDir() + path);
   /** A file of the Files tab by the path the model sees: in the working folder, else at /attachments/ */
   const pathOf = (f: FileEntry) => {
-    const name = deps.attachments().find((a) => a.file.id === f.id)?.name;
+    const name = deps.attachments().files.find((a) => a.file.id === f.id)?.name;
     return deps.pathOf(f) ?? (name !== undefined ? attachmentPath(name) : baseName(f.path));
   };
   /** How a result names a file of the Files tab */
@@ -78,11 +104,17 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean) {
   /** What a result says of a path taken without the folder's name */
   const takenAs = (path: string) => `\nPath taken as ${JSON.stringify(workPath(path))}: relative paths start in the working folder.`;
 
-  /** A file the model may use, by its path (also relative with the folder's name in front), else why not */
-  async function find(raw: string, use: PathUse): Promise<Found> {
-    const w = where(raw, use);
+  /** A file the model may use for an operation, by its path (also relative with the folder's name in front), else why not */
+  async function find(raw: string, op: FileOp): Promise<Found> {
+    return found(where(raw, op), raw);
+  }
+
+  /** The file a path resolved to names, else why there is none */
+  async function found(w: Extract<ModelPath, { store: 'work' }>, raw: string): Promise<Extract<Found, { store: 'work' }>>;
+  async function found(w: ModelPath, raw: string): Promise<Found>;
+  async function found(w: ModelPath, raw: string): Promise<Found> {
     if (w.store === 'attachment') {
-      const a = deps.attachments().find((x) => x.file.id === w.id)!;
+      const a = deps.attachments().files.find((x) => x.file.id === w.id)!;
       return { store: 'work', file: a.file, path: attachmentPath(a.name) };
     }
     if (w.store === 'skill') {
@@ -140,10 +172,12 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean) {
   return {
     deps,
     hasFolder,
-    /** The tools have something to work on: the working folder, or a loaded skill's folder */
-    reaches: hasFolder || skillLoaded,
     hasOutside,
+    /** Some file the tools have to work on lets a model do one of these (lib/file-access.ts) */
+    offers: (...ops: FileOp[]) => present.some((r) => ops.some((op) => allows(r, op))),
     where,
+    whereMove,
+    asks,
     workPath,
     pathOf,
     shown,
@@ -154,6 +188,7 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean) {
     withoutFolderName,
     takenAs,
     find,
+    found,
     textOf,
     findText,
     textPlan,

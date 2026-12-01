@@ -174,10 +174,11 @@ export async function answerWithTools({ body, sys, last, ownIndex, send, finishT
     const body = update ? '# 手順\n1. 要点を 3 行で書く\n2. 決定事項を箇条書き\n3. 宿題を担当者つきで書く' : '# 手順\n1. 要点を書く\n2. 決定事項を箇条書き';
     return finishTools('write_file', { path: '/skills/mock-notes/SKILL.md', content: `---\nname: mock-notes\ndescription: ${description}\n---\n\n${body}\n` });
   }
-  // generate_image tool: "絵を描いて" asks for an image at a path, then the answer acknowledges it with the result
+  // generate_image tool: "絵を描いて" asks for an image (at a path in the working folder, when there is one), then the
+  // answer acknowledges it with the result
   if (offered('generate_image') && lastMsg?.role === 'user' && userText.includes('絵を描いて')) {
     await send({ content: '描いてみます。' });
-    return finishTools('generate_image', { prompt: 'a cute cat sitting by the window, watercolor', aspect_ratio: '4:3', path: 'assets/cat.png' });
+    return finishTools('generate_image', { prompt: 'a cute cat sitting by the window, watercolor', aspect_ratio: '4:3', ...(hasFolder ? { path: 'assets/cat.png' } : {}) });
   }
   // "この写真をイラストにして" with an image attached: generate_image from it, by the path the app gives with the image
   if (offered('generate_image') && lastMsg?.role === 'user' && userText.includes('この写真をイラストにして')) {
@@ -192,13 +193,13 @@ export async function answerWithTools({ body, sys, last, ownIndex, send, finishT
     const ans = `窓辺の猫の絵を描きました。\n\n${String(lastMsg.content ?? '')}`;
     return finishText(ans, { prompt_tokens: 200, completion_tokens: ans.length });
   }
-  // "絵をページに入れて" after "絵を描いて" in a chat without a working folder: move_file copies the image in from the
+  // "絵をページに入れて" after "絵を描いて" in a chat without a working folder: move_file moves the image in from the
   // /attachments/ path generate_image gave (to /user/cat-page/…, which makes the folder), then write_file makes the
   // page that shows it
   const madeImage = [...msgs].reverse().map((m) => m.role === 'tool' && /Saved as "(\/attachments\/[^"]*\.(\w+))"/.exec(String(m.content ?? ''))).find(Boolean);
   if (offered('move_file') && lastMsg?.role === 'user' && userText.includes('絵をページに入れて') && madeImage) {
     await send({ content: '絵を作業フォルダに入れて、ページを作ります。' });
-    return finishTools('move_file', { path: madeImage[1], to: `/user/cat-page/assets/cat.${madeImage[2]}`, copy: true });
+    return finishTools('move_file', { path: madeImage[1], to: `/user/cat-page/assets/cat.${madeImage[2]}` });
   }
   if (lastMsg?.role === 'tool' && lastCallName === 'move_file' && userText.includes('絵をページに入れて')) {
     // The path in the result, relative to the page

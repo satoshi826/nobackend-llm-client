@@ -244,7 +244,7 @@ export const skillWrite: Flow = {
 
 export const approvalPlan: Flow = {
   name: 'approval-plan',
-  label: "with a skill picked, file tools asked about change it → each card shows the change first and the call's arguments closed under View arguments: an edit of its script as a diff (run_javascript then runs the new version by its path, its card showing the file), a new file as all lines added, its SKILL.md with the description and the switch that change above the instructions' diff and the note that every conversation using it gets the change, a delete with the file's content, a copy and a move with where the file goes → an edit that would break the SKILL.md is refused without asking → list_files \"/\" lists the working folder and the skills → inline code reads a working-folder file with fs, and with dom parses HTML → a file attached from the device is read and copied in by its /attachments/ path",
+  label: "with a skill picked, file tools asked about change it → each card shows the change first and the call's arguments closed under View arguments: an edit of its script as a diff (run_javascript then runs the new version by its path, its card showing the file), a new file as all lines added, its SKILL.md with the description and the switch that change above the instructions' diff and the note that every conversation using it gets the change, a delete with the file's content, a copy into the skill and a move within it with where the file goes (a copy out of it is not asked about) → an edit that would break the SKILL.md is refused without asking → list_files \"/\" lists the working folder and the skills → inline code reads a working-folder file with fs, and with dom parses HTML → a file attached from the device is read and copied in by its /attachments/ path",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -327,10 +327,15 @@ export const approvalPlan: Flow = {
     await approval.getByRole('button', { name: 'Run', exact: true }).scrollIntoViewIfNeeded();
     await shot('delete a file');
     await run();
-    // A copy into a new working folder, and a move within the skill: where the file goes
+    // A copy out of the skill into a new working folder changes no skill: not asked about
     await call('move_file', { path: '/skills/greeter/scripts/hello.js', to: '/user/greeter-work/hello.js', copy: true });
+    await page.locator('[data-message-id]').last().getByText('Copied "/skills/greeter/scripts/hello.js" to "/user/greeter-work/hello.js".').first().waitFor();
+    await settled(page);
+    if (await approval.count()) throw new Error('A copy out of a skill was asked about');
+    // A copy into the skill, and a move within it: where the file goes
+    await call('move_file', { path: 'hello.js', to: '/skills/greeter/scripts/hello-copy.js', copy: true });
     await approval.getByText('Copy to', { exact: true }).waitFor();
-    await approval.getByText('/user/greeter-work/hello.js').waitFor();
+    await approval.getByText('/skills/greeter/scripts/hello-copy.js').waitFor();
     await shot('copy a file');
     await run();
     await call('move_file', { path: '/skills/greeter/reference/data.json', to: '/skills/greeter/data/greeting.json' });

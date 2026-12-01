@@ -21,7 +21,7 @@ import './media';
 /** The file tools that change files: their approval cards show the change planned */
 const CHANGES = new Set([WRITE_FILE, EDIT_FILE, APPEND_FILE, MOVE_FILE, DELETE_FILE]);
 
-export { conversationFile, javascriptTool, modelPathOf, openFile, openFiler, provideSkillFolders } from './state';
+export { claimWorkDir, conversationFile, conversationPath, javascriptTool, modelPathOf, openFile, openFiler, provideSkillFolders } from './state';
 export type { SkillFolders } from './tools';
 export { RUN_JAVASCRIPT } from './script';
 /** Text of a PDF (or other attachable file), for reading pages fetched from the web */

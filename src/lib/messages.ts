@@ -1,4 +1,5 @@
-// Texts of the files at the top of lib (model-path.ts: why a model's path names no file it may use; paths.ts: a path too long)
+// Texts of the files at the top of lib (model-path.ts: why a model's path names no file it may use; file-access.ts: why
+// a model may not do that to the file; paths.ts: a path too long)
 import { defineMessages } from './i18n';
 
 export const t = defineMessages(
@@ -13,13 +14,19 @@ export const t = defineMessages(
     'modelPath.unknownSkill': 'スキル「{name}」はありません。使えるスキル: {names}',
     'modelPath.noSkills': 'スキル「{name}」はありません。使えるスキルはありません。',
     'modelPath.newSkill': 'スキル「{name}」はまだありません。先に /skills/{name}/SKILL.md を書くと、スキルができます。',
-    'modelPath.builtin': '「{name}」は組み込みスキルなので、変更も削除もできません。新しいスキルにするなら別の名前にしてください。',
     'modelPath.badName': '「{name}」はスキルのフォルダ名にできません。{problem}',
-    'modelPath.deleteSkill': 'スキルを削除できるのはユーザーだけです（設定 → スキル）。delete_file で消せるのは、スキルの SKILL.md とフォルダ以外のファイルです。',
-    'modelPath.attachmentReadOnly': '「{path}」は作業フォルダの外にあるこの会話のファイルで、読むだけです。変えるなら、move_file に copy: true を付けて作業フォルダに複製し、複製を変えてください。',
     'modelPath.noAttachment': '「{path}」はありません。list_files にパターン「{pattern}」を渡すと、作業フォルダの外にあるこの会話のファイルを一覧できます。',
     'modelPath.noAttachments': '「{path}」はありません。この会話には、作業フォルダの外にあるファイルがありません。',
-    'modelPath.attachmentStays': '「{path}」は読むだけのファイルなので、移動できません。move_file に copy: true を付けて作業フォルダに複製してください。',
+    'modelPath.attachmentsNew': '/attachments/ にはこの会話の既存のファイルしかなく、新しいファイルは書き込めません。作業フォルダに書いてください。',
+    'modelPath.inWorkDir': '「{path}」は作業フォルダに入っています。「{now}」で指定してください。',
+    'access.ownStays': '「{path}」は作業フォルダの外にあるこの会話のファイルで、その場では書き換え・名前の変更・ページとして開くことはできません。move_file で作業フォルダに移してから（copy: true は付けません。最初の移動でフォルダができます）、そこで扱ってください。',
+    'access.attached': '「{path}」はほかの場所から添付されたファイルなので、ここでは読むだけです。move_file に copy: true を付けて作業フォルダに複製し、複製を使ってください。',
+    'access.attachedDelete': '「{path}」はほかの場所から添付されたファイルなので、削除できるのはユーザーだけです（ファイルタブ）。',
+    'access.skillMd': 'スキルの名前の変更と削除はユーザーだけができます（設定 → スキル）。モデルが変えられるのは SKILL.md の中身とほかのファイルで、SKILL.md とスキルのフォルダの名前の変更や削除はできません。',
+    'access.builtin': '「{path}」は組み込みスキルのファイルなので、変更も削除もできません。もとにするなら、別の名前の新しいスキルに複製してください。',
+    'access.crossMove': 'move_file で移せるのは、作業フォルダの中、1 つのスキルの中、そして /attachments/ にあるこの会話のファイルから作業フォルダへだけです。「{path}」をほかの場所に置くなら copy: true で複製してください（元のファイルが要らなければ、そのあと delete_file で消します）。',
+    'access.page': 'preview_page で開けるのは作業フォルダのページだけです。「{path}」を試すなら、move_file に copy: true を付けて作業フォルダに複製してください。',
+    'access.askNoCard': '「{path}」はユーザーが変更を確かめて承認してから変わる場所ですが、このツールは変更を見せられません。作業フォルダに保存してから、move_file に copy: true を付けてそこに複製してください。',
     'paths.tooLong': '「{path}」はフォルダが深すぎるか、パスが長すぎます。フォルダは {folders} 段、パスは {max} 文字までになるよう、短い名前にしてください。'
   },
   {
@@ -34,14 +41,19 @@ export const t = defineMessages(
       'modelPath.unknownSkill': 'There is no skill "{name}". Available skills: {names}',
       'modelPath.noSkills': 'There is no skill "{name}", and no skills are available.',
       'modelPath.newSkill': 'There is no skill "{name}" yet: write /skills/{name}/SKILL.md first, which makes it.',
-      'modelPath.builtin': '"{name}" is a built-in skill, so it can\'t be changed or deleted. A new skill needs another name.',
       'modelPath.badName': '"{name}" can\'t be the folder name of a skill. {problem}',
-      'modelPath.deleteSkill': 'Only the user deletes a skill, in Settings → Skills: delete_file removes a skill\'s files other than its SKILL.md, not the skill or its folder.',
-      'modelPath.attachmentReadOnly': '"{path}" is a file of this conversation outside its working folder, read-only: to change it, copy it into the working folder with move_file and copy: true, and change the copy.',
       'modelPath.noAttachment': 'There is no "{path}": list_files with the pattern "{pattern}" lists this conversation\'s files outside its working folder.',
       'modelPath.noAttachments': 'There is no "{path}": this conversation has no files outside its working folder.',
-      'modelPath.attachmentStays': '"{path}" is read-only, so it can\'t be moved: copy it into the working folder with move_file and copy: true.'
-,
+      'modelPath.attachmentsNew': '/attachments/ holds only the files this conversation already has: nothing new is written there. Write it in the working folder.',
+      'modelPath.inWorkDir': '"{path}" is in the working folder now: name it "{now}".',
+      'access.ownStays': '"{path}" is one of this conversation\'s files outside its working folder, where it can\'t be changed, renamed or opened as a page: move it into the working folder with move_file (without copy: true; the first move makes the folder), then work on it there.',
+      'access.attached': '"{path}" was attached from elsewhere, so it is read-only here: copy it into the working folder with move_file and copy: true, and use the copy.',
+      'access.attachedDelete': '"{path}" was attached from elsewhere, so only the user can delete it, in the Files tab.',
+      'access.skillMd': 'Only the user renames or deletes a skill, in Settings → Skills: a model changes a skill\'s SKILL.md and its other files, never renames or deletes its SKILL.md or folder.',
+      'access.builtin': '"{path}" is a file of a built-in skill, so it can\'t be changed or deleted. To build on it, copy it into a new skill under another name.',
+      'access.crossMove': 'move_file moves a file within the working folder or within one skill, and one of this conversation\'s files from /attachments/ into the working folder. To put "{path}" elsewhere, copy it with copy: true (then delete_file removes the original if it is no longer needed).',
+      'access.page': 'preview_page opens pages of the working folder only: to try "{path}", copy it there with move_file and copy: true.',
+      'access.askNoCard': '"{path}" changes only after the user sees and approves the change, which this tool can\'t show: save it in the working folder, then copy it there with move_file and copy: true.',
       'paths.tooLong': '"{path}" is too deep or too long. Use a shorter name, so the path has at most {folders} folders and {max} characters.'
     },
     zh: {
@@ -55,14 +67,19 @@ export const t = defineMessages(
       'modelPath.unknownSkill': '没有技能“{name}”。可用的技能：{names}',
       'modelPath.noSkills': '没有技能“{name}”，也没有可用的技能。',
       'modelPath.newSkill': '还没有技能“{name}”。请先写入 /skills/{name}/SKILL.md，即可创建该技能。',
-      'modelPath.builtin': '“{name}”是内置技能，无法修改或删除。新技能请使用其他名称。',
       'modelPath.badName': '“{name}”不能用作技能的文件夹名。{problem}',
-      'modelPath.deleteSkill': '只有用户可以删除技能（设置 → 技能）。delete_file 只能删除技能中 SKILL.md 以外的文件，不能删除技能本身或其文件夹。',
-      'modelPath.attachmentReadOnly': '“{path}”是此对话在工作文件夹之外的文件，只能读取。要修改，请用 move_file 并加上 copy: true 把它复制到工作文件夹，再修改副本。',
       'modelPath.noAttachment': '没有“{path}”。用 list_files 并传入模式“{pattern}”可以列出此对话在工作文件夹之外的文件。',
       'modelPath.noAttachments': '没有“{path}”。此对话在工作文件夹之外没有文件。',
-      'modelPath.attachmentStays': '“{path}”是只读文件，无法移动。请用 move_file 并加上 copy: true 把它复制到工作文件夹。'
-,
+      'modelPath.attachmentsNew': '/attachments/ 中只有此对话已有的文件，不能写入新文件。请写在工作文件夹中。',
+      'modelPath.inWorkDir': '“{path}”现在在工作文件夹中，请用“{now}”指定。',
+      'access.ownStays': '“{path}”是此对话在工作文件夹之外的文件，不能在原处修改、重命名或作为页面打开。请先用 move_file 把它移到工作文件夹（不加 copy: true；第一次移动会创建文件夹），再在那里处理。',
+      'access.attached': '“{path}”是从其他位置附加的文件，在这里只能读取。请用 move_file 并加上 copy: true 把它复制到工作文件夹，再使用副本。',
+      'access.attachedDelete': '“{path}”是从其他位置附加的文件，只有用户可以删除（文件标签页）。',
+      'access.skillMd': '只有用户可以重命名或删除技能（设置 → 技能）。模型可以修改技能的 SKILL.md 内容和其他文件，但不能重命名或删除 SKILL.md 及技能文件夹。',
+      'access.builtin': '“{path}”是内置技能的文件，无法修改或删除。要以它为基础，请复制到另一个名称的新技能中。',
+      'access.crossMove': 'move_file 只能在工作文件夹内、同一个技能内移动文件，以及把 /attachments/ 中此对话的文件移到工作文件夹。要把“{path}”放到其他位置，请用 copy: true 复制（如果不再需要原文件，之后用 delete_file 删除）。',
+      'access.page': 'preview_page 只能打开工作文件夹中的页面。要试用“{path}”，请用 move_file 并加上 copy: true 把它复制到工作文件夹。',
+      'access.askNoCard': '“{path}”要在用户看过并批准更改后才会改变，而此工具无法展示更改。请先保存到工作文件夹，再用 move_file 并加上 copy: true 复制到那里。',
       'paths.tooLong': '“{path}”层级太深或路径太长。请使用更短的名称，使文件夹不超过 {folders} 层、路径不超过 {max} 个字符。'
     }
   }

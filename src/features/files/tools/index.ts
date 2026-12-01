@@ -1,9 +1,9 @@
 // File tools: the model works on files much as a coding agent works in a directory (list, search, read with line
 // numbers, write, edit, append, move or copy, delete), and saves files from the web. It names them by the paths
 // lib/model-path.ts maps to a store: its conversation's working folder at /user/<folder>/ (a relative path starts
-// there), each skill's folder at /skills/<name>/, and the conversation's other files at /attachments/ (read-only). A
-// call that changes files says first what it will change (its plan, shown on its approval card). Everything stays in
-// the browser. Pure definitions: storage and access rules come in through FileToolDeps.
+// there), each skill's folder at /skills/<name>/, and the conversation's other files at /attachments/; what it may do
+// to each is lib/file-access.ts's table. A call that changes files says first what it will change (its plan, shown on
+// its approval card). Everything stays in the browser. Pure definitions: storage comes in through FileToolDeps.
 import type { Tool } from '../../../lib/tools/types';
 import { toolContext } from './context';
 import { listTool } from './list';
@@ -26,27 +26,33 @@ export { MAX_MATCHES } from './search';
 export { MAX_PDF_PAGES } from './read';
 export { layoutText, logText } from './preview';
 export { filesNote, NO_FOLDER_NOTE } from './notes';
+export { outsideNames } from './context';
 
 /**
- * The file tools. Without a working folder or a loaded skill only list_files (of the top), write_file (whose first
- * file makes the folder, at the path the model gives), fetch_file, and read_file and move_file when the conversation
- * has files outside it (move_file can copy one in, making the folder): the others have nothing to work on until
- * then; preview_page only with the folder.
+ * The file tools, each offered when some file the conversation has to work on (in its working folder, a loaded
+ * skill's, outside the folder) lets a model do what the tool does (lib/file-access.ts): list_files, write_file (whose
+ * first file makes the folder, at the path the model gives) and fetch_file always; read_file, search_files and
+ * move_file (which can copy a file in, making the folder) once there is something to read; edit_file and append_file
+ * something to write; delete_file something to delete; preview_page a page to open (only the working folder's).
  * skillLoaded: a skill is loaded in the conversation, so its folder is something to work on. sees: the conversation's
  * model sees images (preview_page offers a screenshot). pageApi: the build gives shown pages the experimental page
  * API (web: with a relay)
  */
 export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }: { skillLoaded: boolean; sees: boolean; pageApi?: { web: boolean } }): Tool[] {
   const c = toolContext(deps, skillLoaded);
-  const list = listTool(c);
-  const read = readTool(c, sees);
-  const write = writeTool(c, pageApi);
-  const move = moveTool(c);
-  const fetchFile = fetchTool(c);
-  if (c.hasFolder) return [list, searchTool(c), read, write, editTool(c), appendTool(c), move, deleteTool(c), previewTool(c, sees), fetchFile];
-  const tools = skillLoaded
-    ? [list, searchTool(c), read, write, editTool(c), appendTool(c), move, deleteTool(c), fetchFile]
-    : [list, ...(c.hasOutside ? [read] : []), write, ...(c.hasOutside ? [move] : []), fetchFile];
+  const reads = c.offers('read');
+  const writes = c.offers('write');
+  const tools: Tool[] = [
+    listTool(c),
+    ...(reads ? [searchTool(c), readTool(c, sees)] : []),
+    writeTool(c, pageApi),
+    ...(writes ? [editTool(c), appendTool(c)] : []),
+    ...(reads ? [moveTool(c)] : []),
+    ...(c.offers('delete') ? [deleteTool(c)] : []),
+    ...(c.offers('page') ? [previewTool(c, sees)] : []),
+    fetchTool(c)
+  ];
+  if (c.hasFolder) return tools;
   // A call that makes the working folder says so, with the tools that come with it: the system prompt says there is none
   return tools.map((tool) => ({
     ...tool,

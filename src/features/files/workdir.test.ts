@@ -217,9 +217,10 @@ describe('working folder', () => {
     const read = await attached.run('read_file', { path: '/attachments/secret.md' });
     expect(read.content).toContain('secret');
     expect(read.content).toContain('<file name="/attachments/secret.md">');
-    // Read-only, and, lying in another chat's folder, not moved either
+    // Attached from elsewhere: read-only, not moved or deleted either
     await expect(attached.run('edit_file', { path: '/attachments/secret.md', old_string: 'secret', new_string: 'changed' })).rejects.toThrow(/読むだけ/);
-    await expect(attached.run('move_file', { path: '/attachments/secret.md', to: 'secret.md' })).rejects.toThrow(/移動できません/);
+    await expect(attached.run('move_file', { path: '/attachments/secret.md', to: 'secret.md' })).rejects.toThrow(/ほかの場所から添付された/);
+    await expect(attached.run('delete_file', { path: '/attachments/secret.md' })).rejects.toThrow(/削除できるのはユーザーだけ/);
     await attached.run('move_file', { path: '/attachments/secret.md', to: 'copy.md', copy: true });
     expect(await readText('out')).toBe('secret');
     expect((await attached.run('read_file', { path: 'copy.md' })).content).toContain('secret');
@@ -270,35 +271,45 @@ describe('working folder', () => {
     expect(await pathOf('out')).toBe('cat.png');
   });
 
-  it('copies in an image made in the conversation from /attachments/, making the folder; never another conversation’s', async () => {
+  it('moves in an image made in the conversation from /attachments/, making the folder, and deletes one; never another conversation’s', async () => {
     const c = conv('c');
     const o = conv('o', { workDir: 'theirs/' });
     conversations.value = [c, o];
     const png = () => new Blob(['x'], { type: 'image/png' });
     const at = await putImage({ id: 'made', mime: 'image/png', conversationId: 'c' }, png());
+    const gone = await putImage({ id: 'gone', mime: 'image/png', conversationId: 'c', messageId: 'a1' }, png());
     await putImage({ id: 'foreign', mime: 'image/png', conversationId: 'o' }, png());
-    // Made here, but the user put it in another chat's folder: theirs now
+    // Made here, but the user put it in another chat's folder: theirs now; in a folder of their own: attached, read-only
     await putImage({ id: 'given', mime: 'image/png', conversationId: 'c', folder: 'theirs/', name: 'g.png' }, png());
+    await putImage({ id: 'kept', mime: 'image/png', conversationId: 'c', folder: 'album/', name: 'k.png' }, png());
     // Offered without a folder only once the chat has files outside it (here images made with a tool)
     expect(toolsFor(c).names).toEqual(['list_files', 'write_file', 'fetch_file']);
-    const made = [{ parts: [{ type: 'tool', name: 'generate_image', uiDetails: { fileIds: ['made', 'given'] } }] } as unknown as MessageRecord];
+    const made = [{ parts: [{ type: 'tool', name: 'generate_image', uiDetails: { fileIds: ['made', 'given', 'kept', 'gone'] } }] } as unknown as MessageRecord];
     const tools = toolsFor(c, made);
-    expect(tools.names).toEqual(['list_files', 'read_file', 'write_file', 'move_file', 'fetch_file']);
+    expect(tools.names).toEqual(['list_files', 'search_files', 'read_file', 'write_file', 'move_file', 'delete_file', 'fetch_file']);
     // Only its own: one in another chat's folder is theirs now; by an id or its Files tab path none is found
-    expect((await tools.run('list_files', { pattern: '/attachments/*' })).content).toBe(`/attachments/${at} (image/png, 1 bytes)`);
+    expect((await tools.run('list_files', { pattern: '/attachments/*' })).content.split('\n').sort()).toEqual(
+      [
+        `/attachments/${at} (image/png, 1 bytes, from this chat: move it into the working folder to change it)`,
+        `/attachments/${gone} (image/png, 1 bytes, from this chat: move it into the working folder to change it)`,
+        '/attachments/k.png (image/png, 1 bytes, attached from elsewhere: read-only, copy it to change it)'
+      ].sort()
+    );
     for (const path of ['foreign', 'given', 'made', at, '/attachments/g.png'])
-      await expect(tools.run('move_file', { path, to: '/user/cat-page/cat.png', copy: true })).rejects.toThrow(/作業フォルダがありません|ありません/);
-    // Read-only: moved, it stays where it is
-    await expect(tools.run('move_file', { path: `/attachments/${at}`, to: '/user/cat-page/cat.png' })).rejects.toThrow(/移動できません/);
+      await expect(tools.run('move_file', { path, to: '/user/cat-page/cat.png' })).rejects.toThrow(/作業フォルダがありません|ありません/);
+    await expect(tools.run('move_file', { path: '/attachments/k.png', to: '/user/cat-page/k.png' })).rejects.toThrow(/ほかの場所から添付された/);
     expect(workDirOf('c')).toBe('');
-    const r = await tools.run('move_file', { path: `/attachments/${at}`, to: '/user/cat-page/assets/cat.png', copy: true });
-    expect(r.content).toContain('Copied "/attachments/' + at + '" to "/user/cat-page/assets/cat.png".');
+    const r = await tools.run('move_file', { path: `/attachments/${at}`, to: '/user/cat-page/assets/cat.png' });
+    expect(r.content).toContain(`Moved "/attachments/${at}" to "/user/cat-page/assets/cat.png".`);
     expect(workDirOf('c')).toBe('cat-page/');
-    const paths = (await listImages()).map((im) => im.path);
-    expect(paths).toEqual(expect.arrayContaining(['cat-page/assets/cat.png', 'theirs/g.png']));
-    expect(paths).toHaveLength(4);
-    // Now in the folder: list_files shows it
-    expect((await toolsFor(c).run('list_files', {})).content).toContain('/user/cat-page/assets/cat.png (image/png, 1 bytes)');
+    expect((await getFile('made'))?.path).toBe('cat-page/assets/cat.png');
+    // The same file, not a copy: in the folder, list_files shows it; by its name in /attachments/ it is told where it is
+    expect((await toolsFor(c, made).run('list_files', {})).content).toBe('/user/cat-page/assets/cat.png (image/png, 1 bytes)');
+    await expect(toolsFor(c, made).run('read_file', { path: '/attachments/cat.png' })).rejects.toMatchObject({ english: '"/attachments/cat.png" is in the working folder now: name it "/user/cat-page/assets/cat.png".' });
+    // Deleted after the user approves (the delete asks every time): gone from the Files tab
+    await toolsFor(c, made).run('delete_file', { path: `/attachments/${gone}` });
+    expect(await getFile('gone')).toBeUndefined();
+    expect((await listImages()).map((im) => im.path).sort()).toEqual(['album/k.png', 'cat-page/assets/cat.png', 'theirs/g.png', expect.any(String)].sort());
   });
 });
 
@@ -312,7 +323,7 @@ describe('files in requests', () => {
     await listFiles();
     const user = (id: string, at: number, fileIds: string[]): MessageRecord => ({
       id, conversationId: 'c', parentId: null, role: 'user', parts: [{ type: 'text', text: 'see' }], createdAt: at, status: 'done',
-      attachments: fileIds.map((fileId) => ({ fileId, name: fileId, mime: 'text/markdown', text: 'x', totalChars: 1 }))
+      attachments: fileIds.map((fileId) => ({ fileId, name: 'a.md', mime: 'text/markdown', text: 'x', totalChars: 1 }))
     });
     const history = [user('u1', 1, ['in', 'x1']), user('u2', 2, ['x2'])];
     const sent = buildRequestMessages(history, '').map((m) => (m.parts[0] as { text: string }).text);

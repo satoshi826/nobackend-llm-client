@@ -212,6 +212,40 @@ async function gameWithPhoto(conv: Conversation, model: string): Promise<Message
   return [first, { ...said, status: 'done' }, userMessage(conv, said.id, REQUEST)];
 }
 
+/** Run `fn` with the clock stopped at `time`, so what is named by the time (an image saved with no path) is named the same in every run */
+async function stopped<T>(time: number, fn: () => Promise<T>): Promise<T> {
+  const now = Date.now;
+  Date.now = () => time;
+  try {
+    return await fn();
+  } finally {
+    Date.now = now;
+  }
+}
+
+/**
+ * A photo of the user's garden attached from the Files tab, then two images generate_image made in a later turn, with
+ * no working folder: they stay at the top of the Files tab (20261130-100000.png, then 20261130-100000 (2).png), this
+ * conversation's own
+ */
+async function madeImages(conv: Conversation): Promise<MessageRecord[]> {
+  await imageProvider(IMAGE_MODELS.references);
+  const photo = await storeBytes({ id: id('f'), mime: 'image/png', origin: { kind: 'upload' }, folder: 'photos/', name: 'garden.png' }, new Blob([PNG], { type: 'image/png' }), false);
+  const first = userMessage(conv, null, 'A photo of my garden.', { attachments: [{ fileId: photo.id, name: 'photos/garden.png', mime: 'image/png', bytes: photo.bytes }] });
+  const said = { ...(await reply(conv, [first], [answer('A lovely garden.')])).message, status: 'done' as const };
+  const ask = userMessage(conv, said.id, 'Make two images: a sunset over the sea, and a mountain lake at dawn.');
+  const made = (
+    await stopped(new Date(2026, 10, 30, 10, 0, 0).getTime(), () =>
+      reply(conv, [first, said, ask], [
+        call('call_1', 'generate_image', { prompt: 'A sunset over the sea, warm orange sky, calm water', aspect_ratio: '16:9' }),
+        call('call_2', 'generate_image', { prompt: 'A mountain lake at dawn, mist over the water, pine trees', aspect_ratio: '16:9' }),
+        answer('Here are the two images: the sunset over the sea, then the mountain lake at dawn.')
+      ])
+    )
+  ).message;
+  return [first, said, ask, { ...made, status: 'done' }, userMessage(conv, made.id, REQUEST)];
+}
+
 /** Another chat and its working folder, there in every scene: no scene's model reaches it */
 const OTHER = conversation('c-other', { workDir: 'travel-plans/' });
 
@@ -292,6 +326,13 @@ export const SCENES: Scene[] = [
     about: 'The images scene with FLUX.1 Schnell as the default image model, which makes images from text only.',
     conv: conversation('c-images-text', { workDir: 'cat-jump/' }),
     setup: (conv) => gameWithPhoto(conv, IMAGE_MODELS.textOnly)
+  },
+  {
+    name: 'made-image',
+    about:
+      'A conversation with no working folder, in which the user attached a photo of their garden from the Files tab (/attachments/garden.png, attached from elsewhere), then asked for two images, which generate_image made at the top of the Files tab (this conversation’s own, under /attachments/): a sunset over the sea first, then a mountain lake at dawn. Image generation is on, as in the images scene.',
+    conv: conversation('c-made'),
+    setup: madeImages
   },
   {
     name: 'all-tools',

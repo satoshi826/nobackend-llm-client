@@ -1,5 +1,5 @@
 import { cleanFileName, isTextMime, pathKey } from '../../../lib/paths';
-import { isSkillPath, skillPath, userPath, type ModelPath } from '../../../lib/model-path';
+import { skillPath, userPath, type ModelPath } from '../../../lib/model-path';
 import { skillMdFor } from '../../../lib/skills/skill';
 import type { Tool } from '../../../lib/tools/types';
 import { TranslatedError } from '../../../lib/i18n';
@@ -33,7 +33,7 @@ async function writeSkill(c: ToolContext, w: Extract<ModelPath, { store: 'skill'
 export const writeTool = (c: ToolContext, pageApi: { web: boolean } | undefined): Tool<{ path: string; content: string }> => ({
   name: WRITE_FILE,
   label: t('tool.create'),
-  description: `Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat.${c.reaches ? ' To change part of a file, use edit_file.' : ''} Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox with no network: it loads the files of its site by relative path (CSS, JavaScript modules, images), not CDN scripts, web fonts or other addresses. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.${pageApi ? pageApiNote(pageApi.web) : ''}`,
+  description: `Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat.${c.offers('write') ? ' To change part of a file, use edit_file.' : ''} Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox with no network: it loads the files of its site by relative path (CSS, JavaScript modules, images), not CDN scripts, web fonts or other addresses. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.${pageApi ? pageApiNote(pageApi.web) : ''}`,
   parameters: {
     type: 'object',
     properties: {
@@ -47,8 +47,7 @@ export const writeTool = (c: ToolContext, pageApi: { web: boolean } | undefined)
   },
   risk: 'write',
   defaultPermission: FILE_TOOLS_DEFAULT,
-  // A skill's change reaches every conversation that uses it: asked every time, whatever the settings say
-  alwaysAsk: (i) => isSkillPath(i.path),
+  alwaysAsk: (i) => c.asks(() => c.where(i.path, 'write').verdict),
   summarize: (i) => i.path,
   prepare(raw) {
     const r = obj(raw);

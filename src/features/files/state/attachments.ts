@@ -1,14 +1,15 @@
 // The conversation's files outside its working folder, as its model reaches them at /attachments/<name>: those its
 // messages attached, and those made in it (an image answer, generate_image's images), named in the order they first
-// appear (lib/model-path.ts attachmentNames). Read from the file catalog, loaded with the data
+// appear (lib/model-path.ts attachmentNames); each the conversation's own (made or uploaded in it, still at the top of
+// the Files tab) or attached from elsewhere. Read from the file catalog, loaded with the data
 import { catalogFile } from '../../../lib/db/catalog';
 import type { MessageRecord } from '../../../lib/db/schema';
-import { attachmentNames, attachmentPath, userPath, type AttachmentName } from '../../../lib/model-path';
-import { baseName, isInside } from '../../../lib/paths';
+import { attachmentNames, attachmentPath, userPath } from '../../../lib/model-path';
+import { baseName, folderOf, isInside } from '../../../lib/paths';
 import { conversations } from '../../../state/conversations';
-import type { OutsideFile } from '../tools';
+import type { OutsideFiles } from '../tools';
 
-/** The files these messages attached or made, each once, in the order they first appear, with the name each had then */
+/** The files these messages attached or made, each once, in the order they first appear, with the name each had then ('' for a tool's) */
 function messageFiles(history: readonly MessageRecord[]): { id: string; name: string; attached: boolean }[] {
   const out = new Map<string, { id: string; name: string; attached: boolean }>();
   const add = (id: string, name: string, attached: boolean) => {
@@ -30,24 +31,26 @@ function messageFiles(history: readonly MessageRecord[]): { id: string; name: st
 /**
  * The conversation's files outside its working folder (as it is now), by their names under /attachments/: those its
  * messages attached (wherever they are), and those made in it that lie in no other chat's working folder (theirs
- * now). Every file the messages show is named, also one in the working folder or gone, so a name stays the same as
- * files come and go. `also`: files that joined since (made in this answer)
+ * now); each its own when it was made or uploaded in it and is still at the top of the Files tab. Every file the
+ * messages show is named, also one in the working folder (moved: its name, told where it is now) or gone, so a name
+ * stays the same as files come and go. `also`: files that joined since (made in this answer)
  */
-export function attachmentsOf(convId: string, history: readonly MessageRecord[], also: string[] = []): OutsideFile[] {
+export function attachmentsOf(convId: string, history: readonly MessageRecord[], also: string[] = []): OutsideFiles {
   const dir = conversations.value.find((c) => c.id === convId)?.workDir ?? '';
   const listed = messageFiles(history);
   for (const id of also) if (!listed.some((x) => x.id === id)) listed.push({ id, name: '', attached: false });
-  const names = attachmentNames(listed.map((x) => baseName(catalogFile(x.id)?.path ?? x.name)));
-  return listed.flatMap((x, i) => {
+  // By the name a message gave it (attached or shown), which a rename or a move leaves as it was; a tool's file by its own
+  const names = attachmentNames(listed.map((x) => baseName(x.name || (catalogFile(x.id)?.path ?? ''))));
+  const out: OutsideFiles = { files: [], moved: [] };
+  listed.forEach((x, i) => {
     const file = catalogFile(x.id);
-    if (!file || (dir && isInside(file.path, dir))) return [];
-    if (!x.attached && conversations.value.some((c) => c.id !== convId && !!c.workDir && isInside(file.path, c.workDir))) return [];
-    return [{ file, name: names[i] }];
+    if (!file) return;
+    if (dir && isInside(file.path, dir)) out.moved.push({ name: names[i], path: userPath(file.path) });
+    else if (x.attached || !conversations.value.some((c) => c.id !== convId && !!c.workDir && isInside(file.path, c.workDir)))
+      out.files.push({ file, name: names[i], own: file.conversationId === convId && !folderOf(file.path) });
   });
+  return out;
 }
-
-/** The conversation's files outside its working folder as lib/model-path.ts takes them */
-export const attachmentNamesOf = (outside: OutsideFile[]): AttachmentName[] => outside.map((a) => ({ id: a.file.id, name: a.name }));
 
 /**
  * A file's path as the conversation's model sees it: /user/… in its working folder, /attachments/… among its other
@@ -57,6 +60,6 @@ export function modelPathOf(convId: string, history: readonly MessageRecord[], f
   const dir = conversations.value.find((c) => c.id === convId)?.workDir ?? '';
   const f = catalogFile(fileId);
   if (f && dir && isInside(f.path, dir)) return userPath(f.path);
-  const a = attachmentsOf(convId, history, [fileId]).find((x) => x.file.id === fileId);
+  const a = attachmentsOf(convId, history, [fileId]).files.find((x) => x.file.id === fileId);
   return a && attachmentPath(a.name);
 }

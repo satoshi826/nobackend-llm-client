@@ -1,25 +1,23 @@
 // run_javascript: run JavaScript as Node would, in a sandbox worker (or on the sandbox page, for code that needs the
 // DOM): code given inline as `node -e` runs it, or a .js file by its path as `node <path>` runs it. It starts in the
 // working folder at /user/<folder> (with none yet, in an empty /tmp), with every file a model reaches: the folder's,
-// the skills' at /skills/<name>/ and the conversation's other files at /attachments/ (those two read-only); then the
-// files it wrote in the working folder are offered to the user to save. Pure definition: storage comes in through
-// ScriptDeps
+// the skills' at /skills/<name>/ and the conversation's other files at /attachments/ (read-only where file tools may
+// not write without asking: lib/model-path.ts READ_ONLY_TOPS); then the files it wrote in the working folder are
+// offered to the user to save. Pure definition: storage comes in through ScriptDeps
 import type { FileEntry } from '../../lib/db/catalog';
 import { cleanFileName, extOf, fileMime, isTextMime, pathKey } from '../../lib/paths';
-import { attachmentPath, resolveModelPath, skillPath, userPath } from '../../lib/model-path';
+import { attachmentPath, READ_ONLY_TOPS, resolveModelPath, skillPath, userPath } from '../../lib/model-path';
 import { MAX_FILE_BYTES, MAX_FILE_CHARS } from '../../lib/db/files';
 import { RUN_TIMEOUT_MS, stoppedText, type ScriptJob, type ScriptResult, type Stopped } from '../../lib/sandbox/client';
 import type { Tool } from '../../lib/tools/types';
 import { formatBytes, formatNumber, TranslatedError } from '../../lib/i18n';
-import type { FolderEntry, OutsideFile, SkillFolders } from './tools';
+import { outsideNames, type FolderEntry, type OutsideFiles, type SkillFolders } from './tools';
 import { t } from './messages';
 
 export const RUN_JAVASCRIPT = 'run_javascript';
 
 /** Where a run starts in a conversation with no working folder yet: an empty folder, which is not kept */
 const NO_FOLDER_CWD = '/tmp';
-/** Where nothing may be written: the skills' folders and the conversation's other files */
-const READ_ONLY = ['/skills', '/attachments'];
 /** Characters of stdout (its start) and of stderr (its end, where errors are) given back to the model */
 const STDOUT_CHARS = 8000;
 const STDERR_CHARS = 4000;
@@ -67,7 +65,7 @@ export interface ScriptDeps {
   /** A working-folder file's text, else its bytes (undefined when there is no such file) */
   read(path: string): Promise<string | Blob | undefined>;
   /** The conversation's files outside the working folder, as they are now */
-  attachments(): OutsideFile[];
+  attachments(): OutsideFiles;
   /** Such a file's text, else its bytes */
   data(f: FileEntry): Promise<string | Blob>;
   skills: Pick<SkillFolders, 'list' | 'files' | 'read'>;
@@ -126,8 +124,8 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
    */
   const scriptPath = (raw: string) => {
     const outside = deps.attachments();
-    const w = resolveModelPath(raw, { workDir: deps.workDir(), skills: deps.skills.list(), attachments: outside.map((a) => ({ id: a.file.id, name: a.name })) }, 'read');
-    const a = w.store === 'attachment' ? outside.find((x) => x.file.id === w.id)! : undefined;
+    const w = resolveModelPath(raw, { workDir: deps.workDir(), skills: deps.skills.list(), ...outsideNames(outside) }, 'read');
+    const a = w.store === 'attachment' ? outside.files.find((x) => x.file.id === w.id)! : undefined;
     const path = w.store === 'work' ? userPath(deps.workDir() + w.inner) : w.store === 'skill' ? skillPath(w.skill, w.inner) : attachmentPath(a!.name);
     if (!isScript(path)) throw new TranslatedError(() => t('script.notJs', { path }));
     const file = async (): Promise<{ bytes: number; data: string | Blob } | undefined> => {
@@ -182,7 +180,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
       // as many as the run takes
       const others: Mounted[] = [
         ...deps.skills.list().flatMap((s) => deps.skills.files(s.name).map((f) => ({ path: skillPath(s.name, f.path), bytes: f.bytes, own: s.name === script?.skill, read: () => deps.skills.read(s.name, f.path) }))),
-        ...deps.attachments().map((a) => ({ path: attachmentPath(a.name), bytes: a.file.bytes, own: false, read: () => deps.data(a.file) }))
+        ...deps.attachments().files.map((a) => ({ path: attachmentPath(a.name), bytes: a.file.bytes, own: false, read: () => deps.data(a.file) }))
       ].sort((a, b) => Number(b.own) - Number(a.own) || a.bytes - b.bytes);
       let bytes = total;
       const notGiven: string[] = [];
@@ -203,7 +201,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
         files[m.path] = await sandboxData(data);
         if (typeof data === 'string' && isScript(m.path)) sources.push(data);
       }
-      const run = { args: i.args, cwd, files, readOnly: READ_ONLY, libraries: await deps.libraries(sources), libraryNames: deps.libraryNames };
+      const run = { args: i.args, cwd, files, readOnly: [...READ_ONLY_TOPS], libraries: await deps.libraries(sources), libraryNames: deps.libraryNames };
       const r = await deps.run('code' in i ? { code: i.code, ...run } : { main: main!, ...run }, { dom: i.dom, signal: ctx.signal });
       const what = main ?? 'The code';
       const printed: ScriptPrinted = { code: r.code, stdout: clip(r.stdout, r.stdoutChars, STDOUT_CHARS, 'stdout'), stderr: clip(r.stderr, r.stderrChars, STDERR_CHARS, 'stderr', true) };

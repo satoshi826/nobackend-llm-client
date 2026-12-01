@@ -50,7 +50,7 @@ const deps = (answer: string[] | null, over: Partial<ScriptDeps> = {}): ScriptDe
   workDir: () => 'todo/',
   list: async () => [{ path: 'notes.md', mime: 'text/markdown', bytes: 8 }],
   read: async (path) => (path === 'notes.md' ? 'my notes' : undefined),
-  attachments: () => [],
+  attachments: () => ({ files: [], moved: [] }),
   data: async () => '',
   skills: {
     list: () => [
@@ -85,7 +85,7 @@ describe('run_javascript', () => {
     expect(tool.description).toContain('It starts in the working folder, with its files');
     expect(tool.summarize(tool.prepare({ path: HELLO, args: ['world'] }))).toBe('/skills/greeter/scripts/hello.js world');
     const r = await run(d, { path: HELLO, args: ['world'] });
-    expect(job).toMatchObject({ main: HELLO, cwd: '/user/todo', readOnly: ['/skills', '/attachments'] });
+    expect(job).toMatchObject({ main: HELLO, cwd: '/user/todo', readOnly: ['/attachments', '/skills'] });
     expect(Object.keys(job!.files).sort()).toEqual([
       '/skills/greeter/SKILL.md',
       '/skills/greeter/assets/logo.png',
@@ -227,8 +227,8 @@ describe('run_javascript', () => {
     saved.length = 0;
     let job: ScriptJob | undefined;
     let dom: boolean | undefined;
-    const photo = { file: { id: 'p1', path: 'pics/a.csv', mime: 'text/csv', bytes: 4 } as FileEntry, name: 'a.csv', movable: true };
-    const d = deps(['sum.txt'], { attachments: () => [photo], data: async () => '1,2\n', run: (j, o) => ((job = j), (dom = o.dom), nodeScript(j, host)) });
+    const photo = { file: { id: 'p1', path: 'pics/a.csv', mime: 'text/csv', bytes: 4 } as FileEntry, name: 'a.csv', own: false };
+    const d = deps(['sum.txt'], { attachments: () => ({ files: [photo], moved: [] }), data: async () => '1,2\n', run: (j, o) => ((job = j), (dom = o.dom), nodeScript(j, host)) });
     const tool = makeRunJavaScriptTool(d);
     const code = "const fs = require('fs');\nconst n = fs.readFileSync('notes.md', 'utf8').length + fs.readFileSync('/attachments/a.csv', 'utf8').split(',').length;\nfs.writeFileSync('sum.txt', String(n));\nconsole.log(__filename, n, process.argv.slice(1));\ntry { fs.writeFileSync('/attachments/x', 'x'); } catch (e) { console.log(e.code); }";
     const i = tool.prepare({ code, args: ['a'] });

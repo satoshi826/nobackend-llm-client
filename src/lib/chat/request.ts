@@ -140,8 +140,21 @@ export function requestMessage(m: MessageRecord, opts: BuildOptions = {}, histor
   parts = [...mediaSources.flatMap((f) => f(m, history)), ...parts];
   // Reasoning alone, or steps with nothing in them, are no message
   if (!parts.some((p) => p.type !== 'step-start' && p.type !== 'reasoning')) return null;
+  const ended = m.role === 'assistant' && endedEarly(m);
+  if (ended) parts = [...parts, { type: 'text', text: `\n\n[${ended}]` }];
   const sameModel = !!opts.model && m.meta?.providerId === opts.providerId && m.meta?.model === opts.model;
   return { id: m.id, role: m.role, parts, vendorState: opts.resendReasoning && sameModel ? m.vendorState : undefined };
+}
+
+/**
+ * Why an earlier answer ended before it was finished, told after its text: the model sees only what it wrote, which
+ * would otherwise read as finished
+ */
+function endedEarly(m: MessageRecord): string | undefined {
+  if (m.status === 'aborted') return 'The user stopped this answer here.';
+  if (m.meta?.finishReason === 'length') return 'This answer was cut off here: it reached the output length limit.';
+  if (m.meta?.finishReason === 'limit') return 'This answer stopped here: it reached the limit of tool steps for one answer.';
+  return undefined;
 }
 
 /** Reasoning its provider signed, to be sent back to it unchanged */

@@ -64,6 +64,16 @@ describe('requestMessage', () => {
     expect(requestMessage(m, { resendReasoning: true })?.vendorState).toBeUndefined();
   });
 
+  it('tells after an answer that ended early why it ended there, and nothing after one that finished', () => {
+    const note = (extra: Partial<MessageRecord>) => requestMessage(rec('a', 'assistant', [text('half')], extra))?.parts.at(-1);
+    expect(note({ meta: { finishReason: 'length' } })).toEqual(text('\n\n[This answer was cut off here: it reached the output length limit.]'));
+    expect(note({ meta: { finishReason: 'limit' } })).toEqual(text('\n\n[This answer stopped here: it reached the limit of tool steps for one answer.]'));
+    expect(note({ status: 'aborted' })).toEqual(text('\n\n[The user stopped this answer here.]'));
+    expect(requestMessage(rec('a', 'assistant', [text('whole')], { meta: { finishReason: 'stop' } }))?.parts).toEqual([text('whole')]);
+    // An answer that wrote nothing it sends is still no message
+    expect(requestMessage(rec('a', 'assistant', [{ type: 'reasoning', text: 'r' }], { meta: { finishReason: 'length' } }))).toBeNull();
+  });
+
   it('sends signed reasoning back with resendReasoning, whatever model the answer came from, and keeps the steps apart', () => {
     const thought: Part = { type: 'reasoning', text: 'r', signature: { provider: 'anthropic', value: 'S' } };
     const tool: Part = { type: 'tool', toolCallId: 't', name: 'x', argsText: '{}', state: 'output-available', modelOutput: 'o' };

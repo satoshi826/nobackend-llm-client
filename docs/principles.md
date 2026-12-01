@@ -8,6 +8,7 @@ A chat client for LLM APIs that runs entirely in the browser, for people who wan
 
 - **Bring your own key, no backend.** Static files only. The browser talks to each provider's API directly with the user's key. The one optional server is a fetch relay the user deploys for themselves; nothing uses it unless it is configured at build time.
 - **General-purpose.** Chat, web search, files, images, videos, skills and an agent-style tool loop.
+- **Strong capabilities, at the user's choice; a few lines no setting moves.** Features that reach further — the device's camera, location, microphone and sensors, real folders on disk, pages that use the network or the device, tools that run without asking — are offered, off by default. Turning one on says in one sentence what it opens, and it is turned off again from the same place. No setting, mode or build value moves these lines: the app never holds a key; nothing from a conversation leaves for an address the user did not choose without asking; content from outside never acts as instructions; code a model writes reaches the network, keys and the device only through the app, never directly. *Why:* lines that hold whatever is turned on are what make the bolder features safe to turn on; a feature that needs one of them moved is not built.
 - **Not goals:** accounts, sync between devices, analytics, role-play features, adding providers from the UI at runtime.
 
 ## 2. Security

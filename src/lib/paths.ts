@@ -95,7 +95,7 @@ export const isTextMime = (mime: string): boolean => mime.startsWith('text/') ||
 const mimeFromName = (name: string): string | undefined => TEXT_MIME[extOf(name)] ?? BINARY_MIME[extOf(name)];
 
 /** Bytes looked at to tell text from other data */
-const SNIFF_BYTES = 1 << 20;
+export const SNIFF_BYTES = 1 << 20;
 
 /** Whether bytes read as UTF-8 text with no NUL (their first SNIFF_BYTES) */
 async function looksLikeText(data: Blob): Promise<boolean> {

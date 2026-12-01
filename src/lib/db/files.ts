@@ -10,7 +10,7 @@ import { filesChanged } from './changes';
 import { allFiles, catalogFile, dropFile, ensureCatalog, isTemporary, putFile as catalogPut, recordOf, resetCatalog, withTakenPaths, type FileEntry, type TextEntry } from './catalog';
 import { TranslatedError } from '../i18n';
 import { baseName, cleanFileName, extOfMime, fitPath, freePath, isTextMime, pathFits, textMimeFromName, timeName } from '../paths';
-import { fileStore } from './file-store.web';
+import { fileStore } from '#file-store';
 import type { Contents, Slot } from './file-store';
 
 /** Upper bound for one file's text */
@@ -321,7 +321,7 @@ export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): Ex
     const text = isTextMime(f.mime) && !wasBytes;
     const version = (v: any): ExportedVersion | undefined => {
       if (!v || typeof v !== 'object') return undefined;
-      const stamp: Stamp = { at: Number.isFinite(v.at) ? v.at : Date.now(), by: v.by === 'user' || v.by === 'upload' ? v.by : 'model' };
+      const stamp: Stamp = { at: Number.isFinite(v.at) ? v.at : Date.now(), by: ['user', 'upload', 'outside'].includes(v.by) ? v.by : 'model' };
       if (text) return isStr(v.text) ? { ...stamp, text: v.text.slice(0, MAX_FILE_CHARS) } : undefined;
       const data = isStr(v.data?.file) ? entries.get(v.data.file) : undefined;
       return data ? { ...stamp, data: data.slice(0, data.size, f.mime) } : undefined;

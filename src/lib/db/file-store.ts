@@ -1,10 +1,12 @@
 // Where the Files tab's files are kept: every file's record (what lists show) and its contents. One store is built in,
-// chosen at build time: the browser's database (file-store.web.ts), which a build for a desktop app replaces with a
-// folder on disk. What sits above it is the same for every store: the catalog (catalog.ts), the files of temporary
+// chosen at build time (`#file-store`, vite.config.ts): the browser's database (file-store.web.ts), or in the desktop
+// app a folder on disk (file-store.desktop.ts). What sits above it is the same for every store: the catalog (catalog.ts), the files of temporary
 // chats (memory only), making thumbnails, and the rules on paths (files.ts, paths.ts). Conversations, messages,
 // settings and skills are not in it.
 import type { DataKey } from '../crypto/data';
 import type { FileRecord } from './schema';
+import { TranslatedError } from '../i18n';
+import { t } from './messages';
 
 /** A file's contents: the current one, the one before its last change (for undo), an image's or a video's thumbnail */
 export type Slot = 'current' | 'previous' | 'thumb';
@@ -17,6 +19,17 @@ export interface OutsideChange {
   removed: string[];
 }
 
+/** A folder the user opens outside the app, where a store keeps the files (the desktop app's Files folder) */
+export interface FilesFolder {
+  /** Where it is, as the user knows it ('~/Documents/nobackend-llm-client') */
+  location(): Promise<string>;
+  /** Show a file, or a folder ('a/b/'), in the system's file manager; the folder itself when no path is given */
+  show(path?: string): Promise<void>;
+}
+
+/** Why a write was refused: what it would replace changed outside the app since the app read it */
+export const changedOutside = (path: string) => new TranslatedError(() => t('files.changedOutside', { path }));
+
 /**
  * What every store guarantees:
  * - Paths are the app's: the callers above choose free ones (catalog.ts withTakenPaths) and the store keeps what it is
@@ -25,7 +38,7 @@ export interface OutsideChange {
  * - A record it gives is whole and current: its path, type, size, times and stamps describe the content read for it,
  *   and a text file's carries its preview.
  * - A write never replaces what changed outside the app: over a content changed since the store gave it, or at a path
- *   a file from outside holds, it throws instead.
+ *   a file from outside holds, it throws instead (changedOutside).
  * - The one before the last change and the thumbnail belong to the content they were kept with: when the content
  *   changes outside the app, both are dropped (and the record's previous stamp with them).
  */
@@ -49,6 +62,8 @@ export interface FileStore {
   remove(ids: string[]): Promise<void>;
   /** Hear of changes made outside the app, from the listing on (a store nothing else changes never calls it); returns a stop */
   watch(changed: (c: OutsideChange) => void): () => void;
+  /** Where the files are, for a store that keeps them in a folder of the user's (else none) */
+  folder?: FilesFolder;
   /** Encrypt (to: a key) or decrypt (to: null) what it keeps; a store that keeps nothing under the data key has none */
   reseal?(from: DataKey | null, to: DataKey | null, onProgress?: (done: number, total: number) => void): Promise<void>;
 }

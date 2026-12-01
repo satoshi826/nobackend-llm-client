@@ -168,11 +168,14 @@ function versionFilePlugin(info: ReturnType<typeof buildInfo>): Plugin {
   };
 }
 
-/** The run-time differences of this kind of build (src/lib/platform/), chosen by VITE_PLATFORM (scripts/variants.ts) */
-function platformModule(env: Record<string, string | undefined>): string {
+/**
+ * The modules that differ by kind of build, chosen by VITE_PLATFORM (scripts/variants.ts): its run-time differences
+ * (src/lib/platform/), and where the Files tab's files are kept (src/lib/db/file-store.*.ts)
+ */
+function platformModules(env: Record<string, string | undefined>): Record<string, string> {
   const name = env.VITE_PLATFORM || 'web';
   if (!['web', 'desktop'].includes(name)) throw new Error(`VITE_PLATFORM: no platform "${name}" (web, desktop)`);
-  return resolve(__dirname, `src/lib/platform/${name}.ts`);
+  return { '#platform': resolve(__dirname, `src/lib/platform/${name}.ts`), '#file-store': resolve(__dirname, `src/lib/db/file-store.${name}.ts`) };
 }
 
 export default defineConfig(({ mode, command }) => {
@@ -182,7 +185,7 @@ export default defineConfig(({ mode, command }) => {
   return {
     base,
     define: { __APP_BUILD__: JSON.stringify(info) },
-    resolve: { alias: { '#platform': platformModule(env) } },
+    resolve: { alias: platformModules(env) },
     plugins: [preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), pdfCmapsPlugin(base), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
     build: {
       target: 'es2022',

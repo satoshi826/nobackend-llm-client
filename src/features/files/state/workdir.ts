@@ -5,6 +5,7 @@ import { effect } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
 import { moveIntoWorkDirs, renumberTakenPaths } from '../../../lib/db/paths';
 import { atPath, catalogFile, ensureCatalog, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
+import { changedOutside } from '../../../lib/db/file-store';
 import { attachmentsOf, fileUses, modelPathOf } from './attachments';
 import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, textMimeFromName, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
@@ -100,17 +101,36 @@ async function marked<T extends { file: FileEntry }>(r: T, origin: Origin): Prom
 }
 
 /**
+ * The content a model last read of each text file another program changed (desktop: its Files folder), by that
+ * content's time. While a file's current content is another program's, a model replaces it only after reading it:
+ * else it would write over a change it never saw. edit_file and append_file read the text they change, so they pass
+ */
+const readByModel = new Map<string, number>();
+
+/** A model read this file's current text */
+const modelRead = (f: FileEntry) => void (f.current.by === 'outside' && readByModel.set(f.id, f.current.at));
+
+/** Refused when another program changed this file since a model last read it */
+function checkReadByModel(f: FileEntry) {
+  if (f.current.by === 'outside' && readByModel.get(f.id) !== f.current.at) throw changedOutside(userPath(f.path));
+}
+
+/**
  * Write a text file at `path` (cleaned, relative to the working folder, which this makes when there is none: named
  * `folder`), as write_file writes: one file per path, so a path the folder has gets the new text
  * (the one before stays for undo; the same text again saves nothing). origin: where the text came from (a copy's).
- * Throws when a file that is not text, or a folder, has the path
+ * Throws when a file that is not text, or a folder, has the path, and when another program changed the file there
+ * since a model read it
  */
 function writeInWorkDir(conv: Conversation, path: string, text: string, folder = '', origin: Origin = { kind: 'made' }): Promise<{ file: TextEntry; replaced: boolean; unchanged?: boolean }> {
   return inWorkDir(conv.id, folder, async (d, space) => {
     const full = fitPath(d + path, userPath);
     const at = atPath(full);
     if (at?.kind === 'text' && (await fdb.readText(at.id)) === text) return marked({ file: at, replaced: true, unchanged: true }, origin);
-    if (at?.kind === 'text') return marked({ file: await fdb.setText(at.id, text, 'model'), replaced: true }, origin);
+    if (at?.kind === 'text') {
+      checkReadByModel(at);
+      return marked({ file: await fdb.setText(at.id, text, 'model'), replaced: true }, origin);
+    }
     // A file stays what it is: text is not written over bytes
     if (at) throw new TranslatedError(() => t('tool.notText', { name: path, mime: at.mime }));
     if (!pathFree(full, space)) throw new TranslatedError(() => t('tool.pathTaken', { name: path }));
@@ -273,7 +293,12 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
       write: (path, data, makes, origin) => (typeof data === 'string' ? writeInWorkDir(conv, path, data, makes, origin) : writeBytesInWorkDir(conv, path, data, data.type, makes, origin)),
       attachments,
       at: (path) => inDirAt(dir(), path),
-      text: (f, previous) => (previous ? fdb.readText(f.id, 'previous') : textOf(f)),
+      async text(f, previous) {
+        if (previous) return fdb.readText(f.id, 'previous');
+        const text = await textOf(f);
+        modelRead(f);
+        return text;
+      },
       async bytes(f) {
         return (await fdb.readBytes(f.id)) ?? new Blob([], { type: f.mime });
       },

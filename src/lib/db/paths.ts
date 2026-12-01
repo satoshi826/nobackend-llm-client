@@ -6,7 +6,7 @@ import { seal } from './sealed';
 import { filesChanged } from './changes';
 import { allFiles, catalogFile, catalogSpace, isTemporary, putFile as catalogPut, recordOf, withTakenPaths, type FileEntry } from './catalog';
 import { putFile } from './files';
-import { fileStore } from './file-store.web';
+import { fileStore } from '#file-store';
 import { TranslatedError } from '../i18n';
 import { fitPath, folderNameFor, freeFolder, freePath, isInside, pathFree, pathKey, spaceOf } from '../paths';
 
@@ -70,8 +70,7 @@ export async function renumberTakenPaths(): Promise<number> {
  * Development only (goes before the first release): give each stored conversation that has files, and no working
  * folder, one. When all its files sit in one top folder that holds nothing else, that folder is it, and nothing moves;
  * else they move into a folder named after the first of them (relative paths between them keep their shape). Images
- * stay where they are. One transaction per conversation, in the browser's database itself: data from before is only
- * there. Returns the conversations it changed
+ * stay where they are. Its files move first, then it is saved. Returns the conversations it changed
  */
 export async function moveIntoWorkDirs(convs: Conversation[]): Promise<Conversation[]> {
   const changed: Conversation[] = [];
@@ -98,12 +97,8 @@ export async function moveIntoWorkDirs(convs: Conversation[]): Promise<Conversat
       const folder = ownTop ? top : freeFolder(folderNameFor(files[0].path, c.createdAt), catalogSpace);
       const next = { ...c, workDir: folder };
       const moved = ownTop ? [] : files.map((f) => ({ ...recordOf(f), path: folder + f.path }));
-      const fileRecs = await Promise.all(moved.map((f) => seal('files', f)));
-      const convRec = await seal('conversations', next);
-      await db().transaction('rw', db().files, db().conversations, async () => {
-        if (fileRecs.length) await db().files.bulkPut(fileRecs);
-        await db().conversations.put(convRec);
-      });
+      for (const f of moved) await fileStore.write(f, {});
+      await db().conversations.put(await seal('conversations', next));
       for (const f of moved) catalogPut(f);
       changed.push(next);
     }

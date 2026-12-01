@@ -313,6 +313,26 @@ describe('working folder', () => {
   });
 });
 
+describe('files another program changed (the desktop app\'s Files folder)', () => {
+  it('are replaced by a model only after it read them; edit_file and append_file change what they read', async () => {
+    const c = conv('co', { workDir: 'w/' });
+    await putConversation(c);
+    conversations.value = [c];
+    await make({ id: 'o1', path: 'w/notes.md', origin: { kind: 'upload' }, text: 'theirs\n', by: 'outside' });
+    const { run } = toolsFor(c);
+    await expect(run('write_file', { path: 'notes.md', content: 'mine\n' })).rejects.toMatchObject({ english: '/user/w/notes.md changed outside the app. Read it again, then change it.' });
+    expect(await readText('o1')).toBe('theirs\n');
+    await run('read_file', { path: 'notes.md' });
+    await run('write_file', { path: 'notes.md', content: 'mine\n' });
+    expect(await readText('o1')).toBe('mine\n');
+    expect((await getFile('o1'))!.current.by).toBe('model');
+    // Changed outside again: an edit reads the text it changes
+    await setText('o1', 'theirs again\n', 'outside');
+    await run('edit_file', { path: 'notes.md', old_string: 'again', new_string: 'and mine' });
+    expect(await readText('o1')).toBe('theirs and mine\n');
+  });
+});
+
 describe('files in requests', () => {
   it('names attached files by the paths the model reaches them by, numbered as they came and kept so', async () => {
     const c = conv('c', { workDir: 'mine/' });

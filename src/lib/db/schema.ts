@@ -59,8 +59,11 @@ export type Attachment =
 /** Where a file came from: made in a chat (by a model, or a page saving its data), the user's device, or the web */
 export type Origin = { kind: 'made' } | { kind: 'upload' } | { kind: 'web'; url: string };
 
-/** Who saved a version of a file: a model, the user (editing, or a page of theirs saving its data), or an upload or a fetch */
-export type SavedBy = 'model' | 'user' | 'upload';
+/**
+ * Who saved a version of a file: a model, the user (editing, or a page of theirs saving its data), an upload or a
+ * fetch, or something outside the app (another program, in the desktop app's Files folder)
+ */
+export type SavedBy = 'model' | 'user' | 'upload' | 'outside';
 
 /** When and by whom a version was saved */
 export interface Stamp {

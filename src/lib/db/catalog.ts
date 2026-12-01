@@ -3,7 +3,7 @@
 // change it as they write, so it is never read back from the store after it loads. It loads from the file store once
 // the data can be read, and from then on takes in what the store hears changed outside the app.
 import type { FileRecord } from './schema';
-import { fileStore } from './file-store.web';
+import { fileStore } from '#file-store';
 import type { OutsideChange } from './file-store';
 import { filesChanged } from './changes';
 import { isTextMime, pathKey, type PathSpace } from '../paths';

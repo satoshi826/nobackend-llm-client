@@ -2,7 +2,7 @@ import type { Tool } from '../../../lib/tools/types';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
 import { editView, nearMatch, occurrenceLines } from '../edit-view';
-import { checkSize, details, obj, requirePath, str, type ToolContext } from './context';
+import { details, obj, requirePath, str, type ToolContext } from './context';
 import { EDIT_FILE, FILE_TOOLS_DEFAULT } from './names';
 
 type EditInput = { path: string; old_string: string; new_string: string; replace_all: boolean };
@@ -51,7 +51,6 @@ export const editTool = (c: ToolContext): Tool<EditInput> => ({
     const old_string = str(r, 'old_string');
     if (!old_string) throw new TranslatedError(() => t('tool.missingOld'));
     if (typeof r.new_string !== 'string') throw new TranslatedError(() => t('tool.missingNew'));
-    checkSize(r.new_string);
     return { path, old_string, new_string: r.new_string, replace_all: r.replace_all === true };
   },
   async plan(i) {

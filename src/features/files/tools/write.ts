@@ -4,7 +4,7 @@ import { skillMdFor } from '../../../lib/skills/skill';
 import type { Tool } from '../../../lib/tools/types';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
-import { checkSize, details, isAbsolute, isSkillMd, obj, requirePath, str, type ToolContext } from './context';
+import { details, isAbsolute, isSkillMd, obj, requirePath, str, type ToolContext } from './context';
 import { FILE_TOOLS_DEFAULT, WRITE_FILE } from './names';
 
 /**
@@ -54,7 +54,6 @@ export const writeTool = (c: ToolContext, pageApi: { web: boolean } | undefined)
     // A missing path is the model's slip: told, so it writes the call again, rather than saved as untitled.md
     const path = requirePath(r);
     const content = str(r, 'content');
-    checkSize(content);
     // Refused before the user is asked: a path out of reach, and a SKILL.md that would not make its skill
     const w = c.where(path, 'write');
     if (w.store === 'skill' && isSkillMd(w.inner)) skillMdFor(w.skill, content);

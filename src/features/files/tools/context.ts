@@ -7,12 +7,9 @@ import { attachmentPath, resolveModelMove, resolveModelPath, skillPath, userPath
 import { allows, type FileOp, type Relation } from '../../../lib/file-access';
 import { SKILL_MD, type SkillFile } from '../../../lib/skills/files';
 import { parseSkillMd, skillMdFor } from '../../../lib/skills/skill';
-import { formatNumber, TranslatedError } from '../../../lib/i18n';
+import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
 import type { FileToolDeps, FileToolDetails, OutsideFiles, PlannedChange } from './types';
-
-/** Characters accepted in one write call */
-const MAX_WRITE = 200_000;
 
 export const details = (f: FileEntry): FileToolDetails => ({ fileId: f.id, name: f.path });
 export const str = (r: Record<string, unknown>, k: string) => (typeof r[k] === 'string' ? (r[k] as string) : '');
@@ -21,10 +18,6 @@ export const int = (v: unknown, min: number) => (Number.isFinite(Number(v)) ? Ma
 /** A path from the top (/user/…, /skills/…, /attachments/…) */
 export const isAbsolute = (raw: string) => /^\s*[\\/]/.test(raw);
 export const isSkillMd = (path: string) => pathKey(path) === pathKey(SKILL_MD);
-
-export function checkSize(text: string) {
-  if (text.length > MAX_WRITE) throw new TranslatedError(() => t('tool.tooLong', { max: formatNumber(MAX_WRITE) }));
-}
 
 export function requirePath(r: Record<string, unknown>): string {
   const path = str(r, 'path').trim();

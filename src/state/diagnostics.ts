@@ -1,6 +1,7 @@
 // Diagnostics text for bug reports (Settings → 情報 → 診断情報をコピー).
-// What it includes: build, browser and its features, storage, vault placement and lock state, which providers are
-// on and whether they have a key, model counts, settings that are switches or numbers, row counts, recent errors.
+// What it includes: build, browser and its features, storage (by kind, and the names of this origin's databases), vault
+// placement, lock state and how many keys it holds, which providers are on and whether they have a key, model counts,
+// settings that are switches or numbers, row counts, recent errors.
 // What it never includes: keys (not even the last digits), conversation text, titles, prompts, skills, file
 // names, system prompts, URLs of this deployment or of custom endpoints.
 import { recentErrors } from '../lib/error-log';
@@ -49,8 +50,18 @@ export async function diagnosticsText(): Promise<string> {
     const est = await navigator.storage?.estimate?.();
     const persisted = await navigator.storage?.persisted?.();
     lines.push(`Used / quota: ${mb(est?.usage)} / ${mb(est?.quota)}`, `Persistent: ${yes(persisted)}`);
+    // Chrome splits the use by kind: tells data still in IndexedDB from the app's own cached files
+    const details = (est as { usageDetails?: Record<string, number> } | undefined)?.usageDetails;
+    if (details) lines.push(`Used by kind: ${Object.entries(details).map(([k, n]) => `${k} ${mb(n)}`).join(', ') || '(none)'}`);
   } catch {
     lines.push('Estimate: unavailable');
+  }
+  // Every database on this origin, so data left under another name shows
+  try {
+    const dbs = await indexedDB.databases?.();
+    if (dbs) lines.push(`Databases: ${dbs.map((d) => `${d.name ?? '?'} (v${d.version ?? '?'})`).join(', ') || '(none)'}`);
+  } catch {
+    lines.push('Databases: unavailable');
   }
   try {
     const counts = await tableCounts();
@@ -60,7 +71,7 @@ export async function diagnosticsText(): Promise<string> {
   }
 
   const v = vaultState.value;
-  lines.push('', '## Vault and encryption', `Vault: ${vaultIsolated ? 'separate origin' : 'same origin'}`, `Passphrase: ${yes(v.hasPassphrase)}`, `Vault locked: ${yes(v.locked)}`, `Data lock: ${dataLock.value}`);
+  lines.push('', '## Vault and encryption', `Vault: ${vaultIsolated ? 'separate origin' : 'same origin'}`, `Passphrase: ${yes(v.hasPassphrase)}`, `Vault locked: ${yes(v.locked)}`, `Keys stored: ${Object.values(keyInfos.value).filter((k) => k?.present).length}`, `Data lock: ${dataLock.value}`);
 
   lines.push('', '## Providers');
   const enabled = enabledProviders.value;

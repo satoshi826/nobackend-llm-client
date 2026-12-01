@@ -8,6 +8,7 @@ import { PREVIEW_CHARS, textBytes, type FileRecord, type Origin, type SavedBy, t
 import type { DataTable } from './data-tables';
 import { filesChanged } from './changes';
 import { allFiles, catalogFile, dropFile, ensureCatalog, isTemporary, putFile as catalogPut, recordOf, resetCatalog, withTakenPaths, type FileEntry, type TextEntry } from './catalog';
+import { TranslatedError } from '../i18n';
 import { baseName, cleanFileName, extOfMime, fitPath, freePath, isTextMime, pathFits, textMimeFromName, timeName } from '../paths';
 import { fileStore } from './file-store.web';
 import type { Contents, Slot } from './file-store';
@@ -349,30 +350,44 @@ export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): Ex
   return out;
 }
 
-/** Add files that do not exist yet; returns how many were added (paths two files share are numbered afterwards) */
-async function importFiles(files: ExportedFile[]): Promise<number> {
-  await ensureCatalog();
-  const added = new Set<string>();
-  for (const f of files) {
-    if (catalogFile(f.id) || added.has(f.id)) continue;
-    const { current, previous, ...rest } = f;
-    const body = (v: ExportedVersion) => ('text' in v ? v.text : v.data);
-    const record: FileRecord = {
-      ...rest,
-      bytes: 'text' in current ? textBytes(current.text) : current.data.size,
-      ...('text' in current ? { preview: current.text.slice(0, PREVIEW_CHARS) } : {}),
-      current: { at: current.at, by: current.by },
-      ...(previous ? { previous: { at: previous.at, by: previous.by } } : {})
-    };
-    await fileStore.write(record, { current: body(current), ...(previous ? { previous: body(previous) } : {}) });
-    added.add(f.id);
-  }
-  // Read again with what came in
-  if (added.size) {
-    resetCatalog();
-    filesChanged();
-  }
-  return added.size;
+/**
+ * Add the files that do not exist yet, each at its path, or with a number when that is in use (principles §3: what the
+ * user brings in gets the number); returns how many were added. One whose path has no room for a number is left out
+ */
+function importFiles(files: ExportedFile[]): Promise<number> {
+  return withTakenPaths(async (space) => {
+    let added = 0;
+    for (const f of files) {
+      if (catalogFile(f.id)) continue;
+      let path: string;
+      try {
+        path = freePath(f.path, space);
+      } catch (e) {
+        if (e instanceof TranslatedError) continue;
+        throw e;
+      }
+      const { current, previous, ...rest } = f;
+      const body = (v: ExportedVersion) => ('text' in v ? v.text : v.data);
+      const record: FileRecord = {
+        ...rest,
+        path,
+        bytes: 'text' in current ? textBytes(current.text) : current.data.size,
+        ...('text' in current ? { preview: current.text.slice(0, PREVIEW_CHARS) } : {}),
+        current: { at: current.at, by: current.by },
+        ...(previous ? { previous: { at: previous.at, by: previous.by } } : {})
+      };
+      await fileStore.write(record, { current: body(current), ...(previous ? { previous: body(previous) } : {}) });
+      // Taken for the next one's path
+      catalogPut(record);
+      added++;
+    }
+    // Read again as the store gives them (it converts what came in an older shape)
+    if (added) {
+      resetCatalog();
+      filesChanged();
+    }
+    return added;
+  });
 }
 
 /** The stored files made in (or brought into) a conversation */

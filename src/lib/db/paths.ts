@@ -36,7 +36,7 @@ export async function moveFolder(from: string, to: string): Promise<boolean> {
 }
 
 /**
- * Give a number to every path that another file already has (two tabs at once, imports), except one in a folder too
+ * Give a number to every path that another file already has (two tabs saving at once), except one in a folder too
  * long to leave room for a number. Returns how many it numbered
  */
 export async function renumberTakenPaths(): Promise<number> {

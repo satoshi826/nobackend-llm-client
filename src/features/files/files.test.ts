@@ -1043,6 +1043,22 @@ describe('file storage and backups', () => {
     expect(await readText('b-js')).toBe('let a = 1;');
     await deleteFiles(['b-js']);
   });
+  it('gives a file of a backup whose path is in use a number as it comes in: the file already there keeps its path', async () => {
+    await createFile(newFile({ id: 'here', path: 'notes/a.md', origin: { kind: 'made' }, text: 'mine', by: 'user' }), 'mine');
+    const rows = cleanFiles(
+      [
+        { id: 'in1', path: 'Notes/A.md', mime: 'text/markdown', origin: { kind: 'made' }, updatedAt: 9e12, current: { at: 1, text: 'theirs' } },
+        { id: 'in2', path: 'notes/a.md', mime: 'text/markdown', origin: { kind: 'made' }, current: { at: 1, text: 'theirs too' } }
+      ],
+      new Map()
+    );
+    expect(await filesTable.importRows(rows)).toBe(2);
+    expect((await getFile('here'))!.path).toBe('notes/a.md');
+    expect((await getFile('in1'))!.path).toBe('Notes/A (2).md');
+    expect((await getFile('in2'))!.path).toBe('notes/a (3).md');
+    expect(await readText('in1')).toBe('theirs');
+    await deleteFiles(['here', 'in1', 'in2']);
+  });
   it('drops malformed file records on import', () => {
     const entries = new Map([['media/1.zip', new Blob(['PK'])]]);
     const rows = [

@@ -29,6 +29,8 @@ export interface ComposerMode {
   /** Whether sending can work now (e.g. a model with a key is chosen); the send button waits for it */
   ready: boolean;
   send(text: string, conv: Conversation): void | Promise<void>;
+  /** Turn the mode off, back to the chat (e.g. when a file is attached, which only a chat takes) */
+  leave(): Promise<void>;
   /** Files dropped or pasted into the input box while the mode is on; false when it takes none of them */
   takeFiles?(files: File[]): boolean;
   /** Inside the box, before the text (where attaching is in a chat) and after it (before the send button) */
@@ -170,6 +172,11 @@ export function activeComposerMode(conv: Conversation): { addon: ComposerAddon; 
     if (mode) return { addon, mode };
   }
   return null;
+}
+
+/** Turn off the conversation's input mode, if one is on */
+export async function leaveComposerMode(conv: Conversation): Promise<void> {
+  await activeComposerMode(conv)?.mode.leave();
 }
 
 /** Add-ons shown in the input box right now */

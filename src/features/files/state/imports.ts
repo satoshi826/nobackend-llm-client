@@ -5,10 +5,11 @@ import { withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
 import { cleanFileName, fileMime, fitPath, freePath, isTextMime } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Attachment, Conversation, Origin } from '../../../lib/db/schema';
-import { currentConv, showChat, updateConversation } from '../../../state/conversations';
+import { currentConv, showChat } from '../../../state/conversations';
 import { showToast } from '../../../state/ui';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
+import { leaveComposerMode } from '../../../components/extensions';
 import { textOf } from './lists';
 
 /** Characters of an attached file put directly into the message; the rest is read with read_file */
@@ -123,8 +124,7 @@ export async function attachToChat(ids: string[]) {
 /** Attach a file that is already in the Files tab */
 export async function attachExisting(id: string) {
   // Image and video prompts take no files: back to chat, where the attachment shows and is sent
-  const conv = currentConv.value;
-  if (conv.imageMode || conv.videoMode) await updateConversation({ imageMode: false, videoMode: false });
+  await leaveComposerMode(currentConv.value);
   if (pendingAttachments.value.some((a) => a.fileId === id)) return;
   const f = await fdb.getFile(id);
   const size = f && (await sizeOf(f));

@@ -65,6 +65,7 @@ export function mediaMode(conv: Conversation): ComposerMode | null {
       touchPlaceholder: ti('mode.touchPlaceholder'),
       ready: imageReady.value && !!currentImageModel.value && !promptTooLong(composerText.value) && !modeReferencesFor(currentImageModel.value).trouble,
       send: (text) => sendImagePrompt(text),
+      leave: () => setImageMode(false),
       // Images dropped or pasted into the box become reference images
       takeFiles: (files) => takeImages(files, (images) => void addReferenceFiles(images)),
       Start: ReferenceButton,
@@ -81,6 +82,7 @@ export function mediaMode(conv: Conversation): ComposerMode | null {
       touchPlaceholder: tv('mode.touchPlaceholder'),
       ready: videoReady.value && !!currentVideoModel.value,
       send: (text) => sendVideoPrompt(text),
+      leave: () => setVideoMode(false),
       // An image dropped or pasted into the box becomes the first frame
       takeFiles: (files) => takeImages(files, (images) => void pickFirstFrame(images[0])),
       Start: VideoStart,

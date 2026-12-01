@@ -15,12 +15,14 @@ import { allFolders, filterItems, foldersIn, sortItems, type FilerItem, type Fol
 import {
   chatInFolder,
   createFolder,
+  deletedHow,
   downloadFile,
   filerConversation,
   filerFolder,
   filerPrefs,
   filerQuery,
   filerView,
+  filesFolder,
   importFromDevice,
   importing,
   loadFilerPrefs,
@@ -35,6 +37,7 @@ import {
   renameItem,
   searchContents,
   setFilerPrefs,
+  showInFinder,
   attachToChat,
   type FilerOrder,
   type FilerSort,
@@ -47,6 +50,7 @@ import { Card, folderKey, FolderTile, ListView, useDropTarget, type EntryApi } f
 import { MoveDialog, RenameDialog } from './dialogs';
 import { SortMenu } from './SortMenu';
 import { t } from '../messages';
+import { sentences } from '../../../components/messages';
 
 /** The list before it has loaded: one array, so what is made from it is not made again each time */
 const NO_ITEMS: FilerItem[] = [];
@@ -176,9 +180,12 @@ export function Filer() {
     } else {
       const ok = await askConfirm({
         title: entryKeys.length === 1 ? t('filer.deleteTitleOne') : t('filer.deleteTitle', { n: formatNumber(entryKeys.length) }),
-        message: fs.length
-          ? t('filer.confirmFolders', { folders: formatList(fs.map((f) => t('filer.folderName', { name: f.name }))), files: formatNumber(r.ids.length) })
-          : t('filer.confirmFiles', { files: formatNumber(r.ids.length) }),
+        message: sentences(
+          fs.length
+            ? t('filer.confirmFolders', { folders: formatList(fs.map((f) => t('filer.folderName', { name: f.name }))), files: formatNumber(r.ids.length) })
+            : t('filer.confirmFiles', { files: formatNumber(r.ids.length) }),
+          deletedHow()
+        ),
         confirmLabel: t('delete'),
         danger: true
       });
@@ -197,6 +204,7 @@ export function Filer() {
           { icon: 'chat', label: t('folder.chat'), run: () => void chatInFolder(f.path) },
           { icon: 'edit', label: t('folder.rename'), run: () => setDialog({ kind: 'renameFolder', path: f.path }) },
           { icon: 'folder', label: t('filer.moveEllipsis'), run: () => setDialog({ kind: 'move', keys: [key] }) },
+          ...finderAction(f.path),
           { icon: 'trash', label: t('delete'), run: () => void remove([key]), danger: true }
         ];
       const it = itemOfKey(key);
@@ -209,6 +217,7 @@ export function Filer() {
         { icon: 'edit', label: t('filer.rename'), run: () => setDialog({ kind: 'renameItem', item: it }) },
         { icon: 'folder', label: t('filer.moveEllipsis'), run: () => setDialog({ kind: 'move', keys: [key] }) },
         { icon: 'download', label: t('download'), run: () => void downloadFile(it.file) },
+        ...finderAction(it.file.path),
         { icon: 'trash', label: t('delete'), run: () => void remove([key]), danger: true }
       ];
     },
@@ -513,3 +522,6 @@ function FilerEmpty({ view, filtered, onUpload }: { view: FilerView; filtered: b
     </EmptyState>
   );
 }
+
+/** Showing a file or a folder in the Finder, where the files are a folder on disk (the desktop app) */
+const finderAction = (path: string): MenuAction[] => (filesFolder ? [{ icon: 'folder', label: t('showInFinder'), run: () => showInFinder(path) }] : []);

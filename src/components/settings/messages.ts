@@ -178,6 +178,8 @@ export const t = defineMessages(
     'privacy.wipeText': '会話・設定・スキル・API キーなど、このブラウザ内のアプリのデータをすべて削除します。元に戻せません。',
     'privacy.wipeTitle': 'すべてのデータを削除',
     'privacy.wipeConfirm': 'このブラウザ内のすべての会話・設定・API キーを削除します。元に戻せません。必要ならバックアップを書き出してから実行してください。',
+    'privacy.wipeConfirmFolder': 'このアプリのすべての会話・設定・API キーを削除します。元に戻せません。{folder} のファイルは削除せず、そのまま残します。必要ならバックアップを書き出してから実行してください。',
+    'privacy.folderUsage': 'ファイルのフォルダ {size}（{n} 件）',
     'privacy.wipeButton': 'すべて削除',
     /** The word typed to confirm deleting everything */
     'privacy.deleteWord': '削除'
@@ -353,6 +355,8 @@ export const t = defineMessages(
       'privacy.wipeText': "Deletes all of the app's data in this browser, including conversations, settings, skills and API keys. This can't be undone.",
       'privacy.wipeTitle': 'Delete all data',
       'privacy.wipeConfirm': "This deletes all conversations, settings and API keys in this browser. This can't be undone. Export a backup first if you need one.",
+      'privacy.wipeConfirmFolder': "This deletes all of this app's conversations, settings and API keys. This can't be undone. The files in {folder} are not deleted: they stay where they are. Export a backup first if you need one.",
+      'privacy.folderUsage': 'Files folder {size} ({n} files)',
       'privacy.wipeButton': 'Delete everything',
       'privacy.deleteWord': 'delete'
     },
@@ -525,6 +529,8 @@ export const t = defineMessages(
       'privacy.wipeText': '将删除此浏览器中本应用的所有数据，包括对话、设置、技能和 API 密钥。此操作无法撤销。',
       'privacy.wipeTitle': '删除所有数据',
       'privacy.wipeConfirm': '将删除此浏览器中的所有对话、设置和 API 密钥。此操作无法撤销。如有需要，请先导出备份。',
+      'privacy.wipeConfirmFolder': '将删除本应用的所有对话、设置和 API 密钥。此操作无法撤销。{folder} 中的文件不会被删除，将原样保留。如有需要，请先导出备份。',
+      'privacy.folderUsage': '文件所在文件夹 {size}（{n} 个）',
       'privacy.wipeButton': '全部删除',
       'privacy.deleteWord': '删除'
     }

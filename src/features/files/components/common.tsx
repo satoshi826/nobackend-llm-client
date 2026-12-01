@@ -8,9 +8,10 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Badge, Button, Icon, IconButton, Spinner, TextField, WebLink, cx, useInPlace, type IconName } from '../../../components/ui';
 import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
 import { askConfirm } from '../../../components/ConfirmDialog';
-import { deleteFiles, openFolder, renameFile } from '../state';
+import { deletedHow, deleteFiles, openFolder, renameFile } from '../state';
 import { conversationTitles, openConversation } from '../../../state/conversations';
 import { t } from '../messages';
+import { sentences } from '../../../components/messages';
 
 /** Something a menu offers. note: a short note after its name (what it costs); danger: deleting (last, apart, in red) */
 export interface MenuAction {
@@ -268,7 +269,7 @@ export function DeleteFileButton({ f }: { f: FileEntry }) {
       variant="remove"
       label={t('file.deleteTitle')}
       onClick={async () => {
-        if (await askConfirm({ title: t('file.deleteTitle'), message: t('file.deleteMessage', { name: f.path }), confirmLabel: t('delete'), danger: true })) await deleteFiles([f.id]);
+        if (await askConfirm({ title: t('file.deleteTitle'), message: sentences(t('file.deleteMessage', { name: f.path }), deletedHow()), confirmLabel: t('delete'), danger: true })) await deleteFiles([f.id]);
       }}
     >
       <Icon name="trash" />

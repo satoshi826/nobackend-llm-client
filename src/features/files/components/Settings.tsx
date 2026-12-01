@@ -1,19 +1,24 @@
 // Settings → ファイル
 import { useEffect, useState } from 'preact/hooks';
-import { Group, PermissionRow, ToggleRow } from '../../../components/settings-ui';
+import { Group, PermissionRow, Row, ToggleRow } from '../../../components/settings-ui';
+import { Button, Icon } from '../../../components/ui';
 import { FILE_TOOLS, FILE_TOOLS_DEFAULT, PREVIEW_PAGE } from '../tools';
-import { fileSettings, fileUsage } from '../state';
+import { fileSettings, filesFolder, fileUsage, showInFinder } from '../state';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
+import { sentences } from '../../../components/messages';
 
 export function FilesSettings() {
   const [usage, setUsage] = useState<{ count: number; bytes: number } | null>(null);
+  const [folder, setFolder] = useState('');
   useEffect(() => {
     void fileUsage().then(setUsage);
+    void filesFolder?.location().then(setFolder);
   }, []);
   return (
     <div class="space-y-8">
-      <Group note={`${t('settings.desc')}${usage ? ` ${t('settings.count', { n: formatNumber(usage.count) })}` : ''}`} footer={t('settings.attachNote')}>
+      {/* Where they are kept: this browser, or the folder below */}
+      <Group note={sentences(t('settings.desc'), !filesFolder && t('settings.stored'), usage && t('settings.count', { n: formatNumber(usage.count) }))} footer={t('settings.attachNote')}>
         <ToggleRow
           checked={fileSettings.value.value.fileTools}
           onChange={(v) => void fileSettings.save({ fileTools: v })}
@@ -25,6 +30,19 @@ export function FilesSettings() {
           <PermissionRow label={t('settings.previewPermission')} tools={[PREVIEW_PAGE]} />
         </ToggleRow>
       </Group>
+      {filesFolder && (
+        <Group title={t('settings.folder')} footer={t('settings.folderNote')}>
+          <Row
+            label={folder}
+            control={
+              <Button variant="outline" class="text-xs" onClick={() => showInFinder()}>
+                <Icon name="folder" class="size-3.5" />
+                {t('showInFinder')}
+              </Button>
+            }
+          />
+        </Group>
+      )}
     </div>
   );
 }

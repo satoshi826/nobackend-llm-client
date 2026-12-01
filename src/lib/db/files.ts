@@ -248,6 +248,9 @@ export async function deleteFiles(ids: string[]): Promise<void> {
 
 export const isTemporaryFile = (id: string): boolean => isTemporary(id);
 
+/** The folder of the user's the files are kept in, where they are kept in one (the desktop app's Files folder) */
+export const filesFolder = fileStore.folder;
+
 /** Files of a temporary chat disappear with it */
 export function forgetTemporaryFiles(conversationId: string) {
   for (const f of allFiles()) {

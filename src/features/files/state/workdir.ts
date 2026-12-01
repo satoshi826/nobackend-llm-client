@@ -2,14 +2,16 @@
 // skills' folders, as the skills feature gives them, and the conversation's other files at /attachments/) and
 // run_javascript, and loading the data
 import * as fdb from '../../../lib/db/files';
-import { moveIntoWorkDirs, renumberTakenPaths } from '../../../lib/db/paths';
-import { allFiles, atPath, catalogFile, ensureCatalog, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
+import { convertWorkDirs, moveIntoWorkDirs } from '../../../lib/db/paths';
+import { allFiles, atPath, catalogFile, ensureCatalog, folderPath, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
 import { changedOutside } from '../../../lib/db/file-store';
 import { attachmentsOf, fileUses, modelPathOf } from './attachments';
 import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, textMimeFromName, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord, Origin } from '../../../lib/db/schema';
 import { conversations, updateConversation, writingOf } from '../../../state/conversations';
+import { filesVersion } from '../../../state/stored';
+import { signal } from '@preact/signals';
 import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings, pickLegacy } from '../../../state/feature-settings';
 import { contributedDynamicTools, contributedTools, registerToolProvider } from '../../../state/tool-registry';
@@ -61,9 +63,19 @@ async function saveFetched(r: Fetched, conv: Conversation, to?: { path: string; 
   return file;
 }
 
-/** The conversation's working folder as it is now ('todo-app/'; '' before its first file) */
+/** Bumped once the catalog is loaded (and after an import), for what shows its folders before they change */
+const catalogLoads = signal(0);
+
+/** A conversation's working folder for the screen ('todo-app/'; ''), drawn again as the catalog loads and folders change */
+export function shownWorkDir(conv: Conversation): string {
+  void filesVersion.value;
+  void catalogLoads.value;
+  return folderPath(conv.workDirId);
+}
+
+/** The conversation's working folder as it is now ('todo-app/'; '' before its first file, or when it is gone) */
 export function workDirOf(convId: string): string {
-  return conversations.value.find((x) => x.id === convId)?.workDir ?? '';
+  return folderPath(conversations.value.find((x) => x.id === convId)?.workDirId);
 }
 
 /**
@@ -81,12 +93,13 @@ export const claimWorkDir = (convId: string, name: string): Promise<string> => i
 function inWorkDir<T>(convId: string, name: string, write: (dir: string, space: PathSpace) => Promise<T>): Promise<T> {
   return withTakenPaths(async (space) => {
     const had = workDirOf(convId);
-    const used = (k: string) => conversations.value.some((c) => c.id !== convId && !!c.workDir && (pathKey(c.workDir).startsWith(k) || k.startsWith(pathKey(c.workDir))));
+    const theirs = conversations.value.flatMap((c) => (c.id !== convId && folderPath(c.workDirId) ? [pathKey(folderPath(c.workDirId))] : []));
+    const used = (k: string) => theirs.some((d) => d.startsWith(k) || k.startsWith(d));
     const named = cleanFolderName(name.replace(/\/$/, '').replace(/[\\/]/g, '-'));
     if (!had && !named) throw new TranslatedError(() => tm('modelPath.noFolder'));
     const dir = had || freeFolder(named, space, used);
     const r = await write(dir, space);
-    if (!had) await updateConversation({ workDir: dir }, convId);
+    if (!had) await updateConversation({ workDirId: await fdb.makeFolder(dir, !!conversations.value.find((c) => c.id === convId)?.temporary) }, convId);
     return r;
   });
 }
@@ -400,14 +413,16 @@ registerToolProvider({
 });
 
 // Once the data can be read (and after an import), after the first screen: the catalog loads (converting data in older
-// shapes), conversations from before working folders get one (development only, goes before release), and paths two
-// things share get a number
+// shapes), conversations from before working folders were folders' ids, or from before working folders, get one
+// (development only, goes before release)
 registerDataLoader(
   async () => {
     await fdb.listFiles();
-    const moved = await moveIntoWorkDirs(conversations.value);
-    if (moved.length) conversations.value = conversations.value.map((c) => moved.find((m) => m.id === c.id) ?? c);
-    await renumberTakenPaths();
+    for (const convert of [convertWorkDirs, moveIntoWorkDirs]) {
+      const moved = await convert(conversations.value);
+      if (moved.length) conversations.value = conversations.value.map((c) => moved.find((m) => m.id === c.id) ?? c);
+    }
+    catalogLoads.value++;
     if (fileList.peek()) await refreshFiles();
   },
   { later: true }

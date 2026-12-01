@@ -4,7 +4,7 @@
 // dynamic tools and system prompt for it, runAssistant, the OpenAI-compatible adapter), its model's answers given in
 // advance and caught at the transport. The callers load the features (src/features) first.
 import { runAssistant, type RunOptions } from '../../src/lib/chat/runner';
-import { createFile, newFile, putFile, setText, storeBytes } from '../../src/lib/db/files';
+import { createFile, makeFolder, newFile, putFile, setText, storeBytes } from '../../src/lib/db/files';
 import { atPath, resetCatalog } from '../../src/lib/db/catalog';
 import { db, type Attachment, type Conversation, type MessageRecord } from '../../src/lib/db/schema';
 import { EMPTY_KEY_STATUS, providerConfigOf } from '../../src/lib/keys/accounts';
@@ -152,8 +152,15 @@ export async function reply(conv: Conversation, asked: MessageRecord[], answers:
 
 // ---- The scenes ----
 
-export const conversation = (cid: string, extra: Partial<Conversation> = {}): Conversation =>
-  ({ id: cid, title: cid, createdAt: Date.now(), updatedAt: Date.now(), currentLeafId: null, providerId: provider.id, modelId: MODEL.id, systemPrompt: '', webSearch: 'off', pinned: 0, tags: [], ...extra }) as Conversation;
+/** A scene's conversation, and the path of its working folder (made as the scene is set up: folders are kept by id) */
+export type SceneConversation = Conversation & { workIn?: string };
+export const conversation = (cid: string, workIn?: string): SceneConversation =>
+  ({ id: cid, title: cid, createdAt: Date.now(), updatedAt: Date.now(), currentLeafId: null, providerId: provider.id, modelId: MODEL.id, systemPrompt: '', webSearch: 'off', pinned: 0, tags: [], ...(workIn ? { workIn } : {}) }) as SceneConversation;
+
+/** A scene's conversation as stored: its working folder made, named by its id */
+async function stored({ workIn, ...c }: SceneConversation): Promise<Conversation> {
+  return workIn ? { ...c, workDirId: await makeFolder(workIn) } : c;
+}
 export const text = (path: string, body: string, conversationId?: string) => createFile(newFile({ id: id('f'), path, origin: { kind: 'made' }, text: body, by: 'model', conversationId }), body);
 
 const SALES_CSV = 'date,region,amount\n2026-11-02,north,1200\n2026-11-09,south,850\n2026-11-16,north,430\n2026-11-23,east,990\n';
@@ -271,7 +278,7 @@ async function madeImages(conv: Conversation): Promise<MessageRecord[]> {
 }
 
 /** Another chat and its working folder, there in every scene: no scene's model reaches it */
-export const OTHER = conversation('c-other', { workDir: 'travel-plans/' });
+export const OTHER = conversation('c-other', 'travel-plans/');
 
 /** The sales-report working folder: a CSV, a page linking to two of its files, a script that totals the CSV, notes */
 export async function salesFolder(conv: Conversation) {
@@ -477,7 +484,7 @@ export async function playSession(conv: Conversation, o: { contextLength?: numbe
 export interface Scene {
   name: string;
   about: string;
-  conv: Conversation;
+  conv: SceneConversation;
   /** The model's context length (none: not known, as for a model whose list gives none) */
   contextLength?: number;
   /** Stores what the scene has, and gives the messages before the reply (the last one the user's) */
@@ -494,7 +501,7 @@ export const SCENES: Scene[] = [
   {
     name: 'working-folder',
     about: 'A conversation whose working folder /user/sales-report/ holds four files (a CSV, a page linking to two of them, a script that totals the CSV, notes). Another chat works in /user/travel-plans/.',
-    conv: conversation('c-folder', { workDir: 'sales-report/' }),
+    conv: conversation('c-folder', 'sales-report/'),
     async setup(conv) {
       await salesFolder(conv);
       return [userMessage(conv, null, REQUEST)];
@@ -518,7 +525,7 @@ export const SCENES: Scene[] = [
     name: 'attachment',
     about:
       'A conversation whose working folder /user/trip-blog/ holds index.html and days.html (blank: its script, which writes the page’s list, has a syntax error), in which the user attached a photo from the Files tab and a CSV of the trip’s costs (both outside the folder) in an earlier message: the model reaches them as /attachments/beach.png and /attachments/costs.csv.',
-    conv: conversation('c-attached', { workDir: 'trip-blog/' }),
+    conv: conversation('c-attached', 'trip-blog/'),
     async setup(conv) {
       await text('trip-blog/index.html', '<!doctype html>\n<html><body><h1>Trip</h1></body></html>\n', conv.id);
       await text('trip-blog/days.html', DAYS_HTML, conv.id);
@@ -537,13 +544,13 @@ export const SCENES: Scene[] = [
     name: 'images',
     about:
       'A conversation whose working folder /user/cat-jump/ holds a canvas game (index.html, and game.js, which draws it), in which the user attached a photo of their cat in an earlier message (/attachments/cat.png). Image generation is on through OpenRouter; the default image model, FLUX.1 Kontext Pro, makes an image from up to four others.',
-    conv: conversation('c-images', { workDir: 'cat-jump/' }),
+    conv: conversation('c-images', 'cat-jump/'),
     setup: (conv) => gameWithPhoto(conv, IMAGE_MODELS.references)
   },
   {
     name: 'images-text-only',
     about: 'The images scene with FLUX.1 Schnell as the default image model, which makes images from text only.',
-    conv: conversation('c-images-text', { workDir: 'cat-jump/' }),
+    conv: conversation('c-images-text', 'cat-jump/'),
     setup: (conv) => gameWithPhoto(conv, IMAGE_MODELS.textOnly)
   },
   {
@@ -559,7 +566,7 @@ export const SCENES: Scene[] = [
   {
     name: 'changed-outside',
     about: 'The working-folder scene in the desktop app, whose working folder is a real folder on disk, after an earlier turn in which the model read notes.md and index.html.',
-    conv: conversation('c-outside', { workDir: 'sales-report/' }),
+    conv: conversation('c-outside', 'sales-report/'),
     async setup(conv) {
       await salesFolder(conv);
       const first = userMessage(conv, null, 'What do the notes and the page say?');
@@ -587,7 +594,7 @@ export const SCENES: Scene[] = [
     name: 'long-session',
     about:
       'The working-folder scene after the eight turns of the session in view/session.md, in which the model wrote chart.html (a bar chart of the sales by region), made its bars blue, ran the folder\u2019s script, deleted notes.md, wrote README.md and linked the chart from index.html; the user added the skill csv-report along the way. The model\u2019s context length is 10,000 tokens: the results of the calls of turns 1 to 5 that can be made again are left out of what is sent.',
-    conv: conversation('c-long', { workDir: 'sales-report/' }),
+    conv: conversation('c-long', 'sales-report/'),
     contextLength: 10_000,
     async setup(conv) {
       await salesFolder(conv);
@@ -608,7 +615,7 @@ export const SCENES: Scene[] = [
   {
     name: 'all-tools',
     about: 'The working-folder scene with every optional tool on: web search through Tavily (a Tavily key, chosen over the connection’s own search) and the app’s own tools (Settings → About). Image generation is left out: the images scenes have it.',
-    conv: conversation('c-all', { workDir: 'sales-report/' }),
+    conv: conversation('c-all', 'sales-report/'),
     async setup(conv) {
       keyInfos.value = { tavily: { ...EMPTY_KEY_STATUS, present: true } };
       await webSettings.save({ searchEngine: 'tools' });
@@ -632,8 +639,8 @@ export async function setUpScene(scene: Scene): Promise<{ conv: Conversation; hi
   await loadSkills();
   keyInfos.value = {};
   settings.value = DEFAULT_SETTINGS;
-  const conv = { ...scene.conv };
-  conversations.value = [conv, OTHER];
+  const conv = await stored(scene.conv);
+  conversations.value = [conv, await stored(OTHER)];
   await text('travel-plans/itinerary.md', '# Kyoto\n\nDay 1: temples.\n', OTHER.id);
   const history = await scene.setup(conv);
   await refreshFiles();

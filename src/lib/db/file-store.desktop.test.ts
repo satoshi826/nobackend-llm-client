@@ -1,11 +1,13 @@
 // The desktop app's file store over a stand-in of the shell's Files folder endpoints (desktop/src-tauri/src/files.rs):
-// records stay in the database with the version on disk they describe, another program's changes come in as from
-// outside (dropping the content before and the thumbnail), and a write over a change it has not heard of is refused.
+// nodes stay in the database with the version on disk they describe, another program's changes come in as from
+// outside (dropping the content before and the thumbnail), a write over a change it has not heard of is refused, and a
+// folder is on disk only while files are in it.
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db, type FileRecord } from './schema';
+import { db } from './schema';
 import { fileStore } from './file-store.desktop';
-import type { OutsideChange } from './file-store';
+import type { OutsideChange } from '../vfs/store';
+import type { DirNode, FileNode } from '../vfs/types';
 
 /** The folder: content and version by path; another program changes it with outside() */
 const disk = new Map<string, { data: Uint8Array; version: number }>();
@@ -72,7 +74,22 @@ vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
   return reply(404);
 });
 
-const rec = (id: string, path: string): FileRecord => ({ id, path, mime: 'text/markdown', origin: { kind: 'made' }, createdAt: 1, updatedAt: 1, bytes: 3, current: { at: 1, by: 'model' }, preview: 'one' });
+const file = (id: string, name: string, parent: string | null = null, extra: Partial<FileNode> = {}): FileNode => ({
+  id,
+  parent,
+  name,
+  kind: 'file',
+  attrs: { origin: { kind: 'made' } },
+  mime: 'text/markdown',
+  createdAt: 1,
+  updatedAt: 1,
+  bytes: 3,
+  current: { at: 1, by: 'model' },
+  preview: 'one',
+  ...extra
+});
+const dir = (id: string, name: string, parent: string | null = null): DirNode => ({ id, parent, name, kind: 'dir', attrs: {}, createdAt: 1, updatedAt: 1 });
+const files = async () => (await fileStore.list()).filter((n) => n.kind === 'file');
 
 beforeEach(async () => {
   await Promise.all(db().tables.map((t) => t.clear()));
@@ -91,58 +108,82 @@ async function nextChange(): Promise<OutsideChange> {
 }
 
 describe('the desktop file store', () => {
-  it('keeps a file written by the app on disk, its record and the content before in the database', async () => {
+  it('keeps a file written by the app on disk, its node and the content before in the database', async () => {
     expect(await fileStore.list()).toEqual([]);
-    await fileStore.write(rec('a', 'n/a.md'), { current: 'one' });
-    await fileStore.write({ ...rec('a', 'n/a.md'), previous: { at: 1, by: 'model' } }, { current: 'two', previous: 'one' });
+    await fileStore.commit([
+      { op: 'put', node: dir('n', 'n') },
+      { op: 'put', node: file('a', 'a.md', 'n'), contents: { current: 'one' } }
+    ]);
+    await fileStore.commit([{ op: 'put', node: file('a', 'a.md', 'n', { previous: { at: 1, by: 'model' } }), contents: { current: 'two', previous: 'one' } }]);
     expect(new TextDecoder().decode(disk.get('n/a.md')!.data)).toBe('two');
     expect(await fileStore.read('a', 'current', '')).toBe('two');
     expect(await fileStore.read('a', 'previous', '')).toBe('one');
     // Read again as the app opens its data: its own write is no change
     const listed = await fileStore.list();
-    expect(listed).toEqual([{ ...rec('a', 'n/a.md'), previous: { at: 1, by: 'model' } }]);
+    expect(listed).toHaveLength(2);
+    expect(listed).toEqual(expect.arrayContaining([dir('n', 'n'), file('a', 'a.md', 'n', { previous: { at: 1, by: 'model' } })]));
   });
 
   it('takes in what another program made, changed or removed, as from outside, dropping the content before', async () => {
     await fileStore.list();
-    outside('theirs.txt', 'from another program');
-    await fileStore.write(rec('a', 'a.md'), { current: 'one' });
-    await fileStore.write({ ...rec('a', 'a.md'), previous: { at: 1, by: 'model' } }, { current: 'two', previous: 'one' });
-    const [made] = await fileStore.list().then((all) => all.filter((f) => f.path === 'theirs.txt'));
-    expect(made).toMatchObject({ mime: 'text/plain', origin: { kind: 'upload' }, current: { by: 'outside' }, preview: 'from another program', bytes: 20 });
+    outside('theirs/notes.txt', 'from another program');
+    await fileStore.commit([{ op: 'put', node: file('a', 'a.md'), contents: { current: 'one' } }]);
+    await fileStore.commit([{ op: 'put', node: file('a', 'a.md', null, { previous: { at: 1, by: 'model' } }), contents: { current: 'two', previous: 'one' } }]);
+    const listed = await fileStore.list();
+    // A folder another program made comes in with its first file
+    const theirs = listed.find((n) => n.name === 'theirs')!;
+    expect(theirs).toMatchObject({ kind: 'dir', parent: null });
+    const made = listed.find((n) => n.name === 'notes.txt')!;
+    expect(made).toMatchObject({ parent: theirs.id, mime: 'text/plain', attrs: { origin: { kind: 'upload' } }, current: { by: 'outside' }, preview: 'from another program', bytes: 20 });
 
     const heard = nextChange();
     outside('a.md', 'changed outside');
     const c = await heard;
     expect(c.removed).toEqual([]);
-    expect(c.put).toEqual([expect.objectContaining({ id: 'a', path: 'a.md', origin: { kind: 'upload' }, current: expect.objectContaining({ by: 'outside' }), preview: 'changed outside' })]);
-    expect(c.put[0].previous).toBeUndefined();
+    expect(c.put).toEqual([expect.objectContaining({ id: 'a', name: 'a.md', attrs: { origin: { kind: 'upload' } }, current: expect.objectContaining({ by: 'outside' }), preview: 'changed outside' })]);
+    expect((c.put[0] as FileNode).previous).toBeUndefined();
     expect(await fileStore.read('a', 'previous', '')).toBeUndefined();
 
     const gone = nextChange();
-    outside('theirs.txt', null);
+    outside('theirs/notes.txt', null);
     expect((await gone).removed).toEqual([made.id]);
   });
 
   it('refuses to write over a change it has not heard of, and over a file another program made at a new path', async () => {
     await fileStore.list();
-    await fileStore.write(rec('a', 'a.md'), { current: 'one' });
+    await fileStore.commit([{ op: 'put', node: file('a', 'a.md'), contents: { current: 'one' } }]);
     disk.set('a.md', { data: new TextEncoder().encode('quietly changed'), version: ++versions });
-    await expect(fileStore.write(rec('a', 'a.md'), { current: 'two' })).rejects.toMatchObject({ english: 'a.md changed outside the app. Read it again, then change it.' });
+    await expect(fileStore.commit([{ op: 'put', node: file('a', 'a.md'), contents: { current: 'two' } }])).rejects.toMatchObject({ english: 'a.md changed outside the app. Read it again, then change it.' });
     disk.set('b.md', { data: new Uint8Array(), version: ++versions });
-    await expect(fileStore.write(rec('b', 'b.md'), { current: 'new' })).rejects.toMatchObject({ english: 'b.md changed outside the app. Read it again, then change it.' });
+    await expect(fileStore.commit([{ op: 'put', node: file('b', 'b.md'), contents: { current: 'new' } }])).rejects.toMatchObject({ english: 'b.md changed outside the app. Read it again, then change it.' });
     expect(new TextDecoder().decode(disk.get('a.md')!.data)).toBe('quietly changed');
+    // Refused in a commit that made its folder too: the folder is not kept either
+    disk.set('new/c.md', { data: new Uint8Array(), version: ++versions });
+    await expect(fileStore.commit([{ op: 'put', node: dir('n', 'new') }, { op: 'put', node: file('c', 'c.md', 'n'), contents: { current: 'x' } }])).rejects.toThrow();
+    expect(await db().nodes.get('n')).toBeUndefined();
   });
 
-  it('moves files and folders on disk, and removes to the Trash', async () => {
+  it('moves files and folders on disk, keeps a folder with nothing in it in the database alone, and removes to the Trash', async () => {
     await fileStore.list();
-    await fileStore.write(rec('a', 'x/a.md'), { current: 'a' });
-    await fileStore.write(rec('a', 'x/b.md'), {});
+    await fileStore.commit([
+      { op: 'put', node: dir('x', 'x') },
+      { op: 'put', node: file('a', 'a.md', 'x'), contents: { current: 'a' } }
+    ]);
+    await fileStore.commit([{ op: 'put', node: file('a', 'b.md', 'x') }]);
     expect([...disk.keys()]).toEqual(['x/b.md']);
-    await fileStore.moveFolder('x/', 'y/z/', [rec('a', 'y/z/b.md')]);
+    // The folder's entry changes: its file moves with it on disk
+    await fileStore.commit([
+      { op: 'put', node: dir('y', 'y') },
+      { op: 'put', node: dir('x', 'z', 'y') }
+    ]);
+    expect([...disk.keys()]).toEqual(['y/z/b.md']);
     expect(await fileStore.read('a', 'current', '')).toBe('a');
-    await fileStore.remove(['a', 'unknown']);
+    // An empty folder is the app's alone: moving it touches nothing on disk
+    await fileStore.commit([{ op: 'put', node: dir('e', 'empty') }]);
+    await fileStore.commit([{ op: 'put', node: dir('e', 'still-empty', 'y') }]);
+    await fileStore.commit([{ op: 'remove', ids: ['a', 'unknown'] }]);
     expect(trashed).toEqual([['y/z/b.md']]);
-    expect(await fileStore.list()).toEqual([]);
+    expect(await files()).toEqual([]);
+    expect((await fileStore.list()).map((n) => n.name).sort()).toEqual(['still-empty', 'y', 'z']);
   });
 });

@@ -6,10 +6,15 @@ import { filesVersion } from '../../../state/stored';
 import { pdfText } from '../extract';
 
 export const fileList = signal<FileEntry[] | null>(null);
+/** Every folder's path ('a/b/'), those with nothing in them too, as fileList is loaded */
+export const folderList = signal<string[]>([]);
 
-/** Bring the list up to date (the catalog is in memory once loaded, so this is cheap) */
+/** Bring the lists up to date (the catalog is in memory once loaded, so this is cheap) */
 export async function refreshFiles(): Promise<void> {
-  fileList.value = await fdb.listFiles();
+  const [files, folders] = await Promise.all([fdb.listFiles(), fdb.listFolders()]);
+  fileList.value = files;
+  // The same list while no folder came or went: what derives from it is not worked out again
+  if (folders.length !== folderList.peek().length || folders.some((f, i) => f !== folderList.peek()[i])) folderList.value = folders;
 }
 
 // A list already shown follows every change to the stored files (whoever made it)

@@ -5,7 +5,7 @@ import { signal } from '@preact/signals';
 import type { Conversation, MessageRecord } from '../lib/db/schema';
 import type { Part } from '../lib/providers/types';
 import { deleteFiles, getFile, readBytes, readThumb, storeBytes } from '../lib/db/files';
-import { catalogFile, type FileEntry } from '../lib/db/catalog';
+import { catalogFile, folderPath, type FileEntry } from '../lib/db/catalog';
 import { baseName, folderOf } from '../lib/paths';
 import * as repo from '../lib/db/repo';
 import { base64ToBlob } from '../lib/base64';
@@ -26,16 +26,16 @@ async function imageSizeOf(blob: Blob): Promise<{ width?: number; height?: numbe
 }
 
 /**
- * Store images made for a message, in the chat's working folder (the top without one), at `paths` in it when given
- * (a taken one gets a number), else named by the time they are saved
+ * Store images made for a message, in `folder` (by default the chat's working folder; the top without one), at
+ * `paths` in it when given (a taken one gets a number), else named by the time they are saved
  */
-export async function storeImages(conv: Conversation, messageId: string, blobs: Blob[], paths?: string[]): Promise<FilePart[]> {
+export async function storeImages(conv: Conversation, messageId: string, blobs: Blob[], paths?: string[], folder = folderPath(conv.workDirId)): Promise<FilePart[]> {
   const parts: FilePart[] = [];
   for (const [i, blob] of blobs.entries()) {
     const fileId = repo.newId();
     const mime = blob.type || 'image/png';
     const at = paths?.[i];
-    const named = at ? { folder: (conv.workDir ?? '') + folderOf(at), name: baseName(at) } : { folder: conv.workDir };
+    const named = at ? { folder: folder + folderOf(at), name: baseName(at) } : { folder };
     const f = await storeBytes({ id: fileId, conversationId: conv.id, messageId, mime, origin: { kind: 'made' }, ...named }, blob, !!conv.temporary);
     parts.push({ type: 'file', fileId, name: baseName(f.path), mimeType: mime, ...(await imageSizeOf(blob)) });
   }

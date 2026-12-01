@@ -1,0 +1,182 @@
+// A filesystem over one store: its tree in memory (loaded once per opening of the data), changes made through it and
+// checked against the tree, and what changed told to listeners. Nodes may also be held in memory only, beside the
+// store's (never written: a temporary chat's files); a held folder that a stored node is put into is stored with it.
+// Every call answers with a promise and takes and gives plain data, so it can later run in a worker of its own: a
+// client keeps its own copy of the tree from what load gives and what the events tell, which are told before the call
+// that made them settles.
+import { memoryStore } from './memory';
+import { nameProblem, pathKey } from './names';
+import type { Content, OutsideChange, Slot, Store, StoreOp } from './store';
+import { Tree } from './tree';
+import { VfsError, type Node, type NodeId, type VfsEvent } from './types';
+
+export class Vfs {
+  /** Every node by id; the tree with paths is made from them when a change is first checked, and kept from then on */
+  private nodes = new Map<NodeId, Node>();
+  private paths: Tree | null = null;
+  private memory = memoryStore();
+  private held = new Set<NodeId>();
+  private listeners = new Set<(e: VfsEvent) => void>();
+  private loading: Promise<void> | null = null;
+  private stopWatching: (() => void) | null = null;
+
+  constructor(private store: Store) {}
+
+  private get tree(): Tree {
+    if (!this.paths) {
+      this.paths = new Tree();
+      this.paths.put([...this.nodes.values()]);
+    }
+    return this.paths;
+  }
+
+  private put(nodes: readonly Node[]) {
+    for (const n of nodes) this.nodes.set(n.id, n);
+    this.paths?.put(nodes);
+  }
+
+  private drop(ids: readonly NodeId[]) {
+    for (const id of ids) this.nodes.delete(id);
+    this.paths?.remove(ids);
+  }
+
+  /** Hear what changes, whoever changed it; returns a stop */
+  on(listener: (e: VfsEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(e: VfsEvent) {
+    for (const fn of this.listeners) fn(e);
+  }
+
+  /** Every node (read from the store the first time, and after a reset), and those held in memory only */
+  async load(): Promise<{ nodes: Node[]; held: NodeId[] }> {
+    this.loading ??= (async () => {
+      this.put(await this.store.list());
+      this.stopWatching = this.store.watch((c) => this.takeOutside(c));
+    })().catch((e) => {
+      this.loading = null;
+      throw e;
+    });
+    await this.loading;
+    return { nodes: [...this.nodes.values()], held: [...this.held] };
+  }
+
+  /** Forget what was loaded from the store (after an import, a change of the passphrase, or a wipe); held nodes stay */
+  async reset(): Promise<void> {
+    this.stopWatching?.();
+    this.stopWatching = null;
+    this.drop([...this.nodes.keys()].filter((id) => !this.held.has(id)));
+    this.loading = null;
+    this.emit({ kind: 'reset' });
+  }
+
+  private takeOutside(c: OutsideChange) {
+    this.drop(c.removed);
+    this.put(c.put);
+    if (c.removed.length) this.emit({ kind: 'removed', ids: c.removed });
+    if (c.put.length) this.emit({ kind: 'put', nodes: c.put, held: [] });
+  }
+
+  /** A content of a node in the tree (bytes typed `mime`, else its file's type); undefined when there is none */
+  read(id: NodeId, slot: Slot, mime?: string): Promise<Content | undefined> {
+    const n = this.nodes.get(id);
+    return (this.held.has(id) ? this.memory : this.store).read(id, slot, mime ?? (n?.kind === 'file' ? n.mime : ''));
+  }
+
+  /** The current texts of several text files, by id ('' for one with none) */
+  async readTexts(ids: NodeId[]): Promise<Map<NodeId, string>> {
+    const out = await this.store.readTexts(ids.filter((id) => !this.held.has(id)));
+    for (const [id, text] of await this.memory.readTexts(ids.filter((id) => this.held.has(id)))) out.set(id, text);
+    return out;
+  }
+
+  /**
+   * Make changes, checked against the tree first: a node put in a new place needs a folder that is there (or put
+   * before it in the same commit), a name every disk takes and that nothing else in that folder has; a folder is
+   * removed only with everything in it. held: new nodes are kept in memory only (a node keeps where it is kept)
+   */
+  async commit(ops: StoreOp[], o: { held?: boolean } = {}): Promise<void> {
+    this.check(ops);
+    const stored: StoreOp[] = [];
+    const inMemory: StoreOp[] = [];
+    const holds: NodeId[] = [];
+    const promoted: NodeId[] = [];
+    for (const op of ops) {
+      if (op.op === 'remove') {
+        const [h, s] = [op.ids.filter((id) => this.held.has(id)), op.ids.filter((id) => !this.held.has(id))];
+        if (h.length) inMemory.push({ op: 'remove', ids: h });
+        if (s.length) stored.push({ op: 'remove', ids: s });
+        continue;
+      }
+      const keepHeld = this.held.has(op.node.id) || (o.held && !this.nodes.has(op.node.id));
+      if (keepHeld) {
+        inMemory.push(op);
+        holds.push(op.node.id);
+        continue;
+      }
+      // A stored node never lies in a folder held in memory: such folders are stored first
+      for (let p = op.node.parent; p !== null && this.held.has(p) && !promoted.includes(p); p = this.nodes.get(p)?.parent ?? null) {
+        const dir = this.nodes.get(p)!;
+        promoted.push(p);
+        stored.unshift({ op: 'put', node: dir });
+      }
+      stored.push(op);
+    }
+    if (stored.length) await this.store.commit(stored);
+    if (inMemory.length) await this.memory.commit(inMemory);
+    if (promoted.length) await this.memory.commit([{ op: 'remove', ids: promoted }]);
+    for (const id of holds) this.held.add(id);
+    for (const id of promoted) this.held.delete(id);
+    const put = [...promoted.map((id) => this.nodes.get(id)!), ...ops.flatMap((op) => (op.op === 'put' ? [op.node] : []))];
+    const removed = ops.flatMap((op) => (op.op === 'remove' ? op.ids : []));
+    this.drop(removed);
+    for (const id of removed) this.held.delete(id);
+    this.put(put);
+    if (removed.length) this.emit({ kind: 'removed', ids: removed });
+    if (put.length) this.emit({ kind: 'put', nodes: put, held: put.flatMap((n) => (this.held.has(n.id) ? [n.id] : [])) });
+  }
+
+  /** Throws (VfsError) when the commit would leave the tree as no store may keep it */
+  private check(ops: StoreOp[]) {
+    const removed = new Set(ops.flatMap((op) => (op.op === 'remove' ? op.ids : [])));
+    const put = new Map(ops.flatMap((op) => (op.op === 'put' ? [[op.node.id, op.node] as const] : [])));
+    const now = (id: NodeId): Node | undefined => (removed.has(id) ? undefined : (put.get(id) ?? this.tree.get(id)));
+    /** Folder → the name keys taken in it by nodes put in this commit */
+    const taken = new Map<NodeId | null, Map<string, NodeId>>();
+    for (const n of put.values()) {
+      const had = this.tree.get(n.id);
+      if (had && had.parent === n.parent && had.name === n.name) continue;
+      const where = n.parent === null ? n.name : `${this.tree.pathOf(n.parent)}${n.name}`;
+      const problem = nameProblem(n.name);
+      if (problem) throw new VfsError('EINVAL', where);
+      if (had && had.kind !== n.kind) throw new VfsError(had.kind === 'dir' ? 'EISDIR' : 'ENOTDIR', where);
+      if (n.parent !== null) {
+        const parent = now(n.parent);
+        if (!parent) throw new VfsError('ENOENT', where);
+        if (parent.kind !== 'dir') throw new VfsError('ENOTDIR', where);
+        // Not into itself
+        for (let p: NodeId | null = n.parent; p !== null; p = now(p)?.parent ?? null) if (p === n.id) throw new VfsError('EINVAL', where);
+      }
+      const key = pathKey(n.name);
+      // What the tree has under that name (a file's key, or a folder's), unless this commit moves or removes it
+      const base = n.parent === null ? '' : this.tree.get(n.parent) ? pathKey(this.tree.pathOf(n.parent)) : null;
+      const there =
+        base !== null &&
+        [base + key, `${base + key}/`].some((k) => {
+          const other = this.tree.idAt(k);
+          const o = other === undefined || other === n.id ? undefined : now(other);
+          return !!o && o.parent === n.parent && pathKey(o.name) === key;
+        });
+      let names = taken.get(n.parent);
+      if (!names) taken.set(n.parent, (names = new Map()));
+      if (there || (names.has(key) && names.get(key) !== n.id)) throw new VfsError('EEXIST', where);
+      names.set(key, n.id);
+    }
+    for (const id of removed) {
+      const n = this.tree.get(id);
+      if (n?.kind === 'dir' && this.tree.children(id).some((c) => !removed.has(c.id) && now(c.id)?.parent === id)) throw new VfsError('ENOTEMPTY', this.tree.pathOf(id));
+    }
+  }
+}

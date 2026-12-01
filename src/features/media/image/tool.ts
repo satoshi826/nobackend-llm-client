@@ -11,6 +11,7 @@ import { conversations, writingOf } from '../../../state/conversations';
 import { storeImages } from '../../../state/media';
 import { registerToolProvider } from '../../../state/tool-registry';
 import { claimWorkDir, conversationFile, conversationPath, modelPathOf } from '../../files';
+import { folderPath } from '../../../lib/db/catalog';
 import { ImageApiError, hasOption, referenceMax, referenceRole, sizeOf, type ImageModelInfo } from './providers/common';
 import { TAG_PRESETS, sentPrompt } from './presets';
 import { imageSettings } from './settings';
@@ -250,9 +251,10 @@ async function runImageTool(conv: Conversation, history: MessageRecord[], messag
     });
   if (!r.images.length) throw new TranslatedError(() => (r.violations ? t('err.policy') : t('err.noImage')));
   // The folder a path names is made once there are images to save in it
-  const dir = now.workDir || (save?.makes ? await claimWorkDir(conv.id, save.makes) : '');
+  const had = folderPath(now.workDirId);
+  const dir = had || (save?.makes ? await claimWorkDir(conv.id, save.makes) : '');
   const stems = save ? imageStems(save.path, r.images.length) : undefined;
-  const parts = await storeImages({ ...now, workDir: dir }, messageId, r.images, stems?.map((s, i) => `${s}.${extOfMime(r.images[i].type || 'image/png')}`));
+  const parts = await storeImages(now, messageId, r.images, stems?.map((s, i) => `${s}.${extOfMime(r.images[i].type || 'image/png')}`), dir);
   const cost = recordImageUsage(now, p, r.images.length, r.costUsd);
   return {
     fileIds: parts.map((x) => x.fileId),
@@ -260,7 +262,7 @@ async function runImageTool(conv: Conversation, history: MessageRecord[], messag
     paths: parts.map((x) => modelPathOf(conv.id, seen, x.fileId) ?? x.name),
     ...(save ? { asked: userPath(dir + save.path) } : {}),
     inWorkDir: !!dir,
-    ...(dir !== (now.workDir ?? '') ? { made: dir } : {}),
+    ...(dir !== had ? { made: dir } : {}),
     model: model?.name ?? p.model,
     blurred: !!r.blurred,
     request: {

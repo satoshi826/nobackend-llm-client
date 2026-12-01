@@ -1,5 +1,5 @@
 // Texts of the files at the top of lib (model-path.ts: why a model's path names no file it may use; file-access.ts: why
-// a model may not do that to the file; paths.ts: a path too long)
+// a model may not do that to the file; paths.ts: a path too long, a name no disk takes)
 import { defineMessages } from './i18n';
 
 export const t = defineMessages(
@@ -27,7 +27,8 @@ export const t = defineMessages(
     'access.crossMove': 'move_file で移せるのは、作業フォルダの中、1 つのスキルの中、そして /attachments/ にあるこの会話のファイルから作業フォルダへだけです。「{path}」をほかの場所に置くなら copy: true で複製してください（元のファイルが要らなければ、そのあと delete_file で消します）。',
     'access.page': 'preview_page で開けるのは作業フォルダのページだけです。「{path}」を試すなら、move_file に copy: true を付けて作業フォルダに複製してください。',
     'access.askNoCard': '「{path}」はユーザーが変更を確かめて承認してから変わる場所ですが、このツールは変更を見せられません。作業フォルダに保存してから、move_file に copy: true を付けてそこに複製してください。',
-    'paths.tooLong': '「{path}」はフォルダが深すぎるか、パスが長すぎます。フォルダは {folders} 段、パスは {max} 文字までになるよう、短い名前にしてください。'
+    'paths.tooLong': '「{path}」はフォルダが深すぎるか、パスが長すぎます。フォルダは {folders} 段、パスは {max} 文字までになるよう、短い名前にしてください。',
+    'paths.badName': '「{name}」は名前に使えません。" * : < > ? | を含む名前、「.」か空白で終わる名前、Windows が予約している名前（CON、NUL、COM1 など）は、どのディスクにも保存できるよう使えません。別の名前にしてください。'
   },
   {
     en: {
@@ -54,7 +55,8 @@ export const t = defineMessages(
       'access.crossMove': 'move_file moves a file within the working folder or within one skill, and one of this conversation\'s files from /attachments/ into the working folder. To put "{path}" elsewhere, copy it with copy: true (then delete_file removes the original if it is no longer needed).',
       'access.page': 'preview_page opens pages of the working folder only: to try "{path}", copy it there with move_file and copy: true.',
       'access.askNoCard': '"{path}" changes only after the user sees and approves the change, which this tool can\'t show: save it in the working folder, then copy it there with move_file and copy: true.',
-      'paths.tooLong': '"{path}" is too deep or too long. Use a shorter name, so the path has at most {folders} folders and {max} characters.'
+      'paths.tooLong': '"{path}" is too deep or too long. Use a shorter name, so the path has at most {folders} folders and {max} characters.',
+      'paths.badName': '"{name}" can\'t be used as a name. So that every disk can keep it, a name can\'t contain " * : < > ? |, end with a dot or a space, or be one Windows reserves (CON, NUL, COM1, …). Choose another name.'
     },
     zh: {
       'modelPath.noPath': '没有文件路径。请使用 /user/… 或 /skills/<技能名>/… 的路径，或相对于工作文件夹的路径。',
@@ -80,7 +82,8 @@ export const t = defineMessages(
       'access.crossMove': 'move_file 只能在工作文件夹内、同一个技能内移动文件，以及把 /attachments/ 中此对话的文件移到工作文件夹。要把“{path}”放到其他位置，请用 copy: true 复制（如果不再需要原文件，之后用 delete_file 删除）。',
       'access.page': 'preview_page 只能打开工作文件夹中的页面。要试用“{path}”，请用 move_file 并加上 copy: true 把它复制到工作文件夹。',
       'access.askNoCard': '“{path}”要在用户看过并批准更改后才会改变，而此工具无法展示更改。请先保存到工作文件夹，再用 move_file 并加上 copy: true 复制到那里。',
-      'paths.tooLong': '“{path}”层级太深或路径太长。请使用更短的名称，使文件夹不超过 {folders} 层、路径不超过 {max} 个字符。'
+      'paths.tooLong': '“{path}”层级太深或路径太长。请使用更短的名称，使文件夹不超过 {folders} 层、路径不超过 {max} 个字符。',
+      'paths.badName': '“{name}”不能用作名称。为了能保存到任何磁盘上，名称不能包含 " * : < > ? |，不能以“.”或空格结尾，也不能是 Windows 保留的名称（CON、NUL、COM1 等）。请换一个名称。'
     }
   }
 );

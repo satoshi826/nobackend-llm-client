@@ -8,10 +8,9 @@
 // holds every chunk; rows per chunk would avoid that only in transactions of their own, which leave pieces of a write
 // that stopped to clear up.
 //
-// A file is written as its contents and its record (file-store.web.ts): contents first, then the record (alongside); it is
-// removed record first, then contents. Here each pair is one transaction. A store that cannot share a transaction with
-// the records keeps that order, so a stop between leaves contents no record names, never a record without its
-// contents; it removes those (storedFileIds that no record holds) as it loads.
+// A file is written as its contents and its node (file-store.web.ts): contents first, then the node; it is removed node
+// first, then contents. There each commit is one transaction. A store that cannot share a transaction with the nodes
+// keeps that order, so a stop between leaves contents no node names, never a node without its contents.
 //
 // Later, perhaps bytes in OPFS (measured: it pays only for writing hundreds of MB with a passphrase; texts stay here,
 // as many small opens are much slower): IndexedDB stays the index (the records); OPFS holds one file per id and slot.
@@ -24,15 +23,22 @@ import { approxBytes, db, type FileData, type SealedBytes } from './schema';
 import { currentDataKey, seal, unseal } from './sealed';
 import { isStoredAs, openStored, storedBytes } from './bytes';
 import type { DataKey } from '../crypto/data';
-import type { Contents, Slot } from './file-store';
+import type { Content, Contents, Slot } from '../vfs/store';
 
 const rowId = (fileId: string, slot: Slot) => `${fileId}:${slot}`;
 
 /** A content's stored row: a text sealed with the record's key, bytes encrypted apart in chunks */
-async function rowOf(fileId: string, slot: Slot, content: string | Blob, key: DataKey | null): Promise<FileData> {
+async function rowOf(fileId: string, slot: Slot, content: Content, key: DataKey | null): Promise<FileData> {
   const id = rowId(fileId, slot);
   return typeof content === 'string' ? seal('fileData', { id, fileId, text: content }, key) : { id, fileId, data: await storedBytes(content, key) };
 }
+
+/** A file's contents as their stored rows (the slots given), encrypted with `key`: made before a transaction, which ends as soon as it waits on anything but the database */
+export const contentRows = (fileId: string, contents: Contents, key: DataKey | null): Promise<FileData[]> =>
+  Promise.all(Object.entries(contents).map(([slot, c]) => rowOf(fileId, slot as Slot, c, key)));
+
+/** The tables a content's row is written with: its node's (and, development only, the record before nodes: convert.ts) */
+const withRecords = () => [db().nodes, db().files, db().fileData];
 
 /** A content: its text, or its bytes typed `mime` (encrypted bytes are stored without a type); undefined when there is none */
 export async function readContent(fileId: string, slot: Slot, mime: string): Promise<string | Blob | undefined> {
@@ -57,12 +63,11 @@ export async function readCurrentTexts(fileIds: string[]): Promise<Map<string, s
 
 /**
  * Store a file's contents (the slots given; the others stay as they are), encrypted with `key`, then run alongside
- * (its record's write) with them. alongside only writes to the files table: it cannot wait on anything else
+ * (its record's write) with them. alongside only writes to the record tables: it cannot wait on anything else
  */
 export async function writeContents(fileId: string, contents: Contents, key: DataKey | null, alongside?: () => Promise<unknown>): Promise<void> {
-  // Encrypted first: a transaction ends as soon as it waits on anything but the database
-  const rows = await Promise.all(Object.entries(contents).map(([slot, c]) => rowOf(fileId, slot as Slot, c, key)));
-  await db().transaction('rw', db().files, db().fileData, async () => {
+  const rows = await contentRows(fileId, contents, key);
+  await db().transaction('rw', withRecords(), async () => {
     if (rows.length) await db().fileData.bulkPut(rows);
     await alongside?.();
   });
@@ -76,9 +81,9 @@ export async function moveStoredBytes(fileId: string, contents: Partial<Record<'
   await db().fileData.bulkPut(Object.entries(contents).map(([slot, data]) => ({ id: rowId(fileId, slot as Slot), fileId, data })));
 }
 
-/** Run alongside (files' records' removal; it only writes to the files table), then remove their contents with it */
+/** Run alongside (the records' removal; it only writes to the record tables), then remove their contents with it */
 export async function removeContents(fileIds: string[], alongside?: () => Promise<unknown>): Promise<void> {
-  await db().transaction('rw', db().files, db().fileData, async () => {
+  await db().transaction('rw', withRecords(), async () => {
     await alongside?.();
     await db().fileData.where('fileId').anyOf(fileIds).delete();
   });
@@ -99,7 +104,7 @@ export async function resealContents(fileId: string, from: DataKey | null, to: D
       return { ...r, data: await storedBytes(await openStored(r.data, '', from), to) };
     })
   );
-  await db().transaction('rw', db().files, db().fileData, async () => {
+  await db().transaction('rw', withRecords(), async () => {
     if (resealed.length) await db().fileData.bulkPut(resealed);
     await alongside();
   });
@@ -110,8 +115,8 @@ export async function eachContentSize(fn: (fileId: string, bytes: number) => voi
   await db().fileData.each((r) => fn(r.fileId, approxBytes(r)));
 }
 
-/** The ids of the files that have stored contents (keys only; to find contents no record names) */
-export const storedFileIds = async (): Promise<string[]> => (await db().fileData.orderBy('fileId').uniqueKeys()) as string[];
-
 /** How many contents are stored */
 export const contentCount = (): Promise<number> => db().fileData.count();
+
+/** The ids of the files that have stored contents (keys only) */
+export const storedFileIds = async (): Promise<string[]> => (await db().fileData.orderBy('fileId').uniqueKeys()) as string[];

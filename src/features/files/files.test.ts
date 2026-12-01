@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { cleanFiles, createFile, deleteFiles, filesTable, getFile, listFiles, newFile, readText, setText } from '../../lib/db/files';
 import { baseName, cleanFileName, fitPath, folderOf, pathFits } from '../../lib/paths';
 import { entryOf, resetCatalog, type FileEntry, type TextEntry } from '../../lib/db/catalog';
+import type { FileNode } from '../../lib/vfs/types';
 import { seal, setDataKey, unseal } from '../../lib/db/sealed';
 import { generateDataKey } from '../../lib/crypto/data';
 import { exportBackup, type ExportFile, importAll } from '../../lib/db/export';
@@ -960,10 +961,10 @@ describe('file storage and backups', () => {
     expect(await readText('file-1')).toBe('two!');
     expect(await readText('file-1', 'previous')).toBe('one');
     // Records carry no texts
-    expect(JSON.stringify(await db().files.get('file-1'))).not.toContain('"text"');
+    expect(JSON.stringify(await db().nodes.get('file-1'))).not.toContain('"text"');
     const dump: ExportFile = JSON.parse(await (await exportBackup()).text());
     expect((dump.files as { id: string }[] | undefined)?.map((x) => x.id)).toContain('file-1');
-    await db().files.clear();
+    await db().nodes.clear();
     await db().fileData.clear();
     resetCatalog();
     const r = await importAll(JSON.parse(JSON.stringify(dump)));
@@ -1011,9 +1012,10 @@ describe('file storage and backups', () => {
       expect((await getFile('v11'))!.bytes).toBe(6);
       expect((await getFile('v11'))!.path).toBe('v11.md');
       expect(await readText('v11')).toBe('あい');
-      expect('size' in (await unseal((await db().files.get('v11'))!))).toBe(false);
-      // Written back in today's shape, encrypted; the old rows are gone
-      const raw = await db().files.get('old-1');
+      expect('size' in (await unseal((await db().nodes.get('v11'))!))).toBe(false);
+      // Written back as nodes, encrypted; the old rows are gone
+      expect(await db().files.count()).toBe(0);
+      const raw = await db().nodes.get('old-1');
       expect((raw as unknown as Record<string, unknown>).versions).toBeUndefined();
       expect(JSON.stringify(raw)).not.toContain('first');
       expect(await db().fileVersions.count()).toBe(0);
@@ -1024,8 +1026,7 @@ describe('file storage and backups', () => {
   });
   it('keeps a file whose type says text but that was stored as bytes as text, as the catalog loads it (encrypted too)', async () => {
     // Without the records the tests before left, encrypted with their keys
-    await db().files.clear();
-    await db().fileData.clear();
+    await Promise.all([db().files.clear(), db().nodes.clear(), db().fileData.clear()]);
     const key = await generateDataKey();
     setDataKey(key);
     try {
@@ -1046,7 +1047,7 @@ describe('file storage and backups', () => {
       expect((await getFile('odd'))!.mime).toBe('application/octet-stream');
       // Written back so: the next load reads it as it is
       resetCatalog();
-      expect((await unseal((await db().files.get('js'))!)).preview).toBe('var THREE = {};\n');
+      expect((await unseal((await db().nodes.get('js'))!) as FileNode).preview).toBe('var THREE = {};\n');
       expect(await readText('js')).toBe('var THREE = {};\n');
       await deleteFiles(['js', 'odd']);
     } finally {
@@ -1072,7 +1073,8 @@ describe('file storage and backups', () => {
     );
     expect(await filesTable.importRows(rows)).toBe(2);
     expect((await getFile('here'))!.path).toBe('notes/a.md');
-    expect((await getFile('in1'))!.path).toBe('Notes/A (2).md');
+    // In the folder that is there, as it is spelled
+    expect((await getFile('in1'))!.path).toBe('notes/A (2).md');
     expect((await getFile('in2'))!.path).toBe('notes/a (3).md');
     expect(await readText('in1')).toBe('theirs');
     await deleteFiles(['here', 'in1', 'in2']);

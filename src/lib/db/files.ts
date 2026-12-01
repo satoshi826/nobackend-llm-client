@@ -1,17 +1,19 @@
 // Files: every file the app keeps, of any type: documents a model wrote, images and videos a chat made, files the
-// user brought in, data a page saved. A file's record holds what lists show; its contents are apart: the current one,
-// the one before its last change (for undo), nothing older, and a thumbnail for images and videos. A text is kept as
-// text, anything else as bytes. Lists and path checks read the catalog (catalog.ts), which these writers keep up to
-// date; a content is read only when it is needed. They are kept by the file store (file-store.ts), except the files
-// of temporary chats, which stay in memory here.
+// user brought in, data a page saved; and the folders they are in. A file's record holds what lists show; its contents
+// are apart: the current one, the one before its last change (for undo), nothing older, and a thumbnail for images and
+// videos. A text is kept as text, anything else as bytes. These functions take and give files by path, over the
+// filesystem of /user (catalog.ts userFs): a file is a node in a folder, and a path's folders are made as a file is put
+// there. Lists and path checks read the catalog, which the filesystem keeps up to date; a content is read only when it
+// is needed. The files of temporary chats are held in memory only.
 import { PREVIEW_CHARS, textBytes, type FileRecord, type Origin, type SavedBy, type Stamp } from './schema';
 import type { DataTable } from './data-tables';
-import { filesChanged } from './changes';
-import { allFiles, catalogFile, dropFile, ensureCatalog, isTemporary, putFile as catalogPut, recordOf, resetCatalog, withTakenPaths, type FileEntry, type TextEntry } from './catalog';
+import { allFiles, allFolders, catalogFile, ensureCatalog, folderAt, isTemporary, recordOf, resetCatalog, tree, userFs, withTakenPaths, type FileEntry, type TextEntry } from './catalog';
+import { nodeOf } from './nodes';
 import { TranslatedError } from '../i18n';
-import { baseName, cleanFileName, extOfMime, fitPath, freePath, isTextMime, pathFits, textMimeFromName, timeName } from '../paths';
+import { baseName, cleanFileName, extOfMime, fitPath, folderOf, freePath, isTextMime, pathFits, textMimeFromName, timeName } from '../paths';
 import { fileStore } from '#file-store';
-import type { Contents, Slot } from './file-store';
+import type { Content, Contents, Slot } from '../vfs/store';
+import type { DirNode, NodeId } from '../vfs/types';
 
 /** Upper bound for one file's text */
 export const MAX_FILE_CHARS = 2_000_000;
@@ -38,22 +40,39 @@ export function newFile(o: { id: string; path: string; origin: Origin; text: str
   };
 }
 
-/** Contents of temporary files, by id */
-const held = new Map<string, Contents>();
+/** A content, from memory (a temporary file) or the store; a thumbnail typed as it is made */
+const content = (id: string, slot: Slot): Promise<Content | undefined> => userFs.read(id, slot, slot === 'thumb' ? THUMB_MIME : undefined);
 
-/** A content, from memory (a temporary file) or the store */
-async function content(id: string, slot: Slot, mime: string): Promise<string | Blob | undefined> {
-  const h = held.get(id);
-  return h ? h[slot] : fileStore.read(id, slot, mime);
+/** The folder a folder's path ('a/b/'; '' the top) is, and the folders of it that are not there yet, to make first */
+function folderFor(dir: string, now: number): { parent: NodeId | null; made: DirNode[] } {
+  let parent: NodeId | null = null;
+  let path = '';
+  const made: DirNode[] = [];
+  for (const name of dir.split('/').slice(0, -1)) {
+    path += `${name}/`;
+    const there = made.length ? undefined : folderAt(path);
+    if (there) {
+      parent = there.id;
+      continue;
+    }
+    const d: DirNode = { id: crypto.randomUUID(), parent, name, kind: 'dir', createdAt: now, updatedAt: now, attrs: {} };
+    made.push(d);
+    parent = d.id;
+  }
+  return { parent, made };
 }
 
-/** Write a record with the contents that changed with it (or keep them in memory, for a temporary file) */
+/**
+ * Write a record at its path with the contents that changed with it (held in memory, for a temporary file), making
+ * the folders of its path that are not there. A folder that is there is used as it is spelled
+ */
 async function write(f: FileRecord, contents: Contents, inMemory: boolean): Promise<FileEntry> {
-  if (inMemory) held.set(f.id, { ...held.get(f.id), ...contents });
-  else await fileStore.write(recordOf(f), contents);
-  const e = catalogPut(recordOf(f), inMemory);
-  filesChanged();
-  return e;
+  const had = tree.get(f.id);
+  const same = had && tree.pathOf(f.id) === f.path;
+  const { parent, made } = same ? { parent: had.parent, made: [] } : folderFor(folderOf(f.path), f.updatedAt);
+  const node = nodeOf(recordOf(f), parent, same ? had.name : baseName(f.path));
+  await userFs.commit([...made.map((d) => ({ op: 'put' as const, node: d })), { op: 'put', node, contents }], { held: inMemory });
+  return catalogFile(f.id)!;
 }
 
 /** A written entry as the text file it must be */
@@ -149,22 +168,12 @@ export async function listFiles(): Promise<FileEntry[]> {
 
 /** A text file's current text, or the one before its last change ('' when there is none) */
 export async function readText(id: string, which: 'current' | 'previous' = 'current'): Promise<string> {
-  const c = await content(id, which, '');
+  const c = await content(id, which);
   return typeof c === 'string' ? c : '';
 }
 
-/** The current texts of several text files, by id (read together; a temporary one holding bytes is left out) */
-export async function readTexts(ids: string[]): Promise<Map<string, string>> {
-  const inMemory = new Map<string, string>();
-  const stored = ids.filter((id) => {
-    const h = held.get(id);
-    if (typeof h?.current === 'string') inMemory.set(id, h.current);
-    return !h;
-  });
-  const out = await fileStore.readTexts(stored);
-  for (const [id, text] of inMemory) out.set(id, text);
-  return out;
-}
+/** The current texts of several text files, by id, read together ('' for one with none) */
+export const readTexts = (ids: string[]): Promise<Map<string, string>> => userFs.readTexts(ids);
 
 /**
  * A file's current content (or the one before its last change) as bytes, typed by its type (a text as UTF-8); null
@@ -174,7 +183,7 @@ export async function readBytes(id: string, which: 'current' | 'previous' = 'cur
   await ensureCatalog();
   const f = catalogFile(id);
   if (!f) return null;
-  const c = await content(id, which, f.mime);
+  const c = await content(id, which);
   if (c === undefined) return null;
   return typeof c === 'string' ? new Blob([c], { type: f.mime }) : c;
 }
@@ -184,14 +193,13 @@ export async function readThumb(id: string): Promise<Blob | null> {
   await ensureCatalog();
   const f = catalogFile(id);
   if (!f || (f.kind !== 'image' && f.kind !== 'video')) return null;
-  const had = await content(id, 'thumb', THUMB_MIME);
+  const had = await content(id, 'thumb');
   if (had instanceof Blob) return had;
   if (f.kind === 'video') return null;
   const full = await readBytes(id);
   const thumb = full && (await makeThumb(full));
   if (!thumb) return full;
-  if (isTemporary(id)) held.set(id, { ...held.get(id), thumb });
-  else await fileStore.saveThumb(id, thumb);
+  await userFs.commit([{ op: 'put', node: tree.get(id)!, contents: { thumb } }]);
   return thumb;
 }
 
@@ -237,13 +245,8 @@ export async function setBytes(id: string, data: Blob, by: SavedBy): Promise<Fil
 
 export async function deleteFiles(ids: string[]): Promise<void> {
   await ensureCatalog();
-  const stored = ids.filter((id) => !isTemporary(id));
-  for (const id of ids) {
-    held.delete(id);
-    dropFile(id);
-  }
-  if (stored.length) await fileStore.remove(stored);
-  filesChanged();
+  const there = ids.filter((id) => catalogFile(id));
+  if (there.length) await userFs.commit([{ op: 'remove', ids: there }]);
 }
 
 export const isTemporaryFile = (id: string): boolean => isTemporary(id);
@@ -251,14 +254,44 @@ export const isTemporaryFile = (id: string): boolean => isTemporary(id);
 /** The folder of the user's the files are kept in, where they are kept in one (the desktop app's Files folder) */
 export const filesFolder = fileStore.folder;
 
-/** Files of a temporary chat disappear with it */
-export function forgetTemporaryFiles(conversationId: string) {
-  for (const f of allFiles()) {
-    if (f.conversationId !== conversationId || !isTemporary(f.id)) continue;
-    held.delete(f.id);
-    dropFile(f.id);
+/** Files of a temporary chat disappear with it, and the folders held for them that are left empty */
+async function forgetTemporaryFiles(conversationId: string) {
+  const ids = new Set(allFiles().flatMap((f) => (f.conversationId === conversationId && isTemporary(f.id) ? [f.id] : [])));
+  const left = (n: NodeId): boolean => tree.children(n).some((c) => (c.kind === 'dir' ? left(c.id) : !ids.has(c.id)));
+  for (const n of tree.all()) if (n.kind === 'dir' && isTemporary(n.id) && !left(n.id)) ids.add(n.id);
+  if (ids.size) await userFs.commit([{ op: 'remove', ids: [...ids] }]);
+}
+
+// ---- folders ----
+
+/** The folder at a path ('a/b/'), made with the folders above it where they are not there; its id */
+export async function makeFolder(path: string, temporary = false): Promise<NodeId> {
+  await ensureCatalog();
+  const { parent, made } = folderFor(path, Date.now());
+  if (made.length) await userFs.commit(made.map((d) => ({ op: 'put', node: d })), { held: temporary });
+  return parent!;
+}
+
+/** Every folder's path, in no order */
+export async function listFolders(): Promise<string[]> {
+  await ensureCatalog();
+  return allFolders();
+}
+
+/**
+ * Remove folders ('a/b/') with the folders inside them; one that still holds a file (anywhere below) stays, with the
+ * folders that lead to it
+ */
+export async function removeFolders(paths: string[]): Promise<void> {
+  await ensureCatalog();
+  const holdsFile = (n: NodeId): boolean => tree.children(n).some((c) => c.kind === 'file' || holdsFile(c.id));
+  const ids = new Set<NodeId>();
+  for (const p of paths) {
+    const d = folderAt(p);
+    if (!d) continue;
+    for (const n of [d, ...tree.descendants(d.id)]) if (n.kind === 'dir' && !holdsFile(n.id)) ids.add(n.id);
   }
-  filesChanged();
+  if (ids.size) await userFs.commit([{ op: 'remove', ids: [...ids] }]);
 }
 
 /** How many stored files there are, and their bytes: all, or text files (text) or the others */
@@ -289,7 +322,7 @@ async function exportFiles(binary: boolean): Promise<ExportedFile[]> {
     if (isTemporary(f.id) || (f.kind !== 'text' && !binary)) continue;
     const version = async (which: 'current' | 'previous'): Promise<{ text: string } | { data: Blob }> => {
       if (f.kind === 'text') return { text: await readText(f.id, which) };
-      const c = await content(f.id, which, f.mime);
+      const c = await content(f.id, which);
       // A File, so the zip entry it becomes is named with the file's extension
       return { data: new File([c instanceof Blob ? c : ''], baseName(f.path), { type: f.mime }) };
     };
@@ -319,7 +352,7 @@ export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): Ex
   for (const f of raw as any[]) {
     if (!f || !isStr(f.id) || !isStr(f.path) || !isStr(f.mime) || !MIME.test(f.mime)) continue;
     // Development only, goes before the first release: a type taken as text only now (application/javascript, say),
-    // held as bytes in a backup from before, comes in as bytes and is kept as text as the catalog loads it (convert.ts)
+    // held as bytes in a backup from before, comes in as bytes and is kept as text (importFiles)
     const wasBytes = !/^(text\/|application\/(json|xml)$|image\/svg\+xml$)/.test(f.mime) && isStr(f.current?.data?.file);
     const text = isTextMime(f.mime) && !wasBytes;
     const version = (v: any): ExportedVersion | undefined => {
@@ -370,24 +403,21 @@ function importFiles(files: ExportedFile[]): Promise<number> {
         throw e;
       }
       const { current, previous, ...rest } = f;
-      const body = (v: ExportedVersion) => ('text' in v ? v.text : v.data);
+      // Development only, goes before the first release: bytes of a type taken as text only now are kept as text
+      const body = async (v: ExportedVersion) => ('text' in v ? v.text : isTextMime(f.mime) ? v.data.text() : v.data);
+      const now = await body(current);
+      const before = previous && (await body(previous));
       const record: FileRecord = {
         ...rest,
         path,
-        bytes: 'text' in current ? textBytes(current.text) : current.data.size,
-        ...('text' in current ? { preview: current.text.slice(0, PREVIEW_CHARS) } : {}),
+        bytes: typeof now === 'string' ? textBytes(now) : now.size,
+        ...(typeof now === 'string' ? { preview: now.slice(0, PREVIEW_CHARS) } : {}),
         current: { at: current.at, by: current.by },
         ...(previous ? { previous: { at: previous.at, by: previous.by } } : {})
       };
-      await fileStore.write(record, { current: body(current), ...(previous ? { previous: body(previous) } : {}) });
       // Taken for the next one's path
-      catalogPut(record);
+      await write(record, { current: now, ...(before !== undefined ? { previous: before } : {}) }, false);
       added++;
-    }
-    // Read again as the store gives them (it converts what came in an older shape)
-    if (added) {
-      resetCatalog();
-      filesChanged();
     }
     return added;
   });
@@ -415,7 +445,7 @@ export const filesTable: DataTable<ExportedFile> = {
   countMadeIn: async (id) => (await storedMadeIn(id)).length,
   // Files outlive the conversation they were made in unless the user deletes them with it; a temporary chat's go with it
   async onConversationDeleted(id, { temporary, withItems }) {
-    if (temporary) forgetTemporaryFiles(id);
+    if (temporary) await forgetTemporaryFiles(id);
     else if (withItems) await deleteFiles(await storedMadeIn(id));
   }
 };

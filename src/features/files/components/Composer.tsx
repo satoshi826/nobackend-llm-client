@@ -4,7 +4,7 @@ import type { Conversation } from '../../../lib/db/schema';
 import { Button, Icon, Spinner, cx } from '../../../components/ui';
 import { MenuItem, Popover } from '../../../components/menu';
 import { FilePicker } from '../../../components/FilePicker';
-import { ATTACH_INLINE_CHARS, attachExisting, detach, openFolder, pendingAttachments, uploadFiles } from '../state';
+import { ATTACH_INLINE_CHARS, attachExisting, detach, openFolder, pendingAttachments, shownWorkDir, uploadFiles } from '../state';
 import { MediaImage } from '../../../components/media/Thumb';
 import { modelOf } from '../../../state/models';
 import { formatBytes } from '../../../lib/i18n';
@@ -84,7 +84,7 @@ export function AttachButton({ conv }: { conv: Conversation }) {
 export function AttachmentChips({ conv }: { conv: Conversation }) {
   const list = pendingAttachments.value;
   const sees = !!modelOf(conv.providerId, conv.modelId)?.capabilities.vision;
-  const dir = conv.workDir;
+  const dir = shownWorkDir(conv);
   if (!list.length && !dir) return null;
   return (
     <div class="flex flex-wrap gap-1 px-3 pt-2.5">

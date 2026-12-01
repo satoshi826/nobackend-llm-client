@@ -3,10 +3,11 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from './schema';
-import { atPath, resetCatalog } from './catalog';
+import { atPath, folderAt, resetCatalog } from './catalog';
 import { createFile, getFile, listFiles, newFile } from './files';
 import { onFilesChange } from './changes';
-import type { OutsideChange } from './file-store';
+import { nodeOf } from './nodes';
+import type { OutsideChange } from '../vfs/store';
 
 const watching = vi.hoisted(() => ({ tell: null as ((c: OutsideChange) => void) | null }));
 vi.mock('./file-store.web', async (load) => {
@@ -34,7 +35,8 @@ describe('changes outside the app', () => {
     await createFile(file('a', 'notes/a.md', 'one'), 'one');
     const heard = vi.fn();
     const stop = onFilesChange(heard);
-    watching.tell!({ put: [file('b', 'notes/b.md', 'two'), { ...file('a', 'notes/a.md', 'changed'), updatedAt: 5 }], removed: [] });
+    const notes = folderAt('notes/')!.id;
+    watching.tell!({ put: [nodeOf(file('b', 'notes/b.md', 'two'), notes, 'b.md'), nodeOf({ ...file('a', 'notes/a.md', 'changed'), updatedAt: 5 }, notes, 'a.md')], removed: [] });
     await vi.waitFor(() => expect(heard).toHaveBeenCalled());
     expect(atPath('NOTES/B.md')?.id).toBe('b');
     expect((await getFile('a'))?.updatedAt).toBe(5);

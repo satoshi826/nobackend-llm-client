@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildGenerateBody, mapImageModel, sizeFor, veniceEditCost, veniceImageProvider } from './providers/venice';
-import { fileUsage, filesTable, forgetTemporaryFiles, getFile, listFiles, newFile, createFile, readBytes, readThumb, storeBytes, type NewBytes } from '../../../lib/db/files';
+import { fileUsage, filesTable, getFile, makeFolder, listFiles, newFile, createFile, readBytes, readThumb, storeBytes, type NewBytes } from '../../../lib/db/files';
 import { setDataKey, unseal } from '../../../lib/db/sealed';
 import { resetCatalog } from '../../../lib/db/catalog';
 import { convertImage, renameFields } from '../../../lib/db/convert';
@@ -33,8 +33,8 @@ const params = (o: Partial<ImageParams> = {}): ImageParams => ({ op: 'generate',
 
 afterEach(async () => {
   setDataKey(null);
-  await Promise.all([db().blobs.clear(), db().files.clear(), db().fileData.clear()]);
-  forgetTemporaryFiles('tmp');
+  await Promise.all([db().blobs.clear(), db().files.clear(), db().nodes.clear(), db().fileData.clear()]);
+  await filesTable.onConversationDeleted!('tmp', { temporary: true, withItems: false });
   resetCatalog();
 });
 
@@ -153,7 +153,7 @@ describe('image storage', () => {
     const raw = await db().fileData.get('i1:current');
     expect(raw && 'data' in raw && !(raw.data instanceof Blob)).toBe(true);
     // Its type is in the encrypted record only
-    expect(JSON.stringify(await db().files.get('i1'))).not.toContain('image/png');
+    expect(JSON.stringify(await db().nodes.get('i1'))).not.toContain('image/png');
     setDataKey(key);
     expect(await (await getImage('i1'))!.text()).toBe('hello');
     expect((await getImage('i1'))!.type).toBe('image/png');
@@ -161,7 +161,7 @@ describe('image storage', () => {
     expect((await listImages())[0]).toMatchObject({ id: 'i1', conversationId: 'c1' });
     const ex = await exportImages();
     expect(await (ex[0].current as { data: Blob }).data.text()).toBe('hello');
-    await Promise.all([db().files.clear(), db().fileData.clear()]);
+    await Promise.all([db().nodes.clear(), db().fileData.clear()]);
     resetCatalog();
     expect(await importImages(ex)).toBe(1);
     expect(await importImages(ex)).toBe(0);
@@ -169,7 +169,7 @@ describe('image storage', () => {
     expect(back && 'data' in back && !(back.data instanceof Blob)).toBe(true);
     // Temporary chats stay in memory
     await putImage({ ...meta('t1'), conversationId: 'tmp' }, new Blob(['x']), true);
-    expect(await db().files.get('t1')).toBeUndefined();
+    expect(await db().nodes.get('t1')).toBeUndefined();
     expect(await (await getImage('t1'))!.text()).toBe('x');
     await filesTable.reseal!(key, null);
     setDataKey(null);
@@ -194,7 +194,7 @@ describe('image storage', () => {
     resetCatalog();
     expect((await listImages()).find((i) => i.id === 'old')?.path).toBe('20260102-030405.png');
     // Written as a file, so it keeps that name; the old row is gone
-    expect((await db().files.get('old'))?.path).toBe('20260102-030405.png');
+    expect((await db().nodes.get('old'))?.name).toBe('20260102-030405.png');
     expect(await db().blobs.count()).toBe(0);
     expect(await (await getImage('old'))!.text()).toBe('x');
   });
@@ -228,7 +228,7 @@ describe('image storage', () => {
     expect(await (await getImage('b'))!.text()).toBe('b-bytes');
     expect(await (await readThumb('b'))!.text()).toBe('b-thumb');
     // Its record is encrypted; the encrypted bytes carry no type
-    expect(JSON.stringify(await db().files.get('b'))).not.toContain('pics');
+    expect(JSON.stringify(await db().nodes.get('b'))).not.toContain('pics');
     const moved = await db().fileData.get('b:current');
     expect(moved && 'data' in moved && !(moved.data instanceof Blob) && 'data' in moved.data && moved.data.data.type).toBe('');
   });
@@ -245,14 +245,14 @@ describe('image storage', () => {
     setDataKey(key);
     const info = { path: 'cat.png', origin: { kind: 'web' as const, url: 'https://upload.example/cat.png' } };
     await putImage({ id: 'w1', mime: 'image/png', origin: info.origin, name: info.path }, new Blob(['png'], { type: 'image/png' }), false);
-    const raw = (await db().files.get('w1'))!;
+    const raw = (await db().nodes.get('w1'))!;
     expect(JSON.stringify(raw)).not.toContain('cat.png');
-    expect((await unseal(raw)).path).toBe('cat.png');
-    expect(raw.conversationId).toBeUndefined();
+    expect((await unseal(raw)).name).toBe('cat.png');
+    expect(raw.attrs).toBeUndefined();
     const listed = () => listImages().then((l) => l.find((i) => i.id === 'w1'));
     expect([(await listed())?.path, (await listed())?.origin]).toEqual([info.path, info.origin]);
     const ex = await exportImages();
-    await Promise.all([db().files.clear(), db().fileData.clear()]);
+    await Promise.all([db().nodes.clear(), db().fileData.clear()]);
     resetCatalog();
     expect(await importImages(ex)).toBe(1);
     expect([(await listed())?.path, (await listed())?.origin]).toEqual([info.path, info.origin]);
@@ -356,7 +356,7 @@ describe('images in conversations', () => {
 
   it('stores images at the paths given in the working folder, with a number when a path is taken', async () => {
     resetCatalog();
-    const conv = { id: 'c', workDir: 'game/' } as never;
+    const conv = { id: 'c', workDirId: await makeFolder('game/') } as never;
     const png = () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
     const [a] = await storeImages(conv, 'm', [png()], ['assets/hero.png']);
     const [b] = await storeImages(conv, 'm', [png()], ['assets/hero.png']);

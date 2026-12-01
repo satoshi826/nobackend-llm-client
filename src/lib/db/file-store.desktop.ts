@@ -1,20 +1,23 @@
 // The file store of the desktop app (desktop/): the files are one folder on disk, the Files folder, which the shell
 // reaches for the app page through its endpoints (desktop/src-tauri/src/files.rs). Only current contents are there.
-// Each file's record, the content before its last change and the thumbnail stay in the browser's database as the
-// web's store keeps them (file-store.web.ts), the record with the version of the content on disk it describes.
-// What another program changes in the folder comes in as from outside: the record is made again from the disk (an
-// upload, saved by 'outside'), and the content before and the thumbnail are dropped.
-import { db, PREVIEW_CHARS, type FileRecord } from './schema';
-import { seal } from './sealed';
+// Each node (files and folders), the content before a file's last change and the thumbnail stay in the browser's
+// database as the web's store keeps them (file-store.web.ts), a file's node with the version of the content on disk it
+// describes. What another program changes in the folder comes in as from outside: the node is made again from the
+// disk (an upload, saved by 'outside'), and the content before and the thumbnail are dropped. The disk shows folders
+// only through the files in them: a folder with none is kept in the database alone.
+import { PREVIEW_CHARS } from './schema';
 import { removeContents } from './contents';
 import { fileStore as records } from './file-store.web';
-import { changedOutside, type FileStore, type OutsideChange } from './file-store';
+import { changedOutside } from './file-store';
 import { TranslatedError } from '../i18n';
 import { t } from './messages';
-import { fileMime, isTextMime, pathFits, pathKey, SNIFF_BYTES } from '../paths';
+import { baseName, fileMime, folderOf, isTextMime, pathFits, pathKey, SNIFF_BYTES } from '../paths';
+import { Tree } from '../vfs/tree';
+import type { OutsideChange, Store, StoreOp } from '../vfs/store';
+import type { DirNode, FileNode, Node, NodeId } from '../vfs/types';
 
-/** A record as this store keeps it: with the version of the content on disk it describes */
-type Kept = FileRecord & { disk: string };
+/** A node as this store keeps it: a file's with the version of the content on disk it describes */
+type Kept = DirNode | (FileNode & { disk: string });
 
 /** A file of the folder, as the shell lists it */
 interface Listed {
@@ -38,8 +41,18 @@ async function listDisk(): Promise<{ root: string; at: number; files: Listed[] }
   return r.json();
 }
 
-/** Every stored file by id, as the store last saved or heard of it */
-const known = new Map<string, Kept>();
+/** Every stored node by id, as the store last saved or heard of it, and their paths */
+const known = new Map<NodeId, Kept>();
+const tree = new Tree();
+
+function keep(nodes: Kept[]) {
+  for (const n of nodes) known.set(n.id, n);
+  tree.put(nodes);
+}
+function forget(ids: NodeId[]) {
+  for (const id of ids) known.delete(id);
+  tree.remove(ids);
+}
 /** The folder, as the user knows it, and the count of changes the last listing came after */
 let root = '';
 let listedAt = 0;
@@ -62,13 +75,21 @@ async function each<T>(items: T[], fn: (item: T) => Promise<void>) {
   await Promise.all(Array.from({ length: Math.min(READS_AT_ONCE, items.length) }, worker));
 }
 
-const recordOf = ({ disk: _d, ...r }: Kept): FileRecord => r;
+/** A node as the filesystem sees it (without what only this store needs) */
+const nodeOf = (n: Kept): Node => {
+  if (n.kind === 'dir') return n;
+  const { disk: _d, ...rest } = n;
+  return rest;
+};
+
+/** A kept file's path in the folder */
+const pathOf = (id: NodeId) => tree.pathOf(id);
 
 /**
- * The record of a file another program made or changed (had: its record before), from its start: its type as a file
- * brought in gets it, and a text's preview. Null when it is gone meanwhile
+ * The node of a file another program made or changed (had: its node before; parent: the folder it is in), from its
+ * start: its type as a file brought in gets it, and a text's preview. Null when it is gone meanwhile
  */
-async function fromDisk(l: Listed, had: Kept | undefined): Promise<Kept | null> {
+async function fromDisk(l: Listed, had: Extract<Kept, { kind: 'file' }> | undefined, parent: NodeId | null): Promise<Kept | null> {
   // A type its name gives that is no text needs no read
   let mime = await fileMime(l.path, new Blob());
   let preview: string | undefined;
@@ -80,13 +101,14 @@ async function fromDisk(l: Listed, had: Kept | undefined): Promise<Kept | null> 
     // Four bytes at most per character
     if (isTextMime(mime)) preview = (await head.slice(0, PREVIEW_CHARS * 4).text()).slice(0, PREVIEW_CHARS);
   }
+  const { conversationId, messageId } = had?.attrs ?? {};
   return {
     id: had?.id ?? crypto.randomUUID(),
-    path: l.path,
+    parent,
+    name: baseName(l.path),
+    kind: 'file',
+    attrs: { origin: { kind: 'upload' }, ...(conversationId ? { conversationId } : {}), ...(messageId ? { messageId } : {}) },
     mime,
-    origin: { kind: 'upload' },
-    ...(had?.conversationId ? { conversationId: had.conversationId } : {}),
-    ...(had?.messageId ? { messageId: had.messageId } : {}),
     createdAt: had?.createdAt ?? l.mtime,
     updatedAt: l.mtime,
     bytes: l.size,
@@ -97,45 +119,68 @@ async function fromDisk(l: Listed, had: Kept | undefined): Promise<Kept | null> 
   };
 }
 
-async function putRecords(recs: Kept[]) {
-  const rows = await Promise.all(recs.map((r) => seal('files', r)));
-  if (rows.length) await db().files.bulkPut(rows);
+/**
+ * The folder a listed file lies in, made (as nodes, in `made`) where the app has none: folders are the app's, so one
+ * another program made is taken in with its first file, and one left empty stays
+ */
+function folderFor(path: string, made: DirNode[], at: number): NodeId | null {
+  let parent: NodeId | null = null;
+  let p = '';
+  for (const name of folderOf(path).split('/').slice(0, -1)) {
+    p += `${name}/`;
+    const there = tree.at(p);
+    if (there?.kind === 'dir') {
+      parent = there.id;
+      continue;
+    }
+    const d: DirNode = { id: crypto.randomUUID(), parent, name, kind: 'dir', createdAt: at, updatedAt: at, attrs: {} };
+    made.push(d);
+    tree.put([d]);
+    parent = d.id;
+  }
+  return parent;
 }
 
 /**
- * Bring the records in line with the folder as listed: a file whose version differs, or that has no record, is made
- * again from the disk (one path, one file: a listed path that does not fit the app's limits is left out), a record
- * with no file goes. Saves and returns what changed
+ * Bring the nodes in line with the folder as listed: a file whose version differs, or that has no node, is made again
+ * from the disk (one path, one file: a listed path that does not fit the app's limits is left out), a file node with no
+ * file goes; folders stay. Saves and returns what changed
  */
 async function reconcile(listed: Listed[]): Promise<OutsideChange> {
-  const byKey = new Map([...known.values()].map((r) => [pathKey(r.path), r]));
+  const byKey = new Map<string, Extract<Kept, { kind: 'file' }>>();
+  for (const n of known.values()) if (n.kind === 'file') byKey.set(pathKey(pathOf(n.id)), n);
   const put: Kept[] = [];
-  const kept = new Set<string>();
-  await each(
-    listed.filter((l) => pathFits(l.path)),
-    async (l) => {
-      const had = byKey.get(pathKey(l.path));
-      if (had?.disk === l.version) {
-        kept.add(had.id);
-        // Renamed outside in case only: the disk's spelling
-        if (had.path !== l.path) put.push({ ...had, path: l.path });
-        return;
-      }
-      const rec = await fromDisk(l, had);
-      if (!rec) return;
-      kept.add(rec.id);
-      put.push(rec);
+  const made: DirNode[] = [];
+  const kept = new Set<NodeId>();
+  const fitting = listed.filter((l) => pathFits(l.path));
+  // Folders first, in one go: reading the files' starts goes on at once
+  const parents = new Map(fitting.map((l) => [l.path, folderFor(l.path, made, l.mtime)]));
+  await each(fitting, async (l) => {
+    const had = byKey.get(pathKey(l.path));
+    if (had?.disk === l.version) {
+      kept.add(had.id);
+      // Renamed outside in case only: the disk's spelling
+      if (had.name !== baseName(l.path)) put.push({ ...had, name: baseName(l.path) });
+      return;
     }
-  );
-  const removed = [...known.keys()].filter((id) => !kept.has(id));
+    const node = await fromDisk(l, had, parents.get(l.path)!);
+    if (!node) return;
+    kept.add(node.id);
+    put.push(node);
+  });
+  const removed = [...known.values()].filter((n) => n.kind === 'file' && !kept.has(n.id)).map((n) => n.id);
   // The content before and the thumbnail belonged to the content another program replaced
-  const replaced = put.filter((r) => known.get(r.id) && known.get(r.id)!.disk !== r.disk).map((r) => r.id);
-  if (replaced.length) await removeContents(replaced);
-  if (removed.length) await records.remove(removed);
-  await putRecords(put);
-  for (const id of removed) known.delete(id);
-  for (const r of put) known.set(r.id, r);
-  return { put: put.map(recordOf), removed };
+  const replaced = put.filter((n) => {
+    const had = known.get(n.id);
+    return had?.kind === 'file' && n.kind === 'file' && had.disk !== n.disk;
+  });
+  if (replaced.length) await removeContents(replaced.map((n) => n.id));
+  if (removed.length) await records.commit([{ op: 'remove', ids: removed }]);
+  const changed = [...made, ...put];
+  if (changed.length) await records.commit(changed.map((node) => ({ op: 'put', node })));
+  forget(removed);
+  keep(changed);
+  return { put: changed.map(nodeOf), removed };
 }
 
 /** Read the folder again: what changed outside the app since it was last read */
@@ -169,69 +214,89 @@ async function moveDisk(from: string, to: string) {
   if (!r.ok) throw refusal(r, to);
 }
 
-async function readDisk(rec: Kept): Promise<Blob | undefined> {
-  const r = await call('read', { path: rec.path });
-  if (r.status === 413) throw new TranslatedError(() => t('files.tooLarge', { path: rec.path }));
+async function readDisk(n: Extract<Kept, { kind: 'file' }>): Promise<Blob | undefined> {
+  const path = pathOf(n.id);
+  const r = await call('read', { path });
+  if (r.status === 413) throw new TranslatedError(() => t('files.tooLarge', { path }));
   if (!r.ok) return undefined;
-  if (r.headers.get('ETag') !== rec.disk) hearNow();
+  if (r.headers.get('ETag') !== n.disk) hearNow();
   return r.blob();
 }
 
-export const fileStore: FileStore = {
+/** A kept file by id */
+const fileOf = (id: NodeId) => {
+  const n = known.get(id);
+  return n?.kind === 'file' ? n : undefined;
+};
+
+export const fileStore: Store = {
   list: () =>
     serial(async () => {
       const [disk, stored] = await Promise.all([listDisk(), records.list()]);
       root = disk.root;
       listedAt = disk.at;
       known.clear();
-      for (const r of stored as Kept[]) known.set(r.id, r);
+      tree.clear();
+      keep(stored as Kept[]);
       await reconcile(disk.files);
-      return [...known.values()].map(recordOf);
+      return [...known.values()].map(nodeOf);
     }),
   async read(id, slot, mime) {
     if (slot !== 'current') return records.read(id, slot, mime);
-    const rec = known.get(id);
-    const data = rec && (await readDisk(rec));
-    if (!rec || !data) return undefined;
-    return isTextMime(rec.mime) ? data.text() : data.slice(0, data.size, mime || rec.mime);
+    const n = fileOf(id);
+    const data = n && (await readDisk(n));
+    if (!n || !data) return undefined;
+    return isTextMime(n.mime) ? data.text() : data.slice(0, data.size, mime || n.mime);
   },
   async readTexts(ids) {
     const out = new Map<string, string>();
     await each(ids, async (id) => {
-      const rec = known.get(id);
-      const data = rec && (await readDisk(rec).catch(() => undefined));
+      const n = fileOf(id);
+      const data = n && (await readDisk(n).catch(() => undefined));
       out.set(id, data ? await data.text() : '');
     });
     return out;
   },
-  write: (f, { current, ...kept }) =>
+  // The changes on disk first, in order, then every node in one transaction: a stop or a refusal halfway leaves files
+  // the next listing takes in as from outside, never a node the disk does not have. A folder is on disk only while
+  // files are in it: one with none is the app's alone
+  commit: (ops) =>
     serial(async () => {
-      const had = known.get(f.id);
-      // Contents first, then the record: a stop between leaves a file the next listing takes in as from outside
-      if (had && had.path !== f.path) await moveDisk(had.path, f.path);
-      let disk = had?.disk;
-      if (current !== undefined) disk = await writeDisk(f.path, current, disk);
-      if (disk === undefined) throw new Error(`${f.path} has no content to save`);
-      const rec: Kept = { ...f, disk };
-      await records.write(rec, kept);
-      known.set(f.id, rec);
+      const staged = new Tree();
+      staged.put([...known.values()]);
+      const saved: StoreOp[] = [];
+      for (const op of ops) {
+        if (op.op === 'remove') {
+          const paths = op.ids.flatMap((id) => (fileOf(id) ? [pathOf(id)] : []));
+          const r = paths.length ? await call('trash', {}, { method: 'POST', body: JSON.stringify(paths) }) : null;
+          if (r && !r.ok) throw new Error(`The files could not be moved to the Trash (${r.status})`);
+          staged.remove(op.ids);
+          saved.push(op);
+          continue;
+        }
+        const { node, contents: { current, ...rest } = {} } = op;
+        const had = known.get(node.id);
+        const from = staged.pathOf(node.id);
+        const to = (node.parent === null ? '' : staged.pathOf(node.parent)) + node.name + (node.kind === 'dir' ? '/' : '');
+        const onDisk = had?.kind === 'file' || (had?.kind === 'dir' && tree.descendants(had.id).some((n) => n.kind === 'file'));
+        if (had && onDisk && from !== to) await moveDisk(from, to);
+        if (node.kind === 'dir') {
+          staged.put([node]);
+          saved.push({ op: 'put', node });
+          continue;
+        }
+        let disk = had?.kind === 'file' ? had.disk : undefined;
+        if (current !== undefined) disk = await writeDisk(to, current, disk);
+        if (disk === undefined) throw new Error(`${to} has no content to save`);
+        const kept: Kept = { ...node, disk };
+        staged.put([kept]);
+        saved.push({ op: 'put', node: kept as Node, contents: rest });
+      }
+      await records.commit(saved);
+      forget(ops.flatMap((op) => (op.op === 'remove' ? op.ids : [])));
+      keep(saved.flatMap((op) => (op.op === 'put' ? [op.node as Kept] : [])));
     }),
-  saveThumb: (id, thumb) => serial(() => (known.has(id) ? records.saveThumb(id, thumb) : Promise.resolve())),
-  moveFolder: (from, to, moved) =>
-    serial(async () => {
-      await moveDisk(from, to);
-      const recs = moved.map((f): Kept => ({ ...f, disk: known.get(f.id)?.disk ?? '' }));
-      await putRecords(recs);
-      for (const r of recs) known.set(r.id, r);
-    }),
-  remove: (ids) =>
-    serial(async () => {
-      const paths = ids.flatMap((id) => known.get(id)?.path ?? []);
-      const r = paths.length ? await call('trash', {}, { method: 'POST', body: JSON.stringify(paths) }) : null;
-      if (r && !r.ok) throw new Error(`The files could not be moved to the Trash (${r.status})`);
-      for (const id of ids) known.delete(id);
-      await records.remove(ids);
-    }),
+  caps: { atomic: false, emptyDirs: true },
   watch(changed) {
     let stopped = false;
     let poll: AbortController | null = null;

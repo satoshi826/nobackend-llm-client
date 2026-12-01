@@ -1,0 +1,40 @@
+// A store in memory: nothing is written anywhere, and everything is gone when the page closes (temporary chats; later
+// /tmp for one command of the shell).
+import type { Content, Slot, Store } from './store';
+import type { Node, NodeId } from './types';
+
+export function memoryStore(): Store {
+  const nodes = new Map<NodeId, Node>();
+  const contents = new Map<string, Content>();
+  const at = (id: NodeId, slot: Slot) => `${id}:${slot}`;
+  return {
+    list: async () => [...nodes.values()],
+    async read(id, slot, mime) {
+      const c = contents.get(at(id, slot));
+      return c instanceof Blob && c.type !== mime && mime ? c.slice(0, c.size, mime) : c;
+    },
+    async readTexts(ids) {
+      const out = new Map<NodeId, string>();
+      for (const id of ids) {
+        const c = contents.get(at(id, 'current'));
+        out.set(id, typeof c === 'string' ? c : '');
+      }
+      return out;
+    },
+    async commit(ops) {
+      for (const o of ops) {
+        if (o.op === 'put') {
+          nodes.set(o.node.id, o.node);
+          for (const [slot, c] of Object.entries(o.contents ?? {})) contents.set(at(o.node.id, slot as Slot), c);
+          continue;
+        }
+        for (const id of o.ids) {
+          nodes.delete(id);
+          for (const slot of ['current', 'previous', 'thumb'] as const) contents.delete(at(id, slot));
+        }
+      }
+    },
+    watch: () => () => {},
+    caps: { atomic: true, emptyDirs: true }
+  };
+}

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { addReferences, modeReferences, modeReferencesFor, removeReferences } from './references';
 import { imageSavePath, toolReferenceIds } from './tool';
 import { makeImageTool } from './tool';
-import { storeBytes } from '../../../lib/db/files';
+import { makeFolder, storeBytes } from '../../../lib/db/files';
 import { conversations } from '../../../state/conversations';
 import { provideSkillFolders } from '../../files';
 import type { Conversation, MessageRecord } from '../../../lib/db/schema';
@@ -45,12 +45,15 @@ describe("image mode's reference images", () => {
 });
 
 describe('reference images a chat model names for generate_image', () => {
-  const conv = { id: 'c1', title: '', createdAt: 0, updatedAt: 0, currentLeafId: null, providerId: '', modelId: '', workDir: 'trip/' } as Conversation;
+  const chat = { id: 'c1', title: '', createdAt: 0, updatedAt: 0, currentLeafId: null, providerId: '', modelId: '', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [] } as Conversation;
+  /** The chat working in folder `dir` ('' none) */
+  const workingIn = async (dir: string): Promise<Conversation> => (dir ? { ...chat, workDirId: await makeFolder(dir) } : chat);
   const image = (id: string, path: string, conversationId?: string) => {
     const [folder, name] = path.includes('/') ? [path.slice(0, path.lastIndexOf('/') + 1), path.slice(path.lastIndexOf('/') + 1)] : [undefined, path];
     return storeBytes({ id, mime: 'image/png', origin: { kind: conversationId ? 'made' : 'upload' }, name, folder, conversationId }, new Blob(['png'], { type: 'image/png' }), false);
   };
   it('are images this conversation may use, by path: in its working folder, attached, or made in it (/attachments/)', async () => {
+    const conv = await workingIn('trip/');
     conversations.value = [conv];
     await image('in-dir', 'trip/map.png');
     await image('attached', 'photo.png');
@@ -69,15 +72,15 @@ describe('reference images a chat model names for generate_image', () => {
     await expect(toolReferenceIds(conv, history, ['/user/other/map.png'])).rejects.toMatchObject({ english: expect.stringContaining('only /user/trip/') });
     await expect(toolReferenceIds(conv, history, ['/skills/brand/logo.png'])).rejects.toMatchObject({ english: expect.stringContaining('There is no skill "brand"') });
     // A chat with no working folder (it may have been made since the tools were given): /attachments/ only
-    conversations.value = [{ ...conv, workDir: undefined }];
+    conversations.value = [chat];
     await expect(toolReferenceIds(conv, history, ['map.png'])).rejects.toThrow(/作業フォルダがありません/);
-    expect(await toolReferenceIds({ ...conv, workDir: undefined }, history, ['/attachments/photo.png'])).toEqual(['attached']);
+    expect(await toolReferenceIds(chat, history, ['/attachments/photo.png'])).toEqual(['attached']);
   });
   it('are saved at a path in the working folder as file tools take it (one under /user/ makes the folder), never where a write asks', async () => {
     provideSkillFolders({ list: () => [{ name: 'brand', builtin: false }], files: () => [], read: async () => undefined, write: async () => {}, remove: async () => {}, move: async () => {} });
-    const at = (dir: string, raw: string) => {
-      conversations.value = [{ ...conv, workDir: dir }];
-      return imageSavePath(conv, [], raw);
+    const at = async (dir: string, raw: string) => {
+      conversations.value = [await workingIn(dir)];
+      return imageSavePath(chat, [], raw);
     };
     expect(await at('game/', 'assets//hero')).toEqual({ path: 'assets/hero.png' });
     expect(await at('game/', '/user/game/assets/hero.webp')).toEqual({ path: 'assets/hero.webp' });

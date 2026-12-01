@@ -13,6 +13,8 @@ import { t } from './messages';
 import { cleanFolderName, extOf, extOfMime, pathFits, textMimeFromName, timeName } from '../paths';
 import { base64ToBlob } from '../base64';
 import { isZip, unzip, zip, ZipError, ZipTooLargeError, type ZipEntry } from '../zip';
+import { ensureCatalog, folderPath } from './catalog';
+import { makeFolder } from './files';
 
 const openAll = <T extends object>(rows: T[]) => Promise.all(rows.map((r) => unseal(r)));
 
@@ -31,11 +33,14 @@ export const BACKUP_ENTRY = 'backup.json';
  */
 export const BACKUP_ZIP_LIMITS = { entries: 500_000, bytes: 512 * 1024 ** 2 };
 
+/** A conversation as a backup holds it: its working folder by its path ('todo-app/'), which outlives the folder's id */
+export type ExportedConversation = Omit<Conversation, 'workDirId'> & { workDir?: string };
+
 export interface ExportFile {
   format: typeof EXPORT_FORMAT;
   version: number;
   exportedAt: string;
-  conversations: Conversation[];
+  conversations: ExportedConversation[];
   messages: MessageRecord[];
   prompts: SavedPrompt[];
   /** Since v3 */
@@ -89,7 +94,9 @@ export async function exportBackup(includeBinary = false): Promise<Blob> {
     json.write(']');
   };
   // Data stored encrypted is decrypted here; the caller may encrypt the whole file with a backup password (state/data.ts)
-  list('conversations', await openAll(await d.conversations.toArray()));
+  await ensureCatalog();
+  const exported = ({ workDirId, ...c }: Conversation): ExportedConversation => ({ ...c, ...(folderPath(workDirId) ? { workDir: folderPath(workDirId) } : {}) });
+  list('conversations', (await openAll(await d.conversations.toArray())).map(exported));
   list('messages', (await openAll(await d.messages.toArray())).map(renameFields));
   list('prompts', await openAll(await d.prompts.toArray()));
   list('skills', await openAll(await d.skills.toArray()));
@@ -142,7 +149,9 @@ export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> =
   const d = db();
   const res: ImportResult = { conversations: 0, messages: 0, prompts: 0, skills: 0, skipped: 0, tables: {} };
   // Encrypt up front, outside the transaction (awaiting inside would close the transaction)
-  const conversations = await Promise.all(f.conversations.map((c) => seal('conversations', { ...c, temporary: undefined })));
+  const stored = ({ workDir: _w, ...c }: ExportedConversation): Conversation => ({ ...c, temporary: undefined });
+  const conversations = await Promise.all(f.conversations.map((c) => seal('conversations', stored(c))));
+  const added = new Set<string>();
   const messages = await Promise.all(f.messages.map((m) => seal('messages', m)));
   const prompts = await Promise.all(f.prompts.map((p) => seal('prompts', p)));
   const skills = await Promise.all((f.skills ?? []).map((s) => seal('skills', s)));
@@ -153,6 +162,7 @@ export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> =
         continue;
       }
       await d.conversations.put(c);
+      added.add(c.id);
       res.conversations++;
     }
     for (const m of messages) {
@@ -184,6 +194,11 @@ export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> =
   for (const t of DATA_TABLES) {
     const rows = f[t.key] as unknown[] | undefined;
     if (rows?.length) res.tables[t.key] = await t.importRows(rows);
+  }
+  // Working folders by the paths the backup names them by, once the files that lie in them are in (made when none does)
+  for (const c of f.conversations) {
+    if (!c.workDir || !added.has(c.id)) continue;
+    await d.conversations.put(await seal('conversations', { ...stored(c), workDirId: await makeFolder(c.workDir) }));
   }
   return res;
 }
@@ -327,7 +342,7 @@ export function validate(raw: unknown, files: ReadonlyMap<string, Blob> = new Ma
     pinned: c.pinned ? 1 : 0,
     tags: Array.isArray(c.tags) ? c.tags.filter(isStr) : [],
     ...cleanWorkDir(c.workDir)
-  } as Conversation));
+  } as ExportedConversation));
   const convIds = new Set(conversations.map((c) => c.id));
   const messages = f.messages
     .filter((m) => m && isStr(m.id) && convIds.has(m.conversationId) && (m.role === 'user' || m.role === 'assistant' || m.role === 'system') && Array.isArray(m.parts))

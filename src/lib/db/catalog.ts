@@ -1,12 +1,51 @@
-// The catalog: what is known about every file without its content, kept in memory while the data is open, with an
-// index of paths. Lists, path checks and lookups by path read it instead of the database; the writers in files.ts
-// change it as they write, so it is never read back from the store after it loads. It loads from the file store once
-// the data can be read, and from then on takes in what the store hears changed outside the app.
+// The catalog: the Files tab's files and folders as the app's functions show them, over the filesystem of /user
+// (lib/vfs). It keeps a copy of the filesystem's tree in memory while the data is open: loaded once the data can be
+// read, then kept up to date by what the filesystem tells changed (the app's changes, and those made outside it). A
+// file is shown as an entry with its path, worked out from the tree; lists, path checks and lookups by path read it
+// instead of the database.
 import type { FileRecord } from './schema';
 import { fileStore } from '#file-store';
-import type { OutsideChange } from './file-store';
 import { filesChanged } from './changes';
-import { isTextMime, pathKey, type PathSpace } from '../paths';
+import { isTextMime, type PathSpace } from '../paths';
+import { Vfs } from '../vfs/vfs';
+import { Tree } from '../vfs/tree';
+import type { DirNode, FileNode, NodeId } from '../vfs/types';
+import { recordOfNode } from './nodes';
+
+/** The filesystem of the Files tab's files: what /user names */
+export const userFs = new Vfs(fileStore);
+
+/** Its tree as the catalog has it, and the nodes held in memory only (temporary chats') */
+export const tree = new Tree();
+const held = new Set<NodeId>();
+let loading: Promise<void> | null = null;
+/** Entries made, kept while their node and path stay the same (a row that did not change gets the same entry) */
+const made = new Map<NodeId, { node: FileNode; path: string; entry: FileEntry }>();
+
+userFs.on((e) => {
+  if (e.kind === 'put') {
+    tree.put(e.nodes);
+    const inMemory = new Set(e.held);
+    for (const n of e.nodes) {
+      if (inMemory.has(n.id)) held.add(n.id);
+      else held.delete(n.id);
+    }
+  } else if (e.kind === 'removed') {
+    tree.remove(e.ids);
+    for (const id of e.ids) {
+      held.delete(id);
+      made.delete(id);
+    }
+  } else return forgetStored();
+  filesChanged();
+});
+
+/** Drop what was loaded from the store (temporary entries stay) */
+function forgetStored() {
+  tree.remove([...tree.all()].filter((n) => !held.has(n.id)).map((n) => n.id));
+  for (const id of made.keys()) if (!tree.get(id)) made.delete(id);
+  loading = null;
+}
 
 /** What a file holds, from its type: text is read and written as text; the rest are bytes */
 export type FileKind = 'text' | 'image' | 'video' | 'pdf' | 'other';
@@ -20,33 +59,28 @@ export type FileEntry = (EntryBase & { kind: 'text'; preview: string }) | (Entry
 /** A text file as lists show it */
 export type TextEntry = Extract<FileEntry, { kind: 'text' }>;
 
-/** A record as the catalog keeps it */
+/** A record as the catalog shows it */
 export function entryOf(r: FileRecord): FileEntry {
   const kind = kindOfMime(r.mime);
   const { preview, ...rest } = r;
   return kind === 'text' ? { ...rest, kind, preview: preview ?? '' } : { ...rest, kind };
 }
 
-/** An entry as it is stored (a record as it is) */
+/** An entry as a record */
 export function recordOf(e: FileRecord | FileEntry): FileRecord {
   if (!('kind' in e)) return e;
   const { kind: _k, ...rest } = e;
   return rest;
 }
 
-const files = new Map<string, FileEntry>();
-/** Path key → id */
-const byPath = new Map<string, string>();
-/** Folder key ('a/b/') → how many paths lie in it */
-const folders = new Map<string, number>();
-/** The path each id has in the index, to take it out when it changes */
-const pathOfId = new Map<string, string>();
-/** Files that live in memory only (temporary chats) */
-const temporary = new Set<string>();
-
-let loading: Promise<void> | null = null;
-/** Stops hearing of changes outside the app (while loaded) */
-let stopWatching: (() => void) | null = null;
+function entryOfNode(n: FileNode): FileEntry {
+  const path = tree.pathOf(n.id);
+  const had = made.get(n.id);
+  if (had?.node === n && had.path === path) return had.entry;
+  const entry = entryOf(recordOfNode(n, path));
+  made.set(n.id, { node: n, path, entry });
+  return entry;
+}
 
 let queue: Promise<unknown> = Promise.resolve();
 /**
@@ -62,82 +96,65 @@ export function withTakenPaths<T>(fn: (space: PathSpace) => Promise<T>): Promise
   return run;
 }
 
-function index(id: string, path: string | undefined) {
-  const old = pathOfId.get(id);
-  if (old !== undefined) {
-    if (byPath.get(old) === id) byPath.delete(old);
-    for (let i = old.indexOf('/'); i >= 0; i = old.indexOf('/', i + 1)) {
-      const f = old.slice(0, i + 1);
-      const n = (folders.get(f) ?? 1) - 1;
-      if (n) folders.set(f, n);
-      else folders.delete(f);
-    }
-    pathOfId.delete(id);
-  }
-  if (path === undefined) return;
-  const k = pathKey(path);
-  byPath.set(k, id);
-  pathOfId.set(id, k);
-  for (let i = k.indexOf('/'); i >= 0; i = k.indexOf('/', i + 1)) {
-    const f = k.slice(0, i + 1);
-    folders.set(f, (folders.get(f) ?? 0) + 1);
-  }
-}
-
-/** Take in changes made outside the app, between saves that choose paths */
-const takeOutside = (c: OutsideChange) =>
-  void withTakenPaths(async () => {
-    for (const id of c.removed) dropFile(id);
-    for (const f of c.put) putFile(f);
-    filesChanged();
-  });
-
-async function load() {
-  for (const f of await fileStore.list()) putFile(f);
-  stopWatching = fileStore.watch(takeOutside);
-}
-
 /** Load the catalog if it is not loaded (once per opening of the data; calls made meanwhile share the load) */
 export function ensureCatalog(): Promise<void> {
-  loading ??= load().catch((e) => {
-    loading = null;
-    throw e;
-  });
+  loading ??= userFs
+    .load()
+    .then((got) => {
+      tree.put(got.nodes);
+      for (const id of got.held) held.add(id);
+    })
+    .catch((e) => {
+      loading = null;
+      throw e;
+    });
   return loading;
 }
 
 /** Forget what was loaded (after an import, a change of the passphrase, or a wipe); temporary entries stay */
 export function resetCatalog() {
-  stopWatching?.();
-  stopWatching = null;
-  // Deleting the entry being visited is safe in a Map's iteration
-  for (const id of files.keys()) if (!temporary.has(id)) dropFile(id);
-  loading = null;
+  forgetStored();
+  void userFs.reset();
 }
 
 // ---- reading (call ensureCatalog first) ----
-export const catalogFile = (id: string): FileEntry | undefined => files.get(id);
-export const isTemporary = (id: string): boolean => temporary.has(id);
+export function catalogFile(id: string): FileEntry | undefined {
+  const n = tree.get(id);
+  return n?.kind === 'file' ? entryOfNode(n) : undefined;
+}
+export const isTemporary = (id: string): boolean => held.has(id);
 /** Every file, most recently changed first */
-export const allFiles = (): FileEntry[] => [...files.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+export function allFiles(): FileEntry[] {
+  const out: FileEntry[] = [];
+  for (const n of tree.all()) if (n.kind === 'file') out.push(entryOfNode(n));
+  return out.sort((a, b) => b.updatedAt - a.updatedAt);
+}
 /** The file at this path */
 export function atPath(path: string): FileEntry | undefined {
-  const id = byPath.get(pathKey(path));
-  return id ? files.get(id) : undefined;
+  const n = tree.at(path);
+  return n?.kind === 'file' ? entryOfNode(n) : undefined;
 }
-/** The paths in use, for the checks in lib/paths.ts */
-export const catalogSpace: PathSpace = { ownerOf: (k) => byPath.get(k), holds: (f) => folders.has(f) };
-
-// ---- writing (only files.ts and paths.ts, as they write) ----
-export function putFile(f: FileRecord, inMemory = false): FileEntry {
-  const e = entryOf(f);
-  files.set(f.id, e);
-  if (inMemory) temporary.add(f.id);
-  index(f.id, f.path);
-  return e;
+/** The folder at this path ('a/b/') */
+export function folderAt(path: string): DirNode | undefined {
+  const n = path ? tree.at(path) : undefined;
+  return n?.kind === 'dir' ? n : undefined;
 }
-export function dropFile(id: string) {
-  files.delete(id);
-  temporary.delete(id);
-  index(id, undefined);
+/** A folder's path ('a/b/'), or '' when there is no such folder */
+export function folderPath(id: string | undefined): string {
+  const n = id ? tree.get(id) : undefined;
+  return n?.kind === 'dir' ? tree.pathOf(n.id) : '';
 }
+/** Every folder's path, in no order */
+export function allFolders(): string[] {
+  const out: string[] = [];
+  for (const n of tree.all()) if (n.kind === 'dir') out.push(tree.pathOf(n.id));
+  return out;
+}
+/** The paths in use, for the checks in lib/paths.ts: a file's by its path, a folder's whether it is there */
+export const catalogSpace: PathSpace = {
+  ownerOf(k) {
+    const id = tree.idAt(k);
+    return id !== undefined && tree.get(id)?.kind === 'file' ? id : undefined;
+  },
+  holds: (f) => tree.has(f)
+};

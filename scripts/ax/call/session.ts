@@ -6,7 +6,7 @@
 import { effect } from '@preact/signals';
 import type { ApprovalRequest } from '../../../src/lib/chat/runner';
 import { estimateTokens } from '../../../src/lib/chat/context';
-import { allFiles, ensureCatalog } from '../../../src/lib/db/catalog';
+import { allFiles, ensureCatalog, folderPath } from '../../../src/lib/db/catalog';
 import { readText } from '../../../src/lib/db/files';
 import type { MessageRecord } from '../../../src/lib/db/schema';
 import type { FetchMiss } from '../../../src/lib/fetcher/miss';
@@ -245,7 +245,7 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
       history = answered;
       offset += turn.steps.length;
     }
-    const workDir = conv().workDir;
+    const workDir = folderPath(conv().workDirId);
     if (workDir) state.workDir = workDir;
     return { results: out, state };
   } finally {

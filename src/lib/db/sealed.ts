@@ -37,6 +37,8 @@ export const PLAIN_FIELDS = {
   // data: the file's bytes, encrypted apart as bytes (lib/db/bytes.ts)
   skillFiles: ['id', 'skillId', 'data'],
   files: ['id', 'conversationId', 'createdAt', 'updatedAt'],
+  // A node's folder, name and kind are encrypted with the rest: the tree's shape is not in the clear
+  nodes: ['id', 'createdAt', 'updatedAt'],
   // A text goes into enc with the rest; bytes (data) are encrypted apart
   fileData: ['id', 'fileId', 'data'],
   fileVersions: ['id', 'fileId']

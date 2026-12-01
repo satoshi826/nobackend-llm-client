@@ -1,69 +1,49 @@
-// Changes to paths in storage (one at a time: catalog.ts withTakenPaths): moving a folder with what it holds; numbering
-// paths two files share; and (development only, goes before the first release) giving conversations from before
-// working folders one.
-import { db, type Conversation, type FileRecord } from './schema';
+// Changes to paths in storage (one at a time: catalog.ts withTakenPaths): moving a folder with what it holds; and
+// (development only, goes before the first release) giving conversations from before working folders one, by the
+// folder's id.
+import { db, type Conversation } from './schema';
 import { seal } from './sealed';
-import { filesChanged } from './changes';
-import { allFiles, catalogFile, catalogSpace, isTemporary, putFile as catalogPut, recordOf, withTakenPaths, type FileEntry } from './catalog';
-import { putFile } from './files';
-import { fileStore } from '#file-store';
-import { TranslatedError } from '../i18n';
-import { fitPath, folderNameFor, freeFolder, freePath, isInside, pathFree, pathKey, spaceOf } from '../paths';
+import { allFiles, catalogSpace, folderAt, isTemporary, tree, userFs, withTakenPaths, type FileEntry } from './catalog';
+import { makeFolder, putFile } from './files';
+import { oldWorkDir } from './convert';
+import { baseName, fitPath, folderNameFor, folderOf, freeFolder, isInside, pathKey } from '../paths';
 
 /**
- * Give everything inside folder `from` ('a/b/') the folder `to` instead ('c/'), keeping their paths below it (and
- * their dates). Refused (false) when a path it would take belongs to something that stays; throws (fitPath) when one
- * would be too deep or too long. Call it inside withTakenPaths; the conversations whose working folder it was are the
- * caller's to change
+ * Give folder `from` ('a/b/') the path `to` ('c/'): its own entry changes, and everything inside it follows (its
+ * folders and files keep their dates). The folders above `to` are made where they are not there. Refused (false) when
+ * there is no such folder, or something else has the path `to`; throws (fitPath) when a path inside it would be too
+ * deep or too long. Call it inside withTakenPaths
  */
 export async function moveFolder(from: string, to: string): Promise<boolean> {
-  const files = allFiles();
-  const moving = files.filter((f) => isInside(f.path, from));
-  const ids = new Set(moving.map((f) => f.id));
-  const renamed = moving.map((f) => ({ ...recordOf(f), path: fitPath(to + f.path.slice(from.length)) }));
-  // Free against what stays: the moving paths do not block each other
-  const staying = spaceOf(files.filter((f) => !ids.has(f.id)));
-  if (!renamed.length || renamed.some((r) => !pathFree(r.path, staying))) return false;
-  const stored: FileRecord[] = [];
-  for (const r of renamed) {
-    if (isTemporary(r.id)) await putFile(r);
-    else stored.push(r);
-  }
-  if (stored.length) await fileStore.moveFolder(from, to, stored);
-  for (const f of stored) catalogPut(f);
-  filesChanged();
+  const dir = folderAt(from);
+  if (!dir) return false;
+  const inside = [dir, ...tree.descendants(dir.id)];
+  for (const n of inside) fitPath(to + tree.pathOf(n.id).slice(from.length));
+  const there = tree.at(to);
+  if ((there && there.id !== dir.id) || catalogSpace.ownerOf(pathKey(to.slice(0, -1)))) return false;
+  const parent = folderOf(to.slice(0, -1));
+  const above = parent ? await makeFolder(parent, isTemporary(dir.id)) : null;
+  await userFs.commit([{ op: 'put', node: { ...dir, parent: above, name: baseName(to.slice(0, -1)) } }]);
   return true;
 }
 
 /**
- * Give a number to every path that another file already has (two tabs saving at once), except one in a folder too
- * long to leave room for a number. Returns how many it numbered
+ * Development only (goes before the first release): conversations stored with their working folder's path take the
+ * folder's id instead (the folder made when nothing is in it). Returns the conversations it changed
  */
-export async function renumberTakenPaths(): Promise<number> {
-  return withTakenPaths(async () => {
-    const seen = new Map<string, string>();
-    const clash = allFiles().filter((f) => {
-      const k = pathKey(f.path);
-      if (seen.has(k)) return true;
-      seen.set(k, f.id);
-      return false;
-    });
-    let n = 0;
-    for (const o of clash) {
-      let path: string;
-      try {
-        // Not excepting itself: the index may list this one or the other under the shared path, and both count as taken
-        path = freePath(o.path, catalogSpace);
-      } catch (e) {
-        if (e instanceof TranslatedError) continue;
-        throw e;
-      }
-      const f = catalogFile(o.id);
-      if (f) await putFile({ ...f, path });
-      n++;
+export async function convertWorkDirs(convs: Conversation[]): Promise<Conversation[]> {
+  const changed: Conversation[] = [];
+  await withTakenPaths(async () => {
+    for (const c of convs) {
+      const dir = oldWorkDir(c);
+      if (dir === undefined || c.temporary) continue;
+      const { workDir: _w, ...rest } = c as Conversation & { workDir?: string };
+      const next: Conversation = { ...rest, ...(dir ? { workDirId: await makeFolder(dir) } : {}) };
+      await db().conversations.put(await seal('conversations', next));
+      changed.push(next);
     }
-    return n;
   });
+  return changed;
 }
 
 /**
@@ -84,7 +64,7 @@ export async function moveIntoWorkDirs(convs: Conversation[]): Promise<Conversat
       else byConversation.set(f.conversationId, [f]);
     }
     for (const c of convs) {
-      if (c.workDir || c.temporary) continue;
+      if (c.workDirId || c.temporary) continue;
       const files = byConversation.get(c.id)?.sort((a, b) => a.createdAt - b.createdAt);
       if (!files) continue;
       const mine = new Set(files.map((f) => f.id));
@@ -95,14 +75,11 @@ export async function moveIntoWorkDirs(convs: Conversation[]): Promise<Conversat
         files.every((f) => pathKey(topOf(f.path)) === pathKey(top)) &&
         allFiles().every((f) => mine.has(f.id) || !isInside(f.path, top));
       const folder = ownTop ? top : freeFolder(folderNameFor(files[0].path, c.createdAt), catalogSpace);
-      const next = { ...c, workDir: folder };
-      const moved = ownTop ? [] : files.map((f) => ({ ...recordOf(f), path: folder + f.path }));
-      for (const f of moved) await fileStore.write(f, {});
+      if (!ownTop) for (const f of files) await putFile({ ...f, path: folder + f.path });
+      const next = { ...c, workDirId: await makeFolder(folder) };
       await db().conversations.put(await seal('conversations', next));
-      for (const f of moved) catalogPut(f);
       changed.push(next);
     }
   });
-  if (changed.length) filesChanged();
   return changed;
 }

@@ -1,48 +1,48 @@
-// The file store of the web: records in the files table, contents in fileData (contents.ts), both encrypted with a
-// passphrase (sealed.ts). Nothing changes them outside the app. Records stored in an older shape are converted as
-// they are listed (convert.ts).
-import { db, type FileRecord } from './schema';
+// The file store of the web: files and folders as nodes in the nodes table, contents in fileData (contents.ts), both
+// encrypted with a passphrase (sealed.ts). Nothing changes them outside the app. A commit is one transaction. Records
+// stored before files were nodes are converted as they are listed (convert.ts).
+import { db, type FileData, type NodeRecord } from './schema';
 import { currentDataKey, seal, unseal } from './sealed';
-import { readContent, readCurrentTexts, removeContents, resealContents, writeContents } from './contents';
-import { convertFile, convertImage, convertTextAsBytes, isOldFile, isTextAsBytes } from './convert';
-import { spaceOf } from '../paths';
-import type { FileStore } from './file-store';
+import { contentRows, readContent, readCurrentTexts, resealContents } from './contents';
+import { convertFiles } from './convert';
+import type { Store } from '../vfs/store';
 
-export const fileStore: FileStore = {
+export const fileStore: Store = {
   async list() {
-    // Opened together (decrypting is cheap); only records in an older shape are converted, one by one
-    const opened = await Promise.all((await db().files.toArray()).map((r) => unseal(r)));
-    const out: FileRecord[] = [];
-    for (const f of opened) out.push(isOldFile(f) ? await convertFile(f) : isTextAsBytes(f) ? await convertTextAsBytes(f) : f);
-    // Images and videos from the table before files held them all, one by one, so one given a path takes it before
-    // the next one looks for a free one
-    for (const id of (await db().blobs.toCollection().primaryKeys()) as string[]) {
-      const f = await convertImage(id, spaceOf(out));
-      if (f) out.push(f);
-    }
-    return out;
+    // Opened together (decrypting is cheap)
+    const nodes = await Promise.all((await db().nodes.toArray()).map((r) => unseal(r)));
+    return convertFiles(nodes);
   },
   read: readContent,
   readTexts: readCurrentTexts,
-  async write(f, contents) {
+  async commit(ops) {
+    // Encrypted first: a transaction ends as soon as it waits on anything but the database
     const key = currentDataKey();
-    const rec = await seal('files', f, key);
-    await writeContents(f.id, contents, key, () => db().files.put(rec));
+    const steps = await Promise.all(
+      ops.map(async (op): Promise<{ node: NodeRecord; rows: FileData[] } | { ids: string[] }> =>
+        op.op === 'put' ? { node: await seal('nodes', op.node, key), rows: await contentRows(op.node.id, op.contents ?? {}, key) } : { ids: op.ids }
+      )
+    );
+    await db().transaction('rw', db().nodes, db().fileData, async () => {
+      for (const s of steps) {
+        if ('ids' in s) {
+          await db().nodes.bulkDelete(s.ids);
+          await db().fileData.where('fileId').anyOf(s.ids).delete();
+          continue;
+        }
+        if (s.rows.length) await db().fileData.bulkPut(s.rows);
+        await db().nodes.put(s.node);
+      }
+    });
   },
-  saveThumb: (id, thumb) => writeContents(id, { thumb }, currentDataKey()),
-  // Only the records change: contents are kept by id
-  async moveFolder(_from, _to, moved) {
-    const recs = await Promise.all(moved.map((f) => seal('files', f)));
-    if (recs.length) await db().files.bulkPut(recs);
-  },
-  remove: (ids) => removeContents(ids, () => db().files.bulkDelete(ids)),
   watch: () => () => {},
+  caps: { atomic: true, emptyDirs: true },
   async reseal(from, to, onProgress) {
-    const rows = await db().files.toArray();
+    const rows = await db().nodes.toArray();
     let done = 0;
     for (const raw of rows) {
-      const rec = await seal('files', await unseal(raw, from), to);
-      await resealContents(raw.id, from, to, () => db().files.put(rec));
+      const rec = await seal('nodes', await unseal(raw, from), to);
+      await resealContents(raw.id, from, to, () => db().nodes.put(rec));
       onProgress?.(++done, rows.length);
     }
   }

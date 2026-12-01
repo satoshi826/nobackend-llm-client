@@ -27,7 +27,7 @@ import {
   importing,
   loadFilerPrefs,
   moveEntries,
-  newFolders,
+  folderList,
   openFile,
   openImage,
   openFolder,
@@ -101,16 +101,19 @@ export function Filer() {
     () => (all ? sortItems(filterItems(all, { view, conversationId: conv, folder, direct: here !== null, query, contentHits }), prefs.sort, prefs.order) : null),
     [all, view, conv, folder, here, query, contentHits, prefs.sort, prefs.order]
   );
-  const pending = newFolders.value;
+  const dirs = folderList.value;
   const folders = useMemo(() => {
     if (!all || here === null) return [];
     const found = foldersIn(all, here);
-    // Folders made with "New folder" that nothing is in yet
-    for (const p of pending) {
-      if (isInside(p, here) && !p.slice(here.length, -1).includes('/') && !found.some((f) => pathKey(f.path) === pathKey(p))) found.push({ path: p, name: p.slice(here.length, -1), count: 0, updatedAt: 0 });
+    // Folders with no file in them (folders are kept when empty)
+    const seen = new Set(found.map((f) => pathKey(f.path)));
+    for (const p of dirs) {
+      if (!isInside(p, here) || p.slice(here.length, -1).includes('/') || seen.has(pathKey(p))) continue;
+      seen.add(pathKey(p));
+      found.push({ path: p, name: p.slice(here.length, -1), count: 0, updatedAt: 0 });
     }
     return sortFolders(found, prefs.sort, prefs.order);
-  }, [all, here, pending, prefs.sort, prefs.order]);
+  }, [all, here, dirs, prefs.sort, prefs.order]);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const lastIndex = useRef<number | null>(null);
@@ -394,7 +397,7 @@ export function Filer() {
 
       {dialog?.kind === 'move' && (
         <MoveDialog
-          folders={[...new Set([...(all ? allFolders(all) : []), ...pending])].sort((a, b) => a.localeCompare(b)).filter((p) => !dialog.keys.some((k) => k.startsWith('d:') && isInside(p, k.slice(2))))}
+          folders={[...new Set([...(all ? allFolders(all) : []), ...dirs])].sort((a, b) => a.localeCompare(b)).filter((p) => !dialog.keys.some((k) => k.startsWith('d:') && isInside(p, k.slice(2))))}
           count={dialog.keys.length}
           onClose={() => setDialog(null)}
           onMove={async (to) => {

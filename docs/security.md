@@ -106,7 +106,7 @@ Without a passphrase, keys and data are stored as they are. With one:
 
 - **Keys** are encrypted in the vault with PBKDF2-SHA256 (600,000 iterations, 16-byte random salt) and AES-GCM-256 (`src/lib/crypto/passphrase.ts`). The passphrase must be at least 8 characters.
 - **Data** is encrypted with a random 256-bit AES-GCM data key (`src/lib/crypto/data.ts`); bytes (files' contents and thumbnails, skills' files) 4 MiB at a time, each chunk bound to its number and to whether it is the last, as backups are (§3.10; `src/lib/crypto/chunks.ts`). The vault wraps that key with the passphrase and the app stores only the wrapped copy (`src/state/lock.ts`). The vault adds a marker to what it wraps and unwraps only blobs carrying it, so the app cannot have it decrypt anything else (`wrapDataKey`, `unwrapDataKey`).
-- **What is encrypted:** conversations, messages, saved prompts, skills (except the name) and their files (path, type, size and bytes), files of every type (path, type, size, where each came from) with their contents, earlier versions and thumbnails, and the settings that hold your own text (the default instructions, and the image settings with image mode's last options) (`src/lib/db/sealed.ts`, `src/lib/db/repo.ts`). A field added later is encrypted unless it is listed as plain.
+- **What is encrypted:** conversations, messages, saved prompts, skills (except the name) and their files (path, type, size and bytes), files and folders of every type (folder, name, type, size, where each came from, the conversation it was made in) with their contents, earlier versions and thumbnails, and the settings that hold your own text (the default instructions, and the image settings with image mode's last options) (`src/lib/db/sealed.ts`, `src/lib/db/repo.ts`). A field added later is encrypted unless it is listed as plain.
 - **The copy in localStorage** (skills, settings and saved prompts, kept apart from the database: docs/principles.md §3) holds their rows as the database stores them, encrypted, and the data key as the app stores it, wrapped; never a key of the vault. Restoring it opens it with the key the vault unwraps (`src/lib/db/mirror.ts`).
 - **Unlocking** is per tab and per reload: each app page gives the vault its own random session id, and vault frames share the unlocked state only within one id (`vault/store.ts`). Until unlocked, the whole app is behind a lock screen, whose form is the vault's page.
 - **Locking** (the sidebar button, or auto-lock after a chosen idle time; off by default) clears the vault's memory and reloads the app, which drops every decrypted value.
@@ -116,7 +116,7 @@ Without a passphrase, keys and data are stored as they are. With one:
 
 **What stays plain, even with a passphrase:**
 
-- ids, creation and update times, the pinned flag of conversations, and the links between records (which message answers which, which file belongs to which conversation or skill);
+- ids, creation and update times, the pinned flag of conversations, and the links between records (which message answers which, which file belongs to which skill); a file's folder, name and kind (file or folder) are encrypted, so the shape of the Files tab's tree is not in the clear;
 - skill names;
 - for each file, how many contents it keeps (an earlier version, a thumbnail), whose encrypted sizes show roughly how large it is;
 - the size of each encrypted record, which shows roughly how long each message is;

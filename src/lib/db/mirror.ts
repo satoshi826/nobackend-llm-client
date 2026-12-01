@@ -183,10 +183,11 @@ export function clearMirror() {
 }
 
 // ---- The marker ----
-/** Rows stored now (counted, nothing read) */
+/** Rows stored now (counted, nothing read: a file by its current content's key, as a node does not show whether it is a folder) */
 export async function storedCounts(): Promise<Counts> {
   const d = db();
-  const [conversations, messages, skills, files, prompts] = await Promise.all([d.conversations.count(), d.messages.count(), d.skills.count(), d.files.count(), d.prompts.count()]);
+  const [conversations, messages, skills, contents, prompts] = await Promise.all([d.conversations.count(), d.messages.count(), d.skills.count(), d.fileData.toCollection().primaryKeys(), d.prompts.count()]);
+  const files = contents.filter((k) => String(k).endsWith(':current')).length;
   return { conversations, messages, skills, files, prompts };
 }
 

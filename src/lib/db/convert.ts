@@ -1,12 +1,86 @@
 // Development only, goes before the first release: stored data in shapes from before, converted to today's as the
 // catalog loads them (they are encrypted, so this cannot run in a database upgrade). Each record is written back at
-// once, so a stop halfway leaves the rest for the next load. Also the old names of message fields (renameFields),
-// read as today's wherever messages are read.
+// once, so a stop halfway leaves the rest for the next load: files and folders become nodes (convertFiles), and
+// conversations name their working folder by its id (lib/db/paths.ts convertWorkDirs). Also the old names of message
+// fields (renameFields), read as today's wherever messages are read.
 import { db, PREVIEW_CHARS, textBytes, type BlobRecord, type FileRecord, type MessageRecord, type Origin, type Stamp } from './schema';
 import { currentDataKey, DataLockedError, seal, unseal } from './sealed';
 import { moveStoredBytes, readContent, writeContents } from './contents';
+import { nodeOf } from './nodes';
 import { openJSON } from '../crypto/data';
-import { cleanFileName, extOfMime, fileMime, freePath, isTextMime, timeName, type PathSpace } from '../paths';
+import { cleanFileName, extOfMime, fileMime, freePath, isTextMime, spaceOf, timeName, type PathSpace } from '../paths';
+import { Tree } from '../vfs/tree';
+import { pathKey, portableName } from '../vfs/names';
+import type { DirNode, Node } from '../vfs/types';
+
+/**
+ * Development only, goes before the first release with the files table: the stored nodes, with the files kept before
+ * files were nodes (their records in the files table, images in blobs, each in whatever older shape it has) made into
+ * nodes: every folder of a record's path a folder node (one per path, as paths compare), the record a file node in
+ * it, its names made ones every disk takes (a name taken in that folder gets a number). Folders are written as they are made, each file with its record's removal in one transaction, so a
+ * stop halfway goes on from there at the next load. Contents stay where they are: they are kept by the same id
+ */
+export async function convertFiles(nodes: Node[]): Promise<Node[]> {
+  const rows = await db().files.toArray();
+  const blobIds = (await db().blobs.toCollection().primaryKeys()) as string[];
+  if (!rows.length && !blobIds.length) return nodes;
+  const key = currentDataKey();
+  const records: FileRecord[] = [];
+  for (const r of rows) {
+    const f = await unseal(r);
+    records.push(isOldFile(f) ? await convertFile(f) : isTextAsBytes(f) ? await convertTextAsBytes(f) : f);
+  }
+  // One given a path takes it before the next one looks for a free one
+  for (const id of blobIds) {
+    const f = await convertImage(id, spaceOf(records));
+    if (f) records.push(f);
+  }
+  const tree = new Tree();
+  tree.put(nodes);
+  const out = [...nodes];
+  const free = (parent: string | null, name: string) => {
+    const dot = name.lastIndexOf('.');
+    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+    const base = parent === null ? '' : pathKey(tree.pathOf(parent));
+    let n = name;
+    for (let i = 2; tree.has(pathKey(base + n)) || tree.has(`${pathKey(base + n)}/`); i++) n = `${stem} (${i})${ext}`;
+    return n;
+  };
+  for (const r of records) {
+    const parts = r.path.split('/').map(portableName);
+    const name = parts.pop()!;
+    let parent: string | null = null;
+    for (const part of parts) {
+      const there = tree.at(`${parent === null ? '' : tree.pathOf(parent)}${part}/`);
+      if (there?.kind === 'dir') {
+        parent = there.id;
+        continue;
+      }
+      const dir: DirNode = { id: crypto.randomUUID(), parent, name: free(parent, part), kind: 'dir', createdAt: r.createdAt, updatedAt: r.createdAt, attrs: {} };
+      await db().nodes.put(await seal('nodes', dir, key));
+      tree.put([dir]);
+      out.push(dir);
+      parent = dir.id;
+    }
+    // The desktop store's version on disk the record describes stays with it (file-store.desktop.ts)
+    const disk = (r as { disk?: string }).disk;
+    const node = { ...nodeOf(r, parent, free(parent, name)), ...(disk !== undefined ? { disk } : {}) };
+    const sealed = await seal('nodes', node, key);
+    await db().transaction('rw', db().nodes, db().files, async () => {
+      await db().nodes.put(sealed);
+      await db().files.delete(r.id);
+    });
+    tree.put([node]);
+    out.push(node);
+  }
+  return out;
+}
+
+/** A conversation as stored before its working folder was a folder's id: the folder's path ('todo-app/') */
+export const oldWorkDir = (c: object): string | undefined => {
+  const dir = (c as { workDir?: unknown }).workDir;
+  return typeof dir === 'string' ? dir : undefined;
+};
 
 /** A file record in a shape from before: named (not given a path), texts inside it, versions, a history, kind / source / url */
 export const isOldFile = (r: object): boolean => !('path' in r) || !('origin' in r) || 'versions' in r || 'history' in r || !('bytes' in r);

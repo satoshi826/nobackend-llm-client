@@ -1,7 +1,7 @@
 // Tools a performance measurement drives (scripts/perf/run.ts, or by hand in the console with `?perf`), as window.__perf.
 // Loaded only in perf mode (src/main.tsx), where the app uses a database of its own: nothing here touches real data.
 import * as repo from '../lib/db/repo';
-import { createFile, newFile, storeBytes } from '../lib/db/files';
+import { createFile, makeFolder, newFile, storeBytes } from '../lib/db/files';
 import { withTakenPaths } from '../lib/db/catalog';
 import { moveFolder as moveStoredFolder } from '../lib/db/paths';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
@@ -170,7 +170,7 @@ async function seed(spec: SeedSpec) {
     const at = now - (c + 2) * 3_600_000;
     msgs.push(message(`${id}-q`, id, null, 'user', `Question ${c}`, at), message(`${id}-a`, id, `${id}-q`, 'assistant', answer(c), at + 1000));
     const conv = conversation(id, `Conversation ${c}`, at, `${id}-a`);
-    convs.push(spec.filesInConversations && c < (spec.files ?? 0) ? { ...conv, workDir: `work-${c}/` } : conv);
+    convs.push(spec.filesInConversations && c < (spec.files ?? 0) ? { ...conv, workDirId: await makeFolder(`work-${c}/`) } : conv);
   }
   const key = currentDataKey();
   const msgRows = key ? await Promise.all(msgs.map((m) => seal('messages', m))) : msgs;

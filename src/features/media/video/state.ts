@@ -8,6 +8,7 @@ import * as repo from '../../../lib/db/repo';
 import type { Conversation, MessageRecord } from '../../../lib/db/schema';
 import type { VideoParams } from '../records';
 import { readBytes, storeBytes } from '../../../lib/db/files';
+import { folderPath } from '../../../lib/db/catalog';
 import { baseName } from '../../../lib/paths';
 import { providerConfigOf } from '../../../lib/keys/accounts';
 import { plainTransport } from '../../../lib/providers/transport';
@@ -349,7 +350,7 @@ async function storeVideo(conv: Conversation, messageId: string, video: Blob) {
   const { poster, width, height } = await posterOf(blob);
   const fileId = repo.newId();
   // In the chat's working folder (the top without one), named by the time it is saved
-  const { path } = await storeBytes({ id: fileId, conversationId: conv.id, messageId, mime: blob.type, origin: { kind: 'made' }, folder: conv.workDir }, blob, !!conv.temporary, poster ?? undefined);
+  const { path } = await storeBytes({ id: fileId, conversationId: conv.id, messageId, mime: blob.type, origin: { kind: 'made' }, folder: folderPath(conv.workDirId) }, blob, !!conv.temporary, poster ?? undefined);
   return { type: 'file' as const, fileId, name: baseName(path), mimeType: blob.type, ...(width ? { width, height } : {}) };
 }
 

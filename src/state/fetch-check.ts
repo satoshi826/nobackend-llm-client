@@ -1,6 +1,7 @@
 // What the fetch page is told about an address a model asks to fetch (lib/fetcher/provenance.ts): whether it appeared
 // in the conversation, and if not, whether the parts the model put together hold text of the conversation.
 import * as fdb from '../lib/db/files';
+import { folderPath } from '../lib/db/catalog';
 import type { Conversation, MessageRecord } from '../lib/db/schema';
 import { fetchableUrl, type FetchCheck } from '../lib/fetcher/protocol';
 import { checkAddress, seenFrom, urlsIn, type Content } from '../lib/fetcher/provenance';
@@ -43,7 +44,7 @@ async function content(conv: Conversation, msgs: MessageRecord[], latest: Messag
     }
   }
   // The folder as it is now: the reply may have made it
-  const dir = conversations.value.find((c) => c.id === conv.id)?.workDir ?? conv.workDir;
+  const dir = folderPath((conversations.value.find((c) => c.id === conv.id) ?? conv).workDirId);
   if (dir) {
     const files = (await fdb.listFiles()).filter((f) => f.kind === 'text' && isInside(f.path, dir));
     const texts = await fdb.readTexts(files.map((f) => f.id));

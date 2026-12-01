@@ -110,6 +110,39 @@ export const files: Flow = {
   }
 };
 
+export const folders: Flow = {
+  name: 'folders',
+  label: 'a model makes its working folder with a page → a new empty folder in the Files tab → the working folder renamed there → the chat still works in it, by its new name → after a reload both folders are there, the empty one too',
+  async run({ page, url }) {
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, 'ページを作って');
+    await page.getByText('counter-page/counter.html').first().waitFor();
+    await settled(page);
+    await page.getByRole('tab', { name: 'Files' }).click();
+    const main = page.getByRole('main');
+    await main.getByText('counter-page', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Add here' }).click();
+    await page.getByRole('menuitem', { name: 'New folder' }).click();
+    await page.getByLabel('Folder name').fill('drafts');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await main.getByText('drafts', { exact: true }).waitFor();
+    // Renamed in the Files tab, the folder stays the chat's working folder
+    await main.getByText('counter-page', { exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Rename folder' }).click();
+    await page.getByRole('dialog').getByRole('textbox').fill('renamed-page');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await main.getByText('renamed-page', { exact: true }).waitFor();
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await page.getByRole('button', { name: 'Working folder: renamed-page/' }).waitFor();
+    // Folders are kept, an empty one too
+    await page.reload();
+    await page.getByRole('tab', { name: 'Files' }).click();
+    await page.getByRole('main').getByText('drafts', { exact: true }).waitFor();
+    await page.getByRole('main').getByText('renamed-page', { exact: true }).waitFor();
+  }
+};
+
 export const missingFiles: Flow = {
   name: 'missing-files',
   label: 'a model tries a page with preview_page whose module imports a saved library that imports a file not saved beside it, and whose classic script has a syntax error → the result tells that file by its /user path and its importer\'s, and nothing for the module script that failed with it, and the syntax error as it is, with the page\'s /user path, which inline script and the line in it',

@@ -1,8 +1,9 @@
 // The paths a model names files by: /user/<working folder>/… for its conversation's working folder (a relative path
 // starts there), /skills/<name>/… for a skill's folder (its SKILL.md and files), and /attachments/<name> for the
 // conversation's files outside its working folder (its own, made or uploaded in it, and those attached from
-// elsewhere). Only this file decides which store a model's path names, and the file's relation to the conversation,
-// so a path means the same file in every tool; what may be done to it is lib/file-access.ts's table, asked here. Pure
+// elsewhere). The mount table (lib/vfs/mounts.ts) says which store keeps a path; only this file decides which paths a
+// conversation's model sees, and each file's relation to the conversation, so a path means the same file in every
+// tool; what may be done to it is lib/file-access.ts's table, asked here. Pure
 // functions: a path that names nothing the model may use as asked is refused with a TranslatedError that says what to
 // do instead. A model never sees a file's id: the app keeps ids to itself.
 import { TranslatedError } from './i18n';
@@ -10,10 +11,9 @@ import { t } from './messages';
 import { cleanFolderName, extOf, pathKey } from './paths';
 import { cleanSkillPath, SKILL_MD, skillNameProblem } from './skills/files';
 import { cellOf, checkAccess, moveOp, RELATIONS, type FileOp } from './file-access';
+import { MOUNTS, mountOf } from './vfs/mounts';
 
-const USER = '/user/';
-const SKILLS = '/skills/';
-const ATTACHMENTS = '/attachments/';
+const { user: USER, skills: SKILLS, attachments: ATTACHMENTS } = MOUNTS;
 
 /** The file a model's path names, and its relation to the conversation (lib/file-access.ts) */
 export type ModelPath =
@@ -180,10 +180,10 @@ function locate(raw: string, ctx: PathContext, op: FileOp): ModelPath {
   const { absolute, parts } = partsOf(raw);
   if (escapes(parts)) throw escaping(raw);
   if (!absolute) return inWorkDir(ctx.workDir, parts, raw);
-  const [top = '', ...rest] = parts;
-  if (top.toLowerCase() === 'user') return inUser(rest, ctx.workDir, op, raw);
-  if (top.toLowerCase() === 'skills') return inSkills(rest, ctx.skills, op, raw);
-  if (top.toLowerCase() === 'attachments') return inAttachments(rest, ctx, op, raw);
+  const m = mountOf(parts);
+  if (m?.mount === 'user') return inUser(m.inner, ctx.workDir, op, raw);
+  if (m?.mount === 'skills') return inSkills(m.inner, ctx.skills, op, raw);
+  if (m?.mount === 'attachments') return inAttachments(m.inner, ctx, op, raw);
   throw outside(raw, ctx.workDir);
 }
 
@@ -237,11 +237,12 @@ export function resolveModelGlob(raw: string, workDir: string, use: 'list' | 'se
     if (!workDir) throw noFolder();
     return { store: 'work', glob: userPath(workDir) + (parts.join('/') || '**') };
   }
-  const [top = '', ...rest] = parts;
+  const m = mountOf(parts);
   const glob = `/${parts.join('/')}`;
-  if (top.toLowerCase() === 'skills') return { store: 'skills', glob };
-  if (top.toLowerCase() === 'attachments') return { store: 'attachments', glob };
-  if (top.toLowerCase() !== 'user') throw outside(raw, workDir);
+  if (m?.mount === 'skills') return { store: 'skills', glob };
+  if (m?.mount === 'attachments') return { store: 'attachments', glob };
+  if (m?.mount !== 'user') throw outside(raw, workDir);
+  const rest = m.inner;
   if (!workDir) throw noFolder();
   // The parts before a wildcard name the working folder's; the glob is matched against its files only anyway
   const own = workDir.slice(0, -1).split('/');

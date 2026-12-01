@@ -1,5 +1,6 @@
 // Checks the dependency rules of docs/principles.md §5 (no tooling needed):
-//   lib → state → components → features, one way only; features use each other only through index.ts;
+//   lib → state → components → features, one way only; features use each other only through index.ts; the
+//   filesystem (src/lib/vfs) knows nothing of models, the app's state or its words;
 //   only src/main.tsx loads features; the key vault and the fetch page do not depend on the app, and run only the
 //   code from outside their folder that is listed in PAGE_CODE; the shell (src/lib/shell) imports nothing outside itself.
 // Tests are exempt (they may wire features together). Exit code 1 when a rule is broken.
@@ -43,6 +44,12 @@ function importsOf(file) {
 
 const RULES = [
   { name: 'lib-is-independent', from: /^src\/lib\//, to: /^src\/(state|components|features)\//, why: 'lib/ is pure logic and storage' },
+  {
+    name: 'vfs-knows-no-model',
+    from: /^src\/lib\/vfs\//,
+    to: /^src\/(lib\/(chat|tools|providers|i18n)|state|features)\//,
+    why: 'the filesystem is a part of its own: what a model may do is its clients\' to apply'
+  },
   { name: 'state-has-no-ui', from: /^src\/state\//, to: /^src\/(components|features)\//, why: 'state/ must not import UI or features' },
   { name: 'core-ui-knows-no-feature', from: /^src\/components\//, to: /^src\/features\//, why: 'core components use components/extensions.ts instead' },
   { name: 'only-the-entry-loads-features', from: /^src\/(?!features\/|main\.tsx$)/, to: /^src\/features\//, why: 'features are loaded from src/features/index.ts by main.tsx' },

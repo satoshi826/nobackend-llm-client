@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanFileName, cleanFolderName, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, pathFits, pathFree, pathKey, spaceOf } from './paths';
+import { checkNames, cleanFileName, cleanFolderName, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, pathFits, pathFree, pathKey, spaceOf } from './paths';
 
 const owners = [
   { id: '1', path: 'Todo/index.html' },
@@ -53,6 +53,16 @@ describe('paths', () => {
     expect(pathFits(`${'x'.repeat(179)}/`)).toBe(true);
     expect(pathFits(`${'x'.repeat(180)}/`)).toBe(false);
     expect(() => fitPath(`${'x'.repeat(180)}/`)).toThrow('180');
+  });
+
+  it('takes only names every disk takes: what is named is refused, what comes in is changed', () => {
+    expect(pathFits('trip/a:b.md')).toBe(false);
+    expect(pathFits('CON/notes.md')).toBe(false);
+    expect(() => fitPath('trip/what?.md')).toThrow(expect.objectContaining({ english: expect.stringContaining('"what?.md" can\'t be used as a name') }));
+    expect(() => checkNames('a/b|c')).toThrow(expect.objectContaining({ english: expect.stringContaining('"b|c"') }));
+    expect(() => checkNames(' notes / x.md ')).not.toThrow();
+    expect(cleanFileName('Q&A: plan?.md')).toBe('Q&A_ plan_.md');
+    expect(cleanFolderName('aux/ends.')).toBe('aux_/ends/');
   });
 
   it('takes the room a number needs from the name\'s own base, never from a folder, and refuses when there is none', () => {

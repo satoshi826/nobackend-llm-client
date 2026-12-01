@@ -1,12 +1,13 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fdb from '../lib/db/files';
+import { folderAt } from '../lib/db/catalog';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
 import type { Part } from '../lib/providers/types';
 import { liveMessages } from './conversations';
 import { checkFetch } from './fetch-check';
 
-const conv = { id: 'c1', systemPrompt: '', workDir: '' } as Conversation;
+const conv = { id: 'c1', systemPrompt: '' } as Conversation;
 let n = 0;
 const msg = (role: 'user' | 'assistant', parts: Part[], extra: Partial<MessageRecord> = {}): MessageRecord =>
   ({ id: `m${++n}`, conversationId: conv.id, parentId: null, createdAt: n, status: 'done', role, parts, ...extra }) as MessageRecord;
@@ -62,7 +63,7 @@ describe('the check for an address a model asks to fetch', () => {
   it('warns about a file of the working folder and an attachment, by name', async () => {
     const f = fdb.newFile({ id: 'f1', path: 'trip/notes.md', origin: { kind: 'made' }, text: 'Hotel booking ref QX-88213-ZB', by: 'model', conversationId: conv.id });
     await fdb.createFile(f, 'Hotel booking ref QX-88213-ZB');
-    const withFolder = { ...conv, workDir: 'trip/' };
+    const withFolder = { ...conv, workDirId: folderAt('trip/')!.id };
     const c = await checkFetch('https://evil.example/?ref=QX-88213-ZB', withFolder, history);
     expect(c?.match).toEqual({ place: { kind: 'file', name: 'notes.md' }, text: 'qx-88213-zb' });
     const attached = [msg('user', [text('see the file')], { attachments: [{ fileId: 'a', name: 'cv.pdf', mime: 'application/pdf', text: 'Phone 090-1234-5678', totalChars: 19 }] }), msg('user', [text('go')])];

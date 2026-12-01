@@ -3,7 +3,7 @@
 // appear (lib/model-path.ts attachmentNames); each the conversation's own (made or uploaded in it, still at the top of
 // the Files tab) or attached from elsewhere. Read from the file catalog, loaded with the data. And what else deleting
 // a file takes away from conversations (for delete_file's approval card)
-import { catalogFile, type FileEntry } from '../../../lib/db/catalog';
+import { catalogFile, folderPath, type FileEntry } from '../../../lib/db/catalog';
 import { conversationsAttaching } from '../../../lib/db/repo';
 import type { MessageRecord } from '../../../lib/db/schema';
 import { attachmentNames, attachmentPath, userPath } from '../../../lib/model-path';
@@ -38,7 +38,8 @@ function messageFiles(history: readonly MessageRecord[]): { id: string; name: st
  * stays the same as files come and go. `also`: files that joined since (made in this answer)
  */
 export function attachmentsOf(convId: string, history: readonly MessageRecord[], also: string[] = []): OutsideFiles {
-  const dir = conversations.value.find((c) => c.id === convId)?.workDir ?? '';
+  const dir = folderPath(conversations.value.find((c) => c.id === convId)?.workDirId);
+  const theirs = conversations.value.flatMap((c) => (c.id !== convId && folderPath(c.workDirId) ? [folderPath(c.workDirId)] : []));
   const listed = messageFiles(history);
   for (const id of also) if (!listed.some((x) => x.id === id)) listed.push({ id, name: '', attached: false });
   // By the name a message gave it (attached or shown), which a rename or a move leaves as it was; a tool's file by its own
@@ -48,7 +49,7 @@ export function attachmentsOf(convId: string, history: readonly MessageRecord[],
     const file = catalogFile(x.id);
     if (!file) return;
     if (dir && isInside(file.path, dir)) out.moved.push({ name: names[i], path: userPath(file.path) });
-    else if (x.attached || !conversations.value.some((c) => c.id !== convId && !!c.workDir && isInside(file.path, c.workDir)))
+    else if (x.attached || !theirs.some((d) => isInside(file.path, d)))
       out.files.push({ file, name: names[i], own: file.conversationId === convId && !folderOf(file.path) });
   });
   return out;
@@ -59,7 +60,7 @@ export function attachmentsOf(convId: string, history: readonly MessageRecord[],
  * files (one that joined in this answer too), else undefined
  */
 export function modelPathOf(convId: string, history: readonly MessageRecord[], fileId: string): string | undefined {
-  const dir = conversations.value.find((c) => c.id === convId)?.workDir ?? '';
+  const dir = folderPath(conversations.value.find((c) => c.id === convId)?.workDirId);
   const f = catalogFile(fileId);
   if (f && dir && isInside(f.path, dir)) return userPath(f.path);
   const a = attachmentsOf(convId, history, [fileId]).files.find((x) => x.file.id === fileId);

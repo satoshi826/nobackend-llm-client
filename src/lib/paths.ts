@@ -1,9 +1,12 @@
-// Paths of files: one namespace across the whole app. A path is a name with folders
-// ('todo-app/js/app.js'); a folder is the shared start of names, with a closing '/'. Two paths are the same when they
-// match in NFC with case folded (so 'Todo/' and 'todo/' are never two folders, which would collide on a disk or in a
-// zip), and a file's path is never another's folder. Pure functions: what is taken comes in as a PathSpace.
+// Paths of files: one namespace across the whole app. A path is a name with folders ('todo-app/js/app.js'); a
+// folder's path has a closing '/'. Two paths are the same when they match in NFC with case folded (so 'Todo/' and
+// 'todo/' are never two folders, which would collide on a disk or in a zip), a file's path is never another's folder,
+// and every name is one every disk takes (lib/vfs/names.ts). Pure functions: what is taken comes in as a PathSpace.
 import { TranslatedError } from './i18n';
 import { t } from './messages';
+import { nameProblem, pathKey, portableName } from './vfs/names';
+
+export { pathKey };
 
 /** Folders a path may hold, and the length of a whole path */
 export const MAX_FOLDERS = 7;
@@ -138,35 +141,56 @@ function pathParts(raw: string): string[] {
 }
 
 /**
- * Clean a folder path ('Site / css' → 'Site/css/'); '' when nothing is left. Every part is kept: one too deep or too
- * long (pathFits) is the caller's to refuse
+ * Refused (a TranslatedError) when a name in a raw path is not one every disk takes; for what the user or a model
+ * names, which is refused rather than changed (what comes in from elsewhere is cleaned: cleanFileName)
+ */
+export function checkNames(raw: string) {
+  const bad = pathParts(raw).find((p) => nameProblem(p));
+  if (bad !== undefined) throw new TranslatedError(() => t('paths.badName', { name: bad }));
+}
+
+/**
+ * Clean a folder path ('Site / css' → 'Site/css/'), its names made ones every disk takes; '' when nothing is left.
+ * Every part is kept: one too deep or too long (pathFits) is the caller's to refuse
  */
 export function cleanFolderName(raw: string): string {
-  const parts = pathParts(raw).map((p) => p.slice(0, 60));
+  const parts = pathParts(raw).map((p) => portableName(p.slice(0, 60)));
   return parts.length ? `${parts.join('/')}/` : '';
 }
 
 /**
  * Clean a file name coming from a model, a disk or a backup into a path: folders separated by `/` (a `\` counts as
- * one), in NFC, with no empty, `.` or `..` parts and no control characters; the last part gets an extension when it
- * has none. Every folder is kept: a path too deep or too long (pathFits) is the caller's to refuse, since dropping a
- * folder would put the file somewhere else, outside the folder it was meant for
+ * one), in NFC, with no empty, `.` or `..` parts and no control characters, and names every disk takes (lib/vfs/names.ts:
+ * a character no disk takes as `_`); the last part gets an extension when it has none. Every folder is kept: a path too
+ * deep or too long (pathFits) is the caller's to refuse, since dropping a folder would put the file somewhere else,
+ * outside the folder it was meant for
  */
 export function cleanFileName(raw: string, fallbackExt = 'md'): string {
   const parts = pathParts(raw);
   let name = (parts.pop() ?? '').slice(0, 120) || 'untitled';
   if (!extOf(name)) name = `${name}.${fallbackExt}`;
-  return [...parts.map((p) => p.slice(0, 60)), name].join('/');
+  return [...parts.map((p) => p.slice(0, 60)), name].map(portableName).join('/');
 }
 
 /** The length a path may have: a file's MAX_PATH, a folder's ('a/b/') less, leaving room for a name in it */
 const maxLength = (path: string) => (path.endsWith('/') ? MAX_PATH - NAME_ROOM : MAX_PATH);
 
-/** Whether a path may be a file's, or a folder's: at most MAX_FOLDERS folders deep and maxLength characters long */
-export const pathFits = (path: string): boolean => path.split('/').length - 1 <= MAX_FOLDERS && path.length <= maxLength(path);
+/** The names in a path ('a/b/' → a, b) */
+const namesOf = (path: string) => (path.endsWith('/') ? path.slice(0, -1) : path).split('/');
 
-/** A path that fits (pathFits), else a TranslatedError asking for a shorter name (shownAs: the path as its reader names it) */
+/**
+ * Whether a path may be a file's, or a folder's: at most MAX_FOLDERS folders deep, maxLength characters long, and
+ * every name one every disk takes
+ */
+export const pathFits = (path: string): boolean => path.split('/').length - 1 <= MAX_FOLDERS && path.length <= maxLength(path) && namesOf(path).every((n) => !nameProblem(n));
+
+/**
+ * A path that fits (pathFits), else a TranslatedError asking for another name, or a shorter one (shownAs: the path as
+ * its reader names it)
+ */
 export function fitPath(path: string, shownAs = (p: string) => p): string {
+  const bad = namesOf(path).find((n) => nameProblem(n));
+  if (bad !== undefined) throw new TranslatedError(() => t('paths.badName', { name: bad }));
   if (!pathFits(path)) throw new TranslatedError(() => t('paths.tooLong', { path: shownAs(path), folders: MAX_FOLDERS, max: maxLength(path) }));
   return path;
 }
@@ -176,9 +200,6 @@ export const baseName = (path: string): string => path.slice(path.lastIndexOf('/
 
 /** The folders of a path, with the closing `/` ('' at the top) */
 export const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/') + 1);
-
-/** The form paths are compared in */
-export const pathKey = (path: string): string => path.normalize('NFC').toLowerCase();
 
 /** Whether a path lies inside a folder ('a/b/'; '' holds everything) */
 export const isInside = (path: string, folder: string): boolean => pathKey(path).startsWith(pathKey(folder));

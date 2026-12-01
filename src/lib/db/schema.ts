@@ -4,6 +4,9 @@ import type { UsageRecord } from '../usage';
 import { sealedFromBase64, type Sealed, type SealedChunks } from '../crypto/data';
 import { fromBase64 } from '../base64';
 import { tableWritten } from './changes';
+import type { Node, Stamp } from '../vfs/types';
+
+export type { SavedBy, Stamp } from '../vfs/types';
 
 /** A conversation. A feature declares the fields it stores on it itself (`declare module`) */
 export interface Conversation {
@@ -19,10 +22,12 @@ export interface Conversation {
   pinned: 0 | 1;
   tags: string[];
   /**
-   * The working folder ('todo-app/'): made with the conversation's first file. The model reads and writes only inside
-   * it (features/files/state/workdir.ts); the files in it keep the conversation they were made in (FileRecord.conversationId)
+   * The working folder, by its id (a folder of the Files tab: it follows renames and moves): made with the
+   * conversation's first folder or file. The model reads and writes only inside it (features/files/state/workdir.ts);
+   * the files in it keep the conversation they were made in (FileRecord.conversationId). A folder that is gone leaves
+   * the conversation with none
    */
-  workDir?: string;
+  workDirId?: string;
   /** Temporary chat. Conversations with true are never written to the DB (memory only) */
   temporary?: boolean;
 }
@@ -66,22 +71,22 @@ export type Attachment =
 /** Where a file came from: made in a chat (by a model, or a page saving its data), the user's device, or the web */
 export type Origin = { kind: 'made' } | { kind: 'upload' } | { kind: 'web'; url: string };
 
-/**
- * Who saved a version of a file: a model, the user (editing, or a page of theirs saving its data), an upload or a
- * fetch, or something outside the app (another program, in the desktop app's Files folder)
- */
-export type SavedBy = 'model' | 'user' | 'upload' | 'outside';
-
-/** When and by whom a version was saved */
-export interface Stamp {
-  at: number;
-  by: SavedBy;
+// What the app keeps on a file's node beside what the filesystem knows
+declare module '../vfs/types' {
+  interface NodeAttrs {
+    /** Where it came from: whether it is content from outside */
+    origin?: Origin;
+    /** The conversation it was made in or brought into (the file outlives it) */
+    conversationId?: string;
+    /** The answer that shows it (images and videos a chat made) */
+    messageId?: string;
+  }
 }
 
 /**
- * A stored file of any type, without its content (lists never load contents): documents a model wrote, images and
- * videos a chat made, files the user brought in, data a page saved. With a passphrase everything but id,
- * conversationId and the times is encrypted
+ * A file of any type with its path, without its content (lists never load contents), as the Files tab's functions
+ * take and give it (lib/db/files.ts): documents a model wrote, images and videos a chat made, files the user brought
+ * in, data a page saved. It is kept as a node of /user (NodeRecord)
  */
 export interface FileRecord {
   id: string;
@@ -104,6 +109,18 @@ export interface FileRecord {
   /** Text files only: the current text's first PREVIEW_CHARS characters, for cards and name search */
   preview?: string;
 }
+
+/**
+ * A file or folder of /user as stored (lib/vfs/types.ts Node). With a passphrase everything but its id and times is
+ * encrypted: its folder, name and kind too, so the tree's shape is not in the clear
+ */
+export type NodeRecord = Node;
+
+/**
+ * Development only, goes before the first release: a file's record before files and folders were nodes (its whole
+ * path in one field), read only while stored data is converted (lib/db/convert.ts)
+ */
+export type OldFileRecord = FileRecord;
 
 /** Characters of a text file kept in its record, for cards and lists */
 export const PREVIEW_CHARS = 300;
@@ -231,7 +248,8 @@ export class AppDB extends Dexie {
   skills!: Table<Skill, string>;
   skillFiles!: Table<SkillFileRecord, string>;
   usage!: Table<UsageRecord, string>;
-  files!: Table<FileRecord, string>;
+  files!: Table<OldFileRecord, string>;
+  nodes!: Table<NodeRecord, string>;
   fileVersions!: Table<FileVersionText, string>;
   fileData!: Table<FileData, string>;
 
@@ -300,6 +318,9 @@ export class AppDB extends Dexie {
         const rows = await tx.table('fileTexts').toArray();
         if (rows.length) await tx.table('fileData').bulkPut(rows);
       });
+    // v15: files and folders as nodes of a tree (an entry: the folder's id and a name), folders kept even when empty.
+    // Files' records move from files after unlock, as they are encrypted (lib/db/convert.ts); contents stay by id
+    this.version(15).stores({ nodes: 'id' });
     this.version(8)
       .stores({ blobs: 'id, conversationId, createdAt' })
       .upgrade((tx) =>

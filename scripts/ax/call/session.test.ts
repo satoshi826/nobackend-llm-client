@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import '../../../src/features';
-import { atPath, ensureCatalog } from '../../../src/lib/db/catalog';
+import { atPath, ensureCatalog, folderPath } from '../../../src/lib/db/catalog';
 import { readText } from '../../../src/lib/db/files';
 import { conversations } from '../../../src/state/conversations';
 import { fetchFixture } from './fixtures';
@@ -51,7 +51,7 @@ describe('a session of calls in a scene', () => {
     expect(made.result?.content).toContain('This made the working folder /user/click-counter/');
     expect(made.tools?.added.map((t) => t.function.name)).toContain('preview_page');
     expect(made.tools?.changed.map((t) => t.function.name)).toContain('write_file');
-    expect(conversations.value.find((c) => c.id === 'c-none')?.workDir).toBe('click-counter/');
+    expect(folderPath(conversations.value.find((c) => c.id === 'c-none')?.workDirId)).toBe('click-counter/');
     expect(formatStep(2, steps[1], made)).toMatch(/^## Call 2: write_file\nResult:\nCreated "\/user\/click-counter\/index.html"[^]*\[app\] From the next request on, these tools are also sent:\n\{"name":"search_files"/);
   });
 

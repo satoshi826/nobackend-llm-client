@@ -31,6 +31,8 @@ const entries = () => `document.querySelectorAll('[data-entry]').length`;
 const MODELS = 600;
 const UNLOCK_FILES = 5000;
 const MOVE_FILES = 5000;
+/** Files of the larger scenarios (opening, unlocking, moving half of them) */
+const LARGE_FILES = 10_000;
 const PASSPHRASE = 'perf-passphrase';
 const modelRows = () => `document.querySelectorAll('[role="dialog"] li').length`;
 
@@ -147,53 +149,23 @@ export const SCENARIOS: Scenario[] = [
       return out;
     }
   },
+  moveScenario('move', MOVE_FILES, 5),
+  // A top folder of half the files: its rename rewrites every file's record when paths are stored whole
+  moveScenario('moveLarge', LARGE_FILES, 2),
   {
-    name: 'move',
-    label: `Moving a folder of ${MOVE_FILES / 5} files among ${MOVE_FILES}`,
+    name: 'filesStart',
+    label: `Opening the app at the Files tab (${LARGE_FILES} files)`,
     async run(probe, base, cpu) {
-      await prepare(probe, base, cpu, { conversations: 3, files: MOVE_FILES, folders: 5 });
+      await prepare(probe, base, cpu, { conversations: 150, files: LARGE_FILES, folders: 50 });
       const out: Record<string, Metrics> = {};
-      await probe.load(`${base}/#/files`, `${entries()} >= 5`);
-      // As renaming it in the Files tab moves it, until the list shows it under its new name
-      out.move = await probe.action(
-        () => probe.page.evaluate(() => (window as unknown as Tools).__perf.moveFolder('folder-1/', 'moved/')),
-        `[...document.querySelectorAll('[data-entry]')].some((e) => e.textContent.includes('moved'))`
-      );
-      out.heap = { heap: await probe.heap() };
-      return out;
-    }
-  },
-  {
-    name: 'unlock',
-    label: `Unlocking with a passphrase (${UNLOCK_FILES} encrypted files), then the Files tab`,
-    async run(probe, base, cpu) {
-      await probe.page.goto(`${base}/`);
-      await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
-      await probe.page.evaluate((spec) => (window as unknown as Tools).__perf.seed(spec), { conversations: 150, longMessages: 40, files: UNLOCK_FILES, folders: 50 });
-      // A passphrase set as a person sets it: the app then encrypts everything stored
-      await probe.page.goto('about:blank');
-      await probe.page.goto(`${base}/#/c/perf-long`);
-      await probe.page.waitForFunction(shown('perf-long-39'), undefined, { timeout: 60_000 });
-      await probe.page.evaluate(() => (window as unknown as Tools).__perf.settingsTab('connections'));
-      const security = probe.page.frameLocator('iframe[title="Key protection"]');
-      await security.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
-      await security.getByLabel('Passphrase (confirm)').fill(PASSPHRASE);
-      await security.getByRole('button', { name: 'Set passphrase' }).click();
-      await probe.page.getByRole('status').filter({ hasText: 'Encrypted your conversations' }).waitFor({ timeout: 120_000 });
-      await probe.page.goto('about:blank');
-      await probe.throttle(cpu);
-      const out: Record<string, Metrics> = {};
-      const unlock = probe.page.frameLocator('iframe[title="Unlock"]');
-      out.locked = await probe.load(`${base}/#/c/perf-long`, `!!document.querySelector('iframe[title="Unlock"]')`);
-      await unlock.getByLabel('Passphrase').fill(PASSPHRASE);
-      // Until the conversation that was open shows again
-      out.unlock = await probe.action(() => unlock.getByRole('button', { name: 'Unlock' }).click(), shown('perf-long-39'));
-      out.files = await probe.action(() => probe.page.evaluate(() => (location.hash = '#/files?type=text')), `${entries()} >= 60`);
+      out.open = await probe.load(`${base}/#/files?type=text`, `${entries()} >= 60`);
       out.heap = { heap: await probe.heap() };
       return out;
     }
   },
   ...[500, 2000, 10_000].flatMap((n) => [openScenario(n, false), openScenario(n, true)]),
+  unlockScenario('unlock', UNLOCK_FILES),
+  unlockScenario('unlockLarge', LARGE_FILES),
   searchScenario('search', true),
   searchScenario('searchPlain', false),
   {
@@ -424,6 +396,60 @@ function openScenario(n: number, passphrase: boolean): Scenario {
       );
       out.toShort = await probe.action(toShort, shown('perf-c0-a'));
       out.back = await probe.action(toLong, last, `!!document.querySelector('${long}')`);
+      return out;
+    }
+  };
+}
+
+/** Moving one of `folders` folders that share `files` files, as renaming it in the Files tab moves it */
+function moveScenario(name: string, files: number, folders: number): Scenario {
+  return {
+    name,
+    label: `Moving a folder of ${files / folders} files among ${files}`,
+    async run(probe, base, cpu) {
+      await prepare(probe, base, cpu, { conversations: 3, files, folders });
+      const out: Record<string, Metrics> = {};
+      await probe.load(`${base}/#/files`, `${entries()} >= ${folders}`);
+      // As renaming it in the Files tab moves it, until the list shows it under its new name
+      out.move = await probe.action(
+        () => probe.page.evaluate(() => (window as unknown as Tools).__perf.moveFolder('folder-1/', 'moved/')),
+        `[...document.querySelectorAll('[data-entry]')].some((e) => e.textContent.includes('moved'))`
+      );
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  };
+}
+
+/** Unlocking with a passphrase (`files` encrypted files), then the Files tab */
+function unlockScenario(name: string, files: number): Scenario {
+  return {
+    name,
+    label: `Unlocking with a passphrase (${files} encrypted files), then the Files tab`,
+    async run(probe, base, cpu) {
+      await probe.page.goto(`${base}/`);
+      await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
+      await probe.page.evaluate((spec) => (window as unknown as Tools).__perf.seed(spec), { conversations: 150, longMessages: 40, files, folders: 50 });
+      // A passphrase set as a person sets it: the app then encrypts everything stored
+      await probe.page.goto('about:blank');
+      await probe.page.goto(`${base}/#/c/perf-long`);
+      await probe.page.waitForFunction(shown('perf-long-39'), undefined, { timeout: 60_000 });
+      await probe.page.evaluate(() => (window as unknown as Tools).__perf.settingsTab('connections'));
+      const security = probe.page.frameLocator('iframe[title="Key protection"]');
+      await security.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
+      await security.getByLabel('Passphrase (confirm)').fill(PASSPHRASE);
+      await security.getByRole('button', { name: 'Set passphrase' }).click();
+      await probe.page.getByRole('status').filter({ hasText: 'Encrypted your conversations' }).waitFor({ timeout: 120_000 });
+      await probe.page.goto('about:blank');
+      await probe.throttle(cpu);
+      const out: Record<string, Metrics> = {};
+      const unlock = probe.page.frameLocator('iframe[title="Unlock"]');
+      out.locked = await probe.load(`${base}/#/c/perf-long`, `!!document.querySelector('iframe[title="Unlock"]')`);
+      await unlock.getByLabel('Passphrase').fill(PASSPHRASE);
+      // Until the conversation that was open shows again
+      out.unlock = await probe.action(() => unlock.getByRole('button', { name: 'Unlock' }).click(), shown('perf-long-39'));
+      out.files = await probe.action(() => probe.page.evaluate(() => (location.hash = '#/files?type=text')), `${entries()} >= 60`);
+      out.heap = { heap: await probe.heap() };
       return out;
     }
   };

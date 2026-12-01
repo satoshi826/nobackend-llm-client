@@ -321,10 +321,11 @@ const files: Flow = {
     await preview.getByText('2', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('main').getByText('localStorage.json').waitFor();
-    // Back in the chat, a script with a syntax error: the write tells where; the fix shows the changed line and no error
+    // Back in the chat, a script with a syntax error: the write tells where (WebKit tells no column); the fix shows the
+    // changed line and no error
     await page.getByRole('tab', { name: 'Chats' }).click();
     await send(page, 'スクリプトを書いて');
-    await page.getByText('Syntax error at /user/counter-page/score.js:3:10').waitFor();
+    await page.getByText(/Syntax error at \/user\/counter-page\/score\.js:3(:10)?: /).waitFor();
     await settled(page);
     await send(page, 'スクリプトを直して');
     const fixed = page.locator('[data-message-id]').last();
@@ -388,8 +389,9 @@ const files: Flow = {
 const missingFiles: Flow = {
   name: 'missing-files',
   label: 'a model tries a page with preview_page whose module imports a saved library that imports a file not saved beside it, and whose classic script has a syntax error → the result tells that file by its /user path and its importer\'s, and nothing for the module script that failed with it, and the syntax error as it is, with the page\'s /user path, which inline script and the line in it',
-  // The sandbox's CSP refuses the file's URL, and the browser says so; the page's syntax error is the browser's too
-  expected: ["vendor/three.core.js' violates", 'missing ) after argument list'],
+  // The sandbox's CSP refuses the file's URL, and the browser says so; the page's syntax error is the browser's too (in
+  // Chromium's words, and WebKit's)
+  expected: ["vendor/three.core.js' violates", 'vendor/three.core.js because it does not appear in the script-src directive', 'missing ) after argument list', "Expected ')' to end an argument list"],
   async run({ page, url }) {
     await page.goto(url);
     await addVenice(page);
@@ -398,11 +400,13 @@ const missingFiles: Flow = {
     const result = page.locator('[data-message-id]').last();
     await result.getByText('Console and errors (2):').waitFor();
     await settled(page);
+    // The error's words are the browser's
     const lines = [
-      '[exception] Uncaught SyntaxError: missing ) after argument list (/user/missing-library/index.html, inline script 2, line 2)',
+      /\[exception\] (Uncaught )?SyntaxError: .+? \(\/user\/missing-library\/index\.html, inline script 2, line 2\)/,
       '[resource] Did not load: /user/missing-library/vendor/three.core.js, imported by /user/missing-library/vendor/three.module.js (no such file in the site: save it at that path, e.g. with fetch_file from the folder of the address /user/missing-library/vendor/three.module.js came from)'
     ];
-    for (const line of lines) if (!(await result.textContent())?.includes(line)) throw new Error(`The page did not log ${line}: ${await result.textContent()}`);
+    const text = (await result.textContent()) ?? '';
+    for (const line of lines) if (typeof line === 'string' ? !text.includes(line) : !line.test(text)) throw new Error(`The page did not log ${line}: ${text}`);
   }
 };
 
@@ -1235,21 +1239,25 @@ const update: Flow = {
 };
 
 /**
- * Installable (what Chrome asks of a web app: manifest, icons, Service Worker), and starts offline after one visit:
- * the Service Worker serves the app, the key vault and every script, stylesheet and font
+ * Installable (what Chrome asks of a web app: manifest, icons, Service Worker; asked in Chromium), and starts offline
+ * after one visit: the Service Worker serves the app, the key vault and every script, stylesheet and font
  */
 const offline: Flow = {
   name: 'offline',
   label: 'installable → offline after one visit, a reload starts the app with its conversations',
+  // What WebKit logs of a request made while offline (Chromium's net::ERR_INTERNET_DISCONNECTED is expected everywhere)
+  expected: ['WebKit encountered an internal error'],
   async run({ page, url }) {
     const message = 'A conversation to read offline';
     await conversation(page, url, message);
     await swReady(page);
-    const cdp = await page.context().newCDPSession(page);
-    const { installabilityErrors } = await cdp.send('Page.getInstallabilityErrors');
-    if (installabilityErrors.length) throw new Error(`Not installable: ${installabilityErrors.map((e) => e.errorId).join(', ')}`);
-    const { errors } = await cdp.send('Page.getAppManifest');
-    if (errors.length) throw new Error(`Manifest: ${errors.map((e) => e.message).join('; ')}`);
+    if (page.context().browser()?.browserType().name() === 'chromium') {
+      const cdp = await page.context().newCDPSession(page);
+      const { installabilityErrors } = await cdp.send('Page.getInstallabilityErrors');
+      if (installabilityErrors.length) throw new Error(`Not installable: ${installabilityErrors.map((e) => e.errorId).join(', ')}`);
+      const { errors } = await cdp.send('Page.getAppManifest');
+      if (errors.length) throw new Error(`Manifest: ${errors.map((e) => e.message).join('; ')}`);
+    }
     await page.context().setOffline(true);
     await page.reload();
     // Within the default timeout: sooner than the app gives up on a vault that does not answer

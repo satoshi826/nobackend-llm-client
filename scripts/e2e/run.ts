@@ -8,6 +8,7 @@
 //   npm run e2e -- --flows chat,lock  some of them
 //   npm run e2e -- --workers 1        one at a time (by default as many at once as the CPU has cores, up to 4)
 //   npm run e2e -- --headed           in a visible browser
+//   npm run e2e -- --browser webkit   in WebKit or Firefox (chromium by default)
 //
 // Flows run side by side, each worker in a browser of its own (in one shared browser the pages wait on each other's
 // drawing, and the run is hardly faster), and a flow that deploys on a server and a copy of the build of its own. Each line is printed as its flow
@@ -16,11 +17,11 @@
 // failing one), the screenshots a flow takes at its steps (in a folder named after it, at the width it runs at and at
 // a phone's), and the accessibility report (a11y-report.json) go to .claude/artifacts/branches/<branch>/screens/e2e/.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { cpSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
-import { chromium, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
+import { chromium, firefox, webkit, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Page, type Request } from 'playwright';
 import { check, describe, failing, report, type Finding } from './a11y.ts';
 import { checkFocus } from './focus.ts';
 import { FLOWS, type Flow } from './flows.ts';
@@ -46,7 +47,40 @@ function args() {
   };
   const workers = Number(value('--workers') ?? Math.min(4, availableParallelism()));
   if (!Number.isInteger(workers) || workers < 1) throw new Error('--workers takes a whole number from 1');
-  return { flows: value('--flows')?.split(',') ?? FLOWS.map((f) => f.name), workers, headed: a.includes('--headed') };
+  const engines = { chromium, firefox, webkit };
+  const browser = value('--browser') ?? 'chromium';
+  if (!Object.hasOwn(engines, browser)) throw new Error('--browser takes chromium, firefox or webkit');
+  return { flows: value('--flows')?.split(',') ?? FLOWS.map((f) => f.name), workers, headed: a.includes('--headed'), browser: engines[browser as keyof typeof engines] };
+}
+
+const o = args();
+
+/** Screenshots being taken of a page, and when the last one ended (markScreenshots) */
+const shooting = new WeakMap<Page, { taking: number; ended: number }>();
+/**
+ * What WebKit logs that is no problem of the app's: its own line for each style the CSP refuses, which the violation
+ * listener tells too (with the directive and the element); a style attribute refused in markup parsed off the page
+ * (DOMParser, as DOMPurify parses: it styles nothing, and other browsers do not report it), told on the document; and
+ * the <style> Playwright puts in every frame for a screenshot, while one of its page is taken and a moment after
+ */
+const webkitNoise = (m: ConsoleMessage) => {
+  if (/^Refused to apply a stylesheet because its hash|^CSP violation: style-src-attr blocked inline on #document /.test(m.text())) return true;
+  const s = shooting.get(m.page()!);
+  return !!s && m.text().startsWith('CSP violation: style-src-elem blocked inline ') && (s.taking > 0 || Date.now() - s.ended < 1000);
+};
+function markScreenshots(page: Page) {
+  const s = { taking: 0, ended: 0 };
+  shooting.set(page, s);
+  const screenshot = page.screenshot.bind(page);
+  page.screenshot = async (options) => {
+    s.taking++;
+    try {
+      return await screenshot(options);
+    } finally {
+      s.taking--;
+      s.ended = Date.now();
+    }
+  };
 }
 
 async function up(url: string) {
@@ -152,26 +186,32 @@ async function watch(context: BrowserContext, problems: Set<string>, allowed: Se
   context.on('request', (r) => leaves(r.url(), by(r)));
   context.on('page', (p) => p.on('websocket', (w) => leaves(w.url(), p.url())));
   context.on('console', (m) => {
-    if (m.type() === 'error' && ![...EXPECTED, ...expected].some((x) => m.text().includes(x))) problems.add(`console error${m.location().url ? ` in ${m.location().url}` : ''}: ${m.text()}`);
+    if (m.type() === 'error' && !(o.browser === webkit && webkitNoise(m)) && ![...EXPECTED, ...expected].some((x) => m.text().includes(x))) problems.add(`console error${m.location().url ? ` in ${m.location().url}` : ''}: ${m.text()}`);
   });
   context.on('weberror', (e) => {
     if (!expected.some((x) => e.error().message.includes(x))) problems.add(`uncaught: ${e.error().message}`);
   });
   await context.addInitScript(() =>
-    document.addEventListener('securitypolicyviolation', (e) => console.error(`CSP violation: ${e.effectiveDirective} blocked ${e.blockedURI || 'inline'} in ${location.href.split(/[?#]/)[0]}`))
+    document.addEventListener('securitypolicyviolation', (e) =>
+      console.error(`CSP violation: ${e.effectiveDirective} blocked ${e.blockedURI || 'inline'} on ${(e.target as Node).nodeName} in ${location.href.split(/[?#]/)[0]}`)
+    )
   );
 }
 
-/** A fresh, watched browser context. English, so the flows can find things by their labels */
-async function newContext(browser: Browser, problems: Set<string>, allowed: Set<string>, expected: string[], reach: { origins: string[]; fetchPage: string }) {
-  const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1280, height: 860 }, acceptDownloads: true });
+/** The options of every context. English, so the flows can find things by their labels */
+const CONTEXT = { locale: 'en-US', viewport: { width: 1280, height: 860 }, acceptDownloads: true };
+
+/** A fresh, watched browser context, from fresh() */
+async function newContext(fresh: () => Promise<BrowserContext>, problems: Set<string>, allowed: Set<string>, expected: string[], reach: { origins: string[]; fetchPage: string }) {
+  const context = await fresh();
+  // A browser launched with its context opens a page: the flows open their own
+  for (const p of context.pages()) await p.close();
   context.setDefaultTimeout(10_000);
   await watch(context, problems, allowed, expected, reach);
   return context;
 }
 
 async function main() {
-  const o = args();
   const flows = FLOWS.filter((f) => o.flows.includes(f.name));
   const children: ChildProcess[] = [];
   const stop = () => children.forEach((c) => c.kill());
@@ -205,7 +245,7 @@ async function main() {
     const screens = screensDir();
     const failed: string[] = [];
     const findings: Finding[] = [];
-    const runFlow = async (browser: Browser, flow: Flow) => {
+    const runFlow = async (fresh: (o: BrowserContextOptions) => Promise<BrowserContext>, flow: Flow) => {
       const t0 = Date.now();
       const { url, deploy } = await site(flow);
       const tmp = join(TMP, 'flows', flow.name);
@@ -216,10 +256,13 @@ async function main() {
       const problems = new Set<string>();
       const contexts: BrowserContext[] = [];
       const open = async () => {
-        contexts.push(await newContext(browser, problems, allowed, flow.expected ?? [], { origins: flow.reach ?? [], fetchPage: `${url}fetch/` }));
+        // In WebKit, Playwright routes no request of a page a Service Worker controls: none for a flow that serves sites
+        const options = o.browser === webkit && flow.reach ? { serviceWorkers: 'block' as const } : {};
+        contexts.push(await newContext(() => fresh(options), problems, allowed, flow.expected ?? [], { origins: flow.reach ?? [], fetchPage: `${url}fetch/` }));
         return contexts.at(-1)!;
       };
       const page = await (await open()).newPage();
+      if (o.browser === webkit) markScreenshots(page);
       const a11y = async (screen: string) => {
         const found = await check(page, screen);
         findings.push(...found);
@@ -271,9 +314,13 @@ async function main() {
     const queue = [...flows];
     await Promise.all(
       Array.from({ length: Math.min(o.workers, flows.length) }, async () => {
-        const browser = await chromium.launch({ headless: !o.headed });
-        for (let flow = queue.shift(); flow; flow = queue.shift()) await runFlow(browser, flow);
-        await browser.close();
+        // A browser for the worker's flows; in WebKit, whose fresh contexts are private browsing (its IndexedDB stores no
+        // Blob), one with a profile on disk for each context
+        const browser = o.browser === webkit ? null : await o.browser.launch({ headless: !o.headed });
+        const fresh = (options: BrowserContextOptions) =>
+          browser ? browser.newContext({ ...CONTEXT, ...options }) : webkit.launchPersistentContext(mkdtempSync(join(TMP, 'profile-')), { ...CONTEXT, ...options, headless: !o.headed });
+        for (let flow = queue.shift(); flow; flow = queue.shift()) await runFlow(fresh, flow);
+        await browser?.close();
       })
     );
     for (const line of report(findings, join(screens, 'a11y-report.json'), flows.length === FLOWS.length)) console.error(line);

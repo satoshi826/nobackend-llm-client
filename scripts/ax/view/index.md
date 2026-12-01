@@ -11,4 +11,5 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 | [images](images.md) | 3257 | 314 | 28 | 3599 |
 | [images-text-only](images-text-only.md) | 3155 | 314 | 28 | 3497 |
 | [made-image](made-image.md) | 2305 | 309 | 243 | 2857 |
+| [changed-outside](changed-outside.md) | 2846 | 323 | 216 | 3385 |
 | [all-tools](all-tools.md) | 3084 | 323 | 3 | 3410 |

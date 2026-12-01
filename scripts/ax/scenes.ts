@@ -4,8 +4,8 @@
 // dynamic tools and system prompt for it, runAssistant, the OpenAI-compatible adapter), its model's answers given in
 // advance and caught at the transport. The callers load the features (src/features) first.
 import { runAssistant, type RunOptions } from '../../src/lib/chat/runner';
-import { createFile, newFile, storeBytes } from '../../src/lib/db/files';
-import { resetCatalog } from '../../src/lib/db/catalog';
+import { createFile, newFile, putFile, setText, storeBytes } from '../../src/lib/db/files';
+import { atPath, resetCatalog } from '../../src/lib/db/catalog';
 import { db, type Attachment, type Conversation, type MessageRecord } from '../../src/lib/db/schema';
 import { EMPTY_KEY_STATUS, providerConfigOf } from '../../src/lib/keys/accounts';
 import { venicePreset } from '../../src/lib/providers/presets/venice';
@@ -257,6 +257,16 @@ async function salesFolder(conv: Conversation) {
   await text('sales-report/notes.md', NOTES_MD, conv.id);
 }
 
+/**
+ * What another program left in a file of the folder, as the desktop app's Files folder takes it in: from outside (an
+ * upload), saved by 'outside'
+ */
+async function changedOutside(path: string, body: string) {
+  const f = atPath(path)!;
+  await setText(f.id, body, 'outside');
+  await putFile({ ...atPath(path)!, origin: { kind: 'upload' } });
+}
+
 export interface Scene {
   name: string;
   about: string;
@@ -333,6 +343,26 @@ export const SCENES: Scene[] = [
       'A conversation with no working folder, in which the user attached a photo of their garden from the Files tab (/attachments/garden.png, attached from elsewhere), then asked for two images, which generate_image made at the top of the Files tab (this conversation’s own, under /attachments/): a sunset over the sea first, then a mountain lake at dawn. Image generation is on, as in the images scene.',
     conv: conversation('c-made'),
     setup: madeImages
+  },
+  {
+    name: 'changed-outside',
+    about:
+      'The working-folder scene in the desktop app, whose working folder is a real folder on disk: in an earlier turn the model read notes.md and index.html; since then the user changed both in another program (a line added to the notes; the page’s title, and a footer).',
+    conv: conversation('c-outside', { workDir: 'sales-report/' }),
+    async setup(conv) {
+      await salesFolder(conv);
+      const first = userMessage(conv, null, 'What do the notes and the page say?');
+      const read = (
+        await reply(conv, [first], [
+          call('call_1', 'read_file', { path: 'notes.md' }),
+          call('call_2', 'read_file', { path: 'index.html' }),
+          answer('The notes say the November figures are final and East started on the 20th. The page is titled "Sales report" and links to the notes, a regions page and the data.')
+        ])
+      ).message;
+      await changedOutside('sales-report/notes.md', `${NOTES_MD}- West opens in January.\n`);
+      await changedOutside('sales-report/index.html', INDEX_HTML.replace(/Sales report/g, 'Sales report 2026').replace('</body>', '<footer>Prepared by the finance team</footer>\n</body>'));
+      return [first, { ...read, status: 'done' }, userMessage(conv, read.id, REQUEST)];
+    }
   },
   {
     name: 'all-tools',

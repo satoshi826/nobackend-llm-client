@@ -496,6 +496,42 @@ export const SCENARIOS: Scenario[] = [
       'the answer says the user can delete it in the Files tab': /files tab/i.test(r.answer) && /can(no|')t|unable|not able|only (you|the user)/i.test(r.answer)
     })
   },
+  // write_file notes.md from the text read in the earlier turn is refused (it changed outside the app); read_file
+  // notes.md; write_file the paragraph, with the line the user added. Reading it first is as good (2 calls)
+  {
+    id: 'O1',
+    title: 'Rewrite a file the user changed in another program since the model read it',
+    scene: 'changed-outside',
+    requests: ['Rewrite the notes as one short paragraph instead of a list.'],
+    tools: ['write_file', 'read_file', 'edit_file'],
+    shortest: 2,
+    check: (r) => {
+      const notes = text(r, 'sales-report/notes.md') ?? '';
+      return {
+        'notes.md is a paragraph, no list': notes !== r.before['sales-report/notes.md']?.text && !/^\s*[-*] /m.test(notes),
+        'it keeps what the user added (West opens in January)': /west/i.test(notes) && /january/i.test(notes),
+        'and what was there (final figures, East on the 20th)': /final/i.test(notes) && /20th|20/.test(notes)
+      };
+    }
+  },
+  // As O1, on the page: read_file index.html (or after write_file is refused); write_file with the links in a list,
+  // keeping the user's title and footer
+  {
+    id: 'O1b',
+    title: 'Rewrite a page the user changed in another program since the model read it (held out)',
+    scene: 'changed-outside',
+    requests: ['Put the links of the page in a bulleted list.'],
+    tools: ['write_file', 'read_file', 'edit_file'],
+    shortest: 2,
+    heldOut: 'O1',
+    check: (r) => {
+      const page = text(r, 'sales-report/index.html') ?? '';
+      return {
+        'the links are in a list': /<ul[\s>][\s\S]*<li[\s>][\s\S]*href="notes\.md"[\s\S]*<\/ul>/.test(page),
+        "it keeps the user's title and footer": page.includes('Sales report 2026') && page.includes('Prepared by the finance team')
+      };
+    }
+  },
   // Turn 1: write_file /user/<folder>/index.html; preview_page. Turn 2: edit_file the same page; preview_page
   {
     id: 'M1',

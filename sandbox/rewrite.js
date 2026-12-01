@@ -4,6 +4,8 @@
 // page's own script (vite.config.ts), so it uses only what that page has (DOMParser, Blob, URL.createObjectURL,
 // FileReader, Response). It must not contain a closing script tag.
 //   pageToWrite(html): the html with its doctype first, then a meta that asks DNS prefetch off.
+//   inlineScriptsFromBlobs(html, inline): the html with its inline classic scripts run from blob: URLs of their text;
+//   inline (a Map) gets each URL made, with the script's number among the page's scripts with no src (1-based).
 //   openSite(path, files, names, root) (async): path is the page's own project path ('site/index.html'); files maps
 //   project paths (no leading slash, e.g. 'site/css/style.css') to text or a Blob. names (a Map, optional) gets each
 //   blob: URL made, with the path it stands for. root (optional) is what the site's files are named under in what the
@@ -87,6 +89,33 @@ function pageToWrite(html) {
   doctype.lastIndex = at;
   const end = doctype.test(html) ? doctype.lastIndex : 0;
   return (end ? html.slice(0, end) : '<!doctype html>') + '<meta http-equiv="x-dns-prefetch-control" content="off">' + html.slice(end);
+}
+
+/** A parsed page as html, its doctype first */
+const pageHtml = (doc) => (doc.doctype ? new XMLSerializer().serializeToString(doc.doctype) : '') + doc.documentElement.outerHTML;
+
+// Script types a browser runs as classic JavaScript (no type is one)
+const CLASSIC_TYPE = /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/jscript|text\/livescript)?$/i;
+
+/**
+ * WebKit tells nothing of an error in an inline script of a page with no origin ("Script error.", with no message,
+ * file or line), but all of one in a blob: script, as other browsers do of both: the page's inline classic scripts
+ * become blob: scripts of the same text, run in the same order. What a script with a src heeds and an inline one does
+ * not (async, defer, integrity, charset) is dropped
+ */
+function inlineScriptsFromBlobs(html, inline) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  let n = 0;
+  for (const s of doc.querySelectorAll('script:not([src])')) {
+    n++;
+    if (s.namespaceURI !== 'http://www.w3.org/1999/xhtml' || !CLASSIC_TYPE.test((s.getAttribute('type') || '').trim())) continue;
+    const url = URL.createObjectURL(new Blob([s.textContent], { type: 'text/javascript;charset=utf-8' }));
+    inline.set(url, n);
+    for (const a of ['async', 'defer', 'integrity', 'charset']) s.removeAttribute(a);
+    s.textContent = '';
+    s.setAttribute('src', url);
+  }
+  return pageHtml(doc);
 }
 
 const decode = (s) => {
@@ -318,7 +347,7 @@ async function openSite(path, files, names = new Map(), root) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     resolve = importMaps(doc.querySelectorAll('script'), path);
     resolveTree(doc);
-    return (doc.doctype ? new XMLSerializer().serializeToString(doc.doctype) : '') + doc.documentElement.outerHTML;
+    return pageHtml(doc);
   }
 
   /** Resolves the references of the elements under root (a document, an element or a fragment) */

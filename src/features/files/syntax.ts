@@ -1,13 +1,15 @@
 // Checking what a model writes for syntax errors, so it hears of a broken script or JSON file in the result of the
 // write rather than when the page fails later. JSON is parsed here; JavaScript (a .js / .mjs file, the inline
-// scripts of an HTML page) is parsed in the sandbox, as a <script> whose first statement throws, so none of it runs
-// (the app's CSP compiles no code, and the browser reports a script's syntax error with its line and column).
+// scripts of an HTML page) is parsed in the sandbox, as a script whose first statement throws, so none of it runs
+// (the app's CSP compiles no code, and the browser reports a script's syntax error with its line, and its column
+// but in WebKit).
 import { runJavaScript } from '../../lib/sandbox/client';
 import { extOf } from '../../lib/paths';
 
 export interface SyntaxProblem {
   /** 1-based, in the file; absent when the place is not known (JSON nested too deep for the scanner) */
   line?: number;
+  /** Absent also when the browser does not tell it (WebKit) */
   col?: number;
   message: string;
   /** In an inline script of an HTML page */
@@ -22,8 +24,8 @@ export interface Script {
   col: number;
 }
 
-/** What parsing a script found: null when it parsed, else the error and where it is in the script (1-based) */
-export type Parsed = { message: string; line: number; col: number } | null;
+/** What parsing a script found: null when it parsed, else the error and where it is in the script (1-based; no column in WebKit) */
+export type Parsed = { message: string; line: number; col?: number } | null;
 
 /** Parses scripts in the sandbox, in order (the inline scripts of a page share its globals, as on the page) */
 export type ParseScripts = (scripts: Script[]) => Promise<Parsed[]>;
@@ -131,7 +133,7 @@ export function inlineScripts(html: string): Script[] {
 }
 
 /** A position in a script as a position in its file */
-const inFile = (s: Script, p: NonNullable<Parsed>) => (p.line === 1 ? { line: s.line, col: s.col + p.col - 1 } : { line: s.line + p.line - 1, col: p.col });
+const inFile = (s: Script, p: NonNullable<Parsed>) => (p.line === 1 ? { line: s.line, col: p.col && s.col + p.col - 1 } : { line: s.line + p.line - 1, col: p.col });
 
 /**
  * The first syntax error in a file a model wrote, for the kinds checked (.json, .js, .mjs, .cjs, and the inline
@@ -168,10 +170,11 @@ function first(scripts: Script[], parsed: Parsed[]): SyntaxProblem | undefined {
 }
 
 /**
- * The sandbox side of parseInSandbox: each script goes in as a <script> whose first line throws, so it is parsed
- * whole and nothing of it runs. A module's first line also imports a bare name that nothing maps: a module whose
- * import cannot be resolved fails before any of its imports is fetched, so none is asked for (which the sandbox's
- * CSP would block, and log). A syntax error reaches the window's error event with its line and column; the throw of
+ * The sandbox side of parseInSandbox: each script goes in as a <script> from a blob: URL whose first line throws, so
+ * it is parsed whole and nothing of it runs. A module's first line also imports a bare name that nothing maps: a
+ * module whose import cannot be resolved fails before any of its imports is fetched, so none is asked for (which the
+ * sandbox's CSP would block, and log). A syntax error reaches the window's error event with its line and column (the
+ * column 0 in WebKit, which would tell nothing at all of an inline script's, in a page with no origin); the throw of
  * a script that parsed, or that failed import, means it parsed
  */
 const PARSE_CODE = `const scripts = JSON.parse(files.scripts);
@@ -179,12 +182,12 @@ const out = [];
 for (const s of scripts) {
   out.push(await new Promise((resolve) => {
     const el = document.createElement('script');
-    const done = (v) => { removeEventListener('error', onError, true); clearTimeout(timer); el.remove(); resolve(v); };
+    const done = (v) => { removeEventListener('error', onError, true); clearTimeout(timer); el.remove(); URL.revokeObjectURL(el.src); resolve(v); };
     const onError = (e) => {
       if (e.target !== window) return;
       e.preventDefault();
       const err = e.error;
-      done(err && err.name === 'SyntaxError' ? { message: String(err.message).replace(/^Failed to execute '[^']*' on '[^']*': /, ''), line: Math.max(1, e.lineno - 1), col: e.lineno > 1 ? e.colno : 1 } : null);
+      done(err && err.name === 'SyntaxError' ? { message: String(err.message), line: Math.max(1, e.lineno - 1), col: e.lineno > 1 ? e.colno || undefined : 1 } : null);
     };
     addEventListener('error', onError, true);
     el.addEventListener('error', () => done(null));
@@ -192,7 +195,8 @@ for (const s of scripts) {
     if (s.module) el.type = 'module';
     // A "use strict" directive stays first, so the script is parsed as strict as it is
     const strict = !s.module && /^(?:\\s+|\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/)*(['"])use strict\\1/.test(s.code);
-    el.textContent = (strict ? '"use strict";' : s.module ? 'import "parse-only";' : '') + 'throw "parsed";\\n' + s.code.replace(/^#![^\\n]*/, '');
+    const code = (strict ? '"use strict";' : s.module ? 'import "parse-only";' : '') + 'throw "parsed";\\n' + s.code.replace(/^#![^\\n]*/, '');
+    el.src = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
     document.head.append(el);
   }));
 }
@@ -214,5 +218,5 @@ export const parseInSandbox: ParseScripts = async (scripts) => {
 function cleanParsed(v: unknown): Parsed {
   if (!v || typeof v !== 'object') return null;
   const p = v as Record<string, unknown>;
-  return typeof p.message === 'string' && Number.isInteger(p.line) && Number.isInteger(p.col) ? { message: p.message.slice(0, 300), line: p.line as number, col: p.col as number } : null;
+  return typeof p.message === 'string' && Number.isInteger(p.line) ? { message: p.message.slice(0, 300), line: p.line as number, col: Number.isInteger(p.col) ? (p.col as number) : undefined } : null;
 }

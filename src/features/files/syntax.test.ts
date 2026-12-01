@@ -44,4 +44,9 @@ describe('syntax check on write', () => {
     expect(await syntaxProblem('data.json', '[1,]', fake)).toMatchObject({ line: 1, col: 4 });
     expect(await syntaxProblem('notes.md', 'oops', fake)).toBeUndefined();
   });
+  it('gives no column when the browser tells none (WebKit)', async () => {
+    const lineOnly: ParseScripts = async (scripts) => scripts.map((s): Parsed => (s.code.includes('oops') ? { message: 'Unexpected', line: s.code.indexOf('oops') ? 2 : 1 } : null));
+    expect(await syntaxProblem('index.html', '<p>\n<script>oops</script>', lineOnly)).toEqual({ line: 2, col: undefined, message: 'Unexpected', inline: true });
+    expect(await syntaxProblem('a.js', 'let a;\noops', lineOnly)).toEqual({ line: 2, col: undefined, message: 'Unexpected' });
+  });
 });

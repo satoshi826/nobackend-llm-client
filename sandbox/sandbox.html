@@ -334,17 +334,17 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
 
         // What the shown page logs, what goes wrong in it, and what the sandbox blocks, back to the app. Called between
         // document.open() (which drops every listener of the window and the document) and the page's own scripts.
+        // inline: the blob: URLs its inline classic scripts run from, with their numbers (inlineScriptsFromBlobs).
         // Returns notLoaded(ref), which tells of a file the page asked for and did not get
-        function watchPage(names, site) {
+        function watchPage(names, site, inline) {
           // An error the page did not catch, and where: its file and line, or for an inline script of the page, which
-          // one among its scripts with no src (known while it runs as the page is written) and the line in it. Chrome
-          // puts "Failed to execute 'write' on 'Document': " before the error of a script that runs as the page is
-          // written: the sandbox's doing, not the page's
+          // one among its scripts with no src (an inline module's is not known) and the line in it. Chrome puts "Failed
+          // to execute 'write' on 'Document': " before the error of a script that runs as the page is written: the
+          // sandbox's doing, not the page's
           const exception = (e) => {
             const message = (e.message || 'Error').replace("Failed to execute 'write' on 'Document': ", '');
-            if (!e.filename) return message;
-            if (e.filename !== location.href) return message + ' (' + e.filename + ', line ' + e.lineno + ')';
-            const n = [...document.querySelectorAll('script:not([src])')].indexOf(document.currentScript) + 1;
+            const n = inline.get(e.filename);
+            if (!n && e.filename !== location.href) return e.filename ? message + ' (' + e.filename + ', line ' + e.lineno + ')' : message;
             return message + ' (' + (site ? site.name + ', ' : '') + 'inline script' + (n ? ' ' + n : '') + ', line ' + e.lineno + ')';
           };
           const pending = [];
@@ -506,15 +506,17 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
           const site = d.files && typeof d.files === 'object' && typeof d.path === 'string' ? await openSite(d.path, d.files, names, typeof d.root === 'string' ? d.root : undefined) : null;
           // With no site, a reference resolves against this page's own address: named as the reference
           const base = location.href.replace(/[^/]*$/, '');
-          named = site ? site.named : (text) => text.split(base).join('');
-          const html = site ? site.page(page) : page;
+          const inline = new Map();
+          const html = inlineScriptsFromBlobs(site ? site.page(page) : page, inline);
+          const siteNamed = site ? site.named : (text) => text.split(base).join('');
+          named = (text) => siteNamed(text.replace(/blob:null\/[\w-]+/g, (url) => (inline.has(url) ? 'inline script ' + inline.get(url) : url)));
           const kept = d.storage && typeof d.storage === 'object' ? d.storage : null;
           installStorage(makeStorage(kept, kept && keepStorage), makeStorage());
           const api = Array.isArray(d.api) ? d.api.filter((n) => typeof n === 'string') : [];
           if (api.length) installApi(api);
           if (d.keepDrawings) keepDrawings();
           document.open();
-          const notLoaded = watchPage(names, site);
+          const notLoaded = watchPage(names, site, inline);
           site?.serve(window, notLoaded);
           if (api.includes('fetch')) watchImages();
           document.write(html);

@@ -133,7 +133,7 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean) {
   async function syntaxNote(path: string, text: string): Promise<string> {
     const p = await deps.syntax(path, text);
     if (!p) return '';
-    const at = `${path}${p.line ? `:${p.line}:${p.col}` : ''}`;
+    const at = `${path}${p.line ? `:${p.line}${p.col ? `:${p.col}` : ''}` : ''}`;
     return `\nSyntax error${p.inline ? ' in an inline script' : ''} at ${at}: ${p.message}. The file is saved as written: fix it, unless append_file adds the rest.`;
   }
 

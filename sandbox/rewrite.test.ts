@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { Blob as NodeBlob } from 'node:buffer';
 import { beforeEach, describe, expect, it } from 'vitest';
-// The file as the build puts it into the sandbox page's script: a plain script that declares pageToWrite and openSite
+// The file as the build puts it into the sandbox page's script: a plain script that declares pageToWrite,
+// inlineScriptsFromBlobs and openSite
 import source from './rewrite.js?raw';
 
 type Files = Record<string, string | Blob>;
@@ -13,8 +14,9 @@ interface Site {
   named(text: string): string;
   name: string;
 }
-const { pageToWrite, openSite } = new Function(`${source}\nreturn { pageToWrite, openSite };`)() as {
+const { pageToWrite, inlineScriptsFromBlobs, openSite } = new Function(`${source}\nreturn { pageToWrite, inlineScriptsFromBlobs, openSite };`)() as {
   pageToWrite: (html: string) => string;
+  inlineScriptsFromBlobs: (html: string, inline: Map<string, number>) => string;
   openSite: (path: string, files: Files, names?: Map<string, string>, root?: string) => Promise<Site>;
 };
 const rewritePage = async (html: string, path: string, files: Files) => (await openSite(path, files)).page(html);
@@ -646,5 +648,32 @@ describe('pageToWrite', () => {
 
   it('stops at a comment that does not end, as a browser would read the rest as the comment', () => {
     expect(pageToWrite('<!-- open <!doctype html>')).toBe('<!doctype html>' + NO_PREFETCH + '<!-- open <!doctype html>');
+  });
+});
+
+describe('inlineScriptsFromBlobs', () => {
+  it('runs the inline classic scripts from blob: URLs of their text, numbered among the scripts with no src', async () => {
+    const inline = new Map<string, number>();
+    const html = inlineScriptsFromBlobs(
+      pageToWrite(
+        '<script type="importmap">{}</script><script id="a" async>a()\n</script><script src="x.js"></script><script type="module">m()</script><script type="application/json">{}</script><script id="b" type="text/javascript" defer>b()</script>'
+      ),
+      inline
+    );
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const [a, b] = ['#a', '#b'].map((id) => doc.querySelector(id)!);
+    expect([...inline.values()]).toEqual([2, 5]);
+    expect([...inline.keys()]).toEqual([a.getAttribute('src'), b.getAttribute('src')]);
+    expect(await textOf(a.getAttribute('src')!)).toBe('a()\n');
+    expect(await textOf(b.getAttribute('src')!)).toBe('b()');
+    // An inline script ignores async and defer: so the one it becomes does too
+    expect([a.textContent, a.hasAttribute('async'), b.hasAttribute('defer')]).toEqual(['', false, false]);
+    expect([...doc.querySelectorAll('script:not([src])')].map((s) => s.textContent)).toEqual(['{}', 'm()', '{}']);
+    expect(doc.querySelector('script[src="x.js"]')).not.toBeNull();
+  });
+
+  it('keeps the doctype first, with what it asks for', () => {
+    const html = inlineScriptsFromBlobs(pageToWrite('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><p>a<script>x()</script>'), new Map());
+    expect(html).toMatch(/^<!DOCTYPE html PUBLIC "-\/\/W3C\/\/DTD HTML 4.01 Transitional\/\/EN"><html><head><meta http-equiv="x-dns-prefetch-control" content="off">/);
   });
 });

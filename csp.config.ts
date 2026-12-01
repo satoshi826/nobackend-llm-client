@@ -6,9 +6,15 @@
 // Provider destinations come from src/lib/providers/endpoints.ts (including VITE_CUSTOM_PROVIDERS at build time).
 import { appDirectOrigins, keyedProviderOrigins, type Env } from './src/lib/providers/endpoints';
 
+/** An address's origin, also for the desktop app's own scheme (app://vault.nbl.localhost/), whose URL.origin is 'null' in Node */
+const originOf = (url: string) => {
+  const u = new URL(url);
+  return `${u.protocol}//${u.host}`;
+};
+
 function origin(url: string | undefined, fallback: string): string {
   try {
-    return url ? new URL(url).origin : fallback;
+    return url ? originOf(url) : fallback;
   } catch {
     return fallback;
   }
@@ -170,8 +176,8 @@ export function appHeadersFile(env: Env, base = '/'): string {
  */
 export function separateOrigins(env: Env): { vaultOrigin?: string; fetchOrigin?: string } {
   return {
-    vaultOrigin: env.VITE_VAULT_URL ? new URL(env.VITE_VAULT_URL).origin : undefined,
-    fetchOrigin: env.VITE_FETCH_URL ? new URL(env.VITE_FETCH_URL).origin : undefined
+    vaultOrigin: env.VITE_VAULT_URL ? originOf(env.VITE_VAULT_URL) : undefined,
+    fetchOrigin: env.VITE_FETCH_URL ? originOf(env.VITE_FETCH_URL) : undefined
   };
 }
 

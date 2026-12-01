@@ -130,6 +130,12 @@ export function formatBytes(n: number): string {
   return `${formatNumber(n / 1024 ** 3, one)} GB`;
 }
 
+/** A model's context length in tokens, short: 8K, 128K, 1M, 1.5M ('' when unknown) */
+export function formatContextLength(n?: number): string {
+  if (!n) return '';
+  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M` : `${Math.round(n / 1000)}K`;
+}
+
 export function formatDate(ts: number | Date, opts: Intl.DateTimeFormatOptions = { dateStyle: 'medium' }): string {
   return formatter('d', opts, (loc) => new Intl.DateTimeFormat(loc, opts)).format(ts);
 }

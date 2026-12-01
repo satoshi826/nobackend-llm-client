@@ -286,7 +286,7 @@ body {
 .switch:checked::before { translate: 1rem 0; }
 .switch:not(:disabled):active::before { width: calc(1.25rem + 2px); }
 
-/* Slider (Slider in ui.tsx): a thin track filled up to the value (--fill) and a knob that grows on hover / drag */
+/* Slider (Slider in components/ui/fields.tsx): a thin track filled up to the value (--fill) and a knob that grows on hover / drag */
 .slider {
   appearance: none;
   display: block;
@@ -331,7 +331,7 @@ body {
 .switch:checked:not(:disabled):active::before { translate: calc(1rem - 6px) 0; }
 .switch:disabled { cursor: not-allowed; }
 
-/* Accordion body (components/ui.tsx Collapse) */
+/* Accordion body (components/ui/disclosure.tsx Collapse) */
 .collapse-grid {
   display: grid;
   grid-template-rows: 0fr;

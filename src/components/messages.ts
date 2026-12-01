@@ -16,7 +16,7 @@ export const t = defineMessages(
     'app.startFailedTitle': '起動できませんでした',
     'app.startFailedText': '再読み込みすると直ることがあります。直らないときは、診断情報をコピーして報告してください。',
 
-    // shared building blocks (ui.tsx, settings-ui.tsx, ConfirmDialog)
+    // shared building blocks (ui/, settings-ui.tsx, ConfirmDialog)
     'ui.close': '閉じる',
     'filePicker.filter': 'ファイル名で絞り込む',
     'filePicker.noMatch': '見つかりません',

@@ -1,0 +1,147 @@
+// Tabs (Segmented, SideTabs) and the highlight that slides to the selected item, which other lists use too
+import type { RefObject } from 'preact';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { cx } from './cx';
+import { Icon, type IconName } from './icons';
+
+/**
+ * A tab of a tab list: the list is one stop for Tab (on the selected tab), and the arrow keys along it choose the
+ * previous or next tab and keep focus on it
+ */
+function tabKeys<T extends string>(list: RefObject<HTMLElement | null>, tabs: { id: T }[], id: T, value: T, onChange: (id: T) => void, prev: string, next: string) {
+  return {
+    tabIndex: id === value ? 0 : -1,
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key !== prev && e.key !== next) return;
+      e.preventDefault();
+      const i = tabs.findIndex((x) => x.id === value);
+      onChange(tabs[(i + (e.key === next ? 1 : tabs.length - 1)) % tabs.length].id);
+      requestAnimationFrame(() => list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
+    }
+  };
+}
+
+/**
+ * Segmented control (a few mutually exclusive choices: sidebar tabs, layouts, ranges): a sunken track whose
+ * selected segment slides to the chosen item. Arrow keys move the choice. `stretch` makes the items share the width.
+ * An item with `iconOnly` shows just its icon; its label is the accessible name and the tooltip.
+ */
+export function Segmented<T extends string>({
+  items,
+  value,
+  onChange,
+  label,
+  size = 'md',
+  stretch,
+  class: className
+}: {
+  items: { id: NoInfer<T>; label: string; icon?: IconName; iconOnly?: boolean }[];
+  value: T;
+  onChange(id: NoInfer<T>): void;
+  label: string;
+  size?: 'sm' | 'md';
+  stretch?: boolean;
+  class?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const box = useSelectedBox(ref, '[aria-selected="true"]');
+  return (
+    <div ref={ref} role="tablist" aria-label={label} class={cx('relative rounded-xl border border-line bg-sunken p-0.5', stretch ? 'flex' : 'inline-flex', className)}>
+      {box && (
+        <span
+          aria-hidden="true"
+          class="absolute top-0 left-0 rounded-[9px] border border-line bg-glass-strong shadow-sm transition-[translate,width] duration-300 ease-[cubic-bezier(.2,.8,.2,1)]"
+          style={{ width: `${box.w}px`, height: `${box.h}px`, translate: `${box.x}px ${box.y}px` }}
+        />
+      )}
+      {items.map((x) => (
+        <button
+          key={x.id}
+          type="button"
+          role="tab"
+          aria-selected={value === x.id}
+          aria-label={x.iconOnly ? x.label : undefined}
+          onClick={() => onChange(x.id)}
+          {...tabKeys(ref, items, x.id, value, onChange, 'ArrowLeft', 'ArrowRight')}
+          class={cx(
+            'relative z-10 flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px]',
+            size === 'sm' ? 'min-w-6 px-2 py-1 text-xs' : 'px-2.5 py-1.5 text-sm',
+            stretch && 'flex-1',
+            value === x.id ? 'text-ink-strong' : 'text-muted hover:text-ink'
+          )}
+        >
+          {x.icon && <Icon name={x.icon} class={size === 'sm' ? 'size-3.5' : 'size-4'} />}
+          {!x.iconOnly && x.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+type Box = { x: number; y: number; w: number; h: number };
+
+/** The box of the item matching `selector` inside `list`, kept as prev when unchanged (so it renders no more) */
+function boxIn(list: HTMLElement | null, selector: string, prev: Box | null): Box | null {
+  const el = list?.querySelector<HTMLElement>(selector);
+  const next = el ? { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight } : null;
+  return prev === next || (prev && next && prev.x === next.x && prev.y === next.y && prev.w === next.w && prev.h === next.h) ? prev : next;
+}
+
+/**
+ * Where the item matching `selector` sits inside `ref` (a positioned element), measured after every render and
+ * when `ref` changes size (the window or the sidebar resized, with no render): for a highlight that slides to the
+ * selected item. null while nothing matches
+ */
+export function useSelectedBox(ref: RefObject<HTMLElement | null>, selector: string): Box | null {
+  const [box, setBox] = useState<Box | null>(null);
+  // oxlint-disable-next-line react/exhaustive-deps -- measured after every render on purpose; an unchanged box keeps the state, so it renders no more
+  useLayoutEffect(() => setBox((prev) => boxIn(ref.current, selector, prev)));
+  useEffect(() => {
+    const list = ref.current;
+    if (!list) return;
+    const observer = new ResizeObserver(() => setBox((prev) => boxIn(list, selector, prev)));
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [ref, selector]);
+  return box;
+}
+
+/**
+ * The background that slides to the selected row of a column (settings tabs, conversations, file views). Put it
+ * first inside the column, which must be `relative isolate`; `box` comes from useSelectedBox on that column.
+ */
+export function RowHighlight({ box, class: className }: { box: Box | null; class?: string }) {
+  if (!box) return null;
+  return (
+    <span
+      aria-hidden="true"
+      class={cx('absolute top-0 -z-10 rounded-[10px] border border-line bg-glass-strong transition-[translate,height] duration-300 ease-[cubic-bezier(.2,.8,.2,1)]', className)}
+      style={{ height: `${box.h}px`, translate: `0 ${box.y}px` }}
+    />
+  );
+}
+
+/** Tabs in a column (settings on wide screens): the selected tab's background slides to it */
+export function SideTabs<T extends string>({ tabs, value, onChange, label, class: className }: { tabs: { id: T; label: string; icon?: IconName }[]; value: T; onChange(id: T): void; label?: string; class?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const bar = useSelectedBox(ref, '[aria-selected="true"]');
+  return (
+    <div ref={ref} role="tablist" aria-orientation="vertical" aria-label={label} class={cx('relative isolate flex flex-col gap-0.5', className)}>
+      <RowHighlight box={bar} class="inset-x-0" />
+      {tabs.map((x) => (
+        <button
+          key={x.id}
+          type="button"
+          role="tab"
+          aria-selected={value === x.id}
+          onClick={() => onChange(x.id)}
+          {...tabKeys(ref, tabs, x.id, value, onChange, 'ArrowUp', 'ArrowDown')}
+          class={cx('flex items-center gap-2 rounded-[10px] px-3 py-2 text-left text-sm', value === x.id ? 'text-ink-strong' : 'text-muted hover:text-ink')}
+        >
+          {x.icon && <Icon name={x.icon} class="size-4 shrink-0" />}
+          {x.label}
+        </button>
+      ))}
+    </div>
+  );
+}

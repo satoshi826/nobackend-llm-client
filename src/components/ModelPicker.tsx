@@ -12,9 +12,9 @@ import type { ModelInfo, ProviderConfig } from '../lib/providers/types';
 import { arrangeModels, FILTER_ORDER, matchesFilter, type ModelFilter, type ModelSort } from '../lib/model-list';
 import { PRESETS } from '../lib/providers/registry';
 import { accountById } from '../lib/keys/accounts';
-import { Badge, Button, Chevron, Collapse, EmptyState, Icon, Modal, MoreMark, ScrollArea, SearchField, Select, Spinner, cx, formatCtx, useBatches } from './ui';
+import { Badge, Button, Chevron, Collapse, EmptyState, Icon, Modal, MoreMark, ScrollArea, SearchField, Select, Spinner, cx, useBatches } from './ui';
 import { t } from './messages';
-import { formatDate, formatDateTime, formatUsd } from '../lib/i18n';
+import { formatContextLength, formatDate, formatDateTime, formatUsd } from '../lib/i18n';
 import { ErrorNotice } from './ErrorNotice';
 
 /** A list price per million tokens ('—' when the model has none) */
@@ -93,7 +93,7 @@ ${t('picker.priceListed', { date: m.pricing.listedAt })}` : t('picker.priceTitle
           )}
           <div class="mt-1 flex flex-wrap items-center gap-1">
             <PrivacyBadge m={m} />
-            {m.contextLength ? <Badge>{formatCtx(m.contextLength)}</Badge> : null}
+            {m.contextLength ? <Badge>{formatContextLength(m.contextLength)}</Badge> : null}
             {m.capabilities.reasoning && (
               <Badge tone="sky">
                 <Icon name="brain" class="size-3" />

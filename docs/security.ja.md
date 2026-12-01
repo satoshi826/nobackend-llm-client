@@ -96,7 +96,7 @@ API キーを読む・保存する・表示する・送るのは、キー金庫�
 
 - **Trusted Types**（`require-trusted-types-for 'script'`）: 対応するブラウザでは、文字列を HTML やスクリプトのアドレスにできるのは名前付きの 3 つのポリシーだけです。DOMPurify のものと、決まった URL を 1 つだけ通す 2 つ（`src/main.tsx` の Service Worker、`src/features/files/extract.ts` の PDF 用 Worker）です。
 - **Markdown**（`src/lib/markdown/render.ts`）: モデルの回答に含まれる生の HTML は文字として表示します。リンクは `http(s)`・`mailto`・`#` だけを残し、`noopener noreferrer` で新しいタブに開きます。アドレス指定の画像は読み込まず、リンクとして表示します。DOMPurify が限られたタグと属性だけを残して DOM ノードを返すので、HTML の文字列をページに読み込むことはありません。
-- **アプリの外から来たほかのリンク**（回答の出典、検索結果、ファイルの取得元のアドレス。`src/components/ui.tsx` の `WebLink`）: `http(s)` のアドレスだけをリンクにし、`noopener noreferrer` で新しいタブに開きます。それ以外は文字として表示します。
+- **アプリの外から来たほかのリンク**（回答の出典、検索結果、ファイルの取得元のアドレス。`src/components/ui/web-link.tsx` の `WebLink`）: `http(s)` のアドレスだけをリンクにし、`noopener noreferrer` で新しいタブに開きます。それ以外は文字として表示します。
 
 *防ぐもの*: そもそものスクリプトの注入。`https://attacker/?data=…` の画像を読み込ませる回答（読み込まれません）。ホストが注入するスクリプト（Cloudflare Web Analytics、Rocket Loader など。CSP が止め、README でもオフにするよう書いています）。
 

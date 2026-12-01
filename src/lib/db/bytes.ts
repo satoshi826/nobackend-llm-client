@@ -10,6 +10,17 @@ export async function storedBytes(data: Blob, key: DataKey | null): Promise<Blob
   return key ? sealChunks(key, data) : data;
 }
 
+/**
+ * The same stored bytes, copied into memory. A record put back into the database carries this, never the Blobs read
+ * from it: WebKit loses the bytes of a Blob read from IndexedDB and put back into it
+ */
+export async function bytesInMemory(data: StoredBytes): Promise<StoredBytes> {
+  const copy = async (b: Blob) => new Blob([await b.arrayBuffer()], { type: b.type });
+  if (data instanceof Blob) return copy(data);
+  if ('chunks' in data) return { iv: data.iv, chunks: await Promise.all(data.chunks.map(copy)) };
+  return { iv: data.iv, data: await copy(data.data) };
+}
+
 /** Stored bytes back as a Blob of type `mime` */
 export async function openStored(data: StoredBytes, mime: string, key: DataKey | null): Promise<Blob> {
   if (data instanceof Blob) return data.type === mime ? data : data.slice(0, data.size, mime);

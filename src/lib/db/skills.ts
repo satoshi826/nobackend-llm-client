@@ -4,7 +4,7 @@
 import { db, type Skill, type SkillFileRecord } from './schema';
 import { currentDataKey, seal, unseal } from './sealed';
 import type { DataKey } from '../crypto/data';
-import { isStoredAs, openStored, storedBytes } from './bytes';
+import { bytesInMemory, isStoredAs, openStored, storedBytes } from './bytes';
 import type { DataTable } from './data-tables';
 import { cleanSkillPath, MAX_SKILL_FILE_BYTES, skillFilesProblem, type SkillFile } from '../skills/files';
 import { baseName, pathKey } from '../paths';
@@ -50,23 +50,28 @@ export async function putSkill(s: Skill, files?: SkillFileWrite[]): Promise<void
   }
   const had = new Map((await Promise.all((await db().skillFiles.where('skillId').equals(s.id).toArray()).map((r) => unseal(r)))).map((r) => [r.id, r]));
   const next: SkillFileRecord[] = [];
+  // Only new and moved files are written: a file kept where it was stays as stored
+  const changed: SkillFileRecord[] = [];
   for (const f of files) {
     const path = cleanSkillPath(f.path);
     if ('id' in f) {
       const old = had.get(f.id);
-      if (old) next.push({ ...old, path });
-    } else next.push({ id: crypto.randomUUID(), skillId: s.id, path, mime: f.mime, bytes: f.data.size, data: await storedBytes(f.data, key) });
+      if (!old) continue;
+      if (old.path === path) next.push(old);
+      else changed.push({ ...old, path, data: await bytesInMemory(old.data) });
+    } else changed.push({ id: crypto.randomUUID(), skillId: s.id, path, mime: f.mime, bytes: f.data.size, data: await storedBytes(f.data, key) });
   }
+  next.push(...changed);
   const problem = skillFilesProblem(next);
   if (problem) throw new TranslatedError(() => skillFilesProblem(next)!);
   // Encrypt first: a transaction ends as soon as it waits on anything but the database
-  const rows = await Promise.all(next.map((r) => seal('skillFiles', r)));
+  const rows = await Promise.all(changed.map((r) => seal('skillFiles', r)));
   const keep = new Set(next.map((r) => r.id));
   const gone = [...had.keys()].filter((id) => !keep.has(id));
   await db().transaction('rw', db().skills, db().skillFiles, async () => {
     await db().skills.put(rec);
     if (gone.length) await db().skillFiles.bulkDelete(gone);
-    await db().skillFiles.bulkPut(rows);
+    if (rows.length) await db().skillFiles.bulkPut(rows);
   });
 }
 

@@ -7,6 +7,7 @@ import type { ChatMessage, Part } from '../providers/types';
 import { getLang, LANG_ENGLISH_NAMES } from '../i18n';
 import { estimateTokens, inputBudget } from './context';
 import { afterCompaction, notesBlock, notesToSend, requestMessage } from './request';
+import { measure, pruneThreshold, pruneUntil } from './prune';
 import { completeText, type ExtractOptions } from './extract';
 import { t as tc } from './messages';
 
@@ -121,7 +122,7 @@ export interface RequestEstimate {
   messages: number;
   /** What features add to messages when sending (attached files, skills, notes for images) */
   attachments: number;
-  /** Tool calls and their results */
+  /** Tool calls and their results (old results left out, as they are sent: prune.ts) */
   tools: number;
   /** Messages sent besides the system prompt */
   count: number;
@@ -130,7 +131,7 @@ export interface RequestEstimate {
 
 const textTokens = (parts: Part[]) => parts.reduce((n, p) => n + (p.type === 'text' ? estimateTokens(p.text) : 0), 0);
 
-type MessageEstimate = { messages: number; attachments: number; tools: number } | null;
+type MessageEstimate = { role: MessageRecord['role']; messages: number; attachments: number; tools: number; saving: number } | null;
 /**
  * Per stored message (records are replaced, never changed in place, so the object is the key): while a reply
  * streams, only the reply is counted again, not the whole conversation on every update
@@ -144,26 +145,30 @@ function estimateMessage(m: MessageRecord): MessageEstimate {
   if (sent) {
     const text = textTokens(sent.parts);
     const own = Math.min(text, textTokens(m.parts));
-    let tools = 0;
-    for (const p of sent.parts) if (p.type === 'tool') tools += estimateTokens(p.argsText) + estimateTokens(typeof p.modelOutput === 'string' ? p.modelOutput : JSON.stringify(p.modelOutput ?? ''));
-    e = { messages: own + 4, attachments: text - own, tools }; // + 4: the role etc. (as messageTokens)
+    // Sent without reasoning: what is not text is its tool calls
+    const { tokens, saving } = measure(sent);
+    e = { role: sent.role, messages: own + 4, attachments: text - own, tools: tokens - 4 - text, saving }; // + 4: the role etc. (as messageTokens)
   }
   perMessage.set(m, e);
   return e;
 }
 
-export function estimateRequest(path: MessageRecord[], instructions: string): RequestEstimate {
+/** budget: the input's token budget (context.ts inputBudget), past a share of which old tool results are left out */
+export function estimateRequest(path: MessageRecord[], instructions: string, budget: number | null): RequestEstimate {
   const e = { instructions: estimateTokens(instructions), notes: 0, summary: 0, messages: 0, attachments: 0, tools: 0, count: 0, total: 0 };
   const { summary, rest } = afterCompaction(path);
   if (summary !== null) e.summary = estimateTokens(summary);
-  for (const m of rest) {
-    const x = estimateMessage(m);
-    if (!x) continue;
+  const sent = rest.flatMap((m) => estimateMessage(m) ?? []);
+  const until = pruneUntil(
+    sent.map((x) => ({ role: x.role, tokens: x.messages + x.attachments + x.tools, saving: x.saving })),
+    pruneThreshold(budget)
+  );
+  sent.forEach((x, i) => {
     e.count++;
     e.messages += x.messages;
     e.attachments += x.attachments;
-    e.tools += x.tools;
-  }
+    e.tools += x.tools - (i < until ? x.saving : 0);
+  });
   for (const notes of notesToSend(rest).values()) e.notes += estimateTokens(notesBlock(notes));
   e.total = e.instructions + e.notes + e.summary + e.messages + e.attachments + e.tools;
   return e;

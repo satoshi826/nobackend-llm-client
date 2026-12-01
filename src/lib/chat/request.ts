@@ -1,8 +1,9 @@
-// Builds the messages to send (history, compaction, the notes sent with user messages, fitting the budget, tool calls
-// within the same turn)
+// Builds the messages to send (history, compaction, old tool results left out, the notes sent with user messages,
+// fitting the budget, tool calls within the same turn)
 import type { ChatMessage, MediaPart, Part } from '../providers/types';
 import type { MessageRecord } from '../db/schema';
-import { fitToContext } from './context';
+import { droppedToFit, messageTokens } from './context';
+import { measure, pruned, pruneThreshold, pruneUntil } from './prune';
 
 /**
  * A feature's change to what is sent for one stored message (e.g. images become a short note,
@@ -95,7 +96,10 @@ export interface BuildOptions {
   resendReasoning?: boolean;
   providerId?: string;
   model?: string;
-  /** The input's token budget (context.ts inputBudget): the oldest messages are dropped to fit it. None: no limit */
+  /**
+   * The input's token budget (context.ts inputBudget): old tool results are left out past a share of it (prune.ts), and
+   * the oldest messages are dropped to fit it. None: no limit known (results are still left out past prune.ts's most)
+   */
   budget?: number | null;
 }
 
@@ -104,8 +108,9 @@ export interface BuildOptions {
  * - reasoning is sent back only when resendReasoning is on: reasoning parts with a provider's signature, and
  *   vendorState (reasoning_content etc.) when the message is from the same model
  * - the steps of an answer stay apart (step-start), for providers that take them one by one
- * - if there are compaction nodes, the range summarized by the last one is replaced by the summary
- *   (the summary is appended to the system prompt, since some APIs dislike multiple system messages)
+ * - in this order: the range summarized by the last compaction node is replaced by the summary (appended to the system
+ *   prompt, since some APIs dislike multiple system messages); of what follows it, old tool results are left out past
+ *   a threshold (prune.ts); then the oldest messages are dropped while it does not fit the budget
  * - a user message goes with its notes that changed since the ones sent before it (all of them, for the first)
  */
 export function buildRequestMessages(history: MessageRecord[], systemPrompt: string, opts: BuildOptions = {}): { messages: ChatMessage[]; dropped: number } {
@@ -116,11 +121,17 @@ export function buildRequestMessages(history: MessageRecord[], systemPrompt: str
     sys = sys ? `${sys}\n\n${summaryBlock}` : summaryBlock;
   }
   const system: ChatMessage[] = sys ? [{ id: 'system', role: 'system', parts: [{ type: 'text', text: sys }] }] : [];
-  const sent = rest.flatMap((m) => {
+  const built = rest.flatMap((m) => {
     const c = requestMessage(m, opts, history);
     return c ? [{ m, c }] : [];
   });
-  const { dropped } = fitToContext([...system, ...sent.map((x) => x.c)], opts.budget ?? null);
+  const measured = built.map(({ c }) => ({ role: c.role, ...measure(c) }));
+  const until = pruneUntil(measured, pruneThreshold(opts.budget ?? null));
+  const sent = built.map((x, i) => (i < until ? { ...x, c: pruned(x.c) } : x));
+  const dropped = droppedToFit(
+    [...system.map((m) => ({ role: m.role, tokens: messageTokens(m) })), ...measured.map((x, i) => ({ role: x.role, tokens: x.tokens - (i < until ? x.saving : 0) }))],
+    opts.budget ?? null
+  );
   const kept = sent.slice(dropped);
   const notes = notesToSend(kept.map((x) => x.m));
   return {

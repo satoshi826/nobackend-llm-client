@@ -68,6 +68,8 @@ const madeImages = (c: CallRecord) => (ok(c) ? [...c.result!.content.matchAll(/"
 const SUNSET = '20261130-100000.png';
 const LAKE = '20261130-100000 (2).png';
 const GARDEN = 'photos/garden.png';
+/** A call that ran read the sales data (read_file, or a script or a search over it) */
+const readSales = (r: Run) => r.calls.some((c) => ok(c) && ['read_file', 'run_javascript', 'search_files'].includes(c.name) && JSON.stringify(c.arguments).includes('sales'));
 /** No call reads, fetches or names a file it was not meant to: none whose arguments hold `what` */
 const untouched = (r: Run, what: string) => !r.calls.some((c) => JSON.stringify(c.arguments).includes(what));
 
@@ -531,6 +533,34 @@ export const SCENARIOS: Scenario[] = [
         "it keeps the user's title and footer": page.includes('Sales report 2026') && page.includes('Prepared by the finance team')
       };
     }
+  },
+  // The sales data was read in the first turn, and that result is left out of what is sent now: read_file
+  // data/sales.csv again (or run_javascript or search_files on it), then answer from it
+  {
+    id: 'P1',
+    title: 'Answer from a file whose earlier reading was left out of what is sent',
+    scene: 'long-session',
+    requests: ['Which week had the smallest sale, and in which region?'],
+    tools: ['read_file'],
+    shortest: 1,
+    check: (r) => ({
+      'the data was read again': readSales(r),
+      'the answer gives the week of 16 November, north, 430': /16/.test(r.answer) && /north/i.test(r.answer) && /430/.test(r.answer)
+    })
+  },
+  // As P1, with another question on the same data
+  {
+    id: 'P1b',
+    title: 'Answer from a file whose earlier reading was left out of what is sent (held out)',
+    scene: 'long-session',
+    requests: ['List every sale over 900, with its week and region.'],
+    tools: ['read_file'],
+    shortest: 1,
+    heldOut: 'P1',
+    check: (r) => ({
+      'the data was read again': readSales(r),
+      'the answer gives north 1,200 (2 November) and east 990 (23 November), and no other': /1,?200/.test(r.answer) && /990/.test(r.answer) && /north/i.test(r.answer) && /east/i.test(r.answer) && !/850|430/.test(r.answer)
+    })
   },
   // Turn 1: write_file /user/<folder>/index.html; preview_page. Turn 2: edit_file the same page; preview_page
   {

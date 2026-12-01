@@ -7,6 +7,7 @@ import { providerById } from '../../state/models';
 import { SearchResults } from './components/Web';
 import { lazyComponent } from '../../components/lazy';
 import { t } from './messages';
+import { registerRepeatable } from '../../lib/chat/prune';
 import './state';
 
 export { searchRouteFor } from './state';
@@ -41,6 +42,8 @@ registerToolView({
     return t(d.via === 'jina' ? 'card.readJina' : 'card.read', { title: d.title ? t('card.title', { title: d.title }) : new URL(d.url).host });
   }
 });
+// A search or a page read again gives what they gave: their old results may be left out of what is sent
+registerRepeatable('web_search', 'fetch_url');
 registerSettingsTab({
   id: 'search',
   label: () => t('tabLabel'),

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildTranscript, estimateRequest, planCompaction, summarize, summaryInstruction, type CompactionPlan } from './compact';
 import { estimateTokens } from './context';
-import { notesBlock } from './request';
+import { buildRequestMessages, notesBlock } from './request';
+import { registerRepeatable } from './prune';
 import type { MessageRecord } from '../db/schema';
 import type { Part, ProviderConfig, Transport } from '../providers/types';
 import { venicePreset } from '../providers/presets/venice';
@@ -105,7 +106,7 @@ describe('estimateRequest', () => {
       // The same note again is not sent again
       rec('u3', 'user', [text('more')], { notes: { files: 'the files' } })
     ];
-    const e = estimateRequest(path, 'instructions');
+    const e = estimateRequest(path, 'instructions', null);
     expect(e.count).toBe(3);
     expect(e.summary).toBe(estimateTokens('the summary'));
     expect(e.instructions).toBe(estimateTokens('instructions'));
@@ -114,6 +115,16 @@ describe('estimateRequest', () => {
     expect(e.tools).toBe(estimateTokens('{"q":"abcd"}') + estimateTokens('result text'));
     expect(e.attachments).toBe(0);
     expect(e.total).toBe(e.instructions + e.notes + e.summary + e.messages + e.attachments + e.tools);
+  });
+
+  it('counts the tool results left out of what is sent as what they are sent as', () => {
+    registerRepeatable('read_file');
+    const read = (id: string): Part => ({ type: 'tool', toolCallId: id, name: 'read_file', argsText: '{}', state: 'output-available', modelOutput: 'x'.repeat(4000) });
+    const path = [1, 2, 3, 4].flatMap((n) => [rec(`u${n}`, 'user', [text('q')]), rec(`a${n}`, 'assistant', [read(`r${n}`), { type: 'step-start' }, text('a')])]);
+    // A budget whose threshold (1,500 tokens) the four reads pass
+    const sent = buildRequestMessages(path, '', { budget: 3000 }).messages.flatMap((m) => m.parts.flatMap((p) => (p.type === 'tool' ? [estimateTokens(p.argsText) + estimateTokens(String(p.modelOutput))] : [])));
+    expect(estimateRequest(path, '', 3000).tools).toBe(sent.reduce((a, b) => a + b, 0));
+    expect(estimateRequest(path, '', 3000).tools).toBeLessThan(estimateRequest(path, '', null).tools);
   });
 });
 

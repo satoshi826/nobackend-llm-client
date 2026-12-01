@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { estimateTokens, fitToContext, inputBudget, messageTokens } from './context';
+import { droppedToFit, estimateTokens, inputBudget, messageTokens } from './context';
 import type { ChatMessage, Part } from '../providers/types';
 
 const m = (id: string, role: ChatMessage['role'], parts: Part[]): ChatMessage => ({ id, role, parts });
@@ -27,17 +27,15 @@ describe('messageTokens', () => {
   });
 });
 
-describe('fitToContext', () => {
+describe('droppedToFit', () => {
+  const sized = (msgs: ChatMessage[]) => msgs.map((x) => ({ role: x.role, tokens: messageTokens(x) }));
   it('drops assistant and tool turns that would lead the history, so it starts with a user message', () => {
     const long = 'x'.repeat(400);
     const msgs = [m('s', 'system', [text('sys')]), m('u1', 'user', [text(long)]), m('a1', 'assistant', [text(long)]), m('a2', 'assistant', [text('tool turn')]), m('u2', 'user', [text('last')])];
-    const r = fitToContext(msgs, 120);
-    expect(r.messages.map((x) => x.id)).toEqual(['s', 'u2']);
-    expect(r.dropped).toBe(3);
+    expect(droppedToFit(sized(msgs), 120)).toBe(3);
   });
 
   it('keeps the last message even when it alone is over the budget', () => {
-    const r = fitToContext([m('u1', 'user', [text('a')]), m('u2', 'user', [text('y'.repeat(4000))])], 10);
-    expect(r.messages.map((x) => x.id)).toEqual(['u2']);
+    expect(droppedToFit(sized([m('u1', 'user', [text('a')]), m('u2', 'user', [text('y'.repeat(4000))])]), 10)).toBe(1);
   });
 });

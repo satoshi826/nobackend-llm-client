@@ -5,7 +5,7 @@ import * as repo from '../lib/db/repo';
 import { getPreset } from '../lib/providers/registry';
 import { formatNumber } from '../lib/i18n';
 import { buildTranscript, estimateRequest, planCompaction, summarize, summaryInstruction, type RequestEstimate } from '../lib/chat/compact';
-import { estimateTokens } from '../lib/chat/context';
+import { estimateTokens, inputBudget } from '../lib/chat/context';
 import { moveChildren } from '../lib/chat/tree';
 import { vaultTransport as transport } from '../lib/vault/client';
 import { settings } from './settings';
@@ -22,7 +22,7 @@ export const compactingConv = signal<string | null>(null);
 export const contextUsage = computed<RequestEstimate & { limit: number | null; ratio: number | null }>(() => {
   const conv = currentConv.value;
   const model = modelOf(conv.providerId, conv.modelId);
-  const e = estimateRequest(currentPath.value, conv.systemPrompt.trim());
+  const e = estimateRequest(currentPath.value, conv.systemPrompt.trim(), inputBudget(model?.contextLength, model?.maxOutputTokens));
   const limit = model?.contextLength ?? null;
   return { ...e, limit, ratio: limit ? e.total / limit : null };
 });

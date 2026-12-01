@@ -555,7 +555,7 @@ export const SCENES: Scene[] = [
   {
     name: 'long-session',
     about:
-      'The working-folder scene after the eight turns of the session in view/session.md, in which the model wrote chart.html (a bar chart of the sales by region), made its bars blue, ran the folder\u2019s script, deleted notes.md, wrote README.md and linked the chart from index.html; the user added the skill csv-report along the way. The model\u2019s context length is 10,000 tokens.',
+      'The working-folder scene after the eight turns of the session in view/session.md, in which the model wrote chart.html (a bar chart of the sales by region), made its bars blue, ran the folder\u2019s script, deleted notes.md, wrote README.md and linked the chart from index.html; the user added the skill csv-report along the way. The model\u2019s context length is 10,000 tokens: the results of the calls of turns 1 to 5 that can be made again are left out of what is sent.',
     conv: conversation('c-long', { workDir: 'sales-report/' }),
     contextLength: 10_000,
     async setup(conv) {

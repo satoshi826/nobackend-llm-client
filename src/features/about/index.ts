@@ -6,12 +6,16 @@ import { registerToolProvider } from '../../state/tool-registry';
 import { ABOUT_APP, makeAboutAppTool } from './tool';
 import { LIST_MODELS, makeListModelsTool, type ListModelsInput } from './models';
 import { t } from './messages';
+import { registerRepeatable } from '../../lib/chat/prune';
 
 registerToolProvider({
   id: 'about',
   label: () => t('label'),
   tools: ({ model }) => (settings.value.appInfoTools ? [makeAboutAppTool(model), makeListModelsTool()] : [])
 });
+
+// Their old results may be left out of what is sent: called again, they give them again
+registerRepeatable(ABOUT_APP, LIST_MODELS);
 
 registerToolView({
   names: [ABOUT_APP],

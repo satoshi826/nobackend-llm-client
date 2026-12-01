@@ -145,7 +145,7 @@ describe('repo + export', () => {
   });
 });
 
-import { estimateTokens, fitToContext, inputBudget } from './context';
+import { droppedToFit, estimateTokens, inputBudget, messageTokens } from './context';
 describe('context length management', () => {
   const msg = (role: 'system' | 'user' | 'assistant', text: string, id = Math.random().toString()) => ({ id, role, parts: [{ type: 'text' as const, text }] });
   it('estimates about 1 token per Japanese char and about 1 token per 4 ASCII chars', () => {
@@ -153,17 +153,14 @@ describe('context length management', () => {
     expect(estimateTokens('abcdefgh')).toBe(2);
   });
   it('drops nothing when within the limit', () => {
-    const r = fitToContext([msg('user', 'こんにちは')], 1000);
-    expect(r.dropped).toBe(0);
+    expect(droppedToFit([{ role: 'user', tokens: messageTokens(msg('user', 'こんにちは')) }], 1000)).toBe(0);
   });
   it('drops the oldest first, keeps system and the last message, and starts with a user message', () => {
     const long = 'あ'.repeat(400);
     const all = [msg('system', 'S'), msg('user', long, 'u1'), msg('assistant', long, 'a1'), msg('user', long, 'u2'), msg('assistant', long, 'a2'), msg('user', 'Q', 'u3')];
-    const r = fitToContext(all, 900);
-    expect(r.messages[0].role).toBe('system');
-    expect(r.messages[1].role).toBe('user');
-    expect(r.messages[r.messages.length - 1].id).toBe('u3');
-    expect(r.dropped).toBeGreaterThan(0);
+    const dropped = droppedToFit(all.map((x) => ({ role: x.role, tokens: messageTokens(x) })), 900);
+    // u1 and a1 go; the rest starts with u2 and ends with u3
+    expect(dropped).toBe(2);
   });
   it('drops nothing when the context length is unknown', () => {
     expect(inputBudget(undefined)).toBeNull();

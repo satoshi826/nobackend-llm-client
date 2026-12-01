@@ -12,7 +12,7 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 | [images-text-only](images-text-only.md) | 3144 | 106 | 238 | 3488 |
 | [made-image](made-image.md) | 2294 | 106 | 454 | 2854 |
 | [changed-outside](changed-outside.md) | 2835 | 106 | 430 | 3371 |
-| [long-session](long-session.md) | 2936 | 106 | 4227 | 7269 |
+| [long-session](long-session.md) | 2936 | 106 | 3296 | 6338 |
 | [all-tools](all-tools.md) | 3073 | 106 | 216 | 3395 |
 
 Over many turns: [session](session.md), a long editing conversation, each request and how much of it starts as the one before it did (what a prompt cache can serve).

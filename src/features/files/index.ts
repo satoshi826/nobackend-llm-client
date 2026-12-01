@@ -8,13 +8,14 @@ import { AttachButton, AttachmentChips } from './components/Composer';
 import { FilesPanel } from './components/FilesPanel';
 import { FileToolDetail, UserAttachments } from './components/Message';
 import { pendingAttachments, selectFilesTab, takeAttachments, uploadFiles } from './state';
-import { APPEND_FILE, DELETE_FILE, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, MOVE_FILE, WRITE_FILE } from './tools';
+import { APPEND_FILE, DELETE_FILE, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, LIST_FILES, MOVE_FILE, PREVIEW_PAGE, READ_FILE, SEARCH_FILES, WRITE_FILE } from './tools';
 import { PlannedFileChange, PlannedScriptRun } from './components/PlannedChange';
 import { skillOfPath } from '../../lib/model-path';
 import { RUN_JAVASCRIPT, type ScriptDetails } from './script';
 import { ScriptRun } from './components/ScriptRun';
 import { t } from './messages';
 import { registerMessageMedia, registerMessageTransform } from '../../lib/chat/request';
+import { registerRepeatable } from '../../lib/chat/prune';
 import { attachmentsMedia, attachmentsTransform } from './transform';
 import './media';
 
@@ -80,3 +81,6 @@ registerUserMessageExtra(UserAttachments);
 registerSettingsTab({ id: 'files', label: () => t('files'), icon: 'files', Component: lazyComponent(() => import('./components/Settings').then((m) => m.FilesSettings)) });
 registerMessageTransform(attachmentsTransform);
 registerMessageMedia(attachmentsMedia);
+// What these give, the same call gets again: their old results may be left out of what is sent (not those of the tools
+// that change files, nor fetch_file's, which tells where it saved a file and would save another copy if called again)
+registerRepeatable(READ_FILE, LIST_FILES, SEARCH_FILES, PREVIEW_PAGE, RUN_JAVASCRIPT);

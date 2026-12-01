@@ -1,6 +1,6 @@
 # Scene: long-session
 
-The working-folder scene after the eight turns of the session in view/session.md, in which the model wrote chart.html (a bar chart of the sales by region), made its bars blue, ran the folder’s script, deleted notes.md, wrote README.md and linked the chart from index.html; the user added the skill csv-report along the way. The model’s context length is 10,000 tokens.
+The working-folder scene after the eight turns of the session in view/session.md, in which the model wrote chart.html (a bar chart of the sales by region), made its bars blue, ran the folder’s script, deleted notes.md, wrote README.md and linked the chart from index.html; the user added the skill csv-report along the way. The model’s context length is 10,000 tokens: the results of the calls of turns 1 to 5 that can be made again are left out of what is sent.
 
 Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
 
@@ -8,8 +8,8 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 | --- | --- |
 | Tool definitions (14) | 2936 |
 | System prompt | 106 |
-| Messages (text) | 4227 |
-| Total | 7269 |
+| Messages (text) | 3296 |
+| Total | 6338 |
 
 ## System prompt
 
@@ -54,15 +54,7 @@ Make a page that charts the sales by region.
 ### tool (result of call_1)
 
 ```
-<file name="/user/sales-report/data/sales.csv">
-     1	date,region,amount
-     2	2026-11-02,north,1200
-     3	2026-11-09,south,850
-     4	2026-11-16,north,430
-     5	2026-11-23,east,990
-     6	
-</file>
-[end of file; 6 lines]
+[Left out to keep the conversation short: this result (224 characters). Call read_file again if you need it; what it reads may have changed since.]
 ```
 
 ### assistant
@@ -76,19 +68,7 @@ Make a page that charts the sales by region.
 ### tool (result of call_2)
 
 ```
-<file name="/user/sales-report/index.html">
-     1	<!doctype html>
-     2	<html lang="en">
-     3	<head><meta charset="utf-8"><title>Sales report</title></head>
-     4	<body>
-     5	<h1>Sales report</h1>
-     6	<nav><a href="notes.md">Notes</a> <a href="https://example.com/regions">Regions</a> <a href="data/sales.csv">Data</a></nav>
-     7	<p id="total"></p>
-     8	</body>
-     9	</html>
-    10	
-</file>
-[end of file; 10 lines]
+[Left out to keep the conversation short: this result (430 characters). Call read_file again if you need it; what it reads may have changed since.]
 ```
 
 ### assistant
@@ -139,70 +119,7 @@ Make the bars blue.
 ### tool (result of call_4)
 
 ```
-<file name="/user/sales-report/chart.html">
-     1	<!doctype html>
-     2	<html lang="en">
-     3	<head>
-     4	<meta charset="utf-8">
-     5	<title>Sales by region</title>
-     6	<style>
-     7	body { font-family: system-ui, sans-serif; margin: 2rem; color: #222; }
-     8	h1 { font-size: 1.4rem; margin-bottom: 1rem; }
-     9	.chart { display: flex; align-items: flex-end; gap: 1rem; height: 240px; border-bottom: 1px solid #999; padding: 0 1rem; }
-    10	.bar { width: 64px; background: #e07a5f; position: relative; transition: height 0.3s; }
-    11	.bar span { position: absolute; top: -1.4rem; left: 0; right: 0; text-align: center; font-size: 0.8rem; }
-    12	.labels { display: flex; gap: 1rem; padding: 0.4rem 1rem; }
-    13	.labels div { width: 64px; text-align: center; font-size: 0.85rem; color: #555; }
-    14	table { margin-top: 2rem; border-collapse: collapse; }
-    15	td, th { border: 1px solid #ccc; padding: 0.3rem 0.8rem; text-align: right; }
-    16	th:first-child, td:first-child { text-align: left; }
-    17	</style>
-    18	</head>
-    19	<body>
-    20	<h1>Sales by region</h1>
-    21	<div class="chart" id="chart"></div>
-    22	<div class="labels" id="labels"></div>
-    23	<table id="table"><thead><tr><th>Region</th><th>Amount</th><th>Share</th></tr></thead><tbody></tbody></table>
-    24	<script>
-    25	async function load() {
-    26	  const res = await fetch('data/sales.csv');
-    27	  const text = await res.text();
-    28	  const rows = text.trim().split('\n').slice(1).map((line) => line.split(','));
-    29	  const totals = {};
-    30	  for (const [, region, amount] of rows) totals[region] = (totals[region] || 0) + Number(amount);
-    31	  return totals;
-    32	}
-    33	function draw(totals) {
-    34	  const chart = document.getElementById('chart');
-    35	  const labels = document.getElementById('labels');
-    36	  const body = document.querySelector('#table tbody');
-    37	  const max = Math.max(...Object.values(totals));
-    38	  const sum = Object.values(totals).reduce((a, b) => a + b, 0);
-    39	  for (const [region, amount] of Object.entries(totals).sort((a, b) => b[1] - a[1])) {
-    40	    const bar = document.createElement('div');
-    41	    bar.className = 'bar';
-    42	    bar.style.height = Math.round((amount / max) * 220) + 'px';
-    43	    const value = document.createElement('span');
-    44	    value.textContent = amount.toLocaleString();
-    45	    bar.append(value);
-    46	    chart.append(bar);
-    47	    const label = document.createElement('div');
-    48	    label.textContent = region;
-    49	    labels.append(label);
-    50	    const tr = document.createElement('tr');
-    51	    tr.innerHTML = '<td>' + region + '</td><td>' + amount.toLocaleString() + '</td><td>' + Math.round((amount / sum) * 100) + '%</td>';
-    52	    body.append(tr);
-    53	  }
-    54	}
-    55	load().then(draw).catch((e) => {
-    56	  document.getElementById('chart').textContent = 'Could not load the data: ' + e.message;
-    57	});
-    58	</script>
-    59	</body>
-    60	</html>
-    61	
-</file>
-[end of file; 61 lines]
+[Left out to keep the conversation short: this result (3066 characters). Call read_file again if you need it; what it reads may have changed since.]
 ```
 
 ### assistant
@@ -350,10 +267,7 @@ Add a README that says what each file is.
 ### tool (result of call_10)
 
 ```
-/user/sales-report/chart.html (text/html, 2563 bytes)
-/user/sales-report/data/sales.csv (text/csv, 103 bytes)
-/user/sales-report/index.html (text/html, 284 bytes)
-/user/sales-report/scripts/summarize.js (text/javascript, 373 bytes)
+[Left out to keep the conversation short: this result (231 characters). Call list_files again if you need it; what it reads may have changed since.]
 ```
 
 ### assistant
@@ -367,16 +281,7 @@ Add a README that says what each file is.
 ### tool (result of call_11)
 
 ```
-<file name="/user/sales-report/scripts/summarize.js">
-     1	// Totals a CSV's amount column by region: node scripts/summarize.js <csv> [region]
-     2	const fs = require('fs');
-     3	const [file, region] = process.argv.slice(2);
-     4	const rows = fs.readFileSync(file, 'utf8').trim().split('\n').slice(1).map((l) => l.split(','));
-     5	const total = rows.filter((r) => !region || r[1] === region).reduce((n, r) => n + Number(r[2]), 0);
-     6	console.log(total);
-     7	
-</file>
-[end of file; 7 lines]
+[Left out to keep the conversation short: this result (507 characters). Call read_file again if you need it; what it reads may have changed since.]
 ```
 
 ### assistant

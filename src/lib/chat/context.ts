@@ -1,6 +1,6 @@
 // Context length management: when a conversation grows past the model's limit, drop the oldest messages before sending.
 // Token counts are rough estimates (about 4 chars per token for ASCII, about 1 char per token for Japanese etc.).
-import type { ChatMessage } from '../providers/types';
+import type { ChatMessage, Part } from '../providers/types';
 
 export function estimateTokens(text: string): number {
   let ascii = 0;
@@ -12,12 +12,16 @@ export function estimateTokens(text: string): number {
   return Math.ceil(ascii / 4 + other);
 }
 
+/** Tokens of one part of a message (as messageTokens counts it) */
+export function partTokens(p: Part): number {
+  if (p.type === 'text' || p.type === 'reasoning') return estimateTokens(p.text);
+  if (p.type === 'tool') return estimateTokens(p.argsText) + estimateTokens(typeof p.modelOutput === 'string' ? p.modelOutput : JSON.stringify(p.modelOutput ?? ''));
+  return 0;
+}
+
 export function messageTokens(m: ChatMessage): number {
   let n = 4; // overhead for the role etc.
-  for (const p of m.parts) {
-    if (p.type === 'text' || p.type === 'reasoning') n += estimateTokens(p.text);
-    else if (p.type === 'tool') n += estimateTokens(p.argsText) + estimateTokens(typeof p.modelOutput === 'string' ? p.modelOutput : JSON.stringify(p.modelOutput ?? ''));
-  }
+  for (const p of m.parts) n += partTokens(p);
   return n;
 }
 
@@ -29,22 +33,19 @@ export function inputBudget(contextLength?: number, maxOutputTokens?: number): n
 }
 
 /**
- * Always keeps system and the last message, and drops the oldest first.
- * Adjusts so that the first message after dropping (excluding system) is not an assistant message.
+ * How many of the oldest messages after the system prompt to drop so that the messages (each with its tokens) fit the
+ * budget, the oldest first: the system prompt and the last message are always kept, and the first kept message after
+ * the system prompt is not an assistant message
  */
-export function fitToContext(messages: ChatMessage[], budget: number | null): { messages: ChatMessage[]; dropped: number } {
-  if (budget === null) return { messages, dropped: 0 };
-  const sys = messages[0]?.role === 'system' ? [messages[0]] : [];
-  let rest = messages.slice(sys.length);
-  const total = () => [...sys, ...rest].reduce((n, m) => n + messageTokens(m), 0);
+export function droppedToFit(messages: { role: ChatMessage['role']; tokens: number }[], budget: number | null): number {
+  if (budget === null) return 0;
+  const rest = messages[0]?.role === 'system' ? messages.slice(1) : messages;
+  let total = messages.reduce((n, m) => n + m.tokens, 0);
   let dropped = 0;
-  while (rest.length > 1 && total() > budget) {
-    rest = rest.slice(1);
-    dropped++;
-    while (rest.length > 1 && rest[0].role !== 'user') {
-      rest = rest.slice(1);
-      dropped++;
-    }
+  const drop = () => (total -= rest[dropped++].tokens);
+  while (rest.length - dropped > 1 && total > budget) {
+    drop();
+    while (rest.length - dropped > 1 && rest[dropped].role !== 'user') drop();
   }
-  return { messages: [...sys, ...rest], dropped };
+  return dropped;
 }

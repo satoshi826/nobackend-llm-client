@@ -15,7 +15,7 @@
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "types": ["vite/client", "node"],
-    "paths": { "react": ["./node_modules/preact/compat/"], "react-dom": ["./node_modules/preact/compat/"] }
+    "paths": { "react": ["./node_modules/preact/compat/"], "react-dom": ["./node_modules/preact/compat/"], "#platform": ["./src/lib/platform/web.ts"] }
   },
   "include": ["src", "vault", "fetch", "sandbox", "scripts/ax", "scripts/e2e", "scripts/perf", "scripts/update-tags.ts", "vite.config.ts", "vite.vault.config.ts", "vite.fetch.config.ts", "vite.page.ts", "csp.config.ts"]
 }

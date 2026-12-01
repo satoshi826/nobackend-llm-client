@@ -9,6 +9,7 @@ import { watchForUpdates } from './state/version';
 import { watchPageErrors } from './lib/error-log';
 import { perfMode, startPerfCounting } from './perf/counter';
 import { setDatabaseName } from './lib/db/schema';
+import { platform } from '#platform';
 // Features register themselves with the core (extension points) when imported
 import './features';
 
@@ -40,22 +41,6 @@ void init();
 // Learn about newer builds (told in the sidebar and Settings → 情報; applied on reload)
 watchForUpdates();
 
-// PWA: register the Service Worker only in production builds (it caches only the app itself), and not in perf mode:
-// each run starts from a clean browser and caches nothing
-if (import.meta.env.PROD && !perfMode && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    // Under Trusted Types, register() needs a TrustedScriptURL. Use a dedicated policy that allows nothing but sw.js.
-    const base = import.meta.env.BASE_URL;
-    const sw = `${base}sw.js`;
-    const tt = (window as any).trustedTypes;
-    const swUrl = tt?.createPolicy
-      ? tt.createPolicy('app-sw', {
-          createScriptURL: (u: string) => {
-            if (u !== sw) throw new TypeError('Service Worker URL not allowed');
-            return u;
-          }
-        }).createScriptURL(sw)
-      : sw;
-    navigator.serviceWorker.register(swUrl, { scope: base }).catch((e) => console.warn('Could not register the Service Worker', e));
-  });
-}
+// Offline starts (the web: a Service Worker, which caches only the app itself), only in production builds, and not in
+// perf mode: each run starts from a clean browser and caches nothing
+if (import.meta.env.PROD && !perfMode) platform.startOffline();

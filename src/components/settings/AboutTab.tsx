@@ -1,7 +1,7 @@
 // Settings → 情報: which build is running, whether a newer one is out, and diagnostics for bug reports
 import { useState } from 'preact/hooks';
 import { diagnosticsText } from '../../state/diagnostics';
-import { APP_BUILD, checkForUpdate, isDevBuild, newerBuild, shortCommit, updateCheck } from '../../state/version';
+import { APP_BUILD, checkForUpdate, checksForUpdates, isDevBuild, newerBuild, shortCommit, updateCheck } from '../../state/version';
 import { showToast } from '../../state/ui';
 import { formatDateTime } from '../../lib/i18n';
 import { Button, Chevron, Collapse, Icon, Spinner } from '../ui';
@@ -23,44 +23,47 @@ function Version() {
         <Row label={t('about.dev')} />
       </Group>
     ) : (
-      <Group title={t('about.version')} footer={t('about.updateNote')}>
+      // Where something outside the page updates it (the desktop shell), only what it is shows
+      <Group title={t('about.version')} footer={checksForUpdates ? t('about.updateNote') : undefined}>
         <Row label={t('about.version')} control={fact(APP_BUILD.version)} />
         <Row label={t('about.commit')} control={fact(<span data-tip={APP_BUILD.commit}>{shortCommit(APP_BUILD.commit)}</span>)} />
         <Row label={t('about.built')} control={fact(APP_BUILD.builtAt ? formatDateTime(new Date(APP_BUILD.builtAt)) : '-')} />
-        <div class="space-y-2.5 px-4 py-3">
-          <div class="text-sm" role="status" aria-live="polite">
-            {newer ? (
-              <span class="text-ink-strong">{t('about.newer', { commit: shortCommit(newer.commit) })}</span>
-            ) : !check ? (
-              <span class="text-muted">{t('about.notChecked')}</span>
-            ) : check.ok ? (
-              <span class="text-ink">{t('about.latest')}</span>
-            ) : (
-              <span class="text-warn">{t('about.checkFailed')}</span>
-            )}
-            {check && <span class="ml-2 text-xs text-muted">{t('about.checkedAt', { time: formatDateTime(check.at, { timeStyle: 'short' }) })}</span>}
-          </div>
-          <div class="flex flex-wrap gap-2">
-            {newer && (
-              <Button variant="primary" onClick={() => location.reload()}>
-                <Icon name="refresh" />
-                {t('about.reload')}
+        {checksForUpdates && (
+          <div class="space-y-2.5 px-4 py-3">
+            <div class="text-sm" role="status" aria-live="polite">
+              {newer ? (
+                <span class="text-ink-strong">{t('about.newer', { commit: shortCommit(newer.commit) })}</span>
+              ) : !check ? (
+                <span class="text-muted">{t('about.notChecked')}</span>
+              ) : check.ok ? (
+                <span class="text-ink">{t('about.latest')}</span>
+              ) : (
+                <span class="text-warn">{t('about.checkFailed')}</span>
+              )}
+              {check && <span class="ml-2 text-xs text-muted">{t('about.checkedAt', { time: formatDateTime(check.at, { timeStyle: 'short' }) })}</span>}
+            </div>
+            <div class="flex flex-wrap gap-2">
+              {newer && (
+                <Button variant="primary" onClick={() => location.reload()}>
+                  <Icon name="refresh" />
+                  {t('about.reload')}
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                disabled={checking}
+                onClick={async () => {
+                  setChecking(true);
+                  await checkForUpdate();
+                  setChecking(false);
+                }}
+              >
+                {checking ? <Spinner /> : <Icon name="refresh" class="size-3.5" />}
+                {t('about.check')}
               </Button>
-            )}
-            <Button
-              variant="outline"
-              disabled={checking}
-              onClick={async () => {
-                setChecking(true);
-                await checkForUpdate();
-                setChecking(false);
-              }}
-            >
-              {checking ? <Spinner /> : <Icon name="refresh" class="size-3.5" />}
-              {t('about.check')}
-            </Button>
+            </div>
           </div>
-        </div>
+        )}
       </Group>
     )
   );

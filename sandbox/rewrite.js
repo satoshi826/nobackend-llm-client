@@ -567,8 +567,8 @@ async function openSite(path, files, names = new Map(), root) {
    * HTML the page puts in as text (innerHTML of an element or a shadow root, outerHTML, insertAdjacentHTML) has its
    * references resolved before the browser could fetch any of them: it is parsed as the content of an element like
    * the one it goes in, in a document of its own where nothing loads, and its nodes are then put where the browser
-   * puts them. A fragment from createContextualFragment, whose scripts run when it is put in, is resolved as it is
-   * made, before anything of it loads. Left to the browser: HTML with no tag, a template's content (inert until it is
+   * puts them. A fragment from createContextualFragment, whose scripts run when it is put in, is made of the html
+   * resolved, before anything of it loads. Left to the browser: HTML with no tag, a template's content (inert until it is
    * cloned), documents that are not HTML. Not covered: document.write, setHTMLUnsafe, and nodes made in another
    * document (DOMParser, a template's content) and then put in the page
    */
@@ -576,11 +576,16 @@ async function openSite(path, files, names = new Map(), root) {
     const inert = win.document.implementation.createHTMLDocument('');
     const ours = (el, context, html) => String(html).includes('<') && el.ownerDocument.contentType === 'text/html' && !(context instanceof win.HTMLTemplateElement);
     const inner = Object.getOwnPropertyDescriptor(win.Element.prototype, 'innerHTML');
-    /** A fragment of the nodes the html makes as the content of an element like `context`, resolved */
-    const parse = (context, html) => {
+    /** An element like `context` holding the nodes the html makes as its content, resolved */
+    const holding = (context, html) => {
       const holder = inert.createElementNS(context.namespaceURI, context.localName);
       inner.set.call(holder, html);
       resolveTree(holder);
+      return holder;
+    };
+    /** A fragment of the nodes the html makes as the content of an element like `context`, resolved */
+    const parse = (context, html) => {
+      const holder = holding(context, html);
       const range = inert.createRange();
       range.selectNodeContents(holder);
       return range.extractContents();
@@ -624,11 +629,14 @@ async function openSite(path, files, names = new Map(), root) {
       if (Object.hasOwn(places, where) && target && target.nodeType !== 9 && ours(this, context, html)) this[places[where]](parse(context, html));
       else adjacent.call(this, position, html);
     };
+    // The html is resolved before the browser makes the fragment of it (WebKit fetches a fragment's images as it is made)
     const contextual = win.Range.prototype.createContextualFragment;
     win.Range.prototype.createContextualFragment = function (html) {
-      const fragment = contextual.call(this, html);
-      resolveTree(fragment);
-      return fragment;
+      const start = this.startContainer;
+      const el = start.nodeType === 1 ? start : start.parentElement;
+      // Made as the content of a body when the range is not in an element, or is in the html element
+      const context = el && el.localName !== 'html' ? el : inert.body;
+      return contextual.call(this, ours(context, context, html) ? inner.get.call(holding(context, html)) : html);
     };
   }
 

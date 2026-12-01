@@ -159,7 +159,9 @@ export function report(all: Finding[], file: string, allFlows: boolean): string[
   const undecided = all.filter((f) => f.undecided);
   const stale = allFlows ? allowedList.filter((a) => !findings.some((f) => matches(a, f))) : [];
   writeFileSync(file, JSON.stringify({ findings: findings.map((f) => ({ ...f, allowed: allowance(f)?.reason })), undecided, stale }, null, 2) + '\n');
-  const byImpact = Object.entries(Object.groupBy(findings, (f) => f.impact)).map(([impact, fs]) => `${fs!.length} ${impact}`);
+  const counts = new Map<string, number>();
+  for (const f of findings) counts.set(f.impact, (counts.get(f.impact) ?? 0) + 1);
+  const byImpact = [...counts].map(([impact, n]) => `${n} ${impact}`);
   return [
     `Accessibility: ${byImpact.join(', ') || 'no findings'} (${findings.filter((f) => allowance(f)).length} allowed), ${undecided.length} undecided. Report: ${file}`,
     ...stale.map((a) => `  no longer found, take it out of ${ALLOWED_FILE}: ${a.rule} on ${a.element}`)

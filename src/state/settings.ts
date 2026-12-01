@@ -27,6 +27,8 @@ export interface Settings {
   /** Steps an answer takes with tools before it stops for the user to go on (lib/chat/runner.ts maxSteps) */
   maxToolSteps: number;
   lastBackupAt: number | null;
+  /** When the app last asked the browser to keep its data (state/keep-data.ts) */
+  keepDataAskedAt: number | null;
   /**
    * Connections turned on. A provider is a connection while its key is stored (state/models.ts connections); one that
    * needs no key is a connection while it is here. A connection with a key that is not here is turned off
@@ -82,6 +84,7 @@ export const DEFAULT_SETTINGS: Settings = {
   temperature: null,
   maxToolSteps: 25,
   lastBackupAt: null,
+  keepDataAskedAt: null,
   enabledProviders: [],
   resendReasoning: true,
   autoCompact: false,

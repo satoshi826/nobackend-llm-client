@@ -1,8 +1,8 @@
-// Flows of the data kept in the browser: the passphrase lock and backups
+// Flows of the data kept in the browser: the passphrase lock, backups, and asking the browser to keep it
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
-import { addVenice, answer, composer, conversation, exportBackup, type Flow, importBackup, openSettings, settled, stored, until, vault } from './helpers.ts';
+import { addVenice, answer, ask, composer, conversation, exportBackup, type Flow, importBackup, openSettings, settled, stored, until, vault } from './helpers.ts';
 
 export const lock: Flow = {
   name: 'lock',
@@ -89,5 +89,46 @@ export const backup: Flow = {
     await openSettings(page, 'Privacy and data');
     await importBackup(page, encryptedFile, password);
     await restored(page, message);
+  }
+};
+
+/** The browser says no to keeping the data (as Chrome does for a site it does not know well), and counts the asks */
+function browserSaysNo() {
+  const w = window as unknown as { keepAsked: number };
+  w.keepAsked = 0;
+  if (typeof StorageManager === 'undefined') return;
+  // On the prototype: WebKit ignores what is set on navigator.storage itself
+  Object.defineProperties(StorageManager.prototype, {
+    persisted: { value: async () => false },
+    persist: {
+      value: async () => {
+        w.keepAsked++;
+        return false;
+      }
+    }
+  });
+}
+const keepAsked = (page: Page) => page.evaluate(() => (window as unknown as { keepAsked: number }).keepAsked);
+
+export const keep: Flow = {
+  name: 'keep',
+  label: 'the browser is asked to keep the data when the first conversation is saved, not on load → not again after a reload → again from Settings',
+  async run({ page, url }) {
+    await page.context().addInitScript(browserSaysNo);
+    await page.goto(url);
+    await addVenice(page);
+    if (await keepAsked(page)) throw new Error('The browser was asked before anything was saved');
+    await ask(page, 'Something worth keeping');
+    await until('the browser to be asked to keep the data', async () => (await keepAsked(page)) === 1);
+    // A week has not passed since the browser said no
+    await page.reload();
+    await answer(page, 'Something worth keeping').waitFor();
+    await page.getByRole('button', { name: 'New chat' }).click();
+    await ask(page, 'A second conversation');
+    if (await keepAsked(page)) throw new Error('The browser was asked again within a week');
+    await openSettings(page, 'Privacy and data');
+    await page.getByRole('button', { name: 'Request persistent storage' }).click();
+    await page.getByRole('alert').filter({ hasText: "The browser didn't allow persistent storage" }).waitFor();
+    if ((await keepAsked(page)) !== 1) throw new Error('The button in Settings did not ask the browser');
   }
 };

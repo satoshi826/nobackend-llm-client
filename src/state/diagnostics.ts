@@ -49,7 +49,7 @@ export async function diagnosticsText(): Promise<string> {
   try {
     const est = await navigator.storage?.estimate?.();
     const persisted = await navigator.storage?.persisted?.();
-    lines.push(`Used / quota: ${mb(est?.usage)} / ${mb(est?.quota)}`, `Persistent: ${yes(persisted)}`);
+    lines.push(`Used / quota: ${mb(est?.usage)} / ${mb(est?.quota)}`, `Persistent: ${yes(persisted)}`, `Asked to keep: ${s.keepDataAskedAt ? new Date(s.keepDataAskedAt).toISOString() : 'never'}`);
     // Chrome splits the use by kind: tells data still in IndexedDB from the app's own cached files
     const details = (est as { usageDetails?: Record<string, number> } | undefined)?.usageDetails;
     if (details) lines.push(`Used by kind: ${Object.entries(details).map(([k, n]) => `${k} ${mb(n)}`).join(', ') || '(none)'}`);

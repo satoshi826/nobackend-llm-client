@@ -5,6 +5,7 @@ import { vaultState } from '../../state/keys';
 import { enabledProviders, hostOfProvider } from '../../state/models';
 import { saveSettings, settings } from '../../state/settings';
 import { showToast } from '../../state/ui';
+import { dataKept, requestKeepData } from '../../state/keep-data';
 import { getPreset } from '../../lib/providers/registry';
 import { accountById } from '../../lib/keys/accounts';
 import { FETCH_ROUTES } from '../../lib/fetcher/config';
@@ -22,7 +23,8 @@ const ONE_DECIMAL = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
 
 export function PrivacyTab() {
   const fileRef = useRef<HTMLInputElement>(null);
-  const [usage, setUsage] = useState<{ used: number; quota: number; persisted: boolean } | null>(null);
+  const [usage, setUsage] = useState<{ used: number; quota: number } | null>(null);
+  const kept = dataKept.value;
   // Encrypted backups: on by default when the vault has a passphrase
   const [encrypt, setEncrypt] = useState(vaultState.value.hasPassphrase);
   const [pw1, setPw1] = useState('');
@@ -54,11 +56,7 @@ export function PrivacyTab() {
   }, []);
   const s = settings.value;
   useEffect(() => {
-    (async () => {
-      const est = await navigator.storage?.estimate?.();
-      const persisted = (await navigator.storage?.persisted?.()) ?? false;
-      setUsage({ used: est?.usage ?? 0, quota: est?.quota ?? 0, persisted });
-    })();
+    void navigator.storage?.estimate?.().then((est) => setUsage({ used: est?.usage ?? 0, quota: est?.quota ?? 0 }));
   }, []);
   // A destination, what goes there, and a second line where needed
   const rows: [string, string, string?][] = [
@@ -99,17 +97,16 @@ export function PrivacyTab() {
         {usage && (
           <Row
             label={t('privacy.usage', { used: formatBytes(usage.used), quota: formatBytes(usage.quota) })}
-            hint={usage.persisted ? t('privacy.persisted') : t('privacy.notPersisted')}
+            hint={kept ? t('privacy.persisted') : t('privacy.notPersisted')}
             below={
-              (!usage.persisted || safariClearsData) && (
+              (!kept || safariClearsData) && (
                 <div class="space-y-2.5">
-                  {!usage.persisted && (
+                  {!kept && (
                     <Button
                       variant="outline"
                       class="text-xs"
                       onClick={async () => {
-                        const ok = (await navigator.storage?.persist?.()) ?? false;
-                        setUsage({ ...usage, persisted: ok });
+                        const ok = await requestKeepData();
                         showToast(ok ? t('privacy.persistGranted') : t('privacy.persistDenied'), ok ? 'info' : 'error');
                       }}
                     >

@@ -9,6 +9,7 @@ import { stopAll } from './runs';
 import { clearAllKeys } from './keys';
 import { decryptFile, decryptSecret, encryptFile, readFileHeader, UnsupportedBlobError, type EncryptedBlob } from '../lib/crypto/passphrase';
 import { t } from './messages';
+import { keepData } from './keep-data';
 
 export type { StorageBreakdown } from '../lib/db/storage-usage';
 /** What each kind of data takes in this browser's storage */
@@ -66,6 +67,7 @@ export async function importFromFile(file: File, password?: string) {
   await loadConversations();
   await loadFeatureData();
   await loadLaterData();
+  void keepData();
   return r;
 }
 

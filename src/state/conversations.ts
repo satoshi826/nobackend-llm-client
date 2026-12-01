@@ -11,6 +11,7 @@ import { mainView, sidebarOpen, sidebarTab } from './ui';
 import { registerRoute, setHash as setRouteHash } from './router';
 import { keyInfos, vaultStatusKnown } from './keys';
 import { t } from './messages';
+import { keepData } from './keep-data';
 
 export const conversations = signal<Conversation[]>([]);
 /** ID of the displayed saved conversation (null means a draft) */
@@ -248,6 +249,7 @@ export async function persistDraft(firstText: string): Promise<Conversation> {
     messages.value = [];
   });
   setHash(conv.id);
+  if (!conv.temporary) void keepData();
   return conv;
 }
 

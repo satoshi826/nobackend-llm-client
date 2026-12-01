@@ -13,6 +13,7 @@ import { zip } from '../../lib/zip';
 import { BUILTIN_NAMES, BUILTIN_SKILLS } from '../../lib/skills/builtin';
 import { defineFeatureSettings } from '../../state/feature-settings';
 import { registerDataLoader } from '../../state/lifecycle';
+import { keepData } from '../../state/keep-data';
 import { registerToolProvider } from '../../state/tool-registry';
 import { makeSkillTool } from './tools';
 import { provideSkillFolders } from '../files';
@@ -85,6 +86,7 @@ export async function saveSkill(draft: SkillDraft, id?: string, by?: 'model', fi
   await putSkill(s, files);
   if (files) filesBySkill.value = { ...filesBySkill.value, [s.id]: await skillFileList(s.id) };
   skills.value = [...skills.value.filter((x) => x.id !== s.id), s].sort(byName);
+  void keepData();
   return s;
 }
 

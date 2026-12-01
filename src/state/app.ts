@@ -14,6 +14,7 @@ import { loadFeatureData, loadLaterData } from './lifecycle';
 import { dataLock, initDataLock, setBusyCheck } from './lock';
 import { isStreaming } from './runs';
 import { holdData, tabState } from './tab';
+import { checkDataKept } from './keep-data';
 
 
 export const ready = signal(false);
@@ -40,6 +41,8 @@ async function start() {
   // The vault page loads in its frame while the stored data is read (it is awaited before the first screen,
   // which depends on whether keys are set)
   const keys = connectKeys();
+  // Whether the browser keeps the data: asked of it only once there is something to keep (state/keep-data.ts)
+  void checkDataKept();
   await loadSettings();
   await Promise.all([loadFeatureSettings(), loadModels()]);
   void checkLeftoverLocalKeys();
@@ -70,9 +73,4 @@ async function start() {
   effect(() => {
     if (vaultState.value.hasPassphrase && !settings.peek().passphrasePrompted) void saveSettings({ passphrasePrompted: true });
   });
-  try {
-    await navigator.storage?.persist?.();
-  } catch {
-    /* ignore */
-  }
 }

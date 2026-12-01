@@ -23,6 +23,7 @@ import { t as tm } from '../../lib/fetcher/messages';
 import { attachmentNames, userPath } from '../../lib/model-path';
 import { cellOf, checkAccess, FILE_OPS, RELATIONS, type FileOp, type Relation } from '../../lib/file-access';
 import type { TranslatedError } from '../../lib/i18n';
+import type { PageInspection } from '../../lib/sandbox/client';
 
 /** A file that is not text, as the catalog keeps it */
 const binary = (id: string, path: string, mime: string, kind: 'image' | 'pdf' | 'other'): FileEntry => ({ id, path, mime, kind, origin: { kind: 'made' }, createdAt: 1, updatedAt: 1, bytes: 3, current: { at: 1, by: 'model' } });
@@ -531,6 +532,22 @@ describe('file tools', () => {
     expect(r.content).toContain(`The script returned: ${'r'.repeat(4000)}\n[the result is cut at 4000 of its 4001 characters]`);
     expect(r.content).toContain(`Text on the page:\n${'z'.repeat(4000)}\n[the text is cut at 4000 of its 5000 characters]`);
     expect(logText(many.slice(0, 60))).toMatch(/\[log\] step 39\n\[… 20 more lines, none of them problems\]$/);
+  });
+  it('says which limit ended a tried page: the script\u2019s time, or the page not answering, and from when', async () => {
+    const { deps } = memDeps();
+    await run(deps, 'write_file', { path: 'index.html', content: '<p>x</p>' });
+    const tried = (r: Partial<PageInspection>) => run({ ...deps, inspect: async () => ({ logs: [{ level: 'log' as const, text: 'waiting' }], text: 'Level 1', ...r }) }, 'preview_page', { path: 'index.html', script: 'await go()' });
+    const late = (await tried({ scriptTimedOut: true })).content;
+    expect(late).toContain('The script had not ended after 10 s, its time limit, so what it returns is not known. The page answered all along');
+    expect(late).toContain('Text on the page:\nLevel 1');
+    expect(late).not.toContain('The script returned');
+    const busy = (await tried({ closed: { stuck: 'wait', at: 1200 }, text: '' })).content;
+    expect(busy).toContain('The page stopped answering 1.2 s after it was opened, before the script ran: its own scripts kept it busy for 5 s');
+    expect(busy).toContain('[log] waiting');
+    expect(busy).not.toMatch(/The script (returned|threw)|Text on the page/);
+    expect((await tried({ closed: { stuck: 'script', at: 1500 }, text: '' })).content).toContain('The page stopped answering while the script ran: the script, or what it set off');
+    expect((await tried({ closed: { stuck: 'reading', at: 3000 }, text: '', scriptResult: '3' })).content).toMatch(/after the script ended, as it was read[^]*The script returned: 3/);
+    expect((await tried({ closed: { noSandbox: true }, text: '' })).content).toContain("The sandbox did not load within 10 s, so the page was not tried (not the page's doing): try again.");
   });
   it('turns globs into path patterns', () => {
     const m = (glob: string, path: string) => new RegExp(globSource(glob), 'i').test(path);

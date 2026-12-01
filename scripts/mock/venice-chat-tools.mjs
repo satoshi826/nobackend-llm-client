@@ -70,6 +70,16 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     if (lastCallName === 'write_file') return finishTools('preview_page', { path: 'index.html', wait_ms: 500 });
     return finishText(`結果:\n\n\`\`\`\n${String(lastMsg?.content ?? '')}\n\`\`\``);
   }
+  // "長く待つページを試して": write_file makes a page, preview_page tries it with a script that waits past its time
+  // limit, and the answer quotes the result
+  if (userText.includes('長く待つページを試して') && offered('write_file')) {
+    const turn = msgs.slice(ownIndex + 1);
+    const writes = turn.filter((m) => m.tool_calls?.some((c) => c.function?.name === 'write_file')).length;
+    const pageFiles = [{ name: 'index.html', content: '<!doctype html>\n<html><body>\n<p id="out">ready</p>\n</body></html>\n' }];
+    if (writes < pageFiles.length) return finishTools('write_file', { path: at('long-wait', pageFiles[writes].name), content: pageFiles[writes].content });
+    if (lastCallName === 'write_file') return finishTools('preview_page', { path: 'index.html', wait_ms: 500, script: "console.log('waiting');\nawait new Promise((r) => setTimeout(r, 60000));" });
+    return finishText(`結果:\n\n\`\`\`\n${String(lastMsg?.content ?? '')}\n\`\`\``);
+  }
   // "欠けたライブラリを試して": write_file makes a page whose module imports, through an import map, a saved stand-in of
   // three.js that imports a file not saved beside it, and whose classic script has a syntax error; preview_page tries
   // it, and the answer quotes the result

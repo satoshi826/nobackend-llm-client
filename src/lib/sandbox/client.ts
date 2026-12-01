@@ -9,8 +9,8 @@ export const SANDBOX_URL = `${(import.meta as any).env?.BASE_URL ?? '/'}sandbox/
  * access, popups, top navigation or downloads
  */
 export const SANDBOX_FLAGS = 'allow-scripts allow-forms';
-/** A shown page that does not answer for this long is stuck (an endless loop) and is removed */
-const STUCK_MS = 5_000;
+/** A page that does not answer for this long is stuck (a script keeps it busy: an endless loop) and is removed */
+export const STUCK_MS = 5_000;
 /** The sandbox page that has not announced itself after this long will not (it failed to load) */
 const CONNECT_MS = 10_000;
 
@@ -184,8 +184,13 @@ export interface PageInspection {
   /** What the script given returned, or the error it threw */
   scriptResult?: string;
   scriptError?: string;
-  /** The page stopped answering (an endless loop, say) */
-  stuck?: boolean;
+  /** The script had not ended after SCRIPT_MS, the page answering all along (it was waiting on something) */
+  scriptTimedOut?: boolean;
+  /**
+   * It was closed before it was read: it stopped answering for STUCK_MS, beginning in the wait after it was opened, while
+   * the script ran, or as it was read after; or the sandbox did not load (nothing of the page ran)
+   */
+  closed?: { stuck: 'wait' | 'script' | 'reading'; at: number } | { stuck?: undefined; noSandbox: true };
   /** Where its key elements are, when asked for */
   layout?: PageLayout;
   /** A picture of its view, when asked for, or why there is none (in English, one clause with no final period) */
@@ -198,6 +203,8 @@ export type InspectView = keyof typeof INSPECT_VIEWS;
 const SHOT_SIDE = 1024;
 /** A picture arriving larger than this on a side is not taken (the page may have sent it) */
 const SHOT_MAX_ARRIVING = 4096;
+/** How long the script given to a tried page may run */
+export const SCRIPT_MS = 10_000;
 
 /** Where a tried page's key elements are, in CSS pixels of its view (scrolled to the top) */
 export interface PageLayout {
@@ -291,9 +298,10 @@ async function shotImage(raw: unknown): Promise<Blob> {
 
 /**
  * Show a page in a hidden sandbox frame of the size of `view` (its localStorage only in memory, nothing saved; with
- * freshStorage it starts empty instead of with the page's items), wait `waitMs`, run `script` on it if given, and read
- * back its log, the text it shows, with layout where its key elements are, and with screenshot a picture of its view.
- * The frame is removed afterwards
+ * freshStorage it starts empty instead of with the page's items), wait `waitMs`, run `script` on it if given (for at most
+ * SCRIPT_MS), and read back its log, the text it shows, with layout where its key elements are, and with screenshot a
+ * picture of its view. A page that does not answer for STUCK_MS is closed then, whatever it was doing. The frame is
+ * removed afterwards
  */
 export async function inspectPage(
   html: string,
@@ -325,18 +333,37 @@ export async function inspectPage(
   document.body.append(f);
   const logs: PageLog[] = [];
   const answers = new Map<string, (d: { result?: unknown; error?: unknown; image?: unknown }) => void>();
+  let watch: ReturnType<typeof setInterval> | undefined;
   try {
     const port = await Promise.race([ports, sleep(RUN_TIMEOUT_MS, signal).then(() => null)]);
     if (!port) {
       giveUp.abort();
-      return { logs, text: '', stuck: true };
+      return { logs, text: '', closed: { noSandbox: true } };
     }
+    const opened = Date.now();
+    // What it was doing when it last answered, and when: a page silent for STUCK_MS since then is stuck
+    type Stage = 'wait' | 'script' | 'reading';
+    let stage: Stage = 'wait';
+    let heard: { stage: Stage; at: number } = { stage, at: opened };
+    const stuck = new Promise<'stuck'>((resolve) => {
+      watch = setInterval(() => {
+        if (Date.now() - heard.at > STUCK_MS) resolve('stuck');
+        else port.postMessage({ type: 'ping', n: 0 });
+      }, 1000);
+    });
+    // A check sent as each stage begins tells whether the page was still answering then
+    const enter = (next: Stage) => {
+      stage = next;
+      port.postMessage({ type: 'ping', n: 0 });
+    };
+    const closed = (): PageInspection => ({ logs, text: '', closed: { stuck: heard.stage, at: heard.at - opened } });
     port.onmessage = (e) => {
+      heard = { stage, at: Date.now() };
       const d = e.data as { type?: string; id?: string; entries?: unknown; result?: unknown; error?: unknown; image?: unknown };
       if (d?.type === 'log') logs.push(...cleanLogs(d.entries));
       else if ((d?.type === 'evalResult' || d?.type === 'shotResult') && typeof d.id === 'string') answers.get(d.id)?.(d);
     };
-    /** Send the page a job and wait for its answer; null when it does not answer within `ms` (the page is stuck) */
+    /** Send the page a job and wait for its answer: null when there is none within `ms`, 'stuck' when the page stops answering first */
     const ask = (job: { type: string; code: string }, ms: number) =>
       Promise.race([
         new Promise<{ result?: unknown; error?: unknown; image?: unknown }>((resolve) => {
@@ -344,24 +371,28 @@ export async function inspectPage(
           answers.set(id, resolve);
           port.postMessage({ ...job, id });
         }),
-        sleep(ms).then(() => null)
+        sleep(ms).then(() => null),
+        stuck
       ]);
     /** Run code on the page: what it returned or threw, as text */
     const evalIn = (code: string, ms: number) =>
-      ask({ type: 'eval', code }, ms).then((d) => d && { result: typeof d.result === 'string' ? d.result : undefined, error: typeof d.error === 'string' ? d.error : undefined });
+      ask({ type: 'eval', code }, ms).then((d) => (d && d !== 'stuck' ? { result: typeof d.result === 'string' ? d.result : undefined, error: typeof d.error === 'string' ? d.error : undefined } : d));
     port.postMessage({
       type: 'render',
       html,
       ...(page ? { path: page.path, files: page.files, root: page.root, storage: freshStorage ? undefined : page.storage?.items() } : {}),
       ...(screenshot ? { keepDrawings: true } : {})
     });
-    await sleep(waitMs, signal);
-    const ran = script ? await evalIn(script, 5000) : undefined;
-    if (ran === null) return { logs, text: '', stuck: true };
+    if ((await Promise.race([sleep(waitMs, signal), stuck])) === 'stuck') return closed();
+    enter('script');
+    const ran = script ? await evalIn(script, SCRIPT_MS) : undefined;
+    if (ran === 'stuck') return closed();
+    enter('reading');
     // Changes the script made, and logs it caused, have a moment to show
     if (script) await sleep(300);
-    const shown = await evalIn('return document.body ? document.body.innerText : ""', 2000);
-    if (shown === null) return { logs, text: '', stuck: true, scriptResult: ran?.result, scriptError: ran?.error };
+    // Reading answers at once on a page that is not busy: one that does not answer is stuck
+    const shown = await evalIn('return document.body ? document.body.innerText : ""', STUCK_MS);
+    if (!shown || shown === 'stuck') return { ...closed(), scriptResult: ran?.result, scriptError: ran?.error };
     const boxes = layout ? await evalIn(LAYOUT_CODE, 2000) : undefined;
     const picture = library ? await takeShot(library, ask) : undefined;
     // The last logs go out at most 0.2 s after they happen
@@ -371,10 +402,12 @@ export async function inspectPage(
       text: shown.result ?? '',
       scriptResult: ran?.result,
       scriptError: ran?.error,
-      ...(boxes ? { layout: cleanLayout(boxes.result) } : {}),
+      ...(ran === null ? { scriptTimedOut: true } : {}),
+      ...(boxes && boxes !== 'stuck' ? { layout: cleanLayout(boxes.result) } : {}),
       ...(picture ? { screenshot: picture } : {})
     };
   } finally {
+    clearInterval(watch);
     f.remove();
   }
 }
@@ -385,11 +418,12 @@ export async function inspectPage(
  */
 async function takeShot(
   library: Promise<string>,
-  ask: (job: { type: string; code: string }, ms: number) => Promise<{ error?: unknown; image?: unknown } | null>
+  ask: (job: { type: string; code: string }, ms: number) => Promise<{ error?: unknown; image?: unknown } | null | 'stuck'>
 ): Promise<{ image: Blob } | { error: string }> {
   const why = (text: string) => ({ error: text.replace(/\s+/g, ' ').trim().slice(0, 300).replace(/[\s.]+$/, '') || 'no reason was given' });
   try {
     const d = await ask({ type: 'shot', code: await library }, 10_000);
+    if (d === 'stuck') return why(`the page stopped answering for ${STUCK_MS / 1000} s while it was pictured`);
     if (!d) return why('the page did not finish its picture within 10 s');
     if (typeof d.error === 'string') return why(d.error);
     return { image: await shotImage(d.image) };

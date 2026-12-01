@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (14) | 3144 |
+| Tool definitions (14) | 3149 |
 | System prompt | 106 |
 | Messages (text) | 238 |
-| Total | 3488 |
+| Total | 3493 |
 
 ## System prompt
 
@@ -380,7 +380,7 @@ Rename a file, or move it into another folder, within the working folder or one 
 }
 ```
 
-### preview_page (492 tokens)
+### preview_page (497 tokens)
 
 ```
 Open an .html page of the working folder as the user would see it, in the sandbox (nothing it stores is saved), and get back its console output, its errors (exceptions, files that did not load, anything the sandbox blocked) and the text it shows. Use it after writing or changing a page, and fix what it reports before telling the user the page works.
@@ -400,7 +400,7 @@ Open an .html page of the working folder as the user would see it, in the sandbo
     },
     "script": {
       "type": "string",
-      "description": "Optional. JavaScript run on the page after the wait (to click a button, fill a field), as the body of an async function; you get what it returns. E.g. \"document.querySelector('#add').click(); return document.querySelectorAll('li').length;\""
+      "description": "Optional. JavaScript run on the page after the wait (to click a button, fill a field), as the body of an async function, for at most 10 s; you get what it returns. E.g. \"document.querySelector('#add').click(); return document.querySelectorAll('li').length;\""
     },
     "include_text": {
       "type": "boolean",

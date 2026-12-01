@@ -134,6 +134,23 @@ export const missingFiles: Flow = {
   }
 };
 
+export const triedPage: Flow = {
+  name: 'tried-page',
+  label: 'a model tries a page with preview_page and a script that waits past its time limit → the result says the script had not ended after 10 s while the page answered, with what the script logged and the page\'s text as it was then',
+  async run({ page, url }) {
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, '長く待つページを試して');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const result = page.locator('[data-message-id]').last();
+    await result.getByText('Text on the page:').waitFor({ timeout: 30_000 });
+    await settled(page);
+    const text = (await result.textContent()) ?? '';
+    const lines = ['[log] waiting', 'The script had not ended after 10 s, its time limit', 'The page answered all along', 'Text on the page:\nready'];
+    for (const line of lines) if (!text.includes(line)) throw new Error(`The result did not say ${JSON.stringify(line)}: ${text}`);
+  }
+};
+
 // A short tone as a WAV file (16-bit PCM, mono, 8 kHz), which every browser plays
 function sampleWav() {
   const rate = 8000;

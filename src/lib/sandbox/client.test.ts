@@ -212,6 +212,53 @@ describe('trying a page in the sandbox', () => {
     expect(fresh.text).toBe('shown text');
     expect(frames.every((f) => f.removed)).toBe(true);
   });
+  it('tells a script past its time limit, the page answering, from a page that stops answering, and when that began', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    const { inspectPage, SCRIPT_MS, STUCK_MS } = await load();
+    /** A page that answers checks while `answers()`, and reads of its text, but never ends the script */
+    let answers = () => true;
+    respond = (m, s) => {
+      if (!answers()) return;
+      if (m.type === 'ping') s.send({ type: 'pong', n: m.n });
+      if (m.type === 'eval' && m.code !== 'await forever()') s.send({ type: 'evalResult', id: m.id, result: 'shown text' });
+    };
+    const settle = async <T,>(p: Promise<T>) => {
+      let done = false;
+      void p.then(() => (done = true));
+      while (!done) await vi.advanceTimersByTimeAsync(500);
+      return p;
+    };
+    const waiting = await settle(inspectPage('<p>hi</p>', undefined, { waitMs: 1000, script: 'await forever()' }));
+    expect(waiting).toMatchObject({ scriptTimedOut: true, text: 'shown text' });
+    expect(waiting.closed).toBeUndefined();
+    // Busy from 2 s after it opened: closed STUCK_MS later, during the wait
+    const opened = Date.now();
+    answers = () => Date.now() - opened < 2000;
+    const busy = await settle(inspectPage('<p>hi</p>', undefined, { waitMs: 10_000 }));
+    expect(busy.closed).toEqual({ stuck: 'wait', at: expect.any(Number) });
+    expect((busy.closed as { at: number }).at).toBeLessThan(2000);
+    expect(Date.now() - opened).toBeLessThan(2000 + STUCK_MS + 1500);
+    // Busy from the script on
+    let sent = Infinity;
+    respond = (m, s) => {
+      if (m.type === 'eval' && m.code === 'await forever()') sent = Date.now();
+      if (Date.now() >= sent) return;
+      if (m.type === 'ping') s.send({ type: 'pong', n: m.n });
+    };
+    const looping = await settle(inspectPage('<p>hi</p>', undefined, { waitMs: 1500, script: 'await forever()' }));
+    expect(looping.closed).toMatchObject({ stuck: 'script' });
+    expect(SCRIPT_MS).toBeGreaterThan(STUCK_MS);
+    expect(frames.every((f) => f.removed)).toBe(true);
+  });
+
+  it('says the sandbox did not load when it never announces itself', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    vi.stubGlobal('document', { createElement: () => frame(), body: { append() {} } });
+    const { inspectPage } = await load();
+    const r = inspectPage('<p>hi</p>', undefined, { waitMs: 0 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await r).toMatchObject({ closed: { noSandbox: true }, text: '' });
+  });
 });
 
 describe('picturing a tried page', () => {

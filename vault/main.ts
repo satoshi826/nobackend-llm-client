@@ -35,7 +35,7 @@ import {
 import { formatDateTime } from '../src/lib/i18n';
 import { ACCOUNT_IDS as PROVIDER_IDS, accountById } from '../src/lib/keys/accounts';
 import './style.css';
-import { trashIcon } from './trash-icon';
+import { h, trashIcon, type Child } from './dom';
 import { t } from './messages';
 
 // App origins allowed to embed us: the one given at build time (separate-origin hosting) and our own (same-origin hosting)
@@ -103,18 +103,6 @@ onChange(() => {
 });
 
 // ---- Views ----
-type Child = Node | string | null | undefined | false;
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string | boolean | ((e: Event) => void)> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (typeof v === 'function') el.addEventListener(k.replace(/^on/, '').toLowerCase(), v);
-    else if (v === true) el.setAttribute(k, '');
-    else if (v !== false) el.setAttribute(k, v);
-  }
-  for (const c of children) if (c) el.append(c);
-  return el;
-}
-
 /** A delete with a label: the danger button with the trash icon */
 function deleteButton(label: string, onclick?: () => void): HTMLButtonElement {
   return h('button', { type: 'button', class: 'btn danger', ...(onclick && { onclick }) }, trashIcon(), label);

@@ -11,10 +11,10 @@
 // The question lives here, out of the app's reach: neither a prompt-injected model nor a script running in the
 // app can fetch without the user (fully so when this page is on its own origin, VITE_FETCH_URL).
 // No dependencies on the app. The DOM is built with createElement and textContent only (no innerHTML).
-import { detectLang, formatNumber, getLang, setLang } from '../src/lib/i18n';
+import { detectLang, formatBytes, formatNumber, getLang, setLang } from '../src/lib/i18n';
 import { fetchableUrl, fetchRoutes, MAX_FETCH_BYTES, nameFor, pagesReachWeb, parseCheck, type FetchCheck, type FetchFailure, type FetchMode, type LeakPlace, type FromFetcher, type ToPageFetcher } from '../src/lib/fetcher/protocol';
 import '../vault/style.css';
-import { trashIcon } from '../vault/trash-icon';
+import { h, trashIcon, type Child } from '../vault/dom';
 import './style.css';
 import { alarms, markedPieces, offersRemember, skipsQuestion } from './composed';
 import { t } from './messages';
@@ -95,20 +95,6 @@ const MAX_MB = formatNumber(MAX_FETCH_BYTES / 1024 / 1024);
 function post(msg: FromFetcher, transfer: Transferable[] = []) {
   if (target) window.parent.postMessage(msg, target, transfer);
 }
-
-type Child = Node | string | null | undefined | false;
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string | boolean | ((e: Event) => void)> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (typeof v === 'function') el.addEventListener(k.replace(/^on/, '').toLowerCase(), v);
-    else if (v === true) el.setAttribute(k, '');
-    else if (v !== false) el.setAttribute(k, v);
-  }
-  for (const c of children) if (c) el.append(c);
-  return el;
-}
-
-const size = (n: number) => (n < 1024 * 1024 ? `${formatNumber(Math.round(n / 1024))} KB` : `${formatNumber(n / 1024 / 1024, { maximumFractionDigits: 1 })} MB`);
 
 /**
  * An address to fetch, with how many redirects led to it. from: the address that redirected to it (shown in the
@@ -526,9 +512,9 @@ function question(r: Req) {
     go.setAttribute('aria-busy', 'true');
     status.removeAttribute('role');
     status.className = 'muted';
-    status.textContent = t('progress', { size: size(0) });
+    status.textContent = t('progress', { size: formatBytes(0) });
     try {
-      const got = await fetchFor(r, (n) => (status.textContent = t('progress', { size: size(n) })));
+      const got = await fetchFor(r, (n) => (status.textContent = t('progress', { size: formatBytes(n) })));
       if (remember.checked) toRemember.push(u.host);
       if ('ask' in got) return question(got.ask);
       if (toRemember.length) setAllowed(mode, [...allowedSites()[mode], ...toRemember]);

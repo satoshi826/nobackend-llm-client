@@ -1,14 +1,6 @@
 /* The fetch page's own parts, on the vault's styles (../vault/style.css): the caution about an address the model put
    together (amber, as the app's caution), its parts marked, and the alert when it holds the conversation's text
-   (rose, as the app's danger). Same tokens and values as src/styles.css */
-:root {
-  --warn: #a16207;
-  --warn-soft: rgba(245, 158, 11, 0.14);
-}
-:root.dark {
-  --warn: #fcd34d;
-  --warn-soft: rgba(251, 191, 36, 0.14);
-}
+   (rose, as the app's danger) */
 .caution,
 .alert {
   display: flex;

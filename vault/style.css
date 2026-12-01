@@ -1,43 +1,7 @@
-/* Key vault page (shown in a frame inside the app). Same token names and values as the app's
-   "Moonlight" design system (src/styles.css, docs/design-system.md). The page background is
-   transparent so the app's glass shows through the frame. */
-:root {
-  color-scheme: light;
-  --glass: rgba(255, 255, 255, 0.62);
-  --glass-strong: rgba(255, 255, 255, 0.9);
-  --sunken: rgba(15, 23, 42, 0.05);
-  --line: rgba(15, 23, 42, 0.1);
-  --line-strong: rgba(15, 23, 42, 0.22);
-  --ink: #1f2433;
-  --ink-strong: #0b0d17;
-  --muted: #545b6e;
-  --faint: #687086;
-  --accent: #334155;
-  --accent-ink: #ffffff;
-  --accent-soft: rgba(51, 65, 85, 0.1);
-  --ok: #047857;
-  --danger: #be123c;
-  --danger-soft: rgba(244, 63, 94, 0.12);
-  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-:root.dark {
-  color-scheme: dark;
-  --glass: rgba(255, 255, 255, 0.06);
-  --glass-strong: rgba(255, 255, 255, 0.11);
-  --sunken: rgba(0, 0, 0, 0.35);
-  --line: rgba(255, 255, 255, 0.12);
-  --line-strong: rgba(255, 255, 255, 0.24);
-  --ink: #e7e9f3;
-  --ink-strong: #ffffff;
-  --muted: #a3a8bd;
-  --faint: #868ba3;
-  --accent: #cbd5e1;
-  --accent-ink: #0b0d17;
-  --accent-soft: rgba(203, 213, 225, 0.14);
-  --ok: #6ee7b7;
-  --danger: #fda4af;
-  --danger-soft: rgba(244, 63, 94, 0.16);
-}
+/* Key vault page (shown in a frame inside the app), also under the fetch page's own styles (fetch/style.css). The
+   app's tokens (src/tokens.css); the page background is transparent so the app's glass shows through the frame. */
+@import '../src/tokens.css';
+
 * {
   box-sizing: border-box;
 }

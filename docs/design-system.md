@@ -1,6 +1,6 @@
 # Design system — "Moonlight"
 
-The rules every screen follows: principles for judgment calls (§1), concrete rules with how to check them (§2), and the tokens (§3). It states what is true now; how and why it got here is in the git history. `src/styles.css` implements the tokens: change a value in both, in the same commit.
+The rules every screen follows: principles for judgment calls (§1), concrete rules with how to check them (§2), and the tokens (§3). It states what is true now; how and why it got here is in the git history. `src/tokens.css` implements the tokens (for the app, the key vault and the fetch page): change a value in both, in the same commit.
 
 ## 1. Principles
 
@@ -69,7 +69,7 @@ The rules every screen follows: principles for judgment calls (§1), concrete ru
 | `--mode-image-from` / `--mode-image-to` | `#67e8f9` / `#a78bfa` | The edge of the input box and of the image chip while image mode is on: a 1 px gradient from one to the other. Nothing else uses them |
 | `--mode-video-from` / `--mode-video-to` | `#fdba74` / `#f9a8d4` | The same for video mode. Only for that edge: they do not mean caution or danger, though their hues are near `--warn` and `--danger` |
 
-**Dark only for now**: the light theme is not offered (`DARK_ONLY` in `state/settings.ts`; the theme picker is hidden and the stored setting is kept). When it comes back, it uses the same token names with light values (`:root` in `src/styles.css`): ground `#eceef4`, white glass, slate accent `#334155`.
+**Dark only for now**: the light theme is not offered (`DARK_ONLY` in `state/settings.ts`; the theme picker is hidden and the stored setting is kept). When it comes back, it uses the same token names with light values (`:root` in `src/tokens.css`): ground `#eceef4`, white glass, slate accent `#334155`.
 
 ### 3.2 Glass
 

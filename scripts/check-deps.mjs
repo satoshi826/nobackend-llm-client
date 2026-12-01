@@ -88,7 +88,7 @@ const PAGE_CODE = {
     'src/lib/tools/services.ts',
     'src/lib/vault/protocol.ts'
   ],
-  fetch: ['src/lib/fetcher/protocol.ts', 'src/lib/i18n/index.ts', 'vault/trash-icon.ts']
+  fetch: ['src/lib/fetcher/protocol.ts', 'src/lib/i18n/index.ts', 'vault/dom.ts']
 };
 
 for (const [page, listed] of Object.entries(PAGE_CODE)) {

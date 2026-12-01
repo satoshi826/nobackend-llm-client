@@ -7,7 +7,7 @@ import { inputBudget } from '../../lib/chat/context';
 import { isStreaming } from '../../state/runs';
 import { contextPanelOpen, modal, openSettings } from '../../state/ui';
 import { conversationCosts, loadConversationCost } from '../../state/costs';
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { Badge, Button, Chip, Icon, Spinner, cx } from '../ui';
 import { Popover } from '../menu';
 import { PageHeader } from '../PageHeader';
@@ -31,8 +31,20 @@ function ContextMeter() {
   const open = contextPanelOpen.value;
   const setOpen = (v: boolean) => (contextPanelOpen.value = v);
   const ref = useRef<HTMLButtonElement>(null);
-  const u = contextUsage.value;
-  const pct = u.ratio != null ? Math.round(u.ratio * 100) : null;
+  // A conversation just opened is counted after its messages are painted: counting every message of a long one takes
+  // longer than drawing the few that show
+  const id = currentConv.value.id;
+  const [counted, setCounted] = useState<string | null>(null);
+  useEffect(() => {
+    let timer = 0;
+    const frame = requestAnimationFrame(() => (timer = window.setTimeout(() => setCounted(id))));
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [id]);
+  const u = counted === id ? contextUsage.value : null;
+  const pct = u?.ratio != null ? Math.round(u.ratio * 100) : null;
   const busy = compactingConv.value === currentConv.value.id;
   const tone = pct == null ? '' : pct >= 80 ? 'text-danger' : pct >= 60 ? 'text-warn' : '';
   return (
@@ -48,7 +60,7 @@ function ContextMeter() {
         class={cx('text-xs', tone, open && 'bg-glass-strong')}
       >
         {busy ? <Spinner class="size-4" /> : <Icon name="compress" class="size-4" />}
-        <span class="tabular-nums">{pct != null ? `${pct}%` : `${formatNumber(Math.round(u.total / 1000))}K`}</span>
+        {u && <span class="tabular-nums">{pct != null ? `${pct}%` : `${formatNumber(Math.round(u.total / 1000))}K`}</span>}
       </Button>
       {open && (
         <Popover anchor={ref.current} onClose={() => setOpen(false)} placement="bottom-end" role="dialog" label={t('context.label')} class="w-80 p-4!">

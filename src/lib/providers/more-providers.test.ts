@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { anthropicAdapter, buildAnthropicBody, toAnthropic } from './anthropic';
+import { ANTHROPIC_DEFAULT_MAX_TOKENS, anthropicAdapter, buildAnthropicBody, toAnthropic } from './anthropic';
 import { anthropicPreset, customPreset, deepseekPreset, geminiPreset, groqPreset } from './presets/more';
 import { buildChatBody } from './openai-compatible';
 import { appDirectOrigins, keyedProviderOrigins, parseCustomProviders } from './endpoints';
@@ -48,6 +48,14 @@ describe('Anthropic adapter', () => {
     expect(b.system[0].cache_control).toEqual({ type: 'ephemeral' });
     expect(b.messages[0].content[0].cache_control).toEqual({ type: 'ephemeral' });
     expect(b.tools[0]).toEqual({ name: 'echo', description: 'd', input_schema: { type: 'object' } });
+  });
+
+  it("asks for the chat's answer length, else the model's longest, else a fixed one", () => {
+    const body = (o: { maxTokens?: number; maxOutputTokens?: number }) =>
+      buildAnthropicBody({ model: 'claude-x', messages: [msg('user', [{ type: 'text', text: 'hi' }])], params: o.maxTokens ? { maxTokens: o.maxTokens } : undefined, maxOutputTokens: o.maxOutputTokens, signal: new AbortController().signal }).max_tokens;
+    expect(body({ maxTokens: 4000, maxOutputTokens: 64000 })).toBe(4000);
+    expect(body({ maxOutputTokens: 64000 })).toBe(64000);
+    expect(body({})).toBe(ANTHROPIC_DEFAULT_MAX_TOKENS);
   });
 
   it('asks models that think by default (Claude 5 and later) for a summary of their thinking, and leaves older ones as they are', () => {

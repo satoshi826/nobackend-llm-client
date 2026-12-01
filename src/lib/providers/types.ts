@@ -174,6 +174,8 @@ export interface ChatRequest {
   webSearch?: 'auto' | 'on';
   /** Ask for images in the reply (models with capabilities.imageOutput) */
   imageOutput?: boolean;
+  /** The model's longest answer (its model list's), sent by a provider that must be told a length when params set none */
+  maxOutputTokens?: number;
   signal: AbortSignal;
 }
 

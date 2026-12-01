@@ -146,6 +146,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
       cacheKey: o.cacheKey,
       webSearch: o.webSearch,
       imageOutput: o.imageOutput,
+      maxOutputTokens: o.maxOutputTokens,
       signal: o.signal
     };
     let sawTerminal = false;

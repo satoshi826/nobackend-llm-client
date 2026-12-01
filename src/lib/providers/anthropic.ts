@@ -18,6 +18,7 @@ import { mediaOf, send, textOf, toolFailureText } from './openai-compatible';
 import { t as tp } from './messages';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
+/** The answer length sent when neither the chat nor the model list gives one (the API requires a length) */
 export const ANTHROPIC_DEFAULT_MAX_TOKENS = 8192;
 /** Searches per request at most (each one is billed) */
 const MAX_SEARCHES = 5;
@@ -122,7 +123,8 @@ export function buildAnthropicBody(req: ChatRequest): Record<string, any> {
   if (lastBlock && CACHEABLE.has(lastBlock.type)) last.content[last.content.length - 1] = { ...lastBlock, cache_control: { type: 'ephemeral' } };
   const body: Record<string, any> = {
     model: req.model,
-    max_tokens: p.maxTokens ?? ANTHROPIC_DEFAULT_MAX_TOKENS,
+    // The model's longest answer by default: thinking comes out of the same length, and a short one cuts long work off
+    max_tokens: p.maxTokens ?? req.maxOutputTokens ?? ANTHROPIC_DEFAULT_MAX_TOKENS,
     messages,
     stream: true
   };

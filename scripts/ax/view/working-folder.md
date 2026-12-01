@@ -2,7 +2,7 @@
 
 A conversation whose working folder /user/sales-report/ holds four files (a CSV, a page linking to two of them, a script that totals the CSV, notes). Another chat works in /user/travel-plans/.
 
-Written by `src/model-view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
+Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
 
 | Sent with every request | Tokens |
 | --- | --- |

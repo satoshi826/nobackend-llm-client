@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 // The file as the build puts it into the sandbox page's script: a plain script that declares makeStorage
-import source from '../../../sandbox/storage.js?raw';
-import { cleanStorage, STORAGE_LIMIT } from './client';
+import source from './storage.js?raw';
 
 type Items = Record<string, string>;
 const { makeStorage, installStorage } = new Function(`${source}\nreturn { makeStorage, installStorage };`)() as {
@@ -44,13 +43,5 @@ describe('sandbox storage', () => {
     installStorage(local, makeStorage());
     expect(window.localStorage.getItem('k')).toBe('v');
     expect(window.sessionStorage.length).toBe(0);
-  });
-
-  it('keeps only what storage can hold, as the page sent it', () => {
-    expect(cleanStorage({ a: '1' })).toEqual({ a: '1' });
-    expect(cleanStorage({ a: 1 })).toBeNull();
-    expect(cleanStorage(['a'])).toBeNull();
-    expect(cleanStorage('x')).toBeNull();
-    expect(cleanStorage({ big: 'x'.repeat(STORAGE_LIMIT) })).toBeNull();
   });
 });

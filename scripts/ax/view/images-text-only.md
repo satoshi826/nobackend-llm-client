@@ -2,7 +2,7 @@
 
 The images scene with FLUX.1 Schnell as the default image model, which makes images from text only.
 
-Written by `src/model-view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
+Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
 
 | Sent with every request | Tokens |
 | --- | --- |

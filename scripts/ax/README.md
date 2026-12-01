@@ -13,7 +13,7 @@ What we take from them: run scenarios, keep the transcripts, score each run the 
 ## What is here
 
 - `scenes.ts`: the scenes (a conversation, its files and skills, the messages before the reply), set up by the app's own code.
-- `view/`: what a chat model is sent in each scene (tool definitions, system prompt, messages, token counts), written by `src/model-view.test.ts`. `npm test` fails when the code and these files differ; `npm run ax:view` writes them again.
+- `view/`: what a chat model is sent in each scene (tool definitions, system prompt, messages, token counts), written by `view.test.ts`. `npm test` fails when the code and these files differ; `npm run ax:view` writes them again.
 - `scenarios.ts`: the scenarios: a scene, the request (one per turn), the tools it is meant to use, the fewest calls, what the user turns down, and the check that judges what a session left. A held-out scenario (`heldOut`) is a variant of another with other specifics, there to check fixes (below).
 - `call/`: `npm run ax:call`, which runs a tester's calls in the app and prints the results the model would get.
 - `list.ts`, `check.ts`: `npm run ax:list` picks the scenarios of a change; `npm run ax:check` grades a session.

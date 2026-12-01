@@ -13,7 +13,7 @@
     "preview:csp": "node scripts/serve-with-headers.mjs dist 4173",
     "mock": "node scripts/mock-venice.mjs 8787",
     "test": "vitest run",
-    "ax:view": "vitest run src/model-view.test.ts -u",
+    "ax:view": "vitest run scripts/ax/view.test.ts -u",
     "ax:call": "node --no-warnings=ExperimentalWarning scripts/ax/call/cli.ts",
     "ax:list": "node --no-warnings=ExperimentalWarning scripts/ax/list.ts",
     "ax:check": "node --no-warnings=ExperimentalWarning scripts/ax/check.ts",

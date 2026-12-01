@@ -154,6 +154,15 @@ describe('showing a page in the sandbox', () => {
     stop();
   });
 
+  it('keeps of a page\'s storage only what storage can hold, as the page sent it', async () => {
+    const { cleanStorage, STORAGE_LIMIT } = await load();
+    expect(cleanStorage({ a: '1' })).toEqual({ a: '1' });
+    expect(cleanStorage({ a: 1 })).toBeNull();
+    expect(cleanStorage(['a'])).toBeNull();
+    expect(cleanStorage('x')).toBeNull();
+    expect(cleanStorage({ big: 'x'.repeat(STORAGE_LIMIT) })).toBeNull();
+  });
+
   it('removes a page that stops answering, and one whose sandbox never loads', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     const { renderInFrame } = await load();

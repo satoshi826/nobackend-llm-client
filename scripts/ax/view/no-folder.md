@@ -2,7 +2,7 @@
 
 A new conversation with no working folder, no attachments and no skill of the user’s (the built-in skill only).
 
-Written by `src/model-view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
+Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
 
 | Sent with every request | Tokens |
 | --- | --- |

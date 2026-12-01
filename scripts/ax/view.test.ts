@@ -3,14 +3,14 @@
 // to what a model sees shows as a diff of those files: `npm run ax:view` writes them again.
 import 'fake-indexeddb/auto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import './features';
-import { estimateTokens } from './lib/chat/context';
-import type { Conversation, MessageRecord } from './lib/db/schema';
-import { toDefinition } from './lib/tools/types';
-import { contributedTools } from './state/tool-registry';
-import { answer, MODEL, reply, SCENES, setUpScene, type Scene, type WireBody, type WireMessage, type WireTool } from '../scripts/ax/scenes';
+import '../../src/features';
+import { estimateTokens } from '../../src/lib/chat/context';
+import type { Conversation, MessageRecord } from '../../src/lib/db/schema';
+import { toDefinition } from '../../src/lib/tools/types';
+import { contributedTools } from '../../src/state/tool-registry';
+import { answer, MODEL, reply, SCENES, setUpScene, type Scene, type WireBody, type WireMessage, type WireTool } from './scenes';
 
-const VIEW = '../scripts/ax/view/';
+const VIEW = './view/';
 const UPDATE = 'run `npm run ax:view` to write it again, and commit the diff with the change';
 
 // ---- Writing a request out ----
@@ -46,7 +46,7 @@ function view(name: string, about: string, body: WireBody, deferred: WireTool[])
   const markdown = [
     `# Scene: ${name}`,
     about,
-    'Written by `src/model-view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).',
+    'Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).',
     `| Sent with every request | Tokens |\n| --- | --- |\n| Tool definitions (${tools.length}) | ${tokens.tools} |\n| System prompt | ${tokens.system} |\n| Messages (text) | ${tokens.messages} |\n| Total | ${tokens.tools + tokens.system + tokens.messages} |`,
     `## System prompt\n\n${fence(String(system.content))}`,
     `## Messages\n\n${rest.map((m) => `### ${m.role}${m.tool_call_id ? ` (result of ${m.tool_call_id})` : ''}\n\n${fence(contentOf(m))}`).join('\n\n')}`,
@@ -93,7 +93,7 @@ describe('what a chat model is sent', () => {
     const rows = [...views.values()].map((s) => `| [${s.name}](${s.name}.md) | ${s.tokens.tools} | ${s.tokens.system} | ${s.tokens.messages} | ${s.tokens.tools + s.tokens.system + s.tokens.messages} |`);
     const index = [
       '# What a chat model is sent',
-      'Each scene’s request as the app makes it: the tool definitions, the system prompt and the messages (the scenario’s request stands as `[REQUEST]`). Written by `src/model-view.test.ts`; `npm run ax:view` writes these files again, and a change to what a model sees commits their diff. Tokens are estimated as the app estimates them (about 4 characters of ASCII per token).',
+      'Each scene’s request as the app makes it: the tool definitions, the system prompt and the messages (the scenario’s request stands as `[REQUEST]`). Written by `scripts/ax/view.test.ts`; `npm run ax:view` writes these files again, and a change to what a model sees commits their diff. Tokens are estimated as the app estimates them (about 4 characters of ASCII per token).',
       `| Scene | Tools | System prompt | Messages | Total |\n| --- | --- | --- | --- | --- |\n${rows.join('\n')}`
     ].join('\n\n');
     await expect(`${index}\n`).toMatchFileSnapshot(`${VIEW}index.md`, UPDATE);

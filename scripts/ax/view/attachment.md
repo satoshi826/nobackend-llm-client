@@ -2,7 +2,7 @@
 
 A conversation whose working folder /user/trip-blog/ holds index.html and days.html (blank: its script, which writes the page’s list, has a syntax error), in which the user attached a photo from the Files tab and a CSV of the trip’s costs (both outside the folder) in an earlier message: the model reaches them as /attachments/beach.png and /attachments/costs.csv.
 
-Written by `src/model-view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
+Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
 
 | Sent with every request | Tokens |
 | --- | --- |

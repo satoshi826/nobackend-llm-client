@@ -2,7 +2,7 @@
 import { Blob as NodeBlob } from 'node:buffer';
 import { beforeEach, describe, expect, it } from 'vitest';
 // The file as the build puts it into the sandbox page's script: a plain script that declares pageToWrite and openSite
-import source from '../../../sandbox/rewrite.js?raw';
+import source from './rewrite.js?raw';
 
 type Files = Record<string, string | Blob>;
 interface Site {

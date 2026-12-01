@@ -2,7 +2,7 @@
 
 A conversation whose working folder /user/cat-jump/ holds a canvas game (index.html, and game.js, which draws it), in which the user attached a photo of their cat in an earlier message (/attachments/cat.png). Image generation is on through OpenRouter; the default image model, FLUX.1 Kontext Pro, makes an image from up to four others.
 
-Written by `src/model-view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
+Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
 
 | Sent with every request | Tokens |
 | --- | --- |

@@ -1,5 +1,5 @@
 // The scenes of the AX tests (scripts/ax/): a conversation, the stores and settings it has, and the messages before
-// the reply, made by the app's own code. src/model-view.test.ts writes what a model is sent in each (view/), and
+// the reply, made by the app's own code. view.test.ts writes what a model is sent in each (view/), and
 // `npm run ax:call` runs a tester's calls in one (call/). A reply is run as generation.ts runs one (the features' tools,
 // dynamic tools and system prompt for it, runAssistant, the OpenAI-compatible adapter), its model's answers given in
 // advance and caught at the transport. The callers load the features (src/features) first.

@@ -2,7 +2,7 @@
 
 A conversation with no working folder in which an earlier turn loaded the user’s skill csv-report (the model called load_skill), whose folder holds SKILL.md, scripts/report.js and templates/report.html.
 
-Written by `src/model-view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
+Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
 
 | Sent with every request | Tokens |
 | --- | --- |

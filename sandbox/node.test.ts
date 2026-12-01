@@ -1,7 +1,7 @@
 import { runInThisContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 // The file as the build puts it into the sandbox page's script: a plain script that declares nodeScript
-import source from '../../../sandbox/node.js?raw';
+import source from './node.js?raw';
 
 interface Result {
   code: number;

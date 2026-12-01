@@ -1,0 +1,42 @@
+// A mock of every provider the app talks to, for development and testing (never calls a real API), on one port: Venice
+// at /api/v1, Anthropic, Gemini, OpenRouter and OpenAI under their names, Tavily, Jina Reader and the fetch page's relay.
+// Its keys and keywords: README "Try it without real APIs".
+// Usage: npm run mock  → VITE_VENICE_BASE_URL=http://localhost:8787/api/v1 npm run dev
+import http from 'node:http';
+import { anthropic } from './anthropic.mjs';
+import { gemini } from './gemini.mjs';
+import { port } from './http.mjs';
+import { openai } from './openai.mjs';
+import { openrouter } from './openrouter.mjs';
+import { veniceChat } from './venice-chat.mjs';
+import { venice } from './venice.mjs';
+import { web } from './web.mjs';
+
+function cors(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  // '*' does not cover Authorization: echo what the browser asks for, as real services do
+  res.setHeader('Access-Control-Allow-Headers', req.headers['access-control-request-headers'] || '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+  res.setHeader('Access-Control-Expose-Headers', '*');
+}
+
+/** The mock that answers a request: by the start of its path, else Venice's (path: without /api/v1) */
+function route(url, path) {
+  if (url.pathname.startsWith('/anthropic/v1/')) return anthropic;
+  if (url.pathname.startsWith('/gemini/v1beta/')) return gemini;
+  if (url.pathname.startsWith('/openrouter/api/v1/')) return openrouter;
+  if (url.pathname.startsWith('/openai/v1/')) return openai;
+  if (url.pathname === '/tavily/search' || url.pathname === '/relay' || url.pathname.startsWith('/jina/')) return web;
+  if (path === '/chat/completions') return veniceChat;
+  return venice;
+}
+
+const server = http.createServer(async (req, res) => {
+  cors(req, res);
+  if (req.method === 'OPTIONS') return res.writeHead(204).end();
+  const url = new URL(req.url, `http://localhost:${port}`);
+  const path = url.pathname.replace(/^\/api\/v1/, '');
+  return route(url, path)(req, res, url, path);
+});
+
+server.listen(port, () => console.log(`mock providers listening on http://localhost:${port} (Venice: /api/v1)`));

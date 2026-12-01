@@ -12,7 +12,7 @@
 //
 // Flows run side by side, each worker in a browser of its own (in one shared browser the pages wait on each other's
 // drawing, and the run is hardly faster), and a flow that deploys on a server and a copy of the build of its own. Each line is printed as its flow
-// ends. Starts its own mock server (scripts/mock-venice.mjs, on a free port: one already running may be an older
+// ends. Starts its own mock server (scripts/mock/, on a free port: one already running may be an older
 // version) with its waits cut short, and stops everything it started. A screenshot at the end of each flow (and of a
 // failing one), the screenshots a flow takes at its steps (in a folder named after it, at the width it runs at and at
 // a phone's), and the accessibility report (a11y-report.json) go to .claude/artifacts/branches/<branch>/screens/e2e/.
@@ -36,7 +36,7 @@ const mockEnv = (mock: string) => ({
   VITE_JINA_BASE_URL: `${mock}/jina`
 });
 
-/** The longest any mock wait lasts (scripts/mock-venice.mjs): the flows wait for what they check, not for the pace */
+/** The longest any mock wait lasts (scripts/mock/http.mjs): the flows wait for what they check, not for the pace */
 const MOCK_MAX_WAIT_MS = '2';
 
 function args() {
@@ -221,7 +221,7 @@ async function main() {
   try {
     const mockPort = await freePort();
     const mock = `http://localhost:${mockPort}`;
-    children.push(spawn('node', [join(ROOT, 'scripts/mock-venice.mjs'), String(mockPort)], { stdio: 'ignore', env: { ...process.env, MOCK_MAX_WAIT_MS } }));
+    children.push(spawn('node', [join(ROOT, 'scripts/mock/server.mjs'), String(mockPort)], { stdio: 'ignore', env: { ...process.env, MOCK_MAX_WAIT_MS } }));
     if (!(await up(`${mock}/api/v1/models`))) throw new Error(`The mock server did not start on ${mock}`);
     console.error('Building the app against the mock providers…');
     const app = join(TMP, 'app');

@@ -75,7 +75,7 @@ export async function send(page: Page, text: string) {
 /** The reply has ended and is saved (the composer's Stop button turns back into Send) */
 export const settled = (page: Page) => page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'detached' });
 
-/** The mock's plain answer to a message (scripts/mock-venice.mjs), complete */
+/** The mock's plain answer to a message (scripts/mock/venice-chat.mjs), complete */
 export const answer = (page: Page, message: string) => page.locator('[data-message-id]').filter({ hasText: 'モック応答' }).filter({ hasText: message }).getByText('temperature');
 
 /** Sends a message and waits until the mock's answer to it is complete and saved */

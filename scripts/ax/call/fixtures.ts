@@ -280,7 +280,7 @@ export function searchFixture(query: string) {
 /** The image models of the scenes with image generation (scenes.ts), by what they take */
 export const IMAGE_MODELS = { references: 'black-forest-labs/flux.1-kontext-pro', textOnly: 'black-forest-labs/flux.1-schnell' };
 const ASPECTS = { type: 'enum', values: ['1:1', '4:3', '3:4', '16:9', '9:16'] };
-/** OpenRouter's /images/models, in its shape (scripts/mock-venice.mjs has the same): one model that makes an image from up to four others, one from text only */
+/** OpenRouter's /images/models, in its shape (scripts/mock/openrouter.mjs has the same): one model that makes an image from up to four others, one from text only */
 const OPENROUTER_IMAGE_MODELS = [
   { id: IMAGE_MODELS.references, name: 'FLUX.1 Kontext Pro', architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] }, supported_parameters: { aspect_ratio: ASPECTS, input_references: { type: 'range', min: 0, max: 4 } } },
   { id: IMAGE_MODELS.textOnly, name: 'FLUX.1 Schnell', architecture: { input_modalities: ['text'], output_modalities: ['image'] }, supported_parameters: { aspect_ratio: ASPECTS, seed: { type: 'boolean' } } }

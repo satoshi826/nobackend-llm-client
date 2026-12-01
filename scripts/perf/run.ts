@@ -91,7 +91,7 @@ async function main() {
   process.on('exit', stop);
   try {
     if (!(await answers(`http://localhost:${MOCK_PORT}/api/v1/models`))) {
-      children.push(spawn('node', [join(ROOT, 'scripts/mock-venice.mjs'), String(MOCK_PORT)], { stdio: 'ignore' }));
+      children.push(spawn('node', [join(ROOT, 'scripts/mock/server.mjs'), String(MOCK_PORT)], { stdio: 'ignore' }));
       await up(`http://localhost:${MOCK_PORT}/api/v1/models`);
     }
     const sides: { name: 'base' | 'head'; url: string }[] = [];

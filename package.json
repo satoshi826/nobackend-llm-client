@@ -11,7 +11,7 @@
     "build:vault": "vite build --config vite.vault.config.ts",
     "build:fetch": "vite build --config vite.fetch.config.ts",
     "preview:csp": "node scripts/serve-with-headers.mjs dist 4173",
-    "mock": "node scripts/mock-venice.mjs 8787",
+    "mock": "node scripts/mock/server.mjs 8787",
     "test": "vitest run",
     "ax:view": "vitest run scripts/ax/view.test.ts -u",
     "ax:call": "node --no-warnings=ExperimentalWarning scripts/ax/call/cli.ts",

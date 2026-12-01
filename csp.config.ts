@@ -4,6 +4,7 @@
 //   vault: requests that carry a key (LLMs, Tavily)
 // Web pages are fetched only by the fetch page (its own CSP), never by the app
 // Provider destinations come from src/lib/providers/endpoints.ts (including VITE_CUSTOM_PROVIDERS at build time).
+import { fetchRoutes } from './src/lib/fetcher/protocol';
 import { appDirectOrigins, keyedProviderOrigins, type Env } from './src/lib/providers/endpoints';
 
 /** An address's origin, also for the desktop app's own scheme (app://vault.nbl.localhost/), whose URL.origin is 'null' in Node */
@@ -96,15 +97,18 @@ export function workerCsp(): string {
 
 /**
  * CSP for the fetch page: the one document that may reach any https address (it asks the user before each fetch).
- * appOrigins are the apps allowed to embed it ('self' when hosted same-origin)
+ * Where it fetches through the shell's relay on its own origin (fetchRoutes: direct), it reaches no site itself: only
+ * that relay, the user's relay and Jina Reader. appOrigins are the apps allowed to embed it ('self' when hosted
+ * same-origin)
  */
-export function fetchCsp(appOrigins: string[]): string {
+export function fetchCsp(env: Env, appOrigins: string[]): string {
+  const { direct, relay, jina } = fetchRoutes(env);
   return [
     "default-src 'none'",
     "script-src 'self'",
     "style-src 'self'",
     "font-src 'self'",
-    'connect-src https:',
+    `connect-src ${direct ? ["'self'", relay && originOf(relay), originOf(jina)].filter(Boolean).join(' ') : 'https:'}`,
     "base-uri 'none'",
     "form-action 'none'",
     `frame-ancestors ${appOrigins.join(' ')}`,
@@ -165,7 +169,7 @@ export function appHeadersFile(env: Env, base = '/'): string {
     '  X-DNS-Prefetch-Control: off',
     '',
     ...(vaultOrigin ? [] : [`${base}vault/*`, `  Content-Security-Policy: ${vaultCsp(env, ["'self'"])}`, '']),
-    ...(fetchOrigin ? [] : [`${base}fetch/*`, `  Content-Security-Policy: ${fetchCsp(["'self'"])}`, ''])
+    ...(fetchOrigin ? [] : [`${base}fetch/*`, `  Content-Security-Policy: ${fetchCsp(env, ["'self'"])}`, ''])
   ].join('\n');
 }
 
@@ -187,7 +191,7 @@ export function appPagePolicies(env: Env): Record<string, string> {
   return {
     '/index.html': appCsp(env, vaultOrigin, fetchOrigin),
     ...(vaultOrigin ? {} : { '/vault/index.html': vaultCsp(env, ["'self'"]) }),
-    ...(fetchOrigin ? {} : { '/fetch/index.html': fetchCsp(["'self'"]) })
+    ...(fetchOrigin ? {} : { '/fetch/index.html': fetchCsp(env, ["'self'"]) })
   };
 }
 
@@ -210,7 +214,7 @@ function embeddingApps(env: Env): string[] {
 }
 
 /** CSP of a fetch page / vault hosted on a separate origin */
-export const fetchPagePolicy = (env: Env) => fetchCsp(embeddingApps(env));
+export const fetchPagePolicy = (env: Env) => fetchCsp(env, embeddingApps(env));
 export const vaultPagePolicy = (env: Env) => vaultCsp(env, embeddingApps(env));
 
 const separateHeaders = (policy: string) => ['/*', `  Content-Security-Policy: ${policy}`, ...COMMON.map((h) => '  ' + h), '  Cross-Origin-Resource-Policy: same-origin', ''].join('\n');

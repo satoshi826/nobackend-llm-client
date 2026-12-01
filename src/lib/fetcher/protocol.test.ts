@@ -37,10 +37,10 @@ describe('fetch page', () => {
     expect(nameFor(new URL('https://img.example/'), null, 'image/jpeg')).toBe('img.example.jpg');
   });
   it('blocks peer connections in every page', () => {
-    for (const p of [appCsp({}), vaultCsp({}, ["'self'"]), fetchCsp(["'self'"]), sandboxCsp()]) expect(p).toContain("webrtc 'block'");
+    for (const p of [appCsp({}), vaultCsp({}, ["'self'"]), fetchCsp({}, ["'self'"]), sandboxCsp()]) expect(p).toContain("webrtc 'block'");
   });
   it('is the only document that may reach any https address', () => {
-    expect(fetchCsp(["'self'"])).toContain('connect-src https:');
+    expect(fetchCsp({}, ["'self'"])).toContain('connect-src https:');
     expect(appCsp({})).not.toContain('https:;');
     const headers = appHeadersFile({});
     expect(headers).toContain('/fetch/*');
@@ -70,7 +70,7 @@ describe('fetch page', () => {
     expect(appCsp({}, 'https://v.example', 'https://f.example')).toContain("frame-src 'self'");
   });
   it('writes the CSP as a meta tag without what a meta CSP cannot carry', () => {
-    const tag = cspMetaTag(fetchCsp(["'self'"]));
+    const tag = cspMetaTag(fetchCsp({}, ["'self'"]));
     expect(tag).toMatch(/^<meta http-equiv="Content-Security-Policy" content="default-src 'none';/);
     expect(tag).not.toContain('frame-ancestors');
     expect(tag).toContain("require-trusted-types-for 'script'");

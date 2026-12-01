@@ -27,10 +27,13 @@ pub struct Endpoint {
   pub handle: Handler,
 }
 
-/// Every endpoint. v1 adds the key vault's keychain and the fetch page's relay (plan-desktop.md §5.4)
+/// Every endpoint
 fn table() -> Vec<Endpoint> {
   #[allow(unused_mut)]
-  let mut all: Vec<Endpoint> = vec![];
+  let mut all: Vec<Endpoint> = vec![
+    // The fetch page's one way to the web (its CSP allows no other)
+    Endpoint { page: Page::Fetch, method: "GET", path: "/__relay", handle: crate::relay::handle },
+  ];
   #[cfg(debug_assertions)]
   all.extend(crate::probe::endpoints());
   all

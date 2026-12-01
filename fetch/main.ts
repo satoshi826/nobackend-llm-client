@@ -6,6 +6,7 @@
 // site is asked about the same way (redirect.ts).
 // read: a page for a model to read. Straight from the site, then through the user's relay, and as text from Jina
 // Reader when neither works or the HTML holds almost no text (a page drawn by scripts). save: a file, kept as it is.
+// Straight from the site is the browser's own fetch, or in the desktop app the shell's relay (fetchRoutes: direct).
 // page (experimental, only in builds where pagesReachWeb): no address; it stays open, takes GET requests from the
 // pages the user shows in the sandbox (ToPageFetcher), asks about each in turn, and answers each by its id.
 // The question lives here, out of the app's reach: neither a prompt-injected model nor a script running in the
@@ -31,8 +32,9 @@ const APP_ORIGINS: string[] = [
   // Our own origin (same-origin hosting); never 'null', the origin of every sandboxed frame
   ...(location.origin !== 'null' ? [location.origin] : [])
 ];
-// The user's relay for sites that refuse browsers (e.g. relay/worker.js), and Jina Reader, the keyless fallback for reading
-const { relay: RELAY, jina: JINA } = fetchRoutes(env);
+// How this page reaches a site itself, the user's relay for sites that refuse browsers (e.g. relay/worker.js), and Jina
+// Reader, the keyless fallback for reading
+const { direct: DIRECT, relay: RELAY, jina: JINA } = fetchRoutes(env);
 
 // In the fragment, so the address the model asked for never reaches the host's request logs
 const params = new URLSearchParams(location.hash.slice(1));
@@ -114,7 +116,26 @@ interface Got {
   relayed: boolean;
 }
 
-const relayUrl = (u: URL) => `${RELAY}${RELAY.includes('?') ? '&' : '?'}url=${encodeURIComponent(u.href)}`;
+/** One address through a relay (the user's, or the shell's for DIRECT): the response, or where its redirect leads */
+async function relayed(relay: string, u: URL, init: RequestInit): Promise<{ res: Response } | { location: string }> {
+  const res = await fetch(`${relay}${relay.includes('?') ? '&' : '?'}url=${encodeURIComponent(u.href)}`, init);
+  const location = res.headers.get('x-redirect-to');
+  return location === null ? { res } : { location };
+}
+
+/**
+ * The site's answer from this computer, its redirect not followed: through the shell's relay (a native endpoint of the
+ * shell, which answers only requests with X-NBL-Native), or with the browser's own fetch, which hides where a redirect
+ * leads (null)
+ */
+async function direct(u: URL, init: RequestInit): Promise<{ res: Response; url: URL } | { location: string | null }> {
+  if (DIRECT) {
+    const got = await relayed(DIRECT, u, { ...init, headers: { 'X-NBL-Native': '1' } });
+    return 'res' in got ? { res: got.res, url: u } : got;
+  }
+  const res = await fetch(u, init);
+  return res.type === 'opaqueredirect' ? { location: null } : { res, url: fetchableUrl(res.url) ?? u };
+}
 
 /** What this page finds wrong itself; any other error broke the connection ('broken', in the browser's own words) */
 type Found = Exclude<FetchFailure, { kind: 'broken' }>;
@@ -142,32 +163,32 @@ function failureText(f: Found): string {
 }
 
 /**
- * One request, its redirect not followed: the response, or where the redirect leads (null: unknown). A direct fetch
- * cannot see where (the browser hides it), so a redirect goes through the relay, which tells; so does a site that
- * does not allow fetching directly (or cannot be reached).
+ * One request, its redirect not followed: the response and where it came from, or where the redirect leads (null:
+ * unknown). The browser's own fetch cannot see where (it hides it), so a redirect goes through the relay, which tells;
+ * so does a site that does not allow fetching directly (or cannot be reached).
  */
-async function request(u: URL, blind: boolean): Promise<{ res: Response; relayed: boolean } | { location: string | null }> {
+async function request(u: URL, blind: boolean): Promise<{ res: Response; url: URL; relayed: boolean } | { location: string | null }> {
   const init: RequestInit = { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: blind ? 'follow' : 'manual' };
-  let redirected = false;
+  let hidden = false;
   try {
-    const res = await fetch(u, init);
-    if (res.type !== 'opaqueredirect') return { res, relayed: false };
-    redirected = true;
+    const got = await direct(u, init);
+    if ('res' in got) return { ...got, relayed: false };
+    if (got.location !== null) return got;
+    hidden = true;
   } catch {
     /* refused or unreachable: try the relay */
   }
   if (!RELAY) {
-    if (redirected) return { location: null };
+    if (hidden) return { location: null };
     throw new Failed({ kind: 'unreachable', host: u.host, relay: false });
   }
-  let res: Response;
+  let got: Awaited<ReturnType<typeof relayed>>;
   try {
-    res = await fetch(relayUrl(u), init);
+    got = await relayed(RELAY, u, init);
   } catch {
     throw new Failed({ kind: 'unreachable', host: u.host, relay: true });
   }
-  const location = res.headers.get('x-redirect-to');
-  return location === null ? { res, relayed: true } : { location };
+  return 'res' in got ? { res: got.res, url: u, relayed: true } : got;
 }
 
 /**
@@ -178,7 +199,7 @@ async function download(r: Req, onProgress: (bytes: number) => void): Promise<Go
   let u = r.url;
   for (let hops = r.hops; ; hops++) {
     const got = await request(u, !!r.blind);
-    if ('res' in got) return { ...(await readBody(got.res, u, onProgress)), url: got.relayed ? u : (fetchableUrl(got.res.url) ?? u), relayed: got.relayed };
+    if ('res' in got) return { ...(await readBody(got.res, u, onProgress)), url: got.url, relayed: got.relayed };
     if (hops >= MAX_REDIRECTS) throw new Failed({ kind: 'redirects', host: u.host });
     const step = redirectStep(u, got.location, allowedSites()[mode]);
     if ('refuse' in step) throw new Failed({ kind: 'bad-redirect', host: u.host });

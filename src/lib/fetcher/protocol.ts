@@ -12,9 +12,14 @@ export type FetchMode = 'read' | 'save' | 'page';
 /** How it was fetched: straight from the site, through the user's relay, or as text from Jina Reader (read only) */
 export type FetchVia = 'direct' | 'relay' | 'jina';
 
-/** The fetch page's ways after the site itself: the user's relay (optional) and Jina Reader (reading only) */
-export function fetchRoutes(env: Record<string, string | undefined>): { relay: string; jina: string } {
-  return { relay: env.VITE_FETCH_RELAY_URL || '', jina: (env.VITE_JINA_BASE_URL || 'https://r.jina.ai').replace(/\/+$/, '') };
+/**
+ * The fetch page's ways to a site. direct: how it reaches the site from this computer: with the browser's own fetch
+ * (''), or through an endpoint on the fetch page's own origin that fetches for it with a relay's rules and answers (the
+ * desktop shell's, desktop/src-tauri/src/relay.rs); then the page reaches no site itself (its CSP). relay: the user's
+ * relay for sites that refuse browsers (optional). jina: Jina Reader (reading only)
+ */
+export function fetchRoutes(env: Record<string, string | undefined>): { direct: string; relay: string; jina: string } {
+  return { direct: env.VITE_FETCH_DIRECT_URL || '', relay: env.VITE_FETCH_RELAY_URL || '', jina: (env.VITE_JINA_BASE_URL || 'https://r.jina.ai').replace(/\/+$/, '') };
 }
 
 /**

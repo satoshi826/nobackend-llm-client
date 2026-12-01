@@ -13,6 +13,12 @@ tauri = { version = "2", features = [] }
 # Used from Rust only: the pages get none of their commands (capabilities stay empty)
 tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
+# The fetch page's relay (relay.rs): rustls, with the system's trust settings to check certificates
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+url = "2"
+
+[dev-dependencies]
+serde_json = "1"
 
 [profile.release]
 codegen-units = 1

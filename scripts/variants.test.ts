@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appCsp, separateOrigins, vaultCsp } from '../csp.config';
+import { appCsp, fetchPagePolicy, separateOrigins, vaultCsp } from '../csp.config';
 import { endpointsOf } from '../src/lib/providers/endpoints';
 import { DESKTOP_DOMAIN, DESKTOP_SCHEME, VARIANTS } from './variants';
 
@@ -26,6 +26,11 @@ describe('the desktop build', () => {
     const servers = ['http://localhost:11434', 'http://localhost:1234'];
     expect(local(directive(appCsp(env, vaultOrigin, fetchOrigin), 'connect-src'))).toEqual(servers);
     expect(local(directive(vaultCsp(env, [env.VITE_APP_ORIGIN]), 'connect-src'))).toEqual(servers);
+  });
+
+  it("lets the fetch page reach no site itself: only the shell's relay on its own origin, and Jina Reader", () => {
+    expect(directive(fetchPagePolicy(env), 'connect-src')).toEqual(["'self'", 'https://r.jina.ai']);
+    expect(directive(fetchPagePolicy(VARIANTS.web), 'connect-src')).toEqual(['https:']);
   });
 
   it('leaves the web build without them', () => {

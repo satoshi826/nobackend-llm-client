@@ -1,0 +1,107 @@
+// What the file tools work with: the storage and access rules they get (FileToolDeps), and what they give back for
+// the approval card (PlannedChange) and the tool card (FileToolDetails)
+import type { FileEntry } from '../../../lib/db/catalog';
+import type { Origin } from '../../../lib/db/schema';
+import type { SkillFile } from '../../../lib/skills/files';
+import type { SkillDraft } from '../../../lib/skills/skill';
+import type { InspectView, PageInspection } from '../../../lib/sandbox/client';
+import type { SyntaxProblem } from '../syntax';
+
+/** A file in the working folder, as list_files gives it (path: inside the folder) */
+export interface FolderEntry {
+  path: string;
+  mime: string;
+  bytes: number;
+}
+
+/** A file of the conversation outside its working folder, by its name in /attachments/ */
+export interface OutsideFile {
+  file: FileEntry;
+  name: string;
+}
+
+/** A line search_files found */
+export interface Match {
+  path: string;
+  line: number;
+  text: string;
+}
+
+/** The skills' folders, by the skill's name (paths inside the folder; its SKILL.md is the skill itself) */
+export interface SkillFolders {
+  /** Every usable skill */
+  list(): readonly { name: string; builtin: boolean }[];
+  /** A skill's files, its SKILL.md first */
+  files(name: string): SkillFile[];
+  /** A text file's text, else its bytes (undefined: no such file) */
+  read(name: string, path: string): Promise<string | Blob | undefined>;
+  /** A file's new data (SKILL.md: a whole SKILL.md text, which saves the skill, made when new); throws past the limits */
+  write(name: string, path: string, data: string | Blob): Promise<void>;
+  remove(name: string, path: string): Promise<void>;
+  move(name: string, from: string, to: string): Promise<void>;
+}
+
+export interface FileToolDeps {
+  /** The working folder as it is now ('todo-app/'; '' before its first file) */
+  workDir(): string;
+  /** The conversation's files outside the working folder, as they are now */
+  attachments(): OutsideFile[];
+  /** The working folder's file at a path inside it (as given, then with the extension a text file gets) */
+  at(path: string): Promise<FileEntry | undefined>;
+  /**
+   * Write a text, or bytes of the Blob's type, at `path` in the working folder (made when there is none: named `makes`)
+   * and return the file; replaced: the folder had a file there, and this is its new content; unchanged: it had this
+   * text already, and nothing was saved. origin: where the content came from, when not made here (a copy of an upload
+   * or a fetched file), which the file then keeps. Throws when a file of the other kind or another type, or a folder,
+   * has the path
+   */
+  write(path: string, data: string | Blob, makes?: string, origin?: Origin): Promise<{ file: FileEntry; replaced: boolean; unchanged?: boolean }>;
+  /** A text file's current text or the one before its last change (previous; '' when there is none), or a PDF's text */
+  text(f: FileEntry, previous?: boolean): Promise<string>;
+  /** A file's bytes, typed */
+  bytes(f: FileEntry): Promise<Blob>;
+  /** Save a new text of a working-folder file (append: the file's previous text stays as it was) */
+  update(id: string, text: string, append?: boolean): Promise<FileEntry>;
+  /** The files in the working folder */
+  list(): Promise<FolderEntry[]>;
+  /** The texts of the working folder's text files whose path (as the model sees it) passes `pick`, by that path */
+  texts(pick: (path: string) => boolean): Promise<Record<string, string>>;
+  /** Lines of these texts (by path) that match a regular expression, run where a pattern that never ends can't hang the app */
+  search(pattern: string, ignoreCase: boolean, files: Record<string, string>): Promise<Match[]>;
+  /** Give a file of the working folder another path in it; throws when that path is taken */
+  move(id: string, to: string): Promise<FileEntry>;
+  /** Delete a file in the working folder */
+  remove(id: string): Promise<void>;
+  /** Open a page of the working folder out of sight and read back what happened on it (nothing it stores is kept) */
+  inspect(f: FileEntry, o: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view: InspectView; freshStorage?: boolean }, signal: AbortSignal): Promise<PageInspection>;
+  /**
+   * Fetch an address through the fetch page (the user is asked there) and save it in the working folder: at `to`
+   * (its path there, numbered when taken, the extension its type gives when it has none; makes: the folder this
+   * makes), else by the name the address gives. Throws why nothing was fetched (declined, failed or stopped) or
+   * saved. A file comes with its links (a page's, or the addresses written in a text), kept with the result as
+   * addresses the model may fetch next
+   */
+  fetch(url: string, signal: AbortSignal, to?: { path: string; makes?: string }): Promise<{ file: FileEntry; links: string[] }>;
+  /** A file's path as the model sees it (/user/…), when it lies in the working folder */
+  pathOf(f: FileEntry): string | undefined;
+  /** The first syntax error in a file's text, for the kinds checked (syntax.ts); undefined when none */
+  syntax(path: string, text: string): Promise<SyntaxProblem | undefined>;
+  skills: SkillFolders;
+  /** The names of the tools the model is offered now */
+  toolNames(): string[];
+}
+
+/**
+ * What a call that changes files will do, for its approval card (the tools' plan): a text file's text before (null
+ * for a new file) and after, with a SKILL.md's fields; a file deleted; or a file moved or copied (replacing one there)
+ */
+export type PlannedChange =
+  | { kind: 'text'; path: string; before: string | null; after: string; skill?: { before: SkillDraft | null; after: SkillDraft } }
+  | { kind: 'delete'; path: string; bytes: number; text?: () => Promise<string> }
+  | { kind: 'move' | 'copy'; from: string; to: string; bytes: number; text?: () => Promise<string>; replaces: boolean };
+
+/** What the tool card shows: the file of the Files tab it opens (none for a skill's), and its name */
+export interface FileToolDetails {
+  fileId?: string;
+  name: string;
+}

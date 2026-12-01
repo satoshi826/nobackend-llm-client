@@ -71,7 +71,7 @@ export const models: Flow = {
 
 export const temporary: Flow = {
   name: 'temporary',
-  label: 'a temporary chat is answered, written nowhere (conversations, usage records), listed until the tab is reloaded, and gone after',
+  label: 'a temporary chat is answered, written nowhere (conversations, usage records), listed until the tab is reloaded, and gone after → a file uploaded in one goes with it when it is deleted',
   async run({ page, url, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -90,6 +90,14 @@ export const temporary: Flow = {
     await page.getByRole('button', { name: 'New chat' }).click();
     await page.getByRole('navigation').getByRole('button', { name: message }).click();
     await answer(page, message).waitFor();
+    // A file uploaded in a temporary chat is in the Files tab while the chat is, and goes with it
+    await page.getByRole('button', { name: 'New chat' }).click();
+    await page.getByRole('button', { name: 'Temporary chat', exact: true }).click();
+    await page.getByRole('button', { name: 'Temporary chat: on' }).waitFor();
+    await askWithFile(page, 'Read my scratch notes', 'scratch.md');
+    await filesTabShows(page, 'scratch.md');
+    await deleteChat(page, 'Read my scratch notes');
+    await filesTabShows(page, null);
     await page.reload();
     await page.getByText('No conversations yet').waitFor();
     await shot('after a reload');
@@ -177,13 +185,14 @@ export const errors: Flow = {
 
 export const sidebar: Flow = {
   name: 'sidebar',
-  label: 'three conversations → search finds one → rename it in place → delete another, asked first',
+  label: 'three conversations → search finds one → rename it in place → delete another, asked first, with the file uploaded in it',
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
     for (const message of ['Plans for the weekend', 'Recipe ideas', 'Travel checklist']) {
       await page.getByRole('button', { name: 'New chat' }).click();
-      await ask(page, message);
+      if (message === 'Travel checklist') await askWithFile(page, message, 'packing.md');
+      else await ask(page, message);
     }
     const list = page.getByRole('navigation');
     await shot('three conversations');
@@ -208,16 +217,50 @@ export const sidebar: Flow = {
     await rowOf('Travel checklist').getByRole('button', { name: 'Delete' }).click();
     const confirm = page.getByRole('alertdialog');
     await confirm.getByText('This deletes "Travel checklist".').waitFor();
+    // The file uploaded in it is its own, and can go with it
+    await confirm.getByRole('checkbox', { name: 'Also delete its images and files (1)' }).check();
     await shot('delete asked');
     await a11y('delete conversation');
     await confirm.getByRole('button', { name: 'Delete' }).click();
     await travel.waitFor({ state: 'detached' });
+    await filesTabShows(page, null);
     await page.reload();
     await list.getByRole('button', { name: 'Dinner recipes', exact: true }).waitFor();
     if (await list.getByRole('button', { name: 'Travel checklist' }).count()) throw new Error('The deleted conversation is back after a reload');
     await shot('after a reload');
   }
 };
+
+/**
+ * Uploads a small text file from the device to the input box, sends it with a message, and waits until the answer is
+ * complete and saved (the mock's echo of the message starts with the file, so the answer is the last message)
+ */
+async function askWithFile(page: Page, message: string, name: string) {
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Attach' }).click();
+  await page.getByRole('menuitem', { name: 'From this device…' }).click();
+  await (await chooser).setFiles({ name, mimeType: 'text/markdown', buffer: Buffer.from(`# ${name}\n`) });
+  await page.getByRole('button', { name: `Remove ${name}` }).locator('xpath=..').getByText(/\d B$/).waitFor();
+  await send(page, message);
+  await page.locator('[data-message-id]').last().filter({ hasText: 'モック応答' }).getByText('temperature').waitFor();
+  await settled(page);
+}
+
+/** Waits until the Files tab lists the file, or (none) lists no file at all; then back to the chats */
+async function filesTabShows(page: Page, name: string | null) {
+  await page.getByRole('tab', { name: 'Files' }).click();
+  await page.getByRole('main').getByText(name ?? 'No files yet.', { exact: true }).first().waitFor();
+  await page.getByRole('tab', { name: 'Chats' }).click();
+}
+
+/** Deletes a conversation from the sidebar, as asked */
+async function deleteChat(page: Page, title: string) {
+  const list = page.getByRole('navigation');
+  await list.getByRole('button', { name: title, exact: true }).hover();
+  await list.locator('div').filter({ has: page.getByRole('button', { name: title, exact: true }) }).last().getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+  await list.getByRole('button', { name: title, exact: true }).waitFor({ state: 'detached' });
+}
 
 export const branches: Flow = {
   name: 'branches',

@@ -1,5 +1,5 @@
 // Conversation list, the displayed conversation, and its messages.
-// A new chat is treated the same way, as an "unsaved conversation (draft)", and is saved on the first send.
+// A new chat is an "unsaved conversation (draft)", with the id it keeps when it is saved on the first send.
 import { batch, computed, effect, signal, type Signal } from '@preact/signals';
 import type { Conversation, MessageRecord } from '../lib/db/schema';
 import * as repo from '../lib/db/repo';
@@ -7,7 +7,6 @@ import { pathToLeaf, resolveLeaf } from '../lib/chat/tree';
 import { titleFrom } from '../lib/chat/title';
 import { textSettings } from './settings';
 import { accountInUse, defaultModel, visibleModels } from './models';
-import { moveChatOptions } from './chat-options';
 import { mainView, sidebarOpen, sidebarTab } from './ui';
 import { registerRoute, setHash as setRouteHash } from './router';
 import { keyInfos, vaultStatusKnown } from './keys';
@@ -19,13 +18,11 @@ export const currentId = signal<string | null>(null);
 /** Messages of the displayed conversation (the whole conversation tree) */
 export const messages = signal<MessageRecord[]>([]);
 
-const DRAFT_ID = 'draft';
-
 function makeDraft(temporary: boolean): Conversation {
   const now = Date.now();
   const m = defaultModel();
   return {
-    id: DRAFT_ID,
+    id: repo.newId(),
     title: t('conv.newChat'),
     createdAt: now,
     updatedAt: now,
@@ -224,7 +221,7 @@ export async function openConversation(id: string) {
 /** Change the conversation's settings (changes the draft if it is a draft) */
 export async function updateConversation(patch: Partial<Conversation>, id: string | null = currentId.value) {
   if (!id) {
-    draft.value = { ...draft.value, ...patch, id: DRAFT_ID };
+    draft.value = { ...draft.value, ...patch, id: draft.value.id };
     return;
   }
   const conv = conversations.value.find((c) => c.id === id);
@@ -243,10 +240,8 @@ export function touchConversation(id: string) {
 export async function persistDraft(firstText: string): Promise<Conversation> {
   if (!isDraft.value) return currentConv.value;
   const now = Date.now();
-  const conv: Conversation = { ...draft.value, id: repo.newId(), title: titleFrom(firstText), createdAt: now, updatedAt: now };
+  const conv: Conversation = { ...draft.value, title: titleFrom(firstText), createdAt: now, updatedAt: now };
   await repo.putConversation(conv);
-  // What was chosen for the new chat (tools, answer length, reasoning) stays with it
-  moveChatOptions(DRAFT_ID, conv.id);
   batch(() => {
     conversations.value = [conv, ...conversations.value];
     currentId.value = conv.id;

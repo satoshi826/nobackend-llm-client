@@ -37,7 +37,7 @@ registerComposerAddon({
   Button: AttachButton,
   Above: AttachmentChips,
   hasContent: () => pendingAttachments.value.some((a) => !a.reading),
-  collect: async () => ({ attachments: await takeAttachments() }),
+  collect: async (conv) => ({ attachments: await takeAttachments(conv) }),
   onFiles: (files, conv) => void uploadFiles(files, conv)
 });
 registerToolView({

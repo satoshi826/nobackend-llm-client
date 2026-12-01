@@ -21,6 +21,7 @@ import {
   writingOf
 } from './conversations';
 import { restoreRoute } from './router';
+import { chatOptionsOf, setChatOptions } from './chat-options';
 import { DEFAULT_SETTINGS, settings, textSettings } from './settings';
 import { mainView } from './ui';
 import * as repo from '../lib/db/repo';
@@ -72,28 +73,38 @@ afterEach(async () => {
 describe('new chats (drafts)', () => {
   it('start as a draft with the default system prompt and no address', () => {
     expect(isDraft.value).toBe(true);
-    expect(currentConv.value).toMatchObject({ id: 'draft', systemPrompt: 'Be kind.', currentLeafId: null });
+    expect(currentConv.value).toMatchObject({ systemPrompt: 'Be kind.', currentLeafId: null });
     expect(currentConv.value.temporary).toBeUndefined();
     expect(currentPath.value).toEqual([]);
     expect(location.hash).toBe('');
+    const first = draft.value.id;
     startNewChat(true);
     expect(draft.value.temporary).toBe(true);
+    expect(draft.value.id).not.toBe(first);
   });
 
   it('change only the draft until it is saved', async () => {
+    const id = draft.value.id;
     await updateConversation({ systemPrompt: 'Other', id: 'sneaky' } as Partial<Conversation>);
-    expect(draft.value).toMatchObject({ id: 'draft', systemPrompt: 'Other' });
+    expect(draft.value).toMatchObject({ id, systemPrompt: 'Other' });
     expect(await repo.listConversations()).toEqual([]);
   });
 
-  it('are saved on the first send, titled from the first message, and get an address', async () => {
+  it('are saved on the first send with the id they had, titled from the first message, and get an address', async () => {
+    const id = draft.value.id;
+    setChatOptions(id, { maxTokens: 2000 });
     const c = await persistDraft(`  Hello\n\n world ${'x'.repeat(60)} `);
     expect(c.title).toBe(`Hello world ${'x'.repeat(28)}…`);
-    expect(c.id).not.toBe('draft');
+    expect(c.id).toBe(id);
     expect(currentId.value).toBe(c.id);
     expect(conversations.value[0].id).toBe(c.id);
     expect((await repo.getConversation(c.id))?.systemPrompt).toBe('Be kind.');
     expect(location.hash).toBe(`#/c/${c.id}`);
+    // What was chosen for it stays with it, and the next new chat starts from the defaults
+    expect(chatOptionsOf(c.id).maxTokens).toBe(2000);
+    startNewChat();
+    expect(chatOptionsOf(draft.value.id).maxTokens).toBeNull();
+    await openConversation(c.id);
     // already saved: the same conversation comes back
     expect((await persistDraft('again')).id).toBe(c.id);
   });

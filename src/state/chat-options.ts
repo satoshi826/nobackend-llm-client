@@ -29,13 +29,3 @@ export function setChatOptions(conversationId: string, patch: Partial<ChatOption
   next.set(conversationId, { ...chatOptionsOf(conversationId), ...patch });
   byChat.value = next;
 }
-
-/** The new chat's options go with it when it is saved (it gets its id then), so the next new chat starts from the defaults */
-export function moveChatOptions(from: string, to: string) {
-  const o = byChat.value.get(from);
-  if (!o) return;
-  const next = new Map(byChat.value);
-  next.delete(from);
-  next.set(to, o);
-  byChat.value = next;
-}

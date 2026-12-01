@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { OUTSIDE_CONTENT_NOTE, contributedBuiltinWebSearch, contributedSystemNotes, contributedTools, permissionOf, registerToolProvider, systemPromptFor, toolGroups } from './tool-registry';
 import { DEFAULT_SETTINGS, settings } from './settings';
-import { setChatOptions, moveChatOptions, chatOptionsOf } from './chat-options';
+import { setChatOptions } from './chat-options';
 import type { Tool } from '../lib/tools/types';
 import type { Conversation, MessageRecord } from '../lib/db/schema';
 import type { ModelInfo } from '../lib/providers/types';
@@ -85,13 +85,6 @@ describe('a chat’s tool options', () => {
     } finally {
       settings.value = { ...settings.value, toolPermissions: DEFAULT_SETTINGS.toolPermissions };
     }
-  });
-
-  it('moves the new chat’s options to the chat it becomes', () => {
-    setChatOptions('draft-x', { maxTokens: 2000 });
-    moveChatOptions('draft-x', 'c2');
-    expect(chatOptionsOf('c2').maxTokens).toBe(2000);
-    expect(chatOptionsOf('draft-x').maxTokens).toBeNull();
   });
 });
 

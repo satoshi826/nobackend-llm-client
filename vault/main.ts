@@ -89,9 +89,13 @@ window.addEventListener('message', (e) => {
   }
   ports.add(port);
   port.onmessage = (ev) => {
-    void handle(ev.data as ToVault, (m, transfer) => port.postMessage(m, transfer ?? []));
+    void handle(ev.data as ToVault, (m, transfer) => {
+      port.postMessage(m, transfer ?? []);
+    });
   };
-  void allStatus().then((s) => port.postMessage({ type: 'status', providers: s.keys, vault: s.vault }));
+  void allStatus().then((s) => {
+    port.postMessage({ type: 'status', providers: s.keys, vault: s.vault });
+  });
 });
 
 onChange(() => {

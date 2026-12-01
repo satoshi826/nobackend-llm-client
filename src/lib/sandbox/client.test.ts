@@ -25,7 +25,9 @@ function frame() {
       postMessage(m: { type: string }, _origin: string, [port]: MessagePort[]) {
         expect(m).toEqual({ type: 'connect' });
         ports.push(port);
-        const s: Sandbox = { got: [], send: (x) => port.postMessage(x), onMessage: respond };
+        const s: Sandbox = { got: [], send: (x) => {
+          port.postMessage(x);
+        }, onMessage: respond };
         port.onmessage = (e) => {
           s.got.push(e.data);
           s.onMessage?.(e.data, s);

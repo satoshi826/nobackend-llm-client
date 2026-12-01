@@ -79,7 +79,8 @@ async function answerCall(port: MessagePort, api: PageApi, d: { id: number; name
   try {
     if (d.name === 'fetch' && api.fetch) {
       const r = await api.fetch(str('url'), signal);
-      return port.postMessage({ type: 'callResult', id: d.id, value: r }, [r.data]);
+      port.postMessage({ type: 'callResult', id: d.id, value: r }, [r.data]);
+      return;
     }
     let value: unknown;
     if (d.name === 'files.list' && api.files) value = await api.files.list();
@@ -158,7 +159,10 @@ export function renderInFrame(frame: HTMLIFrameElement, html: string, onStuck: (
     // the calls it may make
     port.postMessage({ type: 'render', html, ...(page ? { path: page.path, files: page.files, root: page.root, storage: page.storage?.items(), api: page.api && apiNames(page.api) } : {}) });
     timer = setInterval(() => {
-      if (Date.now() - last <= STUCK_MS) return port.postMessage({ type: 'ping', n: ++n });
+      if (Date.now() - last <= STUCK_MS) {
+        port.postMessage({ type: 'ping', n: ++n });
+        return;
+      }
       clearInterval(timer);
       port.close();
       onStuck();

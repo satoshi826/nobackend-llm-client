@@ -51,7 +51,9 @@ function FetchFrame({ title, src, done }: { title: string; src: string; done(r: 
         referrerpolicy="no-referrer"
         class="m-5 block min-h-0 border-0"
         style={{ height: `${height}px` }}
-        onLoad={() => ref.current?.contentWindow?.postMessage(FETCH_HELLO, FETCH_ORIGIN)}
+        onLoad={() => {
+          ref.current?.contentWindow?.postMessage(FETCH_HELLO, FETCH_ORIGIN);
+        }}
       />
     </Modal>
   );
@@ -109,7 +111,9 @@ function PageFetchFrame({ asking }: { asking: boolean }) {
               const win = ref.current?.contentWindow;
               if (!win) return;
               win.postMessage(FETCH_HELLO, FETCH_ORIGIN);
-              pageFetcherReady((m) => win.postMessage(m, FETCH_ORIGIN));
+              pageFetcherReady((m) => {
+                win.postMessage(m, FETCH_ORIGIN);
+              });
             }}
           />
         </div>

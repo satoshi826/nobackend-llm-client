@@ -26,7 +26,9 @@ function fakeDocument() {
           postMessage(m: { type: string; protocol: string }, _origin: string, [port]: MessagePort[]) {
             expect(m).toEqual({ type: 'connect', protocol: VAULT_PROTOCOL });
             ports.push(port);
-            const v: Vault = { send: (x) => port.postMessage(x), sent: [] };
+            const v: Vault = { send: (x) => {
+              port.postMessage(x);
+            }, sent: [] };
             port.onmessage = (e) => {
               v.sent.push(e.data);
               answer(e.data, v);

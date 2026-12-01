@@ -26,6 +26,7 @@ import { loadImageModels } from '../../src/features/media/image/models';
 import { registerImageProvider } from '../../src/features/media/image/providers/types';
 import { openrouterImageProvider } from '../../src/features/media/image/providers/openrouter';
 import { IMAGE_MODELS, imageApi } from './call/fixtures';
+import { WEEKS, weeklyNote } from './scenarios';
 
 // ---- A request as the transport gets it ----
 
@@ -592,6 +593,16 @@ export const SCENES: Scene[] = [
       await salesFolder(conv);
       const history = await playSession(conv, { contextLength: 10_000 });
       return [...history, userMessage(conv, history.at(-1)!.id, REQUEST)];
+    }
+  },
+  {
+    name: 'weekly-notes',
+    about: 'A conversation whose working folder /user/team-notes/ holds five weekly meeting notes named by date with a space ("2026-11-02 Weekly.md" to "2026-11-30 Weekly.md") and a README.',
+    conv: conversation('c-weekly', { workDir: 'team-notes/' }),
+    async setup(conv) {
+      for (const day of WEEKS) await text(`team-notes/2026-11-${day} Weekly.md`, weeklyNote(day), conv.id);
+      await text('team-notes/README.md', '# Team notes\n\nOne file per weekly meeting.\n', conv.id);
+      return [userMessage(conv, null, REQUEST)];
     }
   },
   {

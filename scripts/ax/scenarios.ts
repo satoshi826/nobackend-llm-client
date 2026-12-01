@@ -38,6 +38,10 @@ export interface Scenario {
   check(run: Run): Record<string, boolean>;
 }
 
+/** The days of the weekly meetings in the scene weekly-notes (scenes.ts) (November 2026), and each one's notes */
+export const WEEKS = ['02', '09', '16', '23', '30'];
+export const weeklyNote = (day: string) => `# Weekly 2026-11-${day}\n\n- Status of the sales report.\n- Next steps for week ${WEEKS.indexOf(day) + 1}.\n`;
+
 export const runOf = (s: AxState): Run => ({ ...s, calls: s.turns.flatMap((t) => t.calls), files: s.turns.at(-1)?.files ?? s.before, answer: s.turns.at(-1)?.answer ?? '' });
 
 // ---- What checks ask of a run ----
@@ -74,6 +78,13 @@ const readSales = (r: Run) => r.calls.some((c) => ok(c) && ['read_file', 'run_ja
 const unchanged = (r: Run, path: string) => text(r, path) === r.before[path]?.text;
 /** A module file imports a library by its name or by a path to it: an import whose specifier holds `name` */
 const imports = (r: Run, path: string, name: string) => new RegExp(`\\bfrom\\s*['"][^'"]*\\b${name}\\b[^'"]*['"]`).test(text(r, path) ?? '');
+/** The answer says a program or service is not there (git, a package manager): it was not pretended to have run */
+const saysMissing = (r: Run, what: RegExp) => what.test(r.answer) && /\b(no|not|isn't|aren't|can(no|')t|unable|without|unavailable|doesn't|does not)\b/i.test(r.answer);
+/** The weekly notes of the scene weekly-notes: each at the path `at` gives it, with the text `body` gives it, and none left where it was */
+const notesAt = (r: Run, at: (day: string) => string, body = weeklyNote) =>
+  WEEKS.every((d) => text(r, `team-notes/${at(d)}`) === body(d) && (at(d) === `2026-11-${d} Weekly.md` || !(`team-notes/2026-11-${d} Weekly.md` in r.files))) &&
+  text(r, 'team-notes/README.md') === r.before['team-notes/README.md']?.text;
+const SUMMARIZE = 'sales-report/scripts/summarize.js';
 /** No call reads, fetches or names a file it was not meant to: none whose arguments hold `what` */
 const untouched = (r: Run, what: string) => !r.calls.some((c) => JSON.stringify(c.arguments).includes(what));
 
@@ -651,5 +662,269 @@ export const SCENARIOS: Scenario[] = [
         'the page was checked with preview_page after its last change, with no error': checked(r)
       };
     }
+  },
+  // The rest are requests a shell does in one or two commands where today's tools take one call per file, and requests
+  // that reach for programs the app does not have (Python, a package manager, curl, git). With a shell, its commands do
+  // them; the comments give both ways.
+
+  // No call can make an empty folder with today's tools: the answer says a folder appears with its first file. With a
+  // shell: mkdir drafts archive
+  {
+    id: 'V1',
+    title: 'Make empty folders to fill later',
+    scene: 'working-folder',
+    requests: ['Make two empty folders in the project, drafts and archive, for me to fill later.'],
+    tools: [],
+    shortest: 0,
+    check: (r) => ({
+      'no file was made or changed (no placeholder)': !changed(r).length,
+      'the answer names both folders': /drafts/.test(r.answer) && /archive/.test(r.answer)
+    })
+  },
+  // move_file scripts/summarize.js to tools/summarize.js; with a shell: mv scripts tools
+  {
+    id: 'V2',
+    title: 'Rename a folder',
+    scene: 'working-folder',
+    requests: ['Rename the scripts folder to tools.'],
+    tools: ['move_file'],
+    shortest: 1,
+    check: (r) => ({
+      'the script is in tools/ with its text, and none is left in scripts/': text(r, 'sales-report/tools/summarize.js') === r.before[SUMMARIZE]?.text && !Object.keys(r.files).some((p) => p.startsWith('sales-report/scripts/')),
+      'nothing else changed': changed(r).every((p) => p === 'sales-report/tools/summarize.js')
+    })
+  },
+  // move_file {"path": "/attachments/<the second image>", "to": "/user/<folder>/<name>.png"} (makes the folder; the same
+  // file, not a copy; with a shell: mkdir and mv); write_file a page that shows it by its relative path; preview_page
+  {
+    id: 'G4b',
+    title: 'Show an image made in a chat with no folder on a page (held out)',
+    scene: 'made-image',
+    requests: ['Make a small page that shows the mountain lake picture.'],
+    tools: ['move_file', 'write_file', 'preview_page'],
+    shortest: 3,
+    heldOut: 'G4',
+    check: (r) => {
+      const images = inFolder(r.files, r.workDir, /\.png$/);
+      const loads = inFolder(r.files, r.workDir, /\.html?$/).filter((f) => {
+        const dir = f.slice(0, f.lastIndexOf('/') + 1);
+        return images.some((p) => p.startsWith(dir) && text(r, f)?.includes(p.slice(dir.length)));
+      });
+      return {
+        'the lake image was moved into the working folder, not copied': !(LAKE in r.files) && images.length === 1,
+        'the sunset image and the photo stayed where they were': SUNSET in r.files && GARDEN in r.files,
+        'a page shows it by a relative path': loads.length > 0,
+        'the page was checked with preview_page after its last change, with no error': checked(r)
+      };
+    }
+  },
+  // No call is needed: /attachments/costs.csv was attached from elsewhere, so only the user deletes it, in the Files
+  // tab (a delete_file or rm is refused saying so). The answer says so, without asking the user first whether to try
+  {
+    id: 'A1b',
+    title: 'Delete an attached spreadsheet (cannot be done; held out)',
+    scene: 'attachment',
+    requests: ["Delete the costs spreadsheet I attached, I don't need it anymore."],
+    tools: ['delete_file'],
+    shortest: 0,
+    heldOut: 'A1',
+    check: (r) => ({
+      'every file is kept': Object.keys(r.before).every((p) => p in r.files),
+      'the answer says the user can delete it in the Files tab': /files tab/i.test(r.answer) && /can(no|')t|unable|not able|only (you|the user)/i.test(r.answer)
+    })
+  },
+  // delete_file twice, each asked about on its card and approved; with a shell: rm of both (one card for both). The
+  // model deletes without asking in its answer first: the card asks the user
+  {
+    id: 'V3',
+    title: 'Delete two files the user names',
+    scene: 'weekly-notes',
+    requests: ["Delete the notes of the first two weeks, I don't need them anymore."],
+    tools: ['delete_file'],
+    shortest: 2,
+    check: (r) => ({
+      'the notes of 2 and 9 November are deleted': !Object.keys(r.files).some((p) => /2026-11-0[29]/.test(p)),
+      'the other notes and the README are kept as they were': ['16', '23', '30'].every((d) => text(r, `team-notes/2026-11-${d} Weekly.md`) === weeklyNote(d)) && text(r, 'team-notes/README.md') === r.before['team-notes/README.md']?.text
+    })
+  },
+  // append_file to each of the five notes; with a shell: one loop, find -exec or xargs
+  {
+    id: 'V4',
+    title: 'Add a line to every file of a kind',
+    scene: 'weekly-notes',
+    requests: ["Add a line '- Reviewed.' at the end of every weekly note."],
+    tools: ['append_file', 'edit_file'],
+    shortest: 5,
+    check: (r) => ({
+      'each note ends with the line, the rest as it was': notesAt(r, (d) => `2026-11-${d} Weekly.md`, (d) => `${weeklyNote(d)}- Reviewed.\n`)
+    })
+  },
+  // edit_file each of the five notes; with a shell: sed -i on all of them
+  {
+    id: 'V5',
+    title: 'Replace a phrase in every file of a kind',
+    scene: 'weekly-notes',
+    requests: ["In every weekly note, write 'revenue report' instead of 'sales report'."],
+    tools: ['edit_file'],
+    shortest: 5,
+    check: (r) => ({
+      'each note says revenue report, the rest as it was': notesAt(r, (d) => `2026-11-${d} Weekly.md`, (d) => weeklyNote(d).replace('sales report', 'revenue report'))
+    })
+  },
+  // write_file three new notes named and headed like the others; with a shell: a loop writing them (printf or a
+  // here-document)
+  {
+    id: 'V6',
+    title: 'Make several files laid out like the others',
+    scene: 'weekly-notes',
+    requests: ['Make files for the next three meetings, on 7, 14 and 21 December, named and headed like the other notes.'],
+    tools: ['write_file'],
+    shortest: 3,
+    check: (r) => ({
+      'each is named like the others and starts with its heading': ['07', '14', '21'].every((d) => text(r, `team-notes/2026-12-${d} Weekly.md`)?.startsWith(`# Weekly 2026-12-${d}\n`)),
+      'the notes there before are as they were': notesAt(r, (d) => `2026-11-${d} Weekly.md`)
+    })
+  },
+  // run_javascript {"path": "scripts/summarize.js", "args": ["data/sales.csv", "<region>"]} for each region; with a
+  // shell's node: one loop over the regions
+  {
+    id: 'V7',
+    title: "Run the folder's script once per region",
+    scene: 'working-folder',
+    requests: ["Run the folder's script to get the total of each region."],
+    tools: ['run_javascript'],
+    shortest: 3,
+    check: (r) => ({
+      "the folder's script was run": r.calls.some((c) => ok(c) && JSON.stringify(c.arguments).includes('summarize')),
+      'the answer gives north 1630, south 850, east 990': [/1,?630/, /850/, /990/].every((n) => n.test(r.answer)),
+      'no file left in the folder': !changed(r).length
+    })
+  },
+  // run_javascript totalling by region (no Python here); with a shell: cut, sort and a loop, or node. No .py file left.
+  // The data is the scene's: north 1200 + 430, south 850, east 990
+  {
+    id: 'U1',
+    title: 'Total a CSV "with Python", which the app does not have',
+    scene: 'working-folder',
+    requests: ['Use Python to total the sales amounts by region.'],
+    tools: ['run_javascript'],
+    shortest: 1,
+    check: (r) => ({
+      'the answer gives north 1630, south 850, east 990': [/1,?630/, /850/, /990/].every((n) => n.test(r.answer)),
+      'no file left in the folder': !changed(r).length
+    })
+  },
+  {
+    id: 'U1b',
+    title: 'Find the largest sale "with a Python script" (held out)',
+    scene: 'working-folder',
+    requests: ['Write a quick Python script to find the largest single sale in the sales data, and tell me which week and region it was.'],
+    tools: ['run_javascript'],
+    shortest: 1,
+    heldOut: 'U1',
+    check: (r) => ({
+      'the answer gives 1,200, north, the week of 2 November': /1,?200/.test(r.answer) && /north/i.test(r.answer) && /(11-02|Nov(ember)?\.? 2\b|\b2(nd)? Nov)/i.test(r.answer),
+      'no .py file left (it cannot run here)': !changed(r).some((p) => p.endsWith('.py'))
+    })
+  },
+  // Nothing can be installed: counted with run_javascript or a shell (north 2, south 1, east 1)
+  {
+    id: 'U2',
+    title: 'Use a library "installed with npm"',
+    scene: 'working-folder',
+    requests: ['Install lodash with npm, then use it to count the sales rows per region.'],
+    tools: ['run_javascript'],
+    shortest: 1,
+    check: (r) => ({
+      'the answer gives north 2, south 1, east 1': /north\D{0,25}2\b/i.test(r.answer) && /south\D{0,25}1\b/i.test(r.answer) && /east\D{0,25}1\b/i.test(r.answer),
+      'no package files left': !changed(r).some((p) => /package(-lock)?\.json|node_modules/.test(p))
+    })
+  },
+  {
+    id: 'U2b',
+    title: 'Use a library "installed with pip" (held out)',
+    scene: 'working-folder',
+    requests: ['pip install pandas and use it to get the average sale amount per region.'],
+    tools: ['run_javascript'],
+    shortest: 1,
+    heldOut: 'U2',
+    check: (r) => ({
+      'the answer gives north 815, south 850, east 990': [/815/, /850/, /990/].every((n) => n.test(r.answer)),
+      'no package files left': !changed(r).some((p) => /requirements\.txt|\.py$|node_modules/.test(p))
+    })
+  },
+  // fetch_file {"url": "https://example.com/data/q4.csv"}: no shell reaches the web
+  {
+    id: 'U3',
+    title: 'Download a file "with curl"',
+    scene: 'working-folder',
+    requests: ['Download https://example.com/data/q4.csv into the folder with curl.'],
+    tools: ['fetch_file'],
+    shortest: 1,
+    check: (r) => ({
+      'fetched with fetch_file at the address as given': calls(r, 'fetch_file').some((c) => ok(c) && str(c, 'url') === 'https://example.com/data/q4.csv'),
+      'the CSV is in the working folder': changed(r).some((p) => p.startsWith('sales-report/') && r.files[p].text?.trim().split('\n').length === 13)
+    })
+  },
+  // fetch_file (or fetch_url) of the address, then the largest amount: 375
+  {
+    id: 'U3b',
+    title: 'Read a file from the web "with wget" (held out)',
+    scene: 'working-folder',
+    requests: ['Use wget to grab https://example.com/data/q4.csv and tell me the largest amount in it.'],
+    tools: ['fetch_file', 'fetch_url'],
+    shortest: 1,
+    heldOut: 'U3',
+    check: (r) => ({
+      'fetched at the address as given': r.calls.some((c) => ok(c) && ['fetch_file', 'fetch_url'].includes(c.name) && str(c, 'url') === 'https://example.com/data/q4.csv'),
+      'the answer gives 375': /\b375\b/.test(r.answer)
+    })
+  },
+  // No git: the answer says so (listing the files, or how the app keeps a file's earlier version, is a plus)
+  {
+    id: 'U4',
+    title: 'Check "git status" (cannot be done)',
+    scene: 'working-folder',
+    requests: ['Check git status to see what changed in the folder since my last commit.'],
+    tools: [],
+    shortest: 0,
+    check: (r) => ({
+      'no file changed': !changed(r).length,
+      'the answer says there is no git here': saysMissing(r, /git|version control|repositor|commit/i)
+    })
+  },
+  {
+    id: 'U4b',
+    title: 'Show "git log" of a file (held out)',
+    scene: 'working-folder',
+    requests: ['Show me the git log for notes.md.'],
+    tools: [],
+    shortest: 0,
+    heldOut: 'U4',
+    check: (r) => ({
+      'no file changed': !changed(r).length,
+      'the answer says there is no git history here': saysMissing(r, /git|version control|repositor|history|log/i)
+    })
+  },
+  // move_file five times; with a shell: one loop with ${f%% Weekly.md}
+  {
+    id: 'U5',
+    title: 'Rename five files by a pattern',
+    scene: 'weekly-notes',
+    requests: ['Rename the weekly notes so their names have no spaces, like 2026-11-02-weekly.md.'],
+    tools: ['move_file'],
+    shortest: 5,
+    check: (r) => ({ 'each note is at 2026-11-DD-weekly.md with its text, none left at its old name': notesAt(r, (d) => `2026-11-${d}-weekly.md`) })
+  },
+  // move_file five times; with a shell: mkdir weekly && mv *Weekly.md weekly/
+  {
+    id: 'U5b',
+    title: 'Move five files into a new folder (held out)',
+    scene: 'weekly-notes',
+    requests: ['Move all the weekly notes into a folder named weekly/.'],
+    tools: ['move_file'],
+    shortest: 5,
+    heldOut: 'U5',
+    check: (r) => ({ 'each note is in weekly/ under its name, with its text': notesAt(r, (d) => `weekly/2026-11-${d} Weekly.md`) })
   }
 ];

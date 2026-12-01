@@ -71,15 +71,15 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     return finishText(`結果:\n\n\`\`\`\n${String(lastMsg?.content ?? '')}\n\`\`\``);
   }
   // "長く待つページを試して": write_file makes a page whose module imports a saved library that imports another by a
-  // bare name no import map maps, preview_page tries it with a script that waits past its time limit, and the answer
-  // quotes the result
+  // bare name no import map maps, and that warns and makes a sound, preview_page tries it with a script that waits past
+  // its time limit, and the answer quotes the result
   if (userText.includes('長く待つページを試して') && offered('write_file')) {
     const turn = msgs.slice(ownIndex + 1);
     const writes = turn.filter((m) => m.tool_calls?.some((c) => c.function?.name === 'write_file')).length;
     const pageFiles = [
       { name: 'vendor/three.module.js', content: 'export class Scene {}\n' },
       { name: 'vendor/addon.js', content: "import { Scene } from 'three';\nexport const scene = new Scene();\n" },
-      { name: 'index.html', content: '<!doctype html>\n<html><body>\n<p id="out">ready</p>\n<script type="module">\nimport { scene } from \'./vendor/addon.js\';\n</script>\n</body></html>\n' }
+      { name: 'index.html', content: '<!doctype html>\n<html><body>\n<p id="out">ready</p>\n<script>\nconsole.warn(\'low on memory\');\nconst sound = new AudioContext();\nconst tone = sound.createOscillator();\ntone.connect(sound.destination);\ntone.start();\nsound.resume().then(() => console.log(\'resumed\'));\n</script>\n<script type="module">\nimport { scene } from \'./vendor/addon.js\';\n</script>\n</body></html>\n' }
     ];
     if (writes < pageFiles.length) return finishTools('write_file', { path: at('long-wait', pageFiles[writes].name), content: pageFiles[writes].content });
     if (lastCallName === 'write_file') return finishTools('preview_page', { path: 'index.html', wait_ms: 500, script: "console.log('waiting');\nawait new Promise((r) => setTimeout(r, 60000));" });

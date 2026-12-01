@@ -136,7 +136,7 @@ export const missingFiles: Flow = {
 
 export const triedPage: Flow = {
   name: 'tried-page',
-  label: 'a model tries a page with preview_page whose module imports a saved library that imports another by a bare name no import map maps, with a script that waits past its time limit → the result tells the browser\'s error on that name with the import map to add, and says the script had not ended after 10 s while the page answered, with what the script logged and the page\'s text as it was then',
+  label: 'a model tries a page with preview_page whose module imports a saved library that imports another by a bare name no import map maps, and that warns and makes a sound, with a script that waits past its time limit → the result tells the warning, that its AudioContext stays suspended (its resume() does not end), the browser\'s error on that name with the import map to add, and says the script had not ended after 10 s while the page answered, with what the script logged and the page\'s text as it was then',
   // The browser's own error on the bare name (Chromium's words, and WebKit's)
   expected: ['Failed to resolve module specifier "three"', "Module name, 'three' does not resolve"],
   async run({ page, url }) {
@@ -150,8 +150,12 @@ export const triedPage: Flow = {
     const text = (await result.textContent()) ?? '';
     const lines = [
       ' → "three" (imported by /user/long-wait/vendor/addon.js) is a bare module name that no import map of the page maps: map it to its file in the page\'s import map, e.g. <script type="importmap">{"imports": {"three": "./<path of its file from the page>"}}</script> before the page\'s module scripts',
+      '[warn] low on memory',
+      '[info] Sound: an AudioContext is "suspended" (sound starts only after a click or key press of the user',
       '[log] waiting', 'The script had not ended after 10 s, its time limit', 'The page answered all along', 'Text on the page:\nready'];
     for (const line of lines) if (!text.includes(line)) throw new Error(`The result did not say ${JSON.stringify(line)}: ${text}`);
+    // Nothing of its sound starts: its resume() does not end
+    if (text.includes('[log] resumed')) throw new Error(`The tried page's sound started: ${text}`);
   }
 };
 

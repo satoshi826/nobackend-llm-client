@@ -7,7 +7,7 @@
   Talking to the app: this page says { type: 'sandbox-ready' } to its parent once; the parent answers with
   { type: 'connect' } and a MessagePort, and everything after goes over that port, which the HTML shown here cannot
   reach (so a page that replaced this one cannot talk to the app):
-    { type: 'render', html, path?, files?, root?, storage?, api?, keepDrawings? }
+    { type: 'render', html, path?, files?, root?, storage?, api?, keepDrawings?, tried? }
                                            replace this page with the html (its scripts run under the same CSP; in the
                                            mode its doctype asks for, standards without one: pageToWrite); with
                                            files ({ path: text or Blob } of its site) and path (the page's own), its
@@ -19,7 +19,8 @@
                                            go back as { type: 'storage', items }, at most every 0.5 s; with api
                                            (experimental: names of calls the app answers) the page gets them, see
                                            installApi; with keepDrawings (a page that will be pictured: shot) its
-                                           WebGL canvases keep what they drew
+                                           WebGL canvases keep what they drew; with tried (a page a model tries) its
+                                           log also tells of its sound (watchSound)
     { type: 'call', id, name, args }       (sent) a call of the shown page's api, answered with
                                            { type: 'callResult', id, value?, error? }
     { type: 'storage', items }             (sent) the shown page's localStorage after it changed
@@ -28,7 +29,7 @@
                                            caught or a rejection, with the next step for a bare module name no import
                                            map maps; 'resource' for a file that did not load; 'csp' for
                                            what the sandbox blocked), site files named in place of their URLs, at
-                                           most 500
+                                           most 500 log, info and debug lines and 500 others
     { type: 'eval', id, code }             run code on the shown page as the body of an async function and answer
                                            { type: 'evalResult', id, result?, error? } (preview_page: a model trying
                                            its page), site files named in its strings and error as in the log
@@ -337,7 +338,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
         // document.open() (which drops every listener of the window and the document) and the page's own scripts.
         // inline: the blob: URLs its inline classic scripts run from, with their numbers (inlineScriptsFromBlobs).
         // Returns notLoaded(ref), which tells of a file the page asked for and did not get
-        function watchPage(names, site, inline) {
+        function watchPage(names, site, inline, tried) {
           // An error the page did not catch, and where: its file and line, or for an inline script of the page, which
           // one among its scripts with no src (an inline module's is not known) and the line in it. Chrome puts "Failed
           // to execute 'write' on 'Document': " before the error of a script that runs as the page is written: the
@@ -349,7 +350,8 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             return message + ' (' + (site ? site.name + ', ' : '') + 'inline script' + (n ? ' ' + n : '') + ', line ' + e.lineno + ')';
           };
           const pending = [];
-          let sent = 0;
+          // Lines told, by kind: the page's chatter, and what may matter (warnings and problems), each up to 500
+          const sent = { chatter: 0, matters: 0 };
           let timer = 0;
           const seen = new Set();
           // A module that imports a bare name no import map maps: the browser's error, with the next step
@@ -363,12 +365,16 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             text = text.slice(0, 1000 - next.length) + next;
             // A file that did not load, or a block, is told once (both copies of the CSP report it; a blocked file errors
             // too); what the page logs is told every time
-            if (sent >= 500) return;
+            const kind = level === 'log' || level === 'info' || level === 'debug' ? 'chatter' : 'matters';
+            if (sent[kind] >= 500) {
+              if (kind === 'chatter' && sent.chatter++ === 500) pending.push({ level: 'info', text: '[The sandbox tells at most 500 log, info and debug lines: later ones are left out; warnings and errors still come]' });
+              return;
+            }
             if (level === 'resource' || level === 'csp') {
               if (seen.has(level + text)) return;
               seen.add(level + text);
             }
-            sent++;
+            sent[kind]++;
             pending.push({ level, text });
             timer ||= setTimeout(() => {
               timer = 0;
@@ -410,6 +416,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             const away = ' (the sandbox has no network: save it with fetch_file' + (script ? ', e.g. at vendor/' + script + ',' : '') + ' and load it by a relative path)';
             note('resource', 'Did not load: ' + ref + (/^(https?:)?\/\//i.test(ref) ? away : /^(data|blob):/i.test(ref) ? '' : ' (no such file in the site)'));
           };
+          if (tried) watchSound(note);
           addEventListener('pagehide', sendStorage);
           // What the CSP blocks: a file (a script, a worker, a stylesheet's image or font) is told as one that did not load
           document.addEventListener('securitypolicyviolation', (e) => {
@@ -417,6 +424,26 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             else note('csp', 'Blocked by the sandbox: ' + e.effectiveDirective + (e.blockedURI ? ' ' + e.blockedURI : ''));
           });
           return notLoaded;
+        }
+
+        // A tried page's sound, told in its log: each AudioContext it makes, and its state as it changes. A tried page
+        // gets no click or key press of the user's, which browsers ask for before sound starts: its contexts stay
+        // suspended and their resume() does not end, and nothing is heard
+        function watchSound(note) {
+          for (const k of ['AudioContext', 'webkitAudioContext']) {
+            const Real = window[k];
+            if (typeof Real !== 'function') continue;
+            const made = new Proxy(Real, {
+              construct(target, args, newTarget) {
+                const ctx = Reflect.construct(target, args, newTarget === made ? target : newTarget);
+                const state = () => 'Sound: an AudioContext is "' + ctx.state + '"';
+                note('info', state() + (ctx.state === 'suspended' ? ' (sound starts only after a click or key press of the user, which a tried page does not get: its resume() does not end here, and nothing is heard)' : ''));
+                ctx.addEventListener('statechange', () => note('info', state()));
+                return ctx;
+              }
+            });
+            window[k] = made;
+          }
         }
 
         // ---- a picture of the shown page (preview_page's screenshot), drawn here: no browser API pictures a page, so
@@ -524,7 +551,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
           if (api.length) installApi(api);
           if (d.keepDrawings) keepDrawings();
           document.open();
-          const notLoaded = watchPage(names, site, inline);
+          const notLoaded = watchPage(names, site, inline, d.tried === true);
           site?.serve(window, notLoaded);
           if (api.includes('fetch')) watchImages();
           document.write(html);

@@ -381,7 +381,8 @@ export async function inspectPage(
       type: 'render',
       html,
       ...(page ? { path: page.path, files: page.files, root: page.root, storage: freshStorage ? undefined : page.storage?.items() } : {}),
-      ...(screenshot ? { keepDrawings: true } : {})
+      ...(screenshot ? { keepDrawings: true } : {}),
+      tried: true
     });
     if ((await Promise.race([sleep(waitMs, signal), stuck])) === 'stuck') return closed();
     enter('script');

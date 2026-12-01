@@ -18,7 +18,8 @@ const clip = (s: string, what: string) => (s.length > PAGE_TEXT ? `${s.slice(0, 
 
 /**
  * A tried page's log for the model: a line repeated in a row once with its count (a game logging every frame), and at
- * most PAGE_LOG_LINES lines, the first ones and then the problems among the rest, which are never left out unsaid
+ * most PAGE_LOG_LINES lines, the first ones and then the warnings and problems among the rest, which are never left
+ * out unsaid
  */
 export function logText(logs: PageLog[]): string {
   const runs: (PageLog & { n: number })[] = [];
@@ -31,11 +32,11 @@ export function logText(logs: PageLog[]): string {
   if (runs.length <= PAGE_LOG_LINES) return runs.map(line).join('\n');
   const head = runs.slice(0, PAGE_LOG_LINES - 10);
   const rest = runs.length - head.length;
-  const problems = runs.slice(head.length).filter(isProblem);
+  const matters = runs.slice(head.length).filter((l) => l.level === 'warn' || isProblem(l));
   const out = head.map(line);
-  if (!problems.length) out.push(`[… ${rest} more lines, none of them problems]`);
-  else out.push(`[… ${rest} more lines; the problems among them:]`, ...problems.slice(0, 10).map(line));
-  if (problems.length > 10) out.push(`[… and ${problems.length - 10} more problems]`);
+  if (!matters.length) out.push(`[… ${rest} more lines, none of them warnings or errors]`);
+  else out.push(`[… ${rest} more lines; the warnings and errors among them:]`, ...matters.slice(0, 10).map(line));
+  if (matters.length > 10) out.push(`[… and ${matters.length - 10} more warnings and errors]`);
   return out.join('\n');
 }
 

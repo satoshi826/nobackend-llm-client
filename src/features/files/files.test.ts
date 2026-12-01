@@ -526,12 +526,14 @@ describe('file tools', () => {
     const many = Array.from({ length: 80 }, (_, i) => ({ level: 'log' as const, text: `step ${i}` }));
     const loud = { ...deps, inspect: async () => ({ logs: [...frames, ...many, { level: 'exception' as const, text: 'TypeError: late' }], text: 'z'.repeat(5000), scriptResult: 'r'.repeat(4001) }) };
     const r = await run(loud, 'preview_page', { path: 'index.html', script: 'return x' });
+    const warned = await run({ ...deps, inspect: async () => ({ logs: [...many, { level: 'warn' as const, text: 'deprecated call' }], text: '' }) }, 'preview_page', { path: 'index.html' });
+    expect(warned.content).toContain('[log] step 39\n[… 41 more lines; the warnings and errors among them:]\n[warn] deprecated call');
     // A line repeated in a row comes once with its count; past the limit, the problems still come
     expect(r.content).toContain('Console and errors (381):\n[log] frame (300 times)\n[log] step 0\n');
-    expect(r.content).toContain('[log] step 38\n[… 42 more lines; the problems among them:]\n[exception] TypeError: late\n');
+    expect(r.content).toContain('[log] step 38\n[… 42 more lines; the warnings and errors among them:]\n[exception] TypeError: late\n');
     expect(r.content).toContain(`The script returned: ${'r'.repeat(4000)}\n[the result is cut at 4000 of its 4001 characters]`);
     expect(r.content).toContain(`Text on the page:\n${'z'.repeat(4000)}\n[the text is cut at 4000 of its 5000 characters]`);
-    expect(logText(many.slice(0, 60))).toMatch(/\[log\] step 39\n\[… 20 more lines, none of them problems\]$/);
+    expect(logText(many.slice(0, 60))).toMatch(/\[log\] step 39\n\[… 20 more lines, none of them warnings or errors\]$/);
   });
   it('says which limit ended a tried page: the script\u2019s time, or the page not answering, and from when', async () => {
     const { deps } = memDeps();

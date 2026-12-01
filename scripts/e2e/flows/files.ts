@@ -136,7 +136,9 @@ export const missingFiles: Flow = {
 
 export const triedPage: Flow = {
   name: 'tried-page',
-  label: 'a model tries a page with preview_page and a script that waits past its time limit → the result says the script had not ended after 10 s while the page answered, with what the script logged and the page\'s text as it was then',
+  label: 'a model tries a page with preview_page whose module imports a saved library that imports another by a bare name no import map maps, with a script that waits past its time limit → the result tells the browser\'s error on that name with the import map to add, and says the script had not ended after 10 s while the page answered, with what the script logged and the page\'s text as it was then',
+  // The browser's own error on the bare name (Chromium's words, and WebKit's)
+  expected: ['Failed to resolve module specifier "three"', "Module name, 'three' does not resolve"],
   async run({ page, url }) {
     await page.goto(url);
     await addVenice(page);
@@ -146,7 +148,9 @@ export const triedPage: Flow = {
     await result.getByText('Text on the page:').waitFor({ timeout: 30_000 });
     await settled(page);
     const text = (await result.textContent()) ?? '';
-    const lines = ['[log] waiting', 'The script had not ended after 10 s, its time limit', 'The page answered all along', 'Text on the page:\nready'];
+    const lines = [
+      ' → "three" (imported by /user/long-wait/vendor/addon.js) is a bare module name that no import map of the page maps: map it to its file in the page\'s import map, e.g. <script type="importmap">{"imports": {"three": "./<path of its file from the page>"}}</script> before the page\'s module scripts',
+      '[log] waiting', 'The script had not ended after 10 s, its time limit', 'The page answered all along', 'Text on the page:\nready'];
     for (const line of lines) if (!text.includes(line)) throw new Error(`The result did not say ${JSON.stringify(line)}: ${text}`);
   }
 };

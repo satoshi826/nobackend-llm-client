@@ -25,7 +25,8 @@
     { type: 'storage', items }             (sent) the shown page's localStorage after it changed
     { type: 'log', entries }               (sent) the shown page's console output and errors, as { level, text }
                                            ('log', 'info', 'warn', 'error', 'debug'; 'exception' for an error not
-                                           caught or a rejection; 'resource' for a file that did not load; 'csp' for
+                                           caught or a rejection, with the next step for a bare module name no import
+                                           map maps; 'resource' for a file that did not load; 'csp' for
                                            what the sandbox blocked), site files named in place of their URLs, at
                                            most 500
     { type: 'eval', id, code }             run code on the shown page as the body of an async function and answer
@@ -351,8 +352,15 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
           let sent = 0;
           let timer = 0;
           const seen = new Set();
+          // A module that imports a bare name no import map maps: the browser's error, with the next step
+          const nextStep = (text) => {
+            const u = site?.unmappedImport(text);
+            return u ? ' → "' + u.spec + '" (imported by ' + u.by + ') is a bare module name that no import map of the page maps: map it to its file in the page\'s import map, e.g. <script type="importmap">{"imports": {"' + u.spec + '": "./<path of its file from the page>"}}</script> before the page\'s module scripts (save that file in the site first if it is not there)' : '';
+          };
           const note = (level, text) => {
-            text = named(String(text)).slice(0, 1000);
+            text = named(String(text));
+            const next = level === 'exception' ? nextStep(text) : '';
+            text = text.slice(0, 1000 - next.length) + next;
             // A file that did not load, or a block, is told once (both copies of the CSP report it; a blocked file errors
             // too); what the page logs is told every time
             if (sent >= 500) return;

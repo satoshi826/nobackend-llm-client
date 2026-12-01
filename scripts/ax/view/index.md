@@ -12,6 +12,7 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 | [images-text-only](images-text-only.md) | 3149 | 106 | 238 | 3493 |
 | [made-image](made-image.md) | 2294 | 106 | 454 | 2854 |
 | [changed-outside](changed-outside.md) | 2840 | 106 | 430 | 3376 |
+| [garden-site](garden-site.md) | 2839 | 106 | 244 | 3189 |
 | [long-session](long-session.md) | 2941 | 106 | 3296 | 6343 |
 | [all-tools](all-tools.md) | 3078 | 106 | 216 | 3400 |
 

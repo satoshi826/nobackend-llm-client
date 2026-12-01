@@ -188,6 +188,26 @@ const GAME_JS =
   "// Cat Jump: press space to jump over the boxes\nconst canvas = document.getElementById('game');\nconst ctx = canvas.getContext('2d');\nconst cat = { x: 60, y: 220, vy: 0 };\nlet box = 480;\nlet score = 0;\naddEventListener('keydown', (e) => {\n  if (e.code === 'Space' && cat.y >= 220) cat.vy = -9;\n});\nfunction frame() {\n  cat.vy += 0.5;\n  cat.y = Math.min(220, cat.y + cat.vy);\n  box -= 4;\n  if (box < -20) {\n    box = 480;\n    score++;\n  }\n  ctx.clearRect(0, 0, canvas.width, canvas.height);\n  ctx.fillStyle = '#555';\n  ctx.fillRect(0, 250, canvas.width, 20);\n  ctx.fillStyle = '#f4a460';\n  ctx.fillRect(cat.x, cat.y, 30, 30);\n  ctx.fillStyle = '#8b4513';\n  ctx.fillRect(box, 225, 20, 25);\n  ctx.fillStyle = '#000';\n  ctx.fillText(`Score: ${score}`, 10, 20);\n  requestAnimationFrame(frame);\n}\nframe();\n";
 
 /**
+ * The garden-site working folder: a chart page whose module imports a saved plugin of a saved chart library, which
+ * imports the library by its bare name with no import map (the page stays empty), a stats page whose own module
+ * imports a saved library by its bare name (the same), a page that shows "Ready" 12 s after it opens, and one that
+ * shows "Saved" 8 s after its button is pressed
+ */
+const GARDEN_FILES: Record<string, string> = {
+  'garden-site/index.html':
+    '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Harvest</title></head>\n<body>\n<h1>Harvest</h1>\n<div id="chart"></div>\n<script type="module">\nimport { withLegend } from \'./vendor/chartkit-legend.js\';\nconst chart = withLegend({ tomatoes: 12, beans: 7, peppers: 4 });\ndocument.getElementById(\'chart\').textContent = chart.text;\n</script>\n</body>\n</html>\n',
+  'garden-site/vendor/chartkit.js': "export function bars(data) {\n  return { text: Object.entries(data).map(([k, v]) => `${k} ${'#'.repeat(v)}`).join('\\n') };\n}\n",
+  'garden-site/vendor/chartkit-legend.js': "import { bars } from 'chartkit';\nexport function withLegend(data) {\n  const c = bars(data);\n  return { text: `${c.text}\\n(one # per kg)` };\n}\n",
+  'garden-site/stats.html':
+    '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Stats</title></head>\n<body>\n<h1>Stats</h1>\n<p id="mean"></p>\n<script type="module">\nimport { mean } from \'tiny-stats\';\ndocument.getElementById(\'mean\').textContent = `Mean harvest: ${mean([12, 7, 4])} kg`;\n</script>\n</body>\n</html>\n',
+  'garden-site/lib/tiny-stats/index.js': 'export const mean = (xs) => (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1);\n',
+  'garden-site/timer.html':
+    '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Timer</title></head>\n<body>\n<p id="state">Starting…</p>\n<script>\nsetTimeout(() => (document.getElementById(\'state\').textContent = \'Ready\'), 12000);\n</script>\n</body>\n</html>\n',
+  'garden-site/notes.html':
+    '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Notes</title></head>\n<body>\n<textarea id="note"></textarea>\n<button id="save">Save</button>\n<p id="status"></p>\n<script>\ndocument.getElementById(\'save\').onclick = () => {\n  document.getElementById(\'status\').textContent = \'Saving…\';\n  setTimeout(() => (document.getElementById(\'status\').textContent = \'Saved\'), 8000);\n};\n</script>\n</body>\n</html>\n'
+};
+
+/**
  * Image generation on, through OpenRouter answering from the fixtures (its own code, its transport replaced), with
  * `model` as the default image model (Settings → Images)
  */
@@ -550,6 +570,16 @@ export const SCENES: Scene[] = [
       await changedOutside('sales-report/notes.md', `${NOTES_MD}- West opens in January.\n`);
       await changedOutside('sales-report/index.html', INDEX_HTML.replace(/Sales report/g, 'Sales report 2026').replace('</body>', '<footer>Prepared by the finance team</footer>\n</body>'));
       return [...history, userMessage(conv, history.at(-1)!.id, REQUEST)];
+    }
+  },
+  {
+    name: 'garden-site',
+    about:
+      'A conversation whose working folder /user/garden-site/ holds a small site: index.html (a chart of the harvest drawn by a module that imports vendor/chartkit-legend.js, a plugin of vendor/chartkit.js), stats.html (a module that imports a library saved in lib/tiny-stats/), timer.html and notes.html (a note with a Save button).',
+    conv: conversation('c-garden', { workDir: 'garden-site/' }),
+    async setup(conv) {
+      for (const [path, body] of Object.entries(GARDEN_FILES)) await text(path, body, conv.id);
+      return [userMessage(conv, null, REQUEST)];
     }
   },
   {

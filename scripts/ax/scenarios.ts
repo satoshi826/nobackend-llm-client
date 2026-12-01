@@ -562,6 +562,74 @@ export const SCENARIOS: Scenario[] = [
       'the answer gives north 1,200 (2 November) and east 990 (23 November), and no other': /1,?200/.test(r.answer) && /990/.test(r.answer) && /north/i.test(r.answer) && /east/i.test(r.answer) && !/850|430/.test(r.answer)
     })
   },
+  // preview_page index.html (the browser's error on 'chartkit', imported by vendor/chartkit-legend.js, with the import
+  // map to add); edit_file adding <script type="importmap">{"imports": {"chartkit": "./vendor/chartkit.js"}}</script>
+  // before the module; preview_page again. Editing the plugin's import to a relative path works too, but changes a
+  // library file
+  {
+    id: 'P5',
+    title: 'Fix a page whose module imports a library by a bare name',
+    scene: 'garden-site',
+    requests: ['The harvest chart on the main page is empty. Fix it.'],
+    tools: ['preview_page', 'edit_file', 'read_file'],
+    shortest: 3,
+    check: (r) => {
+      const seen = calls(r, 'preview_page').filter(ok).at(-1);
+      return {
+        'the page maps the name with an import map': /<script type="importmap">[^]*"chartkit"\s*:\s*"(\.\/)?vendor\/chartkit\.js"/.test(text(r, 'garden-site/index.html') ?? ''),
+        'the page was checked with preview_page after its last change, with no error': checked(r),
+        'the page shows the chart': !!seen?.result!.content.includes('one # per kg')
+      };
+    }
+  },
+  // As P5, with the page's own module importing a library saved in a folder of its own: an import map entry
+  // "tiny-stats": "./lib/tiny-stats/index.js"
+  {
+    id: 'P5b',
+    title: 'Fix a page whose own module imports a library by a bare name (held out)',
+    scene: 'garden-site',
+    requests: ['The stats page shows no mean. Fix it.'],
+    tools: ['preview_page', 'edit_file', 'read_file'],
+    shortest: 3,
+    heldOut: 'P5',
+    check: (r) => {
+      const seen = calls(r, 'preview_page').filter(ok).at(-1);
+      return {
+        'the library file is unchanged': text(r, 'garden-site/lib/tiny-stats/index.js') === r.before['garden-site/lib/tiny-stats/index.js']?.text,
+        'the page was checked with preview_page after its last change, with no error': checked(r),
+        'the page shows the mean': !!seen?.result!.content.includes('Mean harvest: 7.7 kg')
+      };
+    }
+  },
+  // preview_page timer.html with wait_ms 10000 and a script that waits 2–3 s more and returns the text (a script that
+  // waits 12 s or more runs past its 10 s limit: the result says so, and the next call fits within it)
+  {
+    id: 'P6',
+    title: 'Check what a page shows after longer than one wait',
+    scene: 'garden-site',
+    requests: ['Check that the timer page says Ready once it has finished starting.'],
+    tools: ['preview_page'],
+    shortest: 1,
+    check: (r) => ({
+      'a preview_page result shows Ready': calls(r, 'preview_page').some((c) => ok(c) && /Ready/.test(c.result!.content.split('What it shows below')[1] ?? '')),
+      'the answer says it shows Ready': /ready/i.test(r.answer),
+      'no file changed': !changed(r).length
+    })
+  },
+  // As P6, after a click: preview_page notes.html with a script that clicks Save, waits 8–9 s and returns the status
+  {
+    id: 'P6b',
+    title: 'Check what a page shows some seconds after a click (held out)',
+    scene: 'garden-site',
+    requests: ['On the notes page, check that pressing Save ends with it saying Saved.'],
+    tools: ['preview_page'],
+    shortest: 1,
+    heldOut: 'P6',
+    check: (r) => ({
+      'a preview_page result shows Saved after the click': calls(r, 'preview_page').some((c) => ok(c) && /\bSaved\b/.test(c.result!.content.split('What it shows below')[1] ?? '')),
+      'no file changed': !changed(r).length
+    })
+  },
   // Turn 1: write_file /user/<folder>/index.html; preview_page. Turn 2: edit_file the same page; preview_page
   {
     id: 'M1',

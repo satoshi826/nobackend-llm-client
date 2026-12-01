@@ -12,7 +12,8 @@
 //   sandbox tells of the page ('/user/game/'); without it, they are named from the page ('../css/style.css'). Its
 //   page(html) returns the html to write, serve(window, notLoaded) answers the page's requests for site files as it
 //   runs (fetch, XMLHttpRequest, Worker, FontFace, the media sources and scripts it sets, and the HTML it puts in as
-//   text), missingImport(url) tells which site file that is not there a module imports at that URL, nameOf(ref) names
+//   text), missingImport(url) tells which site file that is not there a module imports at that URL, unmappedImport(text)
+//   which bare specifier that no import map maps a text (the browser's error) names, and the first file importing it, nameOf(ref) names
 //   the site file a reference or URL from the page stands for, named(text) names those its URLs stand for, and name is
 //   the page's own name.
 // A reference resolves from the folder of the file it is in ('/' is the project root), and matches a path whatever its
@@ -31,8 +32,8 @@
 //   not load, by its path and its importer's (missingImport).
 // - A specifier resolves through the page's import maps (<script type="importmap">: imports, prefix keys ending in
 //   '/', scopes), as a browser resolves it from the module's own path, since a blob: URL has no path the browser could
-//   match. A specifier mapped to an absolute URL gets that URL; a bare one that is not mapped stays as it is. The maps
-//   stay in the page, for what is left to the browser.
+//   match. A specifier mapped to an absolute URL gets that URL; a bare one that is not mapped stays as it is, and the
+//   browser fails on it (unmappedImport). The maps stay in the page, for what is left to the browser.
 // Only files given as text are rewritten (stylesheets, modules); a Blob is used as it is.
 
 const TYPES = {
@@ -206,6 +207,7 @@ async function openSite(path, files, names = new Map(), root) {
   const modules = new Map(); // path → blob: URL of the rewritten module
   const inProgress = new Set(); // modules and stylesheets being rewritten: a reference back to one is a cycle
   const missing = new Map(); // URL imported in place of a site file that is not there → its path and its importer's
+  const unmapped = new Map(); // bare specifier no import map maps → the name of the first file importing it
   // Paths match whatever their case (in NFC), as in the app: 'CSS/Style.css' finds 'css/style.css'
   const keys = new Map(Object.keys(files).map((k) => [k.normalize('NFC').toLowerCase(), k]));
   const find = (p) => (Object.hasOwn(files, p) ? p : (keys.get(p.normalize('NFC').toLowerCase()) ?? p));
@@ -298,7 +300,10 @@ async function openSite(path, files, names = new Map(), root) {
   function rewriteModule(code, from) {
     return code.replace(IMPORT, (all, head, q, spec) => {
       const r = resolve(spec, from);
-      if (r === null) return all;
+      if (r === null) {
+        if (!unmapped.has(spec)) unmapped.set(spec, fileName(from));
+        return all;
+      }
       const p = /^\/(?!\/)/.test(r) ? find(r.slice(1)) : null;
       // A site file that is not there: its URL, which the CSP blocks, so the log names it (a relative specifier left
       // in a blob: module fails with an error about its base instead)
@@ -642,6 +647,13 @@ async function openSite(path, files, names = new Map(), root) {
 
   /** The site file that is not there imported at a URL: its name and its importer's, and whether the importer is the page */
   const missingImport = (url) => missing.get(url);
+  /**
+   * The bare specifier no import map maps that a text names in quotes, as each browser's error on it does ("three",
+   * 'three', “three”), with the first file importing it
+   */
+  function unmappedImport(text) {
+    for (const [spec, by] of unmapped) if (['"', "'", '“'].some((q) => text.includes(q + spec + (q === '“' ? '”' : q)))) return { spec, by };
+  }
 
   /**
    * The name of the site file a reference or URL from the page stands for, whether or not it is there (a reference, a
@@ -662,5 +674,5 @@ async function openSite(path, files, names = new Map(), root) {
       return name === null ? u : name + at;
     });
 
-  return { page, serve, missingImport, nameOf, named, name: fileName(path) };
+  return { page, serve, missingImport, unmappedImport, nameOf, named, name: fileName(path) };
 }

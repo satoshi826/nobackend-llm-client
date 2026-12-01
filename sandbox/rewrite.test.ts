@@ -10,6 +10,7 @@ interface Site {
   page(html: string): string;
   serve(win: object, notLoaded?: (ref: string) => void): void;
   missingImport(url: string): { path: string; by: string; byPage: boolean } | undefined;
+  unmappedImport(text: string): { spec: string; by: string } | undefined;
   nameOf(ref: string): string | null;
   named(text: string): string;
   name: string;
@@ -204,6 +205,12 @@ describe('rewritePage import maps', () => {
     expect(await textOf(orbit)).toBe(`import { v } from '${three}';\nexport const Orbit = v;`);
     expect(unmapped).toBe('unmapped');
     expect(blobs).toHaveLength(3);
+    // The browser fails on it, in its own words: the error tells which, and who imports it first
+    const site = await openSite('site/index.html', { ...files, 'site/other.js': "import 'unmapped';" });
+    site.page(page + '<script type="module" src="other.js"></script>');
+    for (const error of ['Failed to resolve module specifier "unmapped".', "Module name, 'unmapped' does not resolve to a valid URL.", 'The specifier “unmapped” was a bare specifier'])
+      expect(site.unmappedImport(error)).toEqual({ spec: 'unmapped', by: 'main.js' });
+    expect(site.unmappedImport('Failed to resolve module specifier "three".')).toBeUndefined();
     expect(content(html, 'script[type="importmap"]')).toContain('./vendor/three.module.js');
   });
 

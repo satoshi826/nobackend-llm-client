@@ -154,6 +154,8 @@ export const triedPage: Flow = {
       '[info] Sound: an AudioContext is "suspended" (sound starts only after a click or key press of the user',
       '[log] waiting', 'The script had not ended after 10 s, its time limit', 'The page answered all along', 'Text on the page:\nready'];
     for (const line of lines) if (!text.includes(line)) throw new Error(`The result did not say ${JSON.stringify(line)}: ${text}`);
+    // The error on the bare name is placed by its importer, in the next step: not at a line of the page's module script
+    if (/line \d+\) → "three"/.test(text)) throw new Error(`The result placed the error on the bare name at a line: ${text}`);
     // Nothing of its sound starts: its resume() does not end
     if (text.includes('[log] resumed')) throw new Error(`The tried page's sound started: ${text}`);
   }

@@ -342,9 +342,12 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
           // An error the page did not catch, and where: its file and line, or for an inline script of the page, which
           // one among its scripts with no src (an inline module's is not known) and the line in it. Chrome puts "Failed
           // to execute 'write' on 'Document': " before the error of a script that runs as the page is written: the
-          // sandbox's doing, not the page's
+          // sandbox's doing, not the page's. A bare module name no import map maps is told with no place: the browser
+          // puts it at the page's module script with a line of nothing in it, and the file that imports it is told with
+          // the next step (nextStep)
           const exception = (e) => {
             const message = (e.message || 'Error').replace("Failed to execute 'write' on 'Document': ", '');
+            if (site?.unmappedImport(message)) return message;
             const n = inline.get(e.filename);
             if (!n && e.filename !== location.href) return e.filename ? message + ' (' + e.filename + ', line ' + e.lineno + ')' : message;
             return message + ' (' + (site ? site.name + ', ' : '') + 'inline script' + (n ? ' ' + n : '') + ', line ' + e.lineno + ')';

@@ -1,0 +1,28 @@
+[package]
+name = "nbl-desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
+
+# Proc macros and build scripts unstripped: a stripped proc-macro dylib fails to load on this macOS ("mis-aligned
+# LINKEDIT string pool")
+[profile.release.build-override]
+strip = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-web-kit = { version = "0.3", features = ["WKWebViewConfiguration", "WKPreferences"] }

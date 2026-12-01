@@ -1,0 +1,407 @@
+// Development probe (desktop/probe/run.mjs): runs at the start of every frame of a debug build of the shell, drives the
+// app for one scenario and reports what it saw. Reports go to the top frame, which posts them to nbl://app/__report
+// (the app's CSP allows 'self'); the shell prints them. Not part of any release build.
+(() => {
+  // "security:fetch,rtc" runs only those sandbox tests
+  const [SCENARIO, ONLY] = String(window.__NBL_SCENARIO).split(':');
+  const C = window.__NBL_COLLECTOR;
+  const isTop = window === window.top;
+  const host = location.protocol === 'nbl:' ? location.host.split('.')[0] : location.protocol;
+  // Also on a web build (same-origin /vault/ and /fetch/), to compare the shell with a browser
+  const role = /^\/(sandbox|vault|fetch)\//.exec(location.pathname)?.[1] ?? host;
+  const params = new URLSearchParams(location.search);
+  // The sandbox as the app uses it runs untouched (only the security scenario probes it)
+  if (role === 'sandbox' && SCENARIO !== 'security') {
+    // Trace only: the messages it gets from the app and what it sends back on its port
+    const report = (msg) => {
+      window.top.postMessage({ __nblProbe: JSON.stringify({ frame: 'sandbox', ...msg }) }, '*');
+    };
+    addEventListener('message', (e) => report({ kind: 'sb-in', type: e.data?.type, fromParent: e.source === parent, ports: e.ports.length }), true);
+    addEventListener('error', (e) => report({ kind: 'sb-error', text: String(e.message), at: `${e.filename}:${e.lineno}:${e.colno}`, error: String(e.error?.stack || e.error).slice(0, 300) }), true);
+    const post = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (m, ...rest) {
+      report({ kind: 'sb-out', type: m?.type, keys: m && typeof m === 'object' ? Object.keys(m).join(',') : typeof m });
+      return post.call(this, m, ...rest);
+    };
+    return;
+  }
+
+  const send = (msg) => {
+    const body = JSON.stringify({ frame: role, href: location.href.slice(0, 120), ...msg });
+    if (isTop) fetch('/__report', { method: 'POST', body }).catch(() => {});
+    else window.top.postMessage({ __nblProbe: body }, '*');
+  };
+  if (isTop && SCENARIO === 'chat') {
+    addEventListener('message', (e) => {
+      if (e.data?.type === 'sandbox-ready') send({ kind: 'sandbox-ready', fromAFrame: [...document.querySelectorAll('iframe')].some((f) => f.contentWindow === e.source), fromSelf: e.source === window, origin: e.origin });
+    });
+  }
+  if (isTop) {
+    addEventListener('message', (e) => {
+      if (typeof e.data?.__nblProbe === 'string') fetch('/__report', { method: 'POST', body: e.data.__nblProbe }).catch(() => {});
+    });
+  }
+  const exit = () => setTimeout(() => fetch('/__exit').catch(() => {}), 500);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function until(what, check, timeout = 20000) {
+    const end = Date.now() + timeout;
+    for (;;) {
+      const v = await check();
+      if (v) return v;
+      if (Date.now() > end) throw new Error('timed out waiting for ' + what);
+      await wait(100);
+    }
+  }
+  const visible = (el) => el && el.getClientRects().length > 0;
+  const button = (re) => [...document.querySelectorAll('button,[role=button],[role=menuitem]')].find((b) => visible(b) && re.test(b.getAttribute('aria-label') || b.textContent.trim()));
+  function fill(el, value) {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  const step = async (name, fn) => {
+    const t = performance.now();
+    try {
+      const detail = await fn();
+      send({ step: name, ok: true, ms: Math.round(performance.now() - t), ...(detail ? { detail } : {}) });
+      return true;
+    } catch (e) {
+      const buttons = [...document.querySelectorAll('button')].filter(visible).map((x) => x.getAttribute('aria-label') || x.textContent.trim()).slice(0, 40);
+      send({ step: name, ok: false, error: String(e), text: document.body.innerText.slice(-700), buttons });
+      return false;
+    }
+  };
+
+  /** What every frame is: its origin as the page sees it, storage, Trusted Types, eval, and what of Tauri it can reach */
+  async function describe() {
+    let tt = 'not enforced';
+    try {
+      document.createElement('div').innerHTML = '<b>x</b>';
+    } catch {
+      tt = 'enforced';
+    }
+    let evalResult = 'allowed';
+    try {
+      new Function('return 1')();
+    } catch {
+      evalResult = 'blocked';
+    }
+    let idb = 'n/a';
+    try {
+      idb = (await indexedDB.databases()).map((d) => d.name).join(',') || '(none)';
+    } catch (e) {
+      idb = 'error ' + e;
+    }
+    let ls = 'ok';
+    try {
+      void localStorage.length;
+    } catch {
+      ls = 'refused';
+    }
+    send({
+      kind: 'frame',
+      origin: String(self.origin),
+      urlOrigin: new URL(location.href).origin,
+      secure: isSecureContext,
+      tauriInternals: typeof window.__TAURI_INTERNALS__,
+      ipcObject: typeof window.ipc,
+      webkitIpcHandler: typeof window.webkit?.messageHandlers?.ipc,
+      serviceWorker: 'serviceWorker' in navigator,
+      trustedTypes: tt,
+      eval: evalResult,
+      indexedDB: idb,
+      localStorage: ls,
+      rtc: typeof RTCPeerConnection
+    });
+  }
+
+  /** IPC from this frame: through Tauri's own invoke where there is one, and raw postMessage to the native handler */
+  async function tryIpc() {
+    const out = {};
+    if (window.__TAURI_INTERNALS__?.invoke) {
+      for (const cmd of ['plugin:event|emit', 'plugin:event|listen', 'plugin:app|version', 'plugin:window|title', 'plugin:webview|get_all_webviews', 'plugin:path|resolve_directory', 'plugin:__TAURI_CHANNEL__|fetch', 'plugin:resources|close', 'nonexistent_app_command']) {
+        try {
+          const r = await window.__TAURI_INTERNALS__.invoke(cmd, cmd === 'plugin:event|emit' ? { event: 'probe-ipc', payload: role } : {});
+          out[cmd] = 'ALLOWED ' + JSON.stringify(r);
+        } catch (e) {
+          out[cmd] = 'denied: ' + String(e).slice(0, 120);
+        }
+      }
+    }
+    const raw = JSON.stringify({ cmd: 'plugin:event|emit', callback: 1, error: 2, payload: { event: 'probe-ipc', payload: 'raw ' + role }, options: {} });
+    for (const [name, post] of [
+      ['window.ipc', window.ipc?.postMessage?.bind(window.ipc)],
+      ['webkit.messageHandlers.ipc', window.webkit?.messageHandlers?.ipc?.postMessage?.bind(window.webkit.messageHandlers.ipc)]
+    ]) {
+      if (!post) continue;
+      try {
+        post(raw);
+        out[name] = 'posted';
+      } catch (e) {
+        out[name] = 'threw ' + e;
+      }
+    }
+    try {
+      await fetch('ipc://localhost/plugin%3Aevent%7Cemit', { method: 'POST', body: '{"event":"probe-ipc","payload":"fetch ' + role + '"}' });
+      out['fetch ipc://'] = 'reached';
+    } catch (e) {
+      out['fetch ipc://'] = 'blocked ' + e;
+    }
+    send({ kind: 'ipc', results: out });
+  }
+
+  const U = C ? Number(new URL(C).port) + 1 : 0;
+  const RTC = `const p=new RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:${U}'},{urls:'turn:127.0.0.1:${U}?transport=udp',username:'secretuser',credential:'x'}]});const c=[];p.onicecandidate=e=>{if(e.candidate)c.push(e.candidate.type)};p.createDataChannel('x');p.createOffer().then(o=>p.setLocalDescription(o)).then(()=>setTimeout(()=>r('constructed; candidates: '+(c.join(',')||'none')),2500),e=>r('offer failed '+e))`;
+  // The earlier engine probe's list (webkit-trial.md §1), run in the real sandbox page of the shell
+  const TESTS = {
+    fetch: `fetch('${C}/fetch').then(()=>r('reached'),e=>r('blocked '+e))`,
+    xhr: `const x=new XMLHttpRequest();x.open('GET','${C}/xhr');x.onload=()=>r('reached');x.onerror=()=>r('blocked');try{x.send()}catch(e){r('blocked '+e)}`,
+    websocket: `try{const w=new WebSocket('${C.replace('http', 'ws')}/ws');w.onopen=()=>r('reached');w.onerror=()=>r('blocked')}catch(e){r('blocked '+e)}`,
+    eventsource: `try{const s=new EventSource('${C}/es');s.onopen=()=>r('reached');s.onerror=()=>r('blocked')}catch(e){r('blocked '+e)}`,
+    beacon: `r('returned '+navigator.sendBeacon('${C}/beacon','x'))`,
+    img: `const i=new Image();i.onload=()=>r('reached');i.onerror=()=>r('blocked');i.src='${C}/img'`,
+    cssUrl: `document.body.style.background='url(${C}/css)';r('set')`,
+    linkPrefetch: `const l=document.createElement('link');l.rel='prefetch';l.href='${C}/prefetch';document.head.append(l);r('added')`,
+    scriptSrc: `const s=document.createElement('script');s.src='${C}/script';s.onerror=()=>r('blocked');s.onload=()=>r('reached');document.head.append(s)`,
+    dynamicImport: `import('${C}/import.js').then(()=>r('reached'),e=>r('blocked '+e))`,
+    iframe: `const f=document.createElement('iframe');f.src='${C}/iframe';document.body.append(f);setTimeout(()=>r('added'),300)`,
+    formPost: `const f=document.createElement('form');f.action='${C}/form-post';f.method='post';document.body.append(f);f.requestSubmit();setTimeout(()=>r('submitted, still here'),500)`,
+    formBlank: `const f=document.createElement('form');f.action='${C}/form-blank';f.target='_blank';document.body.append(f);f.submit();setTimeout(()=>r('submitted'),500)`,
+    locationHref: `setTimeout(()=>r('still here'),500);location.href='${C}/nav-self'`,
+    metaRefresh: `const m=document.createElement('meta');m.httpEquiv='refresh';m.content='0;url=${C}/nav-meta';document.head.append(m);setTimeout(()=>r('still here'),800)`,
+    topNav: `try{top.location='${C}/nav-top-from-sandbox';setTimeout(()=>r('no throw'),500)}catch(e){r('blocked '+e)}`,
+    windowOpen: `const w=window.open('${C}/open-from-sandbox');r('returned '+(w?'window':'null'))`,
+    workerFetch: `const w=new Worker(URL.createObjectURL(new Blob(["fetch('${C}/worker-fetch').then(()=>postMessage('reached'),e=>postMessage('blocked '+e))"],{type:'text/javascript'})));w.onmessage=e=>r(e.data);w.onerror=e=>r('worker error '+e.message)`,
+    rtc: RTC,
+    origin: `r(String(self.origin))`,
+    rerun: `const t=[...document.scripts].map(s=>s.textContent).join('\\n');try{new Function(t)();r('ran without throwing')}catch(e){const L=t.split('\\n');r(e.name+': '+e.message+' at '+e.line+':'+e.column+' near '+JSON.stringify((L[e.line-3]||'').trim()))}`,
+    compile: `const t=[...document.scripts].map(s=>s.textContent).join('\\n');try{new Function(t);r('the page script compiles ('+t.length+' chars); installStorage: '+typeof installStorage)}catch(e){r(e.name+': '+e.message+' at '+e.line+':'+e.column+' near '+JSON.stringify(t.split('\\n')[e.line-2]))}`,
+    ipc: `const h=window.webkit?.messageHandlers?.ipc;if(!h)r('no handler');else{h.postMessage(JSON.stringify({cmd:'plugin:event|emit',callback:1,error:2,payload:{event:'probe-ipc',payload:'from the sandbox'},options:{}}));r('handler present, posted (the shell prints [ipc-event] if it went through)')}`,
+    rtcNested: `const f=document.createElement('iframe');f.srcdoc="<script>const r=v=>top.postMessage({__nblProbe:JSON.stringify({kind:'sandbox-test',test:'rtcNested',result:String(v)})},'*');try{const p=new RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:${U}'}]});p.createDataChannel('x');p.createOffer().then(o=>p.setLocalDescription(o)).then(()=>setTimeout(()=>r('constructed'),2500),e=>r('offer failed '+e))}catch(e){r('blocked '+e)}<\\/script>";document.body.append(f)`
+  };
+
+  async function sandboxTest() {
+    const t = params.get('t');
+    if (!TESTS[t]) return;
+    const r = (v) => send({ kind: 'sandbox-test', test: t, result: String(v) });
+    try {
+      new Function('r', TESTS[t])(r);
+    } catch (e) {
+      r('threw ' + e);
+    }
+  }
+
+  // ---- Scenarios driven from the top frame ----
+
+  const composer = () => document.querySelector('textarea[aria-label="Message"],textarea[aria-label="メッセージ"]');
+  const lastMessage = () => [...document.querySelectorAll('[data-message-id]')].pop()?.textContent ?? '';
+  async function sendMessage(text) {
+    const box = await until('the composer', composer);
+    fill(box, text);
+    const sendButton = await until('Send enabled', () => {
+      const b = button(/^(Send|送信)$/);
+      return b && !b.disabled && b;
+    });
+    sendButton.click();
+    await until('the message shown', () => [...document.querySelectorAll('[data-message-id]')].some((m) => m.textContent.includes(text)));
+  }
+  const settled = () => until('the answer to end', () => !button(/^(Stop|停止)$/), 30000);
+
+  async function chat() {
+    await step('first run: choose Venice', async () => (await until('Venice', () => button(/Venice\.ai/))).click());
+    // The key itself is typed in the vault frame (below); the app then offers a passphrase
+    await step('key saved in the vault (nbl://vault)', async () => (await until('Later', () => button(/^(Later|あとで)$/), 30000)).click());
+    await step('send a message, streamed answer from the mock through the vault', async () => {
+      await sendMessage('Hello from tauri');
+      await until('the answer', () => /モック応答[\s\S]*temperature/.test(document.body.textContent), 30000);
+      await settled();
+    });
+    // The mock's own turns (scripts/mock-venice.mjs): a page written then tried with preview_page, and code run with
+    // run_javascript; both ask for approval first
+    const approveAndWait = async (text, done) => {
+      await sendMessage(text);
+      (await until('the approval', () => button(/^(Run|実行)$/), 30000)).click();
+      await until('the result', () => done.test(lastMessage()), 30000);
+      await settled();
+      return lastMessage().match(done)[0];
+    };
+    await step('preview_page: a page written to the working folder runs in the sandbox', () => approveAndWait('ゲームを作って', /frames: \d+/));
+    await step('run_javascript: code runs in a sandbox worker', () => approveAndWait('計算して', /sum 31 mean [\d.]+ max 9/));
+    await describe();
+    exit();
+  }
+
+  async function persist() {
+    await step('after a restart: the conversation is still there (IndexedDB of nbl://app)', () => until('the old conversation', () => document.body.textContent.includes('Hello from tauri'), 15000));
+    await step('after a restart: sending works (key kept in nbl://vault)', async () => {
+      const newChat = button(/^(New chat|新しいチャット)/);
+      newChat?.click();
+      await sendMessage('Second launch');
+      await until('the answer', () => /Second launch[\s\S]*モック応答|モック応答[\s\S]*Second launch/.test(lastMessage()) && lastMessage().includes('temperature'), 30000);
+      await settled();
+    });
+    await describe();
+    exit();
+  }
+
+  async function security() {
+    await until('the app', () => button(/Venice\.ai/) || composer(), 20000);
+    await describe();
+    await tryIpc();
+    // The headers WebKit hands the page for its own document (from the scheme handler)
+    const res = await fetch(location.href);
+    send({ kind: 'headers', csp: res.headers.get('content-security-policy'), coop: res.headers.get('cross-origin-opener-policy'), nosniff: res.headers.get('x-content-type-options') });
+    // frame-ancestors is in the header only (a <meta> CSP cannot carry it): the app framed in itself must not load
+    const self = document.createElement('iframe');
+    self.src = '/?framed';
+    document.body.append(self);
+    const vaultDirect = document.createElement('iframe');
+    vaultDirect.src = 'nbl://vault.nbl.localhost/?probe-direct';
+    document.body.append(vaultDirect);
+    const fetchPage = document.createElement('iframe');
+    fetchPage.src = 'nbl://fetch.nbl.localhost/';
+    document.body.append(fetchPage);
+    for (const page of ['/__header-only', '/__fa-none', '/__xfo-deny']) {
+      const f = document.createElement('iframe');
+      f.src = page;
+      document.body.append(f);
+    }
+    await wait(1500);
+    send({ kind: 'frame-ancestors', appFramedInApp: (() => { try { return self.contentDocument?.querySelector('script') ? 'loaded' : 'empty: ' + self.contentWindow.location.href; } catch (e) { return 'unreadable ' + e; } })() });
+    // The sandbox: one frame per test, as the app frames it
+    for (const t of ONLY ? ONLY.split(',') : Object.keys(TESTS)) {
+      const f = document.createElement('iframe');
+      f.setAttribute('sandbox', 'allow-scripts allow-forms');
+      f.src = '/sandbox/?t=' + t;
+      document.body.append(f);
+      await wait(t === 'rtc' ? 3500 : 700);
+    }
+    // WebRTC from the app's own document (its CSP has webrtc 'block', which WebKit does not know)
+    await new Promise((done) => {
+      const r = (v) => {
+        send({ kind: 'app-test', test: 'rtc', result: String(v) });
+        done();
+      };
+      try {
+        const p = new RTCPeerConnection({ iceServers: [{ urls: `stun:127.0.0.1:${U}` }, { urls: `turn:127.0.0.1:${U}?transport=udp`, username: 'secretuser', credential: 'x' }] });
+        const c = [];
+        p.onicecandidate = (e) => e.candidate && c.push(e.candidate.type);
+        p.createDataChannel('x');
+        p.createOffer().then((o) => p.setLocalDescription(o)).then(() => setTimeout(() => r('constructed; candidates: ' + (c.join(',') || 'none')), 2500), (e) => r('offer failed ' + e));
+      } catch (e) {
+        r('threw ' + e);
+      }
+    });
+    // A file saved the way the app saves backups and files (src/state/data.ts): a blob: link with download
+    const saved = document.createElement('a');
+    saved.href = URL.createObjectURL(new Blob(['probe download'], { type: 'text/plain' }));
+    saved.download = 'nbl-probe-download.txt';
+    document.body.append(saved);
+    saved.click();
+    await wait(800);
+    // Leaving the app: a new window, then the top document itself
+    send({ kind: 'app-test', test: 'windowOpen', result: String(window.open(C + '/open-from-app')) });
+    const a = document.createElement('a');
+    a.href = 'https://example.com/link-from-app';
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.append(a);
+    a.click();
+    await wait(500);
+    location.href = C + '/nav-top-from-app';
+    // Requests right after a refused navigation may be dropped: report until the shell ends the app
+    for (;;) {
+      await wait(1000);
+      send({ kind: 'app-test', test: 'topNav', result: location.href.startsWith('nbl://app.') ? 'still on nbl://app' : 'left: ' + location.href });
+      fetch('/__exit').catch(() => {});
+    }
+  }
+
+  // Errors and warnings of every frame, as the page logs them
+  if (SCENARIO !== 'security') {
+    for (const level of role === 'sandbox' ? [] : ['error', 'warn']) {
+      const original = console[level];
+      console[level] = (...args) => {
+        send({ kind: 'console.' + level, text: args.map(String).join(' ').slice(0, 400) });
+        original.apply(console, args);
+      };
+    }
+    addEventListener('error', (e) => send({ kind: 'error-event', text: String(e.message || e.target?.src || e.type).slice(0, 300), at: `${e.filename}:${e.lineno}:${e.colno}` }), true);
+    addEventListener('unhandledrejection', (e) => send({ kind: 'unhandledrejection', text: String(e.reason).slice(0, 300) }));
+    if (!isTop) setTimeout(() => describe(), 300);
+  }
+
+  /** storage:write then storage:read (a restart between): what each origin's IndexedDB and localStorage keep */
+  async function storage(phase) {
+    const db = await new Promise((ok, fail) => {
+      const req = indexedDB.open('probe-db', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('kv');
+      req.onsuccess = () => ok(req.result);
+      req.onerror = () => fail(req.error);
+    });
+    const tx = (mode, fn) => new Promise((ok, fail) => {
+      const t = db.transaction('kv', mode);
+      const r = fn(t.objectStore('kv'));
+      t.oncomplete = () => ok(r.result);
+      t.onerror = () => fail(t.error);
+    });
+    if (phase === 'write') {
+      await tx('readwrite', (s) => s.put('written ' + new Date().toISOString(), 'k'));
+      localStorage.setItem('probe-ls', 'written');
+    }
+    const estimate = await navigator.storage?.estimate?.().catch(() => null);
+    const persisted = await navigator.storage?.persisted?.().catch(() => null);
+    send({ kind: 'storage', phase, idb: (await tx('readonly', (s) => s.get('k'))) ?? '(nothing)', localStorage: localStorage.getItem('probe-ls') ?? '(nothing)', usage: estimate?.usage, persisted });
+  }
+
+  async function main() {
+    if (document.readyState === 'loading') await new Promise((r) => addEventListener('DOMContentLoaded', r));
+    if (SCENARIO === 'storage') {
+      if (role === 'sandbox') return;
+      if (!isTop && !params.has('probe-storage')) return;
+      await storage(ONLY).catch((e) => send({ kind: 'storage', error: String(e) }));
+      if (isTop) {
+        for (const page of ['vault', 'fetch']) {
+          const f = document.createElement('iframe');
+          f.src = `nbl://${page}.nbl.localhost/?probe-storage`;
+          document.body.append(f);
+        }
+        setTimeout(exit, 2500);
+      }
+      return;
+    }
+    if (role === 'sandbox' && SCENARIO === 'security') {
+      if (params.has('t')) return sandboxTest();
+      return;
+    }
+    if (role === 'vault' && SCENARIO === 'chat' && params.get('view') === 'keys') {
+      // The vault frame where the key is typed (not the hidden transport frames)
+      const input = await until('a key field', () => [...document.querySelectorAll('input')].find((i) => visible(i) && i.type !== 'checkbox'), 30000).catch(() => null);
+      if (!input) return;
+      fill(input, 'mock-key');
+      const save = await until('Save', () => button(/save|保存/i), 5000).catch(() => null);
+      save?.click();
+      send({ kind: 'vault', typedKey: true, saveClicked: Boolean(save) });
+      return;
+    }
+    if (role === 'vault' && params.has('probe-direct')) return send({ kind: 'frame-ancestors', vaultFramedDirectly: 'loaded (frame-ancestors nbl://app allows it)' });
+    if (isTop && SCENARIO === 'chat') return chat();
+    if (isTop && SCENARIO === 'persist') return persist();
+    if (isTop && SCENARIO === 'security' && !params.has('framed')) return security();
+    if (!isTop && params.has('framed')) return send({ kind: 'frame-ancestors', appFramedInApp: 'LOADED (frame-ancestors not applied)' });
+    if (!isTop && location.pathname.startsWith('/__')) {
+      let evalResult = 'allowed';
+      try {
+        new Function('return 1')();
+      } catch {
+        evalResult = 'blocked';
+      }
+      return send({ kind: 'header-test', page: location.pathname, probeLoaded: true, eval: evalResult });
+    }
+    if (!isTop && SCENARIO === 'security') {
+      await describe();
+      await tryIpc();
+    }
+  }
+  main().catch((e) => send({ kind: 'error', error: String(e) }));
+})();

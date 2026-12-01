@@ -3,20 +3,27 @@
 // - Tab / Shift+Tab stay inside the dialog
 // - everything outside the dialog is made inert while it is open (except live regions such as toasts)
 // - focus moves into the dialog ([data-autofocus] first, then the first field, then the first control)
-//   and returns to the previously focused element when it closes (through the nearest shown control when that one
-//   is hidden). On touch devices it skips unmarked fields (focusing one would bring up the on-screen keyboard)
+//   and returns to the previously focused element (else the control pressed to open it) when it closes (through the
+//   nearest shown control when that one is hidden). On touch devices it skips unmarked fields (focusing one would
+//   bring up the on-screen keyboard)
 import { useEffect, useRef } from 'preact/hooks';
 import type { RefObject } from 'preact';
 import { touchDevice } from './device';
 
 const stack: HTMLElement[] = [];
 
-/** The element that last lost focus */
-let lastBlurred: EventTarget | null = null;
-if (typeof document !== 'undefined') document.addEventListener('focusout', (e) => (lastBlurred = e.target), true);
-
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])';
+
+/** The element that last lost focus */
+let lastBlurred: EventTarget | null = null;
+/** The control last pressed with a pointer, until a key is pressed: macOS WebKit does not focus a button clicked */
+let lastPressed: HTMLElement | null = null;
+if (typeof document !== 'undefined') {
+  document.addEventListener('focusout', (e) => (lastBlurred = e.target), true);
+  document.addEventListener('pointerdown', (e) => (lastPressed = e.target instanceof Element ? e.target.closest<HTMLElement>(FOCUSABLE) : null), true);
+  document.addEventListener('keydown', () => (lastPressed = null), true);
+}
 
 /** The controls inside el that can take focus now, in Tab order */
 export function focusables(el: HTMLElement): HTMLElement[] {
@@ -79,8 +86,10 @@ export function useDialog(ref: RefObject<HTMLElement | null>, opts: { onClose():
   useEffect(() => {
     const el = ref.current;
     if (!active || !el) return;
-    // A field inside may have focused itself already (autoFocus): then the opener is what had focus before it
-    const previous = (el.contains(document.activeElement) ? lastBlurred : document.activeElement) as HTMLElement | null;
+    // A field inside may have focused itself already (autoFocus): then the opener is what had focus before it. With
+    // nothing focused, the control that was pressed to open it
+    const focused = (el.contains(document.activeElement) ? lastBlurred : document.activeElement) as HTMLElement | null;
+    const previous = focused && focused !== document.body ? focused : lastPressed;
     stack.push(el);
     const undoInert = inertOutside(el);
     // Focus after the content has rendered

@@ -239,7 +239,6 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
         function inWorker(source, d, message, type, sofar) {
           const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
           const worker = new Worker(url);
-          URL.revokeObjectURL(url);
           let done = false;
           const finish = (m) => {
             if (done) return;
@@ -247,6 +246,8 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             clearTimeout(timer);
             running.delete(d.id);
             worker.terminate();
+            // Not before: in WebKit a worker whose own URL is revoked cannot load the blob: URLs it makes
+            URL.revokeObjectURL(url);
             port.postMessage({ ...m, type, id: d.id });
           };
           running.set(d.id, () => finish({ ...sofar.get(), stopped: 'user' }));

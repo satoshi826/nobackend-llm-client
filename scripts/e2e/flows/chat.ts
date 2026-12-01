@@ -1,0 +1,306 @@
+// Flows of the conversation: answers, models, temporary chats, usage, errors, the sidebar, versions, thinking
+import type { Page } from 'playwright';
+import { addFirstProvider, addVenice, answer, ask, type Flow, modelButton, openSettings, pickModel, send, settled, stored, until } from './helpers.ts';
+
+export const chat: Flow = {
+  name: 'chat',
+  label: 'first run → Venice key in the vault → a streamed answer → still there after a reload',
+  async run({ page, url, a11y }) {
+    await page.goto(url);
+    await page.getByRole('button', { name: /Venice\.ai/ }).waitFor();
+    await a11y('first run');
+    await addVenice(page, a11y);
+    // At the mock's usual pace (#slow), which npm run e2e otherwise cuts short
+    const message = 'Hello from the e2e test #slow';
+    await send(page, message);
+    // Streamed: the answer is seen growing before it is complete
+    const lengths = new Set<number>();
+    const reply = page.locator('[data-message-id]').filter({ hasText: 'モック応答' });
+    await until('the answer to stream to its end', async () => {
+      const text = (await reply.count()) ? await reply.first().innerText() : '';
+      if (text) lengths.add(text.length);
+      return text.includes('temperature');
+    });
+    if (lengths.size < 3) throw new Error(`The answer did not stream (seen at ${lengths.size} lengths)`);
+    await settled(page);
+    await a11y('chat with an answer');
+    await page.reload();
+    await answer(page, message).waitFor();
+  }
+};
+
+/**
+ * The reply suggestions under the last answer have arrived: until then the list may still grow under the pointer
+ * and scroll, moving what a click aims at
+ */
+const suggested = (page: Page) => page.locator('[data-message-id]').last().getByRole('group', { name: 'Reply suggestions' }).getByRole('button').first().waitFor();
+
+export const models: Flow = {
+  name: 'models',
+  label: 'the model picker: search → bookmark → pick → the choice and the bookmark are still there after a reload, and the answer comes from it',
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await shot('new chat');
+    await modelButton(page).click();
+    const picker = page.getByRole('dialog', { name: 'Choose a model' });
+    await picker.getByRole('button', { name: /^Mock Private Reasoner/ }).waitFor();
+    await shot('picker');
+    await picker.getByRole('textbox', { name: 'Search models' }).fill('reason');
+    await until('the search to leave one model', async () => (await picker.getByRole('button', { name: /^Mock / }).count()) === 1);
+    await picker.getByRole('button', { name: 'Bookmark Mock Private Reasoner' }).click();
+    // Listed under Bookmarks too
+    await until('the bookmark to be listed', async () => (await picker.getByRole('button', { name: 'Remove bookmark for Mock Private Reasoner' }).count()) === 2);
+    await shot('search and bookmark');
+    await a11y('model picker');
+    await picker.getByRole('button', { name: /^Mock Private Reasoner/ }).first().click();
+    await picker.waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: 'Choose a model: Mock Private Reasoner' }).waitFor();
+    await page.reload();
+    await page.getByRole('button', { name: 'Choose a model: Mock Private Reasoner' }).waitFor();
+    await modelButton(page).click();
+    // The bookmark is listed on its own at the top, with the search cleared
+    await picker.getByRole('button', { name: /^Bookmarks/ }).waitFor();
+    await shot('bookmarks after a reload');
+    await page.keyboard.press('Escape');
+    await ask(page, 'Which model answers');
+    await page.locator('[data-message-id]').getByText('mock-private-reasoner', { exact: true }).waitFor();
+    await shot('answer from the picked model');
+  }
+};
+
+export const temporary: Flow = {
+  name: 'temporary',
+  label: 'a temporary chat is answered, written nowhere (conversations, usage records), listed until the tab is reloaded, and gone after',
+  async run({ page, url, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await page.getByRole('button', { name: 'Temporary chat', exact: true }).click();
+    await page.getByRole('button', { name: 'Temporary chat: on' }).waitFor();
+    await shot('temporary new chat');
+    const message = 'A message not to keep';
+    await ask(page, message);
+    await shot('temporary chat answered');
+    const plain = await stored(page, message);
+    if (plain) throw new Error(`The temporary chat is stored (${plain})`);
+    await openSettings(page, 'Usage');
+    await page.getByText('No records for this period').waitFor();
+    await page.keyboard.press('Escape');
+    // Listed, to go back to, while the tab lives
+    await page.getByRole('button', { name: 'New chat' }).click();
+    await page.getByRole('navigation').getByRole('button', { name: message }).click();
+    await answer(page, message).waitFor();
+    await page.reload();
+    await page.getByText('No conversations yet').waitFor();
+    await shot('after a reload');
+  }
+};
+
+export const usage: Flow = {
+  name: 'usage',
+  label: 'a few answers from two models → the header\'s cost opens Usage → its totals, and its split by model and by use',
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    // Each answer, and the reply suggestions made after it: two requests
+    const answered = async (message: string) => {
+      await ask(page, message);
+      await suggested(page);
+    };
+    await answered('First question');
+    await answered('Second question');
+    await pickModel(page, 'Mock Uncensored');
+    await answered('Third question');
+    await page.getByRole('button', { name: /^Estimated cost of this conversation/ }).click();
+    const usageTab = page.getByRole('tabpanel');
+    await usageTab.getByText('Cost in this period').waitFor();
+    const requests = await usageTab.getByRole('term').filter({ hasText: 'Requests' }).locator('xpath=following-sibling::dd[1]').innerText();
+    if (requests !== '6') throw new Error(`Usage shows ${requests} requests, not 6`);
+    await shot('usage');
+    await a11y('usage');
+    const split = usageTab.getByRole('tablist', { name: 'Split by' });
+    await split.getByRole('tab', { name: 'Model' }).click();
+    await usageTab.getByRole('list', { name: 'Model' }).getByText('Mock Uncensored').waitFor();
+    await shot('split by model');
+    await split.getByRole('tab', { name: 'Use' }).click();
+    await usageTab.getByRole('list', { name: 'Use' }).getByText('Reply suggestions').waitFor();
+    await shot('split by use');
+  }
+};
+
+/** Sends a message the mock answers with a failure, and waits until the failure shows */
+async function fails(page: Page, message: string) {
+  await send(page, message);
+  await settled(page);
+  await page.locator('[data-message-id]').last().getByRole('alert').waitFor();
+}
+
+export const errors: Flow = {
+  name: 'errors',
+  label: 'a refused key → its button opens Connections and keys; a conversation too long for the model → its button opens the compaction panel → compacted → regenerated, now answered',
+  // The browser reports the mock's failures
+  expected: ['status of 401 (Unauthorized)', 'status of 400 (Bad Request)'],
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await fails(page, 'Hello #err:auth');
+    await shot('key refused');
+    await a11y('error');
+    await page.getByRole('button', { name: 'Open connections and keys' }).click();
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('tab', { name: 'Connections and keys', selected: true }).waitFor();
+    await shot('connections and keys');
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', { name: 'New chat' }).click();
+    for (const n of ['one', 'two', 'three', 'four']) await ask(page, `Message ${n}`);
+    await fails(page, 'Message five #err:context');
+    await shot('too long');
+    await page.getByRole('button', { name: 'Compact conversation' }).click();
+    const panel = page.getByRole('dialog', { name: 'Context usage' });
+    await panel.getByText(/^Keeps the latest/).waitFor();
+    await shot('compaction panel');
+    await a11y('compaction panel');
+    await panel.getByRole('button', { name: 'Compact now' }).click();
+    const failed = page.locator('[data-message-id]').last();
+    // The summary goes above the question that failed, so sending it again carries the summary
+    await page.getByRole('button', { name: /^Summarized the older messages/ }).waitFor();
+    await page.keyboard.press('Escape');
+    await shot('compacted');
+    // The failed answer now offers to send it again in place of compacting
+    await failed.getByRole('button', { name: 'Compact conversation' }).waitFor({ state: 'detached' });
+    await failed.getByRole('button', { name: 'Regenerate', exact: true }).first().click();
+    await answer(page, 'Message five #err:context').waitFor();
+    await settled(page);
+    await shot('regenerated');
+  }
+};
+
+export const sidebar: Flow = {
+  name: 'sidebar',
+  label: 'three conversations → search finds one → rename it in place → delete another, asked first',
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    for (const message of ['Plans for the weekend', 'Recipe ideas', 'Travel checklist']) {
+      await page.getByRole('button', { name: 'New chat' }).click();
+      await ask(page, message);
+    }
+    const list = page.getByRole('navigation');
+    await shot('three conversations');
+    await page.getByRole('textbox', { name: 'Search chats' }).fill('Recipe');
+    await until('the search to leave one conversation', async () => (await list.getByRole('button', { name: /^Recipe ideas/ }).count()) === 1 && (await list.getByRole('button', { name: /Travel/ }).count()) === 0);
+    await shot('search');
+    await a11y('sidebar search');
+    await page.getByRole('textbox', { name: 'Search chats' }).fill('');
+    const row = list.getByRole('button', { name: 'Recipe ideas', exact: true });
+    // A row's own buttons show while it is hovered
+    const rowOf = (title: string) => list.locator('div').filter({ has: page.getByRole('button', { name: title, exact: true }) }).last();
+    await row.hover();
+    await rowOf('Recipe ideas').getByRole('button', { name: 'Rename' }).click();
+    const name = page.getByRole('textbox', { name: 'Chat name' });
+    await name.fill('Dinner recipes');
+    // Not at a phone's width, where the sidebar closes, and the name with it
+    await shot('rename', { phone: false });
+    await name.press('Enter');
+    await list.getByRole('button', { name: 'Dinner recipes', exact: true }).waitFor();
+    const travel = list.getByRole('button', { name: 'Travel checklist', exact: true });
+    await travel.hover();
+    await rowOf('Travel checklist').getByRole('button', { name: 'Delete' }).click();
+    const confirm = page.getByRole('alertdialog');
+    await confirm.getByText('This deletes "Travel checklist".').waitFor();
+    await shot('delete asked');
+    await a11y('delete conversation');
+    await confirm.getByRole('button', { name: 'Delete' }).click();
+    await travel.waitFor({ state: 'detached' });
+    await page.reload();
+    await list.getByRole('button', { name: 'Dinner recipes', exact: true }).waitFor();
+    if (await list.getByRole('button', { name: 'Travel checklist' }).count()) throw new Error('The deleted conversation is back after a reload');
+    await shot('after a reload');
+  }
+};
+
+export const branches: Flow = {
+  name: 'branches',
+  label: 'regenerate an answer and edit a message → each makes a version → switch between versions, back to the answer last seen under one, also after a reload',
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await ask(page, 'Tell me a story');
+    await suggested(page);
+    const reply = page.locator('[data-message-id]').filter({ hasText: 'モック応答' }).last();
+    await reply.getByRole('button', { name: 'Regenerate', exact: true }).click();
+    await settled(page);
+    await reply.getByText('2/2').waitFor();
+    await suggested(page);
+    await shot('regenerated');
+    await reply.getByRole('button', { name: 'Previous version' }).click();
+    await reply.getByText('1/2').waitFor();
+    // By its id: while edited, its text is in a text box
+    const id = await page.locator('[data-message-id]').filter({ hasText: 'Tell me a story' }).first().getAttribute('data-message-id');
+    const mine = page.locator(`[data-message-id="${id}"]`);
+    await mine.hover();
+    await mine.getByRole('button', { name: 'Edit' }).click();
+    const edit = mine.getByRole('textbox');
+    await edit.fill('Tell me a short story');
+    await shot('editing');
+    await a11y('editing a message');
+    await mine.getByRole('button', { name: 'Send' }).click();
+    await answer(page, 'Tell me a short story').waitFor();
+    await settled(page);
+    await suggested(page);
+    const edited = page.locator('[data-message-id]').filter({ hasText: 'Tell me a short story' }).first();
+    await edited.getByText('2/2').waitFor();
+    await shot('edited');
+    await edited.getByRole('button', { name: 'Previous version' }).click();
+    await mine.getByText('1/2').waitFor();
+    // With the answer last seen under that version (the first), not its newest
+    await reply.getByText('1/2').waitFor();
+    // Reloaded once the version shown is saved
+    const leaf = await reply.getAttribute('data-message-id');
+    await until('the version shown to be saved', () => stored(page, `"currentLeafId":"${leaf}"`));
+    await page.reload();
+    // The versions last shown are the ones shown again
+    await mine.getByText('1/2').waitFor();
+    await reply.getByText('1/2').waitFor();
+    await shot('after a reload');
+  }
+};
+
+export const thinking: Flow = {
+  name: 'thinking',
+  label:
+    'an Anthropic model that thinks by default is asked for a summary of its thinking: the answer shows it with its length and opens to its text → thinking that comes back with no text shows that the model thought, with no count and nothing to open → its thinking goes back unchanged with every later request: before the tool call it led to, in later turns, and to another model',
+  async run({ page, url, a11y }) {
+    await page.goto(url);
+    await addFirstProvider(page, /^Anthropic/, 'mock-ant');
+    await pickModel(page, 'Claude Mock 5');
+    const reply = (message: string) => page.locator('[data-message-id]').filter({ hasText: 'Anthropic モックの応答' }).filter({ hasText: message });
+    // The request asks for the summary (display "summarized"): the mock gives one only then
+    await send(page, 'Think it over');
+    await reply('Think it over').waitFor();
+    await settled(page);
+    const summary = reply('Think it over').getByRole('button', { name: /^Reasoning [\d,]+ characters/ });
+    await summary.click();
+    await reply('Think it over').getByText('思考の要約').waitFor();
+    // A model that leaves the text out whatever was asked
+    await send(page, '思考を省略して答えて');
+    await reply('思考を省略して').waitFor();
+    await settled(page);
+    await reply('思考を省略して').getByText('Reasoning (not returned)').waitFor();
+    if (await reply('思考を省略して').getByRole('button', { name: /Reasoning/ }).count()) throw new Error('Thinking with no text can be opened');
+    if (await reply('思考を省略して').getByText(/\b0 characters/).count()) throw new Error('Thinking with no text shows a count of 0');
+    await a11y('answers with thinking');
+    // The mock refuses a turn continued after a tool call without the thinking that led to it, and any thinking changed
+    // on the way; it counts the blocks sent back: the two earlier answers' and the first step's
+    await send(page, '道具を使って答えて');
+    await page.locator('[data-message-id]').filter({ hasText: '道具の結果を受け取りました / 送り返された思考: 3' }).waitFor();
+    await settled(page);
+    // Another model gets them too (its API drops what it cannot read): the four of the three answers
+    await modelButton(page).click();
+    await page.getByRole('dialog', { name: 'Choose a model' }).getByRole('button', { name: /^Claude Mock(?! 5)/ }).click();
+    await page.getByRole('button', { name: /^Choose a model: Claude Mock$/ }).waitFor();
+    await send(page, '別のモデルで');
+    await reply('別のモデルで').filter({ hasText: '送り返された思考: 4' }).waitFor();
+    await settled(page);
+  }
+};

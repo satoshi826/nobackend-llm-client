@@ -24,7 +24,7 @@ import { join, resolve } from 'node:path';
 import { chromium, firefox, webkit, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Page, type Request } from 'playwright';
 import { check, describe, failing, report, type Finding } from './a11y.ts';
 import { checkFocus } from './focus.ts';
-import { FLOWS, type Flow } from './flows.ts';
+import { FLOWS, type Flow } from './flows/index.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const TMP = join(ROOT, 'tmp/e2e');

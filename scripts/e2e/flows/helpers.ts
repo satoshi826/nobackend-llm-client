@@ -1,0 +1,218 @@
+// What a flow is, and the steps and sample files that flows of more than one module share
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
+import type { BrowserContext, Page } from 'playwright';
+
+export interface FlowContext {
+  page: Page;
+  /** The app's address */
+  url: string;
+  /** Another browser that has never opened the app, watched like the first */
+  newContext(): Promise<BrowserContext>;
+  /** The flow's own folder for downloads, removed after the run */
+  tmp: string;
+  /** For a flow that deploys: serves a new release in place of the one served, the same app with every file under assets/ renamed */
+  deploy(): Promise<void>;
+  /** Runs the accessibility checks on what the page shows now (../a11y.ts) */
+  a11y(screen: string): Promise<void>;
+  /** Goes through what the page shows now with Tab and Shift+Tab, and checks that what takes the focus is in view (../focus.ts) */
+  focus(screen: string): Promise<void>;
+  /** Saves a screenshot of what the page shows now, at its width and (unless phone is false) at a phone's, for a person to look at */
+  shot(name: string, o?: { phone?: boolean }): Promise<void>;
+}
+
+export interface Flow {
+  name: string;
+  label: string;
+  /** Console errors and uncaught errors the flow causes on purpose (parts of their text) */
+  expected?: string[];
+  /** Sites the flow serves itself (with routes) that the fetch page, and only it, may request */
+  reach?: string[];
+  /** Calls deploy(): runs on a server and a copy of the build of its own, which no other flow loads */
+  deploys?: boolean;
+  run(c: FlowContext): Promise<void>;
+}
+
+/** Waits until check() returns a truthy value; fails with what it waited for */
+export async function until<T>(what: string, check: () => Promise<T> | T, timeout = 10_000): Promise<T> {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const v = await check();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+export const vault = (page: Page, title: string) => page.frameLocator(`iframe[title="${title}"]`);
+
+/** First run: choose Venice, save the mock key in the key vault, and skip the passphrase; a11y, when given, checks each step */
+export const addVenice = (page: Page, a11y?: FlowContext['a11y']) => addFirstProvider(page, /Venice\.ai/, 'mock-key', a11y);
+
+/** First run: choose a provider, save its mock key in the key vault, and skip the passphrase */
+export async function addFirstProvider(page: Page, name: RegExp, key: string, a11y?: FlowContext['a11y']) {
+  await page.getByRole('button', { name }).click();
+  const keys = vault(page, 'Key settings');
+  await keys.getByRole('textbox').waitFor();
+  await a11y?.('key entry');
+  await keys.getByRole('textbox').fill(key);
+  await keys.getByRole('button', { name: /save/i }).click();
+  await page.getByRole('button', { name: 'Later' }).waitFor();
+  await a11y?.('passphrase offer');
+  await page.getByRole('button', { name: 'Later' }).click();
+}
+
+export const composer = (page: Page) => page.getByRole('textbox', { name: 'Message' });
+
+/** Sends a message (once the Send button is enabled: the model list has arrived), and waits until it is shown */
+export async function send(page: Page, text: string) {
+  await composer(page).fill(text);
+  await page.getByRole('button', { name: 'Send' }).click();
+  await page.locator('[data-message-id]').filter({ hasText: text }).first().waitFor();
+}
+
+/** The reply has ended and is saved (the composer's Stop button turns back into Send) */
+export const settled = (page: Page) => page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'detached' });
+
+/** The mock's plain answer to a message (scripts/mock-venice.mjs), complete */
+export const answer = (page: Page, message: string) => page.locator('[data-message-id]').filter({ hasText: 'モック応答' }).filter({ hasText: message }).getByText('temperature');
+
+/** Sends a message and waits until the mock's answer to it is complete and saved */
+export async function ask(page: Page, message: string) {
+  await send(page, message);
+  await answer(page, message).waitFor();
+  await settled(page);
+}
+
+/** A provider, and a conversation with one complete answer */
+export async function conversation(page: Page, url: string, message: string) {
+  await page.goto(url);
+  await addVenice(page);
+  await ask(page, message);
+}
+
+export const modelButton = (page: Page) => page.getByRole('button', { name: /^Choose a model:/ });
+
+export async function pickModel(page: Page, name: string) {
+  await modelButton(page).click();
+  const picker = page.getByRole('dialog', { name: 'Choose a model' });
+  await picker.getByRole('button', { name: new RegExp(`^${name}`) }).last().click();
+  await page.getByRole('button', { name: `Choose a model: ${name}` }).waitFor();
+}
+
+/** Whether any record in the page's IndexedDB databases holds the text as it is */
+export const stored = (page: Page, text: string) =>
+  page.evaluate(async (text) => {
+    const read = (db: IDBDatabase, name: string) =>
+      new Promise<unknown[]>((ok, fail) => {
+        const r = db.transaction(name).objectStore(name).getAll();
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => fail(r.error);
+      });
+    for (const { name } of await indexedDB.databases()) {
+      const db = await new Promise<IDBDatabase>((ok, fail) => {
+        const r = indexedDB.open(name!);
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => fail(r.error);
+      });
+      for (const store of db.objectStoreNames) if (JSON.stringify(await read(db, store)).includes(text)) return `${name}/${store}`;
+      db.close();
+    }
+    return null;
+  }, text);
+
+/** Below sm, Settings open on a list of the tabs, each a button that opens its page */
+const onPhone = (page: Page) => page.viewportSize()!.width < 640;
+
+/** A tab of the open Settings: a tab beside the page, or on a phone a row of the list (named by its label and what it shows) */
+const settingsTab = (page: Page, tab: string) =>
+  onPhone(page) ? page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: new RegExp(`^${tab}`) }) : page.getByRole('tab', { name: tab });
+
+export async function openSettings(page: Page, tab: string) {
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await settingsTab(page, tab).click();
+}
+
+export async function exportBackup(page: Page, file: string) {
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export backup' }).click();
+  await (await download).saveAs(file);
+  return readFileSync(file, 'utf8');
+}
+
+/** Imports a backup in Settings → Privacy and data (asking for its password when it has one) */
+export async function importBackup(page: Page, file: string, password?: string) {
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await (await chooser).setFiles(file);
+  if (password) {
+    await page.getByLabel('Backup password').fill(password);
+    await page.getByRole('button', { name: 'Decrypt and import' }).click();
+  }
+  await page.getByText(/^Imported conversations: 1\b/).waitFor();
+}
+
+/**
+ * A one-page PDF with a line in a standard font and a line in a Japanese font that is not embedded, whose text pdf.js
+ * can only read with its character maps (UniJIS-UCS2-H, Adobe-Japan1-UCS2)
+ */
+export function samplePdf(): string {
+  const content = 'BT /F1 14 Tf 20 150 Td (Hello from a PDF) Tj ET\nBT /F2 14 Tf 20 120 Td <30533093306B3061306F> Tj ET';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiMin-W3 /Encoding /UniJIS-UCS2-H /DescendantFonts [7 0 R] >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    '<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiMin-W3 /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> /FontDescriptor 8 0 R >>',
+    '<< /Type /FontDescriptor /FontName /HeiseiMin-W3 /Flags 4 /FontBBox [0 -200 1000 900] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>'
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((o, i) => {
+    const at = pdf.length;
+    pdf += `${i + 1} 0 obj\n${o}\nendobj\n`;
+    return at;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  return pdf + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+}
+
+/**
+ * Attaches the sample PDF from the device (kept as a PDF), sends it, and waits until its text, both lines, read by the
+ * PDF worker, is stored with the message
+ */
+export async function attachPdf(page: Page, tmp: string) {
+  const file = join(tmp, 'sample.pdf');
+  writeFileSync(file, samplePdf());
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Attach' }).click();
+  await page.getByRole('menuitem', { name: 'From this device…' }).click();
+  await (await chooser).setFiles(file);
+  // Read once its size shows (its text is taken out first)
+  await page.getByRole('button', { name: 'Remove sample.pdf' }).locator('xpath=..').getByText(/\d KB/).waitFor();
+  await send(page, 'この PDF を読んで');
+  await settled(page);
+  await until('the PDF text to be stored', async () => (await stored(page, 'Hello from a PDF')) && stored(page, 'こんにちは'));
+}
+
+/** A 16×16 PNG of one colour, as bytes */
+export function samplePng(): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), 8 + data.length);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(16, 0);
+  header.writeUInt32BE(16, 4);
+  header.writeUInt8(8, 8);
+  header.writeUInt8(2, 9);
+  const rows = Buffer.concat(Array.from({ length: 16 }, () => Buffer.concat([Buffer.from([0]), Buffer.alloc(48, 0x80)])));
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}

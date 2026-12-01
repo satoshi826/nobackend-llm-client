@@ -1,0 +1,358 @@
+// Flows of files: pages and files a model writes and tries, files attached, uploaded and saved from the web
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
+import { addVenice, attachPdf, type Flow, pickModel, samplePdf, samplePng, send, settled, until } from './helpers.ts';
+
+export const files: Flow = {
+  name: 'files',
+  label: 'a model writes an HTML page and its script with a tool → open the page from the Files tab → it is shown in standards mode, and the script it loads by a relative path runs, logs, and keeps its count in localStorage.json for the next showing → a script with a syntax error is told, and its fix shows the changed line → an image is saved at the path the model gives → one made in a chat without a working folder is copied in by its /attachments/ path, making the folder, and the page next to it shows it → a page the model tries with preview_page runs its animation frames → stopped while a call waits for approval, the chat goes on → a page that loads modules through an import map runs with no error',
+  async run({ page, url, a11y }) {
+    await page.goto(url);
+    await addVenice(page);
+    // The mock answers this with write_file twice: a counter's script, then the page that loads it
+    await send(page, 'ページを作って');
+    await page.getByText('counter-page/counter.html').first().waitFor();
+    await settled(page);
+    await page.getByRole('tab', { name: 'Files' }).click();
+    await page.getByRole('main').getByText('counter-page').waitFor();
+    await a11y('files tab');
+    await page.getByRole('main').getByText('counter-page').dblclick();
+    // Visible only: a file's page also has its name as the last part of the path, shown on phones
+    await page.getByRole('main').getByText('counter.html').filter({ visible: true }).dblclick();
+    const preview = page.frameLocator('iframe[src*="/sandbox/"]');
+    await preview.getByRole('heading', { name: 'Counter' }).waitFor();
+    await preview.getByRole('button', { name: '+1' }).click();
+    await preview.getByRole('button', { name: '+1' }).click();
+    await preview.getByText('2', { exact: true }).waitFor();
+    const frame = (await page.locator('iframe[src*="/sandbox/"]').elementHandle())!;
+    const mode = await (await frame.contentFrame())!.evaluate(() => document.compatMode);
+    if (mode !== 'CSS1Compat') throw new Error(`The page is shown in ${mode}, not in the standards mode its doctype asks for`);
+    await page.getByRole('button', { name: 'Log: 1' }).waitFor();
+    await a11y('file view');
+    // Shown again, the page starts from the count it kept, which is in its folder as localStorage.json
+    await page.getByRole('button', { name: 'Reload the page' }).click();
+    await until('the page shown again', () => frame.evaluate((f) => !f.isConnected));
+    await preview.getByText('2', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('main').getByText('localStorage.json').waitFor();
+    // Back in the chat, a script with a syntax error: the write tells where (WebKit tells no column); the fix shows the
+    // changed line and no error
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await send(page, 'スクリプトを書いて');
+    await page.getByText(/Syntax error at \/user\/counter-page\/score\.js:3(:10)?: /).waitFor();
+    await settled(page);
+    await send(page, 'スクリプトを直して');
+    const fixed = page.locator('[data-message-id]').last();
+    await fixed.getByText(/\+\s+3\s+score\+\+;/).waitFor();
+    await settled(page);
+    if ((await fixed.textContent())?.includes('Syntax error')) throw new Error('The fixed script is still told as broken');
+    // An image the model names goes into the working folder at that path
+    await send(page, '絵を描いて');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await page.getByText(/Saved in the working folder as "\/user\/counter-page\/assets\/cat\.(png|webp|jpg)"/).waitFor();
+    await settled(page);
+    // In a chat with no working folder the image goes to /attachments/; move_file copies it in from there later,
+    // making the folder, and the page written next to it shows it
+    await page.getByRole('button', { name: 'New chat' }).click();
+    await send(page, '絵を描いて');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await page.getByText(/Saved as "\/attachments\/[^"]+", outside any working folder/).waitFor();
+    await settled(page);
+    await send(page, '絵をページに入れて');
+    await page.getByText('cat-page/index.html').first().waitFor();
+    await settled(page);
+    await page.getByRole('tab', { name: 'Files' }).click();
+    // The Files tab opens where it was left (counter-page): the new folder is in the list of folders
+    await page.getByText('cat-page', { exact: true }).first().click();
+    await page.getByRole('main').getByText('index.html').dblclick();
+    const shown = page.frameLocator('iframe[src*="/sandbox/"]').getByRole('img', { name: 'A cat' });
+    await shown.waitFor();
+    await until('the copied image to load in the page', () => shown.evaluate((e: HTMLImageElement) => e.complete && e.naturalWidth > 0));
+    // A page tried with preview_page is drawn out of sight, so its requestAnimationFrame loop runs (a game's would
+    // otherwise stand still): the mock's page counts its frames for a second
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await send(page, 'ゲームを作って');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const tried = page.locator('[data-message-id]').last().getByText(/ページを試しました。/);
+    await tried.waitFor();
+    await settled(page);
+    const frames = Number(/frames: (\d+)/.exec((await tried.textContent()) ?? '')?.[1] ?? 0);
+    // A hidden frame draws about one a second; a busy CI machine may draw fewer than 60 for a shown one
+    if (frames <= 10) throw new Error(`The tried page drew ${frames} animation frames in a second, not more than 10`);
+    // Stopped while a call waits for approval, the chat still goes on: the call goes to the next request with a result
+    // saying it did not run (the mock, like the real APIs, refuses a call without one)
+    await send(page, 'ゲームを作って');
+    await page.getByRole('button', { name: 'Run', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await settled(page);
+    await send(page, 'こんにちは');
+    await page.locator('[data-message-id]').last().getByText('モック応答').waitFor();
+    await settled(page);
+    // A page whose module loads libraries through an import map (an exact key, a prefix key, an addon that imports
+    // 'three' by name) runs in the sandbox with no error, the addon and the page sharing one module
+    await page.getByRole('button', { name: 'New chat' }).click();
+    await send(page, 'モジュールのページを試して');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const result = page.locator('[data-message-id]').last();
+    await result.getByText('three 160-stand-in, one module: true').waitFor();
+    await settled(page);
+    if (!(await result.textContent())?.includes('No console output and no errors.')) throw new Error(`The import map page logged: ${await result.textContent()}`);
+  }
+};
+
+export const missingFiles: Flow = {
+  name: 'missing-files',
+  label: 'a model tries a page with preview_page whose module imports a saved library that imports a file not saved beside it, and whose classic script has a syntax error → the result tells that file by its /user path and its importer\'s, and nothing for the module script that failed with it, and the syntax error as it is, with the page\'s /user path, which inline script and the line in it',
+  // The sandbox's CSP refuses the file's URL, and the browser says so; the page's syntax error is the browser's too (in
+  // Chromium's words, and WebKit's)
+  expected: ["vendor/three.core.js' violates", 'vendor/three.core.js because it does not appear in the script-src directive', 'missing ) after argument list', "Expected ')' to end an argument list"],
+  async run({ page, url }) {
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, '欠けたライブラリを試して');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const result = page.locator('[data-message-id]').last();
+    await result.getByText('Console and errors (2):').waitFor();
+    await settled(page);
+    // The error's words are the browser's
+    const lines = [
+      /\[exception\] (Uncaught )?SyntaxError: .+? \(\/user\/missing-library\/index\.html, inline script 2, line 2\)/,
+      '[resource] Did not load: /user/missing-library/vendor/three.core.js, imported by /user/missing-library/vendor/three.module.js (no such file in the site: save it at that path, e.g. with fetch_file from the folder of the address /user/missing-library/vendor/three.module.js came from)'
+    ];
+    const text = (await result.textContent()) ?? '';
+    for (const line of lines) if (typeof line === 'string' ? !text.includes(line) : !line.test(text)) throw new Error(`The page did not log ${line}: ${text}`);
+  }
+};
+
+// A short tone as a WAV file (16-bit PCM, mono, 8 kHz), which every browser plays
+function sampleWav() {
+  const rate = 8000;
+  const data = Buffer.alloc(rate / 5);
+  for (let i = 0; i < data.length / 2; i++) data.writeInt16LE(Math.round(Math.sin(i / 4) * 8000), i * 2);
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(36 + data.length, 4);
+  head.write('WAVEfmt ', 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * 2, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write('data', 36);
+  head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+
+// A font file to serve as a site's binary file (a real one, so the browser loads it)
+const sampleFont = () => readFileSync(join(import.meta.dirname, '../../../node_modules/@fontsource-variable/inter/files/inter-vietnamese-wght-normal.woff2'));
+
+export const siteFiles: Flow = {
+  name: 'site-files',
+  label: 'a model saves a font, a WebAssembly module, a sound, an image and a module sent as application/javascript with fetch_file and writes a page next to them → the page tried with preview_page reads its site files as it runs (a JSON with fetch and XMLHttpRequest, the font\'s bytes, the module with instantiateStreaming), imports the fetched module, which imports a site file, starts a module worker of a site file that imports another, uses the font through @font-face and FontFace, plays the sound with new Audio, draws the image set as an img src on a canvas and sets it as a background-image from script, adds a classic and a module script (which imports another), and puts the image in as HTML text (innerHTML, insertAdjacentHTML as a background-image, createContextualFragment) with nothing blocked and the innerHTML script not run, with no error',
+  reach: ['https://files.example'],
+  async run({ page, url }) {
+    const font = sampleFont();
+    const served: Record<string, [string, Buffer]> = {
+      woff2: ['font/woff2', font],
+      // An empty WebAssembly module: its magic number and version
+      wasm: ['application/wasm', Buffer.from([0, 97, 115, 109, 1, 0, 0, 0])],
+      wav: ['audio/wav', sampleWav()],
+      png: ['image/png', samplePng()],
+      // A module as a CDN sends it (cdnjs: application/javascript), importing a site file
+      js: ['application/javascript', Buffer.from("import { sum } from './js/sum.js';\nexport const total = sum([4, 5]);\n")]
+    };
+    await page.context().route('https://files.example/**', (route) => {
+      const [type, body] = served[route.request().url().split('.').pop()!];
+      return route.fulfill({ status: 200, headers: { 'Content-Type': type, 'Access-Control-Allow-Origin': '*' }, body });
+    });
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, 'サイトのページを試して');
+    const fetchPage = page.frameLocator('iframe[title="Fetching from the web"]');
+    for (let i = 0; i < 5; i++) await fetchPage.getByRole('button', { name: 'Fetch' }).click();
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const result = page.locator('[data-message-id]').last();
+    await result.getByText(`fetch 3, xhr 3, font bytes ${font.length}, wasm true, worker 6, @font-face 1, FontFace loaded, audio 4, sprite 16 128, background true, scripts 1 6, fetched 9, html 16 16 true false`).waitFor();
+    await settled(page);
+    if (!(await result.textContent())?.includes('No console output and no errors.')) throw new Error(`The page logged: ${await result.textContent()}`);
+  }
+};
+
+export const vision: Flow = {
+  name: 'vision',
+  label: 'an image attached for a model that cannot see is marked so on its chip → for a model that sees it is sent as an image, and shows as a thumbnail on the message → that model saves a png and a PDF with fetch_file and reads each with read_file: the png as an image, the PDF\'s first page drawn as one → it tries a page with preview_page and a screenshot: the picture reaches it as an image, and the card shows it with what the page\'s WebGL canvas drew, and opens it in the viewer, which only shows it',
+  reach: ['https://files.example'],
+  async run({ page, url, tmp, a11y, shot }) {
+    const png = samplePng();
+    await page.context().route('https://files.example/**', (route) => {
+      const pdf = route.request().url().endsWith('.pdf');
+      return route.fulfill({ status: 200, headers: { 'Content-Type': pdf ? 'application/pdf' : 'image/png', 'Access-Control-Allow-Origin': '*' }, body: pdf ? Buffer.from(samplePdf()) : png });
+    });
+    await page.goto(url);
+    await addVenice(page);
+    const file = join(tmp, 'photo.png');
+    writeFileSync(file, png);
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Attach' }).click();
+    await page.getByRole('menuitem', { name: 'From this device…' }).click();
+    await (await chooser).setFiles(file);
+    const chip = page.getByRole('button', { name: 'Remove photo.png' }).locator('xpath=..');
+    await until('the chip to say the model cannot see it', async () => (await chip.getAttribute('data-tip'))?.includes("can't see images"));
+    await shot('image for a model that cannot see');
+    await pickModel(page, 'Mock Anonymized Frontier');
+    await until('the chip to be plain', async () => !(await chip.getAttribute('data-tip')));
+    await send(page, '画像を見て');
+    await page.locator('[data-message-id]').last().getByText('見えた画像: 1 枚').waitFor();
+    await settled(page);
+    await page.locator('[data-message-id]').filter({ hasText: '画像を見て' }).first().getByRole('button', { name: /photo\.png/ }).waitFor();
+    await a11y('image sent');
+    // read_file shows a png, and a PDF's first page, as images
+    const fetchPage = page.frameLocator('iframe[title="Fetching from the web"]');
+    for (const name of ['shot.png', 'guide.pdf']) {
+      await send(page, `${name} を見て`);
+      await fetchPage.getByRole('button', { name: 'Fetch' }).click();
+      await page.locator('[data-message-id]').last().getByText('見えた画像: 1 枚').waitFor();
+      await settled(page);
+    }
+    await shot('read_file shows images');
+    // preview_page with a screenshot: the picture goes to the model as an image (the mock tells its size), and the card
+    // shows it, with what the page's WebGL canvas drew once (red)
+    await send(page, 'ページの見た目を確かめて');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const looked = page.locator('[data-message-id]').last();
+    await looked.getByText(/スクリーンショット: 1024×768 \(image\/(webp|png)\)/).waitFor();
+    await settled(page);
+    const picture = looked.getByRole('img', { name: /Screenshot of .*look\.html/ });
+    const [red, green, blue] = await picture.evaluate(async (img: HTMLImageElement) => {
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const g = c.getContext('2d')!;
+      g.drawImage(img, 0, 0);
+      return [...g.getImageData(100, 100, 1, 1).data];
+    });
+    if (red < 200 || green > 60 || blue > 60) throw new Error(`The screenshot shows rgb(${red}, ${green}, ${blue}) where the canvas drew red`);
+    await a11y('screenshot on the card');
+    await shot('preview_page screenshot');
+    // Pressed, it opens large in the viewer, which only shows it: it is no file, so nothing deletes it
+    await looked.getByRole('button', { name: /^Enlarge Screenshot of .*look\.html/ }).click();
+    const viewer = page.getByRole('dialog', { name: 'Image viewer' });
+    await viewer.getByRole('img', { name: /Screenshot of .*look\.html/ }).waitFor();
+    await viewer.getByRole('button', { name: 'Download' }).waitFor();
+    if (await viewer.getByRole('button', { name: 'Delete this image' }).count()) throw new Error('The viewer offers to delete a screenshot that is no file');
+    await a11y('screenshot in the viewer');
+    await shot('preview_page screenshot in the viewer');
+    await page.keyboard.press('Escape');
+    await viewer.waitFor({ state: 'detached' });
+  }
+};
+
+/** A small zip archive (one stored entry), as bytes */
+function sampleZip(): Buffer {
+  const name = Buffer.from('day1.txt');
+  const data = Buffer.from('Higashiyama');
+  const crc = crc32(data);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt32LE(crc, 14);
+  local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(data.length, 22);
+  local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt32LE(crc, 16);
+  central.writeUInt32LE(data.length, 20);
+  central.writeUInt32LE(data.length, 24);
+  central.writeUInt16LE(name.length, 28);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(46 + name.length, 12);
+  end.writeUInt32LE(30 + name.length + data.length, 16);
+  return Buffer.concat([local, name, data, central, name, end]);
+}
+
+export const binaryFiles: Flow = {
+  name: 'binary-files',
+  label: 'a zip and a PDF uploaded in the Files tab are kept as they are, under "Other files" → the zip downloads byte for byte → the PDF\'s page shows its pages drawn, and its text → a model saves a zip from the web with fetch_file and is told its type, and list_files gives it with its type',
+  reach: ['https://files.example'],
+  async run({ page, url, tmp, a11y, shot }) {
+    const zip = sampleZip();
+    await page.context().route('https://files.example/**', (route) =>
+      route.fulfill({ status: 200, headers: { 'Content-Type': 'application/zip', 'Access-Control-Allow-Origin': '*' }, body: zip })
+    );
+    await page.goto(url);
+    await addVenice(page);
+    const zipFile = join(tmp, 'photos.zip');
+    const pdfFile = join(tmp, 'guide.pdf');
+    writeFileSync(zipFile, zip);
+    writeFileSync(pdfFile, samplePdf());
+    await page.getByRole('tab', { name: 'Files' }).click();
+    await page.getByRole('main').locator('input[type="file"]').setInputFiles([zipFile, pdfFile]);
+    await page.getByRole('button', { name: /^Other files/ }).click();
+    const main = page.getByRole('main');
+    await main.getByText('photos.zip').waitFor();
+    await main.getByText('guide.pdf').waitFor();
+    await a11y('other files');
+    // Downloaded, it is the same bytes
+    await main.locator('[data-entry]').filter({ hasText: 'photos.zip' }).click({ button: 'right' });
+    const download = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: 'Download' }).click();
+    const got = readFileSync(await (await download).path());
+    if (!got.equals(zip)) throw new Error(`The downloaded zip is ${got.length} bytes, not the ${zip.length} uploaded`);
+    // Its page says what it is
+    await main.getByText('photos.zip').click();
+    await main.getByText('application/zip').waitFor();
+    await a11y('other file page');
+    // A PDF's page shows its pages, drawn by pdf.js, and its text
+    await page.getByRole('button', { name: /^Other files/ }).click();
+    await main.getByText('guide.pdf').click();
+    const first = main.getByRole('img', { name: 'Page 1' });
+    await first.waitFor();
+    await until('the first page to be drawn', () =>
+      first.evaluate((c) => {
+        const canvas = c as HTMLCanvasElement;
+        if (!canvas.width) return false;
+        const px = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+        // Something darker than the white page: the text
+        for (let i = 0; i < px.length; i += 4) if (px[i] < 128 && px[i + 3] > 0) return true;
+        return false;
+      })
+    );
+    await shot('pdf page');
+    await a11y('pdf page');
+    await main.getByRole('tab', { name: 'Text' }).click();
+    await main.getByText(/Hello from a PDF/).waitFor();
+    // A model saves one from the web: kept as it is, and the tool says its type
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await send(page, 'ファイルを保存して');
+    const fetchPage = page.frameLocator('iframe[title="Fetching from the web"]');
+    // The question names what will be kept and its kind, from the address
+    await fetchPage.getByText('Saved as data.zip (a ZIP file).', { exact: false }).waitFor();
+    await shot('fetch save question');
+    await fetchPage.getByRole('button', { name: 'Fetch' }).click();
+    const answer = page.locator('[data-message-id]').last();
+    await answer.getByText(/保存の結果: Saved "\/user\/[^"]+\/data\.zip" .*application\/zip/).waitFor();
+    // list_files gives each file's type
+    await answer.getByText(/一覧: \/user\/[^ ]+\/data\.zip \(application\/zip, \d+ bytes\)/).waitFor();
+    await settled(page);
+  }
+};
+
+export const pdf: Flow = {
+  name: 'pdf',
+  label: 'attach a PDF → its text, Japanese too, is read by the PDF worker under its own CSP',
+  async run({ page, url, tmp }) {
+    await page.goto(url);
+    await addVenice(page);
+    await attachPdf(page, tmp);
+  }
+};

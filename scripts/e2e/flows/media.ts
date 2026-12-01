@@ -1,0 +1,326 @@
+// Flows of image and video mode
+import { readFileSync } from 'node:fs';
+import { crc32 } from 'node:zlib';
+import type { Page } from 'playwright';
+import { addVenice, composer, type Flow, type FlowContext, samplePng, send, settled, until } from './helpers.ts';
+
+export const images: Flow = {
+  name: 'images',
+  label:
+    'image mode with the mock image model → the generated image shows → its options → it opens in the viewer → its download carries its prompt and settings in a PNG text chunk, and does not once that is turned off in Settings → Images → a tag model: its badge in the picker, its quality tags edited and reset, tag suggestions off and on',
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByRole('button', { name: 'Image model: Mock Image Flux' }).waitFor();
+    const prompt = 'A lighthouse at dawn';
+    await page.getByPlaceholder('Describe the image').fill(prompt);
+    await page.getByRole('button', { name: 'Generate' }).click();
+    // The mock's PNG, decoded and drawn
+    const image = page.locator('[data-message-id] img').first();
+    await image.waitFor();
+    await until('the image to load', () => image.evaluate((e: HTMLImageElement) => e.complete && e.naturalWidth > 0));
+    await settled(page);
+    await a11y('image answer');
+    // The options open over the input box
+    await page.getByRole('button', { name: /^Image settings/ }).click();
+    await page.getByRole('dialog', { name: 'Image settings' }).waitFor();
+    await a11y('image options');
+    await page.keyboard.press('Escape');
+    await image.click();
+    await page.getByRole('dialog').waitFor();
+    await a11y('image view');
+    // Its download carries the prompt and settings, until that is turned off in Settings → Images
+    const downloaded = async () => {
+      const download = page.waitForEvent('download');
+      await page.getByRole('dialog').getByRole('button', { name: 'Download' }).click();
+      return pngParameters(readFileSync(await (await download).path()));
+    };
+    const written = await downloaded();
+    if (!written?.startsWith(`${prompt}\n`) || !/^Seed: \d+, Size: \d+x\d+, Model: .+, Provider: Venice$/m.test(written)) throw new Error(`The downloaded PNG's parameters are ${JSON.stringify(written)}`);
+    await page.keyboard.press('Escape');
+    // Exactly: image mode's options button is named "Image settings"
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('tab', { name: 'Images' }).click();
+    await page.getByRole('switch', { name: /^Write the prompt and settings into downloaded images/ }).click();
+    await shot('image settings');
+    await page.keyboard.press('Escape');
+    await image.click();
+    if ((await downloaded()) !== undefined) throw new Error('The downloaded PNG carries its parameters with the setting off');
+    await page.keyboard.press('Escape');
+    await tagModel(page, a11y, shot);
+  }
+};
+
+export const imageParams: Flow = {
+  name: 'imageParams',
+  label:
+    "image mode: the model's own settings under Advanced, closed at first → changed, they show beside it, go with the request and show under the answer → regenerating with the same seed sends them again → changed again, \"Use these settings\" on the answer, and in the viewer with image mode off, puts the prompt, the seed and the settings back without sending → the download carries the steps",
+  async run({ page, url, a11y, shot }) {
+    const sent: Record<string, unknown>[] = [];
+    page.on('request', (r) => {
+      if (r.url().endsWith('/image/generate')) sent.push(r.postDataJSON());
+    });
+    await page.goto(url);
+    await addVenice(page);
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByRole('button', { name: 'Image model: Mock Image Flux' }).waitFor();
+    await page.getByRole('button', { name: /^Image settings/ }).click();
+    const options = page.getByRole('dialog', { name: 'Image settings' });
+    const advanced = options.getByRole('button', { name: /^Advanced/ });
+    await advanced.waitFor();
+    if (await options.getByRole('slider', { name: /Steps/ }).count()) throw new Error('Advanced is open at first');
+    await advanced.click();
+    await options.getByRole('slider', { name: /Steps/ }).fill('20');
+    await options.getByRole('tab', { name: 'High' }).click();
+    await options.getByRole('tab', { name: 'Transparent' }).click();
+    await options.getByRole('switch', { name: /Let the model refine the prompt internally/ }).click();
+    const changed = '20 steps · Quality High · Background Transparent · Prompt as written';
+    await advanced.getByText(changed).waitFor();
+    await a11y('advanced image settings');
+    await shot('advanced image settings');
+    await page.keyboard.press('Escape');
+    await page.getByPlaceholder('Describe the image').fill('A paper boat');
+    await page.getByRole('button', { name: 'Generate' }).click();
+    const answer = page.locator('[data-message-id]').last();
+    await answer.locator('img').first().waitFor();
+    await settled(page);
+    await until('the request with the settings', () => sent.length === 1);
+    const asked = (body: Record<string, unknown>) => ({ steps: body.steps, quality: body.quality, transparent: body.transparent_background, noRewrite: body.disable_prompt_optimization_thinking });
+    const expected = JSON.stringify({ steps: 20, quality: 'high', transparent: true, noRewrite: true });
+    if (JSON.stringify(asked(sent[0])) !== expected) throw new Error(`The request asked for ${JSON.stringify(asked(sent[0]))}`);
+    await answer.getByText(changed).waitFor();
+    await shot('an answer with its settings');
+    // The same picture again: the same seed, and the same settings
+    await answer.getByRole('button', { name: 'Again with the same seed' }).click();
+    await until('the second request', () => sent.length === 2, 20_000);
+    if (JSON.stringify(asked(sent[1])) !== expected || sent[1].seed !== sent[0].seed) throw new Error(`Again with the same seed asked for ${JSON.stringify(sent[1])}`);
+    await settled(page);
+    // Changed again and the box emptied, then the answer's settings put back, with nothing sent
+    const box = page.getByPlaceholder('Describe the image');
+    await page.getByRole('button', { name: /^Image settings/ }).click();
+    await advanced.click();
+    await options.getByRole('tab', { name: 'Low' }).click();
+    await options.getByRole('slider', { name: /Steps/ }).fill('8');
+    await page.keyboard.press('Escape');
+    await box.fill('');
+    const putBack = async () => {
+      await until('the prompt back in the box', async () => (await box.inputValue()) === 'A paper boat');
+      await page.getByRole('button', { name: /^Image settings/ }).click();
+      await advanced.getByText(changed).waitFor();
+      const seed = await options.getByRole('textbox', { name: 'Seed' }).inputValue();
+      if (seed !== String(sent[0].seed)) throw new Error(`The seed put back is ${seed}, not ${sent[0].seed}`);
+    };
+    await answer.getByRole('button', { name: 'Use these settings' }).click();
+    await putBack();
+    await shot('settings put back');
+    await page.keyboard.press('Escape');
+    // From the viewer, with image mode off: it comes on with them
+    await page.getByRole('button', { name: /^Image settings/ }).click();
+    await advanced.click();
+    await options.getByRole('tab', { name: 'Auto' }).click();
+    await page.keyboard.press('Escape');
+    await box.fill('');
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByRole('button', { name: 'Send' }).waitFor();
+    await answer.locator('img').first().click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Use these settings' }).waitFor();
+    await shot('the viewer');
+    const download = page.waitForEvent('download');
+    await page.getByRole('dialog').getByRole('button', { name: 'Download' }).click();
+    const written = pngParameters(readFileSync(await (await download).path()));
+    if (!written?.includes(`\nSteps: 20, Seed: ${sent[0].seed}, `)) throw new Error(`The downloaded PNG's parameters are ${JSON.stringify(written)}`);
+    await page.getByRole('dialog').getByRole('button', { name: 'Use these settings' }).click();
+    await page.getByRole('button', { name: 'Generate', exact: true }).waitFor();
+    await putBack();
+    await a11y('image settings put back');
+    await page.keyboard.press('Escape');
+    if (sent.length !== 2) throw new Error('Putting the settings back sent a request');
+  }
+};
+
+/** The text a PNG holds under "parameters" (tEXt, or iTXt uncompressed), with every chunk's CRC checked */
+function pngParameters(png: Buffer): string | undefined {
+  let found: string | undefined;
+  for (let at = 8; at < png.length; ) {
+    const len = png.readUInt32BE(at);
+    const type = png.toString('latin1', at + 4, at + 8);
+    const data = png.subarray(at + 8, at + 8 + len);
+    if (png.readUInt32BE(at + 8 + len) !== crc32(png.subarray(at + 4, at + 8 + len))) throw new Error(`The PNG's ${type} chunk has a wrong CRC`);
+    if (type === 'tEXt' && data.toString('latin1').startsWith('parameters\0')) found = data.toString('latin1', 11);
+    if (type === 'iTXt' && data.toString('latin1').startsWith('parameters\0')) found = data.toString('utf8', 15);
+    at += 12 + len;
+  }
+  return found;
+}
+
+/** Image mode with the mock's tag model (Illustrious family): what the app offers for Danbooru tags */
+async function tagModel(page: Page, a11y: FlowContext['a11y'], shot: FlowContext['shot']) {
+  // Marked by its family before it is picked
+  await page.getByRole('button', { name: /^Image model:/ }).click();
+  const anime = page.getByRole('menuitemcheckbox', { name: /Mock Anime \(WAI\)/ });
+  await anime.getByText('Illustrious', { exact: true }).waitFor();
+  await shot('tag model in the picker', { phone: false });
+  await anime.click();
+  await page.getByRole('button', { name: 'Image model: Mock Anime (WAI)' }).waitFor();
+
+  // Its quality tags: the recommended ones, changed, then reset
+  const options = page.getByRole('button', { name: /^Image settings/ });
+  await options.click();
+  const tags = page.getByRole('textbox', { name: 'Quality tags for Illustrious' });
+  await until('the recommended quality tags', async () => (await tags.inputValue()) === 'masterpiece, best quality, amazing quality');
+  const reset = page.getByRole('button', { name: 'Reset to recommended' });
+  await tags.fill('masterpiece, very aesthetic');
+  await reset.waitFor();
+  await a11y('quality tags edited');
+  await shot('quality tags edited');
+  await reset.click();
+  await until('the quality tags reset', async () => (await tags.inputValue()) === 'masterpiece, best quality, amazing quality');
+  await reset.waitFor({ state: 'hidden' });
+
+  // Tag suggestions: shown for a tag model, none once they are off
+  const suggestions = page.getByRole('listbox', { name: 'Tag suggestions' });
+  await page.getByRole('tab', { name: 'Off', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await composer(page).fill('1girl, long_h');
+  await page.waitForTimeout(500);
+  if (await suggestions.isVisible()) throw new Error('Tag suggestions showed while they were off');
+  await options.click();
+  await page.getByRole('tab', { name: 'Match the model' }).click();
+  await page.keyboard.press('Escape');
+  await composer(page).fill('1girl, long_ha');
+  await suggestions.getByRole('option', { name: /^long hair \d/ }).waitFor();
+  await page.keyboard.press('Escape');
+}
+
+export const video: Flow = {
+  name: 'video',
+  label: 'video mode with the mock video model → its options and price → the job is waited for → the video plays from storage',
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await page.getByRole('button', { name: 'Video', exact: true }).click();
+    await page.getByRole('button', { name: /^Video model: Mock Video/ }).waitFor();
+    await page.getByPlaceholder('Describe the video').fill('Waves on a quiet beach');
+    await shot('video mode');
+    await page.getByRole('button', { name: /^Video settings/ }).click();
+    await page.getByRole('dialog', { name: 'Video settings' }).waitFor();
+    await shot('video options');
+    await a11y('video options');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Generate' }).click();
+    await page.getByText('Making the video').waitFor();
+    await shot('making the video');
+    // The mock answers on its third ask, five seconds apart
+    const play = page.getByRole('button', { name: 'Play the video' });
+    await play.waitFor({ timeout: 30_000 });
+    await settled(page);
+    await shot('video made');
+    await play.click();
+    const clip = page.locator('[data-message-id] video').first();
+    await until('the video to load', () => clip.evaluate((e: HTMLVideoElement) => e.readyState >= 1 && e.duration > 0));
+    await a11y('video answer');
+  }
+};
+
+export const imageReferences: Flow = {
+  name: 'imageReferences',
+  label:
+    'image mode: a reference image from the device and one pasted → a model that cannot use them keeps them faded, says why and cannot generate → the list offers the edit model, whose price adds the second → the request sends both, the message shows them, the image made is attached for the next edit, regenerating sends them again → a style model labels them as styles with a strength → taken off, the edit model asks for one → "Use as reference" in the viewer turns image mode on with the image → generate_image, called by a chat model on a photo attached to the chat, shows it on its card and sends it',
+  async run({ page, url, a11y, shot }) {
+    const sent: number[] = [];
+    page.on('request', (r) => {
+      if (r.url().endsWith('/image/multi-edit')) sent.push((r.postDataJSON() as { images: string[] }).images.length);
+    });
+    await page.goto(url);
+    await addVenice(page);
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByRole('button', { name: 'Image model: Mock Image Flux' }).waitFor();
+    // One from the device, one pasted into the box
+    await page.getByRole('button', { name: 'Reference images', exact: true }).click();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('menuitem', { name: 'From this device…' }).click();
+    await (await chooser).setFiles({ name: 'room.png', mimeType: 'image/png', buffer: samplePng() });
+    await page.getByText('Ref 1', { exact: true }).waitFor();
+    await composer(page).evaluate((box, bytes) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(bytes)], 'chair.png', { type: 'image/png' }));
+      box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }, [...samplePng()]);
+    await page.getByText('Ref 2', { exact: true }).waitFor();
+    // Mock Image Flux takes none: they stay, the notice says why, and Generate waits
+    await page.getByText("This model can't use reference images. Remove them, or choose a model that can.").waitFor();
+    await composer(page).fill('Put the chair in the room');
+    if (await page.getByRole('button', { name: 'Generate', exact: true }).isEnabled()) throw new Error('Generate is enabled with references the model cannot use');
+    await a11y('references the model cannot use');
+    await shot('references the model cannot use');
+    // The list shows the edit model while images are attached, and says which models cannot use them
+    await page.getByRole('button', { name: /^Image model:/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: /Mock Image Flux/ }).getByText(/Can't use reference images/).waitFor();
+    await page.getByRole('menuitemcheckbox', { name: /Mock Image Edit/ }).click();
+    await page.getByRole('button', { name: 'Image model: Mock Image Edit' }).waitFor();
+    // $0.05 with one image included, $0.01 for the second
+    await page.getByRole('button', { name: /^Image settings: .*2 refs.*\$0\.06/ }).waitFor();
+    await page.getByRole('button', { name: 'Generate', exact: true }).click();
+    const answer = page.locator('[data-message-id] img').first();
+    await answer.waitFor();
+    await settled(page);
+    await until('the request with both images', () => sent[0] === 2);
+    // The message keeps them; regenerating sends them again
+    const request = page.locator('[data-message-id]').filter({ hasText: 'Put the chair in the room' }).first();
+    await request.getByRole('button', { name: 'Ref 2' }).waitFor();
+    // The edit model needs an image: the one it made is attached, so the next prompt edits it
+    await page.getByRole('button', { name: 'Reference images: 1' }).waitFor();
+    await a11y('a request made from references');
+    await shot('a request made from references');
+    await page.getByRole('button', { name: 'Regenerate' }).last().click();
+    await until('the second request with both images', () => sent[1] === 2, 20_000);
+    await settled(page);
+    await page.getByRole('list', { name: 'Reference images' }).getByRole('button', { name: /^Remove / }).click();
+    // A style model: both used as styles, with their strength
+    await page.getByRole('button', { name: 'Reference images', exact: true }).click();
+    const again = page.waitForEvent('filechooser');
+    await page.getByRole('menuitem', { name: 'From this device…' }).click();
+    await (await again).setFiles([
+      { name: 'ink.png', mimeType: 'image/png', buffer: samplePng() },
+      { name: 'paper.png', mimeType: 'image/png', buffer: samplePng() }
+    ]);
+    await page.getByRole('button', { name: /^Image model:/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: /Mock Image Style/ }).click();
+    await until('both labelled as styles', async () => (await page.getByText('Style', { exact: true }).count()) === 2);
+    await page.getByRole('button', { name: /^Image settings/ }).click();
+    await page.getByRole('slider', { name: /Style strength/ }).waitFor();
+    await a11y('style references');
+    await page.keyboard.press('Escape');
+    // Taken off, the edit model asks for one
+    await page.getByRole('button', { name: /^Image model:/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: /Mock Image Edit/ }).click();
+    for (const name of ['ink.png', 'paper.png']) await page.getByRole('button', { name: `Remove ${name}` }).click();
+    await page.getByText('This model needs a reference image. Attach one, or choose another model.').waitFor();
+    if (await page.getByRole('button', { name: 'Generate', exact: true }).isEnabled()) throw new Error('Generate is enabled for an edit model without an image');
+    // From the viewer, back in chat: image mode comes on with the image attached
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByRole('button', { name: 'Send' }).waitFor();
+    await page.locator('[data-message-id]').last().locator('img').first().click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Use as reference' }).click();
+    await page.getByRole('button', { name: 'Reference images: 1' }).waitFor();
+    await page.getByRole('button', { name: 'Generate', exact: true }).waitFor();
+    // A chat model makes one from a photo attached to the chat (with this chat's image model, the edit model): the
+    // approval card shows it before anything is sent
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByRole('button', { name: 'Attach', exact: true }).click();
+    const photo = page.waitForEvent('filechooser');
+    await page.getByRole('menuitem', { name: 'From this device…' }).click();
+    await (await photo).setFiles({ name: 'portrait.png', mimeType: 'image/png', buffer: samplePng() });
+    await page.getByRole('button', { name: 'Remove portrait.png' }).waitFor();
+    await send(page, 'この写真をイラストにして');
+    const card = page.locator('[data-message-id]').last();
+    await card.getByText('Reference images').waitFor();
+    await card.getByRole('button', { name: 'Ref 1' }).waitFor();
+    await a11y('generate_image with a reference image');
+    await shot('generate_image with a reference image');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await until('the tool request with the photo', () => sent[2] === 1, 20_000);
+    await settled(page);
+  }
+};

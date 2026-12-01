@@ -1,6 +1,7 @@
 // Checks the dependency rules of docs/principles.md §5 (no tooling needed):
 //   lib → state → components → features, one way only; features use each other only through index.ts;
-//   only src/main.tsx loads features; the key vault does not depend on the app.
+//   only src/main.tsx loads features; the key vault and the fetch page do not depend on the app, and run only the
+//   code from outside their folder that is listed in PAGE_CODE.
 // Tests are exempt (they may wire features together). Exit code 1 when a rule is broken.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -31,6 +32,15 @@ function resolveImport(from, spec) {
   return null;
 }
 
+/** The imports of a file: each with whether it only brings types (erased when built, so no code of it runs) */
+function importsOf(file) {
+  const src = readFileSync(file, 'utf8');
+  return [...src.matchAll(/(?:^|[\s;])(?:import|export)\s(type\s)?[^'"`]*?from\s+['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)|^import\s+['"]([^'"]+)['"]/gm)].map((m) => ({
+    spec: m[2] ?? m[3] ?? m[4],
+    typeOnly: !!m[1]
+  }));
+}
+
 const RULES = [
   { name: 'lib-is-independent', from: /^src\/lib\//, to: /^src\/(state|components|features)\//, why: 'lib/ is pure logic and storage' },
   { name: 'state-has-no-ui', from: /^src\/state\//, to: /^src\/(components|features)\//, why: 'state/ must not import UI or features' },
@@ -44,10 +54,8 @@ const files = [...walk(join(ROOT, 'src')), ...walk(join(ROOT, 'vault')), ...walk
 const problems = [];
 let edges = 0;
 for (const file of files) {
-  const src = readFileSync(file, 'utf8');
   const from = rel(file);
-  const specs = [...src.matchAll(/(?:^|[\s;])(?:import|export)\s[^'"`]*?from\s+['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)|^import\s+['"]([^'"]+)['"]/gm)].map((m) => m[1] ?? m[2] ?? m[3]);
-  for (const spec of specs) {
+  for (const { spec } of importsOf(file)) {
     const target = resolveImport(file, spec);
     if (!target) continue;
     edges++;
@@ -58,6 +66,55 @@ for (const file of files) {
     const b = /^src\/features\/([^/]+)\/(.+)$/.exec(to);
     if (a && b && a[1] !== b[1] && !/^index\.tsx?$/.test(b[2])) problems.push(`features-use-public-api: ${from} → ${to} (use src/features/${b[1]}/index.ts)`);
   }
+}
+
+/**
+ * The code each separate page runs from outside its own folder: the scripts its entry reaches through imports that
+ * bring code, and packages. Everything here runs on the page's origin, where the key vault holds the keys and the fetch
+ * page reaches any address, so a file joining a list is reviewed for that before it is added.
+ */
+const PAGE_CODE = {
+  vault: [
+    'src/lib/base64.ts',
+    'src/lib/crypto/chunks.ts',
+    'src/lib/crypto/messages.ts',
+    'src/lib/crypto/passphrase.ts',
+    'src/lib/i18n/index.ts',
+    'src/lib/keys/accounts.ts',
+    'src/lib/providers/endpoints.ts',
+    'src/lib/providers/errors.ts',
+    'src/lib/providers/messages.ts',
+    'src/lib/tools/messages.ts',
+    'src/lib/tools/services.ts',
+    'src/lib/vault/protocol.ts'
+  ],
+  fetch: ['src/lib/fetcher/protocol.ts', 'src/lib/i18n/index.ts', 'vault/trash-icon.ts']
+};
+
+for (const [page, listed] of Object.entries(PAGE_CODE)) {
+  const reached = new Set();
+  const seen = new Set();
+  const todo = [join(ROOT, page, 'main.ts')];
+  while (todo.length) {
+    const file = todo.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const { spec, typeOnly } of importsOf(file)) {
+      if (typeOnly) continue;
+      if (!spec.startsWith('.')) {
+        reached.add(spec);
+        continue;
+      }
+      const target = resolveImport(file, spec);
+      if (!target || !/\.tsx?$/.test(target)) continue;
+      if (!rel(target).startsWith(`${page}/`)) reached.add(rel(target));
+      todo.push(target);
+    }
+  }
+  for (const f of reached)
+    if (!listed.includes(f))
+      problems.push(`${page}-code-is-listed: ${page}/main.ts now runs ${f} (it would run on the ${page} page's origin: review it, then add it to PAGE_CODE)`);
+  for (const f of listed) if (!reached.has(f)) problems.push(`${page}-code-is-listed: ${page}/main.ts no longer runs ${f} (remove it from PAGE_CODE)`);
 }
 
 if (problems.length) {

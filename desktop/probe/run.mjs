@@ -1,7 +1,10 @@
 // Runs a debug build of the shell with the probe (probe.js) for one scenario and prints what came back: the pages'
 // reports, the shell's navigation decisions, and every request or UDP packet that reached a collector on 127.0.0.1
-// (nothing from the sandbox should). Usage: node desktop/probe/run.mjs <chat|persist|security> [binary]
-// The mock provider (npm run mock) must be running for chat and persist.
+// (nothing from the sandbox should), with the Origin each one came with. Usage:
+// node desktop/probe/run.mjs <chat|persist|storage:write|storage:read|security[:<tests>]|endpoints|sandbox-off|window:set|window:read|local> [binary]
+// sandbox-off runs with NBL_PROBE_NO_WEBRTC_SWITCH=1 (as if macOS had dropped the switch); NBL_PROBE_WEBKIT=<major> poses as
+// another WebKit version
+// The mock provider (npm run mock) must be running for chat and persist; for local, Ollama or ollama-standin.mjs too.
 import http from 'node:http';
 import dgram from 'node:dgram';
 import { spawn } from 'node:child_process';
@@ -14,8 +17,8 @@ const [, , scenario = 'security', binary = join(here, '../src-tauri/target/debug
 
 const hits = [];
 const collector = http.createServer((req, res) => {
-  hits.push(`${req.method} ${req.url}`);
-  res.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/html' }).end('<p>reached</p>');
+  hits.push(`${req.method} ${req.url} origin=${req.headers.origin ?? '(none)'} sec-fetch-site=${req.headers['sec-fetch-site'] ?? '(none)'}`);
+  res.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Content-Type': 'text/html' }).end('<p>reached</p>');
 });
 collector.on('upgrade', (req, sock) => {
   hits.push(`WS ${req.url}`);

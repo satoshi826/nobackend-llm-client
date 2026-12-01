@@ -5,7 +5,7 @@
 import type { Env } from '../src/lib/providers/endpoints.ts';
 
 /** The desktop shell's scheme and domain (desktop/src-tauri/src/main.rs): a page is <scheme>://<page>.<domain> */
-export const DESKTOP_SCHEME = 'nbl';
+export const DESKTOP_SCHEME = 'app';
 export const DESKTOP_DOMAIN = 'nbl.localhost';
 const desktopOrigin = (page: 'app' | 'vault' | 'fetch') => `${DESKTOP_SCHEME}://${page}.${DESKTOP_DOMAIN}`;
 

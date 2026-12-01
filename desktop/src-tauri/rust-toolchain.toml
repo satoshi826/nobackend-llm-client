@@ -1,0 +1,3 @@
+# The Rust version the shell builds with (CI installs it through rustup; Cargo.toml rust-version is the same)
+[toolchain]
+channel = "1.88.0"

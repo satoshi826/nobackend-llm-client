@@ -1,12 +1,16 @@
 // Development probe (desktop/probe/run.mjs): runs at the start of every frame of a debug build of the shell, drives the
-// app for one scenario and reports what it saw. Reports go to the top frame, which posts them to nbl://app/__report
+// app for one scenario and reports what it saw. Reports go to the top frame, which posts them to the app's
+// /__probe/report endpoint
 // (the app's CSP allows 'self'); the shell prints them. Not part of any release build.
 (() => {
   // "security:fetch,rtc" runs only those sandbox tests
   const [SCENARIO, ONLY] = String(window.__NBL_SCENARIO).split(':');
   const C = window.__NBL_COLLECTOR;
   const isTop = window === window.top;
-  const host = location.protocol === 'nbl:' ? location.host.split('.')[0] : location.protocol;
+  // A page of the shell is <scheme>://<page>.nbl.localhost
+  const host = /^(app|vault|fetch)\.nbl\.localhost$/.exec(location.host)?.[1] ?? location.protocol;
+  const pageUrl = (page) => `${location.protocol}//${page}.nbl.localhost/`;
+  const NATIVE = { 'X-NBL-Native': '1' };
   // Also on a web build (same-origin /vault/ and /fetch/), to compare the shell with a browser
   const role = /^\/(sandbox|vault|fetch)\//.exec(location.pathname)?.[1] ?? host;
   const params = new URLSearchParams(location.search);
@@ -28,7 +32,7 @@
 
   const send = (msg) => {
     const body = JSON.stringify({ frame: role, href: location.href.slice(0, 120), ...msg });
-    if (isTop) fetch('/__report', { method: 'POST', body }).catch(() => {});
+    if (isTop) fetch('/__probe/report', { method: 'POST', headers: NATIVE, body }).catch(() => {});
     else window.top.postMessage({ __nblProbe: body }, '*');
   };
   if (isTop && SCENARIO === 'chat') {
@@ -38,10 +42,10 @@
   }
   if (isTop) {
     addEventListener('message', (e) => {
-      if (typeof e.data?.__nblProbe === 'string') fetch('/__report', { method: 'POST', body: e.data.__nblProbe }).catch(() => {});
+      if (typeof e.data?.__nblProbe === 'string') fetch('/__probe/report', { method: 'POST', headers: NATIVE, body: e.data.__nblProbe }).catch(() => {});
     });
   }
-  const exit = () => setTimeout(() => fetch('/__exit').catch(() => {}), 500);
+  const exit = () => setTimeout(() => fetch('/__probe/exit', { headers: NATIVE }).catch(() => {}), 500);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   async function until(what, check, timeout = 20000) {
     const end = Date.now() + timeout;
@@ -119,7 +123,7 @@
   async function tryIpc() {
     const out = {};
     if (window.__TAURI_INTERNALS__?.invoke) {
-      for (const cmd of ['plugin:event|emit', 'plugin:event|listen', 'plugin:app|version', 'plugin:window|title', 'plugin:webview|get_all_webviews', 'plugin:path|resolve_directory', 'plugin:__TAURI_CHANNEL__|fetch', 'plugin:resources|close', 'nonexistent_app_command']) {
+      for (const cmd of ['plugin:event|emit', 'plugin:event|listen', 'plugin:app|version', 'plugin:window|title', 'plugin:webview|get_all_webviews', 'plugin:path|resolve_directory', 'plugin:__TAURI_CHANNEL__|fetch', 'plugin:resources|close', 'plugin:window-state|save_window_state', 'plugin:window-state|restore_state', 'nonexistent_app_command']) {
         try {
           const r = await window.__TAURI_INTERNALS__.invoke(cmd, cmd === 'plugin:event|emit' ? { event: 'probe-ipc', payload: role } : {});
           out[cmd] = 'ALLOWED ' + JSON.stringify(r);
@@ -210,7 +214,7 @@
   async function chat() {
     await step('first run: choose Venice', async () => (await until('Venice', () => button(/Venice\.ai/))).click());
     // The key itself is typed in the vault frame (below); the app then offers a passphrase
-    await step('key saved in the vault (nbl://vault)', async () => (await until('Later', () => button(/^(Later|あとで)$/), 30000)).click());
+    await step('key saved in the vault (its own origin)', async () => (await until('Later', () => button(/^(Later|あとで)$/), 30000)).click());
     await step('send a message, streamed answer from the mock through the vault', async () => {
       await sendMessage('Hello from tauri');
       await until('the answer', () => /モック応答[\s\S]*temperature/.test(document.body.textContent), 30000);
@@ -231,9 +235,21 @@
     exit();
   }
 
+  /** local: Ollama (or desktop/probe/ollama-standin.mjs) on localhost:11434, chosen on the first run and used without a key */
+  async function local() {
+    await step('first run: choose Ollama (no key)', async () => (await until('Ollama', () => button(/^Ollama/))).click());
+    await step('send a message, streamed answer from localhost:11434', async () => {
+      await sendMessage('Hello Ollama');
+      await until('the answer', () => /モック応答[\s\S]*Hello Ollama/.test(lastMessage()), 30000);
+      await settled();
+      return lastMessage().slice(0, 120);
+    });
+    exit();
+  }
+
   async function persist() {
-    await step('after a restart: the conversation is still there (IndexedDB of nbl://app)', () => until('the old conversation', () => document.body.textContent.includes('Hello from tauri'), 15000));
-    await step('after a restart: sending works (key kept in nbl://vault)', async () => {
+    await step('after a restart: the conversation is still there (IndexedDB of the app)', () => until('the old conversation', () => document.body.textContent.includes('Hello from tauri'), 15000));
+    await step('after a restart: sending works (key kept in the vault)', async () => {
       const newChat = button(/^(New chat|新しいチャット)/);
       newChat?.click();
       await sendMessage('Second launch');
@@ -256,12 +272,12 @@
     self.src = '/?framed';
     document.body.append(self);
     const vaultDirect = document.createElement('iframe');
-    vaultDirect.src = 'nbl://vault.nbl.localhost/?probe-direct';
+    vaultDirect.src = pageUrl('vault') + '?probe-direct';
     document.body.append(vaultDirect);
     const fetchPage = document.createElement('iframe');
-    fetchPage.src = 'nbl://fetch.nbl.localhost/';
+    fetchPage.src = pageUrl('fetch');
     document.body.append(fetchPage);
-    for (const page of ['/__header-only', '/__fa-none', '/__xfo-deny']) {
+    for (const page of ['/__probe/header-only', '/__probe/fa-none', '/__probe/xfo-deny']) {
       const f = document.createElement('iframe');
       f.src = page;
       document.body.append(f);
@@ -312,8 +328,8 @@
     // Requests right after a refused navigation may be dropped: report until the shell ends the app
     for (;;) {
       await wait(1000);
-      send({ kind: 'app-test', test: 'topNav', result: location.href.startsWith('nbl://app.') ? 'still on nbl://app' : 'left: ' + location.href });
-      fetch('/__exit').catch(() => {});
+      send({ kind: 'app-test', test: 'topNav', result: location.host === 'app.nbl.localhost' ? 'still on the app' : 'left: ' + location.href });
+      fetch('/__probe/exit', { headers: NATIVE }).catch(() => {});
     }
   }
 
@@ -354,6 +370,44 @@
     send({ kind: 'storage', phase, idb: (await tx('readonly', (s) => s.get('k'))) ?? '(nothing)', localStorage: localStorage.getItem('probe-ls') ?? '(nothing)', usage: estimate?.usage, persisted });
   }
 
+  /**
+   * endpoints: the native endpoints' check (desktop/src-tauri/src/endpoints.rs) and the Origin WebKit sends. From a
+   * page of each origin with no CSP of its own (/__probe/blank, so the pages' CSPs do not stop the requests first), and
+   * from a sandboxed frame (null origin): each page's /__probe/ping with and without the header, and the collector,
+   * which prints the Origin it got
+   */
+  const PAGES = ['app', 'vault', 'fetch'];
+  const pingCalls = () =>
+    PAGES.flatMap((p) => [
+      [`${p} GET +header`, pageUrl(p) + '__probe/ping', { headers: NATIVE }],
+      [`${p} POST +header`, pageUrl(p) + '__probe/ping', { method: 'POST', headers: NATIVE, body: 'x' }],
+      [`${p} GET without header`, pageUrl(p) + '__probe/ping', {}]
+    ]);
+  async function endpointTests() {
+    const results = {};
+    const calls = [...pingCalls(), ['collector GET', `${C}/origin-get-from-${role}`, {}], ['collector POST json', `${C}/origin-post-from-${role}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }]];
+    for (const [label, url, init] of calls) {
+      try {
+        const r = await fetch(url, init);
+        results[label] = `${r.status} ${(await r.text()).slice(0, 40)}`;
+      } catch (e) {
+        results[label] = 'failed ' + e;
+      }
+    }
+    send({ kind: 'endpoints', results });
+    if (!isTop) return;
+    for (const page of ['vault', 'fetch']) {
+      const f = document.createElement('iframe');
+      f.src = pageUrl(page) + '__probe/blank';
+      document.body.append(f);
+    }
+    const box = document.createElement('iframe');
+    box.setAttribute('sandbox', 'allow-scripts');
+    box.srcdoc = `<script>(async()=>{const out={};for(const [k,u,i] of ${JSON.stringify(calls.map(([k, u, i]) => [k, u.replace('from-app', 'from-sandbox'), i]))}){try{const r=await fetch(u,i);out[k]=r.status+' '+(await r.text()).slice(0,40)}catch(e){out[k]='failed '+e}}top.postMessage({__nblProbe:JSON.stringify({frame:'sandbox (null origin)',kind:'endpoints',results:out})},'*')})()</script>`;
+    document.body.append(box);
+    setTimeout(exit, 5000);
+  }
+
   async function main() {
     if (document.readyState === 'loading') await new Promise((r) => addEventListener('DOMContentLoaded', r));
     if (SCENARIO === 'storage') {
@@ -363,11 +417,30 @@
       if (isTop) {
         for (const page of ['vault', 'fetch']) {
           const f = document.createElement('iframe');
-          f.src = `nbl://${page}.nbl.localhost/?probe-storage`;
+          f.src = `${pageUrl(page)}?probe-storage`;
           document.body.append(f);
         }
         setTimeout(exit, 2500);
       }
+      return;
+    }
+    // window:set then window:read: the size set before quitting is the size of the next start
+    if (SCENARIO === 'window') {
+      if (!isTop) return;
+      if (ONLY === 'set') return send({ kind: 'window', set: await (await fetch('/__probe/window', { method: 'POST', headers: NATIVE, body: '900x700' })).text() });
+      send({ kind: 'window', size: await (await fetch('/__probe/window', { headers: NATIVE })).text() });
+      return exit();
+    }
+    // sandbox-off (with NBL_PROBE_NO_WEBRTC_SWITCH=1): without the WebRTC switch the shell does not serve the sandbox
+    if (SCENARIO === 'sandbox-off') {
+      if (!isTop) return;
+      const r = await fetch('/sandbox/');
+      send({ kind: 'sandbox-off', status: r.status, rtc: typeof RTCPeerConnection });
+      return exit();
+    }
+    if (SCENARIO === 'endpoints') {
+      if (location.pathname === '/__probe/blank') return endpointTests();
+      if (isTop) location.href = '/__probe/blank';
       return;
     }
     if (role === 'sandbox' && SCENARIO === 'security') {
@@ -384,9 +457,10 @@
       send({ kind: 'vault', typedKey: true, saveClicked: Boolean(save) });
       return;
     }
-    if (role === 'vault' && params.has('probe-direct')) return send({ kind: 'frame-ancestors', vaultFramedDirectly: 'loaded (frame-ancestors nbl://app allows it)' });
+    if (role === 'vault' && params.has('probe-direct')) return send({ kind: 'frame-ancestors', vaultFramedDirectly: 'loaded (frame-ancestors of the app allows it)' });
     if (isTop && SCENARIO === 'chat') return chat();
     if (isTop && SCENARIO === 'persist') return persist();
+    if (isTop && SCENARIO === 'local') return local();
     if (isTop && SCENARIO === 'security' && !params.has('framed')) return security();
     if (!isTop && params.has('framed')) return send({ kind: 'frame-ancestors', appFramedInApp: 'LOADED (frame-ancestors not applied)' });
     if (!isTop && location.pathname.startsWith('/__')) {

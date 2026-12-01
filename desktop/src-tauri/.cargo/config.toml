@@ -1,0 +1,3 @@
+# Pick dependency versions that build with the rust-version of Cargo.toml (Tauri 2.13 and its newer plugins need rustc 1.92+)
+[resolver]
+incompatible-rust-versions = "fallback"

@@ -1,6 +1,6 @@
 // Files' contents, by file id and slot: the current content, the one before its last change, an image's or a video's
-// thumbnail. The only module that knows where they are kept (the fileData table; memory for temporary files) and in
-// what form (with a passphrase, a text sealed in its row, bytes encrypted apart in chunks of 4 MiB: bytes.ts); callers
+// thumbnail, in the browser's database (the web's file store: file-store.web.ts). The only module that knows where
+// they are kept (the fileData table) and in what form (with a passphrase, a text sealed in its row, bytes encrypted apart in chunks of 4 MiB: bytes.ts); callers
 // give and get texts and Blobs.
 //
 // A content is one row, its encrypted chunks an array of Blobs in it, not a row per chunk: a write is one put in its
@@ -8,7 +8,7 @@
 // holds every chunk; rows per chunk would avoid that only in transactions of their own, which leave pieces of a write
 // that stopped to clear up.
 //
-// A file is written as its contents and its record (files.ts): contents first, then the record (alongside); it is
+// A file is written as its contents and its record (file-store.web.ts): contents first, then the record (alongside); it is
 // removed record first, then contents. Here each pair is one transaction. A store that cannot share a transaction with
 // the records keeps that order, so a stop between leaves contents no record names, never a record without its
 // contents; it removes those (storedFileIds that no record holds) as it loads.
@@ -24,14 +24,9 @@ import { approxBytes, db, type FileData, type SealedBytes } from './schema';
 import { currentDataKey, seal, unseal } from './sealed';
 import { isStoredAs, openStored, storedBytes } from './bytes';
 import type { DataKey } from '../crypto/data';
+import type { Contents, Slot } from './file-store';
 
-export type Slot = 'current' | 'previous' | 'thumb';
-export type Contents = Partial<Record<Slot, string | Blob>>;
-
-const SLOTS: readonly Slot[] = ['current', 'previous', 'thumb'];
 const rowId = (fileId: string, slot: Slot) => `${fileId}:${slot}`;
-/** Contents of temporary files, by row id */
-const mem = new Map<string, string | Blob>();
 
 /** A content's stored row: a text sealed with the record's key, bytes encrypted apart in chunks */
 async function rowOf(fileId: string, slot: Slot, content: string | Blob, key: DataKey | null): Promise<FileData> {
@@ -41,8 +36,6 @@ async function rowOf(fileId: string, slot: Slot, content: string | Blob, key: Da
 
 /** A content: its text, or its bytes typed `mime` (encrypted bytes are stored without a type); undefined when there is none */
 export async function readContent(fileId: string, slot: Slot, mime: string): Promise<string | Blob | undefined> {
-  const m = mem.get(rowId(fileId, slot));
-  if (m !== undefined) return m;
   const row = await db().fileData.get(rowId(fileId, slot));
   if (!row) return undefined;
   if ('data' in row) return openStored(row.data, mime, currentDataKey());
@@ -50,26 +43,16 @@ export async function readContent(fileId: string, slot: Slot, mime: string): Pro
   return 'text' in r ? r.text : '';
 }
 
-/** The current texts of several text files, by id, read together ('' for one with none; one holding bytes is left out) */
+/** The current texts of several text files, by id, read together ('' for one with none) */
 export async function readCurrentTexts(fileIds: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  const stored = fileIds.filter((id) => {
-    const m = mem.get(rowId(id, 'current'));
-    if (typeof m === 'string') out.set(id, m);
-    return m === undefined;
-  });
-  const rows = await db().fileData.bulkGet(stored.map((id) => rowId(id, 'current')));
+  const rows = await db().fileData.bulkGet(fileIds.map((id) => rowId(id, 'current')));
   const opened = await Promise.all(rows.map((r) => (r && !('data' in r) ? unseal(r) : null)));
-  stored.forEach((id, i) => {
+  fileIds.forEach((id, i) => {
     const r = opened[i];
     out.set(id, r && 'text' in r ? r.text : '');
   });
   return out;
-}
-
-/** Keep a temporary file's contents (in memory: they are never stored) */
-export function holdContents(fileId: string, contents: Contents) {
-  for (const [slot, c] of Object.entries(contents)) mem.set(rowId(fileId, slot as Slot), c);
 }
 
 /**
@@ -93,14 +76,8 @@ export async function moveStoredBytes(fileId: string, contents: Partial<Record<'
   await db().fileData.bulkPut(Object.entries(contents).map(([slot, data]) => ({ id: rowId(fileId, slot as Slot), fileId, data })));
 }
 
-/** Forget a temporary file's contents */
-export function forgetContents(fileId: string) {
-  for (const slot of SLOTS) mem.delete(rowId(fileId, slot));
-}
-
 /** Run alongside (files' records' removal; it only writes to the files table), then remove their contents with it */
 export async function removeContents(fileIds: string[], alongside?: () => Promise<unknown>): Promise<void> {
-  for (const id of fileIds) forgetContents(id);
   await db().transaction('rw', db().files, db().fileData, async () => {
     await alongside?.();
     await db().fileData.where('fileId').anyOf(fileIds).delete();

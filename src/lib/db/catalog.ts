@@ -1,11 +1,12 @@
 // The catalog: what is known about every file without its content, kept in memory while the data is open, with an
 // index of paths. Lists, path checks and lookups by path read it instead of the database; the writers in files.ts
-// change it as they write, so it is never read back from storage after it loads. It loads once the data can be read
-// (stored data in an older shape is converted first: convert.ts).
-import { db, type FileRecord } from './schema';
-import { unseal } from './sealed';
+// change it as they write, so it is never read back from the store after it loads. It loads from the file store once
+// the data can be read, and from then on takes in what the store hears changed outside the app.
+import type { FileRecord } from './schema';
+import { fileStore } from './file-store.web';
+import type { OutsideChange } from './file-store';
+import { filesChanged } from './changes';
 import { isTextMime, pathKey, type PathSpace } from '../paths';
-import { convertFile, convertImage, convertTextAsBytes, isOldFile, isTextAsBytes } from './convert';
 
 /** What a file holds, from its type: text is read and written as text; the rest are bytes */
 export type FileKind = 'text' | 'image' | 'video' | 'pdf' | 'other';
@@ -44,6 +45,8 @@ const pathOfId = new Map<string, string>();
 const temporary = new Set<string>();
 
 let loading: Promise<void> | null = null;
+/** Stops hearing of changes outside the app (while loaded) */
+let stopWatching: (() => void) | null = null;
 
 let queue: Promise<unknown> = Promise.resolve();
 /**
@@ -81,16 +84,17 @@ function index(id: string, path: string | undefined) {
   }
 }
 
+/** Take in changes made outside the app, between saves that choose paths */
+const takeOutside = (c: OutsideChange) =>
+  void withTakenPaths(async () => {
+    for (const id of c.removed) dropFile(id);
+    for (const f of c.put) putFile(f);
+    filesChanged();
+  });
+
 async function load() {
-  // Opened together (decrypting is cheap); only records in an older shape are converted, one by one
-  const opened = await Promise.all((await db().files.toArray()).map((r) => unseal(r)));
-  for (const f of opened) putFile(isOldFile(f) ? await convertFile(f) : isTextAsBytes(f) ? await convertTextAsBytes(f) : f);
-  // Images and videos from the table before files held them all, one by one, so one given a path takes it before
-  // the next one looks for a free one
-  for (const id of (await db().blobs.toCollection().primaryKeys()) as string[]) {
-    const f = await convertImage(id, catalogSpace);
-    if (f) putFile(f);
-  }
+  for (const f of await fileStore.list()) putFile(f);
+  stopWatching = fileStore.watch(takeOutside);
 }
 
 /** Load the catalog if it is not loaded (once per opening of the data; calls made meanwhile share the load) */
@@ -104,6 +108,8 @@ export function ensureCatalog(): Promise<void> {
 
 /** Forget what was loaded (after an import, a change of the passphrase, or a wipe); temporary entries stay */
 export function resetCatalog() {
+  stopWatching?.();
+  stopWatching = null;
   // Deleting the entry being visited is safe in a Map's iteration
   for (const id of files.keys()) if (!temporary.has(id)) dropFile(id);
   loading = null;

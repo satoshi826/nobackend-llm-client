@@ -10,6 +10,7 @@ import { clearAllKeys } from './keys';
 import { decryptFile, decryptSecret, encryptFile, readFileHeader, UnsupportedBlobError, type EncryptedBlob } from '../lib/crypto/passphrase';
 import { t } from './messages';
 import { keepData } from './keep-data';
+import { forgetStoredData } from './mirror';
 
 export type { StorageBreakdown } from '../lib/db/storage-usage';
 /** What each kind of data takes in this browser's storage */
@@ -93,6 +94,8 @@ async function opened(file: Blob, password?: string): Promise<Blob> {
 /** Delete this app's data in this browser (including keys in a same-origin key vault) */
 export async function wipeEverything() {
   stopAll();
+  // Nothing left to tell a loss by, nor to restore
+  forgetStoredData();
   // Ask the vault to delete first, so keys are removed even if the vault is on another origin
   try {
     await Promise.race([clearAllKeys(), new Promise((r) => setTimeout(r, 3000))]);

@@ -15,6 +15,7 @@ import { dataLock, initDataLock, setBusyCheck } from './lock';
 import { isStreaming } from './runs';
 import { holdData, tabState } from './tab';
 import { checkDataKept } from './keep-data';
+import { checkStoredData, watchStoredData } from './mirror';
 
 
 export const ready = signal(false);
@@ -38,6 +39,9 @@ export async function init() {
 }
 
 async function start() {
+  // Before anything is written: whether the database lost what it held (state/mirror.ts)
+  await checkStoredData();
+  watchStoredData();
   // The vault page loads in its frame while the stored data is read (it is awaited before the first screen,
   // which depends on whether keys are set)
   const keys = connectKeys();

@@ -254,6 +254,8 @@ export async function getSealedSetting<T>(key: string, fallback: T): Promise<T> 
 export async function setSealedSetting(key: string, value: unknown) {
   await db().settings.put({ key, ...(await sealValue(value)) } as SettingRecord);
 }
+/** Stores a setting as its key is stored: encrypted with a passphrase when it holds the user's text, else plain */
+export const putSetting = (key: string, value: unknown) => (sealedSettingKeys.has(key) ? setSealedSetting(key, value) : setSetting(key, value));
 async function resealSettings(from: DataKey | null, to: DataKey | null) {
   for (const key of sealedSettingKeys) {
     const r = (await db().settings.get(key)) as { value?: unknown; enc?: Sealed } | undefined;

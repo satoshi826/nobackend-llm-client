@@ -1,5 +1,6 @@
 // Diagnostics text for bug reports (Settings → 情報 → 診断情報をコピー).
-// What it includes: build, browser and its features, storage (by kind, and the names of this origin's databases), vault
+// What it includes: build, browser and its features, storage (by kind, the names of this origin's databases, the copy in
+// localStorage and the marker as counts, when the database was made anew and what the browser said it lost), vault
 // placement, lock state and how many keys it holds, which providers are on and whether they have a key, model counts,
 // settings that are switches or numbers, row counts, recent errors.
 // What it never includes: keys (not even the last digits), conversation text, titles, prompts, skills, file
@@ -11,6 +12,7 @@ import { keyInfos, vaultState } from './keys';
 import { dataLock } from './lock';
 import { enabledProviders, models, modelsStates } from './models';
 import { settings } from './settings';
+import { storedDataInfo } from './mirror';
 import { APP_BUILD, newerBuild } from './version';
 
 const yes = (b: unknown) => (b ? 'yes' : 'no');
@@ -69,6 +71,16 @@ export async function diagnosticsText(): Promise<string> {
   } catch (e) {
     lines.push(`Rows: unavailable (${String((e as Error)?.message ?? e).slice(0, 120)})`);
   }
+  // The copy kept apart from the database, and what tells whether the browser emptied it (state/mirror.ts)
+  const kept = storedDataInfo();
+  const when = (at: number) => new Date(at).toISOString();
+  const c = kept.copy;
+  lines.push(`Copy in localStorage: ${c ? `${c.size} chars, skills ${c.skills}, skill files ${c.files} (left out ${c.left}), prompts ${c.prompts}, settings ${c.settings}${c.sealed ? ', encrypted' : ''}` : 'none'}`);
+  const m = kept.marker;
+  lines.push(`Marker: ${m ? `conversations ${m.conversations}, messages ${m.messages}, skills ${m.skills}, files ${m.files}, prompts ${m.prompts}, at ${when(m.at)}` : 'none'}`);
+  const made = kept.created;
+  lines.push(`Database made anew: ${made ? `${when(made.at)}${made.dataLoss ? ` (data loss: ${made.dataLoss}${made.message ? `, ${made.message}` : ''})` : ''}` : 'not seen'}`);
+  if (kept.loss) lines.push(`Found emptied: ${when(kept.loss.at)}, ${kept.loss.restored ? 'copy restored' : 'copy not restored'}`);
 
   const v = vaultState.value;
   lines.push('', '## Vault and encryption', `Vault: ${vaultIsolated ? 'separate origin' : 'same origin'}`, `Passphrase: ${yes(v.hasPassphrase)}`, `Vault locked: ${yes(v.locked)}`, `Keys stored: ${Object.values(keyInfos.value).filter((k) => k?.present).length}`, `Data lock: ${dataLock.value}`);

@@ -3,6 +3,7 @@ import type { ChatMessage, ModelInfo, ProviderError } from '../providers/types';
 import type { UsageRecord } from '../usage';
 import { sealedFromBase64, type Sealed, type SealedChunks } from '../crypto/data';
 import { fromBase64 } from '../base64';
+import { tableWritten } from './changes';
 
 /** A conversation. A feature declares the fields it stores on it itself (`declare module`) */
 export interface Conversation {
@@ -348,6 +349,25 @@ export function db(): AppDB {
       d.close({ disableAutoOpen: true });
       for (const fn of replacedListeners) fn();
       return false;
+    });
+    // Every write and delete, of any code, tells which table it changed
+    d.use({
+      stack: 'dbcore',
+      name: 'table-writes',
+      create: (down) => ({
+        ...down,
+        table: (name) => {
+          const table = down.table(name);
+          return {
+            ...table,
+            mutate: (req) =>
+              table.mutate(req).then((res) => {
+                tableWritten(name);
+                return res;
+              })
+          };
+        }
+      })
     });
     _db = d;
   }

@@ -7,6 +7,9 @@ import { t } from './messages';
 
 let dataKey: DataKey | null = null;
 
+/** The setting that holds the data key wrapped with the passphrase (state/lock.ts); never in backups (it starts with secret) */
+export const DATA_KEY_SETTING = 'secret:dataKey';
+
 export function setDataKey(k: DataKey | null) {
   dataKey = k;
 }

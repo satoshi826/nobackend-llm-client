@@ -5,7 +5,7 @@
 // - Locking reloads the page (to clear every conversation from memory). The vault unlock is per page, so after a reload the lock screen appears again
 import { effect, signal } from '@preact/signals';
 import * as repo from '../lib/db/repo';
-import { setDataKey, currentDataKey } from '../lib/db/sealed';
+import { DATA_KEY_SETTING, setDataKey, currentDataKey } from '../lib/db/sealed';
 import { generateDataKey, importDataKey } from '../lib/crypto/data';
 import { vault } from '../lib/vault/client';
 import type { VaultState } from '../lib/keys/accounts';
@@ -23,7 +23,6 @@ export const dataLock = signal<DataLock>('none');
 /** Status shown while encrypting, decrypting, etc. (empty when idle) */
 export const dataWork = signal('');
 
-const DATA_KEY_SETTING = 'secret:dataKey'; // Excluded from backups (starts with secret)
 interface StoredDataKey {
   wrapped: unknown;
   /** ID of the passphrase used for wrapping */

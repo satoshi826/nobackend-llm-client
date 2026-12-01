@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { BACKUP_ENTRY, BACKUP_ZIP_LIMITS, EXPORT_FORMAT, EXPORT_VERSION, exportBackup, importBackup, upgradeBackup, validate } from './export';
+import { BACKUP_ENTRY, BACKUP_ZIP_LIMITS, EXPORT_FORMAT, EXPORT_VERSION, exportBackup, importBackup, registerMessageCleaner, upgradeBackup, validate } from './export';
 import { resetCatalog } from './catalog';
 import { readBytes, storeBytes } from './files';
 import { t } from './messages';
@@ -86,43 +86,18 @@ describe('validate (backup files)', () => {
     ]);
   });
 
-  it('keeps the costs and notes of image answers and compaction nodes', () => {
-    const params = { op: 'generate', providerId: 'v', qualityTags: { text: 'best quality', at: 'start' } };
-    const [a, k] = validate(
-      file({
-        messages: [
-          msg({ id: 'a', role: 'assistant', image: { params, costUsd: 0.04, costEstimated: true, enhancedPrompt: 'A temple, dusk', suggestion: { prompt: 'x' } } }),
-          msg({ id: 'k', role: 'system', compaction: { summary: 'S', coversUntilId: 'a', count: 1, model: 'm', auto: true } })
-        ]
-      })
-    ).messages;
-    expect(a.image).toEqual({ params: expect.objectContaining({ qualityTags: { text: 'best quality', at: 'start' } }), costUsd: 0.04, costEstimated: true, enhancedPrompt: 'A temple, dusk' });
+  it('keeps the model and kind of a compaction node', () => {
+    const [k] = validate(file({ messages: [msg({ id: 'k', role: 'system', compaction: { summary: 'S', coversUntilId: 'a', count: 1, model: 'm', auto: true } })] })).messages;
     expect(k.compaction).toEqual({ summary: 'S', coversUntilId: 'a', count: 1, model: 'm', auto: true });
   });
 
-  it('cleans image requests: clamps variants and falls back to safe values', () => {
-    const [m] = validate(
-      file({ messages: [msg({ imageRequest: { op: 'generate', providerId: 'venice', variants: 9, format: 'gif', safeMode: undefined, scale: 3, seed: 'x', prompt: 4 } })] })
-    ).messages;
-    expect(m.imageRequest).toMatchObject({ op: 'generate', providerId: 'venice', model: '', prompt: '', variants: 4, format: 'webp', safeMode: true, scale: undefined, seed: undefined });
-    expect(validate(file({ messages: [msg({ imageRequest: { op: 'generate', providerId: 'v', variants: 0 } })] })).messages[0].imageRequest!.variants).toBe(1);
-    expect(validate(file({ messages: [msg({ imageRequest: { op: 'hack', providerId: 'v' } })] })).messages[0].imageRequest).toBeUndefined();
-    // Reference images: file ids with a known role, at most 16; strengths kept in their range
-    const refs = [{ fileId: 'a', role: 'content' }, { fileId: 'b', role: 'mask' }, { fileId: 3, role: 'style' }, ...Array.from({ length: 20 }, (_, i) => ({ fileId: `s${i}`, role: 'style' }))];
-    const withRefs = validate(file({ messages: [msg({ imageRequest: { op: 'generate', providerId: 'v', references: refs, strength: 4, styleStrength: 0 } })] })).messages[0].imageRequest!;
-    expect(withRefs.references).toHaveLength(16);
-    expect(withRefs.references![0]).toEqual({ fileId: 'a', role: 'content' });
-    expect(withRefs.references![1]).toEqual({ fileId: 's0', role: 'style' });
-    expect([withRefs.strength, withRefs.styleStrength]).toEqual([1, 0.1]);
-    // A model's own settings: the known ones of their type, compression in its range
-    const extra = (x: unknown) => validate(file({ messages: [msg({ imageRequest: { op: 'generate', providerId: 'v', extra: x } })] })).messages[0].imageRequest!.extra;
-    expect(extra({ steps: 30, guidance: 'x', quality: 'high', compression: 140, promptRewrite: false, script: 'x' })).toEqual({ steps: 30, quality: 'high', compression: 100, promptRewrite: false });
-    expect(extra({ steps: 'x' })).toBeUndefined();
-    // An edit by instructions from before (op edit) is a generation from its image
-    const edit = validate(file({ messages: [msg({ imageRequest: { op: 'edit', providerId: 'v', prompt: 'add a hat', sourceFileId: 'src-1' } })] })).messages[0].imageRequest!;
-    expect(edit).toMatchObject({ op: 'generate', prompt: 'add a hat', references: [{ fileId: 'src-1', role: 'content' }] });
-    expect(edit.sourceFileId).toBeUndefined();
-    expect(validate(file({ messages: [msg({ image: { params: { op: 'nope' } } })] })).messages[0].image).toBeUndefined();
+  it('keeps a feature\'s fields only through its registered cleaner, which cannot replace the core\'s', () => {
+    const raw = file({ messages: [msg({ note: { text: 'x' }, other: 'dropped' })] });
+    expect((validate(raw).messages[0] as any).note).toBeUndefined();
+    registerMessageCleaner((m) => ({ id: 'replaced', note: typeof (m.note as any)?.text === 'string' ? { text: (m.note as any).text } : undefined }) as object);
+    const [m] = validate(raw).messages as any[];
+    expect(m).toMatchObject({ id: 'm', note: { text: 'x' } });
+    expect(m.other).toBeUndefined();
   });
 
   it('keeps a conversation\'s working folder, cleaned', () => {

@@ -5,7 +5,7 @@ import { MediaGrid } from '../../../components/media/Thumb';
 import { conversations, currentConv, messages } from '../../../state/conversations';
 import { formatUsd } from '../../../lib/i18n';
 import { useEffect, useState } from 'preact/hooks';
-import type { ImageReference } from '../../../lib/db/schema';
+import type { ImageReference } from '../records';
 import { currentImageModel, estimateCost, imageModelFor, privacyLabelOf, toolParams, toolReferenceIds } from '../image/state';
 import { referenceMax, referenceRole, referencesUnpriced } from '../image/providers/common';
 import { RequestReferences } from './References';

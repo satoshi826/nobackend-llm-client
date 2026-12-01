@@ -5,7 +5,8 @@
 // from it. Videos are stored as files (lib/db/files.ts).
 import { computed, effect, signal } from '@preact/signals';
 import * as repo from '../../../lib/db/repo';
-import type { Conversation, MessageRecord, VideoParams } from '../../../lib/db/schema';
+import type { Conversation, MessageRecord } from '../../../lib/db/schema';
+import type { VideoParams } from '../records';
 import { readBytes, storeBytes } from '../../../lib/db/files';
 import { baseName } from '../../../lib/paths';
 import { providerConfigOf } from '../../../lib/keys/accounts';

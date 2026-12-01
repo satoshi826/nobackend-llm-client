@@ -11,7 +11,8 @@ import {
 } from '../../components/extensions';
 import { lazyComponent } from '../../components/lazy';
 import { registerMessageTransform } from '../../lib/chat/request';
-import { registerDownloadTransform } from '../../state/media';
+import { registerDownloadTransform, registerPromptSource } from '../../state/media';
+import { registerMessageCleaner } from '../../lib/db/export';
 import type { MessageRecord } from '../../lib/db/schema';
 import type { Part } from '../../lib/providers/types';
 import { MediaAbove, MediaChips, mediaMode } from './components/Composer';
@@ -19,6 +20,7 @@ import { ImageAnswer, ImageFooter, ReplyImages, UserMediaRequest, VideoAnswer, V
 import { ImageToolDetail, imageToolNote } from './components/ToolDetail';
 import { tagKeys } from './components/TagSuggestions';
 import { registerMediaActions } from './actions';
+import { cleanMediaFields } from './backup';
 import { imageNote } from './image/transform';
 import { withImageParameters } from './image/download';
 import { imageProviderList } from './image/providers/types';
@@ -60,6 +62,8 @@ registerConnectionFeature({ id: 'images', label: () => ti('settings.title'), ico
 registerConnectionFeature({ id: 'video', label: () => tv('mode.button'), icon: 'video', offeredBy: (id) => videoProviderList().some((p) => p.account === id) });
 registerMediaActions();
 registerDownloadTransform(withImageParameters);
+registerPromptSource((m) => m.image?.params.prompt || m.video?.params.prompt);
+registerMessageCleaner(cleanMediaFields);
 registerMessageTransform(imageNote);
 // What chat models see for a video answer: a short note instead of the video (for the model only: English, like the
 // tool descriptions)

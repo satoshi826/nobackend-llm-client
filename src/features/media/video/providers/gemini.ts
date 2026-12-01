@@ -3,7 +3,7 @@
 // wait on after a reload. The model and its prices are a table (the docs list no video models through the API).
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import { base64ToBlob, blobToBase64 } from '../../../../lib/base64';
-import type { VideoParams } from '../../../../lib/db/schema';
+import type { VideoParams } from '../../records';
 import { jsonPost, perSecondFor, sendVideoRequest, VideoApiError, type VideoModelInfo, type VideoProvider } from './types';
 import { t } from '../messages';
 

@@ -2,7 +2,7 @@
 // Animagine XL 4.0 (huggingface.co/cagliostrolab/animagine-xl-4.0), NoobAI-XL (huggingface.co/Laxhar/noobai-XL-1.1,
 // without its rating tags "safe" / "nsfw"), WAI-Illustrious for Illustrious models (civitai.com/models/827184), and
 // Pony Diffusion V6 XL (civitai.com/models/257749; it needs no negative prompt).
-import type { ImageParams } from '../../../lib/db/schema';
+import type { ImageParams } from '../records';
 import type { ImageModelInfo, TagFamily } from './providers/common';
 
 export interface TagPreset {

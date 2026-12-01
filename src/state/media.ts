@@ -2,7 +2,7 @@
 // tool, a chat model's own image output, or the user. Here: storing a reply's images, what the viewer shows, and
 // deleting files, which empties the slots of the answers that showed them.
 import { signal } from '@preact/signals';
-import type { Conversation } from '../lib/db/schema';
+import type { Conversation, MessageRecord } from '../lib/db/schema';
 import type { Part } from '../lib/providers/types';
 import { deleteFiles, getFile, readBytes, readThumb, storeBytes } from '../lib/db/files';
 import { catalogFile, type FileEntry } from '../lib/db/catalog';
@@ -107,10 +107,17 @@ export const loadMedia = (id: string, size: 'full' | 'thumb' = 'full'): Promise<
 /** Where an item is saved in the Files tab */
 export const savedPathOf = (id: string): string | undefined => catalogFile(id)?.path;
 
+/** The prompt a feature's answer was made from (an image or video answer's); undefined: none of that feature's */
+export type PromptSource = (m: MessageRecord) => string | undefined;
+const promptSources: PromptSource[] = [];
+export const registerPromptSource = (s: PromptSource) => {
+  if (!promptSources.includes(s)) promptSources.push(s);
+};
+
 /** The prompt an item was made from ('' when it was not made from one here) */
 export function promptOf(item: MediaItem): string {
   const m = messages.value.find((x) => x.id === item.messageId);
-  return m?.image?.params.prompt || m?.video?.params.prompt || '';
+  return (m && promptSources.map((s) => s(m)).find((p) => !!p)) || '';
 }
 
 /** The conversation an item was made in, while it exists */

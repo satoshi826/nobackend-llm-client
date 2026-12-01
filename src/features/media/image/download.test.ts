@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FileEntry } from '../../../lib/db/catalog';
-import { db, type ImageResult, type MessageRecord } from '../../../lib/db/schema';
+import { db, type MessageRecord } from '../../../lib/db/schema';
+import type { ImageResult } from '../records';
 import * as repo from '../../../lib/db/repo';
 import { withImageParameters } from './download';
 import { imageSettings } from './state';

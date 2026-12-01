@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mapDeepInfraImageModel, mapNanoImageModel, mapTogetherImageModel, nanogptImageProvider, sizeFor, sniffMime } from './providers/hosts';
 import { generationCost } from './providers/common';
-import type { ImageParams } from '../../../lib/db/schema';
+import type { ImageParams } from '../records';
 
 const params = (o: Partial<ImageParams> = {}): ImageParams => ({ op: 'generate', providerId: 'nanogpt', model: 'm', prompt: 'a cat', variants: 2, safeMode: false, format: 'png', ...o });
 

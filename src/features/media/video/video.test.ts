@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { VideoParams } from '../../../lib/db/schema';
+import type { VideoParams } from '../records';
 import type { Transport } from '../../../lib/providers/types';
 import { mapVeniceVideoModel, veniceVideoBody, veniceVideoProvider } from './providers/venice';
 import { mapOpenRouterVideoModel, openRouterVideoBody, openrouterVideoProvider, perSecondFromSkus } from './providers/openrouter';

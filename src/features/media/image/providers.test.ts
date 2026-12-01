@@ -8,7 +8,7 @@ import { buildGeminiImageBody, geminiImageProvider, mapGeminiImageModel } from '
 import { buildOpenAIImageBody, mapOpenAIImageModel, openAISize, openaiImageProvider } from './providers/openai';
 import { extrasFor, generationCost, hasOption, referencesUnpriced as unpriced, referenceTrouble, sizeOf } from './providers/common';
 import { fitSize } from './fit';
-import type { ImageParams } from '../../../lib/db/schema';
+import type { ImageParams } from '../records';
 import type { Transport } from '../../../lib/providers/types';
 import type { Connection } from '../connection';
 

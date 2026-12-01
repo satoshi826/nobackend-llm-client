@@ -4,7 +4,7 @@
 // none). GPT Image makes images from images too (POST /v1/images/edits, as JSON with the images as data: URLs).
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import { base64ToBlob, blobToDataUrl } from '../../../../lib/base64';
-import type { ImageParams } from '../../../../lib/db/schema';
+import type { ImageParams } from '../../records';
 import type { ImageProvider } from './types';
 import { ImageApiError, aspectAndTier, fetchModelList, jsonPost, sendImageRequest, sizeGrid, type ExtraParam, type ImageModelInfo } from './common';
 import { t } from '../messages';

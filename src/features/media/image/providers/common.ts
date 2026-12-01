@@ -1,6 +1,6 @@
 // What every image provider shares: the model description, errors, and the request helper.
 import type { AuthRef, ProviderError, Transport } from '../../../../lib/providers/types';
-import type { ImageExtras, ImageParams } from '../../../../lib/db/schema';
+import type { ImageExtras, ImageParams } from '../../records';
 import { classifyError, failureOf, isAbort } from '../../../../lib/providers/errors';
 import { formatNumber, TranslatedError } from '../../../../lib/i18n';
 import { t } from '../messages';

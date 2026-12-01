@@ -5,7 +5,7 @@
 import type { Connection } from '../../connection';
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import { base64ToBlob, blobToBase64 } from '../../../../lib/base64';
-import type { ImageParams } from '../../../../lib/db/schema';
+import type { ImageParams } from '../../records';
 import type { ImageProvider } from './types';
 import { ImageApiError, aspectAndTier, fetchModelList, jsonPost, perImage, sendImageRequest, sizeGrid, type ImageModelInfo } from './common';
 import { t } from '../messages';

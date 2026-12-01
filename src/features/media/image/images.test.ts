@@ -6,20 +6,23 @@ import { setDataKey, unseal } from '../../../lib/db/sealed';
 import { resetCatalog } from '../../../lib/db/catalog';
 import { convertImage, renameFields } from '../../../lib/db/convert';
 import { generateDataKey, sealBytes, sealJSON } from '../../../lib/crypto/data';
-import { db, type ImageParams, type MessageRecord } from '../../../lib/db/schema';
+import { db, type MessageRecord } from '../../../lib/db/schema';
+import type { ImageParams } from '../records';
 import * as repo from '../../../lib/db/repo';
 import { onFilesChange } from '../../../lib/db/changes';
 import { buildRequestMessages, registerMessageTransform } from '../../../lib/chat/request';
 import { imageNote } from './transform';
-
-registerMessageTransform(imageNote);
-import { upgradeBackup, validate } from '../../../lib/db/export';
+import { registerMessageCleaner, upgradeBackup, validate } from '../../../lib/db/export';
+import { cleanMediaFields } from '../backup';
 import { generationCost, ImageApiError } from './providers/common';
 import { imageStems, makeImageTool } from './tool';
 import { TranslatedError } from '../../../lib/i18n';
 import { savedPathOf, storeImages } from '../../../state/media';
 import type { Transport } from '../../../lib/providers/types';
 import { t as tp } from '../../../lib/providers/messages';
+
+registerMessageTransform(imageNote);
+registerMessageCleaner(cleanMediaFields);
 
 const widthModel = mapImageModel({ id: 'flux', model_spec: { name: 'Flux', privacy: 'private', traits: ['default'], constraints: { widthHeightDivisor: 16 }, pricing: { generation: { usd: 0.01 } } } })!;
 const aspectModel = mapImageModel({

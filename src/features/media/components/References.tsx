@@ -1,7 +1,7 @@
 // Image mode's reference images: the button that attaches them (where attaching is in a chat), their thumbnails above
 // the text with the role each is used in, why the model cannot use them, and the ones a request was made from
 import { useRef, useState } from 'preact/hooks';
-import type { ImageReference } from '../../../lib/db/schema';
+import type { ImageReference } from '../records';
 import { FilePicker } from '../../../components/FilePicker';
 import { MenuItem, Popover } from '../../../components/menu';
 import { MediaThumb } from '../../../components/media/Thumb';

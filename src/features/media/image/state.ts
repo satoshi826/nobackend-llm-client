@@ -3,7 +3,8 @@
 // Providers are reached only through the ImageProvider interface.
 import { computed, effect, signal } from '@preact/signals';
 import * as repo from '../../../lib/db/repo';
-import type { Conversation, ImageExtras, ImageParams, ImageReference, ImageResult, MessageError, MessageRecord } from '../../../lib/db/schema';
+import type { Conversation, MessageError, MessageRecord } from '../../../lib/db/schema';
+import type { ImageExtras, ImageParams, ImageReference, ImageResult } from '../records';
 import { readBytes, storeBytes } from '../../../lib/db/files';
 import { catalogFile, ensureCatalog } from '../../../lib/db/catalog';
 import { conversationFile, modelPathOf } from '../../files';

@@ -3,7 +3,7 @@ import { useEffect } from 'preact/hooks';
 import type { ComposerApi } from '../../../components/extensions';
 import { Button, Collapse, Disclosure, Icon, Segmented, Select, Slider, TextArea, TextField, cx } from '../../../components/ui';
 import { formatNumber, formatUsd } from '../../../lib/i18n';
-import type { ImageExtras, ImageParams } from '../../../lib/db/schema';
+import type { ImageExtras, ImageParams } from '../records';
 import { extraApplies, extraValue, hasOption, referenceMax, referencesUnpriced, sizeOf, type ExtraParam, type ImageModelInfo, type TagFamily } from '../image/providers/common';
 import { imageProviderOf } from '../image/providers/types';
 import { TAG_PRESETS, tagModelLabel } from '../image/presets';

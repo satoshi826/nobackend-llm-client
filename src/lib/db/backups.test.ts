@@ -8,8 +8,9 @@ import * as repo from './repo';
 import { listFiles, readBytes, readText } from './files';
 import { resetCatalog } from './catalog';
 import { listSkillFiles, readSkillFileData } from './skills';
-import { EXPORT_VERSION, importBackup } from './export';
+import { EXPORT_VERSION, importBackup, registerMessageCleaner } from './export';
 import { db } from './schema';
+import { cleanMediaFields } from '../../features/media/backup';
 
 const dir = new URL('./backups/', import.meta.url);
 /** File name by version */
@@ -18,6 +19,9 @@ const backups = new Map(readdirSync(dir).flatMap((f) => {
   return v ? [[Number(v), f] as const] : [];
 }));
 const versions = [...backups.keys()];
+
+// The image and video fields of messages come back through the media feature's cleaner
+registerMessageCleaner(cleanMediaFields);
 
 describe('backups of every released version', () => {
   beforeEach(async () => {

@@ -2,7 +2,7 @@
 // this interface. Each turns its API into the same steps: a price before sending, a job that is started and then
 // asked about until the video is ready (or, for a provider that answers in one request, the video right away).
 import type { Connection } from '../../connection';
-import type { VideoJob, VideoParams } from '../../../../lib/db/schema';
+import type { VideoJob, VideoParams } from '../../records';
 import type { AuthRef, ProviderError, Transport } from '../../../../lib/providers/types';
 import { classifyError, failureOf, isAbort } from '../../../../lib/providers/errors';
 import { t } from '../messages';

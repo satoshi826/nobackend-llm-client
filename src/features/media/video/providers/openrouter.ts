@@ -6,7 +6,7 @@
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import { detailOf } from '../../../../lib/providers/errors';
 import { blobToDataUrl } from '../../../../lib/base64';
-import type { VideoParams } from '../../../../lib/db/schema';
+import type { VideoParams } from '../../records';
 import { jsonPost, perSecondFor, sendVideoRequest, VideoApiError, type VideoModelInfo, type VideoProvider } from './types';
 import { t } from '../messages';
 

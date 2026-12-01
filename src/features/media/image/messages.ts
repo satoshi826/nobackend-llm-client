@@ -1,6 +1,6 @@
 // Image feature messages (Japanese is the reference; see docs/writing.md)
 import { defineMessages, formatNumber } from '../../../lib/i18n';
-import type { ImageExtras } from '../../../lib/db/schema';
+import type { ImageExtras } from '../records';
 
 export const t = defineMessages(
   {

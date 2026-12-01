@@ -9,7 +9,7 @@ import { EMPTY_KEY_STATUS } from '../../../lib/keys/accounts';
 import { currentConv, updateConversation } from '../../../state/conversations';
 import { composerText, toast } from '../../../state/ui';
 import { storeBytes } from '../../../lib/db/files';
-import type { ImageParams } from '../../../lib/db/schema';
+import type { ImageParams } from '../records';
 import * as repo from '../../../lib/db/repo';
 import { mapImageModel } from './providers/venice';
 import lists from './fixtures/model-lists.json';

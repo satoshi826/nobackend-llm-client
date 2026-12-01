@@ -1,7 +1,7 @@
 // Image providers: one adapter per service (Venice, OpenRouter, Gemini, OpenAI, NanoGPT, DeepInfra, Together).
 // The image state calls providers only through this interface.
 import type { Connection } from '../../connection';
-import type { ImageParams, ImageReference } from '../../../../lib/db/schema';
+import type { ImageParams, ImageReference } from '../../records';
 import type { AuthRef, Transport } from '../../../../lib/providers/types';
 import type { ImageModelInfo } from './common';
 import type { ReferenceLimit } from '../fit';

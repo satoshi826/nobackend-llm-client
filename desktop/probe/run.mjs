@@ -1,18 +1,20 @@
 // Runs a debug build of the shell with the probe (probe.js) for one scenario and prints what came back: the pages'
 // reports, the shell's navigation decisions, and every request or UDP packet that reached a collector on 127.0.0.1
 // (nothing from the sandbox should), with the Origin each one came with. Usage:
-// node desktop/probe/run.mjs <chat|persist|storage:write|storage:read|security[:<tests>]|endpoints|sandbox-off|window:set|window:read|local|fetch|fetch-guards> [binary]
+// node desktop/probe/run.mjs <chat|persist|storage:write|storage:read|security[:<tests>]|endpoints|sandbox-off|window:set|window:read|local|fetch|fetch-guards|files|files:case> [binary]
 // sandbox-off runs with NBL_PROBE_NO_WEBRTC_SWITCH=1 (as if macOS had dropped the switch); NBL_PROBE_WEBKIT=<major> poses as
 // another WebKit version
-// The mock provider (npm run mock) must be running for chat and persist; for local, Ollama or ollama-standin.mjs too.
+// The mock provider (npm run mock) must be running for chat, persist and files; for local, Ollama or ollama-standin.mjs too.
 // fetch and fetch-guards serve a site over https on 127.0.0.1 (site()), which the debug shell's relay reaches as
 // site.probe and other.probe (NBL_PROBE_RELAY, relay.rs); openssl makes its certificates.
+// The Files folder is a temporary one (NBL_FILES), never ~/Documents; files:case wants it on a case-sensitive disk.
+// What the files scenario moved to the Trash is taken out of it again after the run.
 import http from 'node:http';
 import https from 'node:https';
 import dgram from 'node:dgram';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -66,6 +68,8 @@ async function site() {
 }
 const fetchSite = scenario.startsWith('fetch') ? await site() : null;
 
+const files = process.env.NBL_FILES ?? join(tmpdir(), 'nbl-probe-files');
+mkdirSync(files, { recursive: true });
 const started = Date.now();
 const app = spawn(binary, [], {
   env: {
@@ -74,6 +78,7 @@ const app = spawn(binary, [], {
     NBL_SCENARIO: fetchSite ? `${scenario}:${fetchSite.port}` : scenario,
     NBL_COLLECTOR: `http://127.0.0.1:${port}`,
     NBL_DOWNLOADS: process.env.NBL_DOWNLOADS ?? tmpdir(),
+    NBL_FILES: files,
     ...(fetchSite ? { NBL_PROBE_RELAY: fetchSite.ca } : {})
   }
 });
@@ -90,6 +95,11 @@ clearTimeout(timeout);
 collector.close();
 udp.close();
 fetchSite?.server.close();
+
+for (const l of lines) {
+  const went = / \[files\] trashed .* -> (.+)$/.exec(l)?.[1];
+  if (went?.startsWith(join(homedir(), '.Trash') + '/')) rmSync(went, { force: true });
+}
 
 const keep = (l) => !l.includes('[serve]') || process.env.SERVE;
 console.log(lines.filter(keep).join('\n'));

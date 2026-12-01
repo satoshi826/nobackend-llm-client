@@ -359,6 +359,8 @@ fn trash(root: &Path, paths: &[String]) -> Answer<Vec<String>> {
       println!("[files] trash {path}: {_e}");
       StatusCode::INTERNAL_SERVER_ERROR
     })?;
+    #[cfg(debug_assertions)]
+    println!("[files] trashed {path} -> {}", to.display());
     went.push(to.to_string_lossy().into_owned());
     drop_empty_folders(root, &p.dir);
   }
@@ -513,7 +515,7 @@ fn shown(root: &Path) -> String {
   }
 }
 
-fn query(req: &Request<Vec<u8>>, name: &str) -> Option<String> {
+pub(crate) fn query(req: &Request<Vec<u8>>, name: &str) -> Option<String> {
   let url = Url::parse(&format!("x:/?{}", req.uri().query()?)).ok()?;
   url.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned())
 }

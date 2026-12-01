@@ -67,11 +67,45 @@ pub fn endpoints() -> Vec<Endpoint> {
       },
     },
   ];
+  // Another program in the Files folder (NBL_FILES): a file written, read, a link made, as the app does not
+  all.extend([
+    Endpoint {
+      page: Page::App,
+      method: "GET",
+      path: "/__probe/disk",
+      handle: |req, _| text(fs::read_to_string(outside_path(req)).unwrap_or_else(|_| "(none)".into())),
+    },
+    Endpoint {
+      page: Page::App,
+      method: "POST",
+      path: "/__probe/disk",
+      handle: |req, _| {
+        let p = outside_path(req);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, req.body()).unwrap();
+        text("ok")
+      },
+    },
+    Endpoint {
+      page: Page::App,
+      method: "POST",
+      path: "/__probe/symlink",
+      handle: |req, _| {
+        let _ = std::os::unix::fs::symlink(crate::files::query(req, "to").unwrap(), outside_path(req));
+        text("ok")
+      },
+    },
+  ]);
   for page in Page::ALL {
     all.push(Endpoint { page, method: "GET", path: "/__probe/ping", handle: |req, _| text(format!("pong {}", req.uri().host().unwrap_or(""))) });
     all.push(Endpoint { page, method: "POST", path: "/__probe/ping", handle: |req, _| text(format!("pong {}", req.uri().host().unwrap_or(""))) });
   }
   all
+}
+
+/// A path in the Files folder, as another program names it
+fn outside_path(req: &tauri::http::Request<Vec<u8>>) -> std::path::PathBuf {
+  std::path::Path::new(&std::env::var_os("NBL_FILES").unwrap()).join(crate::files::query(req, "path").unwrap())
 }
 
 /// Pages for the probe: some whose only policy is a header (to tell header from <meta> enforcement apart), and a blank

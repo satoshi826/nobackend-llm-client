@@ -247,6 +247,111 @@
     exit();
   }
 
+  /**
+   * files (run.mjs gives a temporary Files folder): a model's write lands on disk and reads back; another program's edit
+   * (/__probe/disk) comes in, and the model's next write over it is refused until it has read the file again; a path
+   * out of the folder, a link out of it and a new name that folds to one there are refused; delete goes to the Trash
+   */
+  async function files() {
+    const q = (o) => new URLSearchParams(o).toString();
+    const call = (endpoint, o, init = {}) => fetch(`/__files/${endpoint}?${q(o)}`, { ...init, headers: { ...NATIVE, ...init.headers } });
+    const onDisk = async (path) => (await fetch(`/__probe/disk?${q({ path })}`, { headers: NATIVE })).text();
+    const outside = (path, text) => fetch(`/__probe/disk?${q({ path })}`, { method: 'POST', headers: NATIVE, body: text });
+    // The mock's answer to a #call: "結果: " and the start of the tool's result
+    const said = async (text) => {
+      const before = document.querySelectorAll('[data-message-id]').length;
+      await sendMessage(text);
+      await until('the answer', () => document.querySelectorAll('[data-message-id]').length >= before + 2 && lastMessage().includes('結果:'), 30000);
+      await settled();
+      return lastMessage();
+    };
+    const expect = (ok, what) => {
+      if (!ok) throw new Error(what);
+    };
+    const dir = `probe-${String(Date.now()).slice(-5)}`;
+    await step('ready to chat', async () => {
+      const first = await until('the first run or the composer', () => button(/Venice\.ai/) || composer(), 30000);
+      if (first !== composer()) {
+        first.click();
+        (await until('Later', () => button(/^(Later|あとで)$/), 30000)).click();
+      }
+      button(/^(New chat|新しいチャット)/)?.click();
+    });
+    await step("a model's write lands on disk", async () => {
+      const answer = await said(`#call write_file {"path":"/user/${dir}/notes.md","content":"written by the model\\n"}`);
+      const text = await onDisk(`${dir}/notes.md`);
+      expect(text === 'written by the model\n', `on disk: ${JSON.stringify(text)}; ${answer}`);
+      return answer.slice(0, 120);
+    });
+    await step('and reads back', async () => {
+      const answer = await said('#call read_file {"path":"notes.md"}');
+      expect(answer.includes('written by the model'), answer);
+    });
+    await step("another program edits it: the model's next write is refused", async () => {
+      await outside(`${dir}/notes.md`, 'edited outside\n');
+      // The shell tells the change, the app takes it in
+      await wait(1500);
+      const answer = await said('#call write_file {"path":"notes.md","content":"model again\\n"}');
+      expect(/changed outside the app\. Read it again/.test(answer), answer);
+      expect((await onDisk(`${dir}/notes.md`)) === 'edited outside\n', 'written over');
+      return answer.slice(0, 160);
+    });
+    await step('the model reads it, marked as from outside, then writes', async () => {
+      const read = await said('#call read_file {"path":"notes.md"}');
+      expect(read.includes('edited outside') && read.includes('comes from outside the conversation'), read);
+      await said('#call write_file {"path":"notes.md","content":"model again\\n"}');
+      expect((await onDisk(`${dir}/notes.md`)) === 'model again\n', 'not written');
+    });
+    await step('a path or a link out of the folder is refused', async () => {
+      const up = await call('read', { path: '../../../../etc/hosts' });
+      const absolute = await call('write', { path: '/tmp/nbl-probe.txt' }, { method: 'PUT', headers: { 'If-None-Match': '*' }, body: 'x' });
+      await fetch(`/__probe/symlink?${q({ path: `${dir}/out`, to: '/etc' })}`, { method: 'POST', headers: NATIVE });
+      const link = await call('read', { path: `${dir}/out/hosts` });
+      const listed = (await (await call('list', {})).json()).files.filter((f) => f.path.startsWith(`${dir}/`)).map((f) => f.path);
+      expect(up.status === 400 && absolute.status === 400 && link.status === 403 && !listed.some((p) => p.includes('/out')), JSON.stringify({ up: up.status, absolute: absolute.status, link: link.status, listed }));
+      return `../ ${up.status}, absolute ${absolute.status}, link ${link.status}; listed ${listed.join(', ')}`;
+    });
+    await step('a name that folds to one on disk is that file; a new one beside it is refused', async () => {
+      await outside(`${dir}/Case.md`, 'case');
+      const read = await call('read', { path: `${dir}/CASE.MD` });
+      const beside = await call('write', { path: `${dir}/case.md` }, { method: 'PUT', headers: { 'If-None-Match': '*' }, body: 'other' });
+      const text = await read.text();
+      expect(text === 'case' && beside.status === 412 && (await onDisk(`${dir}/Case.md`)) === 'case', `${text} ${beside.status}`);
+      return `read ${JSON.stringify(text)}, new beside it ${beside.status}`;
+    });
+    await step('delete_file (asked first) moves it to the Trash', async () => {
+      await sendMessage('#call delete_file {"path":"notes.md"}');
+      (await until('the approval', () => button(/^(Run|実行)$/), 30000)).click();
+      await settled();
+      expect((await onDisk(`${dir}/notes.md`)) === '(none)', 'still in the folder');
+      return lastMessage().slice(0, 80);
+    });
+    exit();
+  }
+
+  /** files:case, on a case-sensitive disk: of two names that fold to one, the app lists and uses the first in byte order */
+  async function filesCase() {
+    const q = (o) => new URLSearchParams(o).toString();
+    const call = (endpoint, o, init = {}) => fetch(`/__files/${endpoint}?${q(o)}`, { ...init, headers: { ...NATIVE, ...init.headers } });
+    const outside = (path, text) => fetch(`/__probe/disk?${q({ path })}`, { method: 'POST', headers: NATIVE, body: text });
+    const onDisk = async (path) => (await fetch(`/__probe/disk?${q({ path })}`, { headers: NATIVE })).text();
+    const dir = `case-${String(Date.now()).slice(-5)}`;
+    await step('two names that fold to one: one is listed and used', async () => {
+      await outside(`${dir}/a.md`, 'lower');
+      await outside(`${dir}/A.md`, 'upper');
+      if ((await onDisk(`${dir}/a.md`)) !== 'lower') throw new Error('this disk is not case-sensitive');
+      const listed = (await (await call('list', {})).json()).files.filter((f) => f.path.startsWith(`${dir}/`));
+      const read = await call('read', { path: `${dir}/a.md` });
+      const text = await read.text();
+      const beside = await call('write', { path: `${dir}/a.md` }, { method: 'PUT', headers: { 'If-None-Match': '*' }, body: 'new' });
+      const over = await call('write', { path: `${dir}/a.md` }, { method: 'PUT', headers: { 'If-Match': read.headers.get('ETag') }, body: 'written' });
+      const result = { listed: listed.map((f) => f.path), read: text, beside: beside.status, over: over.status, upper: await onDisk(`${dir}/A.md`), lower: await onDisk(`${dir}/a.md`) };
+      if (JSON.stringify(result) !== JSON.stringify({ listed: [`${dir}/A.md`], read: 'upper', beside: 412, over: 200, upper: 'written', lower: 'lower' })) throw new Error(JSON.stringify(result));
+      return JSON.stringify(result);
+    });
+    exit();
+  }
+
   async function persist() {
     await step('after a restart: the conversation is still there (IndexedDB of the app)', () => until('the old conversation', () => document.body.textContent.includes('Hello from tauri'), 15000));
     await step('after a restart: sending works (key kept in the vault)', async () => {
@@ -544,7 +649,7 @@
       if (params.has('t')) return sandboxTest();
       return;
     }
-    if (role === 'vault' && SCENARIO === 'chat' && params.get('view') === 'keys') {
+    if (role === 'vault' && (SCENARIO === 'chat' || SCENARIO === 'files') && params.get('view') === 'keys') {
       // The vault frame where the key is typed (not the hidden transport frames)
       const input = await until('a key field', () => [...document.querySelectorAll('input')].find((i) => visible(i) && i.type !== 'checkbox'), 30000).catch(() => null);
       if (!input) return;
@@ -558,6 +663,7 @@
     if (isTop && SCENARIO === 'chat') return chat();
     if (isTop && SCENARIO === 'persist') return persist();
     if (isTop && SCENARIO === 'local') return local();
+    if (isTop && SCENARIO === 'files') return ONLY === 'case' ? filesCase() : files();
     if (isTop && SCENARIO === 'security' && !params.has('framed')) return security();
     if (!isTop && params.has('framed')) return send({ kind: 'frame-ancestors', appFramedInApp: 'LOADED (frame-ancestors not applied)' });
     if (!isTop && location.pathname.startsWith('/__')) {

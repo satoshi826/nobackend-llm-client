@@ -29,6 +29,8 @@ export interface Settings {
   lastBackupAt: number | null;
   /** When the app last asked the browser to keep its data (state/keep-data.ts) */
   keepDataAskedAt: number | null;
+  /** The offer to install the app was taken or closed: it is not shown again (Settings → Privacy still offers it) */
+  installOffered: boolean;
   /**
    * Connections turned on. A provider is a connection while its key is stored (state/models.ts connections); one that
    * needs no key is a connection while it is here. A connection with a key that is not here is turned off
@@ -85,6 +87,7 @@ export const DEFAULT_SETTINGS: Settings = {
   maxToolSteps: 25,
   lastBackupAt: null,
   keepDataAskedAt: null,
+  installOffered: false,
   enabledProviders: [],
   resendReasoning: true,
   autoCompact: false,

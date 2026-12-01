@@ -1,4 +1,5 @@
-// Flows of the data kept in the browser: the passphrase lock, backups, and asking the browser to keep it
+// Flows of the data kept in the browser: the passphrase lock, backups, asking the browser to keep it, and the offer
+// to install the app
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
@@ -130,5 +131,64 @@ export const keep: Flow = {
     await page.getByRole('button', { name: 'Request persistent storage' }).click();
     await page.getByRole('alert').filter({ hasText: "The browser didn't allow persistent storage" }).waitFor();
     if ((await keepAsked(page)) !== 1) throw new Error('The button in Settings did not ask the browser');
+  }
+};
+
+/** The browser offers to install the app (as Chrome does once it finds the app installable); its prompt is counted */
+const offerInstall = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { installPrompted: number };
+    w.installPrompted = 0;
+    const e = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), { prompt: async () => void w.installPrompted++ });
+    dispatchEvent(e);
+  });
+const installPrompted = (page: Page) => page.evaluate(() => (window as unknown as { installPrompted: number }).installPrompted);
+const installNote = (page: Page) => page.getByRole('region', { name: 'Install the app to keep your data' });
+
+export const install: Flow = {
+  name: 'install',
+  label: 'the offer to install the app shows once the first conversation is saved → closed, it does not come back → Settings still installs; installed from the offer, the browser is asked again to keep the data',
+  async run({ page, url, newContext, a11y, focus, shot }) {
+    await page.context().addInitScript(browserSaysNo);
+    await page.goto(url);
+    await offerInstall(page);
+    await addVenice(page);
+    if (await installNote(page).count()) throw new Error('The offer to install shows before anything is saved');
+    await ask(page, 'Something worth keeping');
+    await installNote(page).waitFor();
+    await a11y('install offer');
+    await focus('install offer');
+    await shot('install offer');
+    await installNote(page).getByRole('button', { name: 'Close' }).click();
+    await installNote(page).waitFor({ state: 'detached' });
+    await until('the closed offer to be saved', () => stored(page, '"installOffered":true'));
+    await page.reload();
+    await offerInstall(page);
+    await answer(page, 'Something worth keeping').waitFor();
+    await ask(page, 'More to keep');
+    if (await installNote(page).count()) throw new Error('The offer to install came back after it was closed');
+    await openSettings(page, 'Privacy and data');
+    await page.getByRole('button', { name: 'Install the app' }).click();
+    await until('the browser to show its install dialog', async () => (await installPrompted(page)) === 1);
+    await page.getByRole('button', { name: 'Install the app' }).waitFor({ state: 'detached' });
+
+    // Installed from the offer: not offered again, and the browser, which counts installed apps, is asked at once
+    const other = await (await newContext()).newPage();
+    await other.context().addInitScript(browserSaysNo);
+    await other.goto(url);
+    await offerInstall(other);
+    await addVenice(other);
+    await ask(other, 'Something worth keeping');
+    await installNote(other).getByRole('button', { name: 'Install', exact: true }).click();
+    await until('the browser to show its install dialog', async () => (await installPrompted(other)) === 1);
+    await installNote(other).waitFor({ state: 'detached' });
+    await until('the offer taken to be saved', () => stored(other, '"installOffered":true'));
+    await other.evaluate(() => dispatchEvent(new Event('appinstalled')));
+    await until('the browser to be asked again to keep the data', async () => (await keepAsked(other)) === 2);
+    await other.reload();
+    await offerInstall(other);
+    await answer(other, 'Something worth keeping').waitFor();
+    if (await installNote(other).count()) throw new Error('The offer to install came back after the app was installed');
+    await other.close();
   }
 };

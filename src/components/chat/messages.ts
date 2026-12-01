@@ -101,7 +101,17 @@ export const t = defineMessages(
     'onb.lockedText': '保存済みの API キーはパスフレーズで暗号化されています。解錠すると、すべてのキーが使えるようになります。',
     /** {link} is replaced by the 'onb.settingsLink' button */
     'onb.otherProvider': '別の接続先を使う場合は、上のモデル名から選び直すか、{link}で追加してください。',
-    'onb.settingsLink': '設定の「接続とキー」'
+    'onb.settingsLink': '設定の「接続とキー」',
+
+    // The offer to install the app (InstallNote)
+    'install.title': 'インストールしてデータを残す',
+    'install.why': 'ブラウザは、インストールされていないサイトのデータ（会話・ファイル・API キー）を、容量が足りないときなどに消すことがあります。',
+    'install.button': 'インストール',
+    'install.later': '設定の「プライバシーとデータ」からもインストールできます。',
+    'install.iosTitle': 'ホーム画面に追加してデータを残す',
+    'install.iosWhy': 'iPhone・iPad の Safari は、ホーム画面に追加されていないサイトのデータ（会話・ファイル・API キー）を、7 日間開かないと消します。',
+    /** {share} is replaced by the Share icon */
+    'install.iosHow': '共有ボタン {share} から「ホーム画面に追加」を選んでください。ホーム画面のアプリは Safari とは別にデータを持つため、今あるデータはバックアップで移してください。'
   },
   {
     en: {
@@ -198,7 +208,14 @@ export const t = defineMessages(
       'onb.lockedHeading': 'Your keys are locked',
       'onb.lockedText': 'Your saved API keys are encrypted with your passphrase. Unlock to use all of them.',
       'onb.otherProvider': 'To use another provider, choose it from the model name above, or add it in {link}.',
-      'onb.settingsLink': 'Settings → Connections and keys'
+      'onb.settingsLink': 'Settings → Connections and keys',
+      'install.title': 'Install the app to keep your data',
+      'install.why': "Browsers may delete the data of sites that aren't installed (conversations, files, API keys), for example when space runs low.",
+      'install.button': 'Install',
+      'install.later': 'You can also install it from Settings → Privacy and data.',
+      'install.iosTitle': 'Add the app to your Home Screen to keep your data',
+      'install.iosWhy': "Safari on iPhone and iPad deletes the data of sites that aren't on your Home Screen (conversations, files, API keys) when they aren't opened for 7 days.",
+      'install.iosHow': 'Tap Share {share} and choose “Add to Home Screen”. The Home Screen app keeps its data apart from Safari, so bring what you have over with a backup.'
     },
     zh: {
       'composer.placeholder': '输入消息',
@@ -292,7 +309,14 @@ export const t = defineMessages(
       'onb.lockedHeading': '密钥已锁定',
       'onb.lockedText': '已保存的 API 密钥已用口令加密。解锁后即可使用所有密钥。',
       'onb.otherProvider': '如需使用其他服务商，请从上方的模型名称重新选择，或在{link}中添加。',
-      'onb.settingsLink': '设置的“连接与密钥”'
+      'onb.settingsLink': '设置的“连接与密钥”',
+      'install.title': '安装应用以保留数据',
+      'install.why': '浏览器可能会删除未安装网站的数据（对话、文件、API 密钥），例如在存储空间不足时。',
+      'install.button': '安装',
+      'install.later': '也可以在设置的“隐私与数据”中安装。',
+      'install.iosTitle': '添加到主屏幕以保留数据',
+      'install.iosWhy': 'iPhone 和 iPad 上的 Safari 会删除未添加到主屏幕、且 7 天未打开的网站数据（对话、文件、API 密钥）。',
+      'install.iosHow': '点按分享按钮 {share}，选择“添加到主屏幕”。主屏幕上的应用与 Safari 的数据是分开的，现有数据请用备份转移。'
     }
   }
 );

@@ -1,7 +1,7 @@
 // The flows npm run e2e runs (../run.ts), each in a fresh browser context on the production build with mock providers.
 // They find things the way a user does: by role and visible (English) label.
 import { branches, chat, errors, models, sidebar, temporary, thinking, usage } from './chat.ts';
-import { backup, keep, lock } from './data.ts';
+import { backup, install, keep, lock } from './data.ts';
 import { fetchFail, fetchLeak, fetchPage } from './fetch.ts';
 import { binaryFiles, files, missingFiles, pdf, siteFiles, vision } from './files.ts';
 import type { Flow } from './helpers.ts';
@@ -13,4 +13,4 @@ import { aboutApp, deferredTools, listModels, stepLimit } from './tools.ts';
 
 export type { Flow } from './helpers.ts';
 
-export const FLOWS: Flow[] = [chat, lock, backup, keep, files, missingFiles, images, settings, keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillWrite, approvalPlan, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels, thinking];
+export const FLOWS: Flow[] = [chat, lock, backup, keep, install, files, missingFiles, images, settings, keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillWrite, approvalPlan, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels, thinking];

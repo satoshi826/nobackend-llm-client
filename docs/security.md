@@ -231,7 +231,7 @@ Only one tab uses the data at a time (Web Locks, `src/state/tab.ts`). Another ta
 - **Hosts that cannot send headers** (GitHub Pages and the like): the `<meta>` CSP cannot carry `frame-ancestors`, so other sites can frame the pages (the vault and fetch page still accept messages only from the app), and `nosniff`, `Referrer-Policy` and COOP are lost. The PDF worker runs without its CSP (a `<meta>` CSP does not reach workers). Project sites under one `*.github.io` share one origin, so your other project sites can read what the app stores.
 - **The sandbox.** DNS prefetch hints are asked off, which browsers do not guarantee; peer connections (WebRTC) are blocked only in browsers that enforce the CSP's `webrtc` directive (not Chrome). The sandbox removes them from its own window, but a frame created inside it has its own.
 - **The relay** checks the `Origin` header, which any script outside a browser can fake, so others can use it within its rate limit, which Cloudflare applies loosely.
-- **Browser storage can be cleared.** Browsers may delete site data when space is low, and Safari deletes data of sites not opened for 7 days. The app asks the browser to keep its data (persistent storage) once there is something to keep; Settings → Privacy and data shows whether it does and asks again. Keep backups.
+- **Browser storage can be cleared.** Browsers may delete site data when space is low, and Safari deletes data of sites not opened for 7 days. The app asks the browser to keep its data (persistent storage) once there is something to keep; Settings → Privacy and data shows whether it does and asks again. Installing the app (on iPhone and iPad, adding it to the Home Screen) makes browsers keep it; the app offers this once, after the first conversation is saved. Keep backups.
 - **The experimental page API** (`VITE_EXPERIMENTAL_PAGE_API=1`): a page you show (possibly one a model wrote) can read and write its site's files, call the model (which costs money), and, with a relay, fetch https addresses, sending its site's files to any site you chose not to be asked about again. Never serve such a build to others.
 - **No outside audit.** This design has not been reviewed by an independent security auditor.
 
@@ -246,7 +246,7 @@ Only one tab uses the data at a time (Web Locks, `src/state/tab.ts`). Another ta
 - **Read what you approve**: the address in the fetch page, the code or skill script before you run it, the files a script wrote before you save them, the skill draft before you save it.
 - Allow a site without asking only if you trust it with anything the model might put in an address.
 - Import skills only from people you trust, and backups only if you made them or trust whoever did.
-- Check in Settings → Privacy and data that the browser keeps the data (**persistent storage**).
+- **Install the app** (on iPhone and iPad, add it to the Home Screen), and check in Settings → Privacy and data that the browser keeps the data (**persistent storage**).
 - Prefer a deployment that uses the strict setup, run by someone you trust, or by yourself.
 
 **For people who deploy it**

@@ -5,7 +5,7 @@ import { vaultState } from '../../state/keys';
 import { enabledProviders, hostOfProvider } from '../../state/models';
 import { saveSettings, settings } from '../../state/settings';
 import { showToast } from '../../state/ui';
-import { dataKept, requestKeepData } from '../../state/keep-data';
+import { dataKept, installApp, installPrompt, requestKeepData } from '../../state/keep-data';
 import { getPreset } from '../../lib/providers/registry';
 import { accountById } from '../../lib/keys/accounts';
 import { FETCH_ROUTES } from '../../lib/fetcher/config';
@@ -99,20 +99,31 @@ export function PrivacyTab() {
             label={t('privacy.usage', { used: formatBytes(usage.used), quota: formatBytes(usage.quota) })}
             hint={kept ? t('privacy.persisted') : t('privacy.notPersisted')}
             below={
-              (!kept || safariClearsData) && (
+              (!kept || installPrompt.value || safariClearsData) && (
                 <div class="space-y-2.5">
-                  {!kept && (
-                    <Button
-                      variant="outline"
-                      class="text-xs"
-                      onClick={async () => {
-                        const ok = await requestKeepData();
-                        showToast(ok ? t('privacy.persistGranted') : t('privacy.persistDenied'), ok ? 'info' : 'error');
-                      }}
-                    >
-                      <Icon name="shield" class="size-3.5" />
-                      {t('privacy.requestPersist')}
-                    </Button>
+                  {(!kept || installPrompt.value) && (
+                    <div class="flex flex-wrap gap-2">
+                      {!kept && (
+                        <Button
+                          variant="outline"
+                          class="text-xs"
+                          onClick={async () => {
+                            const ok = await requestKeepData();
+                            showToast(ok ? t('privacy.persistGranted') : t('privacy.persistDenied'), ok ? 'info' : 'error');
+                          }}
+                        >
+                          <Icon name="shield" class="size-3.5" />
+                          {t('privacy.requestPersist')}
+                        </Button>
+                      )}
+                      {/* The browser offers to install the app (Chrome, Edge); installed, the browser keeps the data */}
+                      {installPrompt.value && (
+                        <Button variant="outline" class="text-xs" onClick={() => void installApp()}>
+                          <Icon name="install" class="size-3.5" />
+                          {t('privacy.install')}
+                        </Button>
+                      )}
+                    </div>
                   )}
                   {safariClearsData && <p class="text-xs text-warn">{t('privacy.iosHomeScreen')}</p>}
                 </div>

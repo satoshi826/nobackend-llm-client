@@ -6,6 +6,7 @@ import { installSmoothScroll } from './components/smooth-scroll';
 import { installTooltips } from './components/tooltip';
 import { init } from './state/app';
 import { watchForUpdates } from './state/version';
+import { watchInstall } from './state/keep-data';
 import { watchPageErrors } from './lib/error-log';
 import { perfMode, startPerfCounting } from './perf/counter';
 import { setDatabaseName } from './lib/db/schema';
@@ -19,6 +20,8 @@ if (perfMode) {
   startPerfCounting();
 }
 
+// The browser's offer to install the app comes early: the app keeps it for its own Install button
+watchInstall();
 // Uncaught errors are kept in memory for the diagnostics text (Settings → 情報)
 watchPageErrors(window);
 render(<App />, document.getElementById('app')!);

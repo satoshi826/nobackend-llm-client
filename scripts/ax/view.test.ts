@@ -4,6 +4,7 @@
 import 'fake-indexeddb/auto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import '../../src/features';
+import { setFileToolsVariant } from '../../src/features/files';
 import { estimateTokens } from '../../src/lib/chat/context';
 import type { Conversation, MessageRecord } from '../../src/lib/db/schema';
 import { toDefinition } from '../../src/lib/tools/types';
@@ -87,6 +88,8 @@ function sessionView(requests: SessionRequest[]): string {
 }
 
 const views = new Map<string, SceneView>();
+/** The same scenes with the shell (bash) in place of list_files, search_files, move_file and delete_file */
+const shellViews = new Map<string, SceneView>();
 let session = '';
 
 beforeAll(async () => {
@@ -95,6 +98,12 @@ beforeAll(async () => {
   vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
   for (const s of SCENES) views.set(s.name, await sceneView(s));
   session = sessionView(await runEditingSession());
+  setFileToolsVariant('bash');
+  try {
+    for (const s of SCENES) shellViews.set(s.name, await sceneView(s));
+  } finally {
+    setFileToolsVariant('tools');
+  }
 });
 
 afterAll(() => {
@@ -106,6 +115,23 @@ describe('what a chat model is sent', () => {
   for (const { name } of SCENES) it(`in the scene ${name}, as scripts/ax/view/${name}.md has it`, () => expect(views.get(name)!.markdown).toMatchFileSnapshot(`${VIEW}${name}.md`, UPDATE));
 
   it('in a long editing session, as scripts/ax/view/session.md has it', () => expect(session).toMatchFileSnapshot(`${VIEW}session.md`, UPDATE));
+
+  for (const { name } of SCENES)
+    it(`in the scene ${name} with the shell, as scripts/ax/view/bash/${name}.md has it`, () => expect(shellViews.get(name)!.markdown).toMatchFileSnapshot(`${VIEW}bash/${name}.md`, UPDATE));
+
+  it('with the shell, in sum, as scripts/ax/view/bash/index.md has it', async () => {
+    const rows = [...shellViews.values()].map((s) => {
+      const today = views.get(s.name)!.tokens;
+      const all = (t: SceneView['tokens']) => t.tools + t.system + t.messages;
+      return `| [${s.name}](${s.name}.md) | ${s.tokens.tools} | ${s.tokens.tools - today.tools} | ${all(s.tokens)} | ${all(s.tokens) - all(today)} |`;
+    });
+    const index = [
+      '# What a chat model is sent with the shell',
+      'The scenes of [../index.md](../index.md) with `bash` in place of list_files, search_files, move_file and delete_file (`VITE_EXPERIMENTAL_SHELL=bash`; `ax:call --variant bash`), against today\u2019s tools. Written by `scripts/ax/view.test.ts`; tokens estimated as there.',
+      `| Scene | Tools | Against today | Total | Against today |\n| --- | --- | --- | --- | --- |\n${rows.join('\n')}`
+    ].join('\n\n');
+    await expect(`${index}\n`).toMatchFileSnapshot(`${VIEW}bash/index.md`, UPDATE);
+  });
 
   it('in sum, as scripts/ax/view/index.md has it', async () => {
     const rows = [...views.values()].map((s) => `| [${s.name}](${s.name}.md) | ${s.tokens.tools} | ${s.tokens.system} | ${s.tokens.messages} | ${s.tokens.tools + s.tokens.system + s.tokens.messages} |`);

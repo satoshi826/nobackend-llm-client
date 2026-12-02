@@ -29,6 +29,9 @@ const session: Session = loadSession(name) ?? fail(`No session ${name}.`);
 const id = value('--scenario') ?? session.scenario ?? fail('Give --scenario <id>: the session was not started from one.');
 const scenario = SCENARIOS.find((s) => s.id === id) ?? fail(`No scenario ${id}.`);
 const model = value('--record');
+/** With the shell, the scenario's ways with it, and the rows say so by their model */
+const shortest = session.variant && scenario.shell ? scenario.shell.shortest : scenario.shortest;
+const label = (m: string) => (session.variant ? `${m} (${session.variant})` : m);
 
 const { printed, state } = await runInApp(session);
 const run = runOf(state);
@@ -47,20 +50,25 @@ const refusals = run.calls.flatMap((c, i) => {
   return [{ line: `call ${i + 1} ${c.name}: ${firstLine(c)} → ${then}`, recovered }];
 });
 const drift = session.printed.flatMap((p, i) => (p === printed[i] ? [] : [i + 1]));
+/** The commands a bash line named that the shell has not, or did not take (its words for each), by name */
+const missing = run.calls
+  .filter((c) => c.name === 'bash' && c.result)
+  .flatMap((c) => [...c.result!.content.matchAll(/^(?:bash: line \d+: )?(?:([^:\s]+): (?:not in this shell|command not found)|(?:([^:\s]+): )?not supported in this shell: ([^\n]+))/gm)].map((m) => m[1] ?? (m[2] ? `${m[2]} (${m[3]})` : m[3])));
 
 const report = [
   `${scenario.id} ${scenario.title} (session ${name}): ${pass ? 'PASS' : 'FAIL'}`,
   ...criteria.map(([c, met]) => `  ${met ? 'ok  ' : 'FAIL'} ${c}`),
-  `Calls: ${run.calls.length} (shortest ${scenario.shortest})`,
+  `Calls: ${run.calls.length} (shortest ${shortest})`,
   `Refusals: ${refusals.length ? `${refusals.length}, ${refusals.filter((r) => r.recovered).length} recovered` : 'none'}`,
   ...refusals.map((r) => `  ${r.line}`),
   `Tokens sent (estimated): ${state.tokens.sent} in ${state.tokens.requests} requests`,
   ...(drift.length ? [`Calls ${drift.join(', ')} gave another result now than the tester read.`] : []),
+  ...(missing.length ? [`Not in the shell: ${missing.join(', ')}`] : []),
   `Answer: ${run.answer ? run.answer.replace(/\s+/g, ' ').slice(0, 400) : '(none)'}`
 ];
 console.log(report.join('\n'));
 
-if (model) record(model);
+if (model) record(label(model));
 
 /** Adds the run to today's results file for this commit, made with the last file's name when new */
 function record(model: string) {
@@ -82,7 +90,7 @@ function record(model: string) {
       ].join('\n\n');
   const lastRows = last ? rows(readFileSync(join(RESULTS, last), 'utf8')).filter((r) => r[0] === scenario.id && r[1] === model) : [];
   const lastRun = lastRows.length ? `${lastRows.filter((r) => r[3] === 'pass').length}/${lastRows.length} pass, calls ${lastRows.map((r) => r[4].split(' ')[0]).join(', ')}` : '–';
-  const row = `| ${scenario.id} | ${model} | ${name} | ${pass ? 'pass' : 'fail'} | ${run.calls.length} / ${scenario.shortest} | ${refusals.length} (${refusals.filter((r) => r.recovered).length}) | ${state.tokens.sent} | ${lastRun} |`;
+  const row = `| ${scenario.id} | ${model} | ${name} | ${pass ? 'pass' : 'fail'} | ${run.calls.length} / ${shortest} | ${refusals.length} (${refusals.filter((r) => r.recovered).length}) | ${state.tokens.sent} | ${lastRun} |`;
   const lines = doc.split('\n');
   lines.splice(lines.findLastIndex((l) => l.startsWith('|')) + 1, 0, row);
   const cell = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -91,6 +99,7 @@ function record(model: string) {
     '',
     ...criteria.filter(([, met]) => !met).map(([c]) => `- Not met: ${c}`),
     ...run.calls.map((c, i) => `- ${i + 1}. ${c.name}${c.result?.isError ? ' (refused)' : ''}${notes[i] ? `: ${cell(notes[i]!)}` : ''}`),
+    ...(missing.length ? [`- Not in the shell: ${missing.join(', ')}`] : []),
     `- Answer: ${run.answer ? cell(run.answer).slice(0, 300) : '(none)'}`,
     ''
   ];

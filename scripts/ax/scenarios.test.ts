@@ -14,14 +14,18 @@ beforeAll(() => {
 
 /** Every tool a scene's model may be sent (view/), loaded or not */
 const VIEW = join(import.meta.dirname, 'view');
-const TOOLS = new Set(readdirSync(VIEW).flatMap((f) => [...readFileSync(join(VIEW, f), 'utf8').matchAll(/^### (\w+) \(\d+ tokens\)$/gm)].map((m) => m[1])));
+const TOOLS = new Set(
+  readdirSync(VIEW, { recursive: true, encoding: 'utf8' })
+    .filter((f) => f.endsWith('.md'))
+    .flatMap((f) => [...readFileSync(join(VIEW, f), 'utf8').matchAll(/^### (\w+) \(\d+ tokens\)$/gm)].map((m) => m[1]))
+);
 
 describe('the scenarios', () => {
   it('have ids of their own, scenes and tools there are', () => {
     expect(new Set(SCENARIOS.map((s) => s.id)).size).toBe(SCENARIOS.length);
     for (const s of SCENARIOS) {
       expect(SCENES.map((x) => x.name)).toContain(s.scene);
-      for (const t of [...s.tools, ...(s.decline ?? []), ...(s.noSave ?? [])]) expect(TOOLS, `${s.id}: ${t}`).toContain(t);
+      for (const t of [...s.tools, ...(s.shell?.tools ?? []), ...(s.decline ?? []), ...(s.noSave ?? [])]) expect(TOOLS, `${s.id}: ${t}`).toContain(t);
       if (s.heldOut) expect(SCENARIOS.map((x) => x.id), `${s.id} is held out from`).toContain(s.heldOut);
     }
   });

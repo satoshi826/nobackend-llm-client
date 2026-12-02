@@ -54,6 +54,9 @@ else if (at('--changed') >= 0) {
   console.log(`Tools whose definitions differ from ${base}: ${[...tools].join(', ') || 'none'}.`);
   if (changed.prompts.length) console.log(`The system prompt differs in: ${changed.prompts.join(', ')} (pick scenarios of those scenes by hand if the change bears on them).`);
 }
-const picked = SCENARIOS.filter((s) => !tools || s.tools.some((t) => tools.has(t)));
-for (const s of picked) console.log(`${s.id.padEnd(4)} ${s.scene.padEnd(15)} ${String(s.shortest).padStart(2)} calls  ${s.tools.join(', ')}  ${s.title}${s.heldOut ? ` (held out from ${s.heldOut})` : ''}`);
+const picked = SCENARIOS.filter((s) => !tools || [...s.tools, ...(s.shell?.tools ?? [])].some((t) => tools.has(t)));
+for (const s of picked)
+  console.log(
+    `${s.id.padEnd(4)} ${s.scene.padEnd(15)} ${String(s.shortest).padStart(2)} calls  ${s.tools.join(', ')}${s.shell ? `; with bash ${s.shell.shortest}: ${s.shell.tools.join(', ')}` : ''}  ${s.title}${s.heldOut ? ` (held out from ${s.heldOut})` : ''}`
+  );
 if (tools) console.log(`ids: ${picked.map((s) => s.id).join(',') || 'none'}`);

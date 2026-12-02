@@ -2,7 +2,7 @@
 // kept between calls so a call does not wait for them to start. Each session runs in a browser context of its own
 // (its own IndexedDB), so testers can run side by side. It stops after IDLE_MS without a call.
 //
-//   POST /run {scene, turns}  →  {printed, state} (harness.ts), or 500 with the error
+//   POST /run {scene, turns, variant?}  →  {printed, state} (harness.ts), or 500 with the error
 import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'vite';
@@ -17,7 +17,7 @@ await vite.listen();
 const browser = await chromium.launch();
 const harness = `${vite.resolvedUrls!.local[0]}scripts/ax/call/harness.html`;
 
-async function run(scene: string, turns: Turn[]) {
+async function run(scene: string, turns: Turn[], variant?: 'bash') {
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
@@ -28,7 +28,7 @@ async function run(scene: string, turns: Turn[]) {
       await page.goto(harness);
       try {
         await page.waitForFunction(() => !!window.axRun, null, { timeout: 30_000 });
-        return await page.evaluate(([s, t]) => window.axRun!(s, t), [scene, turns] as const);
+        return await page.evaluate(([s, t, v]) => window.axRun!(s, t, v), [scene, turns, variant] as const);
       } catch (e) {
         if (tries >= 2) throw new Error(`${String(e)}${errors.length ? `\n${errors.join('\n')}` : ''}`);
       }
@@ -63,8 +63,8 @@ const http = createHttpServer(async (req, res) => {
   try {
     let body = '';
     for await (const chunk of req) body += chunk;
-    const { scene, turns } = JSON.parse(body) as { scene: string; turns: Turn[] };
-    const out = JSON.stringify(await run(scene, turns));
+    const { scene, turns, variant } = JSON.parse(body) as { scene: string; turns: Turn[]; variant?: 'bash' };
+    const out = JSON.stringify(await run(scene, turns, variant));
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(out);
   } catch (e) {
     res.writeHead(500).end(String(e));

@@ -74,6 +74,7 @@ Ask for a short note on what each call rests on, never for the model's thinking 
 - Image generation (the `images` scenes) runs OpenRouter's own code with its image API answered from `call/fixtures.ts`: two models, one that takes reference images and one that does not, and each image made is the same small PNG.
 - When an earlier call of the session gives another result this time (a script that prints the time), it is printed again, marked.
 - `--scene <scene> --request "<text>"` in place of `--scenario` starts a session with no scenario, to try a call.
+- `--variant bash` (on a session's first command) offers the shell, `bash`, in place of list_files, search_files, move_file and delete_file, as a build with `VITE_EXPERIMENTAL_SHELL=bash` does; its tester reads the scene in `view/bash/`. A scenario's `shell` gives its tools and fewest calls that way, and ax:check grades against them and records the row as `<model> (bash)`, with the commands a line named that the shell has not.
 
 ## Grading
 

@@ -6,7 +6,7 @@
 import { effect } from '@preact/signals';
 import type { ApprovalRequest } from '../../../src/lib/chat/runner';
 import { estimateTokens } from '../../../src/lib/chat/context';
-import { allFiles, ensureCatalog, folderPath } from '../../../src/lib/db/catalog';
+import { allFiles, allFolders, ensureCatalog, folderPath } from '../../../src/lib/db/catalog';
 import { readText } from '../../../src/lib/db/files';
 import type { MessageRecord } from '../../../src/lib/db/schema';
 import type { FetchMiss } from '../../../src/lib/fetcher/miss';
@@ -75,8 +75,10 @@ export interface CallRecord {
 export interface AxState {
   /** The files as the scene has them, before any call */
   before: Files;
-  /** Each turn's calls, the files after it, and its answer */
-  turns: { calls: CallRecord[]; files: Files; answer?: string }[];
+  /** Each turn's calls, the files and folders after it (a folder's path ends in '/'), and its answer */
+  turns: { calls: CallRecord[]; files: Files; folders: string[]; answer?: string }[];
+  /** The tools the first request sent */
+  offered: string[];
   /** The conversation's working folder at the end ('click-counter/') */
   workDir?: string;
   /** The requests sent, and the tokens they carried in all (estimated as the app estimates them) */
@@ -152,7 +154,7 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
   let history: MessageRecord[] = request === undefined ? set.history : [...set.history.slice(0, -1), { ...last, parts: [{ type: 'text', text: request }] }];
   const steps = turns.flatMap((t) => t.steps);
   const out: StepResult[] = steps.map(() => ({ asked: [] }));
-  const state: AxState = { before: await filesNow(), turns: [], tokens: { requests: 0, sent: 0 } };
+  const state: AxState = { before: await filesNow(), turns: [], offered: [], tokens: { requests: 0, sent: 0 } };
   const callId = (i: number) => `ax_${i + 1}`;
   // The call running now (counted over all turns): the one the last request was answered with
   let now = -1;
@@ -214,8 +216,9 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
         toolTransport: services,
         tool: standIn,
         contextLength: scene.contextLength,
-        onRequest: (_body, i) => {
+        onRequest: (body, i) => {
           now = first + i;
+          if (n === 0 && i === 0) state.offered = (body.tools ?? []).map((t) => t.function.name);
         }
       });
       state.tokens.requests += requests.length;
@@ -241,7 +244,7 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
         const r = out[first + i];
         return { name: s.name, arguments: parsed(s.arguments), ...(r.result ? { result: r.result } : {}), asked: r.asked };
       });
-      state.turns.push({ calls, files: await filesNow(), ...(turn.answer !== undefined ? { answer: turn.answer } : {}) });
+      state.turns.push({ calls, files: await filesNow(), folders: allFolders().sort(), ...(turn.answer !== undefined ? { answer: turn.answer } : {}) });
       history = answered;
       offset += turn.steps.length;
     }

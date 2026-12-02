@@ -288,25 +288,35 @@ export function freeFolder(folder: string, space: PathSpace, alsoUsed: (folderKe
 }
 
 /**
- * `path`, or the first free 'name (2).ext', 'name (3).ext', ... When one of its folders is a file, that folder gets the
- * number instead ('x.md/y.md' with a file 'x.md' → 'x.md (2)/y.md'), since no name inside it could ever be free. A
- * path that fits stays within the limit: the number takes its room from the name's own base, never from a folder, and
- * when even that cannot make room it is refused (fitPath)
+ * The folder ('a/b/') something brought into `dir` goes in: `dir`, or, where one of its folders is a file's path, that
+ * folder with the first number that is no file's ('x.md/y/' with a file 'x.md' → 'x.md (2)/y/'), since no name inside
+ * a file could ever be free. Folders already there are used as they are, so whatever is brought into the same `dir`
+ * goes in the same folder
+ */
+export function freeDir(dir: string, space: PathSpace, exceptId?: string): string {
+  const isFile = (p: string) => {
+    const owner = space.ownerOf(pathKey(p));
+    return !!owner && owner !== exceptId;
+  };
+  let out = '';
+  for (const name of dir.split('/').slice(0, -1)) {
+    let next = out + name;
+    for (let n = 2; isFile(next); n++) next = `${out}${name} (${n})`;
+    out = `${next}/`;
+  }
+  return out;
+}
+
+/**
+ * `path`, or the first free 'name (2).ext', 'name (3).ext', ..., in the folder freeDir gives. A path that fits stays
+ * within the limit: the number takes its room from the name's own base, never from a folder, and when even that
+ * cannot make room it is refused (fitPath)
  */
 export function freePath(path: string, space: PathSpace, exceptId?: string): string {
   if (pathFree(path, space, exceptId)) return path;
   const fits = pathFits(path);
   const done = (p: string) => (fits ? fitPath(p) : p);
-  let dir = folderOf(path);
-  const parts = dir.split('/').slice(0, -1);
-  for (let i = 0; i < parts.length; i++) {
-    const at = parts.slice(0, i + 1).join('/');
-    const owner = space.ownerOf(pathKey(at));
-    if (owner && owner !== exceptId) {
-      dir = freeFolder(`${at}/`, space) + parts.slice(i + 1).map((p) => `${p}/`).join('');
-      break;
-    }
-  }
+  const dir = freeDir(folderOf(path), space, exceptId);
   const base = baseName(path);
   const dot = base.lastIndexOf('.');
   const [stem, ext] = dot > 0 ? [base.slice(0, dot), base.slice(dot)] : [base, ''];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkNames, cleanFileName, cleanFolderName, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, pathFits, pathFree, pathKey, spaceOf } from './paths';
+import { checkNames, cleanFileName, cleanFolderName, fileMime, fitPath, freeDir, freeFolder, freePath, isInside, isTextMime, pathFits, pathFree, pathKey, spaceOf } from './paths';
 
 const owners = [
   { id: '1', path: 'Todo/index.html' },
@@ -44,6 +44,14 @@ describe('paths', () => {
   it('numbers the folder when one of a path\'s folders is a file, instead of trying names forever', () => {
     expect(freePath('notes.md/y.md', taken)).toBe('notes.md (2)/y.md');
     expect(freePath('notes.md/sub/y.md', taken)).toBe('notes.md (2)/sub/y.md');
+    // What goes in the same folder goes in the same numbered one, which is used once it is there
+    const more = spaceOf([...owners, { id: '4', path: 'notes.md (2)/y.md' }]);
+    expect(freePath('notes.md/z.md', more)).toBe('notes.md (2)/z.md');
+    expect(freeDir('notes.md/sub/', more)).toBe('notes.md (2)/sub/');
+    // A number that is a file's is passed over, and so is a file deeper down
+    expect(freeDir('notes.md/', spaceOf([...owners, { id: '4', path: 'notes.md (2)' }]))).toBe('notes.md (3)/');
+    expect(freeDir('pics/cat.png/x/', taken)).toBe('pics/cat.png (2)/x/');
+    expect(freeDir('todo/x/', taken)).toBe('todo/x/');
   });
 
   it('keeps every part of a folder, refusing one too deep or too long (a folder leaves room for a name)', () => {

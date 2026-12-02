@@ -244,7 +244,7 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
         const r = out[first + i];
         return { name: s.name, arguments: parsed(s.arguments), ...(r.result ? { result: r.result } : {}), asked: r.asked };
       });
-      state.turns.push({ calls, files: await filesNow(), folders: allFolders().sort(), ...(turn.answer !== undefined ? { answer: turn.answer } : {}) });
+      state.turns.push({ calls, files: await filesNow(), folders: allFolders().map((f) => f.path).sort(), ...(turn.answer !== undefined ? { answer: turn.answer } : {}) });
       history = answered;
       offset += turn.steps.length;
     }

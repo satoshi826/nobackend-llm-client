@@ -1,6 +1,7 @@
 // The command lines the shell is compared on with real bash: those models ran in the bash experiment (AX sessions of
 // 2026-12-01), then the edges around them. Each runs in a working folder holding `files`. The reference is Ubuntu
-// 24.04's bash, GNU tools, mawk 1.3.4 as awk and jq 1.7.1 (run.ts, Dockerfile).
+// 24.04's bash, GNU tools, mawk 1.3.4 as awk and jq 1.7.1 (run.ts, Dockerfile). GNU find lists a folder in the order
+// the filesystem returns it, which differs between runs: a case where find prints more than one path sorts them.
 import type { Files } from './run';
 
 export interface Case {
@@ -225,7 +226,7 @@ export const CASES: Case[] = [
   { line: 'find nope; echo $?; find . -bogus; echo $?; find . -type q; find . -name', files: MIXED },
   { line: 'find dir/ | sort; find dir/sub', files: MIXED },
   { line: 'find . -name "*.md" -print0 | xargs -0 wc -l | sort', files: WEEKLY },
-  { line: 'find . -name node_modules -prune -o -name "*.js" -print', files: { 'node_modules/x.js': '', 'src/a.js': '', 'b.js': '' } },
+  { line: 'find . -name node_modules -prune -o -name "*.js" -print | sort', files: { 'node_modules/x.js': '', 'src/a.js': '', 'b.js': '' } },
 
   // ---- grep ----
   { line: 'grep apple a.txt; grep -n an a.txt; grep -i APPLE a.txt; grep -c a a.txt; grep -v a a.txt', files: MIXED },
@@ -332,7 +333,7 @@ export const CASES: Case[] = [
   { line: 'grep -c apple a.txt b.txt; grep -n -A1 apple a.txt b.txt; grep -oi "A[a-z]" a.txt; grep -E "p{2}" a.txt; grep -w "pie" a.txt', files: MIXED },
   { line: 'grep "^$" notes.md | wc -l; grep -v "^#" notes.md; grep -c "^-" notes.md; grep -n "20th" notes.md', files: SALES },
   { line: 'sed "s#/#|#g" <<< "a/b"; sed -n "/banana/,/apple/p" a.txt; sed "/^$/d" notes.md; sed "s///|/g" <<< "x/y"; sed "s/\\//|/g" <<< "x/y"; sed "s/a/[&]/" a.txt', files: { ...MIXED, ...SALES } },
-  { line: 'find . -type f -name "*.txt" -exec grep -l apple {} +; find . -name "*.md" -type f | xargs grep -c foo | sort', files: MIXED },
+  { line: 'find . -type f -name "*.txt" -exec grep -l apple {} + | sort; find . -name "*.md" -type f | xargs grep -c foo | sort', files: MIXED },
   { line: 'ls *.txt | xargs -n1 echo -; echo a b | xargs -I % echo "[%] [%]"', files: MIXED },
   { line: 'x=4; echo $((x * 2)) $((x++)) $x $((++x)) $((x += 3)) $((x > 5 ? 1 : 0)) $((2**3**2)) $((10/3)) $((0x10)) $((010))' },
   { line: 'f=archive; echo ${#f} ${f%.*} ${f#*.} "${f:2}" "${f::3}"' },

@@ -422,6 +422,24 @@ async function targets(ctx: CommandContext, args: string[]): Promise<{ pairs: [s
 
 const inside = (dir: string, p: string) => p === dir || p.startsWith(`${dir}/`);
 
+/**
+ * Whether `b` is another spelling of `a`'s own name, in the same folder, on a filesystem that compares names with case
+ * folded: `b` is there, yet its folder lists no entry of that exact name
+ */
+async function otherSpelling(ctx: CommandContext, a: string, b: string): Promise<boolean> {
+  const src = resolvePath(ctx.cwd, a);
+  const dst = resolvePath(ctx.cwd, b);
+  const fold = (p: string) => p.normalize('NFC').toLowerCase();
+  if (src === dst || fold(src) !== fold(dst)) return false;
+  try {
+    if (!(await ctx.fs.stat(dst))) return false;
+    const names = await ctx.fs.readdir(dst.slice(0, dst.lastIndexOf('/')) || '/');
+    return !names.some((e) => e.name === baseName(dst));
+  } catch {
+    return false;
+  }
+}
+
 const cp: Command = {
   name: 'cp',
   summary: 'copy files (-r folders too; -n never over a file that is there)',
@@ -497,6 +515,17 @@ const mv: Command = {
     if (typeof o === 'number') return o;
     const t = await targets(ctx, o.args);
     if (typeof t === 'number') return t;
+    // `mv dir Dir` where names compare with case folded: Dir is dir itself, so it is renamed, not moved into itself
+    const [a0, b0] = o.args;
+    if (o.args.length === 2 && (await otherSpelling(ctx, a0, b0))) {
+      try {
+        await ctx.fs.rename(resolvePath(ctx.cwd, a0), resolvePath(ctx.cwd, b0));
+      } catch (e) {
+        return fail(ctx, `cannot move '${a0}' to '${b0}': ${strerror(e)}`);
+      }
+      if (o.has('v')) await out(ctx, `renamed '${a0}' -> '${b0}'\n`);
+      return 0;
+    }
     let code = 0;
     for (const [a, b] of t.pairs) {
       const src = resolvePath(ctx.cwd, a);

@@ -99,6 +99,9 @@ describe('the sandbox shell filesystem', () => {
 
   it('compares names with case folded, takes another spelling as a rename, and refuses names a disk refuses', async () => {
     expect((await run('mv a.md A.md && ls', { 'a.md': '' })).changes).toEqual([{ op: 'move', id: 'id:/user/w/a.md', parent: 'id:/user/w', name: 'A.md' }]);
+    const d = await run('mv d D && ls', { 'd/b.md': '' });
+    expect([d.out, d.err]).toEqual(['D\n', '']);
+    expect(d.changes).toEqual([{ op: 'move', id: 'id:/user/w/d', parent: 'id:/user/w', name: 'D' }]);
     const r = await run('cat A.MD; mkdir D; touch "x:y"', { 'a.md': 'A', 'd/b.md': '' });
     expect(r.out).toBe('A');
     expect(r.err).toBe("mkdir: cannot create directory 'D': File exists\ntouch: cannot touch 'x:y': Invalid argument\n");

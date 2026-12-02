@@ -1,7 +1,7 @@
 // Commands that read and write text: cat, head, tail, nl, tac, wc, sort, uniq, cut, tr, paste, echo, printf, seq, tee,
-// base64, sha256sum, true, false, pwd.
+// base64, od, sha256sum, true, false, pwd.
 import { enoent, fail, opts, quoteName, resolvePath, statOf, strerror } from '../args';
-import { bytes, joinLines, readAll, readLine, splitLines, text, usageError } from '../io';
+import { bytes, concat, joinLines, readAll, readLine, splitLines, text, usageError } from '../io';
 import { cEscapes } from '../parse';
 import type { Command, CommandContext } from '../types';
 
@@ -33,18 +33,37 @@ export async function inputs(ctx: CommandContext, files: string[], each: (data: 
 
 const out = (ctx: CommandContext, s: string | Uint8Array) => ctx.stdout.write(s);
 
+/** A byte as cat -v shows it: M- for the high bit, then ^ and a letter for a control character, ^? for DEL */
+function shown(c: number): string {
+  const m = c > 127 ? 'M-' : '';
+  c &= 127;
+  return m + (c < 32 ? `^${String.fromCharCode(c + 64)}` : c === 127 ? '^?' : String.fromCharCode(c));
+}
+
 const cat: Command = {
   name: 'cat',
-  summary: 'print files one after another',
-  usage: 'cat [-n] [FILE]...',
+  summary: 'print files one after another (-n number lines; -A show tabs, line ends and other unprintable bytes)',
+  usage: 'cat [-AeEntTv] [FILE]...',
   async run(ctx) {
-    const o = await opts(ctx, { flags: 'n', long: { number: 'n' } });
+    const o = await opts(ctx, {
+      flags: 'AeEntTuv',
+      long: { 'show-all': 'A', number: 'n', 'show-ends': 'E', 'show-tabs': 'T', 'show-nonprinting': 'v' }
+    });
     if (typeof o === 'number') return o;
+    const any = (ks: string) => [...ks].some((k) => o.has(k));
+    const [v, ends, tabs, number] = [any('Aetv'), any('AeE'), any('AtT'), o.has('n')];
     let n = 0;
+    // Lines are numbered across files, as GNU does: a file that does not end its last line goes on with the next one's
+    let start = true;
     return inputs(ctx, o.args, async (data) => {
-      if (!o.has('n')) return out(ctx, data);
-      const { lines, last } = splitLines(text(data));
-      await out(ctx, lines.map((l, i) => `${String(++n).padStart(6)}\t${l}${i < lines.length - 1 || last ? '\n' : ''}`).join(''));
+      if (!v && !ends && !tabs && !number) return out(ctx, data);
+      let s = '';
+      for (const c of data) {
+        if (number && start) s += `${String(++n).padStart(6)}\t`;
+        start = c === 10;
+        s += c === 10 ? (ends ? '$\n' : '\n') : (c === 9 ? tabs : v && (c < 32 || c > 126)) ? shown(c) : String.fromCharCode(c);
+      }
+      await out(ctx, Uint8Array.from(s, (ch) => ch.charCodeAt(0)));
     });
   }
 };
@@ -806,6 +825,122 @@ const sha256sum: Command = {
   }
 };
 
+/** od's output types: a kind (c, or o d u x and a size in bytes), its field width, and whether a >text< trailer follows */
+interface OdType {
+  kind: string;
+  size: number;
+  width: number;
+  z: boolean;
+}
+
+const OD_SIZES: Record<string, number> = { '': 4, C: 1, S: 2, I: 4, L: 8, 1: 1, 2: 2, 4: 4, 8: 8 };
+const OD_ESCAPES: Record<number, string> = { 0: '\\0', 7: '\\a', 8: '\\b', 9: '\\t', 10: '\\n', 11: '\\v', 12: '\\f', 13: '\\r' };
+
+/** A -t type string's types (x1z, c, d2, ox1…), or what is wrong with it */
+function odTypes(t: string): OdType[] | string {
+  const types: OdType[] = [];
+  for (let rest = t; rest; ) {
+    const m = /^(?:c|([doux])([CSIL]|\d*))(z?)/.exec(rest);
+    if (!m) return `invalid character '${rest[0]}' in type string '${t}'`;
+    const size = m[1] ? OD_SIZES[m[2]] : 1;
+    if (!size) return `invalid type string '${t}';\nthis system doesn't provide a ${m[2]}-byte integral type`;
+    const bits = 8 * size;
+    const width = { c: 3, o: Math.ceil(bits / 3), x: 2 * size, u: String(2n ** BigInt(bits) - 1n).length, d: String(-(2n ** BigInt(bits - 1))).length }[m[1] ?? 'c']!;
+    types.push({ kind: m[1] ?? 'c', size, width, z: !!m[3] });
+    rest = rest.slice(m[0].length);
+  }
+  return types;
+}
+
+/** -j's and -N's counts: decimal, 0x hex or 0 octal, with b (512), k (1024) or m */
+function odCount(v: string): number | undefined {
+  const m = /^(0x[\da-f]+|0[0-7]*|[1-9]\d*)([bkm]?)$/i.exec(v);
+  return m ? Number(m[1].length > 1 && m[1][0] === '0' && !/x/i.test(m[1]) ? parseInt(m[1], 8) : m[1]) * ({ b: 512, k: 1024, m: 1048576 }[m[2].toLowerCase()] ?? 1) : undefined;
+}
+
+const od: Command = {
+  name: 'od',
+  summary: 'dump bytes as octal (by default), hex (-x, -t x1), decimal (-t d1) or characters (-c), each line at its offset',
+  usage: 'od [-bcdosvx] [-A d|o|x|n] [-t TYPE]... [-j SKIP] [-N COUNT] [-w BYTES] [FILE]...',
+  async run(ctx) {
+    const o = await opts(ctx, { flags: 'bcdosvx', values: 'AtjNw' });
+    if (typeof o === 'number') return o;
+    const types: OdType[] = [];
+    for (const { k, v } of o.order) {
+      const t = k === 't' ? v! : { b: 'o1', c: 'c', d: 'u2', o: 'o2', s: 'd2', x: 'x2' }[k];
+      if (!t) continue;
+      const got = odTypes(t);
+      if (typeof got === 'string') return fail(ctx, got);
+      types.push(...got);
+    }
+    if (!types.length) types.push(...(odTypes('o2') as OdType[]));
+    const radix = o.get('A') ?? 'o';
+    if (!/^[doxn]$/.test(radix)) return fail(ctx, `invalid output address radix '${radix[0]}'; it must be one character from [doxn]`);
+    const counts: number[] = [];
+    for (const [k, def] of [['j', 0], ['N', Infinity], ['w', 16]] as const) {
+      const v = o.get(k);
+      const n = v === undefined ? def : odCount(v);
+      if (n === undefined) return fail(ctx, `invalid -${k} argument '${v}'`);
+      counts.push(n);
+    }
+    const [skip, limit, perLine] = counts;
+    if (!perLine || types.some((t) => perLine % t.size)) return fail(ctx, `invalid -w argument '${o.get('w')}'`);
+    const parts: Uint8Array[] = [];
+    const code = await inputs(ctx, o.args, async (data) => void parts.push(data));
+    const all = concat(parts);
+    if (skip > all.length) return fail(ctx, 'cannot skip past end of combined input');
+    const data = all.subarray(skip, skip + limit);
+    const address = (n: number) => (radix === 'n' ? '' : n.toString({ d: 10, o: 8, x: 16 }[radix]!).padStart(radix === 'x' ? 6 : 7, '0'));
+    const pad = ' '.repeat(address(0).length);
+    // GNU lines the types' columns up: each takes the widest type's line, and its fields share the spaces left over
+    const lineWidth = Math.max(...types.map((t) => (t.width + 1) * (perLine / t.size)));
+    let s = '';
+    let last: Uint8Array | undefined;
+    let starred = false;
+    for (let at = 0; at < data.length; at += perLine) {
+      const line = data.subarray(at, at + perLine);
+      if (!o.has('v') && last && line.length === perLine && last.every((b, i) => b === line[i])) {
+        if (!starred) s += '*\n';
+        starred = true;
+        continue;
+      }
+      last = line;
+      starred = false;
+      types.forEach((t, ti) => {
+        const fields = perLine / t.size;
+        const spare = lineWidth - t.width * fields;
+        const blank = Math.floor((perLine - line.length) / t.size);
+        const block = new Uint8Array(perLine);
+        block.set(line);
+        const view = new DataView(block.buffer);
+        s += ti ? pad : address(skip + at);
+        let left = spare;
+        for (let i = fields; i > blank; i--) {
+          const next = Math.floor((spare * (i - 1)) / fields);
+          const off = (fields - i) * t.size;
+          let field: string;
+          if (t.kind === 'c') {
+            const c = block[off];
+            field = OD_ESCAPES[c] ?? (c > 31 && c < 127 ? String.fromCharCode(c) : c.toString(8).padStart(3, '0'));
+          } else {
+            const big = t.size === 8 ? view.getBigUint64(off, true) : BigInt(t.size === 4 ? view.getUint32(off, true) : t.size === 2 ? view.getUint16(off, true) : block[off]);
+            const bits = BigInt(8 * t.size);
+            const n = t.kind === 'd' ? BigInt.asIntN(Number(bits), big) : big;
+            field = t.kind === 'o' || t.kind === 'x' ? n.toString(t.kind === 'o' ? 8 : 16).padStart(t.width, '0') : String(n);
+          }
+          s += field.padStart(left - next + t.width);
+          left = next;
+        }
+        if (t.z) s += `${' '.repeat(blank * t.width + Math.floor((spare * blank) / fields))}  >${Array.from(line, (c) => (c > 31 && c < 127 ? String.fromCharCode(c) : '.')).join('')}<`;
+        s += '\n';
+      });
+    }
+    if (radix !== 'n') s += `${address(skip + data.length)}\n`;
+    await out(ctx, s);
+    return code;
+  }
+};
+
 const trueCmd: Command = { name: 'true', summary: 'do nothing, successfully', usage: 'true', run: async () => 0 };
 const falseCmd: Command = { name: 'false', summary: 'do nothing, unsuccessfully', usage: 'false', run: async () => 1 };
 
@@ -819,5 +954,5 @@ const pwd: Command = {
   }
 };
 
-export const TEXT_COMMANDS: Command[] = [cat, head, tail, nl, tac, wc, sort, uniq, cut, tr, paste, echo, printf, seq, tee, base64, sha256sum, trueCmd, falseCmd, pwd];
+export const TEXT_COMMANDS: Command[] = [cat, head, tail, nl, tac, wc, sort, uniq, cut, tr, paste, echo, printf, seq, tee, base64, od, sha256sum, trueCmd, falseCmd, pwd];
 

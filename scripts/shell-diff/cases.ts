@@ -42,6 +42,12 @@ export const MIXED: Files = {
   'utf8.txt': 'naïve café\n日本語\n'
 };
 
+/** Bytes to see: control characters, a carriage return, a tab, and a long run of zero bytes */
+export const BYTES: Files = {
+  'ctl.txt': 'tab\there\r\nbell\u0007 esc\u001b[0m del\u007f é\n\u0000end',
+  zeros: '\u0000'.repeat(64)
+};
+
 export const CASES: Case[] = [
   // ---- From the experiment ----
   { line: 'head -5 data/sales.csv; echo; wc -l data/sales.csv', files: SALES },
@@ -268,6 +274,17 @@ export const CASES: Case[] = [
   { line: 'ls dir a.txt empty; ls -S *.txt | head -3; ls -Sr *.txt | head -2', files: MIXED },
   { line: 'du -s dir >/dev/null; echo $?; du nope; echo $?', files: MIXED },
   { line: 'env -i x 2>/dev/null; FOO=bar env | grep FOO; export A=1; env | grep "^A="; A=2 sh -c \'echo $A\'' },
+
+  // ---- Seeing the bytes: cat -A, od ----
+  { line: 'cat -A b.txt a.txt; cat -A utf8.txt ctl.txt; cat -vET ctl.txt; cat -e ctl.txt; cat -t ctl.txt; cat -v ctl.txt; cat -T ctl.txt; cat -E b.txt', files: { ...MIXED, ...BYTES } },
+  { line: 'cat -nA b.txt a.txt; cat -n b.txt b.txt; printf "x\\r\\n" | cat -A; cat --show-all b.txt; cat -A nope.txt; echo $?', files: { ...MIXED, ...BYTES } },
+  { line: 'od b.txt; od -c ctl.txt; od -x b.txt; od -A x -t x1 utf8.txt; od -A d -t x1z ctl.txt; od -An -c a.txt', files: { ...MIXED, ...BYTES } },
+  { line: 'od -t x1 -N 5 a.txt; od -j 3 -c b.txt; od -N 2 -j 1 -c b.txt; od -N 0x4 -c a.txt; od -N 010 -c a.txt; od -j 1k -c b.txt; echo $?', files: MIXED },
+  { line: 'od -t d1 ctl.txt; od -t u1 ctl.txt; od -t o1 b.txt; od -b b.txt; od -t x2 b.txt; od -t x4 b.txt; od -t d2 ctl.txt; od -s b.txt; od -d b.txt; od -o b.txt; od -t x b.txt', files: { ...MIXED, ...BYTES } },
+  { line: 'od -t x8 a.txt; od -t u8 a.txt; od -t d8 ctl.txt; od -t o4 a.txt; od -t dC b.txt; od -t uS -t xL a.txt', files: { ...MIXED, ...BYTES } },
+  { line: 'od -c -x b.txt; od -t x1z -t c b.txt; od -t x2z b.txt; od -cx b.txt; od -An -tx1 -w8 a.txt; od -tx1z -w4 b.txt', files: MIXED },
+  { line: 'od -c zeros; od -v -A x -t x1 zeros; od -c a.txt a.txt a.txt; od -c - b.txt < b.txt; printf "" | od -c; printf "" | od -A x -t x1z', files: { ...MIXED, ...BYTES } },
+  { line: 'od -c nope.txt b.txt; echo $?; od -N x b.txt; echo $?; od -A z b.txt; echo $?; od -t q b.txt; echo $?', files: MIXED },
 
   // ---- Conditions and control ----
   { line: 'if [ -f a.txt ]; then echo file; fi; [ -d dir ] && echo dir; [ -e nope ] || echo none; [ -s empty.txt ] || echo emptyish; test -n "" ; echo $?', files: MIXED },

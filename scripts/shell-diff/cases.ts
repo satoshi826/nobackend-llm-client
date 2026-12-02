@@ -1,6 +1,6 @@
 // The command lines the shell is compared on with real bash: those models ran in the bash experiment (AX sessions of
 // 2026-12-01), then the edges around them. Each runs in a working folder holding `files`. The reference is Ubuntu
-// 24.04's bash, GNU tools and mawk 1.3.4 as awk (run.ts, Dockerfile).
+// 24.04's bash, GNU tools, mawk 1.3.4 as awk and jq 1.7.1 (run.ts, Dockerfile).
 import type { Files } from './run';
 
 export interface Case {
@@ -46,6 +46,14 @@ export const MIXED: Files = {
 export const BYTES: Files = {
   'ctl.txt': 'tab\there\r\nbell\u0007 esc\u001b[0m del\u007f é\n\u0000end',
   zeros: '\u0000'.repeat(64)
+};
+
+/** JSON to read: an array of records, a nested object, one object a line, and a text that is not JSON */
+export const JSONS: Files = {
+  'people.json': '[{"name":"Ann","age":31,"city":"Oslo","tags":["a","b"]},{"name":"Bob","age":25,"city":"Rome","tags":[]},{"name":"Cy","age":31,"city":"Oslo","tags":["c"]}]\n',
+  'config.json': '{"version":2,"server":{"host":"example.com","port":8080,"tls":true},"users":{"ann":{"admin":true},"bob":{"admin":false}},"empty":null}\n',
+  'lines.ndjson': '{"t":"a","v":1}\n{"t":"b","v":2}\n{"t":"a","v":3}\n',
+  'bad.json': '{"a": 1,}\n'
 };
 
 export const CASES: Case[] = [
@@ -420,6 +428,42 @@ cat out.txt` },
   { line: `awk -F, '{print $2}' data/sales.csv | sort | uniq -c | sort -rn; awk -F, 'NR > 1 {print $3, $2}' data/sales.csv | sort -n | tail -1`, files: SALES },
   { line: `awk 'BEGIN {n = split("2026-11-02", d, "-"); print n, d[1] + 0, d[2] d[3]; s = sprintf("%03d-%s", 7, "x"); print s, length(s); print index("abc", ""), toupper(substr("word", 1, 1)) substr("word", 2)}'` },
   { line: `printf 'id,name\\n1,a\\n2,b\\n' > t.csv && awk -F, 'NR > 1 {print $2 > "/dev/stdout"}' t.csv && awk 'BEGIN {while (i < 3) {i++; if (i == 2) continue; print i}}'` },
+
+  // ---- jq (jq 1.7.1) ----
+  { line: 'jq . config.json; jq -c . people.json; jq . lines.ndjson', files: JSONS },
+  { line: `jq '.server.host, .server.port, .missing, .server["tls"], .server.missing.deeper' config.json; jq -r '.server.host' config.json`, files: JSONS },
+  { line: `jq '.[0], .[-1].name, .[1:], .[0].tags[0], .[:1][0].city, .[5]' people.json`, files: JSONS },
+  { line: `jq -c '.[] | {name, age}' people.json; jq -r '.[].name' people.json; jq '.[] | .age' people.json | sort -n | uniq -c`, files: JSONS },
+  { line: `jq -c 'map(select(.age > 30)) | map(.name)' people.json; jq '[.[] | select(.city == "Oslo")] | length' people.json`, files: JSONS },
+  { line: `jq -c 'sort_by(.age) | map(.name), (group_by(.city) | map({city: .[0].city, n: length})), (map(.age) | add / length), (map(.city) | unique), min_by(.age).name, max_by(.age).name, (sort_by(.city, -.age) | map(.name))' people.json`, files: JSONS },
+  { line: `jq -r '.[] | [.name, .age, .city] | @csv' people.json; jq -r '.[] | [.name, (.tags | join(";"))] | @tsv' people.json; jq -r '["a\\tb", "c\\\\d", "e\\nf", "q\\""] | @tsv, @csv' -n`, files: JSONS },
+  { line: `jq -r '.[] | "\\(.name) is \\(.age) and lives in \\(.city)"' people.json; jq -c '.[0] | to_entries | map("\\(.key)=\\(.value)")' people.json`, files: JSONS },
+  { line: `jq -c 'keys, (.users | to_entries | map(select(.value.admin)) | from_entries), (.users | with_entries({key: .key, value: .value.admin})), (.users | map_values(.admin)), (.users | map(.admin))' config.json`, files: JSONS },
+  { line: `jq -c 'has("version"), has("nope"), (.server | length), (.users | keys_unsorted), (.empty // "default"), (.server.port // 80), ([.[]?] | length), (.version | has("x"))?, "after"' config.json`, files: JSONS },
+  { line: `jq -s -c 'map(.v) | add' lines.ndjson; jq -c 'select(.t == "a") | .v' lines.ndjson; jq -s -c 'group_by(.t) | map({t: .[0].t, total: (map(.v) | add)})' lines.ndjson`, files: JSONS },
+  { line: `jq -n -c --arg name Ann --argjson n 2 '{name: $name, n: ($n + 1)}'; jq --arg c Oslo -c '[.[] | select(.city == $c) | .name]' people.json`, files: JSONS },
+  { line: `jq -c 'reduce .[] as $p ({}; . + {($p.city): ((.[$p.city] // 0) + 1)})' people.json; jq -c '. as $all | .users | keys | map({user: ., port: $all.server.port})' config.json`, files: JSONS },
+  { line: `jq -c '.[] | if .age > 30 then "old" elif .age > 26 then "mid" else "young" end' people.json; jq -c '.[] | if .tags == [] then .name else empty end' people.json`, files: JSONS },
+  { line: `jq -r '.server | keys[] as $k | "\\($k): \\(.[$k])"' config.json; jq -c 'to_entries[] | select(.value | type == "object") | .key' config.json`, files: JSONS },
+  { line: `jq -c '[.[] | .name | ascii_downcase, test("^[AB]")], [.[] | .name | ltrimstr("A") | length]' people.json; jq -n -c '"a,b, c" | split(", "), (split(",") | map(ltrimstr(" "))), (sub(","; ";")), gsub("(?<x>[a-z])"; "<\\(.x)>"), ascii_upcase'`, files: JSONS },
+  { line: `echo '{"a":[1,2,{"b":null}]}' | jq -c '.a[2].b, .a[5], (.a | length), [.a[] | numbers], [.. | numbers], [..] | length'` },
+  { line: `jq -c '[limit(2; .[])] | map(.name)' people.json; jq -c 'first(.[] | select(.age < 30)).name, ([.[] | .age] | any(. > 30), all(. > 30)), (map(.tags) | flatten | sort | reverse), ([.[].tags[]] | length), first, last.name' people.json`, files: JSONS },
+  { line: `jq -r '@base64 "\\(.server.host)", @uri "q=\\("a b&c/d")", @html "<\\(.version)&\\("\\u0027x\\u0022")>", @sh "echo \\(.server.host)", (.server | tojson), ("[1,2]" | fromjson | add), (.server.host | @base64 | @base64d)' config.json`, files: JSONS },
+  { line: `jq -c 'with_entries(select(.value != null)) | keys' config.json; jq -c 'to_entries | map(.value | type)' config.json`, files: JSONS },
+  { line: `jq -c '[.[] | .age] | add, (. - [25]), map(. * 2), map(tostring), [.[] | . % 7], (sort | .[length / 2 | floor]), (map(. / 2) | add), min, max' people.json`, files: JSONS },
+  { line: `jq -c '.[] | select(.tags | length > 0) | {(.name): .tags}' people.json; jq -c '{a: 1} + {b: 2}, {a: {b: 1}} * {a: {c: 2}}, [1, 2] + [3], "ab" * 3, 10 / 4, "a,b" / ",", ({} | .a.b.c)' -n`, files: JSONS },
+  { line: `jq -n -c '[null, true, false, 1, "a", [1], {"a": 1}, 0.5, "B", [0, 2], {"a": 0}] | sort, map(type), (map(select(. != null)) | length)'` },
+  { line: `jq -r -j '.[].name' people.json; echo; jq -S -c . config.json; jq -S . people.json | head -4; jq --tab .server config.json; jq --indent 1 .server config.json`, files: JSONS },
+  { line: `jq -e '.empty' config.json; echo $?; jq -e '.version' config.json; echo $?; jq -e 'empty' config.json; echo $?`, files: JSONS },
+  { line: `printf 'a\\nb\\n' | jq -R .; printf 'a\\nb\\n' | jq -R -s -c 'split("\\n")'; printf '1 2 3' | jq -s add; echo '"x"' | jq -r .` },
+  { line: `jq -c 'try error("x") catch ., (.[] | try .name.first catch "bad"), [.[] | .missing?], [.[] | .name.first?], (.[0] | .tags[]?)' people.json`, files: JSONS },
+  { line: `jq -c 'map(.name) | join(", "), (.[0] + .[1]), map(select(startswith("B") or endswith("y"))), (map(length) | add), (.[0] | [.[1:], .[:-1]])' people.json`, files: JSONS },
+  { line: `jq -c '[range(3)], [range(1; 4)], [range(0; 10; 3)], ([1, 2, 3] | map(select(. != 2))), ([3, 1] | sort | first), ("abc" | length), ([] | add), ({} | keys), (null | length)' -n` },
+  { line: `jq '.server.host.x' config.json; echo $?; jq '.[' config.json; echo $?; jq . bad.json; echo $?; jq . nope.json; echo $?; jq 'nosuchfn' config.json; echo $?; jq -n '$x'; echo $?; echo '[1] {' | jq -c .; echo $?; echo '{"a":1}' | jq; echo $?`, files: JSONS, loose: ['stderr'], why: 'jq words its errors with places this one does not count' },
+  { line: `jq -c '.[] | {name, n: (.tags | length)} | select(.n > 0)' people.json > out.json && cat out.json && jq -s length out.json`, files: JSONS },
+  { line: `jq -r '.[] | .city' people.json | sort -u; jq -r 'map(.city) | unique | .[]' people.json; jq -c 'group_by(.age) | map(map(.name))' people.json`, files: JSONS },
+  { line: `jq -c 'getpath(["server", "port"]), getpath(["nope", "x"])' config.json; jq -c '.server | to_entries | map(select(.key | test("o"))) | from_entries' config.json`, files: JSONS },
+  { line: `jq -c '[.[] | {name, older: (.age > 28)}] | map(select(.older)) | length, (map(.name) | contains(["Ann"])), (["foobar"] | inside(["foobar", "x"])), ("foobar" | contains("bar"))' people.json`, files: JSONS },
 
   // ---- Syntax ----
   { line: 'echo "unclosed' },

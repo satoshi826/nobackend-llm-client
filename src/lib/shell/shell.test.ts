@@ -86,8 +86,8 @@ describe('the shell', () => {
   it('answers help and --help for what is there', async () => {
     const r = await sh('help');
     expect(r.out).toMatch(/^ {2}grep {7}print lines that match/m);
-    expect(r.out).not.toMatch(/jq|python/);
-    expect(r.out).toMatch(/^ {2}awk +run an awk program/m);
+    expect(r.out).not.toMatch(/python/);
+    expect(r.out).toMatch(/^ {2}awk +run an awk program[^\n]*\n(?: {2}.*\n)* {2}jq +filter and reshape JSON/m);
     expect((await sh('sort --help')).out).toMatch(/^Usage: sort .*\nsort lines \(C locale/);
     expect((await sh('sort -z')).err).toBe("sort: invalid option -- 'z'\nTry 'sort --help' for more information.\n");
   });

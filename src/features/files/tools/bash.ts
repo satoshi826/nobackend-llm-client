@@ -24,13 +24,11 @@ export function missingCommands(has: (name: string) => boolean): Record<string, 
   const lead = 'not in this shell, which has file and text commands only (`help` lists them).';
   const js = has('run_javascript');
   const code = js ? 'For code, use run_javascript: JavaScript as Node runs it, with fs over these same files.' : 'Do it with the commands there are (sed, cut, sort, uniq, grep …).';
-  const text = `Do it with the commands there are (sed, cut, sort, uniq, grep, tr …)${js ? ', or with run_javascript for more' : ''}.`;
   const packages = `Nothing can be installed here.${js ? " run_javascript has Node's built-in modules." : ''} Or do it with the commands there are (sed, cut, sort, uniq …).`;
   const web = [has(FETCH_FILE) && 'fetch_file saves a file from the web into the working folder', has('fetch_url') && 'fetch_url reads a page'].filter(Boolean) as string[];
   const groups: [string[], string][] = [
     [['python', 'python3', 'ruby', 'perl', 'php', 'deno', 'bun', 'java', 'go', 'gcc', 'make', 'sqlite3'], code],
     [['node'], js ? 'To run JavaScript, or a .js file with its path and args, use run_javascript.' : code],
-    [['jq'], text],
     [['gawk', 'mawk'], 'awk is here: use it instead.'],
     [['npm', 'npx', 'yarn', 'pnpm', 'pip', 'pip3', 'apt', 'apt-get', 'brew', 'sudo', 'apk', 'yum'], packages],
     [['curl', 'wget', 'ssh', 'scp', 'ping'], web.length ? `There is no network here: ${inWords(web, 'and')}.` : 'Nothing here reaches the web.'],

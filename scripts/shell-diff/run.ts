@@ -26,11 +26,11 @@ const HOME = '/w';
  * the first line of each program's --version. Others word some errors otherwise (older coreutils; uutils, which Ubuntu
  * 26.04 has in their place), so the comparison holds only with these
  */
-const REFERENCE = ['5.2', 'ls (GNU coreutils) 9.4', 'grep (GNU grep) 3.11', 'sed (GNU sed) 4.9', 'find (GNU findutils) 4.9.0', 'diff (GNU diffutils) 3.10'];
+const REFERENCE = ['5.2', 'ls (GNU coreutils) 9.4', 'grep (GNU grep) 3.11', 'sed (GNU sed) 4.9', 'find (GNU findutils) 4.9.0', 'diff (GNU diffutils) 3.10', 'mawk 1.3.4 20240123', 'jq-1.7'];
 
 /** The programs here that are not the reference's, as they say they are; none when this is the reference system */
 export function notReference(): string[] {
-  const script = 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"; for p in ls grep sed find diff; do { "$p" --version 2>/dev/null || echo "$p: no --version"; } | head -n1; done';
+  const script = 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"; for p in ls grep sed find diff; do { "$p" --version 2>/dev/null || echo "$p: no --version"; } | head -n1; done; { awk -W version 2>/dev/null || echo "awk: not mawk"; } | head -n1; jq --version 2>/dev/null || echo "no jq"';
   const here = spawnSync('bash', ['-c', script], { encoding: 'utf8' }).stdout?.split('\n') ?? [];
   return REFERENCE.flatMap((want, i) => (here[i] === want ? [] : [`${here[i] || 'no bash'}, not ${want}`]));
 }

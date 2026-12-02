@@ -279,4 +279,19 @@ describe('run_javascript', () => {
     expect(job?.files['/skills/greeter/assets/logo.png']).toEqual(new Uint8Array([137, 80]));
     expect(r.content).toContain('stdout:\n1\n');
   });
+
+  it('has no network unless the app gives it a fetch, which its run then gets and its description tells of', async () => {
+    const apis: unknown[] = [];
+    const off = deps(null, { run: async (j, o) => (apis.push(o.api), nodeScript(j, host)) });
+    expect(makeRunJavaScriptTool(off).description).toContain('in an isolated sandbox with no network:');
+    expect(makeRunJavaScriptTool(off).description).not.toContain('fetch');
+    await run(off, { code: '1' });
+    const fetch = async (url: string) => ({ url, mime: 'text/plain', data: new ArrayBuffer(0) });
+    const on = { ...off, fetch };
+    const description = makeRunJavaScriptTool(on).description;
+    expect(description).toContain('in an isolated sandbox:');
+    expect(description).toContain('fetch(url) makes GET requests to https addresses (no headers or body are sent); the user is asked before each new site and each address you put together.');
+    await run(on, { code: '1' });
+    expect(apis).toEqual([undefined, { fetch }]);
+  });
 });

@@ -1,21 +1,21 @@
 // Fetching from the web goes through the fetch page (fetch/), a separate page that alone may reach any https address
-// and asks the user (or remembers a site they allowed). Both reading a page (fetch_url) and saving a file
-// (fetch_file) ask here; the FetchDialog shows the page for the current request.
+// and asks the user (or remembers a site they allowed). Reading a page (fetch_url), saving a file (fetch_file) and the
+// fetch of code a model runs (run_javascript) ask here; the FetchDialog shows the page for the current request.
 import { signal } from '@preact/signals';
-import type { FetchCheck, Fetched } from '../lib/fetcher/protocol';
+import type { FetchCheck, Fetched, FetchOne } from '../lib/fetcher/protocol';
 import { missError, type FetchMiss } from '../lib/fetcher/miss';
 
 /** The fetch page's own settings are open (over the app's settings; the FetchDialog shows them) */
 export const fetchSettingsOpen = signal(false);
 
 /** The address being fetched, with what the app found about it (fetch-check.ts); the FetchDialog shows the fetch page for it */
-export const fetchRequest = signal<{ url: string; mode: 'read' | 'save'; check?: FetchCheck; done(r: Fetched | FetchMiss): void } | null>(null);
+export const fetchRequest = signal<{ url: string; mode: FetchOne; check?: FetchCheck; done(r: Fetched | FetchMiss): void } | null>(null);
 
 /**
  * Ask the user (in the fetch page) and fetch. Rejects with why nothing came (missError): the user declined, the fetch
  * failed and the user closed the page, or the reply was stopped (signal)
  */
-export function fetchFromWeb(url: string, mode: 'read' | 'save', signal?: AbortSignal, check?: FetchCheck): Promise<Fetched> {
+export function fetchFromWeb(url: string, mode: FetchOne, signal?: AbortSignal, check?: FetchCheck): Promise<Fetched> {
   fetchRequest.value?.done({ miss: 'declined' });
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(missError({ miss: 'stopped' }));

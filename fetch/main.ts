@@ -1,4 +1,4 @@
-// The fetch page. The app opens it in a frame: #url=<address>&mode=read|save&app=<app origin>&lang=..&theme=..
+// The fetch page. The app opens it in a frame: #url=<address>&mode=read|save|code&app=<app origin>&lang=..&theme=..
 // It is the only page allowed to reach any https address (its own CSP), and it asks the user before every fetch,
 // unless they chose not to be asked again for that site and mode (kept in this page's storage) and the address came
 // from the conversation as it is: one the model put together is always asked about, its new parts marked, with a
@@ -6,6 +6,7 @@
 // site is asked about the same way (redirect.ts).
 // read: a page for a model to read. Straight from the site, then through the user's relay, and as text from Jina
 // Reader when neither works or the HTML holds almost no text (a page drawn by scripts). save: a file, kept as it is.
+// code: what code a model runs in the sandbox fetches (run_javascript), given to it as it is.
 // Straight from the site is the browser's own fetch, or in the desktop app the shell's relay (fetchRoutes: direct).
 // page (experimental, only in builds where pagesReachWeb): no address; it stays open, takes GET requests from the
 // pages the user shows in the sandbox (ToPageFetcher), asks about each in turn, and answers each by its id.
@@ -50,7 +51,8 @@ const target = window.parent !== window && APP_ORIGINS.includes(appOrigin) ? app
 const url = fetchableUrl(params.get('url') ?? '');
 /** What the app found about the address: put together by the model (null: it came from the conversation as it is) */
 const check = url && parseCheck(params.get('check'), url.href);
-const mode: FetchMode = params.get('mode') === 'read' ? 'read' : params.get('mode') === 'page' ? 'page' : 'save';
+const MODES: readonly FetchMode[] = ['read', 'save', 'code', 'page'];
+const mode: FetchMode = MODES.find((m) => m === params.get('mode')) ?? 'save';
 /** Opened from the app's settings to manage what this page keeps, instead of to fetch */
 const settingsView = params.get('view') === 'settings';
 
@@ -73,7 +75,7 @@ function store(key: string, value: string | null) {
     /* storage unavailable: nothing is kept (the user is asked each time, Jina is used without a key) */
   }
 }
-/** Sites not asked about again, for reading pages, saving files and the shown pages' requests apart */
+/** Sites not asked about again, for reading pages, saving files, code's requests and the shown pages' apart */
 type Sites = Record<FetchMode, string[]>;
 function allowedSites(): Sites {
   let v: unknown;
@@ -84,13 +86,13 @@ function allowedSites(): Sites {
   }
   const hosts = (x: unknown) => (Array.isArray(x) ? x.filter((h): h is string => typeof h === 'string') : []);
   // A plain list, kept before reading and saving were remembered apart: it stands for both
-  if (Array.isArray(v)) return { read: hosts(v), save: hosts(v), page: [] };
+  if (Array.isArray(v)) return { read: hosts(v), save: hosts(v), code: [], page: [] };
   const o = (v ?? {}) as Partial<Sites>;
-  return { read: hosts(o.read), save: hosts(o.save), page: hosts(o.page) };
+  return { read: hosts(o.read), save: hosts(o.save), code: hosts(o.code), page: hosts(o.page) };
 }
 function setAllowed(m: FetchMode, hosts: string[]) {
   const s = { ...allowedSites(), [m]: [...new Set(hosts)].sort() };
-  store(ALLOWED_KEY, s.read.length || s.save.length || s.page.length ? JSON.stringify(s) : null);
+  store(ALLOWED_KEY, MODES.some((x) => s[x].length) ? JSON.stringify(s) : null);
 }
 const MAX_MB = formatNumber(MAX_FETCH_BYTES / 1024 / 1024);
 
@@ -335,12 +337,13 @@ function renderSettings() {
     jina = h('div', { class: 'card stack', role: 'alert' }, h('p', {}, t('jinaKeyDeleteWarning')), h('div', { class: 'btns' }, yes, no));
   }
   const allowed = allowedSites();
-  const rows = (['read', 'save', 'page'] as const).flatMap((m) =>
+  const SITE = { read: 'siteRead', save: 'siteSave', code: 'siteCode', page: 'sitePage' } as const;
+  const rows = MODES.flatMap((m) =>
     allowed[m].map((host) =>
       h(
         'div',
         { class: 'card row' },
-        h('div', { class: 'fill' }, h('div', { class: 'mono' }, host), h('div', { class: 'muted' }, t(m === 'read' ? 'siteRead' : m === 'save' ? 'siteSave' : 'sitePage'))),
+        h('div', { class: 'fill' }, h('div', { class: 'mono' }, host), h('div', { class: 'muted' }, t(SITE[m]))),
         h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn outline', onClick: () => (setAllowed(m, allowedSites()[m].filter((x) => x !== host)), renderSettings()) }, t('forget')))
       )
     )
@@ -568,7 +571,7 @@ function question(r: Req) {
     h(
       'div',
       { class: 'card stack' },
-      h('strong', {}, t(mode === 'read' ? 'titleRead' : 'title')),
+      h('strong', {}, t(mode === 'read' ? 'titleRead' : mode === 'code' ? 'titleCode' : 'title')),
       h('div', {}, h('span', { class: 'muted' }, `${t('from')}: `), h('strong', {}, u.host)),
       address(u, c),
       ...(c ? composedNote(u, c, allowed.includes(u.host)) : []),
@@ -578,7 +581,8 @@ function question(r: Req) {
       mode === 'read' && h('p', { class: 'muted' }, t('noteJina', { jina: new URL(JINA).host })),
       mode === 'save' && h('p', {}, saveAs(u)),
       mode === 'save' && h('p', { class: 'muted' }, t('limit', { max: MAX_MB })),
-      offersRemember({ blind: r.blind, check: c }) && h('label', { class: 'check' }, remember, t(mode === 'read' ? 'rememberRead' : 'rememberSave', { host: u.host })),
+      mode === 'code' && h('p', {}, t('noteCode', { max: MAX_MB })),
+      offersRemember({ blind: r.blind, check: c }) && h('label', { class: 'check' }, remember, t(mode === 'read' ? 'rememberRead' : mode === 'code' ? 'rememberCode' : 'rememberSave', { host: u.host })),
       offersRemember({ blind: r.blind, check: c }) && h('p', { class: 'muted' }, t('rememberNote', { host: u.host })),
       allowed.length > 0 && forget,
       status,

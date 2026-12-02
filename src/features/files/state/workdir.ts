@@ -27,9 +27,9 @@ import { t } from '../messages';
 import { t as tm } from '../../../lib/messages';
 import { fetchFromWeb } from '../../../state/fetch-page';
 import { checkFetch } from '../../../state/fetch-check';
-import type { Fetched } from '../../../lib/fetcher/protocol';
+import { fetchableUrl, type Fetched } from '../../../lib/fetcher/protocol';
 import { PAGE_API, PAGE_WEB } from '../../../lib/fetcher/config';
-import { inspectPage, runJavaScript, runScript } from '../../../lib/sandbox/client';
+import { inspectPage, runJavaScript, runScript, type SandboxApi } from '../../../lib/sandbox/client';
 import { librariesFor, libraryNames } from '../../../lib/sandbox/libraries';
 import { fileList, refreshFiles, textOf } from './lists';
 import { deletedFiles, deleteFiles } from './manage';
@@ -378,10 +378,29 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
 }
 
 /**
- * run_javascript for a reply, for the sandbox feature to offer: it runs in the working folder as it is when it runs,
- * with the skills and the conversation's other files (this answer's too)
+ * The fetch of code run_javascript runs: each address checked against the conversation as a model's fetch is, and asked
+ * about in the fetch page as such (its sites not asked about again kept apart, for code). One at a time, as the fetch
+ * page asks about one address at a time
  */
-export function javascriptTool({ conv, history, messageId, model }: ToolProviderContext): Tool {
+export function codeFetch(conv: Conversation, history: MessageRecord[]): NonNullable<SandboxApi['fetch']> {
+  let last: Promise<unknown> = Promise.resolve();
+  return (url, signal) => {
+    const next = last.then(async () => {
+      if (!fetchableUrl(url)) throw new Error(`Only https addresses can be fetched (with no user name or password): ${url}`);
+      const r = await fetchFromWeb(url, 'code', signal, await checkFetch(url, conv, history));
+      return { url: r.url, mime: r.mime, data: r.data };
+    });
+    last = next.catch(() => {});
+    return next;
+  };
+}
+
+/**
+ * run_javascript for a reply, for the sandbox feature to offer: it runs in the working folder as it is when it runs,
+ * with the skills and the conversation's other files (this answer's too); with network, its fetch goes through the app
+ * (codeFetch)
+ */
+export function javascriptTool({ conv, history, messageId, model }: ToolProviderContext, { network }: { network: boolean }): Tool {
   const dir = () => workDirOf(conv.id);
   return makeRunJavaScriptTool({
     workDir: dir,
@@ -399,6 +418,7 @@ export function javascriptTool({ conv, history, messageId, model }: ToolProvider
     libraries: librariesFor,
     libraryNames: libraryNames(),
     run: (job, o) => runScript(job, o),
+    ...(network ? { fetch: codeFetch(conv, history) } : {}),
     ask: askToSave,
     save: (files) => saveInWorkDir(conv, files),
     scale: resultScale(model?.contextLength)

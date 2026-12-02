@@ -3,21 +3,24 @@
 // (vite.config.ts); the page gives its source to a worker of its own for each run (or runs it on itself, for code that
 // needs the DOM), so it must keep to one function and use only what a worker has. It must not contain a closing script
 // tag. It changes no global but the one ES modules reach it by (Symbol.for('nodeScript')): what a script sees as
-// process, console and the timers are given to each CommonJS module, as Node gives require and module, and declared on
-// the first line of each ES module.
-//   nodeScript(job, host, onPrint): job is { main or code, args, cwd, files, readOnly, libraries, libraryNames }:
+// process, console, the timers and fetch are given to each CommonJS module, as Node gives require and module, and
+// declared on the first line of each ES module.
+//   nodeScript(job, host, onPrint): job is { main or code, args, cwd, files, readOnly, libraries, libraryNames, api }:
 //     main: the script's absolute path ('/skills/x/scripts/fill.js'), or code: the code itself, run as `node -e` runs
 //     it (named [eval]); args: its arguments (strings); cwd: the directory
 //     relative paths start from; files: { absolute path: text or Uint8Array }, the files it starts with; readOnly:
 //     directories nothing may be written in ('/skills'); libraries: { name: source of a CommonJS module } that require
-//     gives by name; libraryNames: every library the app could have given (to tell one not loaded from an unknown one).
+//     gives by name; libraryNames: every library the app could have given (to tell one not loaded from an unknown one);
+//     api: the calls the app answers for it (['fetch']: its fetch goes to the app, which asks the user; without it,
+//     fetch is the worker's own, which the sandbox's CSP blocks).
 //   host: host.compile(code) runs a classic script and returns the name its stack frames carry (a blob: URL in the
-//   worker); host.module(code) returns a URL that an import loads JavaScript code from, and host.load(url) imports it.
+//   worker); host.module(code) returns a URL that an import loads JavaScript code from, and host.load(url) imports it;
+//   host.call(name, args) makes a call of api to the app, resolving to its answer or rejecting with an Error.
 //   onPrint(kind, text), if given, gets what it prints as it prints it ('stdout' or 'stderr', within OUT_MAX), so that
 //   a run stopped before it ends still has its output.
 //   Resolves to { code, stdout, stderr, stdoutChars, stderrChars, written }: the exit code, what it printed (each cut at
 //   OUT_MAX; the *Chars say how much there was), and { absolute path: text or Uint8Array } of every file it wrote that
-//   still exists. It ends as Node does: on process.exit, on an error nothing caught, or once no timer is left.
+//   still exists. It ends as Node does: on process.exit, on an error nothing caught, or once no timer or request is left.
 function nodeScript(job, host, onPrint) {
   'use strict';
   const OUT_MAX = 1_000_000;
@@ -450,6 +453,34 @@ function nodeScript(job, host, onPrint) {
       clearInterval: clear,
       clearImmediate: clear
     };
+    // fetch, when the app answers it: a GET of an https address, which the app sends through its fetch page after asking
+    // the user. The run waits for each, as Node waits for its requests; the body is read at once from the bytes that came
+    const requests = new Set();
+    async function appFetch(input, init = {}) {
+      const req = input && typeof input === 'object' && !(input instanceof URL) ? input : null;
+      const href = String(req ? req.url : input);
+      const method = String(init.method || (req && req.method) || 'GET').toUpperCase();
+      if (method !== 'GET' || init.body != null) throw new TypeError(`fetch here makes GET requests only, with no body (asked: ${method}${init.body != null ? ' with a body' : ''})`);
+      if (!/^https:\/\//i.test(href)) throw new TypeError(`fetch here takes https addresses only: ${href}`);
+      const call = host.call('fetch', { url: href });
+      requests.add(call);
+      let r;
+      try {
+        r = await call;
+      } catch (e) {
+        throw new TypeError(`fetch failed: ${e.message}`);
+      } finally {
+        requests.delete(call);
+      }
+      const bytes = new Uint8Array(r.data);
+      const res = new Response(bytes.slice(), { status: 200, headers: { 'content-type': r.mime } });
+      const text = () => dec.decode(bytes);
+      for (const [name, read] of Object.entries({ arrayBuffer: () => bytes.slice().buffer, bytes: () => bytes.slice(), text, json: () => JSON.parse(text()), blob: () => new Blob([bytes], { type: r.mime }) }))
+        Object.defineProperty(res, name, { value: async () => read() });
+      Object.defineProperty(res, 'url', { value: r.url });
+      return res;
+    }
+    const fetch = job.api && job.api.includes('fetch') ? appFetch : globalThis.fetch;
     if (typeof addEventListener === 'function')
       addEventListener('unhandledrejection', (e) => {
         e.preventDefault();
@@ -519,7 +550,7 @@ function nodeScript(job, host, onPrint) {
         }
       } else {
         // On the first line, so every line of the file keeps its number in stack traces. A #! line stays as a comment
-        const code = 'nodeModule((function (exports, require, module, __filename, __dirname, process, console, global, setTimeout, setInterval, setImmediate, clearTimeout, clearInterval, clearImmediate) {' + text.replace(/^#!/, '//') + '\n}));';
+        const code = 'nodeModule((function (exports, require, module, __filename, __dirname, ' + SCOPE.join(', ') + ') {' + text.replace(/^#!/, '//') + '\n}));';
         let fn;
         globalThis.nodeModule = (f) => (fn = f);
         try {
@@ -535,8 +566,7 @@ function nodeScript(job, host, onPrint) {
         } finally {
           delete globalThis.nodeModule;
         }
-        const t = timers;
-        fn.call(module.exports, module.exports, requireFrom(module.path), module, file, module.path, process, console, globalThis, t.setTimeout, t.setInterval, t.setImmediate, t.clearTimeout, t.clearInterval, t.clearImmediate);
+        fn.call(module.exports, module.exports, requireFrom(module.path), module, file, module.path, ...SCOPE.map((n) => bridge.scope[n]));
       }
       module.loaded = true;
       return module.exports;
@@ -550,8 +580,8 @@ function nodeScript(job, host, onPrint) {
     // Static and dynamic imports and `export ... from` with a string (as in sandbox/rewrite.js)
     const IMPORT = /(\b(?:import|export)\b[\w\s{},*$]*?\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)(['"])([^'"\n]+)\2/g;
     // What Node gives every module as a global
-    const SCOPE = ['process', 'console', 'global', 'setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', 'clearImmediate'];
-    const bridge = { scope: { process, console, global: globalThis, ...timers }, values: [] };
+    const SCOPE = ['process', 'console', 'global', 'setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', 'clearImmediate', 'fetch'];
+    const bridge = { scope: { process, console, global: globalThis, ...timers, fetch }, values: [] };
     globalThis[Symbol.for('nodeScript')] = bridge;
     const moduleUrls = new Map(); // a file, 'node:fs' or 'lib:name' → the URL of its module
     // A JSON file is a JavaScript module of its value: the CSP blocks JSON modules (they load as connect-src), so the
@@ -667,7 +697,7 @@ function nodeScript(job, host, onPrint) {
     // Node ends once nothing is left to do: here, once the promises have settled and no timer is pending
     const idle = () => {
       if (done) return;
-      if (pending.size) return plainTimeout(idle, 5);
+      if (pending.size || requests.size) return plainTimeout(idle, 5);
       finish(process.exitCode ?? 0);
     };
     try {

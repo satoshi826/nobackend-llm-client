@@ -5,12 +5,13 @@ import { registerSettingsTab } from '../../components/extensions';
 import { lazyComponent } from '../../components/lazy';
 import { registerToolProvider } from '../../state/tool-registry';
 import { javascriptTool } from '../files';
+import { sandboxSettings } from './state';
 import { t } from './messages';
 
 registerToolProvider({
   id: 'sandbox',
   label: () => t('tabLabel'),
-  tools: (ctx) => [javascriptTool(ctx)]
+  tools: (ctx) => [javascriptTool(ctx, { network: sandboxSettings.value.value.codeNetwork })]
 });
 // Its own tab: the sandbox serves both chat (code blocks, the tool) and files (HTML / SVG previews)
 registerSettingsTab({ id: 'sandbox', label: () => t('tabLabel'), icon: 'code', Component: lazyComponent(() => import('./Settings').then((m) => m.SandboxSettings)) });

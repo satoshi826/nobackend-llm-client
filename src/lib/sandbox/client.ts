@@ -1,6 +1,7 @@
 // The app's side of the sandbox (sandbox/sandbox.html): an <iframe sandbox="allow-scripts allow-forms"> with no origin of
 // its own and a CSP that blocks every request. The page announces itself once on the window; from then on the app talks to
 // it over a private MessagePort, so whatever the shown HTML posts on the window is never listened to.
+import { TranslatedError } from '../i18n';
 
 export const SANDBOX_URL = `${(import.meta as any).env?.BASE_URL ?? '/'}sandbox/`;
 /**
@@ -46,15 +47,16 @@ export interface SandboxPage {
   /** Its localStorage: the items it starts with (asked at each showing), and where its changes go (checked: STORAGE_LIMIT) */
   storage?: { items(): Record<string, string>; save(items: Record<string, string>): void };
   /** Experimental: what it may ask the app for (only a page the user shows; the page gets each as nbl.* or fetch) */
-  api?: PageApi;
+  api?: SandboxApi;
 }
 
 /**
- * Experimental (VITE_EXPERIMENTAL_PAGE_API): what a shown page may ask the app for. Each throws an Error whose
- * message the page gets. paths are inside the page's site ('data/a.json')
+ * What code in the sandbox may ask the app for: a shown page (experimental, VITE_EXPERIMENTAL_PAGE_API), and a run
+ * (its fetch, with network from code on). Each throws an Error whose message the code gets (a TranslatedError's in
+ * English: a model reads what the code prints). paths are inside the page's site ('data/a.json')
  */
-export interface PageApi {
-  /** A GET of an https address, through the fetch page (fetch(url) on the page) */
+export interface SandboxApi {
+  /** A GET of an https address, through the fetch page (fetch(url) in the code) */
   fetch?(url: string, signal: AbortSignal): Promise<{ url: string; mime: string; data: ArrayBuffer }>;
   files?: {
     list(): Promise<string[]>;
@@ -66,11 +68,11 @@ export interface PageApi {
   chat?(prompt: string, system: string | undefined, signal: AbortSignal): Promise<string>;
 }
 
-/** The calls a page with this api gets (sandbox/sandbox.html builds nbl from them) */
-const apiNames = (api: PageApi) => [...(api.fetch ? ['fetch'] : []), ...(api.files ? ['files.list', 'files.read', 'files.write'] : []), ...(api.chat ? ['chat'] : [])];
+/** The calls code with this api gets (sandbox/sandbox.html builds them) */
+const apiNames = (api: SandboxApi) => [...(api.fetch ? ['fetch'] : []), ...(api.files ? ['files.list', 'files.read', 'files.write'] : []), ...(api.chat ? ['chat'] : [])];
 
-/** Answer a page's call, checking what it sent before using it */
-async function answerCall(port: MessagePort, api: PageApi, d: { id: number; name?: unknown; args?: unknown }, signal: AbortSignal) {
+/** Answer a call of code in the sandbox, checking what it sent before using it */
+async function answerCall(port: MessagePort, api: SandboxApi, d: { id: number; name?: unknown; args?: unknown }, signal: AbortSignal) {
   const args = (d.args && typeof d.args === 'object' ? d.args : {}) as Record<string, unknown>;
   const str = (k: string) => {
     if (typeof args[k] !== 'string') throw new Error(`${k} must be a string`);
@@ -87,10 +89,10 @@ async function answerCall(port: MessagePort, api: PageApi, d: { id: number; name
     else if (d.name === 'files.read' && api.files) value = await api.files.read(str('path'));
     else if (d.name === 'files.write' && api.files) value = await api.files.write(str('path'), str('text'));
     else if (d.name === 'chat' && api.chat) value = await api.chat(str('prompt'), typeof args.system === 'string' ? args.system : undefined, signal);
-    else throw new Error(`${String(d.name)} is not available to this page`);
+    else throw new Error(`${String(d.name)} is not available here`);
     port.postMessage({ type: 'callResult', id: d.id, value });
   } catch (e) {
-    port.postMessage({ type: 'callResult', id: d.id, error: (e as Error).message || String(e) });
+    port.postMessage({ type: 'callResult', id: d.id, error: (e instanceof TranslatedError ? e.english : (e as Error).message) || String(e) });
   }
 }
 
@@ -461,6 +463,8 @@ interface Hidden {
 let shared: Hidden | null = null;
 /** Jobs waiting for their answer, by id: each checks the shape of what arrives itself */
 const pending = new Map<string, (d: Record<string, unknown>) => void>();
+/** The calls a job with an api makes to the app (sandbox/sandbox.html tags each with its job's id), by job id */
+const callers = new Map<string, (port: MessagePort, d: { id: number; name?: unknown; args?: unknown }) => void>();
 
 /** Drop the shared frame (stuck past its time limit); the next run makes a fresh one */
 function resetShared() {
@@ -477,6 +481,7 @@ function hiddenFrame(): Hidden {
   const port = connect(f).then((port) => {
     port.onmessage = (e) => {
       const d = e.data as Record<string, unknown> | null;
+      if (d?.type === 'call' && typeof d.id === 'number' && typeof d.job === 'string') return void callers.get(d.job)?.(port, d as { id: number });
       if ((d?.type !== 'result' && d?.type !== 'scriptResult' && d?.type !== 'shellResult') || typeof d.id !== 'string') return;
       pending.get(d.id)?.(d);
       pending.delete(d.id);
@@ -499,13 +504,42 @@ export const stoppedText = (why: Stopped) => (why === 'time' ? `Stopped after ${
 export const stoppedOf = (d: Record<string, unknown>): Stopped | undefined => (d.stopped === 'time' || d.stopped === 'user' ? d.stopped : undefined);
 
 /**
+ * A time limit that stands still while paused: a run waiting for the app's answer to its call (a fetch the user is asked
+ * about) is not using its time. Paused as many times as calls are out, and going on when the last is answered
+ */
+function runClock(ms: number, onEnd: () => void) {
+  let left = ms;
+  let since = Date.now();
+  let out = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(onEnd, ms);
+  return {
+    pause() {
+      if (out++ || !timer) return;
+      clearTimeout(timer);
+      left -= Date.now() - since;
+    },
+    resume() {
+      if (--out || !timer) return;
+      since = Date.now();
+      timer = setTimeout(onEnd, left);
+    },
+    clear() {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+}
+
+/**
  * Send a job to the sandbox (with transfer: ports or buffers it takes over) and wait for its answer, taken by `answer`
  * in its own shape. A worker's job stopped by its time limit or the signal is answered by the sandbox with what it
- * printed so far ({ stopped }); code on the page (dom) is stopped by dropping its frame, and what it printed is lost
+ * printed so far ({ stopped }); code on the page (dom) is stopped by dropping its frame, and what it printed is lost.
+ * With api, the job's code may call the app (its time limit stands still while a call waits); its calls still waiting
+ * when it ends are stopped
  */
 export async function sandboxJob<T>(
   message: Record<string, unknown>,
-  { dom = false, signal, transfer = [] }: { dom?: boolean; signal?: AbortSignal; transfer?: Transferable[] },
+  { dom = false, signal, transfer = [], api }: { dom?: boolean; signal?: AbortSignal; transfer?: Transferable[]; api?: SandboxApi },
   answer: (d: Record<string, unknown>) => T
 ): Promise<T> {
   const own = dom ? hiddenFrame() : null;
@@ -513,29 +547,38 @@ export async function sandboxJob<T>(
   const port = await h.port;
   const id = crypto.randomUUID();
   return new Promise((resolve) => {
+    const calls = new AbortController();
     const end = (d: Record<string, unknown>) => {
-      clearTimeout(guard);
+      guard.clear();
       pending.delete(id);
+      callers.delete(id);
+      calls.abort();
       signal?.removeEventListener('abort', onAbort);
       own?.frame.remove();
       resolve(answer(d));
     };
     // A worker is stopped by the sandbox itself, so no answer by then means the sandbox failed
     const limit = dom ? RUN_TIMEOUT_MS : RUN_TIMEOUT_MS + 2000;
-    let guard = setTimeout(() => {
+    let guard = runClock(limit, () => {
       if (!own) resetShared();
       end(own ? { stopped: 'time' } : { error: `Stopped: no answer within ${limit} ms.` });
-    }, limit);
+    });
     const onAbort = () => {
       if (own) return end({ stopped: 'user' });
       port.postMessage({ type: 'stop', id });
-      clearTimeout(guard);
-      guard = setTimeout(() => end({ stopped: 'user' }), STOP_MS);
+      guard.clear();
+      guard = runClock(STOP_MS, () => end({ stopped: 'user' }));
     };
     if (signal?.aborted) return end({ stopped: 'user' });
     signal?.addEventListener('abort', onAbort, { once: true });
     pending.set(id, end);
-    port.postMessage({ ...message, id, timeoutMs: RUN_TIMEOUT_MS }, transfer);
+    if (api)
+      callers.set(id, (port, d) => {
+        const clock = guard;
+        clock.pause();
+        void answerCall(port, api, d, calls.signal).finally(() => clock.resume());
+      });
+    port.postMessage({ ...message, id, timeoutMs: RUN_TIMEOUT_MS, ...(api ? { api: apiNames(api) } : {}) }, transfer);
   });
 }
 
@@ -621,9 +664,9 @@ function cleanScriptResult(d: Record<string, unknown>): ScriptResult {
 
 /**
  * Run a script in a sandbox worker of its own, or on the sandbox page itself with dom (document and DOMParser; stopped
- * by removing the frame, and then what it printed is lost): no requests, no access to the app, stopped after
- * RUN_TIMEOUT_MS
+ * by removing the frame, and then what it printed is lost): no requests and no access to the app but the calls of api
+ * (its fetch), stopped after RUN_TIMEOUT_MS of its own time
  */
-export function runScript(job: ScriptJob, { dom = false, signal }: { dom?: boolean; signal?: AbortSignal } = {}): Promise<ScriptResult> {
-  return sandboxJob({ type: 'script', job, dom }, { dom, signal }, cleanScriptResult);
+export function runScript(job: ScriptJob, { dom = false, signal, api }: { dom?: boolean; signal?: AbortSignal; api?: SandboxApi } = {}): Promise<ScriptResult> {
+  return sandboxJob({ type: 'script', job, dom }, { dom, signal, api }, cleanScriptResult);
 }

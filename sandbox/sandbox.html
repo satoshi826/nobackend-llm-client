@@ -23,8 +23,8 @@
                                            log also tells of its sound (watchSound)
     { type: 'started' }                    (sent) the page given by render starts: its document is about to be
                                            written, so its scripts and files are what runs from now on
-    { type: 'call', id, name, args }       (sent) a call of the shown page's api, answered with
-                                           { type: 'callResult', id, value?, error? }
+    { type: 'call', id, name, args, job? } (sent) a call of the shown page's api, or with job of that script's
+                                           api, answered with { type: 'callResult', id, value?, error? }
     { type: 'storage', items }             (sent) the shown page's localStorage after it changed
     { type: 'log', entries }               (sent) the shown page's console output and errors, as { level, text }
                                            ('log', 'info', 'warn', 'error', 'debug'; 'exception' for an error not
@@ -43,11 +43,13 @@
                                            (stopped after timeoutMs), or with dom on this page itself, where DOMParser
                                            exists (the app removes the frame if it does not answer in time); files is
                                            { name: text } for the code to read as \`files\`
-    { type: 'script', id, job, dom?, timeoutMs }
+    { type: 'script', id, job, dom?, api?, timeoutMs }
                                            run JavaScript as Node would (sandbox/node.js, job as nodeScript takes it)
-                                           in a worker of its own, stopped after timeoutMs, or with dom on this page
-                                           itself, where document and DOMParser exist (the app removes the frame if it
-                                           does not answer in time), and answer { type: 'scriptResult', id, code,
+                                           in a worker of its own, stopped after timeoutMs of its own time (not counting
+                                           while a call of api, names of calls the app answers, waits for its answer),
+                                           or with dom on this page itself, where document and DOMParser exist (the app
+                                           removes the frame if it does not answer in time), and answer
+                                           { type: 'scriptResult', id, code,
                                            stdout, stderr, stdoutChars, stderrChars, written } or { type:
                                            'scriptResult', id, stdout, stderr, error }
     { type: 'shell', id, source, job, timeoutMs } and a port
@@ -125,7 +127,10 @@
         // Each CommonJS module of a script is a classic script of its own (from a blob: URL), so its stack frames carry
         // its lines; an ES module is a blob: URL that this classic worker imports (a module worker cannot start from a
         // blob: URL in a page with no origin), and the URLs it imports must stay until the run ends
+        // Its calls to the app (job.api) go through this page, which passes the answers back ({ callResult })
         const NODE_WORKER = `const nodeScript = ${nodeScript};
+const calls = new Map();
+let lastCall = 0;
 const host = {
   compile(code) {
     const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
@@ -137,9 +142,22 @@ const host = {
     return url;
   },
   module: (code) => URL.createObjectURL(new Blob([code], { type: 'text/javascript' })),
-  load: (url) => import(url)
+  load: (url) => import(url),
+  call: (name, args) =>
+    new Promise((resolve, reject) => {
+      const id = ++lastCall;
+      calls.set(id, { resolve, reject });
+      postMessage({ call: { id, name, args } });
+    })
 };
-onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text) => postMessage({ printed: { kind, text } })));`;
+onmessage = async (e) => {
+  const r = e.data.callResult;
+  if (!r) return postMessage(await nodeScript(e.data, host, (kind, text) => postMessage({ printed: { kind, text } })));
+  const c = calls.get(r.id);
+  calls.delete(r.id);
+  if (typeof r.error === 'string') c?.reject(new Error(r.error));
+  else c?.resolve(r.value);
+};`;
         // On this page (dom): a CommonJS module runs by indirect eval, named for its stack frames as importScripts names
         // it in a worker; an ES module is a blob: URL imported here
         let evalNames = 0;
@@ -154,17 +172,20 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
         };
         let port = null;
 
-        // ---- experimental: the shown page's api (only when the app gives one: a page the user shows, in a build
-        // with VITE_EXPERIMENTAL_PAGE_API). Every call goes to the app over the port; nothing here reaches the network
+        // ---- calls to the app: the shown page's api (experimental, only when the app gives one: a page the user shows,
+        // in a build with VITE_EXPERIMENTAL_PAGE_API), and a script's (its fetch, with job: the script's id). Every call
+        // goes to the app over the port; nothing here reaches the network
         const calls = new Map();
         let lastCall = 0;
-        function call(name, args) {
+        function call(name, args, job) {
           return new Promise((resolve, reject) => {
             const id = ++lastCall;
             calls.set(id, { resolve, reject });
-            port.postMessage({ type: 'call', id, name, args });
+            port.postMessage({ type: 'call', id, name, args, ...(job ? { job } : {}) });
           });
         }
+        /** A script's call of its api (d.api: what the app answers for it); any other is refused here */
+        const callOf = (d) => (name, args) => (Array.isArray(d.api) && d.api.includes(name) ? call(name, args, d.id) : Promise.reject(new Error(name + ' is not available here')));
         function onCallResult(d) {
           const c = calls.get(d.id);
           if (!c) return;
@@ -247,7 +268,8 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
         const running = new Map();
         // A job in a worker of its own, answered as `type`, stopped after timeoutMs. What it prints as it runs goes to
         // sofar, which gives it back in the answer's shape when the job does not end by itself. transfer: the ports
-        // the message hands the worker
+        // the message hands the worker. Its calls to the app ({ call }) go on with its id; its time stands still while
+        // one waits for its answer
         function inWorker(source, d, message, type, sofar, transfer = []) {
           const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
           const worker = new Worker(url);
@@ -263,8 +285,34 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             port.postMessage({ ...m, type, id: d.id });
           };
           running.set(d.id, () => finish({ ...sofar.get(), stopped: 'user' }));
-          const timer = setTimeout(() => finish({ ...sofar.get(), stopped: 'time' }), d.timeoutMs);
-          worker.onmessage = (m) => (m.data && typeof m.data === 'object' && 'printed' in m.data ? sofar.add(m.data.printed) : finish(m.data));
+          const timeUp = () => finish({ ...sofar.get(), stopped: 'time' });
+          let left = d.timeoutMs;
+          let since = Date.now();
+          let out = 0;
+          let timer = setTimeout(timeUp, left);
+          const callFor = callOf(d);
+          const forward = (c) => {
+            if (out++ === 0) {
+              clearTimeout(timer);
+              left -= Date.now() - since;
+            }
+            callFor(String(c.name), c.args)
+              .then((value) => ({ value }), (err) => ({ error: String((err && err.message) || err) }))
+              .then((r) => {
+                if (done) return;
+                if (--out === 0) {
+                  since = Date.now();
+                  timer = setTimeout(timeUp, left);
+                }
+                worker.postMessage({ callResult: { id: c.id, ...r } }, r.value && r.value.data instanceof ArrayBuffer ? [r.value.data] : []);
+              });
+          };
+          worker.onmessage = (m) => {
+            const v = m.data && typeof m.data === 'object' ? m.data : {};
+            if ('printed' in v) sofar.add(v.printed);
+            else if (v.call && typeof v.call === 'object') forward(v.call);
+            else finish(m.data);
+          };
           worker.onerror = (ev) => {
             ev.preventDefault();
             finish({ ...sofar.get(), error: String(ev.message || 'Error') });
@@ -303,7 +351,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
         }
         async function scriptHere(d) {
           noPeers();
-          port.postMessage({ ...(await nodeScript(d.job, pageHost)), type: 'scriptResult', id: d.id });
+          port.postMessage({ ...(await nodeScript({ ...d.job, api: d.api }, { ...pageHost, call: callOf(d) })), type: 'scriptResult', id: d.id });
         }
 
         // A peer connection could carry data out past the CSP in browsers that do not enforce its webrtc directive
@@ -541,7 +589,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             else run({ id: d.id, code: d.code, files, timeoutMs: d.timeoutMs });
           } else if (d.type === 'script' && d.job && typeof d.job === 'object') {
             if (d.dom) void scriptHere(d);
-            else inWorker(NODE_WORKER, d, d.job, 'scriptResult', outputSoFar());
+            else inWorker(NODE_WORKER, d, { ...d.job, api: d.api }, 'scriptResult', outputSoFar());
           }
           else if (d.type === 'shell' && typeof d.source === 'string' && given) inWorker(d.source, d, { job: d.job, port: given }, 'shellResult', nothingSoFar, [given]);
           else if (d.type === 'stop') running.get(d.id)?.();

@@ -246,3 +246,53 @@ console.log([p.join('a/', '../b', './c.txt'), p.resolve('x', '../y'), p.dirname(
     expect(r.stdout).toBe('b/c.txt | /work/y | /a | b |  | ../b/c | ../a/b/ | b.tar\n');
   });
 });
+
+describe('fetch', () => {
+  type Got = { url: string; mime: string; data: ArrayBuffer };
+  /** A run of code whose fetch the app answers with answer (by address); the calls it made are kept in calls */
+  const withFetch = (code: string, answer: (url: string) => Promise<Got>, api: string[] = ['fetch']) => {
+    const calls: unknown[] = [];
+    const call = (name: string, args: { url: string }) => (calls.push([name, args]), answer(args.url));
+    const result = nodeScript({ code, args: [], cwd: '/work', files: {}, readOnly: [], libraries: {}, libraryNames: [], api }, { ...host, call } as Host);
+    return { result, calls };
+  };
+  const body = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
+
+  it('goes to the app as a GET of the address, and the run waits for the answer, its body read from the bytes that came', async () => {
+    let answer: (v: Got) => void = () => {};
+    const { result, calls } = withFetch(
+      "fetch('https://api.example/items?n=2', { headers: { accept: 'application/json' } }).then(async (r) => console.log(r.ok, r.status, r.url, r.headers.get('content-type'), (await r.json()).items.length));",
+      () => new Promise((resolve) => (answer = resolve))
+    );
+    // Nothing else keeps it going: it ends only once the answer came
+    await new Promise((r) => setTimeout(r, 30));
+    answer({ url: 'https://api.example/items?n=2', mime: 'application/json', data: body('{"items":[1,2]}') });
+    expect(await result).toMatchObject({ code: 0, stdout: 'true 200 https://api.example/items?n=2 application/json 2\n' });
+    expect(calls).toEqual([['fetch', { url: 'https://api.example/items?n=2' }]]);
+  });
+
+  it('is there in an ES module too, and a refusal rejects with why', async () => {
+    const { result } = withFetch(
+      "try { await fetch(new URL('https://a.example/x')); } catch (e) { console.log(e.name, e.message); }\nconst t = await (await fetch('https://a.example/ok')).text();\nconsole.log(t);",
+      async (url) => (url.endsWith('/x') ? Promise.reject(new Error('Declined by the user.')) : { url, mime: 'text/plain', data: body('fine') })
+    );
+    expect(await result).toMatchObject({ code: 0, stdout: 'TypeError fetch failed: Declined by the user.\nfine\n' });
+  });
+
+  it('makes only GETs of https addresses, refusing the rest before asking the app', async () => {
+    const { result, calls } = withFetch(
+      "(async () => { for (const [u, o] of [['http://a.example/'], ['https://a.example/', { method: 'POST', body: 'x' }], ['https://a.example/', { body: 'x' }]]) await fetch(u, o).catch((e) => console.log(e.message)); })();",
+      async (url) => ({ url, mime: 'text/plain', data: body('') })
+    );
+    expect((await result).stdout).toBe(
+      'fetch here takes https addresses only: http://a.example/\nfetch here makes GET requests only, with no body (asked: POST with a body)\nfetch here makes GET requests only, with no body (asked: GET with a body)\n'
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("is the worker's own fetch when the app does not answer it", async () => {
+    const { result, calls } = withFetch('console.log(fetch === globalThis.fetch)', async (url) => ({ url, mime: 'text/plain', data: body('') }), []);
+    expect((await result).stdout).toBe('true\n');
+    expect(calls).toEqual([]);
+  });
+});

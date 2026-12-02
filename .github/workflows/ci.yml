@@ -58,3 +58,10 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps ${{ matrix.browser }}
       - run: npm run e2e -- --browser ${{ matrix.browser }}
+      # A failed flow's screenshots, the only view of what the page showed on the runner
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-screens-${{ matrix.browser }}
+          path: .claude/artifacts/branches/*/screens/e2e
+          retention-days: 7

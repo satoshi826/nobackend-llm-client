@@ -87,8 +87,9 @@ export const files: Flow = {
     await tried.waitFor();
     await settled(page);
     const frames = Number(/frames: (\d+)/.exec((await tried.textContent()) ?? '')?.[1] ?? 0);
-    // A hidden frame draws about one a second; a busy CI machine may draw fewer than 60 for a shown one
-    if (frames <= 10) throw new Error(`The tried page drew ${frames} animation frames in a second, not more than 10`);
+    // A frame the browser does not draw gets none in Chromium and WebKit (at most one a second where hidden frames are
+    // throttled); a drawn one gets up to 60, but only 8 on a CI machine running four flows at once
+    if (frames <= 2) throw new Error(`The tried page drew ${frames} animation frames in a second, not more than 2`);
     // Stopped while a call waits for approval, the chat still goes on: the call goes to the next request with a result
     // saying it did not run (the mock, like the real APIs, refuses a call without one)
     await send(page, 'ゲームを作って');

@@ -1,6 +1,6 @@
 // Shows the fetch page (a separate page, see fetch/main.ts): while an address the model asked for is fetched, or with its
 // own settings open. The page itself asks the user, fetches and keeps its settings; this only frames it and takes its answer.
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { FETCH_ORIGIN, fetchPageUrl } from '../lib/fetcher/config';
 import { FETCH_HELLO, parseFailure, type FetchFailure, type Fetched, type FromFetcher } from '../lib/fetcher/protocol';
 import type { FetchMiss } from '../lib/fetcher/miss';
@@ -25,7 +25,9 @@ function FetchFrame({ title, src, done }: { title: string; src: string; done(r: 
   answer.current = done;
   const failed = useRef<FetchFailure | null>(null);
   const closed = () => answer.current(failed.current ? { miss: 'failed', failure: failed.current } : { miss: 'declined' });
-  useEffect(() => {
+  // Listening from when the frame is made, before it can load: on a site not asked about, the page fetches as soon as it
+  // has the hello and may answer at once, before an effect after paint would listen
+  useLayoutEffect(() => {
     const onMsg = (e: MessageEvent) => {
       if (e.origin !== FETCH_ORIGIN || e.source !== ref.current?.contentWindow) return;
       const m = e.data as FromFetcher;
@@ -71,7 +73,8 @@ export function PageFetcher() {
 function PageFetchFrame({ asking }: { asking: boolean }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(220);
-  useEffect(() => {
+  // From when the frame is made, as FetchFrame does
+  useLayoutEffect(() => {
     const onMsg = (e: MessageEvent) => {
       if (e.origin !== FETCH_ORIGIN || e.source !== ref.current?.contentWindow) return;
       const m = e.data as FromFetcher;

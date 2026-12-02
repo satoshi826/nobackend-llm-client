@@ -81,11 +81,13 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean, scale = 1)
   const shown = (f: FileEntry) => JSON.stringify(pathOf(f));
   /** The working folder as a path parameter names it: by its path, or the one the first file makes */
   const userPlace = `${hasFolder ? userPath(deps.workDir()) : '/user/<folder>/'}…`;
-  /** How a path parameter says a path relative to the working folder, when there is one, with an example */
-  const relative = (example: string) => (hasFolder ? `relative to the working folder (e.g. ${example}), or ` : '');
-  /** The places a path parameter names: the working folder, the skills, and the other files unless the path is written */
-  const places = (written: boolean) => inWords([userPlace, '/skills/<name>/…', ...(hasOutside && !written ? ['/attachments/<name>'] : [])], 'or');
-  const PATH = { type: 'string', description: `The file's path: ${relative('"js/app.js"')}${places(false)}.` };
+  /**
+   * A path parameter's description: with a working folder, the note on it says where paths start; with none, the
+   * places a path names (the folder the first file makes, the skills, and the other files unless the path is written)
+   */
+  const pathParam = (what: string, written: boolean) =>
+    hasFolder ? `${what}.` : `${what}: ${inWords([userPlace, '/skills/<name>/…', ...(hasOutside && !written ? ['/attachments/<name>'] : [])], 'or')}.`;
+  const PATH = { type: 'string', description: pathParam("The file's path", false) };
 
   /**
    * A relative path the model gave with the working folder's own name in front ("game/index.html" in "game/"), which
@@ -182,8 +184,7 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean, scale = 1)
     pathOf,
     shown,
     userPlace,
-    relative,
-    places,
+    pathParam,
     PATH,
     withoutFolderName,
     takenAs,

@@ -39,7 +39,7 @@ export const writeTool = (c: ToolContext, pageApi: { web: boolean } | undefined)
     properties: {
       path: {
         type: 'string',
-        description: `The file's path, with an extension: ${c.relative('"report.md" or "css/style.css"')}${c.places(true)}.`
+        description: c.pathParam("The file's path, with an extension", true)
       },
       content: { type: 'string', description: 'The text of the file.' }
     },

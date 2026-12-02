@@ -413,13 +413,12 @@ describe('file tools', () => {
     const cut = await run(deps, 'read_file', { path: 'huge.txt' });
     expect(cut.content).toContain(`[line 1 is cut at ${READ_CHUNK} of its ${READ_CHUNK + 10} characters]\n[lines 1-1 of 2; continue with offset=2]`);
   });
-  it("reads in pages of the model's share of its context (lib/tools/caps.ts), and says so in the description", async () => {
+  it("reads in pages of the model's share of its context (lib/tools/caps.ts), saying where to go on", async () => {
     const { deps } = memDeps();
     await run(deps, 'write_file', { path: 'long.txt', content: Array.from({ length: 1000 }, (_, i) => `line ${i + 1} ${'x'.repeat(20)}`).join('\n') });
     const small = await run(deps, 'read_file', { path: 'long.txt' }, 0.1);
     expect(small.content.length).toBeLessThan(2100 + 200);
     expect(small.content).toMatch(/\[lines 1-\d+ of 1000; continue with offset=\d+\]$/);
-    expect(tool(deps, 'read_file', { scale: 0.1 }).description).toContain('up to 200 lines or 2000 characters a call');
     expect((await run(deps, 'read_file', { path: 'long.txt', limit: 500 }, 0.1)).content).toContain('continue with offset=');
   });
   it("takes a relative path that starts with the working folder's own name inside the folder, and says so", async () => {
@@ -552,7 +551,7 @@ describe('file tools', () => {
     const r = await seer.execute(seer.prepare({ path: 'index.html', screenshot: true, viewport: 'phone' }), ctx);
     expect(asked.at(-1)).toMatchObject({ screenshot: true, view: 'phone' });
     expect(r.content).toContain('Opened "/user/work/index.html" in the 375×812 view');
-    expect(r.content).toContain('The screenshot of the view follows.');
+    expect(r.content).toContain("The screenshot of the view follows (drawn from the page's elements and styles, so details can differ from a browser's).");
     // A picture with no file: it holds its own data, and the text that goes to a model that does not see
     expect(r.media).toEqual([
       { type: 'media', name: '/user/work/index.html (screenshot)', mimeType: 'image/webp', data: btoa('RIFF'), text: '[The screenshot of /user/work/index.html is not shown: this model cannot see images.]' }
@@ -625,9 +624,9 @@ describe('file tools', () => {
   });
   it('names the working folder and lists its files for the note sent with the user’s message', () => {
     expect(filesNote('app/', [])).toContain("This conversation's working folder is /user/app/; relative paths start there.");
-    expect(filesNote('app/', [])).toContain('File tools reach only it and the skills at /skills/<name>/.');
-    expect(filesNote('app/', [], { outside: { own: false } })).toContain("the conversation's other files at /attachments/ (read-only).");
-    expect(filesNote('app/', [], { outside: { own: true } })).toContain('/attachments/ (read-only, except that those from this chat can be moved into the working folder or deleted).');
+    expect(filesNote('app/', [])).not.toContain('/attachments/');
+    // What each of those allows is in listings and results, not here
+    expect(filesNote('app/', [], { outside: true })).toContain("relative paths start there. The conversation's other files are at /attachments/.\n");
     expect(filesNote('app/', [])).toContain('It is empty.');
     // Paths without ids (the tools take paths), and without sizes (an edit would change the note)
     expect(filesNote('app/', [{ path: 'a.md', mime: 'text/markdown' }])).toMatch(/\n- "a\.md" \(text\/markdown\)$/);

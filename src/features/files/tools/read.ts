@@ -18,13 +18,13 @@ export function readTool(c: ToolContext, sees: boolean): Tool<{ path: string; of
   return {
     name: READ_FILE,
     label: t('tool.read'),
-    description: `Read a file. A text file comes with line numbers, up to ${lines} lines or ${chunk} characters a call.${sees ? ' An image is shown to you: read one only when you need to look at it, since it costs many tokens.' : ''} A PDF is given as a document where it can be, else as ${sees ? 'images of its pages, else as ' : ''}its text.`,
+    description: `Read a file. A text file comes with line numbers, a part at a time when it is long.${sees ? ' An image is shown to you: read one only when you need to look at it, since it costs many tokens.' : ''} A PDF is given as a document where it can be, else as ${sees ? 'images of its pages, else as ' : ''}its text.`,
     parameters: {
       type: 'object',
       properties: {
         path: c.PATH,
         offset: { type: 'number', description: 'Optional. The line to start from, 1-based; default 1.' },
-        limit: { type: 'number', description: `Optional. How many lines; default ${lines}.` },
+        limit: { type: 'number', description: 'Optional. How many lines at most.' },
         previous: { type: 'boolean', description: 'Optional. true for the text from before the last change, to write back with write_file to undo it.' },
         pages: { type: 'string', description: `Optional, for a PDF shown as images: the pages, e.g. "1-5" or "2,7-9" (default "1-5", at most ${MAX_PDF_PAGES}).` }
       },

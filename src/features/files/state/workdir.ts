@@ -424,7 +424,7 @@ registerToolProvider({
     // The catalog is loaded before a reply starts (generation.ts waits for the data)
     const files = allFiles().filter((f) => isInside(f.path, dir)).map((f) => ({ path: f.path.slice(dir.length), mime: f.mime }));
     const outside = attachmentsOf(conv.id, history).files;
-    return filesNote(dir, files, { max: NOTE_FILES, ...(outside.length ? { outside: { own: outside.some((a) => a.own) } } : {}) });
+    return filesNote(dir, files, { max: NOTE_FILES, outside: outside.length > 0 });
   }
 });
 

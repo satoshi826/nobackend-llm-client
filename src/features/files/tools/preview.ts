@@ -85,14 +85,14 @@ export function previewTool(
         fresh_storage: { type: 'boolean', description: 'Optional. true to start with an empty localStorage, as on a first visit.' },
         layout: {
           type: 'boolean',
-          description: 'Optional. true to also get the position and size of up to 30 key elements (headings, buttons, form fields, images, canvases, elements with an id), and which are hidden or outside the view.'
+          description: 'Optional. true to also get the position and size of key elements (headings, buttons, form fields, images, canvases, elements with an id), and which are hidden or outside the view.'
         },
         ...(sees
           ? {
               screenshot: {
                 type: 'boolean',
                 description:
-                  'Optional. true to also see a picture of the view after the wait and the script, to check how the page looks (layout, colours, what a canvas drew). It costs many tokens: ask for it when the look matters. It is drawn from the page\'s elements and styles, so details can differ from a browser\'s.'
+                  'Optional. true to also see a picture of the view after the wait and the script, to check how the page looks (layout, colours, what a canvas drew). It costs many tokens: ask for it when the look matters.'
               }
             }
           : {}),
@@ -136,7 +136,7 @@ export function previewTool(
       if (!r.closed && i.include_text) out.push(r.text.trim() ? `Text on the page:\n${clip(r.text, 'the text', text)}` : 'The page shows no text.');
       if (!r.closed && i.layout) out.push(r.layout ? layoutText(r.layout, i.viewport) : 'The layout could not be read.');
       const shot = r.screenshot && 'image' in r.screenshot ? r.screenshot.image : undefined;
-      if (i.screenshot && !r.closed) out.push(shot ? 'The screenshot of the view follows.' : `The screenshot could not be taken: ${r.screenshot && 'error' in r.screenshot ? r.screenshot.error : 'no picture came back'}.`);
+      if (i.screenshot && !r.closed) out.push(shot ? "The screenshot of the view follows (drawn from the page's elements and styles, so details can differ from a browser's)." : `The screenshot could not be taken: ${r.screenshot && 'error' in r.screenshot ? r.screenshot.error : 'no picture came back'}.`);
       return {
         content: out.join('\n\n'),
         // A picture with no file: it holds its own data (lib/chat/request.ts resolveMedia)

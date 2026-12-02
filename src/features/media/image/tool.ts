@@ -147,7 +147,7 @@ export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<I
         path: {
           type: 'string',
           description:
-            'Optional. Where to save it in the working folder, e.g. "assets/hero.png", when a page there will load it; default a name from the time. The extension follows the image\'s type, and a path already taken gets a number. Without a working folder it is saved at /attachments/, unless the path makes one (/user/<folder>/…).'
+            'Optional. Where to save it in the working folder, e.g. "assets/hero.png", when a page there will load it; default a name from the time. Without a working folder it is saved at /attachments/, unless the path makes one (/user/<folder>/…).'
         },
         ...(model?.references ? { reference_images: referencesParam(model.references) } : {})
       },

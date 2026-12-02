@@ -70,7 +70,7 @@ export const editTool = (c: ToolContext): Tool<EditInput> => ({
   name: EDIT_FILE,
   label: t('tool.edit'),
   description:
-    'Replace text in a file: old_string, copied exactly from its current text (same spaces, indentation and line breaks, without line numbers or the <file> tag), must occur once unless replace_all is set. Read the file first unless you have seen its current text. The result shows the changed lines: check them there instead of reading the file again.',
+    'Replace text in a file: old_string, copied exactly from its current text (without the line numbers read_file adds), becomes new_string. Read the file first unless you have seen its current text. The result shows the changed lines: check them there instead of reading the file again.',
   parameters: {
     type: 'object',
     properties: {
@@ -85,7 +85,7 @@ export const editTool = (c: ToolContext): Tool<EditInput> => ({
           properties: { old_string: { type: 'string' }, new_string: { type: 'string' }, replace_all: { type: 'boolean' } },
           required: ['old_string', 'new_string']
         },
-        description: 'Optional, in place of the three above: several changes to this file in one call, each found in its current text; all are made, or none.'
+        description: 'Optional, in place of the three above: several changes in one call, all made or none.'
       }
     },
     required: ['path']

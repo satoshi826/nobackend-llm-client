@@ -8,7 +8,7 @@ import type { FileEntry } from '../../lib/db/catalog';
 import { cleanFileName, extOf, fileMime, isTextMime, pathKey } from '../../lib/paths';
 import { attachmentPath, READ_ONLY_TOPS, resolveModelPath, skillPath, userPath } from '../../lib/model-path';
 import { MAX_FILE_BYTES, MAX_FILE_CHARS } from '../../lib/db/files';
-import { RUN_TIMEOUT_MS, stoppedText, type ScriptJob, type ScriptResult, type Stopped } from '../../lib/sandbox/client';
+import { stoppedText, type ScriptJob, type ScriptResult, type Stopped } from '../../lib/sandbox/client';
 import type { Tool } from '../../lib/tools/types';
 import { formatBytes, formatNumber, TranslatedError } from '../../lib/i18n';
 import { outsideNames, type FolderEntry, type OutsideFiles, type SkillFolders } from './tools';
@@ -145,12 +145,12 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
   return {
     name: RUN_JAVASCRIPT,
     label: t('script.label'),
-    description: `Run JavaScript as Node runs it, in an isolated sandbox with no network: code inline as \`node -e\` runs it, or a .js file by its path as \`node <path> <args>\` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. Print results with console.log. It has Node's process, console, timers, fs, path, util and url${libs} by require or import, and .js and .json files by relative path; with dom: true, also document and DOMParser; no other packages or child processes. It starts in the working folder, with its files; /skills/<name>/ and /attachments/ are there too, read-only. What it writes in the working folder is offered to the user to save. It is stopped after ${RUN_TIMEOUT_MS / 1000} seconds.`,
+    description: `Run JavaScript as Node runs it, in an isolated sandbox with no network: code inline as \`node -e\` runs it, or a .js file by its path as \`node <path> <args>\` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. It has Node's process, console, timers, fs, path, util and url${libs} by require or import, and .js and .json files by relative path; with dom: true, also document and DOMParser; no other packages or child processes. It starts in the working folder, with its files; /skills/<name>/ and /attachments/ are there too. What it writes in the working folder is offered to the user to save.`,
     parameters: {
       type: 'object',
       properties: {
         code: { type: 'string', description: 'The JavaScript to run. Give code or path.' },
-        path: { type: 'string', description: 'A .js file to run instead, as file tools take paths, e.g. "/skills/form-filler/scripts/fill.js".' },
+        path: { type: 'string', description: 'A .js file to run instead.' },
         args: { type: 'array', items: { type: 'string' }, description: 'Optional, with path: its command-line arguments (process.argv.slice(2)).' },
         dom: { type: 'boolean', description: 'Optional. true for document and DOMParser.' }
       }

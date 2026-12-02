@@ -24,9 +24,7 @@ export const fetchTool = (c: ToolContext): Tool<{ url: string; path?: string }> 
       url: { type: 'string', description: 'The file\'s https address.' },
       path: {
         type: 'string',
-        description: c.hasFolder
-          ? `Optional. Where to save it: ${c.relative('"data/prices.csv"')}${c.userPlace}; default: its own name, at the top of the working folder.`
-          : `Where to save it: ${c.userPlace}.`
+        description: c.hasFolder ? 'Optional. Where to save it; default: its own name, at the top of the working folder.' : `Where to save it: ${c.userPlace}.`
       }
     },
     required: ['url']

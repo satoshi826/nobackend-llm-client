@@ -417,6 +417,11 @@ details[open] > summary::before { rotate: 45deg; }
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
+  /* What takes the focus is scrolled into view with room for its ring. Safari scrolls a text field only until its line
+     of text shows, which leaves the field's border and ring cut off at the edge of the area */
+  * {
+    scroll-padding-block: 1rem;
+  }
 }
 
 /* Printing a file (FileView copies the document into #print-root and prints only that) */

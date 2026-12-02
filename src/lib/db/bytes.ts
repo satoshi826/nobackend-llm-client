@@ -1,13 +1,19 @@
 // Bytes in storage (files' contents and thumbnails, skills' files): kept as a Blob, or with a passphrase encrypted
-// apart from their record, a chunk at a time (crypto/chunks.ts), so neither storing nor reading them holds them whole
-// in memory. The encrypted chunks carry no type: a file's type is in its encrypted record.
+// apart from their record, a chunk at a time (crypto/chunks.ts), so that reading them does not hold them whole in
+// memory. The encrypted chunks carry no type: a file's type is in its encrypted record.
 import { openBytes, openChunks, sealChunks, type DataKey, type SealedChunks } from '../crypto/data';
 import type { StoredBytes } from './schema';
 import { DataLockedError } from './sealed';
 
-/** Bytes in their stored form: encrypted when a key is given */
+const copy = async (b: Blob) => new Blob([await b.arrayBuffer()], { type: b.type });
+
+/**
+ * Bytes in their stored form: encrypted when a key is given, else copied into memory. Never the Blob given: WebKit
+ * stores a slice of a file (a zip's entry, as a backup or a skill's zip is read) as the file alone, and once it reads
+ * the record back from disk (after the browser restarts), it gives the file's first bytes
+ */
 export async function storedBytes(data: Blob, key: DataKey | null): Promise<Blob | SealedChunks> {
-  return key ? sealChunks(key, data) : data;
+  return key ? sealChunks(key, data) : copy(data);
 }
 
 /**
@@ -15,7 +21,6 @@ export async function storedBytes(data: Blob, key: DataKey | null): Promise<Blob
  * from it: WebKit loses the bytes of a Blob read from IndexedDB and put back into it
  */
 export async function bytesInMemory(data: StoredBytes): Promise<StoredBytes> {
-  const copy = async (b: Blob) => new Blob([await b.arrayBuffer()], { type: b.type });
   if (data instanceof Blob) return copy(data);
   if ('chunks' in data) return { iv: data.iv, chunks: await Promise.all(data.chunks.map(copy)) };
   return { iv: data.iv, data: await copy(data.data) };

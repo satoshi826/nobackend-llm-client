@@ -10,7 +10,7 @@ import { TranslatedError } from '../../../lib/i18n';
 import { conversations, writingOf } from '../../../state/conversations';
 import { storeImages } from '../../../state/media';
 import { registerToolProvider } from '../../../state/tool-registry';
-import { claimWorkDir, conversationFile, conversationPath, modelPathOf } from '../../files';
+import { claimWorkDir, conversationFile, conversationPath, inShell, modelPathOf, moveStep } from '../../files';
 import { folderPath } from '../../../lib/db/catalog';
 import { ImageApiError, hasOption, referenceMax, referenceRole, sizeOf, type ImageModelInfo } from './providers/common';
 import { TAG_PRESETS, sentPrompt } from './presets';
@@ -90,7 +90,7 @@ const listed = (r: { paths: string[] }) => r.paths.map((n) => JSON.stringify(n))
 
 /** Where the images went, for the model: the paths to load them by, why they differ from the path it asked for, and the folder they made */
 function savedNote(r: { paths: string[]; asked?: string; inWorkDir: boolean; made?: string }): string {
-  if (!r.inWorkDir) return `Saved as ${listed(r)}, outside any working folder. For a page to load one, move it into the working folder with move_file.`;
+  if (!r.inWorkDir) return `Saved as ${listed(r)}, outside any working folder. For a page to load one, move it into the working folder with ${moveStep()}.`;
   const { asked } = r;
   const stems = asked ? imageStems(asked, r.paths.length) : [];
   const differs = !!asked && r.paths.some((p, i) => extOf(p) !== extOf(asked) || p.slice(0, -extOf(p).length - 1) !== stems[i]);
@@ -220,7 +220,7 @@ export async function toolReferenceIds(conv: Conversation, seen: readonly Messag
   return Promise.all(
     refs.map(async (ref) => {
       const { file } = await conversationFile(conv, seen, ref);
-      if (!file) throw new TranslatedError(() => t('err.toolReferenceSkill', { ref }));
+      if (!file) throw new TranslatedError(() => (inShell() ? t('err.toolReferenceSkillSh', { ref }) : t('err.toolReferenceSkill', { ref })));
       if (file.kind !== 'image') throw new TranslatedError(() => t('err.toolReference', { ref }));
       return file.id;
     })

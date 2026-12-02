@@ -3,7 +3,7 @@ import * as fdb from '../../../lib/db/files';
 import { moveFolder } from '../../../lib/db/paths';
 import { withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
 import { baseName, checkNames, cleanFileName, cleanFolderName, extOf, fitPath, folderOf, freeFolder, freePath, isInside, textMimeFromName, pathFree, pathKey } from '../../../lib/paths';
-import { downloadStored, removeFiles } from '../../../state/media';
+import { downloadStored, emptySlots, removeFiles } from '../../../state/media';
 import { showChat, startNewChat, updateConversation } from '../../../state/conversations';
 import { mainView, showToast } from '../../../state/ui';
 import { t } from '../messages';
@@ -171,6 +171,16 @@ export async function renameFile(id: string, name: string): Promise<boolean> {
 /** Delete files: the answers that showed one keep an empty slot, and attachments waiting to be sent let go of them */
 export async function deleteFiles(ids: string[]) {
   await removeFiles(ids);
+  letGo(ids);
+}
+
+/** After files were deleted with other changes (a command line of the shell): as deleteFiles does once they are gone */
+export async function deletedFiles(files: readonly FileEntry[]) {
+  await emptySlots(files);
+  letGo(files.map((f) => f.id));
+}
+
+function letGo(ids: readonly string[]) {
   pendingAttachments.value = pendingAttachments.value.filter((a) => !ids.includes(a.fileId));
   const v = mainView.value;
   if (v.kind === 'file' && v.id && ids.includes(v.id)) closeFileView();

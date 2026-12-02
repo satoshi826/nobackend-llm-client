@@ -139,12 +139,17 @@ export async function openChatOf(item: MediaItem) {
  * empty slot ("deleted"), so the conversation still reads correctly
  */
 export async function removeFiles(ids: string[]) {
-  const gone = new Set(ids);
+  await emptySlots((await Promise.all(ids.map((id) => getFile(id)))).filter((f) => !!f));
+  await deleteFiles(ids);
+}
+
+/** The answers that showed these files, deleted (or being deleted), keep an empty slot */
+export async function emptySlots(files: readonly { id: string; conversationId?: string; messageId?: string }[]) {
+  const gone = new Set(files.map((f) => f.id));
   const byConv = new Map<string, Set<string>>();
-  for (const id of ids) {
-    const f = await getFile(id);
+  for (const f of files) {
     // Brought-in files belong to no answer
-    if (!f?.conversationId || !f.messageId) continue;
+    if (!f.conversationId || !f.messageId) continue;
     const g = byConv.get(f.conversationId) ?? new Set<string>();
     g.add(f.messageId);
     byConv.set(f.conversationId, g);
@@ -163,5 +168,4 @@ export async function removeFiles(ids: string[]) {
       await saveMessage({ ...m, parts });
     }
   }
-  await deleteFiles(ids);
 }

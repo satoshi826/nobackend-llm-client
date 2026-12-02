@@ -46,6 +46,8 @@ export interface PathContext {
   attachments: readonly AttachmentName[];
   /** The names of its files in the working folder now */
   moved: readonly MovedName[];
+  /** The conversation has the shell (bash) in place of the tools that list, move and delete files: next steps name its commands */
+  shell?: boolean;
 }
 
 /** The file a path names for an operation: never one of /attachments/ for a write, nor outside the working folder for a page */
@@ -113,22 +115,23 @@ const escapes = (parts: string[]) => parts.some((p) => p === '..' || /^[a-z]:$/i
 const pathIn = (dir: string, inner: string[]) => (inner.length ? cleanSkillPath(dir + inner.join('/'), userPath).slice(dir.length) : '');
 
 const noFolder = () => new TranslatedError(() => t('modelPath.noFolder'));
-const isFolder = (path: string, folder: string) => new TranslatedError(() => t('modelPath.folder', { path, pattern: `${folder}**` }));
+const isFolder = (path: string, folder: string, shell?: boolean) =>
+  new TranslatedError(() => (shell ? t('shell.folder', { path: folder.replace(/\/$/, '') }) : t('modelPath.folder', { path, pattern: `${folder}**` })));
 const outside = (path: string, dir: string) => new TranslatedError(() => (dir ? t('modelPath.outside', { path, dir: userPath(dir) }) : t('modelPath.outsideNoFolder', { path })));
 const otherFolder = (path: string, dir: string) => new TranslatedError(() => t('modelPath.otherFolder', { path, dir: userPath(dir) }));
 const escaping = (path: string) => new TranslatedError(() => t('modelPath.escapes', { path }));
 /** A part of a glob that may match more than one name */
 const WILD = /[*?{]/;
 
-function inWorkDir(dir: string, inner: string[], raw: string): ModelPath {
+function inWorkDir(dir: string, inner: string[], raw: string, shell?: boolean): ModelPath {
   if (!dir) throw noFolder();
   const path = pathIn(dir, inner);
-  if (!path) throw isFolder(raw, userPath(dir));
+  if (!path) throw isFolder(raw, userPath(dir), shell);
   return { store: 'work', relation: 'work', inner: path };
 }
 
 /** rest: the parts after /user/. With no working folder yet, a write names the folder it makes, one level */
-function inUser(rest: string[], dir: string, op: FileOp, raw: string): ModelPath {
+function inUser(rest: string[], dir: string, op: FileOp, raw: string, shell?: boolean): ModelPath {
   if (!dir) {
     const [folder = '', ...inner] = rest;
     const makes = op === 'write' ? cleanFolderName(folder) : '';
@@ -139,12 +142,12 @@ function inUser(rest: string[], dir: string, op: FileOp, raw: string): ModelPath
   // The folder's own parts, compared as paths are: no other folder under /user is reached, whether it exists or not
   const own = dir.slice(0, -1).split('/');
   if (rest.length < own.length || own.some((p, i) => pathKey(p) !== pathKey(rest[i]))) throw otherFolder(raw, dir);
-  return inWorkDir(dir, rest.slice(own.length), raw);
+  return inWorkDir(dir, rest.slice(own.length), raw, shell);
 }
 
 /** rest: the parts after /attachments/: one name the conversation has, nothing new */
 function inAttachments(rest: string[], ctx: PathContext, op: FileOp, raw: string): ModelPath {
-  if (!rest.length) throw isFolder(raw, ATTACHMENTS);
+  if (!rest.length) throw isFolder(raw, ATTACHMENTS, ctx.shell);
   const named = (x: { name: string }) => pathKey(x.name) === pathKey(rest.join('/'));
   const a = ctx.attachments.find(named);
   if (a) return { store: 'attachment', relation: a.own ? 'own' : 'attached', id: a.id };
@@ -152,13 +155,15 @@ function inAttachments(rest: string[], ctx: PathContext, op: FileOp, raw: string
   const moved = ctx.moved.find(named);
   if (moved) throw new TranslatedError(() => t('modelPath.inWorkDir', { path: raw, now: moved.path }));
   if (op === 'write') throw new TranslatedError(() => t('modelPath.attachmentsNew'));
-  throw new TranslatedError(() => (ctx.attachments.length ? t('modelPath.noAttachment', { path: raw, pattern: `${ATTACHMENTS}*` }) : t('modelPath.noAttachments', { path: raw })));
+  throw new TranslatedError(() =>
+    !ctx.attachments.length ? t('modelPath.noAttachments', { path: raw }) : ctx.shell ? t('shell.noAttachment', { path: raw }) : t('modelPath.noAttachment', { path: raw, pattern: `${ATTACHMENTS}*` })
+  );
 }
 
 /** rest: the parts after /skills/ */
-function inSkills(rest: string[], skills: PathContext['skills'], op: FileOp, raw: string): ModelPath {
+function inSkills(rest: string[], skills: PathContext['skills'], op: FileOp, raw: string, shell?: boolean): ModelPath {
   const [name = '', ...inner] = rest;
-  if (!name) throw isFolder(raw, SKILLS);
+  if (!name) throw isFolder(raw, SKILLS, shell);
   const skill = skills.find((s) => s.name === name);
   if (!skill && op !== 'write') {
     const names = skills.map((s) => s.name).join(', ');
@@ -169,7 +174,7 @@ function inSkills(rest: string[], skills: PathContext['skills'], op: FileOp, raw
   // A skill is made by writing its SKILL.md
   if (!skill && pathKey(path) !== pathKey(SKILL_MD)) throw new TranslatedError(() => t('modelPath.newSkill', { name }));
   // The skill's folder is a folder, except to a delete: then it is the skill itself, as its SKILL.md is
-  if (!path && op !== 'delete') throw isFolder(raw, skillPath(name, ''));
+  if (!path && op !== 'delete') throw isFolder(raw, skillPath(name, ''), shell);
   const body = !path || pathKey(path) === pathKey(SKILL_MD);
   return { store: 'skill', relation: skill?.builtin ? 'builtin' : body ? 'skillMd' : 'skill', skill: name, inner: body ? SKILL_MD : path };
 }
@@ -179,10 +184,10 @@ function locate(raw: string, ctx: PathContext, op: FileOp): ModelPath {
   if (!raw.trim()) throw new TranslatedError(() => t('modelPath.noPath'));
   const { absolute, parts } = partsOf(raw);
   if (escapes(parts)) throw escaping(raw);
-  if (!absolute) return inWorkDir(ctx.workDir, parts, raw);
+  if (!absolute) return inWorkDir(ctx.workDir, parts, raw, ctx.shell);
   const m = mountOf(parts);
-  if (m?.mount === 'user') return inUser(m.inner, ctx.workDir, op, raw);
-  if (m?.mount === 'skills') return inSkills(m.inner, ctx.skills, op, raw);
+  if (m?.mount === 'user') return inUser(m.inner, ctx.workDir, op, raw, ctx.shell);
+  if (m?.mount === 'skills') return inSkills(m.inner, ctx.skills, op, raw, ctx.shell);
   if (m?.mount === 'attachments') return inAttachments(m.inner, ctx, op, raw);
   throw outside(raw, ctx.workDir);
 }
@@ -197,7 +202,7 @@ function locate(raw: string, ctx: PathContext, op: FileOp): ModelPath {
  */
 export function resolveModelPath<O extends FileOp>(raw: string, ctx: PathContext, op: O, o?: { canAsk?: boolean }): PathFor<O> & { verdict: Verdict } {
   const w = locate(raw, ctx, op);
-  return { ...(w as PathFor<O>), verdict: checkAccess(w.relation, op, raw, o) };
+  return { ...(w as PathFor<O>), verdict: checkAccess(w.relation, op, raw, { ...o, shell: ctx.shell }) };
 }
 
 /**
@@ -209,7 +214,7 @@ export function resolveModelMove(from: string, to: string, ctx: PathContext, cop
   const src = locate(from, ctx, 'read');
   const dest = resolveModelPath(to, ctx, 'write');
   const same = (src.store === 'work' && dest.store === 'work') || (src.store === 'skill' && dest.store === 'skill' && src.skill === dest.skill);
-  const read = checkAccess(src.relation, copy ? 'read' : moveOp(dest.relation, same, from), from);
+  const read = checkAccess(src.relation, copy ? 'read' : moveOp(dest.relation, same, from, ctx.shell), from, { shell: ctx.shell });
   return { src, dest, verdict: read === 'ask' || dest.verdict === 'ask' ? 'ask' : 'allow' };
 }
 

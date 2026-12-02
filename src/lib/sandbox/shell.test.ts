@@ -28,7 +28,7 @@ function tree(files: Record<string, string>): { entries: ShellEntry[]; contents:
 /** Run a line as the sandbox does, in a worker of its own started from the bundled script (Node's, here) */
 async function run(line: string, files: Record<string, string>): Promise<ShellRun> {
   const t = tree(files);
-  const job: ShellJob = { line, cwd: '/user/w', env: { HOME: '/user/w' }, tree: t.entries, scratch: ['/tmp'], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 } };
+  const job: ShellJob = { line, cwd: '/user/w', env: { HOME: '/user/w' }, tty: false, tree: t.entries, scratch: ['/tmp'], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 } };
   // What a browser worker has: onmessage and postMessage on its global
   const w = new Worker(`const { parentPort } = require('node:worker_threads'); globalThis.onmessage = null; globalThis.postMessage = (m) => parentPort.postMessage(m); parentPort.on('message', (data) => onmessage({ data }));\n${source}`, { eval: true });
   try {

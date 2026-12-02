@@ -245,19 +245,31 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
         stop = true;
         continue;
       }
-      const perm = o.permissionFor?.(tool, input) ?? 'ask';
+      let perm = o.permissionFor?.(tool, input) ?? 'ask';
       if (perm === 'deny') {
         deny(call, true, () => t('run.forbidden'));
         continue;
+      }
+      // A tool whose changes are known only from its plan makes it first, and asks when the plan says so
+      let plan: unknown;
+      let planned = false;
+      if (tool.asksAfterPlan) {
+        try {
+          plan = await tool.plan?.(input);
+          planned = true;
+        } catch (e) {
+          fail(call, e);
+          continue;
+        }
+        if (tool.asksAfterPlan(plan)) perm = 'ask';
       }
       if (perm === 'ask') {
         if (!o.requestApproval) {
           deny(call, false, () => t('run.noApprovalUi'));
           continue;
         }
-        let plan: unknown;
         try {
-          plan = await tool.plan?.(input);
+          if (!planned) plan = await tool.plan?.(input);
         } catch (e) {
           fail(call, e);
           continue;

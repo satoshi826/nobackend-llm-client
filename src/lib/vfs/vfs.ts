@@ -95,9 +95,12 @@ export class Vfs {
   /**
    * Make changes, checked against the tree first: a node put in a new place needs a folder that is there (or put
    * before it in the same commit), a name every disk takes and that nothing else in that folder has; a folder is
-   * removed only with everything in it. held: new nodes are kept in memory only (a node keeps where it is kept)
+   * removed only with everything in it. held: new nodes are kept in memory only (a node keeps where it is kept).
+   * expect: the time each node it names was last changed (updatedAt) when its client read it; one changed or gone since
+   * refuses the whole commit (EAGAIN)
    */
-  async commit(ops: StoreOp[], o: { held?: boolean } = {}): Promise<void> {
+  async commit(ops: StoreOp[], o: { held?: boolean; expect?: ReadonlyMap<NodeId, number> } = {}): Promise<void> {
+    for (const [id, at] of o.expect ?? []) if (this.nodes.get(id)?.updatedAt !== at) throw new VfsError('EAGAIN', this.tree.get(id) ? this.tree.pathOf(id) : id);
     this.check(ops);
     const stored: StoreOp[] = [];
     const inMemory: StoreOp[] = [];

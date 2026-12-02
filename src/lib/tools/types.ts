@@ -66,6 +66,11 @@ export interface Tool<I = any> {
    * from what prepare cannot read; throws why it can only fail, and then the user is not asked
    */
   plan?(input: I): Promise<unknown>;
+  /**
+   * For a tool whose changes are known only once it has run where it changes nothing (bash): its plan is made for every
+   * call, also one it may make without asking, and the user is asked, every time, when this says so of the plan
+   */
+  asksAfterPlan?(plan: unknown): boolean;
   execute(input: I, ctx: ToolContext): Promise<ToolResult>;
 }
 

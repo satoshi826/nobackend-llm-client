@@ -54,7 +54,8 @@ export type Node = DirNode | FileNode;
 export type VfsEvent = { kind: 'put'; nodes: Node[]; held: NodeId[] } | { kind: 'removed'; ids: NodeId[] } | { kind: 'reset' };
 
 /** Why the filesystem refused: POSIX names, put into words by its clients (a worker passes on the code and subject) */
-export type VfsCode = 'ENOENT' | 'EEXIST' | 'ENOTDIR' | 'EISDIR' | 'ENOTEMPTY' | 'EINVAL' | 'EROFS';
+/** EAGAIN: a node changed after it was read, so nothing was made */
+export type VfsCode = 'ENOENT' | 'EEXIST' | 'ENOTDIR' | 'EISDIR' | 'ENOTEMPTY' | 'EINVAL' | 'EROFS' | 'EAGAIN';
 
 export class VfsError extends Error {
   constructor(

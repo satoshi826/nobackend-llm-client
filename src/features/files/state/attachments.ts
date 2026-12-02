@@ -9,6 +9,7 @@ import type { MessageRecord } from '../../../lib/db/schema';
 import { attachmentNames, attachmentPath, userPath } from '../../../lib/model-path';
 import { baseName, folderOf, isInside } from '../../../lib/paths';
 import { conversations } from '../../../state/conversations';
+import type { View } from '../../../lib/vfs/mounts';
 import type { FileUses, OutsideFiles } from '../tools';
 
 /** The files these messages attached or made, each once, in the order they first appear, with the name each had then ('' for a tool's) */
@@ -79,3 +80,6 @@ export async function fileUses(convId: string, f: FileEntry): Promise<FileUses> 
   others.delete(convId);
   return { here: shownIn === convId, others: others.size };
 }
+
+/** The conversation's files outside its working folder as the filesystem's view at /attachments/: each name, and the file it names */
+export const attachmentsView = (o: OutsideFiles): View => ({ entries: () => o.files.map((a) => ({ name: a.name, target: a.file.id })) });

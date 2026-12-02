@@ -179,7 +179,7 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
       return { file: (await deps.write(to ? cleanFileName(to.path, 'txt') : 'page.txt', 'fetched text', to?.makes)).file, links: ['https://a.example/next'] };
     },
     skills: {
-      list: () => [...skills.keys()].map((name) => ({ name, builtin: name === 'skill-creator' })),
+      list: () => [...skills.keys()].map((name) => ({ name, builtin: name === 'skill-creator', updatedAt: 1 })),
       files: (name) =>
         [...(skills.get(name) ?? [])].map(([path, d]) => ({ path, mime: typeof d === 'string' ? (path.endsWith('.js') ? 'text/javascript' : 'text/markdown') : d.type, bytes: typeof d === 'string' ? textBytes(d) : d.size })),
       read: async (name, path) => skills.get(name)?.get(path),

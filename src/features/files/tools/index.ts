@@ -17,6 +17,8 @@ import { deleteTool } from './delete';
 import { previewTool } from './preview';
 import { fetchTool } from './fetch';
 import { madeFolderNote } from './notes';
+import { bashTool } from './bash';
+import { inShell } from './variant';
 import type { FileToolDeps } from './types';
 
 export * from './names';
@@ -27,10 +29,12 @@ export { MAX_PDF_PAGES } from './read';
 export { layoutText, logText } from './preview';
 export { filesNote, NO_FOLDER_NOTE } from './notes';
 export { outsideNames } from './context';
+export { inShell, listStep, moveStep, setFileToolsVariant, type FileToolsVariant } from './variant';
 
 /**
  * The file tools, each offered when some file the conversation has to work on (in its working folder, a loaded
- * skill's, outside the folder) lets a model do what the tool does (lib/file-access.ts): list_files, write_file (whose
+ * skill's, outside the folder) lets a model do what the tool does (lib/file-access.ts): list_files (or bash, which
+ * takes the place of list_files, search_files, move_file and delete_file when the shell is offered), write_file (whose
  * first file makes the folder, at the path the model gives) and fetch_file always; read_file, search_files and
  * move_file (which can copy a file in, making the folder) once there is something to read; edit_file and append_file
  * something to write; delete_file something to delete; preview_page a page to open (only the working folder's).
@@ -42,13 +46,15 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }
   const c = toolContext(deps, skillLoaded);
   const reads = c.offers('read');
   const writes = c.offers('write');
+  // With the shell, bash lists, searches, moves and deletes (variant.ts)
+  const shell = inShell() && deps.shell;
   const tools: Tool[] = [
-    listTool(c),
-    ...(reads ? [searchTool(c), readTool(c, sees)] : []),
+    ...(shell ? [bashTool(c)] : [listTool(c)]),
+    ...(reads ? [...(shell ? [] : [searchTool(c)]), readTool(c, sees)] : []),
     writeTool(c, pageApi),
     ...(writes ? [editTool(c), appendTool(c)] : []),
-    ...(reads ? [moveTool(c)] : []),
-    ...(c.offers('delete') ? [deleteTool(c)] : []),
+    ...(reads && !shell ? [moveTool(c)] : []),
+    ...(c.offers('delete') && !shell ? [deleteTool(c)] : []),
     ...(c.offers('page') ? [previewTool(c, sees)] : []),
     fetchTool(c)
   ];

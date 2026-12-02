@@ -15,6 +15,8 @@ export interface ShellJob {
   /** Where the line starts (absolute) */
   cwd: string;
   env: Record<string, string>;
+  /** Its output goes straight to the caller, as to a terminal (ls lays names out in columns and adds its footnote) */
+  tty: boolean;
   /** Every file and folder the shell reaches, '/' included, each folder before what is in it */
   tree: ShellEntry[];
   /** Folders that are memory for this run only ('/tmp'): what is made or moved there is not given back */

@@ -46,8 +46,8 @@ export interface Match {
 
 /** The skills' folders, by the skill's name (paths inside the folder; its SKILL.md is the skill itself) */
 export interface SkillFolders {
-  /** Every usable skill */
-  list(): readonly { name: string; builtin: boolean }[];
+  /** Every usable skill, and when it last changed */
+  list(): readonly { name: string; builtin: boolean; updatedAt: number }[];
   /** A skill's files, its SKILL.md first */
   files(name: string): SkillFile[];
   /** A text file's text, else its bytes (undefined: no such file) */
@@ -109,6 +109,11 @@ export interface FileToolDeps {
   /** The first syntax error in a file's text, for the kinds checked (syntax.ts); undefined when none */
   syntax(path: string, text: string): Promise<SyntaxProblem | undefined>;
   skills: SkillFolders;
+  /**
+   * Run a command line in the shell, on what the conversation's model reaches (the bash tool; none when it is not
+   * offered). missing: what "command not found" says of these names instead
+   */
+  shell?(line: string, missing: Record<string, string>, signal?: AbortSignal): Promise<ShellCall>;
   /** The names of the tools the model is offered now */
   toolNames(): string[];
 }
@@ -122,6 +127,28 @@ export type PlannedChange =
   | { kind: 'text'; path: string; before: string | null; after: string; skill?: { before: SkillDraft | null; after: SkillDraft } }
   | { kind: 'delete'; path: string; bytes: number; text?: () => Promise<string>; uses?: FileUses }
   | { kind: 'move' | 'copy'; from: string; to: string; bytes: number; text?: () => Promise<string>; replaces: boolean };
+
+/** A command line the shell ran: what it printed, and what it changed as lib/file-access.ts's table takes it */
+export interface ShellCall {
+  /** Its exit status */
+  code: number;
+  stdout: string;
+  stderr: string;
+  /** Its output was longer than the shell keeps, and cut */
+  cut: boolean;
+  /** The files it read that came from outside the conversation (uploaded or fetched), by their paths: its output is data */
+  outside: string[];
+  /** Why it ended before its end (its time ran out, or the user stopped it), or why the shell failed: nothing changed */
+  stopped?: string;
+  /** Why none of its changes can be made (the table refuses one): nothing changed */
+  refused?: string;
+  /** Some change asks the user first: they see every change on the approval card */
+  asks: boolean;
+  /** Its changes, as the approval card shows them */
+  plans: PlannedChange[];
+  /** Make its changes, all of them or none; what was made, in words (empty: none), else throws why none was */
+  apply(): Promise<string>;
+}
 
 /** What the tool card shows: the file of the Files tab it opens (none for a skill's), and its name */
 export interface FileToolDetails {

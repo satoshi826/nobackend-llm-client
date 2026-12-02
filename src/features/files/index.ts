@@ -8,8 +8,8 @@ import { AttachButton, AttachmentChips } from './components/Composer';
 import { FilesPanel } from './components/FilesPanel';
 import { FileToolDetail, UserAttachments } from './components/Message';
 import { pendingAttachments, selectFilesTab, takeAttachments, uploadFiles } from './state';
-import { APPEND_FILE, DELETE_FILE, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, LIST_FILES, MOVE_FILE, PREVIEW_PAGE, READ_FILE, SEARCH_FILES, WRITE_FILE } from './tools';
-import { PlannedFileChange, PlannedScriptRun } from './components/PlannedChange';
+import { APPEND_FILE, BASH, DELETE_FILE, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, LIST_FILES, MOVE_FILE, PREVIEW_PAGE, READ_FILE, SEARCH_FILES, WRITE_FILE } from './tools';
+import { PlannedFileChange, PlannedScriptRun, PlannedShellChanges } from './components/PlannedChange';
 import { skillOfPath } from '../../lib/model-path';
 import { RUN_JAVASCRIPT, type ScriptDetails } from './script';
 import { ScriptRun } from './components/ScriptRun';
@@ -24,6 +24,7 @@ const CHANGES = new Set([WRITE_FILE, EDIT_FILE, APPEND_FILE, MOVE_FILE, DELETE_F
 
 export { claimWorkDir, conversationFile, conversationPath, javascriptTool, modelPathOf, openFile, openFiler, provideSkillFolders } from './state';
 export type { SkillFolders } from './tools';
+export { inShell, listStep, moveStep, setFileToolsVariant } from './tools';
 export { RUN_JAVASCRIPT } from './script';
 /** Text of a PDF (or other attachable file), for reading pages fetched from the web */
 export { extractText } from './extract';
@@ -71,6 +72,19 @@ registerToolView({
   editableField: { key: 'code', label: () => t('script.codeField') },
   approvalNote: () => t('script.approvalNote'),
   Plan: PlannedScriptRun,
+  doneStatus: (p) => {
+    const code = (p.uiDetails as ScriptDetails | undefined)?.code;
+    return code ? t('script.exit', { code }) : undefined;
+  },
+  Detail: ScriptRun
+});
+// bash: its card shows the command line and what it printed; its approval card every change the line makes
+registerToolView({
+  names: [BASH],
+  label: () => t('shell.label'),
+  icon: 'code',
+  summary: (p) => (p.input as { command?: string } | undefined)?.command,
+  Plan: PlannedShellChanges,
   doneStatus: (p) => {
     const code = (p.uiDetails as ScriptDetails | undefined)?.code;
     return code ? t('script.exit', { code }) : undefined;

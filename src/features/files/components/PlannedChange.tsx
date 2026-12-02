@@ -75,3 +75,15 @@ export function PlannedScriptRun({ plan }: { plan: unknown }) {
     </Files>
   );
 }
+
+/** On bash's approval card: every change its command line makes, each as the file tools show one */
+export function PlannedShellChanges({ plan }: { plan: unknown }) {
+  const { changes } = plan as { changes: PlannedChange[] };
+  return (
+    <div class="space-y-3">
+      {changes.map((c, i) => (
+        <PlannedFileChange key={i} plan={c} />
+      ))}
+    </div>
+  );
+}

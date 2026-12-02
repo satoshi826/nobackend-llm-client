@@ -10,14 +10,17 @@ export const MOVE_FILE = 'move_file';
 export const DELETE_FILE = 'delete_file';
 export const FETCH_FILE = 'fetch_file';
 export const PREVIEW_PAGE = 'preview_page';
+export const BASH = 'bash';
+/** The file tools whose cards show a file (bash's shows its command line) */
+const ON_FILES = [LIST_FILES, SEARCH_FILES, READ_FILE, WRITE_FILE, EDIT_FILE, APPEND_FILE, MOVE_FILE, DELETE_FILE, FETCH_FILE];
 /**
- * The tools that work on files, set together in settings and allowed until the user chooses otherwise (delete_file
- * and any write under /skills ask every time anyway; fetch_file is confirmed in the fetch page)
+ * The tools that work on files, set together in settings and allowed until the user chooses otherwise (a delete and
+ * any change under /skills ask every time anyway; fetch_file is confirmed in the fetch page)
  */
-export const FILE_TOOLS = [LIST_FILES, SEARCH_FILES, READ_FILE, WRITE_FILE, EDIT_FILE, APPEND_FILE, MOVE_FILE, DELETE_FILE, FETCH_FILE];
+export const FILE_TOOLS = [...ON_FILES, BASH];
 export const FILE_TOOLS_DEFAULT = 'allow' as const;
-/** Every name a file tool had, so the cards of older answers still show (create_file is now write_file) */
-export const FILE_TOOL_NAMES = [...FILE_TOOLS, PREVIEW_PAGE, 'create_file'];
+/** Every name a file tool that shows a file had, so the cards of older answers still show (create_file is now write_file) */
+export const FILE_TOOL_NAMES = [...ON_FILES, PREVIEW_PAGE, 'create_file'];
 
 const LABEL_KEYS = {
   [LIST_FILES]: 'tool.list',

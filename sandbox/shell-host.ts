@@ -22,7 +22,7 @@ export async function runJob(job: ShellJob, port: MessagePort): Promise<WireResu
     const fs = new OverlayFs(job.tree, job.scratch, read);
     const missing = new Map(Object.entries(job.missing));
     const shell = makeShell({ commands: COMMANDS, missing: (name) => missing.get(name), limits: job.limits });
-    const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, signal: new AbortController().signal });
+    const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal: new AbortController().signal });
     return { ...r, changes: fs.changes() };
   } catch (e) {
     return { error: String((e as Error)?.stack ?? e) };

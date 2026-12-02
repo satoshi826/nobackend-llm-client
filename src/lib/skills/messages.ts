@@ -37,7 +37,7 @@ export const t = defineMessages(
 
 ## 手順
 1. **目的を確かめる**: 何の作業を、どんな依頼のときに、どんな結果にしたいかを確かめる。会話の中にすでにやり方があれば、それを元にする。分からない点は 1〜3 個だけ質問する。
-2. **既存のスキルを直すとき**は、先に /skills/<名前>/SKILL.md を read_file で読み（ほかのファイルは list_files にパターン「/skills/<名前>/**」を渡すと一覧できる）、頼まれた部分だけを edit_file で直す。名前は変えない（name はフォルダ名と同じにする。名前を変えるのはユーザーが設定 → スキルで行う）。
+2. **既存のスキルを直すとき**は、先に /skills/<名前>/SKILL.md を read_file で読み（ほかのファイルはスキルを読み込んだ結果に一覧がある）、頼まれた部分だけを edit_file で直す。名前は変えない（name はフォルダ名と同じにする。名前を変えるのはユーザーが設定 → スキルで行う）。
 3. **下書きを書く**: SKILL.md は、先頭の「---」で囲んだ部分に name と description を書き、その後に本文を書く。
    - name: 半角の小文字・数字・ハイフン（例: meeting-notes）。フォルダ名と同じにする。
    - description: 「何をするか」と「いつ使うか（依頼の言い回しの例）」を 1〜2 文で。モデルはこれだけを見て使うかを決めるので、具体的に書く。
@@ -82,7 +82,7 @@ A skill is a set of instructions for doing a particular task. The model decides 
 
 ## Steps
 1. **Confirm the goal**: find out what task it is for, on which kinds of requests, and what result is wanted. If the conversation already shows how to do it, build on that. Ask only 1 to 3 questions about anything unclear.
-2. **When fixing an existing skill**, first read /skills/<name>/SKILL.md with read_file (list_files with the pattern "/skills/<name>/**" lists its other files), and change only what you were asked to with edit_file. Do not change the name (it stays the folder's name; only the user renames a skill, in Settings → Skills).
+2. **When fixing an existing skill**, first read /skills/<name>/SKILL.md with read_file (loading the skill lists its other files), and change only what you were asked to with edit_file. Do not change the name (it stays the folder's name; only the user renames a skill, in Settings → Skills).
 3. **Write a draft**: a SKILL.md starts with name and description between "---" lines, followed by the body.
    - name: lowercase letters, digits and hyphens (e.g. meeting-notes), the same as the folder's name.
    - description: "what it does" and "when to use it (example phrasings of requests)" in 1 or 2 sentences. The model decides whether to use the skill from this alone, so be specific.
@@ -126,7 +126,7 @@ A skill is a set of instructions for doing a particular task. The model decides 
 
 ## 步骤
 1. **确认目的**：确认要做什么任务、在什么样的请求下使用、希望得到什么结果。如果对话中已经有做法，就以此为基础。不清楚的地方只问 1～3 个问题。
-2. **修改现有技能时**，先用 read_file 读取 /skills/<名称>/SKILL.md（用 list_files 并传入模式“/skills/<名称>/**”可以列出其他文件），只用 edit_file 修改被要求的部分。不要更改名称（name 与文件夹名保持一致；只有用户可以在设置 → 技能中重命名技能）。
+2. **修改现有技能时**，先用 read_file 读取 /skills/<名称>/SKILL.md（加载该技能的结果会列出其他文件），只用 edit_file 修改被要求的部分。不要更改名称（name 与文件夹名保持一致；只有用户可以在设置 → 技能中重命名技能）。
 3. **撰写草稿**：SKILL.md 开头用“---”包围写出 name 和 description，后面接正文。
    - name：小写字母、数字和连字符（例如：meeting-notes），与文件夹名相同。
    - description：用 1～2 句话写明“做什么”和“什么时候使用（请求措辞的示例）”。模型只根据这一项决定是否使用，所以要写得具体。

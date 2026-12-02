@@ -2,10 +2,10 @@ import { cleanFileName, isTextMime, pathKey } from '../../../lib/paths';
 import { skillPath, userPath, type ModelPath } from '../../../lib/model-path';
 import { skillMdFor } from '../../../lib/skills/skill';
 import type { Tool } from '../../../lib/tools/types';
-import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
 import { details, isAbsolute, isSkillMd, obj, requirePath, str, type ToolContext } from './context';
 import { FILE_TOOLS_DEFAULT, WRITE_FILE } from './names';
+import { notText } from './variant';
 
 /**
  * What a page the user shows may call in a build with the experimental page API (VITE_EXPERIMENTAL_PAGE_API), for
@@ -18,7 +18,7 @@ const pageApiNote = (web: boolean) =>
 async function writeSkill(c: ToolContext, w: Extract<ModelPath, { store: 'skill' }>, content: string) {
   const path = skillPath(w.skill, w.inner);
   const had = c.deps.skills.files(w.skill).find((f) => pathKey(f.path) === pathKey(w.inner));
-  if (had && !isTextMime(had.mime)) throw new TranslatedError(() => t('tool.notText', { name: path, mime: had.mime }));
+  if (had && !isTextMime(had.mime)) throw notText(path, had.mime);
   await c.deps.skills.write(w.skill, w.inner, content);
   const bytes = new Blob([content]).size;
   const saved = !had
@@ -64,14 +64,14 @@ export const writeTool = (c: ToolContext, pageApi: { web: boolean } | undefined)
     if (w.store === 'skill') {
       const path = skillPath(w.skill, w.inner);
       const had = c.deps.skills.files(w.skill).find((f) => pathKey(f.path) === pathKey(w.inner));
-      if (had && !isTextMime(had.mime)) throw new TranslatedError(() => t('tool.notText', { name: path, mime: had.mime }));
+      if (had && !isTextMime(had.mime)) throw notText(path, had.mime);
       const before = had ? (((await c.deps.skills.read(w.skill, had.path)) as string | undefined) ?? '') : null;
       return c.textPlan(path, before, i.content, isSkillMd(w.inner) ? w.skill : undefined);
     }
     const asked = cleanFileName(w.inner);
     const path = (isAbsolute(i.path) ? undefined : await c.withoutFolderName(asked)) ?? asked;
     const f = await c.deps.at(path);
-    if (f && f.kind !== 'text') throw new TranslatedError(() => t('tool.notText', { name: path, mime: f.mime }));
+    if (f && f.kind !== 'text') throw notText(path, f.mime);
     return c.textPlan(userPath((c.deps.workDir() || w.makes) + path), f ? await c.deps.text(f) : null, i.content);
   },
   async execute(i) {

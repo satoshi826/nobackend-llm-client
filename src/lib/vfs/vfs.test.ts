@@ -101,6 +101,16 @@ describe('the filesystem', () => {
     expect((await vfs.load()).nodes).toEqual([]);
   });
 
+  it('makes a commit only when the nodes it expects are as they were read: one changed or gone since refuses it all', async () => {
+    const { vfs, store } = await fs([dir('a', 'a'), file('f', 'x.md', 'a')]);
+    const changed = { ...file('f', 'x.md', 'a'), updatedAt: 2 };
+    await expect(vfs.commit([put(changed), put(file('g', 'y.md', 'a'))], { expect: new Map([['f', 2]]) })).rejects.toMatchObject({ code: 'EAGAIN', subject: 'a/x.md' });
+    await expect(vfs.commit([put(dir('a', 'b'))], { expect: new Map([['gone', 1]]) })).rejects.toMatchObject({ code: 'EAGAIN' });
+    expect(store.commits).toEqual([]);
+    await vfs.commit([put(changed)], { expect: new Map([['f', 1], ['a', 1]]) });
+    expect(store.commits).toHaveLength(1);
+  });
+
   it('holds nodes in memory only, and stores a held folder once a stored node is put in it', async () => {
     const { store, vfs, heard } = await fs();
     await vfs.commit([put(dir('t', 'tmp')), put(file('h', 'held.md', 't'), 'secret')], { held: true });

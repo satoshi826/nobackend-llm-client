@@ -10,6 +10,7 @@ import { parseSkillMd, skillMdFor } from '../../../lib/skills/skill';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
 import type { FileToolDeps, FileToolDetails, OutsideFiles, PlannedChange } from './types';
+import { inShell, noFile, noSkillFile, notText } from './variant';
 
 export const details = (f: FileEntry): FileToolDetails => ({ fileId: f.id, name: f.path });
 export const str = (r: Record<string, unknown>, k: string) => (typeof r[k] === 'string' ? (r[k] as string) : '');
@@ -52,7 +53,7 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean) {
     ...(skillLoaded ? (['skill', 'skillMd', 'builtin'] as const) : []),
     ...outside.map((a): Relation => (a.own ? 'own' : 'attached'))
   ];
-  const ctx = (): PathContext => ({ workDir: deps.workDir(), skills: deps.skills.list(), ...outsideNames(deps.attachments()) });
+  const ctx = (): PathContext => ({ workDir: deps.workDir(), skills: deps.skills.list(), ...outsideNames(deps.attachments()), shell: inShell() });
   const where = <O extends FileOp>(raw: string, op: O, o?: { canAsk?: boolean }) => resolveModelPath(raw, ctx(), op, o);
   const whereMove = (from: string, to: string, copy: boolean) => resolveModelMove(from, to, ctx(), copy);
   /**
@@ -113,12 +114,12 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean) {
     if (w.store === 'skill') {
       const path = skillPath(w.skill, w.inner);
       const f = deps.skills.files(w.skill).find((x) => pathKey(x.path) === pathKey(w.inner));
-      if (!f) throw new TranslatedError(() => t('tool.noSkillFile', { path, pattern: skillPath(w.skill, '**') }));
+      if (!f) throw noSkillFile(w.skill, w.inner);
       return { store: 'skill', skill: w.skill, file: f, path };
     }
     const rest = isAbsolute(raw) ? undefined : await withoutFolderName(w.inner);
     const f = (await deps.at(w.inner)) ?? (rest ? await deps.at(rest) : undefined);
-    if (!f) throw new TranslatedError(() => t('tool.noFile', { path: raw }));
+    if (!f) throw noFile(raw);
     return { store: 'work', file: f, path: userPath(f.path) };
   }
 
@@ -129,7 +130,7 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean) {
   /** A text file the model may change, with its text, else why not: it is not text, or there is no such file within reach */
   async function findText(raw: string): Promise<{ found: Found; text: string }> {
     const found = await find(raw, 'write');
-    if (!textFound(found)) throw new TranslatedError(() => t('tool.notText', { name: found.path, mime: found.file.mime }));
+    if (!textFound(found)) throw notText(found.path, found.file.mime);
     return { found, text: await textOf(found) };
   }
 
@@ -164,6 +165,8 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean) {
 
   return {
     deps,
+    /** The model's paths now, as the tools resolve them */
+    ctx,
     hasFolder,
     hasOutside,
     /** Some file the tools have to work on lets a model do one of these (lib/file-access.ts) */

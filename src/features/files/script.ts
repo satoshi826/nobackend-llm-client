@@ -13,6 +13,7 @@ import type { Tool } from '../../lib/tools/types';
 import { formatBytes, formatNumber, TranslatedError } from '../../lib/i18n';
 import { outsideNames, type FolderEntry, type OutsideFiles, type SkillFolders } from './tools';
 import { t } from './messages';
+import { noScript } from './tools/variant';
 
 export const RUN_JAVASCRIPT = 'run_javascript';
 
@@ -154,7 +155,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
     async plan(i): Promise<PlannedScript | undefined> {
       if (!('path' in i)) return undefined;
       const f = await scriptPath(i.path).file();
-      if (!f) throw new TranslatedError(() => t('script.noFile', { path: i.path }));
+      if (!f) throw noScript(i.path);
       return { path: i.path, bytes: f.bytes, text: async () => (typeof f.data === 'string' ? f.data : f.data.text()) };
     },
     summarize: (i) => ('code' in i ? (i.code.split('\n').find((l) => l.trim()) ?? '') : [i.path, ...i.args].join(' ')),
@@ -192,7 +193,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
       }
       // The file as it is named among them (a path compares as paths do)
       const main = script && mounted.find((m) => pathKey(m.path) === pathKey(script.path))?.path;
-      if (script && !main) throw new TranslatedError(() => t('script.noFile', { path: script.path }));
+      if (script && !main) throw noScript(script.path);
       const files: Record<string, string | Uint8Array> = {};
       const sources = 'code' in i ? [i.code] : [];
       for (const m of mounted) {

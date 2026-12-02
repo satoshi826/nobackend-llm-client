@@ -12,8 +12,8 @@ import { nodeOf } from './nodes';
 import { TranslatedError } from '../i18n';
 import { baseName, cleanFileName, cleanFolderName, extOfMime, fitPath, folderOf, freeDir, freePath, isTextMime, pathFits, textMimeFromName, timeName, type PathSpace } from '../paths';
 import { fileStore } from '#file-store';
-import type { Content, Contents, Slot } from '../vfs/store';
-import type { DirNode, NodeId } from '../vfs/types';
+import type { Content, Contents, Slot, StoreOp } from '../vfs/store';
+import { VfsError, type DirNode, type Node, type NodeId } from '../vfs/types';
 
 /** Upper bound for one file's text */
 export const MAX_FILE_CHARS = 2_000_000;
@@ -253,6 +253,84 @@ export async function deleteFiles(ids: string[]): Promise<void> {
 }
 
 export const isTemporaryFile = (id: string): boolean => isTemporary(id);
+
+/**
+ * A change to the Files tab's files and folders, by node (a command line's, as lib/session.ts sorts them): a folder
+ * made, a file made with its content (text, or bytes of `mime`), a file's new content, a node put in another folder or
+ * under another name, a node removed (a folder with all that was in it, which come as changes of their own)
+ */
+export type NodeChange =
+  | { op: 'mkdir'; id: NodeId; parent: NodeId | null; name: string }
+  | { op: 'create'; id: NodeId; parent: NodeId | null; name: string; data: string | Blob; mime: string; origin: Origin; conversationId?: string }
+  | { op: 'write'; id: NodeId; data: string | Blob }
+  | { op: 'move'; id: NodeId; parent: NodeId | null; name: string }
+  | { op: 'remove'; id: NodeId };
+
+/**
+ * Make changes all at once, or none: none when a node in `expect` changed since its time there (its updatedAt when it
+ * was read: VfsError EAGAIN), or when the tree would not take them (a name taken …). A file's new content keeps the one
+ * it replaces as the one before (for undo); a text file put under another name takes the type the name gives; new
+ * nodes of a temporary chat are held in memory only
+ */
+export async function changeFiles(changes: readonly NodeChange[], o: { by: SavedBy; expect: ReadonlyMap<NodeId, number>; temporary: boolean }): Promise<void> {
+  await ensureCatalog();
+  const now = Date.now();
+  const nodes = new Map<NodeId, Node>();
+  const contents = new Map<NodeId, Contents>();
+  const removed: NodeId[] = [];
+  const node = (id: NodeId): Node => {
+    const n = nodes.get(id) ?? tree.get(id);
+    if (!n) throw new VfsError('ENOENT', id);
+    return n;
+  };
+  for (const c of changes) {
+    if (c.op === 'remove') removed.push(c.id);
+    else if (c.op === 'mkdir') nodes.set(c.id, { id: c.id, parent: c.parent, name: c.name, kind: 'dir', createdAt: now, updatedAt: now, attrs: {} });
+    else if (c.op === 'create') {
+      const text = typeof c.data === 'string' ? c.data : undefined;
+      const r: FileRecord = {
+        id: c.id,
+        path: c.name,
+        mime: c.mime,
+        origin: c.origin,
+        ...(c.conversationId ? { conversationId: c.conversationId } : {}),
+        createdAt: now,
+        updatedAt: now,
+        bytes: text === undefined ? (c.data as Blob).size : textBytes(text),
+        ...(text !== undefined ? { preview: text.slice(0, PREVIEW_CHARS) } : {}),
+        current: { at: now, by: o.by }
+      };
+      nodes.set(c.id, nodeOf(r, c.parent, c.name));
+      contents.set(c.id, { current: c.data, ...(await thumbOf(c.mime, c.data)) });
+    } else if (c.op === 'move') {
+      const n = node(c.id);
+      nodes.set(c.id, { ...n, parent: c.parent, name: c.name, ...(n.kind === 'file' && isTextMime(n.mime) ? { mime: textMimeFromName(c.name) } : {}) });
+    } else {
+      const n = node(c.id);
+      if (n.kind !== 'file') throw new VfsError('EISDIR', tree.pathOf(c.id));
+      const text = typeof c.data === 'string' ? c.data : undefined;
+      const before = await content(c.id, 'current');
+      nodes.set(c.id, {
+        ...n,
+        bytes: text === undefined ? (c.data as Blob).size : textBytes(text),
+        ...(text !== undefined ? { preview: text.slice(0, PREVIEW_CHARS) } : {}),
+        updatedAt: now,
+        current: { at: now, by: o.by },
+        previous: n.current
+      });
+      contents.set(c.id, { current: c.data, ...(before !== undefined ? { previous: before } : {}), ...(await thumbOf(n.mime, c.data)) });
+    }
+  }
+  const ops: StoreOp[] = [...nodes.values()].map((n) => ({ op: 'put' as const, node: n, ...(contents.has(n.id) ? { contents: contents.get(n.id) } : {}) }));
+  if (removed.length) ops.push({ op: 'remove', ids: removed });
+  await withTakenPaths(() => userFs.commit(ops, { held: o.temporary, expect: o.expect }));
+}
+
+/** An image's thumbnail, for a content it is given */
+const thumbOf = async (mime: string, data: string | Blob): Promise<Contents> => {
+  const thumb = mime.startsWith('image/') && data instanceof Blob ? await makeThumb(data) : null;
+  return thumb ? { thumb } : {};
+};
 
 /** The folder of the user's the files are kept in, where they are kept in one (the desktop app's Files folder) */
 export const filesFolder = fileStore.folder;

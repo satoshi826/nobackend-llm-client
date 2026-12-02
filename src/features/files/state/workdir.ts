@@ -32,11 +32,13 @@ import { PAGE_API, PAGE_WEB } from '../../../lib/fetcher/config';
 import { inspectPage, runJavaScript, runScript } from '../../../lib/sandbox/client';
 import { librariesFor, libraryNames } from '../../../lib/sandbox/libraries';
 import { fileList, refreshFiles, textOf } from './lists';
-import { deleteFiles } from './manage';
+import { deletedFiles, deleteFiles } from './manage';
+import { shellOf } from './shell';
 import { pageOf } from './pages';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
 import { showToast } from '../../../state/ui';
 import { parseInSandbox, syntaxProblem } from '../syntax';
+import { noFile, noSkillFile, notText } from '../tools/variant';
 
 /** Let chat models work on the files of their working folder (the file tools) */
 export const fileSettings = defineFeatureSettings('files', { fileTools: true }, { legacy: (old) => pickLegacy(old, { fileTools: true }) });
@@ -144,7 +146,7 @@ function writeInWorkDir(conv: Conversation, path: string, text: string, folder =
       return marked({ file: await fdb.setText(at.id, text, 'model'), replaced: true }, origin);
     }
     // A file stays what it is: text is not written over bytes
-    if (at) throw new TranslatedError(() => t('tool.notText', { name: path, mime: at.mime }));
+    if (at) throw notText(path, at.mime);
     if (!pathFree(full, space)) throw new TranslatedError(() => t('tool.pathTaken', { name: path }));
     const f = fdb.newFile({ id: newId(), path: full, origin, text, by: 'model', conversationId: conv.id });
     return { file: await fdb.createFile(f, text, !!conv.temporary), replaced: false };
@@ -217,11 +219,11 @@ export async function conversationFile(conv: Conversation, history: readonly Mes
   const dir = workDirOf(conv.id);
   if (w.store === 'skill') {
     const data = await skillFolders.read(w.skill, w.inner);
-    if (data === undefined) throw new TranslatedError(() => t('tool.noSkillFile', { path: skillPath(w.skill, w.inner), pattern: skillPath(w.skill, '**') }));
+    if (data === undefined) throw noSkillFile(w.skill, w.inner);
     return { path: skillPath(w.skill, w.inner), data };
   }
   const f = w.store === 'attachment' ? catalogFile(w.id) : await inDirAt(dir, w.inner);
-  if (!f) throw new TranslatedError(() => t('tool.noFile', { path: raw }));
+  if (!f) throw noFile(raw);
   return { path: modelPathOf(conv.id, history, f.id) ?? f.path, file: f, data: await dataOf(f) };
 }
 
@@ -316,7 +318,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
       },
       async update(id, text, append) {
         const f = checked(await fdb.getFile(id), 'write');
-        if (f.kind !== 'text') throw new TranslatedError(() => t('tool.notText', { name: f.path, mime: f.mime }));
+        if (f.kind !== 'text') throw notText(f.path, f.mime);
         return fdb.setText(id, text, 'model', append);
       },
       list: async () => (dir() ? listInWorkDir(dir()) : []),
@@ -354,6 +356,16 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
       pathOf: (f) => (dir() && isInside(f.path, dir()) ? userPath(f.path) : undefined),
       syntax: (path, text) => syntaxProblem(path, text, parseInSandbox),
       skills: skillFolders,
+      shell: shellOf({
+        convId: conv.id,
+        attachments,
+        skills: skillFolders,
+        paths: () => ({ workDir: dir(), skills: skillFolders.list(), ...outsideNames(attachments()) }),
+        usesOf: (f) => fileUses(conv.id, f),
+        read: modelRead,
+        checkRead: checkReadByModel,
+        deleted: deletedFiles
+      }),
       toolNames: () => toolsNow(ctx)
     },
     { skillLoaded, sees, ...(PAGE_API ? { pageApi: { web: PAGE_WEB } } : {}) }

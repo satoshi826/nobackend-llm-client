@@ -54,8 +54,8 @@ const deps = (answer: string[] | null, over: Partial<ScriptDeps> = {}): ScriptDe
   data: async () => '',
   skills: {
     list: () => [
-      { name: 'greeter', builtin: false },
-      { name: 'skill-creator', builtin: true }
+      { name: 'greeter', builtin: false, updatedAt: 1 },
+      { name: 'skill-creator', builtin: true, updatedAt: 0 }
     ],
     files: (name) => (name === 'greeter' ? Object.entries(skillFiles).map(([path, v]) => file(path, mimeOf(path, v), 1)) : [file('SKILL.md')]),
     read: async (_name, path) => skillFiles[path]

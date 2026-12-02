@@ -14,6 +14,8 @@ let sandboxes: Sandbox[];
 let ports: MessagePort[];
 /** How a sandbox made from now on answers */
 let respond: Sandbox['onMessage'];
+/** After how long a sandbox made from now on says that the page it was given has started (never: null) */
+let startsAfter: number | null;
 
 function frame() {
   const f = {
@@ -28,8 +30,10 @@ function frame() {
         const s: Sandbox = { got: [], send: (x) => {
           port.postMessage(x);
         }, onMessage: respond };
+        const starts = startsAfter;
         port.onmessage = (e) => {
           s.got.push(e.data);
+          if (e.data.type === 'render' && starts !== null) setTimeout(() => s.send({ type: 'started' }), starts);
           s.onMessage?.(e.data, s);
         };
         sandboxes.push(s);
@@ -59,6 +63,7 @@ beforeEach(() => {
   ports = [];
   frames = [];
   respond = undefined;
+  startsAfter = 0;
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('document', {
     createElement: () => {
@@ -251,13 +256,46 @@ describe('trying a page in the sandbox', () => {
     expect(frames.every((f) => f.removed)).toBe(true);
   });
 
-  it('says the sandbox did not load when it never announces itself', async () => {
+  it('counts the wait, and how long the page went without answering, from the start the sandbox tells', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    const { inspectPage, STUCK_MS } = await load();
+    // Setting the page up takes the sandbox 3 s (a slow device): the page still gets its whole wait
+    startsAfter = 3000;
+    respond = (m, s) => {
+      if (m.type === 'ping') s.send({ type: 'pong', n: m.n });
+      if (m.type === 'eval') s.send({ type: 'evalResult', id: m.id, result: 'shown text' });
+    };
+    const r = inspectPage('<p>hi</p>', undefined, { waitMs: 1000 });
+    const read = () => sandboxes[0]?.got.some((m) => m.type === 'eval');
+    await vi.advanceTimersByTimeAsync(3900);
+    expect(read()).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(read()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await r).toMatchObject({ text: 'shown text' });
+    // A page that never answers once started is closed STUCK_MS after its start, told as stuck from its start
+    respond = undefined;
+    const busy = inspectPage('<p>hi</p>', undefined, { waitMs: 10_000 });
+    let closed = false;
+    void busy.then(() => (closed = true));
+    await vi.advanceTimersByTimeAsync(3000 + STUCK_MS);
+    expect(closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await busy).toMatchObject({ closed: { stuck: 'wait', at: 0 } });
+  });
+
+  it('says the page did not start when its sandbox never announces itself, or never starts it, within the time limit', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    const { inspectPage, RUN_TIMEOUT_MS } = await load();
+    startsAfter = null;
+    const unstarted = inspectPage('<p>hi</p>', undefined, { waitMs: 0 });
+    await vi.advanceTimersByTimeAsync(RUN_TIMEOUT_MS);
+    expect(await unstarted).toMatchObject({ closed: { notStarted: true }, text: '' });
+    expect(sandboxes[0].got.map((m) => m.type)).toEqual(['render']);
     vi.stubGlobal('document', { createElement: () => frame(), body: { append() {} } });
-    const { inspectPage } = await load();
-    const r = inspectPage('<p>hi</p>', undefined, { waitMs: 0 });
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(await r).toMatchObject({ closed: { noSandbox: true }, text: '' });
+    const unloaded = inspectPage('<p>hi</p>', undefined, { waitMs: 0 });
+    await vi.advanceTimersByTimeAsync(RUN_TIMEOUT_MS);
+    expect(await unloaded).toMatchObject({ closed: { notStarted: true }, text: '' });
   });
 });
 

@@ -609,7 +609,7 @@ describe('file tools', () => {
     expect(busy).not.toMatch(/The script (returned|threw)|Text on the page/);
     expect((await tried({ closed: { stuck: 'script', at: 1500 }, text: '' })).content).toContain('The page stopped answering while the script ran: the script, or what it set off');
     expect((await tried({ closed: { stuck: 'reading', at: 3000 }, text: '', scriptResult: '3' })).content).toMatch(/after the script ended, as it was read[^]*The script returned: 3/);
-    expect((await tried({ closed: { noSandbox: true }, text: '' })).content).toContain("The sandbox did not load within 10 s, so the page was not tried (not the page's doing): try again.");
+    expect((await tried({ closed: { notStarted: true }, text: '' })).content).toContain("The sandbox did not load the page within 10 s, so the page was not tried (not the page's doing): try again.");
   });
   it('turns globs into path patterns', () => {
     const m = (glob: string, path: string) => new RegExp(globSource(glob), 'i').test(path);

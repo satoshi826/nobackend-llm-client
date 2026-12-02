@@ -187,10 +187,11 @@ export interface PageInspection {
   /** The script had not ended after SCRIPT_MS, the page answering all along (it was waiting on something) */
   scriptTimedOut?: boolean;
   /**
-   * It was closed before it was read: it stopped answering for STUCK_MS, beginning in the wait after it was opened, while
-   * the script ran, or as it was read after; or the sandbox did not load (nothing of the page ran)
+   * It was closed before it was read: it stopped answering for STUCK_MS, beginning in the wait after it started (`at`
+   * ms after), while the script ran, or as it was read after; or the sandbox did not load it and start it within
+   * RUN_TIMEOUT_MS (nothing of the page ran)
    */
-  closed?: { stuck: 'wait' | 'script' | 'reading'; at: number } | { stuck?: undefined; noSandbox: true };
+  closed?: { stuck: 'wait' | 'script' | 'reading'; at: number } | { stuck?: undefined; notStarted: true };
   /** Where its key elements are, when asked for */
   layout?: PageLayout;
   /** A picture of its view, when asked for, or why there is none (in English, one clause with no final period) */
@@ -298,7 +299,8 @@ async function shotImage(raw: unknown): Promise<Blob> {
 
 /**
  * Show a page in a hidden sandbox frame of the size of `view` (its localStorage only in memory, nothing saved; with
- * freshStorage it starts empty instead of with the page's items), wait `waitMs`, run `script` on it if given (for at most
+ * freshStorage it starts empty instead of with the page's items), wait `waitMs` from its start (the sandbox says when
+ * its document is written: its own scripts and files have all of that time), run `script` on it if given (for at most
  * SCRIPT_MS), and read back its log, the text it shows, with layout where its key elements are, and with screenshot a
  * picture of its view. A page that does not answer for STUCK_MS is closed then, whatever it was doing. The frame is
  * removed afterwards
@@ -335,16 +337,38 @@ export async function inspectPage(
   const answers = new Map<string, (d: { result?: unknown; error?: unknown; image?: unknown }) => void>();
   let watch: ReturnType<typeof setInterval> | undefined;
   try {
-    const port = await Promise.race([ports, sleep(RUN_TIMEOUT_MS, signal).then(() => null)]);
+    // The sandbox has RUN_TIMEOUT_MS to load and to set the page up; the page's own time (waitMs, STUCK_MS) counts from
+    // its start, so a slow device does not take the setup out of it
+    const late = sleep(RUN_TIMEOUT_MS, signal).then(() => null);
+    const notStarted = (): PageInspection => ({ logs, text: '', closed: { notStarted: true } });
+    const port = await Promise.race([ports, late]);
     if (!port) {
       giveUp.abort();
-      return { logs, text: '', closed: { noSandbox: true } };
+      return notStarted();
     }
-    const opened = Date.now();
     // What it was doing when it last answered, and when: a page silent for STUCK_MS since then is stuck
     type Stage = 'wait' | 'script' | 'reading';
     let stage: Stage = 'wait';
-    let heard: { stage: Stage; at: number } = { stage, at: opened };
+    let heard: { stage: Stage; at: number } = { stage, at: Date.now() };
+    let started: (at: number) => void = () => {};
+    const start = new Promise<number>((resolve) => (started = resolve));
+    port.onmessage = (e) => {
+      heard = { stage, at: Date.now() };
+      const d = e.data as { type?: string; id?: string; entries?: unknown; result?: unknown; error?: unknown; image?: unknown };
+      if (d?.type === 'started') started(heard.at);
+      else if (d?.type === 'log') logs.push(...cleanLogs(d.entries));
+      else if ((d?.type === 'evalResult' || d?.type === 'shotResult') && typeof d.id === 'string') answers.get(d.id)?.(d);
+    };
+    port.postMessage({
+      type: 'render',
+      html,
+      ...(page ? { path: page.path, files: page.files, root: page.root, storage: freshStorage ? undefined : page.storage?.items() } : {}),
+      ...(screenshot ? { keepDrawings: true } : {}),
+      tried: true
+    });
+    const opened = await Promise.race([start, late]);
+    if (opened === null) return notStarted();
+    heard = { stage, at: opened };
     const stuck = new Promise<'stuck'>((resolve) => {
       watch = setInterval(() => {
         if (Date.now() - heard.at > STUCK_MS) resolve('stuck');
@@ -357,12 +381,6 @@ export async function inspectPage(
       port.postMessage({ type: 'ping', n: 0 });
     };
     const closed = (): PageInspection => ({ logs, text: '', closed: { stuck: heard.stage, at: heard.at - opened } });
-    port.onmessage = (e) => {
-      heard = { stage, at: Date.now() };
-      const d = e.data as { type?: string; id?: string; entries?: unknown; result?: unknown; error?: unknown; image?: unknown };
-      if (d?.type === 'log') logs.push(...cleanLogs(d.entries));
-      else if ((d?.type === 'evalResult' || d?.type === 'shotResult') && typeof d.id === 'string') answers.get(d.id)?.(d);
-    };
     /** Send the page a job and wait for its answer: null when there is none within `ms`, 'stuck' when the page stops answering first */
     const ask = (job: { type: string; code: string }, ms: number) =>
       Promise.race([
@@ -377,13 +395,6 @@ export async function inspectPage(
     /** Run code on the page: what it returned or threw, as text */
     const evalIn = (code: string, ms: number) =>
       ask({ type: 'eval', code }, ms).then((d) => (d && d !== 'stuck' ? { result: typeof d.result === 'string' ? d.result : undefined, error: typeof d.error === 'string' ? d.error : undefined } : d));
-    port.postMessage({
-      type: 'render',
-      html,
-      ...(page ? { path: page.path, files: page.files, root: page.root, storage: freshStorage ? undefined : page.storage?.items() } : {}),
-      ...(screenshot ? { keepDrawings: true } : {}),
-      tried: true
-    });
     if ((await Promise.race([sleep(waitMs, signal), stuck])) === 'stuck') return closed();
     enter('script');
     const ran = script ? await evalIn(script, SCRIPT_MS) : undefined;

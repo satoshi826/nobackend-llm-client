@@ -54,7 +54,7 @@ export function layoutText(l: PageLayout, view: InspectView): string {
 
 /** Why a tried page was closed before it was read, which limit ended it, and what to do next */
 function closedText(c: NonNullable<PageInspection['closed']>, script: boolean): string {
-  if (!c.stuck) return `The sandbox did not load within ${RUN_TIMEOUT_MS / 1000} s, so the page was not tried (not the page's doing): try again.`;
+  if (!c.stuck) return `The sandbox did not load the page within ${RUN_TIMEOUT_MS / 1000} s, so the page was not tried (not the page's doing): try again.`;
   const when = {
     wait: `${(c.at / 1000).toFixed(1)} s after it was opened, before ${script ? 'the script ran' : 'it was read'}: its own scripts`,
     script: 'while the script ran: the script, or what it set off on the page (an event handler, say),',

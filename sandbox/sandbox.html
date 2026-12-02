@@ -21,6 +21,8 @@
                                            installApi; with keepDrawings (a page that will be pictured: shot) its
                                            WebGL canvases keep what they drew; with tried (a page a model tries) its
                                            log also tells of its sound (watchSound)
+    { type: 'started' }                    (sent) the page given by render starts: its document is about to be
+                                           written, so its scripts and files are what runs from now on
     { type: 'call', id, name, args }       (sent) a call of the shown page's api, answered with
                                            { type: 'callResult', id, value?, error? }
     { type: 'storage', items }             (sent) the shown page's localStorage after it changed
@@ -569,6 +571,8 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
           const notLoaded = watchPage(names, site, inline, d.tried === true);
           site?.serve(window, notLoaded);
           if (api.includes('fetch')) watchImages();
+          // What runs from here is the page's: the app counts the time it gives the page from now
+          port.postMessage({ type: 'started' });
           document.write(html);
           document.close();
         }

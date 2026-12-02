@@ -22,7 +22,7 @@ describe('list prices', () => {
   });
 
   it('carries the cache price and the list date', () => {
-    expect(listPrice('anthropic', 'claude-sonnet-5-5')).toEqual({ inputPerMTok: 2, outputPerMTok: 10, cachedInputPerMTok: 0.1, currency: 'USD', listedAt: PRICE_LIST_DATE });
+    expect(listPrice('anthropic', 'claude-sonnet-5-5')).toEqual({ inputPerMTok: 2, outputPerMTok: 10, cachedInputPerMTok: 0.1, cacheWritePerMTok: 2.5, currency: 'USD', listedAt: PRICE_LIST_DATE });
   });
 
   it('keeps prices the API gave and fills in only missing ones', () => {
@@ -31,6 +31,13 @@ describe('list prices', () => {
     expect(a.pricing).toBe(api);
     expect(b.pricing?.inputPerMTok).toBe(0.05);
     expect(c.pricing).toBeUndefined();
+  });
+});
+
+describe('cache writes', () => {
+  it('prices Anthropic cache writes at 1.25x the input, and no write for the others', () => {
+    expect(listPrice('anthropic', 'claude-haiku-5-5')?.cacheWritePerMTok).toBe(0.125);
+    expect(listPrice('openai', 'gpt-5')?.cacheWritePerMTok).toBeUndefined();
   });
 });
 

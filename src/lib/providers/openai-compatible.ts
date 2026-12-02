@@ -258,6 +258,7 @@ async function* streamChat(
           usage: {
             inputTokens: u.prompt_tokens,
             cachedInputTokens: u.prompt_tokens_details?.cached_tokens ?? u.cache_read_input_tokens ?? u.prompt_cache_hit_tokens ?? undefined,
+            cacheWriteTokens: u.prompt_tokens_details?.cache_write_tokens ?? u.prompt_tokens_details?.cache_creation_input_tokens ?? u.cache_creation_input_tokens ?? undefined,
             outputTokens: u.completion_tokens,
             reasoningTokens: u.completion_tokens_details?.reasoning_tokens,
             ...(tier === 'flex' && preset.flex ? { priceFactor: preset.flex.priceFactor } : {})

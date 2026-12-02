@@ -35,6 +35,8 @@ export interface ModelInfo {
     outputPerMTok?: number;
     /** Input read from the provider's prompt cache (when the provider prices it apart) */
     cachedInputPerMTok?: number;
+    /** Input written to the provider's prompt cache (when the provider prices it apart: Anthropic, 1.25x the input) */
+    cacheWritePerMTok?: number;
     currency: 'USD';
     /** Set when the price comes from the app's own price list (lib/providers/prices.ts), not the provider's API: that list's date */
     listedAt?: string;
@@ -131,6 +133,8 @@ export interface Usage {
   inputTokens?: number;
   /** Part of the input that hit the prompt cache */
   cachedInputTokens?: number;
+  /** Part of the input written to the prompt cache (some providers bill it above the input price) */
+  cacheWriteTokens?: number;
   outputTokens?: number;
   reasoningTokens?: number;
   /** Searches the provider ran (native web search) */

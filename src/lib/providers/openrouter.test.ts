@@ -53,4 +53,31 @@ describe('OpenRouter preset', () => {
     expect(byDefault.provider.sort).toBeUndefined();
     expect(request({ noLowBits: false, cheapest: true }).provider).toEqual({ data_collection: 'deny', sort: 'price' });
   });
+  it('marks the system prompt and, at the top, the last block for Claude, and keeps a conversation on one upstream endpoint', () => {
+    const request = (model: string) =>
+      buildChatBody(openrouterPreset, {
+        model,
+        messages: [
+          { id: 's', role: 'system', parts: [{ type: 'text', text: 'Be brief.' }] },
+          { id: 'u', role: 'user', parts: [{ type: 'text', text: 'Hi' }] }
+        ],
+        cacheKey: 'conv-1',
+        signal: new AbortController().signal
+      });
+    const claude = request('anthropic/claude-sonnet-5.5');
+    expect(claude.cache_control).toEqual({ type: 'ephemeral' });
+    expect(claude.messages[0].content).toEqual([{ type: 'text', text: 'Be brief.', cache_control: { type: 'ephemeral' } }]);
+    expect(claude.messages[1].content).toBe('Hi');
+    expect(claude.session_id).toBe('conv-1');
+    // Other makers' models cache by themselves
+    const gemini = request('google/gemini-4-carbon');
+    expect(gemini.cache_control).toBeUndefined();
+    expect(gemini.messages[0].content).toBe('Be brief.');
+    expect(gemini.session_id).toBe('conv-1');
+  });
+  it('reads the prices of cache reads and writes', () => {
+    const p = openrouterPreset.mapModel!({ id: 'anthropic/claude-x', pricing: { prompt: '0.000002', completion: '0.00001', input_cache_read: '0.0000002', input_cache_write: '0.0000025' } }, 'openrouter')!.pricing!;
+    expect(p.cachedInputPerMTok).toBeCloseTo(0.2);
+    expect(p.cacheWritePerMTok).toBeCloseTo(2.5);
+  });
 });

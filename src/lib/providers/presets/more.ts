@@ -107,6 +107,8 @@ export const openaiPreset = definePreset(ENDPOINTS.openai, {
   },
   // Flex is billed at Batch API rates, half the standard price
   ...flexTier(0.5),
+  // A conversation's requests go to the machine that holds its cache
+  transformRequest: (body, req) => (req.cacheKey ? { ...body, prompt_cache_key: req.cacheKey } : body),
   modelsPath: 'models',
   mapModel(raw, providerId) {
     const id = String(raw?.id ?? '');

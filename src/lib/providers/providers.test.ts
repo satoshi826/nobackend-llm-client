@@ -260,15 +260,22 @@ describe('classifyError', () => {
 });
 
 describe('prompt cache', () => {
-  it('sends a cache key to Venice and reads the cached token count', async () => {
+  it('sends a cache key to Venice and reads the cached and written token counts', async () => {
     const capture: { url?: string; init?: RequestInit } = {};
     const t = fakeTransport(
-      [sse({ choices: [{ delta: { content: 'x' }, finish_reason: 'stop' }] }), sse({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 80 } } })],
+      [
+        sse({ choices: [{ delta: { content: 'x' }, finish_reason: 'stop' }] }),
+        sse({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 80, cache_creation_input_tokens: 15 } } })
+      ],
       capture
     );
     const evs = await collect(openAICompatibleAdapter.chat(cfg, venicePreset, cred, { model: 'm', messages: [], cacheKey: 'conv-1', signal: new AbortController().signal }, t));
     expect(JSON.parse(String(capture.init!.body)).prompt_cache_key).toBe('conv-1');
-    expect((evs.find((e) => e.type === 'usage') as any).usage.cachedInputTokens).toBe(80);
+    expect((evs.find((e) => e.type === 'usage') as any).usage).toMatchObject({ cachedInputTokens: 80, cacheWriteTokens: 15 });
+  });
+  it('sends a cache key to OpenAI', () => {
+    const body = PRESETS.openai.transformRequest!({ model: 'm', messages: [] }, { model: 'm', messages: [], cacheKey: 'conv-1', signal: new AbortController().signal });
+    expect(body.prompt_cache_key).toBe('conv-1');
   });
 });
 

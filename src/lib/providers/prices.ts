@@ -6,7 +6,7 @@
 // - Only the base tier: prompts above 200k / 272k tokens (Gemini Pro, OpenAI) and Claude Haiku 5.5 above 100k
 //   cost more than shown.
 // - DeepSeek: the peak price (off-peak is half), so the estimate errs high.
-// - Cache writes (Anthropic 1.25x input) count as normal input.
+// - Cache writes: Anthropic's 5-minute writes, 1.25x the input (WRITE_FACTOR); the other providers here charge none.
 // - Scheduled changes (`next`) switch on their date.
 //
 // Sources, fetched 2026-11-26:
@@ -110,6 +110,9 @@ const TABLE: Record<string, Row[]> = {
   ]
 };
 
+/** What writing to the prompt cache costs, as a multiple of the input price, where it costs more than input */
+const WRITE_FACTOR: Record<string, number> = { anthropic: 1.25 };
+
 /** A dated snapshot of a model: claude-haiku-4-5-20251001, gpt-4o-2024-08-06 */
 const SNAPSHOT = /^-(\d{8}|\d{4}-\d{2}-\d{2})$/;
 
@@ -119,7 +122,15 @@ export function listPrice(presetId: string, modelId: string, today = new Date().
   if (!row) return undefined;
   const [, input, cached, output, next] = row;
   const p = next && today >= next.from ? next : { input, cached, output };
-  return { inputPerMTok: p.input, outputPerMTok: p.output, ...(p.cached != null ? { cachedInputPerMTok: p.cached } : {}), currency: 'USD', listedAt: PRICE_LIST_DATE };
+  const write = WRITE_FACTOR[presetId];
+  return {
+    inputPerMTok: p.input,
+    outputPerMTok: p.output,
+    ...(p.cached != null ? { cachedInputPerMTok: p.cached } : {}),
+    ...(write ? { cacheWritePerMTok: p.input * write } : {}),
+    currency: 'USD',
+    listedAt: PRICE_LIST_DATE
+  };
 }
 
 /** Fill in list prices for models whose list entry has none */

@@ -19,6 +19,14 @@ describe('usage', () => {
     expect(estimateCost({ inputTokens: 1 }, undefined)).toBeUndefined();
   });
 
+  it('prices input read from the cache and written to it apart, where the model has those prices', () => {
+    const pricing = { inputPerMTok: 2, cachedInputPerMTok: 0.2, cacheWritePerMTok: 2.5, outputPerMTok: 10, currency: 'USD' as const };
+    // 1M in all: 600k read, 300k written, 100k plain
+    expect(estimateCost({ inputTokens: 1_000_000, cachedInputTokens: 600_000, cacheWriteTokens: 300_000 }, pricing)).toBeCloseTo(0.12 + 0.75 + 0.2);
+    // No write price: written input costs as input
+    expect(estimateCost({ inputTokens: 1_000_000, cacheWriteTokens: 300_000 }, { ...pricing, cacheWritePerMTok: undefined })).toBeCloseTo(2);
+  });
+
   it('summarizes all of a very long record list (no spread of it into one call)', () => {
     const now = new Date(2026, 10, 25, 12).getTime();
     const records = Array.from({ length: 300_000 }, (_, i) => rec({ at: now - (i % 30) * DAY, providerId: 'venice', model: 'a', inputTokens: 1 }));

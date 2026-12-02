@@ -208,7 +208,7 @@ export const anthropicAdapter: ProviderAdapter = {
     const blocks = new Map<number, Block>();
     const content: any[] = [];
     let usedServerTools = false;
-    let usage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, webSearches: 0 };
+    let usage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, webSearches: 0 };
     let stop: string | undefined;
     const parseArgs = (args: string): { input: unknown; parseError?: string } => {
       try {
@@ -247,7 +247,8 @@ export const anthropicAdapter: ProviderAdapter = {
           case 'message_start': {
             const u = d.message?.usage ?? {};
             const cached = (u.cache_read_input_tokens ?? 0) as number;
-            usage = { ...usage, inputTokens: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + cached, cachedInputTokens: cached, outputTokens: u.output_tokens ?? 0 };
+            const written = (u.cache_creation_input_tokens ?? 0) as number;
+            usage = { ...usage, inputTokens: (u.input_tokens ?? 0) + written + cached, cachedInputTokens: cached, cacheWriteTokens: written, outputTokens: u.output_tokens ?? 0 };
             break;
           }
           case 'content_block_start': {
@@ -340,7 +341,13 @@ export const anthropicAdapter: ProviderAdapter = {
     if (usedServerTools) yield { type: 'provider-content', provider: 'anthropic', content: content.filter(Boolean) };
     yield {
       type: 'usage',
-      usage: { inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens || undefined, outputTokens: usage.outputTokens, webSearches: usage.webSearches || undefined }
+      usage: {
+        inputTokens: usage.inputTokens,
+        cachedInputTokens: usage.cachedInputTokens || undefined,
+        cacheWriteTokens: usage.cacheWriteTokens || undefined,
+        outputTokens: usage.outputTokens,
+        webSearches: usage.webSearches || undefined
+      }
     };
     yield { type: 'done', reason: mapStop(stop) };
   }

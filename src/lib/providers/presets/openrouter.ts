@@ -44,6 +44,20 @@ export function openrouterExtras(chunk: any, seen: Set<string>): ProviderEvent[]
   return out;
 }
 
+/** Claude models, which cache only what a request marks (other makers' models cache by themselves) */
+const CLAUDE = /^anthropic\/claude-/;
+
+/**
+ * Claude's prompt cache marks, as the Anthropic adapter puts them: the top-level mark makes OpenRouter mark the last
+ * block, moved forward as the conversation grows; the system prompt is marked too, so its cache is still read when
+ * what follows it changes (compaction, old results left out)
+ */
+function markForCache(body: Record<string, any>): Record<string, any> {
+  const [first, ...rest] = body.messages as any[];
+  const system = first?.role === 'system' && typeof first.content === 'string' ? [{ ...first, content: [{ type: 'text', text: first.content, cache_control: { type: 'ephemeral' } }] }, ...rest] : body.messages;
+  return { ...body, messages: system, cache_control: { type: 'ephemeral' } };
+}
+
 /** Per-token price string → USD per million tokens */
 function perMTok(v: unknown): number | undefined {
   const n = typeof v === 'string' ? parseFloat(v) : typeof v === 'number' ? v : NaN;
@@ -105,7 +119,13 @@ export const openrouterPreset = definePreset(ENDPOINTS.openrouter, {
         jsonSchema: params.includes('structured_outputs'),
         imageOutput: outputs.includes('image')
       },
-      pricing: { inputPerMTok: perMTok(raw.pricing?.prompt), outputPerMTok: perMTok(raw.pricing?.completion), cachedInputPerMTok: perMTok(raw.pricing?.input_cache_read), currency: 'USD' },
+      pricing: {
+        inputPerMTok: perMTok(raw.pricing?.prompt),
+        outputPerMTok: perMTok(raw.pricing?.completion),
+        cachedInputPerMTok: perMTok(raw.pricing?.input_cache_read),
+        cacheWritePerMTok: perMTok(raw.pricing?.input_cache_write),
+        currency: 'USD'
+      },
       // OpenRouter relays to multiple providers. Retention policies differ per provider
       privacy: 'unknown',
       tags: String(raw.id).endsWith(':free') ? ['free'] : [],
@@ -144,7 +164,10 @@ export const openrouterPreset = definePreset(ENDPOINTS.openrouter, {
 
   transformRequest(body, req) {
     // By default, do not route through providers that store or train on data; the routing settings go next to it
-    const out: Record<string, any> = { ...body, provider: { data_collection: 'deny', ...req.providerOptions?.openrouter }, usage: { include: true } };
+    let out: Record<string, any> = { ...body, provider: { data_collection: 'deny', ...req.providerOptions?.openrouter }, usage: { include: true } };
+    // A conversation's requests go to the upstream endpoint that holds its cache from the first one on
+    if (req.cacheKey) out.session_id = req.cacheKey;
+    if (CLAUDE.test(req.model)) out = markForCache(out);
     if (req.webSearch) out.tools = [...(out.tools ?? []), { type: 'openrouter:web_search', parameters: { max_results: MAX_RESULTS } }];
     if (req.imageOutput) out.modalities = ['image', 'text'];
     // OpenRouter uses the reasoning: { effort } format

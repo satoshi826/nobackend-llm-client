@@ -145,7 +145,7 @@ function addedUsage(before: MessageRecord['meta'], after: MessageRecord['meta'])
   const now = after?.usage;
   const more = (k: Exclude<keyof Usage, 'priceFactor'>) => (now?.[k] ?? 0) - (was[k] ?? 0) || undefined;
   return {
-    usage: now && { inputTokens: more('inputTokens'), outputTokens: more('outputTokens'), reasoningTokens: more('reasoningTokens'), cachedInputTokens: more('cachedInputTokens'), webSearches: more('webSearches') },
+    usage: now && { inputTokens: more('inputTokens'), outputTokens: more('outputTokens'), reasoningTokens: more('reasoningTokens'), cachedInputTokens: more('cachedInputTokens'), cacheWriteTokens: more('cacheWriteTokens'), webSearches: more('webSearches') },
     costUsd: after?.costUsd === undefined ? undefined : after.costUsd - (before?.costUsd ?? 0)
   };
 }

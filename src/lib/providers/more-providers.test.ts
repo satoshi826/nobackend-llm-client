@@ -156,7 +156,7 @@ describe('Anthropic adapter', () => {
       async fetch(url, init, auth) {
         sent = { url, init, auth };
         return sse([
-          { data: { type: 'message_start', message: { usage: { input_tokens: 10, cache_read_input_tokens: 90, cache_creation_input_tokens: 0, output_tokens: 1 } } } },
+          { data: { type: 'message_start', message: { usage: { input_tokens: 10, cache_read_input_tokens: 80, cache_creation_input_tokens: 10, output_tokens: 1 } } } },
           { data: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } },
           { data: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hel' } } },
           { data: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'lo' } } },
@@ -178,7 +178,7 @@ describe('Anthropic adapter', () => {
     expect(sent!.auth).toEqual({ keyId: 'anthropic' });
     expect(evs.filter((e) => e.type === 'text-delta').map((e: any) => e.delta).join('')).toBe('Hello');
     expect(evs.find((e) => e.type === 'tool-call-end')).toMatchObject({ input: { q: 'a' } });
-    expect(evs.find((e) => e.type === 'usage')).toMatchObject({ usage: { inputTokens: 100, cachedInputTokens: 90, outputTokens: 20 } });
+    expect(evs.find((e) => e.type === 'usage')).toMatchObject({ usage: { inputTokens: 100, cachedInputTokens: 80, cacheWriteTokens: 10, outputTokens: 20 } });
     expect(evs[evs.length - 1]).toEqual({ type: 'done', reason: 'tool-calls' });
   });
 

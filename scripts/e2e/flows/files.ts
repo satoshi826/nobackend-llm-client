@@ -52,7 +52,7 @@ export const files: Flow = {
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await page.getByText(/Saved in the working folder as "\/user\/counter-page\/assets\/cat\.(png|webp|jpg)"/).waitFor();
     await settled(page);
-    // In a chat with no working folder the image goes to /attachments/; move_file moves it in from there later,
+    // In a chat with no working folder the image goes to /attachments/; bash's mv moves it in from there later,
     // making the folder, and the page written next to it shows it
     await page.getByRole('button', { name: 'New chat' }).click();
     await send(page, '絵を描いて');
@@ -62,7 +62,7 @@ export const files: Flow = {
     await settled(page);
     // Its delete's approval card says that deleting it empties its place in this chat's answer
     const made = /Saved as "(\/attachments\/[^"]+)"/.exec(await saved.innerText())![1];
-    await send(page, `#call delete_file ${JSON.stringify({ path: made })}`);
+    await send(page, `#call bash ${JSON.stringify({ command: `rm "${made}"` })}`);
     const approval = page.getByRole('group', { name: 'Confirm tool run' });
     await approval.getByText('This file is shown in an answer in this conversation. Deleting it leaves an empty space in that answer.').waitFor();
     await a11y('delete card of an image shown in this chat');
@@ -75,7 +75,7 @@ export const files: Flow = {
     // The Files tab opens where it was left (counter-page): the new folder is in the list of folders
     await page.getByText('cat-page', { exact: true }).first().click();
     await page.getByRole('main').getByText('index.html').dblclick();
-    const shown = page.frameLocator('iframe[src*="/sandbox/"]').getByRole('img', { name: 'A cat' });
+    const shown = page.frameLocator('iframe[title="Preview"]').getByRole('img', { name: 'A cat' });
     await shown.waitFor();
     await until('the moved image to load in the page', () => shown.evaluate((e: HTMLImageElement) => e.complete && e.naturalWidth > 0));
     // A page tried with preview_page is drawn out of sight, so its requestAnimationFrame loop runs (a game's would
@@ -361,7 +361,7 @@ function sampleZip(): Buffer {
 
 export const binaryFiles: Flow = {
   name: 'binary-files',
-  label: 'a zip and a PDF uploaded in the Files tab are kept as they are, under "Other files" → the zip downloads byte for byte → the PDF\'s page shows its pages drawn, and its text → a model saves a zip from the web with fetch_file and is told its type, and list_files gives it with its type',
+  label: 'a zip and a PDF uploaded in the Files tab are kept as they are, under "Other files" → the zip downloads byte for byte → the PDF\'s page shows its pages drawn, and its text → a model saves a zip from the web with fetch_file and is told its type, and ls -l lists it',
   reach: ['https://files.example'],
   async run({ page, url, tmp, a11y, shot }) {
     const zip = sampleZip();
@@ -420,8 +420,8 @@ export const binaryFiles: Flow = {
     await fetchPage.getByRole('button', { name: 'Fetch' }).click();
     const answer = page.locator('[data-message-id]').last();
     await answer.getByText(/保存の結果: Saved "\/user\/[^"]+\/data\.zip" .*application\/zip/).waitFor();
-    // list_files gives each file's type
-    await answer.getByText(/一覧: \/user\/[^ ]+\/data\.zip \(application\/zip, \d+ bytes\)/).waitFor();
+    // ls -l lists it with its size
+    await answer.getByText(/一覧: -rw-r--r-- work \d+ .* data\.zip/).waitFor();
     await settled(page);
   }
 };

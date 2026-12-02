@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { SkillFile } from '../../lib/skills/files';
 import { makeSkillTool } from './tools';
+import { setFileToolsVariant as useFileTools } from '../files';
+
+// These are the classic file tools' (list_files, search_files, move_file, delete_file), and what their results say
+beforeAll(() => useFileTools('classic'));
+afterAll(() => useFileTools('bash'));
 
 const ctx = { signal: new AbortController().signal, toolCallId: 'call-1' } as any;
 const file = (path: string, mime = 'text/markdown', bytes = 3): SkillFile => ({ path, mime, bytes });

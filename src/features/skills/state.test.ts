@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../lib/db/schema';
 import { readSkillSources } from '../../lib/skills/package';
 import { zip } from '../../lib/zip';
@@ -8,6 +8,11 @@ import { contributedDynamicTools } from '../../state/tool-registry';
 import { checkArguments } from '../../lib/tools/check';
 import type { Conversation, MessageRecord } from '../../lib/db/schema';
 import type { ModelInfo } from '../../lib/providers/types';
+import { setFileToolsVariant as useFileTools } from '../files';
+
+// These are the classic file tools' (list_files, search_files, move_file, delete_file), and what their results say
+beforeAll(() => useFileTools('classic'));
+afterAll(() => useFileTools('bash'));
 
 const md = (body: string, extra = '') => `---\nname: forms\ndescription: Fills forms.\n${extra}---\n${body}\n`;
 const blob = (s: string | Uint8Array) => new Blob([s as BlobPart]);

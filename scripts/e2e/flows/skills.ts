@@ -320,7 +320,7 @@ export const approvalPlan: Flow = {
     if (await approval.count()) throw new Error('A change that breaks a SKILL.md was asked about');
     await shot('invalid SKILL.md refused');
     // A delete: the file, its content one press away
-    await call('delete_file', { path: '/skills/greeter/reference/notes.md' });
+    await call('bash', { command: 'rm /skills/greeter/reference/notes.md' });
     await approval.getByText('Removed', { exact: true }).waitFor();
     await approval.getByRole('button', { name: /reference\/notes\.md/ }).click();
     await approval.getByText('- Greet by name.').waitFor();
@@ -328,25 +328,25 @@ export const approvalPlan: Flow = {
     await shot('delete a file');
     await run();
     // A copy out of the skill into a new working folder changes no skill: not asked about
-    await call('move_file', { path: '/skills/greeter/scripts/hello.js', to: '/user/greeter-work/hello.js', copy: true });
-    await page.locator('[data-message-id]').last().getByText('Copied "/skills/greeter/scripts/hello.js" to "/user/greeter-work/hello.js".').first().waitFor();
+    await call('bash', { command: 'mkdir /user/greeter-work && cp /skills/greeter/scripts/hello.js /user/greeter-work/' });
+    await page.locator('[data-message-id]').last().getByText(/^結果: \[saved: 1 folder made, 1 file made\]/).first().waitFor();
     await settled(page);
     if (await approval.count()) throw new Error('A copy out of a skill was asked about');
     // A copy into the skill, and a move within it: where the file goes
-    await call('move_file', { path: 'hello.js', to: '/skills/greeter/scripts/hello-copy.js', copy: true });
+    await call('bash', { command: 'cp hello.js /skills/greeter/scripts/hello-copy.js' });
     await approval.getByText('Copy to', { exact: true }).waitFor();
     await approval.getByText('/skills/greeter/scripts/hello-copy.js').waitFor();
     await shot('copy a file');
     await run();
-    await call('move_file', { path: '/skills/greeter/reference/data.json', to: '/skills/greeter/data/greeting.json' });
+    await call('bash', { command: 'mkdir /skills/greeter/data && mv /skills/greeter/reference/data.json /skills/greeter/data/greeting.json' });
     await approval.getByText('/skills/greeter/data/greeting.json').waitFor();
     await shot('move a file');
     await run();
-    // list_files "/" lists the places file tools reach: the working folder the copy made, and the skills
+    // ls lists the places file tools reach: the working folder the copy made, and the skills
     const answered = () => page.locator('[data-message-id]').last();
-    await call('list_files', { pattern: '/' });
-    await answered().getByText(/\/user\/greeter-work\/ \(1 file\)/).first().waitFor();
-    await answered().getByText(/\/skills\/ \(\d+ skills, writing asks the user\)/).first().waitFor();
+    await call('bash', { command: 'ls / /user' });
+    await answered().getByText(/attachments\s+skills\s+tmp\s+user/).first().waitFor();
+    await answered().getByText(/greeter-work/).first().waitFor();
     await settled(page);
     // Code given inline reads the working folder's files with fs, where it starts
     await call('run_javascript', { code: "const fs = require('fs');\nconsole.log('lines:', fs.readFileSync('hello.js', 'utf8').split('\\n').length);" });
@@ -368,7 +368,7 @@ export const approvalPlan: Flow = {
     await answered().getByText(/<file name="\/attachments\/notes\.txt">/).first().waitFor();
     await settled(page);
     // A copy into the working folder is allowed by default, as other working-folder changes are
-    await call('move_file', { path: '/attachments/notes.txt', to: 'notes.txt', copy: true });
-    await answered().getByText('Copied "/attachments/notes.txt" to "/user/greeter-work/notes.txt".').first().waitFor();
+    await call('bash', { command: 'cp /attachments/notes.txt notes.txt' });
+    await answered().getByText(/^結果: \[saved: 1 file made\]/).first().waitFor();
   }
 };

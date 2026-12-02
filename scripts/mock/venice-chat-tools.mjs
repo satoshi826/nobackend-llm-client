@@ -214,27 +214,33 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     const ans = `窓辺の猫の絵を描きました。\n\n${String(lastMsg.content ?? '')}`;
     return finishText(ans, { prompt_tokens: 200, completion_tokens: ans.length });
   }
-  // "絵をページに入れて" after "絵を描いて" in a chat without a working folder: move_file moves the image in from the
-  // /attachments/ path generate_image gave (to /user/cat-page/…, which makes the folder), then write_file makes the
-  // page that shows it
+  // "絵をページに入れて" after "絵を描いて" in a chat without a working folder: bash's mv (or move_file) moves the image
+  // in from the /attachments/ path generate_image gave (to /user/cat-page/…, which makes the folder), then write_file
+  // makes the page that shows it
   const madeImage = [...msgs].reverse().map((m) => m.role === 'tool' && /Saved as "(\/attachments\/[^"]*\.(\w+))"/.exec(String(m.content ?? ''))).find(Boolean);
-  if (offered('move_file') && lastMsg?.role === 'user' && userText.includes('絵をページに入れて') && madeImage) {
+  if ((offered('move_file') || offered('bash')) && lastMsg?.role === 'user' && userText.includes('絵をページに入れて') && madeImage) {
     await send({ content: '絵を作業フォルダに入れて、ページを作ります。' });
-    return finishTools('move_file', { path: madeImage[1], to: `/user/cat-page/assets/cat.${madeImage[2]}` });
+    const to = `/user/cat-page/assets/cat.${madeImage[2]}`;
+    return offered('bash') ? finishTools('bash', { command: `mkdir -p /user/cat-page/assets && mv "${madeImage[1]}" ${to}` }) : finishTools('move_file', { path: madeImage[1], to });
   }
-  if (lastMsg?.role === 'tool' && lastCallName === 'move_file' && userText.includes('絵をページに入れて')) {
-    // The path in the result, relative to the page
-    const to = (/ to "([^"]+)"/.exec(String(lastMsg.content ?? ''))?.[1] ?? 'assets/cat.png').replace(/^\/user\/[^/]+\//, '');
+  if (lastMsg?.role === 'tool' && ['move_file', 'bash'].includes(lastCallName) && userText.includes('絵をページに入れて')) {
+    // Where it went, relative to the page
+    const to = (/ to "([^"]+)"/.exec(String(lastMsg.content ?? ''))?.[1] ?? `assets/cat.${madeImage?.[2] ?? 'png'}`).replace(/^\/user\/[^/]+\//, '');
     return finishTools('write_file', { path: 'index.html', content: `<!doctype html>\n<html><body>\n<h1>Cat</h1>\n<img src="${to}" alt="A cat">\n</body></html>\n` });
   }
   // File tools: "レポートにまとめて" creates a Markdown file, "追記して" appends to the first file the latest list of
   // the working folder names, "結論を直して" edits it, "読んで" (with a file listed) reads it
   const listed = /^- ("(?:[^"\\]|\\.)*") \(/m.exec(told.split('Files in it').at(-1))?.[1];
   const listedFile = listed && JSON.parse(listed);
-  // "名前を変えて" renames that file with move_file, sent in full (and says which tools it
-  // was sent then); "消して" calls delete_file, a deferred tool, without loading it
+  // "名前を変えて" renames that file with bash's mv (or move_file, sent in full), and says which tools it was sent
+  // then; "消して" deletes it with bash's rm (or delete_file, a deferred tool, without loading it)
   if (userText.includes('名前を変えて') && listedFile) {
-    if (lastMsg?.role === 'user') return toolNames.includes('move_file') ? finishTools('move_file', { path: listedFile, to: 'report.md' }) : finishText('move_file が送られていません');
+    if (lastMsg?.role === 'user')
+      return toolNames.includes('bash')
+        ? finishTools('bash', { command: `mv "${listedFile}" report.md && ls` })
+        : toolNames.includes('move_file')
+          ? finishTools('move_file', { path: listedFile, to: 'report.md' })
+          : finishText('move_file が送られていません');
     return finishText(`名前を変えました (${toolNames.join(', ')}): ${String(lastMsg?.content ?? '')}`);
   }
   // "このアプリについて教えて": loads about_app, calls it, and answers with its heading and the session's setup line
@@ -251,8 +257,8 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     if (lastCallName === 'load_tools') return finishTools('list_models', { kind: 'image', capability: 'style_references' });
     return finishText(`画像モデル: ${/^- (\S+) /m.exec(String(lastMsg?.content ?? ''))?.[1] ?? 'none listed'}`);
   }
-  if (userText.includes('消して') && offered('delete_file')) {
-    if (lastMsg?.role === 'user') return finishTools('delete_file', { path: 'report.md' });
+  if (userText.includes('消して') && (offered('bash') || offered('delete_file'))) {
+    if (lastMsg?.role === 'user') return offered('bash') ? finishTools('bash', { command: 'rm report.md' }) : finishTools('delete_file', { path: 'report.md' });
     return finishText(`消しました (${toolNames.join(', ')}): ${String(lastMsg?.content ?? '')}`);
   }
   // Sandbox: "計算して" runs JavaScript, "ページを作って" creates a counter page in two files: its script (which keeps
@@ -402,9 +408,9 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     }
     if (lastMsg?.role === 'tool' && lastCallName === 'fetch_file') {
       await send({ content: `保存の結果: ${String(lastMsg.content).slice(0, 300)}\n\n` });
-      return finishTools('list_files', { pattern: '**' });
+      return offered('bash') ? finishTools('bash', { command: 'ls -l' }) : finishTools('list_files', { pattern: '**' });
     }
-    if (lastMsg?.role === 'tool' && lastCallName === 'list_files') return finishText(`一覧: ${String(lastMsg.content).slice(0, 300)}`);
+    if (lastMsg?.role === 'tool' && ['list_files', 'bash'].includes(lastCallName)) return finishText(`一覧: ${String(lastMsg.content).slice(0, 300)}`);
   }
   // "ページを読んで": read a page straight away (fetch_url, no search first)
   if (offered('fetch_url') && lastMsg?.role === 'user' && userText.includes('ページを読んで')) {

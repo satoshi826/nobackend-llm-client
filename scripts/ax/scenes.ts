@@ -406,15 +406,14 @@ export const SESSION_TURNS: SessionTurn[] = [
     before: () => saveSkill(REPORT_SKILL),
     calls: [
       ['run_javascript', { path: 'scripts/summarize.js', args: ['data/sales.csv', 'north'] }],
-      ['search_files', { pattern: 'north' }]
+      ['bash', { command: 'grep -rn north .' }]
     ],
     answer: 'North sold the most: 1,630 in two weeks (1,200 and 430). East sold 990 and south 850.'
   },
   {
     request: 'Delete notes.md, it is out of date.',
     calls: [
-      ['load_tools', { names: ['delete_file'] }],
-      ['delete_file', { path: 'notes.md' }]
+      ['bash', { command: 'rm notes.md' }]
     ],
     answer: 'I deleted notes.md.'
   },

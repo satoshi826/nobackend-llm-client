@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cleanFiles, createFile, deleteFiles, filesTable, getFile, listFiles, newFile, readText, setText } from '../../lib/db/files';
 import { baseName, cleanFileName, fitPath, folderOf, pathFits } from '../../lib/paths';
 import { entryOf, resetCatalog, type FileEntry, type TextEntry } from '../../lib/db/catalog';
@@ -25,6 +25,11 @@ import { attachmentNames, userPath } from '../../lib/model-path';
 import { cellOf, checkAccess, FILE_OPS, RELATIONS, type FileOp, type Relation } from '../../lib/file-access';
 import type { TranslatedError } from '../../lib/i18n';
 import type { PageInspection } from '../../lib/sandbox/client';
+import { setFileToolsVariant as useFileTools } from './tools';
+
+// These are the classic file tools' (list_files, search_files, move_file, delete_file), and what their results say
+beforeAll(() => useFileTools('classic'));
+afterAll(() => useFileTools('bash'));
 
 /** A file that is not text, as the catalog keeps it */
 const binary = (id: string, path: string, mime: string, kind: 'image' | 'pdf' | 'other'): FileEntry => ({ id, path, mime, kind, origin: { kind: 'made' }, createdAt: 1, updatedAt: 1, bytes: 3, current: { at: 1, by: 'model' } });

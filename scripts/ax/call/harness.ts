@@ -12,12 +12,12 @@ Date.now = () => start + Math.floor(performance.now() - began);
 
 declare global {
   interface Window {
-    axRun?(scene: string, turns: Turn[], variant?: 'bash'): Promise<{ printed: string[]; state: AxState }>;
+    axRun?(scene: string, turns: Turn[], variant?: 'classic'): Promise<{ printed: string[]; state: AxState }>;
   }
 }
 
 window.axRun = async (scene, turns, variant) => {
-  setFileToolsVariant(variant ?? 'tools');
+  setFileToolsVariant(variant ?? 'bash');
   const steps = turns.flatMap((t) => t.steps);
   const { results, state } = await runSession(scene, turns);
   return { printed: results.map((r, i) => formatStep(i + 1, steps[i], r)), state };

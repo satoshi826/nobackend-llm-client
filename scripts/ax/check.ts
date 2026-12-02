@@ -29,8 +29,8 @@ const session: Session = loadSession(name) ?? fail(`No session ${name}.`);
 const id = value('--scenario') ?? session.scenario ?? fail('Give --scenario <id>: the session was not started from one.');
 const scenario = SCENARIOS.find((s) => s.id === id) ?? fail(`No scenario ${id}.`);
 const model = value('--record');
-/** With the shell, the scenario's ways with it, and the rows say so by their model */
-const shortest = session.variant && scenario.shell ? scenario.shell.shortest : scenario.shortest;
+/** With the shell, the scenario's ways with it; with the classic tools, its own, and the rows say so by their model */
+const shortest = !session.variant && scenario.shell ? scenario.shell.shortest : scenario.shortest;
 const label = (m: string) => (session.variant ? `${m} (${session.variant})` : m);
 
 const { printed, state } = await runInApp(session);

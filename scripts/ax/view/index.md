@@ -4,17 +4,17 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 
 | Scene | Tools | System prompt | Messages | Total |
 | --- | --- | --- | --- | --- |
-| [no-folder](no-folder.md) | 1227 | 106 | 213 | 1546 |
-| [working-folder](working-folder.md) | 2840 | 106 | 216 | 3162 |
-| [skill-loaded](skill-loaded.md) | 2220 | 106 | 371 | 2697 |
-| [attachment](attachment.md) | 2857 | 106 | 294 | 3257 |
-| [images](images.md) | 3251 | 106 | 238 | 3595 |
-| [images-text-only](images-text-only.md) | 3149 | 106 | 238 | 3493 |
-| [made-image](made-image.md) | 2294 | 106 | 454 | 2854 |
-| [changed-outside](changed-outside.md) | 2840 | 106 | 430 | 3376 |
-| [garden-site](garden-site.md) | 2839 | 106 | 244 | 3189 |
-| [long-session](long-session.md) | 2941 | 106 | 3296 | 6343 |
-| [weekly-notes](weekly-notes.md) | 2837 | 106 | 242 | 3185 |
-| [all-tools](all-tools.md) | 3078 | 106 | 216 | 3400 |
+| [no-folder](no-folder.md) | 1320 | 106 | 213 | 1639 |
+| [working-folder](working-folder.md) | 2479 | 106 | 216 | 2801 |
+| [skill-loaded](skill-loaded.md) | 1892 | 106 | 371 | 2369 |
+| [attachment](attachment.md) | 2492 | 106 | 294 | 2892 |
+| [images](images.md) | 2886 | 106 | 238 | 3230 |
+| [images-text-only](images-text-only.md) | 2784 | 106 | 238 | 3128 |
+| [made-image](made-image.md) | 1961 | 106 | 454 | 2521 |
+| [changed-outside](changed-outside.md) | 2479 | 106 | 430 | 3015 |
+| [garden-site](garden-site.md) | 2478 | 106 | 244 | 2828 |
+| [long-session](long-session.md) | 2479 | 106 | 3152 | 5737 |
+| [weekly-notes](weekly-notes.md) | 2477 | 106 | 242 | 2825 |
+| [all-tools](all-tools.md) | 2779 | 106 | 216 | 3101 |
 
 Over many turns: [session](session.md), a long editing conversation, each request and how much of it starts as the one before it did (what a prompt cache can serve).

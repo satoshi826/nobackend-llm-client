@@ -34,25 +34,36 @@ export const stepLimit: Flow = {
   }
 };
 
-export const deferredTools: Flow = {
-  name: 'deferred-tools',
-  label: 'a model is sent move_file in full and renames a file with it → it is sent delete_file only as a name in load_tools, calls it without loading it, and once the user approves the file is deleted and the tool is sent in full from then on',
-  async run({ page, url }) {
+export const shellCalls: Flow = {
+  name: 'bash',
+  label: 'a model renames a file with bash, made without asking → a line that changes a built-in skill is refused by the table and changes nothing → its rm shows the approval card with the file, and once approved the file is gone',
+  async run({ page, url, shot }) {
     await page.goto(url);
     await addVenice(page);
     await send(page, 'レポートにまとめて');
     await page.getByText('research-report/調査レポート.md').first().waitFor();
     await settled(page);
-    // The mock renames with move_file, then answers with the tools it was sent for that last step
+    // The mock renames with bash's mv, then answers with the tools it was sent for that last step: a rename in the
+    // working folder is made without asking
     await send(page, '名前を変えて');
     const renamed = page.locator('[data-message-id]').last();
-    await renamed.getByText(/^名前を変えました \(.*\bmove_file\b.*\): Moved "\/user\/research-report\/調査レポート\.md" to "\/user\/research-report\/report\.md"\. Pages that refer to it by its old path need editing\.$/).waitFor();
+    await renamed.getByText(/^名前を変えました \(.*\bbash\b.*\): report\.md/).waitFor();
+    await renamed.getByText(/\[saved: 1 moved or renamed\. Pages that refer to what moved by its old path need editing\]/).waitFor();
     await settled(page);
-    await renamed.getByText('Move file', { exact: true }).waitFor();
-    // delete_file without loading: it runs once approved (a delete is asked every time), and is sent in full after that
+    await renamed.getByText('Shell', { exact: true }).waitFor();
+    // A line the table refuses one change of (a built-in skill's file) changes nothing, and says what to do instead
+    await send(page, `#call bash ${JSON.stringify({ command: 'echo more >> report.md && rm /skills/skill-creator/SKILL.md' })}`);
+    await page.locator('[data-message-id]').last().getByText(/^結果: .*\[Nothing was changed: "\/skills\/skill-creator\/SKILL\.md" is a file of a built-in skill/s).waitFor();
+    await settled(page);
+    if (await page.getByRole('group', { name: 'Confirm tool run' }).count()) throw new Error('A refused line was asked about');
+    // rm asks every time: the card shows the file it deletes, and once approved it is gone
     await send(page, '消して');
-    await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await page.locator('[data-message-id]').last().getByText(/^消しました \(.*\bdelete_file\b.*\): Deleted "\/user\/research-report\/report\.md"\.$/).waitFor();
+    const approval = page.getByRole('group', { name: 'Confirm tool run' });
+    await approval.getByText('/user/research-report/report.md').waitFor();
+    await approval.getByText('Removed', { exact: true }).waitFor();
+    await shot('bash delete card');
+    await approval.getByRole('button', { name: 'Run', exact: true }).click();
+    await page.locator('[data-message-id]').last().getByText(/^消しました \(.*\bbash\b.*\): \[saved: 1 deleted\]$/).waitFor();
     await settled(page);
   }
 };

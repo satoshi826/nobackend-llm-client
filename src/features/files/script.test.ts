@@ -1,10 +1,15 @@
 import { runInThisContext } from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { SkillFile } from '../../lib/skills/files';
 import type { FileEntry } from '../../lib/db/catalog';
 import type { ScriptJob, ScriptResult } from '../../lib/sandbox/client';
 import { makeRunJavaScriptTool, MAX_MOUNT_FILES, type ScriptDeps, type ScriptOutputFile } from './script';
 import nodeSource from '../../../sandbox/node.js?raw';
+import { setFileToolsVariant as useFileTools } from './tools';
+
+// These are the classic file tools' (list_files, search_files, move_file, delete_file), and what their results say
+beforeAll(() => useFileTools('classic'));
+afterAll(() => useFileTools('bash'));
 
 const ctx = { signal: new AbortController().signal, toolCallId: 'call-1' } as any;
 const file = (path: string, mime = 'text/markdown', bytes = 3): SkillFile => ({ path, mime, bytes });

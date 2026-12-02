@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (9) | 1892 |
+| Tool definitions (12) | 2220 |
 | System prompt | 106 |
 | Messages (text) | 371 |
-| Total | 2369 |
+| Total | 2697 |
 
 ## System prompt
 
@@ -74,7 +74,7 @@ The csv-report skill is loaded.
 [REQUEST]
 ```
 
-## Tools sent (9)
+## Tools sent (12)
 
 ### run_javascript (329 tokens)
 
@@ -156,23 +156,49 @@ Load the full instructions of a skill listed under "Skills".
 }
 ```
 
-### bash (182 tokens)
+### list_files (89 tokens)
 
 ```
-Run a bash command line on the files you reach: the working folder (where it starts; none yet, so it starts in /user), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; `help` lists them) with pipes, redirection and loops; no network, no package managers, no other programs. Each call is a new shell. Changes the user must approve (rm, anything under /skills) are shown to them first; then all are made, or none.
+List the files whose path matches a glob, with their types and sizes. "**" matches across folders, "*" within one (e.g. "**/*.js", "/skills/*/SKILL.md"); "/" lists the places file tools reach.
 ```
 
 ```json
 {
   "type": "object",
   "properties": {
-    "command": {
+    "pattern": {
       "type": "string",
-      "description": "The command line."
+      "description": "Optional; default \"/\"."
+    }
+  }
+}
+```
+
+### search_files (188 tokens)
+
+```
+Search text files (not PDFs or other files) for a regular expression (JavaScript syntax), and get each matching line with its path and line number. Use it to find where something is defined or used before reading or editing; to find files by name, use list_files.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "pattern": {
+      "type": "string",
+      "description": "A regular expression, e.g. \"function render\" or \"addEventListener\\('(click|submit)'\"."
+    },
+    "glob": {
+      "type": "string",
+      "description": "Optional. Only files whose path matches this glob, e.g. \"**/*.js\" or \"/skills/**\"; default: the working folder's."
+    },
+    "ignore_case": {
+      "type": "boolean",
+      "description": "Optional. Match regardless of case."
     }
   },
   "required": [
-    "command"
+    "pattern"
   ]
 }
 ```
@@ -301,6 +327,36 @@ Add text to the end of a file, to write a long document in several calls. The te
 }
 ```
 
+### move_file (159 tokens)
+
+```
+Rename a file, or move it into another folder, within the working folder or one skill, or from /attachments/ into the working folder; with copy: true, copy it instead, also from a skill into the working folder, or into a skill.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "The file's path: /user/<folder>/… or /skills/<name>/…."
+    },
+    "to": {
+      "type": "string",
+      "description": "Its new path, in the same forms as path; missing folders are made."
+    },
+    "copy": {
+      "type": "boolean",
+      "description": "Optional. true to copy it, keeping the original."
+    }
+  },
+  "required": [
+    "path",
+    "to"
+  ]
+}
+```
+
 ### fetch_file (206 tokens)
 
 ```
@@ -322,6 +378,58 @@ Save a file of any type from an https address into the working folder, as it is.
   },
   "required": [
     "url"
+  ]
+}
+```
+
+### load_tools (74 tokens)
+
+```
+Load these tools before using them; each can then be called from your next step on:
+- delete_file: Delete a file.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "names": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "delete_file"
+        ]
+      }
+    }
+  },
+  "required": [
+    "names"
+  ]
+}
+```
+
+## Deferred tools (1)
+
+Not sent until the model loads them with load_tools (or calls one); then sent with every request after that.
+
+### delete_file (86 tokens)
+
+```
+Delete a file of any type. It cannot be undone, so delete only what is no longer needed (a leftover, or a file the user asked to remove).
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "The file's path: /user/<folder>/… or /skills/<name>/…."
+    }
+  },
+  "required": [
+    "path"
   ]
 }
 ```

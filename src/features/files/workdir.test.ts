@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFile, getFile, listFiles, makeFolder, newFile, readBytes, readText, storeBytes, type NewBytes } from '../../lib/db/files';
 import { folderPath, resetCatalog } from '../../lib/db/catalog';
 import { folderNameFor } from '../../lib/paths';
@@ -19,6 +19,11 @@ import { fetchRequest } from '../../state/fetch-page';
 import { toast } from '../../state/ui';
 import type { Fetched } from '../../lib/fetcher/protocol';
 import type { FetchMiss } from '../../lib/fetcher/miss';
+import { setFileToolsVariant as useFileTools } from './tools';
+
+// These are the classic file tools' (list_files, search_files, move_file, delete_file), and what their results say
+beforeAll(() => useFileTools('classic'));
+afterAll(() => useFileTools('bash'));
 
 /** Waits until check() gives something (a request the fetch page would show) */
 async function until<T>(check: () => T): Promise<NonNullable<T>> {

@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (14) | 3078 |
+| Tool definitions (12) | 2779 |
 | System prompt | 106 |
 | Messages (text) | 216 |
-| Total | 3400 |
+| Total | 3101 |
 
 ## System prompt
 
@@ -43,7 +43,7 @@ Today's date: 2026-11-30 (Monday).
 [REQUEST]
 ```
 
-## Tools sent (14)
+## Tools sent (12)
 
 ### run_javascript (329 tokens)
 
@@ -152,49 +152,23 @@ Load the full instructions of a skill listed under "Skills".
 }
 ```
 
-### list_files (98 tokens)
+### bash (173 tokens)
 
 ```
-List the files whose path matches a glob, with their types and sizes. "**" matches across folders, "*" within one (e.g. "**/*.js", "/skills/*/SKILL.md"); "/" lists the places file tools reach.
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "pattern": {
-      "type": "string",
-      "description": "Optional; default \"**\" (every file in the working folder)."
-    }
-  }
-}
-```
-
-### search_files (188 tokens)
-
-```
-Search text files (not PDFs or other files) for a regular expression (JavaScript syntax), and get each matching line with its path and line number. Use it to find where something is defined or used before reading or editing; to find files by name, use list_files.
+Run a bash command line on the files you reach: the working folder (where it starts), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; `help` lists them) with pipes, redirection and loops; no network, no package managers, no other programs. Each call is a new shell. Changes the user must approve (rm, anything under /skills) are shown to them first; then all are made, or none.
 ```
 
 ```json
 {
   "type": "object",
   "properties": {
-    "pattern": {
+    "command": {
       "type": "string",
-      "description": "A regular expression, e.g. \"function render\" or \"addEventListener\\('(click|submit)'\"."
-    },
-    "glob": {
-      "type": "string",
-      "description": "Optional. Only files whose path matches this glob, e.g. \"**/*.js\" or \"/skills/**\"; default: the working folder's."
-    },
-    "ignore_case": {
-      "type": "boolean",
-      "description": "Optional. Match regardless of case."
+      "description": "The command line."
     }
   },
   "required": [
-    "pattern"
+    "command"
   ]
 }
 ```
@@ -323,36 +297,6 @@ Add text to the end of a file, to write a long document in several calls. The te
 }
 ```
 
-### move_file (174 tokens)
-
-```
-Rename a file, or move it into another folder, within the working folder or one skill, or from /attachments/ into the working folder; with copy: true, copy it instead, also from a skill into the working folder, or into a skill.
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "path": {
-      "type": "string",
-      "description": "The file's path: relative to the working folder (e.g. \"js/app.js\"), or /user/sales-report/… or /skills/<name>/…."
-    },
-    "to": {
-      "type": "string",
-      "description": "Its new path, in the same forms as path; missing folders are made."
-    },
-    "copy": {
-      "type": "boolean",
-      "description": "Optional. true to copy it, keeping the original."
-    }
-  },
-  "required": [
-    "path",
-    "to"
-  ]
-}
-```
-
 ### preview_page (497 tokens)
 
 ```
@@ -431,13 +375,12 @@ Save a file of any type from an https address into the working folder, as it is.
 }
 ```
 
-### load_tools (135 tokens)
+### load_tools (123 tokens)
 
 ```
 Load these tools before using them; each can then be called from your next step on:
 - about_app: what app you run in and how it works, to answer questions about it or suggest improvements
 - list_models: the models the app can use now, with prices, capabilities and privacy, to compare or suggest one
-- delete_file: Delete a file.
 ```
 
 ```json
@@ -450,8 +393,7 @@ Load these tools before using them; each can then be called from your next step 
         "type": "string",
         "enum": [
           "about_app",
-          "list_models",
-          "delete_file"
+          "list_models"
         ]
       }
     }
@@ -462,30 +404,9 @@ Load these tools before using them; each can then be called from your next step 
 }
 ```
 
-## Deferred tools (3)
+## Deferred tools (2)
 
 Not sent until the model loads them with load_tools (or calls one); then sent with every request after that.
-
-### delete_file (101 tokens)
-
-```
-Delete a file of any type. It cannot be undone, so delete only what is no longer needed (a leftover, or a file the user asked to remove).
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "path": {
-      "type": "string",
-      "description": "The file's path: relative to the working folder (e.g. \"js/app.js\"), or /user/sales-report/… or /skills/<name>/…."
-    }
-  },
-  "required": [
-    "path"
-  ]
-}
-```
 
 ### about_app (87 tokens)
 

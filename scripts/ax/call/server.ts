@@ -17,7 +17,7 @@ await vite.listen();
 const browser = await chromium.launch();
 const harness = `${vite.resolvedUrls!.local[0]}scripts/ax/call/harness.html`;
 
-async function run(scene: string, turns: Turn[], variant?: 'bash') {
+async function run(scene: string, turns: Turn[], variant?: 'classic') {
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
@@ -63,7 +63,7 @@ const http = createHttpServer(async (req, res) => {
   try {
     let body = '';
     for await (const chunk of req) body += chunk;
-    const { scene, turns, variant } = JSON.parse(body) as { scene: string; turns: Turn[]; variant?: 'bash' };
+    const { scene, turns, variant } = JSON.parse(body) as { scene: string; turns: Turn[]; variant?: 'classic' };
     const out = JSON.stringify(await run(scene, turns, variant));
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(out);
   } catch (e) {

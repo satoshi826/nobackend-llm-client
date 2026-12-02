@@ -27,8 +27,8 @@ export interface Session {
   decline: string[];
   /** The tools of whose written files the user saves none */
   noSave: string[];
-  /** The file tools the app offers: the shell (bash) in place of list_files, search_files, move_file and delete_file, else today's */
-  variant?: 'bash';
+  /** The file tools the app offers: list_files, search_files, move_file and delete_file in place of the shell (bash), else the shell */
+  variant?: 'classic';
   /** The turns so far: their calls, and the answer that ended each */
   turns: { steps: SessionStep[]; answer?: string }[];
   /** What each call printed when it was made */

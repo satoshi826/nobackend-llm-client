@@ -1,15 +1,15 @@
-# Scene: changed-outside
+# Scene: working-folder
 
-The working-folder scene in the desktop app, whose working folder is a real folder on disk, after an earlier turn in which the model read notes.md and index.html.
+A conversation whose working folder /user/sales-report/ holds four files (a CSV, a page linking to two of them, a script that totals the CSV, notes). Another chat works in /user/travel-plans/.
 
 Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (10) | 2479 |
+| Tool definitions (13) | 2840 |
 | System prompt | 106 |
-| Messages (text) | 430 |
-| Total | 3015 |
+| Messages (text) | 216 |
+| Total | 3162 |
 
 ## System prompt
 
@@ -40,69 +40,10 @@ These skills are step-by-step guides for tasks. When a request matches one, load
 Today's date: 2026-11-30 (Monday).
 </app-context>
 
-What do the notes and the page say?
-```
-
-### assistant
-
-```
-
-
-[call call_1] read_file {"path":"notes.md"}
-```
-
-### tool (result of call_1)
-
-```
-<file name="/user/sales-report/notes.md">
-     1	# Notes
-     2	
-     3	- November figures are final.
-     4	- East started on the 20th.
-     5	
-</file>
-[end of file; 5 lines]
-```
-
-### assistant
-
-```
-
-
-[call call_2] read_file {"path":"index.html"}
-```
-
-### tool (result of call_2)
-
-```
-<file name="/user/sales-report/index.html">
-     1	<!doctype html>
-     2	<html lang="en">
-     3	<head><meta charset="utf-8"><title>Sales report</title></head>
-     4	<body>
-     5	<h1>Sales report</h1>
-     6	<nav><a href="notes.md">Notes</a> <a href="https://example.com/regions">Regions</a> <a href="data/sales.csv">Data</a></nav>
-     7	<p id="total"></p>
-     8	</body>
-     9	</html>
-    10	
-</file>
-[end of file; 10 lines]
-```
-
-### assistant
-
-```
-The notes say the November figures are final and East started on the 20th. The page is titled "Sales report" and links to the notes, a regions page and the data.
-```
-
-### user
-
-```
 [REQUEST]
 ```
 
-## Tools sent (10)
+## Tools sent (13)
 
 ### run_javascript (329 tokens)
 
@@ -184,23 +125,49 @@ Load the full instructions of a skill listed under "Skills".
 }
 ```
 
-### bash (173 tokens)
+### list_files (98 tokens)
 
 ```
-Run a bash command line on the files you reach: the working folder (where it starts), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; `help` lists them) with pipes, redirection and loops; no network, no package managers, no other programs. Each call is a new shell. Changes the user must approve (rm, anything under /skills) are shown to them first; then all are made, or none.
+List the files whose path matches a glob, with their types and sizes. "**" matches across folders, "*" within one (e.g. "**/*.js", "/skills/*/SKILL.md"); "/" lists the places file tools reach.
 ```
 
 ```json
 {
   "type": "object",
   "properties": {
-    "command": {
+    "pattern": {
       "type": "string",
-      "description": "The command line."
+      "description": "Optional; default \"**\" (every file in the working folder)."
+    }
+  }
+}
+```
+
+### search_files (188 tokens)
+
+```
+Search text files (not PDFs or other files) for a regular expression (JavaScript syntax), and get each matching line with its path and line number. Use it to find where something is defined or used before reading or editing; to find files by name, use list_files.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "pattern": {
+      "type": "string",
+      "description": "A regular expression, e.g. \"function render\" or \"addEventListener\\('(click|submit)'\"."
+    },
+    "glob": {
+      "type": "string",
+      "description": "Optional. Only files whose path matches this glob, e.g. \"**/*.js\" or \"/skills/**\"; default: the working folder's."
+    },
+    "ignore_case": {
+      "type": "boolean",
+      "description": "Optional. Match regardless of case."
     }
   },
   "required": [
-    "command"
+    "pattern"
   ]
 }
 ```
@@ -329,6 +296,36 @@ Add text to the end of a file, to write a long document in several calls. The te
 }
 ```
 
+### move_file (174 tokens)
+
+```
+Rename a file, or move it into another folder, within the working folder or one skill, or from /attachments/ into the working folder; with copy: true, copy it instead, also from a skill into the working folder, or into a skill.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "The file's path: relative to the working folder (e.g. \"js/app.js\"), or /user/sales-report/… or /skills/<name>/…."
+    },
+    "to": {
+      "type": "string",
+      "description": "Its new path, in the same forms as path; missing folders are made."
+    },
+    "copy": {
+      "type": "boolean",
+      "description": "Optional. true to copy it, keeping the original."
+    }
+  },
+  "required": [
+    "path",
+    "to"
+  ]
+}
+```
+
 ### preview_page (497 tokens)
 
 ```
@@ -403,6 +400,58 @@ Save a file of any type from an https address into the working folder, as it is.
   },
   "required": [
     "url"
+  ]
+}
+```
+
+### load_tools (74 tokens)
+
+```
+Load these tools before using them; each can then be called from your next step on:
+- delete_file: Delete a file.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "names": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "delete_file"
+        ]
+      }
+    }
+  },
+  "required": [
+    "names"
+  ]
+}
+```
+
+## Deferred tools (1)
+
+Not sent until the model loads them with load_tools (or calls one); then sent with every request after that.
+
+### delete_file (101 tokens)
+
+```
+Delete a file of any type. It cannot be undone, so delete only what is no longer needed (a leftover, or a file the user asked to remove).
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "The file's path: relative to the working folder (e.g. \"js/app.js\"), or /user/sales-report/… or /skills/<name>/…."
+    }
+  },
+  "required": [
+    "path"
   ]
 }
 ```

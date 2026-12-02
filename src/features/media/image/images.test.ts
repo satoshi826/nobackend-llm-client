@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildGenerateBody, mapImageModel, sizeFor, veniceEditCost, veniceImageProvider } from './providers/venice';
 import { fileUsage, filesTable, getFile, makeFolder, listFiles, newFile, createFile, readBytes, readThumb, storeBytes, type NewBytes } from '../../../lib/db/files';
 import { setDataKey, unseal } from '../../../lib/db/sealed';
@@ -20,6 +20,11 @@ import { TranslatedError } from '../../../lib/i18n';
 import { savedPathOf, storeImages } from '../../../state/media';
 import type { Transport } from '../../../lib/providers/types';
 import { t as tp } from '../../../lib/providers/messages';
+import { setFileToolsVariant as useFileTools } from '../../files';
+
+// These are the classic file tools' (list_files, search_files, move_file, delete_file), and what their results say
+beforeAll(() => useFileTools('classic'));
+afterAll(() => useFileTools('bash'));
 
 registerMessageTransform(imageNote);
 registerMessageCleaner(cleanMediaFields);

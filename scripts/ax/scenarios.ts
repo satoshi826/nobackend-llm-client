@@ -23,13 +23,13 @@ export interface Scenario {
   scene: string;
   /** The user's message of each turn */
   requests: string[];
-  /** Every tool it is meant to use (npm run ax:list picks scenarios by them) */
+  /** Every tool it is meant to use with the classic file tools (npm run ax:list picks scenarios by them) */
   tools: string[];
-  /** The fewest calls that do it well */
+  /** The fewest calls that do it well with the classic file tools */
   shortest: number;
   /**
-   * With the shell (ax:call --variant bash: bash in place of list_files, search_files, move_file and delete_file), the
-   * tools it is meant to use and the fewest calls, where they differ from today's
+   * With the shell (bash, the app's file tools; ax:call --variant classic offers list_files, search_files, move_file
+   * and delete_file in its place): the tools it is meant to use and the fewest calls, where they differ
    */
   shell?: { tools: string[]; shortest: number };
   /** Tools whose approval card or fetch the user declines */

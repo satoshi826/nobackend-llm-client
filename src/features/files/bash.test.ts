@@ -2,7 +2,7 @@
 // the test's own thread), its changes are made all at once through the table, asked about when a cell asks, and
 // refused whole when a file changed after the line read it.
 import 'fake-indexeddb/auto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFile, listFiles, makeFolder, newFile, readText, setText, storeBytes } from '../../lib/db/files';
 import { atPath, folderPath, resetCatalog } from '../../lib/db/catalog';
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
@@ -13,7 +13,6 @@ import { checkArguments } from '../../lib/tools/check';
 import type { ModelInfo } from '../../lib/providers/types';
 import type { ShellJob, ShellRun } from '../../lib/sandbox/shell';
 import './state';
-import { setFileToolsVariant } from './tools';
 import type { BashPlan } from './tools/bash';
 
 vi.mock('../../lib/sandbox/shell', async (original) => {
@@ -61,8 +60,6 @@ async function working(id: string, files: Record<string, string>): Promise<Conve
   return c;
 }
 
-beforeAll(() => setFileToolsVariant('bash'));
-afterAll(() => setFileToolsVariant('tools'));
 beforeEach(async () => {
   await Promise.all(db().tables.map((t) => t.clear()));
   resetCatalog();

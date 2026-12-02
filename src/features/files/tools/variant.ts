@@ -1,14 +1,14 @@
-// Which file tools models are offered: today's (list_files, search_files, move_file and delete_file), or the shell
-// (bash) in their place, with read_file, write_file, edit_file and append_file either way. The build chooses it
-// (VITE_EXPERIMENTAL_SHELL=bash); the AX runs and their views (scripts/ax) set it per run. What the tools say names
-// only the tools of the one offered.
+// Which file tools models are offered: the shell (bash), or in its place the tools that list, search, move and delete
+// files one call at a time (list_files, search_files, move_file and delete_file: a build with VITE_FILE_TOOLS=classic),
+// with read_file, write_file, edit_file and append_file either way. The AX runs and their views (scripts/ax) set it
+// per run. What the tools say names only the tools of the one offered.
 import { TranslatedError } from '../../../lib/i18n';
 import { skillPath } from '../../../lib/model-path';
 import { t } from '../messages';
 
-export type FileToolsVariant = 'tools' | 'bash';
+export type FileToolsVariant = 'bash' | 'classic';
 
-let variant: FileToolsVariant = import.meta.env.VITE_EXPERIMENTAL_SHELL === 'bash' ? 'bash' : 'tools';
+let variant: FileToolsVariant = import.meta.env.VITE_FILE_TOOLS === 'classic' ? 'classic' : 'bash';
 
 /** Whether models get the shell in place of the tools that list, search, move and delete files */
 export const inShell = (): boolean => variant === 'bash';

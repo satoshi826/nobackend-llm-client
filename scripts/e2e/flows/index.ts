@@ -9,8 +9,8 @@ import { imageParams, imageReferences, images, video } from './media.ts';
 import { offline, update } from './offline.ts';
 import { keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, phone, settings } from './screens.ts';
 import { approvalPlan, skillFiles, skills, skillScripts, skillWrite } from './skills.ts';
-import { aboutApp, deferredTools, listModels, stepLimit } from './tools.ts';
+import { aboutApp, listModels, shellCalls, stepLimit } from './tools.ts';
 
 export type { Flow } from './helpers.ts';
 
-export const FLOWS: Flow[] = [chat, lock, backup, keep, install, mirror, files, folders, missingFiles, triedPage, images, settings, keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillWrite, approvalPlan, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, deferredTools, aboutApp, listModels, thinking];
+export const FLOWS: Flow[] = [chat, lock, backup, keep, install, mirror, files, folders, missingFiles, triedPage, images, settings, keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchPage, fetchLeak, fetchFail, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillWrite, approvalPlan, usage, errors, video, imageReferences, imageParams, sidebar, branches, stepLimit, shellCalls, aboutApp, listModels, thinking];

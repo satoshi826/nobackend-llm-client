@@ -1,6 +1,6 @@
 # Session: editing the sales report
 
-The turns of the scene [long-session](long-session.md), run as the app runs them: the model reads, writes and edits files, runs the folder's script, searches, loads delete_file and deletes a file, and writes a README; before the third turn the user adds a skill. The user's messages, in order:
+The turns of the scene [long-session](long-session.md), run as the app runs them: the model reads, writes and edits files, runs the folder's script, searches with grep, deletes a file with rm, and writes a README; before the third turn the user adds a skill. The user's messages, in order:
 
 1. Make a page that charts the sales by region.
 2. Make the bars blue.
@@ -15,28 +15,27 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Turn | Step | Tokens | Same as before | New |
 | --- | --- | --- | --- | --- |
-| 1 | 1 | 3292 | 0 | 3292 |
-| 1 | 2 | 3405 | 3292 | 113 |
-| 1 | 3 | 3574 | 3405 | 169 |
-| 1 | 4 | 4349 | 3574 | 775 |
-| 2 | 1 | 4502 | 4349 | 153 |
-| 2 | 2 | 5356 | 4502 | 854 |
-| 2 | 3 | 5646 | 5356 | 290 |
-| 3 | 1 | 5829 | 5646 | 183 |
-| 3 | 2 | 5896 | 5829 | 67 |
-| 3 | 3 | 5968 | 5896 | 72 |
-| 4 | 1 | 6014 | 5968 | 46 |
-| 4 | 2 | 6202 | 0 | 6202 |
-| 4 | 3 | 6264 | 6202 | 62 |
-| 5 | 1 | 6389 | 6264 | 125 |
-| 5 | 2 | 6495 | 6389 | 106 |
-| 5 | 3 | 6682 | 6495 | 187 |
-| 5 | 4 | 6871 | 6682 | 189 |
-| 6 | 1 | 7016 | 6871 | 145 |
-| 6 | 2 | 7870 | 7016 | 854 |
-| 7 | 1 | 6931 | 3441 | 3490 |
-| 7 | 2 | 7100 | 6931 | 169 |
-| 7 | 3 | 7349 | 7100 | 249 |
-| 8 | 1 | 7379 | 7349 | 30 |
-| All |  | 136379 | 118557 | 17822 |
-| Turn starts | (2 on) | 44060 | 39888 | 4172 |
+| 1 | 1 | 2909 | 0 | 2909 |
+| 1 | 2 | 3022 | 2909 | 113 |
+| 1 | 3 | 3191 | 3022 | 169 |
+| 1 | 4 | 3966 | 3191 | 775 |
+| 2 | 1 | 4119 | 3966 | 153 |
+| 2 | 2 | 4973 | 4119 | 854 |
+| 2 | 3 | 5263 | 4973 | 290 |
+| 3 | 1 | 5446 | 5263 | 183 |
+| 3 | 2 | 5513 | 5446 | 67 |
+| 3 | 3 | 5576 | 5513 | 63 |
+| 4 | 1 | 5622 | 5576 | 46 |
+| 4 | 2 | 5684 | 5622 | 62 |
+| 5 | 1 | 5715 | 5684 | 31 |
+| 5 | 2 | 5776 | 5715 | 61 |
+| 5 | 3 | 5963 | 5776 | 187 |
+| 5 | 4 | 6152 | 5963 | 189 |
+| 6 | 1 | 6305 | 6152 | 153 |
+| 6 | 2 | 7159 | 6305 | 854 |
+| 7 | 1 | 6241 | 2949 | 3292 |
+| 7 | 2 | 6410 | 6241 | 169 |
+| 7 | 3 | 6659 | 6410 | 249 |
+| 8 | 1 | 6689 | 6659 | 30 |
+| All |  | 118353 | 107454 | 10899 |
+| Turn starts | (2 on) | 40137 | 36249 | 3888 |

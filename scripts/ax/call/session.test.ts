@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import '../../../src/features';
+import { setFileToolsVariant } from '../../../src/features/files';
 import { atPath, ensureCatalog, folderPath } from '../../../src/lib/db/catalog';
 import { readText } from '../../../src/lib/db/files';
 import { conversations } from '../../../src/state/conversations';
@@ -11,7 +12,10 @@ beforeAll(() => {
   // What the browser gives the app: images an attachment shows are measured, and messages being written are drawn per frame
   vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
   vi.stubGlobal('requestAnimationFrame', (f: () => void) => setTimeout(f, 0));
+  // The calls below are the classic file tools'
+  setFileToolsVariant('classic');
 });
+afterAll(() => setFileToolsVariant('bash'));
 
 /** A session of one turn: each call's result */
 const results = async (scene: string, steps: Step[], request?: string) => (await runSession(scene, [{ ...(request ? { request } : {}), steps }])).results;

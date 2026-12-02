@@ -38,9 +38,8 @@ describe('a long editing session', () => {
     expect(prunes).toEqual([[7, 1]]);
   });
 
-  it('sends the same tools until the model loads one', () => {
+  it('sends the same tools on every request: none is loaded on the way', () => {
     const loads = requests.filter((r, i) => i > 0 && JSON.stringify(r.body.tools) !== JSON.stringify(requests[i - 1].body.tools));
-    // delete_file, loaded with load_tools in turn 4
-    expect(loads.map((r) => [r.turn, r.step])).toEqual([[4, 2]]);
+    expect(loads.map((r) => [r.turn, r.step])).toEqual([]);
   });
 });

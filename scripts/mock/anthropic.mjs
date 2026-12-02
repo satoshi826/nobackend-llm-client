@@ -1,7 +1,7 @@
 // Anthropic's Messages API, at /anthropic/v1 (key "mock-ant" in x-api-key). Claude Mock 5 thinks as Claude 5 models do
 // (text only with display "summarized"; "思考を省略" → no text whatever was asked). Thinking blocks sent back must carry
 // the signature the mock gave them, and with thinking on, a turn continued after tool calls must start with its
-// thinking block (else 400); "道具" → it calls list_files first. Every answer tells how many thinking blocks came back
+// thinking block (else 400); "道具" → it lists the files first (bash or list_files). Every answer tells how many thinking blocks came back
 import { fail, failureAsked } from './failures.mjs';
 import { chunked, json, readBody, sleep } from './http.mjs';
 
@@ -103,13 +103,14 @@ export async function anthropic(req, res, url) {
       ev({ type: 'content_block_delta', index: at, delta: { type: 'signature_delta', signature: mockSignature(thought) } });
       ev({ type: 'content_block_stop', index: at++ });
     }
-    // "道具": list_files first (it runs without asking), then the answer
-    if (text.includes('道具') && (b.tools ?? []).some((t) => t.name === 'list_files') && !toolTurn) {
+    // "道具": a listing first (bash's ls, or list_files: it runs without asking), then the answer
+    const lister = ['bash', 'list_files'].find((n) => (b.tools ?? []).some((t) => t.name === n));
+    if (text.includes('道具') && lister && !toolTurn) {
       ev({ type: 'content_block_start', index: at, content_block: { type: 'text', text: '' } });
       ev({ type: 'content_block_delta', index: at, delta: { type: 'text_delta', text: 'ファイルを見ます。' } });
       ev({ type: 'content_block_stop', index: at++ });
-      ev({ type: 'content_block_start', index: at, content_block: { type: 'tool_use', id: 'toolu_mock' + Date.now(), name: 'list_files', input: {} } });
-      ev({ type: 'content_block_delta', index: at, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ pattern: '**' }) } });
+      ev({ type: 'content_block_start', index: at, content_block: { type: 'tool_use', id: 'toolu_mock' + Date.now(), name: lister, input: {} } });
+      ev({ type: 'content_block_delta', index: at, delta: { type: 'input_json_delta', partial_json: JSON.stringify(lister === 'bash' ? { command: 'ls -R' } : { pattern: '**' }) } });
       ev({ type: 'content_block_stop', index: at });
       ev({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 20 } });
       ev({ type: 'message_stop' });

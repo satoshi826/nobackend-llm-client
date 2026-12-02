@@ -1,9 +1,9 @@
 // An AX tester's calls, run by the app with no browser window, key or network (scripts/ax/README.md).
 //
-//   npm run ax:call -- --session <name> --scenario <id> [--variant bash]
+//   npm run ax:call -- --session <name> --scenario <id> [--variant classic]
 //       starts a session of a scenario (scripts/ax/scenarios.ts): its scene, requests, and what the user turns down;
-//       with --variant bash, the app offers the shell in place of list_files, search_files, move_file and delete_file
-//       (the tester reads the scene in scripts/ax/view/bash/)
+//       with --variant classic, the app offers list_files, search_files, move_file and delete_file in place of the
+//       shell (the tester reads the scene in scripts/ax/view/classic/)
 //   npm run ax:call -- --session <name> --scene <scene> [--request "<text>"] [--decline <tools>] [--no-save <tools>]
 //       starts a session with no scenario: a scene, the user's request in place of [REQUEST], and the tools whose
 //       approval card or fetch the user declines, or of whose files (run_javascript) the user saves none (comma-separated)
@@ -51,8 +51,8 @@ function args() {
   if (!session || !/^[\w-]+$/.test(session)) fail('Give --session <name> (letters, digits, - and _).');
   const answer = value('--answer');
   const variant = value('--variant');
-  if (variant !== undefined && variant !== 'bash') fail('--variant takes bash.');
-  const o = { session, scenario: value('--scenario'), variant: variant as 'bash' | undefined, scene: value('--scene'), request: value('--request'), decline: flag('--decline'), noSave: flag('--no-save') };
+  if (variant !== undefined && variant !== 'classic') fail('--variant takes classic.');
+  const o = { session, scenario: value('--scenario'), variant: variant as 'classic' | undefined, scene: value('--scene'), request: value('--request'), decline: flag('--decline'), noSave: flag('--no-save') };
   const stdin = (v: string) => (v === '-' ? readFileSync(0, 'utf8') : v);
   if (answer !== undefined) return { ...o, answer: stdin(answer).trim(), call: undefined };
   if (a.length > 1) fail('Give one call, as JSON in one argument: {"note": "…", "name": "<tool>", "arguments": {…}}.');

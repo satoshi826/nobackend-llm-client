@@ -203,10 +203,10 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
   return { deps, files, texts, scope, own, uses, images, skills, paths: () => inFolder().map((f) => f.path).sort() };
 }
 
-const tool = (deps: FileToolDeps, name: string, o: { skillLoaded?: boolean } = {}) =>
+const tool = (deps: FileToolDeps, name: string, o: { skillLoaded?: boolean; scale?: number } = {}) =>
   makeFileTools(deps, { skillLoaded: false, sees: false, ...o }).find((t) => t.name === name)!;
-const run = async (deps: FileToolDeps, name: string, raw: unknown) => {
-  const t = tool(deps, name, { skillLoaded: true });
+const run = async (deps: FileToolDeps, name: string, raw: unknown, scale?: number) => {
+  const t = tool(deps, name, { skillLoaded: true, scale });
   return t.execute(t.prepare(checkArguments(t, raw)), ctx);
 };
 /** The English text a call is refused with, before (prepare) or while it runs */
@@ -381,6 +381,15 @@ describe('file tools', () => {
     const cut = await run(deps, 'read_file', { path: 'huge.txt' });
     expect(cut.content).toContain(`[line 1 is cut at ${READ_CHUNK} of its ${READ_CHUNK + 10} characters]\n[lines 1-1 of 2; continue with offset=2]`);
   });
+  it("reads in pages of the model's share of its context (lib/tools/caps.ts), and says so in the description", async () => {
+    const { deps } = memDeps();
+    await run(deps, 'write_file', { path: 'long.txt', content: Array.from({ length: 1000 }, (_, i) => `line ${i + 1} ${'x'.repeat(20)}`).join('\n') });
+    const small = await run(deps, 'read_file', { path: 'long.txt' }, 0.1);
+    expect(small.content.length).toBeLessThan(2100 + 200);
+    expect(small.content).toMatch(/\[lines 1-\d+ of 1000; continue with offset=\d+\]$/);
+    expect(tool(deps, 'read_file', { scale: 0.1 }).description).toContain('up to 200 lines or 2000 characters a call');
+    expect((await run(deps, 'read_file', { path: 'long.txt', limit: 500 }, 0.1)).content).toContain('continue with offset=');
+  });
   it("takes a relative path that starts with the working folder's own name inside the folder, and says so", async () => {
     const { deps, paths } = memDeps(new Set(), 'game/');
     const made = await run(deps, 'write_file', { path: 'game/index.html', content: '<p>hi</p>' });
@@ -405,6 +414,16 @@ describe('file tools', () => {
     const made = await run(deps, 'write_file', { path: '/user/game/index.html', content: 'x' });
     expect(made.content).toContain('Created "/user/game/index.html"');
     expect(paths()).toEqual(['game/index.html']);
+  });
+  it("lists and searches within the model's share of its context, saying how to narrow it", async () => {
+    const { deps } = memDeps();
+    for (let i = 0; i < 60; i++) await run(deps, 'write_file', { path: `n/${String(i).padStart(2, '0')}.md`, content: 'hit\nhit' });
+    const listed = (await run(deps, 'list_files', {}, 0.1)).content.split('\n');
+    expect(listed).toHaveLength(51);
+    expect(listed.at(-1)).toBe('[10 more; narrow the pattern]');
+    const found = (await run(deps, 'search_files', { pattern: 'hit' }, 0.1)).content.split('\n');
+    expect(found).toHaveLength(11);
+    expect(found.at(-1)).toBe('[more matches; narrow the pattern or the glob]');
   });
   it('lists by glob, searches lines, moves and deletes', async () => {
     const { deps, files } = memDeps();
@@ -537,9 +556,13 @@ describe('file tools', () => {
     // A line repeated in a row comes once with its count; past the limit, the problems still come
     expect(r.content).toContain('Console and errors (381):\n[log] frame (300 times)\n[log] step 0\n');
     expect(r.content).toContain('[log] step 38\n[… 42 more lines; the warnings and errors among them:]\n[exception] TypeError: late\n');
-    expect(r.content).toContain(`The script returned: ${'r'.repeat(4000)}\n[the result is cut at 4000 of its 4001 characters]`);
-    expect(r.content).toContain(`Text on the page:\n${'z'.repeat(4000)}\n[the text is cut at 4000 of its 5000 characters]`);
+    expect(r.content).toContain(`The script returned: ${'r'.repeat(4000)}\n[the result is cut at 4000 of its 4001 characters; a script can return the part you need]`);
+    expect(r.content).toContain(`Text on the page:\n${'z'.repeat(4000)}\n[the text is cut at 4000 of its 5000 characters; a script can return the part you need]`);
     expect(logText(many.slice(0, 60))).toMatch(/\[log\] step 39\n\[… 20 more lines, none of them warnings or errors\]$/);
+    // A model with a small context gets less of each
+    const small = await run(loud, 'preview_page', { path: 'index.html', script: 'return x' }, 0.1);
+    expect(small.content).toContain(`Text on the page:\n${'z'.repeat(500)}\n[the text is cut at 500 of its 5000 characters; a script can return the part you need]`);
+    expect(small.content).toContain('[log] step 3\n[… 77 more lines; the warnings and errors among them:]\n[exception] TypeError: late');
   });
   it('says which limit ended a tried page: the script\u2019s time, or the page not answering, and from when', async () => {
     const { deps } = memDeps();

@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (10) | 2478 |
+| Tool definitions (10) | 2477 |
 | System prompt | 106 |
 | Messages (text) | 191 |
-| Total | 2775 |
+| Total | 2774 |
 
 ## System prompt
 
@@ -143,10 +143,10 @@ Run a bash command line on the files you reach: the working folder (where it sta
 }
 ```
 
-### read_file (255 tokens)
+### read_file (254 tokens)
 
 ```
-Read a file. A text file comes with line numbers, up to 2000 lines or 20000 characters a call. An image is shown to you: read one only when you need to look at it, since it costs many tokens. A PDF is given as a document where it can be, else as images of its pages, else as its text.
+Read a file. A text file comes with line numbers, up to 400 lines or 4000 characters a call. An image is shown to you: read one only when you need to look at it, since it costs many tokens. A PDF is given as a document where it can be, else as images of its pages, else as its text.
 ```
 
 ```json
@@ -163,7 +163,7 @@ Read a file. A text file comes with line numbers, up to 2000 lines or 20000 char
     },
     "limit": {
       "type": "number",
-      "description": "Optional. How many lines; default 2000."
+      "description": "Optional. How many lines; default 400."
     },
     "previous": {
       "type": "boolean",

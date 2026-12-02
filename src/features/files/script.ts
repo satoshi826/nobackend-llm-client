@@ -14,12 +14,13 @@ import { formatBytes, formatNumber, TranslatedError } from '../../lib/i18n';
 import { outsideNames, type FolderEntry, type OutsideFiles, type SkillFolders } from './tools';
 import { t } from './messages';
 import { noScript } from './tools/variant';
+import { scaled } from '../../lib/tools/caps';
 
 export const RUN_JAVASCRIPT = 'run_javascript';
 
 /** Where a run starts in a conversation with no working folder yet: an empty folder, which is not kept */
 const NO_FOLDER_CWD = '/tmp';
-/** Characters of stdout (its start) and of stderr (its end, where errors are) given back to the model */
+/** Characters of stdout (its start) and of stderr (its end, where errors are) given back to the model, for a large context (lib/tools/caps.ts) */
 const STDOUT_CHARS = 8000;
 const STDERR_CHARS = 4000;
 /** Files written by one run offered for saving at most */
@@ -79,12 +80,16 @@ export interface ScriptDeps {
   ask(toolCallId: string, files: ScriptOutputFile[], printed: ScriptPrinted, signal: AbortSignal): Promise<string[] | null>;
   /** Save files in the working folder, a text or bytes of a type: each one's path and whether it replaced a file, or why it was not saved */
   save(files: ({ path: string; text: string } | { path: string; data: Blob; mime: string })[]): Promise<({ path: string; replaced: boolean } | { path: string; error: string })[]>;
+  /** The share of the full output caps the model's results get (lib/tools/caps.ts) */
+  scale: number;
 }
 
-/** Text cut to `max` characters, keeping its start (or end), with a note on how much there was */
+/** Text cut to `max` characters, keeping its start (or end), with a note on how much there was and how to see the rest */
 function clip(text: string, total: number, max: number, what: string, keepEnd = false): string {
   if (total <= max && text.length <= max) return text;
-  return keepEnd ? `[the first ${total - max} characters of ${what} are left out]\n${text.slice(-max)}` : `${text.slice(0, max)}\n[${what} is cut at ${max} of its ${total} characters]`;
+  return keepEnd
+    ? `[the first ${total - max} characters of ${what} are left out]\n${text.slice(-max)}`
+    : `${text.slice(0, max)}\n[${what} is cut at ${max} of its ${total} characters; print only the part you need, or a summary]`;
 }
 
 /** A file's bytes as text, when they are UTF-8 with no NUL (as a working-folder file can hold), else null */
@@ -205,7 +210,11 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
       const run = { args: i.args, cwd, files, readOnly: [...READ_ONLY_TOPS], libraries: await deps.libraries(sources), libraryNames: deps.libraryNames };
       const r = await deps.run('code' in i ? { code: i.code, ...run } : { main: main!, ...run }, { dom: i.dom, signal: ctx.signal });
       const what = main ?? 'The code';
-      const printed: ScriptPrinted = { code: r.code, stdout: clip(r.stdout, r.stdoutChars, STDOUT_CHARS, 'stdout'), stderr: clip(r.stderr, r.stderrChars, STDERR_CHARS, 'stderr', true) };
+      const printed: ScriptPrinted = {
+        code: r.code,
+        stdout: clip(r.stdout, r.stdoutChars, scaled(STDOUT_CHARS, deps.scale, 800), 'stdout'),
+        stderr: clip(r.stderr, r.stderrChars, scaled(STDERR_CHARS, deps.scale, 400), 'stderr', true)
+      };
       const output = [`stdout:\n${printed.stdout || '(nothing)'}`, ...(printed.stderr ? [`stderr:\n${printed.stderr}`] : [])];
       const past = notGiven.length ? [`Not given to it, past the ${formatNumber(MAX_MOUNT_FILES)} files or ${formatBytes(MAX_MOUNT_BYTES)} a run gets: ${notGiven.join(', ')}.`] : [];
       // Stopped, or the sandbox failed: what it printed until then; what it wrote may be half done, so it is dropped

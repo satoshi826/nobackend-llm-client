@@ -6,10 +6,10 @@ import { t } from '../messages';
 import { inWords, obj, str, type ToolContext } from './context';
 import { checkGlob, emptyStore, globbed, globSource, noFileMatches, outsideFiles } from './glob';
 import { FILE_TOOLS_DEFAULT, SEARCH_FILES } from './names';
+import { scaled } from '../../../lib/tools/caps';
 
-/** Lines found at most */
+/** Lines found at most, and characters of one line shown, for a large context (lib/tools/caps.ts) */
 export const MAX_MATCHES = 100;
-/** Characters of one line shown */
 const LINE_CHARS = 2000;
 
 export const searchTool = (c: ToolContext): Tool<{ pattern: string; glob: string | null; ignore_case: boolean }> => ({
@@ -61,9 +61,10 @@ export const searchTool = (c: ToolContext): Tool<{ pattern: string; glob: string
     if (!Object.keys(texts).length) return { content: all.length ? noFileMatches(all.filter((e) => isTextMime(e.mime)), glob) : emptyStore(store) };
     const found = await deps.search(i.pattern, i.ignore_case, texts);
     if (!found.length) return { content: `No line matches ${JSON.stringify(i.pattern)}.` };
-    const top = found.slice(0, MAX_MATCHES);
-    const lines = top.map((m) => `${m.path}:${m.line}: ${m.text.slice(0, LINE_CHARS)}`);
-    const more = found.length > MAX_MATCHES ? `\n[more matches; narrow the pattern or the glob]` : '';
+    const max = scaled(MAX_MATCHES, c.scale, 10);
+    const top = found.slice(0, max);
+    const lines = top.map((m) => `${m.path}:${m.line}: ${m.text.slice(0, scaled(LINE_CHARS, c.scale, 200))}`);
+    const more = found.length > max ? `\n[more matches; narrow the pattern or the glob]` : '';
     // Lines of files the user brought in or fetched from the web are marked as data, as read_file marks them
     const outside: string[] = [];
     if (store !== 'skills')

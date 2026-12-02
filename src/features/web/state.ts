@@ -18,6 +18,7 @@ import { chatOptionsOf, toolOn } from '../../state/chat-options';
 import { t } from './messages';
 import { extractText } from '../files';
 import { makeFetchUrlTool, webSearchTool } from './tools';
+import { resultScale } from '../../lib/tools/caps';
 
 /**
  * enabled: web search on (the default; off only in settings).
@@ -108,7 +109,7 @@ registerToolProvider({
   tools: ({ conv, model, history }) => [
     ...(searchRouteFor(conv.providerId, conv.modelId) === 'tools' ? [webSearchTool] : []),
     // Only for models that call tools: for the others web offers no tool, and keeps its own search when fetch_url is off
-    ...(model?.capabilities.tools ? [makeFetchUrlTool(pageReader(conv, history))] : [])
+    ...(model?.capabilities.tools ? [makeFetchUrlTool(pageReader(conv, history), resultScale(model.contextLength))] : [])
   ],
   // The provider's own search is not a tool sent to the model; the chat can still turn it off, as web_search
   switches: ({ conv }) => (searchRouteFor(conv.providerId, conv.modelId) === 'native' ? [{ name: webSearchTool.name, label: webSearchTool.label }] : []),

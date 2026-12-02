@@ -589,7 +589,7 @@ Search text files (not PDFs or other files) for a regular expression (JavaScript
 ### read_file (255 tokens)
 
 ```
-Read a file. A text file comes with line numbers, up to 2000 lines or 20000 characters a call. An image is shown to you: read one only when you need to look at it, since it costs many tokens. A PDF is given as a document where it can be, else as images of its pages, else as its text.
+Read a file. A text file comes with line numbers, up to 500 lines or 5000 characters a call. An image is shown to you: read one only when you need to look at it, since it costs many tokens. A PDF is given as a document where it can be, else as images of its pages, else as its text.
 ```
 
 ```json
@@ -606,7 +606,7 @@ Read a file. A text file comes with line numbers, up to 2000 lines or 20000 char
     },
     "limit": {
       "type": "number",
-      "description": "Optional. How many lines; default 2000."
+      "description": "Optional. How many lines; default 500."
     },
     "previous": {
       "type": "boolean",

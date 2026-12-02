@@ -70,6 +70,7 @@ const deps = (answer: string[] | null, over: Partial<ScriptDeps> = {}): ScriptDe
   run: (job) => nodeScript(job, host),
   ask: async (id, files) => (asked.push({ id, files }), answer),
   save: async (files) => (saved.push(files), files.map((f) => ({ path: f.path, replaced: f.path === 'notes.md' }))),
+  scale: 1,
   ...over
 });
 const run = async (d: ScriptDeps, raw: unknown) => {
@@ -196,9 +197,13 @@ describe('run_javascript', () => {
   it('cuts long output for the model: the start of stdout, the end of stderr', async () => {
     const long = { code: 0, stdout: 'o'.repeat(9000), stderr: 'e'.repeat(4500) + 'END', stdoutChars: 2_000_000, stderrChars: 4503, written: {} };
     const r = await run(deps(null, { run: async () => long }), { path: HELLO });
-    expect(r.content).toContain(`${'o'.repeat(8000)}\n[stdout is cut at 8000 of its 2000000 characters]`);
+    expect(r.content).toContain(`${'o'.repeat(8000)}\n[stdout is cut at 8000 of its 2000000 characters; print only the part you need, or a summary]`);
     expect(r.content).toContain('[the first 503 characters of stderr are left out]\n');
     expect(r.content).toMatch(/eEND\nIt wrote no files in \/user\/todo\.$/);
+    // A model with a small context gets less of each
+    const small = await run(deps(null, { run: async () => long, scale: 0.1 }), { path: HELLO });
+    expect(small.content).toContain(`stdout:\n${'o'.repeat(800)}\n[stdout is cut at 800 of its 2000000 characters;`);
+    expect(small.content).toContain('[the first 4103 characters of stderr are left out]\n');
   });
 
   it('refuses what is not a JavaScript file (.js, .cjs, .mjs), or both code and path, before running anything', async () => {

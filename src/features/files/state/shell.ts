@@ -25,9 +25,12 @@ import type { FileUses, OutsideFiles, PlannedChange, ShellCall, SkillFolders } f
 import { attachmentsView } from './attachments';
 import { skillNodeId, skillStore } from './skill-store';
 import { notText } from '../tools/variant';
+import { scaled } from '../../../lib/tools/caps';
 
-/** What the shell keeps of a line's output for the model: the start of stdout, the end of stderr (bytes) */
-const LIMITS = { stdout: 8000, stderr: 2000, buffer: 50 * 1024 * 1024 };
+/** What the shell keeps of a line's output for the model, for a large context (lib/tools/caps.ts): the start of stdout, the end of stderr (bytes) */
+const STDOUT = 8000;
+const STDERR = 2000;
+const BUFFER = 50 * 1024 * 1024;
 
 export interface ShellDeps {
   convId: string;
@@ -42,6 +45,8 @@ export interface ShellDeps {
   checkRead(f: FileEntry): void;
   /** These files were deleted: the answers that showed them keep an empty slot */
   deleted(files: FileEntry[]): Promise<void>;
+  /** The share of the full output caps the model's results get (lib/tools/caps.ts) */
+  scale: number;
 }
 
 const dec = new TextDecoder();
@@ -60,6 +65,7 @@ const bytesOf = async (c: string | Blob | null | undefined): Promise<Uint8Array>
 };
 
 export function shellOf(d: ShellDeps) {
+  const limits = { stdout: scaled(STDOUT, d.scale, 800), stderr: scaled(STDERR, d.scale, 400), buffer: BUFFER };
   const conv = (): Conversation | undefined => conversations.value.find((c) => c.id === d.convId);
   return async function shell(line: string, missing: Record<string, string>, signal?: AbortSignal): Promise<ShellCall> {
     await ensureCatalog();
@@ -84,7 +90,7 @@ export function shellOf(d: ShellDeps) {
     const content = async (id: string): Promise<string | Blob | undefined> => (inSkills(id) ? store.read(id, 'current', '') : ((await fdb.readBytes(id)) ?? undefined));
     const served = new Map<string, Uint8Array>();
     const r = await runShell(
-      { line, cwd: st.cwd, env: { HOME: st.cwd, USER: 'user', PATH: '/bin' }, tty: true, tree: st.entries, scratch: st.scratch, missing, limits: LIMITS },
+      { line, cwd: st.cwd, env: { HOME: st.cwd, USER: 'user', PATH: '/bin' }, tty: true, tree: st.entries, scratch: st.scratch, missing, limits },
       {
         async read(e: ShellEntry) {
           const data = await bytesOf(await content(e.id));

@@ -39,6 +39,7 @@ import { formatNumber, TranslatedError } from '../../../lib/i18n';
 import { showToast } from '../../../state/ui';
 import { parseInSandbox, syntaxProblem } from '../syntax';
 import { noFile, noSkillFile, notText } from '../tools/variant';
+import { resultScale } from '../../../lib/tools/caps';
 
 /** Let chat models work on the files of their working folder (the file tools) */
 export const fileSettings = defineFeatureSettings('files', { fileTools: true }, { legacy: (old) => pickLegacy(old, { fileTools: true }) });
@@ -280,6 +281,7 @@ function toolsNow(ctx: ToolProviderContext): string[] {
  */
 function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRecord[]) {
   const { conv, history } = ctx;
+  const scale = resultScale(ctx.model?.contextLength);
   const dir = () => workDirOf(conv.id);
   const attachments = () => attachmentsOf(conv.id, messages);
   /**
@@ -364,11 +366,12 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         usesOf: (f) => fileUses(conv.id, f),
         read: modelRead,
         checkRead: checkReadByModel,
-        deleted: deletedFiles
+        deleted: deletedFiles,
+        scale
       }),
       toolNames: () => toolsNow(ctx)
     },
-    { skillLoaded, sees, ...(PAGE_API ? { pageApi: { web: PAGE_WEB } } : {}) }
+    { skillLoaded, sees, scale, ...(PAGE_API ? { pageApi: { web: PAGE_WEB } } : {}) }
   );
 }
 
@@ -376,7 +379,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
  * run_javascript for a reply, for the sandbox feature to offer: it runs in the working folder as it is when it runs,
  * with the skills and the conversation's other files (this answer's too)
  */
-export function javascriptTool({ conv, history, messageId }: ToolProviderContext): Tool {
+export function javascriptTool({ conv, history, messageId, model }: ToolProviderContext): Tool {
   const dir = () => workDirOf(conv.id);
   return makeRunJavaScriptTool({
     workDir: dir,
@@ -395,7 +398,8 @@ export function javascriptTool({ conv, history, messageId }: ToolProviderContext
     libraryNames: libraryNames(),
     run: (job, o) => runScript(job, o),
     ask: askToSave,
-    save: (files) => saveInWorkDir(conv, files)
+    save: (files) => saveInWorkDir(conv, files),
+    scale: resultScale(model?.contextLength)
   });
 }
 

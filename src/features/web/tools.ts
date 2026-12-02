@@ -8,6 +8,7 @@ import type { Tool, ToolContext, ToolResult, ToolSource } from '../../lib/tools/
 import { fetchableUrl } from '../../lib/fetcher/protocol';
 import { t } from './messages';
 import { TranslatedError } from '../../lib/i18n';
+import { scaled } from '../../lib/tools/caps';
 
 // What the model reads is English whatever the UI language (tool descriptions, notes, result headers): models follow
 // English descriptions most reliably, and the request stays the same when the language changes (prompt cache).
@@ -95,8 +96,15 @@ export interface FetchInput {
 /** Reads one page for a request (the web feature's state: fetch page, page text, a separate reader model) */
 export type PageReader = (url: string, prompt: string, signal: AbortSignal) => Promise<ToolResult>;
 
-/** fetch_url, reading through the given reader (made per conversation, which picks the reader model and bills it) */
-export function makeFetchUrlTool(read: PageReader): Tool<FetchInput> {
+/** Characters of a reader's answer given back, for a large context (lib/tools/caps.ts) */
+const ANSWER_CHARS = 20_000;
+
+/**
+ * fetch_url, reading through the given reader (made per conversation, which picks the reader model and bills it).
+ * scale: the share of the full caps the model's results get
+ */
+export function makeFetchUrlTool(read: PageReader, scale = 1): Tool<FetchInput> {
+  const max = scaled(ANSWER_CHARS, scale, 2000);
   return {
     name: 'fetch_url',
     get label() {
@@ -123,6 +131,10 @@ export function makeFetchUrlTool(read: PageReader): Tool<FetchInput> {
       if (!prompt) throw new TranslatedError(() => t('fetch.noPrompt'));
       return { url: url.href, prompt };
     },
-    execute: (input, ctx) => read(input.url, input.prompt, ctx.signal)
+    async execute(input, ctx) {
+      const r = await read(input.url, input.prompt, ctx.signal);
+      if (r.content.length <= max) return r;
+      return { ...r, content: `${r.content.slice(0, max)}\n[the answer is cut at ${max} of its ${r.content.length} characters; ask for less, with a narrower prompt]` };
+    }
   };
 }

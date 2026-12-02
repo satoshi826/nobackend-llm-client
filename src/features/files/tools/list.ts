@@ -5,8 +5,9 @@ import { t } from '../messages';
 import { obj, str, type ToolContext } from './context';
 import { checkGlob, emptyStore, globbed, globSource, noFileMatches, outsideFiles } from './glob';
 import { FILE_TOOLS_DEFAULT, LIST_FILES } from './names';
+import { scaled } from '../../../lib/tools/caps';
 
-/** Paths listed at most */
+/** Paths listed at most, for a large context (lib/tools/caps.ts) */
 const MAX_LISTED = 500;
 
 /**
@@ -54,8 +55,9 @@ export const listTool = (c: ToolContext): Tool<{ pattern: string }> => ({
     const found = all.filter((e) => re.test(e.path)).sort((a, b) => a.path.localeCompare(b.path));
     if (!found.length) return { content: noFileMatches(all, glob) };
     // Each file marked where it differs from its place (lib/file-access.ts)
-    const lines = found.slice(0, MAX_LISTED).map((e) => `${e.path} (${[e.mime, `${e.bytes} bytes`, accessNote(e.relation)].filter(Boolean).join(', ')})`);
-    const more = found.length > MAX_LISTED ? `\n[${found.length - MAX_LISTED} more; narrow the pattern]` : '';
+    const max = scaled(MAX_LISTED, c.scale, 50);
+    const lines = found.slice(0, max).map((e) => `${e.path} (${[e.mime, `${e.bytes} bytes`, accessNote(e.relation)].filter(Boolean).join(', ')})`);
+    const more = found.length > max ? `\n[${found.length - max} more; narrow the pattern]` : '';
     return { content: lines.join('\n') + more };
   }
 });

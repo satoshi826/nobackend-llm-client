@@ -40,10 +40,10 @@ export { inShell, listStep, moveStep, setFileToolsVariant, type FileToolsVariant
  * something to write; delete_file something to delete; preview_page a page to open (only the working folder's).
  * skillLoaded: a skill is loaded in the conversation, so its folder is something to work on. sees: the conversation's
  * model sees images (preview_page offers a screenshot). pageApi: the build gives shown pages the experimental page
- * API (web: with a relay)
+ * API (web: with a relay). scale: the share of their full caps the model's results get (lib/tools/caps.ts)
  */
-export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi }: { skillLoaded: boolean; sees: boolean; pageApi?: { web: boolean } }): Tool[] {
-  const c = toolContext(deps, skillLoaded);
+export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi, scale }: { skillLoaded: boolean; sees: boolean; pageApi?: { web: boolean }; scale?: number }): Tool[] {
+  const c = toolContext(deps, skillLoaded, scale);
   const reads = c.offers('read');
   const writes = c.offers('write');
   // With the shell, bash lists, searches, moves and deletes (variant.ts)

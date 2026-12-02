@@ -37,9 +37,9 @@ const conv = (id: string, extra: Partial<Conversation> = {}): Conversation =>
   ({ id, title: id, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [], ...extra }) as Conversation;
 
 /** The conversation's bash: its plan (does it ask?) and its result */
-async function bash(c: Conversation, command: string, history: MessageRecord[] = []) {
+async function bash(c: Conversation, command: string, history: MessageRecord[] = [], m = model) {
   const live = conversations.value.find((x) => x.id === c.id) ?? c;
-  const tools = contributedTools({ conv: live, history, model, messageId: '' });
+  const tools = contributedTools({ conv: live, history, model: m, messageId: '' });
   const tool = tools.find((x) => x.name === 'bash');
   if (!tool) throw new Error(`no bash: ${tools.map((x) => x.name).join(', ')}`);
   const input = tool.prepare(checkArguments(tool, { command }));
@@ -79,6 +79,17 @@ describe('bash', () => {
     expect(r.asks).toBe(false);
     expect(await r.run().then((x) => x.content)).toBe('Notes    archive  drafts\n[saved: 2 folders made, 2 changed, 1 moved or renamed. Pages that refer to what moved by its old path need editing]');
     expect(await text('trip/Notes/a.md')).toBe('revenue report\n');
+  });
+
+  it("keeps the model's share of its context of what a line prints, saying how to narrow it", async () => {
+    const c = await working('c', {});
+    const line = 'seq 1 3000';
+    const full = await out(c, line);
+    expect(full.length).toBeGreaterThan(7900);
+    const small = await (await bash(c, line, [], { ...model, contextLength: 8000 })).run();
+    // An eighth of 8,000 tokens: a fifth of the full 8,000 bytes (the last line break is not given back)
+    expect(small.content.split('\n[output cut')[0].length).toBe(1599);
+    expect(small.content).toMatch(/\[output cut: the start of stdout and the end of stderr are kept; narrow it, e\.g\. with grep, head or sed -n\]$/);
   });
 
   it('asks before a delete, showing every change on the card, and then makes them all', async () => {

@@ -42,8 +42,11 @@ export const textFound = (f: Found) => (f.store === 'work' ? f.file.kind === 'te
 
 export type ToolContext = ReturnType<typeof toolContext>;
 
-/** What the file tools of one conversation share. skillLoaded: a skill is loaded in it, so its folder is something to work on */
-export function toolContext(deps: FileToolDeps, skillLoaded: boolean) {
+/**
+ * What the file tools of one conversation share. skillLoaded: a skill is loaded in it, so its folder is something to
+ * work on. scale: the share of their full caps its model's results get (lib/tools/caps.ts)
+ */
+export function toolContext(deps: FileToolDeps, skillLoaded: boolean, scale = 1) {
   const hasFolder = !!deps.workDir();
   const outside = deps.attachments().files;
   const hasOutside = outside.length > 0;
@@ -165,6 +168,7 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean) {
 
   return {
     deps,
+    scale,
     /** The model's paths now, as the tools resolve them */
     ctx,
     hasFolder,

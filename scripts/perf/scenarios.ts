@@ -34,6 +34,9 @@ const MOVE_FILES = 5000;
 /** Files of the larger scenarios (opening, unlocking, moving half of them) */
 const LARGE_FILES = 10_000;
 const PASSPHRASE = 'perf-passphrase';
+/** Files of the working folder the shell scenario runs its lines on, in two folders */
+const SHELL_FILES = 1000;
+type ShellAnswer = { code: number; stderr: string; error?: string; read: number; changes: number; answerBytes: number };
 const modelRows = () => `document.querySelectorAll('[role="dialog"] li').length`;
 
 export const SCENARIOS: Scenario[] = [
@@ -168,6 +171,7 @@ export const SCENARIOS: Scenario[] = [
   unlockScenario('unlockLarge', LARGE_FILES),
   searchScenario('search', true),
   searchScenario('searchPlain', false),
+  shellScenario(),
   {
     name: 'models',
     label: `Model picker (${MODELS} models)`,
@@ -449,6 +453,35 @@ function unlockScenario(name: string, files: number): Scenario {
       // Until the conversation that was open shows again
       out.unlock = await probe.action(() => unlock.getByRole('button', { name: 'Unlock' }).click(), shown('perf-long-39'));
       out.files = await probe.action(() => probe.page.evaluate(() => (location.hash = '#/files?type=text')), `${entries()} >= 60`);
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  };
+}
+
+/** Command lines of the shell in the sandbox, on a working folder of SHELL_FILES files given from memory (src/perf/index.ts shell) */
+function shellScenario(): Scenario {
+  return {
+    name: 'shell',
+    label: `The shell in the sandbox: its first line, a line, grep -r over ${SHELL_FILES} files, mv of ${SHELL_FILES / 2} files`,
+    async run(probe, base, cpu) {
+      await probe.page.goto(`${base}/`);
+      await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
+      await probe.throttle(cpu);
+      let answer: ShellAnswer | undefined;
+      /** Run a line, checking that it did what is measured */
+      const run = (line: string, expect: (a: ShellAnswer) => boolean) => async () => {
+        answer = await probe.page.evaluate((o) => (window as unknown as { __perf: { shell(o: object): Promise<ShellAnswer> } }).__perf.shell(o), { line, files: SHELL_FILES, folders: 2 });
+        if (!expect(answer)) throw new Error(`${line}: ${JSON.stringify(answer)}`);
+      };
+      const out: Record<string, Metrics> = {};
+      // The first loads the shell's script and the sandbox; every line starts a worker of its own
+      out.first = await probe.action(run('true', (a) => a.code === 0), 'true');
+      out.again = await probe.action(run('true', (a) => a.code === 0), 'true');
+      // Every file read over the port, one at a time
+      out.grep = await probe.action(run('grep -rl "file 999:" .', (a) => a.code === 0 && a.read === SHELL_FILES), 'true');
+      out.mv = await probe.action(run('mkdir moved && mv folder-0/* moved/', (a) => a.code === 0 && a.changes === SHELL_FILES / 2 + 1), 'true');
+      out.mv = { ...out.mv, answerKB: Math.round(answer!.answerBytes / 1024) };
       out.heap = { heap: await probe.heap() };
       return out;
     }

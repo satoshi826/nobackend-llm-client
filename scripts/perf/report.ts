@@ -9,8 +9,9 @@ const P_LIMIT = 0.01;
 const MIN_CHANGE = 0.03;
 // first: until the first part of the step's result showed (Probe.action)
 const TIMES = ['time', 'first', 'tbt', 'script', 'layout', 'style'];
-// images: images still shown in the page at the end of a scenario (scenarios.ts, images)
-const COUNTS = ['renders', 'mounts', 'unmounts', 'commits', 'images'];
+// images: images still shown in the page at the end of a scenario (scenarios.ts, images); answerKB: what the sandbox's
+// shell gave back for a line (scenarios.ts, shell)
+const COUNTS = ['renders', 'mounts', 'unmounts', 'commits', 'images', 'answerKB'];
 
 const sorted = (xs: number[]) => [...xs].sort((a, b) => a - b);
 function quantile(xs: number[], q: number) {

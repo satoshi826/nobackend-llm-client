@@ -50,4 +50,5 @@ Open the dev server with `?perf` (with `VITE_CUSTOM_PROVIDERS` set as in `run.ts
 await __perf.seed({ conversations: 30, longMessages: 120, files: 300, folders: 6 }) // then reload
 __perf.start(); /* do something */ __perf.stop() // prints what rendered, by component
 await __perf.stream({ tokens: 600 }) // in a conversation that ends with an answer
+await __perf.shell({ line: 'grep -rl "file 9:" .', files: 1000, folders: 2 }) // a line of the shell in the sandbox, on files in memory
 ```

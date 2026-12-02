@@ -13,6 +13,7 @@ import type { ModelInfo, Part } from '../lib/providers/types';
 import type { PerfCounts } from './counter';
 import { generateDataKey } from '../lib/crypto/data';
 import { currentDataKey, seal, setDataKey } from '../lib/db/sealed';
+import { runShell, type ShellEntry } from '../lib/sandbox/shell';
 
 /** What to generate. The long conversation is the one scenarios open (its id is LONG_CONVERSATION) */
 export interface SeedSpec {
@@ -290,6 +291,28 @@ async function moveFolder(from: string, to: string) {
   if (!(await withTakenPaths(() => moveStoredFolder(from, to)))) throw new Error(`Could not move ${from} to ${to}`);
 }
 
+/**
+ * A command line of the shell run in the sandbox (as a model's would be), on a working folder /user/work of `files`
+ * files spread over `folders` folders (folder-0, …), given from memory: what it printed, how many files it read, what
+ * it changed and how large that answer was (the changes as JSON, with their contents' bytes)
+ */
+async function shell(o: { line: string; files: number; folders: number }) {
+  const enc = new TextEncoder();
+  const dir = (path: string): ShellEntry => ({ id: path, path, kind: 'dir', size: 0, mtime: 0, mode: 0o755, owner: 'work' });
+  const tree = ['/', '/user', '/user/work', '/tmp', ...Array.from({ length: o.folders }, (_, f) => `/user/work/folder-${f}`)].map(dir);
+  const texts = new Map<string, string>();
+  for (let i = 0; i < o.files; i++) {
+    const path = `/user/work/folder-${i % o.folders}/notes-${i}.md`;
+    texts.set(path, fileText(i));
+    tree.push({ id: path, path, kind: 'file', size: enc.encode(fileText(i)).length, mtime: 0, mode: 0o644, owner: 'work' });
+  }
+  const job = { line: o.line, cwd: '/user/work', env: { HOME: '/user/work', USER: 'user', PATH: '/bin' }, tree, scratch: ['/tmp'], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 50 * 1024 * 1024 } };
+  const r = await runShell(job, { read: async (e) => enc.encode(texts.get(e.id) ?? '') });
+  const data = r.changes.reduce((n, c) => n + ('data' in c ? c.data.length : 0), 0);
+  const json = JSON.stringify(r.changes.map((c) => ('data' in c ? { ...c, data: null } : c))).length;
+  return { code: r.code, stdout: r.stdout.slice(0, 2000), stderr: r.stderr.slice(0, 2000), error: r.error, read: r.read.length, changes: r.changes.length, answerBytes: json + data };
+}
+
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
 /** An answer that is one long code block, as when a model writes a whole file */
@@ -355,5 +378,5 @@ function stop() {
 }
 
 export function exposePerfTools() {
-  (window as unknown as { __perf: unknown }).__perf = { seed, stream, touch, addFiles, moveFolder, encrypt, search, openModels, settingsTab, start, stop, LONG_CONVERSATION, PERF_PROVIDER };
+  (window as unknown as { __perf: unknown }).__perf = { seed, stream, touch, addFiles, moveFolder, encrypt, search, shell, openModels, settingsTab, start, stop, LONG_CONVERSATION, PERF_PROVIDER };
 }

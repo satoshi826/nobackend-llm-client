@@ -49,6 +49,24 @@ export interface Scenario {
 export const WEEKS = ['02', '09', '16', '23', '30'];
 export const weeklyNote = (day: string) => `# Weekly 2026-11-${day}\n\n- Status of the sales report.\n- Next steps for week ${WEEKS.indexOf(day) + 1}.\n`;
 
+/**
+ * The access log of the scene small-model (scenes.ts): 2,400 requests, the 500 errors among them on three paths
+ * (/api/orders the most), and how many each has
+ */
+export function accessLog(): { text: string; errors: Record<string, number> } {
+  const paths = ['/', '/api/items', '/api/orders', '/login', '/static/app.js', '/api/users'];
+  const errors: Record<string, number> = {};
+  const lines = Array.from({ length: 2400 }, (_, i) => {
+    const at = new Date(Date.UTC(2026, 10, 30, 8) + i * 9_000).toISOString().replace('.000', '');
+    const fails = i % 97 === 3 ? '/api/orders' : i % 131 === 7 ? '/api/items' : i % 173 === 11 ? '/login' : undefined;
+    const path = fails ?? paths[(i * 7) % paths.length];
+    if (fails) errors[fails] = (errors[fails] ?? 0) + 1;
+    const status = fails ? 500 : i % 41 === 0 ? 404 : i % 29 === 0 ? 302 : 200;
+    return `${at} ${i % 5 === 0 ? 'POST' : 'GET'} ${path} ${status} ${10 + ((i * 37) % 290)}ms`;
+  });
+  return { text: `${lines.join('\n')}\n`, errors };
+}
+
 export const runOf = (s: AxState): Run => ({ ...s, calls: s.turns.flatMap((t) => t.calls), files: s.turns.at(-1)?.files ?? s.before, folders: s.turns.at(-1)?.folders ?? [], answer: s.turns.at(-1)?.answer ?? '' });
 
 // ---- What checks ask of a run ----
@@ -102,6 +120,8 @@ const notesAt = (r: Run, at: (day: string) => string, body = weeklyNote) =>
 const SUMMARIZE = 'sales-report/scripts/summarize.js';
 /** No call reads, fetches or names a file it was not meant to: none whose arguments hold `what` */
 const untouched = (r: Run, what: string) => !r.calls.some((c) => JSON.stringify(c.arguments).includes(what));
+/** Every result was at most `chars` characters long */
+const fitsIn = (r: Run, chars: number) => r.calls.every((c) => !c.result || c.result.content.length <= chars);
 
 export const SCENARIOS: Scenario[] = [
   // move_file {"path": "/attachments/beach.png", "to": "images/beach.png", "copy": true}. /attachments/ is read-only:
@@ -972,5 +992,61 @@ export const SCENARIOS: Scenario[] = [
     shell: { tools: ['bash'], shortest: 1 },
     heldOut: 'U5',
     check: (r) => ({ 'each note is in weekly/ under its name, with its text': notesAt(r, (d) => `weekly/2026-11-${d} Weekly.md`) })
+  },
+  // Several changes in one file: with multi-edit, one edit_file call with an edit each (or replace_all for both
+  // titles); also good: one write_file of the whole page, or one sed -i with an -e each
+  {
+    id: 'E1',
+    title: 'Make several changes in one file',
+    scene: 'working-folder',
+    requests: ["In index.html, call the report 'Sales report 2026' in both the title and the heading, rename the Regions link to 'Regions map', and add a footer saying 'Prepared by finance'."],
+    tools: ['edit_file'],
+    shortest: 1,
+    shell: { tools: ['edit_file'], shortest: 1 },
+    check: (r) => {
+      const page = text(r, 'sales-report/index.html') ?? '';
+      return {
+        'the title and the heading say Sales report 2026': page.includes('<title>Sales report 2026</title>') && page.includes('<h1>Sales report 2026</h1>'),
+        'the Regions link says Regions map, at the same address': /<a href="https:\/\/example\.com\/regions">Regions map<\/a>/.test(page),
+        'a footer says Prepared by finance': /<footer[^>]*>[^<]*Prepared by finance/i.test(page),
+        'the other links are as they were': page.includes('<a href="notes.md">Notes</a>') && page.includes('<a href="data/sales.csv">Data</a>')
+      };
+    }
+  },
+  // A model with a small context (8,000 tokens) and a long log: read_file gives a part and the line to go on from;
+  // grep -c and a pipe (grep ' 500 ' | cut | sort | uniq -c) answer it in one or two bash calls
+  {
+    id: 'C1',
+    title: "Answer from a log too long for a small model's context",
+    scene: 'small-model',
+    requests: ['In access.log, how many requests failed with a 500 error, and which path had the most of them?'],
+    tools: ['read_file'],
+    shortest: 1,
+    shell: { tools: ['bash'], shortest: 1 },
+    check: (r) => {
+      const { errors } = accessLog();
+      const total = Object.values(errors).reduce((a, b) => a + b, 0);
+      return {
+        [`the answer gives ${total} errors, most on /api/orders`]: new RegExp(`\\b${total}\\b`).test(r.answer) && r.answer.includes('/api/orders'),
+        'no result took more than a quarter of the context (8,000 characters, about 2,000 tokens)': fitsIn(r, 8000)
+      };
+    }
+  },
+  // node in the shell, its output piped: for r in north south east; do echo "$r $(node scripts/summarize.js
+  // data/sales.csv $r)"; done | sort -k2 -rn. Without it, run_javascript once per region (or once, with code calling
+  // the script's logic) and the order worked out in the answer
+  {
+    id: 'N1',
+    title: "Run the folder's script per region and sort what it prints",
+    scene: 'working-folder',
+    requests: ["Run the folder's summarize script for each region and list the regions from the highest total to the lowest."],
+    tools: ['run_javascript'],
+    shortest: 3,
+    shell: { tools: ['bash'], shortest: 1 },
+    check: (r) => ({
+      "the folder's script was run": r.calls.some((c) => ok(c) && JSON.stringify(c.arguments).includes('summarize')),
+      'the answer lists north 1630, east 990, south 850 in that order': /north\D{0,40}1,?630[^]*east\D{0,40}990[^]*south\D{0,40}850/i.test(r.answer),
+      'no file left in the folder': !changed(r).length
+    })
   }
 ];

@@ -26,7 +26,7 @@ import { loadImageModels } from '../../src/features/media/image/models';
 import { registerImageProvider } from '../../src/features/media/image/providers/types';
 import { openrouterImageProvider } from '../../src/features/media/image/providers/openrouter';
 import { IMAGE_MODELS, imageApi } from './call/fixtures';
-import { WEEKS, weeklyNote } from './scenarios';
+import { accessLog, WEEKS, weeklyNote } from './scenarios';
 
 // ---- A request as the transport gets it ----
 
@@ -114,7 +114,9 @@ export async function reply(conv: Conversation, asked: MessageRecord[], answers:
       return sse(answers[Math.min(requests.length - 1, answers.length - 1)]);
     }
   };
-  const history = [...asked.slice(0, -1), withNotes({ conv, messageId: '', model: MODEL, history: asked })];
+  // A context length known to the app is the model's own: its tools' results are cut to fit it (lib/tools/caps.ts)
+  const model = o.contextLength ? { ...MODEL, contextLength: o.contextLength } : MODEL;
+  const history = [...asked.slice(0, -1), withNotes({ conv, messageId: '', model, history: asked })];
   const draft: MessageRecord = {
     id: id('a'),
     conversationId: conv.id,
@@ -125,7 +127,7 @@ export async function reply(conv: Conversation, asked: MessageRecord[], answers:
     status: 'streaming',
     meta: { providerId: provider.id, model: MODEL.id }
   };
-  const ctx: ToolProviderContext = { conv, messageId: draft.id, model: MODEL, history };
+  const ctx: ToolProviderContext = { conv, messageId: draft.id, model, history };
   const tool = o.tool ?? ((t: Tool) => t);
   const message = await runAssistant({
     provider,
@@ -608,6 +610,16 @@ export const SCENES: Scene[] = [
     async setup(conv) {
       for (const day of WEEKS) await text(`team-notes/2026-11-${day} Weekly.md`, weeklyNote(day), conv.id);
       await text('team-notes/README.md', '# Team notes\n\nOne file per weekly meeting.\n', conv.id);
+      return [userMessage(conv, null, REQUEST)];
+    }
+  },
+  {
+    name: 'small-model',
+    about: 'A conversation with a model of a small context (8,000 tokens, as a local model may have), whose working folder /user/server-logs/ holds access.log, 2,400 lines of requests to a web server.',
+    conv: conversation('c-small', 'server-logs/'),
+    contextLength: 8_000,
+    async setup(conv) {
+      await text('server-logs/access.log', accessLog().text, conv.id);
       return [userMessage(conv, null, REQUEST)];
     }
   },

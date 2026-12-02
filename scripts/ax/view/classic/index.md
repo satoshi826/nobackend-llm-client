@@ -15,4 +15,5 @@ The scenes of [../index.md](../index.md) with list_files, search_files, move_fil
 | [garden-site](garden-site.md) | 2839 | 361 | 3189 | 361 |
 | [long-session](long-session.md) | 2840 | 361 | 6127 | 390 |
 | [weekly-notes](weekly-notes.md) | 2837 | 360 | 3185 | 360 |
+| [small-model](small-model.md) | 2839 | 361 | 3136 | 361 |
 | [all-tools](all-tools.md) | 3078 | 299 | 3400 | 299 |

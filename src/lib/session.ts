@@ -6,7 +6,7 @@
 // with the next step in the shell's commands; then sorted by the store each is made in. Pure: reads and changes nothing.
 import type { ShellChange, ShellEntry } from './sandbox/shell';
 import { accessNote, cellOf, type Relation } from './file-access';
-import { resolveModelMove, resolveModelPath, type PathContext, type Verdict } from './model-path';
+import { resolveModelMove, resolveModelPath, workRelation, type PathContext, type Verdict } from './model-path';
 import { TranslatedError } from './i18n';
 import { t } from './messages';
 import { MOUNTS } from './vfs/mounts';
@@ -28,7 +28,7 @@ export interface Reach {
 /** Where a node of the tree is: which mount, and (for one that is not a top) its relation to the conversation */
 export type Place =
   | { mount: 'top' }
-  | { mount: 'user'; relation?: 'work' }
+  | { mount: 'user'; relation?: 'work' | 'agentsMd' }
   | { mount: 'skills'; skill?: string; inner: string; relation?: 'skill' | 'skillMd' | 'builtin' }
   | { mount: 'attachments'; relation: 'own' | 'attached' };
 
@@ -46,7 +46,7 @@ export interface SessionTree {
 }
 
 /** ls -l's owner column: a file's relation to the conversation in a word */
-const OWNER: Record<Relation, string> = { work: 'work', own: 'chat', attached: 'other', skill: 'skill', skillMd: 'skill', builtin: 'builtin' };
+const OWNER: Record<Relation, string> = { work: 'work', agentsMd: 'work', own: 'chat', attached: 'other', skill: 'skill', skillMd: 'skill', builtin: 'builtin' };
 /** The ids of the tops and of what only leads to the working folder, which no store keeps */
 const TOP = (path: string) => `:${path}`;
 const top = (path: string) => path.replace(/\/$/, '');
@@ -76,7 +76,10 @@ export function sessionTree(r: Reach): SessionTree {
     for (const n of chain.slice(0, -1)) add(dir(n.id, MOUNTS.user + top(user.pathOf(n.id)), 0o555, 'root', n.updatedAt), { mount: 'user' });
     cwd = MOUNTS.user + top(user.pathOf(work));
     add(dir(work, cwd, 0o755, 'work', user.get(work)!.updatedAt), { mount: 'user', relation: 'work' });
-    walk(user, work, (n, path) => add(n.kind === 'dir' ? dir(n.id, MOUNTS.user + top(path), 0o755, 'work', n.updatedAt) : file(n.id, MOUNTS.user + path, 'work', n), { mount: 'user', relation: 'work' }));
+    walk(user, work, (n, path) => {
+      const relation = n.kind === 'dir' ? 'work' : workRelation(path);
+      add(n.kind === 'dir' ? dir(n.id, MOUNTS.user + top(path), 0o755, 'work', n.updatedAt) : file(n.id, MOUNTS.user + path, relation, n), { mount: 'user', relation });
+    });
   }
   add(dir(TOP('/skills'), top(MOUNTS.skills), 0o755, 'root'), { mount: 'top' });
   for (const s of r.skills.tree.children(null)) {
@@ -203,11 +206,15 @@ export function checkChanges(changes: readonly ShellChange[], tree: SessionTree,
           if (m.src.store === 'skill' && m.dest.store === 'skill') out.skills.push({ op: 'move', id: e.id, skill: m.src.skill, from: m.src.inner, to: m.dest.inner });
         }
       } else {
-        // A folder of the working folder, moved within it; or the working folder itself, renamed where it is
+        // A folder of the working folder, moved within it, each file in it as the table takes its own move; or the
+        // working folder itself, renamed where it is
         if (place?.mount !== 'user' || place.relation !== 'work') throw refusedAt(c.from, cx);
         if (c.from === tree.workDir) {
           if (byPath.get(c.from.slice(0, c.from.lastIndexOf('/')))?.id !== c.parent) throw refusedAt(c.path, cx);
-        } else resolveModelPath(`${c.path}/_`, cx, 'write');
+        } else {
+          resolveModelPath(`${c.path}/_`, cx, 'write');
+          for (const e of tree.entries) if (e.kind === 'file' && e.path.startsWith(`${c.from}/`)) ask(resolveModelMove(e.path, c.path + e.path.slice(c.from.length), cx, false).verdict);
+        }
         out.user.push(c);
       }
     }

@@ -18,7 +18,7 @@ import { contributedDynamicTools, contributedTools, registerToolProvider } from 
 import { filesNote, makeFileTools, MAX_MATCHES, NO_FOLDER_NOTE, outsideNames, type Match, type SkillFolders } from '../tools';
 import { makeRunJavaScriptTool } from '../script';
 import { askToSave } from './saving';
-import { attachmentPath, resolveModelPath, skillPath, userPath } from '../../../lib/model-path';
+import { attachmentPath, resolveModelPath, skillPath, userPath, workRelation } from '../../../lib/model-path';
 import { checkAccess, type FileOp } from '../../../lib/file-access';
 import { loadedSkills } from '../../../lib/skills/skill';
 import type { ToolProviderContext } from '../../../state/tool-registry';
@@ -58,6 +58,8 @@ async function saveFetched(r: Fetched, conv: Conversation, to?: { path: string; 
   const base = { id: newId(), mime, origin: { kind: 'web' as const, url: r.url }, conversationId: conv.id };
   const file = await inWorkDir(conv.id, to?.makes ?? '', async (dir, space) => {
     const path = freePath(fitPath(cleanFileName(dir + name, text === undefined ? extOfMime(mime) : 'txt'), userPath), space);
+    // Under the name the address gave too: what changes only as the user sees it is not written here, unseen
+    checkAccess(workRelation(path.slice(dir.length)), 'write', userPath(path), { canAsk: false });
     if (text !== undefined) return fdb.createFile(fdb.newFile({ ...base, path, text, by: 'upload' }), text, !!conv.temporary);
     const now = Date.now();
     return fdb.createBytes({ ...base, path, createdAt: now, updatedAt: now, bytes: data.size, current: { at: now, by: 'upload' } }, data, !!conv.temporary);

@@ -89,7 +89,7 @@ describe('reference images a chat model names for generate_image', () => {
     await expect(at('game/', '/user/other/hero.png')).rejects.toThrow(TranslatedError);
     await expect(at('game/', '../hero.png')).rejects.toThrow(TranslatedError);
     // Its card can't show the change a skill's file would go through: saved in the working folder, then copied there
-    for (const dir of ['game/', '']) await expect(at(dir, '/skills/brand/hero.png')).rejects.toMatchObject({ english: expect.stringContaining('save it in the working folder, then copy it there') });
+    for (const dir of ['game/', '']) await expect(at(dir, '/skills/brand/hero.png')).rejects.toMatchObject({ english: expect.stringContaining('save it at another path in the working folder, then copy it there') });
   });
   it('are offered only for an image model that takes them, and cleaned', () => {
     const run = async () => ({ fileIds: [], sizes: {}, paths: [], inWorkDir: false, model: 'm', blurred: false });

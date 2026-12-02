@@ -1,7 +1,7 @@
 // The globs of list_files and search_files, and the files they look through
 import type { FileEntry } from '../../../lib/db/catalog';
 import { baseName, folderOf, pathKey } from '../../../lib/paths';
-import { attachmentPath, skillPath, type ModelGlob } from '../../../lib/model-path';
+import { attachmentPath, skillPath, workRelation, type ModelGlob } from '../../../lib/model-path';
 import { SKILL_MD } from '../../../lib/skills/files';
 import type { Relation } from '../../../lib/file-access';
 import { TranslatedError } from '../../../lib/i18n';
@@ -65,7 +65,7 @@ export const outsideFiles = ({ deps }: ToolContext): (Listed & { file: FileEntry
 
 /** The files a glob looks through, at the paths the model sees, and the glob over those paths */
 export async function globbed(c: ToolContext, g: ModelGlob): Promise<ModelGlob & { all: Listed[] }> {
-  const all = g.store === 'work' ? (await c.deps.list()).map((e) => ({ ...e, path: c.workPath(e.path), relation: 'work' as const })) : g.store === 'skills' ? skillFiles(c) : outsideFiles(c);
+  const all = g.store === 'work' ? (await c.deps.list()).map((e) => ({ ...e, path: c.workPath(e.path), relation: workRelation(e.path) })) : g.store === 'skills' ? skillFiles(c) : outsideFiles(c);
   return { ...g, all };
 }
 

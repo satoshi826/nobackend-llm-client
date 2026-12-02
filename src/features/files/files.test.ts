@@ -766,6 +766,25 @@ describe('file tools in skills', () => {
     expect(asks('move_file', { path: '/skills/pdf-filler/assets/logo.png', to: 'logo.png', copy: true })).toBe(false);
     expect(asks('move_file', { path: 'a.png', to: 'b.png' })).toBe(false);
   });
+  it('asks before every change that makes or names a file AGENTS.md, in any folder and any case, and not for other files', () => {
+    const { deps } = memDeps();
+    const asks = (name: string, input: Record<string, unknown>) => {
+      const t = tool(deps, name);
+      return t.alwaysAsk?.(t.prepare(input as never) as never) ?? false;
+    };
+    expect(asks('write_file', { path: 'AGENTS.md' })).toBe(true);
+    expect(asks('write_file', { path: '/user/work/sub/agents.md' })).toBe(true);
+    // Saved as AGENTS.md: a name without an extension takes .md
+    expect(asks('write_file', { path: 'AGENTS' })).toBe(true);
+    expect(asks('edit_file', { path: 'AGENTS.md', old_string: 'a', new_string: 'b' })).toBe(true);
+    expect(asks('append_file', { path: 'AGENTS.md' })).toBe(true);
+    expect(asks('move_file', { path: 'notes.md', to: 'AGENTS.md' })).toBe(true);
+    expect(asks('move_file', { path: 'notes.md', to: 'AGENTS.md', copy: true })).toBe(true);
+    expect(asks('move_file', { path: 'AGENTS.md', to: 'old.md' })).toBe(true);
+    expect(asks('delete_file', { path: 'AGENTS.md' })).toBe(true);
+    expect(asks('write_file', { path: 'AGENTS.txt' })).toBe(false);
+    expect(asks('write_file', { path: 'MY_AGENTS.md' })).toBe(false);
+  });
   it('makes a skill by its SKILL.md, refusing one that would not make it before the user is asked', async () => {
     const { deps, skills } = memDeps();
     const write = tool(deps, 'write_file');
@@ -818,7 +837,7 @@ describe('what a model may do to a file, through each tool that does it (lib/fil
   function withPages() {
     const m = memDeps();
     const { files, texts, scope, own, skills } = m;
-    for (const [id, path] of [['w', 'work/w.html'], ['o', 'o.html'], ['a', 'elsewhere/a.html']]) {
+    for (const [id, path] of [['w', 'work/w.html'], ['i', 'work/sub/AGENTS.md'], ['o', 'o.html'], ['a', 'elsewhere/a.html']]) {
       files.set(id, textEntry({ id, path, origin: { kind: 'made' }, text: PAGE, by: 'model' }));
       texts.set(id, PAGE);
       scope.add(id);
@@ -829,6 +848,7 @@ describe('what a model may do to a file, through each tool that does it (lib/fil
   }
   const PATHS: Record<Relation, [string, string]> = {
     work: ['/user/work/w.html', '/user/work/w2.html'],
+    agentsMd: ['/user/work/sub/AGENTS.md', '/user/work/AGENTS.md'],
     own: ['/attachments/o.html', '/attachments/o2.html'],
     attached: ['/attachments/a.html', '/attachments/a2.html'],
     skill: ['/skills/pdf-filler/page.html', '/skills/pdf-filler/page2.html'],
@@ -875,7 +895,9 @@ describe('what a model may do to a file, through each tool that does it (lib/fil
           continue;
         }
         // A move from the working folder into it is a rename
-        if (op === 'moveIn' && rel === 'work') continue;
+        if (op === 'moveIn' && (rel === 'work' || rel === 'agentsMd')) continue;
+        // An AGENTS.md is no page: preview_page refuses it for its type, not by the table
+        if (op === 'page' && rel === 'agentsMd') continue;
         const cell = cellOf(rel, op);
         // A refusal names the file, or where a move would put it (a built-in skill's file, which nothing is written over)
         const refused = [path, other].map((p) => {
@@ -1183,8 +1205,10 @@ describe('fetch_file', () => {
     const { deps } = memDeps();
     expect((await run(deps, 'fetch_file', { url: 'https://example.com/a', path: 'data/prices' })).content).toMatch(/^Saved "\/user\/work\/data\/prices.txt" from/);
     expect((await run(deps, 'fetch_file', { url: 'https://example.com/a', path: '/user/work/b.csv' })).content).toMatch(/^Saved "\/user\/work\/b.csv" from/);
-    expect(await refusal(deps, 'fetch_file', { url: 'https://example.com/a', path: '/skills/pdf-filler/a.txt' })).toMatch(/changes only after the user sees and approves the change, which this tool can't show: save it in the working folder, then copy it there/);
+    expect(await refusal(deps, 'fetch_file', { url: 'https://example.com/a', path: '/skills/pdf-filler/a.txt' })).toMatch(/changes only after the user sees and approves the change, which this tool can't show: save it at another path in the working folder, then copy it there/);
     expect(await refusal(deps, 'fetch_file', { url: 'https://example.com/a', path: '/user/other/a.txt' })).toMatch(/outside this conversation's working folder/);
+    // Its page cannot show the change, which an AGENTS.md takes
+    expect(await refusal(deps, 'fetch_file', { url: 'https://example.com/a', path: 'sub/Agents.md' })).toMatch(/save it at another path in the working folder/);
     const none = memDeps(new Set(), '').deps;
     // The model names the folder it makes: never after the file fetched
     expect(await refusal(none, 'fetch_file', { url: 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js' })).toBe(

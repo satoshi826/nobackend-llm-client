@@ -21,6 +21,7 @@ describe('the table of what a model may do to a file', () => {
       [
         '         read           write          rename         moveIn         delete         page',
         'work     allow          allow          allow          allow          ask            allow',
+        'agentsMd allow          ask            ask            ask            ask            allow',
         'own      allow          ownStays       ownStays       allow          ask            ownStays',
         'attached allow          attached       attached       attached       attachedDelete attached',
         'skill    allow          ask            ask            crossMove      ask            page',
@@ -37,7 +38,9 @@ describe('the table of what a model may do to a file', () => {
     }
     for (const r of ['attached', 'builtin'] as const) for (const op of FILE_OPS) expect(allows(r, op)).toBe(op === 'read');
     // Pages open only in the working folder
-    for (const r of RELATIONS) expect(allows(r, 'page')).toBe(r === 'work');
+    for (const r of RELATIONS) expect(allows(r, 'page')).toBe(r === 'work' || r === 'agentsMd');
+    // An AGENTS.md is changed, renamed or deleted only as the user sees it, every time
+    for (const op of FILE_OPS) expect(cellOf('agentsMd', op)).toBe(op === 'read' || op === 'page' ? 'allow' : 'ask');
   });
 
   it('refuses with a text in every language that names the path; asks only where a tool can show the change', () => {
@@ -67,12 +70,14 @@ describe('the table of what a model may do to a file', () => {
   it('takes a move within one place as a rename, one into the working folder as a move in, and copies the rest', () => {
     for (const to of RELATIONS) expect(moveOp(to, true, 'a')).toBe('rename');
     expect(moveOp('work', false, 'a')).toBe('moveIn');
+    expect(moveOp('agentsMd', false, 'a')).toBe('moveIn');
     for (const to of ['skill', 'skillMd'] as const) expect(outcome(() => moveOp(to, false, '/attachments/a.png'))).toMatch(/^move_file moves a file within .*To put "\/attachments\/a\.png" elsewhere, copy it with copy: true/);
   });
 
   it('marks in listings only the files that differ from their place', () => {
     expect(RELATIONS.map((r) => accessNote(r))).toEqual([
       undefined,
+      'instructions for chats in its folder: changing it asks the user',
       'from this chat: move it into the working folder to change it',
       'attached from elsewhere: read-only, copy it to change it',
       undefined,

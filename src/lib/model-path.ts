@@ -8,7 +8,7 @@
 // do instead. A model never sees a file's id: the app keeps ids to itself.
 import { TranslatedError } from './i18n';
 import { t } from './messages';
-import { cleanFolderName, extOf, pathKey } from './paths';
+import { baseName, cleanFileName, cleanFolderName, extOf, pathKey } from './paths';
 import { cleanSkillPath, SKILL_MD, skillNameProblem } from './skills/files';
 import { cellOf, checkAccess, moveOp, RELATIONS, type FileOp } from './file-access';
 import { MOUNTS, mountOf } from './vfs/mounts';
@@ -18,7 +18,7 @@ const { user: USER, skills: SKILLS, attachments: ATTACHMENTS } = MOUNTS;
 /** The file a model's path names, and its relation to the conversation (lib/file-access.ts) */
 export type ModelPath =
   /** inner: its path in the working folder; makes: the folder this write makes, the conversation having none yet */
-  | { store: 'work'; relation: 'work'; inner: string; makes?: string }
+  | { store: 'work'; relation: 'work' | 'agentsMd'; inner: string; makes?: string }
   /** inner: its path in the skill's folder (SKILL_MD for the skill's body, and for the skill's folder itself) */
   | { store: 'skill'; relation: 'skill' | 'skillMd' | 'builtin'; skill: string; inner: string }
   /** id: the file of the Files tab it is */
@@ -55,10 +55,24 @@ export type PathFor<O extends FileOp> = O extends 'write' ? Exclude<ModelPath, {
 /** allow: as the tool's setting says; ask: the user is asked every time */
 export type Verdict = 'allow' | 'ask';
 
-/** The tops run_javascript may not write in: those holding files the table lets no one write without asking */
+/**
+ * The tops run_javascript may not write in: those holding files the table lets no one write without asking. Not
+ * /user for its AGENTS.md files: one file, not a place, and what a run writes there is saved only as the user ticks it
+ */
 export const READ_ONLY_TOPS: readonly string[] = [
-  ...new Set(RELATIONS.filter((r) => cellOf(r, 'write') !== 'allow').map((r) => (r === 'work' ? USER : r === 'own' || r === 'attached' ? ATTACHMENTS : SKILLS).slice(0, -1)))
+  ...new Set(
+    RELATIONS.filter((r) => r !== 'agentsMd' && cellOf(r, 'write') !== 'allow').map((r) => (r === 'work' ? USER : r === 'own' || r === 'attached' ? ATTACHMENTS : SKILLS).slice(0, -1))
+  )
 ];
+
+/** The instructions a folder keeps for the chats that work in it (the one at a working folder's top is sent with every reply) */
+export const AGENTS_MD = 'AGENTS.md';
+
+/**
+ * A file of the working folder by its path there: an AGENTS.md (its name compared as paths are, after the extension a
+ * text file's name gets when it has none), else a file like the rest
+ */
+export const workRelation = (path: string): 'work' | 'agentsMd' => (pathKey(baseName(cleanFileName(path))) === pathKey(AGENTS_MD) ? 'agentsMd' : 'work');
 
 /** The path a model sees for a file or folder of the Files tab ('todo-app/x.md' → '/user/todo-app/x.md') */
 export const userPath = (path: string): string => USER + path;
@@ -127,7 +141,7 @@ function inWorkDir(dir: string, inner: string[], raw: string, shell?: boolean): 
   if (!dir) throw noFolder();
   const path = pathIn(dir, inner);
   if (!path) throw isFolder(raw, userPath(dir), shell);
-  return { store: 'work', relation: 'work', inner: path };
+  return { store: 'work', relation: workRelation(path), inner: path };
 }
 
 /** rest: the parts after /user/. With no working folder yet, a write names the folder it makes, one level */
@@ -137,7 +151,7 @@ function inUser(rest: string[], dir: string, op: FileOp, raw: string, shell?: bo
     const makes = op === 'write' ? cleanFolderName(folder) : '';
     const path = makes ? pathIn(makes, inner) : '';
     if (!path) throw noFolder();
-    return { store: 'work', relation: 'work', inner: path, makes };
+    return { store: 'work', relation: workRelation(path), inner: path, makes };
   }
   // The folder's own parts, compared as paths are: no other folder under /user is reached, whether it exists or not
   const own = dir.slice(0, -1).split('/');

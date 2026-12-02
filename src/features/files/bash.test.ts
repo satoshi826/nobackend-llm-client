@@ -105,6 +105,13 @@ describe('bash', () => {
     expect((await listFiles()).map((f) => f.path).sort()).toEqual(['trip/c.md', 'trip/keep.md']);
   });
 
+  it('asks before a line that makes, changes or names a file AGENTS.md, in any folder, as a whole folder moved', async () => {
+    const c = await working('c', { 'a.md': 'A', 'docs/AGENTS.md': 'Be brief.' });
+    for (const line of ['echo x > AGENTS.md', 'mkdir sub && cp a.md sub/agents.md', 'mv a.md AGENTS.md', 'mv docs/AGENTS.md docs/old.md', 'mv docs guide', 'sed -i s/brief/long/ docs/AGENTS.md'])
+      expect((await bash(c, line)).asks, line).toBe(true);
+    expect((await bash(c, 'echo x > b.md && mv a.md c.md')).asks).toBe(false);
+  });
+
   it('changes nothing when a file the line read changed before its changes were made: it is run again', async () => {
     const c = await working('c', { 'a.md': 'one\n' });
     const r = await bash(c, 'cat a.md > b.md');

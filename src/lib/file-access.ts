@@ -7,11 +7,12 @@ import { TranslatedError } from './i18n';
 import { t } from './messages';
 
 /**
- * A file's relation to the conversation: in its working folder; its own outside it (made or uploaded in it, still at
- * the top of the Files tab); attached from elsewhere; a user skill's file, or its SKILL.md (the skill itself); a
- * built-in skill's file
+ * A file's relation to the conversation: in its working folder; an AGENTS.md in it (in any of its folders, as any
+ * folder may become a chat's working folder, whose AGENTS.md every reply there is sent with); its own outside it
+ * (made or uploaded in it, still at the top of the Files tab); attached from elsewhere; a user skill's file, or its
+ * SKILL.md (the skill itself); a built-in skill's file
  */
-export type Relation = 'work' | 'own' | 'attached' | 'skill' | 'skillMd' | 'builtin';
+export type Relation = 'work' | 'agentsMd' | 'own' | 'attached' | 'skill' | 'skillMd' | 'builtin';
 /**
  * What is done to it: read it (also list, search, run or send it); write its path (new or replaced); rename it within
  * its place; move it from another place into the working folder; delete it; open it as a page
@@ -22,15 +23,19 @@ export type Refusal = 'ownStays' | 'attached' | 'attachedDelete' | 'skillMd' | '
 /** allow: as the tool's setting says; ask: the user is asked every time, never "always allow"; else refused */
 export type Cell = 'allow' | 'ask' | Refusal;
 
-export const RELATIONS = ['work', 'own', 'attached', 'skill', 'skillMd', 'builtin'] as const satisfies readonly Relation[];
+export const RELATIONS = ['work', 'agentsMd', 'own', 'attached', 'skill', 'skillMd', 'builtin'] as const satisfies readonly Relation[];
 export const FILE_OPS = ['read', 'write', 'rename', 'moveIn', 'delete', 'page'] as const satisfies readonly FileOp[];
 
 /**
  * The table, and how list_files and ls mark a file of a relation that differs from its place (English: the model reads it):
- * whose it is, and what it allows. A move from the working folder into it is a rename, so work's moveIn is never asked
+ * whose it is, and what it allows. A move from the working folder into it is a rename, so work's and agentsMd's
+ * moveIn are never asked. An AGENTS.md changes only as the user sees and approves it, whatever the settings say: it is
+ * sent as instructions with every later reply in its folder, and a model following a page's planted instructions
+ * must not plant lasting ones
  */
 const ACCESS: Readonly<Record<Relation, { ops: Record<FileOp, Cell>; whose?: string; note?: string }>> = {
   work: { ops: { read: 'allow', write: 'allow', rename: 'allow', moveIn: 'allow', delete: 'ask', page: 'allow' } },
+  agentsMd: { ops: { read: 'allow', write: 'ask', rename: 'ask', moveIn: 'ask', delete: 'ask', page: 'allow' }, note: 'instructions for chats in its folder: changing it asks the user' },
   own: {
     ops: { read: 'allow', write: 'ownStays', rename: 'ownStays', moveIn: 'allow', delete: 'ask', page: 'ownStays' },
     whose: 'from this chat',
@@ -83,7 +88,7 @@ export function checkAccess(rel: Relation, op: FileOp, path: string, o: { canAsk
  */
 export function moveOp(to: Relation, same: boolean, path: string, shell?: boolean): FileOp {
   if (same) return 'rename';
-  if (to === 'work') return 'moveIn';
+  if (to === 'work' || to === 'agentsMd') return 'moveIn';
   throw refusal('crossMove', path, shell);
 }
 

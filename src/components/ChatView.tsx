@@ -44,8 +44,11 @@ export function ChatView() {
   return (
     <main ref={main} class="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden">
       {/* Before the list, so Tab reaches it before the messages, as it is seen; z-20 draws it over them. On every
-          screen, setup included: on a phone its Menu button is the only way to the sidebar and Settings */}
-      <div ref={top} class="pointer-events-none absolute inset-x-0 top-0 z-20 [&>*]:pointer-events-auto">
+          screen, setup included: on a phone its Menu button is the only way to the sidebar and Settings. The two
+          measured parts are keyed, so each keeps its own element: unkeyed, the input box's element could be given to
+          the div that takes the list's place (a new chat's empty screen), and the observer above would go on
+          measuring that div, which its own sizes pad */}
+      <div key="top" ref={top} class="pointer-events-none absolute inset-x-0 top-0 z-20 [&>*]:pointer-events-auto">
         <Header />
       </div>
       {list ? (
@@ -60,7 +63,7 @@ export function ChatView() {
         </div>
       )}
       {hasComposer && (
-        <div ref={bottom} class="pointer-events-none absolute inset-x-0 bottom-0 z-20 [&>*]:pointer-events-auto">
+        <div key="bottom" ref={bottom} class="pointer-events-none absolute inset-x-0 bottom-0 z-20 [&>*]:pointer-events-auto">
           <InstallNote />
           <Composer />
         </div>

@@ -21,7 +21,7 @@ import {
   writingOf
 } from './conversations';
 import { restoreRoute } from './router';
-import { chatOptionsOf, setChatOptions } from './chat-options';
+import { chatOptionsOf, DEFAULT_CHAT_OPTIONS, setChatOptions } from './chat-options';
 import { DEFAULT_SETTINGS, settings } from './settings';
 import { mainView } from './ui';
 import * as repo from '../lib/db/repo';
@@ -89,7 +89,7 @@ describe('new chats (drafts)', () => {
 
   it('are saved on the first send with the id they had, titled from the first message, and get an address', async () => {
     const id = draft.value.id;
-    setChatOptions(id, { maxTokens: 2000 });
+    await setChatOptions({ maxTokens: 2000 });
     const c = await persistDraft(`  Hello\n\n world ${'x'.repeat(60)} `);
     expect(c.title).toBe(`Hello world ${'x'.repeat(28)}…`);
     expect(c.id).toBe(id);
@@ -98,12 +98,19 @@ describe('new chats (drafts)', () => {
     expect(await repo.getConversation(c.id)).toMatchObject({ id });
     expect(location.hash).toBe(`#/c/${c.id}`);
     // What was chosen for it stays with it, and the next new chat starts from the defaults
-    expect(chatOptionsOf(c.id).maxTokens).toBe(2000);
+    expect(chatOptionsOf(c).maxTokens).toBe(2000);
+    expect((await repo.getConversation(c.id))?.options).toEqual({ maxTokens: 2000 });
     startNewChat();
-    expect(chatOptionsOf(draft.value.id).maxTokens).toBeNull();
+    expect(chatOptionsOf(draft.value).maxTokens).toBeNull();
     await openConversation(c.id);
     // already saved: the same conversation comes back
     expect((await persistDraft('again')).id).toBe(c.id);
+    // A change along the way is saved with it; back at the defaults, nothing is stored
+    await setChatOptions({ off: new Set(['web']), maxTokens: null });
+    expect((await repo.getConversation(c.id))?.options).toEqual({ off: ['web'] });
+    expect(chatOptionsOf(conversations.value[0]).off).toEqual(new Set(['web']));
+    await setChatOptions(DEFAULT_CHAT_OPTIONS);
+    expect((await repo.getConversation(c.id))?.options).toBeUndefined();
   });
 
   it('as a temporary chat, are never written and get no address', async () => {

@@ -28,6 +28,17 @@ export interface Conversation {
   workDirId?: string;
   /** Temporary chat. Conversations with true are never written to the DB (memory only) */
   temporary?: boolean;
+  /** What was chosen in the chat's options (state/chat-options.ts); a field left out is the default */
+  options?: SavedChatOptions;
+}
+
+/** A chat's options as they are stored and backed up */
+export interface SavedChatOptions {
+  /** Tool groups (by their provider's id) and tools (by name) turned off */
+  off?: string[];
+  maxTokens?: number;
+  reasoningEffort?: string;
+  resendReasoning?: boolean;
 }
 
 export type MessageStatus = 'streaming' | 'done' | 'error' | 'aborted';

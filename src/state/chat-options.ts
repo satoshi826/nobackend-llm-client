@@ -1,10 +1,11 @@
 // Options for one chat, chosen before it starts or along the way (header → ツール・出力): which tools the model is
 // offered, how long an answer may be, how much the model thinks, and whether its earlier reasoning is sent back.
-// A tool left out costs no tokens: neither it nor the notes that go with it are sent. Kept in memory only, never
-// saved: a new chat, or the page loaded again, starts from the defaults.
-import { signal } from '@preact/signals';
+// A tool left out costs no tokens: neither it nor the notes that go with it are sent. Saved with the chat (and its
+// backups); a new chat starts from the defaults.
+import type { Conversation, SavedChatOptions } from '../lib/db/schema';
 import { getPreset } from '../lib/providers/registry';
 import { settings } from './settings';
+import { currentConv, updateConversation } from './conversations';
 
 export interface ChatOptions {
   /** What is turned off: whole groups by their tool provider's id, single tools by name */
@@ -19,9 +20,27 @@ export interface ChatOptions {
 
 export const DEFAULT_CHAT_OPTIONS: ChatOptions = { off: new Set(), maxTokens: null, reasoningEffort: null, resendReasoning: null };
 
-const byChat = signal<ReadonlyMap<string, ChatOptions>>(new Map());
+/** Options read from what a chat stored, kept while it stays the same */
+const read = new WeakMap<SavedChatOptions, ChatOptions>();
 
-export const chatOptionsOf = (conversationId: string): ChatOptions => byChat.value.get(conversationId) ?? DEFAULT_CHAT_OPTIONS;
+export function chatOptionsOf(conv: Pick<Conversation, 'options'>): ChatOptions {
+  const s = conv.options;
+  if (!s) return DEFAULT_CHAT_OPTIONS;
+  let o = read.get(s);
+  if (!o) read.set(s, (o = { off: new Set(s.off), maxTokens: s.maxTokens ?? null, reasoningEffort: s.reasoningEffort ?? null, resendReasoning: s.resendReasoning ?? null }));
+  return o;
+}
+
+/** Options as they are stored: only what differs from the defaults (none when nothing does) */
+function saved(o: ChatOptions): SavedChatOptions | undefined {
+  const s: SavedChatOptions = {
+    ...(o.off.size ? { off: [...o.off] } : {}),
+    ...(o.maxTokens !== null ? { maxTokens: o.maxTokens } : {}),
+    ...(o.reasoningEffort !== null ? { reasoningEffort: o.reasoningEffort } : {}),
+    ...(o.resendReasoning !== null ? { resendReasoning: o.resendReasoning } : {})
+  };
+  return Object.keys(s).length ? s : undefined;
+}
 
 /**
  * What the reasoning of earlier answers is to a model: never: its provider takes none back; required: always sent;
@@ -33,17 +52,16 @@ export function earlierReasoningOf(providerId: string, modelId: string): 'never'
 }
 
 /** Whether a chat's request sends the reasoning of earlier answers back: as the model needs, unless the chat chose */
-export function sendsReasoningBack(conversationId: string, providerId: string, modelId: string): boolean {
+export function sendsReasoningBack(conv: Pick<Conversation, 'options'>, providerId: string, modelId: string): boolean {
   const need = earlierReasoningOf(providerId, modelId);
   if (need === 'never' || need === 'required') return need === 'required';
-  return chatOptionsOf(conversationId).resendReasoning ?? (settings.value.resendReasoning && need === 'helps');
+  return chatOptionsOf(conv).resendReasoning ?? (settings.value.resendReasoning && need === 'helps');
 }
 
 /** Whether a tool is offered in this chat (neither it nor its group is turned off) */
 export const toolOn = (o: ChatOptions, group: string, tool: string) => !o.off.has(group) && !o.off.has(tool);
 
-export function setChatOptions(conversationId: string, patch: Partial<ChatOptions>) {
-  const next = new Map(byChat.value);
-  next.set(conversationId, { ...chatOptionsOf(conversationId), ...patch });
-  byChat.value = next;
+/** Change the open chat's options, saved with it (a new chat's when it is first sent) */
+export function setChatOptions(patch: Partial<ChatOptions>): Promise<void> {
+  return updateConversation({ options: saved({ ...chatOptionsOf(currentConv.value), ...patch }) });
 }

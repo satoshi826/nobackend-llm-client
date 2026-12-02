@@ -91,8 +91,8 @@ const storageFull = (e: unknown): boolean => {
 };
 
 /** The request's parameters: the temperature from settings, and this chat's answer length and reasoning effort */
-function replyParams(convId: string): ChatParams | undefined {
-  const o = chatOptionsOf(convId);
+function replyParams(conv: Conversation): ChatParams | undefined {
+  const o = chatOptionsOf(conv);
   const p: ChatParams = {
     ...(settings.value.temperature != null ? { temperature: settings.value.temperature } : {}),
     ...(o.maxTokens ? { maxTokens: o.maxTokens } : {}),
@@ -176,7 +176,7 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
       model: modelId,
       history,
       systemPrompt,
-      params: replyParams(conv.id),
+      params: replyParams(conv),
       providerOptions,
       webSearch: nativeSearch === 'off' ? undefined : nativeSearch,
       imageOutput: !!model?.capabilities.imageOutput,
@@ -184,7 +184,7 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
       saveImage: (data, mimeType) => saveReplyImage(conv, draft.id, data, mimeType),
       contextLength: model?.contextLength,
       maxOutputTokens: model?.maxOutputTokens,
-      resendReasoning: sendsReasoningBack(conv.id, cfg.id, modelId),
+      resendReasoning: sendsReasoningBack(conv, cfg.id, modelId),
       cacheKey: conv.id,
       maxSteps: settings.value.maxToolSteps,
       tools,

@@ -114,5 +114,5 @@ registerToolProvider({
   // The provider's own search is not a tool sent to the model; the chat can still turn it off, as web_search
   switches: ({ conv }) => (searchRouteFor(conv.providerId, conv.modelId) === 'native' ? [{ name: webSearchTool.name, label: webSearchTool.label }] : []),
   builtinWebSearch: ({ conv }) =>
-    searchRouteFor(conv.providerId, conv.modelId) === 'native' && toolOn(chatOptionsOf(conv.id), 'web', webSearchTool.name) ? 'auto' : undefined
+    searchRouteFor(conv.providerId, conv.modelId) === 'native' && toolOn(chatOptionsOf(conv), 'web', webSearchTool.name) ? 'auto' : undefined
 });

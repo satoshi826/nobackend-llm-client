@@ -7,7 +7,7 @@ import { FRONTMATTER_MAX, validateSkill } from '../skills/skill';
 import { openValue, seal, unseal } from './sealed';
 import { DATA_TABLES } from './data-tables';
 import { renameFields } from './convert';
-import type { Attachment } from './schema';
+import type { Attachment, SavedChatOptions } from './schema';
 import type { Part } from '../providers/types';
 import { t } from './messages';
 import { cleanFolderName, extOf, extOfMime, pathFits, textMimeFromName, timeName } from '../paths';
@@ -23,7 +23,7 @@ export const EXPORT_FORMAT = 'nobackend-llm-client/export';
  * The backup format's version. Raise it when what a backup holds changes, and add a backup of the new version to
  * backups/ (backups.test.ts): every version the app has written stays readable
  */
-export const EXPORT_VERSION = 10;
+export const EXPORT_VERSION = 11;
 /** The JSON document's name in a zip backup */
 export const BACKUP_ENTRY = 'backup.json';
 /**
@@ -221,6 +221,21 @@ function cleanWorkDir(x: unknown): { workDir?: string } {
   return dir && pathFits(dir) ? { workDir: dir } : {};
 }
 
+/** A chat's options, cleaned: the fields of the right type (none when nothing is left) */
+function cleanOptions(x: unknown): { options?: SavedChatOptions } {
+  if (!x || typeof x !== 'object') return {};
+  const o = x as Record<string, unknown>;
+  const off = Array.isArray(o.off) ? o.off.filter(isStr).map((s) => s.slice(0, 200)) : [];
+  const maxTokens = num(o.maxTokens);
+  const s: SavedChatOptions = {
+    ...(off.length ? { off } : {}),
+    ...(maxTokens ? { maxTokens: Math.round(maxTokens) } : {}),
+    ...(isStr(o.reasoningEffort) && o.reasoningEffort ? { reasoningEffort: o.reasoningEffort.slice(0, 40) } : {}),
+    ...(typeof o.resendReasoning === 'boolean' ? { resendReasoning: o.resendReasoning } : {})
+  };
+  return Object.keys(s).length ? { options: s } : {};
+}
+
 function isStr(x: unknown): x is string {
   return typeof x === 'string';
 }
@@ -328,7 +343,8 @@ export function validate(raw: unknown, files: ReadonlyMap<string, Blob> = new Ma
     modelId: isStr(c.modelId) ? c.modelId : '',
     pinned: c.pinned ? 1 : 0,
     tags: Array.isArray(c.tags) ? c.tags.filter(isStr) : [],
-    ...cleanWorkDir(c.workDir)
+    ...cleanWorkDir(c.workDir),
+    ...cleanOptions(c.options)
   } as ExportedConversation));
   const convIds = new Set(conversations.map((c) => c.id));
   const messages = f.messages

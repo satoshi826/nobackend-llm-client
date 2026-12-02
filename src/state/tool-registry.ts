@@ -61,7 +61,7 @@ export function permissionOf(tool: Tool, input?: unknown): Permission {
 
 /** A provider's tools for this reply that are not set to "Don't use" and that the chat has not turned off */
 const offeredBy = (p: ToolProvider, ctx: ToolProviderContext, list: Tool[]) => {
-  const o = chatOptionsOf(ctx.conv.id);
+  const o = chatOptionsOf(ctx.conv);
   return list.filter((t) => permissionOf(t) !== 'deny' && toolOn(o, p.id, t.name));
 };
 
@@ -70,7 +70,7 @@ const offeredBy = (p: ToolProvider, ctx: ToolProviderContext, list: Tool[]) => {
  * and built-in search go too: they only make sense with its tools (a provider that offers no tools now keeps them)
  */
 function allOff(p: ToolProvider, ctx: ToolProviderContext): boolean {
-  if (chatOptionsOf(ctx.conv.id).off.has(p.id)) return true;
+  if (chatOptionsOf(ctx.conv).off.has(p.id)) return true;
   const list = p.tools?.(ctx) ?? [];
   return list.length > 0 && offeredBy(p, ctx, list).length === 0;
 }

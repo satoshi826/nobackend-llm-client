@@ -1,6 +1,7 @@
 // Every backup version the app has written stays readable: backups/v<N>.json (or .zip, from v7 when it holds images,
-// videos or, from v8, skills' files, from v9 any file that is not text; from v10 with folders that hold nothing) holds
-// one of each, made by that version's export, and each is imported into an empty app here
+// videos or, from v8, skills' files, from v9 any file that is not text; from v10 with folders that hold nothing; from
+// v11 with a chat's options) holds one of each, made by that version's export, and each is imported into an empty app
+// here
 import 'fake-indexeddb/auto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -40,6 +41,9 @@ describe('backups of every released version', () => {
     expect(r).toMatchObject({ conversations: 1, messages: 7, skills: 1, skipped: 0, tables: { files: v >= 9 ? 6 : v >= 7 ? 3 : 2, ...(v >= 8 ? { skillFiles: 2 } : {}), ...(v >= 10 ? { folders: 4 } : {}) } });
     const conv = await repo.getConversation('conv-1');
     expect(conv).toMatchObject({ title: 'Trip plan', pinned: 1, tags: ['travel'], currentLeafId: 'm-7' });
+    // From v11 the chat's options come back with it
+    if (v >= 11) expect(conv?.options).toEqual({ off: ['web'], maxTokens: 4000, reasoningEffort: 'high', resendReasoning: false });
+    else expect(conv).not.toHaveProperty('options');
     // The working folder, named by its path in the backup, by its id here
     expect(folderPath(conv?.workDirId)).toBe('trip/');
     // From v10 folders come back as they were, those that hold nothing too; before, those the files lie in

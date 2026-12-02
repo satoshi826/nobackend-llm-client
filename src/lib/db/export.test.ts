@@ -110,6 +110,13 @@ describe('validate (backup files)', () => {
     expect(kept('a/b/c/d/e/f/g/h')).toBeUndefined();
   });
 
+  it("keeps a chat's options, only the fields of the right type", () => {
+    const kept = (options: unknown) => validate(file({ conversations: [{ ...conv(), options }] })).conversations[0].options;
+    expect(kept({ off: ['web', 3], maxTokens: 2000, reasoningEffort: 'high', resendReasoning: true, other: 1 })).toEqual({ off: ['web'], maxTokens: 2000, reasoningEffort: 'high', resendReasoning: true });
+    expect(kept({ off: [], maxTokens: -1, reasoningEffort: '', resendReasoning: 'yes' })).toBeUndefined();
+    expect(kept('x')).toBeUndefined();
+  });
+
   it('cleans attachments and drops broken ones', () => {
     const [m] = validate(
       file({ messages: [msg({ attachments: [{ fileId: 'f', name: 'n'.repeat(300), version: 2, text: 'abc' }, { fileId: 'g', name: 'x' }, null] })] })

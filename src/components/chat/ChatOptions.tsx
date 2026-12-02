@@ -1,6 +1,6 @@
 // The header's ツール・出力: for this chat only, before it starts or along the way, which tools the model is offered
 // (all at once, by group, or one by one, each with about what it costs to send), how long an answer may be, how much
-// the model thinks, and whether its earlier reasoning goes back to it. Nothing here is saved (state/chat-options.ts).
+// the model thinks, and whether its earlier reasoning goes back to it. Saved with the chat (state/chat-options.ts).
 import { useRef, useState } from 'preact/hooks';
 import { currentConv, currentPath } from '../../state/conversations';
 import { chatOptionsOf, DEFAULT_CHAT_OPTIONS, earlierReasoningOf, sendsReasoningBack, setChatOptions, toolOn, type ChatOptions } from '../../state/chat-options';
@@ -40,7 +40,7 @@ export function ChatOptionsButton() {
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const conv = currentConv.value;
-  const o = chatOptionsOf(conv.id);
+  const o = chatOptionsOf(conv);
   return (
     <>
       <Button ref={ref} aria-label={t('opts.button')} aria-expanded={open} onClick={() => setOpen(!open)} class={cx('text-xs', changed(o) && 'text-ink-strong')}>
@@ -59,11 +59,11 @@ export function ChatOptionsButton() {
 
 function ChatOptionsPanel() {
   const conv = currentConv.value;
-  const o = chatOptionsOf(conv.id);
+  const o = chatOptionsOf(conv);
   const model = modelOf(conv.providerId, conv.modelId);
   const groups = toolGroups({ conv, messageId: '', model, history: currentPath.value });
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
-  const set = (patch: Partial<ChatOptions>) => setChatOptions(conv.id, patch);
+  const set = (patch: Partial<ChatOptions>) => void setChatOptions(patch);
   const allTools = groups.flatMap((g) => g.tools.map((x) => ({ group: g.id, ...x })));
   const onTools = allTools.filter((x) => toolOn(o, x.group, x.name));
   const groupOn = (g: ToolGroup) => g.tools.some((x) => toolOn(o, g.id, x.name));
@@ -170,7 +170,7 @@ function ChatOptionsPanel() {
             {t('opts.resend')}
             <span class="mt-0.5 block text-xs text-muted">{t('opts.resendDesc')}</span>
           </span>
-          <Switch class="mt-0.5" checked={sendsReasoningBack(conv.id, conv.providerId, conv.modelId)} onChange={(v) => set({ resendReasoning: v })} />
+          <Switch class="mt-0.5" checked={sendsReasoningBack(conv, conv.providerId, conv.modelId)} onChange={(v) => set({ resendReasoning: v })} />
         </label>
       )}
 

@@ -1,7 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { OUTSIDE_CONTENT_NOTE, contributedBuiltinWebSearch, contributedNotes, contributedTools, permissionOf, registerToolProvider, systemPromptFor, toolGroups, withNotes } from './tool-registry';
 import { DEFAULT_SETTINGS, settings } from './settings';
-import { setChatOptions } from './chat-options';
 import type { Tool } from '../lib/tools/types';
 import type { Conversation, MessageRecord } from '../lib/db/schema';
 import type { ModelInfo } from '../lib/providers/types';
@@ -54,7 +53,9 @@ describe('a chat’s tool options', () => {
     registerToolProvider({ id: 'test-a', label: () => 'A', tools: () => [tool('a1'), tool('a2')], note: () => 'note A' });
     registerToolProvider({ id: 'test-b', label: () => 'B', tools: () => [tool('b1')], note: () => 'note B', builtinWebSearch: () => 'auto' });
   });
-  const ctx = (id: string) => ({ conv: { ...conv, id } as Conversation, messageId: 'm', model: model({ tools: true }), history: [] });
+  /** Chat c1 has the tools in `off` turned off */
+  let off: string[] = [];
+  const ctx = (id: string) => ({ conv: { ...conv, id, ...(id === 'c1' ? { options: { off } } : {}) } as Conversation, messageId: 'm', model: model({ tools: true }), history: [] });
   const names = (id: string) => contributedTools(ctx(id)).map((x) => x.name);
   /** The groups' notes (not the date) */
   const notes = (id: string) => {
@@ -70,10 +71,10 @@ describe('a chat’s tool options', () => {
   });
 
   it('leaves out a tool or a whole group, and a group’s note and built-in search once all of it is off', () => {
-    setChatOptions('c1', { off: new Set(['a1']) });
+    off = ['a1'];
     expect(names('c1')).toEqual(['a2', 'b1']);
     expect(notes('c1')).toEqual({ 'test-a': 'note A', 'test-b': 'note B' });
-    setChatOptions('c1', { off: new Set(['a1', 'a2', 'test-b']) });
+    off = ['a1', 'a2', 'test-b'];
     expect(names('c1')).toEqual([]);
     expect(notes('c1')).toEqual({});
     expect(contributedBuiltinWebSearch(ctx('c1'))).toBe('off');

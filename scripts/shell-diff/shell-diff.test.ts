@@ -1,11 +1,13 @@
-// The shell against real bash and GNU coreutils: the same line on the same files must print the
-// same, end with the same status and leave the same files. Runs where bash ≥ 4 and GNU tools are (Linux, CI); skipped
-// elsewhere (macOS has bash 3.2 and BSD tools).
+// The shell against real bash and GNU coreutils: the same line on the same files must print the same, end with the
+// same status and leave the same files. Run by npm run shell-diff in the system the cases are written against.
 import { describe, expect, it } from 'vitest';
 import { CASES } from './cases';
-import { referenceThere, runReference, runShell, type Outcome } from './run';
+import { notReference, runReference, runShell, type Outcome } from './run';
 
-describe.skipIf(!referenceThere())('the shell, against bash', () => {
+const differ = notReference();
+if (differ.length) throw new Error(`Not the programs the cases are written against (run npm run shell-diff): ${differ.join('; ')}`);
+
+describe('the shell, against bash', () => {
   for (const c of CASES)
     it(c.line, async () => {
       const files = c.files ?? {};

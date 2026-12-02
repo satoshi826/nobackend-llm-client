@@ -1,6 +1,7 @@
 # Checks every push and pull request the way a deploy does (npm run build: types, lint, layers, tests, the app),
-# builds the separately deployed key vault and fetch page, and runs the end-to-end flows on a production build, in
-# Chromium and in WebKit (Safari's engine), side by side
+# builds the separately deployed key vault and fetch page, compares the shell with bash and GNU coreutils in the
+# container they are fixed in (npm run shell-diff), and runs the end-to-end flows on a production build, in Chromium
+# and in WebKit (Safari's engine), side by side
 name: CI
 on:
   push:
@@ -23,6 +24,15 @@ jobs:
       - run: npm run build
       - run: npm run build:vault
       - run: npm run build:fetch
+  shell-diff:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # check out the code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm run shell-diff
   e2e:
     runs-on: ubuntu-latest
     strategy:

@@ -42,6 +42,7 @@ npm test            # unit tests (Vitest)
 npm run typecheck   # TypeScript
 npm run lint        # oxlint
 npm run lint:deps   # imports between layers point one way (docs/principles.md §5)
+npm run shell-diff  # the shell against bash and GNU coreutils, in an Ubuntu 24.04 container (needs Docker; not in npm test)
 npm run e2e         # user flows on the production build with the mock (first: npx playwright install chromium)
 npm run perf        # compares the UI performance of two versions (scripts/perf/README.md)
 npm run tags:update # rebuilds the bundled Danbooru tag list from the archive's newest list (by hand, not in the build)

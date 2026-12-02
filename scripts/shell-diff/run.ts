@@ -21,10 +21,18 @@ export interface Outcome {
 /** Where the working folder is in both: the shell's in memory, and what the temporary folder's path is shown as */
 const HOME = '/w';
 
-/** Whether real bash ≥ 4 with GNU coreutils, grep, sed and findutils is here (Linux; not macOS's BSD tools) */
-export function referenceThere(): boolean {
-  const r = spawnSync('bash', ['-c', '[ "${BASH_VERSINFO[0]}" -ge 4 ] && sed --version && grep --version && ls --version && find --version'], { encoding: 'utf8' });
-  return r.status === 0 && /GNU/.test(r.stdout);
+/**
+ * The programs the cases are written against, as Ubuntu 24.04 has them (the image of Dockerfile): bash's version, then
+ * the first line of each program's --version. Others word some errors otherwise (older coreutils; uutils, which Ubuntu
+ * 26.04 has in their place), so the comparison holds only with these
+ */
+const REFERENCE = ['5.2', 'ls (GNU coreutils) 9.4', 'grep (GNU grep) 3.11', 'sed (GNU sed) 4.9', 'find (GNU findutils) 4.9.0', 'diff (GNU diffutils) 3.10'];
+
+/** The programs here that are not the reference's, as they say they are; none when this is the reference system */
+export function notReference(): string[] {
+  const script = 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"; for p in ls grep sed find diff; do { "$p" --version 2>/dev/null || echo "$p: no --version"; } | head -n1; done';
+  const here = spawnSync('bash', ['-c', script], { encoding: 'utf8' }).stdout?.split('\n') ?? [];
+  return REFERENCE.flatMap((want, i) => (here[i] === want ? [] : [`${here[i] || 'no bash'}, not ${want}`]));
 }
 
 /** stderr made comparable: bash's line prefixes taken off, and the quotes coreutils print in a UTF-8 locale as ASCII */

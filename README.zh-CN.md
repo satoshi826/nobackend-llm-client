@@ -42,6 +42,7 @@ npm test            # 单元测试（Vitest）
 npm run typecheck   # TypeScript
 npm run lint        # oxlint
 npm run lint:deps   # 各层之间的 import 是否单向（docs/principles.md §5）
+npm run shell-diff  # 将 shell 与 bash、GNU coreutils 对比（在 Ubuntu 24.04 容器中运行，需要 Docker；不在 npm test 中）
 npm run e2e         # 用生产构建和模拟服务器测试用户流程（首次需 npx playwright install chromium）
 npm run perf        # 比较两个版本的 UI 性能（scripts/perf/README.md）
 npm run tags:update # 用存档中最新的列表重建内置的 Danbooru 标签列表（手动运行，构建时不运行）

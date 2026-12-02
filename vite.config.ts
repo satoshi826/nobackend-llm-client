@@ -236,7 +236,8 @@ export default defineConfig(({ mode, command }) => {
       // a laptop, and a timeout there would stop the deploy over nothing (speed is checked by npm run perf)
       testTimeout: 30_000,
       setupFiles: ['src/test-setup.ts'],
-      include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'vault/**/*.test.ts', 'fetch/**/*.test.ts', 'relay/**/*.test.ts', 'sandbox/**/*.test.ts', 'scripts/ax/**/*.test.ts', 'scripts/shell-diff/**/*.test.ts', 'scripts/variants.test.ts']
+      // Not scripts/shell-diff, which holds only on one system's programs (npm run shell-diff runs it there)
+      include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'vault/**/*.test.ts', 'fetch/**/*.test.ts', 'relay/**/*.test.ts', 'sandbox/**/*.test.ts', 'scripts/ax/**/*.test.ts', 'scripts/variants.test.ts']
     }
   } as any;
 });

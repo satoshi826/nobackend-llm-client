@@ -1,6 +1,6 @@
 // The command lines the shell is compared on with real bash: those models ran in the bash experiment (AX sessions of
-// 2026-12-01), then the edges around them. Each runs in a working folder holding `files`. The reference is what CI
-// has (Ubuntu 24.04: bash 5.2, GNU coreutils 9.4, grep 3.11, sed 4.9); older coreutils word a few errors otherwise.
+// 2026-12-01), then the edges around them. Each runs in a working folder holding `files`. The reference is Ubuntu
+// 24.04's bash and GNU tools (run.ts, Dockerfile).
 import type { Files } from './run';
 
 export interface Case {

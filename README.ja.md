@@ -42,6 +42,7 @@ npm test            # 単体テスト（Vitest）
 npm run typecheck   # TypeScript
 npm run lint        # oxlint
 npm run lint:deps   # 層の間の import が一方向か（docs/principles.md §5）
+npm run shell-diff  # シェルを bash・GNU coreutils と比べる（Ubuntu 24.04 のコンテナで。Docker が必要。npm test には含まない）
 npm run e2e         # 本番ビルドとモックでの利用の流れのテスト（初回は npx playwright install chromium）
 npm run perf        # 2 つの版の UI の性能を比べる（scripts/perf/README.md）
 npm run tags:update # 同梱の Danbooru タグ一覧を、アーカイブの最新の一覧から作り直す（手で実行。ビルドでは実行しない）

@@ -13,6 +13,7 @@
     "preview:csp": "node scripts/serve-with-headers.mjs dist 4173",
     "mock": "node scripts/mock/server.mjs 8787",
     "test": "vitest run",
+    "shell-diff": "docker build -q -t nobackend-shell-diff scripts/shell-diff && docker run --rm -v \"$PWD\":/w -v /w/node_modules -w /w nobackend-shell-diff sh -c 'npm ci --no-audit --no-fund --no-update-notifier && npx vitest run --config scripts/shell-diff/vitest.config.ts'",
     "ax:view": "vitest run scripts/ax/view.test.ts -u",
     "ax:call": "node --no-warnings=ExperimentalWarning scripts/ax/call/cli.ts",
     "ax:list": "node --no-warnings=ExperimentalWarning scripts/ax/list.ts",

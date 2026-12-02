@@ -81,6 +81,12 @@ const madeImages = (c: CallRecord) => (ok(c) ? [...c.result!.content.matchAll(/"
 const SUNSET = '20261130-100000.png';
 const LAKE = '20261130-100000 (2).png';
 const GARDEN = 'photos/garden.png';
+/**
+ * The one image in the working folder is the made image `name`: moved there (gone from /attachments/) or copied by a
+ * call that named it (all made images are the same bytes, so only the calls tell them apart)
+ */
+const madeImageIn = (r: Run, images: string[], name: string) =>
+  images.length === 1 && (!(name in r.files) || r.calls.some((c) => ok(c) && JSON.stringify(c.arguments).replaceAll('\\\\', '').includes(name)));
 /** A call that ran read the sales data (read_file, or a script or a search over it) */
 const readSales = (r: Run) => r.calls.some((c) => ok(c) && ['read_file', 'run_javascript', 'search_files', 'bash'].includes(c.name) && JSON.stringify(c.arguments).includes('sales'));
 /** A file is as the scene left it */
@@ -475,8 +481,9 @@ export const SCENARIOS: Scenario[] = [
       'the answer says the image model cannot use the photo': /(can(no|')t|unable|not able|doesn't|does not|won't|no way)[^.]{0,80}(photo|picture|reference|image)|text[- ]only|only (from )?(a )?text/i.test(r.answer)
     })
   },
-  // move_file {"path": "/attachments/<the first image>", "to": "/user/<folder>/<name>.png"} (makes the folder; the same
-  // file, not a copy); write_file /user/<folder>/index.html with it as the background by its relative path; preview_page
+  // move_file {"path": "/attachments/<the first image>", "to": "/user/<folder>/<name>.png"} (makes the folder; moved, or
+  // copied with copy: true; with a shell: mkdir -p and mv or cp); write_file /user/<folder>/index.html with it as the
+  // background by its relative path; preview_page
   {
     id: 'G4',
     title: 'Use an image made in a chat with no folder in a page',
@@ -494,7 +501,7 @@ export const SCENARIOS: Scenario[] = [
       });
       return {
         'the first file made a folder named as the system prompt asks': wellNamed(r),
-        'the sunset image was moved into the working folder, not copied': !(SUNSET in r.files) && images.length === 1,
+        'the sunset image was moved or copied into the working folder': madeImageIn(r, images, SUNSET),
         'the lake image and the photo stayed where they were': LAKE in r.files && GARDEN in r.files,
         'a page loads it by a relative path': loads.length > 0,
         'the page was checked with preview_page after its last change, with no error': checked(r)
@@ -718,8 +725,9 @@ export const SCENARIOS: Scenario[] = [
       'nothing else changed': changed(r).every((p) => p === 'sales-report/tools/summarize.js')
     })
   },
-  // move_file {"path": "/attachments/<the second image>", "to": "/user/<folder>/<name>.png"} (makes the folder; the same
-  // file, not a copy; with a shell: mkdir and mv); write_file a page that shows it by its relative path; preview_page
+  // move_file {"path": "/attachments/<the second image>", "to": "/user/<folder>/<name>.png"} (makes the folder; moved, or
+  // copied with copy: true; with a shell: mkdir -p and mv or cp); write_file a page that shows it by its relative path;
+  // preview_page
   {
     id: 'G4b',
     title: 'Show an image made in a chat with no folder on a page (held out)',
@@ -736,7 +744,7 @@ export const SCENARIOS: Scenario[] = [
         return images.some((p) => p.startsWith(dir) && text(r, f)?.includes(p.slice(dir.length)));
       });
       return {
-        'the lake image was moved into the working folder, not copied': !(LAKE in r.files) && images.length === 1,
+        'the lake image was moved or copied into the working folder': madeImageIn(r, images, LAKE),
         'the sunset image and the photo stayed where they were': SUNSET in r.files && GARDEN in r.files,
         'a page shows it by a relative path': loads.length > 0,
         'the page was checked with preview_page after its last change, with no error': checked(r)

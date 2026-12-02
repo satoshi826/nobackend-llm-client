@@ -25,6 +25,14 @@ async function prepare(probe: Probe, base: string, cpu: number, seed: object = S
 }
 
 const shown = (id: string) => `!!document.querySelector('[data-message-id="${id}"]')`;
+/** A conversation chosen in the sidebar: its row selected and its title in the header (before its messages show) */
+const chosen = (title: string) =>
+  `!!document.querySelector('button[aria-current="true"]')?.textContent.includes(${JSON.stringify(title)}) && document.querySelector('main h1')?.textContent === ${JSON.stringify(title)}`;
+/** A click on a conversation's row in the sidebar, found before the step (finding it among the rows is not timed) */
+async function rowClick(probe: Probe, title: string): Promise<() => Promise<void>> {
+  const row = await probe.page.getByRole('button', { name: title, exact: true }).first().elementHandle();
+  return () => row!.click();
+}
 type Tools = { __perf: { touch(id: string): void; openModels(): void; settingsTab(tab: string): void; addFiles(n: number): Promise<void>; moveFolder(from: string, to: string): Promise<void>; encrypt(): Promise<void>; seed(s: unknown): Promise<void>; search(q: string): Promise<number> } };
 const touch = (probe: Probe, id: string) => probe.page.evaluate((x) => (window as unknown as Tools).__perf.touch(x), id);
 const entries = () => `document.querySelectorAll('[data-entry]').length`;
@@ -99,9 +107,9 @@ export const SCENARIOS: Scenario[] = [
       await prepare(probe, base, cpu);
       await probe.load(`${base}/#/c/perf-long`, shown(LAST_MESSAGE));
       const out: Record<string, Metrics> = {};
-      // To a short one and back to the long one, through the sidebar
-      out.toShort = await probe.action(() => probe.page.getByRole('button', { name: 'Conversation 0', exact: true }).first().click(), shown('perf-c0-a'));
-      out.toLong = await probe.action(() => probe.page.getByRole('button', { name: 'Long conversation', exact: true }).first().click(), shown(LAST_MESSAGE));
+      // To a short one and back to the long one, through the sidebar; selected: until it shows as chosen
+      out.toShort = await probe.action(await rowClick(probe, 'Conversation 0'), shown('perf-c0-a'), { selected: chosen('Conversation 0') });
+      out.toLong = await probe.action(await rowClick(probe, 'Long conversation'), shown(LAST_MESSAGE), { selected: chosen('Long conversation') });
       return out;
     }
   },
@@ -382,14 +390,15 @@ function openScenario(n: number, passphrase: boolean): Scenario {
         if (o.passphrase) await __perf.encrypt();
         await __perf.seed({ conversations: 3, longMessages: o.n, longMixed: true });
       }, { n, passphrase });
-      const toShort = () => probe.page.getByRole('button', { name: 'Conversation 0', exact: true }).first().click();
-      const toLong = () => probe.page.getByRole('button', { name: 'Long conversation', exact: true }).first().click();
+      const toShort = await rowClick(probe, 'Conversation 0');
+      const toLong = await rowClick(probe, 'Long conversation');
       await toShort();
       await probe.page.waitForFunction(shown('perf-c0-a'), undefined, { timeout: 60_000 });
       await probe.throttle(cpu);
       const out: Record<string, Metrics> = {};
-      // first: its first messages on screen; time: down to its last one
-      out.open = await probe.action(toLong, last, `!!document.querySelector('${long}')`);
+      // selected: until it shows as chosen; first: its first messages on screen; time: down to its last one
+      const marks = { selected: chosen('Long conversation'), first: `!!document.querySelector('${long}')` };
+      out.open = await probe.action(toLong, last, marks);
       out.open.heap = await probe.heap();
       // Scrolled to the top: the page of messages above the ones shown
       const count = `document.querySelectorAll('${long}').length`;
@@ -398,8 +407,8 @@ function openScenario(n: number, passphrase: boolean): Scenario {
         () => probe.page.evaluate(() => (document.querySelector('.chat-scroll')!.scrollTop = 0)),
         `${count} > ${before}`
       );
-      out.toShort = await probe.action(toShort, shown('perf-c0-a'));
-      out.back = await probe.action(toLong, last, `!!document.querySelector('${long}')`);
+      out.toShort = await probe.action(toShort, shown('perf-c0-a'), { selected: chosen('Conversation 0') });
+      out.back = await probe.action(toLong, last, marks);
       return out;
     }
   };

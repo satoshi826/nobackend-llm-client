@@ -1,5 +1,5 @@
 // Conversation protection (data key) and locking.
-// - With a passphrase, conversations, saved prompts, and skills are stored encrypted with the data key (lib/db/sealed.ts)
+// - With a passphrase, conversations and skills are stored encrypted with the data key (lib/db/sealed.ts)
 // - The data key is wrapped with the passphrase (encrypted by the key vault) and stored in the main app's DB; it is held in memory only while unlocked
 // - Encryption is started, removed, rewrapped, and locked automatically to follow the vault's passphrase state
 // - Locking reloads the page (to clear every conversation from memory). The vault unlock is per page, so after a reload the lock screen appears again

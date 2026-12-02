@@ -31,7 +31,7 @@ const msg = (id: string, conversationId: string, text: string): MessageRecord =>
 
 afterEach(async () => {
   setDataKey(null);
-  await Promise.all(['conversations', 'messages', 'prompts', 'skills'].map((t) => db().table(t).clear()));
+  await Promise.all(['conversations', 'messages', 'skills'].map((t) => db().table(t).clear()));
   repo.clearSearchCache();
 });
 

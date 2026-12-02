@@ -2,7 +2,7 @@
 // files), a zip of that document (backup.json) and those bytes, each an entry of its own. Neither side builds the whole file as one
 // string: the JSON is written a row at a time into a Blob, and bytes stay Blobs throughout.
 // API keys are never included.
-import { db, type Conversation, type MessageRecord, type SavedPrompt, type Skill } from './schema';
+import { db, type Conversation, type MessageRecord, type Skill } from './schema';
 import { FRONTMATTER_MAX, validateSkill } from '../skills/skill';
 import { openValue, seal, unseal } from './sealed';
 import { DATA_TABLES } from './data-tables';
@@ -42,7 +42,6 @@ export interface ExportFile {
   exportedAt: string;
   conversations: ExportedConversation[];
   messages: MessageRecord[];
-  prompts: SavedPrompt[];
   /** Since v3 */
   skills?: Skill[];
   /** Rows of registered data tables, by table key (folders since v10, files, skillFiles) */
@@ -98,7 +97,6 @@ export async function exportBackup(includeBinary = false): Promise<Blob> {
   const exported = ({ workDirId, ...c }: Conversation): ExportedConversation => ({ ...c, ...(folderPath(workDirId) ? { workDir: folderPath(workDirId) } : {}) });
   list('conversations', (await openAll(await d.conversations.toArray())).map(exported));
   list('messages', (await openAll(await d.messages.toArray())).map(renameFields));
-  list('prompts', await openAll(await d.prompts.toArray()));
   list('skills', await openAll(await d.skills.toArray()));
   for (const table of DATA_TABLES) {
     list(table.key, await table.exportRows({ includeBinary }));
@@ -136,7 +134,6 @@ export async function importBackup(file: Blob): Promise<ImportResult> {
 export interface ImportResult {
   conversations: number;
   messages: number;
-  prompts: number;
   skills: number;
   skipped: number;
   /** Rows added per data table (e.g. { files: 3, skillFiles: 1 }) */
@@ -147,15 +144,14 @@ export interface ImportResult {
 export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> = new Map()): Promise<ImportResult> {
   const f = validate(...upgradeBackup(raw, files));
   const d = db();
-  const res: ImportResult = { conversations: 0, messages: 0, prompts: 0, skills: 0, skipped: 0, tables: {} };
+  const res: ImportResult = { conversations: 0, messages: 0, skills: 0, skipped: 0, tables: {} };
   // Encrypt up front, outside the transaction (awaiting inside would close the transaction)
   const stored = ({ workDir: _w, ...c }: ExportedConversation): Conversation => ({ ...c, temporary: undefined });
   const conversations = await Promise.all(f.conversations.map((c) => seal('conversations', stored(c))));
   const added = new Set<string>();
   const messages = await Promise.all(f.messages.map((m) => seal('messages', m)));
-  const prompts = await Promise.all(f.prompts.map((p) => seal('prompts', p)));
   const skills = await Promise.all((f.skills ?? []).map((s) => seal('skills', s)));
-  await d.transaction('rw', [d.conversations, d.messages, d.prompts, d.skills], async () => {
+  await d.transaction('rw', [d.conversations, d.messages, d.skills], async () => {
     for (const c of conversations) {
       if (await d.conversations.get(c.id)) {
         res.skipped++;
@@ -172,14 +168,6 @@ export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> =
       }
       await d.messages.put(m);
       res.messages++;
-    }
-    for (const p of prompts) {
-      if (await d.prompts.get(p.id)) {
-        res.skipped++;
-        continue;
-      }
-      await d.prompts.put(p);
-      res.prompts++;
     }
     // Skill names are unique. If one with the same ID or name exists, keep the local one
     for (const s of skills) {
@@ -376,9 +364,6 @@ export function validate(raw: unknown, files: ReadonlyMap<string, Blob> = new Ma
     } as MessageRecord))
     // Reject system messages other than compaction nodes (so instructions cannot be slipped into a conversation)
     .filter((m) => m.role !== 'system' || !!m.compaction);
-  const prompts = (Array.isArray(f.prompts) ? f.prompts : [])
-    .filter((p) => p && isStr(p.id) && isStr(p.name) && isStr(p.content))
-    .map((p) => ({ id: p.id, name: p.name, content: p.content, updatedAt: typeof p.updatedAt === 'number' ? p.updatedAt : Date.now() }));
   const skills = (Array.isArray(f.skills) ? f.skills : [])
     .filter((s) => s && isStr(s.id) && isStr(s.name) && isStr(s.description) && isStr(s.body))
     .map((s) => ({
@@ -395,5 +380,5 @@ export function validate(raw: unknown, files: ReadonlyMap<string, Blob> = new Ma
     .filter((s) => !validateSkill(s));
   const conversationIds = new Set(conversations.map((c) => c.id));
   const tables = Object.fromEntries(DATA_TABLES.map((t) => [t.key, t.clean(f[t.key], { conversationIds, files })]));
-  return { format: EXPORT_FORMAT, version: f.version, exportedAt: String(f.exportedAt ?? ''), conversations, messages, prompts, skills, ...tables, settings: [] };
+  return { format: EXPORT_FORMAT, version: f.version, exportedAt: String(f.exportedAt ?? ''), conversations, messages, skills, ...tables, settings: [] };
 }

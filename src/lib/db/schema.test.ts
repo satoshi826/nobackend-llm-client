@@ -73,6 +73,8 @@ describe('database upgrades', () => {
     // v14 moved the texts into fileData, and dropped fileTexts
     expect((await db.fileData.get('t')) as unknown).toMatchObject({ enc: bytes });
     expect(db.tables.map((t) => t.name)).not.toContain('fileTexts');
+    // v16 dropped the saved prompts
+    expect(db.tables.map((t) => t.name)).not.toContain('prompts');
     const image = await db.blobs.get('i');
     expect(image!.infoEnc).toEqual(bytes);
     expect(image!.enc!.iv).toEqual(new Uint8Array([0, 1, 2]));

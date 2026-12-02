@@ -190,13 +190,6 @@ export interface SkillFileRecord {
   data: StoredBytes;
 }
 
-export interface SavedPrompt {
-  id: string;
-  name: string;
-  content: string;
-  updatedAt: number;
-}
-
 export interface SettingRecord {
   key: string;
   /** The value, or (a setting that holds the user's text, with a passphrase) enc instead */
@@ -242,7 +235,6 @@ export class AppDB extends Dexie {
   conversations!: Table<Conversation, string>;
   messages!: Table<MessageRecord, string>;
   blobs!: Table<BlobRecord, string>;
-  prompts!: Table<SavedPrompt, string>;
   models!: Table<ModelRecord, [string, string]>;
   settings!: Table<SettingRecord, string>;
   skills!: Table<Skill, string>;
@@ -321,6 +313,8 @@ export class AppDB extends Dexie {
     // v15: files and folders as nodes of a tree (an entry: the folder's id and a name), folders kept even when empty.
     // Files' records move from files after unlock, as they are encrypted (lib/db/convert.ts); contents stay by id
     this.version(15).stores({ nodes: 'id' });
+    // v16: saved prompts go (the app no longer keeps a list of system prompts)
+    this.version(16).stores({ prompts: null });
     this.version(8)
       .stores({ blobs: 'id, conversationId, createdAt' })
       .upgrade((tx) =>

@@ -118,7 +118,7 @@ describe('validate (backup files)', () => {
     expect(validate(file({ messages: [msg({ attachments: [{ fileId: 'g' }] })] })).messages[0].attachments).toBeUndefined();
   });
 
-  it('keeps well-formed prompts and valid skills, and never imports settings', () => {
+  it('keeps valid skills, and never imports settings or saved prompts', () => {
     const v = validate(
       file({
         prompts: [{ id: 'p', name: 'n', content: 'c' }, { id: 'q', name: 'n' }],
@@ -130,8 +130,7 @@ describe('validate (backup files)', () => {
         settings: [{ key: 'settings', value: { enabledProviders: ['evil'] } }]
       })
     );
-    expect(v.prompts.map((p) => p.id)).toEqual(['p']);
-    expect(typeof v.prompts[0].updatedAt).toBe('number');
+    expect(v).not.toHaveProperty('prompts');
     expect(v.skills!.map((s) => s.id)).toEqual(['s1', 's3']);
     expect(v.skills![0].modelInvocable).toBe(true);
     expect(v.skills![0].createdBy).toBeUndefined();

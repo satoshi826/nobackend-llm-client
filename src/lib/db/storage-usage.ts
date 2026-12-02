@@ -20,7 +20,7 @@ export interface StorageBreakdown {
   videos: StorageUse;
   /** Other files (PDFs, archives, other apps' documents) with their earlier versions */
   others: StorageUse;
-  /** Bytes of the settings, the model lists, the usage log, saved prompts and skills with their files */
+  /** Bytes of the settings, the model lists, the usage log and skills with their files */
   other: number;
 }
 
@@ -55,6 +55,6 @@ export async function storageBreakdown(): Promise<StorageBreakdown> {
   return {
     conversations: await measure(['conversations', 'messages'], 'conversations'),
     ...(await files()),
-    other: (await measure(['settings', 'models', 'usage', 'prompts', 'skills', 'skillFiles'], 'settings')).bytes
+    other: (await measure(['settings', 'models', 'usage', 'skills', 'skillFiles'], 'settings')).bytes
   };
 }

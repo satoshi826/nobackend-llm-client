@@ -37,7 +37,7 @@ describe('backups of every released version', () => {
     const r = await importBackup(new Blob([readFileSync(new URL(backups.get(v)!, dir))]));
     // From v7 videos come back too (the v7 backup has one), from v8 a skill's files, from v9 any file (a PDF, a zip, an
     // image with the one before its last change)
-    expect(r).toMatchObject({ conversations: 1, messages: 7, prompts: 1, skills: 1, skipped: 0, tables: { files: v >= 9 ? 6 : v >= 7 ? 3 : 2, ...(v >= 8 ? { skillFiles: 2 } : {}), ...(v >= 10 ? { folders: 4 } : {}) } });
+    expect(r).toMatchObject({ conversations: 1, messages: 7, skills: 1, skipped: 0, tables: { files: v >= 9 ? 6 : v >= 7 ? 3 : 2, ...(v >= 8 ? { skillFiles: 2 } : {}), ...(v >= 10 ? { folders: 4 } : {}) } });
     const conv = await repo.getConversation('conv-1');
     expect(conv).toMatchObject({ title: 'Trip plan', pinned: 1, tags: ['travel'], currentLeafId: 'm-7' });
     // The working folder, named by its path in the backup, by its id here

@@ -22,7 +22,7 @@ function fakeStorage(): Storage {
   };
 }
 
-const ALL = ['settings', 'prompts', 'skills'] as const;
+const ALL = ['settings', 'skills'] as const;
 const skill = (id: string, name = id, body = 'Use reference/a.md.'): Skill => ({ id, name, description: 'Plans trips.', body, modelInvocable: true, createdAt: 1, updatedAt: 1 });
 const file = (path: string, data: string | Uint8Array, mime = 'text/markdown') => ({ path, mime, data: new Blob([data as BlobPart], { type: mime }) });
 /** Everything the copy keeps, as one text */
@@ -37,27 +37,25 @@ afterEach(async () => {
 });
 
 describe('the copy in localStorage', () => {
-  it('keeps skills with their text files, settings and saved prompts, and brings them back into an emptied database', async () => {
+  it('keeps skills with their text files and settings, and brings them back into an emptied database', async () => {
     await putSkill(skill('s1', 'trip-planner'), [file('reference/a.md', '# Kyoto'), file('assets/logo.png', new Uint8Array([137, 80, 78, 71]), 'image/png')]);
-    await repo.putPrompt({ id: 'p1', name: 'Short', content: 'Answer briefly.', updatedAt: 1 });
     await repo.setSetting('settings', { language: 'ja', toolPermissions: { fetch_url: 'allow' } });
     await repo.setSetting('settings:web', { enabled: false });
     await repo.setSetting('ui:filer', { view: 'grid' });
     await repo.setSetting('appearance:backgroundImage', 'data:image/jpeg;base64,AAAA');
     await repo.setSetting('cache:videoModels:venice', { list: [] });
     await writeMirror(ALL);
-    expect(mirrorSummary()).toMatchObject({ skills: 1, files: 1, left: 1, prompts: 1, settings: 3, sealed: false });
+    expect(mirrorSummary()).toMatchObject({ skills: 1, files: 1, left: 1, settings: 3, sealed: false });
     expect(stored()).not.toContain('backgroundImage');
     expect(stored()).not.toContain('cache:');
 
     await emptyDatabase();
     const r = await restoreMirror(() => Promise.reject(new Error('no key is needed')));
-    expect(r).toMatchObject({ skills: 1, prompts: 1, settings: 3, partial: [{ name: 'trip-planner', files: 1 }], skipped: [] });
+    expect(r).toMatchObject({ skills: 1, settings: 3, partial: [{ name: 'trip-planner', files: 1 }], skipped: [] });
     expect((await listSkills()).map((s) => s.name)).toEqual(['trip-planner']);
     const files = await listSkillFiles('s1');
     expect(files.map((f) => f.path)).toEqual(['reference/a.md']);
     expect(await (await readSkillFileData(files[0].id))!.text()).toBe('# Kyoto');
-    expect(await repo.listPrompts()).toMatchObject([{ id: 'p1', content: 'Answer briefly.' }]);
     expect(await repo.getSetting('settings', {})).toEqual({ language: 'ja', toolPermissions: { fetch_url: 'allow' } });
     expect(await repo.getSetting('ui:filer', {})).toEqual({ view: 'grid' });
     expect(await repo.getSetting('appearance:backgroundImage', null)).toBeNull();
@@ -81,7 +79,6 @@ describe('the copy in localStorage', () => {
     repo.sealSettingKey('settings:chat');
     await repo.setSealedSetting('settings:chat', { defaultSystemPrompt: 'Secret instructions' });
     await putSkill(skill('s1', 'trip-planner', 'Secret skill body'), [file('reference/a.md', 'Secret file text')]);
-    await repo.putPrompt({ id: 'p1', name: 'Secret prompt name', content: 'Secret prompt text', updatedAt: 1 });
     await writeMirror(ALL);
     const all = stored();
     expect(all).not.toMatch(/Secret/);
@@ -89,7 +86,7 @@ describe('the copy in localStorage', () => {
     expect(all).not.toContain('not copied');
     // The skill's name stays plain, as the database keeps it
     expect(all).toContain('trip-planner');
-    expect(mirrorSummary()).toMatchObject({ sealed: true, skills: 1, files: 1, prompts: 1 });
+    expect(mirrorSummary()).toMatchObject({ sealed: true, skills: 1, files: 1 });
 
     // The database emptied, a new data key (the passphrase set again): the copy opens with the key it was made with
     await emptyDatabase();
@@ -101,13 +98,12 @@ describe('the copy in localStorage', () => {
       return key;
     });
     expect(opened).toEqual([wrapped]);
-    expect(r).toMatchObject({ skills: 1, prompts: 1, settings: 1 });
+    expect(r).toMatchObject({ skills: 1, settings: 1 });
     expect(await db().settings.get(DATA_KEY_SETTING)).toBeUndefined();
     expect((await db().skills.toArray())[0]).toHaveProperty('enc');
     expect((await listSkills())[0].body).toBe('Secret skill body');
     const [f] = await listSkillFiles('s1');
     expect(await (await readSkillFileData(f.id))!.text()).toBe('Secret file text');
-    expect(await repo.listPrompts()).toMatchObject([{ content: 'Secret prompt text' }]);
     expect(await repo.getSealedSetting('settings:chat', {})).toEqual({ defaultSystemPrompt: 'Secret instructions' });
   });
 
@@ -131,7 +127,7 @@ describe('the copy in localStorage', () => {
     await repo.putConversation({ id: 'c1', title: 't', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [] });
     await repo.putConversation({ id: 'c2', title: 't', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [], temporary: true });
     await writeMarker();
-    expect(readStored<Marker>('marker')).toMatchObject({ conversations: 1, skills: 1, messages: 0, files: 0, prompts: 0 });
+    expect(readStored<Marker>('marker')).toMatchObject({ conversations: 1, skills: 1, messages: 0, files: 0 });
     expect(await storedCounts()).toMatchObject({ conversations: 1 });
   });
 });

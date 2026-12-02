@@ -31,7 +31,6 @@ export class DataLockedError extends Error {
 export const PLAIN_FIELDS = {
   conversations: ['id', 'createdAt', 'updatedAt', 'pinned'],
   messages: ['id', 'conversationId', 'parentId', 'createdAt'],
-  prompts: ['id', 'createdAt', 'updatedAt'],
   // The name stays plain: skills are listed by it and kept unique through its index
   skills: ['id', 'name', 'createdAt', 'updatedAt'],
   // data: the file's bytes, encrypted apart as bytes (lib/db/bytes.ts)

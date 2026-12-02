@@ -75,9 +75,9 @@ export async function diagnosticsText(): Promise<string> {
   const kept = storedDataInfo();
   const when = (at: number) => new Date(at).toISOString();
   const c = kept.copy;
-  lines.push(`Copy in localStorage: ${c ? `${c.size} chars, skills ${c.skills}, skill files ${c.files} (left out ${c.left}), prompts ${c.prompts}, settings ${c.settings}${c.sealed ? ', encrypted' : ''}` : 'none'}`);
+  lines.push(`Copy in localStorage: ${c ? `${c.size} chars, skills ${c.skills}, skill files ${c.files} (left out ${c.left}), settings ${c.settings}${c.sealed ? ', encrypted' : ''}` : 'none'}`);
   const m = kept.marker;
-  lines.push(`Marker: ${m ? `conversations ${m.conversations}, messages ${m.messages}, skills ${m.skills}, files ${m.files}, prompts ${m.prompts}, at ${when(m.at)}` : 'none'}`);
+  lines.push(`Marker: ${m ? `conversations ${m.conversations}, messages ${m.messages}, skills ${m.skills}, files ${m.files}, at ${when(m.at)}` : 'none'}`);
   const made = kept.created;
   lines.push(`Database made anew: ${made ? `${when(made.at)}${made.dataLoss ? ` (data loss: ${made.dataLoss}${made.message ? `, ${made.message}` : ''})` : ''}` : 'not seen'}`);
   if (kept.loss) lines.push(`Found emptied: ${when(kept.loss.at)}, ${kept.loss.restored ? 'copy restored' : 'copy not restored'}`);

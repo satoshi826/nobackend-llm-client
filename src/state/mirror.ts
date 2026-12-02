@@ -1,4 +1,4 @@
-// The copy of skills, settings and saved prompts kept in localStorage, and the marker of how much was stored
+// The copy of skills and settings kept in localStorage, and the marker of how much was stored
 // (lib/db/mirror.ts). Written in the tab that uses the data, a few seconds after the data changes (gathered: a
 // localStorage write holds the page up), and when the page is hidden. At start, an empty database that the marker
 // says held data is a loss: it is told to the user, with the copy to restore, until restored or declined, and the
@@ -35,7 +35,7 @@ export interface Created {
 }
 
 const WAIT_MS = 2000;
-const ALL_PARTS: MirrorPart[] = ['settings', 'prompts', 'skills'];
+const ALL_PARTS: MirrorPart[] = ['settings', 'skills'];
 const dirty = new Set<MirrorPart>();
 let markerDirty = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -56,8 +56,8 @@ export async function checkStoredData() {
     let found = readStored<Loss>('lost');
     const marker = readStored<Marker>('marker');
     if (!found && marker && countsTotal(marker) > 0 && countsTotal(await storedCounts()) === 0) {
-      const { conversations, messages, skills, files, prompts } = marker;
-      found = { at: Date.now(), before: { conversations, messages, skills, files, prompts }, copy: mirrorSummary() };
+      const { conversations, messages, skills, files } = marker;
+      found = { at: Date.now(), before: { conversations, messages, skills, files }, copy: mirrorSummary() };
       writeStored('lost', found);
     }
     loss.value = found;

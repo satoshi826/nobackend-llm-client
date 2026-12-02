@@ -1,6 +1,6 @@
 // Repository layer. Temporary chat conversations are kept in memory only and never written to IndexedDB.
-// With a passphrase, the content of conversations, messages, saved prompts and skills is stored encrypted (sealed.ts).
-import { db, type Conversation, type MessageRecord, type SavedPrompt, type ModelRecord, type SettingRecord } from './schema';
+// With a passphrase, the content of conversations, messages and skills is stored encrypted (sealed.ts).
+import { db, type Conversation, type MessageRecord, type ModelRecord, type SettingRecord } from './schema';
 import type { UsageRecord } from '../usage';
 import { openValue, seal, sealValue, unseal, type SealedTable } from './sealed';
 import type { Sealed } from '../crypto/data';
@@ -216,11 +216,6 @@ export const clearUsage = () => db().usage.clear();
 /** Usage of one conversation */
 export const usageForConversation = (conversationId: string) => db().usage.where('conversationId').equals(conversationId).toArray();
 
-// ---- prompts ----
-export const listPrompts = async () => Promise.all((await db().prompts.orderBy('updatedAt').reverse().toArray()).map((p) => unseal(p)));
-export const putPrompt = async (p: SavedPrompt) => db().prompts.put(await seal('prompts', p));
-export const deletePrompt = (id: string) => db().prompts.delete(id);
-
 // ---- models cache ----
 export async function replaceModels(providerId: string, models: Omit<ModelRecord, 'fetchedAt'>[]): Promise<void> {
   const now = Date.now();
@@ -264,7 +259,7 @@ async function resealSettings(from: DataKey | null, to: DataKey | null) {
 }
 
 // ---- Switching encryption on/off (setting / removing the passphrase) ----
-const CORE_SEALED_TABLES = ['conversations', 'messages', 'prompts', 'skills'] as const;
+const CORE_SEALED_TABLES = ['conversations', 'messages', 'skills'] as const;
 
 /** Encrypt / decrypt every row of one sealed table (also used by data tables that store sealed rows) */
 export async function resealTable(t: SealedTable, from: DataKey | null, to: DataKey | null, onProgress?: (done: number, total: number) => void): Promise<void> {
@@ -303,7 +298,7 @@ export async function wipeAll(): Promise<void> {
 /** Row counts per table (diagnostics; reads no content) */
 export async function tableCounts(): Promise<Record<string, number>> {
   const d = db();
-  const names = ['conversations', 'messages', 'nodes', 'files', 'fileData', 'blobs', 'skills', 'skillFiles', 'prompts', 'usage', 'models'] as const;
+  const names = ['conversations', 'messages', 'nodes', 'files', 'fileData', 'blobs', 'skills', 'skillFiles', 'usage', 'models'] as const;
   const out: Record<string, number> = {};
   for (const n of names) out[n] = await (n === 'fileData' ? contentCount() : d.table(n).count());
   return out;

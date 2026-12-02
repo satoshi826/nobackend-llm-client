@@ -26,7 +26,7 @@ describe('the image entry', () => {
   });
 
   it('turns image mode on', () => {
-    imageEntry.run();
+    if ('run' in imageEntry) imageEntry.run();
     expect(setImageMode).toHaveBeenCalledWith(true);
   });
 });

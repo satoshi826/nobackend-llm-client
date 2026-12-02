@@ -1,6 +1,6 @@
 // Flows of the conversation: answers, models, temporary chats, usage, errors, the sidebar, versions, thinking
 import type { Page } from 'playwright';
-import { addFirstProvider, addVenice, answer, ask, type Flow, modelButton, openSettings, pickFiles, pickModel, send, settled, stored, until } from './helpers.ts';
+import { addFirstProvider, addVenice, answer, ask, composer, type Flow, modelButton, openSettings, pickFiles, pickModel, send, settled, stored, until } from './helpers.ts';
 
 export const chat: Flow = {
   name: 'chat',
@@ -395,12 +395,25 @@ export const instructions: Flow = {
 
 export const newChatEntries: Flow = {
   name: 'newChatEntries',
-  label: "a new chat's empty screen offers image mode, attaching and skills → each does what its control under the input box does",
+  label:
+    "a new chat's empty screen offers image mode, attaching and skills, and a working folder once the Files tab has folders → each does what its control under the input box does, and a folder chosen starts the chat in it as the folder's Chat in this folder does",
   async run({ page, url, a11y, focus, shot }) {
     await page.goto(url);
     await addVenice(page);
     const entry = (name: string) => page.getByRole('main').getByRole('button', { name, exact: true });
     await entry('Create an image').waitFor();
+    if (await entry('Choose a working folder').count()) throw new Error('A working folder is offered with no folder to choose');
+    for (const name of ['travel-notes', 'website']) {
+      await page.getByRole('tab', { name: 'Files' }).click();
+      await page.getByRole('button', { name: 'Add here' }).click();
+      await page.getByRole('menuitem', { name: 'New folder' }).click();
+      await page.getByLabel('Folder name').fill(name);
+      // Sent from the field: the dialog's Save button may still be rising into place
+      await page.getByLabel('Folder name').press('Enter');
+      await page.getByRole('main').getByText(name, { exact: true }).waitFor();
+    }
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await entry('Choose a working folder').waitFor();
     await shot('new chat');
     await a11y('new chat');
     await focus('new chat');
@@ -425,5 +438,20 @@ export const newChatEntries: Flow = {
     await page.getByRole('button', { name: 'Skills: 1' }).waitFor();
     await page.keyboard.press('Escape');
     await shot('a file and a skill from the new chat');
+    // A working folder: the Files tab's folders, one of them chosen as "Chat in this folder" chooses it
+    await entry('Choose a working folder').click();
+    const folders = page.getByRole('dialog', { name: 'Choose a working folder' });
+    await folders.getByRole('button', { name: 'website' }).waitFor();
+    await a11y('working folder dialog');
+    await shot('working folder dialog');
+    // Closed without a choice, it gives the focus back to its entry
+    await page.keyboard.press('Escape');
+    await until('the focus to go back to the entry', () => entry('Choose a working folder').evaluate((e) => e === document.activeElement));
+    await entry('Choose a working folder').click();
+    await folders.getByRole('button', { name: 'travel-notes' }).click();
+    await page.getByRole('button', { name: 'Working folder: travel-notes/' }).waitFor();
+    await entry('Choose a working folder').waitFor({ state: 'detached' });
+    await until('the focus to move to the input box', () => composer(page).evaluate((e) => e === document.activeElement));
+    await shot('working folder chosen');
   }
 };

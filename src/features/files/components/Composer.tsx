@@ -1,12 +1,14 @@
-// Input box pieces: the attach button (device / saved files) and the list of attached files
+// Input box pieces: the attach button (device / saved files), the list of attached files, and choosing a new chat's
+// working folder from its empty screen
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
 import type { Conversation } from '../../../lib/db/schema';
 import type { NewChatEntry } from '../../../components/extensions';
-import { Button, Icon, Spinner, cx } from '../../../components/ui';
+import { Button, Icon, Modal, Spinner, cx } from '../../../components/ui';
 import { MenuItem, Popover } from '../../../components/menu';
 import { FilePicker } from '../../../components/FilePicker';
-import { ATTACH_INLINE_CHARS, attachExisting, detach, openFile, openFolder, pendingAttachments, shownWorkDir, uploadFiles } from '../state';
+import { ATTACH_INLINE_CHARS, attachExisting, chatInFolder, detach, openFile, openFolder, pendingAttachments, shownWorkDir, uploadFiles, workDirChoices } from '../state';
+import { FolderChoice } from '../filer/dialogs';
 import { currentInstructions } from '../../../state/instructions';
 import { atPath } from '../../../lib/db/catalog';
 import { AGENTS_MD } from '../../../lib/model-path';
@@ -22,6 +24,35 @@ const setMenu = (open: boolean) => (attachMenu.value = open);
 
 /** On a new chat's empty screen: the attach menu of the input box */
 export const attachEntry: NewChatEntry = { icon: 'paperclip', label: () => t('attach.entry'), run: () => setMenu(true) };
+
+/** The Files tab's folders, to start the chat in one as their menu's "Chat in this folder" does */
+function WorkDirDialog({ onClose }: { onClose(): void }) {
+  return (
+    <Modal title={t('workDir.choose')} onClose={onClose}>
+      <p class="mb-3 text-sm text-muted">{t('workDir.chooseNote')}</p>
+      <ul class="space-y-0.5">
+        {workDirChoices.value.map((f) => (
+          <FolderChoice
+            key={f}
+            folder={f}
+            onPick={(folder) => {
+              onClose();
+              void chatInFolder(folder);
+            }}
+          />
+        ))}
+      </ul>
+    </Modal>
+  );
+}
+
+/** On a new chat's empty screen: a folder to work in, while there is one and the chat has none (never a temporary chat) */
+export const workDirEntry: NewChatEntry = {
+  icon: 'folder',
+  label: () => t('workDir.choose'),
+  shown: (conv) => !conv.temporary && !shownWorkDir(conv) && workDirChoices.value.length > 0,
+  Dialog: WorkDirDialog
+};
 
 export function AttachButton({ conv }: { conv: Conversation }) {
   const menu = attachMenu.value;

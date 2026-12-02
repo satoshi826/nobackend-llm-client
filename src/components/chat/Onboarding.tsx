@@ -1,5 +1,5 @@
 // Screens shown instead of the conversation: empty new chat, first provider, key setup / unlock, passphrase prompt
-import { useLayoutEffect, useRef } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { currentConv, updateConversation } from '../../state/conversations';
 import { vaultState } from '../../state/keys';
 import { providerById } from '../../state/models';
@@ -30,12 +30,13 @@ export function WithSettingsLink({ text, label, tab }: { text: string; label: st
 export function EmptyState() {
   const temp = !!currentConv.value.temporary;
   return (
-    <div class="flex flex-1 flex-col items-center justify-center px-6 text-center">
+    // Only the heading and the text are centred: an entry's dialog, drawn inside, lays out its own text
+    <div class="flex flex-1 flex-col items-center justify-center px-6">
       <div class="mb-3 grid size-12 place-items-center rounded-2xl bg-glass-strong">
         <Icon name={temp ? 'ghost' : 'shield'} class="size-6 text-muted" />
       </div>
-      <h1 class="text-xl font-semibold">{temp ? t('onb.tempHeading') : t('onb.emptyHeading')}</h1>
-      <p class="mt-2 max-w-md text-sm text-muted">
+      <h1 class="text-center text-xl font-semibold">{temp ? t('onb.tempHeading') : t('onb.emptyHeading')}</h1>
+      <p class="mt-2 max-w-md text-center text-sm text-muted">
         {temp ? t('onb.tempText') : t('onb.emptyText')}
       </p>
       <Entries />
@@ -46,29 +47,38 @@ export function EmptyState() {
 /** Ways into what the input box can do that people would not find by themselves, each doing what its own control does */
 function Entries() {
   const list = newChatEntries(currentConv.value);
+  const row = useRef<HTMLDivElement>(null);
   const pressed = useRef(false);
+  const [open, setOpen] = useState<string | null>(null);
   const shown = list.map((e) => e.id).join();
-  useLayoutEffect(() => {
-    // The entry pressed went with what it did (a mode took the input box over): the focus goes on to the input box
-    if (pressed.current && document.activeElement === document.body && !touchDevice) composerFocus.value++;
-    pressed.current = false;
-  }, [shown]);
+  useEffect(() => {
+    // The entry pressed went with what it did (a mode took the input box over, a folder was chosen), and the focus
+    // with it: it goes on to the input box. Asked again while it has not landed (a closed dialog may still hold the
+    // page inert); done once it is somewhere else than on the entries or in an entry's dialog
+    if (open || !pressed.current) return;
+    const at = document.activeElement;
+    if (at === document.body && !touchDevice) composerFocus.value++;
+    else if (!row.current?.contains(at)) pressed.current = false;
+  }, [shown, open]);
   if (!list.length) return null;
+  const dialog = list.find((e) => e.id === open);
   return (
-    <div class="mt-6 flex flex-wrap justify-center gap-2">
+    <div ref={row} class="mt-6 flex flex-wrap justify-center gap-2">
       {list.map((e) => (
         <Button
           key={e.id}
           variant="outline"
           onClick={() => {
             pressed.current = true;
-            e.run();
+            if ('run' in e) e.run();
+            else setOpen(e.id);
           }}
         >
           <Icon name={e.icon} class="size-4 text-muted" />
           {textOf(e.label)}
         </Button>
       ))}
+      {dialog && 'Dialog' in dialog && <dialog.Dialog onClose={() => setOpen(null)} />}
     </div>
   );
 }

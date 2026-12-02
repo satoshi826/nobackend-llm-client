@@ -74,14 +74,16 @@ export interface ComposerAddon {
   entry?: NewChatEntry;
 }
 
-/** A button on a new chat's empty screen that does what the add-on's own control does (turns its mode on, opens its menu) */
-export interface NewChatEntry {
+/**
+ * A button on a new chat's empty screen that does what the add-on's own control does (turns its mode on, opens its
+ * menu), or opens a dialog of its own for what has no control in the input box (choosing a working folder)
+ */
+export type NewChatEntry = {
   icon: IconName;
   label: Text;
   /** Whether it can be used now (default: whenever the add-on is shown) */
   shown?(conv: Conversation): boolean;
-  run(): void;
-}
+} & ({ run(): void } | { Dialog: ComponentType<{ onClose(): void }> });
 
 // ---- sidebar, main area, header ----
 /** A tab at the top of the sidebar (the conversation list is the built-in first tab) */

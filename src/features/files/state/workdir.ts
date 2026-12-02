@@ -3,7 +3,7 @@
 // run_javascript, and loading the data
 import * as fdb from '../../../lib/db/files';
 import { convertWorkDirs, moveIntoWorkDirs } from '../../../lib/db/paths';
-import { allFiles, atPath, catalogFile, ensureCatalog, folderPath, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
+import { allFiles, allFolders, atPath, catalogFile, ensureCatalog, folderPath, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
 import { changedOutside } from '../../../lib/db/file-store';
 import { attachmentsOf, fileUses, modelPathOf } from './attachments';
 import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, textMimeFromName, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
@@ -11,7 +11,7 @@ import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord, Origin } from '../../../lib/db/schema';
 import { conversations, updateConversation, writingOf } from '../../../state/conversations';
 import { filesVersion } from '../../../state/stored';
-import { signal } from '@preact/signals';
+import { computed, signal } from '@preact/signals';
 import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings, pickLegacy } from '../../../state/feature-settings';
 import { contributedDynamicTools, contributedTools, registerToolProvider } from '../../../state/tool-registry';
@@ -77,6 +77,15 @@ export function shownWorkDir(conv: Conversation): string {
   void catalogLoads.value;
   return folderPath(conv.workDirId);
 }
+
+/** The folders a new chat can be started in (chatInFolder: any of the Files tab's), by path, as the catalog loads and folders change */
+export const workDirChoices = computed(() => {
+  void filesVersion.value;
+  void catalogLoads.value;
+  return allFolders()
+    .map((f) => f.path)
+    .sort((a, b) => a.localeCompare(b));
+});
 
 /** The conversation's working folder as it is now ('todo-app/'; '' before its first file, or when it is gone) */
 export function workDirOf(convId: string): string {

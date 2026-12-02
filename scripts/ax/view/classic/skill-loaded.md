@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (12) | 2220 |
+| Tool definitions (12) | 2302 |
 | System prompt | 106 |
 | Messages (text) | 371 |
-| Total | 2697 |
+| Total | 2779 |
 
 ## System prompt
 
@@ -266,7 +266,7 @@ Write a text file: a new file, or the whole new text of one there is. Use it for
 }
 ```
 
-### edit_file (208 tokens)
+### edit_file (290 tokens)
 
 ```
 Replace text in a file: old_string, copied exactly from its current text (same spaces, indentation and line breaks, without line numbers or the <file> tag), must occur once unless replace_all is set. Read the file first unless you have seen its current text. The result shows the changed lines: check them there instead of reading the file again.
@@ -291,12 +291,32 @@ Replace text in a file: old_string, copied exactly from its current text (same s
     "replace_all": {
       "type": "boolean",
       "description": "Optional. true to replace every occurrence."
+    },
+    "edits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "old_string": {
+            "type": "string"
+          },
+          "new_string": {
+            "type": "string"
+          },
+          "replace_all": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "old_string",
+          "new_string"
+        ]
+      },
+      "description": "Optional, in place of the three above: several changes to this file in one call, each found in its current text; all are made, or none."
     }
   },
   "required": [
-    "path",
-    "old_string",
-    "new_string"
+    "path"
   ]
 }
 ```

@@ -311,6 +311,38 @@ describe('file tools', () => {
     expect(d.content).toContain('-     \tline 1\n     1\tline 2');
     expect((await run(deps, 'edit_file', { path: 'a.js', old_string: 'line 5', new_string: 'line 5' })).content).toBe('new_string is the same as old_string: nothing changed in "/user/work/a.js".');
   });
+  it('makes several edits in one call, each found in the current text, all or none, with one view of the lines they changed', async () => {
+    const { deps, texts, files } = memDeps();
+    const page = '<title>Sales</title>\n<h1>Sales</h1>\n<a href="r">Regions</a>\n</body>';
+    await run(deps, 'write_file', { path: 'p.html', content: page });
+    const text = () => texts.get([...files.values()].find((f) => f.path === 'work/p.html')!.id);
+    const edits = [
+      { old_string: 'Sales', new_string: 'Sales 2026', replace_all: true },
+      { old_string: '>Regions<', new_string: '>Regions map<' },
+      { old_string: '</body>', new_string: '<footer>By finance</footer>\n</body>' }
+    ];
+    // One that is not there, or that overlaps another, refuses them all and says which
+    await expect(run(deps, 'edit_file', { path: 'p.html', edits: [...edits, { old_string: 'nope', new_string: 'x' }] })).rejects.toMatchObject({ english: expect.stringMatching(/^Edit 4: old_string isn't in the file/) });
+    await expect(run(deps, 'edit_file', { path: 'p.html', edits: [edits[1], { old_string: 'Regions', new_string: 'R' }] })).rejects.toMatchObject({ english: 'Edits 1 and 2 change the same text: make them one edit.' });
+    await expect(run(deps, 'edit_file', { path: 'p.html', edits: [edits[0], { old_string: 'x' }] })).rejects.toMatchObject({ english: expect.stringMatching(/^Edit 2: new_string/) });
+    expect(text()).toBe(page);
+    const r = await run(deps, 'edit_file', { path: 'p.html', edits });
+    expect(text()).toBe('<title>Sales 2026</title>\n<h1>Sales 2026</h1>\n<a href="r">Regions map</a>\n<footer>By finance</footer>\n</body>');
+    expect(r.content).toContain('(4 replacements by 3 edits,');
+    expect(r.content.split('\n').slice(1)).toEqual([
+      '-     \t<title>Sales</title>',
+      '+    1\t<title>Sales 2026</title>',
+      '-     \t<h1>Sales</h1>',
+      '+    2\t<h1>Sales 2026</h1>',
+      '-     \t<a href="r">Regions</a>',
+      '+    3\t<a href="r">Regions map</a>',
+      '+    4\t<footer>By finance</footer>',
+      '     5\t</body>'
+    ]);
+    // The approval card shows the change all the edits make together
+    const plan = (await tool(deps, 'edit_file').plan!({ path: 'p.html', edits: [{ old_string: 'By finance', new_string: 'By sales', replace_all: false }] })) as PlannedChange;
+    expect(plan).toMatchObject({ kind: 'text', after: expect.stringContaining('By sales') });
+  });
   it('shows changes that are close as one, and at most 40 lines of them', async () => {
     const { deps } = memDeps();
     await run(deps, 'write_file', { path: 'b.txt', content: Array.from({ length: 200 }, (_, i) => (i % 4 === 0 ? 'x' : `l${i}`)).join('\n') });

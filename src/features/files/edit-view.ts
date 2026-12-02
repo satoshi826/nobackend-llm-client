@@ -39,25 +39,34 @@ interface Change {
 
 const cut = (s: string) => (s.length > LINE_CHARS ? `${s.slice(0, LINE_CHARS)}…` : s);
 
+/** A replacement of `oldLen` characters at `at` (a position in the text before) by `newLen` characters */
+export interface Replacement {
+  at: number;
+  oldLen: number;
+  newLen: number;
+}
+
 /**
- * The lines an edit changed: each replacement of `oldLen` characters at `at` (positions in `before`, in order) by
- * `newLen` characters, as '-' lines removed and '+' lines added with their numbers in the new text, CONTEXT lines
- * around, at most VIEW_LINES lines. Lines the replacement copied unchanged count as context. '' when nothing changed
+ * The lines an edit changed: each replacement (in the order of their positions, none overlapping), as '-' lines
+ * removed and '+' lines added with their numbers in the new text, CONTEXT lines around, at most VIEW_LINES lines. Lines
+ * a replacement copied unchanged count as context. '' when nothing changed
  */
-export function editView(before: string, after: string, at: number[], oldLen: number, newLen: number): string {
+export function editView(before: string, after: string, reps: Replacement[]): string {
   const bs = lineStarts(before);
   const as = lineStarts(after);
   const bl = before.split('\n');
   const al = after.split('\n');
   // The whole lines each replacement touched; replacements on the same lines are one change
   const changes: Change[] = [];
-  at.forEach((pos, k) => {
-    const n = pos + k * (newLen - oldLen);
+  let shift = 0;
+  for (const { at: pos, oldLen, newLen } of reps) {
+    const n = pos + shift;
+    shift += newLen - oldLen;
     const c = { o0: lineAt(bs, pos), o1: lineAt(bs, pos + oldLen) + 1, n0: lineAt(as, n), n1: lineAt(as, n + newLen) + 1 };
     const last = changes.at(-1);
     if (last && c.o0 < last.o1) Object.assign(last, { o1: c.o1, n1: c.n1 });
     else changes.push(c);
-  });
+  }
   for (const c of changes) {
     while (c.o0 < c.o1 && c.n0 < c.n1 && bl[c.o0] === al[c.n0]) {
       c.o0++;

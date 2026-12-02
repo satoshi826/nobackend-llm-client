@@ -1,5 +1,5 @@
 // bash: a command line run in the shell (src/lib/shell) on what the conversation's model reaches, in the sandbox. It
-// takes the place of listing, searching, moving and deleting files; read_file, write_file, edit_file and append_file
+// takes the place of listing, searching, moving, deleting and appending to files; read_file, write_file and edit_file
 // stay. The line runs first, changing nothing (its plan); its changes are checked against lib/file-access.ts's table,
 // and when one asks the user, every change is shown on the approval card first. Then all are made, or none.
 import type { Tool } from '../../../lib/tools/types';

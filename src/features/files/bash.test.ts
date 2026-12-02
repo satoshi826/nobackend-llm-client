@@ -67,10 +67,10 @@ beforeEach(async () => {
 });
 
 describe('bash', () => {
-  it('takes the place of list_files, search_files, move_file and delete_file', async () => {
+  it('takes the place of list_files, search_files, move_file, delete_file and append_file', async () => {
     const c = await working('c', { 'a.md': 'A' });
     const { names } = await bash(c, 'ls');
-    expect(names.filter((n) => /files?$|^bash$/.test(n))).toEqual(['bash', 'read_file', 'write_file', 'edit_file', 'append_file', 'fetch_file']);
+    expect(names.filter((n) => /files?$|^bash$/.test(n))).toEqual(['bash', 'read_file', 'write_file', 'edit_file', 'fetch_file']);
   });
 
   it('makes a line’s changes without asking where the table allows them: empty folders stay, a folder is renamed, sed -i writes', async () => {

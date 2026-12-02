@@ -34,10 +34,10 @@ export { inShell, listStep, moveStep, setFileToolsVariant, type FileToolsVariant
 /**
  * The file tools, each offered when some file the conversation has to work on (in its working folder, a loaded
  * skill's, outside the folder) lets a model do what the tool does (lib/file-access.ts): list_files (or bash, which
- * takes the place of list_files, search_files, move_file and delete_file when the shell is offered), write_file (whose
- * first file makes the folder, at the path the model gives) and fetch_file always; read_file, search_files and
- * move_file (which can copy a file in, making the folder) once there is something to read; edit_file and append_file
- * something to write; delete_file something to delete; preview_page a page to open (only the working folder's).
+ * takes the place of list_files, search_files, move_file, delete_file and append_file when the shell is offered),
+ * write_file (whose first file makes the folder, at the path the model gives) and fetch_file always; read_file,
+ * search_files and move_file (which can copy a file in, making the folder) once there is something to read; edit_file
+ * and append_file something to write; delete_file something to delete; preview_page a page to open (only the working folder's).
  * skillLoaded: a skill is loaded in the conversation, so its folder is something to work on. sees: the conversation's
  * model sees images (preview_page offers a screenshot). pageApi: the build gives shown pages the experimental page
  * API (web: with a relay). scale: the share of their full caps the model's results get (lib/tools/caps.ts)
@@ -52,7 +52,8 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi, 
     ...(shell ? [bashTool(c)] : [listTool(c)]),
     ...(reads ? [...(shell ? [] : [searchTool(c)]), readTool(c, sees)] : []),
     writeTool(c, pageApi),
-    ...(writes ? [editTool(c), appendTool(c)] : []),
+    // The shell appends with >>
+    ...(writes ? [editTool(c), ...(shell ? [] : [appendTool(c)])] : []),
     ...(reads && !shell ? [moveTool(c)] : []),
     ...(c.offers('delete') && !shell ? [deleteTool(c)] : []),
     ...(c.offers('page') ? [previewTool(c, sees)] : []),

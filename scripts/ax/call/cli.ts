@@ -2,7 +2,7 @@
 //
 //   npm run ax:call -- --session <name> --scenario <id> [--variant classic]
 //       starts a session of a scenario (scripts/ax/scenarios.ts): its scene, requests, and what the user turns down;
-//       with --variant classic, the app offers list_files, search_files, move_file and delete_file in place of the
+//       with --variant classic, the app offers list_files, search_files, move_file, delete_file and append_file in place of the
 //       shell (the tester reads the scene in scripts/ax/view/classic/)
 //   npm run ax:call -- --session <name> --scene <scene> [--request "<text>"] [--decline <tools>] [--no-save <tools>]
 //       starts a session with no scenario: a scene, the user's request in place of [REQUEST], and the tools whose

@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (10) | 2335 |
+| Tool definitions (9) | 2233 |
 | System prompt | 106 |
 | Messages (text) | 409 |
-| Total | 2850 |
+| Total | 2748 |
 
 ## System prompt
 
@@ -102,7 +102,7 @@ The notes say the November figures are final and East started on the 20th. The p
 [REQUEST]
 ```
 
-## Tools sent (10)
+## Tools sent (9)
 
 ### run_javascript (292 tokens)
 
@@ -319,32 +319,6 @@ Replace text in a file: old_string, copied exactly from its current text (withou
   },
   "required": [
     "path"
-  ]
-}
-```
-
-### append_file (102 tokens)
-
-```
-Add text to the end of a file, to write a long document in several calls. The text is added exactly as given, so start it with a newline when it begins a new line.
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "path": {
-      "type": "string",
-      "description": "The file's path."
-    },
-    "content": {
-      "type": "string",
-      "description": "The text to add at the end."
-    }
-  },
-  "required": [
-    "path",
-    "content"
   ]
 }
 ```

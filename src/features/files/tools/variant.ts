@@ -1,6 +1,6 @@
-// Which file tools models are offered: the shell (bash), or in its place the tools that list, search, move and delete
-// files one call at a time (list_files, search_files, move_file and delete_file: a build with VITE_FILE_TOOLS=classic),
-// with read_file, write_file, edit_file and append_file either way. The AX runs and their views (scripts/ax) set it
+// Which file tools models are offered: the shell (bash), or in its place the tools that list, search, move, delete
+// and append to files one call at a time (list_files, search_files, move_file, delete_file and append_file: a build
+// with VITE_FILE_TOOLS=classic), with read_file, write_file and edit_file either way. The AX runs and their views (scripts/ax) set it
 // per run. What the tools say names only the tools of the one offered.
 import { TranslatedError } from '../../../lib/i18n';
 import { skillPath } from '../../../lib/model-path';

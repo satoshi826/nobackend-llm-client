@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (9) | 1904 |
+| Tool definitions (8) | 1791 |
 | System prompt | 106 |
 | Messages (text) | 365 |
-| Total | 2375 |
+| Total | 2262 |
 
 ## System prompt
 
@@ -74,7 +74,7 @@ The csv-report skill is loaded.
 [REQUEST]
 ```
 
-## Tools sent (9)
+## Tools sent (8)
 
 ### run_javascript (292 tokens)
 
@@ -291,32 +291,6 @@ Replace text in a file: old_string, copied exactly from its current text (withou
   },
   "required": [
     "path"
-  ]
-}
-```
-
-### append_file (113 tokens)
-
-```
-Add text to the end of a file, to write a long document in several calls. The text is added exactly as given, so start it with a newline when it begins a new line.
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "path": {
-      "type": "string",
-      "description": "The file's path: /user/<folder>/… or /skills/<name>/…."
-    },
-    "content": {
-      "type": "string",
-      "description": "The text to add at the end."
-    }
-  },
-  "required": [
-    "path",
-    "content"
   ]
 }
 ```

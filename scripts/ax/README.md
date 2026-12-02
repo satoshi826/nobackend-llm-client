@@ -74,7 +74,7 @@ Ask for a short note on what each call rests on, never for the model's thinking 
 - Image generation (the `images` scenes) runs OpenRouter's own code with its image API answered from `call/fixtures.ts`: two models, one that takes reference images and one that does not, and each image made is the same small PNG.
 - When an earlier call of the session gives another result this time (a script that prints the time), it is printed again, marked.
 - `--scene <scene> --request "<text>"` in place of `--scenario` starts a session with no scenario, to try a call.
-- `--variant classic` (on a session's first command) offers list_files, search_files, move_file and delete_file in place of the shell, `bash`, as a build with `VITE_FILE_TOOLS=classic` does; its tester reads the scene in `view/classic/`. A scenario's `tools` and `shortest` are its ways with those, its `shell` (where it differs) its ways with bash; ax:check grades a session against the ones it was offered, records a classic one's row as `<model> (classic)`, and lists the commands a bash line named that the shell has not.
+- `--variant classic` (on a session's first command) offers list_files, search_files, move_file, delete_file and append_file in place of the shell, `bash`, as a build with `VITE_FILE_TOOLS=classic` does; its tester reads the scene in `view/classic/`. A scenario's `tools` and `shortest` are its ways with those, its `shell` (where it differs) its ways with bash; ax:check grades a session against the ones it was offered, records a classic one's row as `<model> (classic)`, and lists the commands a bash line named that the shell has not.
 
 ## Grading
 

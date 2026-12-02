@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { crc32 } from 'node:zlib';
 import type { Page } from 'playwright';
-import { addVenice, composer, type Flow, type FlowContext, samplePng, send, settled, until } from './helpers.ts';
+import { addVenice, composer, type Flow, type FlowContext, pickFiles, samplePng, send, settled, until } from './helpers.ts';
 
 export const images: Flow = {
   name: 'images',
@@ -238,9 +238,7 @@ export const imageReferences: Flow = {
     await page.getByRole('button', { name: 'Image model: Mock Image Flux' }).waitFor();
     // One from the device, one pasted into the box
     await page.getByRole('button', { name: 'Reference images', exact: true }).click();
-    const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('menuitem', { name: 'From this device…' }).click();
-    await (await chooser).setFiles({ name: 'room.png', mimeType: 'image/png', buffer: samplePng() });
+    await pickFiles(page, () => page.getByRole('menuitem', { name: 'From this device…' }).click(), { name: 'room.png', mimeType: 'image/png', buffer: samplePng() });
     await page.getByText('Ref 1', { exact: true }).waitFor();
     await composer(page).evaluate((box, bytes) => {
       const data = new DataTransfer();
@@ -279,9 +277,7 @@ export const imageReferences: Flow = {
     await page.getByRole('list', { name: 'Reference images' }).getByRole('button', { name: /^Remove / }).click();
     // A style model: both used as styles, with their strength
     await page.getByRole('button', { name: 'Reference images', exact: true }).click();
-    const again = page.waitForEvent('filechooser');
-    await page.getByRole('menuitem', { name: 'From this device…' }).click();
-    await (await again).setFiles([
+    await pickFiles(page, () => page.getByRole('menuitem', { name: 'From this device…' }).click(), [
       { name: 'ink.png', mimeType: 'image/png', buffer: samplePng() },
       { name: 'paper.png', mimeType: 'image/png', buffer: samplePng() }
     ]);
@@ -309,9 +305,7 @@ export const imageReferences: Flow = {
     // approval card shows it before anything is sent
     await page.getByRole('button', { name: 'Image', exact: true }).click();
     await page.getByRole('button', { name: 'Attach', exact: true }).click();
-    const photo = page.waitForEvent('filechooser');
-    await page.getByRole('menuitem', { name: 'From this device…' }).click();
-    await (await photo).setFiles({ name: 'portrait.png', mimeType: 'image/png', buffer: samplePng() });
+    await pickFiles(page, () => page.getByRole('menuitem', { name: 'From this device…' }).click(), { name: 'portrait.png', mimeType: 'image/png', buffer: samplePng() });
     await page.getByRole('button', { name: 'Remove portrait.png' }).waitFor();
     await send(page, 'この写真をイラストにして');
     const card = page.locator('[data-message-id]').last();

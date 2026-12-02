@@ -1,6 +1,6 @@
 // Flows of the conversation: answers, models, temporary chats, usage, errors, the sidebar, versions, thinking
 import type { Page } from 'playwright';
-import { addFirstProvider, addVenice, answer, ask, type Flow, modelButton, openSettings, pickModel, send, settled, stored, until } from './helpers.ts';
+import { addFirstProvider, addVenice, answer, ask, type Flow, modelButton, openSettings, pickFiles, pickModel, send, settled, stored, until } from './helpers.ts';
 
 export const chat: Flow = {
   name: 'chat',
@@ -236,10 +236,10 @@ export const sidebar: Flow = {
  * complete and saved (the mock's echo of the message starts with the file, so the answer is the last message)
  */
 async function askWithFile(page: Page, message: string, name: string) {
-  const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Attach' }).click();
-  await page.getByRole('menuitem', { name: 'From this device…' }).click();
-  await (await chooser).setFiles({ name, mimeType: 'text/markdown', buffer: Buffer.from(`# ${name}\n`) });
+  await pickFiles(page, async () => {
+    await page.getByRole('button', { name: 'Attach' }).click();
+    await page.getByRole('menuitem', { name: 'From this device…' }).click();
+  }, { name, mimeType: 'text/markdown', buffer: Buffer.from(`# ${name}\n`) });
   await page.getByRole('button', { name: `Remove ${name}` }).locator('xpath=..').getByText(/\d B$/).waitFor();
   await send(page, message);
   await page.locator('[data-message-id]').last().filter({ hasText: 'モック応答' }).getByText('temperature').waitFor();

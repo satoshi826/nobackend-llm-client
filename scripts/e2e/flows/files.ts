@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
-import { addVenice, attachPdf, type Flow, pickModel, samplePdf, samplePng, send, settled, until } from './helpers.ts';
+import { addVenice, attachPdf, type Flow, pickFiles, pickModel, samplePdf, samplePng, send, settled, until } from './helpers.ts';
 
 export const files: Flow = {
   name: 'files',
@@ -275,10 +275,10 @@ export const vision: Flow = {
     await addVenice(page);
     const file = join(tmp, 'photo.png');
     writeFileSync(file, png);
-    const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Attach' }).click();
-    await page.getByRole('menuitem', { name: 'From this device…' }).click();
-    await (await chooser).setFiles(file);
+    await pickFiles(page, async () => {
+      await page.getByRole('button', { name: 'Attach' }).click();
+      await page.getByRole('menuitem', { name: 'From this device…' }).click();
+    }, file);
     const chip = page.getByRole('button', { name: 'Remove photo.png' }).locator('xpath=..');
     await until('the chip to say the model cannot see it', async () => (await chip.getAttribute('data-tip'))?.includes("can't see images"));
     await shot('image for a model that cannot see');

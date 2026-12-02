@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
-import type { BrowserContext, Page } from 'playwright';
+import type { BrowserContext, FileChooser, Page } from 'playwright';
 
 export interface FlowContext {
   page: Page;
@@ -58,9 +58,11 @@ export async function addFirstProvider(page: Page, name: RegExp, key: string, a1
   await a11y?.('key entry');
   await keys.getByRole('textbox').fill(key);
   await keys.getByRole('button', { name: /save/i }).click();
-  await page.getByRole('button', { name: 'Later' }).waitFor();
+  // The vault's form above Later, drawn: its frame takes its height then, which moves Later
+  await vault(page, 'Key protection').getByRole('textbox').first().waitFor();
   await a11y?.('passphrase offer');
   await page.getByRole('button', { name: 'Later' }).click();
+  await page.getByRole('button', { name: 'Later' }).waitFor({ state: 'detached' });
 }
 
 export const composer = (page: Page) => page.getByRole('textbox', { name: 'Message' });
@@ -141,11 +143,20 @@ export async function exportBackup(page: Page, file: string) {
   return readFileSync(file, 'utf8');
 }
 
+/**
+ * Opens the file picker with open() and picks files in it. The wait for the picker starts before open(); when open()
+ * fails, its error is the flow's, and the wait's, later, is dropped instead of ending the whole run
+ */
+export async function pickFiles(page: Page, open: () => Promise<void>, files: Parameters<FileChooser['setFiles']>[0]) {
+  const chooser = page.waitForEvent('filechooser');
+  chooser.catch(() => {});
+  await open();
+  await (await chooser).setFiles(files);
+}
+
 /** Imports a backup in Settings → Privacy and data (asking for its password when it has one) */
 export async function importBackup(page: Page, file: string, password?: string) {
-  const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Import', exact: true }).click();
-  await (await chooser).setFiles(file);
+  await pickFiles(page, () => page.getByRole('button', { name: 'Import', exact: true }).click(), file);
   if (password) {
     await page.getByLabel('Backup password').fill(password);
     await page.getByRole('button', { name: 'Decrypt and import' }).click();
@@ -187,10 +198,10 @@ export function samplePdf(): string {
 export async function attachPdf(page: Page, tmp: string) {
   const file = join(tmp, 'sample.pdf');
   writeFileSync(file, samplePdf());
-  const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Attach' }).click();
-  await page.getByRole('menuitem', { name: 'From this device…' }).click();
-  await (await chooser).setFiles(file);
+  await pickFiles(page, async () => {
+    await page.getByRole('button', { name: 'Attach' }).click();
+    await page.getByRole('menuitem', { name: 'From this device…' }).click();
+  }, file);
   // Read once its size shows (its text is taken out first)
   await page.getByRole('button', { name: 'Remove sample.pdf' }).locator('xpath=..').getByText(/\d KB/).waitFor();
   await send(page, 'この PDF を読んで');

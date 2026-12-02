@@ -1,7 +1,7 @@
 // Flows of skills: written, imported, run, made by a model, and the approvals of what a model changes in one
 import { join } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
-import { addVenice, composer, conversation, exportBackup, type Flow, importBackup, openSettings, samplePng, send, settled, until } from './helpers.ts';
+import { addVenice, composer, conversation, exportBackup, type Flow, importBackup, openSettings, pickFiles, samplePng, send, settled, until } from './helpers.ts';
 
 export const skills: Flow = {
   name: 'skills',
@@ -83,14 +83,12 @@ export const skillFiles: Flow = {
   async run({ page, url, a11y, shot, tmp }) {
     await conversation(page, url, 'A chat before the skill');
     await openSettings(page, 'Skills');
-    const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Import from files' }).click();
     const zipFile = deflatedZip({
       'trip-planner/SKILL.md': '---\nname: trip-planner\ndescription: Plans trips day by day.\nlicense: MIT\n---\nRead reference/a.md, then run scripts/b.js.\n',
       'trip-planner/reference/a.md': '# Places\nKyoto',
       'trip-planner/scripts/b.js': 'export const days = 2;\n'
     });
-    await (await chooser).setFiles({ name: 'trip-planner.zip', mimeType: 'application/zip', buffer: zipFile });
+    await pickFiles(page, () => page.getByRole('button', { name: 'Import from files' }).click(), { name: 'trip-planner.zip', mimeType: 'application/zip', buffer: zipFile });
     const review = page.getByRole('dialog', { name: 'Import the skill "trip-planner"' });
     await review.getByText('Files (3, ').waitFor();
     await review.getByRole('button', { name: /^scripts\/b\.js/ }).click();
@@ -137,8 +135,6 @@ export const skillScripts: Flow = {
     await page.goto(url);
     await addVenice(page);
     await openSettings(page, 'Skills');
-    const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Import from files' }).click();
     const zipFile = deflatedZip({
       'greeter/SKILL.md': '---\nname: greeter\ndescription: Greets someone with a line from its data.\n---\nRun scripts/hello.js with the name to greet.\n',
       'greeter/scripts/hello.js':
@@ -152,7 +148,7 @@ export const skillScripts: Flow = {
       'greeter/scripts/lib/shout.js': 'export const shout = (s) => s.toUpperCase() + "!";\n',
       'greeter/reference/data.json': '{"greeting": "Nice to meet you."}'
     });
-    await (await chooser).setFiles({ name: 'greeter.zip', mimeType: 'application/zip', buffer: zipFile });
+    await pickFiles(page, () => page.getByRole('button', { name: 'Import from files' }).click(), { name: 'greeter.zip', mimeType: 'application/zip', buffer: zipFile });
     const review = page.getByRole('dialog', { name: 'Import the skill "greeter"' });
     await review.getByRole('button', { name: 'Import', exact: true }).click();
     await review.waitFor({ state: 'detached' });
@@ -249,9 +245,7 @@ export const approvalPlan: Flow = {
     await page.goto(url);
     await addVenice(page);
     await openSettings(page, 'Skills');
-    const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Import from files' }).click();
-    await (await chooser).setFiles({
+    await pickFiles(page, () => page.getByRole('button', { name: 'Import from files' }).click(), {
       name: 'greeter.zip',
       mimeType: 'application/zip',
       buffer: deflatedZip({
@@ -358,10 +352,10 @@ export const approvalPlan: Flow = {
     await run();
     await answered().getByText('parsed: from the DOM').first().waitFor();
     // A file attached from the device is at /attachments/, read and copied into the working folder by that path
-    const chooser2 = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Attach' }).click();
-    await page.getByRole('menuitem', { name: 'From this device…' }).click();
-    await (await chooser2).setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('An attached note\n') });
+    await pickFiles(page, async () => {
+      await page.getByRole('button', { name: 'Attach' }).click();
+      await page.getByRole('menuitem', { name: 'From this device…' }).click();
+    }, { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('An attached note\n') });
     await page.getByRole('button', { name: 'Remove notes.txt' }).locator('xpath=..').getByText(/\d+ B/).waitFor();
     await send(page, '添付します');
     await settled(page);

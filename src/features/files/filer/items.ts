@@ -1,7 +1,7 @@
 // The file manager's items: every file in one list, with filtering and sorting (pure)
 import { extOf, isInside } from '../../../lib/paths';
 import type { Origin } from '../../../lib/db/schema';
-import type { FileEntry, FileKind } from '../../../lib/db/catalog';
+import type { FileEntry, FileKind, FolderEntry } from '../../../lib/db/catalog';
 import type { FilerOrder, FilerSort, FilerView } from '../state';
 import { locale } from '../../../lib/i18n';
 
@@ -96,7 +96,7 @@ export function sortItems(items: FilerItem[], sort: FilerSort, order: FilerOrder
   return [...items].sort(cmp[sort]);
 }
 
-/** A folder as the file manager shows it: its path ('a/b/'), its name ('b'), what is inside it and when it last changed */
+/** A folder as the file manager shows it: its path ('a/b/'), its name ('b'), how many items are inside it (at any depth) and when it or the last of them changed */
 export interface FolderItem {
   path: string;
   name: string;
@@ -104,51 +104,32 @@ export interface FolderItem {
   updatedAt: number;
 }
 
-/** The folders right inside `folder` ('' is the top) that hold items, by their paths (case folded into one) */
-export function foldersIn(items: FilerItem[], folder: string): FolderItem[] {
+/** The folders right inside `folder` ('' is the top), those with nothing in them too */
+export function foldersIn(folders: FolderEntry[], items: FilerItem[], folder: string): FolderItem[] {
   const m = new Map<string, FolderItem>();
+  for (const d of folders) {
+    if (folder && !isInside(d.path, folder)) continue;
+    const name = d.path.slice(folder.length, -1);
+    if (name && !name.includes('/')) m.set(d.path, { path: d.path, name, count: 0, updatedAt: d.updatedAt });
+  }
   for (const it of items) {
-    if (!isInside(it.name, folder)) continue;
+    if (folder && !isInside(it.name, folder)) continue;
     const rest = it.name.slice(folder.length);
     const slash = rest.indexOf('/');
     if (slash < 0) continue;
     const path = folder + rest.slice(0, slash + 1);
-    const g = m.get(path.toLowerCase()) ?? { path, name: rest.slice(0, slash), count: 0, updatedAt: 0 };
+    // Paths come from one tree, so an item spells its folder as the folder list does; a folder missing from the list
+    // (the two lists are read a moment apart) is listed from its items
+    let g = m.get(path);
+    if (!g) m.set(path, (g = { path, name: rest.slice(0, slash), count: 0, updatedAt: 0 }));
     g.count++;
     g.updatedAt = Math.max(g.updatedAt, it.updatedAt);
-    m.set(path.toLowerCase(), g);
   }
   return [...m.values()];
 }
 
-/** Every folder that holds items, at any depth, in path order */
-export function allFolders(items: FilerItem[]): string[] {
-  const m = new Map<string, string>();
-  for (const it of items) for (let i = it.name.indexOf('/'); i >= 0; i = it.name.indexOf('/', i + 1)) {
-    const path = it.name.slice(0, i + 1);
-    if (!m.has(path.toLowerCase())) m.set(path.toLowerCase(), path);
-  }
-  return [...m.values()].sort((a, b) => a.localeCompare(b));
-}
-
 /** Items right inside `folder` ('' is the top), not in a folder below it */
 export const directlyIn = (it: FilerItem, folder: string) => isInside(it.name, folder) && !it.name.slice(folder.length).includes('/');
-
-/** Top folders that have items ('todo-app/'), most recent first */
-export function foldersWithItems(items: FilerItem[]): { folder: string; count: number; latest: number }[] {
-  const m = new Map<string, { folder: string; count: number; latest: number }>();
-  for (const it of items) {
-    const slash = it.name.indexOf('/');
-    if (slash < 0) continue;
-    const folder = it.name.slice(0, slash + 1);
-    // One entry per folder whatever the case of its name (paths compare with case folded)
-    const g = m.get(folder.toLowerCase()) ?? { folder, count: 0, latest: 0 };
-    g.count++;
-    g.latest = Math.max(g.latest, it.updatedAt);
-    m.set(folder.toLowerCase(), g);
-  }
-  return [...m.values()].sort((a, b) => b.latest - a.latest);
-}
 
 /** Conversations that have items, most recent first */
 export function conversationsWithItems(items: FilerItem[]): { id: string; count: number; latest: number }[] {

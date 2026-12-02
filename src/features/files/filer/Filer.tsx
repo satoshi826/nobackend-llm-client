@@ -11,7 +11,7 @@ import { askConfirm } from '../../../components/ConfirmDialog';
 import { FilesHeader } from '../components/FilesHeader';
 import { openConversation } from '../../../state/conversations';
 import { Button, EmptyState, Icon, IconButton, MoreMark, ScrollArea, Segmented, Spinner, cx, useBatches, useDebounced } from '../../../components/ui';
-import { allFolders, filterItems, foldersIn, sortItems, type FilerItem, type FolderItem } from './items';
+import { filterItems, foldersIn, sortItems, type FilerItem, type FolderItem } from './items';
 import {
   chatInFolder,
   createFolder,
@@ -102,18 +102,7 @@ export function Filer() {
     [all, view, conv, folder, here, query, contentHits, prefs.sort, prefs.order]
   );
   const dirs = folderList.value;
-  const folders = useMemo(() => {
-    if (!all || here === null) return [];
-    const found = foldersIn(all, here);
-    // Folders with no file in them (folders are kept when empty)
-    const seen = new Set(found.map((f) => pathKey(f.path)));
-    for (const p of dirs) {
-      if (!isInside(p, here) || p.slice(here.length, -1).includes('/') || seen.has(pathKey(p))) continue;
-      seen.add(pathKey(p));
-      found.push({ path: p, name: p.slice(here.length, -1), count: 0, updatedAt: 0 });
-    }
-    return sortFolders(found, prefs.sort, prefs.order);
-  }, [all, here, dirs, prefs.sort, prefs.order]);
+  const folders = useMemo(() => (all && here !== null ? sortFolders(foldersIn(dirs, all, here), prefs.sort, prefs.order) : []), [all, here, dirs, prefs.sort, prefs.order]);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const lastIndex = useRef<number | null>(null);
@@ -397,7 +386,7 @@ export function Filer() {
 
       {dialog?.kind === 'move' && (
         <MoveDialog
-          folders={[...new Set([...(all ? allFolders(all) : []), ...dirs])].sort((a, b) => a.localeCompare(b)).filter((p) => !dialog.keys.some((k) => k.startsWith('d:') && isInside(p, k.slice(2))))}
+          folders={dirs.map((d) => d.path).sort((a, b) => a.localeCompare(b)).filter((p) => !dialog.keys.some((k) => k.startsWith('d:') && isInside(p, k.slice(2))))}
           count={dialog.keys.length}
           onClose={() => setDialog(null)}
           onMove={async (to) => {

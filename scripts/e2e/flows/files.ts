@@ -112,7 +112,7 @@ export const files: Flow = {
 
 export const folders: Flow = {
   name: 'folders',
-  label: 'a model makes its working folder with a page → a new empty folder in the Files tab → the working folder renamed there → the chat still works in it, by its new name → after a reload both folders are there, the empty one too',
+  label: 'a model makes its working folder with a page → a new empty folder in the Files tab, listed in the sidebar with a count of 0 → the working folder renamed there → the chat still works in it, by its new name → after a reload both folders are there, the empty one too, in the sidebar as well → the empty folder deleted leaves both lists at once',
   async run({ page, url }) {
     await page.goto(url);
     await addVenice(page);
@@ -127,6 +127,9 @@ export const folders: Flow = {
     await page.getByLabel('Folder name').fill('drafts');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await main.getByText('drafts', { exact: true }).waitFor();
+    // An empty folder is listed in the sidebar too, holding nothing
+    const sidebarDrafts = page.getByRole('navigation', { name: 'File views' }).getByRole('button', { name: /^drafts\s*0$/ });
+    await sidebarDrafts.waitFor();
     // Renamed in the Files tab, the folder stays the chat's working folder
     await main.getByText('counter-page', { exact: true }).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Rename folder' }).click();
@@ -140,6 +143,13 @@ export const folders: Flow = {
     await page.getByRole('tab', { name: 'Files' }).click();
     await page.getByRole('main').getByText('drafts', { exact: true }).waitFor();
     await page.getByRole('main').getByText('renamed-page', { exact: true }).waitFor();
+    await sidebarDrafts.waitFor();
+    // Deleted, it leaves the folder view and the sidebar at once
+    await page.getByRole('main').getByText('drafts', { exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('main').getByText('drafts', { exact: true }).waitFor({ state: 'detached' });
+    await sidebarDrafts.waitFor({ state: 'detached' });
   }
 };
 

@@ -144,10 +144,23 @@ export function folderPath(id: string | undefined): string {
   const n = id ? tree.get(id) : undefined;
   return n?.kind === 'dir' ? tree.pathOf(n.id) : '';
 }
-/** Every folder's path, in no order */
-export function allFolders(): string[] {
-  const out: string[] = [];
-  for (const n of tree.all()) if (n.kind === 'dir') out.push(tree.pathOf(n.id));
+/** A folder as lists show it: its path ('a/b/') and when it last changed */
+export interface FolderEntry {
+  path: string;
+  updatedAt: number;
+}
+/** Folders' entries made, kept while their node and path stay the same (a list that did not change holds the same entries) */
+const folderEntries = new WeakMap<DirNode, FolderEntry>();
+/** Every folder, in no order */
+export function allFolders(): FolderEntry[] {
+  const out: FolderEntry[] = [];
+  for (const n of tree.all()) {
+    if (n.kind !== 'dir') continue;
+    const path = tree.pathOf(n.id);
+    let e = folderEntries.get(n);
+    if (e?.path !== path) folderEntries.set(n, (e = { path, updatedAt: n.updatedAt }));
+    out.push(e);
+  }
   return out;
 }
 /** The paths in use, for the checks in lib/paths.ts: a file's by its path, a folder's whether it is there */

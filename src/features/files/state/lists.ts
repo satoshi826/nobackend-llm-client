@@ -1,19 +1,19 @@
 // What lists show: files without their contents, from the catalog (lib/db/catalog.ts), and searching them
 import { effect, signal } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
-import type { FileEntry } from '../../../lib/db/catalog';
+import type { FileEntry, FolderEntry } from '../../../lib/db/catalog';
 import { filesVersion } from '../../../state/stored';
 import { pdfText } from '../extract';
 
 export const fileList = signal<FileEntry[] | null>(null);
-/** Every folder's path ('a/b/'), those with nothing in them too, as fileList is loaded */
-export const folderList = signal<string[]>([]);
+/** Every folder, those with nothing in them too, as fileList is loaded */
+export const folderList = signal<FolderEntry[]>([]);
 
 /** Bring the lists up to date (the catalog is in memory once loaded, so this is cheap) */
 export async function refreshFiles(): Promise<void> {
   const [files, folders] = await Promise.all([fdb.listFiles(), fdb.listFolders()]);
   fileList.value = files;
-  // The same list while no folder came or went: what derives from it is not worked out again
+  // The same list while no folder came, went or changed: what derives from it is not worked out again
   if (folders.length !== folderList.peek().length || folders.some((f, i) => f !== folderList.peek()[i])) folderList.value = folders;
 }
 

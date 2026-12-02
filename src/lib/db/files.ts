@@ -7,7 +7,7 @@
 // is needed. The files of temporary chats are held in memory only.
 import { PREVIEW_CHARS, textBytes, type FileRecord, type Origin, type SavedBy, type Stamp } from './schema';
 import type { DataTable } from './data-tables';
-import { allFiles, allFolders, catalogFile, ensureCatalog, folderAt, isTemporary, recordOf, resetCatalog, tree, userFs, withTakenPaths, type FileEntry, type TextEntry } from './catalog';
+import { allFiles, allFolders, catalogFile, ensureCatalog, folderAt, isTemporary, recordOf, resetCatalog, tree, userFs, withTakenPaths, type FileEntry, type FolderEntry, type TextEntry } from './catalog';
 import { nodeOf } from './nodes';
 import { TranslatedError } from '../i18n';
 import { baseName, cleanFileName, cleanFolderName, extOfMime, fitPath, folderOf, freeDir, freePath, isTextMime, pathFits, textMimeFromName, timeName, type PathSpace } from '../paths';
@@ -275,8 +275,8 @@ export async function makeFolder(path: string, temporary = false): Promise<NodeI
   return parent!;
 }
 
-/** Every folder's path, in no order */
-export async function listFolders(): Promise<string[]> {
+/** Every folder, in no order */
+export async function listFolders(): Promise<FolderEntry[]> {
   await ensureCatalog();
   return allFolders();
 }

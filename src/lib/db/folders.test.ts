@@ -27,9 +27,9 @@ describe('folders', () => {
     await makeFolder('plans/2027/');
     await text('n', 'notes/a.md', 'a');
     resetCatalog();
-    expect((await listFolders()).sort()).toEqual(['notes/', 'plans/', 'plans/2027/']);
+    expect((await listFolders()).map((f) => f.path).sort()).toEqual(['notes/', 'plans/', 'plans/2027/']);
     await removeFolders(['plans/', 'notes/']);
-    expect(await listFolders()).toEqual(['notes/']);
+    expect((await listFolders()).map((f) => f.path)).toEqual(['notes/']);
   });
 
   it('are renamed and moved as one node: the files inside follow, and a conversation working there keeps it', async () => {

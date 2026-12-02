@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { newFile } from '../../../lib/db/files';
-import { conversationsWithItems, filterItems, previewText, sortItems, toItems } from './items';
+import { conversationsWithItems, filterItems, foldersIn, previewText, sortItems, toItems } from './items';
 import { entryOf, type FileEntry } from '../../../lib/db/catalog';
 
 const now = Date.UTC(2026, 10, 25, 12);
@@ -48,6 +48,20 @@ describe('file manager items', () => {
       { id: 'c1', count: 2, latest: now - day },
       { id: 'c2', count: 2, latest: now - 2 * day }
     ]);
+  });
+  it('lists the folders right inside a folder, empty ones too, with what they hold at any depth', () => {
+    const inFolders = toItems([file('p', 'trip/plan.md', 'document', 'plan', now - day), file('d', 'trip/days/one.md', 'document', 'one', now - 2 * day)]);
+    const dirs = [
+      { path: 'trip/', updatedAt: now - 3 * day },
+      { path: 'trip/days/', updatedAt: now - 3 * day },
+      { path: 'drafts/', updatedAt: now },
+      { path: 'drafts/old/', updatedAt: now }
+    ];
+    expect(foldersIn(dirs, inFolders, '')).toEqual([
+      { path: 'trip/', name: 'trip', count: 2, updatedAt: now - day },
+      { path: 'drafts/', name: 'drafts', count: 0, updatedAt: now }
+    ]);
+    expect(foldersIn(dirs, inFolders, 'trip/')).toEqual([{ path: 'trip/days/', name: 'days', count: 1, updatedAt: now - 2 * day }]);
   });
   it('previews the first lines of text without Markdown marks', () => {
     expect(previewText('# Title\n\n**bold** text\n', 'md')).toBe('Title\nbold text');

@@ -4,8 +4,8 @@ import { useMemo, useRef } from 'preact/hooks';
 import { conversationTitles } from '../../../state/conversations';
 import { mainView } from '../../../state/ui';
 import { Icon, MoreMark, RowHighlight, cx, useBatches, useSelectedBox, type IconName } from '../../../components/ui';
-import { conversationsWithItems, foldersWithItems, inView } from '../filer/items';
-import { filerConversation, filerFolder, filerView, openFiler, openFolder, type FilerView } from '../state';
+import { conversationsWithItems, foldersIn, inView } from '../filer/items';
+import { filerConversation, filerFolder, filerView, folderList, openFiler, openFolder, type FilerView } from '../state';
 import { useFilerItems, viewLabel, VIEW_ICONS } from '../filer/use-items';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
@@ -41,19 +41,21 @@ export function FilesPanel() {
   const conv = filerConversation.value;
   const folder = filerFolder.value;
   const titles = conversationTitles.value;
-  // Counted again only when the items or the titles change, not when a view is chosen
+  const dirs = folderList.value;
+  // Counted again only when the items, the folders or the titles change, not when a view is chosen
   const { counts, folders, convs } = useMemo(() => {
     const list = items ?? [];
     return {
       counts: new Map(VIEWS.map((v) => [v, list.filter((it) => inView(it, v)).length])),
-      folders: foldersWithItems(list),
+      // The top folders, empty ones too, most recent first
+      folders: foldersIn(dirs, list, '').sort((a, b) => b.updatedAt - a.updatedAt),
       // Only chats that still exist (items of deleted chats stay, without a chat filter)
       convs: conversationsWithItems(list).flatMap((c) => {
         const title = titles.get(c.id);
         return title === undefined ? [] : [{ ...c, title }];
       })
     };
-  }, [items, titles]);
+  }, [items, dirs, titles]);
   const batches = useBatches(folders.length + convs.length, BATCH, navRef, []);
   const shownConvs = Math.max(0, batches.limit - folders.length);
   return (
@@ -64,7 +66,7 @@ export function FilesPanel() {
         <ul>
           <ViewRow active={onFiler && view === 'all' && !conv && !folder} icon={VIEW_ICONS.all} label={viewLabel('all')} count={items ? formatNumber(items.length) : ''} onClick={() => openFolder(null)} />
           {folders.slice(0, batches.limit).map((f) => (
-            <ViewRow key={f.folder} active={onFiler && folder === f.folder && !conv && view === 'all'} icon="folder" label={f.folder.slice(0, -1)} count={formatNumber(f.count)} onClick={() => openFolder(f.folder)} />
+            <ViewRow key={f.path} active={onFiler && folder === f.path && !conv && view === 'all'} icon="folder" label={f.name} count={formatNumber(f.count)} onClick={() => openFolder(f.path)} />
           ))}
         </ul>
       </section>

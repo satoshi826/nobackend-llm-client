@@ -34,11 +34,17 @@ jobs:
           persist-credentials: false
       - run: npm run shell-diff
   e2e:
-    runs-on: ubuntu-latest
+    # WebKit runs on macOS: Playwright's WebKit aborts on Linux when it opens the persistent profile the flows need
+    # (a private context cannot keep Blobs in IndexedDB), and macOS is where Safari and the desktop app run it
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, webkit]
+        include:
+          - browser: chromium
+            os: ubuntu-latest
+          - browser: webkit
+            os: macos-latest
     permissions:
       contents: read # check out the code
     steps:

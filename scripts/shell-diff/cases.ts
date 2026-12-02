@@ -1,6 +1,6 @@
 // The command lines the shell is compared on with real bash: those models ran in the bash experiment (AX sessions of
 // 2026-12-01), then the edges around them. Each runs in a working folder holding `files`. The reference is Ubuntu
-// 24.04's bash and GNU tools (run.ts, Dockerfile).
+// 24.04's bash, GNU tools and mawk 1.3.4 as awk (run.ts, Dockerfile).
 import type { Files } from './run';
 
 export interface Case {
@@ -384,6 +384,43 @@ cat out.txt` },
   { line: `a="hello world"; echo \${a/o/0} \${a//o/0} \${a/#h/H} \${a/%d/D} \${a/xyz/Q} "\${a// /}"` },
   { line: `ls -R | head -5; ls dir/sub dir`, files: MIXED },
   { line: `mv "my file.txt" my_file.txt && ls my*; cp my_file.txt "copy of.txt"; ls *of*`, files: MIXED },
+  // ---- awk (mawk 1.3.4 as the reference; gawk 5.2 prints the same) ----
+  { line: `awk -F, 'NR > 1 {sum += $3} END {print sum, NR}' data/sales.csv`, files: SALES },
+  { line: `awk -F, 'NR > 1 {s[$2] += $3} END {for (r in s) print r, s[r]}' data/sales.csv | sort`, files: SALES },
+  { line: `awk -F, 'NR > 1 && $3 > 900 {print $1, $2}' data/sales.csv; awk -F, -v OFS='\\t' 'NR > 1 {$1 = $1; print}' data/sales.csv`, files: SALES },
+  { line: `awk -F, 'NR == 1 {print NF; next} {printf "%-6s %7.2f\\n", $2, $3}' data/sales.csv`, files: SALES },
+  { line: `awk -F, 'NR > 1 {print $2, ($3 >= 1000 ? "big" : $3 >= 900 ? "mid" : "small"), ($3 > 500 && $2 != "east"), !($3 > 500 || 0)}' data/sales.csv`, files: SALES },
+  { line: `awk -F, 'NR > 1 {printf "%s=%d%s", $2, $3, (NR < 5 ? ";" : "\\n")}' data/sales.csv`, files: SALES },
+  { line: `awk '{print NR, NF, $1, $NF}' a.txt words.txt; awk '{print FILENAME, FNR, NR}' a.txt b.txt`, files: MIXED },
+  { line: `awk 'length($0) > 5' a.txt; awk '/^a/ {c++} END {print c + 0}' a.txt; awk '!/an/' a.txt; awk 'NR % 2' a.txt; awk '{print length}' a.txt`, files: MIXED },
+  { line: `awk '/banana/,/cherry/ {print NR ": " $0}' a.txt; awk 'NR == 2, NR == 3' a.txt; awk '/apple/,/nothing/' a.txt`, files: MIXED },
+  { line: `awk 'BEGIN {x = 7; y = 2; print x / y, x % y, x ^ y, int(x / y), -x, x y, (x < y), ("10" < "9"), (10 < 9), -2 ^ 2, 2 ^ 3 ^ 2}'` },
+  { line: `awk 'BEGIN {s = "Hello, World"; print length(s), substr(s, 1, 5), substr(s, 8), index(s, "World"), toupper(s), tolower(s); print substr(s, 0, 2) "|" substr(s, -1) "|" substr(s, 4, 100) "|" substr(s, 20) "|"}'` },
+  { line: `awk '{n = split($0, w, " "); print n, w[1]; gsub(/a/, "A"); sub(/p+/, "<&>"); print; if (match($0, /[A-Z]+/)) print RSTART, RLENGTH}' a.txt`, files: MIXED },
+  { line: `awk '{print gsub(/[aeiou]/, ""), $0; s = $0; sub(/^./, "\\\\&&", s); print s}' a.txt; echo aaa | awk '{gsub(/x*/, "-"); print}'; echo abc | awk '{gsub(/b*/, "-"); print}'`, files: MIXED },
+  { line: `awk 'BEGIN {printf "%d|%5d|%-5d|%05.1f|%x|%X|%o|%e|%g|%s|%10s|%-10s|%c|%%|%5.2s|%+d|% d\\n", 3.9, 42, 42, 3.14159, 255, 255, 8, 1234.5, 0.00001234, "s", "right", "left", "hello", "abc", 5, 5}'` },
+  { line: `awk 'BEGIN {print 0.1 + 0.2, 1 / 3, 1e6, 123456789, 3.0, 2 ^ 31, 100 / 3 * 3, (1e300 * 10 > 1), -0.5, -0, 2 ^ 53 + 2; OFMT = "%.2f"; print 3.14159, 3.14159 ""; CONVFMT = "%.3f"; x = 3.14159 ""; print x; printf "%g %g %g %G\\n", 100000, 1000000, 0.0001, 1e-5}'` },
+  { line: `echo "a b c d" | awk '{$2 = ""; print; print NF}'; echo "a b c" | awk '{$5 = "e"; print; print NF}'; echo "a b c d" | awk '{NF = 2; print}'; echo "  lead  and  trail  " | awk '{print $1 "|" $NF "|" NF; $1 = $1; print}'` },
+  { line: `awk -v n=2 -v s='a\\tb' 'BEGIN {print n * 3, s}'; awk '{print x, $0}' x=1 b.txt x=2 b.txt; echo "a b" | awk '{$1 = $1} 1' OFS=-`, files: MIXED },
+  { line: `awk '{count[$1]++} END {for (w in count) print w, count[w]}' words.txt | sort; awk 'BEGIN {a["x"] = 1; a["y"] = 2; delete a["x"]; print ("x" in a), ("y" in a), length(a); n = split("p q r", b); print n, length(b), b[3]; delete b; print length(b)}'`, files: MIXED },
+  { line: `awk 'BEGIN {a[1, 2] = "x"; for (k in a) {split(k, p, SUBSEP); print p[1], p[2], a[k]}; if ((1, 2) in a) print "yes"; if (!((2, 1) in a)) print "no"}'` },
+  { line: `awk 'BEGIN {for (i = 1; i <= 5; i++) {if (i == 2) continue; if (i == 4) break; print i}; i = 0; while (i < 3) print "w" i++; do print "d" i--; while (i > 1)}'` },
+  { line: `awk 'function max(a, b) {return a > b ? a : b} function fill(arr, n,   i) {for (i = 1; i <= n; i++) arr[i] = i * i} BEGIN {print max(3, 7), max("b", "a"); fill(sq, 3); print sq[1], sq[2], sq[3], length(sq)}'` },
+  { line: `awk 'function fact(n) {return n <= 1 ? 1 : n * fact(n - 1)} BEGIN {print fact(10)}'; awk 'function f(x) {x = 5} BEGIN {y = 1; f(y); print y}'` },
+  { line: `awk 'NR == 2 {exit 3} {print} END {print "end", NR}' a.txt; echo $?; awk 'END {print NR, NF, $0}' a.txt; awk 'BEGIN {print "only"}' nope.txt; echo $?`, files: MIXED },
+  { line: `printf 'a\\tb c\\td\\n1\\t2\\t3\\n' | awk -F'\\t' -v OFS=, '{print $2, NF}'; printf 'x;y;z\\n' | awk -F';' '{print $3 $1}'; printf 'k=v; a=b\\n' | awk -F'[=;] *' '{print $2, $4, NF}'; printf 'a|b|c\\n' | awk -F'|' '{print $2}'; printf 'a:b\\n' | awk 'BEGIN {FS = ":"} {print $2}'` },
+  { line: `printf 'a b\\nc\\n\\n\\nd e\\nf\\n' | awk 'BEGIN {RS = ""} {print NR ": " $1 "-" $NF " (" NF ")"}'; printf 'a,b,c' | awk 'BEGIN {RS = ","} {print NR, $0}'; printf 'one\\ntwo\\n' | awk 'BEGIN {ORS = ";"} {print} END {printf "\\n"}'` },
+  { line: `printf '10\\n9\\nabc\\n\\n2.5\\n 3 \\n1e2\\n' | awk '{print ($1 < 10), ($1 == ""), $1 + 0, ($1 == 100)}'; awk 'BEGIN {print (x == 0), (x == ""), length(x), x + 0}'; echo x | awk '{print ($2 < 1), ($2 == 0)}'` },
+  { line: `awk -v re='^a' '$0 ~ re' a.txt; awk '$1 ~ /^[[:upper:]]/' words.txt; awk '{if ($0 ~ "an+a") print "match:", $0}' a.txt; awk '$0 !~ /e/' a.txt`, files: MIXED },
+  { line: `seq 1 10 | awk '{s += $1} END {print s, s / NR}'; printf 'b 2\\na 1\\n' | awk '{print $2, $1}' | sort; awk '{print $1}' "my file.txt"`, files: MIXED },
+  { line: `awk 'BEGIN {print "a\\tb\\\\c\\"d\\101"; print "x" > "/dev/stderr"; printf "%s\\n", "y" > "/dev/stderr"; print "out"}'` },
+  { line: `FOO=bar awk 'BEGIN {print ENVIRON["FOO"], ARGC, ARGV[1]}' z; awk 'BEGIN {print length()}' < /dev/null` },
+  { line: `awk '{ $3 = $1 * 2 } 1' nums.txt; awk '{ print $1 * 1, $1 + 0 == $1 }' nums.txt`, files: MIXED },
+  { line: `awk '{print' a.txt; echo $?; awk '{print} END {print "end"}' nope.txt a.txt; echo $?;`, files: MIXED, loose: ['stderr'], why: 'gawk and mawk word their errors otherwise' },
+  { line: `awk -F, '{print $2}' data/sales.csv | sort | uniq -c | sort -rn; awk -F, 'NR > 1 {print $3, $2}' data/sales.csv | sort -n | tail -1`, files: SALES },
+  { line: `awk 'BEGIN {n = split("2026-11-02", d, "-"); print n, d[1] + 0, d[2] d[3]; s = sprintf("%03d-%s", 7, "x"); print s, length(s); print index("abc", ""), toupper(substr("word", 1, 1)) substr("word", 2)}'` },
+  { line: `printf 'id,name\\n1,a\\n2,b\\n' > t.csv && awk -F, 'NR > 1 {print $2 > "/dev/stdout"}' t.csv && awk 'BEGIN {while (i < 3) {i++; if (i == 2) continue; print i}}'` },
+
   // ---- Syntax ----
   { line: 'echo "unclosed' },
   { line: 'if true; then echo x' },

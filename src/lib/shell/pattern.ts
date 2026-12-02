@@ -1,7 +1,8 @@
 // Shell patterns (globs, case, ${x#…}, find -name) and POSIX regular expressions (grep, sed, [[ =~ ]]) as JavaScript
 // regular expressions.
 
-const CLASSES: Record<string, string> = {
+/** POSIX character classes ([:alpha:] …) as the inside of a JavaScript class */
+export const CLASSES: Record<string, string> = {
   alpha: 'a-zA-Z',
   digit: '0-9',
   alnum: 'a-zA-Z0-9',

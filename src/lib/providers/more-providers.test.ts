@@ -206,14 +206,14 @@ describe('Anthropic adapter', () => {
 describe('OpenAI-compatible presets', () => {
   const withReasoning = [
     msg('user', [{ type: 'text', text: 'q' }]),
-    { ...msg('assistant', [{ type: 'text', text: 'a' }]), vendorState: { reasoning_content: 'thought' } },
-    { ...msg('assistant', [{ type: 'tool', toolCallId: 't', name: 'x', argsText: '{}', input: {}, state: 'output-available', modelOutput: 'r' }], 'a2'), vendorState: { reasoning_content: 'tool thought' } }
+    msg('assistant', [{ type: 'reasoning', text: 'thought' }, { type: 'text', text: 'a' }]),
+    msg('assistant', [{ type: 'reasoning', text: 'tool thought' }, { type: 'tool', toolCallId: 't', name: 'x', argsText: '{}', input: {}, state: 'output-available', modelOutput: 'r' }, { type: 'step-start' }, { type: 'reasoning', text: 'last' }, { type: 'text', text: 'b' }], 'a2')
   ];
   const req = { model: 'm', messages: withReasoning, signal: new AbortController().signal };
-  it('DeepSeek keeps reasoning only for tool-call turns; Groq never resends it', () => {
+  it('sends each step its own reasoning: DeepSeek every step’s (its API refuses a request with tools without them), Groq none', () => {
     const ds = buildChatBody(deepseekPreset, req).messages;
-    expect(ds[1].reasoning_content).toBeUndefined();
-    expect(ds[2].reasoning_content).toBe('tool thought');
+    expect(ds.filter((m: any) => m.role === 'assistant').map((m: any) => m.reasoning_content)).toEqual(['thought', 'tool thought', 'last']);
+    expect(deepseekPreset.earlierReasoning?.('deepseek-flash')).toBe('required');
     expect(buildChatBody(groqPreset, req).messages.some((m: any) => 'reasoning_content' in m)).toBe(false);
   });
   it('map only chat models', () => {

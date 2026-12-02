@@ -3,10 +3,8 @@
 // the model thinks, and whether its earlier reasoning goes back to it. Nothing here is saved (state/chat-options.ts).
 import { useRef, useState } from 'preact/hooks';
 import { currentConv, currentPath } from '../../state/conversations';
-import { chatOptionsOf, DEFAULT_CHAT_OPTIONS, setChatOptions, toolOn, type ChatOptions } from '../../state/chat-options';
+import { chatOptionsOf, DEFAULT_CHAT_OPTIONS, earlierReasoningOf, sendsReasoningBack, setChatOptions, toolOn, type ChatOptions } from '../../state/chat-options';
 import { modelOf, providerById } from '../../state/models';
-import { getPreset } from '../../lib/providers/registry';
-import { settings } from '../../state/settings';
 import { toolGroups, type ToolGroup } from '../../state/tool-registry';
 import { formatNumber } from '../../lib/i18n';
 import { Popover } from '../menu';
@@ -71,9 +69,10 @@ function ChatOptionsPanel() {
   const groupOn = (g: ToolGroup) => g.tools.some((x) => toolOn(o, g.id, x.name));
   const sum = (list: { tokens: number }[]) => list.reduce((n, x) => n + x.tokens, 0);
   const efforts = [...(model?.capabilities.reasoningEffort ?? [])].sort((a, b) => effortRank(a) - effortRank(b));
-  // Some providers never take earlier reasoning back: there is nothing to choose
+  // Some providers never take earlier reasoning back, and some always need it: there is nothing to choose
   const cfg = providerById(conv.providerId);
-  const resends = !!model?.capabilities.reasoning && !!cfg && getPreset(cfg.id).reasoningResend !== 'never';
+  const need = cfg ? earlierReasoningOf(cfg.id, conv.modelId) : 'never';
+  const resends = !!model?.capabilities.reasoning && need !== 'never' && need !== 'required';
   const maxes = MAX_TOKENS.filter((n) => !model?.maxOutputTokens || n <= model.maxOutputTokens);
   return (
     <div class="space-y-4 text-sm">
@@ -171,7 +170,7 @@ function ChatOptionsPanel() {
             {t('opts.resend')}
             <span class="mt-0.5 block text-xs text-muted">{t('opts.resendDesc')}</span>
           </span>
-          <Switch class="mt-0.5" checked={o.resendReasoning ?? settings.value.resendReasoning} onChange={(v) => set({ resendReasoning: v })} />
+          <Switch class="mt-0.5" checked={sendsReasoningBack(conv.id, conv.providerId, conv.modelId)} onChange={(v) => set({ resendReasoning: v })} />
         </label>
       )}
 

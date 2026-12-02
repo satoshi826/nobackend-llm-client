@@ -131,7 +131,7 @@ describe('openAICompatibleAdapter.chat', () => {
       openAICompatibleAdapter.chat(cfg, venicePreset, cred, { model: 'm', messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }], signal: ctrl.signal }, t)
     );
     const types = evs.map((e) => e.type);
-    expect(types).toEqual(['start', 'reasoning-start', 'reasoning-delta', 'reasoning-delta', 'reasoning-end', 'text-start', 'text-delta', 'text-delta', 'usage', 'text-end', 'vendor-state', 'done']);
+    expect(types).toEqual(['start', 'reasoning-start', 'reasoning-delta', 'reasoning-delta', 'reasoning-end', 'text-start', 'text-delta', 'text-delta', 'usage', 'text-end', 'done']);
     const usage = evs.find((e) => e.type === 'usage') as Extract<ProviderEvent, { type: 'usage' }>;
     expect(usage.costUsd).toBe(0.0012);
     const body = JSON.parse(String(capture.init!.body));

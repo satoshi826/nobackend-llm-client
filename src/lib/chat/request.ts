@@ -90,8 +90,8 @@ export function joinedText(parts: Part[]): string {
 
 export interface BuildOptions {
   /**
-   * Send earlier reasoning back to the model: reasoning_content etc. only for messages from the same provider and model,
-   * signed reasoning always (its provider drops what the model cannot read)
+   * Send the reasoning of earlier answers back, each step's with it as the step was sent while the answer was written:
+   * reasoning a provider signed always (it drops what its model cannot read), the rest only to the model that wrote it
    */
   resendReasoning?: boolean;
   providerId?: string;
@@ -105,8 +105,8 @@ export interface BuildOptions {
 
 /**
  * History → messages sent to the provider, and how many of the oldest were dropped to fit the budget.
- * - reasoning is sent back only when resendReasoning is on: reasoning parts with a provider's signature, and
- *   vendorState (reasoning_content etc.) when the message is from the same model
+ * - reasoning is sent back only when resendReasoning is on: reasoning parts with a provider's signature, and the
+ *   others when the message is from the same model
  * - the steps of an answer stay apart (step-start), for providers that take them one by one
  * - in this order: the range summarized by the last compaction node is replaced by the summary (appended to the system
  *   prompt, since some APIs dislike multiple system messages); of what follows it, old tool results are left out past
@@ -178,15 +178,16 @@ export function afterCompaction(history: MessageRecord[]): { summary: string | n
 export function requestMessage(m: MessageRecord, opts: BuildOptions = {}, history: readonly MessageRecord[] = [m]): ChatMessage | null {
   if (m.compaction) return null;
   if (m.role === 'assistant' && m.status === 'error' && !m.parts.some((p) => p.type === 'text' && p.text)) return null;
-  let parts: Part[] = m.parts.filter((p) => p.type === 'text' || p.type === 'tool' || p.type === 'step-start' || (opts.resendReasoning && signed(p)));
+  const sameModel = !!opts.model && m.meta?.providerId === opts.providerId && m.meta?.model === opts.model;
+  const reasoning = (p: Part) => !!opts.resendReasoning && p.type === 'reasoning' && (!!p.signature || sameModel);
+  let parts: Part[] = m.parts.filter((p) => p.type === 'text' || p.type === 'tool' || p.type === 'step-start' || reasoning(p));
   for (const t of transforms) parts = t(m, parts, history);
   parts = [...mediaSources.flatMap((f) => f(m, history)), ...parts];
   // Reasoning alone, or steps with nothing in them, are no message
   if (!parts.some((p) => p.type !== 'step-start' && p.type !== 'reasoning')) return null;
   const ended = m.role === 'assistant' && endedEarly(m);
   if (ended) parts = [...parts, { type: 'text', text: `\n\n[${ended}]` }];
-  const sameModel = !!opts.model && m.meta?.providerId === opts.providerId && m.meta?.model === opts.model;
-  return { id: m.id, role: m.role, parts, vendorState: opts.resendReasoning && sameModel ? m.vendorState : undefined };
+  return { id: m.id, role: m.role, parts };
 }
 
 /**
@@ -200,13 +201,10 @@ function endedEarly(m: MessageRecord): string | undefined {
   return undefined;
 }
 
-/** Reasoning its provider signed, to be sent back to it unchanged */
-const signed = (p: Part): boolean => p.type === 'reasoning' && !!p.signature;
-
 /**
  * Converts the steps of this turn (separated by step-start) into assistant messages and tool results for sending.
- * Reasoning within the same turn is sent back, since some models need it to continue after a tool call: signed
- * reasoning in its place among the step's parts, the rest as vendorState.
+ * Reasoning within the same turn is sent back in its place among the step's parts, since some models need it to
+ * continue after a tool call; a step the provider gave whole goes back as received (vendorState.providerContent).
  */
 export function turnMessages(msg: MessageRecord): ChatMessage[] {
   const out: ChatMessage[] = [];
@@ -214,15 +212,11 @@ export function turnMessages(msg: MessageRecord): ChatMessage[] {
   const flush = () => {
     if (seg.some((p) => p.type === 'tool' || p.type === 'provider-content')) {
       const raw = seg.find((p): p is Extract<Part, { type: 'provider-content' }> => p.type === 'provider-content');
-      const reasoning = seg
-        .filter((p) => p.type === 'reasoning')
-        .map((p) => (p as { text: string }).text)
-        .join('');
       out.push({
         id: `${msg.id}-s${out.length}`,
         role: 'assistant',
-        parts: seg.filter((p) => p.type === 'text' || p.type === 'tool' || signed(p)),
-        vendorState: reasoning || raw ? { ...(reasoning ? { reasoning_content: reasoning } : {}), ...(raw ? { providerContent: raw } : {}) } : undefined
+        parts: seg.filter((p) => p.type === 'text' || p.type === 'tool' || p.type === 'reasoning'),
+        vendorState: raw ? { providerContent: raw } : undefined
       });
     }
     seg = [];

@@ -56,12 +56,13 @@ describe('requestMessage', () => {
     expect(requestMessage(rec('a', 'assistant', [text('partial')], { status: 'error' }))?.parts).toEqual([text('partial')]);
   });
 
-  it('sends vendor state back only when asked and only for the same provider and model', () => {
-    const m = rec('a', 'assistant', [text('x')], { vendorState: { reasoning_content: 'r' }, meta: { providerId: 'p', model: 'm' } });
-    expect(requestMessage(m, { resendReasoning: true, providerId: 'p', model: 'm' })?.vendorState).toEqual({ reasoning_content: 'r' });
-    expect(requestMessage(m, { resendReasoning: true, providerId: 'q', model: 'm' })?.vendorState).toBeUndefined();
-    expect(requestMessage(m, { resendReasoning: false, providerId: 'p', model: 'm' })?.vendorState).toBeUndefined();
-    expect(requestMessage(m, { resendReasoning: true })?.vendorState).toBeUndefined();
+  it('sends unsigned reasoning back only when asked and only for the same provider and model', () => {
+    const thought: Part = { type: 'reasoning', text: 'r' };
+    const m = rec('a', 'assistant', [thought, text('x')], { meta: { providerId: 'p', model: 'm' } });
+    expect(requestMessage(m, { resendReasoning: true, providerId: 'p', model: 'm' })?.parts).toEqual([thought, text('x')]);
+    expect(requestMessage(m, { resendReasoning: true, providerId: 'q', model: 'm' })?.parts).toEqual([text('x')]);
+    expect(requestMessage(m, { resendReasoning: false, providerId: 'p', model: 'm' })?.parts).toEqual([text('x')]);
+    expect(requestMessage(m, { resendReasoning: true })?.parts).toEqual([text('x')]);
   });
 
   it('tells after an answer that ended early why it ended there, and nothing after one that finished', () => {
@@ -104,7 +105,7 @@ describe('requestMessage', () => {
 });
 
 describe('turnMessages', () => {
-  it('turns each step with a tool call into an assistant message, carrying that step’s reasoning (signed reasoning in its place) and raw content', () => {
+  it('turns each step with a tool call into an assistant message, carrying that step’s reasoning in its place and raw content', () => {
     const tool = (id: string): Part => ({ type: 'tool', toolCallId: id, name: 'x', argsText: '{}', state: 'output-available', modelOutput: 'r' });
     const raw: Part = { type: 'provider-content', provider: 'anthropic', content: [{ type: 'text' }] };
     const signedThought: Part = { type: 'reasoning', text: 'sealed', signature: { provider: 'anthropic', value: 'S' } };
@@ -123,7 +124,7 @@ describe('turnMessages', () => {
     ]);
     const out = turnMessages(msg);
     expect(out).toEqual([
-      { id: 'a-s0', role: 'assistant', parts: [signedThought, text('looking'), tool('t1')], vendorState: { reasoning_content: 'think moresealed' } },
+      { id: 'a-s0', role: 'assistant', parts: [{ type: 'reasoning', text: 'think ' }, { type: 'reasoning', text: 'more' }, signedThought, text('looking'), tool('t1')], vendorState: undefined },
       { id: 'a-s1', role: 'assistant', parts: [tool('t2')], vendorState: { providerContent: raw } }
     ]);
   });

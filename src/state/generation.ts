@@ -15,7 +15,7 @@ import { authFor } from './keys';
 import { accountInUse, modelOf, providerById } from './models';
 import { conversations, currentConv, currentId, currentPath, endWriting, messages, messagesById, persistDraft, saveMessage, showMessage, touchConversation, updateConversation } from './conversations';
 import { heldEdit, openSettings, showToast } from './ui';
-import { chatOptionsOf } from './chat-options';
+import { chatOptionsOf, sendsReasoningBack } from './chat-options';
 import type { ChatParams, ProviderConfig, Usage } from '../lib/providers/types';
 import { contributedBuiltinWebSearch, contributedDynamicTools, contributedTools, permissionOf, requestHandlerFor, systemPromptFor, withNotes, type ToolProviderContext } from './tool-registry';
 import { beginRun, endRun, runs } from './runs';
@@ -183,7 +183,7 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
       saveImage: (data, mimeType) => saveReplyImage(conv, draft.id, data, mimeType),
       contextLength: model?.contextLength,
       maxOutputTokens: model?.maxOutputTokens,
-      resendReasoning: chatOptionsOf(conv.id).resendReasoning ?? settings.value.resendReasoning,
+      resendReasoning: sendsReasoningBack(conv.id, cfg.id, modelId),
       cacheKey: conv.id,
       maxSteps: settings.value.maxToolSteps,
       tools,

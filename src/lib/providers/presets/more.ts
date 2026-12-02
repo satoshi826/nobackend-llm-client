@@ -17,6 +17,9 @@ export const anthropicPreset = definePreset(ENDPOINTS.anthropic, {
   keyUrl: 'https://console.anthropic.com/settings/keys',
   creditUrl: 'https://console.anthropic.com/settings/billing',
   defaultModels: ['claude-sonnet-5-5', 'claude-sonnet-5', 'claude-sonnet-4-6'],
+  // Claude 4.6 and later read earlier thinking (older models' API drops it, free); a tool step's thinking went with it
+  // while the turn ran, so sending it again keeps the start the cache holds
+  earlierReasoning: () => 'helps',
   modelsPath: 'models?limit=100',
   // Anthropic's web search server tool (added by the adapter when ChatRequest.webSearch is set)
   nativeWebSearch: {
@@ -56,6 +59,8 @@ export const geminiPreset = definePreset(ENDPOINTS.gemini, {
   },
   // Models of the free tier, so a free key can answer
   defaultModels: ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-flash-latest'],
+  // The adapter sends back only the current turn's signed parts (thoughtSignature): there is nothing to choose
+  reasoningResend: 'never',
   // Google Search grounding (added by the adapter when ChatRequest.webSearch is set)
   nativeWebSearch: {
     supports: (id) => geminiSearches(id),
@@ -129,8 +134,10 @@ export const deepseekPreset = definePreset(ENDPOINTS.deepseek, {
   defaultModels: ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-chat'],
   // Accounts topped up in CNY have no USD entry
   balanceApi: { path: 'user/balance', read: (j) => numberOf((Array.isArray(j?.balance_infos) ? j.balance_infos : []).find((b: any) => b?.currency === 'USD')?.total_balance) },
-  // Sending reasoning back on a different message is rejected, so send it back only in the middle of tool calls
-  reasoningResend: 'tool-turns',
+  // With tools, every earlier answer's reasoning must come back, or the API refuses the request (400); without tools
+  // it is ignored (api-docs.deepseek.com/guides/thinking_mode)
+  reasoningResend: 'always',
+  earlierReasoning: () => 'required',
   copy: {
     get destinationNote() {
       return tp('deepseek.destinationNote');

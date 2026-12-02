@@ -76,10 +76,6 @@ export function applyEvent(msg: MessageRecord, ev: ProviderEvent, blocks: BlockM
       msg.meta = { ...msg.meta, usage: ev.usage, costUsd: ev.costUsd ?? msg.meta?.costUsd };
       break;
     }
-    case 'vendor-state': {
-      msg.vendorState = { ...msg.vendorState, ...ev.data };
-      break;
-    }
     case 'done': {
       msg.status = 'done';
       msg.meta = { ...msg.meta, finishReason: ev.reason };

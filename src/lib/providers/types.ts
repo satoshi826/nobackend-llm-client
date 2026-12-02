@@ -201,7 +201,6 @@ export type ProviderEvent =
   /** A generated image in the reply (base64) */
   | { type: 'image'; data: string; mimeType: string }
   | { type: 'usage'; usage: Usage; costUsd?: number }
-  | { type: 'vendor-state'; data: Record<string, unknown> }
   | { type: 'account'; balanceUsd?: number; balanceDiem?: number }
   /** pause: the provider paused a long server-side turn; the runner sends the turn back to continue it */
   | { type: 'done'; reason: 'stop' | 'length' | 'tool-calls' | 'content-filter' | 'pause' }
@@ -288,10 +287,16 @@ export interface ProviderPreset {
   /** Fetching the model list needs a key (fetched through the vault); decided by the connection (publicModels) */
   modelsNeedKey: boolean;
   /**
-   * Whether earlier reasoning (reasoning_content) may be sent back.
-   * always: per the setting / tool-turns: only messages that contain tool calls / never: not sent (API rejects it)
+   * Which steps' reasoning (reasoning_content) the API takes back: always: every step's / tool-turns: only steps that
+   * call tools / never: none (the API rejects it, or the adapter sends only what the provider signed)
    */
   reasoningResend?: 'always' | 'tool-turns' | 'never';
+  /**
+   * What the reasoning of earlier answers is to this model (none: nothing, and it is not sent unless the chat asks for
+   * it). required: the API refuses a request without it, so it is always sent / helps: the model reads it, or it keeps
+   * the start of each request as the turn before sent it (prompt cache), so it is sent unless the user turned it off
+   */
+  earlierReasoning?(modelId: string): 'required' | 'helps' | undefined;
   /**
    * The provider's own web search (no extra key). supports: whether this model can use it.
    * The request carries ChatRequest.webSearch; requestOptions / transformRequest / the adapter turn it into the provider's shape

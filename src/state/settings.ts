@@ -36,7 +36,7 @@ export interface Settings {
    * needs no key is a connection while it is here. A connection with a key that is not here is turned off
    */
   enabledProviders: string[];
-  /** Send previous reasoning (reasoning_content) back to the model */
+  /** Send earlier answers' reasoning back to models it helps (the provider says which: chat-options.ts sendsReasoningBack) */
   resendReasoning: boolean;
   /** Compact automatically when the input exceeds compactThreshold of the context length (compact.ts compactionDue) */
   autoCompact: boolean;

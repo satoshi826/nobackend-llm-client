@@ -1,7 +1,7 @@
 import type { ModelInfo, ProviderEvent } from '../types';
 import { numberOf } from '../openai-compatible';
 import { ENDPOINTS } from '../endpoints';
-import { definePreset } from './define';
+import { definePreset, openWeightReasoning } from './define';
 import { timeOf } from './hosts';
 import { t as tp } from './messages';
 
@@ -11,6 +11,7 @@ export const venicePreset = definePreset(ENDPOINTS.venice, {
   creditUrl: 'https://venice.ai/settings/api',
   // Also sent in response headers; this reads it before the first message
   balanceApi: { path: 'api_keys/rate_limits', read: (j) => numberOf(j?.data?.balances?.USD) },
+  earlierReasoning: openWeightReasoning,
   // Venice's own web search (venice_parameters.enable_web_search, set in requestOptions)
   nativeWebSearch: {
     supports: (_id, m) => m?.capabilities.webSearch !== false,

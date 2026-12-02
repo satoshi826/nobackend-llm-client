@@ -91,11 +91,12 @@ export function toOpenAIMessages(messages: ChatMessage[]): any[] {
       continue;
     }
     const steps = stepsOf(m.parts);
-    steps.forEach((step, i) => {
+    steps.forEach((step) => {
       const toolParts = step.filter((p) => p.type === 'tool') as Extract<ChatMessage['parts'][number], { type: 'tool' }>[];
       const msg: any = { role: 'assistant', content: textOf(step) };
-      // The answer's reasoning is its last step's (each step's replaces the one before)
-      if (i === steps.length - 1 && typeof m.vendorState?.reasoning_content === 'string') msg.reasoning_content = m.vendorState.reasoning_content;
+      // The step's own reasoning (reasoning another provider signed is not this one's to read)
+      const reasoning = step.map((p) => (p.type === 'reasoning' && !p.signature ? p.text : '')).join('');
+      if (reasoning) msg.reasoning_content = reasoning;
       if (toolParts.length > 0) {
         msg.tool_calls = toolParts.map((t) => ({
           id: t.toolCallId,
@@ -282,7 +283,6 @@ async function* streamChat(
     return;
   }
   yield* state.closeAll();
-  if (state.reasoningText) yield { type: 'vendor-state', data: { reasoning_content: state.reasoningText } };
   if (!gotFinish && state.toolIndexMap.size > 0) finishReason = { type: 'done', reason: 'tool-calls' };
   yield finishReason;
 }
@@ -299,11 +299,9 @@ class StreamState {
   private nextIndex = 0;
   private open: { kind: 'text' | 'reasoning'; index: number } | null = null;
   private splitter = new ThinkSplitter();
-  reasoningText = '';
   toolIndexMap = new Map<number, { index: number; args: string; id: string; name: string }>();
 
   *reasoning(delta: string): Generator<ProviderEvent> {
-    this.reasoningText += delta;
     yield* this.emit('reasoning', delta);
   }
 

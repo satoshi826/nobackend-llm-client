@@ -255,14 +255,15 @@ describe('compaction', () => {
 describe('resending reasoning', () => {
   const h = [
     rec('u1', null, 'user', 'q', 1),
-    { ...rec('a1', 'u1', 'assistant', 'ans', 2), vendorState: { reasoning_content: 'think' }, meta: { providerId: 'p', model: 'm' } }
+    { ...rec('a1', 'u1', 'assistant', '', 2), parts: [{ type: 'reasoning' as const, text: 'think' }, { type: 'text' as const, text: 'ans' }], meta: { providerId: 'p', model: 'm' } }
   ];
+  const reasoningOf = (o: Parameters<typeof buildRequestMessages>[2]) => buildRequestMessages(h, '', o).messages[1].parts.filter((p) => p.type === 'reasoning');
   it('does not send by default (off)', () => {
-    expect(buildRequestMessages(h, '', { providerId: 'p', model: 'm' }).messages[1].vendorState).toBeUndefined();
+    expect(reasoningOf({ providerId: 'p', model: 'm' })).toEqual([]);
   });
   it('when on, sends for the same model but not for a different one', () => {
-    expect(buildRequestMessages(h, '', { resendReasoning: true, providerId: 'p', model: 'm' }).messages[1].vendorState).toEqual({ reasoning_content: 'think' });
-    expect(buildRequestMessages(h, '', { resendReasoning: true, providerId: 'p', model: 'other' }).messages[1].vendorState).toBeUndefined();
+    expect(reasoningOf({ resendReasoning: true, providerId: 'p', model: 'm' })).toEqual([{ type: 'reasoning', text: 'think' }]);
+    expect(reasoningOf({ resendReasoning: true, providerId: 'p', model: 'other' })).toEqual([]);
   });
 });
 

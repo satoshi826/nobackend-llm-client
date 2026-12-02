@@ -73,16 +73,13 @@ describe('applyEvent', () => {
     ]);
   });
 
-  it('keeps an earlier cost when a later usage event has none, and merges vendor state', () => {
+  it('keeps an earlier cost when a later usage event has none', () => {
     const m = applyAll(draft(), [
       { type: 'usage', usage: { inputTokens: 1 }, costUsd: 0.02 },
       { type: 'usage', usage: { inputTokens: 1, outputTokens: 9 } },
-      { type: 'vendor-state', data: { a: 1 } },
-      { type: 'vendor-state', data: { b: 2 } },
       { type: 'done', reason: 'length' }
     ]);
     expect(m.meta).toMatchObject({ providerId: 'venice', usage: { inputTokens: 1, outputTokens: 9 }, costUsd: 0.02, finishReason: 'length' });
-    expect(m.vendorState).toEqual({ a: 1, b: 2 });
     expect(m.status).toBe('done');
   });
 

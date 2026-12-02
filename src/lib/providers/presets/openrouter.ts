@@ -1,7 +1,7 @@
 import type { ModelInfo, ProviderEvent } from '../types';
 import { numberOf } from '../openai-compatible';
 import { ENDPOINTS } from '../endpoints';
-import { definePreset } from './define';
+import { definePreset, openWeightReasoning } from './define';
 import { timeOf } from './hosts';
 import { t as tp } from './messages';
 
@@ -93,6 +93,7 @@ export const openrouterPreset = definePreset(ENDPOINTS.openrouter, {
     }
   },
   parseExtra: openrouterExtras,
+  earlierReasoning: openWeightReasoning,
 
   mapModel(raw: any, providerId: string): ModelInfo | null {
     if (!raw?.id) return null;

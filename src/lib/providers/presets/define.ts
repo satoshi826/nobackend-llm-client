@@ -30,6 +30,13 @@ export function definePreset(e: Endpoint, own: Partial<Omit<ProviderPreset, 'id'
 }
 
 /**
+ * For providers that serve open-weight models: earlier reasoning helps the models whose makers ask for it in the
+ * context (DeepSeek, whose own API refuses a request with tools without it; Kimi K2 and MiniMax M2, which carry it
+ * across tool calls and turns; GLM 4.5 and later, which preserve it), and is not sent to the others
+ */
+export const openWeightReasoning = (modelId: string): 'helps' | undefined => (/deepseek|kimi-k2|minimax-m2|glm-(4\.[5-9]|[5-9])/i.test(modelId) ? 'helps' : undefined);
+
+/**
  * A provider's cheaper, lower-priority tier as a setting of the connection (off by default). A request it refuses is
  * sent again in the standard tier (the adapter's streamChat), and an answer it served is priced at `priceFactor` of the list price
  */

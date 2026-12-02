@@ -6,14 +6,14 @@ import type { Attachment, Conversation, MessageRecord } from '../lib/db/schema';
 import * as repo from '../lib/db/repo';
 import { getPreset } from '../lib/providers/registry';
 import { runAssistant } from '../lib/chat/runner';
-import { childrenOf, deepestLatestLeaf, pathToLeaf } from '../lib/chat/tree';
+import { childrenOf, deepestLatestLeaf } from '../lib/chat/tree';
 import { estimateTokens } from '../lib/chat/context';
 import { compactionDue } from '../lib/chat/compact';
 import { vaultTransport as transport } from '../lib/vault/client';
 import { settings, saveSettings } from './settings';
 import { authFor } from './keys';
 import { accountInUse, modelOf, providerById } from './models';
-import { conversations, currentConv, currentId, currentPath, endWriting, messages, messagesById, persistDraft, saveMessage, showMessage, touchConversation, updateConversation } from './conversations';
+import { conversations, currentConv, currentId, endWriting, messages, pathTo, persistDraft, saveMessage, showMessage, shownPath, touchConversation, updateConversation, whenMessagesLoaded } from './conversations';
 import { heldEdit, openSettings, showToast } from './ui';
 import { chatOptionsOf, sendsReasoningBack } from './chat-options';
 import type { ChatParams, ProviderConfig, Usage } from '../lib/providers/types';
@@ -49,6 +49,8 @@ export async function sendMessage(text: string, extras: SendExtras = {}): Promis
   const skills = extras.skills ?? [];
   const files: Attachment[] = extras.attachments ?? [];
   if (!text.trim() && !skills.length && !files.length) return false;
+  // Whether compaction is due is worked out from every message
+  await whenMessagesLoaded();
   const cur = currentConv.value;
   if (!ensureKey(cur.providerId)) return false;
   if (!cur.modelId) {
@@ -109,7 +111,7 @@ async function generateReply(convId: string, parentUserId: string) {
   if (!conv || !cfg || runs.value.has(convId)) return;
   // The question goes with the notes of now (the files, the skills): taken again when it is answered again
   await laterDataLoaded();
-  await saveMessage(withNotes({ conv, messageId: '', model: modelOf(cfg.id, conv.modelId), history: pathToLeaf(messagesById.value, parentUserId) }));
+  await saveMessage(withNotes({ conv, messageId: '', model: modelOf(cfg.id, conv.modelId), history: await pathTo(convId, parentUserId) }));
   const draft: MessageRecord = {
     id: repo.newId(),
     conversationId: conv.id,
@@ -157,7 +159,7 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
   // What the tools and the messages sent are made from (the files, say) may still be loading after the first screen
   await laterDataLoaded();
   const before = draft.meta;
-  const history = pathToLeaf(messagesById.value, draft.parentId);
+  const history = await pathTo(conv.id, draft.parentId);
   const ctrl = beginRun(conv.id);
   const model = modelOf(cfg.id, modelId);
   // Tools, system prompt notes and built-in search come from the features through the tool registry
@@ -261,11 +263,12 @@ export async function editUserMessage(userId: string, newText: string) {
 /** Under each message shown in this tab, the child shown under it last: switching back to a version goes where it was */
 const shownUnder = new Map<string, string>();
 effect(() => {
-  for (const m of currentPath.value) if (m.parentId) shownUnder.set(m.parentId, m.id);
+  for (const m of shownPath.value) if (m.parentId) shownUnder.set(m.parentId, m.id);
 });
 
 /** Switch between sibling nodes (< 1/3 >): to the answers last seen under the target, else its latest */
 export async function switchSibling(msgId: string, dir: -1 | 1) {
+  await whenMessagesLoaded();
   const all = messages.value;
   const m = all.find((x) => x.id === msgId);
   if (!m) return;

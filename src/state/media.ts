@@ -9,7 +9,7 @@ import { catalogFile, folderPath, type FileEntry } from '../lib/db/catalog';
 import { baseName, folderOf } from '../lib/paths';
 import * as repo from '../lib/db/repo';
 import { base64ToBlob } from '../lib/base64';
-import { conversations, currentId, messages, openConversation, saveMessage, startNewChat } from './conversations';
+import { conversations, currentId, messages, messagesLoaded, openConversation, saveMessage, startNewChat } from './conversations';
 
 type FilePart = Extract<Part, { type: 'file' }>;
 
@@ -155,7 +155,7 @@ export async function emptySlots(files: readonly { id: string; conversationId?: 
     byConv.set(f.conversationId, g);
   }
   for (const [convId, g] of byConv) {
-    const list = convId === currentId.value ? messages.value : await repo.listMessages(convId);
+    const list = convId === currentId.value && messagesLoaded.value ? messages.value : await repo.listMessages(convId);
     for (const m of list) {
       if (!g.has(m.id)) continue;
       const parts = m.parts

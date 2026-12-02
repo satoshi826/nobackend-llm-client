@@ -15,7 +15,7 @@ import type { Tool } from '../../../src/lib/tools/types';
 import { SERVICES } from '../../../src/lib/tools/services';
 import { joinUrl } from '../../../src/lib/providers/openai-compatible';
 import type { Transport } from '../../../src/lib/providers/types';
-import { conversations, currentId, messages, showMessage } from '../../../src/state/conversations';
+import { conversations, currentId, messages, showMessage, shownId } from '../../../src/state/conversations';
 import { fetchFromWeb, fetchRequest } from '../../../src/state/fetch-page';
 import { checkFetch } from '../../../src/state/fetch-check';
 import { permissionOf } from '../../../src/state/tool-registry';
@@ -202,7 +202,7 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
 
   try {
     // Open, as the user has it while the reply is written (what the tools read of the reply so far comes from there)
-    currentId.value = cid;
+    currentId.value = shownId.value = cid;
     let offset = 0;
     for (const [n, turn] of turns.entries()) {
       if (n > 0) history = [...history, userMessage(conv(), history.at(-1)!.id, turn.request ?? '')];

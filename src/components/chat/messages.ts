@@ -10,6 +10,9 @@ export const t = defineMessages(
     'composer.stop': '停止',
     'composer.send': '送信',
 
+    // Message list
+    'list.loading': 'メッセージを読み込んでいます',
+
     // Header
     'header.privateTitle': '提供元がプロンプトを保存しないと明示しているモデル',
     'header.relayedTitle': '外部の事業者に中継されるモデル',
@@ -142,6 +145,7 @@ export const t = defineMessages(
       'composer.label': 'Message',
       'composer.stop': 'Stop',
       'composer.send': 'Send',
+      'list.loading': 'Loading messages',
 
       'header.privateTitle': "The provider states that it doesn't store prompts for this model",
       'header.relayedTitle': 'Relayed to an outside company',
@@ -263,6 +267,7 @@ export const t = defineMessages(
       'composer.label': '消息',
       'composer.stop': '停止',
       'composer.send': '发送',
+      'list.loading': '正在加载消息',
 
       'header.privateTitle': '提供方明确表示不保存提示词的模型',
       'header.relayedTitle': '会中转给外部公司的模型',

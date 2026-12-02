@@ -1,13 +1,13 @@
 // Chat header: conversation title, temporary chat, context meter (with the conversation's cost), tools and output
 // (the model is chosen in the input box: see Composer)
-import { currentConv, isDraft, startNewChat } from '../../state/conversations';
+import { currentConv, isDraft, messagesLoaded, startNewChat } from '../../state/conversations';
 import { compactConversation, compactingConv, compactionPreview, contextUsage, lastCompaction } from '../../state/compaction';
 import { settings } from '../../state/settings';
 import { isStreaming } from '../../state/runs';
 import { contextPanelOpen, openSettings } from '../../state/ui';
 import { conversationCosts, loadConversationCost } from '../../state/costs';
 import { Fragment } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 import { Badge, Button, Chip, Icon, Spinner, cx } from '../ui';
 import { Popover } from '../menu';
 import { PageHeader } from '../PageHeader';
@@ -31,19 +31,8 @@ function ContextMeter() {
   const open = contextPanelOpen.value;
   const setOpen = (v: boolean) => (contextPanelOpen.value = v);
   const ref = useRef<HTMLButtonElement>(null);
-  // A conversation just opened is counted after its messages are painted: counting every message of a long one takes
-  // longer than drawing the few that show
-  const id = currentConv.value.id;
-  const [counted, setCounted] = useState<string | null>(null);
-  useEffect(() => {
-    let timer = 0;
-    const frame = requestAnimationFrame(() => (timer = window.setTimeout(() => setCounted(id))));
-    return () => {
-      cancelAnimationFrame(frame);
-      clearTimeout(timer);
-    };
-  }, [id]);
-  const u = counted === id ? contextUsage.value : null;
+  // Counted once every message of the conversation is read (a long one's latest messages show before the rest is read)
+  const u = messagesLoaded.value ? contextUsage.value : null;
   const pct = u?.ratio != null ? Math.round(u.ratio * 100) : null;
   const busy = compactingConv.value === currentConv.value.id;
   const tone = pct == null ? '' : pct >= 80 ? 'text-danger' : pct >= 60 ? 'text-warn' : '';

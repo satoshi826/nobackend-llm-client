@@ -3,18 +3,25 @@
 // measured into --chat-top / --chat-bottom, which the content uses as padding. --chat-fade is the space
 // under the input box (the chip row): messages fade out there, since the chips have gaps between them.
 import { useLayoutEffect, useRef } from 'preact/hooks';
-import { currentConv, isDraft } from '../state/conversations';
+import { currentId, shownId } from '../state/conversations';
 import { chatProviderId, shownSetup } from '../state/setup';
 import { Header } from './chat/Header';
 import { Composer } from './chat/Composer';
 import { InstallNote } from './chat/InstallNote';
 import { LossNote } from './chat/LossNote';
-import { MessageList } from './chat/MessageList';
+import { MessageList, MessageSkeleton } from './chat/MessageList';
 import { EmptyState, KeySetup, PassphrasePrompt, ProviderChooser } from './chat/Onboarding';
+import { useHeld } from './ui';
+
+/** A conversation's messages read for longer than this show a placeholder; before it, what was shown stays */
+const SKELETON_MS = 200;
 
 export function ChatView() {
-  const conv = currentConv.value;
+  const shown = shownId.value;
   const body = shownSetup.value ?? 'chat';
+  // What shows is another conversation's (or a new chat's) while the one chosen is read: it stays, but does nothing
+  const stale = currentId.value !== shown;
+  const waited = useHeld(stale, SKELETON_MS);
   const main = useRef<HTMLElement>(null);
   const top = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -40,7 +47,7 @@ export function ChatView() {
     ro.observe(el);
     return () => ro.disconnect();
   }, [hasComposer]);
-  const list = body === 'chat' && !isDraft.value;
+  const list = body === 'chat' && shown !== null;
   return (
     <main ref={main} class="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden">
       {/* Before the list, so Tab reaches it before the messages, as it is seen; z-20 draws it over them. On every
@@ -51,12 +58,14 @@ export function ChatView() {
       <div key="top" ref={top} class="pointer-events-none absolute inset-x-0 top-0 z-20 [&>*]:pointer-events-auto">
         <Header />
       </div>
-      {list ? (
+      {body === 'chat' && waited ? (
+        <MessageSkeleton />
+      ) : list ? (
         // The list scrolls under the header and the input box (its content is padded by their heights)
         // One list per conversation: opening a conversation starts at its bottom (no scroll state carried over)
-        <MessageList key={conv.id} />
+        <MessageList key={shown} inert={stale} />
       ) : (
-        <div class="flex min-h-0 flex-1 flex-col" style={{ paddingTop: 'var(--chat-top)', paddingBottom: 'var(--chat-bottom)' }}>
+        <div class="flex min-h-0 flex-1 flex-col" inert={body === 'chat' && stale} style={{ paddingTop: 'var(--chat-top)', paddingBottom: 'var(--chat-bottom)' }}>
           {/* The data was emptied: told above whichever setup screen follows (state/mirror.ts) */}
           <LossNote />
           {body === 'choose' ? <ProviderChooser /> : body === 'key' ? <KeySetup providerId={chatProviderId.value} /> : body === 'passphrase' ? <PassphrasePrompt /> : <EmptyState />}

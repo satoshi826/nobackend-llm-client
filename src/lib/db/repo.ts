@@ -75,6 +75,30 @@ export async function listMessages(conversationId: string): Promise<MessageRecor
   return Promise.all((await db().messages.where('conversationId').equals(conversationId).toArray()).map(async (m) => renameFields(await unseal(m))));
 }
 
+/**
+ * The last `n` messages on the path to `leafId` with the other versions beside each (the messages under the same
+ * parent), and whether they are all of the conversation's: what opening a long conversation reads first. Versions of
+ * the first message are left out (a message without a parent is not in the parent index)
+ */
+export async function listHead(conversationId: string, leafId: string, n: number): Promise<{ messages: MessageRecord[]; all: boolean }> {
+  if (memConversations.has(conversationId)) return { messages: await listMessages(conversationId), all: true };
+  const { rows, count } = await db().transaction('r', db().messages, async () => {
+    const path = new Map<string, MessageRecord>();
+    let id: string | null = leafId;
+    while (id && path.size < n && !path.has(id)) {
+      const m: MessageRecord | undefined = await db().messages.get(id);
+      if (m?.conversationId !== conversationId) break;
+      path.set(m.id, m);
+      id = m.parentId;
+    }
+    const parents = [...new Set([...path.values()].flatMap((m) => (m.parentId ? [m.parentId] : [])))];
+    const beside = parents.length ? await db().messages.where('parentId').anyOf(parents).toArray() : [];
+    for (const m of beside) path.set(m.id, m);
+    return { rows: [...path.values()], count: await db().messages.where('conversationId').equals(conversationId).count() };
+  });
+  return { messages: await Promise.all(rows.map(async (m) => renameFields(await unseal(m)))), all: rows.length === count };
+}
+
 export async function getMessage(id: string): Promise<MessageRecord | undefined> {
   const mem = memMessages.get(id);
   if (mem) return mem;

@@ -269,6 +269,72 @@ async function deleteChat(page: Page, title: string) {
   await list.getByRole('button', { name: title, exact: true }).waitFor({ state: 'detached' });
 }
 
+/** Messages of the long conversation the switching flow puts in the database */
+const LONG = 2000;
+
+export const switching: Flow = {
+  name: 'switching',
+  label: `a conversation of ${LONG.toLocaleString('en')} messages, stored → it opens at its last message, older ones show scrolling up → another chosen while it is read shows only its own → a message sent right after opening goes with the whole history`,
+  async run({ page, url, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await ask(page, 'A short one');
+    // How many messages the mock is sent in a conversation of one question (the instructions with it)
+    const alone = Number((await page.locator('[data-message-id]').last().getByText(/履歴の件数: \d+/).textContent())!.match(/\d+/)![0]) - 1;
+    // The long conversation, written in the database as the app writes one, beside the short one
+    await page.evaluate(async (n) => {
+      const db = await new Promise<IDBDatabase>((ok, fail) => {
+        const r = indexedDB.open('nobackend-llm-client');
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => fail(r.error);
+      });
+      const read = <T,>(store: string) =>
+        new Promise<T[]>((ok) => {
+          const r = db.transaction(store).objectStore(store).getAll();
+          r.onsuccess = () => ok(r.result as T[]);
+        });
+      const [short] = await read<{ updatedAt: number }>('conversations');
+      const at = short.updatedAt - n - 10;
+      const tx = db.transaction(['conversations', 'messages'], 'readwrite');
+      tx.objectStore('conversations').put({ ...short, id: 'long', title: 'Long conversation', createdAt: at, updatedAt: at, currentLeafId: `long-${n - 1}`, workDirId: undefined });
+      for (let i = 0; i < n; i++) {
+        tx.objectStore('messages').put({ id: `long-${i}`, conversationId: 'long', parentId: i ? `long-${i - 1}` : null, role: i % 2 ? 'assistant' : 'user', parts: [{ type: 'text', text: `Message ${i} of the long one` }], createdAt: at + i, status: 'done' });
+      }
+      await new Promise((ok) => (tx.oncomplete = ok));
+      db.close();
+    }, LONG);
+    await page.reload();
+    const list = page.getByRole('navigation');
+    const row = (title: string) => list.getByRole('button', { name: title, exact: true });
+    const message = (i: number) => page.locator(`[data-message-id="long-${i}"]`);
+    await row('Long conversation').click();
+    await message(LONG - 1).waitFor();
+    await page.getByRole('heading', { name: 'Long conversation' }).waitFor();
+    // Scrolled up, page by page, past the messages read first
+    await until('older messages to show while scrolling up', async () => {
+      await page.locator('.chat-scroll').evaluate((el) => (el.scrollTop = 0));
+      return (await message(LONG - 40).count()) > 0;
+    });
+    await shot('long conversation scrolled up', { phone: false });
+    // Chosen one after the other: only the last one shows, nothing of the long one
+    await row('Long conversation').waitFor();
+    await row('A short one').click();
+    await page.locator('[data-message-id]').filter({ hasText: 'A short one' }).first().waitFor();
+    await row('Long conversation').click();
+    await row('A short one').click();
+    await page.getByRole('heading', { name: 'A short one' }).waitFor();
+    await page.locator('[data-message-id]').filter({ hasText: 'A short one' }).first().waitFor();
+    await page.waitForTimeout(500);
+    if (await page.locator('[data-message-id^="long-"]').count()) throw new Error('Messages of the conversation left behind show in the one chosen after it');
+    // Sent at once after opening: the question goes with every message before it
+    await row('Long conversation').click();
+    await ask(page, 'After the long history');
+    const sent = await page.locator('[data-message-id]').last().getByText(/履歴の件数: \d+/).textContent();
+    if (sent !== `履歴の件数: ${alone + LONG + 1}`) throw new Error(`The question went with ${sent}, not with the ${LONG} messages before it`);
+    await shot('answered after the long history');
+  }
+};
+
 export const branches: Flow = {
   name: 'branches',
   label: 'regenerate an answer and edit a message → each makes a version → switch between versions, back to the answer last seen under one, also after a reload',

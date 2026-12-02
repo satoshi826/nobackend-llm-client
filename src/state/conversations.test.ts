@@ -11,13 +11,17 @@ import {
   liveMessages,
   loadConversations,
   messages,
+  messagesLoaded,
   openConversation,
+  pathTo,
   persistDraft,
   removeConversation,
   saveMessage,
+  shownId,
   startNewChat,
   takeWriting,
   updateConversation,
+  whenMessagesLoaded,
   writingOf
 } from './conversations';
 import { restoreRoute } from './router';
@@ -154,6 +158,102 @@ describe('opening a conversation', () => {
     expect(isDraft.value).toBe(true);
     await restoreRoute('#/c/c');
     expect(currentId.value).toBe('c');
+  });
+});
+
+/** A conversation of `n` messages in a line (`<id>-0` … `<id>-<n-1>`), with a second version of its last message */
+async function storeLong(id: string, n: number) {
+  const list = Array.from({ length: n }, (_, i) => msg(`${id}-${i}`, i ? `${id}-${i - 1}` : null, i + 1, { conversationId: id }));
+  list.push(msg(`${id}-v`, `${id}-${n - 2}`, n + 1, { conversationId: id }));
+  await store(conv(id, { currentLeafId: `${id}-${n - 1}` }), list);
+}
+
+/** What the messages held each time they changed: whose, which, and whether they were all read */
+function watchMessages() {
+  const seen: { shown: string | null; ids: string[]; loaded: boolean; list: MessageRecord[] }[] = [];
+  const stop = messages.subscribe((list) => seen.push({ shown: shownId.peek(), ids: list.map((m) => m.id), loaded: messagesLoaded.peek(), list }));
+  seen.length = 0;
+  return { seen, stop };
+}
+
+describe('opening a long conversation', () => {
+  it('chooses it at once, shows the latest of its path with their versions, then the rest, keeping what is shown', async () => {
+    await storeLong('c', 40);
+    const { seen, stop } = watchMessages();
+    const opened = openConversation('c');
+    // Chosen before anything is read; nothing of it is shown yet
+    expect(currentId.value).toBe('c');
+    expect(shownId.value).toBeNull();
+    expect(messagesLoaded.value).toBe(false);
+    await opened;
+    stop();
+    expect(seen).toHaveLength(2);
+    // First the latest 16 of the path and the other version of the last one; the whole path waits for the rest
+    expect(seen[0].shown).toBe('c');
+    expect(seen[0].loaded).toBe(false);
+    expect(seen[0].ids.sort()).toEqual([...Array.from({ length: 16 }, (_, i) => `c-${24 + i}`), 'c-v'].sort());
+    // Then every message, with the objects already shown kept (what shows them is not drawn again)
+    expect(seen[1].ids).toHaveLength(41);
+    expect(seen[1].loaded).toBe(true);
+    const last = (s: (typeof seen)[number]) => s.list.find((m) => m.id === 'c-39');
+    expect(last(seen[1])).toBe(last(seen[0]));
+    expect(currentPath.value.map((m) => m.id)).toEqual(Array.from({ length: 40 }, (_, i) => `c-${i}`));
+  });
+
+  it('reads a short one in one go', async () => {
+    await storeLong('c', 6);
+    const { seen, stop } = watchMessages();
+    await openConversation('c');
+    stop();
+    expect(seen.map((s) => [s.ids.length, s.loaded])).toEqual([[7, true]]);
+  });
+
+  it('shows the messages saved while it was read, not the older copies read', async () => {
+    await storeLong('c', 40);
+    const opened = openConversation('c');
+    // Saved after the reading began: the copy read may be the older one
+    await saveMessage(msg('c-39', 'c-38', 40, { conversationId: 'c', parts: [{ type: 'text', text: 'newer' }] }));
+    await saveMessage(msg('c-new', 'c-39', 41, { conversationId: 'c' }));
+    await opened;
+    expect(messages.value.find((m) => m.id === 'c-39')?.parts).toEqual([{ type: 'text', text: 'newer' }]);
+    expect(messages.value.some((m) => m.id === 'c-new')).toBe(true);
+  });
+
+  it('drops a conversation still being read when another is chosen: nothing of it shows', async () => {
+    await storeLong('a', 40);
+    await storeLong('b', 40);
+    const { seen, stop } = watchMessages();
+    const first = openConversation('a');
+    const second = openConversation('b');
+    await Promise.all([first, second]);
+    stop();
+    expect(seen.every((s) => s.shown === 'b' && s.ids.every((id) => id.startsWith('b-')))).toBe(true);
+    expect(messagesLoaded.value).toBe(true);
+    expect(messages.value).toHaveLength(41);
+  });
+
+  it('goes back to the one shown at once when it is chosen again while another is read', async () => {
+    await storeLong('a', 40);
+    await storeLong('b', 40);
+    await openConversation('a');
+    const { seen, stop } = watchMessages();
+    const toB = openConversation('b');
+    await openConversation('a');
+    await toB;
+    stop();
+    expect(seen).toEqual([]);
+    expect([currentId.value, shownId.value, messagesLoaded.value]).toEqual(['a', 'a', true]);
+  });
+
+  it('lets what needs the whole history wait for it, and reads the path of a conversation not shown', async () => {
+    await storeLong('a', 40);
+    await storeLong('b', 40);
+    const opened = openConversation('a');
+    await whenMessagesLoaded();
+    expect(messagesLoaded.value).toBe(true);
+    expect(currentPath.value).toHaveLength(40);
+    await opened;
+    expect((await pathTo('b', 'b-v')).map((m) => m.id)).toEqual([...Array.from({ length: 39 }, (_, i) => `b-${i}`), 'b-v']);
   });
 });
 

@@ -13,10 +13,19 @@ import { t } from './messages';
 import { keepData } from './keep-data';
 
 export const conversations = signal<Conversation[]>([]);
-/** ID of the displayed saved conversation (null means a draft) */
+/**
+ * ID of the open saved conversation (null means a draft). It changes as soon as one is chosen: what needs no message
+ * (the list's selection, the header, the input box) follows it at once, while its messages are read
+ */
 export const currentId = signal<string | null>(null);
-/** Messages of the displayed conversation (the whole conversation tree) */
+/** ID of the conversation whose messages `messages` holds: the open one, or until its first messages are read, the one before */
+export const shownId = signal<string | null>(null);
+/** Messages of the shown conversation: its whole tree, or while the rest is read, the latest of its path (`messagesLoaded`) */
 export const messages = signal<MessageRecord[]>([]);
+/** `messages` holds every message of the shown conversation */
+const complete = signal(true);
+/** Every message of the open conversation is read: what needs its whole history waits for this (`whenMessagesLoaded`) */
+export const messagesLoaded = computed(() => shownId.value === currentId.value && complete.value);
 
 function makeDraft(temporary: boolean): Conversation {
   const now = Date.now();
@@ -66,10 +75,14 @@ export const currentConv = computed<Conversation>(() => (currentId.value ? conve
 /** The open conversation's messages by id */
 export const messagesById = computed(() => new Map(messages.value.map((m) => [m.id, m])));
 
-export const currentPath = computed<MessageRecord[]>(() => {
-  if (isDraft.value) return [];
-  return pathToLeaf(messagesById.value, currentConv.value.currentLeafId);
+/** The path on screen: the shown conversation's (the latest part of it while the rest is read) */
+export const shownPath = computed<MessageRecord[]>(() => {
+  const id = shownId.value;
+  return id ? pathToLeaf(messagesById.value, conversations.value.find((c) => c.id === id)?.currentLeafId ?? null) : [];
 });
+
+/** The open conversation's path, once all its messages are read (empty until then) */
+export const currentPath = computed<MessageRecord[]>(() => (messagesLoaded.value ? shownPath.value : []));
 
 function sortConversations(list: Conversation[]): Conversation[] {
   return [...list].sort((a, b) => b.pinned - a.pinned || b.updatedAt - a.updatedAt);
@@ -98,9 +111,12 @@ export async function loadConversations() {
 }
 
 export function startNewChat(temporary = false) {
+  opening = null;
   batch(() => {
     currentId.value = null;
+    shownId.value = null;
     messages.value = [];
+    complete.value = true;
     draft.value = makeDraft(temporary);
     sidebarOpen.value = false;
     mainView.value = { kind: 'chat' };
@@ -169,7 +185,8 @@ export function showMessage(m: MessageRecord) {
   const copy = { ...m, parts: m.parts.map((p, i) => (before?.[i] && sameFields(before[i], p) ? before[i] : { ...p })) };
   if (copy.status === 'streaming') liveMessages.set(copy.id, copy);
   else endWriting(copy.id);
-  if (copy.conversationId !== currentId.value) return;
+  if (copy.conversationId === opening?.id) opening.changed.set(copy.id, copy);
+  if (copy.conversationId !== shownId.value) return;
   if (!messagesById.value.has(copy.id)) messages.value = [...messages.value, copy];
   else if (copy.status === 'streaming') {
     pending.set(copy.id, copy);
@@ -193,27 +210,103 @@ export async function saveMessage(m: MessageRecord) {
   showMessage(m);
 }
 
+/** Messages read first when a conversation opens: the latest of its path, a page or two of the list */
+const HEAD = 16;
+
+/** A conversation whose messages are being read, with its messages shown meanwhile (newer than what the read finds) */
+interface Opening {
+  id: string;
+  changed: Map<string, MessageRecord>;
+  /** Its messages are all shown, or it was dropped */
+  done: Promise<void>;
+  finish(): void;
+}
+/** The conversation last chosen, while its messages are read: choosing another drops it */
+let opening: Opening | null = null;
+
+function beginOpening(id: string): Opening {
+  let finish = () => {};
+  const done = new Promise<void>((r) => (finish = r));
+  return { id, changed: new Map(), done, finish };
+}
+
+/**
+ * Open a conversation. What needs no message follows at once; what was shown stays until the latest of its messages
+ * are read, which then show, and the rest is read after them
+ */
 export async function openConversation(id: string) {
-  const stored = await repo.listMessages(id);
-  // For in-progress messages use the latest copy in memory; ones left in progress (interrupted by a reload) are treated as stopped
-  const list = stored.map((m) => liveMessages.get(m.id) ?? (m.status === 'streaming' ? { ...m, status: 'aborted' as const } : m));
-  // `messages` holds each message's latest copy from here; one still written gets its own signal again with its next piece
-  writing.clear();
-  for (const d of liveMessages.values()) if (d.conversationId === id && !list.some((m) => m.id === d.id)) list.push(d);
+  const pending = opening?.id === id ? opening : null;
+  const load = pending || (shownId.value === id && complete.value) ? null : beginOpening(id);
+  if (!pending) opening = load;
   batch(() => {
     currentId.value = id;
-    messages.value = list;
     sidebarOpen.value = false;
     mainView.value = { kind: 'chat' };
     sidebarTab.value = 'chats';
   });
   setHash(id);
+  if (pending) return pending.done;
+  if (!load) return;
+  try {
+    const leaf = conversations.value.find((c) => c.id === id)?.currentLeafId;
+    const head = leaf ? await repo.listHead(id, leaf, HEAD) : { messages: [], all: false };
+    if (opening !== load) return;
+    if (head.messages.length) show(load, head.messages, head.all);
+    if (!head.all) {
+      const all = await repo.listMessages(id);
+      if (opening !== load) return;
+      show(load, all, true);
+    }
+  } finally {
+    load.finish();
+    if (opening === load) opening = null;
+  }
   // Repair a leaf that points at a message that was never written (closed right as a reply started)
   const conv = conversations.value.find((c) => c.id === id);
   if (conv) {
-    const leaf = resolveLeaf(list, conv.currentLeafId);
+    const leaf = resolveLeaf(messages.value, conv.currentLeafId);
     if (leaf !== conv.currentLeafId) await updateConversation({ currentLeafId: leaf }, id);
   }
+}
+
+/**
+ * Show what was read of the conversation being opened. A copy in memory is newer than the one read: one shown since
+ * its first messages showed, one changed while they were read, one being written; one left being written by a reload
+ * is treated as stopped
+ */
+function show(load: Opening, read: MessageRecord[], all: boolean) {
+  const first = shownId.value !== load.id;
+  const kept = first ? load.changed : messagesById.value;
+  const list = read.map((m) => kept.get(m.id) ?? liveMessages.get(m.id) ?? (m.status === 'streaming' ? { ...m, status: 'aborted' as const } : m));
+  const ids = new Set(list.map((m) => m.id));
+  for (const m of [...kept.values(), ...liveMessages.values()]) {
+    if (m.conversationId !== load.id || ids.has(m.id)) continue;
+    ids.add(m.id);
+    list.push(m);
+  }
+  // `messages` holds each message's latest copy from here; one still written gets its own signal again with its next piece
+  if (first) writing.clear();
+  batch(() => {
+    shownId.value = load.id;
+    messages.value = list;
+    complete.value = all;
+  });
+}
+
+/** Wait until every message of the open conversation is read (at once when they are) */
+export async function whenMessagesLoaded(): Promise<void> {
+  while (!messagesLoaded.value && opening) await opening.done;
+}
+
+/**
+ * The whole path to a message of a conversation, open or not (another may be opened while a reply starts): from what
+ * is shown once all of it is read, else from storage
+ */
+export async function pathTo(convId: string, leafId: string | null): Promise<MessageRecord[]> {
+  if (opening?.id === convId) await opening.done;
+  if (shownId.value === convId && complete.value) return pathToLeaf(messagesById.value, leafId);
+  const read = await repo.listMessages(convId);
+  return pathToLeaf(new Map(read.map((m) => [m.id, liveMessages.get(m.id) ?? m])), leafId);
 }
 
 /** Change the conversation's settings (changes the draft if it is a draft) */
@@ -243,7 +336,9 @@ export async function persistDraft(firstText: string): Promise<Conversation> {
   batch(() => {
     conversations.value = [conv, ...conversations.value];
     currentId.value = conv.id;
+    shownId.value = conv.id;
     messages.value = [];
+    complete.value = true;
   });
   setHash(conv.id);
   if (!conv.temporary) void keepData();

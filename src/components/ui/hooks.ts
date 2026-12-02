@@ -11,6 +11,18 @@ export function useDebounced<T>(value: T, ms = 200): T {
   return settled;
 }
 
+/** Whether `on` has held for `ms` (false as soon as it stops): for what shows only when a wait lasts long enough to be seen */
+export function useHeld(on: boolean, ms: number): boolean {
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    setHeld(false);
+    if (!on) return;
+    const timer = setTimeout(() => setHeld(true), ms);
+    return () => clearTimeout(timer);
+  }, [on, ms]);
+  return on && held;
+}
+
 /** Whether the media query matches now, following it as the window changes */
 export function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(() => typeof matchMedia !== 'undefined' && matchMedia(query).matches);

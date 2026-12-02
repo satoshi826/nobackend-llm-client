@@ -11,7 +11,7 @@ import { vaultTransport as transport } from '../lib/vault/client';
 import { settings } from './settings';
 import { authFor } from './keys';
 import { accountInUse, modelOf, providerById } from './models';
-import { currentConv, currentId, currentPath, messages, saveMessage, updateConversation } from './conversations';
+import { currentConv, currentId, currentPath, messages, saveMessage, updateConversation, whenMessagesLoaded } from './conversations';
 import { showToast } from './ui';
 import { beginRun, endRun, runs } from './runs';
 import { parseModelRef, providerOptionsFor, recordUsage } from './request-helpers';
@@ -73,6 +73,7 @@ export const compactedSinceFailed = computed(() => {
  * regenerating its answer or editing it keeps the summary. Returns true if compacted
  */
 export async function compactConversation(auto = false): Promise<boolean> {
+  await whenMessagesLoaded();
   const conv = currentConv.value;
   if (!currentId.value || runs.value.has(conv.id)) return false;
   const plan = planCompaction(currentPath.value);

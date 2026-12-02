@@ -7,6 +7,6 @@ export { Checkbox, SearchChoice, SearchField, Select, Slider, TextArea, TextFiel
 export { Collapse, Disclosure } from './disclosure';
 export { RowHighlight, Segmented, SideTabs, useSelectedBox } from './tabs';
 export { MoreMark, ScrollArea, useBatches } from './lists';
-export { useDebounced, useFocusWhen, useInPlace, useMediaQuery, useSwipeStep } from './hooks';
+export { useDebounced, useFocusWhen, useHeld, useInPlace, useMediaQuery, useSwipeStep } from './hooks';
 export { Modal } from './modal';
 export { Badge, Dots, EmptyState, Shimmer, Spinner } from './feedback';

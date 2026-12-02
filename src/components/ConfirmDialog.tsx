@@ -1,6 +1,6 @@
 // In-app confirmation dialog used instead of the browser's native confirm()/alert().
 import { signal } from '@preact/signals';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useRef } from 'preact/hooks';
 import { Button, Checkbox, Icon, TextField } from './ui';
 import { useDialog } from './dialog';
 import { t } from './messages';
@@ -20,11 +20,19 @@ interface ConfirmOptions {
 /** Confirmed (with the box's state), or null when cancelled */
 type Answer = { checked: boolean } | null;
 const state = signal<(ConfirmOptions & { resolve(a: Answer): void }) | null>(null);
+/**
+ * What is typed in the confirmation field, and whether the box is ticked: emptied as a question is asked, not by an
+ * effect of the dialog, which runs after the next paint and would wipe what was typed before it
+ */
+const typed = signal('');
+const checked = signal(false);
 
 /** Ask; resolves to null when cancelled, else whether the box (check) was ticked */
 export function askConfirmWithCheck(opts: ConfirmOptions): Promise<Answer> {
   // Treat any dialog that is already open as cancelled
   state.value?.resolve(null);
+  typed.value = '';
+  checked.value = false;
   return new Promise((resolve) => {
     state.value = { ...opts, resolve };
   });
@@ -40,19 +48,12 @@ function close(a: Answer) {
 
 export function ConfirmDialog() {
   const s = state.value;
-  const [typed, setTyped] = useState('');
-  const [checked, setChecked] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!s) return;
-    setTyped('');
-    setChecked(false);
-  }, [s]);
   // Focus starts on "Cancel" (or the confirmation input); Esc cancels
   useDialog(dialogRef, { onClose: () => close(null), active: !!s });
 
   if (!s) return null;
-  const canConfirm = !s.requireText || typed.trim() === s.requireText;
+  const canConfirm = !s.requireText || typed.value.trim() === s.requireText;
 
   return (
     <div class="backdrop fixed inset-0 z-[60] flex items-center justify-center p-4" onMouseDown={(e) => e.target === e.currentTarget && close(null)}>
@@ -77,15 +78,15 @@ export function ConfirmDialog() {
             {t('confirm.typeToConfirm', { text: s.requireText })}
             <TextField
               data-autofocus
-              value={typed}
-              onInput={(e) => setTyped((e.target as HTMLInputElement).value)}
-              onKeyDown={(e) => e.key === 'Enter' && canConfirm && close({ checked })}
+              value={typed.value}
+              onInput={(e) => (typed.value = (e.target as HTMLInputElement).value)}
+              onKeyDown={(e) => e.key === 'Enter' && canConfirm && close({ checked: checked.value })}
               class="mt-1 block w-full"
             />
           </label>
         )}
         {s.check && (
-          <Checkbox checked={checked} onChange={setChecked} class="mt-4 text-sm">
+          <Checkbox checked={checked.value} onChange={(v) => (checked.value = v)} class="mt-4 text-sm">
             <span>
               {s.check.label}
               {s.check.desc && <span class="block text-xs text-muted">{s.check.desc}</span>}
@@ -96,7 +97,7 @@ export function ConfirmDialog() {
           <Button variant="outline" onClick={() => close(null)} {...(s.requireText ? {} : { 'data-autofocus': true })}>
             {t('confirm.cancel')}
           </Button>
-          <Button variant={s.danger ? 'danger' : 'primary'} disabled={!canConfirm} onClick={() => close({ checked })}>
+          <Button variant={s.danger ? 'danger' : 'primary'} disabled={!canConfirm} onClick={() => close({ checked: checked.value })}>
             <Icon name={s.danger ? 'trash' : 'check'} />
             {s.confirmLabel}
           </Button>

@@ -347,3 +347,45 @@ export const thinking: Flow = {
     await settled(page);
   }
 };
+
+export const instructions: Flow = {
+  name: 'instructions',
+  label: "Settings → Chat: instructions for every chat → a model's write of AGENTS.md in its working folder, and a command line that changes it, are asked with no Always allow → the next reply is sent the instructions, then the AGENTS.md, then the app's note → the input box and the context meter say the AGENTS.md is in effect",
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    // Not the sidebar's Chats tab
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('tab', { name: 'Chat', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Instructions for every chat' }).fill('Answer briefly.');
+    await a11y('instructions setting');
+    await shot('instructions setting');
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
+    const approval = page.getByRole('group', { name: 'Confirm tool run' });
+    const call = (tool: string, args: object) => send(page, `#call ${tool} ${JSON.stringify(args)}`);
+    await call('write_file', { path: '/user/guide/notes.md', content: '# Notes\n' });
+    await settled(page);
+    // A change to an AGENTS.md is asked every time, whatever the settings say
+    await call('write_file', { path: 'AGENTS.md', content: 'Use tabs.\n' });
+    await approval.getByText('/user/guide/AGENTS.md').first().waitFor();
+    if (await approval.getByRole('button', { name: 'Always allow' }).count()) throw new Error('A write to AGENTS.md offers Always allow');
+    await a11y('write AGENTS.md');
+    await shot('write AGENTS.md');
+    await approval.getByRole('button', { name: 'Run', exact: true }).click();
+    await approval.waitFor({ state: 'detached' });
+    await settled(page);
+    await call('bash', { command: 'echo "Use spaces." >> AGENTS.md' });
+    await approval.getByText('/user/guide/AGENTS.md').first().waitFor();
+    if (await approval.getByRole('button', { name: 'Always allow' }).count()) throw new Error('A command line changing AGENTS.md offers Always allow');
+    await approval.getByRole('button', { name: 'Deny', exact: true }).click();
+    await settled(page);
+    await send(page, '指示の順番');
+    await page.locator('[data-message-id]').last().getByText('指示の順番: instructions → AGENTS.md → its text → note').waitFor();
+    await settled(page);
+    await page.getByRole('button', { name: 'AGENTS.md is sent as instructions' }).waitFor();
+    await page.getByRole('button', { name: /^Context usage/ }).click();
+    await page.getByRole('dialog', { name: 'Context usage' }).getByText('Of which AGENTS.md').waitFor();
+    await a11y('context with AGENTS.md');
+    await shot('context with AGENTS.md');
+  }
+};

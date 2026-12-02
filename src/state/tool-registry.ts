@@ -167,18 +167,21 @@ function seesOutside(ctx: ToolProviderContext): boolean {
   return !!caps?.tools || !!caps?.webSearch || ctx.history.some((m) => m.attachments?.length);
 }
 
-/** The instructions a reply is sent with (state/instructions.ts reads them) */
+/** The instructions a reply is sent with (state/instructions.ts reads them); '' for none */
 export interface Instructions {
   /** The user's for every chat (Settings → Chat) */
   user: string;
+  /** The working folder's AGENTS.md, as it is sent (under its heading, cut to its limit) */
+  folder: string;
 }
 
 /**
- * The system prompt for a reply: the instructions, then the note on outside content. What changes as the
- * conversation goes on goes in notes instead (withNotes), so the system prompt stays the same between turns
+ * The system prompt for a reply: the user's instructions, the working folder's AGENTS.md, then the note on outside
+ * content. What changes as the conversation goes on goes in notes instead (withNotes), so the system prompt stays the
+ * same between turns
  */
 export function systemPromptFor(ctx: ToolProviderContext, instructions: Instructions): string {
-  return [instructions.user, seesOutside(ctx) ? OUTSIDE_CONTENT_NOTE : ''].filter(Boolean).join('\n\n');
+  return [instructions.user, instructions.folder, seesOutside(ctx) ? OUTSIDE_CONTENT_NOTE : ''].filter(Boolean).join('\n\n');
 }
 
 /**

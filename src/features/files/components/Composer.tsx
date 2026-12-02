@@ -4,7 +4,10 @@ import type { Conversation } from '../../../lib/db/schema';
 import { Button, Icon, Spinner, cx } from '../../../components/ui';
 import { MenuItem, Popover } from '../../../components/menu';
 import { FilePicker } from '../../../components/FilePicker';
-import { ATTACH_INLINE_CHARS, attachExisting, detach, openFolder, pendingAttachments, shownWorkDir, uploadFiles } from '../state';
+import { ATTACH_INLINE_CHARS, attachExisting, detach, openFile, openFolder, pendingAttachments, shownWorkDir, uploadFiles } from '../state';
+import { currentInstructions } from '../../../state/instructions';
+import { atPath } from '../../../lib/db/catalog';
+import { AGENTS_MD } from '../../../lib/model-path';
 import { MediaImage } from '../../../components/media/Thumb';
 import { modelOf } from '../../../state/models';
 import { formatBytes } from '../../../lib/i18n';
@@ -85,6 +88,8 @@ export function AttachmentChips({ conv }: { conv: Conversation }) {
   const list = pendingAttachments.value;
   const sees = !!modelOf(conv.providerId, conv.modelId)?.capabilities.vision;
   const dir = shownWorkDir(conv);
+  // The folder's AGENTS.md, when it is sent with this chat's replies
+  const agents = dir && currentInstructions.value.folder ? atPath(dir + AGENTS_MD) : undefined;
   if (!list.length && !dir) return null;
   return (
     <div class="flex flex-wrap gap-1 px-3 pt-2.5">
@@ -98,6 +103,18 @@ export function AttachmentChips({ conv }: { conv: Conversation }) {
         >
           <Icon name="folder" class="size-3 shrink-0" />
           <span class="truncate">{dir}</span>
+        </button>
+      )}
+      {agents && (
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-muted hover:bg-glass-strong hover:text-ink"
+          data-tip={t('workDir.agentsTitle')}
+          aria-label={t('workDir.agentsLabel')}
+          onClick={() => openFile(agents.id)}
+        >
+          <Icon name="book" class="size-3 shrink-0" />
+          {AGENTS_MD}
         </button>
       )}
       {list.map((a) => {

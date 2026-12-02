@@ -6,6 +6,7 @@ import { settings } from '../../state/settings';
 import { isStreaming } from '../../state/runs';
 import { contextPanelOpen, openSettings } from '../../state/ui';
 import { conversationCosts, loadConversationCost } from '../../state/costs';
+import { Fragment } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Badge, Button, Chip, Icon, Spinner, cx } from '../ui';
 import { Popover } from '../menu';
@@ -96,11 +97,20 @@ function ContextDetails({ pct, tone, busy, onSettings }: { pct: number | null; t
         {PARTS.map(
           ([k, shade]) =>
             u[k] > 0 && (
-              <li key={k} class="flex items-center gap-2">
-                <span class={cx('size-2 shrink-0 rounded-sm', shade)} aria-hidden="true" />
-                <span class="min-w-0 flex-1 text-ink">{label(k)}</span>
-                <span class="tabular-nums text-muted">{formatNumber(u[k])}</span>
-              </li>
+              <Fragment key={k}>
+                <li class="flex items-center gap-2">
+                  <span class={cx('size-2 shrink-0 rounded-sm', shade)} aria-hidden="true" />
+                  <span class="min-w-0 flex-1 text-ink">{label(k)}</span>
+                  <span class="tabular-nums text-muted">{formatNumber(u[k])}</span>
+                </li>
+                {/* The working folder's AGENTS.md, sent with the instructions */}
+                {k === 'instructions' && u.agentsMd > 0 && (
+                  <li class="flex items-center gap-2 pl-4 text-muted">
+                    <span class="min-w-0 flex-1">{t('context.agentsMd')}</span>
+                    <span class="tabular-nums">{formatNumber(u.agentsMd)}</span>
+                  </li>
+                )}
+              </Fragment>
             )
         )}
       </ul>

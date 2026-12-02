@@ -22,14 +22,16 @@ import { currentInstructions } from './instructions';
 export const compactingConv = signal<string | null>(null);
 
 /** The estimate of what the current path sends, the model's context length, the share of it used, and the input budget */
-export const contextUsage = computed<RequestEstimate & { limit: number | null; ratio: number | null; budget: number | null }>(() => {
+/** agentsMd: the part of the instructions that is the working folder's AGENTS.md */
+export const contextUsage = computed<RequestEstimate & { agentsMd: number; limit: number | null; ratio: number | null; budget: number | null }>(() => {
   const conv = currentConv.value;
   const model = modelOf(conv.providerId, conv.modelId);
   const budget = inputBudget(model?.contextLength, model?.maxOutputTokens);
   const path = currentPath.value;
-  const e = estimateRequest(path, systemPromptFor({ conv, messageId: '', model, history: path }, currentInstructions.value), budget);
+  const instructions = currentInstructions.value;
+  const e = estimateRequest(path, systemPromptFor({ conv, messageId: '', model, history: path }, instructions), budget);
   const limit = model?.contextLength ?? null;
-  return { ...e, limit, ratio: limit ? e.total / limit : null, budget };
+  return { ...e, agentsMd: instructions.folder ? estimateTokens(instructions.folder) : 0, limit, ratio: limit ? e.total / limit : null, budget };
 });
 
 /** The model that writes summaries: the one set in settings if it can be used, else the conversation's own */

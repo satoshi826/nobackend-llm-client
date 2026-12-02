@@ -1,4 +1,4 @@
-// Settings → チャット: the instructions for every chat, generation, reply suggestions, compaction
+// Settings → チャット: the instructions for every chat (and what AGENTS.md adds), generation, reply suggestions, compaction
 import { saveSettings, settings, textSettings } from '../../state/settings';
 import { formatNumber } from '../../lib/i18n';
 import { Icon, Select, TextArea, TextField } from '../ui';
@@ -11,7 +11,7 @@ export function ChatTab() {
   const [lengthBefore, lengthAfter] = around(t('chat.lengthText'), 'icon');
   return (
     <div class="space-y-8">
-      <Group title={t('chat.instructionsTitle')}>
+      <Group title={t('chat.instructionsTitle')} footer={t('chat.instructionsFooter')}>
         <Row
           label={t('chat.instructions')}
           hint={t('chat.instructionsHint')}

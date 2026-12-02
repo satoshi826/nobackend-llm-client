@@ -7,7 +7,7 @@ import { fetchableUrl, type FetchCheck } from '../lib/fetcher/protocol';
 import { checkAddress, seenFrom, urlsIn, type Content } from '../lib/fetcher/provenance';
 import { isInside } from '../lib/paths';
 import { conversations, liveMessages } from './conversations';
-import { instructionsNow } from './instructions';
+import { userInstructions } from './instructions';
 
 /** The messages the model has seen: the history sent, and the reply being written (its tool results so far) */
 function seenMessages(conv: Conversation, history: MessageRecord[]): MessageRecord[] {
@@ -34,7 +34,8 @@ function* seenUrls(msgs: MessageRecord[]): Generator<string> {
  */
 async function content(conv: Conversation, msgs: MessageRecord[], latest: MessageRecord | undefined): Promise<Content[]> {
   const out: Content[] = [];
-  const { user } = instructionsNow();
+  // The working folder's AGENTS.md is among its files below
+  const user = userInstructions();
   if (user) out.push({ place: { kind: 'instructions' }, text: user });
   for (const m of msgs) {
     if (m.compaction) out.push({ place: { kind: 'message' }, text: m.compaction.summary });

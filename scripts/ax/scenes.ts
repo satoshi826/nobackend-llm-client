@@ -18,7 +18,7 @@ import { keyInfos } from '../../src/state/keys';
 import { DEFAULT_SETTINGS, settings } from '../../src/state/settings';
 import { loadFeatureSettings } from '../../src/state/feature-settings';
 import { contributedDynamicTools, contributedTools, systemPromptFor, withNotes, type ToolProviderContext } from '../../src/state/tool-registry';
-import { instructionsNow } from '../../src/state/instructions';
+import { instructionsFor } from '../../src/state/instructions';
 import { refreshFiles } from '../../src/features/files/state';
 import { loadSkills, saveSkill } from '../../src/features/skills/state';
 import { webSettings } from '../../src/features/web/state';
@@ -137,7 +137,7 @@ export async function reply(conv: Conversation, asked: MessageRecord[], answers:
     transport,
     model: MODEL.id,
     history,
-    systemPrompt: systemPromptFor(ctx, instructionsNow()),
+    systemPrompt: systemPromptFor(ctx, await instructionsFor(conv)),
     tools: contributedTools(ctx).map(tool),
     dynamicTools: (turn) => contributedDynamicTools(ctx, turn).map(tool),
     toolContext: { transport: o.toolTransport ?? transport, authFor: () => undefined },

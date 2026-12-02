@@ -9,7 +9,7 @@ import { estimateTokens } from '../lib/chat/context';
 import { LOAD_TOOLS, stepTools } from '../lib/tools/deferred';
 
 const conv = { id: 'c' } as Conversation;
-const instructions = { user: 'Be brief.' };
+const instructions = { user: 'Be brief.', folder: '' };
 const model = (capabilities: ModelInfo['capabilities']) => ({ capabilities }) as ModelInfo;
 
 describe('system prompt', () => {
@@ -19,6 +19,11 @@ describe('system prompt', () => {
     expect(withTools.endsWith(OUTSIDE_CONTENT_NOTE)).toBe(true);
     const attached = [{ attachments: [{ fileId: 'f' }] }] as unknown as MessageRecord[];
     expect(systemPromptFor({ conv, messageId: 'm', model: model({}), history: attached }, instructions)).toContain(OUTSIDE_CONTENT_NOTE);
+  });
+  it('sends the user’s instructions, then the working folder’s AGENTS.md, then the note', () => {
+    const both = { user: 'Be brief.', folder: '## AGENTS.md\nUse tabs.' };
+    expect(systemPromptFor({ conv, messageId: 'm', model: model({ tools: true }), history: [] }, both)).toBe(`Be brief.\n\n## AGENTS.md\nUse tabs.\n\n${OUTSIDE_CONTENT_NOTE}`);
+    expect(systemPromptFor({ conv, messageId: 'm', model: model({}), history: [] }, { user: '', folder: both.folder })).toBe(both.folder);
   });
   it('gives them today’s date on this device in a note, the same in every language, and keeps it out of the system prompt', () => {
     vi.useFakeTimers({ now: new Date(2026, 10, 28, 23, 59) });
@@ -38,7 +43,7 @@ describe('system prompt', () => {
   });
   it('leaves it out of a plain chat with no tools, search or files', () => {
     expect(systemPromptFor({ conv, messageId: 'm', model: model({}), history: [] }, instructions)).toBe('Be brief.');
-    expect(systemPromptFor({ conv, messageId: 'm', model: model({}), history: [] }, { user: '' })).toBe('');
+    expect(systemPromptFor({ conv, messageId: 'm', model: model({}), history: [] }, { user: '', folder: '' })).toBe('');
   });
 });
 

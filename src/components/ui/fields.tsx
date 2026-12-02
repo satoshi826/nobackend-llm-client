@@ -66,7 +66,22 @@ function ChoiceName({ c }: { c: Choice }) {
  * A choice among many (hundreds of models): the chosen one shows as a field; opening it shows, in place, a search and
  * the list to pick from. A drop-down of hundreds of entries cannot be searched and is hard to scroll on a phone
  */
-export function SearchChoice({ label, value, choices, onChange, disabled }: { label: string; value: string; choices: Choice[]; onChange(value: string): void; disabled?: boolean }) {
+export function SearchChoice({
+  label,
+  value,
+  choices,
+  onChange,
+  disabled,
+  controls
+}: {
+  label: string;
+  value: string;
+  choices: Choice[];
+  onChange(value: string): void;
+  disabled?: boolean;
+  /** Beside the search: what orders the list */
+  controls?: ComponentChildren;
+}) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const current = choices.find((c) => c.value === value);
@@ -96,7 +111,10 @@ export function SearchChoice({ label, value, choices, onChange, disabled }: { la
       </button>
       <Collapse open={open}>
         <div class="mt-1.5 space-y-1.5 rounded-xl border border-line bg-sunken p-1.5">
-          <SearchField value={q} onInput={setQ} placeholder={t('ui.filter')} label={t('ui.filter')} />
+          <div class="flex flex-wrap gap-1.5">
+            <SearchField class="min-w-40 flex-1" value={q} onInput={setQ} placeholder={t('ui.filter')} label={t('ui.filter')} />
+            {controls}
+          </div>
           <ul role="listbox" aria-label={label} class="scroll-thin max-h-72 overflow-y-auto">
             {shown.map((c) => (
               <li key={c.value} role="option" aria-selected={c.value === value}>

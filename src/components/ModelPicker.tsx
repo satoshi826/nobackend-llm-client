@@ -9,13 +9,14 @@ import { accountInUse, enabledProviders, modelsStates, refreshAllModels, visible
 import { saveSettings, settings } from '../state/settings';
 import { modal, modelPickerTarget } from '../state/ui';
 import type { ModelInfo, ProviderConfig } from '../lib/providers/types';
-import { arrangeModels, FILTER_ORDER, matchesFilter, type ModelFilter, type ModelSort } from '../lib/model-list';
+import { arrangeModels, FILTER_ORDER, matchesFilter, type ModelFilter } from '../lib/model-list';
 import { PRESETS } from '../lib/providers/registry';
 import { accountById } from '../lib/keys/accounts';
-import { Badge, Button, Chevron, Collapse, EmptyState, Icon, Modal, MoreMark, ScrollArea, SearchField, Select, Spinner, cx, useBatches } from './ui';
+import { Badge, Button, Chevron, Collapse, EmptyState, Icon, Modal, MoreMark, ScrollArea, SearchField, Spinner, cx, useBatches } from './ui';
 import { t } from './messages';
 import { formatContextLength, formatDate, formatDateTime, formatUsd } from '../lib/i18n';
 import { ErrorNotice } from './ErrorNotice';
+import { ModelSortSelect } from './ModelSortSelect';
 
 /** A list price per million tokens ('—' when the model has none) */
 const price = (n?: number) => (n === undefined ? '—' : formatUsd(n));
@@ -165,8 +166,6 @@ ${t('picker.priceListed', { date: m.pricing.listedAt })}` : t('picker.priceTitle
   );
 });
 
-const SORTS: ModelSort[] = ['recommended', 'newest', 'name', 'price', 'context'];
-
 function filterTitle(f: ModelFilter): string | undefined {
   if (f === 'private') return t('picker.filterPrivateTitle');
   if (f === 'free') return t('picker.filterFreeTitle');
@@ -296,17 +295,7 @@ export function ModelPicker() {
       <div class="space-y-3" onKeyDown={moveBetweenRows}>
         <div class="flex flex-wrap gap-2">
           <SearchField class="min-w-40 flex-1" placeholder={t('picker.searchPlaceholder')} label={t('picker.searchPlaceholder')} value={q} onInput={setQ} />
-          <Select
-            aria-label={t('picker.sortLabel')}
-            value={sort}
-            onChange={(e) => saveSettings({ modelSort: (e.target as HTMLSelectElement).value as ModelSort })}
-          >
-            {SORTS.map((k) => (
-              <option key={k} value={k}>
-                {t(`picker.sort.${k}`)}
-              </option>
-            ))}
-          </Select>
+          <ModelSortSelect />
         </div>
         {chips.length > 0 && (
           <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label={t('picker.filterLabel')}>

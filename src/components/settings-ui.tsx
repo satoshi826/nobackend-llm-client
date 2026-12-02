@@ -7,6 +7,8 @@ import { saveSettings, settings } from '../state/settings';
 import { Collapse, SearchChoice, Select, cx, type Choice } from './ui';
 import { t } from './messages';
 import { formatUsd } from '../lib/i18n';
+import { arrangeModels, type ModelSort } from '../lib/model-list';
+import { ModelSortSelect } from './ModelSortSelect';
 
 /** Label of a permission choice (call it at render time: the language can change) */
 const permLabel = (p: Permission): string => t(`perm.${p}`);
@@ -100,22 +102,21 @@ export function PermissionRow({ label, hint, tools, fallback = 'ask' }: { label:
   );
 }
 
-/** The models a side job can use (value "providerId|modelId"), the conversation's model ('') first */
-function modelChoices(): Choice[] {
+/** The models a side job can use (value "providerId|modelId"), the conversation's model ('') first, the rest in `sort` */
+function modelChoices(sort: ModelSort): Choice[] {
+  const usable = visibleModels.value.filter((m) => keyStatus(m.providerId).present);
   return [
     { value: '', label: t('model.same') },
-    ...visibleModels.value
-      .filter((m) => keyStatus(m.providerId).present)
-      .map((m) => {
-        const provider = providerById(m.providerId)?.name ?? m.providerId;
-        const price = m.pricing?.inputPerMTok;
-        return { value: modelKey(m.providerId, m.id), label: m.name, sub: price != null ? t('model.subPriced', { provider, price: formatUsd(price) }) : provider };
-      })
+    ...arrangeModels(usable, { query: '', filters: [], sort }).map((m) => {
+      const provider = providerById(m.providerId)?.name ?? m.providerId;
+      const price = m.pricing?.inputPerMTok;
+      return { value: modelKey(m.providerId, m.id), label: m.name, sub: price != null ? t('model.subPriced', { provider, price: formatUsd(price) }) : provider };
+    })
   ];
 }
 
 /** The model of a side job, as a Row's second line (the row names it) */
 export function ModelChoice({ label, value, onChange }: { label: string; value: string; onChange(v: string): void }) {
-  return <SearchChoice label={label} value={value} choices={modelChoices()} onChange={onChange} />;
+  return <SearchChoice label={label} value={value} choices={modelChoices(settings.value.modelSort)} onChange={onChange} controls={<ModelSortSelect />} />;
 }
 

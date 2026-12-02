@@ -276,7 +276,7 @@ export const vision: Flow = {
     const file = join(tmp, 'photo.png');
     writeFileSync(file, png);
     await pickFiles(page, async () => {
-      await page.getByRole('button', { name: 'Attach' }).click();
+      await page.getByRole('button', { name: 'Attach', exact: true }).click();
       await page.getByRole('menuitem', { name: 'From this device…' }).click();
     }, file);
     const chip = page.getByRole('button', { name: 'Remove photo.png' }).locator('xpath=..');

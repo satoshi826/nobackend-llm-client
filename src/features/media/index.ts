@@ -15,7 +15,7 @@ import { registerDownloadTransform, registerPromptSource } from '../../state/med
 import { registerMessageCleaner } from '../../lib/db/export';
 import type { MessageRecord } from '../../lib/db/schema';
 import type { Part } from '../../lib/providers/types';
-import { MediaAbove, MediaChips, mediaMode } from './components/Composer';
+import { imageEntry, MediaAbove, MediaChips, mediaMode } from './components/Composer';
 import { ImageAnswer, ImageFooter, ReplyImages, UserMediaRequest, VideoAnswer, VideoFooter } from './components/Answer';
 import { ImageToolDetail, imageToolNote } from './components/ToolDetail';
 import { tagKeys } from './components/TagSuggestions';
@@ -41,7 +41,8 @@ registerComposerAddon({
   Button: MediaChips,
   Above: MediaAbove,
   onKeyDown: tagKeys,
-  mode: mediaMode
+  mode: mediaMode,
+  entry: imageEntry
 });
 registerAssistantExtra({ id: 'images', Component: ImageAnswer, owns: (m) => !!m.image, Footer: ImageFooter });
 registerAssistantExtra({ id: 'video', Component: VideoAnswer, owns: (m) => !!m.video, Footer: VideoFooter });

@@ -4,7 +4,7 @@
 // the core never imports anything from here.
 import { registerComposerAddon, registerMainView, registerSettingsTab, registerSidebarTab, registerToolView, registerUserMessageExtra } from '../../components/extensions';
 import { lazyComponent } from '../../components/lazy';
-import { AttachButton, AttachmentChips } from './components/Composer';
+import { attachEntry, AttachButton, AttachmentChips } from './components/Composer';
 import { FilesPanel } from './components/FilesPanel';
 import { FileToolDetail, UserAttachments } from './components/Message';
 import { pendingAttachments, selectFilesTab, takeAttachments, uploadFiles } from './state';
@@ -40,7 +40,8 @@ registerComposerAddon({
   Above: AttachmentChips,
   hasContent: () => pendingAttachments.value.some((a) => !a.reading),
   collect: async () => ({ attachments: await takeAttachments() }),
-  onFiles: (files, conv) => void uploadFiles(files, conv)
+  onFiles: (files, conv) => void uploadFiles(files, conv),
+  entry: attachEntry
 });
 registerToolView({
   names: FILE_TOOL_NAMES,

@@ -151,6 +151,7 @@ export const t = defineMessages(
     // input box
     'attach.title': 'ファイルを添付（テキスト・Markdown・CSV・JSON・コード・PDF）。入力欄へのドロップ・貼り付けでも添付できます。',
     'attach.button': '添付',
+    'attach.entry': 'ファイルを添付',
     'attach.buttonCount': '添付: {n}',
     'attach.fromDevice': 'この端末から選ぶ…',
     'attach.fromSaved': '保存済みのファイルから選ぶ…',
@@ -417,6 +418,7 @@ export const t = defineMessages(
 
       'attach.title': 'Attach files (text, Markdown, CSV, JSON, code, PDF). You can also drop or paste them into the input box.',
       'attach.button': 'Attach',
+      'attach.entry': 'Attach a file',
       'attach.buttonCount': 'Attached: {n}',
       'attach.fromDevice': 'From this device…',
       'attach.fromSaved': 'From saved files…',
@@ -676,6 +678,7 @@ export const t = defineMessages(
 
       'attach.title': '添加附件（文本、Markdown、CSV、JSON、代码、PDF）。也可以拖放或粘贴到输入框中。',
       'attach.button': '附件',
+      'attach.entry': '添加附件',
       'attach.buttonCount': '附件：{n}',
       'attach.fromDevice': '从此设备选择…',
       'attach.fromSaved': '从已保存的文件中选择…',

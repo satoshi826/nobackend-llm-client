@@ -199,7 +199,7 @@ export async function attachPdf(page: Page, tmp: string) {
   const file = join(tmp, 'sample.pdf');
   writeFileSync(file, samplePdf());
   await pickFiles(page, async () => {
-    await page.getByRole('button', { name: 'Attach' }).click();
+    await page.getByRole('button', { name: 'Attach', exact: true }).click();
     await page.getByRole('menuitem', { name: 'From this device…' }).click();
   }, file);
   // Read once its size shows (its text is taken out first)

@@ -1,8 +1,9 @@
 // Skills in the input box: the "スキル" menu, "/name" suggestions, attached skill chips; and chips on sent messages
-import { useRef, useState } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
+import { signal } from '@preact/signals';
 import type { MessageRecord, Skill } from '../../../lib/db/schema';
 import { openSettings } from '../../../state/ui';
-import type { ComposerApi } from '../../../components/extensions';
+import type { ComposerApi, NewChatEntry } from '../../../components/extensions';
 import { Chip, EmptyState, Icon, cx } from '../../../components/ui';
 import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
 import { allSkills, attachedSkillIds, attachedSkills, toggleAttachedSkill } from '../state';
@@ -70,10 +71,19 @@ function SkillMenu({ anchor, onClose }: { anchor: HTMLElement | null; onClose():
   );
 }
 
+/** The skill menu is open (its chip, or the way in on a new chat's empty screen, opens it) */
+const skillMenu = signal(false);
+const setMenu = (open: boolean) => (skillMenu.value = open);
+
+/** On a new chat's empty screen: the skill menu of the input box, while there are skills to choose */
+export const skillEntry: NewChatEntry = { icon: 'book', label: () => t('composer.entry'), shown: () => allSkills.value.length > 0, run: () => setMenu(true) };
+
 export function SkillButton() {
-  const [menu, setMenu] = useState(false);
+  const menu = skillMenu.value;
   const wrap = useRef<HTMLDivElement>(null);
   const attached = attachedSkills.value;
+  // Not open again when the chip comes back (a mode gave the input box back)
+  useEffect(() => () => setMenu(false), []);
   return (
     <div class="relative" ref={wrap}>
       <Chip

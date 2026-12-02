@@ -70,6 +70,17 @@ export interface ComposerAddon {
   collect?(conv: Conversation): Promise<SendExtras>;
   /** Files dropped or pasted into the input box */
   onFiles?(files: File[], conv: Conversation): void;
+  /** A way in on a new chat's empty screen, for what people would not find by themselves */
+  entry?: NewChatEntry;
+}
+
+/** A button on a new chat's empty screen that does what the add-on's own control does (turns its mode on, opens its menu) */
+export interface NewChatEntry {
+  icon: IconName;
+  label: Text;
+  /** Whether it can be used now (default: whenever the add-on is shown) */
+  shown?(conv: Conversation): boolean;
+  run(): void;
 }
 
 // ---- sidebar, main area, header ----
@@ -183,6 +194,11 @@ export async function leaveComposerMode(conv: Conversation): Promise<void> {
 export function visibleComposerAddons(conv: Conversation): ComposerAddon[] {
   const active = activeComposerMode(conv);
   return active ? composerAddons.filter((a) => a === active.addon || a.alwaysShown) : composerAddons;
+}
+
+/** The ways in a new chat's empty screen offers now: those of the add-ons shown in the input box that can be used */
+export function newChatEntries(conv: Conversation): (NewChatEntry & { id: string })[] {
+  return visibleComposerAddons(conv).flatMap((a) => (a.entry && (a.entry.shown?.(conv) ?? true) ? [{ id: a.id, ...a.entry }] : []));
 }
 
 /** Merge the extras of the visible add-ons (arrays are concatenated) */

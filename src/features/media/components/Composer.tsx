@@ -1,7 +1,7 @@
 // Image and video mode in the input box, one pattern for both: a chip per mode below the box (one mode at a time:
 // while one is on only its chip shows, and pressing it goes back to chat), the active mode's options and model at the
 // right below the box, and what it needs inside the box (the first frame of a video, the tag help of a tag model)
-import type { ComposerApi, ComposerMode } from '../../../components/extensions';
+import type { ComposerApi, ComposerMode, NewChatEntry } from '../../../components/extensions';
 import type { Conversation } from '../../../lib/db/schema';
 import { composerText } from '../../../state/ui';
 import { currentImageModel, imageReady, promptUse, setImageMode } from '../image/models';
@@ -17,13 +17,24 @@ import { ModeChip } from './Mode';
 import { ReferenceButton, ReferenceStrip } from './References';
 import { t } from '../messages';
 
+/** Image mode can be turned on: a provider makes images, and video mode does not have the input box */
+const imageOffered = (conv: Conversation) => imageReady.value && !conv.videoMode;
+
+/** On a new chat's empty screen: image mode, turned on as its chip turns it on, while it is off and can be */
+export const imageEntry: NewChatEntry = {
+  icon: 'image',
+  label: () => ti('mode.entry'),
+  shown: (conv) => !conv.imageMode && imageOffered(conv),
+  run: () => void setImageMode(true)
+};
+
 /** The mode chips: shown while a provider can make it; while one mode is on, only its chip, to turn it off */
 export function MediaChips({ conv }: { conv: Conversation }) {
   const image = !!conv.imageMode;
   const video = !!conv.videoMode;
   return (
     <>
-      {(image || (imageReady.value && !video)) && <ModeChip mode="image" icon="image" label={ti('mode.button')} on={image} title={image ? ti('mode.titleOn') : ti('mode.titleOff')} onClick={() => void setImageMode(!image)} />}
+      {(image || imageOffered(conv)) && <ModeChip mode="image" icon="image" label={ti('mode.button')} on={image} title={image ? ti('mode.titleOn') : ti('mode.titleOff')} onClick={() => void setImageMode(!image)} />}
       {(video || (videoReady.value && !image)) && <ModeChip mode="video" icon="video" label={tv('mode.button')} on={video} title={video ? tv('mode.titleOn') : tv('mode.titleOff')} onClick={() => void setVideoMode(!video)} />}
     </>
   );

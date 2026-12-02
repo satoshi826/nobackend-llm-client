@@ -353,7 +353,7 @@ export const approvalPlan: Flow = {
     await answered().getByText('parsed: from the DOM').first().waitFor();
     // A file attached from the device is at /attachments/, read and copied into the working folder by that path
     await pickFiles(page, async () => {
-      await page.getByRole('button', { name: 'Attach' }).click();
+      await page.getByRole('button', { name: 'Attach', exact: true }).click();
       await page.getByRole('menuitem', { name: 'From this device…' }).click();
     }, { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('An attached note\n') });
     await page.getByRole('button', { name: 'Remove notes.txt' }).locator('xpath=..').getByText(/\d+ B/).waitFor();

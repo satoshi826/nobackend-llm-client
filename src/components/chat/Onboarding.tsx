@@ -1,11 +1,14 @@
 // Screens shown instead of the conversation: empty new chat, first provider, key setup / unlock, passphrase prompt
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { currentConv, updateConversation } from '../../state/conversations';
 import { vaultState } from '../../state/keys';
 import { providerById } from '../../state/models';
 import { saveSettings } from '../../state/settings';
-import { openSettings, type SettingsTab } from '../../state/ui';
+import { composerFocus, openSettings, type SettingsTab } from '../../state/ui';
 import { KeyPanel, VaultSecurityPanel } from '../KeyPanel';
 import { AddConnection } from '../AddConnection';
+import { newChatEntries, textOf } from '../extensions';
+import { touchDevice } from '../device';
 import { Button, Icon } from '../ui';
 import { t } from './messages';
 import { around } from '../messages';
@@ -35,6 +38,37 @@ export function EmptyState() {
       <p class="mt-2 max-w-md text-sm text-muted">
         {temp ? t('onb.tempText') : t('onb.emptyText')}
       </p>
+      <Entries />
+    </div>
+  );
+}
+
+/** Ways into what the input box can do that people would not find by themselves, each doing what its own control does */
+function Entries() {
+  const list = newChatEntries(currentConv.value);
+  const pressed = useRef(false);
+  const shown = list.map((e) => e.id).join();
+  useLayoutEffect(() => {
+    // The entry pressed went with what it did (a mode took the input box over): the focus goes on to the input box
+    if (pressed.current && document.activeElement === document.body && !touchDevice) composerFocus.value++;
+    pressed.current = false;
+  }, [shown]);
+  if (!list.length) return null;
+  return (
+    <div class="mt-6 flex flex-wrap justify-center gap-2">
+      {list.map((e) => (
+        <Button
+          key={e.id}
+          variant="outline"
+          onClick={() => {
+            pressed.current = true;
+            e.run();
+          }}
+        >
+          <Icon name={e.icon} class="size-4 text-muted" />
+          {textOf(e.label)}
+        </Button>
+      ))}
     </div>
   );
 }

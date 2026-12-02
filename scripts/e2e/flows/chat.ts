@@ -240,7 +240,7 @@ export const sidebar: Flow = {
  */
 async function askWithFile(page: Page, message: string, name: string) {
   await pickFiles(page, async () => {
-    await page.getByRole('button', { name: 'Attach' }).click();
+    await page.getByRole('button', { name: 'Attach', exact: true }).click();
     await page.getByRole('menuitem', { name: 'From this device…' }).click();
   }, { name, mimeType: 'text/markdown', buffer: Buffer.from(`# ${name}\n`) });
   await page.getByRole('button', { name: `Remove ${name}` }).locator('xpath=..').getByText(/\d B$/).waitFor();
@@ -390,5 +390,40 @@ export const instructions: Flow = {
     await page.getByRole('dialog', { name: 'Context usage' }).getByText('Of which AGENTS.md').waitFor();
     await a11y('context with AGENTS.md');
     await shot('context with AGENTS.md');
+  }
+};
+
+export const newChatEntries: Flow = {
+  name: 'newChatEntries',
+  label: "a new chat's empty screen offers image mode, attaching and skills → each does what its control under the input box does",
+  async run({ page, url, a11y, focus, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    const entry = (name: string) => page.getByRole('main').getByRole('button', { name, exact: true });
+    await entry('Create an image').waitFor();
+    await shot('new chat');
+    await a11y('new chat');
+    await focus('new chat');
+    // Image mode, as the Image chip turns it on. The other ways in go with the chat's controls they open, and the
+    // focus, with the entry pressed, goes on to the input box
+    await entry('Create an image').click();
+    await page.getByRole('button', { name: 'Image model: Mock Image Flux' }).waitFor();
+    const prompt = page.getByPlaceholder('Describe the image');
+    await until('the focus to move to the input box', () => prompt.evaluate((e) => e === document.activeElement));
+    await entry('Attach a file').waitFor({ state: 'detached' });
+    await shot('image mode from the new chat');
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    // Attaching: the attach menu of the input box
+    await pickFiles(page, async () => {
+      await entry('Attach a file').click();
+      await page.getByRole('menuitem', { name: 'From this device…' }).click();
+    }, { name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Notes\n') });
+    await page.getByRole('button', { name: 'Remove notes.md' }).waitFor();
+    // A skill: the skills menu of the input box
+    await entry('Use a skill').click();
+    await page.getByRole('menuitemcheckbox', { name: /skill-creator/ }).click();
+    await page.getByRole('button', { name: 'Skills: 1' }).waitFor();
+    await page.keyboard.press('Escape');
+    await shot('a file and a skill from the new chat');
   }
 };

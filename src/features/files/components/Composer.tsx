@@ -1,6 +1,8 @@
 // Input box pieces: the attach button (device / saved files) and the list of attached files
-import { useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { signal } from '@preact/signals';
 import type { Conversation } from '../../../lib/db/schema';
+import type { NewChatEntry } from '../../../components/extensions';
 import { Button, Icon, Spinner, cx } from '../../../components/ui';
 import { MenuItem, Popover } from '../../../components/menu';
 import { FilePicker } from '../../../components/FilePicker';
@@ -14,13 +16,21 @@ import { formatBytes } from '../../../lib/i18n';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
 
+/** The attach menu is open (its button, or the way in on a new chat's empty screen, opens it) */
+const attachMenu = signal(false);
+const setMenu = (open: boolean) => (attachMenu.value = open);
+
+/** On a new chat's empty screen: the attach menu of the input box */
+export const attachEntry: NewChatEntry = { icon: 'paperclip', label: () => t('attach.entry'), run: () => setMenu(true) };
 
 export function AttachButton({ conv }: { conv: Conversation }) {
-  const [menu, setMenu] = useState(false);
+  const menu = attachMenu.value;
   const [picker, setPicker] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const n = pendingAttachments.value.length;
+  // Not open again when the button comes back (a mode gave the input box back)
+  useEffect(() => () => setMenu(false), []);
   return (
     <div class="relative" ref={wrap}>
       <Button

@@ -4,7 +4,7 @@
 import { registerComposerAddon, registerSettingsTab, registerToolView, registerUserMessageExtra } from '../../components/extensions';
 import { registerMessageTransform } from '../../lib/chat/request';
 import { skillsTransform } from './transform';
-import { SkillButton, SkillsAbove, UserSkills, skillKeys } from './components/Composer';
+import { SkillButton, SkillsAbove, UserSkills, skillEntry, skillKeys } from './components/Composer';
 import { lazyComponent } from '../../components/lazy';
 import { attachedSkills, takeAttachedSkills } from './state';
 import { LOAD_SKILL } from './tools';
@@ -18,7 +18,8 @@ registerComposerAddon({
   Above: SkillsAbove,
   onKeyDown: skillKeys,
   hasContent: () => attachedSkills.value.length > 0,
-  collect: async () => ({ skills: takeAttachedSkills() })
+  collect: async () => ({ skills: takeAttachedSkills() }),
+  entry: skillEntry
 });
 registerUserMessageExtra(UserSkills);
 registerToolView({

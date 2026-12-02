@@ -1,4 +1,4 @@
-// Chat header: conversation title, temporary chat, cost, context meter, tools and output
+// Chat header: conversation title, temporary chat, context meter (with the conversation's cost), tools and output
 // (the model is chosen in the input box: see Composer)
 import { currentConv, isDraft, startNewChat } from '../../state/conversations';
 import { compactConversation, compactingConv, compactionPreview, contextUsage, lastCompaction } from '../../state/compaction';
@@ -71,6 +71,38 @@ function ContextMeter() {
   );
 }
 
+/** Estimated total cost of this conversation (replies, summaries, reply suggestions, images), with a way to Usage */
+function ConversationCost({ onOpen }: { onOpen(): void }) {
+  const conv = currentConv.value;
+  useEffect(() => {
+    if (!conv.temporary) void loadConversationCost(conv.id);
+  }, [conv.id, conv.temporary]);
+  const c = conversationCosts.value[conv.id];
+  if (!c || (c.usd === 0 && c.unknown === 0)) return null;
+  return (
+    <div class="space-y-1 border-t border-line pt-4 text-xs">
+      <div class="flex items-center gap-2">
+        <span class="min-w-0 flex-1 text-ink">{t('context.cost')}</span>
+        <span class="tabular-nums text-ink-strong">
+          ≈ {formatUsd(c.usd)}
+          {c.unknown > 0 && '+'}
+        </span>
+        <Button
+          class="shrink-0 text-xs"
+          onClick={() => {
+            onOpen();
+            openSettings('usage');
+          }}
+        >
+          <Icon name="chart" class="size-3.5" />
+          {t('context.usage')}
+        </Button>
+      </div>
+      <p class="text-muted">{sentences(t('context.costNote'), c.unknown > 0 && t('context.costUnknown', { n: formatNumber(c.unknown) }), c.estimated && t('context.costEstimated'))}</p>
+    </div>
+  );
+}
+
 function ContextDetails({ pct, tone, busy, onSettings }: { pct: number | null; tone: string; busy: boolean; onSettings(): void }) {
   const u = contextUsage.value;
   const plan = compactionPreview.value;
@@ -119,6 +151,8 @@ function ContextDetails({ pct, tone, busy, onSettings }: { pct: number | null; t
         {sentences(t('context.estimate'), !u.limit && t('context.noLimit'), u.budget != null && u.total > u.budget && t('context.overBudget'))}
       </p>
 
+      <ConversationCost onOpen={onSettings} />
+
       <div class="space-y-3 border-t border-line pt-4">
         <div class="flex items-center gap-2 text-xs text-muted">
           <span class="min-w-0 flex-1">{s.autoCompact ? t('context.autoOn', { n: formatNumber(Math.round(s.compactThreshold * 100)) }) : t('context.autoOff')}</span>
@@ -157,27 +191,6 @@ function ContextDetails({ pct, tone, busy, onSettings }: { pct: number | null; t
 }
 
 
-/**
- * Estimated total cost of this conversation (replies, summaries, reply suggestions, images); opens the usage tab. Not
- * on a phone, where the title needs the room
- */
-function ConversationCost() {
-  const conv = currentConv.value;
-  useEffect(() => {
-    if (!isDraft.value && !conv.temporary) void loadConversationCost(conv.id);
-  }, [conv.id, conv.temporary]);
-  const c = conversationCosts.value[conv.id];
-  if (!c || (c.usd === 0 && c.unknown === 0)) return null;
-  const title = [t('header.costTitle'), c.unknown ? t('header.costUnknown', { n: formatNumber(c.unknown) }) : '', c.estimated ? t('header.costEstimated') : ''].filter(Boolean).join('\n');
-  return (
-    <Button aria-label={`${t('header.cost')}: ${formatUsd(c.usd)}`} title={title} class="text-xs tabular-nums text-muted max-sm:hidden" onClick={() => openSettings('usage')}>
-      <span aria-hidden="true">≈</span>
-      {formatUsd(c.usd)}
-      {c.unknown > 0 && <span aria-hidden="true">+</span>}
-    </Button>
-  );
-}
-
 export function Header() {
   const conv = currentConv.value;
   const draft = isDraft.value;
@@ -206,7 +219,6 @@ export function Header() {
         )
       )}
       <div class="ml-auto flex shrink-0 items-center gap-0.5">
-        {!draft && <ConversationCost />}
         {!draft && <ContextMeter />}
         <ChatOptionsButton />
       </div>

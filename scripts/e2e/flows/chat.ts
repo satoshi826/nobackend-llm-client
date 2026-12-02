@@ -106,7 +106,7 @@ export const temporary: Flow = {
 
 export const usage: Flow = {
   name: 'usage',
-  label: 'a few answers from two models → the header\'s cost opens Usage → its totals, and its split by model and by use',
+  label: 'a few answers from two models → the cost in the context meter opens Usage → its totals, and its split by model and by use',
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -119,7 +119,10 @@ export const usage: Flow = {
     await answered('Second question');
     await pickModel(page, 'Mock Uncensored');
     await answered('Third question');
-    await page.getByRole('button', { name: /^Estimated cost of this conversation/ }).click();
+    await page.getByRole('button', { name: /^Context usage/ }).click();
+    const context = page.getByRole('dialog', { name: 'Context usage' });
+    await context.getByText('Estimated cost of this conversation').waitFor();
+    await context.getByRole('button', { name: 'Usage' }).click();
     const usageTab = page.getByRole('tabpanel');
     await usageTab.getByText('Cost in this period').waitFor();
     const requests = await usageTab.getByRole('term').filter({ hasText: 'Requests' }).locator('xpath=following-sibling::dd[1]').innerText();

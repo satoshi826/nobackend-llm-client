@@ -31,8 +31,11 @@ export function lazyComponent<P extends object>(load: Loader<P>, opts: { overlay
   function Lazy(props: P) {
     const [, setTick] = useState(0);
     const [failed, setFailed] = useState(false);
+    // Whether this showed the loading state when it was drawn: the code may arrive (preloaded) between that and the
+    // effect, which runs after the next paint, and must draw it then
+    const waiting = !loaded;
     useEffect(() => {
-      if (loaded) return;
+      if (!waiting) return;
       let alive = true;
       start().then(
         () => alive && setTick((n) => n + 1),

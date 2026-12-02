@@ -34,11 +34,7 @@ beforeAll(async () => {
   document.body.append(box);
   await act(() => render(<ModelPicker />, box));
 });
-// Unmounted inside act, then past preact's 100 ms fallback timer for effects, so none fires after the test environment is torn down
-afterAll(async () => {
-  await act(() => render(null, box));
-  await new Promise((r) => setTimeout(r, 150));
-});
+afterAll(() => render(null, box));
 
 const press = (key: string) => act(() => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
 /** The name of the row holding the focus */

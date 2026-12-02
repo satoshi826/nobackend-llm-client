@@ -1,5 +1,5 @@
 // Flows through the app's screens: Settings' accessibility checks, the keyboard, the phone layout
-import type { Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import { addVenice, ask, composer, conversation, type Flow, type FlowContext, modelButton, openSettings, send, settled, until, vault } from './helpers.ts';
 
 /** The name of the focused element, for checks of where the focus went */
@@ -15,6 +15,15 @@ const focusMovesTo = (page: Page, step: string, name: string) =>
     throw new Error(`After ${step}, the focus is on "${await focusedName(page)}", not "${name}"`);
   });
 
+/**
+ * The names of the Settings tabs, once they are drawn: Settings load their code as they open, and after the phone size
+ * they show their tabs again a moment after the window is wide; read before, the list is empty and nothing is checked
+ */
+async function tabNames(dialog: Locator) {
+  await dialog.getByRole('tab').first().waitFor();
+  return dialog.getByRole('tab').allInnerTexts();
+}
+
 export const settings: Flow = {
   name: 'settings',
   label: 'Settings as they open (the list of tabs on a phone) and each Settings tab pass the accessibility checks; the vault\'s deletes show the trash icon',
@@ -24,7 +33,7 @@ export const settings: Flow = {
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await a11y('settings: as they open');
-    for (const name of await dialog.getByRole('tab').allInnerTexts()) {
+    for (const name of await tabNames(dialog)) {
       await dialog.getByRole('tab', { name, exact: true }).click();
       await a11y(`settings: ${name}`);
     }
@@ -53,7 +62,7 @@ async function keyboardSettings(page: Page, url: string, focus: FlowContext['foc
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const dialog = page.getByRole('dialog');
   if (!half) await focus('settings: as they open');
-  const names = await dialog.getByRole('tab').allInnerTexts();
+  const names = await tabNames(dialog);
   const middle = Math.ceil(names.length / 2);
   for (const name of half ? names.slice(middle) : names.slice(0, middle)) {
     await dialog.getByRole('tab', { name, exact: true }).click();

@@ -1,6 +1,6 @@
 // On a file tool's approval card, what the call will change (the tool's plan): a text file's lines added and removed
 // (a SKILL.md's fields above its instructions'), a file deleted (and what else that takes away), or a file moved or
-// copied; and the file run_javascript runs
+// copied; the file run_javascript runs; and bash's changes with its command line
 import type { ComponentChildren } from 'preact';
 import { Diff, FieldChange } from '../../../components/Diff';
 import { FileRow } from '../../../components/FileRow';
@@ -10,6 +10,7 @@ import { formatNumber } from '../../../lib/i18n';
 import type { SkillDraft } from '../../../lib/skills/skill';
 import type { FileUses, PlannedChange } from '../tools';
 import type { PlannedScript } from '../script';
+import type { BashPlan } from '../tools/bash';
 import { t } from '../messages';
 
 const Files = ({ children }: { children: ComponentChildren }) => <ul class="divide-y divide-line rounded-xl border border-line bg-glass">{children}</ul>;
@@ -76,14 +77,22 @@ export function PlannedScriptRun({ plan }: { plan: unknown }) {
   );
 }
 
-/** On bash's approval card: every change its command line makes, each as the file tools show one */
+/**
+ * On bash's approval card: every change its command line makes, each as the file tools show one, then the line itself.
+ * The changes come first: they are what is approved (docs/principles.md §2), and a long line must not push them down
+ */
 export function PlannedShellChanges({ plan }: { plan: unknown }) {
-  const { changes } = plan as { changes: PlannedChange[] };
+  const { command, changes } = plan as BashPlan;
   return (
     <div class="space-y-3">
       {changes.map((c, i) => (
         <PlannedFileChange key={i} plan={c} />
       ))}
+      <div class="text-xs">
+        <div class="text-muted">{t('shell.command')}</div>
+        {/* Wrapped in full, a long word broken where it must be; a long line scrolls within its own height */}
+        <pre class="mt-1 max-h-60 overflow-auto rounded-lg bg-sunken p-2 font-mono leading-5 break-words whitespace-pre-wrap text-ink">{command}</pre>
+      </div>
     </div>
   );
 }

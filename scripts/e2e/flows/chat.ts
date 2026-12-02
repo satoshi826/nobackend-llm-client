@@ -12,16 +12,20 @@ export const chat: Flow = {
     await addVenice(page, a11y);
     // At the mock's usual pace (#slow), which npm run e2e otherwise cuts short
     const message = 'Hello from the e2e test #slow';
-    await send(page, message);
-    // Streamed: the answer is seen growing before it is complete
-    const lengths = new Set<number>();
-    const reply = page.locator('[data-message-id]').filter({ hasText: 'モック応答' });
-    await until('the answer to stream to its end', async () => {
-      const text = (await reply.count()) ? await reply.first().innerText() : '';
-      if (text) lengths.add(text.length);
-      return text.includes('temperature');
+    // Streamed: the answer is seen growing before it is complete. Its lengths are taken in the page as it is drawn:
+    // asked for from here, each one takes a round trip, and on a busy runner a few of them outlast the whole answer
+    await page.evaluate(() => {
+      const lengths = new Set<number>();
+      (window as unknown as { replyLengths: Set<number> }).replyLengths = lengths;
+      new MutationObserver(() => {
+        const reply = [...document.querySelectorAll('[data-message-id]')].find((m) => m.textContent!.includes('モック応答'));
+        if (reply) lengths.add(reply.textContent!.length);
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
     });
-    if (lengths.size < 3) throw new Error(`The answer did not stream (seen at ${lengths.size} lengths)`);
+    await send(page, message);
+    await answer(page, message).waitFor();
+    const lengths = await page.evaluate(() => (window as unknown as { replyLengths: Set<number> }).replyLengths.size);
+    if (lengths < 3) throw new Error(`The answer did not stream (seen at ${lengths} lengths)`);
     await settled(page);
     await a11y('chat with an answer');
     await page.reload();

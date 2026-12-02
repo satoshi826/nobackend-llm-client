@@ -8,7 +8,7 @@
 // - Arrow keys move between items (role menuitem / menuitemcheckbox / option).
 import { createPortal } from 'preact/compat';
 import type { ComponentChildren } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { focusables } from './dialog';
 import { cx } from './ui';
 
@@ -90,7 +90,10 @@ export function Popover({
     };
   }, [anchor, placement]);
 
-  useEffect(() => {
+  // A layout effect, so that the focus is back as the popover goes: Preact runs a passive effect's cleanup only after
+  // the next paint, by when the focus may be in what the popover opened (a dialog's field, the input box), and what is
+  // typed there would go to the anchor
+  useLayoutEffect(() => {
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node;
       if (!ref.current?.contains(t) && !anchor?.contains(t) && !opener?.contains(t)) close.current();

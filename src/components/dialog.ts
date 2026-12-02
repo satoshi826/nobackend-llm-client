@@ -6,7 +6,7 @@
 //   and returns to the previously focused element (else the control pressed to open it) when it closes (through the
 //   nearest shown control when that one is hidden). On touch devices it skips unmarked fields (focusing one would
 //   bring up the on-screen keyboard)
-import { useEffect, useRef } from 'preact/hooks';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import type { RefObject } from 'preact';
 import { touchDevice } from './device';
 
@@ -105,7 +105,10 @@ export function useDialog(ref: RefObject<HTMLElement | null>, opts: { onClose():
   // onClose may change identity every render: a key press runs the latest one
   const onClose = useRef(opts.onClose);
   onClose.current = opts.onClose;
-  useEffect(() => {
+  // A layout effect, so that the outside is inert, and the focus is back, as the dialog comes and goes: Preact runs a
+  // passive effect's cleanup only after the next paint, by when the focus may be in what took the dialog's place, and
+  // what is typed there would go to the control the focus is moved back to
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!active || !el) return;
     // A field inside may have focused itself already (autoFocus): then the opener is what had focus before it. With

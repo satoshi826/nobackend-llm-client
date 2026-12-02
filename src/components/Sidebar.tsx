@@ -1,5 +1,5 @@
 // Sidebar: tabs (conversations + tabs registered by features), notices, settings
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { memo } from 'preact/compat';
 import { useComputed } from '@preact/signals';
 import { holdInert, useDialog } from './dialog';
@@ -302,10 +302,11 @@ export function Sidebar() {
   const width = dragged ?? saved;
   useEffect(() => setWidth(null), [saved]);
   const mobile = useMediaQuery(MOBILE);
-  // On phones the sidebar is a drawer: a dialog while open, and out of the tab order while closed
+  // On phones the sidebar is a drawer: a dialog while open, and out of the tab order while closed (both as it is drawn,
+  // as useDialog does, so that it is no longer inert when the dialog moves the focus into it)
   const open = sidebarOpen.value;
   useDialog(asideRef, { onClose: () => (sidebarOpen.value = false), active: mobile && open });
-  useEffect(() => (mobile && !open && asideRef.current ? holdInert(asideRef.current) : undefined), [mobile, open]);
+  useLayoutEffect(() => (mobile && !open && asideRef.current ? holdInert(asideRef.current) : undefined), [mobile, open]);
   const tab = sidebarTab.value;
   const allTabs = [{ id: 'chats', label: t('side.chats'), icon: 'chat' as const }, ...sidebarTabs];
   const ActivePanel = sidebarTabs.find((x) => x.id === tab)?.Panel;

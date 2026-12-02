@@ -70,7 +70,7 @@ export const t = defineMessages(
     'opts.effort.xhigh': 'とても高',
     'opts.effort.max': '最大',
     'opts.resend': '思考を次のやり取りで送り返す',
-    'opts.resendDesc': 'オフにすると、思考は画面に残りますが、モデルには送りません。その分のトークンが減ります。既定は設定の「会話」に従います。',
+    'opts.resendDesc': 'オフにすると、思考は画面に残りますが、モデルには送りません。その分のトークンが減ります。既定はモデルと設定の「会話」に従います。',
     'opts.expand': '{name} のツールを表示',
     'opts.reset': '既定に戻す',
 
@@ -202,7 +202,7 @@ export const t = defineMessages(
       'opts.effort.xhigh': 'Extra high',
       'opts.effort.max': 'Max',
       'opts.resend': 'Send reasoning back in later turns',
-      'opts.resendDesc': 'When off, reasoning stays on screen but is not sent to the model, which saves its tokens. By default this follows Settings → Chat.',
+      'opts.resendDesc': 'When off, reasoning stays on screen but is not sent to the model, which saves its tokens. By default this follows the model and Settings → Chat.',
       'opts.expand': 'Show the tools of {name}',
       'opts.reset': 'Reset to defaults',
 
@@ -323,7 +323,7 @@ export const t = defineMessages(
       'opts.effort.xhigh': '很高',
       'opts.effort.max': '最大',
       'opts.resend': '在后续对话中回传思考',
-      'opts.resendDesc': '关闭后，思考仍显示在画面上，但不会发送给模型，可节省相应的 token。默认遵循设置中的“对话”。',
+      'opts.resendDesc': '关闭后，思考仍显示在画面上，但不会发送给模型，可节省相应的 token。默认取决于模型和设置中的“对话”。',
       'opts.expand': '显示 {name} 的工具',
       'opts.reset': '恢复默认',
 

@@ -43,7 +43,7 @@ describe('backups of every released version', () => {
     // The working folder, named by its path in the backup, by its id here
     expect(folderPath(conv?.workDirId)).toBe('trip/');
     // From v10 folders come back as they were, those that hold nothing too; before, those the files lie in
-    expect((await listFolders()).sort()).toEqual(v >= 10 ? ['drafts/', 'trip/', 'trip/days/', 'trip/days/kyoto/'] : ['trip/']);
+    expect((await listFolders()).map((f) => f.path).sort()).toEqual(v >= 10 ? ['drafts/', 'trip/', 'trip/days/', 'trip/days/kyoto/'] : ['trip/']);
     const byId = new Map((await repo.listMessages('conv-1')).map((m) => [m.id, m]));
     expect(byId.get('m-1')).toMatchObject({ skills: [{ name: 'planner' }], attachments: [{ fileId: 'file-1', name: 'trip/notes.md' }] });
     expect(byId.get('m-2')?.parts.map((p) => p.type)).toEqual(['reasoning', 'server-tool', 'text', 'source']);

@@ -220,7 +220,7 @@ describe('folders in a backup', () => {
       files: [{ id: 'f', path: 'site/index.html', mime: 'text/html', current: { at: 1, by: 'model', text: '<p>' } }]
     });
     expect(r.tables).toEqual({ folders: 2, files: 1 });
-    expect((await listFolders()).sort()).toEqual(['drafts/', 'site (2)/', 'site (2)/css/']);
+    expect((await listFolders()).map((f) => f.path).sort()).toEqual(['drafts/', 'site (2)/', 'site (2)/css/']);
     expect((await listFiles()).map((f) => f.path).sort()).toEqual(['site', 'site (2)/index.html']);
     expect(folderPath((await getConversation('c1'))?.workDirId)).toBe('site (2)/css/');
   });

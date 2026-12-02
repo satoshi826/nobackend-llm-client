@@ -44,22 +44,44 @@ function initialTarget(el: HTMLElement): HTMLElement | null {
   return controls.find((x) => !x.hasAttribute('data-dialog-close')) ?? controls[0] ?? null;
 }
 
+/** How many holds keep each element inert (holdInert) */
+const holds = new WeakMap<HTMLElement, number>();
+
+/**
+ * Make el inert until every hold on it is released; returns the release. One made inert otherwise (a sandbox frame)
+ * is left as it is. Everything that makes a part of the app inert for a while holds it this way, so one release never
+ * brings back what another still keeps out (the sidebar behind Settings, as the window passes the phone width)
+ */
+export function holdInert(el: HTMLElement): () => void {
+  const n = holds.get(el);
+  if (n === undefined && el.inert) return () => {};
+  holds.set(el, (n ?? 0) + 1);
+  el.inert = true;
+  return () => {
+    const left = holds.get(el)! - 1;
+    if (left) holds.set(el, left);
+    else {
+      holds.delete(el);
+      el.inert = false;
+    }
+  };
+}
+
 /** Make every sibling along the path from el to <body> inert; returns an undo function */
 function inertOutside(el: HTMLElement): () => void {
-  const changed: HTMLElement[] = [];
+  const releases: (() => void)[] = [];
   let node: HTMLElement | null = el;
   while (node && node !== document.body) {
     const parent: HTMLElement | null = node.parentElement;
     if (!parent) break;
     for (const sib of Array.from(parent.children) as HTMLElement[]) {
-      if (sib === node || sib.inert || sib.hasAttribute('data-live') || sib.hasAttribute('data-dialog-backdrop') || sib.tagName === 'SCRIPT') continue;
-      sib.inert = true;
-      changed.push(sib);
+      if (sib === node || sib.hasAttribute('data-live') || sib.hasAttribute('data-dialog-backdrop') || sib.tagName === 'SCRIPT') continue;
+      releases.push(holdInert(sib));
     }
     node = parent;
   }
   return () => {
-    for (const x of changed) x.inert = false;
+    for (const release of releases) release();
   };
 }
 

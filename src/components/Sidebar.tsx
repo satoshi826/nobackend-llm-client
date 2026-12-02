@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { memo } from 'preact/compat';
 import { useComputed } from '@preact/signals';
-import { useDialog } from './dialog';
+import { holdInert, useDialog } from './dialog';
 import type { Conversation } from '../lib/db/schema';
 import { conversations, countMadeIn, currentId, openConversation, removeConversation, searchMessages, showChat, startNewChat, updateConversation, type SearchHit } from '../state/conversations';
 import { runs, stopGeneration } from '../state/runs';
@@ -305,9 +305,7 @@ export function Sidebar() {
   // On phones the sidebar is a drawer: a dialog while open, and out of the tab order while closed
   const open = sidebarOpen.value;
   useDialog(asideRef, { onClose: () => (sidebarOpen.value = false), active: mobile && open });
-  useEffect(() => {
-    if (asideRef.current) asideRef.current.inert = mobile && !open;
-  }, [mobile, open]);
+  useEffect(() => (mobile && !open && asideRef.current ? holdInert(asideRef.current) : undefined), [mobile, open]);
   const tab = sidebarTab.value;
   const allTabs = [{ id: 'chats', label: t('side.chats'), icon: 'chat' as const }, ...sidebarTabs];
   const ActivePanel = sidebarTabs.find((x) => x.id === tab)?.Panel;

@@ -1,11 +1,11 @@
 // Every backup version the app has written stays readable: backups/v<N>.json (or .zip, from v7 when it holds images,
-// videos or, from v8, skills' files, from v9 any file that is not text) holds one of each, made by that version's
-// export, and each is imported into an empty app here
+// videos or, from v8, skills' files, from v9 any file that is not text; from v10 with folders that hold nothing) holds
+// one of each, made by that version's export, and each is imported into an empty app here
 import 'fake-indexeddb/auto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as repo from './repo';
-import { listFiles, readBytes, readText } from './files';
+import { listFiles, listFolders, readBytes, readText } from './files';
 import { folderPath, resetCatalog } from './catalog';
 import { listSkillFiles, readSkillFileData } from './skills';
 import { EXPORT_VERSION, importBackup, registerMessageCleaner } from './export';
@@ -37,11 +37,13 @@ describe('backups of every released version', () => {
     const r = await importBackup(new Blob([readFileSync(new URL(backups.get(v)!, dir))]));
     // From v7 videos come back too (the v7 backup has one), from v8 a skill's files, from v9 any file (a PDF, a zip, an
     // image with the one before its last change)
-    expect(r).toMatchObject({ conversations: 1, messages: 7, prompts: 1, skills: 1, skipped: 0, tables: { files: v >= 9 ? 6 : v >= 7 ? 3 : 2, ...(v >= 8 ? { skillFiles: 2 } : {}) } });
+    expect(r).toMatchObject({ conversations: 1, messages: 7, prompts: 1, skills: 1, skipped: 0, tables: { files: v >= 9 ? 6 : v >= 7 ? 3 : 2, ...(v >= 8 ? { skillFiles: 2 } : {}), ...(v >= 10 ? { folders: 4 } : {}) } });
     const conv = await repo.getConversation('conv-1');
     expect(conv).toMatchObject({ title: 'Trip plan', pinned: 1, tags: ['travel'], currentLeafId: 'm-7' });
     // The working folder, named by its path in the backup, by its id here
     expect(folderPath(conv?.workDirId)).toBe('trip/');
+    // From v10 folders come back as they were, those that hold nothing too; before, those the files lie in
+    expect((await listFolders()).sort()).toEqual(v >= 10 ? ['drafts/', 'trip/', 'trip/days/', 'trip/days/kyoto/'] : ['trip/']);
     const byId = new Map((await repo.listMessages('conv-1')).map((m) => [m.id, m]));
     expect(byId.get('m-1')).toMatchObject({ skills: [{ name: 'planner' }], attachments: [{ fileId: 'file-1', name: 'trip/notes.md' }] });
     expect(byId.get('m-2')?.parts.map((p) => p.type)).toEqual(['reasoning', 'server-tool', 'text', 'source']);

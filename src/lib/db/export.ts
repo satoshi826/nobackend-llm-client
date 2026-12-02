@@ -14,7 +14,7 @@ import { cleanFolderName, extOf, extOfMime, pathFits, textMimeFromName, timeName
 import { base64ToBlob } from '../base64';
 import { isZip, unzip, zip, ZipError, ZipTooLargeError, type ZipEntry } from '../zip';
 import { ensureCatalog, folderPath } from './catalog';
-import { makeFolder } from './files';
+import { importWorkDir } from './files';
 
 const openAll = <T extends object>(rows: T[]) => Promise.all(rows.map((r) => unseal(r)));
 
@@ -23,7 +23,7 @@ export const EXPORT_FORMAT = 'nobackend-llm-client/export';
  * The backup format's version. Raise it when what a backup holds changes, and add a backup of the new version to
  * backups/ (backups.test.ts): every version the app has written stays readable
  */
-export const EXPORT_VERSION = 9;
+export const EXPORT_VERSION = 10;
 /** The JSON document's name in a zip backup */
 export const BACKUP_ENTRY = 'backup.json';
 /**
@@ -45,7 +45,7 @@ export interface ExportFile {
   prompts: SavedPrompt[];
   /** Since v3 */
   skills?: Skill[];
-  /** Rows of registered data tables, by table key (files, skillFiles) */
+  /** Rows of registered data tables, by table key (folders since v10, files, skillFiles) */
   [table: string]: unknown;
   settings: { key: string; value: unknown }[];
 }
@@ -195,10 +195,11 @@ export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> =
     const rows = f[t.key] as unknown[] | undefined;
     if (rows?.length) res.tables[t.key] = await t.importRows(rows);
   }
-  // Working folders by the paths the backup names them by, once the files that lie in them are in (made when none does)
+  // Working folders by the paths the backup names them by, once its folders and files are in (made when none is there)
   for (const c of f.conversations) {
     if (!c.workDir || !added.has(c.id)) continue;
-    await d.conversations.put(await seal('conversations', { ...stored(c), workDirId: await makeFolder(c.workDir) }));
+    const workDirId = await importWorkDir(c.workDir);
+    if (workDirId) await d.conversations.put(await seal('conversations', { ...stored(c), workDirId }));
   }
   return res;
 }
@@ -287,9 +288,9 @@ function cleanMeta(x: any): MessageRecord['meta'] {
 
 /**
  * Development only, goes before the first release with the backups of v6 to v8 (backups/): a backup of an older
- * version in the shape of v9, so validate knows only that. Its images (and videos) become files with their bytes
- * (base64 ones, before v7, become entries of their own), its files' versions their current and previous text, and
- * its messages name stored files as today
+ * version in the shape of v9, which is v10's without folders, so validate knows only that. Its images (and videos)
+ * become files with their bytes (base64 ones, before v7, become entries of their own), its files' versions their
+ * current and previous text, and its messages name stored files as today
  */
 export function upgradeBackup(raw: unknown, files: ReadonlyMap<string, Blob>): [unknown, ReadonlyMap<string, Blob>] {
   const r = raw as Record<string, any> | null;

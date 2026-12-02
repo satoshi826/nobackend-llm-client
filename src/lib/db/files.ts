@@ -10,7 +10,7 @@ import type { DataTable } from './data-tables';
 import { allFiles, allFolders, catalogFile, ensureCatalog, folderAt, isTemporary, recordOf, resetCatalog, tree, userFs, withTakenPaths, type FileEntry, type TextEntry } from './catalog';
 import { nodeOf } from './nodes';
 import { TranslatedError } from '../i18n';
-import { baseName, cleanFileName, extOfMime, fitPath, folderOf, freePath, isTextMime, pathFits, textMimeFromName, timeName } from '../paths';
+import { baseName, cleanFileName, cleanFolderName, extOfMime, fitPath, folderOf, freeDir, freePath, isTextMime, pathFits, textMimeFromName, timeName, type PathSpace } from '../paths';
 import { fileStore } from '#file-store';
 import type { Content, Contents, Slot } from '../vfs/store';
 import type { DirNode, NodeId } from '../vfs/types';
@@ -43,8 +43,11 @@ export function newFile(o: { id: string; path: string; origin: Origin; text: str
 /** A content, from memory (a temporary file) or the store; a thumbnail typed as it is made */
 const content = (id: string, slot: Slot): Promise<Content | undefined> => userFs.read(id, slot, slot === 'thumb' ? THUMB_MIME : undefined);
 
-/** The folder a folder's path ('a/b/'; '' the top) is, and the folders of it that are not there yet, to make first */
-function folderFor(dir: string, now: number): { parent: NodeId | null; made: DirNode[] } {
+/**
+ * The folder a folder's path ('a/b/'; '' the top) is, and the folders of it that are not there yet, to make first
+ * (made at `createdAt`, last changed at `updatedAt`)
+ */
+function folderFor(dir: string, createdAt: number, updatedAt = createdAt): { parent: NodeId | null; made: DirNode[] } {
   let parent: NodeId | null = null;
   let path = '';
   const made: DirNode[] = [];
@@ -55,7 +58,7 @@ function folderFor(dir: string, now: number): { parent: NodeId | null; made: Dir
       parent = there.id;
       continue;
     }
-    const d: DirNode = { id: crypto.randomUUID(), parent, name, kind: 'dir', createdAt: now, updatedAt: now, attrs: {} };
+    const d: DirNode = { id: crypto.randomUUID(), parent, name, kind: 'dir', createdAt, updatedAt, attrs: {} };
     made.push(d);
     parent = d.id;
   }
@@ -299,6 +302,70 @@ export async function fileUsage(text?: boolean): Promise<{ count: number; bytes:
   const files = (await listFiles()).filter((f) => !isTemporary(f.id) && (text === undefined || (f.kind === 'text') === text));
   return { count: files.length, bytes: files.reduce((n, f) => n + f.bytes, 0) };
 }
+
+// ---- backup: a folder by its path, so one that holds nothing comes back too ----
+export interface ExportedFolder {
+  path: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** A folder before the folders inside it */
+const byPath = (a: ExportedFolder, b: ExportedFolder) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+
+/** Every stored folder */
+async function exportFolders(): Promise<ExportedFolder[]> {
+  await ensureCatalog();
+  const out: ExportedFolder[] = [];
+  for (const n of tree.all()) if (n.kind === 'dir' && !isTemporary(n.id)) out.push({ path: tree.pathOf(n.id), createdAt: n.createdAt, updatedAt: n.updatedAt });
+  return out.sort(byPath);
+}
+
+/** Keep only well-formed folders: a path that fits, cleaned as a working folder's is */
+export function cleanFolders(raw: unknown): ExportedFolder[] {
+  if (!Array.isArray(raw)) return [];
+  const at = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : Date.now());
+  return raw
+    .flatMap((f: any) => {
+      const path = typeof f?.path === 'string' ? cleanFolderName(f.path) : '';
+      return path && pathFits(path) ? [{ path, createdAt: at(f.createdAt), updatedAt: at(f.updatedAt) }] : [];
+    })
+    .sort(byPath);
+}
+
+/**
+ * Bring in a folder by its path, in the folder freeDir gives (a folder already there is used as it is): its id, none
+ * when that path no longer fits, and whether it was made here
+ */
+async function bringFolder(f: ExportedFolder, space: PathSpace): Promise<{ id?: NodeId; made: boolean }> {
+  const path = freeDir(f.path, space);
+  if (!pathFits(path)) return { made: false };
+  const { parent, made } = folderFor(path, f.createdAt, f.updatedAt);
+  if (made.length) await userFs.commit(made.map((d) => ({ op: 'put', node: d })));
+  return { id: parent!, made: made.length > 0 };
+}
+
+/** Add the folders that are not there yet; returns how many were added */
+function importFolders(rows: ExportedFolder[]): Promise<number> {
+  return withTakenPaths(async (space) => {
+    let added = 0;
+    for (const f of rows) if ((await bringFolder(f, space)).made) added++;
+    return added;
+  });
+}
+
+/** A conversation's working folder from a backup, by its path (made when it is not there); its id */
+export function importWorkDir(path: string): Promise<NodeId | undefined> {
+  const now = Date.now();
+  return withTakenPaths(async (space) => (await bringFolder({ path, createdAt: now, updatedAt: now }, space)).id);
+}
+
+export const foldersTable: DataTable<ExportedFolder> = {
+  key: 'folders',
+  exportRows: () => exportFolders(),
+  clean: (raw) => cleanFolders(raw),
+  importRows: (rows) => importFolders(rows)
+};
 
 // ---- backup: a file with its content and the one before its last change (text, or bytes: an entry of the zip) ----
 export type ExportedVersion = Stamp & ({ text: string } | { data: Blob });

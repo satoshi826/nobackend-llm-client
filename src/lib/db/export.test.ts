@@ -1,8 +1,9 @@
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
-import { BACKUP_ENTRY, BACKUP_ZIP_LIMITS, EXPORT_FORMAT, EXPORT_VERSION, exportBackup, importBackup, registerMessageCleaner, upgradeBackup, validate } from './export';
-import { resetCatalog } from './catalog';
-import { readBytes, storeBytes } from './files';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { BACKUP_ENTRY, BACKUP_ZIP_LIMITS, EXPORT_FORMAT, EXPORT_VERSION, exportBackup, importAll, importBackup, registerMessageCleaner, upgradeBackup, validate } from './export';
+import { folderPath, resetCatalog } from './catalog';
+import { createFile, listFiles, listFolders, makeFolder, newFile, readBytes, storeBytes } from './files';
+import { getConversation } from './repo';
 import { t } from './messages';
 import { db } from './schema';
 import { unzip, zip } from '../zip';
@@ -180,5 +181,52 @@ describe('exportBackup', () => {
     v.setUint16(cd + 10, 8, true);
     v.setUint32(cd + 24, 0xfffffffe, true);
     await expect(importBackup(new Blob([buf]))).rejects.toThrow(t('export.tooLarge'));
+  });
+});
+
+describe('folders in a backup', () => {
+  const clear = async () => {
+    await Promise.all(db().tables.map((t) => t.clear()));
+    resetCatalog();
+  };
+  const text = (id: string, path: string) => createFile(newFile({ id, path, origin: { kind: 'made' }, text: id, by: 'model' }), id);
+  beforeEach(clear);
+
+  it('come back the same: those that hold nothing, nested ones, and a conversation\'s working folder', async () => {
+    await makeFolder('drafts/');
+    await makeFolder('site/css/fonts/');
+    await text('f', 'site/index.html');
+    await db().conversations.put({ ...conv(), id: 'c1', currentLeafId: null, providerId: 'p', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [], workDirId: await makeFolder('site/css/') });
+    const before = JSON.parse(await (await exportBackup()).text());
+    expect(before.folders.map((f: { path: string }) => f.path)).toEqual(['drafts/', 'site/', 'site/css/', 'site/css/fonts/']);
+    expect(before.conversations[0].workDir).toBe('site/css/');
+    await clear();
+    expect(await importBackup(new Blob([JSON.stringify(before)]))).toMatchObject({ conversations: 1, tables: { folders: 4, files: 1 } });
+    const after = JSON.parse(await (await exportBackup()).text());
+    expect(after.folders).toEqual(before.folders);
+    expect(after.conversations).toEqual(before.conversations);
+    expect(after.files).toEqual(before.files);
+  });
+
+  it('go into the folders already there, and where a file has a folder\'s name, into one numbered, all together', async () => {
+    await makeFolder('drafts/');
+    await text('site', 'site');
+    const r = await importAll({
+      format: EXPORT_FORMAT,
+      version: EXPORT_VERSION,
+      conversations: [conv({ id: 'c1', workDir: 'site/css/' })],
+      messages: [],
+      folders: [{ path: 'drafts/' }, { path: 'site/' }, { path: 'site/css/' }],
+      files: [{ id: 'f', path: 'site/index.html', mime: 'text/html', current: { at: 1, by: 'model', text: '<p>' } }]
+    });
+    expect(r.tables).toEqual({ folders: 2, files: 1 });
+    expect((await listFolders()).sort()).toEqual(['drafts/', 'site (2)/', 'site (2)/css/']);
+    expect((await listFiles()).map((f) => f.path).sort()).toEqual(['site', 'site (2)/index.html']);
+    expect(folderPath((await getConversation('c1'))?.workDirId)).toBe('site (2)/css/');
+  });
+
+  it('keep only well-formed folders, cleaned', () => {
+    const v = validate(file({ version: EXPORT_VERSION, folders: [{ path: 'a / ../b', createdAt: 5, updatedAt: 'x' }, { path: '..' }, { path: 3 }, null, { path: 'a/b/c/d/e/f/g/h' }] }));
+    expect(v.folders).toEqual([{ path: 'a/b/', createdAt: 5, updatedAt: expect.any(Number) }]);
   });
 });

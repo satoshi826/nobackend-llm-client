@@ -1,8 +1,8 @@
-// Stored data beyond the core tables (files, skills' files). Each storage module says how its table is backed up,
-// restored, re-encrypted and cleaned up with a conversation; the backup code, the passphrase switch and conversation
-// deletion go through this list.
+// Stored data beyond the core tables (the Files tab's folders and files, skills' files). Each storage module says how
+// its table is backed up, restored, re-encrypted and cleaned up with a conversation; the backup code, the passphrase
+// switch and conversation deletion go through this list.
 import type { DataKey } from '../crypto/data';
-import { filesTable } from './files';
+import { filesTable, foldersTable } from './files';
 import { skillFilesTable } from './skills';
 
 export interface DataTable<Row = unknown> {
@@ -28,5 +28,5 @@ export interface DataTable<Row = unknown> {
   onConversationDeleted?(conversationId: string, o: { temporary: boolean; withItems: boolean }): void | Promise<void>;
 }
 
-/** In backup order */
-export const DATA_TABLES: readonly DataTable<any>[] = [filesTable, skillFilesTable];
+/** In backup order, which is the order they are imported in: folders first, so each keeps its own times */
+export const DATA_TABLES: readonly DataTable<any>[] = [foldersTable, filesTable, skillFilesTable];

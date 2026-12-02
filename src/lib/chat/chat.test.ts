@@ -118,7 +118,7 @@ describe('runAssistant', () => {
 
 describe('repo + export', () => {
   it('temporary chats are not written to IndexedDB nor included in exports', async () => {
-    const base = { title: 't', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'venice', modelId: 'm', systemPrompt: '', webSearch: 'off' as const, pinned: 0 as const, tags: [] };
+    const base = { title: 't', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'venice', modelId: 'm', pinned: 0 as const, tags: [] };
     await putConversation({ id: 'perm', ...base });
     await putConversation({ id: 'temp', ...base, temporary: true });
     await putMessage({ ...rec('m1', null, 'user', 'x', 1), conversationId: 'temp' });
@@ -171,7 +171,7 @@ describe('context length management', () => {
 import { searchMessages } from '../db/repo';
 describe('full-text search', () => {
   it('returns conversations whose text matches, with surrounding context', async () => {
-    const base = { title: '無関係なタイトル', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'venice', modelId: 'm', systemPrompt: '', webSearch: 'off' as const, pinned: 0 as const, tags: [] };
+    const base = { title: '無関係なタイトル', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'venice', modelId: 'm', pinned: 0 as const, tags: [] };
     await putConversation({ id: 'search-c', ...base });
     await putMessage({ ...rec('sm1', null, 'user', 'Rust の所有権について教えてください', 5), conversationId: 'search-c' });
     const hits = await searchMessages('所有権');

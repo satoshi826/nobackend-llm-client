@@ -1,6 +1,8 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, settingsFrom } from './settings';
+import { DEFAULT_SETTINGS, settingsFrom, textSettings } from './settings';
+import { loadFeatureData } from './lifecycle';
+import * as repo from '../lib/db/repo';
 import { PRESETS } from '../lib/providers/registry';
 import { PASSTHROUGH_HEADERS } from '../lib/vault/protocol';
 
@@ -11,6 +13,12 @@ describe('stored settings', () => {
   it('keep what was stored and fill the rest from the defaults', () => {
     expect(settingsFrom({ enabledProviders: ['openrouter'] }).enabledProviders).toEqual(['openrouter']);
     expect(settingsFrom({ toolPermissions: { web_search: 'allow' } }).toolPermissions).toEqual({ ...DEFAULT_SETTINGS.toolPermissions, web_search: 'allow' });
+  });
+  it('carry the instructions new chats started with over as those of every chat', async () => {
+    await repo.setSetting('settings:chat', { defaultSystemPrompt: 'Answer briefly.' });
+    await loadFeatureData();
+    expect(textSettings.value.value).toEqual({ instructions: 'Answer briefly.' });
+    expect(await repo.getSetting('settings:chat', {})).toEqual({ instructions: 'Answer briefly.' });
   });
 });
 

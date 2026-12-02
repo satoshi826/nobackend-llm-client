@@ -52,7 +52,7 @@ export const LONG_CONVERSATION = 'perf-long';
 export const PERF_PROVIDER = 'perf';
 
 const conversation = (id: string, title: string, at: number, leaf: string | null): Conversation =>
-  ({ id, title, createdAt: at, updatedAt: at, currentLeafId: leaf, providerId: PERF_PROVIDER, modelId: 'mock-private-fast', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [] }) as Conversation;
+  ({ id, title, createdAt: at, updatedAt: at, currentLeafId: leaf, providerId: PERF_PROVIDER, modelId: 'mock-private-fast', pinned: 0, tags: [] }) as Conversation;
 
 const message = (id: string, conversationId: string, parentId: string | null, role: 'user' | 'assistant', text: string, at: number): MessageRecord =>
   ({ id, conversationId, parentId, role, parts: [{ type: 'text', text, state: 'done' }], createdAt: at, status: 'done' }) as MessageRecord;

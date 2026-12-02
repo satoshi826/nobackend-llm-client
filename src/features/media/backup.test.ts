@@ -89,7 +89,7 @@ describe('image and video fields of a backup', () => {
       { ...base, id: 'u2', parentId: 'a1', role: 'user', parts: [{ type: 'text', text: 'Leaves falling' }], videoRequest },
       { ...base, id: 'a2', parentId: 'u2', role: 'assistant', parts: [], video: { params: videoRequest, costUsd: 0.25 } }
     ];
-    await db().conversations.put({ ...conv(), id: 'c1', currentLeafId: 'a2', providerId: 'p', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [] });
+    await db().conversations.put({ ...conv(), id: 'c1', currentLeafId: 'a2', providerId: 'p', modelId: 'm', pinned: 0, tags: [] });
     await db().messages.bulkPut(messages);
     const backup = await exportBackup();
     await Promise.all(db().tables.map((t) => t.clear()));

@@ -77,7 +77,7 @@ describe('the copy in localStorage', () => {
     await repo.setSetting(DATA_KEY_SETTING, { wrapped, pid: 'p', complete: true });
     await repo.setSetting('secret:other', 'not copied');
     repo.sealSettingKey('settings:chat');
-    await repo.setSealedSetting('settings:chat', { defaultSystemPrompt: 'Secret instructions' });
+    await repo.setSealedSetting('settings:chat', { instructions: 'Secret instructions' });
     await putSkill(skill('s1', 'trip-planner', 'Secret skill body'), [file('reference/a.md', 'Secret file text')]);
     await writeMirror(ALL);
     const all = stored();
@@ -104,7 +104,7 @@ describe('the copy in localStorage', () => {
     expect((await listSkills())[0].body).toBe('Secret skill body');
     const [f] = await listSkillFiles('s1');
     expect(await (await readSkillFileData(f.id))!.text()).toBe('Secret file text');
-    expect(await repo.getSealedSetting('settings:chat', {})).toEqual({ defaultSystemPrompt: 'Secret instructions' });
+    expect(await repo.getSealedSetting('settings:chat', {})).toEqual({ instructions: 'Secret instructions' });
   });
 
   it('stays under its limit, leaving out the largest skill files first', async () => {
@@ -124,8 +124,8 @@ describe('the copy in localStorage', () => {
 
   it('marks how much is stored', async () => {
     await putSkill(skill('s1'));
-    await repo.putConversation({ id: 'c1', title: 't', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [] });
-    await repo.putConversation({ id: 'c2', title: 't', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [], temporary: true });
+    await repo.putConversation({ id: 'c1', title: 't', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [] });
+    await repo.putConversation({ id: 'c2', title: 't', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], temporary: true });
     await writeMarker();
     expect(readStored<Marker>('marker')).toMatchObject({ conversations: 1, skills: 1, messages: 0, files: 0 });
     expect(await storedCounts()).toMatchObject({ conversations: 1 });

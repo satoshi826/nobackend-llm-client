@@ -14,8 +14,6 @@ const conv = (id: string): Conversation => ({
   currentLeafId: null,
   providerId: 'venice',
   modelId: 'm',
-  systemPrompt: '秘密の指示',
-  webSearch: 'off',
   pinned: 0,
   tags: []
 });
@@ -64,16 +62,16 @@ describe('sealed storage', () => {
     repo.sealSettingKey('settings:test-text');
     const k = await generateDataKey();
     setDataKey(k);
-    await repo.setSealedSetting('settings:test-text', { defaultSystemPrompt: '秘密の指示' });
+    await repo.setSealedSetting('settings:test-text', { instructions: '秘密の指示' });
     const stored = await db().settings.get('settings:test-text');
     expect(stored?.enc).toBeDefined();
     expect(JSON.stringify(stored)).not.toContain('秘密');
-    expect(await repo.getSealedSetting('settings:test-text', null)).toEqual({ defaultSystemPrompt: '秘密の指示' });
-    expect((JSON.parse(await (await exportBackup(false)).text()) as ExportFile).settings.find((x) => x.key === 'settings:test-text')?.value).toEqual({ defaultSystemPrompt: '秘密の指示' });
+    expect(await repo.getSealedSetting('settings:test-text', null)).toEqual({ instructions: '秘密の指示' });
+    expect((JSON.parse(await (await exportBackup(false)).text()) as ExportFile).settings.find((x) => x.key === 'settings:test-text')?.value).toEqual({ instructions: '秘密の指示' });
     // Passphrase removed: back to plain text
     await repo.resealAll(k, null);
     setDataKey(null);
-    expect(await db().settings.get('settings:test-text')).toEqual({ key: 'settings:test-text', value: { defaultSystemPrompt: '秘密の指示' } });
+    expect(await db().settings.get('settings:test-text')).toEqual({ key: 'settings:test-text', value: { instructions: '秘密の指示' } });
     await db().settings.delete('settings:test-text');
   });
 

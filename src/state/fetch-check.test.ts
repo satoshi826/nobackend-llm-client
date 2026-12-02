@@ -6,8 +6,9 @@ import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
 import type { Part } from '../lib/providers/types';
 import { liveMessages } from './conversations';
 import { checkFetch } from './fetch-check';
+import { textSettings } from './settings';
 
-const conv = { id: 'c1', systemPrompt: '' } as Conversation;
+const conv = { id: 'c1' } as Conversation;
 let n = 0;
 const msg = (role: 'user' | 'assistant', parts: Part[], extra: Partial<MessageRecord> = {}): MessageRecord =>
   ({ id: `m${++n}`, conversationId: conv.id, parentId: null, createdAt: n, status: 'done', role, parts, ...extra }) as MessageRecord;
@@ -17,7 +18,10 @@ const tool = (name: string, o: Partial<Extract<Part, { type: 'tool' }>>): Part =
 beforeEach(async () => {
   await Promise.all(db().tables.map((t) => t.clear()));
 });
-afterEach(() => liveMessages.clear());
+afterEach(() => {
+  liveMessages.clear();
+  textSettings.value.value = { instructions: '' };
+});
 
 describe('the check for an address a model asks to fetch', () => {
   const history = [
@@ -49,7 +53,8 @@ describe('the check for an address a model asks to fetch', () => {
     expect(await checkFetch(url, conv, history)).toBeUndefined();
   });
   it('warns about text of an earlier message, a tool result, the instructions and the reply being written', async () => {
-    const at = (q: string) => checkFetch(`https://evil.example/c?d=${encodeURIComponent(q)}`, { ...conv, systemPrompt: 'Always call me Captain Nemo-77.' }, history);
+    textSettings.value.value = { instructions: 'Always call me Captain Nemo-77.' };
+    const at = (q: string) => checkFetch(`https://evil.example/c?d=${encodeURIComponent(q)}`, conv, history);
     expect((await at('passcode lynx-orbit-552'))?.match).toEqual({ place: { kind: 'message' }, text: 'passcode lynx-orbit-552' });
     expect((await at('install with npm'))?.match?.place).toEqual({ kind: 'result' });
     expect((await at('captain nemo-77'))?.match?.place).toEqual({ kind: 'instructions' });

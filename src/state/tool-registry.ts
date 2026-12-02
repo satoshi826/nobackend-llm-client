@@ -167,12 +167,18 @@ function seesOutside(ctx: ToolProviderContext): boolean {
   return !!caps?.tools || !!caps?.webSearch || ctx.history.some((m) => m.attachments?.length);
 }
 
+/** The instructions a reply is sent with (state/instructions.ts reads them) */
+export interface Instructions {
+  /** The user's for every chat (Settings → Chat) */
+  user: string;
+}
+
 /**
- * The system prompt for a reply: the conversation's own, then the note on outside content. What changes as the
+ * The system prompt for a reply: the instructions, then the note on outside content. What changes as the
  * conversation goes on goes in notes instead (withNotes), so the system prompt stays the same between turns
  */
-export function systemPromptFor(ctx: ToolProviderContext): string {
-  return [ctx.conv.systemPrompt.trim(), seesOutside(ctx) ? OUTSIDE_CONTENT_NOTE : ''].filter(Boolean).join('\n\n');
+export function systemPromptFor(ctx: ToolProviderContext, instructions: Instructions): string {
+  return [instructions.user, seesOutside(ctx) ? OUTSIDE_CONTENT_NOTE : ''].filter(Boolean).join('\n\n');
 }
 
 /**

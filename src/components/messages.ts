@@ -246,16 +246,6 @@ export const t = defineMessages(
     'side.lock': 'ロック',
     'side.lockTitle': 'ロック（会話とキーを隠し、もう一度パスフレーズが必要になります）',
 
-    // SystemPromptModal
-    'sys.title': 'システムプロンプト（この会話への指示）',
-    'sys.placeholder': '例: あなたは簡潔に答えるアシスタントです。回答は日本語で、結論から書いてください。',
-    'sys.label': 'システムプロンプト',
-    'sys.apply': 'この会話に適用',
-    'sys.madeDefault': '新しいチャットの既定にしました',
-    'sys.makeDefault': '新しいチャットの既定にする',
-    'sys.defaultCleared': '既定を解除しました',
-    'sys.clearDefault': '既定を解除',
-
     // ToolCallCard
     'tool.approvalLabel': 'ツールの実行の確認',
     'tool.awaiting': '確認待ち',
@@ -511,14 +501,6 @@ export const t = defineMessages(
       'side.lock': 'Lock',
       'side.lockTitle': 'Lock (hides conversations and keys until you enter the passphrase again)',
 
-      'sys.title': 'System prompt (instructions for this chat)',
-      'sys.placeholder': 'Example: You are a concise assistant. Answer in English and lead with the conclusion.',
-      'sys.label': 'System prompt',
-      'sys.apply': 'Apply to this chat',
-      'sys.madeDefault': 'Set as the default for new chats',
-      'sys.makeDefault': 'Use as default for new chats',
-      'sys.defaultCleared': 'Cleared the default',
-      'sys.clearDefault': 'Clear default',
 
       'tool.approvalLabel': 'Confirm tool run',
       'tool.awaiting': 'Awaiting approval',
@@ -772,14 +754,6 @@ export const t = defineMessages(
       'side.lock': '锁定',
       'side.lockTitle': '锁定（隐藏对话和密钥，需要再次输入口令）',
 
-      'sys.title': '系统提示词（对此对话的指令）',
-      'sys.placeholder': '例如：你是一个回答简洁的助手。请用中文回答，先给出结论。',
-      'sys.label': '系统提示词',
-      'sys.apply': '应用到此对话',
-      'sys.madeDefault': '已设为新对话的默认值',
-      'sys.makeDefault': '设为新对话的默认值',
-      'sys.defaultCleared': '已取消默认值',
-      'sys.clearDefault': '取消默认值',
 
       'tool.approvalLabel': '确认运行工具',
       'tool.awaiting': '等待确认',

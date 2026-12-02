@@ -1,7 +1,7 @@
 // Screen state (modals, toasts, sidebar)
 import { signal } from '@preact/signals';
 
-export type ModalName = 'settings' | 'models' | 'system';
+export type ModalName = 'settings' | 'models';
 /** Core tabs, or the id of a tab a feature registered */
 export type SettingsTab = 'connections' | 'chat' | 'appearance' | 'privacy' | 'about' | (string & {});
 

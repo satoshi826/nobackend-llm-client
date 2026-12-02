@@ -13,8 +13,6 @@ const conv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({
   currentLeafId: null,
   providerId: 'venice',
   modelId: 'm',
-  systemPrompt: '',
-  webSearch: 'off',
   pinned: 0,
   tags: [],
   ...extra

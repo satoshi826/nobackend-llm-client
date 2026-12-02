@@ -1,7 +1,7 @@
-// Settings → チャット: generation, reply suggestions, compaction
-import { saveSettings, settings } from '../../state/settings';
+// Settings → チャット: the instructions for every chat, generation, reply suggestions, compaction
+import { saveSettings, settings, textSettings } from '../../state/settings';
 import { formatNumber } from '../../lib/i18n';
-import { Icon, Select, TextField } from '../ui';
+import { Icon, Select, TextArea, TextField } from '../ui';
 import { Group, ModelChoice, Row, ToggleRow } from '../settings-ui';
 import { t } from './messages';
 import { around } from '../messages';
@@ -11,6 +11,22 @@ export function ChatTab() {
   const [lengthBefore, lengthAfter] = around(t('chat.lengthText'), 'icon');
   return (
     <div class="space-y-8">
+      <Group title={t('chat.instructionsTitle')}>
+        <Row
+          label={t('chat.instructions')}
+          hint={t('chat.instructionsHint')}
+          below={
+            <TextArea
+              class="h-36 w-full"
+              aria-label={t('chat.instructions')}
+              placeholder={t('chat.instructionsPlaceholder')}
+              value={textSettings.value.value.instructions}
+              onInput={(e) => void textSettings.save({ instructions: (e.target as HTMLTextAreaElement).value })}
+            />
+          }
+        />
+      </Group>
+
       <Group title={t('chat.display')} footer={t('chat.providerSettingsNote')}>
         <Row
           label={t('chat.temperature')}

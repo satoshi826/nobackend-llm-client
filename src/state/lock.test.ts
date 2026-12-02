@@ -43,7 +43,7 @@ async function openPage() {
   return { lock, repo, db: schema.db, onUnlocked, vaultSays };
 }
 
-const conv: Conversation = { id: 'c1', title: '旅行の計画', createdAt: 1, updatedAt: 2, currentLeafId: 'm1', providerId: 'venice', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [] };
+const conv: Conversation = { id: 'c1', title: '旅行の計画', createdAt: 1, updatedAt: 2, currentLeafId: 'm1', providerId: 'venice', modelId: 'm', pinned: 0, tags: [] };
 const msg: MessageRecord = { id: 'm1', conversationId: 'c1', parentId: null, role: 'user', parts: [{ type: 'text', text: '京都の紅葉' }], createdAt: 1, status: 'done' };
 const unlocked = (pid: string): VaultState => ({ hasPassphrase: true, locked: false, passphraseId: pid });
 const locked = (pid: string): VaultState => ({ hasPassphrase: true, locked: true, passphraseId: pid });

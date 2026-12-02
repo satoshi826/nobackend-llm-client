@@ -18,6 +18,7 @@ import { keyInfos } from '../../src/state/keys';
 import { DEFAULT_SETTINGS, settings } from '../../src/state/settings';
 import { loadFeatureSettings } from '../../src/state/feature-settings';
 import { contributedDynamicTools, contributedTools, systemPromptFor, withNotes, type ToolProviderContext } from '../../src/state/tool-registry';
+import { instructionsNow } from '../../src/state/instructions';
 import { refreshFiles } from '../../src/features/files/state';
 import { loadSkills, saveSkill } from '../../src/features/skills/state';
 import { webSettings } from '../../src/features/web/state';
@@ -136,7 +137,7 @@ export async function reply(conv: Conversation, asked: MessageRecord[], answers:
     transport,
     model: MODEL.id,
     history,
-    systemPrompt: systemPromptFor(ctx),
+    systemPrompt: systemPromptFor(ctx, instructionsNow()),
     tools: contributedTools(ctx).map(tool),
     dynamicTools: (turn) => contributedDynamicTools(ctx, turn).map(tool),
     toolContext: { transport: o.toolTransport ?? transport, authFor: () => undefined },
@@ -157,7 +158,7 @@ export async function reply(conv: Conversation, asked: MessageRecord[], answers:
 /** A scene's conversation, and the path of its working folder (made as the scene is set up: folders are kept by id) */
 export type SceneConversation = Conversation & { workIn?: string };
 export const conversation = (cid: string, workIn?: string): SceneConversation =>
-  ({ id: cid, title: cid, createdAt: Date.now(), updatedAt: Date.now(), currentLeafId: null, providerId: provider.id, modelId: MODEL.id, systemPrompt: '', webSearch: 'off', pinned: 0, tags: [], ...(workIn ? { workIn } : {}) }) as SceneConversation;
+  ({ id: cid, title: cid, createdAt: Date.now(), updatedAt: Date.now(), currentLeafId: null, providerId: provider.id, modelId: MODEL.id, pinned: 0, tags: [], ...(workIn ? { workIn } : {}) }) as SceneConversation;
 
 /** A scene's conversation as stored: its working folder made, named by its id */
 async function stored({ workIn, ...c }: SceneConversation): Promise<Conversation> {

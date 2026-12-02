@@ -121,7 +121,7 @@ export function compactionDue(tokens: number, contextLength: number | null, budg
 
 /** Estimated input tokens if the current path were sent (taking compaction into account), by where they come from */
 export interface RequestEstimate {
-  /** The conversation's own instructions (system prompt) */
+  /** The system prompt: the user's instructions and the app's own note */
   instructions: number;
   /** What features tell the model with the user's messages (the working folder's files, the skills, the date) */
   notes: number;
@@ -163,8 +163,8 @@ function estimateMessage(m: MessageRecord): MessageEstimate {
 }
 
 /** budget: the input's token budget (context.ts inputBudget), past a share of which old tool results are left out */
-export function estimateRequest(path: MessageRecord[], instructions: string, budget: number | null): RequestEstimate {
-  const e = { instructions: estimateTokens(instructions), notes: 0, summary: 0, messages: 0, attachments: 0, tools: 0, count: 0, total: 0 };
+export function estimateRequest(path: MessageRecord[], system: string, budget: number | null): RequestEstimate {
+  const e = { instructions: estimateTokens(system), notes: 0, summary: 0, messages: 0, attachments: 0, tools: 0, count: 0, total: 0 };
   const { summary, rest } = afterCompaction(path);
   if (summary !== null) e.summary = estimateTokens(summary);
   const sent = rest.flatMap((m) => estimateMessage(m) ?? []);

@@ -268,7 +268,7 @@ describe('image storage', () => {
     expect(await (await getImage('k1'))!.text()).toBe('kept');
   });
   it('deletes a conversation’s images and files with it when asked, and counts them first', async () => {
-    await repo.putConversation({ id: 'c2', title: 'c2', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [] });
+    await repo.putConversation({ id: 'c2', title: 'c2', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [] });
     await putImage({ ...meta('d1'), conversationId: 'c2' }, new Blob(['x']), false);
     await createFile(newFile({ id: 'f1', path: 'a.md', origin: { kind: 'made' }, text: 'hi', by: 'model', conversationId: 'c2' }), 'hi');
     await createFile(newFile({ id: 'f2', path: 'b.md', origin: { kind: 'made' }, text: 'other', by: 'user' }), 'other');

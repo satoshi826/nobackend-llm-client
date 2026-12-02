@@ -123,13 +123,24 @@ export function settingsFrom(stored: Partial<Settings>): Settings {
 }
 
 /**
- * The user's own text among the core settings (the instructions new chats start with): sealed with a passphrase
- * like conversations, so it is read with the data, after unlocking
+ * The user's own text among the core settings: the instructions every chat is sent with (state/instructions.ts).
+ * Sealed with a passphrase like conversations, so it is read with the data, after unlocking
  */
-export const textSettings = defineFeatureSettings('chat', { defaultSystemPrompt: '' }, {
+export const textSettings = defineFeatureSettings('chat', { instructions: '' }, {
   sealed: true,
-  // Development only (goes before the first release): it used to be in the core record, in plain text
-  legacy: (old) => pickLegacy(old, { defaultSystemPrompt: '' })
+  // Development only (goes before the first release): it used to be in the core record, in plain text, as the
+  // instructions new chats started with
+  legacy: (old) => {
+    const { defaultSystemPrompt } = pickLegacy(old, { defaultSystemPrompt: '' });
+    return defaultSystemPrompt ? { instructions: defaultSystemPrompt } : {};
+  }
+});
+// Development only (goes before the first release): the instructions new chats started with become those of every chat
+registerDataLoader(async () => {
+  const { defaultSystemPrompt: was, ...rest } = textSettings.value.value as { instructions: string; defaultSystemPrompt?: unknown };
+  if (was === undefined) return;
+  textSettings.value.value = { ...rest, instructions: rest.instructions || (typeof was === 'string' ? was : '') };
+  await textSettings.save({});
 });
 // Development only (goes before the first release): once moved, drop the plain copy from the core record
 registerDataLoader(async () => {

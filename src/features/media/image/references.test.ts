@@ -45,7 +45,7 @@ describe("image mode's reference images", () => {
 });
 
 describe('reference images a chat model names for generate_image', () => {
-  const chat = { id: 'c1', title: '', createdAt: 0, updatedAt: 0, currentLeafId: null, providerId: '', modelId: '', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [] } as Conversation;
+  const chat = { id: 'c1', title: '', createdAt: 0, updatedAt: 0, currentLeafId: null, providerId: '', modelId: '', pinned: 0, tags: [] } as Conversation;
   /** The chat working in folder `dir` ('' none) */
   const workingIn = async (dir: string): Promise<Conversation> => (dir ? { ...chat, workDirId: await makeFolder(dir) } : chat);
   const image = (id: string, path: string, conversationId?: string) => {

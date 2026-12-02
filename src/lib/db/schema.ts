@@ -17,8 +17,6 @@ export interface Conversation {
   currentLeafId: string | null;
   providerId: string;
   modelId: string;
-  systemPrompt: string;
-  webSearch: 'off' | 'auto' | 'on';
   pinned: 0 | 1;
   tags: string[];
   /**

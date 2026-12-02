@@ -13,7 +13,7 @@ import { convertWorkDirs, moveFolder } from './paths';
 import { writeContents } from './contents';
 
 const conv = (id: string, extra: object = {}) =>
-  ({ id, title: id, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [], ...extra }) as Conversation;
+  ({ id, title: id, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], ...extra }) as Conversation;
 const text = (id: string, path: string, body: string) => createFile(newFile({ id, path, origin: { kind: 'made' }, text: body, by: 'model' }), body);
 
 beforeEach(async () => {

@@ -10,7 +10,7 @@ import { heldEdit, modal } from './ui';
 import * as repo from '../lib/db/repo';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
 
-const conv = (id: string): Conversation => ({ id, title: id, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'venice', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [] });
+const conv = (id: string): Conversation => ({ id, title: id, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'venice', modelId: 'm', pinned: 0, tags: [] });
 
 beforeEach(async () => {
   settings.value = { ...DEFAULT_SETTINGS };

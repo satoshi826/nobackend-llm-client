@@ -22,7 +22,7 @@ import {
 } from './conversations';
 import { restoreRoute } from './router';
 import { chatOptionsOf, setChatOptions } from './chat-options';
-import { DEFAULT_SETTINGS, settings, textSettings } from './settings';
+import { DEFAULT_SETTINGS, settings } from './settings';
 import { mainView } from './ui';
 import * as repo from '../lib/db/repo';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
@@ -35,8 +35,6 @@ const conv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({
   currentLeafId: null,
   providerId: 'venice',
   modelId: 'm',
-  systemPrompt: '',
-  webSearch: 'off',
   pinned: 0,
   tags: [],
   ...extra
@@ -60,7 +58,6 @@ async function store(c: Conversation, list: MessageRecord[] = []) {
 
 beforeEach(() => {
   settings.value = { ...DEFAULT_SETTINGS };
-  textSettings.value.value = { defaultSystemPrompt: 'Be kind.' };
   startNewChat();
 });
 afterEach(async () => {
@@ -71,9 +68,9 @@ afterEach(async () => {
 });
 
 describe('new chats (drafts)', () => {
-  it('start as a draft with the default system prompt and no address', () => {
+  it('start as a draft with no address', () => {
     expect(isDraft.value).toBe(true);
-    expect(currentConv.value).toMatchObject({ systemPrompt: 'Be kind.', currentLeafId: null });
+    expect(currentConv.value).toMatchObject({ currentLeafId: null });
     expect(currentConv.value.temporary).toBeUndefined();
     expect(currentPath.value).toEqual([]);
     expect(location.hash).toBe('');
@@ -85,8 +82,8 @@ describe('new chats (drafts)', () => {
 
   it('change only the draft until it is saved', async () => {
     const id = draft.value.id;
-    await updateConversation({ systemPrompt: 'Other', id: 'sneaky' } as Partial<Conversation>);
-    expect(draft.value).toMatchObject({ id, systemPrompt: 'Other' });
+    await updateConversation({ title: 'Other', id: 'sneaky' } as Partial<Conversation>);
+    expect(draft.value).toMatchObject({ id, title: 'Other' });
     expect(await repo.listConversations()).toEqual([]);
   });
 
@@ -98,7 +95,7 @@ describe('new chats (drafts)', () => {
     expect(c.id).toBe(id);
     expect(currentId.value).toBe(c.id);
     expect(conversations.value[0].id).toBe(c.id);
-    expect((await repo.getConversation(c.id))?.systemPrompt).toBe('Be kind.');
+    expect(await repo.getConversation(c.id)).toMatchObject({ id });
     expect(location.hash).toBe(`#/c/${c.id}`);
     // What was chosen for it stays with it, and the next new chat starts from the defaults
     expect(chatOptionsOf(c.id).maxTokens).toBe(2000);

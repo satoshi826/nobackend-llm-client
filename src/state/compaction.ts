@@ -16,6 +16,8 @@ import { showToast } from './ui';
 import { beginRun, endRun, runs } from './runs';
 import { parseModelRef, providerOptionsFor, recordUsage } from './request-helpers';
 import { t } from './messages';
+import { systemPromptFor } from './tool-registry';
+import { currentInstructions } from './instructions';
 
 export const compactingConv = signal<string | null>(null);
 
@@ -24,7 +26,8 @@ export const contextUsage = computed<RequestEstimate & { limit: number | null; r
   const conv = currentConv.value;
   const model = modelOf(conv.providerId, conv.modelId);
   const budget = inputBudget(model?.contextLength, model?.maxOutputTokens);
-  const e = estimateRequest(currentPath.value, conv.systemPrompt.trim(), budget);
+  const path = currentPath.value;
+  const e = estimateRequest(path, systemPromptFor({ conv, messageId: '', model, history: path }, currentInstructions.value), budget);
   const limit = model?.contextLength ?? null;
   return { ...e, limit, ratio: limit ? e.total / limit : null, budget };
 });

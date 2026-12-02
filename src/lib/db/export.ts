@@ -326,8 +326,6 @@ export function validate(raw: unknown, files: ReadonlyMap<string, Blob> = new Ma
     currentLeafId: isStr(c.currentLeafId) ? c.currentLeafId : null,
     providerId: isStr(c.providerId) ? c.providerId : '',
     modelId: isStr(c.modelId) ? c.modelId : '',
-    systemPrompt: isStr(c.systemPrompt) ? c.systemPrompt : '',
-    webSearch: c.webSearch === 'auto' || c.webSearch === 'on' ? c.webSearch : 'off',
     pinned: c.pinned ? 1 : 0,
     tags: Array.isArray(c.tags) ? c.tags.filter(isStr) : [],
     ...cleanWorkDir(c.workDir)

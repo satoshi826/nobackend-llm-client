@@ -38,7 +38,7 @@ async function until<T>(check: () => T): Promise<NonNullable<T>> {
 const ctx = { signal: new AbortController().signal, toolCallId: 't', transport: {} as never, authFor: () => undefined };
 const model = { capabilities: { tools: true } } as ModelInfo;
 const conv = (id: string, extra: Partial<Conversation> = {}): Conversation =>
-  ({ id, title: id, createdAt: new Date(2026, 10, 27).getTime(), updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [], ...extra }) as Conversation;
+  ({ id, title: id, createdAt: new Date(2026, 10, 27).getTime(), updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], ...extra }) as Conversation;
 /** A conversation working in folder `dir` (made now) */
 const working = async (id: string, dir: string) => conv(id, { workDirId: await makeFolder(dir) });
 

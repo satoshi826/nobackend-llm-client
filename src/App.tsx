@@ -26,7 +26,6 @@ import { t as ts } from './components/settings/messages';
 const closeModal = () => (modal.value = null);
 const ModelPicker = lazyComponent(() => import('./components/ModelPicker').then((m) => m.ModelPicker), { overlay: true, onDismiss: closeModal });
 const SettingsModal = lazyComponent(() => import('./components/SettingsModal').then((m) => m.SettingsModal), { overlay: true, onDismiss: closeModal });
-const SystemPromptModal = lazyComponent(() => import('./components/SystemPromptModal').then((m) => m.SystemPromptModal), { overlay: true, onDismiss: closeModal });
 const Lightbox = lazyComponent(() => import('./components/media/Viewer').then((m) => m.Lightbox), { overlay: true, onDismiss: () => (lightbox.value = null) });
 
 /** The chat, or a screen a feature registered (e.g. a file) */
@@ -89,7 +88,7 @@ function DataWork() {
 
 function Modals() {
   const m = modal.value;
-  return m === 'models' ? <ModelPicker /> : m === 'settings' ? <SettingsModal /> : m === 'system' ? <SystemPromptModal /> : null;
+  return m === 'models' ? <ModelPicker /> : m === 'settings' ? <SettingsModal /> : null;
 }
 
 function Toast() {

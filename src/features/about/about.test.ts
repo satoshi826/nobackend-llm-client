@@ -3,7 +3,7 @@ import './index';
 import { ABOUT_APP, browserName } from './tool';
 import { ABOUT_APP_TEXT } from './text';
 import { contributedTools } from '../../state/tool-registry';
-import { DEFAULT_SETTINGS, settings } from '../../state/settings';
+import { DEFAULT_SETTINGS, settings, textSettings } from '../../state/settings';
 import { LOAD_TOOLS, stepTools } from '../../lib/tools/deferred';
 import { estimateTokens } from '../../lib/chat/context';
 import type { Conversation, MessageRecord } from '../../lib/db/schema';
@@ -11,7 +11,8 @@ import type { ModelInfo } from '../../lib/providers/types';
 
 const model = { providerId: 'venice', id: 'mock-model', capabilities: { tools: true, vision: true } } as ModelInfo;
 const history = [{ role: 'user', parts: [{ type: 'text', text: 'my private question' }] }] as unknown as MessageRecord[];
-const ctx = { conv: { id: 'c-about', systemPrompt: 'my own instructions' } as Conversation, messageId: 'm', model, history };
+textSettings.value.value = { instructions: 'my own instructions' };
+const ctx = { conv: { id: 'c-about' } as Conversation, messageId: 'm', model, history };
 const step = (loaded: string[] = []) => stepTools(contributedTools(ctx), new Set(loaded));
 
 afterEach(() => {

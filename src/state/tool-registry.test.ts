@@ -8,22 +8,23 @@ import type { ModelInfo } from '../lib/providers/types';
 import { estimateTokens } from '../lib/chat/context';
 import { LOAD_TOOLS, stepTools } from '../lib/tools/deferred';
 
-const conv = { systemPrompt: 'Be brief.' } as Conversation;
+const conv = { id: 'c' } as Conversation;
+const instructions = { user: 'Be brief.' };
 const model = (capabilities: ModelInfo['capabilities']) => ({ capabilities }) as ModelInfo;
 
 describe('system prompt', () => {
-  it('tells models that may see outside content to treat it as data, after the user’s own prompt', () => {
-    const withTools = systemPromptFor({ conv, messageId: 'm', model: model({ tools: true }), history: [] });
+  it('tells models that may see outside content to treat it as data, after the user’s own instructions', () => {
+    const withTools = systemPromptFor({ conv, messageId: 'm', model: model({ tools: true }), history: [] }, instructions);
     expect(withTools.startsWith('Be brief.')).toBe(true);
     expect(withTools.endsWith(OUTSIDE_CONTENT_NOTE)).toBe(true);
     const attached = [{ attachments: [{ fileId: 'f' }] }] as unknown as MessageRecord[];
-    expect(systemPromptFor({ conv, messageId: 'm', model: model({}), history: attached })).toContain(OUTSIDE_CONTENT_NOTE);
+    expect(systemPromptFor({ conv, messageId: 'm', model: model({}), history: attached }, instructions)).toContain(OUTSIDE_CONTENT_NOTE);
   });
   it('gives them today’s date on this device in a note, the same in every language, and keeps it out of the system prompt', () => {
     vi.useFakeTimers({ now: new Date(2026, 10, 28, 23, 59) });
     try {
       const ctx = { conv, messageId: 'm', model: model({ webSearch: true }), history: [] };
-      expect(systemPromptFor(ctx)).toBe(`Be brief.\n\n${OUTSIDE_CONTENT_NOTE}`);
+      expect(systemPromptFor(ctx, instructions)).toBe(`Be brief.\n\n${OUTSIDE_CONTENT_NOTE}`);
       expect(contributedNotes(ctx).date).toBe("Today's date: 2026-11-28 (Saturday).");
       expect(contributedNotes({ ...ctx, model: model({}) }).date).toBeUndefined();
     } finally {
@@ -36,7 +37,8 @@ describe('system prompt', () => {
     expect(withNotes({ conv, messageId: 'm', model: model({}), history: [user] })).not.toHaveProperty('notes');
   });
   it('leaves it out of a plain chat with no tools, search or files', () => {
-    expect(systemPromptFor({ conv, messageId: 'm', model: model({}), history: [] })).toBe('Be brief.');
+    expect(systemPromptFor({ conv, messageId: 'm', model: model({}), history: [] }, instructions)).toBe('Be brief.');
+    expect(systemPromptFor({ conv, messageId: 'm', model: model({}), history: [] }, { user: '' })).toBe('');
   });
 });
 

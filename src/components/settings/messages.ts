@@ -10,6 +10,10 @@ export const t = defineMessages(
     'account.noKey': 'キー未設定',
 
     // ChatTab
+    'chat.instructionsTitle': '指示',
+    'chat.instructions': 'いつもの指示',
+    'chat.instructionsHint': 'すべての会話で、最初にモデルに送ります。変えると、どの会話も次の返答から使います。',
+    'chat.instructionsPlaceholder': '例: 簡潔に、結論から答えてください。',
     'chat.display': '生成',
     'chat.langAuto': '自動（ブラウザに合わせる）',
     'bg.title': '背景',
@@ -192,6 +196,10 @@ export const t = defineMessages(
       'account.noKeyNeeded': 'No key needed',
       'account.noKey': 'No key',
 
+      'chat.instructionsTitle': 'Instructions',
+      'chat.instructions': 'Instructions for every chat',
+      'chat.instructionsHint': 'Sent to the model first in every chat. A change applies to every chat from its next reply.',
+      'chat.instructionsPlaceholder': 'Example: Answer briefly, conclusion first.',
       'chat.display': 'Generation',
       'chat.langAuto': 'Auto (match browser)',
       'bg.title': 'Background',
@@ -368,6 +376,10 @@ export const t = defineMessages(
       'account.noKeyNeeded': '无需密钥',
       'account.noKey': '未设置密钥',
 
+      'chat.instructionsTitle': '指令',
+      'chat.instructions': '每个对话的指令',
+      'chat.instructionsHint': '在每个对话中最先发送给模型。修改后，所有对话从下一次回复起使用。',
+      'chat.instructionsPlaceholder': '例如：请简洁回答，先给出结论。',
       'chat.display': '生成',
       'chat.langAuto': '自动（跟随浏览器）',
       'bg.title': '背景',

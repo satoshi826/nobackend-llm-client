@@ -5,7 +5,6 @@ import type { Conversation, MessageRecord } from '../lib/db/schema';
 import * as repo from '../lib/db/repo';
 import { pathToLeaf, resolveLeaf } from '../lib/chat/tree';
 import { titleFrom } from '../lib/chat/title';
-import { textSettings } from './settings';
 import { accountInUse, defaultModel, visibleModels } from './models';
 import { mainView, sidebarOpen, sidebarTab } from './ui';
 import { registerRoute, setHash as setRouteHash } from './router';
@@ -30,8 +29,6 @@ function makeDraft(temporary: boolean): Conversation {
     currentLeafId: null,
     providerId: m.providerId,
     modelId: m.modelId,
-    systemPrompt: textSettings.value.value.defaultSystemPrompt,
-    webSearch: 'off',
     pinned: 0,
     tags: [],
     temporary: temporary || undefined

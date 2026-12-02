@@ -26,7 +26,7 @@ describe('validate (backup files)', () => {
     const [c] = validate(
       file({ conversations: [conv({ title: 'x'.repeat(600), webSearch: 'always', pinned: 'yes', tags: ['a', 3, 'b'], temporary: true, currentLeafId: 5, extra: 'dropped' })] })
     ).conversations;
-    expect(c).toEqual({ id: 'c', title: 'x'.repeat(500), createdAt: 1, updatedAt: 2, currentLeafId: null, providerId: '', modelId: '', systemPrompt: '', webSearch: 'off', pinned: 1, tags: ['a', 'b'] });
+    expect(c).toEqual({ id: 'c', title: 'x'.repeat(500), createdAt: 1, updatedAt: 2, currentLeafId: null, providerId: '', modelId: '', pinned: 1, tags: ['a', 'b'] });
     expect(validate(file({ conversations: [conv({ createdAt: 'x' })] })).conversations).toEqual([]);
   });
 
@@ -151,7 +151,7 @@ describe('validate (backup files)', () => {
 
 describe('exportBackup', () => {
   it('writes JSON without files other than text, and a zip of the JSON and their bytes with them', async () => {
-    await db().conversations.put({ ...conv(), id: 'c1', currentLeafId: null, providerId: 'p', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [] });
+    await db().conversations.put({ ...conv(), id: 'c1', currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [] });
     await storeBytes({ id: 'i1', mime: 'image/webp', origin: { kind: 'made' }, conversationId: 'c1' }, new Blob(['webp'], { type: 'image/webp' }), false);
     const json = await exportBackup(false);
     expect(json.type).toBe('application/json');
@@ -195,7 +195,7 @@ describe('folders in a backup', () => {
     await makeFolder('drafts/');
     await makeFolder('site/css/fonts/');
     await text('f', 'site/index.html');
-    await db().conversations.put({ ...conv(), id: 'c1', currentLeafId: null, providerId: 'p', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [], workDirId: await makeFolder('site/css/') });
+    await db().conversations.put({ ...conv(), id: 'c1', currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], workDirId: await makeFolder('site/css/') });
     const before = JSON.parse(await (await exportBackup()).text());
     expect(before.folders.map((f: { path: string }) => f.path)).toEqual(['drafts/', 'site/', 'site/css/', 'site/css/fonts/']);
     expect(before.conversations[0].workDir).toBe('site/css/');

@@ -4,7 +4,7 @@ import './index';
 import { LIST_MODELS, listModels, MAX_MODELS } from './models';
 import { ABOUT_APP } from './tool';
 import { contributedTools } from '../../state/tool-registry';
-import { DEFAULT_SETTINGS, settings } from '../../state/settings';
+import { DEFAULT_SETTINGS, settings, textSettings } from '../../state/settings';
 import { keyInfos } from '../../state/keys';
 import { models, modelsStates } from '../../state/models';
 import { EMPTY_KEY_STATUS } from '../../lib/keys/accounts';
@@ -27,7 +27,8 @@ const image = (id: string, extra: Partial<ImageModelInfo> = {}): ImageModelInfo 
   ...extra
 });
 const current = chat('mock-model', { capabilities: { tools: true } });
-const ctx = { conv: { id: 'c-models', systemPrompt: 'my own instructions' } as Conversation, messageId: 'm', model: current, history: [] as MessageRecord[] };
+textSettings.value.value = { instructions: 'my own instructions' };
+const ctx = { conv: { id: 'c-models' } as Conversation, messageId: 'm', model: current, history: [] as MessageRecord[] };
 const step = (loaded: string[] = []) => stepTools(contributedTools(ctx), new Set(loaded));
 const on = () => (settings.value = { ...DEFAULT_SETTINGS, appInfoTools: true, enabledProviders: ['venice', 'openrouter'] });
 

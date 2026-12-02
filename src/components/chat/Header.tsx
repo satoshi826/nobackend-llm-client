@@ -1,10 +1,10 @@
-// Chat header: conversation title, temporary chat, cost, context meter, tools and output, instructions
+// Chat header: conversation title, temporary chat, cost, context meter, tools and output
 // (the model is chosen in the input box: see Composer)
 import { currentConv, isDraft, startNewChat } from '../../state/conversations';
 import { compactConversation, compactingConv, compactionPreview, contextUsage, lastCompaction } from '../../state/compaction';
 import { settings } from '../../state/settings';
 import { isStreaming } from '../../state/runs';
-import { contextPanelOpen, modal, openSettings } from '../../state/ui';
+import { contextPanelOpen, openSettings } from '../../state/ui';
 import { conversationCosts, loadConversationCost } from '../../state/costs';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Badge, Button, Chip, Icon, Spinner, cx } from '../ui';
@@ -199,11 +199,6 @@ export function Header() {
         {!draft && <ConversationCost />}
         {!draft && <ContextMeter />}
         <ChatOptionsButton />
-        <Button aria-label={t('header.instructions')} title={t('header.systemPromptTitle')} onClick={() => (modal.value = 'system')} class={cx('text-xs', conv.systemPrompt && 'text-ink-strong')}>
-          <Icon name="sliders" class="size-4" />
-          <span class="hidden sm:inline">{t('header.instructions')}</span>
-          {conv.systemPrompt && <span class="size-1.5 rounded-full bg-accent" aria-hidden="true" />}
-        </Button>
       </div>
     </PageHeader>
   );

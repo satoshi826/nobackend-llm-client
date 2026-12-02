@@ -7,7 +7,7 @@ import { resetCatalog } from '../lib/db/catalog';
 import { db } from '../lib/db/schema';
 import { BackupPasswordNeeded, ENCRYPTED_BACKUP_FORMAT, importFromFile } from './data';
 
-const chat = () => db().conversations.put({ id: 'c1', title: 'secret chat', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'venice', modelId: 'm', systemPrompt: '', webSearch: 'off', pinned: 0, tags: [] });
+const chat = () => db().conversations.put({ id: 'c1', title: 'secret chat', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'venice', modelId: 'm', pinned: 0, tags: [] });
 
 beforeEach(async () => {
   await Promise.all(db().tables.map((t) => t.clear()));

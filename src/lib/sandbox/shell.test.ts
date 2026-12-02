@@ -1,0 +1,106 @@
+import { once } from 'node:events';
+import { Worker } from 'node:worker_threads';
+import { describe, expect, it } from 'vitest';
+import { cleanResult, MAX_READ_FILES, serveReads, Tree, type ShellEntry, type ShellJob, type ShellRun } from './shell';
+
+// The worker's script as the app hands it to the sandbox: bundled into one script (vite.config.ts)
+const source = (await import('../../../sandbox/shell-worker.ts?sandbox-worker')).default;
+
+const enc = new TextEncoder();
+
+/** A tree with /user/w holding these files, and an empty /tmp; ids are 'id:' + path */
+function tree(files: Record<string, string>): { entries: ShellEntry[]; contents: Map<string, Uint8Array> } {
+  const entries: ShellEntry[] = [];
+  const contents = new Map<string, Uint8Array>();
+  const dir = (path: string) => entries.some((e) => e.path === path) || entries.push({ id: `id:${path}`, path, kind: 'dir', size: 0, mtime: 1, mode: 0o755, owner: 'work' });
+  for (const d of ['/', '/user', '/user/w', '/tmp']) dir(d);
+  for (const [p, text] of Object.entries(files)) {
+    const path = `/user/w/${p}`;
+    const parts = path.split('/');
+    for (let i = 4; i < parts.length; i++) dir(parts.slice(0, i).join('/'));
+    const data = enc.encode(text);
+    entries.push({ id: `id:${path}`, path, kind: 'file', size: data.length, mtime: 1, mode: 0o644, owner: 'work' });
+    contents.set(`id:${path}`, data);
+  }
+  return { entries, contents };
+}
+
+/** Run a line as the sandbox does, in a worker of its own started from the bundled script (Node's, here) */
+async function run(line: string, files: Record<string, string>): Promise<ShellRun> {
+  const t = tree(files);
+  const job: ShellJob = { line, cwd: '/user/w', env: { HOME: '/user/w' }, tree: t.entries, scratch: ['/tmp'], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 } };
+  // What a browser worker has: onmessage and postMessage on its global
+  const w = new Worker(`const { parentPort } = require('node:worker_threads'); globalThis.onmessage = null; globalThis.postMessage = (m) => parentPort.postMessage(m); parentPort.on('message', (data) => onmessage({ data }));\n${source}`, { eval: true });
+  try {
+    const shellTree = new Tree(t.entries);
+    const ch = new MessageChannel();
+    const served = serveReads(ch.port1, shellTree, async (e) => t.contents.get(e.id)!);
+    // Node has the browser's MessageChannel, typed apart from its own
+    w.postMessage({ job, port: ch.port2 }, [ch.port2 as never]);
+    const [d] = await once(w, 'message');
+    ch.port1.close();
+    return { ...cleanResult({ ...d, type: 'shellResult' }, shellTree), read: [...served] };
+  } finally {
+    await w.terminate();
+  }
+}
+
+describe('the shell in the sandbox', () => {
+  it('runs in a worker from its bundled script, reads over the port only what its commands read, and says the changes with their paths', async () => {
+    const r = await run('grep -rl apple . | sort; mkdir done && mv a.md done/ && cp b.md done/c.md && rm d/old.md', { 'a.md': 'apple', 'b.md': 'pear', 'd/old.md': 'apple pie' });
+    expect(r.stdout).toBe('./a.md\n./d/old.md\n');
+    expect(r.read.sort()).toEqual(['id:/user/w/a.md', 'id:/user/w/b.md', 'id:/user/w/d/old.md']);
+    expect(r.changes).toEqual([
+      { op: 'mkdir', id: '+1', parent: 'id:/user/w', name: 'done', path: '/user/w/done' },
+      { op: 'move', id: 'id:/user/w/a.md', parent: '+1', name: 'a.md', path: '/user/w/done/a.md', from: '/user/w/a.md' },
+      { op: 'copy', id: '+2', parent: '+1', name: 'c.md', path: '/user/w/done/c.md', of: 'id:/user/w/b.md' },
+      { op: 'remove', id: 'id:/user/w/d/old.md', path: '/user/w/d/old.md' }
+    ]);
+  });
+
+  it(`refuses to give more than ${MAX_READ_FILES} files to one line`, async () => {
+    const files = Object.fromEntries(Array.from({ length: MAX_READ_FILES + 1 }, (_, i) => [`f${i}.txt`, 'x']));
+    const r = await run('cat *.txt > /dev/null; echo $?', files);
+    expect(r.stderr).toMatch(/^cat: f999\.txt: more than 2000 files or 100 MB read by one command line\n$/);
+    expect(r.stdout).toBe('1\n');
+  });
+});
+
+describe('what the sandbox sends back', () => {
+  const t = new Tree(tree({ 'a.md': 'A', 'd/b.md': 'B' }).entries);
+  const result = (changes: unknown[]) => cleanResult({ code: 0, stdout: new Uint8Array(), stderr: new Uint8Array(), cut: false, changes }, t);
+
+  it('works out where a node made in a moved folder ends up', () => {
+    const r = result([
+      { op: 'move', id: 'id:/user/w/d', parent: 'id:/user/w', name: 'e' },
+      { op: 'mkdir', id: '+1', parent: 'id:/user/w/d', name: 'f' },
+      { op: 'create', id: '+2', parent: '+1', name: 'g.md', data: enc.encode('x') }
+    ]);
+    expect(r.changes.map((c) => c.path)).toEqual(['/user/w/e', '/user/w/e/f', '/user/w/e/f/g.md']);
+  });
+
+  it('takes only changes to nodes of the tree or made before, into folders, each once', () => {
+    const bad: unknown[][] = [
+      [{ op: 'move', id: 'id:/elsewhere', parent: 'id:/user/w', name: 'x' }],
+      [{ op: 'move', id: 'id:/', parent: 'id:/user/w', name: 'x' }],
+      [{ op: 'create', id: '+1', parent: 'id:/user/w/a.md', name: 'x', data: new Uint8Array() }],
+      [{ op: 'create', id: 'id:/user/w/a.md', parent: 'id:/user/w', name: 'x', data: new Uint8Array() }],
+      [{ op: 'create', id: '+1', parent: '+2', name: 'x', data: new Uint8Array() }],
+      [{ op: 'write', id: 'id:/user/w/a.md', data: 'text' }],
+      [{ op: 'write', id: 'id:/user/w/d', data: new Uint8Array() }],
+      [{ op: 'copy', id: '+1', parent: 'id:/user/w', name: 'x', of: 'id:/user/w/d' }],
+      [{ op: 'mkdir', id: '+1', parent: 'id:/user/w', name: '../x' }],
+      [{ op: 'remove', id: 'id:/user/w/a.md' }, { op: 'remove', id: 'id:/user/w/a.md' }],
+      [
+        { op: 'mkdir', id: '+1', parent: 'id:/user/w/d', name: 'e' },
+        { op: 'move', id: 'id:/user/w/d', parent: '+1', name: 'd' }
+      ],
+      [{ op: 'chmod', id: 'id:/user/w/a.md' }]
+    ];
+    for (const changes of bad) expect(result(changes), JSON.stringify(changes)).toMatchObject({ changes: [], error: expect.stringMatching(/^The sandbox sent an unexpected result/) });
+  });
+
+  it('gives no change of a run that was stopped', () => {
+    expect(cleanResult({ stopped: 'time', changes: [{ op: 'remove', id: 'id:/user/w/a.md' }] }, t)).toEqual({ code: 1, stdout: '', stderr: '', cut: false, changes: [], stopped: 'time' });
+  });
+});

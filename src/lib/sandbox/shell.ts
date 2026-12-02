@@ -1,0 +1,187 @@
+// The app's side of the sandbox's shell: runs a command line in a sandbox worker on a tree of the files it reaches
+// (sandbox/shell-host.ts), gives it a file's content when a command reads it, and gives back what the line printed and
+// what it changed, checked: every change names a node of the tree or one made before it, and its paths are worked out
+// here from the tree, not taken from the sandbox. Nothing is changed here: the caller checks and makes the changes.
+import { WRITE_MAX, type ReadAnswer, type ShellEntry, type ShellJob, type WireChange } from '../../../sandbox/shell-protocol';
+import { sandboxJob, stoppedOf, type Stopped } from './client';
+
+export type { ShellEntry, ShellJob } from '../../../sandbox/shell-protocol';
+
+/** Files one run may read, and their bytes together: past either, a read fails with E2BIG */
+export const MAX_READ_FILES = 2000;
+export const MAX_READ_BYTES = 100 * 1024 * 1024;
+
+/**
+ * What a run changed, node by node (sandbox/shell-protocol.ts WireChange), with where each ends up (path) and, for a
+ * move, where it was (from). Nodes made in the run have ids '+1', '+2' …, the tree's keep theirs
+ */
+export type ShellChange =
+  | { op: 'mkdir'; id: string; parent: string; name: string; path: string }
+  | { op: 'create'; id: string; parent: string; name: string; path: string; data: Uint8Array }
+  | { op: 'copy'; id: string; parent: string; name: string; path: string; of: string }
+  | { op: 'move'; id: string; parent: string; name: string; path: string; from: string }
+  | { op: 'write'; id: string; path: string; data: Uint8Array }
+  | { op: 'remove'; id: string; path: string };
+
+export interface ShellRun {
+  /** Its exit status (1 when it did not end by itself) */
+  code: number;
+  stdout: string;
+  stderr: string;
+  /** stdout or stderr was longer than the job's limits, and cut */
+  cut: boolean;
+  /** None when it was stopped or failed */
+  changes: ShellChange[];
+  /** The ids of the tree's files whose content it was given */
+  read: string[];
+  /** It was stopped before it ended */
+  stopped?: Stopped;
+  /** The sandbox failed, or sent what it should not have */
+  error?: string;
+}
+
+/** The worker's script, bundled with the shell (vite.config.ts): loaded when the shell first runs */
+let source: Promise<string> | undefined;
+function workerSource(): Promise<string> {
+  source ??= import('../../../sandbox/shell-worker.ts?sandbox-worker').then((m) => m.default);
+  // A failed load is tried again next time
+  source.catch(() => (source = undefined));
+  return source;
+}
+
+/**
+ * Run a command line in the sandbox, on job.tree. read gives the content of one of its files (throwing an error with
+ * an Errno `code` when it cannot: ENOENT, EACCES …), asked as a command first reads the file
+ */
+export async function runShell(job: ShellJob, { read, signal }: { read(entry: ShellEntry): Promise<Uint8Array>; signal?: AbortSignal }): Promise<ShellRun> {
+  const tree = new Tree(job.tree);
+  const ch = new MessageChannel();
+  const served = serveReads(ch.port1, tree, read);
+  try {
+    const r = await sandboxJob({ type: 'shell', source: await workerSource(), job }, { signal, transfer: [ch.port2] }, (d) => cleanResult(d, tree));
+    return { ...r, read: [...served] };
+  } finally {
+    ch.port1.close();
+  }
+}
+
+/** Answer the worker's reads of the tree's files, within MAX_READ_FILES and MAX_READ_BYTES; returns the ids served */
+export function serveReads(port: MessagePort, tree: Tree, read: (entry: ShellEntry) => Promise<Uint8Array>): Set<string> {
+  const served = new Set<string>();
+  let bytes = 0;
+  const tooMuch = `more than ${MAX_READ_FILES} files or ${MAX_READ_BYTES / 1024 / 1024} MB read by one command line`;
+  port.onmessage = async (e) => {
+    const d = e.data as { n?: unknown; id?: unknown };
+    if (typeof d?.n !== 'number' || typeof d.id !== 'string') return;
+    const answer = (a: ReadAnswer) => {
+      port.postMessage(a);
+    };
+    const entry = tree.byId.get(d.id);
+    if (entry?.kind !== 'file') return answer({ n: d.n, code: 'ENOENT' });
+    if (served.size >= MAX_READ_FILES) return answer({ n: d.n, code: 'E2BIG', message: tooMuch });
+    try {
+      const data = await read(entry);
+      if (!(data instanceof Uint8Array)) throw new Error('not bytes');
+      if ((bytes += data.length) > MAX_READ_BYTES) return answer({ n: d.n, code: 'E2BIG', message: tooMuch });
+      served.add(d.id);
+      answer({ n: d.n, data });
+    } catch (err) {
+      const code = (err as { code?: unknown })?.code;
+      answer({ n: d.n, code: typeof code === 'string' && /^E[A-Z0-9]+$/.test(code) ? code : 'ENOENT' });
+    }
+  };
+  return served;
+}
+
+/** The tree given to a run: its entries by id, and where each was (its folder's id and its name) */
+export class Tree {
+  readonly byId: Map<string, ShellEntry>;
+  readonly place = new Map<string, { parent: string | null; name: string }>();
+  /** The id of '/' */
+  readonly root: string | undefined;
+  constructor(entries: readonly ShellEntry[]) {
+    this.byId = new Map(entries.map((e) => [e.id, e]));
+    const idAt = new Map(entries.map((e) => [e.path, e.id]));
+    this.root = idAt.get('/');
+    for (const e of entries) {
+      const i = e.path.lastIndexOf('/');
+      this.place.set(e.id, e.path === '/' ? { parent: null, name: '' } : { parent: idAt.get(e.path.slice(0, i) || '/') ?? null, name: e.path.slice(i + 1) });
+    }
+  }
+}
+
+const unexpected = (what: string): Omit<ShellRun, 'read'> => ({ code: 1, stdout: '', stderr: '', cut: false, changes: [], error: `The sandbox sent an unexpected result (${what}).` });
+
+/** A run's answer as the sandbox sent it, in its own shape only */
+export function cleanResult(d: Record<string, unknown>, tree: Tree): Omit<ShellRun, 'read'> {
+  const stopped = stoppedOf(d);
+  if (stopped) return { code: 1, stdout: '', stderr: '', cut: false, changes: [], stopped };
+  if (typeof d.error === 'string') return { code: 1, stdout: '', stderr: '', cut: false, changes: [], error: d.error };
+  if (!Number.isInteger(d.code) || !(d.stdout instanceof Uint8Array) || !(d.stderr instanceof Uint8Array) || typeof d.cut !== 'boolean') return unexpected('its output');
+  const changes = cleanChanges(d.changes, tree);
+  if (typeof changes === 'string') return unexpected(changes);
+  const dec = new TextDecoder();
+  return { code: d.code as number, stdout: dec.decode(d.stdout), stderr: dec.decode(d.stderr), cut: d.cut, changes };
+}
+
+/**
+ * Changes as the sandbox sent them, with their paths worked out from the tree: each names a node of the tree or one an
+ * earlier change made, a folder as a parent, and each node at most once per kind of change; else what is wrong
+ */
+function cleanChanges(raw: unknown, tree: Tree): ShellChange[] | string {
+  if (!Array.isArray(raw)) return 'no changes';
+  /** Where nodes are after the run, where that differs from the tree */
+  const now = new Map<string, { parent: string; name: string }>();
+  const made = new Map<string, 'file' | 'dir'>();
+  const seen = new Set<string>();
+  let bytes = 0;
+  const isDir = (id: unknown) => typeof id === 'string' && (made.get(id) ?? tree.byId.get(id)?.kind) === 'dir';
+  const isName = (name: unknown) => typeof name === 'string' && name !== '' && name !== '.' && name !== '..' && !name.includes('/');
+  const ofTree = (id: unknown, kind?: 'file') => typeof id === 'string' && tree.place.get(id)?.parent != null && (!kind || tree.byId.get(id)!.kind === kind);
+  const valid: WireChange[] = [];
+  for (const c of raw as Partial<Record<string, unknown>>[]) {
+    const key = `${String(c?.op)} ${String(c?.id)}`;
+    if (seen.has(key)) return `${key} twice`;
+    seen.add(key);
+    if (c?.op === 'mkdir' || c?.op === 'create' || c?.op === 'copy') {
+      if (typeof c.id !== 'string' || !/^\+\d+$/.test(c.id) || made.has(c.id) || !isDir(c.parent) || !isName(c.name)) return key;
+      if (c.op === 'create' && !(c.data instanceof Uint8Array)) return key;
+      if (c.op === 'copy' && !ofTree(c.of, 'file')) return key;
+      made.set(c.id, c.op === 'mkdir' ? 'dir' : 'file');
+      now.set(c.id, { parent: c.parent as string, name: c.name as string });
+    } else if (c?.op === 'move') {
+      if (!ofTree(c.id) || !isDir(c.parent) || !isName(c.name)) return key;
+      now.set(c.id as string, { parent: c.parent as string, name: c.name as string });
+    } else if (c?.op === 'write') {
+      if (!ofTree(c.id, 'file') || !(c.data instanceof Uint8Array)) return key;
+    } else if (c?.op === 'remove') {
+      if (!ofTree(c.id)) return key;
+    } else return key;
+    if (c.data instanceof Uint8Array && (bytes += c.data.length) > WRITE_MAX) return `more than ${WRITE_MAX} bytes written`;
+    valid.push(c as WireChange);
+  }
+  const paths = new Map<string, string>(tree.root === undefined ? [] : [[tree.root, '/']]);
+  /** Where a node is after the run (null: in a loop of folders, which no tree has) */
+  const pathOf = (id: string, depth = 0): string | null => {
+    const known = paths.get(id);
+    if (known !== undefined) return known;
+    const at = now.get(id) ?? tree.place.get(id);
+    if (!at || at.parent === null || depth > tree.byId.size + made.size) return null;
+    const dir = pathOf(at.parent, depth + 1);
+    if (dir === null) return null;
+    const p = dir === '/' ? `/${at.name}` : `${dir}/${at.name}`;
+    paths.set(id, p);
+    return p;
+  };
+  const out: ShellChange[] = [];
+  for (const c of valid) {
+    if (c.op === 'remove') {
+      out.push({ ...c, path: tree.byId.get(c.id)!.path });
+      continue;
+    }
+    const path = pathOf(c.id);
+    if (path === null) return `${c.op} ${c.id} in a loop of folders`;
+    out.push(c.op === 'move' ? { ...c, path, from: tree.byId.get(c.id)!.path } : { ...c, path });
+  }
+  return out;
+}

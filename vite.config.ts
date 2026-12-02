@@ -1,4 +1,4 @@
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { build, defineConfig, loadEnv, type Plugin } from 'vite';
 import preact from '@preact/preset-vite';
 import tailwindcss from '@tailwindcss/vite';
 import { resolve } from 'node:path';
@@ -65,6 +65,31 @@ function sandboxPagePlugin(base: string): Plugin {
     },
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'sandbox/index.html', source: page() });
+    }
+  };
+}
+
+/**
+ * A sandbox worker's script imported with ?sandbox-worker: as its text, with all it imports bundled into one classic
+ * script (the sandbox page has no origin to load modules from, so the app hands it the text to start the worker from).
+ * Minified in a build; the app loads it in a chunk of its own when it first needs it
+ */
+function sandboxWorkerPlugin(minify: boolean): Plugin {
+  const QUERY = '?sandbox-worker';
+  return {
+    name: 'sandbox-worker',
+    async load(id) {
+      if (!id.endsWith(QUERY)) return;
+      const entry = id.slice(0, -QUERY.length);
+      const out = await build({
+        configFile: false,
+        logLevel: 'warn',
+        build: { write: false, minify, target: 'es2022', copyPublicDir: false, modulePreload: false, rollupOptions: { input: entry, output: { format: 'iife' } } }
+      });
+      const chunks = (Array.isArray(out) ? out : [out]).flatMap((o) => ('output' in o ? o.output : [])).filter((c) => c.type === 'chunk');
+      if (chunks.length !== 1) throw new Error(`${entry}: bundled into ${chunks.length} scripts, not one`);
+      for (const m of chunks[0].moduleIds) this.addWatchFile(m);
+      return `export default ${JSON.stringify(chunks[0].code)};`;
     }
   };
 }
@@ -186,7 +211,7 @@ export default defineConfig(({ mode, command }) => {
     base,
     define: { __APP_BUILD__: JSON.stringify(info) },
     resolve: { alias: platformModules(env) },
-    plugins: [preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), pdfCmapsPlugin(base), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
+    plugins: [preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), sandboxWorkerPlugin(command === 'build'), pdfCmapsPlugin(base), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
     build: {
       target: 'es2022',
       emptyOutDir: true,

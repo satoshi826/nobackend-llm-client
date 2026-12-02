@@ -2,7 +2,8 @@
 //   lib → state → components → features, one way only; features use each other only through index.ts; the
 //   filesystem (src/lib/vfs) knows nothing of models, the app's state or its words;
 //   only src/main.tsx loads features; the key vault and the fetch page do not depend on the app, and run only the
-//   code from outside their folder that is listed in PAGE_CODE; the shell (src/lib/shell) imports nothing outside itself.
+//   code from outside their folder that is listed in PAGE_CODE; the shell (src/lib/shell) imports nothing outside itself;
+//   the sandbox's scripts (sandbox/) run nothing of the app's but the shell and the names rule of the filesystem.
 // Tests are exempt (they may wire features together). Exit code 1 when a rule is broken.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -57,13 +58,17 @@ const RULES = [
   { name: 'fetch-is-separate', from: /^fetch\//, to: /^src\/(state|components|features)\//, why: 'the fetch page must not depend on the app' }
 ];
 
-const files = [...walk(join(ROOT, 'src')), ...walk(join(ROOT, 'vault')), ...walk(join(ROOT, 'fetch'))].filter((f) => !isTest(f));
+const files = [...walk(join(ROOT, 'src')), ...walk(join(ROOT, 'vault')), ...walk(join(ROOT, 'fetch')), ...walk(join(ROOT, 'sandbox'))].filter((f) => !isTest(f));
+/** What the sandbox's scripts may run from outside their folder: they run on untrusted input next to code a model wrote */
+const SANDBOX_CODE = /^(src\/lib\/shell\/|src\/lib\/vfs\/names\.ts$)/;
 const problems = [];
 let edges = 0;
 for (const file of files) {
   const from = rel(file);
-  for (const { spec } of importsOf(file)) {
+  for (const { spec, typeOnly } of importsOf(file)) {
     const target = resolveImport(file, spec);
+    if (from.startsWith('sandbox/') && !typeOnly && !(target && (rel(target).startsWith('sandbox/') || SANDBOX_CODE.test(rel(target)))))
+      problems.push(`sandbox-runs-little: ${from} → ${target ? rel(target) : spec} (the sandbox runs only its own code, the shell and src/lib/vfs/names.ts)`);
     // The shell knows files only through its ShellFs and nothing of models or the app: no package, no other module
     if (from.startsWith('src/lib/shell/') && !(target && rel(target).startsWith('src/lib/shell/')))
       problems.push(`shell-is-alone: ${from} → ${target ? rel(target) : spec} (src/lib/shell imports nothing outside itself)`);

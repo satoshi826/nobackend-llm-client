@@ -466,7 +466,7 @@ function hiddenFrame(): Hidden {
   const port = connect(f).then((port) => {
     port.onmessage = (e) => {
       const d = e.data as Record<string, unknown> | null;
-      if ((d?.type !== 'result' && d?.type !== 'scriptResult') || typeof d.id !== 'string') return;
+      if ((d?.type !== 'result' && d?.type !== 'scriptResult' && d?.type !== 'shellResult') || typeof d.id !== 'string') return;
       pending.get(d.id)?.(d);
       pending.delete(d.id);
     };
@@ -485,14 +485,18 @@ const STOP_MS = 1000;
 export type Stopped = 'time' | 'user';
 /** A stop as the model reads it */
 export const stoppedText = (why: Stopped) => (why === 'time' ? `Stopped after ${RUN_TIMEOUT_MS / 1000} s.` : 'Stopped by the user.');
-const stoppedOf = (d: Record<string, unknown>): Stopped | undefined => (d.stopped === 'time' || d.stopped === 'user' ? d.stopped : undefined);
+export const stoppedOf = (d: Record<string, unknown>): Stopped | undefined => (d.stopped === 'time' || d.stopped === 'user' ? d.stopped : undefined);
 
 /**
- * Send a job to the sandbox and wait for its answer, taken by `answer` in its own shape. A worker's job stopped by its
- * time limit or the signal is answered by the sandbox with what it printed so far ({ stopped }); code on the page (dom)
- * is stopped by dropping its frame, and what it printed is lost
+ * Send a job to the sandbox (with transfer: ports or buffers it takes over) and wait for its answer, taken by `answer`
+ * in its own shape. A worker's job stopped by its time limit or the signal is answered by the sandbox with what it
+ * printed so far ({ stopped }); code on the page (dom) is stopped by dropping its frame, and what it printed is lost
  */
-async function sandboxJob<T>(message: Record<string, unknown>, { dom = false, signal }: { dom?: boolean; signal?: AbortSignal }, answer: (d: Record<string, unknown>) => T): Promise<T> {
+export async function sandboxJob<T>(
+  message: Record<string, unknown>,
+  { dom = false, signal, transfer = [] }: { dom?: boolean; signal?: AbortSignal; transfer?: Transferable[] },
+  answer: (d: Record<string, unknown>) => T
+): Promise<T> {
   const own = dom ? hiddenFrame() : null;
   const h = own ?? (shared ??= hiddenFrame());
   const port = await h.port;
@@ -520,7 +524,7 @@ async function sandboxJob<T>(message: Record<string, unknown>, { dom = false, si
     if (signal?.aborted) return end({ stopped: 'user' });
     signal?.addEventListener('abort', onAbort, { once: true });
     pending.set(id, end);
-    port.postMessage({ ...message, id, timeoutMs: RUN_TIMEOUT_MS });
+    port.postMessage({ ...message, id, timeoutMs: RUN_TIMEOUT_MS }, transfer);
   });
 }
 

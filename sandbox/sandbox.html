@@ -48,9 +48,16 @@
                                            does not answer in time), and answer { type: 'scriptResult', id, code,
                                            stdout, stderr, stdoutChars, stderrChars, written } or { type:
                                            'scriptResult', id, stdout, stderr, error }
-    { type: 'stop', id }                   stop the run or script with that id at once
+    { type: 'shell', id, source, job, timeoutMs } and a port
+                                           run a command line of the shell: source is the script of its worker
+                                           (sandbox/shell-worker.ts, bundled), job and port as it takes them
+                                           (sandbox/shell-protocol.ts); in a worker of its own, stopped after
+                                           timeoutMs, and answer { type: 'shellResult', id, code, stdout, stderr, cut,
+                                           changes } or { type: 'shellResult', id, error }
+    { type: 'stop', id }                   stop the run, script or shell with that id at once
                                            A worker's run stopped (after timeoutMs, or by stop) is answered with what it
-                                           printed until then (logs, or stdout and stderr) and stopped: 'time' or 'user'
+                                           printed until then (logs, or stdout and stderr; a shell's, nothing) and
+                                           stopped: 'time' or 'user'
     { type: 'ping', n }                    answered with { type: 'pong', n } while this page is not stuck
   A page without an origin has no localStorage or sessionStorage of its own: sandbox/storage.js stands in for both
   (in memory; a shown page's localStorage is kept by the app when the render gives storage).
@@ -237,8 +244,9 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
         /** Workers running, by the id of their job: stopped by { type: 'stop', id } */
         const running = new Map();
         // A job in a worker of its own, answered as `type`, stopped after timeoutMs. What it prints as it runs goes to
-        // sofar, which gives it back in the answer's shape when the job does not end by itself
-        function inWorker(source, d, message, type, sofar) {
+        // sofar, which gives it back in the answer's shape when the job does not end by itself. transfer: the ports
+        // the message hands the worker
+        function inWorker(source, d, message, type, sofar, transfer = []) {
           const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
           const worker = new Worker(url);
           let done = false;
@@ -259,7 +267,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             ev.preventDefault();
             finish({ ...sofar.get(), error: String(ev.message || 'Error') });
           };
-          worker.postMessage(message);
+          worker.postMessage(message, transfer);
         }
         // What a run has printed so far: its console lines (the last 1000, as runCode keeps them)
         function logsSoFar() {
@@ -283,6 +291,8 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
           };
         }
         const run = (d) => inWorker(WORKER, d, { code: d.code, files: d.files }, 'result', logsSoFar());
+        // A shell tells nothing until it ends
+        const nothingSoFar = { add() {}, get: () => ({}) };
 
         // With dom: on this page, so the code has DOMParser (e.g. to try a scraper on a saved HTML file)
         async function runHere(d) {
@@ -520,6 +530,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
 
         function onPortMessage(e) {
           const d = e.data || {};
+          const given = e.ports[0];
           if (d.type === 'ping') port.postMessage({ type: 'pong', n: d.n });
           else if (d.type === 'callResult') onCallResult(d);
           else if (d.type === 'run' && typeof d.code === 'string') {
@@ -530,6 +541,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             if (d.dom) void scriptHere(d);
             else inWorker(NODE_WORKER, d, d.job, 'scriptResult', outputSoFar());
           }
+          else if (d.type === 'shell' && typeof d.source === 'string' && given) inWorker(d.source, d, { job: d.job, port: given }, 'shellResult', nothingSoFar, [given]);
           else if (d.type === 'stop') running.get(d.id)?.();
           else if (d.type === 'eval' && typeof d.code === 'string') void evalHere(d);
           else if (d.type === 'shot' && typeof d.code === 'string') void shotHere(d);

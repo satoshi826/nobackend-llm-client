@@ -5,6 +5,7 @@ import * as fdb from '../../../lib/db/files';
 import { newId } from '../../../lib/db/repo';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { isInside, pathKey } from '../../../lib/paths';
+import { AGENTS_MD, workRelation } from '../../../lib/model-path';
 import { getPreset } from '../../../lib/providers/registry';
 import { completeText } from '../../../lib/chat/extract';
 import { PAGE_WEB } from '../../../lib/fetcher/config';
@@ -58,6 +59,8 @@ export function pageApi(page: FileEntry, site: string, write: (path: string, tex
       },
       write: async (raw, text) => {
         const path = sitePath(site, raw);
+        // Every chat in its folder is sent with it, and a page is code a model may have written
+        if (workRelation(path) === 'agentsMd') throw new Error(`A page cannot write ${AGENTS_MD}: only the user changes it.`);
         if (text.length > fdb.MAX_FILE_CHARS) throw new Error(`Too long for a file (${fdb.MAX_FILE_CHARS} characters at most).`);
         if (!(await write(path, text))) throw new Error(`A file that is not text, or a folder, is already at ${raw}.`);
       }

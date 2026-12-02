@@ -505,6 +505,8 @@ describe('pages\' own files (experimental page api)', () => {
     expect(siteSignature(page)).not.toBe(before);
 
     for (const bad of ['../other/secret.txt', 'a/../../other/secret.txt', 'a//b', '', 'localStorage.json']) await expect(api.write(bad, 'x')).rejects.toThrow();
+    // An AGENTS.md, which every chat in its folder is sent with, changes only by the user's hand
+    for (const agents of ['AGENTS.md', 'docs/agents.md', 'AGENTS']) await expect(api.write(agents, 'x')).rejects.toThrow(/AGENTS\.md/);
     await expect(api.read('../other/secret.txt')).rejects.toThrow();
     expect(await api.read('nothing.txt')).toBeNull();
   });

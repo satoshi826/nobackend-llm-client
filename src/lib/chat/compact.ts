@@ -110,6 +110,15 @@ export async function summarize(plan: CompactionPlan, o: SummarizeOptions): Prom
   return out;
 }
 
+/**
+ * Whether to compact before sending `tokens` of input (old results already left out: estimateRequest): once it reaches
+ * the share of the context length set, or the input budget, past which the oldest messages would be dropped with no
+ * summary of them, whichever comes first. Never without a known context length
+ */
+export function compactionDue(tokens: number, contextLength: number | null, budget: number | null, threshold: number): boolean {
+  return !!contextLength && tokens >= Math.min(contextLength * threshold, budget ?? Infinity);
+}
+
 /** Estimated input tokens if the current path were sent (taking compaction into account), by where they come from */
 export interface RequestEstimate {
   /** The conversation's own instructions (system prompt) */

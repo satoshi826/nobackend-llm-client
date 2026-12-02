@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTranscript, estimateRequest, planCompaction, summarize, summaryInstruction, type CompactionPlan } from './compact';
+import { buildTranscript, compactionDue, estimateRequest, planCompaction, summarize, summaryInstruction, type CompactionPlan } from './compact';
 import { estimateTokens } from './context';
 import { buildRequestMessages, notesBlock } from './request';
 import { registerRepeatable } from './prune';
@@ -157,5 +157,17 @@ describe('summarize', () => {
   it('fails on an empty summary and on a provider error', async () => {
     await expect(summarize(plan, opts(streamTransport([sse({ choices: [{ delta: { content: '   ' }, finish_reason: 'stop' }] })])))).rejects.toThrow();
     await expect(summarize(plan, opts(streamTransport([sse({ error: { message: 'overloaded' } })])))).rejects.toThrow(tp('error.overloaded'));
+  });
+});
+
+describe('compactionDue', () => {
+  it('is due at the share of the context length set, or at the input budget when that comes first, and never without a context length', () => {
+    // 1M context, budget well above 70%: the share decides
+    expect(compactionDue(699_999, 1_000_000, 842_000, 0.7)).toBe(false);
+    expect(compactionDue(700_000, 1_000_000, 842_000, 0.7)).toBe(true);
+    // 200k context with a 64k answer reserved: the budget (126k) comes before 70% (140k), so nothing is dropped unsummarized
+    expect(compactionDue(126_000, 200_000, 126_000, 0.7)).toBe(true);
+    expect(compactionDue(125_999, 200_000, 126_000, 0.7)).toBe(false);
+    expect(compactionDue(10_000_000, null, null, 0.7)).toBe(false);
   });
 });

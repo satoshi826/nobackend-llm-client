@@ -8,6 +8,7 @@ import { getPreset } from '../lib/providers/registry';
 import { runAssistant } from '../lib/chat/runner';
 import { childrenOf, deepestLatestLeaf, pathToLeaf } from '../lib/chat/tree';
 import { estimateTokens } from '../lib/chat/context';
+import { compactionDue } from '../lib/chat/compact';
 import { vaultTransport as transport } from '../lib/vault/client';
 import { settings, saveSettings } from './settings';
 import { authFor } from './keys';
@@ -53,10 +54,10 @@ export async function sendMessage(text: string, extras: SendExtras = {}): Promis
     showToast(t('gen.chooseModel'), 'error');
     return false;
   }
-  // Auto-compaction: if the input about to be sent is likely to exceed the context-length threshold, summarize the older part first
+  // Auto-compaction: the older part is summarized first when the input about to be sent is due for it
   if (currentId.value && settings.value.autoCompact) {
     const u = contextUsage.value;
-    if (u.limit && (u.total + estimateTokens(text)) / u.limit >= settings.value.compactThreshold) await compactConversation(true);
+    if (compactionDue(u.total + estimateTokens(text), u.limit, u.budget, settings.value.compactThreshold)) await compactConversation(true);
   }
   let conv: Conversation;
   let user: MessageRecord;

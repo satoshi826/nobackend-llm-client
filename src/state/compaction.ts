@@ -19,12 +19,14 @@ import { t } from './messages';
 
 export const compactingConv = signal<string | null>(null);
 
-export const contextUsage = computed<RequestEstimate & { limit: number | null; ratio: number | null }>(() => {
+/** The estimate of what the current path sends, the model's context length, the share of it used, and the input budget */
+export const contextUsage = computed<RequestEstimate & { limit: number | null; ratio: number | null; budget: number | null }>(() => {
   const conv = currentConv.value;
   const model = modelOf(conv.providerId, conv.modelId);
-  const e = estimateRequest(currentPath.value, conv.systemPrompt.trim(), inputBudget(model?.contextLength, model?.maxOutputTokens));
+  const budget = inputBudget(model?.contextLength, model?.maxOutputTokens);
+  const e = estimateRequest(currentPath.value, conv.systemPrompt.trim(), budget);
   const limit = model?.contextLength ?? null;
-  return { ...e, limit, ratio: limit ? e.total / limit : null };
+  return { ...e, limit, ratio: limit ? e.total / limit : null, budget };
 });
 
 /** The model that writes summaries: the one set in settings if it can be used, else the conversation's own */

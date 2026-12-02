@@ -38,7 +38,7 @@ export interface Settings {
   enabledProviders: string[];
   /** Send previous reasoning (reasoning_content) back to the model */
   resendReasoning: boolean;
-  /** Compact automatically when the input exceeds compactThreshold of the context length */
+  /** Compact automatically when the input exceeds compactThreshold of the context length (compact.ts compactionDue) */
   autoCompact: boolean;
   compactThreshold: number;
   /** Model used for compaction (summarization). 'providerId|modelId'; empty means the conversation's model */
@@ -90,7 +90,7 @@ export const DEFAULT_SETTINGS: Settings = {
   installOffered: false,
   enabledProviders: [],
   resendReasoning: true,
-  autoCompact: false,
+  autoCompact: true,
   compactThreshold: 0.7,
   compactModel: '',
   passphrasePrompted: false,

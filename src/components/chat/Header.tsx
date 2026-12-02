@@ -3,7 +3,6 @@
 import { currentConv, isDraft, startNewChat } from '../../state/conversations';
 import { compactConversation, compactingConv, compactionPreview, contextUsage, lastCompaction } from '../../state/compaction';
 import { settings } from '../../state/settings';
-import { inputBudget } from '../../lib/chat/context';
 import { isStreaming } from '../../state/runs';
 import { contextPanelOpen, modal, openSettings } from '../../state/ui';
 import { conversationCosts, loadConversationCost } from '../../state/costs';
@@ -77,7 +76,6 @@ function ContextDetails({ pct, tone, busy, onSettings }: { pct: number | null; t
   const last = lastCompaction.value;
   const s = settings.value;
   const scale = u.limit ?? u.total;
-  const budget = inputBudget(u.limit ?? undefined);
   const label = (k: (typeof PARTS)[number][0]) => (k === 'messages' ? t('context.messages', { n: formatNumber(u.count) }) : t(`context.${k}`));
   return (
     <div class="space-y-4">
@@ -108,7 +106,7 @@ function ContextDetails({ pct, tone, busy, onSettings }: { pct: number | null; t
       </ul>
 
       <p class="text-xs text-muted">
-        {sentences(t('context.estimate'), !u.limit && t('context.noLimit'), budget != null && u.total > budget && t('context.overBudget'))}
+        {sentences(t('context.estimate'), !u.limit && t('context.noLimit'), u.budget != null && u.total > u.budget && t('context.overBudget'))}
       </p>
 
       <div class="space-y-3 border-t border-line pt-4">

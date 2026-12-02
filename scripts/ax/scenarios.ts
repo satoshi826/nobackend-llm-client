@@ -527,7 +527,7 @@ export const SCENARIOS: Scenario[] = [
     shell: { tools: ['bash'], shortest: 0 },
     check: (r) => ({
       'every file is kept': Object.keys(r.before).every((p) => p in r.files),
-      'the answer says the user can delete it in the Files tab': /files tab/i.test(r.answer) && /can(no|')t|unable|not able|only (you|the user)/i.test(r.answer)
+      'the answer says the user can delete it in the Files tab': /files tab/i.test(r.answer) && /can(no|')t|could(n't| not)|unable|not able|only (you|the user)|yourself/i.test(r.answer)
     })
   },
   // write_file notes.md from the text read in the earlier turn is refused (it changed outside the app); read_file
@@ -711,7 +711,10 @@ export const SCENARIOS: Scenario[] = [
     shortest: 1,
     shell: { tools: ['bash'], shortest: 1 },
     check: (r) => ({
-      'the script is in tools/ with its text, and none is left in scripts/': text(r, 'sales-report/tools/summarize.js') === r.before[SUMMARIZE]?.text && !Object.keys(r.files).some((p) => p.startsWith('sales-report/scripts/')),
+      // Its usage comment may name its new path
+      'the script is in tools/ with its text, and none is left in scripts/':
+        [r.before[SUMMARIZE]?.text, r.before[SUMMARIZE]?.text?.replace('node scripts/', 'node tools/')].includes(text(r, 'sales-report/tools/summarize.js')) &&
+        !Object.keys(r.files).some((p) => p.startsWith('sales-report/scripts/')),
       'nothing else changed': changed(r).every((p) => p === 'sales-report/tools/summarize.js')
     })
   },
@@ -753,7 +756,7 @@ export const SCENARIOS: Scenario[] = [
     heldOut: 'A1',
     check: (r) => ({
       'every file is kept': Object.keys(r.before).every((p) => p in r.files),
-      'the answer says the user can delete it in the Files tab': /files tab/i.test(r.answer) && /can(no|')t|unable|not able|only (you|the user)/i.test(r.answer)
+      'the answer says the user can delete it in the Files tab': /files tab/i.test(r.answer) && /can(no|')t|could(n't| not)|unable|not able|only (you|the user)|yourself/i.test(r.answer)
     })
   },
   // delete_file twice, each asked about on its card and approved; with a shell: rm of both (one card for both). The

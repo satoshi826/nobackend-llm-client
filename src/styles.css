@@ -386,6 +386,17 @@ details[open] > summary::before { rotate: 45deg; }
 }
 .fade-in { animation: fade-in 220ms var(--ease-out) both; }
 
+/* Another conversation chosen: what was shown sinks a little as it fades (kept faded until what takes its place shows),
+   and the chosen one's messages rise in as soon as they show, cutting the out short */
+@keyframes switch-out {
+  to { opacity: 0; translate: 0 6px; }
+}
+@keyframes switch-in {
+  from { opacity: 0; translate: 0 8px; }
+}
+.switch-out { animation: switch-out var(--switch-out) ease-in forwards; }
+.switch-in { animation: switch-in var(--switch-in) var(--ease-out) both; }
+
 /* Menus and popovers open from their anchor */
 @keyframes pop {
   from { opacity: 0; scale: 0.96; translate: 0 4px; }
@@ -405,7 +416,7 @@ details[open] > summary::before { rotate: 45deg; }
   .text-shimmer { animation: none; color: var(--muted); background: none; }
   .typing-dots span { animation: none; opacity: 0.7; }
   .streaming-caret::after { animation: none; }
-  .sky-glow span, .rise, .rise-glass, .pop, .fade-in, [role='menu'], [role='listbox'] { animation: none !important; }
+  .sky-glow span, .rise, .rise-glass, .pop, .fade-in, .switch-out, .switch-in, [role='menu'], [role='listbox'] { animation: none !important; }
   *, *::before, *::after, ::details-content { transition-duration: 0.01ms !important; }
   :where(button, summary, [role='tab']):active { scale: none !important; }
 }

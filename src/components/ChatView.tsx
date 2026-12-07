@@ -11,7 +11,8 @@ import { InstallNote } from './chat/InstallNote';
 import { LossNote } from './chat/LossNote';
 import { MessageList, MessageSkeleton } from './chat/MessageList';
 import { EmptyState, KeySetup, PassphrasePrompt, ProviderChooser } from './chat/Onboarding';
-import { PLACEHOLDER_MS, useHeld } from './ui';
+import { useSwitchMotion } from './chat/switch-motion';
+import { cx, PLACEHOLDER_MS, useHeld } from './ui';
 
 export function ChatView() {
   const shown = shownId.value;
@@ -20,6 +21,9 @@ export function ChatView() {
   const stale = currentId.value !== shown;
   // Read for longer than this, a placeholder takes its place
   const waited = useHeld(stale, PLACEHOLDER_MS);
+  // Another chosen, what is shown fades out, and what takes its place fades in (docs/design-system.md §3.5 switch)
+  const motion = useSwitchMotion(stale, shown);
+  const moving = motion === 'out' ? 'switch-out' : motion === 'in' ? 'switch-in' : undefined;
   const main = useRef<HTMLElement>(null);
   const top = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -58,12 +62,15 @@ export function ChatView() {
       </div>
       {body === 'chat' && waited ? (
         <MessageSkeleton />
+      ) : body === 'chat' && motion === 'hidden' ? (
+        // Opened while another conversation's messages are still held (from the Files tab): those are not shown
+        <div class="flex-1" />
       ) : list ? (
         // The list scrolls under the header and the input box (its content is padded by their heights)
         // One list per conversation: opening a conversation starts at its bottom (no scroll state carried over)
-        <MessageList key={shown} inert={stale} />
+        <MessageList key={shown} inert={stale} class={moving} />
       ) : (
-        <div class="flex min-h-0 flex-1 flex-col" inert={body === 'chat' && stale} style={{ paddingTop: 'var(--chat-top)', paddingBottom: 'var(--chat-bottom)' }}>
+        <div class={cx('flex min-h-0 flex-1 flex-col', body === 'chat' && moving)} inert={body === 'chat' && stale} style={{ paddingTop: 'var(--chat-top)', paddingBottom: 'var(--chat-bottom)' }}>
           {/* The data was emptied: told above whichever setup screen follows (state/mirror.ts) */}
           <LossNote />
           {body === 'choose' ? <ProviderChooser /> : body === 'key' ? <KeySetup providerId={chatProviderId.value} /> : body === 'passphrase' ? <PassphrasePrompt /> : <EmptyState />}

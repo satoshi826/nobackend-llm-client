@@ -6,14 +6,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { shownPath } from '../../state/conversations';
 import { suggestingFor } from '../../state/suggestions';
 import { MessageItem } from '../MessageItem';
-import { Bone, BoneLines, Placeholder, ScrollArea } from '../ui';
+import { Bone, BoneLines, Placeholder, ScrollArea, cx } from '../ui';
 import { t } from './messages';
 
 /** Messages rendered at first, and added each time the top comes near: a few screens of usual answers (a page that does not fill the screen loads the next at once) */
 const PAGE = 8;
 
-/** inert: what it shows is no longer the open conversation's (the one chosen is being read) */
-export function MessageList({ inert }: { inert?: boolean }) {
+/** inert: what it shows is no longer the open conversation's (the one chosen is being read). class: how it moves */
+export function MessageList({ inert, class: cls }: { inert?: boolean; class?: string }) {
   const path = shownPath.value;
   const scroller = useRef<HTMLDivElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -95,7 +95,7 @@ export function MessageList({ inert }: { inert?: boolean }) {
     <div
       ref={scroller}
       inert={inert}
-      class="chat-scroll scroll-thin flex-1 overflow-y-auto [overflow-anchor:none]"
+      class={cx('chat-scroll scroll-thin flex-1 overflow-y-auto [overflow-anchor:none]', cls)}
       onScroll={(e) => {
         const el = e.currentTarget as HTMLDivElement;
         // Following the end stops only when the list moved up, away from it: content that grew a lot at once (an

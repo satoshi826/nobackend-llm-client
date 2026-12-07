@@ -5,11 +5,12 @@ import { withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
 import { baseName, checkNames, cleanFileName, cleanFolderName, extOf, fitPath, folderOf, freeFolder, freePath, isInside, textMimeFromName, pathFree, pathKey } from '../../../lib/paths';
 import { downloadStored, emptySlots, removeFiles } from '../../../state/media';
 import { showChat, startNewChat, updateConversation } from '../../../state/conversations';
-import { mainView, showToast } from '../../../state/ui';
+import { showToast } from '../../../state/ui';
+import { dropFromPreview } from '../../../state/preview';
 import { t } from '../messages';
 import { pendingAttachments } from './imports';
 import { fileList } from './lists';
-import { closeFileView, filerFolder, openFolder } from './navigation';
+import { filerFolder, openFolder } from './navigation';
 import { TranslatedError } from '../../../lib/i18n';
 
 /**
@@ -177,13 +178,13 @@ export async function deleteFiles(ids: string[]) {
 /** After files were deleted with other changes (a command line of the shell): as deleteFiles does once they are gone */
 export async function deletedFiles(files: readonly FileEntry[]) {
   await emptySlots(files);
-  letGo(files.map((f) => f.id));
+  const ids = files.map((f) => f.id);
+  dropFromPreview(ids);
+  letGo(ids);
 }
 
 function letGo(ids: readonly string[]) {
   pendingAttachments.value = pendingAttachments.value.filter((a) => !ids.includes(a.fileId));
-  const v = mainView.value;
-  if (v.kind === 'file' && v.id && ids.includes(v.id)) closeFileView();
 }
 
 function download(blob: Blob, name: string) {

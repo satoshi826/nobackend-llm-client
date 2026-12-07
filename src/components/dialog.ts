@@ -1,4 +1,4 @@
-// Shared dialog behaviour for modals, confirm dialogs, the image viewer and the mobile sidebar:
+// Shared dialog behaviour for modals, confirm dialogs, the preview and the mobile sidebar:
 // - only the top-most open dialog handles Esc
 // - Tab / Shift+Tab stay inside the dialog
 // - everything outside the dialog is made inert while it is open (except live regions such as toasts)

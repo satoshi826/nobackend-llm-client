@@ -1,5 +1,5 @@
-// URL hash routes (#/c/<id> for conversations, #/f/<id> for files, ...). Features register theirs,
-// so restoring the page after a reload does not need to know every kind of screen.
+// URL hash routes (#/c/<id> for conversations, #/files/… for the Files tab, #/f/<id> for a file in the preview, ...).
+// Features register theirs, so restoring the page after a reload does not need to know every kind of screen.
 export interface Route {
   pattern: RegExp;
   open(match: RegExpExecArray): Promise<void> | void;
@@ -34,5 +34,47 @@ export function pushHash(next: string) {
   if (location.hash !== next) history.pushState(null, '', next || withoutHash());
 }
 
+/**
+ * A layer over the screen (the preview). The screen's hash under it does not change while it is open; what it shows
+ * with an address takes a place of its own above the screen's in the history (pushed once, then replaced), so Back
+ * closes it, and landing on the screen's place leaves the screen as it was
+ */
+let layer: { under: string; own: boolean; close(): void } | null = null;
+/** Going back from the layer's place as it is closed: resolved once there */
+let leaving: (() => void) | null = null;
+
+/** Show a layer, or change what it shows: its address, or null for none (the screen's hash then) */
+export function showLayer(hash: string | null, close: () => void) {
+  layer ??= { under: location.hash, own: false, close };
+  if (layer.own) setHash(hash ?? layer.under);
+  else if (hash && hash !== location.hash) {
+    pushHash(hash);
+    layer.own = true;
+  }
+}
+
+/** Close the layer: back from its place in the history to the screen's; resolved once there */
+export function hideLayer(): Promise<void> {
+  const l = layer;
+  layer = null;
+  if (!l?.own) return Promise.resolve();
+  return new Promise((done) => {
+    leaving = done;
+    history.back();
+  });
+}
+
+function onPop() {
+  const done = leaving;
+  leaving = null;
+  if (done) return done();
+  // Back (or Forward) with the layer open closes it; landing on the screen's own place changes nothing else
+  const l = layer;
+  layer = null;
+  l?.close();
+  if (l && location.hash === l.under) return;
+  void restoreRoute(location.hash);
+}
+
 // Back and Forward open what the hash they land on names (tests run without a window)
-if (typeof window !== 'undefined') window.addEventListener('popstate', () => void restoreRoute(location.hash));
+if (typeof window !== 'undefined') window.addEventListener('popstate', onPop);

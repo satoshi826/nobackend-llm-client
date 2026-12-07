@@ -2,12 +2,12 @@
 import { readFileSync } from 'node:fs';
 import { crc32 } from 'node:zlib';
 import type { Page } from 'playwright';
-import { addVenice, composer, type Flow, type FlowContext, pickFiles, samplePng, send, settled, until } from './helpers.ts';
+import { addVenice, composer, type Flow, type FlowContext, pickFiles, previewLayer, samplePng, send, settled, until } from './helpers.ts';
 
 export const images: Flow = {
   name: 'images',
   label:
-    'image mode with the mock image model → the generated image shows → its options → it opens in the viewer → its download carries its prompt and settings in a PNG text chunk, and does not once that is turned off in Settings → Images → a tag model: its badge in the picker, its quality tags edited and reset, tag suggestions off and on',
+    'image mode with the mock image model → the generated image shows → its options → it opens in the preview over the chat → its download carries its prompt and settings in a PNG text chunk, and does not once that is turned off in Settings → Images → a tag model: its badge in the picker, its quality tags edited and reset, tag suggestions off and on',
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -28,8 +28,13 @@ export const images: Flow = {
     await a11y('image options');
     await page.keyboard.press('Escape');
     await image.click();
-    await page.getByRole('dialog').waitFor();
+    // In the preview over the chat, whose answer stays behind it
+    const shownLarge = previewLayer(page).getByRole('img');
+    await shownLarge.waitFor();
+    await until('the image to load in the preview', () => shownLarge.evaluate((e: HTMLImageElement) => e.complete && e.naturalWidth > 0));
+    if (!(await page.locator('[data-message-id] img').count())) throw new Error('The chat is not behind the preview');
     await a11y('image view');
+    await shot('preview-over-chat');
     // Its download carries the prompt and settings, until that is turned off in Settings → Images
     const downloaded = async () => {
       const download = page.waitForEvent('download');
@@ -55,7 +60,7 @@ export const images: Flow = {
 export const imageParams: Flow = {
   name: 'imageParams',
   label:
-    "image mode: the model's own settings under Advanced, closed at first → changed, they show beside it, go with the request and show under the answer → regenerating with the same seed sends them again → changed again, \"Use these settings\" on the answer, and in the viewer with image mode off, puts the prompt, the seed and the settings back without sending → the download carries the steps",
+    "image mode: the model's own settings under Advanced, closed at first → changed, they show beside it, go with the request and show under the answer → regenerating with the same seed sends them again → changed again, \"Use these settings\" on the answer, and in the preview with image mode off, puts the prompt, the seed and the settings back without sending → the download carries the steps",
   async run({ page, url, a11y, shot }) {
     const sent: Record<string, unknown>[] = [];
     page.on('request', (r) => {
@@ -115,7 +120,7 @@ export const imageParams: Flow = {
     await putBack();
     await shot('settings put back');
     await page.keyboard.press('Escape');
-    // From the viewer, with image mode off: it comes on with them
+    // From the preview, with image mode off: it comes on with them
     await page.getByRole('button', { name: /^Image settings/ }).click();
     await advanced.click();
     await options.getByRole('tab', { name: 'Auto' }).click();
@@ -125,7 +130,7 @@ export const imageParams: Flow = {
     await page.getByRole('button', { name: 'Send' }).waitFor();
     await answer.locator('img').first().click();
     await page.getByRole('dialog').getByRole('button', { name: 'Use these settings' }).waitFor();
-    await shot('the viewer');
+    await shot('the preview');
     const download = page.waitForEvent('download');
     await page.getByRole('dialog').getByRole('button', { name: 'Download' }).click();
     const written = pngParameters(readFileSync(await (await download).path()));
@@ -226,7 +231,7 @@ export const video: Flow = {
 export const imageReferences: Flow = {
   name: 'imageReferences',
   label:
-    'image mode: a reference image from the device and one pasted → a model that cannot use them keeps them faded, says why and cannot generate → the list offers the edit model, whose price adds the second → the request sends both, the message shows them, the image made is attached for the next edit, regenerating sends them again → a style model labels them as styles with a strength → taken off, the edit model asks for one → "Use as reference" in the viewer turns image mode on with the image → generate_image, called by a chat model on a photo attached to the chat, shows it on its card and sends it',
+    'image mode: a reference image from the device and one pasted → a model that cannot use them keeps them faded, says why and cannot generate → the list offers the edit model, whose price adds the second → the request sends both, the message shows them, the image made is attached for the next edit, regenerating sends them again → a style model labels them as styles with a strength → taken off, the edit model asks for one → "Use as reference" in the preview turns image mode on with the image → generate_image, called by a chat model on a photo attached to the chat, shows it on its card and sends it',
   async run({ page, url, a11y, shot }) {
     const sent: number[] = [];
     page.on('request', (r) => {
@@ -294,7 +299,7 @@ export const imageReferences: Flow = {
     for (const name of ['ink.png', 'paper.png']) await page.getByRole('button', { name: `Remove ${name}` }).click();
     await page.getByText('This model needs a reference image. Attach one, or choose another model.').waitFor();
     if (await page.getByRole('button', { name: 'Generate', exact: true }).isEnabled()) throw new Error('Generate is enabled for an edit model without an image');
-    // From the viewer, back in chat: image mode comes on with the image attached
+    // From the preview, back in chat: image mode comes on with the image attached
     await page.getByRole('button', { name: 'Image', exact: true }).click();
     await page.getByRole('button', { name: 'Send' }).waitFor();
     await page.locator('[data-message-id]').last().locator('img').first().click();

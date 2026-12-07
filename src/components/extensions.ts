@@ -96,10 +96,10 @@ export interface SidebarTab {
   onSelect?(): void;
 }
 
-/** A screen shown in the main area instead of the chat (e.g. a file) */
+/** A screen shown in the main area instead of the chat (e.g. the Files tab) */
 export interface MainView {
   kind: string;
-  Component: ComponentType<{ id?: string }>;
+  Component: ComponentType;
 }
 
 // ---- messages and tool cards ----
@@ -227,8 +227,15 @@ export interface ConnectionFeature {
 export const connectionFeatures: ConnectionFeature[] = [];
 export const registerConnectionFeature = (f: ConnectionFeature) => upsert(connectionFeatures, f, 'id');
 
-// ---- the image viewer ----
-/** Something a feature makes from an image in the viewer (an edit, an upscale, a video); it runs in the image's chat */
+// ---- the preview ----
+/**
+ * How a stored file shows in the preview (the files feature): its name, where it is and what can be done with it in
+ * the preview's bar (PreviewBar), and what it holds below (an image or a video in components/media's MediaViewer)
+ */
+export const filePreview: { Component: ComponentType<{ id: string }> | null } = { Component: null };
+export const registerFilePreview = (c: ComponentType<{ id: string }>) => (filePreview.Component = c);
+
+/** Something a feature makes from an image in the preview (an edit, an upscale, a video); it runs in the image's chat */
 export interface MediaAction {
   id: string;
   icon: IconName;

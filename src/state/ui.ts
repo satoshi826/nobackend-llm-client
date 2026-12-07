@@ -6,8 +6,8 @@ export type ModalName = 'settings' | 'models';
 export type SettingsTab = 'connections' | 'chat' | 'appearance' | 'privacy' | 'about' | (string & {});
 
 export const modal = signal<ModalName | null>(null);
-/** What the main area shows: the chat, or a screen registered by a feature (e.g. { kind: 'files' }, { kind: 'file', id }) */
-export type MainViewState = { kind: string; id?: string };
+/** What the main area shows: the chat, or a screen registered by a feature (e.g. { kind: 'files' }) */
+export type MainViewState = { kind: string };
 export const mainView = signal<MainViewState>({ kind: 'chat' });
 /** Selected sidebar tab ('chats' or a feature's tab id) */
 export const sidebarTab = signal('chats');

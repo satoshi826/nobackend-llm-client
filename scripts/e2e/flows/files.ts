@@ -2,12 +2,12 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
-import { addVenice, attachPdf, type Flow, openFilesTab, pickFiles, pickModel, samplePdf, samplePng, send, settled, until } from './helpers.ts';
+import { addVenice, attachPdf, type Flow, openFilesTab, pickFiles, pickModel, previewLayer, samplePdf, samplePng, send, settled, until } from './helpers.ts';
 
 export const files: Flow = {
   name: 'files',
-  label: 'a model writes an HTML page and its script with a tool → open the page from the Files tab → it is shown in standards mode, and the script it loads by a relative path runs, logs, and keeps its count in localStorage.json for the next showing → a script with a syntax error is told, and its fix shows the changed line → an image is saved at the path the model gives → one made in a chat without a working folder: the approval card of its delete says it is shown in an answer of this chat, and it is moved in by its /attachments/ path, making the folder, and the page next to it shows it → a page the model tries with preview_page runs its animation frames → stopped while a call waits for approval, the chat goes on → a page that loads modules through an import map runs with no error',
-  async run({ page, url, a11y }) {
+  label: 'a model writes an HTML page and its script with a tool → open the page from the Files tab: it shows in the preview over the folder view, whose entries stay behind → it is shown in standards mode, and the script it loads by a relative path runs, logs, and keeps its count in localStorage.json for the next showing → Esc closes the preview, back to the same folder view at its address → a script with a syntax error is told, and its fix shows the changed line → an image is saved at the path the model gives → one made in a chat without a working folder: the approval card of its delete says it is shown in an answer of this chat, and it is moved in by its /attachments/ path, making the folder, and the page next to it shows it → a page the model tries with preview_page runs its animation frames → stopped while a call waits for approval, the chat goes on → a page that loads modules through an import map runs with no error',
+  async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
     // The mock answers this with write_file twice: a counter's script, then the page that loads it
@@ -17,25 +17,35 @@ export const files: Flow = {
     await openFilesTab(page);
     await page.getByRole('main').getByText('counter-page').waitFor();
     await a11y('files tab');
-    await page.getByRole('main').getByText('counter-page').dblclick();
-    // Visible only: a file's page also has its name as the last part of the path, shown on phones
-    await page.getByRole('main').getByText('counter.html').filter({ visible: true }).dblclick();
+    await page.getByRole('main').getByText('counter-page').click();
+    await page.getByRole('main').getByText('counter.html').click();
+    // It opens in the preview, over the folder view, whose entries stay behind it
+    const layer = previewLayer(page);
     const preview = page.frameLocator('iframe[src*="/sandbox/"]');
     await preview.getByRole('heading', { name: 'Counter' }).waitFor();
+    const behind = await page.getByRole('main').locator('[data-entry]').count();
+    if (behind < 2) throw new Error(`The folder view behind the preview holds ${behind} entries`);
     await preview.getByRole('button', { name: '+1' }).click();
     await preview.getByRole('button', { name: '+1' }).click();
     await preview.getByText('2', { exact: true }).waitFor();
     const frame = (await page.locator('iframe[src*="/sandbox/"]').elementHandle())!;
     const mode = await (await frame.contentFrame())!.evaluate(() => document.compatMode);
     if (mode !== 'CSS1Compat') throw new Error(`The page is shown in ${mode}, not in the standards mode its doctype asks for`);
-    await page.getByRole('button', { name: 'Log: 1' }).waitFor();
+    await layer.getByRole('button', { name: 'Log: 1' }).waitFor();
     await a11y('file view');
     // Shown again, the page starts from the count it kept, which is in its folder as localStorage.json
-    await page.getByRole('button', { name: 'Reload the page' }).click();
+    await layer.getByRole('button', { name: 'Reload the page' }).click();
     await until('the page shown again', () => frame.evaluate((f) => !f.isConnected));
     await preview.getByText('2', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await shot('preview-over-folder');
+    // Esc closes it: the same folder view is there, at the same address
+    const folderHash = '#/files/counter-page/';
+    await until('the address of the file over its folder', () => page.evaluate(() => location.hash.startsWith('#/f/')));
+    await page.keyboard.press('Escape');
+    await layer.waitFor({ state: 'detached' });
+    await until('the address of the folder', async () => (await page.evaluate(() => location.hash)) === folderHash);
     await page.getByRole('main').getByText('localStorage.json').waitFor();
+    await page.getByRole('main').getByText('counter.html').waitFor();
     // Back in the chat, a script with a syntax error: the write tells where (WebKit tells no column); the fix shows the
     // changed line and no error
     await page.getByRole('tab', { name: 'Chats' }).click();
@@ -74,10 +84,12 @@ export const files: Flow = {
     await page.getByRole('tab', { name: 'Files' }).click();
     // The Files tab opens where it was left (counter-page): the new folder is in the list of folders
     await page.getByText('cat-page', { exact: true }).first().click();
-    await page.getByRole('main').getByText('index.html').dblclick();
+    await page.getByRole('main').getByText('index.html').click();
     const shown = page.frameLocator('iframe[title="Preview"]').getByRole('img', { name: 'A cat' });
     await shown.waitFor();
     await until('the moved image to load in the page', () => shown.evaluate((e: HTMLImageElement) => e.complete && e.naturalWidth > 0));
+    await page.keyboard.press('Escape');
+    await previewLayer(page).waitFor({ state: 'detached' });
     // A page tried with preview_page is drawn out of sight, so its requestAnimationFrame loop runs (a game's would
     // otherwise stand still): the mock's page counts its frames for a second
     await page.getByRole('tab', { name: 'Chats' }).click();
@@ -266,7 +278,7 @@ export const siteFiles: Flow = {
 
 export const vision: Flow = {
   name: 'vision',
-  label: 'an image attached for a model that cannot see is marked so on its chip → for a model that sees it is sent as an image, and shows as a thumbnail on the message → that model saves a png and a PDF with fetch_file and reads each with read_file: the png as an image, the PDF\'s first page drawn as one → it tries a page with preview_page and a screenshot: the picture reaches it as an image, and the card shows it with what the page\'s WebGL canvas drew, and opens it in the viewer, which only shows it',
+  label: 'an image attached for a model that cannot see is marked so on its chip → for a model that sees it is sent as an image, and shows as a thumbnail on the message → that model saves a png and a PDF with fetch_file and reads each with read_file: the png as an image, the PDF\'s first page drawn as one → it tries a page with preview_page and a screenshot: the picture reaches it as an image, and the card shows it with what the page\'s WebGL canvas drew, and opens it in the preview, which only shows it',
   reach: ['https://files.example'],
   async run({ page, url, tmp, a11y, shot }) {
     const png = samplePng();
@@ -321,14 +333,14 @@ export const vision: Flow = {
     if (red < 200 || green > 60 || blue > 60) throw new Error(`The screenshot shows rgb(${red}, ${green}, ${blue}) where the canvas drew red`);
     await a11y('screenshot on the card');
     await shot('preview_page screenshot');
-    // Pressed, it opens large in the viewer, which only shows it: it is no file, so nothing deletes it
+    // Pressed, it opens large in the preview, which only shows it: it is no file, so nothing deletes it
     await looked.getByRole('button', { name: /^Enlarge Screenshot of .*look\.html/ }).click();
-    const viewer = page.getByRole('dialog', { name: 'Image viewer' });
+    const viewer = previewLayer(page);
     await viewer.getByRole('img', { name: /Screenshot of .*look\.html/ }).waitFor();
     await viewer.getByRole('button', { name: 'Download' }).waitFor();
-    if (await viewer.getByRole('button', { name: 'Delete this image' }).count()) throw new Error('The viewer offers to delete a screenshot that is no file');
-    await a11y('screenshot in the viewer');
-    await shot('preview_page screenshot in the viewer');
+    if (await viewer.getByRole('button', { name: 'Delete this image' }).count()) throw new Error('The preview offers to delete a screenshot that is no file');
+    await a11y('screenshot in the preview');
+    await shot('preview_page screenshot in the preview');
     await page.keyboard.press('Escape');
     await viewer.waitFor({ state: 'detached' });
   }
@@ -365,7 +377,7 @@ function sampleZip(): Buffer {
 
 export const binaryFiles: Flow = {
   name: 'binary-files',
-  label: 'a zip and a PDF uploaded in the Files tab are kept as they are, under "Other files" → the zip downloads byte for byte → the PDF\'s page shows its pages drawn, and its text → a model saves a zip from the web with fetch_file and is told its type, and ls -l lists it',
+  label: 'a zip and a PDF uploaded in the Files tab are kept as they are, under "Other files" → the zip downloads byte for byte → in the preview the zip says what it is, and the PDF, stepped to, shows its pages drawn, and its text → a model saves a zip from the web with fetch_file and is told its type, and ls -l lists it',
   reach: ['https://files.example'],
   async run({ page, url, tmp, a11y, shot }) {
     const zip = sampleZip();
@@ -391,14 +403,13 @@ export const binaryFiles: Flow = {
     await page.getByRole('menuitem', { name: 'Download' }).click();
     const got = readFileSync(await (await download).path());
     if (!got.equals(zip)) throw new Error(`The downloaded zip is ${got.length} bytes, not the ${zip.length} uploaded`);
-    // Its page says what it is
+    // In the preview it says what it is; stepped to, the PDF shows its pages, drawn by pdf.js, and its text
     await main.getByText('photos.zip').click();
-    await main.getByText('application/zip').waitFor();
-    await a11y('other file page');
-    // A PDF's page shows its pages, drawn by pdf.js, and its text
-    await page.getByRole('button', { name: /^Other files/ }).click();
-    await main.getByText('guide.pdf').click();
-    const first = main.getByRole('img', { name: 'Page 1' });
+    const layer = previewLayer(page);
+    await layer.getByText('application/zip').waitFor();
+    await a11y('other file in the preview');
+    await layer.getByRole('button', { name: 'Next', exact: true }).click();
+    const first = layer.getByRole('img', { name: 'Page 1' });
     await first.waitFor();
     await until('the first page to be drawn', () =>
       first.evaluate((c) => {
@@ -412,8 +423,10 @@ export const binaryFiles: Flow = {
     );
     await shot('pdf page');
     await a11y('pdf page');
-    await main.getByRole('tab', { name: 'Text' }).click();
-    await main.getByText(/Hello from a PDF/).waitFor();
+    await layer.getByRole('tab', { name: 'Text' }).click();
+    await layer.getByText(/Hello from a PDF/).waitFor();
+    await page.keyboard.press('Escape');
+    await layer.waitFor({ state: 'detached' });
     // A model saves one from the web: kept as it is, and the tool says its type
     await page.getByRole('tab', { name: 'Chats' }).click();
     await send(page, 'ファイルを保存して');

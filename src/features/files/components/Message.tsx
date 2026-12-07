@@ -5,8 +5,8 @@ import type { FileEntry } from '../../../lib/db/catalog';
 import type { Part } from '../../../lib/providers/types';
 import { Icon } from '../../../components/ui';
 import { MediaThumb } from '../../../components/media/Thumb';
-import { openHeldImage } from '../../../state/media';
-import { getFile, openFile } from '../state';
+import { openPreview } from '../../../state/preview';
+import { getFile } from '../state';
 import { filesVersion } from '../../../state/stored';
 import { PREVIEW_PAGE, type FileToolDetails } from '../tools';
 import { INSPECT_VIEWS } from '../../../lib/sandbox/client';
@@ -47,7 +47,7 @@ export function FileToolDetail({ p }: { p: ToolPart }) {
         <button
           type="button"
           class="flex w-full items-center gap-2 rounded-lg border border-line bg-glass px-3 py-2 text-left hover:bg-glass-strong"
-          onClick={() => void openFile(id)}
+          onClick={() => openPreview([{ fileId: id }])}
         >
           <Icon name="file" class="size-5 shrink-0 text-accent-text" />
           <span class="min-w-0 flex-1">
@@ -63,8 +63,8 @@ export function FileToolDetail({ p }: { p: ToolPart }) {
 }
 
 /**
- * The screenshot preview_page showed the model, in the shape of the view it was taken in; it opens in the viewer. It
- * holds its own data: no file, so the viewer only shows it
+ * The screenshot preview_page showed the model, in the shape of the view it was taken in; it opens in the preview. It
+ * holds its own data: no file, so the preview only shows it
  */
 function PageShot({ p, name }: { p: ToolPart; name: string }) {
   const shot = p.name === PREVIEW_PAGE ? p.modelMedia?.find((m) => m.fileId === undefined && m.data) : undefined;
@@ -79,7 +79,7 @@ function PageShot({ p, name }: { p: ToolPart; name: string }) {
       full
       class="mt-2 block border border-line"
       style={{ aspectRatio: `${width} / ${height}`, width: `min(100%, 20rem, ${((15 * width) / height).toFixed(3)}rem)` }}
-      onOpen={() => openHeldImage({ src, name: alt })}
+      onOpen={() => openPreview([{ src, name: alt }])}
     />
   );
 }
@@ -97,7 +97,7 @@ export function UserAttachments({ m }: { m: MessageRecord }) {
 function AttachedImage({ a }: { a: NonNullable<MessageRecord['attachments']>[number] }) {
   const file = useFile(a.fileId);
   if (!file) return <AttachmentChip a={a} />;
-  return <MediaThumb fileId={a.fileId} alt={a.name} class="size-16 border border-line" onOpen={() => void openFile(a.fileId)} />;
+  return <MediaThumb fileId={a.fileId} alt={a.name} class="size-16 border border-line" onOpen={() => openPreview([{ fileId: a.fileId }])} />;
 }
 
 /** A file sent with a message: opens it, or says it was deleted (what was sent stays in the message) */
@@ -118,7 +118,7 @@ function AttachmentChip({ a }: { a: NonNullable<MessageRecord['attachments']>[nu
       type="button"
       class="inline-flex max-w-full items-center gap-1 rounded-full border border-line bg-glass px-2 py-0.5 text-xs text-ink hover:border-line-strong hover:bg-glass-strong"
       data-tip={title}
-      onClick={() => void openFile(a.fileId)}
+      onClick={() => openPreview([{ fileId: a.fileId }])}
     >
       {inner}
     </button>

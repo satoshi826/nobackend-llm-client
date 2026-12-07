@@ -74,6 +74,13 @@ body {
   backdrop-filter: blur(48px) saturate(160%);
 }
 
+/* The preview: the screen it was opened over shows through it, darkened and blurred but still recognisable */
+@utility veil {
+  background-color: color-mix(in srgb, var(--bg) 60%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+}
+
 /* The input box: floating glass tinted toward the page colour, so a bright image scrolling behind it does not wash it out */
 @utility glass-deep {
   background-color: color-mix(in srgb, var(--bg) 55%, transparent);

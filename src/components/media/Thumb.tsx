@@ -1,7 +1,7 @@
 // Images in answers and grids: thumbnails loaded as they come near the screen, and the grid of a message's images
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { ScrollArea, cx } from '../ui';
-import { openLightbox } from '../../state/media';
+import { openPreview } from '../../state/preview';
 import { useImageUrl } from './urls';
 import { t } from './messages';
 
@@ -69,10 +69,10 @@ export function singleBox(width: number | undefined, height: number | undefined)
   return { aspectRatio: String(ratio), width: `min(100%, 28rem, ${(28 * ratio).toFixed(3)}rem)` };
 }
 
-/** A message's images: one in its own shape, several as a grid of squares. Each opens the viewer over the chat */
-export function MediaGrid({ files, owner }: { files: { fileId: string; width?: number; height?: number }[]; owner: { conversationId: string; messageId: string } }) {
+/** A message's images: one in its own shape, several as a grid of squares. Each opens the preview, stepping through them */
+export function MediaGrid({ files }: { files: { fileId: string; width?: number; height?: number }[] }) {
   if (!files.length) return null;
-  const open = (i: number) => openLightbox(files, i, owner);
+  const open = (i: number) => openPreview(files.map((f) => ({ fileId: f.fileId })), i);
   if (files.length === 1) return <MediaThumb fileId={files[0].fileId} alt={t('thumb.alt', { n: 1 })} full class="block" style={singleBox(files[0].width, files[0].height)} onOpen={() => open(0)} />;
   return (
     <div class="grid max-w-xl grid-cols-2 gap-2">

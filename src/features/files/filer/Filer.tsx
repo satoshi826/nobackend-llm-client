@@ -10,6 +10,7 @@ import { confirmDeleteMedia } from '../../../components/media/Viewer';
 import { askConfirm } from '../../../components/ConfirmDialog';
 import { FilesHeader } from '../components/FilesHeader';
 import { openConversation } from '../../../state/conversations';
+import { openPreview } from '../../../state/preview';
 import { Button, EmptyState, Icon, IconButton, Later, MoreMark, ScrollArea, Segmented, Spinner, cx, useBatches, useDebounced } from '../../../components/ui';
 import { EntriesPlaceholder } from '../components/placeholders';
 import { filterItems, foldersIn, sortItems, type FilerItem, type FolderItem } from './items';
@@ -29,8 +30,6 @@ import {
   loadFilerPrefs,
   moveEntries,
   folderList,
-  openFile,
-  openImage,
   openFolder,
   renameFolder,
   planRemoval,
@@ -149,12 +148,8 @@ export function Filer() {
     lastIndex.current = i;
   };
   const toggleAll = () => setPicked(picked.size === keys.length ? new Set() : new Set(keys));
-  const open = (it: FilerItem) => {
-    const media = (x: FilerItem) => x.kind === 'image' || x.kind === 'video';
-    // An image on its own page steps through the images listed with it
-    if (media(it)) openImage(it.id, list.filter(media).map((x) => x.id));
-    else openFile(it.id);
-  };
+  // In the preview, which steps through the entries as listed
+  const open = (it: FilerItem) => openPreview(list.map((x) => ({ fileId: x.id })), list.indexOf(it));
 
   /** Move entries into a folder (a folder takes everything in it along) */
   const moveInto = async (target: string, entryKeys: string[]) => {

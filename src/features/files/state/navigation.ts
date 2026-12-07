@@ -1,12 +1,11 @@
-// The file manager (#/files) and a file's page (#/f/<id>) in the main area
+// The file manager in the main area (#/files…), and a file's address (#/f/<id>: the file in the preview over its folder)
 import { signal } from '@preact/signals';
-import { catalogFile, ensureCatalog, isTemporary } from '../../../lib/db/catalog';
+import { catalogFile, ensureCatalog } from '../../../lib/db/catalog';
 import { cleanFolderName, folderOf } from '../../../lib/paths';
 import { getSetting, setSetting } from '../../../lib/db/repo';
-import { showChat } from '../../../state/conversations';
-import { mainView, sidebarOpen, sidebarTab, type MainViewState } from '../../../state/ui';
+import { mainView, sidebarOpen, sidebarTab } from '../../../state/ui';
+import { openPreview } from '../../../state/preview';
 import { pushHash, registerRoute, setHash } from '../../../state/router';
-import { fileList } from './lists';
 
 export type FilerView = 'all' | 'text' | 'image' | 'other' | 'document' | 'upload';
 export type FilerSort = 'updated' | 'name' | 'type' | 'size';
@@ -107,68 +106,14 @@ registerRoute({
     restoreFiler('all', null, cleanFolderName(folder) || null);
   }
 });
-
-/** Where "back" goes from a file's page: the screen it was opened from */
-let returnTo: MainViewState = { kind: 'files' };
-
-/** Show a file on its own page (one of a temporary chat has no address); stepping: to the next image, in its place */
-function showFile(id: string, stepping = false) {
-  const cur = mainView.value;
-  if (cur.kind !== 'file') returnTo = cur.kind === 'chat' ? { kind: 'chat' } : { kind: 'files' };
-  mainView.value = { kind: 'file', id };
-  sidebarOpen.value = false;
-  // Its own place in the history, so Back leads to the folder it was opened from; stepping to the next image takes
-  // the same place, so Back does not walk through every image seen
-  if (isTemporary(id)) setHash('');
-  else if (stepping) setHash(`#/f/${id}`);
-  else pushHash(`#/f/${id}`);
-}
-
-export function openFile(id: string) {
-  showFile(id);
-}
-
-export const fileReturnsToChat = () => returnTo.kind === 'chat';
-
-/** The images an image's page steps through (as the list it was opened from showed them); empty: the images of its folder */
-export const imageSiblings = signal<string[]>([]);
-
-/**
- * The images an image's page steps through: those it was opened with that are still there, else the images of its
- * folder (newest first, as listed)
- */
-export function imagesToStep(id: string): string[] {
-  const images = (fileList.value ?? []).filter((f) => f.kind === 'image' || f.kind === 'video');
-  const listed = imageSiblings.value.filter((s) => images.some((x) => x.id === s));
-  if (listed.length) return listed;
-  const own = images.find((x) => x.id === id);
-  return own ? images.filter((x) => folderOf(x.path) === folderOf(own.path)).map((x) => x.id) : [];
-}
-
-/** Show an image or a video on its own page, from the Files tab (siblings: the images listed with it, in order) */
-export function openImage(id: string, siblings: string[] = []) {
-  const cur = mainView.value;
-  const kind = cur.kind === 'file' && cur.id ? catalogFile(cur.id)?.kind : undefined;
-  const stepping = kind === 'image' || kind === 'video';
-  imageSiblings.value = siblings;
-  showFile(id, stepping);
-}
-
-export function closeFileView() {
-  if (returnTo.kind === 'chat') showChat();
-  else openFiler();
-}
-
+// A file's address, loaded or reached by Forward: its folder in the Files tab, with the file in the preview over it
 registerRoute({
   pattern: /^#\/f\/([\w-]+)$/,
   open: async (m) => {
     await ensureCatalog();
-    if (!catalogFile(m[1])) return;
-    returnTo = { kind: 'files' };
-    imageSiblings.value = [];
-    sidebarTab.value = 'files';
-    mainView.value = { kind: 'file', id: m[1] };
-    sidebarOpen.value = false;
-    setHash(m[0]);
+    const f = catalogFile(m[1]);
+    if (!f) return;
+    restoreFiler('all', null, folderOf(f.path) || null);
+    openPreview([{ fileId: f.id }]);
   }
 });

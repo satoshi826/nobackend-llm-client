@@ -36,6 +36,9 @@ async function rowClick(probe: Probe, title: string): Promise<() => Promise<void
 type Tools = { __perf: { touch(id: string): void; openModels(): void; settingsTab(tab: string): void; addFiles(n: number): Promise<void>; moveFolder(from: string, to: string): Promise<void>; encrypt(): Promise<void>; seed(s: unknown): Promise<void>; search(q: string): Promise<number> } };
 const touch = (probe: Probe, id: string) => probe.page.evaluate((x) => (window as unknown as Tools).__perf.touch(x), id);
 const entries = () => `document.querySelectorAll('[data-entry]').length`;
+/** The preview every file and image opens in (before it, a file's page took the main area's place: --base runs that) */
+const previewShown = `document.querySelector('[role="dialog"][aria-label="Preview"]')`;
+const filePage = `((!document.querySelector('[data-entry]') && document.querySelector('main')) || null)`;
 const MODELS = 600;
 const UNLOCK_FILES = 5000;
 const MOVE_FILES = 5000;
@@ -291,11 +294,12 @@ export const SCENARIOS: Scenario[] = [
       await probe.page.waitForFunction(`${entries()} >= 30`, undefined, { timeout: 60_000 });
       await probe.throttle(cpu);
       const out: Record<string, Metrics> = {};
-      const img = `document.querySelector('main img, [data-image-page] img')`;
-      out.open = await probe.action(() => probe.page.locator('[data-entry] img').first().click(), `!document.querySelector('[data-entry]') && !!document.querySelector('img')`);
+      // Its picture drawn in the preview, over the images listed
+      const img = `!!(${previewShown} ?? ${filePage})?.querySelector('img')?.complete`;
+      out.open = await probe.action(() => probe.page.locator('[data-entry] img').first().click(), img);
       out.next = await probe.action(async () => {
-        for (let i = 0; i < 10; i++) await probe.page.getByRole('button', { name: 'Next image', exact: true }).click();
-      }, `!!${img} || !!document.querySelector('img')`);
+        for (let i = 0; i < 10; i++) await probe.page.getByRole('button', { name: /^Next( image)?$/ }).click();
+      }, img);
       out.heap = { heap: await probe.heap() };
       return out;
     }
@@ -418,8 +422,8 @@ function openScenario(n: number, passphrase: boolean): Scenario {
 
 /**
  * Going between screens with a conversation of `n` messages open: to the Files tab and back to it, from the Files tab
- * to another conversation, to a file's page, and to the settings. As a person does it: through the sidebar (on a phone,
- * its drawer opened first, which is not timed), a file's entry, and the Settings button
+ * to another conversation, to a file in the preview, and to the settings. As a person does it: through the sidebar (on a
+ * phone, its drawer opened first, which is not timed), a file's entry, and the Settings button
  */
 function viewsScenario(n: number): Scenario {
   const last = shown(`perf-long-${n - 1}`);
@@ -467,8 +471,12 @@ function viewsScenario(n: number): Scenario {
       await page.waitForFunction(filesShown, undefined, { timeout: 60_000 });
       if (phone) await page.keyboard.press('Escape');
       const entry = await page.locator('[data-entry] button').first().elementHandle();
-      const filePage = `!document.querySelector('[data-entry]') && document.querySelector('main header')?.textContent.includes('notes-')`;
-      out.file = await probe.action(() => entry!.click(), `${filePage} && document.querySelector('main')?.textContent.includes('Line 1 of file')`, { selected: filePage });
+      // In the preview, over the Files tab: its name shows first, then its text
+      const fileShown = `(${previewShown} ?? ${filePage})`;
+      const named = `!!${fileShown}?.textContent.includes('notes-')`;
+      out.file = await probe.action(() => entry!.click(), `${named} && ${fileShown}.textContent.includes('Line 1 of file')`, { selected: named });
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(`!${previewShown}`, undefined, { timeout: 60_000 });
       await drawer();
       const settings = await page.getByRole('button', { name: 'Settings', exact: true }).elementHandle();
       // Ready with its tabs: beside a tab's page, or on a phone in a list

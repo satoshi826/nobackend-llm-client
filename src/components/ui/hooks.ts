@@ -158,7 +158,7 @@ export function useSwipeStep(step: ((d: 1 | -1) => void) | undefined) {
         }
       }
     },
-    // The click that follows a handled swipe or tap does nothing else (a click on the backdrop closes the viewer)
+    // The click that follows a handled swipe or tap does nothing else (a click on the backdrop closes the preview)
     onClickCapture: (e: MouseEvent) => {
       if (!handled.current) return;
       handled.current = false;

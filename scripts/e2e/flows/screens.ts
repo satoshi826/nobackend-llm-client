@@ -1,6 +1,6 @@
 // Flows through the app's screens: Settings' accessibility checks, the keyboard, the phone layout
 import type { Locator, Page } from 'playwright';
-import { addVenice, ask, composer, conversation, type Flow, type FlowContext, modelButton, openSettings, send, settled, until, vault } from './helpers.ts';
+import { addVenice, ask, composer, conversation, type Flow, type FlowContext, modelButton, openSettings, previewLayer, send, settled, until, vault } from './helpers.ts';
 
 /** The name of the focused element, for checks of where the focus went */
 const focusedName = (page: Page) =>
@@ -86,7 +86,7 @@ export const keyboardChat: Flow = {
 
 export const keyboardFiles: Flow = {
   name: 'keyboard-files',
-  label: `Tab and Shift+Tab through the Files tab (cards, list, a file), ${KEYBOARD}`,
+  label: `Tab and Shift+Tab through the Files tab (cards, list, a file in the preview), ${KEYBOARD}`,
   async run({ page, url, focus }) {
     await keyboardStart(page, url);
     // More files than a screen holds
@@ -98,7 +98,7 @@ export const keyboardFiles: Flow = {
     await page.getByRole('tab', { name: 'Show as list' }).click();
     await focus('files: list');
     await main.getByText('note-0.md').click();
-    await main.getByRole('heading', { name: 'Note 0' }).waitFor();
+    await previewLayer(page).getByRole('heading', { name: 'Note 0' }).waitFor();
     await focus('files: a file');
   }
 };

@@ -1,11 +1,11 @@
-// What the viewer offers to make from an image: an edit by instructions, image mode with its settings or with it as a
+// What the preview offers to make from an image: an edit by instructions, image mode with its settings or with it as a
 // reference, an upscale, the background removed, a video.
 // An edit by instructions is a generation from the image (editModelFor); upscaling and background removal run where the
 // image was made when that provider offers them (editProviderFor)
 import { registerMediaAction } from '../../components/extensions';
 import { formatUsd } from '../../lib/i18n';
 import { messages } from '../../state/conversations';
-import type { MediaItem } from '../../state/media';
+import { savedPathOf, type MediaItem } from '../../state/media';
 import { editModelFor, editProviderFor, imageProviderReady, imageReady, type EditOp } from './image/models';
 import { addAsReference } from './image/references';
 import { editImage, editParams, imageAction, reuseImageSettings } from './image/requests';
@@ -62,7 +62,7 @@ export function registerMediaActions() {
     icon: 'image',
     label: () => ti('lb.reference'),
     offer: () => (imageReady.value ? { title: ti('lb.referenceTitle') } : undefined),
-    run: (item) => addAsReference(item.fileId, item.name)
+    run: (item) => addAsReference(item.fileId, savedPathOf(item.fileId))
   });
   for (const scale of [2, 4] as const)
     registerMediaAction({
@@ -90,6 +90,6 @@ export function registerMediaActions() {
     icon: 'video',
     label: () => tv('action.makeVideo'),
     offer: () => (videoReady.value ? { title: tv('action.makeVideoTitle') } : undefined),
-    run: (item) => makeVideoFrom(item.fileId, item.name)
+    run: (item) => makeVideoFrom(item.fileId, savedPathOf(item.fileId))
   });
 }

@@ -7,7 +7,7 @@ import { MenuItem, Popover } from '../../../components/menu';
 import { MediaThumb } from '../../../components/media/Thumb';
 import { useImageUrl } from '../../../components/media/urls';
 import { Button, Icon, cx } from '../../../components/ui';
-import { lightbox } from '../../../state/media';
+import { openPreview } from '../../../state/preview';
 import { formatNumber } from '../../../lib/i18n';
 import { referenceMax, referenceRole } from '../image/providers/common';
 import { currentImageModel } from '../image/models';
@@ -21,7 +21,7 @@ function roleLabel(role: ImageReference['role'] | undefined, i: number, max: num
   return max === 1 && i === 0 ? ti('ref.source') : ti('ref.n', { n: formatNumber(i + 1) });
 }
 
-const openViewer = (ids: string[], index: number) => (lightbox.value = { items: ids.map((fileId) => ({ fileId })), index });
+const openViewer = (ids: string[], index: number) => openPreview(ids.map((fileId) => ({ fileId })), index);
 
 /** Inside the box where attaching is in a chat: attach reference images from the device or from the saved images */
 export function ReferenceButton() {

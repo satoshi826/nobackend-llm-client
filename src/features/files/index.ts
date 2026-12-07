@@ -2,10 +2,10 @@
 // (run_javascript, which the sandbox feature offers), and the Files tab.
 // Importing this module registers everything with the core through extension points;
 // the core never imports anything from here.
-import { registerComposerAddon, registerMainView, registerSettingsTab, registerSidebarTab, registerToolView, registerUserMessageExtra } from '../../components/extensions';
+import { registerComposerAddon, registerFilePreview, registerMainView, registerSettingsTab, registerSidebarTab, registerToolView, registerUserMessageExtra } from '../../components/extensions';
 import { lazyComponent } from '../../components/lazy';
 import { SettingsPanelPlaceholder } from '../../components/placeholders';
-import { FilePagePlaceholder, FilerPlaceholder } from './components/placeholders';
+import { FilePreviewPlaceholder, FilerPlaceholder } from './components/placeholders';
 import { attachEntry, AttachButton, AttachmentChips, workDirEntry } from './components/Composer';
 import { FilesPanel } from './components/FilesPanel';
 import { FileToolDetail, UserAttachments } from './components/Message';
@@ -24,7 +24,7 @@ import './media';
 /** The file tools that change files: their approval cards show the change planned */
 const CHANGES = new Set([WRITE_FILE, EDIT_FILE, APPEND_FILE, MOVE_FILE, DELETE_FILE]);
 
-export { claimWorkDir, conversationFile, conversationPath, javascriptTool, modelPathOf, openFile, openFiler, provideSkillFolders } from './state';
+export { claimWorkDir, conversationFile, conversationPath, javascriptTool, modelPathOf, openFiler, provideSkillFolders } from './state';
 export type { SkillFolders } from './tools';
 export { inShell, listStep, moveStep, setFileToolsVariant } from './tools';
 export { RUN_JAVASCRIPT } from './script';
@@ -32,9 +32,9 @@ export { RUN_JAVASCRIPT } from './script';
 export { extractText } from './extract';
 
 registerSidebarTab({ id: 'files', label: () => t('files'), icon: 'files', Panel: FilesPanel, onSelect: selectFilesTab });
-// The file manager and the file screen load their code when first opened
+// The file manager, and what a stored file shows in the preview, load their code when first opened
 registerMainView({ kind: 'files', Component: lazyComponent(() => import('./filer/Filer').then((m) => m.Filer), { placeholder: FilerPlaceholder }) });
-registerMainView({ kind: 'file', Component: lazyComponent(() => import('./components/FilePage').then((m) => m.FilePage), { placeholder: FilePagePlaceholder }) });
+registerFilePreview(lazyComponent(() => import('./components/FilePreview').then((m) => m.FilePreview), { placeholder: FilePreviewPlaceholder }));
 registerComposerAddon({
   id: 'files',
   placement: 'inside',

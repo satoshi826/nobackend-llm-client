@@ -116,7 +116,7 @@ export function ImageToolDetail({ p, owner }: { p: ToolPart; owner?: { conversat
       {p.state === 'output-available' && d.deleted && !d.fileIds?.length && <p class="border-t border-line px-3 py-2 text-muted">{t('deleted')}</p>}
       {p.state === 'output-available' && !!d.fileIds?.length && owner && (
         <div class="border-t border-line px-3 py-2">
-          <MediaGrid files={d.fileIds.map((fileId) => ({ fileId, ...d.sizes?.[fileId] }))} owner={owner} />
+          <MediaGrid files={d.fileIds.map((fileId) => ({ fileId, ...d.sizes?.[fileId] }))} />
         </div>
       )}
     </>

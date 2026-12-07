@@ -4,12 +4,13 @@ import type { FileRecord } from '../../../lib/db/schema';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { baseName, extOf, folderOf } from '../../../lib/paths';
 import { formatDate as fmtDate, formatTime } from '../../../lib/i18n';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import { Badge, Button, Icon, IconButton, TextField, WebLink, cx, useInPlace, type IconName } from '../../../components/ui';
 import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
 import { askConfirm } from '../../../components/ConfirmDialog';
-import { deletedHow, deleteFiles, openFolder, renameFile } from '../state';
+import { attachToChat, deletedHow, deleteFiles, openFolder, renameFile } from '../state';
 import { conversationTitles, openConversation } from '../../../state/conversations';
+import { closePreview } from '../../../state/preview';
 import { t } from '../messages';
 import { sentences } from '../../../components/messages';
 
@@ -112,8 +113,8 @@ export function typeLabel(f: Pick<FileRecord, 'path'>): string {
   return (extOf(f.path) || 'txt').toUpperCase();
 }
 
-/** One folder of a path, as a way back up to it ('' is the top); the Files tab's header and a file's header show paths with these */
-export function Crumb({ folder, highlight, children, ...rest }: { folder: string; highlight?: boolean; children: ComponentChildren } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'class' | 'onClick'>) {
+/** One folder of a path, as a way back up to it ('' is the top), in the Files tab's header and the preview's (onClick: when more happens first) */
+export function Crumb({ folder, highlight, children, ...rest }: { folder: string; highlight?: boolean; children: ComponentChildren } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'class'>) {
   return (
     <button
       type="button"
@@ -145,43 +146,43 @@ export function SubBar({ start, center, end }: { start: ComponentChildren; cente
 }
 
 /**
- * The path of the folder something is in ('' is the top), as the Files tab shows it there: each part leads back to that
- * folder. name: the file's own name, the last part on narrow screens, where the row below (SubBar) has no room for it
+ * Where a file in the preview is: the path of its folder ('' is the top), each part leading to that folder in the Files
+ * tab (the preview closes first), and the chat it was made in
  */
-export function FolderCrumbs({ folder, name }: { folder: string; name?: string }) {
+export function FilePlace({ f }: { f: FileEntry }) {
+  const folder = folderOf(f.path);
   const parts = folder.slice(0, -1).split('/').filter(Boolean);
+  const crumb = (to: string, name: string) => (
+    <Crumb folder={to} onClick={() => void closePreview().then(() => openFolder(to || null))}>
+      {name}
+    </Crumb>
+  );
   return (
-    <nav class="flex min-w-0 items-center gap-0.5 text-sm text-muted" aria-label={t('folder.path')}>
-      <Crumb folder="">{t('folder.top')}</Crumb>
-      {/* The folders keep their width (each is a button with its name); the file's name gives way */}
-      {parts.map((p, i) => (
-        <span key={i} class="flex shrink-0 items-center gap-0.5">
-          <Icon name="chevron-right" class="size-3.5 shrink-0 text-faint" />
-          <Crumb folder={`${parts.slice(0, i + 1).join('/')}/`}>{p}</Crumb>
-        </span>
-      ))}
-      {name && (
-        <span class="flex min-w-0 items-center gap-0.5 sm:hidden">
-          <Icon name="chevron-right" class="size-3.5 shrink-0 text-faint" />
-          <span class="min-w-0 truncate px-1.5 font-medium text-ink-strong" aria-current="page">
-            {name}
+    <>
+      <nav class="flex min-w-0 items-center gap-0.5 overflow-hidden text-xs text-muted" aria-label={t('folder.path')}>
+        {crumb('', t('folder.top'))}
+        {parts.map((p, i) => (
+          <span key={i} class="flex shrink-0 items-center gap-0.5">
+            <Icon name="chevron-right" class="size-3.5 shrink-0 text-faint" />
+            {crumb(`${parts.slice(0, i + 1).join('/')}/`, p)}
           </span>
-        </span>
-      )}
-    </nav>
+        ))}
+      </nav>
+      <SourceChat conversationId={f.conversationId} />
+    </>
   );
 }
 
-/** The chat something was made in, as a link to it (shown while that chat exists) */
+/** The chat something was made in, as a link to it (shown while that chat exists); the preview closes first */
 export function SourceChat({ conversationId }: { conversationId?: string }) {
   const title = conversationId ? conversationTitles.value.get(conversationId) : undefined;
   if (!conversationId || title === undefined) return null;
   return (
     <button
       type="button"
-      class="flex max-w-[16rem] min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted hover:bg-glass-strong hover:text-ink"
+      class="flex max-w-[16rem] min-w-0 shrink items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted hover:bg-glass-strong hover:text-ink"
       data-tip={t('file.openSourceTitle', { title })}
-      onClick={() => void openConversation(conversationId)}
+      onClick={() => void closePreview().then(() => openConversation(conversationId))}
     >
       <Icon name="chat" class="size-3.5 shrink-0" />
       <span class="truncate">{title}</span>
@@ -204,12 +205,10 @@ export function FileIcon({ f, class: cls = 'size-4' }: { f: Pick<FileRecord, 'or
   return <Icon name={f.origin.kind === 'made' ? 'sparkle' : 'upload'} class={cls} />;
 }
 
-/** A file's name on its page, renamed in place (pressed, it becomes a field), with its type and the chat it was made in */
+/** A file's name in the preview, renamed in place (pressed, it becomes a field), with its type */
 export function FileName({ f }: { f: FileEntry }) {
   const rename = useInPlace<HTMLButtonElement>();
   const [name, setName] = useState('');
-  const { close } = rename;
-  useEffect(() => close(), [f.id, close]);
   return (
     <>
       {rename.open ? (
@@ -247,13 +246,25 @@ export function FileName({ f }: { f: FileEntry }) {
           <span class="truncate text-sm font-medium text-ink-strong">{baseName(f.path)}</span>
         </button>
       )}
-      <Badge>{typeLabel(f)}</Badge>
-      <SourceChat conversationId={f.conversationId} />
+      {/* On a phone the name needs the room (its extension says the type) */}
+      <span class="hidden sm:contents">
+        <Badge>{typeLabel(f)}</Badge>
+      </span>
     </>
   );
 }
 
-/** Delete the file of a page, once the user confirms */
+/** Use the file in the preview in the chat: attached to the next message, with the chat in front */
+export function UseInChat({ f }: { f: FileEntry }) {
+  return (
+    <Button class="text-sm" aria-label={t('useInChat')} title={t('useInChatTitle')} onClick={() => void closePreview().then(() => attachToChat([f.id]))}>
+      <Icon name="paperclip" />
+      <span class="hidden sm:inline">{t('useInChat')}</span>
+    </Button>
+  );
+}
+
+/** Delete the file in the preview, once the user confirms (it leaves the preview, which shows the next item) */
 export function DeleteFileButton({ f }: { f: FileEntry }) {
   return (
     <IconButton
@@ -272,7 +283,7 @@ export function DeleteFileButton({ f }: { f: FileEntry }) {
 export function WebSource({ f }: { f: FileEntry }) {
   if (f.origin.kind !== 'web') return null;
   return (
-    <p class="mx-3 mt-2 flex min-w-0 items-center gap-1.5 text-xs text-muted md:ml-1">
+    <p class="mx-3 mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted sm:mx-4">
       <Icon name="link" class="size-3.5 shrink-0" />
       {/* The label keeps its width; the address gives way, cut short */}
       <span class="shrink-0">{t('fetch.source')}:</span>

@@ -1,6 +1,8 @@
-// Placeholders of the Files tab and a file's page, shaped and placed like what they stand for (docs/design-system.md
-// §2): what loads their code before it arrives, and what reads the file list or a file's text
+// Placeholders of the Files tab and of a file in the preview, shaped and placed like what they stand for
+// (docs/design-system.md §2): what loads their code before it arrives, and what reads the file list or a file's text
 import { PageHeader } from '../../../components/PageHeader';
+import { PicturePlaceholder } from '../../../components/placeholders';
+import { catalogFile } from '../../../lib/db/catalog';
 import { Bone, BoneLines, Placeholder } from '../../../components/ui';
 import { filerPrefs } from '../state';
 import { t } from '../messages';
@@ -74,28 +76,27 @@ export function FilerPlaceholder() {
 /** Widths of a text's lines, as a document's run */
 const TEXT_LINES = ['42%', '0', '96%', '88%', '100%', '62%', '0', '92%', '100%', '84%', '97%', '45%', '0', '90%', '76%'];
 
-/** A file's page below its header while its text is read: the row of its actions, and the text (FileView) */
+/** A text in the preview while it is read (FileView) */
 export function FileBodyPlaceholder() {
   return (
-    <Placeholder label={t('loading')} class="flex min-h-0 flex-1 flex-col">
-      <SubBarPlaceholder />
-      <div class="min-h-0 flex-1 overflow-hidden px-2 sm:px-3 md:pr-3 md:pl-0">
-        <div class="glass mx-auto my-3 w-full max-w-3xl rounded-[22px] px-5 py-6 sm:my-4 sm:px-8">
-          <BoneLines widths={TEXT_LINES} />
-        </div>
+    <Placeholder label={t('loading')} class="min-h-0 flex-1 overflow-hidden px-2 sm:px-3">
+      <div class="glass mx-auto my-3 w-full max-w-3xl rounded-[22px] px-5 py-6 sm:my-4 sm:px-8">
+        <BoneLines widths={TEXT_LINES} />
       </div>
     </Placeholder>
   );
 }
 
-/** A file's page while its code loads, or the list of files it is found in is read: its header and its body */
-export function FilePagePlaceholder() {
+/**
+ * A file in the preview while its code loads, or the list it is found in is read: a picture for an image or a video, a
+ * text for the rest
+ */
+export function FilePreviewPlaceholder({ id }: { id: string }) {
+  const kind = catalogFile(id)?.kind;
+  if (kind !== 'image' && kind !== 'video') return <FileBodyPlaceholder />;
   return (
-    <main class="flex min-w-0 flex-1 flex-col">
-      <PageHeader>
-        <Bone class="mx-1 h-4 w-48" />
-      </PageHeader>
-      <FileBodyPlaceholder />
-    </main>
+    <Placeholder label={t('loading')} class="grid min-h-0 flex-1 place-items-center p-2">
+      <PicturePlaceholder />
+    </Placeholder>
   );
 }

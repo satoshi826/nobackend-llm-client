@@ -74,6 +74,9 @@ export async function openFilesTab(page: Page) {
   await page.getByRole('main').getByRole('tablist', { name: 'Layout' }).waitFor();
 }
 
+/** The preview every file and image opens in, over the screen it was opened from */
+export const previewLayer = (page: Page) => page.getByRole('dialog', { name: 'Preview', exact: true });
+
 export const composer = (page: Page) => page.getByRole('textbox', { name: 'Message' });
 
 /** Sends a message (once the Send button is enabled: the model list has arrived), and waits until it is shown */

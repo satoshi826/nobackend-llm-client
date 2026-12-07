@@ -18,7 +18,7 @@ const starts: (() => Promise<unknown>)[] = [];
 
 /**
  * placeholder: what shows while the code loads, past PLACEHOLDER_MS, given the same props. overlay: the screen covers
- * the page (a dialog, the viewer); onDismiss: closes it, offered when it could not load
+ * the page (a dialog); onDismiss: closes it, offered when it could not load
  */
 export function lazyComponent<P extends object>(load: Loader<P>, opts: { placeholder: ComponentType<P>; overlay?: boolean; onDismiss?: () => void }): ComponentType<P> {
   let loaded: ComponentType<P> | null = null;

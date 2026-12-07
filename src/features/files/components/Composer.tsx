@@ -7,9 +7,10 @@ import type { NewChatEntry } from '../../../components/extensions';
 import { Button, Icon, Modal, Spinner, cx } from '../../../components/ui';
 import { MenuItem, Popover } from '../../../components/menu';
 import { FilePicker } from '../../../components/FilePicker';
-import { ATTACH_INLINE_CHARS, attachExisting, chatInFolder, detach, openFile, openFolder, pendingAttachments, shownWorkDir, uploadFiles, workDirChoices } from '../state';
+import { ATTACH_INLINE_CHARS, attachExisting, chatInFolder, detach, openFolder, pendingAttachments, shownWorkDir, uploadFiles, workDirChoices } from '../state';
 import { FolderChoice } from '../filer/dialogs';
 import { currentInstructions } from '../../../state/instructions';
+import { openPreview } from '../../../state/preview';
 import { atPath } from '../../../lib/db/catalog';
 import { AGENTS_MD } from '../../../lib/model-path';
 import { MediaImage } from '../../../components/media/Thumb';
@@ -152,7 +153,7 @@ export function AttachmentChips({ conv }: { conv: Conversation }) {
           class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-muted hover:bg-glass-strong hover:text-ink"
           data-tip={t('workDir.agentsTitle')}
           aria-label={t('workDir.agentsLabel')}
-          onClick={() => openFile(agents.id)}
+          onClick={() => openPreview([{ fileId: agents.id }])}
         >
           <Icon name="book" class="size-3 shrink-0" />
           {AGENTS_MD}

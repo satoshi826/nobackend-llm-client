@@ -1,7 +1,7 @@
 // Flows of skills: written, imported, run, made by a model, and the approvals of what a model changes in one
 import { join } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
-import { addVenice, composer, conversation, exportBackup, type Flow, importBackup, openFilesTab, openSettings, pickFiles, samplePng, send, settled, until } from './helpers.ts';
+import { addVenice, composer, conversation, exportBackup, type Flow, importBackup, openFilesTab, openSettings, pickFiles, previewLayer, samplePng, send, settled, until } from './helpers.ts';
 
 export const skills: Flow = {
   name: 'skills',
@@ -204,7 +204,7 @@ export const skillScripts: Flow = {
     await openFilesTab(page);
     await page.getByRole('main').getByText('greeter', { exact: true }).click();
     await page.getByRole('main').getByText('out.txt').click();
-    await page.getByText('Greeted world').waitFor();
+    await previewLayer(page).getByText('Greeted world').waitFor();
   }
 };
 

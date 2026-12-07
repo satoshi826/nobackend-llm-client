@@ -1,12 +1,8 @@
 // Placeholders of the app's own screens that load their code when first opened (components/lazy.tsx): each is shaped
 // like its screen, so the screen that takes its place moves nothing (docs/design-system.md §2)
-import { lightbox } from '../state/media';
 import { modal, settingsTab } from '../state/ui';
 import { Bone, DialogPlaceholder, Placeholder, useMediaQuery } from './ui';
-import { useRef } from 'preact/hooks';
-import { useDialog } from './dialog';
 import { t } from './messages';
-import { t as tm } from './media/messages';
 
 const closeModal = () => (modal.value = null);
 
@@ -97,35 +93,7 @@ export function ModelPickerPlaceholder() {
   );
 }
 
-/** The image viewer while its code loads: its dark page, its bar, and a picture */
-export function ViewerPlaceholder() {
-  const ref = useRef<HTMLDivElement>(null);
-  const close = () => (lightbox.value = null);
-  useDialog(ref, { onClose: close });
-  return (
-    <div
-      ref={ref}
-      role="dialog"
-      aria-modal="true"
-      aria-label={tm('viewer.label')}
-      tabIndex={-1}
-      class="fixed inset-0 z-[70] flex flex-col bg-canvas/95 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
-      onMouseDown={close}
-    >
-      <Placeholder class="flex min-h-0 flex-1 flex-col">
-        <div class="flex h-12 items-center gap-2 px-3">
-          <Bone class="size-4" />
-          <Bone class="h-3.5 w-40" />
-        </div>
-        <div class="grid min-h-0 flex-1 place-items-center p-2">
-          <PicturePlaceholder />
-        </div>
-      </Placeholder>
-    </div>
-  );
-}
-
-/** A picture of the viewer whose bytes are being read: as wide as most pictures show */
+/** A picture of the preview whose bytes are being read: as wide as most pictures show */
 export function PicturePlaceholder() {
   return <Bone class="aspect-[4/3] w-[min(80vw,40rem)] max-w-full rounded-xl" />;
 }

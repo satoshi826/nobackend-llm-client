@@ -1,7 +1,6 @@
 // Stored images and videos (files: lib/db/files.ts), whatever made them: an image or video answer, the generate_image
-// tool, a chat model's own image output, or the user. Here: storing a reply's images, what the viewer shows, and
+// tool, a chat model's own image output, or the user. Here: storing a reply's images, what features act on, and
 // deleting files, which empties the slots of the answers that showed them.
-import { signal } from '@preact/signals';
 import type { Conversation, MessageRecord } from '../lib/db/schema';
 import type { Part } from '../lib/providers/types';
 import { deleteFiles, getFile, readBytes, readThumb, storeBytes } from '../lib/db/files';
@@ -10,6 +9,7 @@ import { baseName, folderOf } from '../lib/paths';
 import * as repo from '../lib/db/repo';
 import { base64ToBlob } from '../lib/base64';
 import { conversations, currentId, messages, messagesLoaded, openConversation, saveMessage, startNewChat } from './conversations';
+import { dropFromPreview } from './preview';
 
 type FilePart = Extract<Part, { type: 'file' }>;
 
@@ -50,34 +50,11 @@ export async function saveReplyImage(conv: Conversation, messageId: string, data
   return (await storeImages(conv, messageId, [blob]))[0];
 }
 
-/** An image or a video in the viewer; one brought in by the user belongs to no conversation */
+/** A stored image or video, as features act on it (the chat it was made in, the answer that made it) */
 export interface MediaItem {
   fileId: string;
   conversationId?: string;
   messageId?: string;
-  /** Its path in the Files tab, when the caller knows it */
-  name?: string;
-  /** A video (stored with the images): played, and offered nothing to make from it */
-  video?: boolean;
-}
-
-/** An image a message holds itself, not a file (a page's screenshot a tool showed the model): it can only be looked at */
-export interface HeldImage {
-  /** Its data: URL */
-  src: string;
-  name: string;
-}
-
-/** The viewer over the chat: the items it steps through and the one shown */
-export const lightbox = signal<{ items: (MediaItem | HeldImage)[]; index: number } | null>(null);
-
-export function openHeldImage(image: HeldImage) {
-  lightbox.value = { items: [image], index: 0 };
-}
-
-/** Open the viewer on one of the images of a message */
-export function openLightbox(parts: { fileId: string }[], index: number, owner: { conversationId: string; messageId: string }) {
-  lightbox.value = { items: parts.map((p) => ({ fileId: p.fileId, ...owner })), index };
 }
 
 /** What a feature adds to the copy of a stored file the user downloads (an image's prompt and settings); the stored file stays as it is */
@@ -141,6 +118,7 @@ export async function openChatOf(item: MediaItem) {
 export async function removeFiles(ids: string[]) {
   await emptySlots((await Promise.all(ids.map((id) => getFile(id)))).filter((f) => !!f));
   await deleteFiles(ids);
+  dropFromPreview(ids);
 }
 
 /** The answers that showed these files, deleted (or being deleted), keep an empty slot */

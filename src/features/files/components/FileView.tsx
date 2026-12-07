@@ -1,29 +1,28 @@
-// A text file on its page: read, edit, undo the last change, download, print (to PDF), use in a chat
+// A text file in the preview: read, edit, download, print (to PDF), use in a chat
 import { createPortal } from 'preact/compat';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { baseName, extOf, folderOf } from '../../../lib/paths';
+import { extOf } from '../../../lib/paths';
 import type { TextEntry } from '../../../lib/db/catalog';
-import { showChat } from '../../../state/conversations';
 import { showToast } from '../../../state/ui';
 import { copyText } from '../../../components/clipboard';
 import { Markdown } from '../../../components/Markdown';
 import { useDialog } from '../../../components/dialog';
-import { FilesHeader } from './FilesHeader';
+import { PreviewBar } from '../../../components/preview/Preview';
 import { Button, Icon, IconButton, Later, Modal, Segmented, Spinner, cx, useFocusWhen, useInPlace } from '../../../components/ui';
 import { SandboxFrame, svgPage } from '../../../components/SandboxFrame';
 import { isProblem, type PageLog, type SandboxPage } from '../../../lib/sandbox/client';
 import { settings } from '../../../state/settings';
 import { parseDelimited } from '../csv';
-import { attachExisting, closeFileView, fileReturnsToChat, openFolder, downloadFile, fileList, pageOf, readText, refreshFiles, saveUserText, siteSignature } from '../state';
-import { ActionMenu, DeleteFileButton, FileName, FolderCrumbs, SubBar, WebSource } from './common';
+import { downloadFile, fileList, pageOf, readText, refreshFiles, saveUserText, siteSignature } from '../state';
+import { ActionMenu, DeleteFileButton, FileName, FilePlace, UseInChat, WebSource } from './common';
 import { FileBodyPlaceholder } from './placeholders';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
 
 export function FileView({ f }: { f: TextEntry }) {
-  // Its text, read with it (records carry no texts). A newer version of the same file is shown once it is read: until
-  // then the one before stays
-  const [text, setText] = useState<{ id: string; text: string } | null>(null);
+  // Its text, read with it (records carry no texts). A newer version of the file is shown once it is read: until then
+  // the one before stays
+  const [text, setText] = useState<string | null>(null);
   // The text edited in place of its view; the keyboard comes back to its button
   const edit = useInPlace<HTMLButtonElement>();
   const [draft, setDraft] = useState('');
@@ -31,35 +30,24 @@ export function FileView({ f }: { f: TextEntry }) {
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let alive = true;
-    const id = f.id;
-    void readText(id).then((t) => alive && setText({ id, text: t }));
+    void readText(f.id).then((t) => alive && setText(t));
     return () => {
       alive = false;
     };
   }, [f.id, f.updatedAt]);
-  const { close: endEdit } = edit;
-  useEffect(() => endEdit(), [f.id, endEdit]);
 
-  // What needs no text shows at once: the header; the rest once the text is read (a placeholder if that takes long)
-  const header = (
-    <FilesHeader
-      title={
-        <div class="flex min-w-0 flex-1 items-center px-1">
-          <FolderCrumbs folder={folderOf(f.path)} name={baseName(f.path)} />
-        </div>
-      }
-      searchIn={folderOf(f.path)}
-      onSearch={() => openFolder(folderOf(f.path) || null)}
-    />
-  );
-  if (text?.id !== f.id)
+  // What needs no text shows at once: its name and where it is; the rest once the text is read (a placeholder if that
+  // takes long)
+  const title = <FileName f={f} />;
+  const place = <FilePlace f={f} />;
+  if (text === null)
     return (
-      <main class="flex min-w-0 flex-1 flex-col">
-        {header}
+      <>
+        <PreviewBar title={title} place={place} />
         <Later>
           <FileBodyPlaceholder />
         </Later>
-      </main>
+      </>
     );
   const shown = text;
   const ext = extOf(f.path);
@@ -83,12 +71,13 @@ export function FileView({ f }: { f: TextEntry }) {
   };
 
   return (
-    <main class="flex min-w-0 flex-1 flex-col">
-      {header}
-      <SubBar
-        start={
+    <>
+      <PreviewBar
+        title={title}
+        place={place}
+        actions={
           <>
-            {/* The same order as on an image's page: edit, (use), download, delete, the rest in the menu */}
+            {/* The same order for every file: edit, use, download, delete, the rest in the menu */}
             {!edit.open && (
               <Button
                 ref={edit.control}
@@ -96,7 +85,7 @@ export function FileView({ f }: { f: TextEntry }) {
                 aria-label={t('file.edit')}
                 title={t('file.editTitle')}
                 onClick={() => {
-                  setDraft(shown.text);
+                  setDraft(shown);
                   edit.show();
                 }}
               >
@@ -104,37 +93,18 @@ export function FileView({ f }: { f: TextEntry }) {
                 <span class="hidden sm:inline">{t('file.edit')}</span>
               </Button>
             )}
-            <Button
-              class="text-sm"
-              aria-label={t('useInChat')}
-              title={t('useInChatTitle')}
-              onClick={() => {
-                void attachExisting(f.id);
-                showChat();
-              }}
-            >
-              <Icon name="paperclip" />
-              <span class="hidden sm:inline">{t('useInChat')}</span>
-            </Button>
-            <IconButton label={t('download')} onClick={() => void downloadFile(f, shown.text)}>
+            <UseInChat f={f} />
+            <IconButton label={t('download')} onClick={() => void downloadFile(f, shown)}>
               <Icon name="download" />
             </IconButton>
             <DeleteFileButton f={f} />
             <ActionMenu
-              start
               actions={[
-                { icon: 'copy', label: t('file.copyTitle'), run: () => void copyText(shown.text, t('file.copied')) },
+                { icon: 'copy', label: t('file.copyTitle'), run: () => void copyText(shown, t('file.copied')) },
                 { icon: 'printer', label: t('file.print'), run: print }
               ]}
             />
           </>
-        }
-        center={<FileName f={f} />}
-        end={
-          // Back to where it was opened from: the chat, or the Files tab
-          <IconButton label={fileReturnsToChat() ? t('file.backToChat') : t('file.close')} onClick={closeFileView}>
-            <Icon name="x" class="size-5" />
-          </IconButton>
         }
       />
       <WebSource f={f} />
@@ -153,7 +123,7 @@ export function FileView({ f }: { f: TextEntry }) {
             </Button>
             <Button
               variant="primary"
-              disabled={draft === shown.text}
+              disabled={draft === shown}
               onClick={async () => {
                 await saveUserText(f.id, draft);
                 edit.close(true);
@@ -166,13 +136,13 @@ export function FileView({ f }: { f: TextEntry }) {
           </div>
         </div>
       ) : (
-        <div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 sm:px-3 md:pl-0 md:pr-3">
+        <div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 sm:px-3">
           <div ref={body} class="glass rise mx-auto my-3 w-full max-w-3xl rounded-[22px] px-5 py-6 sm:my-4 sm:px-8">
-            <FileBody file={f} text={shown.text} ext={ext} />
+            <FileBody file={f} text={shown} ext={ext} />
           </div>
         </div>
       )}
-    </main>
+    </>
   );
 }
 

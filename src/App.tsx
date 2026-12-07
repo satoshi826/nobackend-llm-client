@@ -11,14 +11,14 @@ import { LockScreen } from './components/LockScreen';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
 import { lazyComponent } from './components/lazy';
-import { ModelPickerPlaceholder, SettingsPlaceholder, ViewerPlaceholder } from './components/placeholders';
+import { ModelPickerPlaceholder, SettingsPlaceholder } from './components/placeholders';
 import { FetchDialog, PageFetcher } from './components/FetchDialog';
 import { PAGE_WEB } from './lib/fetcher/config';
 import { Button, cx, Icon, Spinner } from './components/ui';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { mainViews } from './components/extensions';
 import { mainView } from './state/ui';
-import { lightbox } from './state/media';
+import { Preview } from './components/preview/Preview';
 import { markdownSettled } from './components/Markdown';
 import { t } from './components/messages';
 import { t as ts } from './components/settings/messages';
@@ -27,10 +27,9 @@ import { t as ts } from './components/settings/messages';
 const closeModal = () => (modal.value = null);
 const ModelPicker = lazyComponent(() => import('./components/ModelPicker').then((m) => m.ModelPicker), { placeholder: ModelPickerPlaceholder, overlay: true, onDismiss: closeModal });
 const SettingsModal = lazyComponent(() => import('./components/SettingsModal').then((m) => m.SettingsModal), { placeholder: SettingsPlaceholder, overlay: true, onDismiss: closeModal });
-const Lightbox = lazyComponent(() => import('./components/media/Viewer').then((m) => m.Lightbox), { placeholder: ViewerPlaceholder, overlay: true, onDismiss: () => (lightbox.value = null) });
 
 /**
- * The chat, or a screen a feature registered (e.g. a file). Another screen chosen is drawn once the press has shown
+ * The chat, or a screen a feature registered (e.g. the Files tab). Another screen chosen is drawn once the press has shown
  * (the sidebar's choice is painted first), and the one before stays until then: a screen of many entries can take
  * longer to draw than a press may wait to show (docs/design-system.md §2)
  */
@@ -38,9 +37,9 @@ function MainArea() {
   const chosen = mainView.value;
   const [v, setDrawn] = useState(chosen);
   // A passive effect: it runs after the next paint. The same screen chosen again keeps the one drawn
-  useEffect(() => setDrawn((d) => (d.kind === chosen.kind && d.id === chosen.id ? d : chosen)), [chosen]);
+  useEffect(() => setDrawn((d) => (d.kind === chosen.kind ? d : chosen)), [chosen]);
   const view = v.kind !== 'chat' ? mainViews.find((x) => x.kind === v.kind) : undefined;
-  return view ? <view.Component id={v.id} /> : <ChatView />;
+  return view ? <view.Component /> : <ChatView />;
 }
 
 /** The page background behind the glass (Settings → 表示): moving light, a solid colour or the user's picture */
@@ -215,7 +214,7 @@ export function App() {
       <Sidebar />
       <MainArea />
       <Modals />
-      {lightbox.value && <Lightbox />}
+      <Preview />
       <FetchDialog />
       {PAGE_WEB && <PageFetcher />}
       <ConfirmDialog />

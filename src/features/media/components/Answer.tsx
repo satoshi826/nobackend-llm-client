@@ -59,7 +59,7 @@ export function ReplyImages({ m }: { m: MessageRecord }) {
   const files = filesOf(m).filter((f) => f.mimeType.startsWith('image/'));
   return files.length ? (
     <div class="my-2">
-      <MediaGrid files={files} owner={{ conversationId: m.conversationId, messageId: m.id }} />
+      <MediaGrid files={files} />
     </div>
   ) : null;
 }
@@ -75,7 +75,7 @@ export function ImageAnswer({ m }: { m: MessageRecord }) {
   return (
     <div class="space-y-2">
       {m.status === 'done' && !files.length && <p class="text-sm text-muted">{ti('deleted')}</p>}
-      <MediaGrid files={files} owner={{ conversationId: m.conversationId, messageId: m.id }} />
+      <MediaGrid files={files} />
       {(img.blurred || !!img.violations) && (
         <p class="text-xs text-warn">{[img.blurred && ti('info.blurred'), !!img.violations && ti('info.violations', { n: img.violations })].filter(Boolean).join(' · ')}</p>
       )}

@@ -1,19 +1,13 @@
-// Input box pieces: the attach button (device / saved files), the list of attached files, and choosing a new chat's
-// working folder from its empty screen
+// Input box pieces: the attach button (device / saved files), and the list of attached files
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { computed, signal } from '@preact/signals';
 import type { Conversation } from '../../../lib/db/schema';
 import type { NewChatEntry } from '../../../components/extensions';
-import { Button, Icon, Modal, Spinner, cx } from '../../../components/ui';
+import { Button, Icon, Spinner, cx } from '../../../components/ui';
 import { MenuItem, Popover } from '../../../components/menu';
 import { FilePicker } from '../../../components/FilePicker';
-import { ATTACH_INLINE_CHARS, attachExisting, chatInFolder, detach, openFolder, shownWorkDir, uploadFiles, workDirChoices } from '../state';
+import { ATTACH_INLINE_CHARS, attachExisting, detach, uploadFiles } from '../state';
 import { currentDraft } from '../../../state/conversations';
-import { FolderChoice } from '../filer/dialogs';
-import { currentInstructions } from '../../../state/instructions';
-import { openPreview } from '../../../state/preview';
-import { atPath } from '../../../lib/db/catalog';
-import { AGENTS_MD } from '../../../lib/model-path';
 import { MediaImage } from '../../../components/media/Thumb';
 import { modelOf } from '../../../state/models';
 import { formatBytes } from '../../../lib/i18n';
@@ -29,35 +23,6 @@ const setMenu = (open: boolean) => (attachMenu.value = open);
 
 /** On a new chat's empty screen: the attach menu of the input box */
 export const attachEntry: NewChatEntry = { icon: 'paperclip', label: () => t('attach.entry'), run: () => setMenu(true) };
-
-/** The Files tab's folders, to start the chat in one as their menu's "Chat in this folder" does */
-function WorkDirDialog({ onClose }: { onClose(): void }) {
-  return (
-    <Modal title={t('workDir.choose')} onClose={onClose}>
-      <p class="mb-3 text-sm text-muted">{t('workDir.chooseNote')}</p>
-      <ul class="space-y-0.5">
-        {workDirChoices.value.map((f) => (
-          <FolderChoice
-            key={f}
-            folder={f}
-            onPick={(folder) => {
-              onClose();
-              void chatInFolder(folder);
-            }}
-          />
-        ))}
-      </ul>
-    </Modal>
-  );
-}
-
-/** On a new chat's empty screen: a folder to work in, while there is one and the chat has none (never a temporary chat) */
-export const workDirEntry: NewChatEntry = {
-  icon: 'folder',
-  label: () => t('workDir.choose'),
-  shown: (conv) => !conv.temporary && !shownWorkDir(conv) && workDirChoices.value.length > 0,
-  Dialog: WorkDirDialog
-};
 
 export function AttachButton({ conv }: { conv: Conversation }) {
   const menu = attachMenu.value;
@@ -129,40 +94,13 @@ export function AttachButton({ conv }: { conv: Conversation }) {
   );
 }
 
-/** Above the text area: the conversation's working folder, and the attached files */
+/** Above the text area: the attached files */
 export function AttachmentChips({ conv }: { conv: Conversation }) {
   const list = attached.value;
   const sees = !!modelOf(conv.providerId, conv.modelId)?.capabilities.vision;
-  const dir = shownWorkDir(conv);
-  // The folder's AGENTS.md, when it is sent with this chat's replies
-  const agents = dir && currentInstructions.value.folder ? atPath(dir + AGENTS_MD) : undefined;
-  if (!list.length && !dir) return null;
+  if (!list.length) return null;
   return (
     <div class="flex flex-wrap gap-1 px-3 pt-2.5">
-      {dir && (
-        <button
-          type="button"
-          class="inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs text-muted hover:bg-glass-strong hover:text-ink"
-          data-tip={t('workDir.title')}
-          aria-label={t('workDir.label', { name: dir })}
-          onClick={() => openFolder(dir)}
-        >
-          <Icon name="folder" class="size-3 shrink-0" />
-          <span class="truncate">{dir}</span>
-        </button>
-      )}
-      {agents && (
-        <button
-          type="button"
-          class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-muted hover:bg-glass-strong hover:text-ink"
-          data-tip={t('workDir.agentsTitle')}
-          aria-label={t('workDir.agentsLabel')}
-          onClick={() => openPreview([{ fileId: agents.id }])}
-        >
-          <Icon name="book" class="size-3 shrink-0" />
-          {AGENTS_MD}
-        </button>
-      )}
       {list.map((a) => {
         const image = !!a.mime?.startsWith('image/');
         // An image a model that cannot see gets only by its name, type and size

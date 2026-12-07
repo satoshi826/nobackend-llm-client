@@ -2,11 +2,12 @@
 // (run_javascript, which the sandbox feature offers), and the Files tab.
 // Importing this module registers everything with the core through extension points;
 // the core never imports anything from here.
-import { registerComposerAddon, registerFilePreview, registerMainView, registerSettingsTab, registerSidebarTab, registerToolView, registerUserMessageExtra } from '../../components/extensions';
+import { registerChatHeaderPart, registerComposerAddon, registerFilePreview, registerMainView, registerSettingsTab, registerSidebarTab, registerToolView, registerUserMessageExtra } from '../../components/extensions';
 import { lazyComponent } from '../../components/lazy';
 import { SettingsPanelPlaceholder } from '../../components/placeholders';
 import { FilePreviewPlaceholder, FilerPlaceholder } from './components/placeholders';
-import { attachEntry, AttachButton, AttachmentChips, workDirEntry } from './components/Composer';
+import { attachEntry, AttachButton, AttachmentChips } from './components/Composer';
+import { showsWorkDir, WorkDirControl } from './components/WorkDir';
 import { FilesPanel } from './components/FilesPanel';
 import { FileToolDetail, UserAttachments } from './components/Message';
 import { selectFilesTab, takeAttachments, uploadFiles } from './state';
@@ -46,12 +47,8 @@ registerComposerAddon({
   onFiles: (files, conv) => void uploadFiles(files, conv),
   entry: attachEntry
 });
-// A new chat's working folder, chosen on its empty screen: it has no control in the input box (its chip shows it once
-// chosen), only that way in, next to attaching
-registerComposerAddon({
-  id: 'workdir',
-  entry: workDirEntry
-});
+// The chat's working folder, seen and given in the header
+registerChatHeaderPart({ id: 'workdir', shown: showsWorkDir, Component: WorkDirControl });
 registerToolView({
   names: FILE_TOOL_NAMES,
   label: fileToolLabel,

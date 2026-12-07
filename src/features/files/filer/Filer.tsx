@@ -1,8 +1,8 @@
-// The file manager in the main area, in one of three ways the sidebar chooses: by folder (the folders inside the open
-// one first, then what sits right in it), by type, or by chat (everything of that kind, wherever it is). The header
-// holds the search and upload (selected entries get their actions over it); the row under it the count, the open
-// folder's path, the filters in effect, the sort menu and the layout. Every entry has a menu ("…", or a right click);
-// entries can be dragged onto a folder, and files from the device dropped anywhere (into the open folder).
+// The file manager in the main area, in one of three ways the sidebar chooses: by folder (an open folder's chats, then
+// the folders inside it, then what sits right in it), by type, or by chat (everything of that kind, wherever it is).
+// The header holds the search and upload (selected entries get their actions over it); the row under it the count, the
+// open folder's path, the filters in effect, the sort menu and the layout. Every entry has a menu ("…", or a right
+// click); entries can be dragged onto a folder, and files from the device dropped anywhere (into the open folder).
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { baseName, folderOf, isInside, pathKey } from '../../../lib/paths';
@@ -47,6 +47,7 @@ import { formatList, formatNumber } from '../../../lib/i18n';
 import { convTitle, KIND_ICONS, useFilerItems, viewLabel, VIEW_ICONS } from './use-items';
 import { Card, folderKey, FolderTile, ListView, useDropTarget, type EntryApi } from './entries';
 import { MoveDialog, RenameDialog } from './dialogs';
+import { FolderChats } from './FolderChats';
 import { SortMenu } from './SortMenu';
 import { t } from '../messages';
 import { sentences } from '../../../components/messages';
@@ -338,6 +339,8 @@ export function Filer() {
       {/* .selecting shows every entry's check (entries are not drawn again for it) */}
       <div ref={scrollArea} class={cx('scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3 sm:px-4 sm:pb-4 md:pr-7 md:pl-1', selecting && 'selecting')}>
         <ScrollArea.Provider value={scrollArea}>
+        {/* An open folder's chats: from memory, so with the folder at once, before its entries */}
+        {here && <FolderChats path={here} />}
         {!items ? (
           <Later>
             <EntriesPlaceholder />
@@ -393,7 +396,7 @@ export function Filer() {
       )}
       {dialog?.kind === 'renameFolder' && <RenameDialog title={t('folder.rename')} label={t('folder.renameLabel')} note={t('folder.renameNote')} initial={dialog.path.slice(0, -1)} onClose={() => setDialog(null)} onSave={(v) => renameFolder(dialog.path, v)} />}
       {dialog?.kind === 'renameItem' && <RenameDialog title={t('filer.rename')} label={t('filer.renameLabel')} initial={baseName(dialog.item.name)} onClose={() => setDialog(null)} onSave={(v) => renameItem({ id: dialog.item.id, path: dialog.item.name }, v)} />}
-      {dialog?.kind === 'newFolder' && <RenameDialog title={t('folder.new')} label={t('folder.newLabel')} initial="" onClose={() => setDialog(null)} onSave={(v) => createFolder(inFolder ?? '', v)} />}
+      {dialog?.kind === 'newFolder' && <RenameDialog title={t('folder.new')} label={t('folder.newLabel')} initial="" onClose={() => setDialog(null)} onSave={async (v) => !!(await createFolder(inFolder ?? '', v))} />}
       {dragging && (
         <div class="pointer-events-none absolute inset-2 grid place-items-center rounded-[22px] border-2 border-dashed border-accent bg-accent-soft text-sm font-medium text-ink-strong backdrop-blur-sm">
           {inFolder ? t('filer.dropInto', { name: inFolder.slice(0, -1) }) : t('filer.drop')}

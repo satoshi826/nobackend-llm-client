@@ -28,22 +28,22 @@ function fitting(make: () => string): string | undefined {
 }
 
 /**
- * Make a new folder in `parent` (kept, empty, to drop or move things into); false (after a toast) when that name is in
- * use, is not one every disk takes, or is too deep or too long
+ * Make a new folder in `parent` (kept, empty, to drop or move things into): its path ('a/b/'), or undefined (after a
+ * toast) when that name is in use, is not one every disk takes, or is too deep or too long
  */
-export async function createFolder(parent: string, raw: string): Promise<boolean> {
+export async function createFolder(parent: string, raw: string): Promise<string | undefined> {
   const path = fitting(() => {
     checkNames(raw);
     return parent + cleanFolderName(raw);
   });
-  if (!path || path === parent) return false;
+  if (!path || path === parent) return undefined;
   return withTakenPaths(async (space) => {
     if (freeFolder(path, space) !== path) {
       showToast(t('folder.exists', { name: path }), 'error');
-      return false;
+      return undefined;
     }
     await fdb.makeFolder(path);
-    return true;
+    return path;
   });
 }
 

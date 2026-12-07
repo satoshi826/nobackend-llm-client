@@ -3,13 +3,13 @@
 // run_javascript, and loading the data
 import * as fdb from '../../../lib/db/files';
 import { convertWorkDirs, moveIntoWorkDirs } from '../../../lib/db/paths';
-import { allFiles, allFolders, atPath, catalogFile, ensureCatalog, folderPath, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
+import { allFiles, allFolders, atPath, catalogFile, ensureCatalog, folderAt, folderPath, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
 import { changedOutside } from '../../../lib/db/file-store';
 import { attachmentsOf, fileUses, modelPathOf } from './attachments';
 import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, textMimeFromName, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord, Origin } from '../../../lib/db/schema';
-import { conversations, updateConversation, writingOf } from '../../../state/conversations';
+import { conversations, currentId, draft, updateConversation, writingOf } from '../../../state/conversations';
 import { filesVersion } from '../../../state/stored';
 import { computed, signal } from '@preact/signals';
 import { registerDataLoader } from '../../../state/lifecycle';
@@ -71,21 +71,85 @@ async function saveFetched(r: Fetched, conv: Conversation, to?: { path: string; 
 /** Bumped once the catalog is loaded (and after an import), for what shows its folders before they change */
 const catalogLoads = signal(0);
 
-/** A conversation's working folder for the screen ('todo-app/'; ''), drawn again as the catalog loads and folders change */
-export function shownWorkDir(conv: Conversation): string {
+/** A conversation's working folder as the screen shows it: its path ('todo-app/'), none yet, or none since it was deleted */
+export type ShownWorkDir = { kind: 'folder'; path: string } | { kind: 'none' } | { kind: 'deleted' };
+
+/**
+ * A conversation's working folder for the screen, drawn again as the catalog loads and folders change; undefined while
+ * the catalog, which tells its folder from a deleted one, loads
+ */
+export function shownWorkDir(conv: Conversation): ShownWorkDir | undefined {
   void filesVersion.value;
-  void catalogLoads.value;
-  return folderPath(conv.workDirId);
+  if (!conv.workDirId) return { kind: 'none' };
+  if (!catalogLoads.value) return undefined;
+  const path = folderPath(conv.workDirId);
+  return path ? { kind: 'folder', path } : { kind: 'deleted' };
 }
 
-/** The folders a new chat can be started in (chatInFolder: any of the Files tab's), by path, as the catalog loads and folders change */
-export const workDirChoices = computed(() => {
+/** The conversations that work in each folder (by its id), the most recently changed first */
+const chatsByFolder = computed(() => {
+  const by = new Map<string, Conversation[]>();
+  for (const c of conversations.value) {
+    if (!c.workDirId) continue;
+    const list = by.get(c.workDirId);
+    if (list) list.push(c);
+    else by.set(c.workDirId, [c]);
+  }
+  for (const list of by.values()) list.sort((a, b) => b.updatedAt - a.updatedAt);
+  return by;
+});
+
+const NO_CHATS: Conversation[] = [];
+
+/**
+ * The conversations that work in the folder at `path` ('notes/'), the most recently changed first; a temporary chat only
+ * while it is the open one (the others are left behind), as the conversation chooser lists them
+ */
+export function chatsInFolder(path: string): Conversation[] {
   void filesVersion.value;
   void catalogLoads.value;
+  const all = chatsByFolder.value.get(folderAt(path)?.id ?? '') ?? NO_CHATS;
+  const open = currentId.value;
+  return all.some((c) => c.temporary && c.id !== open) ? all.filter((c) => !c.temporary || c.id === open) : all;
+}
+
+/** A folder a chat can be given: its path ('a/b/'), and when it was last used (changed, or a chat working in it was) */
+export interface WorkDirChoice {
+  path: string;
+  used: number;
+}
+
+/** The folders a chat can be given (any of the Files tab's), the most recently used first, as the catalog loads and folders change */
+export const workDirChoices = computed((): WorkDirChoice[] => {
+  void filesVersion.value;
+  void catalogLoads.value;
+  const used = new Map<string, number>();
+  for (const [id, chats] of chatsByFolder.value) {
+    const path = folderPath(id);
+    if (path) used.set(path, chats[0].updatedAt);
+  }
   return allFolders()
-    .map((f) => f.path)
-    .sort((a, b) => a.localeCompare(b));
+    .map((f) => ({ path: f.path, used: Math.max(f.updatedAt, used.get(f.path) ?? 0) }))
+    .sort((a, b) => b.used - a.used || a.path.localeCompare(b.path));
 });
+
+/**
+ * Give a conversation that has no working folder (none yet, or its folder was deleted) the folder at `folder`
+ * ('notes/'), as the user chose it. False, changing nothing, when it has one (a chat keeps its folder), when it is a
+ * temporary chat, or when there is no such folder. Until then the chat's model reached no file under /user/; the
+ * folder's files reach it in the note sent with its next message. A new chat not saved yet stays a draft, with its text
+ */
+export function giveWorkDir(conv: Conversation, folder: string): Promise<boolean> {
+  // In the path queue: a reply making the chat's folder meanwhile goes before this or after it, never across it
+  return withTakenPaths(async () => {
+    const saved = conversations.value.find((c) => c.id === conv.id);
+    const now = saved ?? (draft.value.id === conv.id ? draft.value : undefined);
+    const dir = folderAt(folder);
+    if (!now || now.temporary || folderPath(now.workDirId) || !dir) return false;
+    await updateConversation({ workDirId: dir.id }, saved ? conv.id : null);
+    return true;
+  });
+}
 
 /** The conversation's working folder as it is now ('todo-app/'; '' before its first file, or when it is gone) */
 export function workDirOf(convId: string): string {

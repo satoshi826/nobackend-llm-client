@@ -150,7 +150,7 @@ export const folders: Flow = {
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await main.getByText('renamed-page', { exact: true }).waitFor();
     await page.getByRole('tab', { name: 'Chats' }).click();
-    await page.getByRole('button', { name: 'Working folder: renamed-page/' }).waitFor();
+    await page.getByRole('button', { name: 'Working folder: renamed-page' }).waitFor();
     // Folders are kept, an empty one too
     await page.reload();
     await page.getByRole('tab', { name: 'Files' }).click();
@@ -166,6 +166,87 @@ export const folders: Flow = {
     await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
     await page.getByRole('main').getByText('drafts', { exact: true }).waitFor({ state: 'detached' });
     await sidebarDrafts.waitFor({ state: 'detached' });
+  }
+};
+
+export const workingFolder: Flow = {
+  name: 'workingFolder',
+  label:
+    "a chat with a message and no working folder → its header says so; the folder chooser (Esc gives the focus back) gives it a folder of the Files tab → the model's next reply lists it under /user/ → a new chat makes a new folder from the chooser, which is the chat's → that folder deleted in the Files tab, the header says so and offers the chooser again → the first folder in the Files tab lists the first chat, which opens from there",
+  async run({ page, url, a11y, focus, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await openFilesTab(page);
+    await page.getByRole('button', { name: 'Add here' }).click();
+    await page.getByRole('menuitem', { name: 'New folder' }).click();
+    // Sent from the field: the dialog's Save button may still be rising into place
+    await page.getByLabel('Folder name').fill('travel-notes');
+    await page.getByLabel('Folder name').press('Enter');
+    await page.getByRole('main').getByText('travel-notes', { exact: true }).waitFor();
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    // The empty screen leaves the folder to the header
+    await page.getByRole('main').getByRole('button', { name: 'Attach a file', exact: true }).waitFor();
+    if (await page.getByRole('main').getByRole('button', { name: 'Choose a working folder', exact: true }).count()) throw new Error('The empty screen offers a working folder');
+    await send(page, 'こんにちは');
+    await settled(page);
+    const header = page.locator('header');
+    const none = header.getByRole('button', { name: 'No working folder', exact: true });
+    await none.waitFor();
+    await shot('header-no-folder');
+    await none.click();
+    const chooser = page.getByRole('dialog', { name: 'Choose a working folder' });
+    await chooser.getByRole('button', { name: /^travel-notes/ }).waitFor();
+    await a11y('folder chooser');
+    await focus('folder chooser');
+    await shot('folder-chooser');
+    // Closed without a choice, it changes nothing and gives the focus back to the control
+    await page.keyboard.press('Escape');
+    await chooser.waitFor({ state: 'detached' });
+    await until('the focus to go back to the folder control', () => none.evaluate((e) => e === document.activeElement));
+    await none.click();
+    await chooser.getByRole('button', { name: /^travel-notes/ }).click();
+    await header.getByRole('button', { name: 'Working folder: travel-notes', exact: true }).waitFor();
+    await shot('header-folder');
+    // The folder's files reach the model in the note sent with the next message: its listing of /user/ has it
+    await send(page, `#call bash ${JSON.stringify({ command: 'ls /user/' })}`);
+    await settled(page);
+    const listed = await page.locator('[data-message-id]').last().textContent();
+    if (!/結果:[\s\S]*travel-notes/.test(listed ?? '')) throw new Error(`The model's listing of /user/ does not have the folder: ${listed}`);
+
+    // A new chat: a new folder made in the chooser is its own
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+    await none.click();
+    await chooser.getByRole('button', { name: 'New folder', exact: true }).click();
+    await chooser.getByRole('textbox', { name: 'Folder name' }).fill('trip-plan');
+    await chooser.getByRole('textbox', { name: 'Folder name' }).press('Enter');
+    await header.getByRole('button', { name: 'Working folder: trip-plan', exact: true }).waitFor();
+    await send(page, '旅の計画');
+    await settled(page);
+    // Deleted in the Files tab, the header says so, and the chooser gives it another
+    await openFilesTab(page);
+    await page.getByRole('main').getByText('trip-plan', { exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('main').getByText('trip-plan', { exact: true }).waitFor({ state: 'detached' });
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    const deleted = header.getByRole('button', { name: 'Working folder deleted', exact: true });
+    await deleted.click();
+    await chooser.getByRole('button', { name: /^travel-notes/ }).waitFor();
+    await page.keyboard.press('Escape');
+    await chooser.waitFor({ state: 'detached' });
+    await shot('header-deleted');
+
+    // The first folder lists its chat, which opens from there
+    await openFilesTab(page);
+    await page.getByRole('main').getByText('travel-notes', { exact: true }).click();
+    const chats = page.getByRole('region', { name: 'Chats in this folder' });
+    await chats.getByRole('button', { name: 'New chat', exact: true }).waitFor();
+    if (await chats.getByRole('button', { name: '旅の計画' }).count()) throw new Error("A chat whose folder was deleted is listed in another folder");
+    await a11y('folder chats');
+    await shot('folder-chats');
+    await chats.getByRole('button', { name: 'こんにちは' }).click();
+    await header.getByRole('button', { name: 'Working folder: travel-notes', exact: true }).waitFor();
+    await page.getByRole('main').getByText('こんにちは', { exact: true }).first().waitFor();
   }
 };
 

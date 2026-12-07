@@ -1,5 +1,5 @@
-// Chat header: conversation title, temporary chat, context meter (with the conversation's cost), tools and output
-// (the model is chosen in the input box: see Composer)
+// Chat header: conversation title, what features show beside it (the working folder), temporary chat, context meter
+// (with the conversation's cost), tools and output (the model is chosen in the input box: see Composer)
 import { currentConv, isDraft, messagesLoaded, startNewChat } from '../../state/conversations';
 import { compactConversation, compactingConv, compactionPreview, contextUsage, lastCompaction } from '../../state/compaction';
 import { settings } from '../../state/settings';
@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Badge, Button, Chip, Icon, Spinner, cx } from '../ui';
 import { Popover } from '../menu';
 import { PageHeader } from '../PageHeader';
+import { chatHeaderParts } from '../extensions';
 import { sentences } from '../messages';
 import { t } from './messages';
 import { ChatOptionsButton } from './ChatOptions';
@@ -188,9 +189,15 @@ function ContextDetails({ pct, tone, busy, onSettings }: { pct: number | null; t
 export function Header() {
   const conv = currentConv.value;
   const draft = isDraft.value;
+  const parts = chatHeaderParts.filter((p) => p.shown(conv));
   return (
     <PageHeader>
-      <h1 class="min-w-0 truncate px-1.5 text-sm font-medium text-ink-strong">{draft ? t('header.newChat') : conv.title}</h1>
+      {/* On a phone what a feature shows about the conversation (its working folder) takes the title's place; the title
+          stays the page's heading for screen readers */}
+      <h1 class={cx('min-w-0 truncate px-1.5 text-sm font-medium text-ink-strong', parts.length > 0 && 'max-md:sr-only')}>{draft ? t('header.newChat') : conv.title}</h1>
+      {parts.map((p) => (
+        <p.Component key={p.id} conv={conv} />
+      ))}
       {draft ? (
         // Before the first message, the new chat can be switched to/from a temporary (unsaved) chat here
         <Chip

@@ -74,16 +74,14 @@ export interface ComposerAddon {
   entry?: NewChatEntry;
 }
 
-/**
- * A button on a new chat's empty screen that does what the add-on's own control does (turns its mode on, opens its
- * menu), or opens a dialog of its own for what has no control in the input box (choosing a working folder)
- */
-export type NewChatEntry = {
+/** A button on a new chat's empty screen that does what the add-on's own control does (turns its mode on, opens its menu) */
+export interface NewChatEntry {
   icon: IconName;
   label: Text;
   /** Whether it can be used now (default: whenever the add-on is shown) */
   shown?(conv: Conversation): boolean;
-} & ({ run(): void } | { Dialog: ComponentType<{ onClose(): void }> });
+  run(): void;
+}
 
 // ---- sidebar, main area, header ----
 /** A tab at the top of the sidebar (the conversation list is the built-in first tab) */
@@ -100,6 +98,17 @@ export interface SidebarTab {
 export interface MainView {
   kind: string;
   Component: ComponentType;
+}
+
+/**
+ * Something about the conversation shown in the chat header beside its title (its working folder). On a phone, where
+ * there is no room for both, it takes the title's place
+ */
+export interface ChatHeaderPart {
+  id: string;
+  /** Whether it shows for this conversation (drawn again as what it reads changes) */
+  shown(conv: Conversation): boolean;
+  Component: ComponentType<{ conv: Conversation }>;
 }
 
 // ---- messages and tool cards ----
@@ -154,6 +163,7 @@ export interface SettingsTabDef {
 export const composerAddons: ComposerAddon[] = [];
 export const sidebarTabs: SidebarTab[] = [];
 export const mainViews: MainView[] = [];
+export const chatHeaderParts: ChatHeaderPart[] = [];
 export const toolViews: ToolView[] = [];
 export const assistantExtras: AssistantExtra[] = [];
 export const userMessageExtras: MessageExtra[] = [];
@@ -171,6 +181,7 @@ const once = <T>(list: T[], item: T) => {
 export const registerComposerAddon = (a: ComposerAddon) => upsert(composerAddons, a, 'id');
 export const registerSidebarTab = (t: SidebarTab) => upsert(sidebarTabs, t, 'id');
 export const registerMainView = (v: MainView) => upsert(mainViews, v, 'kind');
+export const registerChatHeaderPart = (p: ChatHeaderPart) => upsert(chatHeaderParts, p, 'id');
 export const registerToolView = (v: ToolView) => once(toolViews, v);
 export const registerAssistantExtra = (x: AssistantExtra) => upsert(assistantExtras, x, 'id');
 export const registerUserMessageExtra = (c: MessageExtra) => once(userMessageExtras, c);

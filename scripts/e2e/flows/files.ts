@@ -33,6 +33,23 @@ export const files: Flow = {
     if (mode !== 'CSS1Compat') throw new Error(`The page is shown in ${mode}, not in the standards mode its doctype asks for`);
     await layer.getByRole('button', { name: 'Log: 1' }).waitFor();
     await a11y('file view');
+    // Filling the window, the page goes on where it was: the same frame, not loaded again; Esc gives back its place
+    const content = (await frame.contentFrame())!;
+    const kept = () => content.evaluate(() => (window as unknown as { kept?: boolean }).kept === true);
+    await content.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
+    await layer.getByRole('button', { name: 'Fill the window' }).click();
+    const back = page.getByRole('button', { name: 'Back to normal size' });
+    await back.waitFor();
+    const box = (await frame.boundingBox())!;
+    const view = page.viewportSize()!;
+    if (box.width < view.width - 1 || box.height < view.height - 1) throw new Error(`The page fills ${box.width}×${box.height} of a ${view.width}×${view.height} window`);
+    if (!(await kept())) throw new Error('Filling the window loaded the page again');
+    await a11y('page filling the window');
+    await shot('page-fills-window');
+    await page.keyboard.press('Escape');
+    await back.waitFor({ state: 'detached' });
+    if (!(await kept())) throw new Error('Back to its place, the page was loaded again');
+    await preview.getByText('2', { exact: true }).waitFor();
     // Shown again, the page starts from the count it kept, which is in its folder as localStorage.json
     await layer.getByRole('button', { name: 'Reload the page' }).click();
     await until('the page shown again', () => frame.evaluate((f) => !f.isConnected));

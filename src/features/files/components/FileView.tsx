@@ -1,6 +1,6 @@
 // A text file in the preview: read, edit, download, print (to PDF), use in a chat
-import { createPortal } from 'preact/compat';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { extOf } from '../../../lib/paths';
 import type { TextEntry } from '../../../lib/db/catalog';
 import { showToast } from '../../../state/ui';
@@ -268,7 +268,9 @@ function PageBody({ file, text, svg }: { file: TextEntry; text: string; svg: boo
       </div>
       {view === 'preview' ? (
         svg || files ? (
-          <SandboxFrame key={run} html={page} page={files} title={t('file.preview')} class="h-[70vh]" onLog={onLog} />
+          <Fill open={full} onClose={() => setFull(false)} onReload={() => setRun(run + 1)}>
+            <SandboxFrame key={run} html={page} page={files} title={t('file.preview')} class={full ? 'h-full rounded-none! border-0!' : 'h-[70vh]'} onLog={onLog} />
+          </Fill>
         ) : (
           // Shown once its files are here, so it does not render twice
           <div class="grid h-[70vh] place-items-center rounded-xl border border-line">
@@ -278,7 +280,6 @@ function PageBody({ file, text, svg }: { file: TextEntry; text: string; svg: boo
       ) : (
         <pre class="font-mono text-sm break-words whitespace-pre-wrap">{text}</pre>
       )}
-      {full && <FullPage html={page} page={files} onClose={() => setFull(false)} />}
       {logOpen && (
         <Modal title={t('file.logTitle')} onClose={() => setLogOpen(false)} wide>
           <ul class="max-h-[60vh] space-y-1 overflow-y-auto font-mono text-xs">
@@ -296,26 +297,40 @@ function PageBody({ file, text, svg }: { file: TextEntry; text: string; svg: boo
 }
 
 /**
- * The page filling the whole window, its buttons floating over its top right corner. Rendered at the page root: the
- * file panel's glass (backdrop-filter) would otherwise hold a fixed layer inside it
+ * The page in its place, or filling the whole window with its buttons floating over its top right corner. The same
+ * frame either way, so a page (a game) goes on from where it was: moving a frame loads it again, so it stays where it
+ * is and is raised to the top layer (a popover), which the file panel's glass (backdrop-filter) cannot hold inside it
  */
-function FullPage({ html, page, onClose }: { html: string; page?: SandboxPage; onClose(): void }) {
+function Fill({ open, onClose, onReload, children }: { open: boolean; onClose(): void; onReload(): void; children: ComponentChildren }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [run, setRun] = useState(0);
-  useDialog(ref, { onClose, active: true });
-  return createPortal(
-    <div ref={ref} class="fixed inset-0 z-[70] bg-white" role="dialog" aria-modal="true" aria-label={t('file.preview')}>
-      {/* First in the layer, so focus starts on a button: keys pressed inside the page's frame never reach the app (Esc) */}
-      <div class="absolute top-[max(0.5rem,env(safe-area-inset-top))] right-2 z-10 flex items-center gap-0.5 rounded-full bg-black/60 p-0.5 text-white backdrop-blur-sm">
-        <IconButton class="text-white hover:bg-glass" label={t('file.reload')} onClick={() => setRun(run + 1)}>
-          <Icon name="refresh" />
-        </IconButton>
-        <IconButton class="text-white hover:bg-glass" label={t('file.closeFill')} onClick={onClose} data-dialog-close data-autofocus>
-          <Icon name="x" />
-        </IconButton>
-      </div>
-      <SandboxFrame key={run} html={html} page={page} title={t('file.preview')} class="h-full rounded-none! border-0!" />
-    </div>,
-    document.body
+  useDialog(ref, { onClose, active: open });
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    if (open) el.showPopover();
+    else if (el.matches(':popover-open')) el.hidePopover();
+  }, [open]);
+  return (
+    <div
+      ref={ref}
+      popover="manual"
+      role={open ? 'dialog' : undefined}
+      aria-modal={open || undefined}
+      aria-label={open ? t('file.preview') : undefined}
+      // In its place, none of what the browser gives a popover (fixed, centered, bordered)
+      class="static m-0 block h-auto w-full overflow-visible border-0 bg-transparent p-0 open:fixed open:inset-0 open:h-full open:bg-white"
+    >
+      {open && (
+        // First in the layer, so focus starts on a button: keys pressed inside the page's frame never reach the app (Esc)
+        <div class="absolute top-[max(0.5rem,env(safe-area-inset-top))] right-2 z-10 flex items-center gap-0.5 rounded-full bg-black/60 p-0.5 text-white backdrop-blur-sm">
+          <IconButton class="text-white hover:bg-glass" label={t('file.reload')} onClick={onReload}>
+            <Icon name="refresh" />
+          </IconButton>
+          <IconButton class="text-white hover:bg-glass" label={t('file.closeFill')} onClick={onClose} data-dialog-close data-autofocus>
+            <Icon name="x" />
+          </IconButton>
+        </div>
+      )}
+      {children}
+    </div>
   );
 }

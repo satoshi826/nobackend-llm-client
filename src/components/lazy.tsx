@@ -47,7 +47,7 @@ export function lazyComponent<P extends object>(load: Loader<P>, opts: { overlay
       return () => {
         alive = false;
       };
-    }, []);
+    }, [waiting]);
     if (loaded) return h(loaded, props);
     if (failed) return <LoadFailed overlay={opts.overlay} onDismiss={opts.onDismiss} />;
     return <Loading overlay={opts.overlay} />;

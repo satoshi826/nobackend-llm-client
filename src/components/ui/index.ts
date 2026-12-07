@@ -8,5 +8,6 @@ export { Collapse, Disclosure } from './disclosure';
 export { RowHighlight, Segmented, SideTabs, useSelectedBox } from './tabs';
 export { MoreMark, ScrollArea, useBatches } from './lists';
 export { useDebounced, useFocusWhen, useHeld, useInPlace, useMediaQuery, useSwipeStep } from './hooks';
-export { Modal } from './modal';
+export { DialogPlaceholder, Modal } from './modal';
+export { Bone, BoneLines, Later, Placeholder, PLACEHOLDER_MS } from './placeholder';
 export { Badge, Dots, EmptyState, Shimmer, Spinner } from './feedback';

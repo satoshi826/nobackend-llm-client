@@ -7,6 +7,22 @@ import { cx } from './cx';
 import { useFocusWhen } from './hooks';
 import { Icon } from './icons';
 import { ScrollArea } from './lists';
+import { Placeholder } from './placeholder';
+
+type Size = { wide?: boolean; fixed?: boolean; fullOnPhone?: boolean };
+
+/** The dialog's own box, the same for a dialog and its placeholder */
+const frame = ({ wide, fixed, fullOnPhone }: Size) =>
+  cx(
+    'frosted rise-glass flex w-full flex-col sm:max-h-[92dvh] sm:rounded-[22px]',
+    fullOnPhone ? 'max-h-dvh rounded-none border-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:border sm:pt-0 sm:pb-0' : 'max-h-[92dvh] rounded-t-[22px]',
+    wide ? 'sm:max-w-3xl lg:max-w-4xl' : 'sm:max-w-lg',
+    // Height (one place, so the classes never compete): fixed keeps it whatever the content; otherwise it follows the content
+    fixed ? (fullOnPhone ? 'h-dvh' : 'h-[92dvh]') + ' sm:h-[min(44rem,92dvh)]' : fullOnPhone && 'h-dvh sm:h-auto'
+  );
+
+/** The backdrop that dims the page under a dialog, the same for a dialog and its placeholder */
+const BACKDROP = 'backdrop fixed inset-0 z-40 flex items-end justify-center sm:items-center sm:p-4';
 
 /**
  * fixed: a fixed size (the same for every content, so switching what is inside causes no layout shift).
@@ -39,19 +55,13 @@ export function Modal({
   const back = useFocusWhen<HTMLButtonElement>(!!page);
   useDialog(ref, { onClose });
   return (
-    <div class="backdrop fixed inset-0 z-40 flex items-end justify-center sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div class={BACKDROP} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
         ref={ref}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        class={cx(
-          'frosted rise-glass flex w-full flex-col sm:max-h-[92dvh] sm:rounded-[22px]',
-          fullOnPhone ? 'max-h-dvh rounded-none border-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:border sm:pt-0 sm:pb-0' : 'max-h-[92dvh] rounded-t-[22px]',
-          wide ? 'sm:max-w-3xl lg:max-w-4xl' : 'sm:max-w-lg',
-          // Height (one place, so the classes never compete): fixed keeps it whatever the content; otherwise it follows the content
-          fixed ? (fullOnPhone ? 'h-dvh' : 'h-[92dvh]') + ' sm:h-[min(44rem,92dvh)]' : fullOnPhone && 'h-dvh sm:h-auto'
-        )}
+        class={frame({ wide, fixed, fullOnPhone })}
       >
         <div class="flex items-center justify-between gap-2 border-b border-line px-5 py-3">
           {page ? (
@@ -82,3 +92,26 @@ export function Modal({
     </div>
   );
 }
+
+/**
+ * A dialog of this size while what it shows is on its way: its box with its title, and `children` (Bones) shaped like
+ * its content. Pressing on the backdrop or Esc closes it as the dialog would
+ */
+export function DialogPlaceholder({ title, onClose, children, ...size }: Size & { title: string; onClose(): void; children: ComponentChildren }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useDialog(ref, { onClose });
+  return (
+    <div class={BACKDROP} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} class={frame(size)}>
+        <div class="flex items-center justify-between gap-2 border-b border-line px-5 py-3">
+          <h2 class="font-semibold text-ink-strong">{title}</h2>
+          <IconButton onClick={onClose} label={t('ui.close')} data-dialog-close>
+            <Icon name="x" />
+          </IconButton>
+        </div>
+        <Placeholder class="flex min-h-0 flex-1">{children}</Placeholder>
+      </div>
+    </div>
+  );
+}
+

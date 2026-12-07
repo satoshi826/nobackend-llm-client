@@ -7,7 +7,7 @@ import { extOf } from '../lib/paths';
 import { formatBytes, formatDate, formatTime } from '../lib/i18n';
 import { filesVersion } from '../state/stored';
 import { MediaImage } from './media/Thumb';
-import { EmptyState, Icon, Modal, MoreMark, ScrollArea, SearchField, Spinner, useBatches } from './ui';
+import { Bone, EmptyState, Icon, Later, Modal, MoreMark, Placeholder, ScrollArea, SearchField, useBatches } from './ui';
 import { t } from './messages';
 
 const BATCH = 100;
@@ -46,10 +46,17 @@ function PickerList({ empty, kind, picked, onPick }: { empty: string; kind?: Fil
     <>
       <SearchField class="mb-3" placeholder={t('filePicker.filter')} label={t('filePicker.filter')} value={q} onInput={setQ} />
       {!list ? (
-        <p class="flex items-center gap-2 text-sm text-muted">
-          <Spinner class="size-4" />
-          {t('app.loading')}
-        </p>
+        <Later>
+          <Placeholder>
+            {Array.from({ length: 8 }, (_, i) => (
+              <div key={i} class="flex items-center gap-2 px-2 py-2">
+                <Bone class="size-4 shrink-0" />
+                <Bone class="h-3.5 flex-1" style={{ maxWidth: `${45 + ((i * 13) % 30)}%` }} />
+                <Bone class="ml-auto h-3 w-28 shrink-0" />
+              </div>
+            ))}
+          </Placeholder>
+        </Later>
       ) : shown.length === 0 ? (
         <EmptyState icon={any ? 'search' : 'files'}>{any ? t('filePicker.noMatch') : empty}</EmptyState>
       ) : (

@@ -11,17 +11,15 @@ import { InstallNote } from './chat/InstallNote';
 import { LossNote } from './chat/LossNote';
 import { MessageList, MessageSkeleton } from './chat/MessageList';
 import { EmptyState, KeySetup, PassphrasePrompt, ProviderChooser } from './chat/Onboarding';
-import { useHeld } from './ui';
-
-/** A conversation's messages read for longer than this show a placeholder; before it, what was shown stays */
-const SKELETON_MS = 200;
+import { PLACEHOLDER_MS, useHeld } from './ui';
 
 export function ChatView() {
   const shown = shownId.value;
   const body = shownSetup.value ?? 'chat';
   // What shows is another conversation's (or a new chat's) while the one chosen is read: it stays, but does nothing
   const stale = currentId.value !== shown;
-  const waited = useHeld(stale, SKELETON_MS);
+  // Read for longer than this, a placeholder takes its place
+  const waited = useHeld(stale, PLACEHOLDER_MS);
   const main = useRef<HTMLElement>(null);
   const top = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);

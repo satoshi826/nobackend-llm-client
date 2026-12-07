@@ -1,8 +1,8 @@
 // A file on its own page (#/f/<id>), shown as what it holds: a text, an image or a video, or a file the app only keeps
 import { useEffect } from 'preact/hooks';
-import { Button, Icon } from '../../../components/ui';
+import { Button, Icon, Later } from '../../../components/ui';
 import { closeFileView, fileList, refreshFiles } from '../state';
-import { PageSpinner } from './common';
+import { FilePagePlaceholder } from './placeholders';
 import { FileView } from './FileView';
 import { ImagePage } from './ImagePage';
 import { OtherFile } from './OtherFile';
@@ -13,7 +13,12 @@ export function FilePage({ id = '' }: { id?: string }) {
     if (!fileList.peek()) void refreshFiles();
   }, []);
   const files = fileList.value;
-  if (!files) return <PageSpinner />;
+  if (!files)
+    return (
+      <Later>
+        <FilePagePlaceholder />
+      </Later>
+    );
   const f = files.find((x) => x.id === id);
   if (!f)
     return (

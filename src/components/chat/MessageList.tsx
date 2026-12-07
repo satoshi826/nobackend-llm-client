@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { shownPath } from '../../state/conversations';
 import { suggestingFor } from '../../state/suggestions';
 import { MessageItem } from '../MessageItem';
-import { ScrollArea } from '../ui';
+import { Bone, BoneLines, Placeholder, ScrollArea } from '../ui';
 import { t } from './messages';
 
 /** Messages rendered at first, and added each time the top comes near: a few screens of usual answers (a page that does not fill the screen loads the next at once) */
@@ -129,25 +129,15 @@ const ANSWER_LINES = [
  * message will, so the list that takes its place moves nothing
  */
 export function MessageSkeleton() {
-  const answer = (widths: string[]) => (
-    <div class="py-3">
-      {widths.map((w) => (
-        <div key={w} class="my-2 h-3 rounded-md bg-glass-strong" style={{ width: w }} />
-      ))}
-    </div>
-  );
   return (
-    <div class="fade-in flex min-h-0 flex-1 flex-col justify-end overflow-hidden" role="status" aria-label={t('list.loading')}>
-      <div
-        class="mx-auto w-full max-w-3xl px-4 motion-safe:animate-pulse"
-        style={{ paddingTop: 'calc(var(--chat-top, 0px) + 1rem)', paddingBottom: 'calc(var(--chat-bottom, 0px) + 1rem)' }}
-      >
-        {answer(ANSWER_LINES[0])}
+    <Placeholder label={t('list.loading')} class="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
+      <div class="mx-auto w-full max-w-3xl px-4" style={{ paddingTop: 'calc(var(--chat-top, 0px) + 1rem)', paddingBottom: 'calc(var(--chat-bottom, 0px) + 1rem)' }}>
+        <BoneLines widths={ANSWER_LINES[0]} class="py-3" />
         <div class="flex justify-end py-3">
-          <div class="h-12 w-[45%] rounded-2xl bg-glass-strong" />
+          <Bone class="h-12 w-[45%] rounded-2xl" />
         </div>
-        {answer(ANSWER_LINES[1])}
+        <BoneLines widths={ANSWER_LINES[1]} class="py-3" />
       </div>
-    </div>
+    </Placeholder>
   );
 }

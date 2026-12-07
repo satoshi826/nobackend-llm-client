@@ -1,21 +1,26 @@
 // Code splitting for screens that are not on the first screen (settings, model picker, file manager, ...).
-// lazyComponent(() => import('./X').then((m) => m.X)) returns a component that loads its code the first
-// time it renders. Extension points and the app shell hold these like any other component.
+// lazyComponent(() => import('./X').then((m) => m.X), { placeholder }) returns a component that loads its code the
+// first time it renders. Extension points and the app shell hold these like any other component.
 //
-// - While loading: nothing for the first 150 ms (cached chunks arrive sooner), then a small spinner.
+// - While loading: nothing for the first PLACEHOLDER_MS (cached chunks arrive sooner), then the screen's placeholder,
+//   shaped like the screen (docs/design-system.md §2). An overlay's placeholder brings its own backdrop.
 // - If loading fails (offline before the chunk was cached, or the app was updated and the old file is gone):
 //   a message with a reload button (browsers remember a failed import() of a URL, so only a reload helps).
 // - preloadLazyComponents(): loads every registered chunk when the browser is idle after startup,
 //   so opening a screen later does not wait for the network.
 import { h, type ComponentType } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { Button, Icon, Spinner, cx } from './ui';
+import { Button, Icon, Later, cx } from './ui';
 import { t } from './messages';
 
 type Loader<P> = () => Promise<ComponentType<P>>;
 const starts: (() => Promise<unknown>)[] = [];
 
-export function lazyComponent<P extends object>(load: Loader<P>, opts: { overlay?: boolean; onDismiss?: () => void } = {}): ComponentType<P> {
+/**
+ * placeholder: what shows while the code loads, past PLACEHOLDER_MS, given the same props. overlay: the screen covers
+ * the page (a dialog, the viewer); onDismiss: closes it, offered when it could not load
+ */
+export function lazyComponent<P extends object>(load: Loader<P>, opts: { placeholder: ComponentType<P>; overlay?: boolean; onDismiss?: () => void }): ComponentType<P> {
   let loaded: ComponentType<P> | null = null;
   let pending: Promise<ComponentType<P>> | null = null;
   const start = () =>
@@ -50,7 +55,7 @@ export function lazyComponent<P extends object>(load: Loader<P>, opts: { overlay
     }, [waiting]);
     if (loaded) return h(loaded, props);
     if (failed) return <LoadFailed overlay={opts.overlay} onDismiss={opts.onDismiss} />;
-    return <Loading overlay={opts.overlay} />;
+    return <Later>{h(opts.placeholder, props)}</Later>;
   }
   return Lazy;
 }
@@ -60,21 +65,6 @@ export function preloadLazyComponents() {
   const run = () => starts.forEach((s) => s().catch(() => {}));
   if ('requestIdleCallback' in window) requestIdleCallback(run, { timeout: 5000 });
   else setTimeout(run, 2000);
-}
-
-function Loading({ overlay }: { overlay?: boolean }) {
-  // Shown only when loading takes noticeably long
-  const [show, setShow] = useState(false);
-  useEffect(() => {
-    const id = setTimeout(() => setShow(true), 150);
-    return () => clearTimeout(id);
-  }, []);
-  if (!show) return null;
-  return (
-    <div role="status" aria-label={t('lazy.loading')} class={cx('fade-in grid place-items-center text-muted', overlay ? 'backdrop fixed inset-0 z-40' : 'min-h-24 flex-1')}>
-      <Spinner class="size-5" />
-    </div>
-  );
 }
 
 function LoadFailed({ overlay, onDismiss }: { overlay?: boolean; onDismiss?: () => void }) {

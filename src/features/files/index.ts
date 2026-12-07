@@ -4,6 +4,8 @@
 // the core never imports anything from here.
 import { registerComposerAddon, registerMainView, registerSettingsTab, registerSidebarTab, registerToolView, registerUserMessageExtra } from '../../components/extensions';
 import { lazyComponent } from '../../components/lazy';
+import { SettingsPanelPlaceholder } from '../../components/placeholders';
+import { FilePagePlaceholder, FilerPlaceholder } from './components/placeholders';
 import { attachEntry, AttachButton, AttachmentChips, workDirEntry } from './components/Composer';
 import { FilesPanel } from './components/FilesPanel';
 import { FileToolDetail, UserAttachments } from './components/Message';
@@ -31,8 +33,8 @@ export { extractText } from './extract';
 
 registerSidebarTab({ id: 'files', label: () => t('files'), icon: 'files', Panel: FilesPanel, onSelect: selectFilesTab });
 // The file manager and the file screen load their code when first opened
-registerMainView({ kind: 'files', Component: lazyComponent(() => import('./filer/Filer').then((m) => m.Filer)) });
-registerMainView({ kind: 'file', Component: lazyComponent(() => import('./components/FilePage').then((m) => m.FilePage)) });
+registerMainView({ kind: 'files', Component: lazyComponent(() => import('./filer/Filer').then((m) => m.Filer), { placeholder: FilerPlaceholder }) });
+registerMainView({ kind: 'file', Component: lazyComponent(() => import('./components/FilePage').then((m) => m.FilePage), { placeholder: FilePagePlaceholder }) });
 registerComposerAddon({
   id: 'files',
   placement: 'inside',
@@ -99,7 +101,7 @@ registerToolView({
   Detail: ScriptRun
 });
 registerUserMessageExtra(UserAttachments);
-registerSettingsTab({ id: 'files', label: () => t('files'), icon: 'files', Component: lazyComponent(() => import('./components/Settings').then((m) => m.FilesSettings)) });
+registerSettingsTab({ id: 'files', label: () => t('files'), icon: 'files', Component: lazyComponent(() => import('./components/Settings').then((m) => m.FilesSettings), { placeholder: SettingsPanelPlaceholder }) });
 registerMessageTransform(attachmentsTransform);
 registerMessageMedia(attachmentsMedia);
 // What these give, the same call gets again: their old results may be left out of what is sent (not those of the tools

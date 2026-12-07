@@ -6,6 +6,7 @@ import { registerMessageTransform } from '../../lib/chat/request';
 import { skillsTransform } from './transform';
 import { SkillButton, SkillsAbove, UserSkills, skillEntry, skillKeys } from './components/Composer';
 import { lazyComponent } from '../../components/lazy';
+import { SettingsPanelPlaceholder } from '../../components/placeholders';
 import { attachedSkills, takeAttachedSkills } from './state';
 import { LOAD_SKILL } from './tools';
 import { t } from './messages';
@@ -29,6 +30,6 @@ registerToolView({
   editableField: { key: 'name', label: () => t('nameField') },
   doneStatus: () => t('tool.loaded')
 });
-registerSettingsTab({ id: 'skills', label: () => t('tabLabel'), icon: 'book', Component: lazyComponent(() => import('./components/SkillsTab').then((m) => m.SkillsTab)) });
+registerSettingsTab({ id: 'skills', label: () => t('tabLabel'), icon: 'book', Component: lazyComponent(() => import('./components/SkillsTab').then((m) => m.SkillsTab), { placeholder: SettingsPanelPlaceholder }) });
 
 registerMessageTransform(skillsTransform);

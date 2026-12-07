@@ -12,7 +12,8 @@ import { askConfirm } from '../ConfirmDialog';
 import { copyText } from '../clipboard';
 import { useDialog } from '../dialog';
 import { mediaActions, textOf, type MediaAction } from '../extensions';
-import { Button, Icon, IconButton, Spinner, TextField, cx, useSwipeStep } from '../ui';
+import { Button, Icon, IconButton, Later, Placeholder, TextField, cx, useSwipeStep } from '../ui';
+import { PicturePlaceholder } from '../placeholders';
 import { releaseMediaUrls, useBlobUrl, useImageUrl } from './urls';
 import { t } from './messages';
 
@@ -143,7 +144,11 @@ export function MediaViewer({
         {url === null ? (
           <p class="text-sm">{t('thumb.failed')}</p>
         ) : !url ? (
-          <Spinner class="size-6" />
+          <Later>
+            <Placeholder>
+              <PicturePlaceholder />
+            </Placeholder>
+          </Later>
         ) : video ? (
           <video key={url} src={url} controls autoPlay playsInline class="max-h-full max-w-full" />
         ) : (

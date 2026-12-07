@@ -10,7 +10,8 @@ import { confirmDeleteMedia } from '../../../components/media/Viewer';
 import { askConfirm } from '../../../components/ConfirmDialog';
 import { FilesHeader } from '../components/FilesHeader';
 import { openConversation } from '../../../state/conversations';
-import { Button, EmptyState, Icon, IconButton, MoreMark, ScrollArea, Segmented, Spinner, cx, useBatches, useDebounced } from '../../../components/ui';
+import { Button, EmptyState, Icon, IconButton, Later, MoreMark, ScrollArea, Segmented, Spinner, cx, useBatches, useDebounced } from '../../../components/ui';
+import { EntriesPlaceholder } from '../components/placeholders';
 import { filterItems, foldersIn, sortItems, type FilerItem, type FolderItem } from './items';
 import {
   chatInFolder,
@@ -342,10 +343,9 @@ export function Filer() {
       <div ref={scrollArea} class={cx('scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3 sm:px-4 sm:pb-4 md:pr-7 md:pl-1', selecting && 'selecting')}>
         <ScrollArea.Provider value={scrollArea}>
         {!items ? (
-          <p class="flex items-center gap-2 text-sm text-muted">
-            <Spinner class="size-4" />
-            {t('loading')}
-          </p>
+          <Later>
+            <EntriesPlaceholder />
+          </Later>
         ) : emptyNew && !importing.value.length ? (
           <EmptyState icon="folder" class="mx-auto mt-16 max-w-sm">
             <p>{t('folder.empty')}</p>

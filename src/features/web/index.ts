@@ -6,6 +6,7 @@ import { getPreset } from '../../lib/providers/registry';
 import { providerById } from '../../state/models';
 import { SearchResults } from './components/Web';
 import { lazyComponent } from '../../components/lazy';
+import { SettingsPanelPlaceholder } from '../../components/placeholders';
 import { t } from './messages';
 import { registerRepeatable } from '../../lib/chat/prune';
 import './state';
@@ -48,7 +49,7 @@ registerSettingsTab({
   id: 'search',
   label: () => t('tabLabel'),
   icon: 'globe',
-  Component: lazyComponent(() => import('./components/SearchSettings').then((m) => m.SearchSettings))
+  Component: lazyComponent(() => import('./components/SearchSettings').then((m) => m.SearchSettings), { placeholder: SettingsPanelPlaceholder })
 });
 
 // The connection's own search (no Tavily key needed)

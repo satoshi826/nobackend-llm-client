@@ -10,6 +10,7 @@ import {
   registerUserMessageExtra
 } from '../../components/extensions';
 import { lazyComponent } from '../../components/lazy';
+import { SettingsPanelPlaceholder } from '../../components/placeholders';
 import { registerMessageTransform } from '../../lib/chat/request';
 import { registerDownloadTransform, registerPromptSource } from '../../state/media';
 import { registerMessageCleaner } from '../../lib/db/export';
@@ -58,7 +59,7 @@ registerToolView({
   doneStatus: (p) => imageCount((p.uiDetails as { fileIds?: string[] } | undefined)?.fileIds?.length ?? 0),
   Detail: ImageToolDetail
 });
-registerSettingsTab({ id: 'images', label: () => ti('settings.title'), icon: 'image', Component: lazyComponent(() => import('./components/Settings').then((m) => m.ImageSettings)) });
+registerSettingsTab({ id: 'images', label: () => ti('settings.title'), icon: 'image', Component: lazyComponent(() => import('./components/Settings').then((m) => m.ImageSettings), { placeholder: SettingsPanelPlaceholder }) });
 registerConnectionFeature({ id: 'images', label: () => ti('settings.title'), icon: 'image', offeredBy: (id) => imageProviderList().some((p) => p.account === id) });
 registerConnectionFeature({ id: 'video', label: () => tv('mode.button'), icon: 'video', offeredBy: (id) => videoProviderList().some((p) => p.account === id) });
 registerMediaActions();

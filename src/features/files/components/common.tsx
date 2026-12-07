@@ -5,7 +5,7 @@ import type { FileEntry } from '../../../lib/db/catalog';
 import { baseName, extOf, folderOf } from '../../../lib/paths';
 import { formatDate as fmtDate, formatTime } from '../../../lib/i18n';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { Badge, Button, Icon, IconButton, Spinner, TextField, WebLink, cx, useInPlace, type IconName } from '../../../components/ui';
+import { Badge, Button, Icon, IconButton, TextField, WebLink, cx, useInPlace, type IconName } from '../../../components/ui';
 import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
 import { askConfirm } from '../../../components/ConfirmDialog';
 import { deletedHow, deleteFiles, openFolder, renameFile } from '../state';
@@ -250,15 +250,6 @@ export function FileName({ f }: { f: FileEntry }) {
       <Badge>{typeLabel(f)}</Badge>
       <SourceChat conversationId={f.conversationId} />
     </>
-  );
-}
-
-/** A file's page while what it shows is read */
-export function PageSpinner() {
-  return (
-    <main class="grid flex-1 place-items-center text-sm text-muted">
-      <Spinner class="size-5" />
-    </main>
   );
 }
 

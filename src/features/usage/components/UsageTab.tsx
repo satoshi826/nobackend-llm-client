@@ -10,7 +10,7 @@ import { PRESETS } from '../../../lib/providers/registry';
 import { ENDPOINTS } from '../../../lib/providers/endpoints';
 import { modal, showToast } from '../../../state/ui';
 import { askConfirm } from '../../../components/ConfirmDialog';
-import { Button, Chip, Collapse, EmptyState, Icon, IconButton, Segmented, cx } from '../../../components/ui';
+import { Bone, Button, Chip, Collapse, EmptyState, Icon, IconButton, Later, Placeholder, Segmented, cx } from '../../../components/ui';
 import { formatDate, formatList, formatNumber, formatDateTime, formatTime, formatUsd } from '../../../lib/i18n';
 import { t } from '../messages';
 
@@ -142,6 +142,28 @@ function Headline({ total, prev }: { total: UsageTotals; prev: UsageTotals | nul
         ))}
       </dl>
     </section>
+  );
+}
+
+/** The headline and the chart while the records are read, laid out as they are */
+function UsagePlaceholder() {
+  return (
+    <Placeholder label={t('loading')} class="space-y-4">
+      <section class="rounded-2xl border border-line bg-glass p-4">
+        <Bone class="h-3 w-24" />
+        <Bone class="mt-2 h-8 w-36" />
+        <div class="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-line pt-3 sm:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i}>
+              <Bone class="h-2.5 w-16" />
+              <Bone class="mt-1.5 h-4 w-20" />
+            </div>
+          ))}
+        </div>
+      </section>
+      <Bone class="h-8 w-64 rounded-xl" />
+      <Bone class="h-48 w-full rounded-2xl" />
+    </Placeholder>
   );
 }
 
@@ -437,7 +459,9 @@ export function UsageTab() {
         <p class="text-xs leading-5 text-muted">{t('intro')}</p>
       </Collapse>
       {!s ? (
-        <p class="text-sm text-muted">{t('loading')}</p>
+        <Later>
+          <UsagePlaceholder />
+        </Later>
       ) : s.total.requests === 0 ? (
         <EmptyState icon="history">{t('empty')}</EmptyState>
       ) : (

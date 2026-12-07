@@ -11,6 +11,7 @@ import { LockScreen } from './components/LockScreen';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
 import { lazyComponent } from './components/lazy';
+import { ModelPickerPlaceholder, SettingsPlaceholder, ViewerPlaceholder } from './components/placeholders';
 import { FetchDialog, PageFetcher } from './components/FetchDialog';
 import { PAGE_WEB } from './lib/fetcher/config';
 import { Button, cx, Icon, Spinner } from './components/ui';
@@ -24,9 +25,9 @@ import { t as ts } from './components/settings/messages';
 
 // Screens that are not on the first screen load their code when first opened (components/lazy.tsx)
 const closeModal = () => (modal.value = null);
-const ModelPicker = lazyComponent(() => import('./components/ModelPicker').then((m) => m.ModelPicker), { overlay: true, onDismiss: closeModal });
-const SettingsModal = lazyComponent(() => import('./components/SettingsModal').then((m) => m.SettingsModal), { overlay: true, onDismiss: closeModal });
-const Lightbox = lazyComponent(() => import('./components/media/Viewer').then((m) => m.Lightbox), { overlay: true, onDismiss: () => (lightbox.value = null) });
+const ModelPicker = lazyComponent(() => import('./components/ModelPicker').then((m) => m.ModelPicker), { placeholder: ModelPickerPlaceholder, overlay: true, onDismiss: closeModal });
+const SettingsModal = lazyComponent(() => import('./components/SettingsModal').then((m) => m.SettingsModal), { placeholder: SettingsPlaceholder, overlay: true, onDismiss: closeModal });
+const Lightbox = lazyComponent(() => import('./components/media/Viewer').then((m) => m.Lightbox), { placeholder: ViewerPlaceholder, overlay: true, onDismiss: () => (lightbox.value = null) });
 
 /** The chat, or a screen a feature registered (e.g. a file) */
 function MainArea() {

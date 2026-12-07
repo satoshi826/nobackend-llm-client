@@ -101,7 +101,7 @@ Inter, then the system's Japanese font (Hiragino Sans, Noto Sans JP, Yu Gothic U
 | `mode` | Image / video mode's edge fading in and out, and what takes another's place when a mode is switched (the chip beside the mode's, the send button's icon) fading in: 500 ms, cubic-bezier(.4,0,.2,1) |
 | `caret` | Streaming caret pulse, 2 s |
 | `pulse` | Opacity pulse, 2 s: the dot of a conversation being written, the reasoning icon while a model thinks, placeholders |
-| `switch` | Another conversation chosen: what was shown fades out sinking 6 px, 90 ms ease-in, and stays faded; the chosen one's messages fade in rising 8 px, 140 ms, as soon as they show, cutting the out short. Not when what shows changes at once (a new chat, a first message saved), nor for a new message, a reload or a return from another screen |
+| `switch` | Another conversation chosen: what was shown fades out, 160 ms ease-in, and stays faded; the chosen one's messages fade in, 200 ms, as soon as they show, cutting the out short. Not when what shows changes at once (a new chat, a first message saved), nor for a new message, a reload or a return from another screen |
 | `shimmer` | "Working…" text sweep 1.8 s linear |
 
 All animations are disabled under `prefers-reduced-motion: reduce`.

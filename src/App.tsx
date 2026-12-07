@@ -29,9 +29,16 @@ const ModelPicker = lazyComponent(() => import('./components/ModelPicker').then(
 const SettingsModal = lazyComponent(() => import('./components/SettingsModal').then((m) => m.SettingsModal), { placeholder: SettingsPlaceholder, overlay: true, onDismiss: closeModal });
 const Lightbox = lazyComponent(() => import('./components/media/Viewer').then((m) => m.Lightbox), { placeholder: ViewerPlaceholder, overlay: true, onDismiss: () => (lightbox.value = null) });
 
-/** The chat, or a screen a feature registered (e.g. a file) */
+/**
+ * The chat, or a screen a feature registered (e.g. a file). Another screen chosen is drawn once the press has shown
+ * (the sidebar's choice is painted first), and the one before stays until then: a screen of many entries can take
+ * longer to draw than a press may wait to show (docs/design-system.md §2)
+ */
 function MainArea() {
-  const v = mainView.value;
+  const chosen = mainView.value;
+  const [v, setDrawn] = useState(chosen);
+  // A passive effect: it runs after the next paint. The same screen chosen again keeps the one drawn
+  useEffect(() => setDrawn((d) => (d.kind === chosen.kind && d.id === chosen.id ? d : chosen)), [chosen]);
   const view = v.kind !== 'chat' ? mainViews.find((x) => x.kind === v.kind) : undefined;
   return view ? <view.Component id={v.id} /> : <ChatView />;
 }

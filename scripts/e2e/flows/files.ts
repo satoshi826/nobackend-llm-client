@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
-import { addVenice, attachPdf, type Flow, pickFiles, pickModel, samplePdf, samplePng, send, settled, until } from './helpers.ts';
+import { addVenice, attachPdf, type Flow, openFilesTab, pickFiles, pickModel, samplePdf, samplePng, send, settled, until } from './helpers.ts';
 
 export const files: Flow = {
   name: 'files',
@@ -14,7 +14,7 @@ export const files: Flow = {
     await send(page, 'ページを作って');
     await page.getByText('counter-page/counter.html').first().waitFor();
     await settled(page);
-    await page.getByRole('tab', { name: 'Files' }).click();
+    await openFilesTab(page);
     await page.getByRole('main').getByText('counter-page').waitFor();
     await a11y('files tab');
     await page.getByRole('main').getByText('counter-page').dblclick();

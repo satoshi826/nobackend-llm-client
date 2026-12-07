@@ -65,6 +65,15 @@ export async function addFirstProvider(page: Page, name: RegExp, key: string, a1
   await page.getByRole('button', { name: 'Later' }).waitFor({ state: 'detached' });
 }
 
+/**
+ * Opens the Files tab and waits until the main area shows it: the screen chosen is drawn a frame after the press, and
+ * until then the one before (the chat) is still there, with the names a model just wrote in it
+ */
+export async function openFilesTab(page: Page) {
+  await page.getByRole('tab', { name: 'Files' }).click();
+  await page.getByRole('main').getByRole('tablist', { name: 'Layout' }).waitFor();
+}
+
 export const composer = (page: Page) => page.getByRole('textbox', { name: 'Message' });
 
 /** Sends a message (once the Send button is enabled: the model list has arrived), and waits until it is shown */

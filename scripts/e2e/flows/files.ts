@@ -172,7 +172,7 @@ export const folders: Flow = {
 export const workingFolder: Flow = {
   name: 'workingFolder',
   label:
-    "a chat with a message and no working folder → its header says so; the folder chooser (Esc gives the focus back) gives it a folder of the Files tab → the model's next reply lists it under /user/ → a new chat makes a new folder from the chooser, which is the chat's → that folder deleted in the Files tab, the header says so and offers the chooser again → the first folder in the Files tab lists the first chat, which opens from there",
+    "a chat with a message and no working folder → its header offers one; the folder chooser (Esc gives the focus back) gives it a folder of the Files tab → the model's next reply lists it under /user/ → a new chat makes a new folder from the chooser, which is the chat's → that folder deleted in the Files tab, the header says so and offers the chooser again → the first folder in the Files tab lists the first chat, which opens from there",
   async run({ page, url, a11y, focus, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -186,11 +186,13 @@ export const workingFolder: Flow = {
     await page.getByRole('tab', { name: 'Chats' }).click();
     // The empty screen leaves the folder to the header
     await page.getByRole('main').getByRole('button', { name: 'Attach a file', exact: true }).waitFor();
-    if (await page.getByRole('main').getByRole('button', { name: 'Choose a working folder', exact: true }).count()) throw new Error('The empty screen offers a working folder');
+    // The header is inside main: only its own control offers a folder
+    const header = page.locator('header');
+    const offered = { name: 'Choose a working folder', exact: true };
+    if ((await page.getByRole('main').getByRole('button', offered).count()) > (await header.getByRole('button', offered).count())) throw new Error('The empty screen offers a working folder');
     await send(page, 'こんにちは');
     await settled(page);
-    const header = page.locator('header');
-    const none = header.getByRole('button', { name: 'No working folder', exact: true });
+    const none = header.getByRole('button', offered);
     await none.waitFor();
     await shot('header-no-folder');
     await none.click();

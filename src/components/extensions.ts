@@ -108,6 +108,7 @@ export interface ChatHeaderPart {
   id: string;
   /** Whether it shows for this conversation (drawn again as what it reads changes) */
   shown(conv: Conversation): boolean;
+  /** Drawn after the title; on a phone, an element of it marked `data-names` takes the title's place */
   Component: ComponentType<{ conv: Conversation }>;
 }
 

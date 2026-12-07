@@ -1,6 +1,6 @@
 // The conversation's working folder in the chat header: its path, which opens it in the Files tab, and the mark of its
 // AGENTS.md when that is sent as instructions; for a chat with none (yet, or since its folder was deleted), a control
-// that says so and opens the chooser of a folder to give it, or a new one to make. A temporary chat shows only a folder
+// that opens the chooser of a folder to give it, or a new one to make. A temporary chat shows only a folder
 // its model made: it is never given an existing one
 import { useContext, useState } from 'preact/hooks';
 import type { Conversation } from '../../../lib/db/schema';
@@ -19,7 +19,7 @@ import { t as tc } from '../../../components/messages';
 /** Whether the header shows the conversation's working folder control */
 export const showsWorkDir = (conv: Conversation): boolean => !conv.temporary || shownWorkDir(conv)?.kind === 'folder';
 
-// On a phone it stands in the title's place, at the title's size
+// On a phone a folder or the deletion of one stands in the title's place, at the title's size
 const CONTROL = 'h-8 min-w-0 font-normal text-muted hover:text-ink md:text-xs';
 
 export function WorkDirControl({ conv }: { conv: Conversation }) {
@@ -31,9 +31,17 @@ export function WorkDirControl({ conv }: { conv: Conversation }) {
   const deleted = shown.kind === 'deleted';
   return (
     <>
-      <Button class={CONTROL} aria-haspopup="dialog" title={deleted ? t('workDir.deletedTitle') : t('workDir.noneTitle')} onClick={() => setChoosing(true)}>
-        <Icon name="folder" class="size-3.5 shrink-0" />
-        <span class="truncate">{deleted ? t('workDir.deleted') : t('workDir.none')}</span>
+      {/* A deleted folder is told in the title's place; with none yet, a mark beside the title offers one (what it does
+          in its tooltip and accessible name) */}
+      <Button
+        class={CONTROL}
+        data-names={deleted || undefined}
+        aria-haspopup="dialog"
+        title={deleted ? t('workDir.deletedTitle') : t('workDir.noneTitle')}
+        onClick={() => setChoosing(true)}
+      >
+        <Icon name={deleted ? 'folder' : 'folder-plus'} class="size-3.5 shrink-0" />
+        <span class={deleted ? 'truncate' : 'sr-only'}>{deleted ? t('workDir.deleted') : t('workDir.choose')}</span>
       </Button>
       {choosing && <FolderChooser conv={conv} onClose={() => setChoosing(false)} />}
     </>
@@ -46,7 +54,7 @@ function Folder({ path }: { path: string }) {
   const agents = currentInstructions.value.folder ? atPath(path + AGENTS_MD) : undefined;
   return (
     <>
-      <Button class={CONTROL} title={t('workDir.title')} aria-label={t('workDir.label', { name })} onClick={() => openFolder(path)}>
+      <Button class={CONTROL} data-names title={t('workDir.title')} aria-label={t('workDir.label', { name })} onClick={() => openFolder(path)}>
         <Icon name="folder" class="size-3.5 shrink-0" />
         <span class="truncate">{name}</span>
       </Button>

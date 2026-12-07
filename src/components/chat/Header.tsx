@@ -192,34 +192,36 @@ export function Header() {
   const parts = chatHeaderParts.filter((p) => p.shown(conv));
   return (
     <PageHeader>
-      {/* On a phone what a feature shows about the conversation (its working folder) takes the title's place; the title
-          stays the page's heading for screen readers */}
-      <h1 class={cx('min-w-0 truncate px-1.5 text-sm font-medium text-ink-strong', parts.length > 0 && 'max-md:sr-only')}>{draft ? t('header.newChat') : conv.title}</h1>
-      {parts.map((p) => (
-        <p.Component key={p.id} conv={conv} />
-      ))}
-      {draft ? (
-        // Before the first message, the new chat can be switched to/from a temporary (unsaved) chat here
-        <Chip
-          aria-pressed={!!conv.temporary}
-          on={!!conv.temporary}
-          title={conv.temporary ? t('header.tempOnTitle') : t('header.tempOffTitle')}
-          class="h-7! px-2.5!"
-          onClick={() => startNewChat(!conv.temporary)}
-        >
-          <Icon name="ghost" class="size-3.5" />
-          {/* Its name on a phone too, where only the icon shows */}
-          <span class="sr-only whitespace-nowrap sm:not-sr-only">{conv.temporary ? t('header.tempOn') : t('header.temp')}</span>
-        </Chip>
-      ) : (
-        conv.temporary && (
-          <Badge title={t('header.tempBadgeTitle')}>
-            <Icon name="ghost" class="size-3" />
-            <span class="sr-only whitespace-nowrap sm:not-sr-only">{t('header.temp')}</span>
-          </Badge>
-        )
-      )}
+      {/* On a phone a part that names something about the conversation (its working folder) takes the title's place;
+          the title stays the page's heading for screen readers */}
+      <div class="group/title flex min-w-0 items-center gap-1">
+        <h1 class="min-w-0 truncate px-1.5 text-sm font-medium text-ink-strong max-md:group-has-[[data-names]]/title:sr-only">{draft ? t('header.newChat') : conv.title}</h1>
+        {parts.map((p) => (
+          <p.Component key={p.id} conv={conv} />
+        ))}
+      </div>
       <div class="ml-auto flex shrink-0 items-center gap-0.5">
+        {draft ? (
+          // Before the first message, the new chat can be switched to/from a temporary (unsaved) chat here
+          <Chip
+            aria-pressed={!!conv.temporary}
+            on={!!conv.temporary}
+            title={conv.temporary ? t('header.tempOnTitle') : t('header.tempOffTitle')}
+            class="h-7! px-2.5!"
+            onClick={() => startNewChat(!conv.temporary)}
+          >
+            <Icon name="ghost" class="size-3.5" />
+            {/* Its name on a phone too, where only the icon shows */}
+            <span class="sr-only whitespace-nowrap sm:not-sr-only">{conv.temporary ? t('header.tempOn') : t('header.temp')}</span>
+          </Chip>
+        ) : (
+          conv.temporary && (
+            <Badge title={t('header.tempBadgeTitle')}>
+              <Icon name="ghost" class="size-3" />
+              <span class="sr-only whitespace-nowrap sm:not-sr-only">{t('header.temp')}</span>
+            </Badge>
+          )
+        )}
         {!draft && <ContextMeter />}
         <ChatOptionsButton />
       </div>

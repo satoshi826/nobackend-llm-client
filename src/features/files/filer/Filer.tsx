@@ -38,12 +38,11 @@ import {
   searchContents,
   setFilerPrefs,
   showInFinder,
-  attachToChat,
   type FilerOrder,
   type FilerSort,
   type FilerView
 } from '../state';
-import { ActionMenu, Crumb, SubBar, type MenuAction } from '../components/common';
+import { ActionMenu, Crumb, SubBar, UseInChat, type MenuAction } from '../components/common';
 import { formatList, formatNumber } from '../../../lib/i18n';
 import { convTitle, KIND_ICONS, useFilerItems, viewLabel, VIEW_ICONS } from './use-items';
 import { Card, folderKey, FolderTile, ListView, useDropTarget, type EntryApi } from './entries';
@@ -299,10 +298,7 @@ export function Filer() {
             </Button>
             <div class="ml-auto flex items-center gap-1">
               {/* On phones the actions are icons only, so all of them fit */}
-              <Button class="text-xs" disabled={!selected.length} title={t('useInChatTitle')} aria-label={t('useInChat')} onClick={() => void attachToChat(selected.map((i) => i.file))}>
-                <Icon name="paperclip" class="size-3.5" />
-                <span class="hidden sm:inline">{t('useInChat')}</span>
-              </Button>
+              <UseInChat compact disabled={!selected.length} files={selected.map((i) => i.file)} />
               <Button class="text-xs" title={t('filer.moveTitle')} aria-label={t('filer.move')} onClick={() => setDialog({ kind: 'move', keys: [...picked] })}>
                 <Icon name="folder" class="size-3.5" />
                 <span class="hidden sm:inline">{t('filer.move')}</span>

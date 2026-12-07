@@ -2,9 +2,11 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createFile, getFile, isTemporaryFile, newFile } from '../../lib/db/files';
-import { currentConv, persistDraft, removeConversation, startNewChat } from '../../state/conversations';
+import { currentConv, currentId, openConversation, persistDraft, removeConversation, startNewChat } from '../../state/conversations';
 import { changeDraft, draftOf } from '../../state/drafts';
-import { attachExisting, takeAttachments, uploadFiles } from './state/imports';
+import { openPreview, preview } from '../../state/preview';
+import { mainView } from '../../state/ui';
+import { attachExisting, attachTo, takeAttachments, uploadFiles } from './state/imports';
 import { deleteFiles } from './state/manage';
 
 /** What waits in a conversation's input box (the open one's by default) */
@@ -110,6 +112,46 @@ describe("each conversation's attachments", () => {
     await deleteFiles([gone.id]);
     expect(attached()).toEqual([]);
     expect(attached(conv.id)).toEqual([]);
+    await removeConversation(conv.id);
+  });
+});
+
+describe('attaching from the Files tab to the conversation chosen', () => {
+  it('adds the files to its input box, closes the preview and opens it; a new chat is the one not yet saved', async () => {
+    await upload('first.md');
+    const { conv } = await send();
+    const file = await saved('chosen');
+    startNewChat();
+    mainView.value = { kind: 'files' };
+    openPreview([{ fileId: file.id }]);
+    await attachTo([file], conv.id);
+    expect(preview.value).toBeNull();
+    expect(mainView.value.kind).toBe('chat');
+    expect(currentId.value).toBe(conv.id);
+    expect(attached()).toMatchObject([{ fileId: file.id, reading: false }]);
+
+    // A new chat: what was typed in the one not yet saved is kept
+    startNewChat();
+    changeDraft(currentConv.value.id, (d) => ({ ...d, text: 'half written' }));
+    await openConversation(conv.id);
+    mainView.value = { kind: 'files' };
+    const other = await saved('other');
+    await attachTo([other], null);
+    expect(currentId.value).toBeNull();
+    expect(mainView.value.kind).toBe('chat');
+    expect(draftOf(currentConv.value.id)).toMatchObject({ text: 'half written', attachments: [{ fileId: other.id }] });
+    // Shown already, it stays as it is
+    const shown = currentConv.value.id;
+    mainView.value = { kind: 'files' };
+    await attachTo([file], null);
+    expect(currentConv.value.id).toBe(shown);
+    expect(attached().map((a) => a.fileId)).toEqual([other.id, file.id]);
+    // Not a temporary chat: one shown is left for a new one
+    startNewChat(true);
+    mainView.value = { kind: 'files' };
+    await attachTo([other], null);
+    expect(currentConv.value.temporary).toBeUndefined();
+    expect(attached().map((a) => a.fileId)).toEqual([other.id, file.id]);
     await removeConversation(conv.id);
   });
 });

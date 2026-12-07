@@ -1,6 +1,6 @@
 // Flows of the conversation: answers, models, temporary chats, usage, errors, the sidebar, versions, thinking
 import type { Page } from 'playwright';
-import { addFirstProvider, addVenice, answer, ask, composer, type Flow, modelButton, openSettings, pickFiles, pickModel, send, settled, stored, until } from './helpers.ts';
+import { addFirstProvider, addVenice, answer, ask, composer, type Flow, modelButton, openSettings, pickFiles, pickModel, previewLayer, send, settled, stored, until } from './helpers.ts';
 
 export const chat: Flow = {
   name: 'chat',
@@ -361,8 +361,8 @@ export const switching: Flow = {
 export const drafts: Flow = {
   name: 'drafts',
   label:
-    'text typed and a file attached in one conversation → another opened shows its own input box, empty → back, the text and the file are there',
-  async run({ page, url }) {
+    "text typed and a file attached in one conversation → another opened shows its own input box, empty → back, the text and the file are there → from the Files tab, Attach in a file's preview asks where: a new chat, then the conversations, searched as the sidebar does → Esc changes nothing and the focus is back on Attach → a conversation chosen opens with the file attached and its own text",
+  async run({ page, url, a11y, focus, shot }) {
     await page.goto(url);
     await addVenice(page);
     await ask(page, 'First conversation');
@@ -388,6 +388,42 @@ export const drafts: Flow = {
     if (await chip('notes.md').count()) throw new Error("The first conversation's attachment shows in the second");
     await box.fill('Own text of the second');
     // Back in the first: its text and its file
+    await row('First conversation').click();
+    await page.getByRole('heading', { name: 'First conversation' }).waitFor();
+    if ((await box.inputValue()) !== 'Half-written for the first') throw new Error(`The first conversation's input box shows "${await box.inputValue()}"`);
+    await chip('notes.md').waitFor();
+    // From the Files tab, the file's preview asks where to attach it
+    await page.getByRole('tab', { name: 'Files' }).click();
+    await page.getByRole('main').getByText('notes.md', { exact: true }).click();
+    const layer = previewLayer(page);
+    const attach = layer.getByRole('button', { name: 'Attach', exact: true });
+    await attach.click();
+    const chooser = page.getByRole('dialog', { name: 'Attach to' });
+    const choice = (name: string) => chooser.getByRole('button', { name: new RegExp(`^${name}`) });
+    await choice('Second conversation').waitFor();
+    const names = await chooser.getByRole('listitem').allInnerTexts();
+    if (!names[0].startsWith('New chat') || !names[1].startsWith('Second conversation') || !names[2].startsWith('First conversation'))
+      throw new Error(`The chooser lists ${names.join(' | ')}, not a new chat and then the conversations, the most recent first`);
+    await shot('attach-chooser');
+    await a11y('attach chooser');
+    await focus('attach chooser');
+    // Searched as the sidebar searches: a new chat stays
+    await chooser.getByRole('textbox', { name: 'Search chats' }).fill('second');
+    await until('the search to leave the second conversation', async () => (await choice('First conversation').count()) === 0 && (await choice('Second conversation').count()) === 1);
+    await choice('New chat').waitFor();
+    // Esc: nothing changes, and the focus is back on Attach in the preview
+    await page.keyboard.press('Escape');
+    await chooser.waitFor({ state: 'detached' });
+    await layer.waitFor();
+    await until('the focus to be back on Attach', () => attach.evaluate((el) => el === document.activeElement));
+    // Chosen: the preview closes, and the conversation opens with the file and its own text
+    await attach.click();
+    await choice('Second conversation').click();
+    await layer.waitFor({ state: 'detached' });
+    await page.getByRole('heading', { name: 'Second conversation' }).waitFor();
+    await chip('notes.md').locator('xpath=..').getByText(/\d B$/).waitFor();
+    if ((await box.inputValue()) !== 'Own text of the second') throw new Error(`The second conversation's input box shows "${await box.inputValue()}"`);
+    // The first keeps its own
     await row('First conversation').click();
     await page.getByRole('heading', { name: 'First conversation' }).waitFor();
     if ((await box.inputValue()) !== 'Half-written for the first') throw new Error(`The first conversation's input box shows "${await box.inputValue()}"`);

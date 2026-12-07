@@ -5,8 +5,9 @@ import { withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
 import { cleanFileName, fileMime, fitPath, freePath, isTextMime } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Attachment, Conversation, Origin } from '../../../lib/db/schema';
-import { currentConv, showChat } from '../../../state/conversations';
+import { currentConv, currentId, openConversation, showChat, startNewChat } from '../../../state/conversations';
 import { changeDraft, changeDrafts, draftOf, type PendingAttachment } from '../../../state/drafts';
+import { closePreview, preview } from '../../../state/preview';
 import { showToast } from '../../../state/ui';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
@@ -134,9 +135,15 @@ export async function attachExisting(files: readonly FileEntry[], conv: Conversa
   );
 }
 
-/** Attach saved files to the open conversation's next message, and go back to the chat */
-export async function attachToChat(files: readonly FileEntry[]) {
-  showChat();
+/**
+ * Attach files from the Files tab to the next message of the conversation chosen (`to`, its id), or of a new chat
+ * (null): the one not yet saved, unless that is a temporary chat. It shows, and the preview, if open, closes first
+ */
+export async function attachTo(files: readonly FileEntry[], to: string | null) {
+  if (preview.peek()) await closePreview();
+  if (to !== null) void openConversation(to);
+  else if (currentId.peek() !== null || currentConv.peek().temporary) startNewChat();
+  else showChat();
   await attachExisting(files, currentConv.peek());
 }
 

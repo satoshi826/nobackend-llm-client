@@ -22,7 +22,7 @@ export function OtherFile({ f }: { f: FileEntry }) {
         place={<FilePlace f={f} />}
         actions={
           <>
-            <UseInChat f={f} />
+            <UseInChat files={[f]} />
             <IconButton label={t('download')} onClick={() => void downloadFile(f)}>
               <Icon name="download" />
             </IconButton>

@@ -4,7 +4,8 @@ import { memo } from 'preact/compat';
 import { useComputed } from '@preact/signals';
 import { holdInert, useDialog } from './dialog';
 import type { Conversation } from '../lib/db/schema';
-import { conversations, countMadeIn, currentId, openConversation, removeConversation, searchMessages, showChat, startNewChat, updateConversation, type SearchHit } from '../state/conversations';
+import { conversations, countMadeIn, currentId, openConversation, removeConversation, showChat, startNewChat, updateConversation } from '../state/conversations';
+import { matches, useConversationSearch } from './conversation-search';
 import { runs, stopGeneration } from '../state/runs';
 import { clearLeftoverLocalKeys, leftoverLocalKeys } from '../state/keys';
 import { dataLock, lockNow } from '../state/lock';
@@ -177,29 +178,13 @@ function Chats() {
   // The open conversation's background (the new chat's while the draft is shown) slides to it, as the settings tabs' does
   const current = useSelectedBox(navRef, '[aria-current="true"]');
   const [q, setQ] = useState('');
-  const [hits, setHits] = useState<Map<string, SearchHit>>(new Map());
-  // Full-text search of message bodies (200ms after typing stops)
-  useEffect(() => {
-    if (!q.trim()) {
-      setHits(new Map());
-      return;
-    }
-    const ctrl = new AbortController();
-    const timer = setTimeout(async () => {
-      const r = await searchMessages(q, ctrl.signal);
-      if (!ctrl.signal.aborted) setHits(new Map(r.map((h) => [h.conversationId, h])));
-    }, 200);
-    return () => {
-      ctrl.abort();
-      clearTimeout(timer);
-    };
-  }, [q]);
-  const ql = q.trim().toLowerCase();
+  const search = useConversationSearch(q);
+  const ql = search.query;
   const openId = currentId.value;
   const all = conversations.value;
   // Pinned first, then the groups by date, as one list of headings and rows (so it can be drawn in batches)
   const lines = useMemo(() => {
-    const list = all.filter((c) => !ql || c.title.toLowerCase().includes(ql) || hits.has(c.id));
+    const list = all.filter((c) => matches(search, c));
     const out: ({ heading: string } | Conversation)[] = [];
     const pinned = list.filter((c) => c.pinned);
     if (pinned.length) out.push({ heading: t('side.pinned') }, ...pinned);
@@ -212,7 +197,7 @@ function Chats() {
       out.push(c);
     }
     return out;
-  }, [all, ql, hits]);
+  }, [all, search]);
   const batches = useBatches(lines.length, BATCH, navRef, [ql]);
   return (
     <>
@@ -232,7 +217,7 @@ function Chats() {
               {x.heading}
             </h3>
           ) : (
-            <Row key={x.id} c={x} active={x.id === openId} snippet={ql ? hits.get(x.id)?.snippet : undefined} />
+            <Row key={x.id} c={x} active={x.id === openId} snippet={ql ? search.hits.get(x.id)?.snippet : undefined} />
           )
         )}
         <MoreMark batches={batches} />

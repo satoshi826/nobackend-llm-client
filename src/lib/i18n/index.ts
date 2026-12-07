@@ -148,6 +148,11 @@ export function formatTime(ts: number | Date): string {
   return formatDate(ts, { hour: '2-digit', minute: '2-digit' });
 }
 
+/** When something last changed, in a list: the time today, else the date */
+export function formatChanged(ts: number): string {
+  return new Date(ts).toDateString() === new Date().toDateString() ? formatTime(ts) : formatDate(ts, { year: 'numeric', month: 'numeric', day: 'numeric' });
+}
+
 /** Join a list the way the language does ("A, B and C" / "A、B、C") */
 export function formatList(items: string[]): string {
   return formatter('l', undefined, (loc) => new Intl.ListFormat(loc, { style: 'short', type: 'conjunction' })).format(items);

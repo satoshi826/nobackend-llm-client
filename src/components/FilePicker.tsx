@@ -4,18 +4,13 @@ import { useContext, useEffect, useState } from 'preact/hooks';
 import type { FileEntry, FileKind } from '../lib/db/catalog';
 import { listFiles } from '../lib/db/files';
 import { extOf } from '../lib/paths';
-import { formatBytes, formatDate, formatTime } from '../lib/i18n';
+import { formatBytes, formatChanged } from '../lib/i18n';
 import { filesVersion } from '../state/stored';
 import { MediaImage } from './media/Thumb';
 import { Bone, EmptyState, Icon, Later, Modal, MoreMark, Placeholder, ScrollArea, SearchField, useBatches } from './ui';
 import { t } from './messages';
 
 const BATCH = 100;
-
-/** When a file was last changed: the time today, else the date */
-function changed(ts: number): string {
-  return new Date(ts).toDateString() === new Date().toDateString() ? formatTime(ts) : formatDate(ts, { year: 'numeric', month: 'numeric', day: 'numeric' });
-}
 
 /**
  * A dialog listing the stored files (of one kind, when given). Pressing one picks it and closes the dialog; those in
@@ -78,7 +73,7 @@ function PickerList({ empty, kind, picked, onPick }: { empty: string; kind?: Fil
                 )}
                 <span class="min-w-0 flex-1 truncate">{f.path}</span>
                 <span class="shrink-0 text-xs text-muted tabular-nums">
-                  {(extOf(f.path) || 'txt').toUpperCase()} · {formatBytes(f.bytes)} · {changed(f.updatedAt)}
+                  {(extOf(f.path) || 'txt').toUpperCase()} · {formatBytes(f.bytes)} · {formatChanged(f.updatedAt)}
                 </span>
               </button>
             </li>

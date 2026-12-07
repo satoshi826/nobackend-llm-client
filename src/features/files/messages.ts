@@ -17,7 +17,8 @@ export const t = defineMessages(
     cancel: 'キャンセル',
     save: '保存',
     useInChat: '添付',
-    useInChatTitle: '入力欄に添付して、会話に戻る',
+    useInChatTitle: '会話の入力欄に添付して、その会話を開く',
+    attachTo: '添付先',
 
     // tools (labels on tool cards; errors go to the model and are shown to the user)
     'tool.create': 'ファイルの作成',
@@ -288,7 +289,8 @@ export const t = defineMessages(
       cancel: 'Cancel',
       save: 'Save',
       useInChat: 'Attach',
-      useInChatTitle: 'Attach to the input box and go back to the conversation',
+      useInChatTitle: "Attach to a conversation's input box and open it",
+      attachTo: 'Attach to',
 
       'tool.create': 'Create file',
       'tool.append': 'Append to file',
@@ -549,7 +551,8 @@ export const t = defineMessages(
       cancel: '取消',
       save: '保存',
       useInChat: '附件',
-      useInChatTitle: '添加到输入框并返回对话',
+      useInChatTitle: '添加到对话的输入框并打开该对话',
+      attachTo: '附加到',
 
       'tool.create': '创建文件',
       'tool.append': '追加到文件',

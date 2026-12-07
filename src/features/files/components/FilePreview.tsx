@@ -25,6 +25,6 @@ export function FilePreview({ id }: { id: string }) {
   if (!f) return <p class="grid flex-1 place-items-center px-4 text-sm text-muted">{t('file.notFound')}</p>;
   if (f.kind === 'text') return <FileView f={f} />;
   if (f.kind === 'image' || f.kind === 'video')
-    return <MediaViewer item={{ fileId: f.id, conversationId: f.conversationId, messageId: f.messageId }} video={f.kind === 'video'} title={<FileName f={f} />} place={<FilePlace f={f} />} use={<UseInChat f={f} />} />;
+    return <MediaViewer item={{ fileId: f.id, conversationId: f.conversationId, messageId: f.messageId }} video={f.kind === 'video'} title={<FileName f={f} />} place={<FilePlace f={f} />} use={<UseInChat files={[f]} />} />;
   return <OtherFile f={f} />;
 }

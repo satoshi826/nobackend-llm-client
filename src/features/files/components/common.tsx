@@ -8,8 +8,10 @@ import { useRef, useState } from 'preact/hooks';
 import { Badge, Button, Icon, IconButton, TextField, WebLink, cx, useInPlace, type IconName } from '../../../components/ui';
 import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
 import { askConfirm } from '../../../components/ConfirmDialog';
-import { attachToChat, deletedHow, deleteFiles, openFolder, renameFile } from '../state';
-import { conversationTitles, openConversation } from '../../../state/conversations';
+import { attachExisting, attachTo, deletedHow, deleteFiles, openFolder, renameFile } from '../state';
+import { conversationTitles, currentConv, openConversation } from '../../../state/conversations';
+import { mainView } from '../../../state/ui';
+import { ConversationPicker } from '../../../components/ConversationPicker';
 import { closePreview } from '../../../state/preview';
 import { t } from '../messages';
 import { sentences } from '../../../components/messages';
@@ -254,13 +256,26 @@ export function FileName({ f }: { f: FileEntry }) {
   );
 }
 
-/** Use the file in the preview in the chat: attached to the next message, with the chat in front */
-export function UseInChat({ f }: { f: FileEntry }) {
+/**
+ * Attach files of the Files tab to a conversation's next message. Over a chat (the preview opened from one), to that
+ * conversation, which shows again; elsewhere the user chooses which, and it opens with them. compact: in a toolbar of
+ * small buttons
+ */
+export function UseInChat({ files, compact, disabled }: { files: readonly FileEntry[]; compact?: boolean; disabled?: boolean }) {
+  const [choosing, setChoosing] = useState(false);
+  const attach = () => {
+    // A conversation is on screen behind: the files go to the one the user sees
+    if (mainView.peek().kind === 'chat') void closePreview().then(() => attachExisting(files, currentConv.peek()));
+    else setChoosing(true);
+  };
   return (
-    <Button class="text-sm" aria-label={t('useInChat')} title={t('useInChatTitle')} onClick={() => void closePreview().then(() => attachToChat([f]))}>
-      <Icon name="paperclip" />
-      <span class="hidden sm:inline">{t('useInChat')}</span>
-    </Button>
+    <>
+      <Button class={compact ? 'text-xs' : 'text-sm'} disabled={disabled} aria-label={t('useInChat')} title={t('useInChatTitle')} onClick={attach}>
+        <Icon name="paperclip" class={compact ? 'size-3.5' : undefined} />
+        <span class="hidden sm:inline">{t('useInChat')}</span>
+      </Button>
+      {choosing && <ConversationPicker title={t('attachTo')} onPick={(to) => void attachTo(files, to)} onClose={() => setChoosing(false)} />}
+    </>
   );
 }
 

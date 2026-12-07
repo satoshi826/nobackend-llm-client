@@ -93,7 +93,7 @@ export function FileView({ f }: { f: TextEntry }) {
                 <span class="hidden sm:inline">{t('file.edit')}</span>
               </Button>
             )}
-            <UseInChat f={f} />
+            <UseInChat files={[f]} />
             <IconButton label={t('download')} onClick={() => void downloadFile(f, shown)}>
               <Icon name="download" />
             </IconButton>

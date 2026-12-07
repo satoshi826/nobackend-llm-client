@@ -162,6 +162,16 @@ export function Filer() {
     setPicked(new Set());
   };
 
+  /**
+   * What deleting says: the folders (named, '' for none), whether other items were picked with them, and how many
+   * files go. Empty folders alone have no files to speak of
+   */
+  const confirmText = (folders: string, others: boolean, files: number) => {
+    if (!folders) return sentences(t('filer.confirmFiles', { files: formatNumber(files) }), deletedHow());
+    if (!files) return t('filer.confirmEmptyFolders', { folders });
+    return sentences(t(others ? 'filer.confirmFolders' : 'filer.confirmFoldersOnly', { folders, files: formatNumber(files) }), deletedHow());
+  };
+
   /** Delete entries, a folder with all it holds, after the user confirms what goes */
   const remove = async (entryKeys: string[]) => {
     const fs = entryKeys.map(folderOfKey).filter((f) => !!f);
@@ -173,12 +183,7 @@ export function Filer() {
     } else {
       const ok = await askConfirm({
         title: entryKeys.length === 1 ? t('filer.deleteTitleOne') : t('filer.deleteTitle', { n: formatNumber(entryKeys.length) }),
-        message: sentences(
-          fs.length
-            ? t('filer.confirmFolders', { folders: formatList(fs.map((f) => t('filer.folderName', { name: f.name }))), files: formatNumber(r.ids.length) })
-            : t('filer.confirmFiles', { files: formatNumber(r.ids.length) }),
-          deletedHow()
-        ),
+        message: confirmText(fs.length ? formatList(fs.map((f) => t('filer.folderName', { name: f.name }))) : '', entryKeys.length > fs.length, r.ids.length),
         confirmLabel: t('delete'),
         danger: true
       });

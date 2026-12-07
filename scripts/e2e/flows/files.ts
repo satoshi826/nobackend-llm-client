@@ -113,8 +113,8 @@ export const files: Flow = {
 
 export const folders: Flow = {
   name: 'folders',
-  label: 'a model makes its working folder with a page → a new empty folder in the Files tab, listed in the sidebar with a count of 0 → the working folder renamed there → the chat still works in it, by its new name → after a reload both folders are there, the empty one too, in the sidebar as well → the empty folder deleted leaves both lists at once',
-  async run({ page, url }) {
+  label: 'a model makes its working folder with a page → a new empty folder in the Files tab, listed in the sidebar with a count of 0 → the working folder renamed there → the chat still works in it, by its new name → after a reload both folders are there, the empty one too, in the sidebar as well → the delete of the empty folder says nothing is inside, and deleted, it leaves both lists at once',
+  async run({ page, url, shot }) {
     await page.goto(url);
     await addVenice(page);
     await send(page, 'ページを作って');
@@ -148,6 +148,9 @@ export const folders: Flow = {
     // Deleted, it leaves the folder view and the sidebar at once
     await page.getByRole('main').getByText('drafts', { exact: true }).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Delete' }).click();
+    // Its confirmation says there is nothing inside, not a count of files
+    await page.getByRole('alertdialog').getByText('This deletes the folders "drafts": no files are inside.', { exact: true }).waitFor();
+    await shot('delete-empty-folder');
     await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
     await page.getByRole('main').getByText('drafts', { exact: true }).waitFor({ state: 'detached' });
     await sidebarDrafts.waitFor({ state: 'detached' });

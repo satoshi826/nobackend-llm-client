@@ -319,7 +319,7 @@ export function Filer() {
       <SubBar
         start={<span class="px-1 text-xs text-muted tabular-nums">{count === null ? '' : count === 1 ? t('filer.countOne') : t('filer.count', { n: formatNumber(count) })}</span>}
         // An open folder's chats: from memory, so with the folder at once, before its entries
-        center={here && <FolderChats path={here} />}
+        beforeEnd={here && <FolderChats path={here} />}
         end={
           <>
             {/* How the list is shown: under the header, which keeps its room for the path and the search */}

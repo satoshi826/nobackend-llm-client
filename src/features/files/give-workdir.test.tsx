@@ -169,12 +169,17 @@ describe("a folder's chats", () => {
     expect(rows()).toEqual(['新しいチャット', 'chat 5', 'chat 4', 'chat 3', 'chat 2', 'chat 1']);
   });
 
-  it('show nothing for a folder no chat works in, and "All" only on a phone while the latest fit', async () => {
+  it('show nothing for a folder no chat works in, a single chat itself at any width, and "All" only on a phone while the latest fit', async () => {
     const notes = await makeFolder('notes/');
     await act(() => render(<FolderChats path="notes/" />, box));
     expect(box.querySelector('ul')).toBeNull();
-    await keep(conv('only', { workDirId: notes, updatedAt: 1 }));
+    const only = conv('only', { workDirId: notes, updatedAt: 1 });
+    await keep(only);
     await act(() => render(<FolderChats path="notes/" />, box));
-    expect(box.querySelectorAll('li')[1].className).toBe('sm:hidden');
+    const items = () => [...box.querySelectorAll('li')];
+    expect(items().map((li) => [li.textContent, li.className])).toEqual([['only', 'max-w-48 min-w-0']]);
+    await keep(only, conv('second', { workDirId: notes, updatedAt: 2 }));
+    await act(() => render(<FolderChats path="notes/" />, box));
+    expect(items().at(-1)!.className).toBe('sm:hidden');
   });
 });

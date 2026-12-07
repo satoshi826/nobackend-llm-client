@@ -134,15 +134,13 @@ export function Crumb({ folder, highlight, children, ...rest }: { folder: string
  * screens, where the ends need the room), what can be done on the right (end). The ends keep their room; the middle
  * gives way (its name is cut short)
  */
-export function SubBar({ start, center, end }: { start: ComponentChildren; center?: ComponentChildren; end: ComponentChildren }) {
+export function SubBar({ start, beforeEnd, end }: { start: ComponentChildren; beforeEnd?: ComponentChildren; end: ComponentChildren }) {
   return (
-    <div class="mx-3 grid min-h-11 grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] items-center gap-3 pt-3 pb-2 sm:mx-4 md:mr-7 md:ml-1">
-      <div class="flex items-center gap-1.5">{start}</div>
-      {/* An empty cell when there is nothing in it, so the right end stays at the right */}
-      <div class="flex min-w-0 justify-center">
-        <div class="flex min-w-0 items-center gap-1.5">{center}</div>
-      </div>
-      <div class="flex flex-wrap items-center justify-end gap-2">{end}</div>
+    <div class="mx-3 flex min-h-11 items-center gap-3 pt-3 pb-2 sm:mx-4 md:mr-7 md:ml-1">
+      <div class="flex shrink-0 items-center gap-1.5">{start}</div>
+      {/* Takes the room between, so the end stays at the right; what is in it gives way first when the bar is narrow */}
+      <div class="flex min-w-0 flex-1 justify-end">{beforeEnd}</div>
+      <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">{end}</div>
     </div>
   );
 }

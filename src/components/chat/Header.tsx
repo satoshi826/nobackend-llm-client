@@ -7,7 +7,7 @@ import { isStreaming } from '../../state/runs';
 import { contextPanelOpen, openSettings } from '../../state/ui';
 import { conversationCosts, loadConversationCost } from '../../state/costs';
 import { Fragment } from 'preact';
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { Badge, Button, Chip, Icon, Spinner, cx } from '../ui';
 import { Popover } from '../menu';
 import { PageHeader } from '../PageHeader';
@@ -31,8 +31,13 @@ function ContextMeter() {
   const open = contextPanelOpen.value;
   const setOpen = (v: boolean) => (contextPanelOpen.value = v);
   const ref = useRef<HTMLButtonElement>(null);
-  // Counted once every message of the conversation is read (a long one's latest messages show before the rest is read)
-  const u = messagesLoaded.value ? contextUsage.value : null;
+  // Counted once every message of the conversation is read (a long one's latest messages show before the rest is read),
+  // after what was read is drawn (an effect runs after the paint): on a long one the count takes about as long as the
+  // read, and in the same task the two would hold off input twice as long
+  const loaded = messagesLoaded.value;
+  const [counted, setCounted] = useState(loaded);
+  useEffect(() => setCounted(loaded), [loaded]);
+  const u = loaded && counted ? contextUsage.value : null;
   const pct = u?.ratio != null ? Math.round(u.ratio * 100) : null;
   const busy = compactingConv.value === currentConv.value.id;
   const tone = pct == null ? '' : pct >= 80 ? 'text-danger' : pct >= 60 ? 'text-warn' : '';

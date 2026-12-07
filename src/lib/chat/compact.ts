@@ -152,10 +152,9 @@ function estimateMessage(m: MessageRecord): MessageEstimate {
   const sent = requestMessage(m);
   let e: MessageEstimate = null;
   if (sent) {
-    const text = textTokens(sent.parts);
-    const own = Math.min(text, textTokens(m.parts));
     // Sent without reasoning: what is not text is its tool calls
-    const { tokens, saving } = measure(sent);
+    const { tokens, text, saving } = measure(sent);
+    const own = Math.min(text, textTokens(m.parts));
     e = { role: sent.role, messages: own + 4, attachments: text - own, tools: tokens - 4 - text, saving }; // + 4: the role etc. (as messageTokens)
   }
   perMessage.set(m, e);

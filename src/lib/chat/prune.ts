@@ -40,16 +40,18 @@ function stub(p: ToolPart): string {
 /** A result that may be left out, and is worth it */
 const prunable = (p: Part): p is ToolPart => p.type === 'tool' && p.state === 'output-available' && repeatable.has(p.name) && (outputOf(p).length > stub(p).length || !!p.modelMedia?.length);
 
-/** A message's tokens (as messageTokens counts them), and those it would no longer send with its results left out */
-export function measure(m: ChatMessage): { tokens: number; saving: number } {
+/** A message's tokens (as messageTokens counts them), those of its text, and those it would no longer send with its results left out */
+export function measure(m: ChatMessage): { tokens: number; text: number; saving: number } {
   let tokens = 4;
+  let text = 0;
   let saving = 0;
   for (const p of m.parts) {
     const n = partTokens(p);
     tokens += n;
+    if (p.type === 'text') text += n;
     if (prunable(p)) saving += Math.max(0, n - estimateTokens(p.argsText) - estimateTokens(stub(p)));
   }
-  return { tokens, saving };
+  return { tokens, text, saving };
 }
 
 /** The message with its results left out */

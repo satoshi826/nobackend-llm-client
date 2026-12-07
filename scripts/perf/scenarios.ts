@@ -437,6 +437,8 @@ function viewsScenario(n: number): Scenario {
       await page.waitForFunction(filesShown, undefined, { timeout: 60_000 });
       await page.goto(`${base}/#/c/perf-long`);
       await page.waitForFunction(last, undefined, { timeout: 60_000 });
+      // Read whole and counted (the context meter shows its count), so the first step starts from a settled chat
+      await page.waitForFunction(() => !!document.querySelector('button[aria-label^="Context usage"] .tabular-nums'), undefined, { timeout: 60_000 });
       /** On a phone, the sidebar is a drawer: opened before what is timed */
       const drawer = async () => {
         if (!phone || (await page.locator('[data-dialog-backdrop]').count())) return;

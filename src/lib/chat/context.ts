@@ -3,13 +3,10 @@
 import type { ChatMessage, Part } from '../providers/types';
 
 export function estimateTokens(text: string): number {
-  let ascii = 0;
-  let other = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) < 128) ascii++;
-    else other++;
-  }
-  return Math.ceil(ascii / 4 + other);
+  // The ASCII taken out by a regular expression: several times faster than going through the characters one by one,
+  // which the context meter does for every message of a conversation when it opens
+  const other = text.replace(/[\0-\x7f]+/g, '').length;
+  return Math.ceil((text.length - other) / 4 + other);
 }
 
 /** Tokens of one part of a message (as messageTokens counts it) */

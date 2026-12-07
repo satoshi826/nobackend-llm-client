@@ -6,6 +6,7 @@
 //   npm run perf -- --base HEAD~1 --head HEAD     any two commits
 //   npm run perf -- --only                        the working tree alone (no comparison)
 //   npm run perf -- --scenarios chat,files --runs 7 --cpu 4
+//   npm run perf -- --phone --cpu 6               as on a phone: 375 px wide, touch
 //
 // Needs the mock server for the provider the perf build adds (started here when it is not running).
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
@@ -35,6 +36,7 @@ function args() {
     // 7 at least for a mark: with 5 a side, even two sets that do not overlap give p ≈ 0.012 (above the 0.01 limit)
     runs: Number(get('runs', '7')),
     cpu: Number(get('cpu', '4')),
+    phone: a.includes('--phone'),
     scenarios: get('scenarios', SCENARIOS.map((s) => s.name).join(',')).split(',')
   };
 }
@@ -68,6 +70,10 @@ function build(ref: string, name: string): string {
 function serve(dir: string, port: number): ChildProcess {
   return spawn('node', [join(ROOT, 'scripts/serve-with-headers.mjs'), dir, String(port)], { stdio: 'ignore' });
 }
+
+/** The window of a run: a laptop's, or with --phone a phone's (its width, touch, its pixel density) */
+const DESKTOP = { viewport: { width: 1280, height: 800 } };
+const PHONE = { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 };
 
 const answers = (url: string) => fetch(url).then(() => true, () => false);
 
@@ -113,7 +119,7 @@ async function main() {
         // In turn, so whatever the machine does meanwhile falls on both
         for (const side of run % 2 ? [...sides].reverse() : sides) {
           // The app's CSP forbids evaluating strings, which Playwright's conditions do; it costs nothing to rendering
-          const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, bypassCSP: true });
+          const context = await browser.newContext({ ...(o.phone ? PHONE : DESKTOP), bypassCSP: true });
           const page = await context.newPage();
           try {
             const probe = await Probe.attach(page);
@@ -132,9 +138,10 @@ async function main() {
     }
     await browser.close();
 
+    const where = o.phone ? 'phone (375 px, touch)' : 'desktop (1280 px)';
     const title = o.only
-      ? `head ${o.head === 'working' ? 'working tree' : git('rev-parse', '--short', o.head)} · ${o.runs} runs · CPU ${o.cpu}× slower · ${Math.round((Date.now() - started) / 60000)} min`
-      : `base ${git('rev-parse', '--short', o.base)} → head ${o.head === 'working' ? 'working tree' : git('rev-parse', '--short', o.head)} · ${o.runs} runs each, in turn · CPU ${o.cpu}× slower · ${Math.round((Date.now() - started) / 60000)} min`;
+      ? `head ${o.head === 'working' ? 'working tree' : git('rev-parse', '--short', o.head)} · ${o.runs} runs · ${where} · CPU ${o.cpu}× slower · ${Math.round((Date.now() - started) / 60000)} min`
+      : `base ${git('rev-parse', '--short', o.base)} → head ${o.head === 'working' ? 'working tree' : git('rev-parse', '--short', o.head)} · ${o.runs} runs each, in turn · ${where} · CPU ${o.cpu}× slower · ${Math.round((Date.now() - started) / 60000)} min`;
     const md = report({ base: o.only ? null : results.base, head: results.head, labels: Object.fromEntries(SCENARIOS.map((s) => [s.name, s.label])), title });
     const dir = join(TMP, 'results', new Date().toISOString().replace(/[:.]/g, '-'));
     mkdirSync(dir, { recursive: true });

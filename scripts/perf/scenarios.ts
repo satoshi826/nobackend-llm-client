@@ -175,6 +175,8 @@ export const SCENARIOS: Scenario[] = [
     }
   },
   ...[500, 2000, 10_000].flatMap((n) => [openScenario(n, false), openScenario(n, true)]),
+  viewsScenario(2000),
+  viewsScenario(10_000),
   unlockScenario('unlock', UNLOCK_FILES),
   unlockScenario('unlockLarge', LARGE_FILES),
   searchScenario('search', true),
@@ -409,6 +411,68 @@ function openScenario(n: number, passphrase: boolean): Scenario {
       );
       out.toShort = await probe.action(toShort, shown('perf-c0-a'), { selected: chosen('Conversation 0') });
       out.back = await probe.action(toLong, last, marks);
+      return out;
+    }
+  };
+}
+
+/**
+ * Going between screens with a conversation of `n` messages open: to the Files tab and back to it, from the Files tab
+ * to another conversation, to a file's page, and to the settings. As a person does it: through the sidebar (on a phone,
+ * its drawer opened first, which is not timed), a file's entry, and the Settings button
+ */
+function viewsScenario(n: number): Scenario {
+  const last = shown(`perf-long-${n - 1}`);
+  const tab = (name: string) => `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent === ${JSON.stringify(name)}`;
+  const filesShown = `${entries()} >= 60`;
+  return {
+    name: `views${n}`,
+    label: `Between the chat (a conversation of ${n.toLocaleString('en')} messages), the Files tab (${SEED.files} files), a file and the settings`,
+    async run(probe, base, cpu) {
+      const { page } = probe;
+      const phone = page.viewportSize()!.width < 768;
+      await prepare(probe, base, 1, { conversations: 3, longMessages: n, longMixed: true, files: SEED.files, folders: SEED.folders });
+      // The Files tab lists the texts, as it does once a person has chosen so (it opens as it was left)
+      await page.goto(`${base}/#/files?type=text`);
+      await page.waitForFunction(filesShown, undefined, { timeout: 60_000 });
+      await page.goto(`${base}/#/c/perf-long`);
+      await page.waitForFunction(last, undefined, { timeout: 60_000 });
+      /** On a phone, the sidebar is a drawer: opened before what is timed */
+      const drawer = async () => {
+        if (!phone || (await page.locator('[data-dialog-backdrop]').count())) return;
+        await page.getByRole('button', { name: 'Menu', exact: true }).locator('visible=true').first().click();
+        // Slid in: a press on it is not held back by its motion
+        await page.locator('aside').evaluate(async (el) => {
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          await Promise.all(el.getAnimations().map((a) => a.finished));
+        });
+      };
+      const tabClick = async (name: string) => {
+        await drawer();
+        const el = await page.getByRole('tab', { name, exact: true }).elementHandle();
+        return () => el!.click();
+      };
+      await probe.throttle(cpu);
+      const out: Record<string, Metrics> = {};
+      // selected: until the press shows (the tab chosen, a page's header); time: until what it shows is there
+      out.toFiles = await probe.action(await tabClick('Files'), filesShown, { selected: tab('Files') });
+      out.backToChat = await probe.action(await tabClick('Chats'), last, { selected: tab('Chats') });
+      await (await tabClick('Files'))();
+      await page.waitForFunction(filesShown, undefined, { timeout: 60_000 });
+      // As a link in the Files tab opens a conversation (a file's chat)
+      out.toOtherChat = await probe.action(() => page.evaluate(() => (location.hash = '#/c/perf-c0')), shown('perf-c0-a'), { selected: `document.querySelector('main h1')?.textContent === 'Conversation 0'` });
+      await (await tabClick('Files'))();
+      await page.waitForFunction(filesShown, undefined, { timeout: 60_000 });
+      if (phone) await page.keyboard.press('Escape');
+      const entry = await page.locator('[data-entry] button').first().elementHandle();
+      const filePage = `!document.querySelector('[data-entry]') && document.querySelector('main header')?.textContent.includes('notes-')`;
+      out.file = await probe.action(() => entry!.click(), `${filePage} && document.querySelector('main')?.textContent.includes('Line 1 of file')`, { selected: filePage });
+      await drawer();
+      const settings = await page.getByRole('button', { name: 'Settings', exact: true }).elementHandle();
+      // Ready with its tabs: beside a tab's page, or on a phone in a list
+      out.settings = await probe.action(() => settings!.click(), `!!document.querySelector('[role="dialog"] [role="tabpanel"], [role="dialog"] [data-tab]')`, {
+        selected: `!!document.querySelector('[role="dialog"][aria-modal="true"]')`
+      });
       return out;
     }
   };

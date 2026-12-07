@@ -8,6 +8,7 @@ npm run perf                                  # the last commit (base) against t
 npm run perf -- --base HEAD~1 --head HEAD     # any two commits
 npm run perf -- --only                        # the working tree alone
 npm run perf -- --scenarios chat,files --runs 7 --cpu 4
+npm run perf -- --phone --cpu 6               # as on a phone: 375 px wide, touch, 3× pixels
 ```
 
 The first time: `npx playwright install chromium`. The mock server (`npm run mock`) is started when it is not running.
@@ -19,7 +20,7 @@ Each scenario fills an empty database (not measured), then measures its steps. F
 | Value | Meaning |
 | --- | --- |
 | `time` | From the start of the step until the screen is ready |
-| `selected` | In some steps: from the start until what was chosen shows as chosen (a conversation's row and title, before its messages) |
+| `selected` | In some steps: from the start until what was chosen shows as chosen (a conversation's row and title, a sidebar tab, a page's header, a dialog), before what it shows |
 | `first` | In some steps: from the start until the first part of the result shows (the first messages of a list, before its last one) |
 | `tbt` | Long tasks beyond 50 ms, summed: time the page could not answer input |
 | `script` / `layout` / `style` | CPU time by kind (Chrome's Performance metrics) |

@@ -239,8 +239,9 @@ export const workingFolder: Flow = {
     // The first folder lists its chat, which opens from there
     await openFilesTab(page);
     await page.getByRole('main').getByText('travel-notes', { exact: true }).click();
-    const chats = page.getByRole('region', { name: 'Chats in this folder' });
-    await chats.getByRole('button', { name: 'New chat', exact: true }).waitFor();
+    // Between the folder's count and its sort, with no label of their own
+    const chats = page.getByRole('list', { name: 'Chats in this folder' });
+    await chats.getByRole('button', { name: 'こんにちは' }).waitFor();
     if (await chats.getByRole('button', { name: '旅の計画' }).count()) throw new Error("A chat whose folder was deleted is listed in another folder");
     await a11y('folder chats');
     await shot('folder-chats');

@@ -159,13 +159,22 @@ describe("a folder's chats", () => {
     expect(chatsInFolder('other/')).toEqual([]);
   });
 
-  it('show a new chat first, then the latest three, and all of them in the conversation chooser', async () => {
+  it('show the latest three, and all of them in the conversation chooser', async () => {
     const notes = await makeFolder('notes/');
     await keep(...[1, 2, 3, 4, 5].map((n) => conv(`chat ${n}`, { workDirId: notes, updatedAt: n })));
     await act(() => render(<FolderChats path="notes/" />, box));
     const chips = () => [...box.querySelectorAll('li button')].map((b) => b.textContent);
-    expect(chips()).toEqual(['新しいチャット', 'chat 5', 'chat 4', 'chat 3', 'すべて（5 件）']);
+    expect(chips()).toEqual(['chat 5', 'chat 4', 'chat 3', 'このフォルダの会話5すべて（5 件）']);
     await act(() => [...box.querySelectorAll<HTMLButtonElement>('li button')].at(-1)!.click());
     expect(rows()).toEqual(['新しいチャット', 'chat 5', 'chat 4', 'chat 3', 'chat 2', 'chat 1']);
+  });
+
+  it('show nothing for a folder no chat works in, and "All" only on a phone while the latest fit', async () => {
+    const notes = await makeFolder('notes/');
+    await act(() => render(<FolderChats path="notes/" />, box));
+    expect(box.querySelector('ul')).toBeNull();
+    await keep(conv('only', { workDirId: notes, updatedAt: 1 }));
+    await act(() => render(<FolderChats path="notes/" />, box));
+    expect(box.querySelectorAll('li')[1].className).toBe('sm:hidden');
   });
 });

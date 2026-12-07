@@ -318,6 +318,8 @@ export function Filer() {
       </FilesHeader>
       <SubBar
         start={<span class="px-1 text-xs text-muted tabular-nums">{count === null ? '' : count === 1 ? t('filer.countOne') : t('filer.count', { n: formatNumber(count) })}</span>}
+        // An open folder's chats: from memory, so with the folder at once, before its entries
+        center={here && <FolderChats path={here} />}
         end={
           <>
             {/* How the list is shown: under the header, which keeps its room for the path and the search */}
@@ -339,8 +341,6 @@ export function Filer() {
       {/* .selecting shows every entry's check (entries are not drawn again for it) */}
       <div ref={scrollArea} class={cx('scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3 sm:px-4 sm:pb-4 md:pr-7 md:pl-1', selecting && 'selecting')}>
         <ScrollArea.Provider value={scrollArea}>
-        {/* An open folder's chats: from memory, so with the folder at once, before its entries */}
-        {here && <FolderChats path={here} />}
         {!items ? (
           <Later>
             <EntriesPlaceholder />

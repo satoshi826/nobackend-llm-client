@@ -9,8 +9,8 @@ import { modeParams, reuseImageSettings } from './requests';
 import { DEFAULT_SETTINGS, settings } from '../../../state/settings';
 import { keyInfos } from '../../../state/keys';
 import { EMPTY_KEY_STATUS } from '../../../lib/keys/accounts';
-import { currentConv, updateConversation } from '../../../state/conversations';
-import { composerText, toast } from '../../../state/ui';
+import { currentConv, currentDraft, updateConversation } from '../../../state/conversations';
+import { toast } from '../../../state/ui';
 import { storeBytes } from '../../../lib/db/files';
 import type { ImageParams } from '../records';
 import * as repo from '../../../lib/db/repo';
@@ -67,7 +67,7 @@ describe("an answer's settings put back into image mode", () => {
     expect(imageDefaults.value).toMatchObject({ size: '16:9 2K', variants: 2, seed: '42', negativePrompt: 'blur', strength: 0.3 });
     expect(modeReferences.value).toEqual([{ fileId: 'kept', name: 'room.png' }]);
     expect(modeParams('x')).toMatchObject({ size: '16:9 2K', variants: 2, seed: 42, extra: { steps: 30, quality: 'low' } });
-    expect(composerText.value).toBe('a lighthouse');
+    expect(currentDraft.value.text).toBe('a lighthouse');
   });
   it('keep the current model, and say so, when its own can no longer be used; an answer that made nothing gives no seed', async () => {
     await setImageDefaults({ seed: '7' });

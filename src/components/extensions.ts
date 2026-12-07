@@ -65,7 +65,7 @@ export interface ComposerAddon {
   /** Keys in the text area; return true when handled (the input box then does nothing else) */
   onKeyDown?(e: KeyboardEvent, api: ComposerApi): boolean;
   /** Whether the add-on holds something to send (lets the message be sent without text) */
-  hasContent?(): boolean;
+  hasContent?(conv: Conversation): boolean;
   /** Extras for the user message; called once when sending */
   collect?(conv: Conversation): Promise<SendExtras>;
   /** Files dropped or pasted into the input box */

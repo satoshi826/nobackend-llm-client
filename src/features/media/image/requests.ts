@@ -5,7 +5,8 @@ import type { Conversation, MessageRecord } from '../../../lib/db/schema';
 import type { ImageParams, ImageReference, ImageResult } from '../records';
 import { catalogFile, ensureCatalog } from '../../../lib/db/catalog';
 import { baseName } from '../../../lib/paths';
-import { composerFocus, composerText, showToast } from '../../../state/ui';
+import { composerFocus, showToast } from '../../../state/ui';
+import { setDraftText } from '../../../state/drafts';
 import { currentConv, currentId, messages, persistDraft, saveMessage, updateConversation } from '../../../state/conversations';
 import { cancelSuggestions } from '../../../state/suggestions';
 import { registerUserRequestHandler } from '../../../state/tool-registry';
@@ -189,7 +190,7 @@ export async function reuseImageSettings(r: ImageResult) {
     const f = catalogFile(x.fileId);
     return f ? [{ fileId: f.id, name: baseName(f.path) }] : [];
   });
-  composerText.value = p.prompt;
+  setDraftText(currentConv.peek().id, p.prompt);
   composerFocus.value++;
 }
 

@@ -6,6 +6,7 @@ import { cleanFileName, fileMime, fitPath, freePath, isTextMime } from '../../..
 import { newId } from '../../../lib/db/repo';
 import type { Attachment, Conversation, Origin } from '../../../lib/db/schema';
 import { currentConv, showChat } from '../../../state/conversations';
+import { changeDraft, changeDrafts, draftOf, type PendingAttachment } from '../../../state/drafts';
 import { showToast } from '../../../state/ui';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
@@ -15,22 +16,18 @@ import { textOf } from './lists';
 /** Characters of an attached file put directly into the message; the rest is read with read_file */
 export const ATTACH_INLINE_CHARS = 60_000;
 
-export interface PendingAttachment {
-  fileId: string;
-  name: string;
-  /** Known once it is read */
-  mime?: string;
-  bytes?: number;
-  /** Longer than is sent whole (the rest is read with read_file) */
-  long?: boolean;
-  reading?: boolean;
-}
+/**
+ * A file attached in input boxes, once read: changed in every draft that holds it, wherever that draft went meanwhile
+ * (a new chat's goes to the one that takes its place)
+ */
+const setPending = (id: string, patch: Partial<PendingAttachment> | null) =>
+  changeDrafts((d) =>
+    d.attachments.some((a) => a.fileId === id)
+      ? { ...d, attachments: patch === null ? d.attachments.filter((a) => a.fileId !== id) : d.attachments.map((a) => (a.fileId === id ? { ...a, ...patch } : a)) }
+      : d
+  );
 
-export const pendingAttachments = signal<PendingAttachment[]>([]);
-
-const setPending = (id: string, patch: Partial<PendingAttachment> | null) => {
-  pendingAttachments.value = patch === null ? pendingAttachments.value.filter((a) => a.fileId !== id) : pendingAttachments.value.map((a) => (a.fileId === id ? { ...a, ...patch } : a));
-};
+const addPending = (conv: Conversation, list: PendingAttachment[]) => changeDraft(conv.id, (d) => ({ ...d, attachments: [...d.attachments, ...list] }));
 
 /** Files being read from the device (shown as placeholders in the file manager) */
 export const importing = signal<{ id: string; name: string }[]>([]);
@@ -104,13 +101,13 @@ async function sizeOf(f: FileEntry): Promise<Pick<PendingAttachment, 'mime' | 'b
 
 /**
  * Read files of any type from the user's device, keep them in the Files tab as brought into `conv` (they go with it),
- * and attach them to the next message
+ * and attach them to its next message
  */
 export async function uploadFiles(files: File[], conv: Conversation) {
   await Promise.all(
     files.map(async (file) => {
       const id = newId();
-      pendingAttachments.value = [...pendingAttachments.value, { fileId: id, name: file.name, reading: true }];
+      addPending(conv, [{ fileId: id, name: file.name, reading: true }]);
       const rec = await importFile(file, id, { origin: { kind: 'upload' }, conversationId: conv.id, temporary: !!conv.temporary });
       const size = rec && (await sizeOf(rec));
       setPending(id, size ? { reading: false, ...size } : null);
@@ -118,31 +115,41 @@ export async function uploadFiles(files: File[], conv: Conversation) {
   );
 }
 
-/** Attach several saved files and go back to the chat */
-export async function attachToChat(ids: string[]) {
-  for (const id of ids) await attachExisting(id);
-  showChat();
-}
-
-/** Attach a file that is already in the Files tab */
-export async function attachExisting(id: string) {
+/**
+ * Attach files already in the Files tab to the next message of `conv`, the open conversation: they show in its input
+ * box at once, and their sizes once read
+ */
+export async function attachExisting(files: readonly FileEntry[], conv: Conversation) {
   // Image and video prompts take no files: back to chat, where the attachment shows and is sent
-  await leaveComposerMode(currentConv.value);
-  if (pendingAttachments.value.some((a) => a.fileId === id)) return;
-  const f = await fdb.getFile(id);
-  const size = f && (await sizeOf(f));
-  if (f && size) pendingAttachments.value = [...pendingAttachments.value, { fileId: f.id, name: f.path, ...size }];
+  await leaveComposerMode(conv);
+  const have = new Set(draftOf(conv.id).attachments.map((a) => a.fileId));
+  const added = files.filter((f) => !have.has(f.id));
+  if (!added.length) return;
+  addPending(conv, added.map((f) => ({ fileId: f.id, name: f.path, reading: true })));
+  await Promise.all(
+    added.map(async (f) => {
+      const size = await sizeOf(f);
+      setPending(f.id, size ? { reading: false, ...size } : null);
+    })
+  );
 }
 
-export function detach(id: string) {
-  setPending(id, null);
+/** Attach saved files to the open conversation's next message, and go back to the chat */
+export async function attachToChat(files: readonly FileEntry[]) {
+  showChat();
+  await attachExisting(files, currentConv.peek());
 }
 
-/** Snapshot the attached files for the message being sent, and clear the input box's list */
-export async function takeAttachments(): Promise<Attachment[]> {
-  const ready = pendingAttachments.value.filter((a) => !a.reading);
+/** Take a file off a conversation's input box */
+export function detach(conv: Conversation, id: string) {
+  changeDraft(conv.id, (d) => ({ ...d, attachments: d.attachments.filter((a) => a.fileId !== id) }));
+}
+
+/** Snapshot the files attached to `conv`'s next message as it is sent, and take them off its input box (not those still read) */
+export async function takeAttachments(conv: Conversation): Promise<Attachment[]> {
+  const ready = draftOf(conv.id).attachments.filter((a) => !a.reading);
   if (!ready.length) return [];
-  pendingAttachments.value = pendingAttachments.value.filter((a) => a.reading);
+  changeDraft(conv.id, (d) => ({ ...d, attachments: d.attachments.filter((a) => a.reading) }));
   const out: Attachment[] = [];
   for (const a of ready) {
     const f = await fdb.getFile(a.fileId);

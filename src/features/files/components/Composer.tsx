@@ -1,13 +1,14 @@
 // Input box pieces: the attach button (device / saved files), the list of attached files, and choosing a new chat's
 // working folder from its empty screen
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { signal } from '@preact/signals';
+import { computed, signal } from '@preact/signals';
 import type { Conversation } from '../../../lib/db/schema';
 import type { NewChatEntry } from '../../../components/extensions';
 import { Button, Icon, Modal, Spinner, cx } from '../../../components/ui';
 import { MenuItem, Popover } from '../../../components/menu';
 import { FilePicker } from '../../../components/FilePicker';
-import { ATTACH_INLINE_CHARS, attachExisting, chatInFolder, detach, openFolder, pendingAttachments, shownWorkDir, uploadFiles, workDirChoices } from '../state';
+import { ATTACH_INLINE_CHARS, attachExisting, chatInFolder, detach, openFolder, shownWorkDir, uploadFiles, workDirChoices } from '../state';
+import { currentDraft } from '../../../state/conversations';
 import { FolderChoice } from '../filer/dialogs';
 import { currentInstructions } from '../../../state/instructions';
 import { openPreview } from '../../../state/preview';
@@ -18,6 +19,9 @@ import { modelOf } from '../../../state/models';
 import { formatBytes } from '../../../lib/i18n';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
+
+/** The files attached in the open conversation's input box: the same list while only its text changes */
+const attached = computed(() => currentDraft.value.attachments);
 
 /** The attach menu is open (its button, or the way in on a new chat's empty screen, opens it) */
 const attachMenu = signal(false);
@@ -60,7 +64,7 @@ export function AttachButton({ conv }: { conv: Conversation }) {
   const [picker, setPicker] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
-  const n = pendingAttachments.value.length;
+  const n = attached.value.length;
   // Not open again when the button comes back (a mode gave the input box back)
   useEffect(() => () => setMenu(false), []);
   return (
@@ -116,8 +120,8 @@ export function AttachButton({ conv }: { conv: Conversation }) {
         <FilePicker
           title={t('picker.title')}
           empty={t('picker.empty')}
-          picked={new Set(pendingAttachments.value.map((a) => a.fileId))}
-          onPick={(f) => void attachExisting(f.id)}
+          picked={new Set(attached.value.map((a) => a.fileId))}
+          onPick={(f) => void attachExisting([f], conv)}
           onClose={() => setPicker(false)}
         />
       )}
@@ -127,7 +131,7 @@ export function AttachButton({ conv }: { conv: Conversation }) {
 
 /** Above the text area: the conversation's working folder, and the attached files */
 export function AttachmentChips({ conv }: { conv: Conversation }) {
-  const list = pendingAttachments.value;
+  const list = attached.value;
   const sees = !!modelOf(conv.providerId, conv.modelId)?.capabilities.vision;
   const dir = shownWorkDir(conv);
   // The folder's AGENTS.md, when it is sent with this chat's replies
@@ -180,7 +184,7 @@ export function AttachmentChips({ conv }: { conv: Conversation }) {
           )}
           <span class="truncate">{a.name}</span>
           {a.bytes !== undefined && <span class="shrink-0 whitespace-nowrap text-muted tabular-nums">{formatBytes(a.bytes)}</span>}
-          <button type="button" aria-label={t('attach.remove', { name: a.name })} data-tip={t('attach.remove', { name: a.name })} class="grid size-6 shrink-0 place-items-center rounded-full hover:bg-glass-strong" onClick={() => detach(a.fileId)}>
+          <button type="button" aria-label={t('attach.remove', { name: a.name })} data-tip={t('attach.remove', { name: a.name })} class="grid size-6 shrink-0 place-items-center rounded-full hover:bg-glass-strong" onClick={() => detach(conv, a.fileId)}>
             <Icon name="x" class="size-3" />
           </button>
         </span>

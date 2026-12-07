@@ -15,7 +15,8 @@ import { sentRequestsOf } from '../state/sent-requests';
 import { RequestView } from './RequestView';
 import { ErrorNotice, errorOffers } from './ErrorNotice';
 import { copyText } from './clipboard';
-import { composerFocus, composerText, heldEdit, openModelPicker } from '../state/ui';
+import { composerFocus, heldEdit, openModelPicker } from '../state/ui';
+import { setDraftText } from '../state/drafts';
 import { Markdown } from './Markdown';
 import { ToolCallCard } from './ToolCallCard';
 import { assistantExtras, toolViewFor, userMessageExtras } from './extensions';
@@ -446,7 +447,7 @@ function Suggestions({ m }: { m: MessageRecord }) {
             class="max-w-full truncate rounded-full border border-line px-3 py-1 text-left text-[13px] text-ink hover:border-line-strong hover:bg-glass"
             data-tip={s}
             onClick={() => {
-              composerText.value = s;
+              setDraftText(m.conversationId, s);
               composerFocus.value++;
             }}
           >

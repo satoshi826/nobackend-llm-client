@@ -3,24 +3,31 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createFile, getFile, isTemporaryFile, newFile } from '../../lib/db/files';
 import { currentConv, persistDraft, removeConversation, startNewChat } from '../../state/conversations';
-import { attachExisting, pendingAttachments, takeAttachments, uploadFiles } from './state/imports';
+import { changeDraft, draftOf } from '../../state/drafts';
+import { attachExisting, takeAttachments, uploadFiles } from './state/imports';
+import { deleteFiles } from './state/manage';
+
+/** What waits in a conversation's input box (the open one's by default) */
+const attached = (id = currentConv.value.id) => draftOf(id).attachments;
 
 /** Upload a text file from the input box of the open chat, read and ready to send; its id */
 async function upload(name: string): Promise<string> {
   await uploadFiles([new File([`text of ${name}`], name, { type: 'text/markdown' })], currentConv.value);
-  return pendingAttachments.value.find((a) => a.name === name)!.fileId;
+  return attached().find((a) => a.name === name)!.fileId;
 }
 
 /** Send what the input box holds, as the input box does: attachments taken for the open chat, then the chat saved */
 async function send() {
-  const attachments = await takeAttachments();
+  const attachments = await takeAttachments(currentConv.value);
   const conv = await persistDraft('a message');
   return { conv, attachments };
 }
 
+const saved = (id: string) => createFile(newFile({ id, path: `${id}.md`, origin: { kind: 'upload' }, text: id, by: 'upload' }), id);
+
 beforeEach(() => {
-  pendingAttachments.value = [];
   startNewChat();
+  changeDraft(currentConv.value.id, () => ({ text: '', attachments: [] }));
 });
 
 describe('files uploaded from the input box', () => {
@@ -40,8 +47,8 @@ describe('files uploaded from the input box', () => {
   });
 
   it('are not taken from a file attached from the Files tab, which stays where it was', async () => {
-    const kept = await createFile(newFile({ id: 'kept', path: 'kept.md', origin: { kind: 'upload' }, text: 'kept', by: 'upload' }), 'kept');
-    await attachExisting(kept.id);
+    const kept = await saved('kept');
+    await attachExisting([kept], currentConv.value);
     const { conv } = await send();
     expect((await getFile(kept.id))?.conversationId).toBeUndefined();
     await removeConversation(conv.id, { withItems: true });
@@ -56,5 +63,53 @@ describe('files uploaded from the input box', () => {
     expect((await getFile(id))?.conversationId).toBe(conv.id);
     await removeConversation(conv.id);
     expect(await getFile(id)).toBeUndefined();
+  });
+});
+
+describe("each conversation's attachments", () => {
+  it('stay in the input box of the conversation they were attached in, and sending takes only its own', async () => {
+    await upload('first.md');
+    const { conv: a } = await send();
+    const kept = await saved('for-a');
+    await attachExisting([kept], a);
+    startNewChat();
+    expect(attached()).toEqual([]);
+    const own = await upload('for-b.md');
+    const { conv: b, attachments } = await send();
+    expect(attachments.map((x) => x.fileId)).toEqual([own]);
+    expect(attached(b.id)).toEqual([]);
+    expect(attached(a.id)).toMatchObject([{ fileId: kept.id, name: 'for-a.md', reading: false }]);
+    await removeConversation(a.id);
+    expect(attached(a.id)).toEqual([]);
+    await removeConversation(b.id);
+  });
+
+  it("of a new chat still being read stay with it once it is saved, and with the new chat that takes its place before", async () => {
+    let reading = uploadFiles([new File(['x'], 'slow.md', { type: 'text/markdown' })], currentConv.value);
+    expect(attached()).toMatchObject([{ name: 'slow.md', reading: true }]);
+    // Turned into a temporary chat while it is read: it goes along, and is read there
+    startNewChat(true);
+    await reading;
+    expect(attached()).toMatchObject([{ name: 'slow.md', reading: false }]);
+    changeDraft(currentConv.value.id, () => ({ text: '', attachments: [] }));
+    startNewChat();
+    reading = uploadFiles([new File(['y'], 'later.md', { type: 'text/markdown' })], currentConv.value);
+    const conv = await persistDraft('a message');
+    await reading;
+    expect(attached(conv.id)).toMatchObject([{ name: 'later.md', reading: false }]);
+    await removeConversation(conv.id, { withItems: true });
+  });
+
+  it('leave every input box when the file is deleted', async () => {
+    await upload('one.md');
+    const { conv } = await send();
+    const gone = await saved('gone');
+    await attachExisting([gone], conv);
+    startNewChat();
+    await attachExisting([gone], currentConv.value);
+    await deleteFiles([gone.id]);
+    expect(attached()).toEqual([]);
+    expect(attached(conv.id)).toEqual([]);
+    await removeConversation(conv.id);
   });
 });

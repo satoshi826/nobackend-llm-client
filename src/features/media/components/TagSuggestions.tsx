@@ -6,7 +6,6 @@ import type { ComposerApi } from '../../../components/extensions';
 import { MenuItem, Popover } from '../../../components/menu';
 import { cx } from '../../../components/ui';
 import { touchDevice } from '../../../components/device';
-import { composerText } from '../../../state/ui';
 import { formatNumber } from '../../../lib/i18n';
 import { tagSuggestionsOn as offered } from '../image/models';
 import { completeTag, loadTags, searchTags, tagLabel, tagList, tagQuery, tagText, type TagMatch } from '../image/tags';
@@ -60,7 +59,7 @@ export function TagSuggestions({ api }: { api: ComposerApi }) {
   if (!list.length) return null;
   const i = activeIndex(api.text, list.length);
   return (
-    <Popover anchor={api.box} role="listbox" label={t('tags.label')} onClose={() => (closedFor.value = composerText.peek())} class="w-80">
+    <Popover anchor={api.box} role="listbox" label={t('tags.label')} onClose={() => (closedFor.value = api.text)} class="w-80">
       {list.map((m, n) => {
         const count = formatNumber(m.count, { notation: 'compact' });
         return (

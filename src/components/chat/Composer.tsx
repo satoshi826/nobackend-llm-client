@@ -3,8 +3,9 @@
 // Layout: inside the box, one line by default = 'inside' add-ons (attach) | text | send;
 // below the box = a row of chips for the other add-ons, and the model on the right.
 // A mode (image, video) puts its own parts in the box before and after the text, and its model in place of the chat's.
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { currentConv } from '../../state/conversations';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { currentConv, currentDraft } from '../../state/conversations';
+import { changeDraft, setDraftText } from '../../state/drafts';
 import { modelOf, providerById } from '../../state/models';
 import { openModelPicker } from '../../state/ui';
 import { getPreset } from '../../lib/providers/registry';
@@ -12,7 +13,7 @@ import { cancelSuggestions } from '../../state/suggestions';
 import { isStreaming, stopGeneration } from '../../state/runs';
 import { sendMessage } from '../../state/generation';
 import { needsSetup } from '../../state/setup';
-import { composerFocus, composerText } from '../../state/ui';
+import { composerFocus } from '../../state/ui';
 import { activeComposerMode, collectComposerExtras, visibleComposerAddons, type ComposerApi } from '../extensions';
 import { Icon, IconButton, cx } from '../ui';
 import { touchDevice } from '../device';
@@ -49,8 +50,9 @@ ${note}` : t('header.chooseModel')}
 
 export function Composer() {
   const conv = currentConv.value;
-  const text = composerText.value;
-  const setText = (v: string) => (composerText.value = v);
+  // The open conversation's own draft: another chosen, its text takes this one's place as the box is drawn
+  const text = currentDraft.value.text;
+  const setText = (v: string) => setDraftText(conv.id, v);
   const ref = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -61,7 +63,8 @@ export function Composer() {
   useLayoutEffect(() => {
     if (focusAsked) ref.current?.focus();
   }, [focusAsked]);
-  useEffect(() => {
+  // As it is drawn: another conversation's draft takes this one's place without a frame at the old height
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = 'auto';
@@ -75,7 +78,7 @@ export function Composer() {
   const addons = visibleComposerAddons(conv);
   const api: ComposerApi = { text, setText, focus: () => ref.current?.focus(), box: boxRef.current };
   // A mode sends only when it can (e.g. its model is ready); a chat message needs a chosen model
-  const canSend = active ? !!text.trim() && active.mode.ready : !!conv.modelId && (!!text.trim() || addons.some((a) => a.hasContent?.()));
+  const canSend = active ? !!text.trim() && active.mode.ready : !!conv.modelId && (!!text.trim() || addons.some((a) => a.hasContent?.(conv)));
 
   const submit = async () => {
     if (!canSend || streaming) return;
@@ -84,8 +87,9 @@ export function Composer() {
     const sent = text;
     setText('');
     if (active) return void active.mode.send(sent, conv);
-    // Not sent (e.g. it could not be saved): what was typed comes back, unless something new was typed meanwhile
-    if (!(await sendMessage(sent, await collectComposerExtras(conv)))) composerText.value ||= sent;
+    // Not sent (e.g. it could not be saved): what was typed comes back to its conversation's box, unless something new
+    // was typed there meanwhile
+    if (!(await sendMessage(sent, await collectComposerExtras(conv)))) changeDraft(conv.id, (d) => (d.text ? d : { ...d, text: sent }));
   };
   // Files dropped or pasted: to the active mode when it takes them, else to the add-on that takes files (attaching)
   const takeFiles = (files: File[]) => {

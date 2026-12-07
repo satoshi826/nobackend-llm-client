@@ -3,7 +3,7 @@
 // right below the box, and what it needs inside the box (the first frame of a video, the tag help of a tag model)
 import type { ComposerApi, ComposerMode, NewChatEntry } from '../../../components/extensions';
 import type { Conversation } from '../../../lib/db/schema';
-import { composerText } from '../../../state/ui';
+import { draftOf } from '../../../state/drafts';
 import { currentImageModel, imageReady, promptUse, setImageMode } from '../image/models';
 import { addReferenceFiles, modeReferencesFor } from '../image/references';
 import { modeParams as imageParams, sendImagePrompt } from '../image/requests';
@@ -74,7 +74,7 @@ export function mediaMode(conv: Conversation): ComposerMode | null {
       sendIcon: 'sparkle',
       placeholder: ti('mode.placeholder'),
       touchPlaceholder: ti('mode.touchPlaceholder'),
-      ready: imageReady.value && !!currentImageModel.value && !promptTooLong(composerText.value) && !modeReferencesFor(currentImageModel.value).trouble,
+      ready: imageReady.value && !!currentImageModel.value && !promptTooLong(draftOf(conv.id).text) && !modeReferencesFor(currentImageModel.value).trouble,
       send: (text) => sendImagePrompt(text),
       leave: () => setImageMode(false),
       // Images dropped or pasted into the box become reference images

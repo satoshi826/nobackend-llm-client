@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   conversations,
   currentConv,
+  currentDraft,
   currentId,
   currentPath,
   draft,
@@ -25,6 +26,7 @@ import {
   writingOf
 } from './conversations';
 import { restoreRoute } from './router';
+import { draftOf, setDraftText } from './drafts';
 import { chatOptionsOf, DEFAULT_CHAT_OPTIONS, setChatOptions } from './chat-options';
 import { DEFAULT_SETTINGS, settings } from './settings';
 import { mainView } from './ui';
@@ -127,6 +129,42 @@ describe('new chats (drafts)', () => {
 
   it('get a default title from an empty first message', async () => {
     expect((await persistDraft('   ')).title).toBe('新しいチャット');
+  });
+});
+
+describe("each conversation's input box", () => {
+  it('keeps its own draft: another opened shows its own (empty when it has none), and the first is there again', async () => {
+    await store(conv('a'));
+    await store(conv('b'));
+    await openConversation('a');
+    setDraftText(currentConv.value.id, 'for a');
+    void openConversation('b');
+    // At once, before its messages are read
+    expect(currentDraft.value.text).toBe('');
+    setDraftText(currentConv.value.id, 'for b');
+    void openConversation('a');
+    expect(currentDraft.value.text).toBe('for a');
+    expect(draftOf('b').text).toBe('for b');
+    await removeConversation('a');
+    await removeConversation('b');
+    expect(draftOf('a').text).toBe('');
+    expect(draftOf('b').text).toBe('');
+  });
+
+  it("of a new chat stays with it once saved, and goes to a new chat that takes its place before (a temporary chat turned on and off)", async () => {
+    setDraftText(draft.value.id, 'hello');
+    startNewChat(true);
+    expect(currentDraft.value.text).toBe('hello');
+    startNewChat(false);
+    expect(currentDraft.value.text).toBe('hello');
+    const c = await persistDraft('hello');
+    expect(currentDraft.value.text).toBe('hello');
+    // Saved, it keeps its own: the next new chat starts empty
+    startNewChat();
+    expect(currentDraft.value.text).toBe('');
+    expect(draftOf(c.id).text).toBe('hello');
+    await removeConversation(c.id);
+    expect(draftOf(c.id).text).toBe('');
   });
 });
 

@@ -9,7 +9,8 @@ import { FilePreviewPlaceholder, FilerPlaceholder } from './components/placehold
 import { attachEntry, AttachButton, AttachmentChips, workDirEntry } from './components/Composer';
 import { FilesPanel } from './components/FilesPanel';
 import { FileToolDetail, UserAttachments } from './components/Message';
-import { pendingAttachments, selectFilesTab, takeAttachments, uploadFiles } from './state';
+import { selectFilesTab, takeAttachments, uploadFiles } from './state';
+import { draftOf } from '../../state/drafts';
 import { APPEND_FILE, BASH, DELETE_FILE, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, LIST_FILES, MOVE_FILE, PREVIEW_PAGE, READ_FILE, SEARCH_FILES, WRITE_FILE } from './tools';
 import { PlannedFileChange, PlannedScriptRun, PlannedShellChanges } from './components/PlannedChange';
 import { skillOfPath } from '../../lib/model-path';
@@ -40,8 +41,8 @@ registerComposerAddon({
   placement: 'inside',
   Button: AttachButton,
   Above: AttachmentChips,
-  hasContent: () => pendingAttachments.value.some((a) => !a.reading),
-  collect: async () => ({ attachments: await takeAttachments() }),
+  hasContent: (conv) => draftOf(conv.id).attachments.some((a) => !a.reading),
+  collect: async (conv) => ({ attachments: await takeAttachments(conv) }),
   onFiles: (files, conv) => void uploadFiles(files, conv),
   entry: attachEntry
 });

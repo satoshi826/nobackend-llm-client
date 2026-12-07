@@ -11,6 +11,7 @@ import { registerRoute, setHash as setRouteHash } from './router';
 import { keyInfos, vaultStatusKnown } from './keys';
 import { t } from './messages';
 import { keepData } from './keep-data';
+import { draftOf, dropDraft, moveDraft } from './drafts';
 
 export const conversations = signal<Conversation[]>([]);
 /**
@@ -72,6 +73,9 @@ export const isDraft = computed(() => currentId.value === null);
 /** The displayed conversation (including a draft; always present) */
 export const currentConv = computed<Conversation>(() => (currentId.value ? conversations.value.find((c) => c.id === currentId.value) : undefined) ?? draft.value);
 
+/** What waits in the open conversation's input box */
+export const currentDraft = computed(() => draftOf(currentConv.value.id));
+
 /** The open conversation's messages by id */
 export const messagesById = computed(() => new Map(messages.value.map((m) => [m.id, m])));
 
@@ -110,14 +114,21 @@ export async function loadConversations() {
   conversations.value = sortConversations(await repo.listConversations());
 }
 
+/**
+ * Show a new chat. It takes the place of the one not yet saved, and what was typed and attached there goes with it (a
+ * temporary chat turned on or off, a new chat chosen again after looking at another)
+ */
 export function startNewChat(temporary = false) {
   opening = null;
+  const before = draft.peek().id;
+  const unsaved = !conversations.peek().some((c) => c.id === before);
   batch(() => {
     currentId.value = null;
     shownId.value = null;
     messages.value = [];
     complete.value = true;
     draft.value = makeDraft(temporary);
+    if (unsaved) moveDraft(before, draft.value.id);
     sidebarOpen.value = false;
     mainView.value = { kind: 'chat' };
     sidebarTab.value = 'chats';
@@ -349,6 +360,7 @@ export async function persistDraft(firstText: string): Promise<Conversation> {
 export async function removeConversation(id: string, { beforeRemove, withItems = false }: { beforeRemove?(id: string): void; withItems?: boolean } = {}) {
   beforeRemove?.(id);
   await repo.deleteConversation(id, withItems);
+  dropDraft(id);
   if (currentId.value === id) startNewChat();
   // A file or image of it may be open: back to the chat rather than show what is gone
   else if (withItems && mainView.value.kind !== 'chat') showChat();

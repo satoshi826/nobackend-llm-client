@@ -8,7 +8,7 @@ import { showChat, startNewChat, updateConversation } from '../../../state/conve
 import { showToast } from '../../../state/ui';
 import { dropFromPreview } from '../../../state/preview';
 import { t } from '../messages';
-import { pendingAttachments } from './imports';
+import { changeDrafts } from '../../../state/drafts';
 import { fileList } from './lists';
 import { filerFolder, openFolder } from './navigation';
 import { TranslatedError } from '../../../lib/i18n';
@@ -183,8 +183,9 @@ export async function deletedFiles(files: readonly FileEntry[]) {
   letGo(ids);
 }
 
+/** Deleted files leave every input box they were attached in */
 function letGo(ids: readonly string[]) {
-  pendingAttachments.value = pendingAttachments.value.filter((a) => !ids.includes(a.fileId));
+  changeDrafts((d) => (d.attachments.some((a) => ids.includes(a.fileId)) ? { ...d, attachments: d.attachments.filter((a) => !ids.includes(a.fileId)) } : d));
 }
 
 function download(blob: Blob, name: string) {

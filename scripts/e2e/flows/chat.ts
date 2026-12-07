@@ -358,6 +358,43 @@ export const switching: Flow = {
   }
 };
 
+export const drafts: Flow = {
+  name: 'drafts',
+  label:
+    'text typed and a file attached in one conversation → another opened shows its own input box, empty → back, the text and the file are there',
+  async run({ page, url }) {
+    await page.goto(url);
+    await addVenice(page);
+    await ask(page, 'First conversation');
+    await page.getByRole('button', { name: 'New chat' }).click();
+    await ask(page, 'Second conversation');
+    const list = page.getByRole('navigation');
+    const row = (title: string) => list.getByRole('button', { name: title, exact: true });
+    const chip = (name: string) => page.getByRole('button', { name: `Remove ${name}` });
+    const box = composer(page);
+    // Typed and attached in the first
+    await row('First conversation').click();
+    await page.getByRole('heading', { name: 'First conversation' }).waitFor();
+    await box.fill('Half-written for the first');
+    await pickFiles(page, async () => {
+      await page.getByRole('button', { name: 'Attach', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'From this device…' }).click();
+    }, { name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# notes\n') });
+    await chip('notes.md').locator('xpath=..').getByText(/\d B$/).waitFor();
+    // The second has its own, empty, as soon as it is chosen
+    await row('Second conversation').click();
+    await page.getByRole('heading', { name: 'Second conversation' }).waitFor();
+    if ((await box.inputValue()) !== '') throw new Error(`The second conversation's input box shows "${await box.inputValue()}"`);
+    if (await chip('notes.md').count()) throw new Error("The first conversation's attachment shows in the second");
+    await box.fill('Own text of the second');
+    // Back in the first: its text and its file
+    await row('First conversation').click();
+    await page.getByRole('heading', { name: 'First conversation' }).waitFor();
+    if ((await box.inputValue()) !== 'Half-written for the first') throw new Error(`The first conversation's input box shows "${await box.inputValue()}"`);
+    await chip('notes.md').waitFor();
+  }
+};
+
 export const branches: Flow = {
   name: 'branches',
   label: 'regenerate an answer and edit a message → each makes a version → switch between versions, back to the answer last seen under one, also after a reload',

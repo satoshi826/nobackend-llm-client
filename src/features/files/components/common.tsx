@@ -257,7 +257,7 @@ export function FileName({ f }: { f: FileEntry }) {
 /** Use the file in the preview in the chat: attached to the next message, with the chat in front */
 export function UseInChat({ f }: { f: FileEntry }) {
   return (
-    <Button class="text-sm" aria-label={t('useInChat')} title={t('useInChatTitle')} onClick={() => void closePreview().then(() => attachToChat([f.id]))}>
+    <Button class="text-sm" aria-label={t('useInChat')} title={t('useInChatTitle')} onClick={() => void closePreview().then(() => attachToChat([f]))}>
       <Icon name="paperclip" />
       <span class="hidden sm:inline">{t('useInChat')}</span>
     </Button>

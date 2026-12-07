@@ -299,7 +299,7 @@ export function Filer() {
             </Button>
             <div class="ml-auto flex items-center gap-1">
               {/* On phones the actions are icons only, so all of them fit */}
-              <Button class="text-xs" disabled={!selected.length} title={t('useInChatTitle')} aria-label={t('useInChat')} onClick={() => void attachToChat(selected.map((f) => f.id))}>
+              <Button class="text-xs" disabled={!selected.length} title={t('useInChatTitle')} aria-label={t('useInChat')} onClick={() => void attachToChat(selected.map((i) => i.file))}>
                 <Icon name="paperclip" class="size-3.5" />
                 <span class="hidden sm:inline">{t('useInChat')}</span>
               </Button>

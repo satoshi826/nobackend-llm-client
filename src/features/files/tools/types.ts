@@ -4,7 +4,7 @@ import type { FileEntry } from '../../../lib/db/catalog';
 import type { Origin } from '../../../lib/db/schema';
 import type { SkillFile } from '../../../lib/skills/files';
 import type { SkillDraft } from '../../../lib/skills/skill';
-import type { InspectView, PageInspection } from '../../../lib/sandbox/client';
+import type { InspectView, PageInspection, SiteAnswer } from '../../../lib/sandbox/client';
 import type { MovedName } from '../../../lib/model-path';
 import type { SyntaxProblem } from '../syntax';
 
@@ -97,6 +97,11 @@ export interface FileToolDeps {
   /** Open a page of the working folder out of sight and read back what happened on it (nothing it stores is kept) */
   inspect(f: FileEntry, o: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view: InspectView; freshStorage?: boolean }, signal: AbortSignal): Promise<PageInspection>;
   /**
+   * Ask the user, on the call's card, about sites not allowed that a tried page asked for, and do as they answer (for
+   * the next run, or added to the list): their answer, or null when stopped
+   */
+  askSites(toolCallId: string, hosts: string[], signal: AbortSignal): Promise<SiteAnswer | null>;
+  /**
    * Fetch an address through the fetch page (the user is asked there) and save it in the working folder: at `to`
    * (its path there, numbered when taken, the extension its type gives when it has none; makes: the folder this
    * makes), else by the name the address gives. Throws why nothing was fetched (declined, failed or stopped) or
@@ -154,4 +159,12 @@ export interface ShellCall {
 export interface FileToolDetails {
   fileId?: string;
   name: string;
+  /** Sites not allowed that a tried page asked for, and what the user answered */
+  sites?: SitesAsked;
+}
+
+/** Sites not allowed that the sandbox asked for, and the user's answer (null: none, the call was stopped) */
+export interface SitesAsked {
+  hosts: string[];
+  answer: SiteAnswer | null;
 }

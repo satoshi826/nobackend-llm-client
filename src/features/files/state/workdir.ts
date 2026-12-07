@@ -18,6 +18,8 @@ import { contributedDynamicTools, contributedTools, registerToolProvider } from 
 import { filesNote, makeFileTools, MAX_MATCHES, NO_FOLDER_NOTE, outsideNames, type Match, type SkillFolders } from '../tools';
 import { makeRunJavaScriptTool } from '../script';
 import { askToSave } from './saving';
+import { askSites } from './sites';
+import { sandboxReach, takeOnce } from '../../../state/sandbox-sites';
 import { attachmentPath, resolveModelPath, skillPath, userPath, workRelation } from '../../../lib/model-path';
 import { checkAccess, type FileOp } from '../../../lib/file-access';
 import { loadedSkills } from '../../../lib/skills/skill';
@@ -27,9 +29,9 @@ import { t } from '../messages';
 import { t as tm } from '../../../lib/messages';
 import { fetchFromWeb } from '../../../state/fetch-page';
 import { checkFetch } from '../../../state/fetch-check';
-import { fetchableUrl, type Fetched } from '../../../lib/fetcher/protocol';
+import type { Fetched } from '../../../lib/fetcher/protocol';
 import { PAGE_API, PAGE_WEB } from '../../../lib/fetcher/config';
-import { inspectPage, runJavaScript, runScript, type SandboxApi } from '../../../lib/sandbox/client';
+import { inspectPage, runJavaScript, runScript, type SandboxReach } from '../../../lib/sandbox/client';
 import { librariesFor, libraryNames } from '../../../lib/sandbox/libraries';
 import { fileList, refreshFiles, textOf } from './lists';
 import { deletedFiles, deleteFiles } from './manage';
@@ -371,6 +373,9 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
     return f;
   }
   const skillLoaded = [...loadedSkills(messages)].some((name) => skillFolders.list().some((s) => s.name === name));
+  // As the tools' descriptions tell it, for the whole reply; a page is tried with the sites allowed now, and those
+  // allowed for this once
+  const reach = sandboxReach();
   return makeFileTools(
     {
       workDir: dir,
@@ -428,8 +433,9 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         const page = await pageOf(f, dir());
         const items = page.storage?.items() ?? {};
         // Its data as the user's preview has it (empty with o.freshStorage), but what it stores while being tried is not kept
-        return inspectPage(await fdb.readText(f.id), { ...page, storage: { items: () => items, save: () => {} } }, { ...o, signal });
+        return inspectPage(await fdb.readText(f.id), { ...page, storage: { items: () => items, save: () => {} } }, { ...o, reach: runReach(reach, conv.id), signal });
       },
+      askSites: (id, hosts, signal) => askSites(conv.id, id, hosts, signal),
       pathOf: (f) => (dir() && isInside(f.path, dir()) ? userPath(f.path) : undefined),
       syntax: (path, text) => syntaxProblem(path, text, parseInSandbox),
       skills: skillFolders,
@@ -446,35 +452,24 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
       }),
       toolNames: () => toolsNow(ctx)
     },
-    { skillLoaded, sees, scale, ...(PAGE_API ? { pageApi: { web: PAGE_WEB } } : {}) }
+    { skillLoaded, sees, reach, scale, ...(PAGE_API ? { pageApi: { web: PAGE_WEB } } : {}) }
   );
 }
 
 /**
- * The fetch of code run_javascript runs: each address checked against the conversation as a model's fetch is, and asked
- * about in the fetch page as such (its sites not asked about again kept apart, for code). One at a time, as the fetch
- * page asks about one address at a time
+ * What a run or a tried page of the conversation `convId` reaches, in a reply whose tools were told `told`: with
+ * allowed sites only, the sites allowed now (the user may have added some since) and those allowed for this once
  */
-export function codeFetch(conv: Conversation, history: MessageRecord[]): NonNullable<SandboxApi['fetch']> {
-  let last: Promise<unknown> = Promise.resolve();
-  return (url, signal) => {
-    const next = last.then(async () => {
-      if (!fetchableUrl(url)) throw new Error(`Only https addresses can be fetched (with no user name or password): ${url}`);
-      const r = await fetchFromWeb(url, 'code', signal, await checkFetch(url, conv, history));
-      return { url: r.url, mime: r.mime, data: r.data };
-    });
-    last = next.catch(() => {});
-    return next;
-  };
-}
+const runReach = (told: SandboxReach, convId: string): SandboxReach => (typeof told === 'string' ? told : sandboxReach('allowlist', takeOnce(convId)));
 
 /**
  * run_javascript for a reply, for the sandbox feature to offer: it runs in the working folder as it is when it runs,
- * with the skills and the conversation's other files (this answer's too); with network, its fetch goes through the app
- * (codeFetch)
+ * with the skills and the conversation's other files (this answer's too)
  */
-export function javascriptTool({ conv, history, messageId, model }: ToolProviderContext, { network }: { network: boolean }): Tool {
+export function javascriptTool({ conv, history, messageId, model }: ToolProviderContext): Tool {
   const dir = () => workDirOf(conv.id);
+  // As its description tells it, for the whole reply
+  const reach = sandboxReach();
   return makeRunJavaScriptTool({
     workDir: dir,
     list: async () => (dir() ? listInWorkDir(dir()) : []),
@@ -490,8 +485,9 @@ export function javascriptTool({ conv, history, messageId, model }: ToolProvider
     skills: skillFolders,
     libraries: librariesFor,
     libraryNames: libraryNames(),
-    run: (job, o) => runScript(job, o),
-    ...(network ? { fetch: codeFetch(conv, history) } : {}),
+    reach,
+    run: (job, o) => runScript(job, { ...o, reach: runReach(reach, conv.id) }),
+    askSites: (id, hosts, signal) => askSites(conv.id, id, hosts, signal),
     ask: askToSave,
     save: (files) => saveInWorkDir(conv, files),
     scale: resultScale(model?.contextLength)

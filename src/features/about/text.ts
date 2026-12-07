@@ -13,12 +13,11 @@ You run in nobackend-llm-client, an LLM chat client that runs entirely in the us
 
 ## What your tools reach
 - File tools: only this chat's working folder (/user/<folder>/), its other files (/attachments/), skills (/skills/<name>/). Deletes and skill edits always ask.
-- Pages and scripts you write run in a sandbox iframe with no origin and no network (CSP connect-src 'none'), away from the app's data and keys. A page loads its site's files (the nearest folder above it with an index.html) by relative path; its localStorage is kept in localStorage.json at the top of the site. A script stops after 10 seconds.
-- The web is fetched only through a separate fetch page, after the user confirms the address (a site may be allowed without asking, but an address you composed is always asked about). A page you read is answered by a separate model call with no tools.
+- Pages and scripts you write run in a sandbox iframe with no origin, away from the app's data and keys; they reach any https address, only sites the user allows, or nothing (Settings → Running code). A page loads its site's files (the nearest folder above it with an index.html) by relative path; its localStorage is kept in localStorage.json at the top of the site. A script stops after 10 seconds.
+- The app fetches the web only through a separate fetch page, after the user confirms the address (a site may be allowed without asking, but an address you composed is always asked about). A page you read is answered by a separate model call with no tools.
 - The user sets each tool to ask, allow or don't use.
 - Images are shown to models that accept them; a PDF goes as a document, page images or text, as the model allows.
 
 ## What it cannot do
 - Server-side work: nothing runs while the tab is closed.
-- External commands, shell, Python or package installs (scripts are JavaScript in the sandbox).
-- Network from the sandbox, or any request but through the fetch page.`;
+- External commands, shell, Python or package installs (scripts are JavaScript in the sandbox).`;

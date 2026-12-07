@@ -4,6 +4,7 @@ import { defineFeatureSettings, pickLegacy } from './feature-settings';
 import { registerDataLoader } from './lifecycle';
 import { detectLang, getLang, setLang, setLanguageTracker, type Lang } from '../lib/i18n';
 import type { Permission } from '../lib/tools/types';
+import type { SandboxNetwork } from '../lib/sandbox/client';
 
 export type { ModelSort, ModelFilter } from '../lib/model-list';
 import type { ModelSort, ModelFilter } from '../lib/model-list';
@@ -61,6 +62,8 @@ export interface Settings {
   codeRunButtons: boolean;
   /** HTML / SVG files open as a page (else as code, and the page runs only when asked) */
   htmlFilePreview: boolean;
+  /** What pages and code in the sandbox reach: any https address, only the sites on the user's list (state/sandbox-sites.ts), or nothing (lib/sandbox/client.ts) */
+  sandboxNetwork: SandboxNetwork;
   /** Include images in JSON backups (large) */
   backupIncludeImages: boolean;
   /** Bookmarked models ('providerId|modelId'), shown together at the top of the model picker */
@@ -103,6 +106,7 @@ export const DEFAULT_SETTINGS: Settings = {
   appInfoTools: false,
   codeRunButtons: true,
   htmlFilePreview: true,
+  sandboxNetwork: 'web',
   backupIncludeImages: false,
   suggestionCount: 3,
   suggestionTurns: 2,

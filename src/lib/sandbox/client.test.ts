@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SandboxApi, PageLog, RunResult } from './client';
+import type { PageApi, PageLog, RunResult } from './client';
 
 // The app's side of the sandbox, against stand-ins for the sandbox frame: the frame announces itself on the window, the
 // app hands it a private port, and from then on only that port is listened to.
@@ -9,6 +9,8 @@ interface Sandbox {
   send(m: unknown): void;
   /** Called for each message the app sends */
   onMessage?: (m: any, s: Sandbox) => void;
+  /** What the app connected it with: on the page of the allowed sites, those sites and their CSP */
+  allow?: { hosts: string[]; csp: string };
 }
 let sandboxes: Sandbox[];
 let ports: MessagePort[];
@@ -20,16 +22,17 @@ let startsAfter: number | null;
 function frame() {
   const f = {
     removed: false,
+    src: '',
     style: {},
     setAttribute() {},
     remove: () => void (f.removed = true),
     contentWindow: {
-      postMessage(m: { type: string }, _origin: string, [port]: MessagePort[]) {
-        expect(m).toEqual({ type: 'connect' });
+      postMessage(m: { type: string; allow?: Sandbox['allow'] }, _origin: string, [port]: MessagePort[]) {
+        expect(m.type).toBe('connect');
         ports.push(port);
         const s: Sandbox = { got: [], send: (x) => {
           port.postMessage(x);
-        }, onMessage: respond };
+        }, onMessage: respond, allow: m.allow };
         const starts = startsAfter;
         port.onmessage = (e) => {
           s.got.push(e.data);
@@ -100,9 +103,9 @@ describe('showing a page in the sandbox', () => {
   it('answers the calls a page may make, checks what it sent, and refuses the rest', async () => {
     const { renderInFrame } = await load();
     const read = vi.fn(async (path: string) => (path === 'boom.txt' ? Promise.reject(new Error('cannot read')) : `text of ${path}`));
-    const api: SandboxApi = { files: { list: async () => ['a.txt'], read, write: async () => {} } };
+    const api: PageApi = { files: { list: async () => ['a.txt'], read, write: async () => {} } };
     const f = frame();
-    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { path: 'index.html', files: {}, api });
+    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { page: { path: 'index.html', files: {}, api } });
     announce(f);
     await vi.waitFor(() => expect(sandboxes[0]?.got[0]).toMatchObject({ type: 'render', path: 'index.html', api: ['files.list', 'files.read', 'files.write'] }));
 
@@ -118,7 +121,7 @@ describe('showing a page in the sandbox', () => {
     expect(results).toEqual({
       1: { type: 'callResult', value: 'text of a.txt' },
       2: { type: 'callResult', error: 'path must be a string' },
-      3: { type: 'callResult', error: 'chat is not available here' },
+      3: { type: 'callResult', error: 'chat is not available to this page' },
       4: { type: 'callResult', error: 'cannot read' }
     });
     expect(read).not.toHaveBeenCalledWith(5);
@@ -128,7 +131,7 @@ describe('showing a page in the sandbox', () => {
   it('gives a page without calls no answer to them', async () => {
     const { renderInFrame } = await load();
     const f = frame();
-    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { path: 'index.html', files: {} });
+    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { page: { path: 'index.html', files: {} } });
     announce(f);
     await vi.waitFor(() => expect(sandboxes[0]?.got).toHaveLength(1));
     sandboxes[0].send({ type: 'call', id: 1, name: 'files.list' });
@@ -142,7 +145,7 @@ describe('showing a page in the sandbox', () => {
     const logs: PageLog[][] = [];
     const save = vi.fn();
     const f = frame();
-    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { path: 'index.html', files: {}, storage: { items: () => ({ theme: 'dark' }), save } }, (l) => logs.push(l));
+    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { page: { path: 'index.html', files: {}, storage: { items: () => ({ theme: 'dark' }), save } }, onLog: (l) => logs.push(l) });
     announce(f);
     await vi.waitFor(() => expect(sandboxes[0]?.got[0]).toMatchObject({ storage: { theme: 'dark' } }));
     const s = sandboxes[0];
@@ -353,6 +356,57 @@ describe('running code in the sandbox', () => {
     expect(frames[0].removed).toBe(false);
   });
 
+  it('runs code on the sandbox page of what it reaches, in one shared frame for each, and of the allowed sites one for the latest list', async () => {
+    const { runJavaScript } = await load();
+    respond = (m, s) => s.send({ type: 'result', id: m.id, logs: [] });
+    await runJavaScript('1');
+    await runJavaScript('1', { reach: 'web' });
+    await runJavaScript('1', { reach: ['esm.sh'] });
+    await runJavaScript('1', { reach: 'web' });
+    await runJavaScript('1', { reach: ['esm.sh'] });
+    expect(frames.map((f) => f.src)).toEqual(['/sandbox/', '/sandbox/web/', '/sandbox/allowlist/']);
+    // The page of the allowed sites is told them, and their CSP, as it connects; the others are told nothing
+    expect(sandboxes.map((s) => s.allow?.hosts)).toEqual([undefined, undefined, ['esm.sh']]);
+    expect(sandboxes[2].allow?.csp).toContain('connect-src wss://esm.sh https://esm.sh;');
+    // Another list: a frame of its own, the last one's removed
+    await runJavaScript('1', { reach: ['esm.sh', 'unpkg.com', '*'] });
+    expect(frames[2].removed).toBe(true);
+    expect(sandboxes[3].allow?.hosts).toEqual(['esm.sh', 'unpkg.com']);
+  });
+
+  it('gives the sites not allowed that a run or a shown page asked for, as hosts only', async () => {
+    const { renderInFrame, runJavaScript } = await load();
+    respond = (m, s) => s.send({ type: 'result', id: m.id, logs: [], blocked: ['api.example.com', 'api.example.com', 'https://x.example/', 5] });
+    expect((await runJavaScript('1', { reach: [] })).blocked).toEqual(['api.example.com']);
+    const hosts: string[] = [];
+    const f = frame();
+    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { reach: [], onBlocked: (h) => hosts.push(h) });
+    announce(f);
+    await vi.waitFor(() => expect(sandboxes).toHaveLength(2));
+    for (const host of ['cdn.example.com', 'not a host', 7]) sandboxes[1].send({ type: 'blocked', host });
+    await vi.waitFor(() => expect(hosts).toEqual(['cdn.example.com']));
+    stop();
+  });
+
+  it('hands over only to the page that announced itself first: code that sends its frame to another sandbox page gets nothing', async () => {
+    const { renderInFrame, runJavaScript } = await load();
+    respond = (m, s) => m.type === 'run' && s.send({ type: 'result', id: m.id, logs: [] });
+    await runJavaScript('1');
+    // The shared frame, now on a page that reaches more, announces itself again
+    announce(frames[0]);
+    await flush();
+    expect(sandboxes).toHaveLength(1);
+
+    const f = frame();
+    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '<p>hi</p>', () => {});
+    announce(f);
+    await vi.waitFor(() => expect(sandboxes).toHaveLength(2));
+    announce(f);
+    await flush();
+    expect(sandboxes).toHaveLength(2);
+    stop();
+  });
+
   it('runs code on the page in a frame of its own, removed afterwards', async () => {
     const { runJavaScript } = await load();
     respond = (m, s) => s.send({ type: 'result', id: m.id, logs: [], result: 't' });
@@ -449,82 +503,5 @@ describe('running a skill\'s script in the sandbox', () => {
     // The sandbox failed: told as an error, with what it printed
     sandboxes[0].onMessage = (m, s) => s.send({ type: 'scriptResult', id: m.id, stdout: 'x', error: 'Out of memory' });
     expect(await runScript(job)).toEqual({ code: 1, stdout: 'x', stderr: '', stdoutChars: 1, stderrChars: 0, written: {}, error: 'Out of memory' });
-  });
-
-  it("answers its fetch with its api only, its own calls only, and errors in English", async () => {
-    const { runScript } = await load();
-    const { TranslatedError } = await import('../i18n');
-    const fetch = vi.fn(async (url: string) => {
-      if (url.endsWith('/no')) throw new TranslatedError(() => '取得はキャンセルされました。', 'Declined by the user.');
-      return { url, mime: 'text/plain', data: new TextEncoder().encode('hi').buffer as ArrayBuffer };
-    });
-    let end: () => void = () => {};
-    respond = (m, s) => {
-      if (m.type !== 'script') return;
-      end = () => s.send({ type: 'scriptResult', id: m.id, code: 0, stdout: '', stderr: '', written: {} });
-      s.send({ type: 'call', id: 1, job: m.id, name: 'fetch', args: { url: 'https://a.example/x' } });
-      s.send({ type: 'call', id: 2, job: m.id, name: 'fetch', args: { url: 'https://a.example/no' } });
-      s.send({ type: 'call', id: 3, job: m.id, name: 'chat', args: { prompt: 'hi' } });
-      s.send({ type: 'call', id: 4, job: 'another-job', name: 'fetch', args: { url: 'https://a.example/other' } });
-      s.send({ type: 'call', id: 5, name: 'fetch', args: { url: 'https://a.example/untagged' } });
-    };
-    const p = runScript(job, { api: { fetch } });
-    await vi.waitFor(() => expect(sandboxes[0]?.got.filter((m) => m.type === 'callResult')).toHaveLength(3));
-    await flush();
-    const s = sandboxes[0];
-    expect(s.got[0]).toMatchObject({ type: 'script', job, api: ['fetch'] });
-    const results = Object.fromEntries(s.got.filter((m) => m.type === 'callResult').map(({ id, ...r }) => [id, r]));
-    expect(results[1].value).toMatchObject({ url: 'https://a.example/x', mime: 'text/plain' });
-    expect(results[2]).toEqual({ type: 'callResult', error: 'Declined by the user.' });
-    expect(results[3]).toEqual({ type: 'callResult', error: 'chat is not available here' });
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['https://a.example/x', 'https://a.example/no']);
-    end();
-    await p;
-    // A job without an api is told of none, and its calls are not answered
-    respond = (m, s) => {
-      if (m.type !== 'script') return;
-      s.send({ type: 'call', id: 6, job: m.id, name: 'fetch', args: { url: 'https://a.example/x' } });
-      s.send({ type: 'scriptResult', id: m.id, code: 0, stdout: '', stderr: '', written: {} });
-    };
-    sandboxes[0].onMessage = respond;
-    await runScript(job);
-    await flush();
-    expect(s.got.at(-1)).toMatchObject({ type: 'script' });
-    expect(s.got.at(-1)).not.toHaveProperty('api');
-    expect(fetch).toHaveBeenCalledTimes(2);
-  });
-
-  it('keeps its time limit still while a call waits, and stops the calls still waiting when it ends', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    const { runScript, RUN_TIMEOUT_MS } = await load();
-    let answer: () => void = () => {};
-    const signals: AbortSignal[] = [];
-    const fetch = (url: string, signal: AbortSignal) => {
-      signals.push(signal);
-      return new Promise<{ url: string; mime: string; data: ArrayBuffer }>((resolve) => (answer = () => resolve({ url, mime: 'text/plain', data: new ArrayBuffer(0) })));
-    };
-    respond = (m, s) => m.type === 'script' && s.send({ type: 'call', id: 1, job: m.id, name: 'fetch', args: { url: 'https://a.example/' } });
-    let ended = false;
-    const p = runScript(job, { api: { fetch } }).then((r) => ((ended = true), r));
-    await vi.waitFor(() => expect(signals).toHaveLength(1));
-    // The user takes their time over the question
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(ended).toBe(false);
-    answer();
-    await vi.advanceTimersByTimeAsync(RUN_TIMEOUT_MS + 2000);
-    expect(await p).toMatchObject({ error: `Stopped: no answer within ${RUN_TIMEOUT_MS + 2000} ms.` });
-
-    // A call still waiting when the run ends (stopped by the user here) is stopped with it
-    respond = (m, s) => {
-      if (m.type === 'script') s.send({ type: 'call', id: 2, job: m.id, name: 'fetch', args: { url: 'https://a.example/' } });
-      if (m.type === 'stop') s.send({ type: 'scriptResult', id: m.id, stdout: '', stopped: 'user' });
-    };
-    const ctrl = new AbortController();
-    const q = runScript(job, { api: { fetch }, signal: ctrl.signal });
-    await vi.waitFor(() => expect(signals).toHaveLength(2));
-    expect(signals[1].aborted).toBe(false);
-    ctrl.abort();
-    expect(await q).toMatchObject({ stopped: 'user' });
-    expect(signals[1].aborted).toBe(true);
   });
 });

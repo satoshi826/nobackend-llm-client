@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fetchableUrl, nameFor, pageApiOn, pagesReachWeb, parseFailure } from './protocol';
-import { appCsp, appHeadersFile, appPagePolicies, cspMetaTag, fetchCsp, sandboxCsp, vaultCsp } from '../../../csp.config';
+import { appCsp, appHeadersFile, appPagePolicies, cspMetaTag, fetchCsp, LIBRARY_HOSTS, SANDBOX_NETWORKS, sandboxCsp, sandboxPage, sandboxPageCsp, vaultCsp } from '../../../csp.config';
 
 describe('fetch page', () => {
   it('takes pages\' requests only in a build with the experimental flag and a relay', () => {
@@ -36,10 +36,11 @@ describe('fetch page', () => {
     expect(nameFor(new URL('https://img.example/abc'), null, 'image/png')).toBe('abc.png');
     expect(nameFor(new URL('https://img.example/'), null, 'image/jpeg')).toBe('img.example.jpg');
   });
-  it('blocks peer connections in every page', () => {
-    for (const p of [appCsp({}), vaultCsp({}, ["'self'"]), fetchCsp({}, ["'self'"]), sandboxCsp()]) expect(p).toContain("webrtc 'block'");
+  it('blocks peer connections in every page but the sandbox on the web', () => {
+    for (const p of [appCsp({}), vaultCsp({}, ["'self'"]), fetchCsp({}, ["'self'"]), sandboxCsp(LIBRARY_HOSTS), sandboxCsp([])]) expect(p).toContain("webrtc 'block'");
+    expect(sandboxCsp('web')).not.toContain('webrtc');
   });
-  it('is the only document that may reach any https address', () => {
+  it('is the only page of the app that may reach any https address', () => {
     expect(fetchCsp({}, ["'self'"])).toContain('connect-src https:');
     expect(appCsp({})).not.toContain('https:;');
     const headers = appHeadersFile({});
@@ -58,16 +59,48 @@ describe('fetch page', () => {
     for (const path of ['/repo/*', '/repo/', '/repo/index.html', '/repo/sandbox/*', '/repo/vault/*', '/repo/fetch/*']) expect(headers.split('\n')).toContain(path);
     expect(headers).not.toMatch(/^\/(?!repo\/)/m);
   });
-  it('lets the sandbox run scripts but reach nothing', () => {
-    const p = sandboxCsp();
-    expect(p).toContain("connect-src 'none'");
-    expect(p).toContain("frame-src 'none'");
-    expect(p).toContain("form-action 'none'");
-    expect(p).toContain('img-src data: blob:');
-    expect(p).not.toMatch(/https?:|\*/);
-    expect(appHeadersFile({})).toMatch(/\/sandbox\/\*\n[^/]*X-DNS-Prefetch-Control: off/);
-    // the app may frame it ('self') even with the vault and fetch page elsewhere
+  it('lets the sandbox run scripts and reach only what its network allows, and submit no form', () => {
+    /** The sources of a directive */
+    const of = (p: string, name: string) => p.split('; ').find((d) => d.startsWith(name + ' '))?.split(' ').slice(1) ?? [];
+    const FETCH = ['script-src', 'style-src', 'img-src', 'font-src', 'media-src', 'connect-src', 'frame-src'];
+    const none = sandboxCsp([]);
+    expect(of(none, 'connect-src')).toEqual(["'none'"]);
+    expect(of(none, 'frame-src')).toEqual(["'none'"]);
+    expect(of(none, 'img-src')).toEqual(['data:', 'blob:']);
+    expect(none).not.toMatch(/https?:|\*/);
+    const web = sandboxCsp('web');
+    for (const d of FETCH) expect(of(web, d)).toContain('https:');
+    expect(of(web, 'connect-src')).toEqual(['https:', 'wss:']);
+    expect(web).not.toMatch(/http:|\*/);
+    const listed = sandboxCsp(LIBRARY_HOSTS);
+    for (const d of FETCH) expect(of(listed, d).filter((s) => s.startsWith('https:'))).toEqual(LIBRARY_HOSTS.map((h) => `https://${h}`));
+    expect(of(listed, 'connect-src').filter((s) => s.startsWith('wss:'))).toEqual(LIBRARY_HOSTS.map((h) => `wss://${h}`));
+    // What is not a host never widens it
+    expect(sandboxCsp(['*', 'https:', 'a.example; connect-src *', '*.example.com', 'ok.example:8443'])).toBe(sandboxCsp(['ok.example:8443']));
+    for (const p of [none, web, listed]) {
+      expect(p).toContain("form-action 'none'");
+      expect(of(p, 'worker-src')).toEqual(['blob:']);
+    }
+    // The page of the allowed sites is served with the web's CSP, which it narrows itself; none's reaches nothing
+    expect(sandboxPageCsp('allowlist')).toBe(web);
+    expect(sandboxPageCsp('none')).toBe(none);
+    // the app may frame each ('self') even with the vault and fetch page elsewhere
     expect(appCsp({}, 'https://v.example', 'https://f.example')).toContain("frame-src 'self'");
+  });
+  it('sends each sandbox page its own CSP, once, and no DNS prefetching', () => {
+    for (const base of ['/', '/repo/']) {
+      const rules = appHeadersFile({}, base)
+        .split('\n\n')
+        .map((r) => r.split('\n').filter(Boolean))
+        .filter((r) => r.length);
+      // Every rule that matches a path applies, as on Cloudflare
+      const headers = (path: string) => rules.filter(([p]) => (p.endsWith('*') ? path.startsWith(p.slice(0, -1)) : path === p)).flatMap(([, ...h]) => h.map((x) => x.trim()));
+      for (const n of SANDBOX_NETWORKS)
+        for (const path of [`${base}${sandboxPage(n)}`, `${base}${sandboxPage(n)}index.html`]) {
+          expect(headers(path).filter((h) => h.startsWith('Content-Security-Policy:'))).toEqual([`Content-Security-Policy: ${sandboxPageCsp(n)}`]);
+          expect(headers(path)).toContain('X-DNS-Prefetch-Control: off');
+        }
+    }
   });
   it('writes the CSP as a meta tag without what a meta CSP cannot carry', () => {
     const tag = cspMetaTag(fetchCsp({}, ["'self'"]));

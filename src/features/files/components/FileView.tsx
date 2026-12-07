@@ -198,7 +198,7 @@ const LOG_LABELS: Record<PageLog['level'], () => string> = {
 };
 
 /**
- * An HTML or SVG file: shown as a page in the sandbox (its scripts run there, without network), or as its code. The
+ * An HTML or SVG file: shown as a page in the sandbox (its scripts run there), or as its code. The
  * page can start again (reload) and open over the whole window (its own run of the page)
  */
 function PageBody({ file, text, svg }: { file: TextEntry; text: string; svg: boolean }) {

@@ -2,7 +2,7 @@
 // - unset: /fetch/ on the app's own origin (one deployment)
 // - VITE_FETCH_URL set: a fetch page on a separate origin, out of reach of scripts running in the app
 import { getLang } from '../i18n';
-import { fetchRoutes, pageApiOn, pagesReachWeb, type FetchCheck, type FetchOne } from './protocol';
+import { fetchRoutes, pageApiOn, pagesReachWeb, type FetchCheck } from './protocol';
 
 const SAME_ORIGIN_PATH = `${(import.meta as any).env?.BASE_URL ?? '/'}fetch/`;
 export const FETCH_URL: string = (import.meta as any).env?.VITE_FETCH_URL || (typeof location !== 'undefined' ? new URL(SAME_ORIGIN_PATH, location.origin).toString() : SAME_ORIGIN_PATH);
@@ -18,7 +18,7 @@ export const FETCH_ORIGIN = typeof location !== 'undefined' ? new URL(FETCH_URL,
  * own settings (the Jina Reader key, the remembered sites). Told which app opened it (it answers only to allowed app
  * origins), in the app's language and theme
  */
-export function fetchPageUrl(params: { url: string; mode: FetchOne; check?: FetchCheck } | { mode: 'page' } | { view: 'settings' }): string {
+export function fetchPageUrl(params: { url: string; mode: 'read' | 'save'; check?: FetchCheck } | { mode: 'page' } | { view: 'settings' }): string {
   // In the fragment: the address the model asked for must not reach the host's request logs
   const u = new URL(FETCH_URL);
   const theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';

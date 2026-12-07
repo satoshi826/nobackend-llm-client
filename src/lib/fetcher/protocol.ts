@@ -5,13 +5,10 @@
 export const MAX_FETCH_BYTES = 20 * 1024 * 1024;
 
 /**
- * read: a page's text for a model to read (may fall back to Jina Reader); save: a file kept as it is; code: what code a
- * model runs in the sandbox fetches, given to it as it is; page: what a page shown in the sandbox asks for
- * (experimental, pagesReachWeb). Each but page asks about one address, with the app's check
+ * read: a page's text for a model to read (may fall back to Jina Reader); save: a file kept as it is; page: what a
+ * page shown in the sandbox asks for (experimental, pagesReachWeb)
  */
-export type FetchMode = 'read' | 'save' | 'code' | 'page';
-/** The modes that fetch one address, which the app opens the fetch page with */
-export type FetchOne = Exclude<FetchMode, 'page'>;
+export type FetchMode = 'read' | 'save' | 'page';
 /** How it was fetched: straight from the site, through the user's relay, or as text from Jina Reader (read only) */
 export type FetchVia = 'direct' | 'relay' | 'jina';
 

@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { resolve } from 'node:path';
 import { readdirSync, readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
-import { appHeadersFile, appPagePolicies, cspMetaTag, sandboxCsp, separateOrigins } from './csp.config';
+import { appHeadersFile, appPagePolicies, cspMetaTag, SANDBOX_NETWORKS, sandboxPage, sandboxPageCsp, separateOrigins, type SandboxNetwork } from './csp.config';
 
 /** Where the app is served from: '/' at a domain root, '/repo/' under a subpath (VITE_BASE_PATH, e.g. GitHub Pages project sites) */
 function basePath(env: Record<string, string | undefined>): string {
@@ -36,8 +36,9 @@ function cspMetaPlugin(policies: Record<string, string>): Plugin {
 }
 
 /**
- * The sandbox page (sandbox/sandbox.html → /sandbox/), with its CSP and sandbox/rewrite.js, storage.js and node.js put in
- * (into its inline script: the page has no origin to load scripts from); served by the dev server too
+ * The sandbox pages (sandbox/sandbox.html → /sandbox/, /sandbox/allowlist/, /sandbox/web/: csp.config.ts sandboxPage),
+ * one for each network, with its CSP and what it reaches put in, and sandbox/rewrite.js, storage.js and node.js (into
+ * its inline script: the page has no origin to load scripts from); served by the dev server too
  */
 function sandboxPagePlugin(base: string): Plugin {
   const part = (name: string) => {
@@ -45,9 +46,10 @@ function sandboxPagePlugin(base: string): Plugin {
     if (/<\/script/i.test(js)) throw new Error(`sandbox/${name} must not contain a closing script tag`);
     return js;
   };
-  const page = () =>
+  const page = (network: SandboxNetwork) =>
     readFileSync(resolve(__dirname, 'sandbox/sandbox.html'), 'utf8')
-      .replace('<!--CSP-->', cspMetaTag(sandboxCsp(false)))
+      .replace('<!--CSP-->', cspMetaTag(sandboxPageCsp(network, false)))
+      .replace('/*NETWORK*/', () => `const NETWORK = ${JSON.stringify({ network, hosts: [] })};`)
       .replace('/*REWRITE*/', () => part('rewrite.js'))
       .replace('/*STORAGE*/', () => part('storage.js'))
       .replace('/*NODE*/', () => part('node.js'));
@@ -56,15 +58,16 @@ function sandboxPagePlugin(base: string): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const path = (req.url ?? '').split('?')[0];
-        if (path !== `${base}sandbox/` && path !== `${base}sandbox/index.html`) return next();
+        const network = SANDBOX_NETWORKS.find((n) => path === `${base}${sandboxPage(n)}` || path === `${base}${sandboxPage(n)}index.html`);
+        if (!network) return next();
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.setHeader('Content-Security-Policy', sandboxCsp());
+        res.setHeader('Content-Security-Policy', sandboxPageCsp(network));
         res.setHeader('X-DNS-Prefetch-Control', 'off');
-        res.end(page());
+        res.end(page(network));
       });
     },
     generateBundle() {
-      this.emitFile({ type: 'asset', fileName: 'sandbox/index.html', source: page() });
+      for (const n of SANDBOX_NETWORKS) this.emitFile({ type: 'asset', fileName: `${sandboxPage(n)}index.html`, source: page(n) });
     }
   };
 }

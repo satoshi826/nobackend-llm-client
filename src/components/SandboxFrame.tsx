@@ -1,7 +1,11 @@
-// HTML shown in the sandbox (sandbox/sandbox.html): its scripts run there, with no origin of its own and no network.
+// HTML shown in the sandbox (sandbox/sandbox.html): its scripts run there, with no origin of its own, reaching what the
+// network chosen in Settings → Running code reaches (the page is loaded again when it changes). With allowed sites
+// only, a site it asks for that is not on the list is asked about over the page: allowed, the page loads again.
 // A page that stops answering (an endless loop) is removed, so it cannot keep a CPU busy.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { renderInFrame, SANDBOX_FLAGS, SANDBOX_URL, type PageLog, type SandboxPage } from '../lib/sandbox/client';
+import { renderInFrame, SANDBOX_FLAGS, sandboxUrl, type PageLog, type SandboxPage, type SiteAnswer } from '../lib/sandbox/client';
+import { allowSites, sandboxReach } from '../state/sandbox-sites';
+import { SiteAsk } from './SiteAsk';
 import { Button, Icon, cx } from './ui';
 import { t } from './messages';
 
@@ -20,23 +24,40 @@ function pageId(page: SandboxPage): number {
 /**
  * page: the project files the html may use; a new object renders again, so keep the same one while the files stay.
  * onLog: the page's console output and errors as they come, with the render they belong to (each render starts with
- * an empty call, so what an earlier one logged can be dropped)
+ * an empty call, so what an earlier one logged can be dropped). class: the frame's size and edge
  */
 export function SandboxFrame({ html, page, title, class: className, onLog }: { html: string; page?: SandboxPage; title: string; class?: string; onLog?(logs: PageLog[], render: string): void }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const log = useRef(onLog);
   log.current = onLog;
   const [round, setRound] = useState(0);
-  // Which render got stuck: new html, a new page or "show again" starts a fresh one
-  const key = `${round}:${page ? pageId(page) : 0}:${html}`;
+  // Sites allowed for this showing only
+  const [once, setOnce] = useState<string[]>([]);
+  const reach = sandboxReach(undefined, once);
+  // Which render got stuck: new html, a new page, another reach or "show again" starts a fresh one
+  const key = `${round}:${typeof reach === 'string' ? reach : reach.join(' ')}:${page ? pageId(page) : 0}:${html}`;
   const [stuckKey, setStuckKey] = useState<string | null>(null);
   const stuck = stuckKey === key;
+  // Sites the render asked for that are not allowed, until answered
+  const [blocked, setBlocked] = useState<{ key: string; hosts: string[] }>({ key: '', hosts: [] });
   // The frame reloads for each render (the page replaces itself with what it is given)
   useLayoutEffect(() => {
     if (!ref.current || stuck) return;
     log.current?.([], key);
-    return renderInFrame(ref.current, html, () => setStuckKey(key), page, (logs) => log.current?.(logs, key));
+    return renderInFrame(ref.current, html, () => setStuckKey(key), {
+      page,
+      reach,
+      onLog: (logs) => log.current?.(logs, key),
+      onBlocked: (host) => setBlocked((b) => (b.key !== key ? { key, hosts: [host] } : b.hosts.includes(host) ? b : { key, hosts: [...b.hosts, host] }))
+    });
+    // oxlint-disable-next-line react/exhaustive-deps -- reach by its text, in key
   }, [html, page, key, stuck]);
+  const asking = blocked.key === key ? blocked.hosts : [];
+  const answer = (a: SiteAnswer) => {
+    setBlocked({ key: '', hosts: [] });
+    if (a === 'once') setOnce([...once, ...asking]);
+    else if (a === 'always') void allowSites(asking);
+  };
   if (stuck)
     return (
       <div class={cx('flex flex-col items-center justify-center gap-2 rounded-xl border border-line bg-sunken p-4 text-center text-xs text-muted', className)}>
@@ -47,5 +68,11 @@ export function SandboxFrame({ html, page, title, class: className, onLog }: { h
         </Button>
       </div>
     );
-  return <iframe key={key} ref={ref} sandbox={SANDBOX_FLAGS} src={SANDBOX_URL} title={title} referrerpolicy="no-referrer" class={cx('block w-full rounded-xl border border-line bg-white', className)} />;
+  // The question floats over the page's foot, so the frame keeps its size
+  return (
+    <div class={cx('relative overflow-hidden rounded-xl border border-line bg-white', className)}>
+      <iframe key={key} ref={ref} sandbox={SANDBOX_FLAGS} src={sandboxUrl(reach)} title={title} referrerpolicy="no-referrer" class="block size-full" />
+      {asking.length > 0 && <SiteAsk hosts={asking} onAnswer={answer} class="panel absolute inset-x-2 bottom-2 rounded-xl text-ink" />}
+    </div>
+  );
 }

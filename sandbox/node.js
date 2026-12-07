@@ -5,17 +5,18 @@
 // tag. It changes no global but the one ES modules reach it by (Symbol.for('nodeScript')): what a script sees as
 // process, console, the timers and fetch are given to each CommonJS module, as Node gives require and module, and
 // declared on the first line of each ES module.
-//   nodeScript(job, host, onPrint): job is { main or code, args, cwd, files, readOnly, libraries, libraryNames, api }:
+//   nodeScript(job, host, onPrint): job is { main or code, args, cwd, files, readOnly, libraries, libraryNames, network }:
 //     main: the script's absolute path ('/skills/x/scripts/fill.js'), or code: the code itself, run as `node -e` runs
 //     it (named [eval]); args: its arguments (strings); cwd: the directory
 //     relative paths start from; files: { absolute path: text or Uint8Array }, the files it starts with; readOnly:
 //     directories nothing may be written in ('/skills'); libraries: { name: source of a CommonJS module } that require
 //     gives by name; libraryNames: every library the app could have given (to tell one not loaded from an unknown one);
-//     api: the calls the app answers for it (['fetch']: its fetch goes to the app, which asks the user; without it,
-//     fetch is the worker's own, which the sandbox's CSP blocks).
+//     network: what the sandbox page's CSP lets it reach, { network: 'web' | 'allowlist' | 'none', hosts } (the page
+//     puts it in; hosts: the allowed sites): its fetch and its imports of https addresses are refused at once, saying
+//     why, where the CSP would refuse them, and a site not allowed is told to host.blocked(url).
 //   host: host.compile(code) runs a classic script and returns the name its stack frames carry (a blob: URL in the
 //   worker); host.module(code) returns a URL that an import loads JavaScript code from, and host.load(url) imports it;
-//   host.call(name, args) makes a call of api to the app, resolving to its answer or rejecting with an Error.
+//   host.blocked(url) is told of an address refused because its site is not among the allowed ones.
 //   onPrint(kind, text), if given, gets what it prints as it prints it ('stdout' or 'stderr', within OUT_MAX), so that
 //   a run stopped before it ends still has its output.
 //   Resolves to { code, stdout, stderr, stdoutChars, stderrChars, written }: the exit code, what it printed (each cut at
@@ -453,39 +454,54 @@ function nodeScript(job, host, onPrint) {
       clearInterval: clear,
       clearImmediate: clear
     };
-    // fetch, when the app answers it: a GET of an https address, which the app sends through its fetch page after asking
-    // the user. The run waits for each, as Node waits for its requests; the body is read at once from the bytes that came
+    // fetch: the worker's own, for what the sandbox reaches. The run waits for each request and each body read from it,
+    // as Node waits for its requests
     const requests = new Set();
-    async function appFetch(input, init = {}) {
-      const req = input && typeof input === 'object' && !(input instanceof URL) ? input : null;
-      const href = String(req ? req.url : input);
-      const method = String(init.method || (req && req.method) || 'GET').toUpperCase();
-      if (method !== 'GET' || init.body != null) throw new TypeError(`fetch here makes GET requests only, with no body (asked: ${method}${init.body != null ? ' with a body' : ''})`);
-      if (!/^https:\/\//i.test(href)) throw new TypeError(`fetch here takes https addresses only: ${href}`);
-      const call = host.call('fetch', { url: href });
-      requests.add(call);
-      let r;
-      try {
-        r = await call;
-      } catch (e) {
-        throw new TypeError(`fetch failed: ${e.message}`);
-      } finally {
-        requests.delete(call);
-      }
-      const bytes = new Uint8Array(r.data);
-      const res = new Response(bytes.slice(), { status: 200, headers: { 'content-type': r.mime } });
-      const text = () => dec.decode(bytes);
-      for (const [name, read] of Object.entries({ arrayBuffer: () => bytes.slice().buffer, bytes: () => bytes.slice(), text, json: () => JSON.parse(text()), blob: () => new Blob([bytes], { type: r.mime }) }))
-        Object.defineProperty(res, name, { value: async () => read() });
-      Object.defineProperty(res, 'url', { value: r.url });
-      return res;
+    const track = (p) => {
+      requests.add(p);
+      const done = () => requests.delete(p);
+      p.then(done, done);
+      return p;
+    };
+    function fetch(input, init) {
+      const href = input && typeof input === 'object' && !(input instanceof URL) ? input.url : String(input);
+      const why = unreachable(href);
+      if (why) return Promise.reject(new TypeError(`fetch failed: ${href}: ${why}`));
+      return track(
+        globalThis.fetch(input, init).then((res) => {
+          for (const m of ['arrayBuffer', 'blob', 'bytes', 'formData', 'json', 'text'])
+            if (typeof res[m] === 'function') {
+              const read = res[m].bind(res);
+              res[m] = () => track(read());
+            }
+          return res;
+        })
+      );
     }
-    const fetch = job.api && job.api.includes('fetch') ? appFetch : globalThis.fetch;
     if (typeof addEventListener === 'function')
       addEventListener('unhandledrejection', (e) => {
         e.preventDefault();
         crash(e.reason);
       });
+
+    /** Why the sandbox does not reach an address, or '' when it does (an https address it may reach) */
+    function unreachable(href) {
+      const why = refused(href);
+      if (why && job.network?.network === 'allowlist' && /^https:/i.test(href)) host.blocked?.(href);
+      return why;
+    }
+    function refused(href) {
+      const network = job.network || { network: 'none', hosts: [] };
+      if (network.network === 'none') return "the sandbox's network is off in Settings → Running code";
+      let u;
+      try {
+        u = new URL(href);
+      } catch {
+        return '';
+      }
+      if (u.protocol !== 'https:') return 'the sandbox reaches only https addresses';
+      return network.network === 'allowlist' && !network.hosts.includes(u.host) ? `${u.host} is not among the sites the sandbox may reach (Settings → Running code); the user is asked whether to allow it` : '';
+    }
 
     // ---- modules ----
     const cache = new Map();
@@ -657,6 +673,12 @@ function nodeScript(job, host, onPrint) {
     function importUrl(spec, from) {
       const name = spec.replace(/^node:/, '');
       if (Object.hasOwn(builtins, name)) return valueModule('node:' + name, builtins[name]);
+      // An https address is the browser's to import, where the sandbox reaches it
+      if (/^https:\/\//i.test(spec)) {
+        const why = unreachable(spec);
+        if (why) throw new Error(`Cannot import ${spec}: ${why}`);
+        return spec;
+      }
       if (!/^(\.{0,2}\/|file:)/.test(spec)) return valueModule('lib:' + spec, requireFrom(path.dirname(from))(spec));
       const file = resolveFile(spec.startsWith('file:') ? url.fileURLToPath(spec) : spec, path.dirname(from));
       if (file.endsWith('.json')) {

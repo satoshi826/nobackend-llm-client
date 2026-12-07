@@ -67,7 +67,9 @@ const deps = (answer: string[] | null, over: Partial<ScriptDeps> = {}): ScriptDe
   },
   libraries: async () => ({}),
   libraryNames: [],
+  reach: 'none',
   run: (job) => nodeScript(job, host),
+  askSites: async () => 'deny',
   ask: async (id, files) => (asked.push({ id, files }), answer),
   save: async (files) => (saved.push(files), files.map((f) => ({ path: f.path, replaced: f.path === 'notes.md' }))),
   scale: 1,
@@ -280,18 +282,21 @@ describe('run_javascript', () => {
     expect(r.content).toContain('stdout:\n1\n');
   });
 
-  it('has no network unless the app gives it a fetch, which its run then gets and its description tells of', async () => {
-    const apis: unknown[] = [];
-    const off = deps(null, { run: async (j, o) => (apis.push(o.api), nodeScript(j, host)) });
-    expect(makeRunJavaScriptTool(off).description).toContain('in an isolated sandbox with no network:');
-    expect(makeRunJavaScriptTool(off).description).not.toContain('fetch');
-    await run(off, { code: '1' });
-    const fetch = async (url: string) => ({ url, mime: 'text/plain', data: new ArrayBuffer(0) });
-    const on = { ...off, fetch };
-    const description = makeRunJavaScriptTool(on).description;
-    expect(description).toContain('in an isolated sandbox:');
-    expect(description).toContain('fetch(url) makes GET requests to https addresses (no headers or body are sent); the user is asked before each new site and each address you put together.');
-    await run(on, { code: '1' });
-    expect(apis).toEqual([undefined, { fetch }]);
+  it("tells what its code reaches as the sandbox's network is set", () => {
+    const described = (reach: ScriptDeps['reach']) => makeRunJavaScriptTool(deps(null, { reach })).description;
+    expect(described('none')).toContain('in an isolated sandbox with no network:');
+    expect(described('none')).not.toContain('fetch');
+    expect(described('web')).toContain("in an isolated sandbox: code inline");
+    expect(described('web')).toContain("Its fetch reaches any https address, and an ES module can import a package from a CDN (import x from 'https://esm.sh/<package>').");
+    expect(described(['cdn.jsdelivr.net', 'esm.sh'])).toContain('Its fetch and imports reach only the sites the user allows (now cdn.jsdelivr.net and esm.sh), and an ES module can import a package from a CDN among them by its https address; a request to another site fails, and the user is asked whether to allow it.');
+  });
+
+  it('asks the user about sites not allowed that the run asked for, and tells the model what they answered', async () => {
+    const asked: string[][] = [];
+    const d = deps(null, { run: async () => ({ code: 0, stdout: '', stderr: '', stdoutChars: 0, stderrChars: 0, written: {}, blocked: ['api.example.com'] }), askSites: async (_id, hosts) => (asked.push(hosts), 'once') });
+    const r = await run(d, { code: 'await fetch("https://api.example.com/")' });
+    expect(asked).toEqual([['api.example.com']]);
+    expect(r.content).toContain('The user allowed it for the next run only: run it again to reach it.');
+    expect(r.details).toMatchObject({ sites: { hosts: ['api.example.com'], answer: 'once' } });
   });
 });

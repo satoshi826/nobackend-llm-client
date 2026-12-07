@@ -8,10 +8,11 @@ import type { FileEntry } from '../../lib/db/catalog';
 import { cleanFileName, extOf, fileMime, isTextMime, pathKey } from '../../lib/paths';
 import { attachmentPath, READ_ONLY_TOPS, resolveModelPath, skillPath, userPath } from '../../lib/model-path';
 import { MAX_FILE_BYTES, MAX_FILE_CHARS } from '../../lib/db/files';
-import { stoppedText, type SandboxApi, type ScriptJob, type ScriptResult, type Stopped } from '../../lib/sandbox/client';
+import { stoppedText, type SandboxReach, type ScriptJob, type ScriptResult, type SiteAnswer, type Stopped } from '../../lib/sandbox/client';
 import type { Tool } from '../../lib/tools/types';
 import { formatBytes, formatNumber, TranslatedError } from '../../lib/i18n';
-import { outsideNames, type FolderEntry, type OutsideFiles, type SkillFolders } from './tools';
+import { outsideNames, type FolderEntry, type OutsideFiles, type SitesAsked, type SkillFolders } from './tools';
+import { allowedSites, blockedText } from './tools/context';
 import { t } from './messages';
 import { noScript } from './tools/variant';
 import { scaled } from '../../lib/tools/caps';
@@ -57,6 +58,8 @@ export interface ScriptDetails extends Partial<ScriptPrinted> {
   saved?: string[];
   /** The user chose not to save the files it wrote */
   declined?: boolean;
+  /** Sites not allowed that it asked for, and what the user answered */
+  sites?: SitesAsked;
 }
 
 export interface ScriptDeps {
@@ -74,10 +77,12 @@ export interface ScriptDeps {
   /** The libraries these sources require (lib/sandbox/libraries.ts), and the names of all there are */
   libraries(sources: string[]): Promise<Record<string, string>>;
   libraryNames: string[];
-  /** dom: on the sandbox page, with document and DOMParser; api: what its code may ask the app for (its fetch) */
-  run(job: ScriptJob, o: { dom: boolean; signal: AbortSignal; api?: SandboxApi }): Promise<ScriptResult>;
-  /** The code's fetch, when network from code is on: through the app, which asks the user */
-  fetch?: SandboxApi['fetch'];
+  /** What its run reaches (Settings → Running code), as its description tells */
+  reach: SandboxReach;
+  /** dom: on the sandbox page, with document and DOMParser */
+  run(job: ScriptJob, o: { dom: boolean; signal: AbortSignal }): Promise<ScriptResult>;
+  /** Ask the user, on the call's card, about sites not allowed that the run asked for, and do as they answer: their answer, or null when stopped */
+  askSites(toolCallId: string, hosts: string[], signal: AbortSignal): Promise<SiteAnswer | null>;
   /** Ask the user, on the call's card, which files to save: the paths chosen, or null (declined, or stopped) */
   ask(toolCallId: string, files: ScriptOutputFile[], printed: ScriptPrinted, signal: AbortSignal): Promise<string[] | null>;
   /** Save files in the working folder, a text or bytes of a type: each one's path and whether it replaced a file, or why it was not saved */
@@ -126,9 +131,12 @@ interface Mounted {
 
 export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
   const libs = deps.libraryNames.length ? `, the libraries ${deps.libraryNames.join(', ')} by name` : '';
-  const network = deps.fetch
-    ? ' fetch(url) makes GET requests to https addresses (no headers or body are sent); the user is asked before each new site and each address you put together.'
-    : '';
+  const network =
+    deps.reach === 'none'
+      ? ''
+      : deps.reach === 'web'
+        ? " Its fetch reaches any https address, and an ES module can import a package from a CDN (import x from 'https://esm.sh/<package>')."
+        : ` Its fetch and imports reach ${allowedSites(deps.reach)}, and an ES module can import a package from a CDN among them by its https address; a request to another site fails, and the user is asked whether to allow it.`;
   /**
    * A file to run, by the path the model gave: its path as the model sees it, the skill it is in, and its size and
    * text (undefined: there is no such file); else why it cannot run: not a .js, .cjs or .mjs file
@@ -150,7 +158,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
   return {
     name: RUN_JAVASCRIPT,
     label: t('script.label'),
-    description: `Run JavaScript as Node runs it, in an isolated sandbox${deps.fetch ? '' : ' with no network'}: code inline as \`node -e\` runs it, or a .js file by its path as \`node <path> <args>\` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. It has Node's process, console, timers, fs, path, util and url${libs} by require or import, and .js and .json files by relative path; with dom: true, also document and DOMParser; no other packages or child processes.${network} It starts in the working folder, with its files; /skills/<name>/ and /attachments/ are there too. What it writes in the working folder is offered to the user to save.`,
+    description: `Run JavaScript as Node runs it, in an isolated sandbox${deps.reach === 'none' ? ' with no network' : ''}: code inline as \`node -e\` runs it, or a .js file by its path as \`node <path> <args>\` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. It has Node's process, console, timers, fs, path, util and url${libs} by require or import, and .js and .json files by relative path; with dom: true, also document and DOMParser; no other packages or child processes.${network} It starts in the working folder, with its files; /skills/<name>/ and /attachments/ are there too. What it writes in the working folder is offered to the user to save.`,
     parameters: {
       type: 'object',
       properties: {
@@ -213,8 +221,10 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
         if (typeof data === 'string' && isScript(m.path)) sources.push(data);
       }
       const run = { args: i.args, cwd, files, readOnly: [...READ_ONLY_TOPS], libraries: await deps.libraries(sources), libraryNames: deps.libraryNames };
-      const r = await deps.run('code' in i ? { code: i.code, ...run } : { main: main!, ...run }, { dom: i.dom, signal: ctx.signal, ...(deps.fetch ? { api: { fetch: deps.fetch } } : {}) });
+      const r = await deps.run('code' in i ? { code: i.code, ...run } : { main: main!, ...run }, { dom: i.dom, signal: ctx.signal });
       const what = main ?? 'The code';
+      const sites = r.blocked && { hosts: r.blocked, answer: await deps.askSites(ctx.toolCallId, r.blocked, ctx.signal) };
+      const blocked = sites ? [blockedText(sites.hosts, sites.answer, 'run it again')] : [];
       const printed: ScriptPrinted = {
         code: r.code,
         stdout: clip(r.stdout, r.stdoutChars, scaled(STDOUT_CHARS, deps.scale, 800), 'stdout'),
@@ -226,14 +236,14 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
       if (r.stopped || r.error) {
         const why = r.stopped ? stoppedText(r.stopped) : r.error;
         return {
-          content: [`${what} did not finish: ${why} What it printed until then:`, ...output, 'Files it wrote, if any, were discarded.', ...past].join('\n'),
+          content: [`${what} did not finish: ${why} What it printed until then:`, ...output, ...blocked, 'Files it wrote, if any, were discarded.', ...past].join('\n'),
           isError: true,
-          details: { stdout: printed.stdout, stderr: printed.stderr, ...(r.stopped ? { stopped: r.stopped } : { error: r.error }) } satisfies ScriptDetails
+          details: { stdout: printed.stdout, stderr: printed.stderr, ...(r.stopped ? { stopped: r.stopped } : { error: r.error }), ...(sites ? { sites } : {}) } satisfies ScriptDetails
         };
       }
 
-      const out = [`${main ? `Ran ${main}` : 'Ran the code'}: exit code ${r.code}.`, ...output, ...past];
-      const details: ScriptDetails = { ...printed };
+      const out = [`${main ? `Ran ${main}` : 'Ran the code'}: exit code ${r.code}.`, ...output, ...blocked, ...past];
+      const details: ScriptDetails = { ...printed, ...(sites ? { sites } : {}) };
       const written = Object.entries(r.written);
       const elsewhere = written.map(([p]) => p).filter((p) => !p.startsWith(`${cwd}/`));
       // What it wrote in the working folder, as its files: a text, or bytes of the type its name and bytes say, within

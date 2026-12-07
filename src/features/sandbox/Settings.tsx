@@ -1,9 +1,69 @@
 // Settings → コードの実行: the sandbox, for chat (the JavaScript tool, "Run" on code blocks) and files (HTML / SVG)
+import { useState } from 'preact/hooks';
 import { saveSettings, settings } from '../../state/settings';
-import { Group, PermissionRow, ToggleRow } from '../../components/settings-ui';
+import { allowSites, removeSite, sandboxSites, siteOf } from '../../state/sandbox-sites';
+import { SANDBOX_NETWORKS } from '../../lib/sandbox/client';
+import { Button, Icon, IconButton, Segmented, TextField } from '../../components/ui';
+import { Group, PermissionRow, Row, ToggleRow } from '../../components/settings-ui';
 import { RUN_JAVASCRIPT } from '../files';
-import { sandboxSettings } from './state';
 import { t } from './messages';
+
+/** The sites the sandbox may reach with allowed sites only: each removable, and a field to add one */
+function Sites() {
+  const hosts = sandboxSites.value.value.hosts;
+  const [text, setText] = useState('');
+  const [invalid, setInvalid] = useState(false);
+  const add = () => {
+    const host = siteOf(text);
+    setInvalid(!host);
+    if (!host) return;
+    void allowSites([host]);
+    setText('');
+  };
+  return (
+    <>
+      {hosts.length === 0 && <Row hint={t('settings.sites.empty')} />}
+      {hosts.map((h) => (
+        <Row
+          key={h}
+          label={h}
+          control={
+            <IconButton variant="remove" label={t('settings.sites.remove', { host: h })} onClick={() => void removeSite(h)}>
+              <Icon name="trash" />
+            </IconButton>
+          }
+        />
+      ))}
+      <Row
+        below={
+          <form
+            class="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              add();
+            }}
+          >
+            <TextField
+              class="min-w-0 flex-1"
+              aria-label={t('settings.sites.label')}
+              placeholder={t('settings.sites.placeholder')}
+              autocapitalize="off"
+              spellcheck={false}
+              value={text}
+              aria-invalid={invalid || undefined}
+              onInput={(e) => (setText((e.target as HTMLInputElement).value), setInvalid(false))}
+            />
+            <Button type="submit" variant="outline" disabled={!text.trim()}>
+              <Icon name="plus" />
+              {t('settings.sites.add')}
+            </Button>
+          </form>
+        }
+      />
+      {invalid && <Row hint={t('settings.sites.invalid')} />}
+    </>
+  );
+}
 
 export function SandboxSettings() {
   const s = settings.value;
@@ -14,8 +74,19 @@ export function SandboxSettings() {
         <ToggleRow checked={s.codeRunButtons} onChange={(v) => saveSettings({ codeRunButtons: v })} label={t('settings.runButtons')} hint={t('settings.runButtonsDesc')} />
         <ToggleRow checked={s.htmlFilePreview} onChange={(v) => saveSettings({ htmlFilePreview: v })} label={t('settings.htmlPreview')} hint={t('settings.htmlPreviewDesc')} />
       </Group>
-      <Group title={t('settings.developer')} footer={t('settings.codeNetworkNote')}>
-        <ToggleRow checked={sandboxSettings.value.value.codeNetwork} onChange={(v) => void sandboxSettings.save({ codeNetwork: v })} label={t('settings.codeNetwork')} hint={t('settings.codeNetworkDesc')} />
+      <Group title={t('settings.network')} footer={t(`settings.network.${s.sandboxNetwork}Desc`)}>
+        <Row
+          below={
+            <Segmented
+              label={t('settings.network')}
+              items={SANDBOX_NETWORKS.map((n) => ({ id: n, label: t(`settings.network.${n}`) }))}
+              value={s.sandboxNetwork}
+              onChange={(v) => saveSettings({ sandboxNetwork: v })}
+              stretch
+            />
+          }
+        />
+        {s.sandboxNetwork === 'allowlist' && <Sites />}
       </Group>
     </div>
   );

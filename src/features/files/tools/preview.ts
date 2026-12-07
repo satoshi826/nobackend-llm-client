@@ -3,7 +3,7 @@ import { INSPECT_VIEWS, isProblem, RUN_TIMEOUT_MS, SCRIPT_MS, STUCK_MS, type Ins
 import { blobToBase64 } from '../../../lib/base64';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
-import { details, int, obj, requirePath, str, type ToolContext } from './context';
+import { blockedText, details, int, obj, requirePath, str, type ToolContext } from './context';
 import { PREVIEW_PAGE } from './names';
 import { scaled } from '../../../lib/tools/caps';
 
@@ -136,12 +136,14 @@ export function previewTool(
       if (!r.closed && i.include_text) out.push(r.text.trim() ? `Text on the page:\n${clip(r.text, 'the text', text)}` : 'The page shows no text.');
       if (!r.closed && i.layout) out.push(r.layout ? layoutText(r.layout, i.viewport) : 'The layout could not be read.');
       const shot = r.screenshot && 'image' in r.screenshot ? r.screenshot.image : undefined;
+      const sites = r.blocked && { hosts: r.blocked, answer: await c.deps.askSites(ctx.toolCallId, r.blocked, ctx.signal) };
+      if (sites) out.push(blockedText(sites.hosts, sites.answer, 'call preview_page again'));
       if (i.screenshot && !r.closed) out.push(shot ? "The screenshot of the view follows (drawn from the page's elements and styles, so details can differ from a browser's)." : `The screenshot could not be taken: ${r.screenshot && 'error' in r.screenshot ? r.screenshot.error : 'no picture came back'}.`);
       return {
         content: out.join('\n\n'),
         // A picture with no file: it holds its own data (lib/chat/request.ts resolveMedia)
         ...(shot ? { media: [{ type: 'media' as const, name: `${found.path} (screenshot)`, mimeType: shot.type, data: await blobToBase64(shot), text: `[The screenshot of ${found.path} is not shown: this model cannot see images.]` }] } : {}),
-        details: { ...details(f), problems: r.logs.filter(isProblem).length }
+        details: { ...details(f), problems: r.logs.filter(isProblem).length, ...(sites ? { sites } : {}) }
       };
     }
   };

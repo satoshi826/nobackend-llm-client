@@ -20,6 +20,7 @@ import { checkArguments } from '../../lib/tools/check';
 import { filesNote, globSource, logText, makeFileTools, NO_FOLDER_NOTE, type FileToolDeps, type FileUses, type PlannedChange } from './tools';
 import { READ_CHUNK, READ_LINES } from '../../lib/tools/lines';
 import { missError } from '../../lib/fetcher/miss';
+import type { SandboxReach, SiteAnswer } from '../../lib/sandbox/client';
 import { t as tm } from '../../lib/fetcher/messages';
 import { attachmentNames, userPath } from '../../lib/model-path';
 import { cellOf, checkAccess, FILE_OPS, RELATIONS, type FileOp, type Relation } from '../../lib/file-access';
@@ -125,9 +126,11 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
     },
     pathOf: (f) => (dir && f.path.startsWith(dir) ? userPath(f.path) : undefined),
     // As the registry offers them: the file tools as they are now
-    toolNames: () => makeFileTools(deps, { skillLoaded: false, sees: false }).map((x) => x.name),
+    toolNames: () => makeFileTools(deps, { skillLoaded: false, sees: false, reach: 'none' }).map((x) => x.name),
     // As the sandbox would find it: a .js file whose text has "oops" fails at its first line
     syntax: async (path, text) => (path.endsWith('.js') && text.includes('oops') ? { line: 1, col: 5, message: "Unexpected identifier 'oops'" } : undefined),
+    // The user does not allow a site a tried page asked for
+    askSites: async () => 'deny',
     // As the sandbox would report a page that throws while it starts
     // The text shows whether it started with the folder's localStorage or an empty one
     inspect: async (_f, { script, layout, freshStorage }) => ({
@@ -204,7 +207,7 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
 }
 
 const tool = (deps: FileToolDeps, name: string, o: { skillLoaded?: boolean; scale?: number } = {}) =>
-  makeFileTools(deps, { skillLoaded: false, sees: false, ...o }).find((t) => t.name === name)!;
+  makeFileTools(deps, { skillLoaded: false, sees: false, reach: 'none', ...o }).find((t) => t.name === name)!;
 const run = async (deps: FileToolDeps, name: string, raw: unknown, scale?: number) => {
   const t = tool(deps, name, { skillLoaded: true, scale });
   return t.execute(t.prepare(checkArguments(t, raw)), ctx);
@@ -545,7 +548,7 @@ describe('file tools', () => {
       ...deps,
       inspect: async (_f, o) => (asked.push(o), { logs: [], text: 'x', ...(o.screenshot ? { screenshot } : {}) })
     });
-    const preview = (d: FileToolDeps, sees: boolean) => makeFileTools(d, { skillLoaded: false, sees }).find((t) => t.name === 'preview_page')!;
+    const preview = (d: FileToolDeps, sees: boolean) => makeFileTools(d, { skillLoaded: false, sees, reach: 'none' }).find((t) => t.name === 'preview_page')!;
     const image = new Blob(['RIFF'], { type: 'image/webp' });
     const seer = preview(shooting({ image }), true);
     const r = await seer.execute(seer.prepare({ path: 'index.html', screenshot: true, viewport: 'phone' }), ctx);
@@ -611,6 +614,22 @@ describe('file tools', () => {
     expect((await tried({ closed: { stuck: 'reading', at: 3000 }, text: '', scriptResult: '3' })).content).toMatch(/after the script ended, as it was read[^]*The script returned: 3/);
     expect((await tried({ closed: { notStarted: true }, text: '' })).content).toContain("The sandbox did not load the page within 10 s, so the page was not tried (not the page's doing): try again.");
   });
+  it('asks the user about sites not allowed that a tried page asked for, and tells the model what they answered', async () => {
+    const { deps } = memDeps();
+    await run(deps, 'write_file', { path: 'index.html', content: '<p>x</p>' });
+    const asked: string[][] = [];
+    const tried = (answer: SiteAnswer | null, blocked = ['api.example.com']) =>
+      run({ ...deps, inspect: async () => ({ logs: [], text: 'x', blocked }), askSites: async (_id, hosts) => (asked.push(hosts), answer) }, 'preview_page', { path: 'index.html' });
+    const once = await tried('once');
+    expect(asked).toEqual([['api.example.com']]);
+    expect(once.content).toContain('api.example.com is not among the sites the sandbox may reach (Settings → Running code), so what asked for it was blocked, and the user was asked whether to allow it. The user allowed it for the next run only: call preview_page again to reach it.');
+    expect(once.details).toMatchObject({ sites: { hosts: ['api.example.com'], answer: 'once' } });
+    expect((await tried('always', ['a.example', 'b.example'])).content).toContain('a.example and b.example are not among the sites the sandbox may reach (Settings → Running code), so what asked for them was blocked, and the user was asked whether to allow them. The user added them to the allowed sites: call preview_page again to reach them.');
+    expect((await tried(null)).content).toContain('The user did not allow it.');
+    // Nothing blocked: nothing asked
+    await run({ ...deps, askSites: async () => (asked.push([]), 'deny') }, 'preview_page', { path: 'index.html' });
+    expect(asked).toHaveLength(3);
+  });
   it('turns globs into path patterns', () => {
     const m = (glob: string, path: string) => new RegExp(globSource(glob), 'i').test(path);
     expect(m('**', 'a/b/c.js')).toBe(true);
@@ -640,15 +659,24 @@ describe('file tools', () => {
     expect(note).toContain('[2 more; list_files finds them]');
   });
   it('tells the model about the page API only in a build that gives it, and about fetch only with a relay', () => {
-    const described = (pageApi?: { web: boolean }) => makeFileTools(memDeps().deps, { skillLoaded: false, sees: false, pageApi }).find((t) => t.name === 'write_file')!.description;
+    const described = (pageApi?: { web: boolean }) => makeFileTools(memDeps().deps, { skillLoaded: false, sees: false, reach: 'none', pageApi }).find((t) => t.name === 'write_file')!.description;
     expect(described()).not.toContain('nbl');
     expect(described({ web: false })).toContain('nbl.files.write(path, text)');
     expect(described({ web: false })).not.toContain('fetch()');
     expect(described({ web: true })).toContain('fetch() makes GET requests');
   });
+  it("tells what pages reach as the sandbox's network is set, and offers to save a page's libraries only with no network", () => {
+    const described = (reach: SandboxReach, name: string) => makeFileTools(memDeps().deps, { skillLoaded: false, sees: false, reach }).find((t) => t.name === name)!.description;
+    expect(described('none', 'write_file')).toContain('opens as a page in a sandbox with no network: it loads the files of its site by relative path (CSS, JavaScript modules, images), not CDN scripts, web fonts or other addresses.');
+    expect(described('web', 'write_file')).toContain('opens as a page in a sandbox: it loads the files of its site by relative path (CSS, JavaScript modules, images), and any https address (CDN scripts, web fonts, APIs).');
+    expect(described(['esm.sh', 'unpkg.com'], 'write_file')).toContain('and from the web only the sites the user allows (now esm.sh and unpkg.com); a request to another site is blocked, and the user is asked whether to allow it.');
+    expect(described([], 'write_file')).toContain('only the sites the user allows (none yet)');
+    expect(described('none', 'fetch_file')).toContain('the file of a library a page you write needs');
+    for (const n of ['web', ['esm.sh']] as const) expect(described(n, 'fetch_file')).not.toContain('library');
+  });
   it('offers only list_files, write_file and fetch_file until the working folder exists or a skill is loaded', async () => {
     const offered = (folder: string, o: { madeFiles?: boolean; skillLoaded?: boolean } = {}) =>
-      makeFileTools(memDeps(new Set(), folder).deps, { skillLoaded: false, sees: false, ...o }).map((t) => t.name);
+      makeFileTools(memDeps(new Set(), folder).deps, { skillLoaded: false, sees: false, reach: 'none', ...o }).map((t) => t.name);
     expect(offered('')).toEqual(['list_files', 'write_file', 'fetch_file']);
     // A loaded skill is something to work on; a page to try needs the folder
     expect(offered('', { skillLoaded: true })).toEqual(['list_files', 'search_files', 'read_file', 'write_file', 'edit_file', 'append_file', 'move_file', 'delete_file', 'fetch_file']);
@@ -669,7 +697,7 @@ describe('file tools', () => {
     images.set('im1', { file: binary('im1', '20261127-160816.webp', 'image/webp', 'image'), inFolder: false });
     own.add('im1');
     images.set('im2', { file: binary('im2', 'old/a.md', 'text/markdown', 'other'), inFolder: false });
-    const tools = makeFileTools(deps, { skillLoaded: false, sees: false });
+    const tools = makeFileTools(deps, { skillLoaded: false, sees: false, reach: 'none' });
     expect(tools.map((x) => x.name)).toEqual(['list_files', 'search_files', 'read_file', 'write_file', 'move_file', 'delete_file', 'fetch_file']);
     expect((await run(deps, 'list_files', { pattern: '/' })).content).toBe(
       '/skills/ (2 skills, writing asks the user)\n/attachments/ (3 files: 2 attached from elsewhere, 1 from this chat)\nThis conversation has no working folder yet: write, copy or fetch its first file into /user/<folder>/<path> to make it.'
@@ -712,7 +740,7 @@ describe('file tools', () => {
   it("deletes the conversation's own files outside the folder, asking every time; the tool comes only when there is one", async () => {
     const { deps, images, own } = memDeps(new Set(), '');
     images.set('im1', { file: binary('im1', 'photo.png', 'image/png', 'image'), inFolder: false });
-    expect(makeFileTools(deps, { skillLoaded: false, sees: false }).map((x) => x.name)).not.toContain('delete_file');
+    expect(makeFileTools(deps, { skillLoaded: false, sees: false, reach: 'none' }).map((x) => x.name)).not.toContain('delete_file');
     own.add('im1');
     const del = tool(deps, 'delete_file');
     expect(del.alwaysAsk?.({ path: '/attachments/photo.png' })).toBe(true);

@@ -20,9 +20,12 @@ const focusMovesTo = (page: Page, step: string, name: string) =>
  * they show their tabs again a moment after the window is wide; read before, the list is empty and nothing is checked
  */
 async function tabNames(dialog: Locator) {
-  await dialog.getByRole('tab').first().waitFor();
-  return dialog.getByRole('tab').allInnerTexts();
+  await settingsTabs(dialog).first().waitFor();
+  return settingsTabs(dialog).allInnerTexts();
 }
+
+/** The Settings tabs, apart from tabs in a page (a segmented control's) */
+const settingsTabs = (dialog: Locator, name?: string) => dialog.getByRole('tablist', { name: 'Settings' }).getByRole('tab', name ? { name, exact: true } : {});
 
 export const settings: Flow = {
   name: 'settings',
@@ -34,7 +37,7 @@ export const settings: Flow = {
     const dialog = page.getByRole('dialog');
     await a11y('settings: as they open');
     for (const name of await tabNames(dialog)) {
-      await dialog.getByRole('tab', { name, exact: true }).click();
+      await settingsTabs(dialog, name).click();
       await a11y(`settings: ${name}`);
     }
     // The vault's deletes carry the trash icon, drawn in its DOM (its CSP loads no images)
@@ -65,7 +68,7 @@ async function keyboardSettings(page: Page, url: string, focus: FlowContext['foc
   const names = await tabNames(dialog);
   const middle = Math.ceil(names.length / 2);
   for (const name of half ? names.slice(middle) : names.slice(0, middle)) {
-    await dialog.getByRole('tab', { name, exact: true }).click();
+    await settingsTabs(dialog, name).click();
     await focus(`settings: ${name}`);
   }
   return dialog;

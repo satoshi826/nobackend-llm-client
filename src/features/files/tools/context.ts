@@ -8,6 +8,7 @@ import { allows, type FileOp, type Relation } from '../../../lib/file-access';
 import { SKILL_MD, type SkillFile } from '../../../lib/skills/files';
 import { parseSkillMd, skillMdFor } from '../../../lib/skills/skill';
 import { TranslatedError } from '../../../lib/i18n';
+import type { SiteAnswer } from '../../../lib/sandbox/client';
 import { t } from '../messages';
 import type { FileToolDeps, FileToolDetails, OutsideFiles, PlannedChange } from './types';
 import { inShell, noFile, noSkillFile, notText } from './variant';
@@ -28,6 +29,21 @@ export function requirePath(r: Record<string, unknown>): string {
 
 /** Words in a list: "a", "a or b", "a, b or c" */
 export const inWords = (xs: string[], last: 'and' | 'or') => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} ${last} ${xs.at(-1)}` : (xs[0] ?? ''));
+
+/** The sites the sandbox reaches with allowed sites only, as a tool's description tells them */
+export const allowedSites = (hosts: readonly string[]) => `only the sites the user allows (${hosts.length ? `now ${inWords([...hosts], 'and')}` : 'none yet'})`;
+
+/**
+ * What the model is told of the sites a run or a tried page asked for that are not allowed, and of the user's answer;
+ * again: what it does to reach them ('run it again')
+ */
+export function blockedText(hosts: string[], answer: SiteAnswer | null, again: string): string {
+  const them = hosts.length > 1 ? 'them' : 'it';
+  const not = `${inWords(hosts, 'and')} ${hosts.length > 1 ? 'are' : 'is'} not among the sites the sandbox may reach (Settings → Running code), so what asked for ${them} was blocked, and the user was asked whether to allow ${them}.`;
+  if (answer === 'once') return `${not} The user allowed ${them} for the next run only: ${again} to reach ${them}.`;
+  if (answer === 'always') return `${not} The user added ${them} to the allowed sites: ${again} to reach ${them}.`;
+  return `${not} The user did not allow ${them}.`;
+}
 
 /** What lib/model-path.ts takes of the conversation's files outside its working folder */
 export const outsideNames = (o: OutsideFiles): Pick<PathContext, 'attachments' | 'moved'> => ({

@@ -5,6 +5,7 @@
 // to each is lib/file-access.ts's table. A call that changes files says first what it will change (its plan, shown on
 // its approval card). Everything stays in the browser. Pure definitions: storage comes in through FileToolDeps.
 import type { Tool } from '../../../lib/tools/types';
+import type { SandboxReach } from '../../../lib/sandbox/client';
 import { toolContext } from './context';
 import { listTool } from './list';
 import { searchTool } from './search';
@@ -40,9 +41,13 @@ export { inShell, listStep, moveStep, setFileToolsVariant, type FileToolsVariant
  * and append_file something to write; delete_file something to delete; preview_page a page to open (only the working folder's).
  * skillLoaded: a skill is loaded in the conversation, so its folder is something to work on. sees: the conversation's
  * model sees images (preview_page offers a screenshot). pageApi: the build gives shown pages the experimental page
- * API (web: with a relay). scale: the share of their full caps the model's results get (lib/tools/caps.ts)
+ * API (web: with a relay). reach: what pages in the sandbox reach (Settings → Running code). scale: the share of their
+ * full caps the model's results get (lib/tools/caps.ts)
  */
-export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi, scale }: { skillLoaded: boolean; sees: boolean; pageApi?: { web: boolean }; scale?: number }): Tool[] {
+export function makeFileTools(
+  deps: FileToolDeps,
+  { skillLoaded, sees, pageApi, reach, scale }: { skillLoaded: boolean; sees: boolean; pageApi?: { web: boolean }; reach: SandboxReach; scale?: number }
+): Tool[] {
   const c = toolContext(deps, skillLoaded, scale);
   const reads = c.offers('read');
   const writes = c.offers('write');
@@ -51,13 +56,13 @@ export function makeFileTools(deps: FileToolDeps, { skillLoaded, sees, pageApi, 
   const tools: Tool[] = [
     ...(shell ? [bashTool(c)] : [listTool(c)]),
     ...(reads ? [...(shell ? [] : [searchTool(c)]), readTool(c, sees)] : []),
-    writeTool(c, pageApi),
+    writeTool(c, reach, pageApi),
     // The shell appends with >>
     ...(writes ? [editTool(c), ...(shell ? [] : [appendTool(c)])] : []),
     ...(reads && !shell ? [moveTool(c)] : []),
     ...(c.offers('delete') && !shell ? [deleteTool(c)] : []),
     ...(c.offers('page') ? [previewTool(c, sees)] : []),
-    fetchTool(c)
+    fetchTool(c, reach)
   ];
   if (c.hasFolder) return tools;
   // A call that makes the working folder says so, with the tools that come with it: the note sent with the user's

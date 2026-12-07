@@ -1,6 +1,6 @@
-// Under a run_javascript card: the code given inline and what it printed, and, once it ended having written files,
-// the question which of them to save in the working folder (then what was saved); or that it was stopped before it
-// ended
+// Under a run_javascript card: the code given inline and what it printed, the question about sites not allowed that
+// it asked for (then the answer), and, once it ended having written files, the question which of them to save in the
+// working folder (then what was saved); or that it was stopped before it ended
 import { useState } from 'preact/hooks';
 import type { ToolPart } from '../../../components/extensions';
 import { Button, Checkbox, Disclosure, Icon } from '../../../components/ui';
@@ -8,6 +8,7 @@ import { formatBytes } from '../../../lib/i18n';
 import { RUN_TIMEOUT_MS } from '../../../lib/sandbox/client';
 import { saveQuestions, type SaveQuestion } from '../state';
 import type { ScriptDetails } from '../script';
+import { SitesQuestion } from './Sites';
 import { t } from '../messages';
 
 function SaveFiles({ q }: { q: SaveQuestion }) {
@@ -63,6 +64,7 @@ export function ScriptRun({ p, live }: { p: ToolPart; live: boolean }) {
         </Disclosure>
       )}
       {d?.stopped && <p class="border-t border-line px-3 py-2 text-xs text-muted">{d.stopped === 'time' ? t('script.stoppedTime', { s: RUN_TIMEOUT_MS / 1000 }) : t('script.stoppedUser')}</p>}
+      <SitesQuestion p={p} live={live} />
       {q && <SaveFiles q={q} />}
       {!q && !!d?.saved?.length && <p class="border-t border-line px-3 py-2 text-xs text-muted">{t('script.saved', { paths: d.saved.join(', ') })}</p>}
       {!q && d?.declined && <p class="border-t border-line px-3 py-2 text-xs text-muted">{t('script.declined')}</p>}

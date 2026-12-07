@@ -2,11 +2,15 @@
 <!--
   The sandbox: shows HTML and runs JavaScript that a model or a file supplies. The app opens it in
   <iframe sandbox="allow-scripts allow-forms">, so it has no origin of its own: it cannot reach the app's storage, the
-  key vault or the page around it. Its CSP (put in by the build, and sent as a header too) blocks every request, forms
-  included, and the app's own frame-src keeps it from navigating to another site.
+  key vault or the page around it. The build makes one page for each network the user may choose (vite.config.ts):
+  its CSP (put in by the build, and sent as a header too) lets it reach any https or wss address, or nothing, and in
+  each blocks forms going anywhere; the app's own frame-src keeps it from navigating to another site. The page of
+  the allowed sites has the web's CSP and narrows it to the sites the app sends before anything else runs here.
   Talking to the app: this page says { type: 'sandbox-ready' } to its parent once; the parent answers with
-  { type: 'connect' } and a MessagePort, and everything after goes over that port, which the HTML shown here cannot
-  reach (so a page that replaced this one cannot talk to the app):
+  { type: 'connect' } and a MessagePort (on the page of the allowed sites, with allow: { hosts, csp }: the hosts
+  it may reach, and the CSP that says so, which it adds as a <meta> CSP; it does nothing without them), and
+  everything after goes over that port, which the HTML shown here cannot reach (so a page that replaced this one
+  cannot talk to the app):
     { type: 'render', html, path?, files?, root?, storage?, api?, keepDrawings?, tried? }
                                            replace this page with the html (its scripts run under the same CSP; in the
                                            mode its doctype asks for, standards without one: pageToWrite); with
@@ -23,9 +27,11 @@
                                            log also tells of its sound (watchSound)
     { type: 'started' }                    (sent) the page given by render starts: its document is about to be
                                            written, so its scripts and files are what runs from now on
-    { type: 'call', id, name, args, job? } (sent) a call of the shown page's api, or with job of that script's
-                                           api, answered with { type: 'callResult', id, value?, error? }
+    { type: 'call', id, name, args }       (sent) a call of the shown page's api, answered with
+                                           { type: 'callResult', id, value?, error? }
     { type: 'storage', items }             (sent) the shown page's localStorage after it changed
+    { type: 'blocked', host }              (sent) the shown page, or code run on this page, asked for a site that is
+                                           not among the allowed ones (told once for each host)
     { type: 'log', entries }               (sent) the shown page's console output and errors, as { level, text }
                                            ('log', 'info', 'warn', 'error', 'debug'; 'exception' for an error not
                                            caught or a rejection, with the next step for a bare module name no import
@@ -39,19 +45,18 @@
                                            source is code (modern-screenshot's UMD build), and answer
                                            { type: 'shotResult', id, image? (an ImageBitmap), error? }
     { type: 'run', id, code, files?, dom?, timeoutMs }
-                                           run code and answer { type: 'result', id, logs, result?, error? }: in a worker
+                                           run code and answer { type: 'result', id, logs, result?, error?, blocked? }
+                                           (blocked: the hosts not allowed that it asked for): in a worker
                                            (stopped after timeoutMs), or with dom on this page itself, where DOMParser
                                            exists (the app removes the frame if it does not answer in time); files is
                                            { name: text } for the code to read as \`files\`
-    { type: 'script', id, job, dom?, api?, timeoutMs }
+    { type: 'script', id, job, dom?, timeoutMs }
                                            run JavaScript as Node would (sandbox/node.js, job as nodeScript takes it)
-                                           in a worker of its own, stopped after timeoutMs of its own time (not counting
-                                           while a call of api, names of calls the app answers, waits for its answer),
-                                           or with dom on this page itself, where document and DOMParser exist (the app
-                                           removes the frame if it does not answer in time), and answer
-                                           { type: 'scriptResult', id, code,
-                                           stdout, stderr, stdoutChars, stderrChars, written } or { type:
-                                           'scriptResult', id, stdout, stderr, error }
+                                           in a worker of its own, stopped after timeoutMs, or with dom on this page
+                                           itself, where document and DOMParser exist (the app removes the frame if it
+                                           does not answer in time), and answer { type: 'scriptResult', id, code,
+                                           stdout, stderr, stdoutChars, stderrChars, written, blocked? } or { type:
+                                           'scriptResult', id, stdout, stderr, error, blocked? }
     { type: 'shell', id, source, job, timeoutMs } and a port
                                            run a command line of the shell: source is the script of its worker
                                            (sandbox/shell-worker.ts, bundled), job and port as it takes them
@@ -67,7 +72,8 @@
   (in memory; a shown page's localStorage is kept by the app when the render gives storage).
   The script is inline: a page without an origin cannot load module scripts from the server. The build puts
   sandbox/rewrite.js, sandbox/storage.js and sandbox/node.js into it at REWRITE, STORAGE and NODE (vite.config.ts),
-  inside its function, so the shown page finds no names of ours.
+  inside its function, so the shown page finds no names of ours, and at NETWORK what its CSP lets it reach:
+  NETWORK = { network: 'web' | 'allowlist' | 'none', hosts: [] }, hosts filled with the allowed ones at connect.
 -->
 <html>
   <head>
@@ -87,6 +93,7 @@
           document.body.textContent = 'This page only works inside the app.';
           return;
         }
+        /*NETWORK*/
         /*REWRITE*/
         /*STORAGE*/
         /*NODE*/
@@ -123,14 +130,17 @@
           }
         }
         // A worker tells each line or piece of output as it comes ({ printed }), so a run stopped before it ends keeps it
-        const WORKER = `const runCode = ${runCode};\nonmessage = async (e) => postMessage(await runCode(e.data.code, e.data.files, (line) => postMessage({ printed: line })));`;
+        // A worker tells what the CSP blocks in it ({ blocked }): its CSP is this page's, the allowed sites' included
+        const WATCH_WORKER = `addEventListener('securitypolicyviolation', (e) => postMessage({ blocked: e.blockedURI }));`;
+        const WORKER = `${WATCH_WORKER}\nconst runCode = ${runCode};\nonmessage = async (e) => {
+  const r = await runCode(e.data.code, e.data.files, (line) => postMessage({ printed: line }));
+  // What the CSP blocked is told in a task of its own, which may come after the request failed: it goes first
+  setTimeout(() => postMessage(r));
+};`;
         // Each CommonJS module of a script is a classic script of its own (from a blob: URL), so its stack frames carry
         // its lines; an ES module is a blob: URL that this classic worker imports (a module worker cannot start from a
         // blob: URL in a page with no origin), and the URLs it imports must stay until the run ends
-        // Its calls to the app (job.api) go through this page, which passes the answers back ({ callResult })
-        const NODE_WORKER = `const nodeScript = ${nodeScript};
-const calls = new Map();
-let lastCall = 0;
+        const NODE_WORKER = `${WATCH_WORKER}\nconst nodeScript = ${nodeScript};
 const host = {
   compile(code) {
     const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
@@ -143,21 +153,9 @@ const host = {
   },
   module: (code) => URL.createObjectURL(new Blob([code], { type: 'text/javascript' })),
   load: (url) => import(url),
-  call: (name, args) =>
-    new Promise((resolve, reject) => {
-      const id = ++lastCall;
-      calls.set(id, { resolve, reject });
-      postMessage({ call: { id, name, args } });
-    })
+  blocked: (url) => postMessage({ blocked: url })
 };
-onmessage = async (e) => {
-  const r = e.data.callResult;
-  if (!r) return postMessage(await nodeScript(e.data, host, (kind, text) => postMessage({ printed: { kind, text } })));
-  const c = calls.get(r.id);
-  calls.delete(r.id);
-  if (typeof r.error === 'string') c?.reject(new Error(r.error));
-  else c?.resolve(r.value);
-};`;
+onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text) => postMessage({ printed: { kind, text } })));`;
         // On this page (dom): a CommonJS module runs by indirect eval, named for its stack frames as importScripts names
         // it in a worker; an ES module is a blob: URL imported here
         let evalNames = 0;
@@ -168,24 +166,22 @@ onmessage = async (e) => {
             return name;
           },
           module: (code) => URL.createObjectURL(new Blob([code], { type: 'text/javascript' })),
-          load: (url) => import(url)
+          load: (url) => import(url),
+          blocked: (url) => onViolation({ blockedURI: url })
         };
         let port = null;
 
-        // ---- calls to the app: the shown page's api (experimental, only when the app gives one: a page the user shows,
-        // in a build with VITE_EXPERIMENTAL_PAGE_API), and a script's (its fetch, with job: the script's id). Every call
-        // goes to the app over the port; nothing here reaches the network
+        // ---- experimental: the shown page's api (only when the app gives one: a page the user shows, in a build
+        // with VITE_EXPERIMENTAL_PAGE_API). Every call goes to the app over the port; nothing here reaches the network
         const calls = new Map();
         let lastCall = 0;
-        function call(name, args, job) {
+        function call(name, args) {
           return new Promise((resolve, reject) => {
             const id = ++lastCall;
             calls.set(id, { resolve, reject });
-            port.postMessage({ type: 'call', id, name, args, ...(job ? { job } : {}) });
+            port.postMessage({ type: 'call', id, name, args });
           });
         }
-        /** A script's call of its api (d.api: what the app answers for it); any other is refused here */
-        const callOf = (d) => (name, args) => (Array.isArray(d.api) && d.api.includes(name) ? call(name, args, d.id) : Promise.reject(new Error(name + ' is not available here')));
         function onCallResult(d) {
           const c = calls.get(d.id);
           if (!c) return;
@@ -268,12 +264,12 @@ onmessage = async (e) => {
         const running = new Map();
         // A job in a worker of its own, answered as `type`, stopped after timeoutMs. What it prints as it runs goes to
         // sofar, which gives it back in the answer's shape when the job does not end by itself. transfer: the ports
-        // the message hands the worker. Its calls to the app ({ call }) go on with its id; its time stands still while
-        // one waits for its answer
+        // the message hands the worker
         function inWorker(source, d, message, type, sofar, transfer = []) {
           const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
           const worker = new Worker(url);
           let done = false;
+          const blocked = new Set();
           const finish = (m) => {
             if (done) return;
             done = true;
@@ -282,35 +278,15 @@ onmessage = async (e) => {
             worker.terminate();
             // Not before: in WebKit a worker whose own URL is revoked cannot load the blob: URLs it makes
             URL.revokeObjectURL(url);
-            port.postMessage({ ...m, type, id: d.id });
+            port.postMessage({ ...m, type, id: d.id, ...(blocked.size ? { blocked: [...blocked] } : {}) });
           };
           running.set(d.id, () => finish({ ...sofar.get(), stopped: 'user' }));
-          const timeUp = () => finish({ ...sofar.get(), stopped: 'time' });
-          let left = d.timeoutMs;
-          let since = Date.now();
-          let out = 0;
-          let timer = setTimeout(timeUp, left);
-          const callFor = callOf(d);
-          const forward = (c) => {
-            if (out++ === 0) {
-              clearTimeout(timer);
-              left -= Date.now() - since;
-            }
-            callFor(String(c.name), c.args)
-              .then((value) => ({ value }), (err) => ({ error: String((err && err.message) || err) }))
-              .then((r) => {
-                if (done) return;
-                if (--out === 0) {
-                  since = Date.now();
-                  timer = setTimeout(timeUp, left);
-                }
-                worker.postMessage({ callResult: { id: c.id, ...r } }, r.value && r.value.data instanceof ArrayBuffer ? [r.value.data] : []);
-              });
-          };
+          const timer = setTimeout(() => finish({ ...sofar.get(), stopped: 'time' }), d.timeoutMs);
           worker.onmessage = (m) => {
-            const v = m.data && typeof m.data === 'object' ? m.data : {};
-            if ('printed' in v) sofar.add(v.printed);
-            else if (v.call && typeof v.call === 'object') forward(v.call);
+            const host = m.data && typeof m.data === 'object' && 'blocked' in m.data ? blockedHost(m.data.blocked) : null;
+            if (host) blocked.add(host);
+            else if (m.data && typeof m.data === 'object' && 'blocked' in m.data) return;
+            else if (m.data && typeof m.data === 'object' && 'printed' in m.data) sofar.add(m.data.printed);
             else finish(m.data);
           };
           worker.onerror = (ev) => {
@@ -347,17 +323,39 @@ onmessage = async (e) => {
         // With dom: on this page, so the code has DOMParser (e.g. to try a scraper on a saved HTML file)
         async function runHere(d) {
           noPeers();
-          port.postMessage({ ...(await runCode(d.code, d.files)), type: 'result', id: d.id });
+          port.postMessage({ ...(await runCode(d.code, d.files)), type: 'result', id: d.id, ...blockedHere() });
         }
         async function scriptHere(d) {
           noPeers();
-          port.postMessage({ ...(await nodeScript({ ...d.job, api: d.api }, { ...pageHost, call: callOf(d) })), type: 'scriptResult', id: d.id });
+          port.postMessage({ ...(await nodeScript({ ...d.job, network: NETWORK }, pageHost)), type: 'scriptResult', id: d.id, ...blockedHere() });
         }
 
+        // ---- the allowed sites: a request to another site is blocked by the CSP and told to the app, which asks the user
+        /** The host of an address the CSP blocked, when it is a site the user may allow (https or wss, not allowed yet) */
+        function blockedHost(uri) {
+          if (NETWORK.network !== 'allowlist') return null;
+          try {
+            const u = new URL(String(uri));
+            return (u.protocol === 'https:' || u.protocol === 'wss:') && !NETWORK.hosts.includes(u.host) ? u.host : null;
+          } catch {
+            return null;
+          }
+        }
+        /** The hosts this page was blocked from: each told to the app once as it happens, and given with a run's result */
+        const blockedOnPage = new Set();
+        function onViolation(e) {
+          const host = blockedHost(e.blockedURI);
+          if (!host || blockedOnPage.has(host)) return;
+          blockedOnPage.add(host);
+          port.postMessage({ type: 'blocked', host });
+        }
+        const blockedHere = () => (blockedOnPage.size ? { blocked: [...blockedOnPage] } : {});
+
         // A peer connection could carry data out past the CSP in browsers that do not enforce its webrtc directive
-        // (Chrome among them): not offered to code on this page. A frame the code makes has its own, so this only
-        // raises the bar
+        // (Chrome among them): not offered to code on this page while its CSP refuses them (all but the web). A frame the
+        // code makes has its own, so this only raises the bar
         function noPeers() {
+          if (NETWORK.network === 'web') return;
           for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel']) {
             try {
               delete window[k];
@@ -476,13 +474,26 @@ onmessage = async (e) => {
             const ref = site?.nameOf(raw) ?? named(raw);
             // A script from another site: its file name, for where to save it
             const script = /^(?:https?:)?\/\/[^?#]*\/([^/?#]+\.m?js)(?:[?#]|$)/i.exec(ref)?.[1];
-            const away = ' (the sandbox has no network: save it with fetch_file' + (script ? ', e.g. at vendor/' + script + ',' : '') + ' and load it by a relative path)';
-            note('resource', 'Did not load: ' + ref + (/^(https?:)?\/\//i.test(ref) ? away : /^(data|blob):/i.test(ref) ? '' : ' (no such file in the site)'));
+            note('resource', 'Did not load: ' + ref + (/^(https?:)?\/\//i.test(ref) ? unreachable(ref, script) : /^(data|blob):/i.test(ref) ? '' : ' (no such file in the site)'));
+          };
+          // Why the sandbox's network keeps an address from loading; nothing when it lets it through (it failed there)
+          const unreachable = (ref, script) => {
+            const save = ': save it with fetch_file' + (script ? ', e.g. at vendor/' + script + ',' : '') + ' and load it by a relative path)';
+            if (NETWORK.network === 'none') return ' (the sandbox has no network, as set in Settings → Running code' + save;
+            let u;
+            try {
+              u = new URL(ref, location.href);
+            } catch {
+              return '';
+            }
+            if (u.protocol !== 'https:') return ' (the sandbox loads only https addresses)';
+            return blockedHost(u.href) ? ' (' + u.host + ' is not among the sites the sandbox may reach, set in Settings → Running code; the user is asked whether to allow it. Or' + save.slice(1) : '';
           };
           if (tried) watchSound(note);
           addEventListener('pagehide', sendStorage);
           // What the CSP blocks: a file (a script, a worker, a stylesheet's image or font) is told as one that did not load
           document.addEventListener('securitypolicyviolation', (e) => {
+            onViolation(e);
             if (/^(script|style|img|media|font|worker)-src/.test(e.effectiveDirective) && /^(https?|blob|data):/i.test(e.blockedURI)) notLoaded(e.blockedURI);
             else note('csp', 'Blocked by the sandbox: ' + e.effectiveDirective + (e.blockedURI ? ' ' + e.blockedURI : ''));
           });
@@ -545,11 +556,11 @@ onmessage = async (e) => {
         }
         async function shotHere(d) {
           try {
-            // Its fetch() is one that fails at once: what it would fetch the CSP blocks anyway, and the attempt would show
-            // in the page's log as a block
+            // With no network its fetch() is one that fails at once: what it would fetch the CSP blocks anyway, and the
+            // attempt would show in the page's log as a block
             const lib = {};
             const noFetch = () => Promise.reject(new TypeError('The sandbox has no network.'));
-            new Function('exports', 'module', 'fetch', d.code)(lib, { exports: lib }, noFetch);
+            new Function('exports', 'module', 'fetch', d.code)(lib, { exports: lib }, NETWORK.network === 'none' ? noFetch : fetch);
             // The view as it is, scrolled to the top
             const canvas = await lib.domToCanvas(document.documentElement, {
               width: innerWidth,
@@ -589,7 +600,7 @@ onmessage = async (e) => {
             else run({ id: d.id, code: d.code, files, timeoutMs: d.timeoutMs });
           } else if (d.type === 'script' && d.job && typeof d.job === 'object') {
             if (d.dom) void scriptHere(d);
-            else inWorker(NODE_WORKER, d, { ...d.job, api: d.api }, 'scriptResult', outputSoFar());
+            else inWorker(NODE_WORKER, d, { ...d.job, network: NETWORK }, 'scriptResult', outputSoFar());
           }
           else if (d.type === 'shell' && typeof d.source === 'string' && given) inWorker(d.source, d, { job: d.job, port: given }, 'shellResult', nothingSoFar, [given]);
           else if (d.type === 'stop') running.get(d.id)?.();
@@ -628,9 +639,23 @@ onmessage = async (e) => {
         // The one message taken from the window: the parent's port. Only once, only from the parent
         function onConnect(e) {
           if (e.source !== parent || port || (e.data || {}).type !== 'connect' || !e.ports[0]) return;
+          if (NETWORK.network === 'allowlist' && !allow(e.data.allow)) return;
           port = e.ports[0];
           port.onmessage = onPortMessage;
           removeEventListener('message', onConnect);
+        }
+        // The allowed sites, before anything is run here: their CSP, added to this page's (the web's), which it can only
+        // narrow. It holds for this document after the shown page replaces it (document.open keeps its CSP) and for the
+        // workers and frames made from it; the shown page's listeners go with document.open, so watchPage listens again
+        function allow(a) {
+          if (!a || typeof a.csp !== 'string' || !Array.isArray(a.hosts) || !a.hosts.every((h) => typeof h === 'string')) return false;
+          const meta = document.createElement('meta');
+          meta.httpEquiv = 'Content-Security-Policy';
+          meta.content = a.csp;
+          document.head.append(meta);
+          NETWORK.hosts.push(...a.hosts);
+          document.addEventListener('securitypolicyviolation', onViolation);
+          return true;
         }
         addEventListener('message', onConnect);
         parent.postMessage({ type: 'sandbox-ready' }, '*');

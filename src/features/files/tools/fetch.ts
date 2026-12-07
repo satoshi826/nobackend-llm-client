@@ -1,6 +1,7 @@
 import { baseName } from '../../../lib/paths';
 import type { Tool } from '../../../lib/tools/types';
 import { fetchableUrl } from '../../../lib/fetcher/protocol';
+import type { SandboxReach } from '../../../lib/sandbox/client';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
 import { details, isAbsolute, obj, str, type ToolContext } from './context';
@@ -13,11 +14,11 @@ function saveAt(c: ToolContext, path: string) {
   return w;
 }
 
-export const fetchTool = (c: ToolContext): Tool<{ url: string; path?: string }> => ({
+/** fetch_file. reach: what pages reach; with none, a page's libraries are saved with it */
+export const fetchTool = (c: ToolContext, reach: SandboxReach): Tool<{ url: string; path?: string }> => ({
   name: FETCH_FILE,
   label: t('tool.fetch'),
-  description:
-    "Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). Fetch only these addresses, copied exactly unless said: one the user gave; one from search results; a link on a page you fetched for this task; a search or listing page of a site the user named, built only from the words of the user's request; and the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (name@1.2.3, not @latest).",
+  description: `Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). Fetch only these addresses, copied exactly unless said: one the user gave; one from search results; a link on a page you fetched for this task; ${reach === 'none' ? "a search or listing page of a site the user named, built only from the words of the user's request; and the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (name@1.2.3, not @latest)." : "and a search or listing page of a site the user named, built only from the words of the user's request."}`,
   parameters: {
     type: 'object',
     properties: {

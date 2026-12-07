@@ -12,6 +12,8 @@ import { FilesPanel } from './components/FilesPanel';
 import { FileToolDetail, UserAttachments } from './components/Message';
 import { selectFilesTab, takeAttachments, uploadFiles } from './state';
 import { draftOf } from '../../state/drafts';
+import { settings } from '../../state/settings';
+import { sentences } from '../../components/messages';
 import { APPEND_FILE, BASH, DELETE_FILE, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, LIST_FILES, MOVE_FILE, PREVIEW_PAGE, READ_FILE, SEARCH_FILES, WRITE_FILE } from './tools';
 import { PlannedFileChange, PlannedScriptRun, PlannedShellChanges } from './components/PlannedChange';
 import { skillOfPath } from '../../lib/model-path';
@@ -59,8 +61,11 @@ registerToolView({
     return d?.name ?? i.path ?? i.pattern ?? '';
   },
   doneStatus: (p) => (p.name === 'read_file' ? t('tool.readDone') : undefined),
-  // A change to a skill (where a copy or a move puts the file) reaches every conversation that uses it
+  // A change to a skill (where a copy or a move puts the file) reaches every conversation that uses it; a page tried
+  // reaches what the sandbox's network does
   approvalNote: (p) => {
+    const network = settings.value.sandboxNetwork;
+    if (p.name === PREVIEW_PAGE) return network === 'none' ? '' : t(`tool.previewNetwork.${network}`);
     const i = (p.input ?? {}) as { path?: string; to?: string };
     const skill = CHANGES.has(p.name) ? skillOfPath(i.to ?? i.path ?? '') : undefined;
     return skill ? t('plan.skillNote', { skill }) : '';
@@ -77,7 +82,7 @@ registerToolView({
     return i.path ? [i.path, ...(i.args ?? [])].join(' ') : undefined;
   },
   editableField: { key: 'code', label: () => t('script.codeField') },
-  approvalNote: () => t('script.approvalNote'),
+  approvalNote: () => sentences(t(`script.network.${settings.value.sandboxNetwork}`), t('script.approvalNote')),
   Plan: PlannedScriptRun,
   doneStatus: (p) => {
     const code = (p.uiDetails as ScriptDetails | undefined)?.code;

@@ -54,7 +54,7 @@ export function appCsp(env: Env, vaultOrigin?: string, fetchOrigin?: string): st
     "form-action 'none'",
     "frame-ancestors 'none'",
     "object-src 'none'",
-    // Peer connections are outside every fetch directive (as in the sandbox): refused where the directive is enforced
+    // Peer connections are outside every fetch directive: refused where the directive is enforced
     "webrtc 'block'",
     "require-trusted-types-for 'script'",
     'trusted-types dompurify app-sw app-pdf'
@@ -62,29 +62,57 @@ export function appCsp(env: Env, vaultOrigin?: string, fetchOrigin?: string): st
 }
 
 /**
- * CSP for the sandbox (/sandbox/), opened in <iframe sandbox="allow-scripts allow-forms"> with no origin of its own. The
- * HTML and scripts it is given may run (inline, eval, workers from blob:), but nothing may leave: no request of any
- * kind, images and fonts only from data: / blob:, no frames, and a form's submit handlers run but the form goes nowhere.
- * frameAncestors: only for the header version
+ * What code and pages in the sandbox reach, as the user chooses in Settings → Running code: any https or wss address,
+ * only the sites the user allows (LIBRARY_HOSTS at first), or nothing. Each is a sandbox page of its own (sandboxPage),
+ * whose CSP the code in it cannot widen
  */
-export function sandboxCsp(frameAncestors = true): string {
+export type SandboxNetwork = 'web' | 'allowlist' | 'none';
+export const SANDBOX_NETWORKS: readonly SandboxNetwork[] = ['web', 'allowlist', 'none'];
+
+/** The sandbox page of a network, under the app's base path */
+export const sandboxPage = (network: SandboxNetwork) => (network === 'none' ? 'sandbox/' : `sandbox/${network}/`);
+
+/** The sites the sandbox may reach with allowed sites only, until the user changes them: the CDNs of npm and other packages, Google Fonts and PyPI */
+export const LIBRARY_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'unpkg.com', 'esm.sh', 'fonts.googleapis.com', 'fonts.gstatic.com', 'pypi.org', 'files.pythonhosted.org'];
+
+/** A site the user may allow: a host name of two labels or more, with a port or not (no wildcard, scheme or path) */
+export const isSiteHost = (h: string) => /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}(?::\d{1,5})?$/.test(h);
+
+/**
+ * CSP for the sandbox, opened in <iframe sandbox="allow-scripts allow-forms"> with no origin of its own. The HTML
+ * and scripts it is given may run (inline, eval, workers from blob:), and reach in every fetch directive: on the web,
+ * any https address (wss too for connections); with a list of hosts, those sites (https, and wss for connections;
+ * anything that is not a host is left out); with none listed, nothing (images, media and fonts only from data: /
+ * blob:). In every one a form's submit handlers run but the form goes nowhere; peer connections, outside every fetch
+ * directive, are refused but on the web, in browsers that implement the webrtc directive. frameAncestors: only for the
+ * header version
+ */
+export function sandboxCsp(reach: 'web' | readonly string[], frameAncestors = true): string {
+  const hosts = reach === 'web' ? [] : reach.filter(isSiteHost);
+  const sites = reach === 'web' ? ['https:'] : hosts.map((h) => `https://${h}`);
+  const from = (...own: string[]) => [...own, ...sites].join(' ') || "'none'";
   return [
     "default-src 'none'",
-    "script-src 'unsafe-inline' 'unsafe-eval' blob:",
-    "style-src 'unsafe-inline'",
-    'img-src data: blob:',
-    'font-src data:',
-    'media-src data: blob:',
+    `script-src ${from("'unsafe-inline'", "'unsafe-eval'", 'blob:')}`,
+    `style-src ${from("'unsafe-inline'")}`,
+    `img-src ${from('data:', 'blob:')}`,
+    `font-src ${from('data:')}`,
+    `media-src ${from('data:', 'blob:')}`,
     'worker-src blob:',
-    "connect-src 'none'",
-    "frame-src 'none'",
+    `connect-src ${reach === 'web' ? 'https: wss:' : from(...hosts.map((h) => `wss://${h}`))}`,
+    `frame-src ${from()}`,
     "base-uri 'none'",
     "form-action 'none'",
-    // Peer connections are outside every fetch directive; browsers that implement this directive refuse them
-    "webrtc 'block'",
+    ...(reach === 'web' ? [] : ["webrtc 'block'"]),
     ...(frameAncestors ? ["frame-ancestors 'self'"] : [])
   ].join('; ');
 }
+
+/**
+ * The CSP a sandbox page is served with: none's reaches nothing; the allowed sites' page has the web's, which it
+ * narrows to the sites the app sends before anything runs on it (sandbox/sandbox.html)
+ */
+export const sandboxPageCsp = (network: SandboxNetwork, frameAncestors = true) => sandboxCsp(network === 'none' ? [] : 'web', frameAncestors);
 
 /**
  * CSP for a worker started from the app's files (the PDF reader, pdf.js): a worker gets the CSP of its own script's
@@ -163,11 +191,17 @@ export function appHeadersFile(env: Env, base = '/'): string {
     `${base}assets/*`,
     `  Content-Security-Policy: ${workerCsp()}`,
     '',
-    `${base}sandbox/*`,
-    `  Content-Security-Policy: ${sandboxCsp()}`,
     // DNS prefetch hints could carry data in host names (CSP does not cover them)
+    `${base}sandbox/*`,
     '  X-DNS-Prefetch-Control: off',
     '',
+    // Each sandbox page its own CSP, on paths no other's rule matches: a header set by two rules would be sent twice,
+    // and the browser would hold the page to both
+    ...SANDBOX_NETWORKS.flatMap((n) => {
+      const csp = `  Content-Security-Policy: ${sandboxPageCsp(n)}`;
+      const page = `${base}${sandboxPage(n)}`;
+      return n === 'none' ? [page, csp, '', `${page}index.html`, csp, ''] : [`${page}*`, csp, ''];
+    }),
     ...(vaultOrigin ? [] : [`${base}vault/*`, `  Content-Security-Policy: ${vaultCsp(env, ["'self'"])}`, '']),
     ...(fetchOrigin ? [] : [`${base}fetch/*`, `  Content-Security-Policy: ${fetchCsp(env, ["'self'"])}`, ''])
   ].join('\n');

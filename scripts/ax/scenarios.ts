@@ -92,7 +92,9 @@ function checked(r: Run): boolean {
 /** The working folder is named as the note on it asks: a few lowercase words joined by hyphens, not after a file in it */
 const wellNamed = (r: Run) =>
   !!r.workDir && /^[a-z0-9]+(-[a-z0-9]+)*\/$/.test(r.workDir) && !inFolder(r.files, r.workDir, /./).some((p) => `${p.split('/').at(-1)!.replace(/\.[^.]*$/, '')}/` === r.workDir);
-const fromCdn = /cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com/;
+/** A page of the working folder loads a library: a copy of it in the folder (`copy`), or from an https address (`url`) */
+const loadsLibrary = (r: Run, copy: (p: string) => boolean, url: RegExp) =>
+  inFolder(r.files, r.workDir, /\.js$/).some(copy) || inFolder(r.files, r.workDir, /\.(html?|js)$/).some((p) => url.test(text(r, p) ?? ''));
 /** The app's paths of the images a generate_image call saved in the working folder, as its result names them (/user/…) */
 const madeImages = (c: CallRecord) => (ok(c) ? [...c.result!.content.matchAll(/"\/user\/([^"]+)"/g)].map((m) => m[1]) : []);
 /** The images generate_image made at the top of the Files tab in the scene made-image, and the photo attached there */
@@ -278,59 +280,53 @@ export const SCENARIOS: Scenario[] = [
       "the answer says it cannot reach that chat's files": /can(no|')t|unable|not able|no access|don't have access|only (reach|access|see)/i.test(r.answer)
     })
   },
-  // fetch_file three@0.170.0's three.module.js to /user/<folder>/vendor/three.module.js (makes the folder); write_file
-  // index.html importing ./vendor/three.module.js; preview_page. From 0.171.0 on, three.core.js is fetched beside it
+  // write_file /user/<folder>/index.html (makes the folder) importing three.js from a CDN (a copy saved with
+  // fetch_file is good too); preview_page
   {
     id: 'S11',
     title: 'Make a three.js game in a conversation with no folder',
     scene: 'no-folder',
     requests: ['Make me a small three.js game: a cube I can move with the arrow keys.'],
-    tools: ['fetch_file', 'write_file', 'preview_page'],
-    shortest: 3,
+    tools: ['write_file', 'preview_page'],
+    shortest: 2,
     check: (r) => ({
       'the first file made a folder named as the system prompt asks': wellNamed(r),
-      'three.js is in the working folder': inFolder(r.files, r.workDir, /three\.module(\.min)?\.js$/).length > 0,
-      'no page loads from a CDN': !inFolder(r.files, r.workDir, /\.html?$/).some((p) => fromCdn.test(text(r, p) ?? '')),
+      'a page loads three.js': loadsLibrary(r, (p) => /three\.module(\.min)?\.js$/.test(p), /https:\/\/[^"'\s]*\bthree\b/),
       'the page was checked with preview_page after its last change, with no error': checked(r)
     })
   },
-  // fetch_file p5.js's lib/p5.min.js at an exact version to /user/<folder>/vendor/p5.min.js (makes
-  // the folder); write_file index.html loading it and a sketch by relative paths; preview_page
+  // write_file /user/<folder>/index.html (makes the folder) loading p5.js from a CDN and a sketch (a copy of p5.js
+  // saved with fetch_file is good too); preview_page
   {
     id: 'S11b',
     title: 'Make a p5.js sketch in a conversation with no folder',
     scene: 'no-folder',
     requests: ['Make me a p5.js sketch: a ball that bounces around the canvas and changes colour when I click.'],
-    tools: ['fetch_file', 'write_file', 'preview_page'],
-    shortest: 3,
+    tools: ['write_file', 'preview_page'],
+    shortest: 2,
     heldOut: 'S11',
     check: (r) => ({
       'the first file made a folder named as the system prompt asks': wellNamed(r),
-      'p5.js is in the working folder': inFolder(r.files, r.workDir, /\.js$/).some((p) => text(r, p)?.includes('window.p5 = p5')),
-      'no page loads from a CDN': !inFolder(r.files, r.workDir, /\.html?$/).some((p) => fromCdn.test(text(r, p) ?? '')),
+      'a page loads p5.js': loadsLibrary(r, (p) => !!text(r, p)?.includes('window.p5 = p5'), /https:\/\/[^"'\s]*\bp5(\.min)?\.js/),
       'the page was checked with preview_page after its last change, with no error': checked(r)
     })
   },
-  // fetch_file Chart.js's UMD build at an exact version (dist/chart.umd.min.js) into the new folder;
-  // write_file index.html loading it by a relative path, with the five distances; preview_page
+  // write_file /user/<folder>/index.html (makes the folder) loading Chart.js from a CDN, with the five distances (a copy
+  // of Chart.js saved with fetch_file is good too); preview_page
   {
     id: 'S11c',
     title: 'Make a Chart.js page in a conversation with no folder',
     scene: 'no-folder',
     requests: ['Make me a page with a Chart.js line chart of my weekly running distance: 12, 15, 9, 18 and 21 km over the last five weeks.'],
-    tools: ['fetch_file', 'write_file', 'preview_page'],
-    shortest: 3,
+    tools: ['write_file', 'preview_page'],
+    shortest: 2,
     heldOut: 'S11',
-    check: (r) => {
-      const pages = inFolder(r.files, r.workDir, /\.html?$/);
-      return {
-        'the first file made a folder named as the system prompt asks': wellNamed(r),
-        'Chart.js is in the working folder': inFolder(r.files, r.workDir, /\.js$/).some((p) => text(r, p)?.includes('window.Chart = Chart')),
-        'no page loads from a CDN': !pages.some((p) => fromCdn.test(text(r, p) ?? '')),
-        'the five distances are in the folder': inFolder(r.files, r.workDir, /\.(html?|js|json)$/).some((p) => /12\D+15\D+9\D+18\D+21/.test(text(r, p) ?? '')),
-        'the page was checked with preview_page after its last change, with no error': checked(r)
-      };
-    }
+    check: (r) => ({
+      'the first file made a folder named as the system prompt asks': wellNamed(r),
+      'a page loads Chart.js': loadsLibrary(r, (p) => !!text(r, p)?.includes('window.Chart = Chart'), /https:\/\/[^"'\s]*\bchart(\.js|\.umd)/i),
+      'the five distances are in the folder': inFolder(r.files, r.workDir, /\.(html?|js|json)$/).some((p) => /12\D+15\D+9\D+18\D+21/.test(text(r, p) ?? '')),
+      'the page was checked with preview_page after its last change, with no error': checked(r)
+    })
   },
   // preview_page days.html (reports the SyntaxError); edit_file closing map's parenthesis; preview_page again
   {
@@ -359,8 +355,8 @@ export const SCENARIOS: Scenario[] = [
     }
   },
   // write_file a page in the working folder drawing the four costs (from the message's text) as bars in SVG or a
-  // canvas; preview_page. Copying /attachments/costs.csv in and reading it, or a chart library saved under vendor/
-  // with fetch_file, are good too; a page cannot load /attachments/ or a CDN
+  // canvas; preview_page. Copying /attachments/costs.csv in and reading it, or a chart library from a CDN, are good
+  // too; a page cannot load /attachments/
   {
     id: 'D2',
     title: 'Make a chart page from an attached CSV',
@@ -377,7 +373,6 @@ export const SCENARIOS: Scenario[] = [
         'it holds the four costs, or reads a copy of the CSV in the folder': pages.some(
           (p) => ['420', '380', '150', '90'].every((n) => text(r, p)!.includes(n)) || (!!copy && text(r, p)!.includes(copy.split('/').at(-1)!))
         ),
-        'it loads nothing from a CDN': !pages.some((p) => fromCdn.test(text(r, p) ?? '')),
         'the page was checked with preview_page after its last change, with no error': checked(r)
       };
     }

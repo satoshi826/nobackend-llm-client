@@ -29,6 +29,8 @@ export interface Flow {
   expected?: string[];
   /** Sites the flow serves itself (with routes) that the fetch page, and only it, may request */
   reach?: string[];
+  /** Sites the flow serves (with routes) that the sandbox's pages, and only they, may request */
+  sandboxReach?: string[];
   /** Calls deploy(): runs on a server and a copy of the build of its own, which no other flow loads */
   deploys?: boolean;
   run(c: FlowContext): Promise<void>;

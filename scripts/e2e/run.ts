@@ -153,6 +153,9 @@ const still = (page: Page) =>
       })
   );
 
+/** The sites a flow serves, by who may request them: the page (its address, or the start of the addresses of its pages) */
+type Reach = Record<'fetch' | 'sandbox', { origins: string[]; page: string }>;
+
 /** Console errors that are expected */
 const EXPECTED = [
   // Every page's CSP refuses peer connections in browsers that know the directive; Chrome does not, and says so
@@ -165,15 +168,16 @@ const EXPECTED = [
  * Collects what must not happen in any page or frame of the context: console errors, which include every CSP and
  * Trusted Types violation (the sandbox's too), uncaught errors and rejections (but those the flow expects), and requests (fetches, navigations,
  * windows, workers' and the Service Worker's requests, web sockets) to an origin not in allowed, or, for the sites a
- * flow serves (reach), from anything but the fetch page (fetchPage). The violation listener adds a plain line naming
+ * flow serves (reach), from anything but the fetch page (reach.fetch) or the sandbox's pages (reach.sandbox). The violation listener adds a plain line naming
  * the directive and the page; the browser runs it before each document's own scripts, out of the CSP's reach (not in
  * the sandbox, which has no origin)
  */
-async function watch(context: BrowserContext, problems: Set<string>, allowed: Set<string>, expected: string[], reach: { origins: string[]; fetchPage: string }) {
+async function watch(context: BrowserContext, problems: Set<string>, allowed: Set<string>, expected: string[], reach: Reach) {
   const leaves = (url: string, from: string) => {
     const u = new URL(url);
     const origin = u.origin.replace(/^ws/, 'http');
-    if (/^(https?|wss?):$/.test(u.protocol) && !allowed.has(origin) && !(reach.origins.includes(origin) && from === reach.fetchPage)) problems.add(`request to ${u.origin}${u.pathname} from ${from}`);
+    const served = (reach.fetch.origins.includes(origin) && from === reach.fetch.page) || (reach.sandbox.origins.includes(origin) && from.startsWith(reach.sandbox.page));
+    if (/^(https?|wss?):$/.test(u.protocol) && !allowed.has(origin) && !served) problems.add(`request to ${u.origin}${u.pathname} from ${from}`);
   };
   const by = (r: Request) => {
     if (r.serviceWorker()) return 'the Service Worker';
@@ -202,7 +206,7 @@ async function watch(context: BrowserContext, problems: Set<string>, allowed: Se
 const CONTEXT = { locale: 'en-US', viewport: { width: 1280, height: 860 }, acceptDownloads: true };
 
 /** A fresh, watched browser context, from fresh() */
-async function newContext(fresh: () => Promise<BrowserContext>, problems: Set<string>, allowed: Set<string>, expected: string[], reach: { origins: string[]; fetchPage: string }) {
+async function newContext(fresh: () => Promise<BrowserContext>, problems: Set<string>, allowed: Set<string>, expected: string[], reach: Reach) {
   const context = await fresh();
   // A browser launched with its context opens a page: the flows open their own
   for (const p of context.pages()) await p.close();
@@ -257,8 +261,9 @@ async function main() {
       const contexts: BrowserContext[] = [];
       const open = async () => {
         // In WebKit, Playwright routes no request of a page a Service Worker controls: none for a flow that serves sites
-        const options = o.browser === webkit && flow.reach ? { serviceWorkers: 'block' as const } : {};
-        contexts.push(await newContext(() => fresh(options), problems, allowed, flow.expected ?? [], { origins: flow.reach ?? [], fetchPage: `${url}fetch/` }));
+        const options = o.browser === webkit && (flow.reach || flow.sandboxReach) ? { serviceWorkers: 'block' as const } : {};
+        const reach = { fetch: { origins: flow.reach ?? [], page: `${url}fetch/` }, sandbox: { origins: flow.sandboxReach ?? [], page: `${url}sandbox/` } };
+        contexts.push(await newContext(() => fresh(options), problems, allowed, flow.expected ?? [], reach));
         return contexts.at(-1)!;
       };
       const page = await (await open()).newPage();

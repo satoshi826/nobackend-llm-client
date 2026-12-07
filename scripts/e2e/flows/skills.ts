@@ -158,7 +158,7 @@ export const skillScripts: Flow = {
     // The mock loads the skill named, then runs its script: asked by default, and it may be allowed always
     await send(page, 'greeter のスクリプトを実行して');
     const approval = page.getByRole('group', { name: 'Confirm tool run' });
-    await approval.filter({ hasText: 'Runs in an isolated space, offline.' }).getByRole('button', { name: /\/skills\/greeter\/scripts\/hello\.js/ }).waitFor();
+    await approval.filter({ hasText: 'Runs in an isolated space that can reach the internet.' }).getByRole('button', { name: /\/skills\/greeter\/scripts\/hello\.js/ }).waitFor();
     await approval.getByRole('button', { name: 'Always allow' }).waitFor();
     await a11y('skill script approval');
     await shot('skill script approval');
@@ -184,7 +184,7 @@ export const skillScripts: Flow = {
     // A script that never ends, allowed always: stopped by the time limit, with what it printed until then; what it
     // wrote is not offered
     await send(page, 'greeter の止まらないスクリプトを実行して');
-    await approval.filter({ hasText: 'Runs in an isolated space, offline.' }).getByRole('button', { name: /\/skills\/greeter\/scripts\/loop\.js/ }).waitFor();
+    await approval.filter({ hasText: 'Runs in an isolated space that can reach the internet.' }).getByRole('button', { name: /\/skills\/greeter\/scripts\/loop\.js/ }).waitFor();
     await approval.getByRole('button', { name: 'Always allow' }).click();
     const looped = page.locator('[data-message-id]').last();
     await looped.getByText('Stopped after 10 seconds. The output is what it printed until then').waitFor({ timeout: 20_000 });
@@ -228,7 +228,7 @@ export const skillWrite: Flow = {
     await approval.getByText("console.log('Filled the form for ' + process.argv[2]);").first().waitFor();
     if (await approval.getByRole('button', { name: 'Always allow' }).count()) throw new Error('A write to a skill offers Always allow');
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
-    await approval.filter({ hasText: 'Runs in an isolated space, offline.' }).getByRole('button', { name: /\/skills\/form-filler\/scripts\/fill\.js/ }).waitFor();
+    await approval.filter({ hasText: 'Runs in an isolated space that can reach the internet.' }).getByRole('button', { name: /\/skills\/form-filler\/scripts\/fill\.js/ }).waitFor();
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
     await page.locator('[data-message-id]').last().getByText('Filled the form for Ada').first().waitFor();
     await settled(page);

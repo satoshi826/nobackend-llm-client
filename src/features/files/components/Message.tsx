@@ -10,6 +10,7 @@ import { getFile } from '../state';
 import { filesVersion } from '../../../state/stored';
 import { PREVIEW_PAGE, type FileToolDetails } from '../tools';
 import { INSPECT_VIEWS } from '../../../lib/sandbox/client';
+import { SitesQuestion } from './Sites';
 import { formatBytes } from '../../../lib/i18n';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
@@ -30,7 +31,17 @@ function useFile(id: string): FileEntry | null | undefined {
   return file;
 }
 
-export function FileToolDetail({ p }: { p: ToolPart }) {
+/** Under a file tool's card: the file it made or tried, and for a tried page, the sites it asked for that are not allowed */
+export function FileToolDetail({ p, live }: { p: ToolPart; live: boolean }) {
+  return (
+    <>
+      <FileCard p={p} />
+      {p.name === PREVIEW_PAGE && <SitesQuestion p={p} live={live} />}
+    </>
+  );
+}
+
+function FileCard({ p }: { p: ToolPart }) {
   const d = p.uiDetails as FileToolDetails | undefined;
   const id = d?.fileId;
   const file = useFile(id ?? '');

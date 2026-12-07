@@ -9,7 +9,7 @@ import { AGENTS_MD, workRelation } from '../../../lib/model-path';
 import { getPreset } from '../../../lib/providers/registry';
 import { completeText } from '../../../lib/chat/extract';
 import { PAGE_WEB } from '../../../lib/fetcher/config';
-import type { SandboxApi } from '../../../lib/sandbox/client';
+import type { PageApi } from '../../../lib/sandbox/client';
 import { vaultTransport as transport } from '../../../lib/vault/client';
 import { authFor } from '../../../state/keys';
 import { accountInUse, defaultModel, providerById } from '../../../state/models';
@@ -32,7 +32,7 @@ function sitePath(site: string, raw: string): string {
 }
 
 /** write: a text file of the site written as its pages do (false: the path is taken by a file that is not text, or a folder) */
-export function pageApi(page: FileEntry, site: string, write: (path: string, text: string) => Promise<boolean>): SandboxApi {
+export function pageApi(page: FileEntry, site: string, write: (path: string, text: string) => Promise<boolean>): PageApi {
   const chats: number[] = [];
   return {
     ...(PAGE_WEB

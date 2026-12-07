@@ -1,5 +1,5 @@
 import { runInThisContext } from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 // The file as the build puts it into the sandbox page's script: a plain script that declares nodeScript
 import source from './node.js?raw';
 
@@ -15,6 +15,7 @@ interface Host {
   compile(code: string): string;
   module(code: string): string;
   load(url: string): Promise<unknown>;
+  blocked?(url: string): void;
 }
 const nodeScript = new Function(`${source}\nreturn nodeScript;`)() as (job: unknown, host: Host, onPrint?: (kind: string, text: string) => void) => Promise<Result>;
 
@@ -247,52 +248,47 @@ console.log([p.join('a/', '../b', './c.txt'), p.resolve('x', '../y'), p.dirname(
   });
 });
 
-describe('fetch', () => {
-  type Got = { url: string; mime: string; data: ArrayBuffer };
-  /** A run of code whose fetch the app answers with answer (by address); the calls it made are kept in calls */
-  const withFetch = (code: string, answer: (url: string) => Promise<Got>, api: string[] = ['fetch']) => {
-    const calls: unknown[] = [];
-    const call = (name: string, args: { url: string }) => (calls.push([name, args]), answer(args.url));
-    const result = nodeScript({ code, args: [], cwd: '/work', files: {}, readOnly: [], libraries: {}, libraryNames: [], api }, { ...host, call } as Host);
-    return { result, calls };
-  };
-  const body = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
+describe('the network', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const ALLOWLIST = { network: 'allowlist', hosts: ['cdn.jsdelivr.net', 'esm.sh'] };
+  // Each run its own code: Node keeps a module imported from the same data: URL
+  let runs = 0;
+  const withNetwork = (code: string, network: unknown, blocked?: (url: string) => void) =>
+    nodeScript({ code: `${code}\n// ${++runs}`, args: [], cwd: '/work', files: {}, readOnly: [], libraries: {}, libraryNames: [], network }, { ...host, blocked });
 
-  it('goes to the app as a GET of the address, and the run waits for the answer, its body read from the bytes that came', async () => {
-    let answer: (v: Got) => void = () => {};
-    const { result, calls } = withFetch(
-      "fetch('https://api.example/items?n=2', { headers: { accept: 'application/json' } }).then(async (r) => console.log(r.ok, r.status, r.url, r.headers.get('content-type'), (await r.json()).items.length));",
-      () => new Promise((resolve) => (answer = resolve))
-    );
-    // Nothing else keeps it going: it ends only once the answer came
+  it("fetches with the worker's own fetch where the sandbox reaches, and the run waits for the request and its body", async () => {
+    let answer: (r: Response) => void = () => {};
+    const fetch = vi.fn((_url: string) => new Promise<Response>((resolve) => (answer = resolve)));
+    vi.stubGlobal('fetch', fetch);
+    const result = withNetwork("fetch('https://cdn.jsdelivr.net/npm/x/data.json').then((r) => r.json()).then((d) => console.log(d.items.length));", ALLOWLIST);
+    // Nothing else keeps it going: it ends only once the answer came and its body was read
     await new Promise((r) => setTimeout(r, 30));
-    answer({ url: 'https://api.example/items?n=2', mime: 'application/json', data: body('{"items":[1,2]}') });
-    expect(await result).toMatchObject({ code: 0, stdout: 'true 200 https://api.example/items?n=2 application/json 2\n' });
-    expect(calls).toEqual([['fetch', { url: 'https://api.example/items?n=2' }]]);
+    answer(new Response('{"items":[1,2]}'));
+    expect(await result).toMatchObject({ code: 0, stdout: '2\n' });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['https://cdn.jsdelivr.net/npm/x/data.json']);
   });
 
-  it('is there in an ES module too, and a refusal rejects with why', async () => {
-    const { result } = withFetch(
-      "try { await fetch(new URL('https://a.example/x')); } catch (e) { console.log(e.name, e.message); }\nconst t = await (await fetch('https://a.example/ok')).text();\nconsole.log(t);",
-      async (url) => (url.endsWith('/x') ? Promise.reject(new Error('Declined by the user.')) : { url, mime: 'text/plain', data: body('fine') })
+  it("refuses at once what the sandbox's CSP would, saying why: with no network anything, with an allowlist other sites (telling the host), on the web all but https", async () => {
+    const fetch = vi.fn(async () => new Response(''));
+    vi.stubGlobal('fetch', fetch);
+    const tryAll = "for (const u of ['https://api.example/x', 'http://cdn.jsdelivr.net/y']) await fetch(u).then(() => console.log('fetched', u), (e) => console.log(e.name, e.message));";
+    expect((await withNetwork(tryAll, { network: 'none', hosts: [] })).stdout).toBe(
+      "TypeError fetch failed: https://api.example/x: the sandbox's network is off in Settings → Running code\nTypeError fetch failed: http://cdn.jsdelivr.net/y: the sandbox's network is off in Settings → Running code\n"
     );
-    expect(await result).toMatchObject({ code: 0, stdout: 'TypeError fetch failed: Declined by the user.\nfine\n' });
+    const blocked = vi.fn();
+    expect((await withNetwork(tryAll, ALLOWLIST, blocked)).stdout).toBe(
+      'TypeError fetch failed: https://api.example/x: api.example is not among the sites the sandbox may reach (Settings → Running code); the user is asked whether to allow it\nTypeError fetch failed: http://cdn.jsdelivr.net/y: the sandbox reaches only https addresses\n'
+    );
+    expect(blocked.mock.calls).toEqual([['https://api.example/x']]);
+    expect((await withNetwork(tryAll, { network: 'web', hosts: [] })).stdout).toBe('fetched https://api.example/x\nTypeError fetch failed: http://cdn.jsdelivr.net/y: the sandbox reaches only https addresses\n');
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('makes only GETs of https addresses, refusing the rest before asking the app', async () => {
-    const { result, calls } = withFetch(
-      "(async () => { for (const [u, o] of [['http://a.example/'], ['https://a.example/', { method: 'POST', body: 'x' }], ['https://a.example/', { body: 'x' }]]) await fetch(u, o).catch((e) => console.log(e.message)); })();",
-      async (url) => ({ url, mime: 'text/plain', data: body('') })
-    );
-    expect((await result).stdout).toBe(
-      'fetch here takes https addresses only: http://a.example/\nfetch here makes GET requests only, with no body (asked: POST with a body)\nfetch here makes GET requests only, with no body (asked: GET with a body)\n'
-    );
-    expect(calls).toEqual([]);
-  });
-
-  it("is the worker's own fetch when the app does not answer it", async () => {
-    const { result, calls } = withFetch('console.log(fetch === globalThis.fetch)', async (url) => ({ url, mime: 'text/plain', data: body('') }), []);
-    expect((await result).stdout).toBe('true\n');
-    expect(calls).toEqual([]);
+  it("fails an ES module's import of an https address the sandbox does not reach, saying why", async () => {
+    const blocked = vi.fn();
+    const r = await withNetwork("import { x } from 'https://api.example/mod.js';\nconsole.log(x);", ALLOWLIST, blocked);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain('Cannot import https://api.example/mod.js: api.example is not among the sites the sandbox may reach (Settings → Running code); the user is asked whether to allow it');
+    expect(blocked.mock.calls).toEqual([['https://api.example/mod.js']]);
   });
 });

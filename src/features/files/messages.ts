@@ -16,7 +16,7 @@ export const t = defineMessages(
     'settings.folderNote': '「ファイル」タブのファイルは、このフォルダにそのまま置かれます。ほかのアプリで作ったり変えたりしたファイルは、外から来たファイルとして扱います。',
     cancel: 'キャンセル',
     save: '保存',
-    useInChat: '会話で使う',
+    useInChat: '添付',
     useInChatTitle: '入力欄に添付して、会話に戻る',
 
     // tools (labels on tool cards; errors go to the model and are shown to the user)
@@ -287,7 +287,7 @@ export const t = defineMessages(
       'settings.folderNote': 'The files of the Files tab are kept in this folder as they are. Files you make or change in other apps count as files from outside.',
       cancel: 'Cancel',
       save: 'Save',
-      useInChat: 'Use in chat',
+      useInChat: 'Attach',
       useInChatTitle: 'Attach to the input box and go back to the conversation',
 
       'tool.create': 'Create file',
@@ -548,7 +548,7 @@ export const t = defineMessages(
       'settings.folderNote': '“文件”标签页中的文件原样保存在此文件夹中。在其他应用中创建或更改的文件视为来自外部的文件。',
       cancel: '取消',
       save: '保存',
-      useInChat: '在对话中使用',
+      useInChat: '附件',
       useInChatTitle: '添加到输入框并返回对话',
 
       'tool.create': '创建文件',

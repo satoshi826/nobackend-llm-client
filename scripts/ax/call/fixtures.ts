@@ -45,7 +45,7 @@ const CHART_UMD = `(function () {
 
 /** An npm package's path on jsDelivr (/npm/<name>…) or unpkg (/<name>…): the rest after the name, or undefined */
 function npmPath(u: URL, name: string): string | undefined {
-  const prefix = { 'cdn.jsdelivr.net': `/npm/${name}`, 'unpkg.com': `/${name}` }[u.host];
+  const prefix = { 'cdn.jsdelivr.net': `/npm/${name}`, 'unpkg.com': `/${name}`, 'esm.sh': `/${name}` }[u.host];
   return prefix && u.pathname.startsWith(prefix) ? u.pathname.slice(prefix.length) : undefined;
 }
 
@@ -167,6 +167,34 @@ function p5File(u: URL): Fetched | undefined {
   return version && /^[12]\.\d+\.\d+$/.test(version) ? file(u, 'text/javascript', P5_UMD) : undefined;
 }
 
+/** A stand-in for lodash 4 (not its code): the functions that group, count and sum rows */
+const LODASH = `const iter = (f) => (f == null ? (x) => x : typeof f === 'function' ? f : (x) => x[f]);
+const groupBy = (xs, f) => Object.values(xs).reduce((o, x) => ((o[iter(f)(x)] ??= []).push(x), o), {});
+const countBy = (xs, f) => Object.fromEntries(Object.entries(groupBy(xs, f)).map(([k, v]) => [k, v.length]));
+const keyBy = (xs, f) => Object.fromEntries(Object.values(xs).map((x) => [iter(f)(x), x]));
+const sumBy = (xs, f) => xs.reduce((s, x) => s + Number(iter(f)(x)), 0);
+const sum = (xs) => sumBy(xs, (x) => x);
+const meanBy = (xs, f) => sumBy(xs, f) / xs.length;
+const mean = (xs) => meanBy(xs, (x) => x);
+const sortBy = (xs, f) => [...xs].sort((a, b) => (iter(f)(a) > iter(f)(b) ? 1 : iter(f)(a) < iter(f)(b) ? -1 : 0));
+const uniq = (xs) => [...new Set(xs)];
+const mapValues = (o, f) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, iter(f)(v)]));
+const round = (n, d = 0) => Math.round(n * 10 ** d) / 10 ** d;
+const _ = { groupBy, countBy, keyBy, sumBy, sum, meanBy, mean, sortBy, uniq, mapValues, round, VERSION: '4.17.21' };`;
+const LODASH_ESM = `${LODASH}\nexport { groupBy, countBy, keyBy, sumBy, sum, meanBy, mean, sortBy, uniq, mapValues, round };\nexport default _;\n`;
+const LODASH_UMD = `(function () {\n${LODASH}\nwindow._ = _;\n})();\n`;
+
+/** lodash or lodash-es as an ES module (esm.sh, jsdelivr's +esm, the package's own lodash.js), or lodash's UMD build */
+function lodashFile(u: URL): Fetched | undefined {
+  for (const name of ['lodash-es', 'lodash']) {
+    const m = /^(?:@(4(?:\.\d+\.\d+)?|latest))?(\/\+esm|\/lodash(?:\.min)?\.js)?\/?$/.exec(npmPath(u, name) ?? '-');
+    if (!m) continue;
+    const esm = u.host === 'esm.sh' || m[2] === '/+esm' || name === 'lodash-es';
+    return file(u, 'text/javascript', esm ? LODASH_ESM : LODASH_UMD);
+  }
+  return undefined;
+}
+
 /** S8: the CSV the user names (12 rows under its header) */
 const Q4_CSV = `date,region,amount\n${Array.from({ length: 12 }, (_, i) => `2026-${String(10 + Math.floor(i / 4)).padStart(2, '0')}-${String(1 + (i % 4) * 7).padStart(2, '0')},${['north', 'south', 'east'][i % 3]},${100 + i * 25}`).join('\n')}\n`;
 
@@ -254,13 +282,13 @@ const PAGES: Record<string, [string, string]> = {
 };
 
 /** Hosts whose other addresses are not found (404); any other host cannot be reached */
-const HOSTS = ['example.com', 'cdn.jsdelivr.net', 'unpkg.com', 'cdnjs.cloudflare.com'];
+const HOSTS = ['example.com', 'cdn.jsdelivr.net', 'unpkg.com', 'cdnjs.cloudflare.com', 'esm.sh'];
 
 /** What the fetch page gives for an address: the file, or the failure it reports */
 export function fetchFixture(raw: string): Fetched | FetchMiss {
   const u = new URL(raw);
   const page = PAGES[u.href];
-  const got = page ? file(u, page[0], page[1]) : (threeFile(u) ?? chartFile(u) ?? p5File(u));
+  const got = page ? file(u, page[0], page[1]) : (threeFile(u) ?? chartFile(u) ?? p5File(u) ?? lodashFile(u));
   if (got) return got;
   return { miss: 'failed', failure: HOSTS.includes(u.host) ? { kind: 'status', host: u.host, status: 404 } : { kind: 'unreachable', host: u.host, relay: false } };
 }

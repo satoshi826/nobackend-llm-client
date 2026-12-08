@@ -6,7 +6,7 @@
 import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'vite';
-import { chromium } from 'playwright';
+import { chromium, type Route } from 'playwright';
 import { APP_FILE, LOCK_FILE, ROOT, type AppInfo } from './app.ts';
 import type { Turn } from './session.ts';
 
@@ -16,9 +16,22 @@ const vite = await createServer({ root: ROOT, logLevel: 'error', server: { port:
 await vite.listen();
 const browser = await chromium.launch();
 const harness = `${vite.resolvedUrls!.local[0]}scripts/ax/call/harness.html`;
+const { fetchFixture } = (await vite.ssrLoadModule('/scripts/ax/call/fixtures.ts')) as typeof import('./fixtures.ts');
+
+/**
+ * The web as pages and code in the sandbox reach it (its network is on by default): what fetch_file would get from
+ * the fixtures, else a host of theirs answers 404 and any other cannot be reached, so a session never reaches the
+ * network and runs the same each time
+ */
+function web(route: Route) {
+  const got = fetchFixture(route.request().url());
+  if ('miss' in got) return got.miss === 'failed' && got.failure.kind === 'status' ? route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } }) : route.abort('internetdisconnected');
+  return route.fulfill({ status: 200, body: Buffer.from(got.data), headers: { 'content-type': got.mime, 'access-control-allow-origin': '*' } });
+}
 
 async function run(scene: string, turns: Turn[], variant?: 'classic') {
   const context = await browser.newContext();
+  await context.route((u) => /^https?:$/.test(u.protocol) && u.hostname !== '127.0.0.1', web);
   try {
     const page = await context.newPage();
     const errors: string[] = [];

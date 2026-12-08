@@ -30,8 +30,11 @@ export function requirePath(r: Record<string, unknown>): string {
 /** Words in a list: "a", "a or b", "a, b or c" */
 export const inWords = (xs: string[], last: 'and' | 'or') => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} ${last} ${xs.at(-1)}` : (xs[0] ?? ''));
 
-/** The sites the sandbox reaches on Ask, as a tool's description tells them */
-export const allowedSites = (hosts: readonly string[]) => `only the sites the user allows (${hosts.length ? `now ${inWords([...hosts], 'and')}` : 'none yet'})`;
+/**
+ * The sites the sandbox reaches on Ask, as a tool's description tells them: not the list itself, so allowing a site
+ * leaves what was sent before as it was (a prompt cache keeps serving it); a blocked site is told in the result
+ */
+export const ALLOWED_SITES = 'only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first)';
 
 /** What a run or a page gets of a site that refuses the sandbox, in a build with a relay (lib/sandbox/client.ts, refetchThrough) */
 export const REFETCH_NOTE = " A GET to an https site that refuses browsers (CORS) is fetched again through the app's fetch page, which asks the user.";

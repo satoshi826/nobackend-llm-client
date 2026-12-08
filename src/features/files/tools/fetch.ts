@@ -18,7 +18,7 @@ function saveAt(c: ToolContext, path: string) {
 export const fetchTool = (c: ToolContext, reach: SandboxReach): Tool<{ url: string; path?: string }> => ({
   name: FETCH_FILE,
   label: t('tool.fetch'),
-  description: `Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). Fetch only these addresses, copied exactly unless said: one the user gave; one from search results; a link on a page you fetched for this task; ${reach === 'none' ? "a search or listing page of a site the user named, built only from the words of the user's request; and the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (name@1.2.3, not @latest)." : "and a search or listing page of a site the user named, built only from the words of the user's request."}`,
+  description: `Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper).${reach === 'none' ? ' With no network in the sandbox, it also saves the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (name@1.2.3, not @latest).' : ''}`,
   parameters: {
     type: 'object',
     properties: {

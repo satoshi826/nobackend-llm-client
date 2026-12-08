@@ -672,8 +672,9 @@ describe('file tools', () => {
     const described = (reach: SandboxReach, name: string) => makeFileTools(memDeps().deps, { skillLoaded: false, sees: false, reach }).find((t) => t.name === name)!.description;
     expect(described('none', 'write_file')).toContain('opens as a page in a sandbox with no network: it loads the files of its site by relative path (CSS, JavaScript modules, images), not CDN scripts, web fonts or other addresses.');
     expect(described('web', 'write_file')).toContain('opens as a page in a sandbox: it loads the files of its site by relative path (CSS, JavaScript modules, images), and any https address (CDN scripts, web fonts, APIs).');
-    expect(described(['esm.sh', 'unpkg.com'], 'write_file')).toContain('and from the web only the sites the user allows (now esm.sh and unpkg.com); a request to another site is blocked, and the user is asked whether to allow it.');
-    expect(described([], 'write_file')).toContain('only the sites the user allows (none yet)');
+    expect(described(['esm.sh', 'unpkg.com'], 'write_file')).toContain('and from the web only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first); a request to another site is blocked, and the user is asked whether to allow it.');
+    // Not the list itself: allowing a site leaves the description as it was
+    expect(described([], 'write_file')).toBe(described(['esm.sh', 'other.example'], 'write_file'));
     expect(described('none', 'fetch_file')).toContain('the file of a library a page you write needs');
     for (const n of ['web', ['esm.sh']] as const) expect(described(n, 'fetch_file')).not.toContain('library');
   });

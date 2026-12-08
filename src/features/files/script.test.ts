@@ -289,7 +289,8 @@ describe('run_javascript', () => {
     expect(described('none')).not.toContain('fetch');
     expect(described('web')).toContain("in an isolated sandbox: code inline");
     expect(described('web')).toContain("Its fetch reaches any https address, and an ES module can import a package from a CDN (import x from 'https://esm.sh/<package>').");
-    expect(described(['cdn.jsdelivr.net', 'esm.sh'])).toContain('Its fetch and imports reach only the sites the user allows (now cdn.jsdelivr.net and esm.sh), and an ES module can import a package from a CDN among them by its https address; a request to another site fails, and the user is asked whether to allow it.');
+    expect(described(['cdn.jsdelivr.net', 'other.example'])).toBe(described(['esm.sh']));
+    expect(described(['cdn.jsdelivr.net', 'esm.sh'])).toContain('Its fetch and imports reach only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first), and an ES module can import a package from a CDN among them by its https address; a request to another site fails, and the user is asked whether to allow it.');
   });
 
   it('tells that a GET a site refuses is fetched again through the app only in a build with a relay, and with a network', () => {

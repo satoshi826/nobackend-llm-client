@@ -4,7 +4,7 @@ import { skillMdFor } from '../../../lib/skills/skill';
 import type { Tool } from '../../../lib/tools/types';
 import type { SandboxReach } from '../../../lib/sandbox/client';
 import { t } from '../messages';
-import { allowedSites, details, isAbsolute, isSkillMd, obj, REFETCH_NOTE, requirePath, str, type ToolContext } from './context';
+import { ALLOWED_SITES, details, isAbsolute, isSkillMd, obj, REFETCH_NOTE, requirePath, str, type ToolContext } from './context';
 import { FILE_TOOLS_DEFAULT, WRITE_FILE } from './names';
 import { notText } from './variant';
 
@@ -18,7 +18,7 @@ const PAGE_API_NOTE = " A page the user opens can use the model and its site's f
 const pageReach = (reach: SandboxReach, refetch: boolean) =>
   reach === 'none'
     ? ' with no network: it loads the files of its site by relative path (CSS, JavaScript modules, images), not CDN scripts, web fonts or other addresses.'
-    : `: it loads the files of its site by relative path (CSS, JavaScript modules, images), and ${reach === 'web' ? 'any https address (CDN scripts, web fonts, APIs).' : `from the web ${allowedSites(reach)}; a request to another site is blocked, and the user is asked whether to allow it.`}${refetch ? REFETCH_NOTE : ''}`;
+    : `: it loads the files of its site by relative path (CSS, JavaScript modules, images), and ${reach === 'web' ? 'any https address (CDN scripts, web fonts, APIs).' : `from the web ${ALLOWED_SITES}; a request to another site is blocked, and the user is asked whether to allow it.`}${refetch ? REFETCH_NOTE : ''}`;
 
 /** write_file in a skill's folder: SKILL.md saves the skill (made when new), any other path a text file of it */
 async function writeSkill(c: ToolContext, w: Extract<ModelPath, { store: 'skill' }>, content: string) {

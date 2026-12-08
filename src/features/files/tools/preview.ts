@@ -78,21 +78,21 @@ export function previewTool(
     parameters: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'The page\'s path in the working folder, e.g. "index.html".' },
-        wait_ms: { type: 'number', description: 'Optional. How long to let the page run before reading it, in ms; default 1500, at most 10000.' },
-        script: { type: 'string', description: `Optional. JavaScript run on the page after the wait (to click a button, fill a field), as the body of an async function, for at most ${SCRIPT_MS / 1000} s; you get what it returns. E.g. "document.querySelector('#add').click(); return document.querySelectorAll('li').length;"` },
-        include_text: { type: 'boolean', description: "Optional. false to leave out the page's text (errors and the script's result still come)." },
-        fresh_storage: { type: 'boolean', description: 'Optional. true to start with an empty localStorage, as on a first visit.' },
+        path: { type: 'string', description: 'The page\'s path, e.g. "index.html".' },
+        wait_ms: { type: 'number', description: 'Optional. Ms to let the page run before reading it; default 1500, at most 10000.' },
+        script: { type: 'string', description: `Optional. JavaScript run on the page after the wait, as the body of an async function (at most ${SCRIPT_MS / 1000} s); you get what it returns. E.g. "document.querySelector('#add').click(); return document.querySelectorAll('li').length;"` },
+        include_text: { type: 'boolean', description: "Optional. false to leave out the page's text (errors still come)." },
+        fresh_storage: { type: 'boolean', description: 'Optional. true to start with an empty localStorage.' },
         layout: {
           type: 'boolean',
-          description: 'Optional. true to also get the position and size of key elements (headings, buttons, form fields, images, canvases, elements with an id), and which are hidden or outside the view.'
+          description: 'Optional. true to also get the position and size of key elements (headings, buttons, fields, images, canvases, elements with an id) and which are hidden or off view.'
         },
         ...(sees
           ? {
               screenshot: {
                 type: 'boolean',
                 description:
-                  'Optional. true to also see a picture of the view after the wait and the script, to check how the page looks (layout, colours, what a canvas drew). It costs many tokens: ask for it when the look matters.'
+                  'Optional. true to also see a picture of the view, to check how it looks (layout, colours, a canvas). It costs many tokens: use it when the look matters.'
               }
             }
           : {}),

@@ -12,7 +12,7 @@ import { stoppedText, type SandboxReach, type ScriptJob, type ScriptResult, type
 import type { Tool } from '../../lib/tools/types';
 import { formatBytes, formatNumber, TranslatedError } from '../../lib/i18n';
 import { outsideNames, type FolderEntry, type OutsideFiles, type SitesAsked, type SkillFolders } from './tools';
-import { allowedSites, blockedText, REFETCH_NOTE } from './tools/context';
+import { ALLOWED_SITES, blockedText, REFETCH_NOTE } from './tools/context';
 import { t } from './messages';
 import { noScript } from './tools/variant';
 import { scaled } from '../../lib/tools/caps';
@@ -138,7 +138,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
       ? ''
       : deps.reach === 'web'
         ? " Its fetch reaches any https address, and an ES module can import a package from a CDN (import x from 'https://esm.sh/<package>')."
-        : ` Its fetch and imports reach ${allowedSites(deps.reach)}, and an ES module can import a package from a CDN among them by its https address; a request to another site fails, and the user is asked whether to allow it.`;
+        : ` Its fetch and imports reach ${ALLOWED_SITES}, and an ES module can import a package from a CDN among them by its https address; a request to another site fails, and the user is asked whether to allow it.`;
   const refetched = deps.refetch && deps.reach !== 'none' ? REFETCH_NOTE : '';
   /**
    * A file to run, by the path the model gave: its path as the model sees it, the skill it is in, and its size and

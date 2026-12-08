@@ -89,7 +89,7 @@ npx wrangler dev --local                         # または Cloudflare のロ�
 2. Cloudflare のダッシュボードで Workers & Pages → Create → **Import a repository** を開き、リポジトリを選ぶ。
 3. プロジェクトを設定する。
    - **Project name**: `wrangler.jsonc` の `name`（`nobackend-llm-client`）と同じにする。
-   - **Build command**: `npm run build`。`wrangler.jsonc` でも実行されるので、空のままでも動きます。
+   - **Build command**: 空のままにする。デプロイのときに `wrangler.jsonc` がアプリをビルドします（`vite build`）。`npm run build` のチェックとテストは CI が実行します。
    - **Deploy command**: `npx wrangler deploy`（既定のまま）。
    - **環境変数**: なし。Node 22 は `.node-version` で指定しています。`VITE_*_BASE_URL` は**設定しないでください**（モック用です）。
 4. 以後は `main` への push のたびに `https://<名前>.<アカウント>.workers.dev` へデプロイされます。

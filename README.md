@@ -89,7 +89,7 @@ The app is deployed as a Worker that only serves static files (`wrangler.jsonc`,
 2. In Cloudflare: Workers & Pages → Create → **Import a repository**, then select it.
 3. Set up the project:
    - **Project name**: the same as `name` in `wrangler.jsonc` (`nobackend-llm-client`).
-   - **Build command**: `npm run build`. It may be left empty, because `wrangler.jsonc` runs it anyway.
+   - **Build command**: leave it empty. `wrangler.jsonc` builds the app (`vite build`) when it deploys; the checks and tests of `npm run build` are run by CI.
    - **Deploy command**: `npx wrangler deploy` (the default).
    - **Environment variables**: none. Node 22 comes from `.node-version`. Do **not** set any `VITE_*_BASE_URL`; those are for the mock only.
 4. Every push to `main` deploys to `https://<name>.<account>.workers.dev`.

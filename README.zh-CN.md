@@ -89,7 +89,7 @@ npx wrangler dev --local                         # 或用 Cloudflare 的本地�
 2. 在 Cloudflare 控制台打开 Workers & Pages → Create → **Import a repository**，选择该仓库。
 3. 配置项目:
    - **Project name**: 与 `wrangler.jsonc` 中的 `name`（`nobackend-llm-client`）相同。
-   - **Build command**: `npm run build`。可以留空，因为 `wrangler.jsonc` 也会执行它。
+   - **Build command**: 留空。部署时 `wrangler.jsonc` 会构建应用（`vite build`）；`npm run build` 的检查和测试由 CI 执行。
    - **Deploy command**: `npx wrangler deploy`（默认值）。
    - **环境变量**: 不需要。Node 22 由 `.node-version` 指定。**不要**设置任何 `VITE_*_BASE_URL`，它们仅用于模拟服务器。
 4. 之后每次推送到 `main`，都会部署到 `https://<名称>.<账户>.workers.dev`。

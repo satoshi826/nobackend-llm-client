@@ -8,8 +8,7 @@ import { Marked, type Tokens } from 'marked';
 import DOMPurify from 'dompurify';
 import { t } from './messages';
 
-type Highlighter = (code: string, lang: string) => string | null;
-let highlighter: Highlighter | null = null;
+let highlighter: typeof import('./highlight') | null = null;
 let loading: Promise<void> | null = null;
 
 /** Load highlight.js only when needed */
@@ -17,7 +16,7 @@ export function ensureHighlighter(): Promise<void> {
   if (highlighter) return Promise.resolve();
   if (!loading) {
     loading = import('./highlight').then((m) => {
-      highlighter = m.highlight;
+      highlighter = m;
     });
   }
   return loading;
@@ -58,7 +57,7 @@ function makeMarked(highlight: boolean): Marked {
         const lang = (token.lang ?? '').trim().split(/\s+/)[0].toLowerCase();
         const raw = token.text;
         let body: string | null = null;
-        if (highlight && highlighter) body = highlighter(raw, lang);
+        if (highlight && highlighter) body = highlighter.highlight(raw, lang);
         const codeHtml = body ?? escapeHtml(raw);
         const langLabel = lang ? `<span class="code-lang">${escapeHtml(lang)}</span>` : '<span class="code-lang">text</span>';
         // HTML, SVG and JavaScript can be run in the sandbox (the Markdown component handles data-run)
@@ -98,6 +97,19 @@ const PURIFY_CONFIG = {
   ALLOW_DATA_ATTR: false,
   FORBID_ATTR: ['style', 'id', 'name']
 };
+
+/** Code longer than this is shown as it is: highlighting it would hold up the page */
+export const HIGHLIGHT_MAX = 200_000;
+
+/**
+ * Code (a file's text) highlighted as the language a name or file extension stands for, as sanitized nodes; null
+ * while the highlighter is not loaded, for a language it does not know, or for code too long to highlight
+ */
+export function renderCode(code: string, lang: string): DocumentFragment | null {
+  if (!highlighter || code.length > HIGHLIGHT_MAX || !DOMPurify.isSupported) return null;
+  const html = highlighter.highlightAs(code, lang);
+  return html === null ? null : DOMPurify.sanitize(html, { ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'], RETURN_DOM_FRAGMENT: true });
+}
 
 /** Convert Venice citation markers ^1^ / ^1,2^ into links to the sources */
 export function linkCitations(src: string, citations: string[]): string {

@@ -5,7 +5,7 @@ import { extOf } from '../../../lib/paths';
 import type { TextEntry } from '../../../lib/db/catalog';
 import { showToast } from '../../../state/ui';
 import { copyText } from '../../../components/clipboard';
-import { Markdown } from '../../../components/Markdown';
+import { Code, Markdown } from '../../../components/Markdown';
 import { useDialog } from '../../../components/dialog';
 import { PreviewBar } from '../../../components/preview/Preview';
 import { Button, Icon, IconButton, Later, Modal, Segmented, Spinner, cx, useFocusWhen, useInPlace } from '../../../components/ui';
@@ -146,6 +146,9 @@ export function FileView({ f }: { f: TextEntry }) {
   );
 }
 
+/** How a file's code is set: as it is, in lines that wrap */
+const CODE = 'font-mono text-sm break-words whitespace-pre-wrap';
+
 function FileBody({ file, text, ext }: { file: TextEntry; text: string; ext: string }) {
   if (ext === 'md' || ext === 'markdown') return <Markdown text={text} />;
   if (ext === 'html' || ext === 'htm' || ext === 'svg') return <PageBody file={file} text={text} svg={ext === 'svg'} />;
@@ -182,7 +185,7 @@ function FileBody({ file, text, ext }: { file: TextEntry; text: string; ext: str
       );
     }
   }
-  return <pre class="font-mono text-sm break-words whitespace-pre-wrap">{text}</pre>;
+  return <Code class={CODE} text={text} lang={ext} />;
 }
 
 /** How each kind of log line is labelled */
@@ -278,7 +281,7 @@ function PageBody({ file, text, svg }: { file: TextEntry; text: string; svg: boo
           </div>
         )
       ) : (
-        <pre class="font-mono text-sm break-words whitespace-pre-wrap">{text}</pre>
+        <Code class={CODE} text={text} lang={svg ? 'svg' : 'html'} />
       )}
       {logOpen && (
         <Modal title={t('file.logTitle')} onClose={() => setLogOpen(false)} wide>

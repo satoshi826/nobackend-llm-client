@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-// An answer being written shows what it would show drawn whole, at every step, also while a code block grows
+// An answer being written shows what it would show drawn whole, at every step, also while a code block grows; a file's
+// code is highlighted for the language its extension names, and stays as it is for any other
 import { describe, expect, it } from 'vitest';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
-import { Markdown, markdownSettled } from './Markdown';
+import { Code, Markdown, markdownSettled } from './Markdown';
+import { ensureHighlighter } from '../lib/markdown/render';
 
 const settled = () =>
   new Promise<void>((done) => {
@@ -46,5 +48,31 @@ describe('Markdown while streaming', () => {
     show('Intro.\n\n```ts\nconst a = 1;\nconst b = 2;');
     expect(box.querySelector('code')).toBe(code);
     expect(code.textContent).toBe('const a = 1;\nconst b = 2;');
+  });
+});
+
+describe('Code', () => {
+  const draw = (text: string, lang: string) => {
+    const box = document.createElement('div');
+    act(() => render(<Code text={text} lang={lang} />, box));
+    return box.querySelector('code')!;
+  };
+
+  it('highlights the language a file extension names, keeping the text as it is', async () => {
+    await settled();
+    await ensureHighlighter();
+    const text = 'def f(x):\n    return "<b>" + x  # not bold\n';
+    const code = draw(text, 'py');
+    expect(code.querySelector('.hljs-keyword')?.textContent).toBe('def');
+    expect(code.querySelector('b')).toBeNull();
+    expect(code.textContent).toBe(text);
+  });
+
+  it('shows the text of an extension naming no language as it is', async () => {
+    await settled();
+    await ensureHighlighter();
+    const code = draw('def f(x): <i>plain</i>', 'txt');
+    expect(code.children).toHaveLength(0);
+    expect(code.textContent).toBe('def f(x): <i>plain</i>');
   });
 });

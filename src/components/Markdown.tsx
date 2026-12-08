@@ -121,3 +121,31 @@ export function Markdown({ text, streaming, citations, class: className }: { tex
 
   return <div ref={ref} class={cx('md', !md && 'whitespace-pre-wrap', streaming && 'streaming-caret', !settings.value.codeRunButtons && 'md-no-run', className)} onClick={onClick} />;
 }
+
+/**
+ * Code (a file's text) as it is, highlighted once the highlighter is loaded when `lang` (a language or a file's
+ * extension) names a language it knows
+ */
+export function Code({ text, lang, class: className }: { text: string; lang: string; class?: string }) {
+  const md = renderer.value;
+  const ref = useRef<HTMLElement>(null);
+  const [hlReady, setHlReady] = useState(() => !!md?.isHighlighterReady());
+  const wanted = !!lang && !!md && text.length <= md.HIGHLIGHT_MAX;
+
+  useEffect(() => {
+    if (md && wanted && !hlReady) void md.ensureHighlighter().then(() => setHlReady(true));
+  }, [md, wanted, hlReady]);
+
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const nodes = md && wanted && hlReady ? md.renderCode(text, lang) : null;
+    if (nodes) el.replaceChildren(nodes);
+    else el.textContent = text;
+  }, [md, text, lang, wanted, hlReady]);
+
+  return (
+    <pre class={className}>
+      <code ref={ref} class="hljs" />
+    </pre>
+  );
+}

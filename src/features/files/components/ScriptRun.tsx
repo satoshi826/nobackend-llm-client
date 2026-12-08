@@ -8,6 +8,7 @@ import { formatBytes } from '../../../lib/i18n';
 import { RUN_TIMEOUT_MS } from '../../../lib/sandbox/client';
 import { saveQuestions, type SaveQuestion } from '../state';
 import type { ScriptDetails } from '../script';
+import { Code } from '../../../components/Markdown';
 import { SitesQuestion } from './Sites';
 import { t } from '../messages';
 
@@ -58,7 +59,7 @@ export function ScriptRun({ p, live }: { p: ToolPart; live: boolean }) {
     <>
       {printed && (code || printed.stdout || printed.stderr) && (
         <Disclosure class="border-t border-line px-3 py-2 text-xs" summary={t('script.output')} defaultOpen>
-          {code && <pre class="mt-1 max-h-60 overflow-auto rounded-lg bg-sunken p-2 font-mono whitespace-pre-wrap text-ink">{code}</pre>}
+          {code && <Code class="mt-1 max-h-60 overflow-auto rounded-lg bg-sunken p-2 font-mono whitespace-pre-wrap text-ink" text={code} lang="js" />}
           {printed.stdout && <pre class="mt-1 max-h-60 overflow-auto rounded-lg bg-sunken p-2 font-mono whitespace-pre-wrap text-ink">{printed.stdout}</pre>}
           {printed.stderr && <pre class="mt-1 max-h-60 overflow-auto rounded-lg bg-sunken p-2 font-mono whitespace-pre-wrap text-danger">{printed.stderr}</pre>}
         </Disclosure>

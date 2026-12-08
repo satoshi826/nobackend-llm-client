@@ -1,0 +1,338 @@
+// OpenAI's Chat Completions for pages (nbl.chat.completions.create): what a page sends, checked and turned into the
+// app's messages for any provider's adapter, and the adapter's events turned back into a completion or its chunks.
+// A subset: text messages (no images), tools the page runs itself, JSON answers, streaming. Anything else is refused
+// with a TypeError that names it, never dropped.
+import type { ChatMessage, ChatParams, Part, ProviderEvent, ResponseFormat, ToolChoice, ToolDefinition, Usage } from '../providers/types';
+import { ProviderFailure } from '../providers/errors';
+
+/** A request as checked: model is an id of nbl.models(), absent for the model of a new chat */
+export interface CompletionRequest {
+  model?: string;
+  messages: ChatMessage[];
+  params: ChatParams;
+  tools?: ToolDefinition[];
+  toolChoice?: ToolChoice;
+  responseFormat?: ResponseFormat;
+  stream: boolean;
+  /** With stream: a last chunk gives the usage (stream_options.include_usage) */
+  streamUsage: boolean;
+}
+
+export type FinishReason = 'stop' | 'length' | 'tool_calls' | 'content_filter';
+export interface CompletionToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+export interface CompletionUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+export interface Completion {
+  id: string;
+  object: 'chat.completion';
+  created: number;
+  model: string;
+  choices: { index: 0; message: { role: 'assistant'; content: string | null; tool_calls?: CompletionToolCall[] }; finish_reason: FinishReason }[];
+  usage: CompletionUsage;
+}
+export interface CompletionChunk {
+  id: string;
+  object: 'chat.completion.chunk';
+  created: number;
+  model: string;
+  choices: {
+    index: 0;
+    delta: { role?: 'assistant'; content?: string; tool_calls?: { index: number; id?: string; type?: 'function'; function: { name?: string; arguments: string } }[] };
+    finish_reason: FinishReason | null;
+  }[];
+  usage?: CompletionUsage;
+}
+
+/**
+ * What the app keeps of an answer that called tools, by the calls' ids, for when the page sends it back: its reasoning
+ * (with the provider's seal) and the provider's own blocks, which some APIs want back with the calls
+ */
+export interface KeptAnswer {
+  reasoning: Part[];
+  vendorState?: Record<string, unknown>;
+}
+
+const CALL = 'nbl.chat.completions.create';
+const fail = (what: string): never => {
+  throw new TypeError(`${CALL}: ${what}`);
+};
+type Obj = Record<string, unknown>;
+const isObj = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);
+/** Its keys that have a value (a key set to undefined counts as not given), refusing any not in `known` */
+function given(o: Obj, where: string, known: string[]): Obj {
+  const out: Obj = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (v === undefined) continue;
+    if (!known.includes(k)) fail(`${where}${where ? '.' : ''}${k} is not supported.`);
+    out[k] = v;
+  }
+  return out;
+}
+const str = (v: unknown, where: string) => (typeof v === 'string' ? v : fail(`${where} must be a string.`));
+
+/** A message's content as text: a string, or text parts (null for an assistant message with tool calls) */
+function contentText(v: unknown, where: string, nullable: boolean): string {
+  if (typeof v === 'string') return v;
+  if (v === null && nullable) return '';
+  if (!Array.isArray(v)) return fail(`${where} must be a string or an array of text parts.`);
+  return v
+    .map((p, i) => {
+      const at = `${where}[${i}]`;
+      if (!isObj(p)) return fail(`${at} must be a text part.`);
+      if (p.type === 'image_url') return fail(`${at} is an image: image input is not supported.`);
+      if (p.type !== 'text') return fail(`${at} has type ${JSON.stringify(p.type)}: only text parts are supported.`);
+      return str(given(p, at, ['type', 'text']).text, `${at}.text`);
+    })
+    .join('');
+}
+
+const text = (t: string): Part[] => (t ? [{ type: 'text', text: t }] : []);
+
+/**
+ * The page's messages as the app's: an assistant message with tool calls becomes one with tool parts, which the tool
+ * messages after it answer (each call must be answered, as the providers require). recall gives what the app kept
+ * of an answer it gave, by a call's id
+ */
+export function toChatMessages(raw: unknown, recall: (toolCallId: string) => KeptAnswer | undefined = () => undefined): ChatMessage[] {
+  if (!Array.isArray(raw) || !raw.length) return fail('messages must be a non-empty array.');
+  const out: ChatMessage[] = [];
+  raw.forEach((m, i) => {
+    const at = `messages[${i}]`;
+    if (!isObj(m)) return fail(`${at} must be an object.`);
+    const id = `m${i}`;
+    if (m.role === 'system' || m.role === 'developer' || m.role === 'user') {
+      const o = given(m, at, ['role', 'content']);
+      out.push({ id, role: m.role === 'user' ? 'user' : 'system', parts: text(contentText(o.content, `${at}.content`, false)) });
+    } else if (m.role === 'assistant') {
+      const o = given(m, at, ['role', 'content', 'tool_calls']);
+      const calls = o.tool_calls === undefined ? [] : Array.isArray(o.tool_calls) ? o.tool_calls : fail(`${at}.tool_calls must be an array.`);
+      const tools: Part[] = calls.map((c, j) => {
+        const cat = `${at}.tool_calls[${j}]`;
+        if (!isObj(c)) return fail(`${cat} must be an object.`);
+        const call = given(c, cat, ['id', 'type', 'function']);
+        if (call.type !== 'function') fail(`${cat}.type must be "function".`);
+        const fn = isObj(call.function) ? given(call.function, `${cat}.function`, ['name', 'arguments']) : fail(`${cat}.function must be an object.`);
+        const args = str(fn.arguments, `${cat}.function.arguments`);
+        let input: unknown;
+        try {
+          input = JSON.parse(args || '{}');
+        } catch {
+          input = undefined;
+        }
+        return { type: 'tool', toolCallId: str(call.id, `${cat}.id`), name: str(fn.name, `${cat}.function.name`), argsText: args, input, state: 'input-available' };
+      });
+      const said = text(contentText(o.content ?? null, `${at}.content`, calls.length > 0));
+      const kept = tools.length ? recall((tools[0] as { toolCallId: string }).toolCallId) : undefined;
+      out.push({ id, role: 'assistant', parts: [...(kept?.reasoning ?? []), ...said, ...tools], ...(kept?.vendorState ? { vendorState: kept.vendorState } : {}) });
+    } else if (m.role === 'tool') {
+      const o = given(m, at, ['role', 'content', 'tool_call_id']);
+      const callId = str(o.tool_call_id, `${at}.tool_call_id`);
+      const answered = [...out].reverse().find((x) => x.role === 'assistant');
+      const part = answered?.parts.find((p): p is Extract<Part, { type: 'tool' }> => p.type === 'tool' && p.toolCallId === callId);
+      if (!part) return fail(`${at}.tool_call_id ${JSON.stringify(callId)} answers no tool call of the assistant message before it.`);
+      part.state = 'output-available';
+      part.modelOutput = contentText(o.content, `${at}.content`, false);
+    } else fail(`${at}.role must be "system", "developer", "user", "assistant" or "tool".`);
+  });
+  for (const m of out)
+    for (const p of m.parts)
+      if (p.type === 'tool' && p.state !== 'output-available') fail(`the tool call ${JSON.stringify(p.toolCallId)} has no tool message answering it.`);
+  return out;
+}
+
+const NAME = /^[\w-]{1,64}$/;
+
+function toolsOf(raw: unknown): ToolDefinition[] {
+  if (!Array.isArray(raw)) return fail('tools must be an array.');
+  return raw.map((t, i) => {
+    const at = `tools[${i}]`;
+    const o = isObj(t) ? given(t, at, ['type', 'function']) : fail(`${at} must be an object.`);
+    if (o.type !== 'function') fail(`${at}.type must be "function".`);
+    const fn = isObj(o.function) ? given(o.function, `${at}.function`, ['name', 'description', 'parameters']) : fail(`${at}.function must be an object.`);
+    const name = str(fn.name, `${at}.function.name`);
+    if (!NAME.test(name)) fail(`${at}.function.name must be 1 to 64 letters, digits, _ or -.`);
+    if (fn.parameters !== undefined && !isObj(fn.parameters)) fail(`${at}.function.parameters must be a JSON Schema object.`);
+    return {
+      name,
+      description: fn.description === undefined ? '' : str(fn.description, `${at}.function.description`),
+      parameters: (fn.parameters as Obj | undefined) ?? { type: 'object', properties: {} }
+    };
+  });
+}
+
+function toolChoiceOf(raw: unknown, tools: ToolDefinition[] | undefined): ToolChoice {
+  if (!tools?.length) return fail('tool_choice needs tools.');
+  if (raw === 'auto' || raw === 'none' || raw === 'required') return raw;
+  if (!isObj(raw)) return fail('tool_choice must be "auto", "none", "required" or { type: "function", function: { name } }.');
+  const o = given(raw, 'tool_choice', ['type', 'function']);
+  if (o.type !== 'function') fail('tool_choice.type must be "function".');
+  const fn = isObj(o.function) ? given(o.function, 'tool_choice.function', ['name']) : fail('tool_choice.function must be an object.');
+  const name = str(fn.name, 'tool_choice.function.name');
+  if (!tools.some((t) => t.name === name)) fail(`tool_choice names ${JSON.stringify(name)}, which is not one of tools.`);
+  return { name };
+}
+
+/** undefined for { type: 'text' }, the default */
+function responseFormatOf(raw: unknown): ResponseFormat | undefined {
+  const o = isObj(raw) ? given(raw, 'response_format', ['type', 'json_schema']) : fail('response_format must be an object.');
+  if (o.type === 'text' || o.type === 'json_object') {
+    if (o.json_schema !== undefined) fail(`response_format.json_schema goes with type "json_schema".`);
+    return o.type === 'text' ? undefined : { type: 'json' };
+  }
+  if (o.type !== 'json_schema') return fail('response_format.type must be "text", "json_object" or "json_schema".');
+  const js = isObj(o.json_schema) ? given(o.json_schema, 'response_format.json_schema', ['name', 'schema', 'strict']) : fail('response_format.json_schema must be an object.');
+  const name = str(js.name, 'response_format.json_schema.name');
+  if (!NAME.test(name)) fail('response_format.json_schema.name must be 1 to 64 letters, digits, _ or -.');
+  if (!isObj(js.schema)) fail('response_format.json_schema.schema must be a JSON Schema object.');
+  if (js.strict !== undefined && typeof js.strict !== 'boolean') fail('response_format.json_schema.strict must be a boolean.');
+  return { type: 'json-schema', name, schema: js.schema as Obj, ...(js.strict !== undefined ? { strict: js.strict as boolean } : {}) };
+}
+
+/** A whole number from 1 */
+const count = (v: unknown, where: string) => (typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : fail(`${where} must be a whole number from 1.`));
+
+/** What a page sent to create, checked: a TypeError names what is not supported or not in its shape */
+export function parseCompletionRequest(raw: unknown, recall?: (toolCallId: string) => KeptAnswer | undefined): CompletionRequest {
+  if (!isObj(raw)) return fail('its first argument must be an object of parameters.');
+  const o = given(raw, '', ['model', 'messages', 'temperature', 'max_tokens', 'max_completion_tokens', 'tools', 'tool_choice', 'response_format', 'stream', 'stream_options']);
+  const params: ChatParams = {};
+  if (o.temperature !== undefined) params.temperature = typeof o.temperature === 'number' && o.temperature >= 0 && o.temperature <= 2 ? o.temperature : fail('temperature must be a number from 0 to 2.');
+  if (o.max_tokens !== undefined && o.max_completion_tokens !== undefined) fail('give max_tokens or max_completion_tokens, not both.');
+  if (o.max_tokens !== undefined) params.maxTokens = count(o.max_tokens, 'max_tokens');
+  if (o.max_completion_tokens !== undefined) params.maxTokens = count(o.max_completion_tokens, 'max_completion_tokens');
+  if (o.stream !== undefined && typeof o.stream !== 'boolean') fail('stream must be a boolean.');
+  const stream = o.stream === true;
+  let streamUsage = false;
+  if (o.stream_options !== undefined) {
+    if (!stream) fail('stream_options goes with stream: true.');
+    const so = isObj(o.stream_options) ? given(o.stream_options, 'stream_options', ['include_usage']) : fail('stream_options must be an object.');
+    if (so.include_usage !== undefined && typeof so.include_usage !== 'boolean') fail('stream_options.include_usage must be a boolean.');
+    streamUsage = so.include_usage === true;
+  }
+  const tools = o.tools === undefined ? undefined : toolsOf(o.tools);
+  const responseFormat = o.response_format === undefined ? undefined : responseFormatOf(o.response_format);
+  return {
+    ...(o.model !== undefined ? { model: str(o.model, 'model') } : {}),
+    messages: toChatMessages(o.messages, recall),
+    params,
+    ...(tools?.length ? { tools } : {}),
+    ...(o.tool_choice !== undefined ? { toolChoice: toolChoiceOf(o.tool_choice, tools) } : {}),
+    ...(responseFormat ? { responseFormat } : {}),
+    stream,
+    streamUsage
+  };
+}
+
+const FINISH: Record<string, FinishReason> = { stop: 'stop', length: 'length', 'tool-calls': 'tool_calls', 'content-filter': 'content_filter', pause: 'stop' };
+
+/** An answer asked for as JSON that is not JSON: its text goes with the error */
+export class NotJsonError extends Error {
+  constructor(
+    reason: string,
+    readonly text: string
+  ) {
+    super(`The answer is not valid JSON (${reason}). Its text is in this error's text.`);
+  }
+}
+
+export interface CompletionRun {
+  /** The completion's id, when (s) and model id, as the page reads them */
+  id: string;
+  created: number;
+  model: string;
+  /** Checked as JSON at the end (when it called no tool) */
+  responseFormat?: ResponseFormat;
+  /** Streaming: each chunk as it comes, then the last one with finish_reason (and, with usage, one with the usage) */
+  onChunk?(chunk: CompletionChunk): void;
+  usage?: boolean;
+}
+
+/**
+ * Read an adapter's events into a completion, sending the chunks of it as they come with onChunk. A provider's error
+ * throws (an AbortError when it was stopped); an answer asked for as JSON that does not parse throws NotJsonError.
+ * kept: what the app keeps of an answer that called tools (KeptAnswer)
+ */
+export async function runCompletion(events: AsyncIterable<ProviderEvent>, run: CompletionRun, onUsage?: (usage: Usage, costUsd?: number) => void): Promise<{ completion: Completion; kept?: KeptAnswer }> {
+  const head = { id: run.id, object: 'chat.completion.chunk' as const, created: run.created, model: run.model };
+  let started = false;
+  const send = (delta: CompletionChunk['choices'][number]['delta']) => {
+    if (!run.onChunk) return;
+    run.onChunk({ ...head, choices: [{ index: 0, delta: started ? delta : { role: 'assistant', ...delta }, finish_reason: null }] });
+    started = true;
+  };
+  let content = '';
+  const calls: CompletionToolCall[] = [];
+  /** The adapter's index of a call → its index in calls */
+  const callAt = new Map<number, number>();
+  const reasoning: Part[] = [];
+  const thinking = new Map<number, Extract<Part, { type: 'reasoning' }>>();
+  let vendorState: Record<string, unknown> | undefined;
+  let usage: Usage = {};
+  let finish: FinishReason = 'stop';
+  for await (const ev of events) {
+    if (ev.type === 'text-delta') {
+      content += ev.delta;
+      send({ content: ev.delta });
+    } else if (ev.type === 'tool-call-start') {
+      callAt.set(ev.index, calls.length);
+      calls.push({ id: ev.toolCallId, type: 'function', function: { name: ev.name, arguments: '' } });
+      send({ tool_calls: [{ index: calls.length - 1, id: ev.toolCallId, type: 'function', function: { name: ev.name, arguments: '' } }] });
+    } else if (ev.type === 'tool-call-delta') {
+      const i = callAt.get(ev.index);
+      if (i === undefined) continue;
+      calls[i].function.arguments += ev.argsDelta;
+      send({ tool_calls: [{ index: i, function: { arguments: ev.argsDelta } }] });
+    } else if (ev.type === 'reasoning-start') {
+      const part = { type: 'reasoning' as const, text: '' };
+      thinking.set(ev.index, part);
+      reasoning.push(part);
+    } else if (ev.type === 'reasoning-delta') {
+      const part = thinking.get(ev.index);
+      if (part) part.text += ev.delta;
+    } else if (ev.type === 'reasoning-end') {
+      const part = thinking.get(ev.index);
+      if (part && ev.signature) part.signature = ev.signature;
+    } else if (ev.type === 'provider-content') vendorState = { providerContent: { provider: ev.provider, content: ev.content } };
+    else if (ev.type === 'usage') {
+      usage = ev.usage;
+      onUsage?.(ev.usage, ev.costUsd);
+    } else if (ev.type === 'done') finish = FINISH[ev.reason];
+    else if (ev.type === 'error') {
+      if (ev.error.kind === 'aborted') throw new DOMException(ev.error.message, 'AbortError');
+      throw new ProviderFailure(ev.error);
+    }
+  }
+  if (calls.length) finish = 'tool_calls';
+  else if (run.responseFormat) {
+    try {
+      JSON.parse(content);
+    } catch (e) {
+      throw new NotJsonError((e as Error).message, content);
+    }
+  }
+  const prompt = usage.inputTokens ?? 0;
+  const completionTokens = usage.outputTokens ?? 0;
+  const tokens: CompletionUsage = { prompt_tokens: prompt, completion_tokens: completionTokens, total_tokens: prompt + completionTokens };
+  if (run.onChunk) {
+    run.onChunk({ ...head, choices: [{ index: 0, delta: started ? {} : { role: 'assistant', content: '' }, finish_reason: finish }] });
+    if (run.usage) run.onChunk({ ...head, choices: [], usage: tokens });
+  }
+  return {
+    completion: {
+      id: run.id,
+      object: 'chat.completion',
+      created: run.created,
+      model: run.model,
+      choices: [{ index: 0, message: { role: 'assistant', content: calls.length && !content ? null : content, ...(calls.length ? { tool_calls: calls } : {}) }, finish_reason: finish }],
+      usage: tokens
+    },
+    ...(calls.length ? { kept: { reasoning, ...(vendorState ? { vendorState } : {}) } } : {})
+  };
+}

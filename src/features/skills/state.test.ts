@@ -3,7 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../lib/db/schema';
 import { readSkillSources } from '../../lib/skills/package';
 import { zip } from '../../lib/zip';
-import { loadSkills, readSkillFile, reviewImport, saveImported, saveSkill, skillFileList, skills } from './state';
+import { allSkills, builtinSkills, loadSkills, readSkillFile, reviewImport, saveImported, saveSkill, skillFileList, skills } from './state';
+import { saveSettings } from '../../state/settings';
 import { contributedDynamicTools } from '../../state/tool-registry';
 import { checkArguments } from '../../lib/tools/check';
 import type { Conversation, MessageRecord } from '../../lib/db/schema';
@@ -123,5 +124,21 @@ describe("a skill's folder, as file tools reach it", () => {
     // Past a skill's limits nothing is saved
     await expect(run('write_file', { path: '/skills/forms/ref', content: 'x' })).rejects.toMatchObject({ english: '"ref" is a file, so it can\'t be used as a folder.' });
     expect((await skillFileList(s.id)).map((f) => f.path)).toEqual(['ref/b.md']);
+  });
+});
+
+describe('built-in skills', () => {
+  it('offers page-api only while the page API setting is on', async () => {
+    const names = () => allSkills.value.map((s) => s.name);
+    expect(names()).toContain('skill-creator');
+    expect(names()).not.toContain('page-api');
+    await saveSettings({ pageApi: true });
+    try {
+      expect(names()).toContain('page-api');
+      expect(builtinSkills.value.find((s) => s.name === 'page-api')!.body).toContain('nbl.chat.completions.create({');
+    } finally {
+      await saveSettings({ pageApi: false });
+    }
+    expect(names()).not.toContain('page-api');
   });
 });

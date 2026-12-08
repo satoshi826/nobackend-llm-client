@@ -189,9 +189,10 @@ VITE_FETCH_RELAY_URL=https://nobackend-fetch-relay.<账户>.workers.dev npm run 
 设置 → 运行代码 →“允许页面使用其文件和模型”（默认关闭）。开启期间，在“文件”标签页中显示的、位于文件夹内的 HTML 页面（模型试用的页面除外）可以使用：
 
 - `nbl.files.list()`、`nbl.files.read(path)`、`nbl.files.write(path, text)`：该页面所在站点的文件（路径从站点顶层算起；写入仅限文本）。
-- `nbl.chat(prompt, { system })`：新对话所用模型的回答文本（无工具，每分钟最多 20 次；费用照常记录）。
+- `nbl.models()`：正在使用的服务商的模型，形如 `{ id, name, context_length?, pricing? }`，其中 `id` 为 `<服务商>/<模型>`。
+- `nbl.chat.completions.create(params, { signal })`：OpenAI 的 Chat Completions，为 `openai` 包编写的代码只需把 `client` 换成 `nbl` 即可运行（无需密钥）。`model` 为 `nbl.models()` 中的 id，省略时使用新对话所用的模型。支持文本消息、工具（由页面运行并把结果发回）、`tool_choice`、`response_format`（JSON；服务商有结构化输出时使用它）、`temperature`、`max_tokens` 和 `stream`；其他内容（包括图像）会被拒绝，并抛出写明其名称的 TypeError。每分钟最多 20 次；费用照常记录。
 
-这样的页面可以修改其站点的文件，调用模型会产生费用：只为自己编写或信任的页面开启。
+开启期间，内置技能 `page-api` 会告诉模型如何编写这样的页面。这样的页面可以修改其站点的文件，调用模型会产生费用：只为自己编写或信任的页面开启。
 
 ### 在构建时添加提供商
 

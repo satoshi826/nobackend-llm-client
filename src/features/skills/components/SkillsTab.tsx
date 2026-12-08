@@ -260,7 +260,7 @@ export function SkillsTab() {
       <section class="space-y-2">
         <h4 class="text-xs font-semibold text-muted">{t('tab.builtin')}</h4>
         <ul class="space-y-2">
-          {builtinSkills.map((s) => (
+          {builtinSkills.value.map((s) => (
             <BuiltinRow key={s.id} s={s} />
           ))}
         </ul>

@@ -490,7 +490,8 @@ describe('pages\' own files (the page API)', () => {
     await saveSettings({ pageApi: true });
     try {
       expect((await pageOf(page)).api?.files).toBeDefined();
-      expect((await pageOf(page)).api?.chat).toBeDefined();
+      expect((await pageOf(page)).api?.completions).toBeDefined();
+      expect((await pageOf(page)).api?.models).toBeDefined();
       // A page a model tries
       expect((await pageOf(page, 'site/')).api).toBeUndefined();
     } finally {

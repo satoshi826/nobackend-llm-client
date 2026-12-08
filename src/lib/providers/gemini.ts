@@ -73,15 +73,22 @@ export function buildGeminiBody(req: ChatRequest): Record<string, any> {
   if (p.stop?.length) generationConfig.stopSequences = p.stop;
   if (geminiThinks(req.model)) generationConfig.thinkingConfig = { includeThoughts: true };
   if (req.imageOutput) generationConfig.responseModalities = ['TEXT', 'IMAGE'];
+  if (req.responseFormat) generationConfig.responseMimeType = 'application/json';
+  if (req.responseFormat?.type === 'json-schema') generationConfig.responseJsonSchema = req.responseFormat.schema;
   const tools: any[] = [];
   if (req.webSearch) tools.push({ google_search: {} });
   // JSON Schema as is (parametersJsonSchema), not the OpenAPI subset of "parameters"
   if (req.tools?.length) tools.push({ functionDeclarations: req.tools.map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.parameters })) });
+  const choice = req.tools?.length ? req.toolChoice : undefined;
+  const toolConfig = choice && {
+    functionCallingConfig: typeof choice === 'string' ? { mode: choice === 'required' ? 'ANY' : choice.toUpperCase() } : { mode: 'ANY', allowedFunctionNames: [choice.name] }
+  };
   return {
     contents,
     ...(systemInstruction ? { systemInstruction } : {}),
     ...(Object.keys(generationConfig).length ? { generationConfig } : {}),
-    ...(tools.length ? { tools } : {})
+    ...(tools.length ? { tools } : {}),
+    ...(toolConfig ? { toolConfig } : {})
   };
 }
 

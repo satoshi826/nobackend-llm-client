@@ -189,9 +189,10 @@ VITE_FETCH_RELAY_URL=https://nobackend-fetch-relay.<アカウント>.workers.dev
 設定 → コードの実行 →「ページにファイルとモデルを使わせる」（既定はオフ）。オンの間は、ファイルタブで表示した、フォルダー内の HTML のページ（モデルが試すページは除く）で次が使えます。
 
 - `nbl.files.list()`・`nbl.files.read(path)`・`nbl.files.write(path, text)`: そのページのサイトのファイル（パスはサイトの一番上から。書き込みはテキストだけ）。
-- `nbl.chat(prompt, { system })`: 新しいチャットで使うモデルの答えの本文（ツールなし。1 分 20 回まで。費用はほかと同じく記録されます）。
+- `nbl.models()`: 使っている接続先のモデル。`{ id, name, context_length?, pricing? }` の形で、`id` は `<接続先>/<モデル>`。
+- `nbl.chat.completions.create(params, { signal })`: OpenAI の Chat Completions。`openai` パッケージ向けに書いたコードが、`client` を `nbl` に替えるだけで動きます（キーは不要）。`model` は `nbl.models()` の id で、省くと新しいチャットで使うモデルになります。テキストのメッセージ、ツール（ページが実行して結果を送り返す）、`tool_choice`、`response_format`（JSON。接続先に構造化出力があればそれを使う）、`temperature`、`max_tokens`、`stream` が使えます。画像を含め、ほかのものはその名前を挙げた TypeError で断ります。1 分 20 回まで。費用はほかと同じく記録されます。
 
-そうしたページはサイトのファイルを変えられ、モデルの呼び出しには費用がかかります。自分で書いたか信頼できるページにだけオンにしてください。
+オンの間は、組み込みスキル `page-api` がモデルにそうしたページの書き方を伝えます。そうしたページはサイトのファイルを変えられ、モデルの呼び出しには費用がかかります。自分で書いたか信頼できるページにだけオンにしてください。
 
 ### ビルド時に接続先を足す
 

@@ -24,6 +24,8 @@ export const ANTHROPIC_DEFAULT_MAX_TOKENS = 8192;
 const MAX_SEARCHES = 5;
 const WEB_SEARCH_TOOL = { type: 'web_search_20250305', name: 'web_search', max_uses: MAX_SEARCHES };
 const THINKING_BINDING_BETA = 'thinking-binding-controls-2026-08-01';
+/** The instruction for an answer asked for as any JSON object */
+const JSON_ONLY = 'Answer with one JSON object only, with no text before or after it.';
 
 function toolResultText(t: ToolPart): string {
   return toolFailureText(t) ?? (typeof t.modelOutput === 'string' ? t.modelOutput : JSON.stringify(t.modelOutput ?? null));
@@ -128,7 +130,11 @@ export function buildAnthropicBody(req: ChatRequest): Record<string, any> {
     messages,
     stream: true
   };
-  if (system) body.system = [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }];
+  // A JSON Schema goes as structured output; any JSON object, which the API has no setting for, as an instruction
+  const format = req.responseFormat;
+  if (format?.type === 'json-schema') body.output_config = { format: { type: 'json_schema', schema: format.schema } };
+  const instructions = format?.type === 'json' ? [system, JSON_ONLY].filter(Boolean).join('\n\n') : system;
+  if (instructions) body.system = [{ type: 'text', text: instructions, cache_control: { type: 'ephemeral' } }];
   // The same thinking, billed the same, with its summary shown instead of an empty block. A thinking block sent back
   // after what came before it changed is dropped, not refused (accounts made since 2026-08-31 are refused by default):
   // a turn's tools change when it loads some, and older answers are sent in a shape of their own
@@ -139,6 +145,8 @@ export function buildAnthropicBody(req: ChatRequest): Record<string, any> {
   const tools: any[] = (req.tools ?? []).map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
   if (req.webSearch) tools.push(WEB_SEARCH_TOOL);
   if (tools.length) body.tools = tools;
+  const choice = req.toolChoice;
+  if (choice && tools.length) body.tool_choice = choice === 'required' ? { type: 'any' } : typeof choice === 'string' ? { type: choice } : { type: 'tool', name: choice.name };
   return body;
 }
 

@@ -157,6 +157,12 @@ export interface ToolDefinition {
   parameters: Record<string, unknown>; // JSON Schema
 }
 
+/** Whether the model must call a tool: as it chooses (auto), never, some tool (required), or the one named */
+export type ToolChoice = 'auto' | 'none' | 'required' | { name: string };
+
+/** An answer asked for as JSON: one JSON object, or one that matches a JSON Schema (strict: as OpenAI's strict mode) */
+export type ResponseFormat = { type: 'json' } | { type: 'json-schema'; name: string; schema: Record<string, unknown>; strict?: boolean };
+
 export interface ChatParams {
   temperature?: number;
   topP?: number;
@@ -171,6 +177,10 @@ export interface ChatRequest {
   messages: ChatMessage[];
   params?: ChatParams;
   tools?: ToolDefinition[];
+  /** With tools: whether the model must call one (the provider's default, auto, when absent) */
+  toolChoice?: ToolChoice;
+  /** The answer as JSON: the provider's structured output where the adapter has it, else an instruction */
+  responseFormat?: ResponseFormat;
   providerOptions?: Record<string, Record<string, unknown>>;
   /** Prompt cache routing key (routes requests of the same conversation to the same cache) */
   cacheKey?: string;

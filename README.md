@@ -189,9 +189,10 @@ With a relay in the build (above), a GET to an https address that a page or code
 Settings → Running code → "Let pages use their files and the model" (off by default). While it is on, an HTML page in a folder that you show from the Files tab (not one a model tries) gets:
 
 - `nbl.files.list()`, `nbl.files.read(path)`, `nbl.files.write(path, text)`: the files of its site (paths from the site's top; text only for writing).
-- `nbl.chat(prompt, { system })`: the text of an answer from the model a new chat would use (no tools, at most 20 a minute; the cost counts like any other).
+- `nbl.models()`: the models of the providers in use, as `{ id, name, context_length?, pricing? }`, where `id` is `<provider>/<model>`.
+- `nbl.chat.completions.create(params, { signal })`: OpenAI's Chat Completions, so code written for the `openai` package works with `client` swapped for `nbl` (no key). `model` is an id from `nbl.models()`, or left out for the model a new chat would use. Text messages, tools (the page runs them and sends their results back), `tool_choice`, `response_format` (JSON, through each provider's structured output where it has one), `temperature`, `max_tokens` and `stream` are supported; anything else, images included, is refused with a TypeError that names it. At most 20 calls a minute; the cost counts like any other.
 
-Such a page can change its site's files, and its model calls cost money: turn it on only for pages you wrote or trust.
+With the setting on, the built-in skill `page-api` tells a model how to write such pages. Such a page can change its site's files, and its model calls cost money: turn it on only for pages you wrote or trust.
 
 ### Adding providers at build time
 

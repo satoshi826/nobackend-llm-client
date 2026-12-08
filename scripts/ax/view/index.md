@@ -16,6 +16,7 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 | [long-session](long-session.md) | 2333 | 106 | 3095 | 5534 |
 | [weekly-notes](weekly-notes.md) | 2333 | 106 | 221 | 2660 |
 | [small-model](small-model.md) | 2333 | 106 | 170 | 2609 |
+| [page-api](page-api.md) | 1412 | 106 | 257 | 1775 |
 | [all-tools](all-tools.md) | 2633 | 106 | 195 | 2934 |
 
 Over many turns: [session](session.md), a long editing conversation, each request and how much of it starts as the one before it did (what a prompt cache can serve).

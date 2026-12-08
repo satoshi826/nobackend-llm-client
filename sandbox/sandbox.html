@@ -29,7 +29,11 @@
     { type: 'started' }                    (sent) the page given by render starts: its document is about to be
                                            written, so its scripts and files are what runs from now on
     { type: 'call', id, name, args }       (sent) a call of the shown page's api, answered with
-                                           { type: 'callResult', id, value?, error? }
+                                           { type: 'callResult', id, value?, error?, errorName?, errorText? }
+                                           (errorName: 'TypeError' or 'AbortError'; errorText: the text of an answer
+                                           asked for as JSON that is not), a streamed answer's chunks coming before it
+                                           as { type: 'callChunk', id, value }
+    { type: 'callAbort', id }              (sent) the page stopped that call
     { type: 'refetch', id, url, job? }     (sent) fetch again through the app a GET of an https address this page
                                            reaches that the site refused (job: the run's id, for a run), answered
                                            with { type: 'refetched', id, url, mime, data } or { type: 'refetched',
@@ -251,23 +255,82 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
         // ---- what this page asks the app, answered by id: a call of the shown page's api, a request fetched again
         const calls = new Map();
         let lastCall = 0;
-        function askApp(m) {
+        const stopped = () => new DOMException('The call was stopped.', 'AbortError');
+        // signal stops the call (it rejects with an AbortError, and the app is told); chunk gets what comes before the
+        // answer (a streamed answer's chunks)
+        function askApp(m, signal, chunk) {
           return new Promise((resolve, reject) => {
+            if (signal && signal.aborted) return reject(stopped());
             const id = ++lastCall;
-            calls.set(id, { resolve, reject });
-            port.postMessage({ ...m, id });
+            const stop = () => {
+              if (!calls.delete(id)) return;
+              port.postMessage({ type: 'callAbort', id });
+              reject(stopped());
+            };
+            const done = () => signal && signal.removeEventListener('abort', stop);
+            try {
+              // What cannot be copied to the app (a function in params) throws here
+              port.postMessage({ ...m, id });
+            } catch (err) {
+              return reject(err);
+            }
+            calls.set(id, { resolve, reject, chunk, done });
+            if (signal) signal.addEventListener('abort', stop, { once: true });
           });
         }
         function onAnswer(d) {
           const c = calls.get(d.id);
           if (!c) return;
+          if (d.type === 'callChunk') return c.chunk && c.chunk(d.value);
           calls.delete(d.id);
-          if (typeof d.error === 'string') c.reject(new Error(d.error));
-          else c.resolve(d.type === 'refetched' ? d : d.value);
+          c.done();
+          if (typeof d.error !== 'string') return c.resolve(d.type === 'refetched' ? d : d.value);
+          const err = d.errorName === 'TypeError' ? new TypeError(d.error) : d.errorName === 'AbortError' ? new DOMException(d.error, 'AbortError') : new Error(d.error);
+          if (typeof d.errorText === 'string') err.text = d.errorText;
+          c.reject(err);
+        }
+        // A streamed completion: once its first chunk comes (an error before it rejects), an async iterable of its
+        // chunks, as the openai package's Stream (leaving the loop early, or controller.abort(), stops it)
+        function streamed(args, signal) {
+          const controller = new AbortController();
+          const stop = () => controller.abort();
+          if (signal) signal.addEventListener('abort', stop, { once: true });
+          const chunks = [];
+          let end = null;
+          let wake = () => {};
+          let started;
+          const first = new Promise((r) => (started = r));
+          const tell = () => (started(), wake());
+          askApp({ type: 'call', name: 'chat.completions.create', args }, controller.signal, (c) => (chunks.push(c), tell()))
+            .then(
+              () => (end = { done: true }),
+              (err) => (end = { error: err })
+            )
+            .finally(() => (signal && signal.removeEventListener('abort', stop), tell()));
+          const iterator = {
+            async next() {
+              while (!chunks.length && !end) await new Promise((r) => (wake = r));
+              if (chunks.length) return { done: false, value: chunks.shift() };
+              if (end.error) throw end.error;
+              return { done: true, value: undefined };
+            },
+            async return() {
+              controller.abort();
+              return { done: true, value: undefined };
+            },
+            [Symbol.asyncIterator]() {
+              return this;
+            }
+          };
+          return first.then(() => {
+            if (!chunks.length && end && end.error) throw end.error;
+            return Object.freeze({ controller, [Symbol.asyncIterator]: () => iterator });
+          });
         }
         // The shown page's api (only when the app gives one: a page the user shows, with the setting on in Settings →
         // Running code). nbl.files.list() / read(path) / write(path, text): the files of the page's site;
-        // nbl.chat(prompt, { system }): the text of a model's answer. Every call goes to the app over the port
+        // nbl.chat.completions.create(params, { signal }): OpenAI's Chat Completions (the app checks params);
+        // nbl.models(): the models create may name. Every call goes to the app over the port
         function installApi(names) {
           const has = (n) => names.includes(n);
           const call = (name, args) => askApp({ type: 'call', name, args });
@@ -278,7 +341,17 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
               read: (path) => call('files.read', { path: String(path) }),
               write: (path, text) => call('files.write', { path: String(path), text: String(text) })
             });
-          if (has('chat')) nbl.chat = (prompt, o) => call('chat', { prompt: String(prompt), system: o && o.system != null ? String(o.system) : undefined });
+          if (has('chat.completions.create')) {
+            const create = async (params, options) => {
+              const bad = Object.keys(options || {}).find((k) => k !== 'signal');
+              if (bad) throw new TypeError('nbl.chat.completions.create: the option ' + JSON.stringify(bad) + ' is not supported (only signal).');
+              const signal = options && options.signal;
+              const args = { params };
+              return params && params.stream === true ? streamed(args, signal) : askApp({ type: 'call', name: 'chat.completions.create', args }, signal);
+            };
+            nbl.chat = Object.freeze({ completions: Object.freeze({ create }) });
+          }
+          if (has('models')) nbl.models = () => call('models', {});
           window.nbl = Object.freeze(nbl);
         }
 
@@ -638,7 +711,7 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           const d = e.data || {};
           const given = e.ports[0];
           if (d.type === 'ping') port.postMessage({ type: 'pong', n: d.n });
-          else if (d.type === 'callResult' || d.type === 'refetched') onAnswer(d);
+          else if (d.type === 'callResult' || d.type === 'callChunk' || d.type === 'refetched') onAnswer(d);
           else if (d.type === 'run' && typeof d.code === 'string') {
             const files = d.files && typeof d.files === 'object' ? d.files : {};
             if (d.dom) void runHere({ id: d.id, code: d.code, files });

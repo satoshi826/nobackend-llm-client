@@ -6,6 +6,7 @@
 // frame to another sandbox page (one that reaches more) gets nothing.
 import { isSiteHost, sandboxCsp, sandboxPage, type SandboxNetwork } from '../../../csp.config';
 import { fetchableUrl } from '../fetcher/protocol';
+import { NotJsonError, type Completion, type CompletionChunk, type CompletionRequest } from '../chat/completions';
 
 export { isSiteHost, LIBRARY_HOSTS, SANDBOX_NETWORKS, type SandboxNetwork } from '../../../csp.config';
 /** What the sandbox reaches: any https address, nothing, or the sites listed (hosts) */
@@ -82,7 +83,7 @@ export interface SandboxPage {
 
 /**
  * What a shown page may ask the app for (Settings → Running code, for developers). Each throws an Error whose message
- * the page gets. paths are inside the page's site ('data/a.json')
+ * the page gets (a TypeError as one). paths are inside the page's site ('data/a.json')
  */
 export interface PageApi {
   files?: {
@@ -91,14 +92,47 @@ export interface PageApi {
     read(path: string): Promise<string | Blob | null>;
     write(path: string, text: string): Promise<void>;
   };
-  /** One answer of a model, with no tools */
-  chat?(prompt: string, system: string | undefined, signal: AbortSignal): Promise<string>;
+  /**
+   * nbl.chat.completions.create: parse checks what the page sent (parseCompletionRequest, with what create kept of its
+   * earlier answers); with stream, create gives each chunk to onChunk as it comes, and nothing at the end
+   */
+  completions?: {
+    parse(params: unknown): CompletionRequest;
+    create(req: CompletionRequest, signal: AbortSignal, onChunk: (chunk: CompletionChunk) => void): Promise<Completion | undefined>;
+  };
+  /** nbl.models(): the models create may name */
+  models?(): Promise<PageModel[]>;
+}
+
+/** A model a page may name: id as create takes it, and its price in USD per million tokens */
+export interface PageModel {
+  id: string;
+  name: string;
+  context_length?: number;
+  pricing?: { input?: number; output?: number };
 }
 
 /** The calls a page with this api gets (sandbox/sandbox.html builds nbl from them) */
-const apiNames = (api: PageApi) => [...(api.files ? ['files.list', 'files.read', 'files.write'] : []), ...(api.chat ? ['chat'] : [])];
+const apiNames = (api: PageApi) => [
+  ...(api.files ? ['files.list', 'files.read', 'files.write'] : []),
+  ...(api.completions ? ['chat.completions.create'] : []),
+  ...(api.models ? ['models'] : [])
+];
 
-/** Answer a page's call, checking what it sent before using it */
+/** An error as the page gets it: a TypeError, an AbortError or an Error, with the text of an answer that is not JSON */
+function errorAnswer(e: unknown) {
+  const err = e as Error | undefined;
+  return {
+    error: err?.message || String(e),
+    ...(e instanceof TypeError ? { errorName: 'TypeError' } : err?.name === 'AbortError' ? { errorName: 'AbortError' } : {}),
+    ...(e instanceof NotJsonError ? { errorText: e.text } : {})
+  };
+}
+
+/**
+ * Answer a page's call, checking what it sent before using it. signal stops it (the page stopped it, was closed or was
+ * shown again); a streamed answer's chunks come before its result, as { type: 'callChunk', id, value }
+ */
 async function answerCall(port: MessagePort, api: PageApi, d: { id: number; name?: unknown; args?: unknown }, signal: AbortSignal) {
   const args = (d.args && typeof d.args === 'object' ? d.args : {}) as Record<string, unknown>;
   const str = (k: string) => {
@@ -110,11 +144,15 @@ async function answerCall(port: MessagePort, api: PageApi, d: { id: number; name
     if (d.name === 'files.list' && api.files) value = await api.files.list();
     else if (d.name === 'files.read' && api.files) value = await api.files.read(str('path'));
     else if (d.name === 'files.write' && api.files) value = await api.files.write(str('path'), str('text'));
-    else if (d.name === 'chat' && api.chat) value = await api.chat(str('prompt'), typeof args.system === 'string' ? args.system : undefined, signal);
+    else if (d.name === 'chat.completions.create' && api.completions)
+      value = await api.completions.create(api.completions.parse(args.params), signal, (chunk) => {
+        port.postMessage({ type: 'callChunk', id: d.id, value: chunk });
+      });
+    else if (d.name === 'models' && api.models) value = await api.models();
     else throw new Error(`${String(d.name)} is not available to this page`);
     port.postMessage({ type: 'callResult', id: d.id, value });
   } catch (e) {
-    port.postMessage({ type: 'callResult', id: d.id, error: (e as Error).message || String(e) });
+    port.postMessage({ type: 'callResult', id: d.id, ...errorAnswer(e) });
   }
 }
 
@@ -242,12 +280,22 @@ export function renderInFrame(
     if (ctrl.signal.aborted) return port.close();
     let last = Date.now();
     let n = 0;
+    // The page's calls not answered yet, by id: each stops when the page stops it, or with the page
+    const calls = new Map<number, AbortController>();
+    const answer = (api: PageApi, d: { id: number }) => {
+      const stop = new AbortController();
+      const end = () => stop.abort();
+      calls.set(d.id, stop);
+      ctrl.signal.addEventListener('abort', end, { once: true });
+      void answerCall(port, api, d, stop.signal).finally(() => (calls.delete(d.id), ctrl.signal.removeEventListener('abort', end)));
+    };
     port.onmessage = (e) => {
       const d = e.data as { type?: string; items?: unknown; entries?: unknown; id?: unknown; host?: unknown };
       if (d?.type === 'pong') last = Date.now();
       else if (d?.type === 'blocked') cleanHosts([d.host]).forEach((h) => onBlocked?.(h));
       else if (d?.type === 'refetch') void answerRefetch(port, reach, d, ctrl.signal);
-      else if (d?.type === 'call' && typeof d.id === 'number' && page?.api) void answerCall(port, page.api, d as { id: number }, ctrl.signal);
+      else if (d?.type === 'call' && typeof d.id === 'number' && page?.api && !calls.has(d.id)) answer(page.api, d as { id: number });
+      else if (d?.type === 'callAbort' && typeof d.id === 'number') calls.get(d.id)?.abort();
       else if (d?.type === 'log') onLog?.(cleanLogs(d.entries));
       else if (d?.type === 'storage' && page?.storage) {
         // What the shown page sent: kept only in the shape storage has

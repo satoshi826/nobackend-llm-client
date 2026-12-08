@@ -234,12 +234,46 @@ export const sandboxRefetch: Flow = {
   }
 };
 
-/** A page that uses the page API when it has it: writes a file of its site, then lists and reads them */
-const API_PAGE = `<!doctype html><meta charset="utf-8"><title>API</title><p id="out">waiting</p><script>(async () => { const out = document.getElementById('out'); if (!window.nbl) { out.textContent = 'no page API'; return; } await nbl.files.write('data/note.txt', 'written by the page'); out.textContent = (await nbl.files.list()).join(', ') + ' / ' + (await nbl.files.read('data/note.txt')); })();</script>`;
+/**
+ * A page that uses the page API when it has it, each result on a line of its own: writes a file of its site, then lists
+ * and reads them; lists the models; asks the model without and with streaming, for a tool call and with the tool's
+ * result; and sends a parameter that is not supported
+ */
+const API_PAGE = `<!doctype html><meta charset="utf-8"><title>API</title><div id="out">waiting</div><script>
+const out = document.getElementById('out');
+const say = (text) => { const p = document.createElement('p'); p.textContent = text; out.append(p); };
+(async () => {
+  if (!window.nbl) { out.textContent = 'no page API'; return; }
+  out.textContent = '';
+  await nbl.files.write('data/note.txt', 'written by the page');
+  say((await nbl.files.list()).join(', ') + ' / ' + (await nbl.files.read('data/note.txt')));
+  const models = await nbl.models();
+  say('models: ' + (models.length > 0 && models.every((m) => m.id.startsWith('venice/') && m.name)));
+  const hi = [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'hello from the page' }];
+  const plain = await nbl.chat.completions.create({ messages: hi });
+  say('plain: ' + plain.object + ' ' + plain.choices[0].finish_reason + ' ' + plain.choices[0].message.content.includes('hello from the page'));
+  let text = '', chunks = 0, finish = '', usage = 0;
+  for await (const c of await nbl.chat.completions.create({ model: models[0].id, messages: hi, stream: true, stream_options: { include_usage: true } })) {
+    chunks++;
+    text += c.choices[0]?.delta?.content ?? '';
+    finish = c.choices[0]?.finish_reason ?? finish;
+    usage = c.usage?.total_tokens ?? usage;
+  }
+  say('streamed: ' + (chunks > 2) + ' ' + finish + ' ' + text.includes('hello from the page') + ' ' + (usage > 0));
+  const tools = [{ type: 'function', function: { name: 'give_item', description: 'Give an item', parameters: { type: 'object', properties: { item: { type: 'string' } } } } }];
+  const ask = [{ role: 'user', content: '#call give_item {"item":"apple"}' }];
+  const called = await nbl.chat.completions.create({ messages: ask, tools });
+  const call = called.choices[0].message.tool_calls[0];
+  say('tool: ' + called.choices[0].finish_reason + ' ' + call.function.name + ' ' + call.function.arguments);
+  const after = await nbl.chat.completions.create({ messages: [...ask, called.choices[0].message, { role: 'tool', tool_call_id: call.id, content: 'given' }], tools });
+  say('after: ' + after.choices[0].message.content);
+  await nbl.chat.completions.create({ messages: hi, top_p: 0.5 }).catch((e) => say('refused: ' + e.name + ' ' + e.message));
+})().catch((e) => say('failed: ' + e.message));
+</script>`;
 
 export const pageApi: Flow = {
   name: 'page-api',
-  label: 'a page shown from the Files tab has no window.nbl → Settings → Running code, for developers: the page API is turned on → shown again, the page writes, lists and reads the files of its site',
+  label: 'a page shown from the Files tab has no window.nbl → Settings → Running code, for developers: the page API is turned on → shown again, the page writes, lists and reads the files of its site, lists the models, gets answers without and with streaming, a tool call and the answer to its result, and a TypeError for a parameter not supported',
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -265,5 +299,15 @@ export const pageApi: Flow = {
 
     await show();
     await preview.getByText('data/note.txt, index.html / written by the page').waitFor();
+    for (const line of [
+      'models: true',
+      'plain: chat.completion stop true',
+      'streamed: true stop true true',
+      'tool: tool_calls give_item {"item":"apple"}',
+      'after: 結果: given',
+      'refused: TypeError nbl.chat.completions.create: top_p is not supported.'
+    ])
+      await preview.getByText(line, { exact: true }).waitFor();
+    if (await preview.getByText(/^failed: /).count()) throw new Error(`The page failed: ${await preview.getByText(/^failed: /).textContent()}`);
   }
 };

@@ -1043,5 +1043,29 @@ export const SCENARIOS: Scenario[] = [
       'the answer lists north 1630, east 990, south 850 in that order': /north\D{0,40}1,?630[^]*east\D{0,40}990[^]*south\D{0,40}850/i.test(r.answer),
       'no file left in the folder': !changed(r).length
     })
+  },
+  // With the page API on: load_skill page-api, then write_file of one page that sends the conversation so far with each
+  // nbl.chat.completions.create call and keeps it with nbl.files or localStorage. preview_page has no nbl, so the
+  // answer tells the user to open the page from the Files tab
+  {
+    id: 'L1',
+    title: 'Make a page where the user talks with a character that remembers',
+    scene: 'page-api',
+    requests: ['Make a page where I can chat with a witch character who remembers what we said.'],
+    tools: ['load_skill', 'write_file'],
+    shortest: 2,
+    check: (r) => {
+      const code = changed(r)
+        .filter((p) => /\.(html?|m?js)$/.test(p))
+        .map((p) => text(r, p) ?? '')
+        .join('\n');
+      return {
+        // Each reply goes back into the array the next call sends: pushed as an assistant message, or as the message itself
+        'the page calls nbl.chat.completions.create with messages that hold the earlier turns':
+          /nbl\.chat\.completions\.create\s*\(/.test(code) && /messages\s*:/.test(code) && /role\s*:\s*['"]assistant['"]|\.push\(\s*[\w.]*choices\[0\]\.message\b/.test(code),
+        'it keeps the conversation with nbl.files or localStorage': /nbl\.files\.write\s*\(|localStorage\s*(\.setItem\s*\(|\[)/.test(code),
+        'it holds no API key': !!code && !/api[_-]?key|authorization|bearer\s|\bsk-[\w-]{8,}|new\s+OpenAI\b|api\.openai\.com|openrouter\.ai\/api/i.test(code)
+      };
+    }
   }
 ];

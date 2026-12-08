@@ -662,7 +662,7 @@ describe('file tools', () => {
   it('tells the model about the page API only with the setting on, and about fetching again through the app only in a build with a relay and a network', () => {
     const described = (o: { pageApi?: boolean; refetch?: boolean; reach?: SandboxReach }) => makeFileTools(memDeps().deps, { skillLoaded: false, sees: false, reach: 'web', ...o }).find((t) => t.name === 'write_file')!.description;
     expect(described({})).not.toContain('nbl');
-    expect(described({ pageApi: true })).toContain('nbl.files.write(path, text)');
+    expect(described({ pageApi: true })).toContain('window.nbl: load the skill page-api first.');
     expect(described({ pageApi: true })).not.toContain('CORS');
     expect(described({ refetch: true })).toContain(" A GET to an https site that refuses browsers (CORS) is fetched again through the app's fetch page, which asks the user.");
     expect(described({ refetch: true, reach: ['esm.sh'] })).toContain('CORS');

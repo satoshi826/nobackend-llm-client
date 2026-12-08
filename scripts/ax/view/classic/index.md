@@ -16,4 +16,5 @@ The scenes of [../index.md](../index.md) with list_files, search_files, move_fil
 | [long-session](long-session.md) | 2770 | 437 | 6000 | 466 |
 | [weekly-notes](weekly-notes.md) | 2770 | 437 | 3097 | 437 |
 | [small-model](small-model.md) | 2770 | 437 | 3046 | 437 |
+| [page-api](page-api.md) | 1319 | -93 | 1682 | -93 |
 | [all-tools](all-tools.md) | 3008 | 375 | 3309 | 375 |

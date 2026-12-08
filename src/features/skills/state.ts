@@ -12,6 +12,7 @@ import type { PackageFile, SkillPackage } from '../../lib/skills/package';
 import { zip } from '../../lib/zip';
 import { BUILTIN_NAMES, BUILTIN_SKILLS } from '../../lib/skills/builtin';
 import { defineFeatureSettings } from '../../state/feature-settings';
+import { settings } from '../../state/settings';
 import { registerDataLoader } from '../../state/lifecycle';
 import { keepData } from '../../state/keep-data';
 import { registerToolProvider } from '../../state/tool-registry';
@@ -26,8 +27,8 @@ export const skills = signal<Skill[]>([]);
 /** Each user skill's files, by skill id (built-in skills have none): what the tools offer depends on them */
 const filesBySkill = signal<Record<string, SkillFile[]>>({});
 const filesOf = (id: string): SkillFile[] => filesBySkill.value[id] ?? [];
-/** Built-in skills (including ones turned off) */
-export const builtinSkills: Skill[] = BUILTIN_SKILLS.map((b) => ({
+/** Built-in skills, with the setting each needs */
+const BUILTINS = BUILTIN_SKILLS.map((b): Skill & { needs?: 'pageApi' } => ({
   id: `builtin:${b.name}`,
   name: b.name,
   // Getters: the text follows the current language
@@ -40,14 +41,17 @@ export const builtinSkills: Skill[] = BUILTIN_SKILLS.map((b) => ({
   modelInvocable: true,
   createdAt: 0,
   updatedAt: 0,
-  builtin: true
+  builtin: true,
+  ...(b.needs ? { needs: b.needs } : {})
 }));
+/** Built-in skills offered (including ones turned off): those whose setting is on */
+export const builtinSkills = computed((): Skill[] => BUILTINS.filter((b) => !b.needs || settings.value[b.needs]));
 /** Built-in skills that are turned off */
 export const skillSettings = defineFeatureSettings('skills', { disabledBuiltinSkills: [] as string[] }, {
   legacy: (old) => (Array.isArray(old.disabledBuiltinSkills) ? { disabledBuiltinSkills: old.disabledBuiltinSkills.filter((x): x is string => typeof x === 'string') } : {})
 });
 /** Usable skills (enabled built-ins + user skills) */
-export const allSkills = computed(() => [...builtinSkills.filter((s) => !skillSettings.value.value.disabledBuiltinSkills.includes(s.name)), ...skills.value]);
+export const allSkills = computed(() => [...builtinSkills.value.filter((s) => !skillSettings.value.value.disabledBuiltinSkills.includes(s.name)), ...skills.value]);
 /** Skills the model can choose from the list */
 export const modelSkills = computed(() => allSkills.value.filter((s) => s.modelInvocable));
 /** Skills attached to the next send (IDs) */

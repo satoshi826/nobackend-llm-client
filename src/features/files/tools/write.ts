@@ -8,9 +8,8 @@ import { allowedSites, details, isAbsolute, isSkillMd, obj, REFETCH_NOTE, requir
 import { FILE_TOOLS_DEFAULT, WRITE_FILE } from './names';
 import { notText } from './variant';
 
-/** What a page the user shows may call with the page API on (Settings → Running code, for developers), for the model writing it */
-const PAGE_API_NOTE =
-  " A page the user opens (not one preview_page shows) also has window.nbl, whose calls return promises: nbl.files.list(), nbl.files.read(path) (text, a Blob, or null) and nbl.files.write(path, text) for the files of its site (paths from the site's top), and nbl.chat(prompt, { system }) for the text of one model answer (no tools).";
+/** With the page API on (Settings → Running code, for developers), where the model writing a page learns of it */
+const PAGE_API_NOTE = " A page the user opens can use the model and its site's files through window.nbl: load the skill page-api first.";
 
 /**
  * What a page in the sandbox loads besides its site's files, as its network lets it (Settings → Running code); refetch:

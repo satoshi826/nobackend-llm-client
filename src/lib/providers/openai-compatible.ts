@@ -149,7 +149,12 @@ export function buildChatBody(preset: ProviderPreset, req: ChatRequest): Record<
   if (p.seed !== undefined) body.seed = p.seed;
   if (req.tools?.length) {
     body.tools = req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
+    const choice = req.toolChoice;
+    if (choice) body.tool_choice = typeof choice === 'string' ? choice : { type: 'function', function: { name: choice.name } };
   }
+  const format = req.responseFormat;
+  if (format?.type === 'json') body.response_format = { type: 'json_object' };
+  else if (format) body.response_format = { type: 'json_schema', json_schema: { name: format.name, schema: format.schema, ...(format.strict !== undefined ? { strict: format.strict } : {}) } };
   if (preset.flex && req.providerOptions?.[preset.id]?.service_tier === 'flex') body.service_tier = 'flex';
   if (preset.transformRequest) body = preset.transformRequest(body, req);
   return body;

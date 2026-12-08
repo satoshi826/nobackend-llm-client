@@ -625,6 +625,15 @@ export const SCENES: Scene[] = [
     }
   },
   {
+    name: 'page-api',
+    about: 'A new conversation with no working folder, with "Let pages use their files and the model" on (Settings → Running code, for developers): pages the user opens from the Files tab get window.nbl, and the built-in skill page-api is offered.',
+    conv: conversation('c-page-api'),
+    async setup(conv) {
+      settings.value = { ...DEFAULT_SETTINGS, pageApi: true };
+      return [userMessage(conv, null, REQUEST)];
+    }
+  },
+  {
     name: 'all-tools',
     about: 'The working-folder scene with every optional tool on: web search through Tavily (a Tavily key, chosen over the connection’s own search) and the app’s own tools (Settings → About). Image generation is left out: the images scenes have it.',
     conv: conversation('c-all', 'sales-report/'),

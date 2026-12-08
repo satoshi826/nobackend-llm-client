@@ -1,9 +1,10 @@
 // The Python worker's script: the app imports it bundled into one classic script (?sandbox-worker, vite.config.ts) and
-// hands its text, with Pyodide's files, to the shell's python3 command, which has the sandbox page start it for one
-// command. The page gives it Pyodide's files and what the page's network reaches; the command gives it, over the port,
-// what to run (python-runner.ts). It starts Pyodide from those files (never from the network), loads the packages the
-// code imports from Pyodide's CDN where the network reaches it, runs the code, and answers on the port: { started },
-// { packages } as it loads them, { running }, then { result } or { failed }. The page stops it afterwards.
+// hands its text, with Pyodide's files, to the shell's python3 command; the sandbox page starts it, ahead of the command
+// that takes it or for it, and gives it to one command. The page gives it Pyodide's files and what the page's network
+// reaches, and it starts Pyodide from those files (never from the network); then the port to the command, which gives
+// it what to run (python-runner.ts). It loads the packages the code imports from Pyodide's CDN where the network
+// reaches it, runs the code, and answers on the port: { started }, { packages } as it loads them, { running }, then
+// { result } or { failed }. The page stops it afterwards.
 import type { loadPyodide as LoadPyodide, PyodideAPI } from 'pyodide';
 import { runPython, type PyResult, type PyRun } from './python-runner';
 import { PYODIDE_CDN, type PyodideFiles } from './shell-protocol';
@@ -12,10 +13,13 @@ import { PYODIDE_CDN, type PyodideFiles } from './shell-protocol';
 const INDEX = 'pyodide-files:/';
 const CDN_HOST = new URL(PYODIDE_CDN).host;
 
-/** What the page gives it: Pyodide's files, what its network reaches, and the port to the command */
+/** What the page gives it first: Pyodide's files and what its network reaches */
 interface Start {
   files: Omit<PyodideFiles, 'worker'>;
   network: { network: 'web' | 'allowlist' | 'none' };
+}
+/** Then, when a command takes it: the port to the command */
+interface Take {
   port: MessagePort;
 }
 
@@ -54,12 +58,19 @@ async function start(files: Start['files']): Promise<PyodideAPI> {
 
 const inWords = (names: string[]) => (names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
-onmessage = (e: MessageEvent<Start>) => {
-  const { files, network, port } = e.data;
+let begun: (Start & { started: Promise<PyodideAPI> }) | undefined;
+onmessage = (e: MessageEvent<Start | Take>) => {
+  if ('files' in e.data) {
+    begun = { ...e.data, started: start(e.data.files) };
+    // A Python that did not start says so to the command that takes it
+    begun.started.catch(() => {});
+  } else if (begun) serve(e.data.port, begun);
+};
+
+function serve(port: MessagePort, { files, network, started }: NonNullable<typeof begun>) {
   const say = (m: object, transfer: Transferable[] = []) => {
     port.postMessage(m, transfer);
   };
-  const started = start(files);
   port.onmessage = async (m: MessageEvent<{ run: PyRun }>) => {
     let py: PyodideAPI;
     try {
@@ -94,4 +105,4 @@ onmessage = (e: MessageEvent<Start>) => {
     }
     say({ result: r }, [r.stdout.buffer, r.stderr.buffer, ...r.edits.flatMap((x) => (x.op === 'write' ? [x.data.buffer] : []))]);
   };
-};
+}

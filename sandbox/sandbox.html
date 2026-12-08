@@ -72,9 +72,9 @@
                                            (sandbox/shell-protocol.ts); in a worker of its own, stopped after
                                            timeoutMs, and answer { type: 'shellResult', id, code, stdout, stderr, cut,
                                            changes, python, blocked? } or { type: 'shellResult', id, error }. Its
-                                           python3 has this page start a Python worker (sandbox/python-worker.ts,
-                                           bundled, its script and Pyodide's files sent by the shell's worker) and
-                                           stops it; while Python starts and loads packages the shell's worker holds
+                                           python3 has this page give it a Python worker (sandbox/python-worker.ts,
+                                           bundled, its script and Pyodide's files sent by the shell's worker),
+                                           started ahead when one ran before, and stops it; while Python starts and loads packages the shell's worker holds
                                            the time, which this page tells the app as
     { type: 'hold', job, on }              (sent) the run's time stops (on) or goes on again
     { type: 'stop', id }                   stop the run, script or shell with that id at once
@@ -362,6 +362,47 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
 
         /** Workers running, by the id of their job: stopped by { type: 'stop', id } */
         const running = new Map();
+
+        // Python workers (python-worker.ts): each command gets one that has run nothing. Once one has run, the next is
+        // started ahead (Pyodide takes a second to start, several on a phone) and given to the next command with the
+        // same script; unused, it is stopped after SPARE_MS
+        const SPARE_MS = 5 * 60 * 1000;
+        let spare = null;
+        function newPython(source, files) {
+          const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+          const py = new Worker(url);
+          py.postMessage({ files, network: { network: NETWORK.network } });
+          return { py, url, source, files };
+        }
+        function endPython(p) {
+          p.py.terminate();
+          URL.revokeObjectURL(p.url);
+        }
+        function dropSpare() {
+          if (!spare) return;
+          clearTimeout(spare.timer);
+          endPython(spare);
+          spare = null;
+        }
+        function startSpare(source, files) {
+          if (spare) return;
+          const s = (spare = newPython(source, files));
+          s.timer = setTimeout(dropSpare, SPARE_MS);
+          s.py.onerror = (ev) => {
+            ev.preventDefault();
+            if (spare === s) dropSpare();
+          };
+        }
+        function takePython(source, files) {
+          if (spare && spare.source === source) {
+            const s = spare;
+            clearTimeout(s.timer);
+            spare = null;
+            return s;
+          }
+          dropSpare();
+          return newPython(source, files);
+        }
         // A job in a worker of its own, answered as `type`, stopped after timeoutMs. What it prints as it runs goes to
         // sofar, which gives it back in the answer's shape when the job does not end by itself. transfer: the ports
         // the message hands the worker
@@ -393,23 +434,22 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           // A Python worker: it tells only what the CSP blocks in it; its answers go to the shell's worker over the port
           function startPython(p, given) {
             if (done || !p || typeof p.n !== 'number' || typeof p.source !== 'string' || !given || pythons.has(p.n)) return;
-            const pyUrl = URL.createObjectURL(new Blob([p.source], { type: 'text/javascript' }));
-            const py = new Worker(pyUrl);
-            pythons.set(p.n, { py, pyUrl });
-            py.onmessage = (m) => m.data && typeof m.data === 'object' && 'blocked' in m.data && noteBlocked(m.data.blocked);
-            py.onerror = (ev) => {
+            const python = takePython(p.source, p.files);
+            pythons.set(p.n, python);
+            python.py.onmessage = (m) => m.data && typeof m.data === 'object' && 'blocked' in m.data && noteBlocked(m.data.blocked);
+            python.py.onerror = (ev) => {
               ev.preventDefault();
               stopPython(p.n);
               worker.postMessage({ pythonEnded: p.n, why: String(ev.message || 'Python failed') });
             };
-            py.postMessage({ files: p.files, network: { network: NETWORK.network }, port: given }, [given]);
+            python.py.postMessage({ port: given }, [given]);
           }
           function stopPython(n) {
             const p = pythons.get(n);
             if (!p) return;
             pythons.delete(n);
-            p.py.terminate();
-            URL.revokeObjectURL(p.pyUrl);
+            endPython(p);
+            startSpare(p.source, p.files);
           }
           worker.onmessage = (m) => {
             const data = m.data && typeof m.data === 'object' ? m.data : null;

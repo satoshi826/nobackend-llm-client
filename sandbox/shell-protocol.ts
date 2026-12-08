@@ -102,9 +102,9 @@ export type WireChange =
 export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: boolean; changes: WireChange[]; python: PythonScript[] } | { error: string };
 
 /**
- * Shell worker → sandbox page, while python3 runs: { pythonStart: { n, source, files }, port } starts a Python worker
- * (python-worker.ts, the script `source`) with Pyodide's files and what the page's network reaches, on the port the
- * command talks to it over; { pythonStop: n } stops it; { hold: boolean } stops the line's time while Python starts
+ * Shell worker → sandbox page, while python3 runs: { pythonStart: { n, source, files }, port } gives the command a
+ * Python worker (python-worker.ts, the script `source`) started with Pyodide's files and what the page's network
+ * reaches (ahead, when one ran before), on the port the command talks to it over; { pythonStop: n } stops it; { hold: boolean } stops the line's time while Python starts
  * and loads packages, and starts it again. Page → shell worker: { pythonEnded: n, why } when it failed by itself
  */
 export type PageRequest = { pythonStart: { n: number; source: string; files: Omit<PyodideFiles, 'worker'> } } | { pythonStop: number } | { hold: boolean };

@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { closePreview, dropFromPreview, openPreview, preview, stepPreview } from './preview';
 import { registerRoute, setHash } from './router';
 
-/** The next popstate handled (history.back() is asynchronous) */
-const popped = () => new Promise<void>((r) => setTimeout(r, 0));
+/** The next popstate (history.back() is asynchronous; the router's handler, added first, has run by then) */
+const popped = () => new Promise<void>((r) => addEventListener('popstate', () => r(), { once: true }));
 
 const files = (...ids: string[]) => ids.map((fileId) => ({ fileId }));
 const shown = () => {

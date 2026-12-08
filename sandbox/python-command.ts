@@ -12,7 +12,7 @@ import type { PyResult, PyRun } from './python-runner';
 import { PYTHON_VERSION, type PyodideFiles, type PythonScript } from './shell-protocol';
 
 /** Starting Python (Pyodide's files from the app, and Pyodide itself), then loading the packages the code imports */
-export const START_MS = 15_000;
+export const START_MS = 60_000;
 export const PACKAGES_MS = 90_000;
 /** Paths of what was left out that stderr names, at most */
 const NAMED = 10;

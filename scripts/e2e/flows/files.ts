@@ -2,7 +2,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
-import { addVenice, attachPdf, type Flow, openFilesTab, pickFiles, pickModel, previewLayer, samplePdf, samplePng, send, settled, until } from './helpers.ts';
+import type { Page } from 'playwright';
+import { addVenice, type Flow, openFilesTab, pickFiles, pickModel, previewLayer, samplePdf, samplePng, send, settled, until } from './helpers.ts';
 
 export const files: Flow = {
   name: 'files',
@@ -140,66 +141,26 @@ export const files: Flow = {
   }
 };
 
-export const folders: Flow = {
-  name: 'folders',
-  label: 'a model makes its working folder with a page → a new empty folder in the Files tab, listed in the sidebar with a count of 0 → the working folder renamed there → the chat still works in it, by its new name → after a reload both folders are there, the empty one too, in the sidebar as well → the delete of the empty folder says nothing is inside, and deleted, it leaves both lists at once',
-  async run({ page, url, shot }) {
-    await page.goto(url);
-    await addVenice(page);
-    await send(page, 'ページを作って');
-    await page.getByText('counter-page/counter.html').first().waitFor();
-    await settled(page);
-    await page.getByRole('tab', { name: 'Files' }).click();
-    const main = page.getByRole('main');
-    await main.getByText('counter-page', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Add here' }).click();
-    await page.getByRole('menuitem', { name: 'New folder' }).click();
-    await page.getByLabel('Folder name').fill('drafts');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await main.getByText('drafts', { exact: true }).waitFor();
-    // An empty folder is listed in the sidebar too, holding nothing
-    const sidebarDrafts = page.getByRole('navigation', { name: 'File views' }).getByRole('button', { name: /^drafts\s*0$/ });
-    await sidebarDrafts.waitFor();
-    // Renamed in the Files tab, the folder stays the chat's working folder
-    await main.getByText('counter-page', { exact: true }).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Rename folder' }).click();
-    await page.getByRole('dialog').getByRole('textbox').fill('renamed-page');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await main.getByText('renamed-page', { exact: true }).waitFor();
-    await page.getByRole('tab', { name: 'Chats' }).click();
-    await page.getByRole('button', { name: 'Working folder: renamed-page' }).waitFor();
-    // Folders are kept, an empty one too
-    await page.reload();
-    await page.getByRole('tab', { name: 'Files' }).click();
-    await page.getByRole('main').getByText('drafts', { exact: true }).waitFor();
-    await page.getByRole('main').getByText('renamed-page', { exact: true }).waitFor();
-    await sidebarDrafts.waitFor();
-    // Deleted, it leaves the folder view and the sidebar at once
-    await page.getByRole('main').getByText('drafts', { exact: true }).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Delete' }).click();
-    // Its confirmation says there is nothing inside, not a count of files
-    await page.getByRole('alertdialog').getByText('This deletes the folders "drafts": no files are inside.', { exact: true }).waitFor();
-    await shot('delete-empty-folder');
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
-    await page.getByRole('main').getByText('drafts', { exact: true }).waitFor({ state: 'detached' });
-    await sidebarDrafts.waitFor({ state: 'detached' });
-  }
-};
+/** A folder's row in the sidebar of the Files tab, holding nothing */
+const emptyInSidebar = (page: Page, name: string) => page.getByRole('navigation', { name: 'File views' }).getByRole('button', { name: new RegExp(`^${name}\\s*0$`) });
 
 export const workingFolder: Flow = {
-  name: 'workingFolder',
+  name: 'working-folder',
   label:
-    "a chat with a message and no working folder → its header offers one; the folder chooser (Esc gives the focus back) gives it a folder of the Files tab → the model's next reply lists it under /user/ → a new chat makes a new folder from the chooser, which is the chat's → that folder deleted in the Files tab, the header says so and offers the chooser again → the first folder in the Files tab lists the first chat, which opens from there",
+    "a new empty folder in the Files tab, listed in the sidebar with a count of 0 → a chat with a message and no working folder → its header offers one; the folder chooser (Esc gives the focus back) gives it that folder → renamed in the Files tab, the folder stays the chat's working folder, by its new name, and the model's next reply lists it under /user/ → a new chat makes a new folder from the chooser, which is the chat's → after a reload the empty folder is there, in the sidebar too → its delete says nothing is inside, and deleted, it leaves both lists at once; the header says so and offers the chooser again → the first folder in the Files tab lists the first chat, which opens from there",
   async run({ page, url, a11y, focus, shot }) {
     await page.goto(url);
     await addVenice(page);
     await openFilesTab(page);
+    const main = page.getByRole('main');
     await page.getByRole('button', { name: 'Add here' }).click();
     await page.getByRole('menuitem', { name: 'New folder' }).click();
     // Sent from the field: the dialog's Save button may still be rising into place
     await page.getByLabel('Folder name').fill('travel-notes');
     await page.getByLabel('Folder name').press('Enter');
-    await page.getByRole('main').getByText('travel-notes', { exact: true }).waitFor();
+    await main.getByText('travel-notes', { exact: true }).waitFor();
+    // An empty folder is listed in the sidebar too, holding nothing
+    await emptyInSidebar(page, 'travel-notes').waitFor();
     await page.getByRole('tab', { name: 'Chats' }).click();
     // The empty screen leaves the folder to the header
     await page.getByRole('main').getByRole('button', { name: 'Attach a file', exact: true }).waitFor();
@@ -226,11 +187,20 @@ export const workingFolder: Flow = {
     await chooser.getByRole('button', { name: /^travel-notes/ }).click();
     await header.getByRole('button', { name: 'Working folder: travel-notes', exact: true }).waitFor();
     await shot('header-folder');
+    // Renamed in the Files tab, the folder stays the chat's working folder
+    await openFilesTab(page);
+    await main.getByText('travel-notes', { exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Rename folder' }).click();
+    await page.getByRole('dialog').getByRole('textbox').fill('travel-journal');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await main.getByText('travel-journal', { exact: true }).waitFor();
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await header.getByRole('button', { name: 'Working folder: travel-journal', exact: true }).waitFor();
     // The folder's files reach the model in the note sent with the next message: its listing of /user/ has it
     await send(page, `#call bash ${JSON.stringify({ command: 'ls /user/' })}`);
     await settled(page);
     const listed = await page.locator('[data-message-id]').last().textContent();
-    if (!/結果:[\s\S]*travel-notes/.test(listed ?? '')) throw new Error(`The model's listing of /user/ does not have the folder: ${listed}`);
+    if (!/結果:[\s\S]*travel-journal/.test(listed ?? '')) throw new Error(`The model's listing of /user/ does not have the folder: ${listed}`);
 
     // A new chat: a new folder made in the chooser is its own
     await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
@@ -241,23 +211,32 @@ export const workingFolder: Flow = {
     await header.getByRole('button', { name: 'Working folder: trip-plan', exact: true }).waitFor();
     await send(page, '旅の計画');
     await settled(page);
-    // Deleted in the Files tab, the header says so, and the chooser gives it another
+    // Folders are kept, an empty one too
+    await page.reload();
     await openFilesTab(page);
-    await page.getByRole('main').getByText('trip-plan', { exact: true }).click({ button: 'right' });
+    await main.getByText('trip-plan', { exact: true }).waitFor();
+    await emptyInSidebar(page, 'trip-plan').waitFor();
+    // Deleted in the Files tab, it leaves the folder view and the sidebar at once; the header says so, and the chooser
+    // gives it another
+    await main.getByText('trip-plan', { exact: true }).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Delete' }).click();
+    // Its confirmation says there is nothing inside, not a count of files
+    await page.getByRole('alertdialog').getByText('This deletes the folders "trip-plan": no files are inside.', { exact: true }).waitFor();
+    await shot('delete-empty-folder');
     await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
-    await page.getByRole('main').getByText('trip-plan', { exact: true }).waitFor({ state: 'detached' });
+    await main.getByText('trip-plan', { exact: true }).waitFor({ state: 'detached' });
+    await emptyInSidebar(page, 'trip-plan').waitFor({ state: 'detached' });
     await page.getByRole('tab', { name: 'Chats' }).click();
     const deleted = header.getByRole('button', { name: 'Working folder deleted', exact: true });
     await deleted.click();
-    await chooser.getByRole('button', { name: /^travel-notes/ }).waitFor();
+    await chooser.getByRole('button', { name: /^travel-journal/ }).waitFor();
     await page.keyboard.press('Escape');
     await chooser.waitFor({ state: 'detached' });
     await shot('header-deleted');
 
     // The first folder lists its chat, which opens from there
     await openFilesTab(page);
-    await page.getByRole('main').getByText('travel-notes', { exact: true }).click();
+    await main.getByText('travel-journal', { exact: true }).click();
     // Before the folder's sort, with no label of their own
     const chats = page.getByRole('list', { name: 'Chats in this folder' });
     await chats.getByRole('button', { name: 'こんにちは' }).waitFor();
@@ -265,40 +244,25 @@ export const workingFolder: Flow = {
     await a11y('folder chats');
     await shot('folder-chats');
     await chats.getByRole('button', { name: 'こんにちは' }).click();
-    await header.getByRole('button', { name: 'Working folder: travel-notes', exact: true }).waitFor();
-    await page.getByRole('main').getByText('こんにちは', { exact: true }).first().waitFor();
-  }
-};
-
-export const missingFiles: Flow = {
-  name: 'missing-files',
-  label: 'a model tries a page with preview_page whose module imports a saved library that imports a file not saved beside it, and whose classic script has a syntax error → the result tells that file by its /user path and its importer\'s, and nothing for the module script that failed with it, and the syntax error as it is, with the page\'s /user path, which inline script and the line in it',
-  // The sandbox's CSP refuses the file's URL, and the browser says so; the page's syntax error is the browser's too (in
-  // Chromium's words, and WebKit's)
-  expected: ["vendor/three.core.js' violates", 'vendor/three.core.js because it does not appear in the script-src directive', 'missing ) after argument list', "Expected ')' to end an argument list"],
-  async run({ page, url }) {
-    await page.goto(url);
-    await addVenice(page);
-    await send(page, '欠けたライブラリを試して');
-    await page.getByRole('button', { name: 'Run', exact: true }).click();
-    const result = page.locator('[data-message-id]').last();
-    await result.getByText('Console and errors (2):').waitFor();
-    await settled(page);
-    // The error's words are the browser's
-    const lines = [
-      /\[exception\] (Uncaught )?SyntaxError: .+? \(\/user\/missing-library\/index\.html, inline script 2, line 2\)/,
-      '[resource] Did not load: /user/missing-library/vendor/three.core.js, imported by /user/missing-library/vendor/three.module.js (no such file in the site: save it at that path, e.g. with fetch_file from the folder of the address /user/missing-library/vendor/three.module.js came from)'
-    ];
-    const text = (await result.textContent()) ?? '';
-    for (const line of lines) if (typeof line === 'string' ? !text.includes(line) : !line.test(text)) throw new Error(`The page did not log ${line}: ${text}`);
+    await header.getByRole('button', { name: 'Working folder: travel-journal', exact: true }).waitFor();
+    await main.getByText('こんにちは', { exact: true }).first().waitFor();
   }
 };
 
 export const triedPage: Flow = {
   name: 'tried-page',
-  label: 'a model tries a page with preview_page whose module imports a saved library that imports another by a bare name no import map maps, and that warns and makes a sound, with a script that waits past its time limit → the result tells the warning, that its AudioContext stays suspended (its resume() does not end), the browser\'s error on that name with the import map to add, and says the script had not ended after 10 s while the page answered, with what the script logged and the page\'s text as it was then',
-  // The browser's own error on the bare name (Chromium's words, and WebKit's)
-  expected: ['Failed to resolve module specifier "three"', "Module name, 'three' does not resolve"],
+  label: "a model tries a page with preview_page whose module imports a saved library that imports another by a bare name no import map maps, and that warns and makes a sound, with a script that waits past its time limit → the result tells the warning, that its AudioContext stays suspended (its resume() does not end), the browser's error on that name with the import map to add, and says the script had not ended after 10 s while the page answered, with what the script logged and the page's text as it was then → it tries a page whose module imports a saved library that imports a file not saved beside it, and whose classic script has a syntax error → the result tells that file by its /user path and its importer's, and nothing for the module script that failed with it, and the syntax error as it is, with the page's /user path, which inline script and the line in it",
+  expected: [
+    // The browser's own error on the bare name (Chromium's words, and WebKit's)
+    'Failed to resolve module specifier "three"',
+    "Module name, 'three' does not resolve",
+    // The sandbox's CSP refuses the missing file's URL, and the browser says so; the page's syntax error is the
+    // browser's too (in Chromium's words, and WebKit's)
+    "vendor/three.core.js' violates",
+    'vendor/three.core.js because it does not appear in the script-src directive',
+    'missing ) after argument list',
+    "Expected ')' to end an argument list"
+  ],
   async run({ page, url }) {
     await page.goto(url);
     await addVenice(page);
@@ -318,6 +282,21 @@ export const triedPage: Flow = {
     if (/line \d+\) → "three"/.test(text)) throw new Error(`The result placed the error on the bare name at a line: ${text}`);
     // Nothing of its sound starts: its resume() does not end
     if (text.includes('[log] resumed')) throw new Error(`The tried page's sound started: ${text}`);
+
+    // In a chat of its own: the mock writes into the chat's working folder, where this page would replace the first
+    await page.getByRole('button', { name: 'New chat' }).click();
+    await send(page, '欠けたライブラリを試して');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const missing = page.locator('[data-message-id]').last();
+    await missing.getByText('Console and errors (2):').waitFor();
+    await settled(page);
+    // The error's words are the browser's
+    const missingLines = [
+      /\[exception\] (Uncaught )?SyntaxError: .+? \(\/user\/missing-library\/index\.html, inline script 2, line 2\)/,
+      '[resource] Did not load: /user/missing-library/vendor/three.core.js, imported by /user/missing-library/vendor/three.module.js (no such file in the site: save it at that path, e.g. with fetch_file from the folder of the address /user/missing-library/vendor/three.module.js came from)'
+    ];
+    const missingText = (await missing.textContent()) ?? '';
+    for (const line of missingLines) if (typeof line === 'string' ? !missingText.includes(line) : !line.test(missingText)) throw new Error(`The page did not log ${line}: ${missingText}`);
   }
 };
 
@@ -541,15 +520,5 @@ export const binaryFiles: Flow = {
     // ls -l lists it with its size
     await answer.getByText(/一覧: -rw-r--r-- work \d+ .* data\.zip/).waitFor();
     await settled(page);
-  }
-};
-
-export const pdf: Flow = {
-  name: 'pdf',
-  label: 'attach a PDF → its text, Japanese too, is read by the PDF worker under its own CSP',
-  async run({ page, url, tmp }) {
-    await page.goto(url);
-    await addVenice(page);
-    await attachPdf(page, tmp);
   }
 };

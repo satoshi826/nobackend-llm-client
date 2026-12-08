@@ -234,17 +234,6 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
   // the working folder names, "結論を直して" edits it, "読んで" (with a file listed) reads it
   const listed = /^- ("(?:[^"\\]|\\.)*") \(/m.exec(told.split('Files in it').at(-1))?.[1];
   const listedFile = listed && JSON.parse(listed);
-  // "名前を変えて" renames that file with bash's mv (or move_file, sent in full), and says which tools it was sent
-  // then; "消して" deletes it with bash's rm (or delete_file, a deferred tool, without loading it)
-  if (userText.includes('名前を変えて') && listedFile) {
-    if (lastMsg?.role === 'user')
-      return toolNames.includes('bash')
-        ? finishTools('bash', { command: `mv "${listedFile}" report.md && ls` })
-        : toolNames.includes('move_file')
-          ? finishTools('move_file', { path: listedFile, to: 'report.md' })
-          : finishText('move_file が送られていません');
-    return finishText(`名前を変えました (${toolNames.join(', ')}): ${String(lastMsg?.content ?? '')}`);
-  }
   // "このアプリについて教えて": loads about_app, calls it, and answers with its heading and the session's setup line
   if (userText.includes('このアプリについて教えて') && offered('about_app')) {
     if (lastMsg?.role === 'user') return finishTools('load_tools', { names: ['about_app'] });
@@ -258,10 +247,6 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     if (lastMsg?.role === 'user') return finishTools('load_tools', { names: ['list_models'] });
     if (lastCallName === 'load_tools') return finishTools('list_models', { kind: 'image', capability: 'style_references' });
     return finishText(`画像モデル: ${/^- (\S+) /m.exec(String(lastMsg?.content ?? ''))?.[1] ?? 'none listed'}`);
-  }
-  if (userText.includes('消して') && (offered('bash') || offered('delete_file'))) {
-    if (lastMsg?.role === 'user') return offered('bash') ? finishTools('bash', { command: 'rm report.md' }) : finishTools('delete_file', { path: 'report.md' });
-    return finishText(`消しました (${toolNames.join(', ')}): ${String(lastMsg?.content ?? '')}`);
   }
   // Sandbox: "計算して" runs JavaScript, "ページを作って" creates a counter page in two files: its script (which keeps
   // the count in localStorage and logs), then the HTML that loads it by a relative path

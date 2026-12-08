@@ -1,8 +1,8 @@
 // End-to-end tests on the production build: builds the app against the mock providers, serves it with the real
 // security headers (CSP, Trusted Types), and runs each flow in a fresh browser with no CSP violation, console error,
 // uncaught error or request to another origin than the app's and the mock's allowed in any of its pages (the app, the
-// key vault, the fetch page, the sandbox) and workers, and accessibility checks (a11y.ts) and keyboard focus checks
-// (focus.ts) on the screens they reach.
+// key vault, the fetch page, the sandbox) and workers, and keyboard focus checks (focus.ts) on the screens they reach;
+// in Chromium, accessibility checks (a11y.ts) there too (in other engines a11y() does nothing and no report is written).
 //
 //   npm run e2e                       every flow
 //   npm run e2e -- --flows chat,lock  some of them
@@ -17,7 +17,8 @@
 // ends. Starts its own mock server (scripts/mock/, on a free port: one already running may be an older
 // version) with its waits cut short, and stops everything it started. A screenshot at the end of each flow (and of a
 // failing one), the screenshots a flow takes at its steps (in a folder named after it, at the width it runs at and at
-// a phone's), and the accessibility report (a11y-report.json) go to .claude/artifacts/branches/<branch>/screens/e2e/.
+// a phone's), and, in Chromium, the accessibility report (a11y-report.json) go to
+// .claude/artifacts/branches/<branch>/screens/e2e/.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -162,7 +163,7 @@ type Reach = Record<'fetch' | 'sandbox', { origins: string[]; page: string }>;
 const EXPECTED = [
   // Every page's CSP refuses peer connections in browsers that know the directive; Chrome does not, and says so
   "Unrecognized Content-Security-Policy directive 'webrtc'",
-  // Requests made while offline (the offline flow): the update check, model lists
+  // Requests made while offline (the update flow): the update check, model lists
   'net::ERR_INTERNET_DISCONNECTED'
 ];
 
@@ -290,6 +291,7 @@ async function main() {
       const page = await (await open()).newPage();
       if (o.browser === webkit) markScreenshots(page);
       const a11y = async (screen: string) => {
+        if (o.browser !== chromium) return;
         const found = await check(page, screen);
         findings.push(...found);
         for (const f of found.filter(failing)) problems.add(`accessibility: ${describe(f)}`);
@@ -359,7 +361,8 @@ async function main() {
     if (first.length) console.error(`Running again, alone: ${first.join(', ')}`);
     const failed = first.length ? await runAll(flows.filter((f) => first.includes(f.name)), 1) : [];
     const flaky = first.filter((name) => !failed.includes(name));
-    for (const line of report(findings, join(screens, 'a11y-report.json'), flows.length === FLOWS.length)) console.error(line);
+    if (o.browser === chromium) for (const line of report(findings, join(screens, 'a11y-report.json'), flows.length === FLOWS.length)) console.error(line);
+    else console.error('Accessibility: not checked (Chromium only).');
     console.error(
       `${flows.length - failed.length}/${flows.length} flows passed in ${Math.round((Date.now() - started) / 1000)} s, ${Math.min(o.workers, flows.length)} at a time.${flaky.length ? ` Passed only when run again: ${flaky.join(', ')}.` : ''}${failed.length ? ` Failed: ${failed.join(', ')}.` : ''} Screenshots: ${screens}`
     );

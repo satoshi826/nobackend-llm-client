@@ -1,9 +1,9 @@
-// Flows of the data kept in the browser: the passphrase lock, backups, asking the browser to keep it, and the offer
-// to install the app
+// Flows of the data kept in the browser: the passphrase lock, backups (skills' files too), asking the browser to keep
+// it, and the offer to install the app
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
-import { addVenice, answer, ask, composer, conversation, exportBackup, type Flow, importBackup, openSettings, settled, stored, until, vault } from './helpers.ts';
+import { addVenice, answer, ask, composer, conversation, deflatedZip, exportBackup, type Flow, importBackup, openSettings, pickFiles, settled, stored, until, vault } from './helpers.ts';
 
 export const lock: Flow = {
   name: 'lock',
@@ -55,20 +55,59 @@ async function restored(page: Page, message: string) {
   await settled(page);
 }
 
+/** Settings → Skills is open: the imported skill lists its files */
+async function skillFiles(page: Page) {
+  await page.getByRole('button', { name: 'Edit trip-planner' }).click();
+  const files = page.getByRole('region', { name: 'Files' });
+  await files.getByRole('button', { name: 'Open reference/a.md' }).waitFor();
+  await files.getByRole('button', { name: 'Open scripts/b.js' }).waitFor();
+  return files;
+}
+
+/** The skill came back from the backup with its files, a script's text as it was (WebKit once lost a zip entry's bytes) */
+async function skillRestored(page: Page) {
+  await openSettings(page, 'Skills');
+  const files = await skillFiles(page);
+  await files.getByRole('button', { name: 'Open scripts/b.js' }).click();
+  const text = page.getByRole('dialog', { name: 'scripts/b.js' }).getByRole('textbox');
+  await until("the script's text", async () => (await text.inputValue()) === 'export const days = 2;\n');
+}
+
 export const backup: Flow = {
   name: 'backup',
-  label: 'export a backup, plain and encrypted → import each into an empty app → the conversation reads before a key is set, and sends once it is',
-  async run({ page, url, newContext, tmp }) {
+  label: "import a skill from a zip with a SKILL.md and files in folders → every file is shown before saving, a script's text read → the skill lists its files → export a backup, plain and encrypted → import each into an empty app → the conversation reads before a key is set, and sends once it is, and the skill has its files",
+  async run({ page, url, newContext, tmp, a11y, shot }) {
     const message = 'A conversation to back up';
     await conversation(page, url, message);
-    await openSettings(page, 'Privacy and data');
-    const plainFile = join(tmp, 'backup.json');
+    await openSettings(page, 'Skills');
+    const zipFile = deflatedZip({
+      'trip-planner/SKILL.md': '---\nname: trip-planner\ndescription: Plans trips day by day.\nlicense: MIT\n---\nRead reference/a.md, then run scripts/b.js.\n',
+      'trip-planner/reference/a.md': '# Places\nKyoto',
+      'trip-planner/scripts/b.js': 'export const days = 2;\n'
+    });
+    await pickFiles(page, () => page.getByRole('button', { name: 'Import from files' }).click(), { name: 'trip-planner.zip', mimeType: 'application/zip', buffer: zipFile });
+    const review = page.getByRole('dialog', { name: 'Import the skill "trip-planner"' });
+    await review.getByText('Files (3, ').waitFor();
+    await review.getByRole('button', { name: /^scripts\/b\.js/ }).click();
+    await review.getByText('export const days = 2;').waitFor();
+    await a11y('skill import review');
+    await shot('skill import review');
+    await review.getByRole('button', { name: 'Import', exact: true }).click();
+    await review.waitFor({ state: 'detached' });
+    await skillFiles(page);
+    await a11y('skill files');
+    await shot('skill files');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+
+    await page.getByRole('tab', { name: 'Privacy and data' }).click();
+    // A zip: the skill's files are entries of their own
+    const plainFile = join(tmp, 'backup.zip');
     if (!(await exportBackup(page, plainFile)).includes(message)) throw new Error('The plain backup does not hold the conversation');
     const password = `e2e-${randomUUID()}`;
     await page.getByRole('switch', { name: /Encrypt the export/ }).check();
     await page.getByLabel('Backup password', { exact: true }).fill(password);
     await page.getByLabel('Backup password (confirm)').fill(password);
-    const encryptedFile = join(tmp, 'backup-encrypted.json');
+    const encryptedFile = join(tmp, 'backup.encrypted');
     if ((await exportBackup(page, encryptedFile)).includes(message)) throw new Error('The encrypted backup holds the conversation as plain text');
 
     // The plain one in a browser that has never opened the app
@@ -77,6 +116,7 @@ export const backup: Flow = {
     await openSettings(other, 'Privacy and data');
     await importBackup(other, plainFile);
     await restored(other, message);
+    await skillRestored(other);
     await other.close();
 
     // The encrypted one here, after deleting everything
@@ -90,6 +130,7 @@ export const backup: Flow = {
     await openSettings(page, 'Privacy and data');
     await importBackup(page, encryptedFile, password);
     await restored(page, message);
+    await skillRestored(page);
   }
 };
 
@@ -111,29 +152,6 @@ function browserSaysNo() {
 }
 const keepAsked = (page: Page) => page.evaluate(() => (window as unknown as { keepAsked: number }).keepAsked);
 
-export const keep: Flow = {
-  name: 'keep',
-  label: 'the browser is asked to keep the data when the first conversation is saved, not on load → not again after a reload → again from Settings',
-  async run({ page, url }) {
-    await page.context().addInitScript(browserSaysNo);
-    await page.goto(url);
-    await addVenice(page);
-    if (await keepAsked(page)) throw new Error('The browser was asked before anything was saved');
-    await ask(page, 'Something worth keeping');
-    await until('the browser to be asked to keep the data', async () => (await keepAsked(page)) === 1);
-    // A week has not passed since the browser said no
-    await page.reload();
-    await answer(page, 'Something worth keeping').waitFor();
-    await page.getByRole('button', { name: 'New chat' }).click();
-    await ask(page, 'A second conversation');
-    if (await keepAsked(page)) throw new Error('The browser was asked again within a week');
-    await openSettings(page, 'Privacy and data');
-    await page.getByRole('button', { name: 'Request persistent storage' }).click();
-    await page.getByRole('alert').filter({ hasText: "The browser didn't allow persistent storage" }).waitFor();
-    if ((await keepAsked(page)) !== 1) throw new Error('The button in Settings did not ask the browser');
-  }
-};
-
 /** The browser offers to install the app (as Chrome does once it finds the app installable); its prompt is counted */
 const offerInstall = (page: Page) =>
   page.evaluate(() => {
@@ -147,14 +165,16 @@ const installNote = (page: Page) => page.getByRole('region', { name: 'Install th
 
 export const install: Flow = {
   name: 'install',
-  label: 'the offer to install the app shows once the first conversation is saved → closed, it does not come back → Settings still installs; installed from the offer, the browser is asked again to keep the data',
+  label: 'the browser is asked to keep the data, and the offer to install the app shows, once the first conversation is saved, not on load → after a reload the browser is not asked again, and the offer, closed, does not come back → Settings asks the browser again and still installs; installed from the offer, the browser is asked again to keep the data',
   async run({ page, url, newContext, a11y, focus, shot }) {
     await page.context().addInitScript(browserSaysNo);
     await page.goto(url);
     await offerInstall(page);
     await addVenice(page);
+    if (await keepAsked(page)) throw new Error('The browser was asked before anything was saved');
     if (await installNote(page).count()) throw new Error('The offer to install shows before anything is saved');
     await ask(page, 'Something worth keeping');
+    await until('the browser to be asked to keep the data', async () => (await keepAsked(page)) === 1);
     await installNote(page).waitFor();
     await a11y('install offer');
     await focus('install offer');
@@ -166,8 +186,13 @@ export const install: Flow = {
     await offerInstall(page);
     await answer(page, 'Something worth keeping').waitFor();
     await ask(page, 'More to keep');
+    // A week has not passed since the browser said no
+    if (await keepAsked(page)) throw new Error('The browser was asked again within a week');
     if (await installNote(page).count()) throw new Error('The offer to install came back after it was closed');
     await openSettings(page, 'Privacy and data');
+    await page.getByRole('button', { name: 'Request persistent storage' }).click();
+    await page.getByRole('alert').filter({ hasText: "The browser didn't allow persistent storage" }).waitFor();
+    if ((await keepAsked(page)) !== 1) throw new Error('The button in Settings did not ask the browser');
     await page.getByRole('button', { name: 'Install the app' }).click();
     await until('the browser to show its install dialog', async () => (await installPrompted(page)) === 1);
     await page.getByRole('button', { name: 'Install the app' }).waitFor({ state: 'detached' });
@@ -221,6 +246,7 @@ export const mirror: Flow = {
     await form.getByLabel('Name').fill('meeting-notes');
     await form.getByLabel('Description').fill('Turns rough meeting notes into decisions and to-dos.');
     await form.getByLabel('Instructions (Markdown)').fill('# Steps\n1. List the decisions');
+    await a11y('new skill');
     await form.getByRole('button', { name: 'Save' }).click();
     await page.getByRole('button', { name: 'Edit meeting-notes' }).waitFor();
     await page.getByRole('tab', { name: 'Chat', exact: true }).click();

@@ -283,7 +283,7 @@ function Chart({ s, split, entries }: { s: UsageSummary; split: UsageSplit; entr
                 </p>
               </>
             ) : (
-              <p class="text-faint">{t('chart.hint')}</p>
+              <p class="text-muted">{t('chart.hint')}</p>
             )}
           </div>
           <div class="relative">

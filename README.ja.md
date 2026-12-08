@@ -47,7 +47,7 @@ npm run perf        # 2 つの版の UI の性能を比べる（scripts/perf/REA
 npm run tags:update # 同梱の Danbooru タグ一覧を、アーカイブの最新の一覧から作り直す（手で実行。ビルドでは実行しない）
 ```
 
-`npm run e2e` は、CSP 違反、コンソールのエラー、アプリとモック以外のオリジンへのリクエスト、新しい重大なアクセシビリティの問題（axe-core、WCAG 2.1 AA）が 1 つでもあれば失敗します。`npm run e2e -- --flows chat,lock` で一部の流れだけを実行できます。
+`npm run e2e` は、CSP 違反、コンソールのエラー、アプリとモック以外のオリジンへのリクエスト、新しい重大なアクセシビリティの問題（axe-core、WCAG 2.1 AA。Chromium でだけ確かめます）が 1 つでもあれば失敗します。`npm run e2e -- --flows chat,lock` で一部の流れだけを実行できます。
 
 ### 実際の API を使わずに試す（モックサーバー）
 

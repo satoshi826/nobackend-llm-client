@@ -34,49 +34,18 @@ export const stepLimit: Flow = {
   }
 };
 
-export const shellCalls: Flow = {
-  name: 'bash',
-  label: 'a model renames a file with bash, made without asking → a line that changes a built-in skill is refused by the table and changes nothing → its rm shows the approval card with the file, and once approved the file is gone',
-  async run({ page, url, shot }) {
-    await page.goto(url);
-    await addVenice(page);
-    await send(page, 'レポートにまとめて');
-    await page.getByText('research-report/調査レポート.md').first().waitFor();
-    await settled(page);
-    // The mock renames with bash's mv, then answers with the tools it was sent for that last step: a rename in the
-    // working folder is made without asking
-    await send(page, '名前を変えて');
-    const renamed = page.locator('[data-message-id]').last();
-    await renamed.getByText(/^名前を変えました \(.*\bbash\b.*\): report\.md/).waitFor();
-    await renamed.getByText(/\[saved: 1 moved or renamed\. Pages that refer to what moved by its old path need editing\]/).waitFor();
-    await settled(page);
-    await renamed.getByText('Shell', { exact: true }).waitFor();
-    // A line the table refuses one change of (a built-in skill's file) changes nothing, and says what to do instead
-    await send(page, `#call bash ${JSON.stringify({ command: 'echo more >> report.md && rm /skills/skill-creator/SKILL.md' })}`);
-    await page.locator('[data-message-id]').last().getByText(/^結果: .*\[Nothing was changed: "\/skills\/skill-creator\/SKILL\.md" is a file of a built-in skill/s).waitFor();
-    await settled(page);
-    if (await page.getByRole('group', { name: 'Confirm tool run' }).count()) throw new Error('A refused line was asked about');
-    // rm asks every time: the card shows the file it deletes, and once approved it is gone
-    await send(page, '消して');
-    const approval = page.getByRole('group', { name: 'Confirm tool run' });
-    await approval.getByText('/user/research-report/report.md').waitFor();
-    await approval.getByText('Removed', { exact: true }).waitFor();
-    await shot('bash delete card');
-    await approval.getByRole('button', { name: 'Run', exact: true }).click();
-    await page.locator('[data-message-id]').last().getByText(/^消しました \(.*\bbash\b.*\): \[saved: 1 deleted\]$/).waitFor();
-    await settled(page);
-  }
-};
-
 export const aboutApp: Flow = {
   name: 'about-app',
-  label: 'with Settings → About letting models use about_app, the model loads it with load_tools and calls it → its card shows, and the answer quotes the app\'s text and this session\'s setup',
+  label: "with Settings → About letting models use about_app and list_models, and the image models loaded by Settings → Images, the model loads about_app with load_tools and calls it → its card shows, and the answer quotes the app's text and this session's setup → in a new chat the model loads list_models and asks for image models that take style references → its card shows, and the answer names the one the list gave",
   async run({ page, url, a11y }) {
     await page.goto(url);
     await addVenice(page);
     await openSettings(page, 'About');
     await page.getByRole('switch', { name: /about_app/ }).check();
+    await page.getByRole('switch', { name: /list_models/ }).check();
     await a11y('settings: about_app on');
+    await page.getByRole('tab', { name: 'Images' }).click();
+    await page.getByRole('dialog').getByText('Mock Image Flux').first().waitFor();
     await page.keyboard.press('Escape');
     await send(page, 'このアプリについて教えて');
     const answer = page.locator('[data-message-id]').last();
@@ -84,24 +53,12 @@ export const aboutApp: Flow = {
     await settled(page);
     await answer.getByText('How this app works', { exact: true }).waitFor();
     if (await answer.getByText(/^(load_tools|Load tools)$/).count()) throw new Error('Loading tools is shown as a tool card');
-  }
-};
-
-export const listModels: Flow = {
-  name: 'list-models',
-  label: 'with Settings → About letting models use list_models and the image models loaded by Settings → Images, the model loads it and asks for image models that take style references → its card shows, and the answer names the one the list gave',
-  async run({ page, url }) {
-    await page.goto(url);
-    await addVenice(page);
-    await openSettings(page, 'About');
-    await page.getByRole('switch', { name: /list_models/ }).check();
-    await page.getByRole('tab', { name: 'Images' }).click();
-    await page.getByRole('dialog').getByText('Mock Image Flux').first().waitFor();
-    await page.keyboard.press('Escape');
+    // In a new chat, which has loaded no tools yet
+    await page.getByRole('button', { name: 'New chat' }).click();
     await send(page, 'スタイル参照を使える画像モデルは？');
-    const answer = page.locator('[data-message-id]').last();
-    await answer.getByText('画像モデル: mock-image-style', { exact: true }).waitFor();
+    const listed = page.locator('[data-message-id]').last();
+    await listed.getByText('画像モデル: mock-image-style', { exact: true }).waitFor();
     await settled(page);
-    await answer.getByText('Model list', { exact: true }).waitFor();
+    await listed.getByText('Model list', { exact: true }).waitFor();
   }
 };

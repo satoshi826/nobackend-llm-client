@@ -39,40 +39,6 @@ export const chat: Flow = {
  */
 const suggested = (page: Page) => page.locator('[data-message-id]').last().getByRole('group', { name: 'Reply suggestions' }).getByRole('button').first().waitFor();
 
-export const models: Flow = {
-  name: 'models',
-  label: 'the model picker: search → bookmark → pick → the choice and the bookmark are still there after a reload, and the answer comes from it',
-  async run({ page, url, a11y, shot }) {
-    await page.goto(url);
-    await addVenice(page);
-    await shot('new chat');
-    await modelButton(page).click();
-    const picker = page.getByRole('dialog', { name: 'Choose a model' });
-    await picker.getByRole('button', { name: /^Mock Private Reasoner/ }).waitFor();
-    await shot('picker');
-    await picker.getByRole('textbox', { name: 'Search models' }).fill('reason');
-    await until('the search to leave one model', async () => (await picker.getByRole('button', { name: /^Mock / }).count()) === 1);
-    await picker.getByRole('button', { name: 'Bookmark Mock Private Reasoner' }).click();
-    // Listed under Bookmarks too
-    await until('the bookmark to be listed', async () => (await picker.getByRole('button', { name: 'Remove bookmark for Mock Private Reasoner' }).count()) === 2);
-    await shot('search and bookmark');
-    await a11y('model picker');
-    await picker.getByRole('button', { name: /^Mock Private Reasoner/ }).first().click();
-    await picker.waitFor({ state: 'detached' });
-    await page.getByRole('button', { name: 'Choose a model: Mock Private Reasoner' }).waitFor();
-    await page.reload();
-    await page.getByRole('button', { name: 'Choose a model: Mock Private Reasoner' }).waitFor();
-    await modelButton(page).click();
-    // The bookmark is listed on its own at the top, with the search cleared
-    await picker.getByRole('button', { name: /^Bookmarks/ }).waitFor();
-    await shot('bookmarks after a reload');
-    await page.keyboard.press('Escape');
-    await ask(page, 'Which model answers');
-    await page.locator('[data-message-id]').getByText('mock-private-reasoner', { exact: true }).waitFor();
-    await shot('answer from the picked model');
-  }
-};
-
 export const temporary: Flow = {
   name: 'temporary',
   label: 'a temporary chat is answered, written nowhere (conversations, usage records), listed until the tab is reloaded, and gone after → a file uploaded in one goes with it when it is deleted',
@@ -110,10 +76,11 @@ export const temporary: Flow = {
 
 export const usage: Flow = {
   name: 'usage',
-  label: 'a few answers from two models → the cost in the context meter opens Usage → its totals, and its split by model and by use',
+  label: 'a few answers → the model picker: search → bookmark → pick → the choice and the bookmark are still there after a reload, and the next answer comes from it → the cost in the context meter opens Usage → its totals, and its split by model and by use',
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
+    await shot('new chat');
     // Each answer, and the reply suggestions made after it: two requests
     const answered = async (message: string) => {
       await ask(page, message);
@@ -121,8 +88,30 @@ export const usage: Flow = {
     };
     await answered('First question');
     await answered('Second question');
-    await pickModel(page, 'Mock Uncensored');
+    await modelButton(page).click();
+    const picker = page.getByRole('dialog', { name: 'Choose a model' });
+    await picker.getByRole('button', { name: /^Mock Private Reasoner/ }).waitFor();
+    await shot('picker');
+    await picker.getByRole('textbox', { name: 'Search models' }).fill('reason');
+    await until('the search to leave one model', async () => (await picker.getByRole('button', { name: /^Mock / }).count()) === 1);
+    await picker.getByRole('button', { name: 'Bookmark Mock Private Reasoner' }).click();
+    // Listed under Bookmarks too
+    await until('the bookmark to be listed', async () => (await picker.getByRole('button', { name: 'Remove bookmark for Mock Private Reasoner' }).count()) === 2);
+    await shot('search and bookmark');
+    await a11y('model picker');
+    await picker.getByRole('button', { name: /^Mock Private Reasoner/ }).first().click();
+    await picker.waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: 'Choose a model: Mock Private Reasoner' }).waitFor();
+    await page.reload();
+    await page.getByRole('button', { name: 'Choose a model: Mock Private Reasoner' }).waitFor();
+    await modelButton(page).click();
+    // The bookmark is listed on its own at the top, with the search cleared
+    await picker.getByRole('button', { name: /^Bookmarks/ }).waitFor();
+    await shot('bookmarks after a reload');
+    await page.keyboard.press('Escape');
     await answered('Third question');
+    await page.locator('[data-message-id]').getByText('mock-private-reasoner', { exact: true }).waitFor();
+    await shot('answer from the picked model');
     await page.getByRole('button', { name: /^Context usage/ }).click();
     const context = page.getByRole('dialog', { name: 'Context usage' });
     await context.getByText('Estimated cost of this conversation').waitFor();
@@ -135,7 +124,7 @@ export const usage: Flow = {
     await a11y('usage');
     const split = usageTab.getByRole('tablist', { name: 'Split by' });
     await split.getByRole('tab', { name: 'Model' }).click();
-    await usageTab.getByRole('list', { name: 'Model' }).getByText('Mock Uncensored').waitFor();
+    await usageTab.getByRole('list', { name: 'Model' }).getByText('Mock Private Reasoner').waitFor();
     await shot('split by model');
     await split.getByRole('tab', { name: 'Use' }).click();
     await usageTab.getByRole('list', { name: 'Use' }).getByText('Reply suggestions').waitFor();
@@ -560,9 +549,9 @@ export const instructions: Flow = {
 };
 
 export const newChatEntries: Flow = {
-  name: 'newChatEntries',
+  name: 'new-chat-entries',
   label:
-    "a new chat's empty screen offers image mode, attaching and skills → each does what its control under the input box does",
+    "a new chat's empty screen offers image mode, attaching and skills → each does what its control under the input box does → the skill chosen is sent with the message",
   async run({ page, url, a11y, focus, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -592,5 +581,9 @@ export const newChatEntries: Flow = {
     await page.getByRole('button', { name: 'Skills: 1' }).waitFor();
     await page.keyboard.press('Escape');
     await shot('a file and a skill from the new chat');
+    await send(page, 'Notes from today');
+    // The mock lists the skills sent with the message
+    await page.locator('[data-message-id]').filter({ hasText: 'モック応答' }).getByText('指定スキル: skill-creator').waitFor();
+    await settled(page);
   }
 };

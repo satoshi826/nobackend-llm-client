@@ -47,7 +47,7 @@ npm run perf        # 比较两个版本的 UI 性能（scripts/perf/README.md�
 npm run tags:update # 用存档中最新的列表重建内置的 Danbooru 标签列表（手动运行，构建时不运行）
 ```
 
-只要出现 CSP 违规、控制台错误、对应用和模拟服务器以外的源的请求，或新的严重无障碍问题（axe-core，WCAG 2.1 AA），`npm run e2e` 就会失败。`npm run e2e -- --flows chat,lock` 只运行部分流程。
+只要出现 CSP 违规、控制台错误、对应用和模拟服务器以外的源的请求，或新的严重无障碍问题（axe-core，WCAG 2.1 AA，仅在 Chromium 中检查），`npm run e2e` 就会失败。`npm run e2e -- --flows chat,lock` 只运行部分流程。
 
 ### 不用真实 API 试用（模拟服务器）
 

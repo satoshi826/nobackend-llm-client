@@ -1,6 +1,6 @@
-// Flows of the Service Worker: a release served while a tab is open, and working offline
+// The flow of the Service Worker: a release served while a tab is open, and working offline
 import type { Page } from 'playwright';
-import { addVenice, answer, attachPdf, conversation, type Flow, send, settled, until } from './helpers.ts';
+import { addVenice, attachPdf, type Flow, send, settled, until } from './helpers.ts';
 
 /** Controlled by the Service Worker, which has cached the build's files */
 const swReady = (page: Page) => until('the Service Worker to control the page', () => page.evaluate(() => navigator.serviceWorker.ready.then(() => !!navigator.serviceWorker.controller)));
@@ -33,7 +33,9 @@ const cachedAssets = (page: Page) =>
 export const update: Flow = {
   name: 'update',
   deploys: true,
-  label: 'a tab opened before a release still loads its build\'s later parts (code highlighting, PDF reading) → reloaded, it runs the new one',
+  label: "a tab opened before a release still loads its build's later parts (code highlighting, PDF reading) → reloaded, it runs the new one → a release later, only the last two releases' files are cached → installable, and offline a reload starts the app with its conversation",
+  // What WebKit logs of a request made while offline (Chromium's net::ERR_INTERNET_DISCONNECTED is expected everywhere)
+  expected: ['WebKit encountered an internal error'],
   async run({ page, url, tmp, deploy }) {
     await page.goto(url);
     await addVenice(page);
@@ -58,22 +60,9 @@ export const update: Flow = {
     const now = await cachedAssets(page);
     if (first.some((f) => now.includes(f))) throw new Error('Files of two releases ago are still cached');
     if (!second.every((f) => now.includes(f))) throw new Error('Files of the release before are no longer cached');
-  }
-};
 
-/**
- * Installable (what Chrome asks of a web app: manifest, icons, Service Worker; asked in Chromium), and starts offline
- * after one visit: the Service Worker serves the app, the key vault and every script, stylesheet and font
- */
-export const offline: Flow = {
-  name: 'offline',
-  label: 'installable → offline after one visit, a reload starts the app with its conversations',
-  // What WebKit logs of a request made while offline (Chromium's net::ERR_INTERNET_DISCONNECTED is expected everywhere)
-  expected: ['WebKit encountered an internal error'],
-  async run({ page, url }) {
-    const message = 'A conversation to read offline';
-    await conversation(page, url, message);
-    await swReady(page);
+    // Installable (what Chrome asks of a web app: manifest, icons, Service Worker; asked in Chromium), and it starts
+    // offline: the Service Worker serves the app, the key vault and every script, stylesheet and font
     if (page.context().browser()?.browserType().name() === 'chromium') {
       const cdp = await page.context().newCDPSession(page);
       const { installabilityErrors } = await cdp.send('Page.getInstallabilityErrors');
@@ -84,6 +73,6 @@ export const offline: Flow = {
     await page.context().setOffline(true);
     await page.reload();
     // Within the default timeout: sooner than the app gives up on a vault that does not answer
-    await answer(page, message).waitFor();
+    await page.locator('[data-message-id]').filter({ hasText: 'この PDF を読んで' }).first().waitFor();
   }
 };

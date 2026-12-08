@@ -7,60 +7,7 @@ import { addVenice, composer, type Flow, type FlowContext, pickFiles, previewLay
 export const images: Flow = {
   name: 'images',
   label:
-    'image mode with the mock image model → the generated image shows → its options → it opens in the preview over the chat → its download carries its prompt and settings in a PNG text chunk, and does not once that is turned off in Settings → Images → a tag model: its badge in the picker, its quality tags edited and reset, tag suggestions off and on',
-  async run({ page, url, a11y, shot }) {
-    await page.goto(url);
-    await addVenice(page);
-    await page.getByRole('button', { name: 'Image', exact: true }).click();
-    await page.getByRole('button', { name: 'Image model: Mock Image Flux' }).waitFor();
-    const prompt = 'A lighthouse at dawn';
-    await page.getByPlaceholder('Describe the image').fill(prompt);
-    await page.getByRole('button', { name: 'Generate' }).click();
-    // The mock's PNG, decoded and drawn
-    const image = page.locator('[data-message-id] img').first();
-    await image.waitFor();
-    await until('the image to load', () => image.evaluate((e: HTMLImageElement) => e.complete && e.naturalWidth > 0));
-    await settled(page);
-    await a11y('image answer');
-    // The options open over the input box
-    await page.getByRole('button', { name: /^Image settings/ }).click();
-    await page.getByRole('dialog', { name: 'Image settings' }).waitFor();
-    await a11y('image options');
-    await page.keyboard.press('Escape');
-    await image.click();
-    // In the preview over the chat, whose answer stays behind it
-    const shownLarge = previewLayer(page).getByRole('img');
-    await shownLarge.waitFor();
-    await until('the image to load in the preview', () => shownLarge.evaluate((e: HTMLImageElement) => e.complete && e.naturalWidth > 0));
-    if (!(await page.locator('[data-message-id] img').count())) throw new Error('The chat is not behind the preview');
-    await a11y('image view');
-    await shot('preview-over-chat');
-    // Its download carries the prompt and settings, until that is turned off in Settings → Images
-    const downloaded = async () => {
-      const download = page.waitForEvent('download');
-      await page.getByRole('dialog').getByRole('button', { name: 'Download' }).click();
-      return pngParameters(readFileSync(await (await download).path()));
-    };
-    const written = await downloaded();
-    if (!written?.startsWith(`${prompt}\n`) || !/^Seed: \d+, Size: \d+x\d+, Model: .+, Provider: Venice$/m.test(written)) throw new Error(`The downloaded PNG's parameters are ${JSON.stringify(written)}`);
-    await page.keyboard.press('Escape');
-    // Exactly: image mode's options button is named "Image settings"
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('tab', { name: 'Images' }).click();
-    await page.getByRole('switch', { name: /^Write the prompt and settings into downloaded images/ }).click();
-    await shot('image settings');
-    await page.keyboard.press('Escape');
-    await image.click();
-    if ((await downloaded()) !== undefined) throw new Error('The downloaded PNG carries its parameters with the setting off');
-    await page.keyboard.press('Escape');
-    await tagModel(page, a11y, shot);
-  }
-};
-
-export const imageParams: Flow = {
-  name: 'imageParams',
-  label:
-    "image mode: the model's own settings under Advanced, closed at first → changed, they show beside it, go with the request and show under the answer → regenerating with the same seed sends them again → changed again, \"Use these settings\" on the answer, and in the preview with image mode off, puts the prompt, the seed and the settings back without sending → the download carries the steps",
+    "image mode with the mock image model: the model's own settings under Advanced, closed at first → changed, they show beside it and go with the request → the generated image shows, with them under it → it opens in the preview over the chat → its download carries its prompt and settings, the steps too, in a PNG text chunk → regenerating with the same seed sends them again → changed again, \"Use these settings\" on the answer, and in the preview with image mode off, puts the prompt, the seed and the settings back without sending → the download carries nothing once that is turned off in Settings → Images → a tag model: its badge in the picker, its quality tags edited and reset, tag suggestions off and on",
   async run({ page, url, a11y, shot }) {
     const sent: Record<string, unknown>[] = [];
     page.on('request', (r) => {
@@ -70,6 +17,7 @@ export const imageParams: Flow = {
     await addVenice(page);
     await page.getByRole('button', { name: 'Image', exact: true }).click();
     await page.getByRole('button', { name: 'Image model: Mock Image Flux' }).waitFor();
+    // The model's own settings, under Advanced
     await page.getByRole('button', { name: /^Image settings/ }).click();
     const options = page.getByRole('dialog', { name: 'Image settings' });
     const advanced = options.getByRole('button', { name: /^Advanced/ });
@@ -85,24 +33,47 @@ export const imageParams: Flow = {
     await a11y('advanced image settings');
     await shot('advanced image settings');
     await page.keyboard.press('Escape');
-    await page.getByPlaceholder('Describe the image').fill('A paper boat');
+    const prompt = 'A lighthouse at dawn';
+    const box = page.getByPlaceholder('Describe the image');
+    await box.fill(prompt);
     await page.getByRole('button', { name: 'Generate' }).click();
+    // The mock's PNG, decoded and drawn
     const answer = page.locator('[data-message-id]').last();
-    await answer.locator('img').first().waitFor();
+    const image = page.locator('[data-message-id] img').first();
+    await image.waitFor();
+    await until('the image to load', () => image.evaluate((e: HTMLImageElement) => e.complete && e.naturalWidth > 0));
     await settled(page);
     await until('the request with the settings', () => sent.length === 1);
     const asked = (body: Record<string, unknown>) => ({ steps: body.steps, quality: body.quality, transparent: body.transparent_background, noRewrite: body.disable_prompt_optimization_thinking });
     const expected = JSON.stringify({ steps: 20, quality: 'high', transparent: true, noRewrite: true });
     if (JSON.stringify(asked(sent[0])) !== expected) throw new Error(`The request asked for ${JSON.stringify(asked(sent[0]))}`);
     await answer.getByText(changed).waitFor();
+    await a11y('image answer');
     await shot('an answer with its settings');
+    await image.click();
+    // In the preview over the chat, whose answer stays behind it
+    const shownLarge = previewLayer(page).getByRole('img');
+    await shownLarge.waitFor();
+    await until('the image to load in the preview', () => shownLarge.evaluate((e: HTMLImageElement) => e.complete && e.naturalWidth > 0));
+    if (!(await page.locator('[data-message-id] img').count())) throw new Error('The chat is not behind the preview');
+    await a11y('image view');
+    await shot('preview-over-chat');
+    // Its download carries the prompt and settings, until that is turned off in Settings → Images
+    const downloaded = async () => {
+      const download = page.waitForEvent('download');
+      await page.getByRole('dialog').getByRole('button', { name: 'Download' }).click();
+      return pngParameters(readFileSync(await (await download).path()));
+    };
+    const written = await downloaded();
+    const settingsLine = new RegExp(`^Steps: 20, Seed: ${sent[0].seed}, Size: \\d+x\\d+, Model: .+, Provider: Venice$`, 'm');
+    if (!written?.startsWith(`${prompt}\n`) || !settingsLine.test(written)) throw new Error(`The downloaded PNG's parameters are ${JSON.stringify(written)}`);
+    await page.keyboard.press('Escape');
     // The same picture again: the same seed, and the same settings
     await answer.getByRole('button', { name: 'Again with the same seed' }).click();
     await until('the second request', () => sent.length === 2, 20_000);
     if (JSON.stringify(asked(sent[1])) !== expected || sent[1].seed !== sent[0].seed) throw new Error(`Again with the same seed asked for ${JSON.stringify(sent[1])}`);
     await settled(page);
     // Changed again and the box emptied, then the answer's settings put back, with nothing sent
-    const box = page.getByPlaceholder('Describe the image');
     await page.getByRole('button', { name: /^Image settings/ }).click();
     await advanced.click();
     await options.getByRole('tab', { name: 'Low' }).click();
@@ -110,7 +81,7 @@ export const imageParams: Flow = {
     await page.keyboard.press('Escape');
     await box.fill('');
     const putBack = async () => {
-      await until('the prompt back in the box', async () => (await box.inputValue()) === 'A paper boat');
+      await until('the prompt back in the box', async () => (await box.inputValue()) === prompt);
       await page.getByRole('button', { name: /^Image settings/ }).click();
       await advanced.getByText(changed).waitFor();
       const seed = await options.getByRole('textbox', { name: 'Seed' }).inputValue();
@@ -129,18 +100,22 @@ export const imageParams: Flow = {
     await page.getByRole('button', { name: 'Image', exact: true }).click();
     await page.getByRole('button', { name: 'Send' }).waitFor();
     await answer.locator('img').first().click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Use these settings' }).waitFor();
-    await shot('the preview');
-    const download = page.waitForEvent('download');
-    await page.getByRole('dialog').getByRole('button', { name: 'Download' }).click();
-    const written = pngParameters(readFileSync(await (await download).path()));
-    if (!written?.includes(`\nSteps: 20, Seed: ${sent[0].seed}, `)) throw new Error(`The downloaded PNG's parameters are ${JSON.stringify(written)}`);
     await page.getByRole('dialog').getByRole('button', { name: 'Use these settings' }).click();
     await page.getByRole('button', { name: 'Generate', exact: true }).waitFor();
     await putBack();
     await a11y('image settings put back');
     await page.keyboard.press('Escape');
     if (sent.length !== 2) throw new Error('Putting the settings back sent a request');
+    // Exactly: image mode's options button is named "Image settings"
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('tab', { name: 'Images' }).click();
+    await page.getByRole('switch', { name: /^Write the prompt and settings into downloaded images/ }).click();
+    await shot('image settings');
+    await page.keyboard.press('Escape');
+    await image.click();
+    if ((await downloaded()) !== undefined) throw new Error('The downloaded PNG carries its parameters with the setting off');
+    await page.keyboard.press('Escape');
+    await tagModel(page, a11y, shot);
   }
 };
 
@@ -229,7 +204,7 @@ export const video: Flow = {
 };
 
 export const imageReferences: Flow = {
-  name: 'imageReferences',
+  name: 'image-references',
   label:
     'image mode: a reference image from the device and one pasted → a model that cannot use them keeps them faded, says why and cannot generate → the list offers the edit model, whose price adds the second → the request sends both, the message shows them, the image made is attached for the next edit, regenerating sends them again → a style model labels them as styles with a strength → taken off, the edit model asks for one → "Use as reference" in the preview turns image mode on with the image → generate_image, called by a chat model on a photo attached to the chat, shows it on its card and sends it',
   async run({ page, url, a11y, shot }) {

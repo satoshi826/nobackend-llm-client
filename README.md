@@ -47,7 +47,7 @@ npm run perf        # compares the UI performance of two versions (scripts/perf/
 npm run tags:update # rebuilds the bundled Danbooru tag list from the archive's newest list (by hand, not in the build)
 ```
 
-`npm run e2e` fails on any CSP violation, console error or request to an origin other than the app's and the mock's, and on new serious accessibility findings (axe-core, WCAG 2.1 AA). `npm run e2e -- --flows chat,lock` runs some of the flows, and `npm run e2e -- --browser webkit` runs them in WebKit, Safari's engine (first: npx playwright install webkit); CI runs them in both.
+`npm run e2e` fails on any CSP violation, console error or request to an origin other than the app's and the mock's, and on new serious accessibility findings (axe-core, WCAG 2.1 AA; checked in Chromium only). `npm run e2e -- --flows chat,lock` runs some of the flows, and `npm run e2e -- --browser webkit` runs them in WebKit, Safari's engine (first: npx playwright install webkit); CI runs them in both.
 
 ### Try it without real APIs (mock server)
 

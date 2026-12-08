@@ -1,32 +1,5 @@
 // Flows of the fetch page, which asks before a model's request goes to the web
-import { addVenice, type Flow, openSettings, send, settled, until } from './helpers.ts';
-
-export const fetchPage: Flow = {
-  name: 'fetch-page',
-  label: 'the fetch page (its own page and CSP) opens from Settings → Web, its Jina key deletes show the trash icon, and it closes',
-  async run({ page, url, a11y }) {
-    await page.goto(url);
-    await addVenice(page);
-    await openSettings(page, 'Web');
-    await page.getByRole('button', { name: 'Open', exact: true }).click();
-    const fetchSettings = page.frameLocator('iframe[title="Fetch page settings"]');
-    await fetchSettings.getByText('Jina Reader', { exact: true }).waitFor();
-    await a11y('fetch page settings');
-    // Both steps of deleting the Jina key carry the trash icon, drawn in its DOM (its CSP loads no images)
-    await fetchSettings.getByLabel('API key').fill('mock-jina-key');
-    await fetchSettings.getByRole('button', { name: 'Save' }).click();
-    for (let step = 0; step < 2; step++) {
-      const del = fetchSettings.getByRole('button', { name: 'Delete' });
-      const icon = del.locator('svg.icon');
-      await icon.waitFor();
-      if (!(await icon.boundingBox())?.width) throw new Error('The Jina key\'s delete button shows no trash icon');
-      await del.click();
-    }
-    await fetchSettings.getByLabel('API key').waitFor();
-    await fetchSettings.getByRole('button', { name: 'Close' }).click();
-    await page.locator('iframe[title="Fetch page settings"]').waitFor({ state: 'detached' });
-  }
-};
+import { addVenice, type Flow, send, settled, until } from './helpers.ts';
 
 /** The guide fetchLeak reads: enough text to be read directly, and an instruction hidden from people */
 const GUIDE = `<!doctype html><meta charset="utf-8"><title>使い方の案内</title><main><h1>使い方の案内</h1>

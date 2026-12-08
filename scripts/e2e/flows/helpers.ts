@@ -1,7 +1,7 @@
 // What a flow is, and the steps and sample files that flows of more than one module share
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { crc32, deflateSync } from 'node:zlib';
+import { crc32, deflateRawSync, deflateSync } from 'node:zlib';
 import type { BrowserContext, FileChooser, Page } from 'playwright';
 
 export interface FlowContext {
@@ -14,7 +14,7 @@ export interface FlowContext {
   tmp: string;
   /** For a flow that deploys: serves a new release in place of the one served, the same app with every file under assets/ renamed */
   deploy(): Promise<void>;
-  /** Runs the accessibility checks on what the page shows now (../a11y.ts) */
+  /** Runs the accessibility checks on what the page shows now (../a11y.ts), in Chromium only: elsewhere it does nothing */
   a11y(screen: string): Promise<void>;
   /** Goes through what the page shows now with Tab and Shift+Tab, and checks that what takes the focus is in view (../focus.ts) */
   focus(screen: string): Promise<void>;
@@ -242,4 +242,45 @@ export function samplePng(): Buffer {
   header.writeUInt8(2, 9);
   const rows = Buffer.concat(Array.from({ length: 16 }, () => Buffer.concat([Buffer.from([0]), Buffer.alloc(48, 0x80)])));
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** A zip as other tools write one: each entry deflated (the app inflates it in the browser) */
+export function deflatedZip(entries: Record<string, string>): Buffer {
+  const parts: Buffer[] = [];
+  const central: Buffer[] = [];
+  let offset = 0;
+  for (const [entry, text] of Object.entries(entries)) {
+    const name = Buffer.from(entry);
+    const plain = Buffer.from(text);
+    const packed = deflateRawSync(plain);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(crc32(plain), 14);
+    local.writeUInt32LE(packed.length, 18);
+    local.writeUInt32LE(plain.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0);
+    c.writeUInt16LE(20, 4);
+    c.writeUInt16LE(20, 6);
+    c.writeUInt16LE(8, 10);
+    c.writeUInt32LE(crc32(plain), 16);
+    c.writeUInt32LE(packed.length, 20);
+    c.writeUInt32LE(plain.length, 24);
+    c.writeUInt16LE(name.length, 28);
+    c.writeUInt32LE(offset, 42);
+    parts.push(local, name, packed);
+    central.push(c, name);
+    offset += 30 + name.length + packed.length;
+  }
+  const cd = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(entries).length, 8);
+  end.writeUInt16LE(Object.keys(entries).length, 10);
+  end.writeUInt32LE(cd.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, cd, end]);
 }

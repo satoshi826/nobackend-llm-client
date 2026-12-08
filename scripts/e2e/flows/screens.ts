@@ -1,4 +1,4 @@
-// Flows through the app's screens: Settings' accessibility checks, the keyboard, the phone layout
+// Flows through the app's screens: Settings' accessibility checks and the keyboard, the phone layout
 import type { Locator, Page } from 'playwright';
 import { addVenice, ask, composer, conversation, type Flow, type FlowContext, modelButton, openSettings, previewLayer, send, settled, until, vault } from './helpers.ts';
 
@@ -27,29 +27,6 @@ async function tabNames(dialog: Locator) {
 /** The Settings tabs, apart from tabs in a page (a segmented control's) */
 const settingsTabs = (dialog: Locator, name?: string) => dialog.getByRole('tablist', { name: 'Settings' }).getByRole('tab', name ? { name, exact: true } : {});
 
-export const settings: Flow = {
-  name: 'settings',
-  label: 'Settings as they open (the list of tabs on a phone) and each Settings tab pass the accessibility checks; the vault\'s deletes show the trash icon',
-  async run({ page, url, a11y }) {
-    await page.goto(url);
-    await addVenice(page);
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    const dialog = page.getByRole('dialog');
-    await a11y('settings: as they open');
-    for (const name of await tabNames(dialog)) {
-      await settingsTabs(dialog, name).click();
-      await a11y(`settings: ${name}`);
-    }
-    // The vault's deletes carry the trash icon, drawn in its DOM (its CSP loads no images)
-    await dialog.getByRole('tab', { name: 'Connections and keys', exact: true }).click();
-    for (const frame of ['Key settings', 'Key protection']) {
-      const icon = vault(page, frame).getByRole('button', { name: /^Delete/ }).first().locator('svg.icon');
-      await icon.waitFor();
-      if (!(await icon.boundingBox())?.width) throw new Error(`The delete button in "${frame}" shows no trash icon`);
-    }
-  }
-};
-
 /** Where the keyboard flows start: a provider, and a conversation with two complete answers */
 async function keyboardStart(page: Page, url: string) {
   await conversation(page, url, 'First question for the keyboard');
@@ -57,41 +34,64 @@ async function keyboardStart(page: Page, url: string) {
 }
 
 /**
- * Tab and Shift+Tab through half of the Settings tabs (the first or the second, in their order; the first half starts
- * with Settings as they open, the list of tabs on a phone); the dialog stays open
+ * The fetch page (its own page and CSP) opens from Settings → Web, its Jina key deletes show the trash icon, and it
+ * closes
  */
-async function keyboardSettings(page: Page, url: string, focus: FlowContext['focus'], half: 0 | 1) {
+async function fetchPageSettings(page: Page, a11y: FlowContext['a11y']) {
+  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  const fetchSettings = page.frameLocator('iframe[title="Fetch page settings"]');
+  await fetchSettings.getByText('Jina Reader', { exact: true }).waitFor();
+  await a11y('fetch page settings');
+  // Both steps of deleting the Jina key carry the trash icon, drawn in its DOM (its CSP loads no images)
+  await fetchSettings.getByLabel('API key').fill('mock-jina-key');
+  await fetchSettings.getByRole('button', { name: 'Save' }).click();
+  for (let step = 0; step < 2; step++) {
+    const del = fetchSettings.getByRole('button', { name: 'Delete' });
+    const icon = del.locator('svg.icon');
+    await icon.waitFor();
+    if (!(await icon.boundingBox())?.width) throw new Error("The Jina key's delete button shows no trash icon");
+    await del.click();
+  }
+  await fetchSettings.getByLabel('API key').waitFor();
+  await fetchSettings.getByRole('button', { name: 'Close' }).click();
+  await page.locator('iframe[title="Fetch page settings"]').waitFor({ state: 'detached' });
+}
+
+/**
+ * Accessibility checks, and Tab and Shift+Tab, through half of the Settings tabs (the first or the second, in their
+ * order; the first half starts with Settings as they open, the list of tabs on a phone), and the fetch page from the
+ * Web tab; the dialog stays open
+ */
+async function settingsHalf(page: Page, url: string, a11y: FlowContext['a11y'], focus: FlowContext['focus'], half: 0 | 1) {
   await keyboardStart(page, url);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  if (!half) await focus('settings: as they open');
+  if (!half) {
+    await a11y('settings: as they open');
+    await focus('settings: as they open');
+  }
   const names = await tabNames(dialog);
   const middle = Math.ceil(names.length / 2);
   for (const name of half ? names.slice(middle) : names.slice(0, middle)) {
     await settingsTabs(dialog, name).click();
+    await a11y(`settings: ${name}`);
     await focus(`settings: ${name}`);
+    if (name === 'Web') await fetchPageSettings(page, a11y);
   }
   return dialog;
 }
 
 const KEYBOARD = 'at both sizes: nothing that takes the focus is under a sticky or floating part, or cut off at the edge of its area';
 
-export const keyboardChat: Flow = {
-  name: 'keyboard-chat',
-  label: `Tab and Shift+Tab through a conversation and the model picker, ${KEYBOARD}`,
+export const keyboardChatFiles: Flow = {
+  name: 'keyboard-chat-files',
+  label: `Tab and Shift+Tab through a conversation, the model picker and the Files tab (cards, list, a file in the preview), ${KEYBOARD}`,
   async run({ page, url, focus }) {
     await keyboardStart(page, url);
     await focus('chat');
     await modelButton(page).click();
     await focus('model picker');
-  }
-};
-
-export const keyboardFiles: Flow = {
-  name: 'keyboard-files',
-  label: `Tab and Shift+Tab through the Files tab (cards, list, a file in the preview), ${KEYBOARD}`,
-  async run({ page, url, focus }) {
-    await keyboardStart(page, url);
+    await page.keyboard.press('Escape');
     // More files than a screen holds
     await page.getByRole('tab', { name: 'Files' }).click();
     const main = page.getByRole('main');
@@ -106,19 +106,21 @@ export const keyboardFiles: Flow = {
   }
 };
 
+const SETTINGS = 'pass the accessibility checks, and Tab and Shift+Tab through them';
+
 export const keyboardSettingsFirst: Flow = {
   name: 'keyboard-settings-first',
-  label: `Tab and Shift+Tab through the first half of the Settings tabs, ${KEYBOARD}`,
-  async run({ page, url, focus }) {
-    await keyboardSettings(page, url, focus, 0);
+  label: `Settings as they open (the list of tabs on a phone) and the first half of their tabs ${SETTINGS}, ${KEYBOARD}`,
+  async run({ page, url, a11y, focus }) {
+    await settingsHalf(page, url, a11y, focus, 0);
   }
 };
 
 export const keyboardSettingsSecond: Flow = {
   name: 'keyboard-settings-second',
-  label: `Tab and Shift+Tab through the second half of the Settings tabs and a new skill, ${KEYBOARD}; a skill's form and adding a provider take the focus as they open in place of their button, and give it back to that button as they close`,
-  async run({ page, url, focus }) {
-    const dialog = await keyboardSettings(page, url, focus, 1);
+  label: `The second half of the Settings tabs and a new skill ${SETTINGS}, ${KEYBOARD}; the fetch page (its own page and CSP) opens from Settings → Web, its Jina key deletes show the trash icon, and it closes; a skill's form and adding a provider take the focus as they open in place of their button, and give it back to that button as they close; the vault's deletes show the trash icon`,
+  async run({ page, url, a11y, focus }) {
+    const dialog = await settingsHalf(page, url, a11y, focus, 1);
     // What opens in place of its button takes the keyboard (the first field), and gives it back to the button on close
     const focused = () =>
       page.evaluate(() => {
@@ -156,6 +158,12 @@ export const keyboardSettingsSecond: Flow = {
     await dialog.getByRole('group', { name: 'Add provider' }).getByRole('button', { name: 'Cancel' }).focus();
     await page.keyboard.press('Enter');
     await focusOn('Cancel', 'button Add provider');
+    // The vault's deletes carry the trash icon, drawn in its DOM (its CSP loads no images)
+    for (const frame of ['Key settings', 'Key protection']) {
+      const icon = vault(page, frame).getByRole('button', { name: /^Delete/ }).first().locator('svg.icon');
+      await icon.waitFor();
+      if (!(await icon.boundingBox())?.width) throw new Error(`The delete button in "${frame}" shows no trash icon`);
+    }
   }
 };
 

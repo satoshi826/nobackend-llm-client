@@ -1,8 +1,8 @@
 // The question a run of run_javascript or a page tried with preview_page asks on its card when it asked for sites not
-// allowed (Settings → Running code, allowed sites only): allow them for the next run, always (added to the list), or not
+// allowed (Settings → Running code, Ask): allow them for the next run, always (added to the list), every site from now on, or not
 import { signal } from '@preact/signals';
 import type { SiteAnswer } from '../../../lib/sandbox/client';
-import { allowOnce, allowSites } from '../../../state/sandbox-sites';
+import { allowOnce, answerSites } from '../../../state/sandbox-sites';
 
 export interface SiteQuestion {
   hosts: string[];
@@ -24,8 +24,8 @@ export function askSites(convId: string, toolCallId: string, hosts: string[], si
       siteQuestions.value = rest;
       signal.removeEventListener('abort', stop);
       if (a === 'once') allowOnce(convId, hosts);
-      if (a !== 'always') return resolve(a);
-      void allowSites(hosts).then(() => resolve(a));
+      if (!a) return resolve(a);
+      void answerSites(a, hosts).then(() => resolve(a));
     };
     const stop = () => answer(null);
     signal.addEventListener('abort', stop, { once: true });

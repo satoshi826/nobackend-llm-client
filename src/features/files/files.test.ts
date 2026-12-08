@@ -625,10 +625,11 @@ describe('file tools', () => {
     expect(once.content).toContain('api.example.com is not among the sites the sandbox may reach (Settings → Running code), so what asked for it was blocked, and the user was asked whether to allow it. The user allowed it for the next run only: call preview_page again to reach it.');
     expect(once.details).toMatchObject({ sites: { hosts: ['api.example.com'], answer: 'once' } });
     expect((await tried('always', ['a.example', 'b.example'])).content).toContain('a.example and b.example are not among the sites the sandbox may reach (Settings → Running code), so what asked for them was blocked, and the user was asked whether to allow them. The user added them to the allowed sites: call preview_page again to reach them.');
+    expect((await tried('all')).content).toContain('The user allowed every https site from now on: call preview_page again to reach it.');
     expect((await tried(null)).content).toContain('The user did not allow it.');
     // Nothing blocked: nothing asked
     await run({ ...deps, askSites: async () => (asked.push([]), 'deny') }, 'preview_page', { path: 'index.html' });
-    expect(asked).toHaveLength(3);
+    expect(asked).toHaveLength(4);
   });
   it('turns globs into path patterns', () => {
     const m = (glob: string, path: string) => new RegExp(globSource(glob), 'i').test(path);

@@ -4,7 +4,7 @@
 // A page that stops answering (an endless loop) is removed, so it cannot keep a CPU busy.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { renderInFrame, SANDBOX_FLAGS, sandboxUrl, type PageLog, type SandboxPage, type SiteAnswer } from '../lib/sandbox/client';
-import { allowSites, sandboxReach } from '../state/sandbox-sites';
+import { answerSites, sandboxReach } from '../state/sandbox-sites';
 import { SiteAsk } from './SiteAsk';
 import { Button, Icon, cx } from './ui';
 import { t } from './messages';
@@ -56,7 +56,7 @@ export function SandboxFrame({ html, page, title, class: className, onLog }: { h
   const answer = (a: SiteAnswer) => {
     setBlocked({ key: '', hosts: [] });
     if (a === 'once') setOnce([...once, ...asking]);
-    else if (a === 'always') void allowSites(asking);
+    else void answerSites(a, asking);
   };
   if (stuck)
     return (

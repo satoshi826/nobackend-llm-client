@@ -9,8 +9,8 @@ import { isSiteHost, sandboxCsp, sandboxPage, type SandboxNetwork } from '../../
 export { isSiteHost, LIBRARY_HOSTS, SANDBOX_NETWORKS, type SandboxNetwork } from '../../../csp.config';
 /** What the sandbox reaches: any https address, nothing, or the sites listed (hosts) */
 export type SandboxReach = 'web' | 'none' | readonly string[];
-/** The user's answer about sites not allowed that the sandbox asked for: allow them this once, always (to the list), or not */
-export type SiteAnswer = 'once' | 'always' | 'deny';
+/** The user's answer about sites not allowed that the sandbox asked for: allow them this once, always (to the list), every site from now on (no more asking), or not */
+export type SiteAnswer = 'once' | 'always' | 'all' | 'deny';
 const networkOf = (reach: SandboxReach): SandboxNetwork => (typeof reach === 'string' ? reach : 'allowlist');
 /** The sandbox page for what it reaches */
 export const sandboxUrl = (reach: SandboxReach) => `${(import.meta as any).env?.BASE_URL ?? '/'}${sandboxPage(networkOf(reach))}`;
@@ -32,7 +32,7 @@ export interface RunResult {
   /** The value the code returned, as text */
   result?: string;
   error?: string;
-  /** Sites not allowed that it asked for (with allowed sites only) */
+  /** Sites not allowed that it asked for (on Ask) */
   blocked?: string[];
 }
 
@@ -222,7 +222,7 @@ export interface PageInspection {
   layout?: PageLayout;
   /** A picture of its view, when asked for, or why there is none (in English, one clause with no final period) */
   screenshot?: { image: Blob } | { error: string };
-  /** Sites not allowed that it asked for (with allowed sites only) */
+  /** Sites not allowed that it asked for (on Ask) */
   blocked?: string[];
 }
 /** The sizes of a tried page's view: a desktop window, or a phone held upright */
@@ -649,7 +649,7 @@ export interface ScriptResult {
   stopped?: Stopped;
   /** The sandbox failed */
   error?: string;
-  /** Sites not allowed that it asked for (with allowed sites only) */
+  /** Sites not allowed that it asked for (on Ask) */
   blocked?: string[];
 }
 

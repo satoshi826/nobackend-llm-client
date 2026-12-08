@@ -62,7 +62,7 @@ export interface Settings {
   codeRunButtons: boolean;
   /** HTML / SVG files open as a page (else as code, and the page runs only when asked) */
   htmlFilePreview: boolean;
-  /** What pages and code in the sandbox reach: any https address, only the sites on the user's list (state/sandbox-sites.ts), or nothing (lib/sandbox/client.ts) */
+  /** What pages and code in the sandbox reach: only the sites on the user's list (state/sandbox-sites.ts), any https address, or nothing (lib/sandbox/client.ts) */
   sandboxNetwork: SandboxNetwork;
   /** Include images in JSON backups (large) */
   backupIncludeImages: boolean;
@@ -106,7 +106,7 @@ export const DEFAULT_SETTINGS: Settings = {
   appInfoTools: false,
   codeRunButtons: true,
   htmlFilePreview: true,
-  sandboxNetwork: 'web',
+  sandboxNetwork: 'allowlist',
   backupIncludeImages: false,
   suggestionCount: 3,
   suggestionTurns: 2,

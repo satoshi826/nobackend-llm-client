@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (9) | 2220 |
+| Tool definitions (9) | 2333 |
 | System prompt | 106 |
 | Messages (text) | 3095 |
-| Total | 5421 |
+| Total | 5534 |
 
 ## System prompt
 
@@ -459,10 +459,10 @@ Glad to help.
 
 ## Tools sent (9)
 
-### run_javascript (320 tokens)
+### run_javascript (378 tokens)
 
 ```
-Run JavaScript as Node runs it, in an isolated sandbox: code inline as `node -e` runs it, or a .js file by its path as `node <path> <args>` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. It has Node's process, console, timers, fs, path, util and url by require or import, and .js and .json files by relative path; with dom: true, also document and DOMParser; no other packages or child processes. Its fetch reaches any https address, and an ES module can import a package from a CDN (import x from 'https://esm.sh/<package>'). It starts in the working folder, with its files; /skills/<name>/ and /attachments/ are there too. What it writes in the working folder is offered to the user to save.
+Run JavaScript as Node runs it, in an isolated sandbox: code inline as `node -e` runs it, or a .js file by its path as `node <path> <args>` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. It has Node's process, console, timers, fs, path, util and url by require or import, and .js and .json files by relative path; with dom: true, also document and DOMParser; no other packages or child processes. Its fetch and imports reach only the sites the user allows (now cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com, esm.sh, fonts.googleapis.com, fonts.gstatic.com, pypi.org and files.pythonhosted.org), and an ES module can import a package from a CDN among them by its https address; a request to another site fails, and the user is asked whether to allow it. It starts in the working folder, with its files; /skills/<name>/ and /attachments/ are there too. What it writes in the working folder is offered to the user to save.
 ```
 
 ```json
@@ -597,10 +597,10 @@ Read a file. A text file comes with line numbers, a part at a time when it is lo
 }
 ```
 
-### write_file (271 tokens)
+### write_file (326 tokens)
 
 ```
-Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file, use edit_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox: it loads the files of its site by relative path (CSS, JavaScript modules, images), and any https address (CDN scripts, web fonts, APIs). Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.
+Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file, use edit_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox: it loads the files of its site by relative path (CSS, JavaScript modules, images), and from the web only the sites the user allows (now cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com, esm.sh, fonts.googleapis.com, fonts.gstatic.com, pypi.org and files.pythonhosted.org); a request to another site is blocked, and the user is asked whether to allow it. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.
 ```
 
 ```json

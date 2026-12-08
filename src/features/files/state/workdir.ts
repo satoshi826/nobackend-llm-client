@@ -373,8 +373,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
     return f;
   }
   const skillLoaded = [...loadedSkills(messages)].some((name) => skillFolders.list().some((s) => s.name === name));
-  // As the tools' descriptions tell it, for the whole reply; a page is tried with the sites allowed now, and those
-  // allowed for this once
+  // As the tools' descriptions tell it, for the whole reply (a page is tried as runReach says)
   const reach = sandboxReach();
   return makeFileTools(
     {
@@ -433,7 +432,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         const page = await pageOf(f, dir());
         const items = page.storage?.items() ?? {};
         // Its data as the user's preview has it (empty with o.freshStorage), but what it stores while being tried is not kept
-        return inspectPage(await fdb.readText(f.id), { ...page, storage: { items: () => items, save: () => {} } }, { ...o, reach: runReach(reach, conv.id), signal });
+        return inspectPage(await fdb.readText(f.id), { ...page, storage: { items: () => items, save: () => {} } }, { ...o, reach: runReach(conv.id), signal });
       },
       askSites: (id, hosts, signal) => askSites(conv.id, id, hosts, signal),
       pathOf: (f) => (dir() && isInside(f.path, dir()) ? userPath(f.path) : undefined),
@@ -457,10 +456,10 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
 }
 
 /**
- * What a run or a tried page of the conversation `convId` reaches, in a reply whose tools were told `told`: with
- * allowed sites only, the sites allowed now (the user may have added some since) and those allowed for this once
+ * What a run or a tried page of the conversation `convId` reaches: as the network is now (the user may have answered
+ * a question since the reply began), with the sites allowed for this once
  */
-const runReach = (told: SandboxReach, convId: string): SandboxReach => (typeof told === 'string' ? told : sandboxReach('allowlist', takeOnce(convId)));
+const runReach = (convId: string): SandboxReach => sandboxReach(undefined, takeOnce(convId));
 
 /**
  * run_javascript for a reply, for the sandbox feature to offer: it runs in the working folder as it is when it runs,
@@ -486,7 +485,7 @@ export function javascriptTool({ conv, history, messageId, model }: ToolProvider
     libraries: librariesFor,
     libraryNames: libraryNames(),
     reach,
-    run: (job, o) => runScript(job, { ...o, reach: runReach(reach, conv.id) }),
+    run: (job, o) => runScript(job, { ...o, reach: runReach(conv.id) }),
     askSites: (id, hosts, signal) => askSites(conv.id, id, hosts, signal),
     ask: askToSave,
     save: (files) => saveInWorkDir(conv, files),

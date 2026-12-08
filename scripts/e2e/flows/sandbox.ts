@@ -27,7 +27,7 @@ const PAGE = '<!doctype html><meta charset="utf-8"><title>Sites</title><h1>Sites
 export const sandboxNetwork: Flow = {
   name: 'sandbox-network',
   label:
-    "by default code a model runs fetches from any https site → Settings → Running code, Allowed sites only: the list starts with the library sites, a site is added and one removed → a listed site is reached; one not listed is blocked and the run's card asks: Allow once → the next run reaches it; the run after asks again: Always allow → the site is in the list → a page shown from the Files tab loads a script from a site not listed: asked under the page, Allow once loads the page again with the script → None: the fetch fails and nothing is asked",
+    "Settings → Running code is on Ask by default: the list starts with the library sites, a site is added and one removed → a listed site is reached; one not listed is blocked and the run's card asks: Allow once → the next run reaches it; the run after asks again: Always allow → the site is in the list → a page shown from the Files tab loads a script from a site not listed: asked under the page, Allow once loads the page again with the script → a run asks again: Allow all sites → the network is on Allow all and the next run reaches the site → None: the fetch fails and nothing is asked",
   // The sandbox's CSP refuses what is not allowed, and the browser says so
   expected: ['other.example/', 'third.example/', 'api.example/off.json'],
   sandboxReach: ['https://api.example', 'https://other.example', 'https://third.example'],
@@ -42,13 +42,9 @@ export const sandboxNetwork: Flow = {
     await page.goto(url);
     await addVenice(page);
 
-    // Web (the default): any https site
-    await runCode(page, fetchCode('https://api.example/web.json'));
-    await printed(page, 'got 2 items from https://api.example/web.json');
-    await settled(page);
-
-    // Allowed sites only: the list, with a site added and one removed
-    await setNetwork(page, 'Allowed sites only');
+    // Ask (the default): the list, with a site added and one removed
+    await openSettings(page, 'Running code');
+    await page.getByRole('tablist', { name: 'Network' }).getByRole('tab', { name: 'Ask', selected: true }).waitFor();
     const settings = page.getByRole('dialog', { name: 'Settings' });
     await settings.getByText('cdn.jsdelivr.net', { exact: true }).waitFor();
     await settings.getByRole('textbox', { name: 'Site to allow' }).fill('https://API.example/data');
@@ -109,8 +105,20 @@ export const sandboxNetwork: Flow = {
     await pageAsk.waitFor({ state: 'detached' });
     await page.keyboard.press('Escape');
 
-    // None: nothing is reached, and nothing is asked
+    // Allow all sites: no more asking, any https site
     await page.getByRole('tab', { name: 'Chats' }).click();
+    await runCode(page, fetchCode('https://third.example/asked.json'));
+    await latest(page).getByRole('group', { name: 'Allow a site' }).getByRole('button', { name: 'Allow all sites' }).click();
+    await latest(page).getByText('Allowed all sites from now on.').waitFor();
+    await settled(page);
+    await runCode(page, fetchCode('https://third.example/web.json'));
+    await printed(page, 'got 2 items from https://third.example/web.json');
+    await settled(page);
+    await openSettings(page, 'Running code');
+    await page.getByRole('tablist', { name: 'Network' }).getByRole('tab', { name: 'Allow all', selected: true }).waitFor();
+    await closeSettings(page);
+
+    // None: nothing is reached, and nothing is asked
     await setNetwork(page, 'None');
     await closeSettings(page);
     await runCode(page, fetchCode('https://api.example/off.json'));
@@ -119,7 +127,7 @@ export const sandboxNetwork: Flow = {
     if (await latest(page).getByRole('group', { name: 'Allow a site' }).count()) throw new Error('With no network, a site was asked about');
 
     // Each address once (WebKit may fetch the page's script twice: its preload scanner's request is not reused)
-    const want = ['api.example/web.json', 'api.example/listed.json', 'other.example/once.json', 'other.example/always.json', 'third.example/lib.js'];
+    const want = ['api.example/listed.json', 'other.example/once.json', 'other.example/always.json', 'third.example/lib.js', 'third.example/web.json'];
     if (JSON.stringify([...new Set(requested)]) !== JSON.stringify(want)) throw new Error(`Requested: ${JSON.stringify(requested)}`);
   }
 };
@@ -138,7 +146,7 @@ const ESCAPES: Record<string, { page: string; refused: string }> = {
 
 export const sandboxEscape: Flow = {
   name: 'sandbox-escape',
-  label: 'with the network on Web, Allowed sites only and None, pages shown from the Files tab send a form to another site, and send their frame to another site and to a blob: URL → each is refused: the frame is not where it was sent, and nothing is requested',
+  label: 'with the network on Ask, Allow all and None, pages shown from the Files tab send a form to another site, and send their frame to another site and to a blob: URL → each is refused: the frame is not where it was sent, and nothing is requested',
   // The CSPs refuse them (the sandbox's form-action, the app's frame-src), and the browser says so
   expected: ['https://api.example', 'CSP violation: frame-src blocked', "Framing ''", 'blob:'],
   sandboxReach: ['https://api.example'],
@@ -156,7 +164,7 @@ export const sandboxEscape: Flow = {
     }
     await openFilesTab(page);
     await page.getByRole('main').getByText('escape', { exact: true }).click();
-    for (const mode of ['Web', 'Allowed sites only', 'None']) {
+    for (const mode of ['Ask', 'Allow all', 'None']) {
       await setNetwork(page, mode);
       await closeSettings(page);
       for (const [name, { refused }] of Object.entries(ESCAPES)) {

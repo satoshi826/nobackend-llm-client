@@ -4,16 +4,16 @@ The scenes of [../index.md](../index.md) with list_files, search_files, move_fil
 
 | Scene | Tools | Against bash | Total | Against bash |
 | --- | --- | --- | --- | --- |
-| [no-folder](no-folder.md) | 1178 | -93 | 1492 | -93 |
-| [working-folder](working-folder.md) | 2657 | 437 | 2958 | 437 |
-| [skill-loaded](skill-loaded.md) | 2219 | 441 | 2690 | 441 |
-| [attachment](attachment.md) | 2657 | 437 | 3035 | 437 |
-| [images](images.md) | 3032 | 437 | 3353 | 437 |
-| [images-text-only](images-text-only.md) | 2930 | 437 | 3251 | 437 |
-| [made-image](made-image.md) | 2220 | 333 | 2774 | 333 |
-| [changed-outside](changed-outside.md) | 2657 | 437 | 3172 | 437 |
-| [garden-site](garden-site.md) | 2657 | 437 | 2987 | 437 |
-| [long-session](long-session.md) | 2657 | 437 | 5887 | 466 |
-| [weekly-notes](weekly-notes.md) | 2657 | 437 | 2984 | 437 |
-| [small-model](small-model.md) | 2657 | 437 | 2933 | 437 |
-| [all-tools](all-tools.md) | 2895 | 375 | 3196 | 375 |
+| [no-folder](no-folder.md) | 1291 | -93 | 1605 | -93 |
+| [working-folder](working-folder.md) | 2770 | 437 | 3071 | 437 |
+| [skill-loaded](skill-loaded.md) | 2332 | 441 | 2803 | 441 |
+| [attachment](attachment.md) | 2770 | 437 | 3148 | 437 |
+| [images](images.md) | 3145 | 437 | 3466 | 437 |
+| [images-text-only](images-text-only.md) | 3043 | 437 | 3364 | 437 |
+| [made-image](made-image.md) | 2333 | 333 | 2887 | 333 |
+| [changed-outside](changed-outside.md) | 2770 | 437 | 3285 | 437 |
+| [garden-site](garden-site.md) | 2770 | 437 | 3100 | 437 |
+| [long-session](long-session.md) | 2770 | 437 | 6000 | 466 |
+| [weekly-notes](weekly-notes.md) | 2770 | 437 | 3097 | 437 |
+| [small-model](small-model.md) | 2770 | 437 | 3046 | 437 |
+| [all-tools](all-tools.md) | 3008 | 375 | 3309 | 375 |

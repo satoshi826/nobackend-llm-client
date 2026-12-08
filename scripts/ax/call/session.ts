@@ -20,6 +20,7 @@ import { fetchFromWeb, fetchRequest } from '../../../src/state/fetch-page';
 import { checkFetch } from '../../../src/state/fetch-check';
 import { permissionOf } from '../../../src/state/tool-registry';
 import { saveQuestions } from '../../../src/features/files/state/saving';
+import { siteQuestions } from '../../../src/features/files/state/sites';
 import { allSkills, readSkillFile, skillFileList, skills } from '../../../src/features/skills/state';
 import { answer, call, reply, SCENES, setUpScene, userMessage, type WireBody, type WireMessage, type WireTool } from '../scenes';
 import { fetchFixture, searchFixture } from './fixtures';
@@ -180,6 +181,14 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
       queueMicrotask(() => q.answer(step?.noSave ? null : q.files.map((f) => f.path)));
     }
   });
+  // A run or a tried page that asked for a site not on the list asks whether to allow it
+  const stopSites = effect(() => {
+    for (const [id, q] of Object.entries(siteQuestions.value)) {
+      const step = steps[Number(id.slice(3)) - 1];
+      ask(`The card asked the user whether to allow ${q.hosts.join(', ')}; the user ${step?.decline ? 'did not allow it' : 'allowed it once'}.`);
+      queueMicrotask(() => q.answer(step?.decline ? 'deny' : 'once'));
+    }
+  });
   // fetch_url's answer is written by a separate reader model, which is not run here: the page is fetched as the tool
   // fetches it (the fetch page's question, a failure as the tool reports it), and its beginning is given in place of
   // the reader's answer, marked as such
@@ -254,6 +263,7 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
   } finally {
     stopFetch();
     stopSave();
+    stopSites();
   }
 }
 

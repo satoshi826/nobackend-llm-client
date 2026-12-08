@@ -8,7 +8,7 @@ import { Group, PermissionRow, Row, ToggleRow } from '../../components/settings-
 import { RUN_JAVASCRIPT } from '../files';
 import { t } from './messages';
 
-/** The sites the sandbox may reach with allowed sites only: each removable, and a field to add one */
+/** The sites the sandbox may reach on Ask: each removable, and a field to add one */
 function Sites() {
   const hosts = sandboxSites.value.value.hosts;
   const [text, setText] = useState('');

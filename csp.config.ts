@@ -62,12 +62,12 @@ export function appCsp(env: Env, vaultOrigin?: string, fetchOrigin?: string): st
 }
 
 /**
- * What code and pages in the sandbox reach, as the user chooses in Settings → Running code: any https or wss address,
- * only the sites the user allows (LIBRARY_HOSTS at first), or nothing. Each is a sandbox page of its own (sandboxPage),
+ * What code and pages in the sandbox reach, as the user chooses in Settings → Running code: only the sites the user
+ * allows (LIBRARY_HOSTS at first; the others are asked about), any https or wss address, or nothing. Each is a sandbox page of its own (sandboxPage),
  * whose CSP the code in it cannot widen
  */
 export type SandboxNetwork = 'web' | 'allowlist' | 'none';
-export const SANDBOX_NETWORKS: readonly SandboxNetwork[] = ['web', 'allowlist', 'none'];
+export const SANDBOX_NETWORKS: readonly SandboxNetwork[] = ['allowlist', 'web', 'none'];
 
 /** The sandbox page of a network, under the app's base path */
 export const sandboxPage = (network: SandboxNetwork) => (network === 'none' ? 'sandbox/' : `sandbox/${network}/`);

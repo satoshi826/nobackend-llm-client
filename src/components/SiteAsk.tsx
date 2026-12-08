@@ -1,5 +1,5 @@
-// What the sandbox asked for and did not get, with allowed sites only (Settings → Running code): the sites, and whether
-// to allow them this once, always (added to the list), or not. Shown with a page's frame, under a code block's run,
+// What the sandbox asked for and did not get, on Ask (Settings → Running code): the sites, and whether to allow them
+// this once, always (added to the list), every site from now on (no more asking), or not. Shown with a page's frame, under a code block's run,
 // and on the card of a tool that ran in the sandbox
 import { formatList } from '../lib/i18n';
 import type { SiteAnswer } from '../lib/sandbox/client';
@@ -18,6 +18,10 @@ export function SiteAsk({ hosts, onAnswer, class: className }: { hosts: string[]
         <Button variant="outline" onClick={() => onAnswer('always')}>
           <Icon name="check" />
           {t('site.always')}
+        </Button>
+        <Button variant="outline" onClick={() => onAnswer('all')}>
+          <Icon name="check" />
+          {t('site.all')}
         </Button>
         <Button variant="outline" onClick={() => onAnswer('deny')}>
           <Icon name="x" />

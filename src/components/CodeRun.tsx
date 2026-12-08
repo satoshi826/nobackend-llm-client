@@ -2,7 +2,7 @@
 // A site the JavaScript asked for that is not allowed is asked about under its output: allowed, it runs again
 import { useEffect, useState } from 'preact/hooks';
 import { runJavaScript, runText, type RunResult, type SiteAnswer } from '../lib/sandbox/client';
-import { allowSites, sandboxReach } from '../state/sandbox-sites';
+import { answerSites, sandboxReach } from '../state/sandbox-sites';
 import { settings } from '../state/settings';
 import { SandboxFrame, svgPage } from './SandboxFrame';
 import { SiteAsk } from './SiteAsk';
@@ -25,7 +25,7 @@ export function CodeRun({ kind, code }: { kind: 'html' | 'svg' | 'js'; code: str
   const answer = (a: SiteAnswer) => {
     setAnswered(out);
     if (a === 'once') setOnce([...once, ...(out?.blocked ?? [])]);
-    else if (a === 'always') void allowSites(out?.blocked ?? []);
+    else void answerSites(a, out?.blocked ?? []);
   };
   return (
     <div class="mt-2 space-y-1">

@@ -10,6 +10,8 @@
 //   npm run e2e -- --headed           in a visible browser
 //   npm run e2e -- --browser webkit   in WebKit or Firefox (chromium by default)
 //
+// A flow that fails is run once more at the end, alone, and fails the run only if it fails again: on a busy machine
+// (CI's macOS runner) a page can miss a wait it meets alone. The flows that passed only then are named in the summary.
 // Flows run side by side, each worker in a browser of its own (in one shared browser the pages wait on each other's
 // drawing, and the run is hardly faster), and a flow that deploys on a server and a copy of the build of its own. Each line is printed as its flow
 // ends. Starts its own mock server (scripts/mock/, on a free port: one already running may be an older
@@ -252,6 +254,7 @@ async function main() {
       if (flow.env) return { url: await builtWith(flow.env), deploy: notDeploying };
       if (!flow.deploys) return { url: shared, deploy: notDeploying };
       const dir = join(TMP, 'sites', flow.name);
+      rmSync(dir, { recursive: true, force: true });
       cpSync(app, dir, { recursive: true });
       let releases = 0;
       const deploy = async () => {
@@ -264,12 +267,13 @@ async function main() {
     };
 
     const screens = screensDir();
-    const failed: string[] = [];
     const findings: Finding[] = [];
-    const runFlow = async (fresh: (o: BrowserContextOptions) => Promise<BrowserContext>, flow: Flow) => {
+    /** Runs the flow; whether it passed */
+    const runFlow = async (fresh: (o: BrowserContextOptions) => Promise<BrowserContext>, flow: Flow): Promise<boolean> => {
       const t0 = Date.now();
       const { url, deploy } = await site(flow);
       const tmp = join(TMP, 'flows', flow.name);
+      rmSync(tmp, { recursive: true, force: true });
       mkdirSync(tmp, { recursive: true });
       // Where requests may go: the app (with the vault and the fetch page on its origin) and the providers it was built
       // with, all answered by the mock
@@ -318,8 +322,8 @@ async function main() {
         await page.screenshot({ path: join(screens, `${flow.name}.png`), animations: 'disabled' });
         if (problems.size) throw new Error('Problems in the pages');
         lines.push(`  ✓ ${flow.name}: ${flow.label} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+        return true;
       } catch (e) {
-        failed.push(flow.name);
         lines.push(`  ✗ ${flow.name}: ${flow.label} (${((Date.now() - t0) / 1000).toFixed(1)} s)`, `    ${(e as Error).message.trim().replace(/\n+/g, '\n    ')}`);
         for (const p of problems) lines.push(`    ${p}`);
         const pages = contexts.flatMap((c) => c.pages());
@@ -328,25 +332,37 @@ async function main() {
           await p.screenshot({ path }).catch(() => {});
           lines.push(`    screenshot: ${path}`);
         }
+        return false;
       } finally {
         for (const c of contexts) await c.close();
         console.error(lines.join('\n'));
       }
     };
-    const queue = [...flows];
-    await Promise.all(
-      Array.from({ length: Math.min(o.workers, flows.length) }, async () => {
-        // A browser for the worker's flows; in WebKit, whose fresh contexts are private browsing (its IndexedDB stores no
-        // Blob), one with a profile on disk for each context
-        const browser = o.browser === webkit ? null : await o.browser.launch({ headless: !o.headed });
-        const fresh = (options: BrowserContextOptions) =>
-          browser ? browser.newContext({ ...CONTEXT, ...options }) : webkit.launchPersistentContext(mkdtempSync(join(TMP, 'profile-')), { ...CONTEXT, ...options, headless: !o.headed });
-        for (let flow = queue.shift(); flow; flow = queue.shift()) await runFlow(fresh, flow);
-        await browser?.close();
-      })
-    );
+    /** Runs the flows, as many at once as workers; the names of those that failed */
+    const runAll = async (list: Flow[], workers: number) => {
+      const queue = [...list];
+      const failed: string[] = [];
+      await Promise.all(
+        Array.from({ length: Math.min(workers, list.length) }, async () => {
+          // A browser for the worker's flows; in WebKit, whose fresh contexts are private browsing (its IndexedDB stores
+          // no Blob), one with a profile on disk for each context
+          const browser = o.browser === webkit ? null : await o.browser.launch({ headless: !o.headed });
+          const fresh = (options: BrowserContextOptions) =>
+            browser ? browser.newContext({ ...CONTEXT, ...options }) : webkit.launchPersistentContext(mkdtempSync(join(TMP, 'profile-')), { ...CONTEXT, ...options, headless: !o.headed });
+          for (let flow = queue.shift(); flow; flow = queue.shift()) if (!(await runFlow(fresh, flow))) failed.push(flow.name);
+          await browser?.close();
+        })
+      );
+      return failed;
+    };
+    const first = await runAll(flows, o.workers);
+    if (first.length) console.error(`Running again, alone: ${first.join(', ')}`);
+    const failed = first.length ? await runAll(flows.filter((f) => first.includes(f.name)), 1) : [];
+    const flaky = first.filter((name) => !failed.includes(name));
     for (const line of report(findings, join(screens, 'a11y-report.json'), flows.length === FLOWS.length)) console.error(line);
-    console.error(`${flows.length - failed.length}/${flows.length} flows passed in ${Math.round((Date.now() - started) / 1000)} s, ${Math.min(o.workers, flows.length)} at a time.${failed.length ? ` Failed: ${failed.join(', ')}.` : ''} Screenshots: ${screens}`);
+    console.error(
+      `${flows.length - failed.length}/${flows.length} flows passed in ${Math.round((Date.now() - started) / 1000)} s, ${Math.min(o.workers, flows.length)} at a time.${flaky.length ? ` Passed only when run again: ${flaky.join(', ')}.` : ''}${failed.length ? ` Failed: ${failed.join(', ')}.` : ''} Screenshots: ${screens}`
+    );
     if (failed.length) process.exitCode = 1;
   } finally {
     stop();

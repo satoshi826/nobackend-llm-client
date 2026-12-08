@@ -7,11 +7,11 @@ import { binaryFiles, files, folders, missingFiles, pdf, siteFiles, triedPage, v
 import type { Flow } from './helpers.ts';
 import { imageParams, imageReferences, images, video } from './media.ts';
 import { offline, update } from './offline.ts';
-import { sandboxEscape, sandboxNetwork } from './sandbox.ts';
+import { pageApi, sandboxEscape, sandboxNetwork, sandboxRefetch } from './sandbox.ts';
 import { keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, phone, settings } from './screens.ts';
 import { approvalPlan, skillFiles, skills, skillScripts, skillWrite } from './skills.ts';
 import { aboutApp, listModels, shellCalls, stepLimit } from './tools.ts';
 
 export type { Flow } from './helpers.ts';
 
-export const FLOWS: Flow[] = [chat, lock, backup, keep, install, mirror, files, folders, missingFiles, triedPage, images, settings, keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchPage, fetchLeak, fetchFail, sandboxNetwork, sandboxEscape, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillWrite, approvalPlan, usage, errors, video, imageReferences, imageParams, sidebar, switching, drafts, branches, stepLimit, shellCalls, aboutApp, listModels, thinking, instructions, newChatEntries, workingFolder];
+export const FLOWS: Flow[] = [chat, lock, backup, keep, install, mirror, files, folders, missingFiles, triedPage, images, settings, keyboardChat, keyboardFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchPage, fetchLeak, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, pdf, binaryFiles, vision, siteFiles, update, offline, phone, models, temporary, skills, skillFiles, skillScripts, skillWrite, approvalPlan, usage, errors, video, imageReferences, imageParams, sidebar, switching, drafts, branches, stepLimit, shellCalls, aboutApp, listModels, thinking, instructions, newChatEntries, workingFolder];

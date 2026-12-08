@@ -2,15 +2,17 @@
 // - unset: /fetch/ on the app's own origin (one deployment)
 // - VITE_FETCH_URL set: a fetch page on a separate origin, out of reach of scripts running in the app
 import { getLang } from '../i18n';
-import { fetchRoutes, pageApiOn, pagesReachWeb, type FetchCheck } from './protocol';
+import { fetchRoutes, type FetchCheck } from './protocol';
 
 const SAME_ORIGIN_PATH = `${(import.meta as any).env?.BASE_URL ?? '/'}fetch/`;
 export const FETCH_URL: string = (import.meta as any).env?.VITE_FETCH_URL || (typeof location !== 'undefined' ? new URL(SAME_ORIGIN_PATH, location.origin).toString() : SAME_ORIGIN_PATH);
 /** The fetch page's relay and Jina Reader, for settings to show (a fetch page built on its own gets the same VITE_FETCH_RELAY_URL) */
 export const FETCH_ROUTES = fetchRoutes((import.meta as any).env ?? {});
-/** Experimental (VITE_EXPERIMENTAL_PAGE_API): what pages the user shows may use, the web only with a relay */
-export const PAGE_API = pageApiOn((import.meta as any).env ?? {});
-export const PAGE_WEB = pagesReachWeb((import.meta as any).env ?? {});
+/**
+ * A GET that a page or code in the sandbox made and the site refused (CORS) is fetched again through the fetch page,
+ * only with a relay: the fetch page's own request is refused the same way
+ */
+export const SANDBOX_REFETCH = !!FETCH_ROUTES.relay;
 export const FETCH_ORIGIN = typeof location !== 'undefined' ? new URL(FETCH_URL, location.origin).origin : '';
 
 /**

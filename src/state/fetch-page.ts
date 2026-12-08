@@ -36,9 +36,9 @@ export function fetchFromWeb(url: string, mode: 'read' | 'save', signal?: AbortS
   });
 }
 
-// ---- the shown pages' requests (experimental, PAGE_WEB): one fetch page opened with mode=page takes them all ----
+// ---- the sandbox's requests its sites refused (with a relay): one fetch page opened with mode=page takes them all ----
 
-/** A page's GET, or why it did not happen */
+/** The sandbox's GET, or why it did not happen */
 export type PageFetched = Fetched | { error: string };
 
 /** The fetch page for pages is open (while any request waits), and is asking the user (shown) */
@@ -72,7 +72,7 @@ function settle(id: string) {
   send = null;
 }
 
-/** A shown page's GET of url, through the fetch page (which asks the user, or remembers a site they allowed) */
+/** A GET of url that a page or code in the sandbox made, through the fetch page (which asks the user, or remembers a site they allowed) */
 export function fetchForPage(url: string, signal?: AbortSignal): Promise<PageFetched> {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve({ error: 'Aborted' });

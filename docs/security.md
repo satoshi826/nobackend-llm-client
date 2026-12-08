@@ -48,7 +48,7 @@ flowchart LR
   sandbox -. "as set in Settings → Running code" .-> web
 ```
 
-The sandbox's arrow out is the user's choice: only the sites on the user's list, asking about others (the default), any https address, or none. The app never reaches arbitrary addresses or Jina Reader itself (`connect-src` in `appCsp`, `csp.config.ts`).
+The sandbox's arrow out is the user's choice: only the sites on the user's list, asking about others (the default), any https address, or none. In a build with a relay, a GET that a site refused the sandbox goes over the port to the app, which has the fetch page fetch it and ask you (§3.5). The app never reaches arbitrary addresses or Jina Reader itself (`connect-src` in `appCsp`, `csp.config.ts`).
 
 **Two deployments.** By default the vault and the fetch page are served from the app's own origin (`/vault/`, `/fetch/`). In the strict setup (README, "Strict setup") each has an origin of its own, and the app build leaves out its same-origin copies (`separateOrigins`, `csp.config.ts`). Several protections against XSS below hold only in the strict setup; they are marked **(strict setup only)**.
 
@@ -122,7 +122,7 @@ Without a passphrase, keys and data are stored as they are. With one:
 - for each file, how many contents it keeps (an earlier version, a thumbnail), whose encrypted sizes show roughly how large it is;
 - the size of each encrypted record, which shows roughly how long each message is;
 - the usage log: time, provider, model, kind of request, tokens, cost and conversation id of each request;
-- other settings: language, theme, chosen and starred models, tool permissions, auto-lock time, web settings, the sandbox's network and the like;
+- other settings: language, theme, chosen and starred models, tool permissions, auto-lock time, web settings, the sandbox's network, the page API switch and the like;
 - the background picture;
 - the cached model lists;
 - in the vault: which providers have a key and when it was saved, and the passkey records (credential id, salt, the encrypted passphrase);
@@ -136,11 +136,13 @@ HTML and SVG files, runnable code blocks and the `run_javascript` and `preview_p
 
 - **No origin.** It cannot reach the app's storage, the key vault or the page around it. It has no popups, no top navigation and no downloads.
 - **Network, as you choose** (Settings → Running code). Ask (the default): only the sites on your list, which starts with the library CDNs and package indexes (`LIBRARY_HOSTS` in `csp.config.ts`: jsDelivr, cdnjs, unpkg, esm.sh, Google Fonts, PyPI) and which you edit there (any of them can be removed). A request to another site is blocked, and you are asked, under the page or the run or on the tool's card, whether to allow that site once, add it to the list, allow all sites from then on (which switches to Allow all), or not allow it; allowing reloads the page, or applies to the model's next run. Allow all: any `https` or `wss` address, without asking, for scripts, styles, images, fonts, media, frames and requests, and peer connections (WebRTC). None: no request at all; images and media come only from `data:` and `blob:`, fonts only from `data:`. Each setting is a sandbox page of its own (`/sandbox/`, `/sandbox/allowlist/`, `/sandbox/web/`) with its own CSP, set when the page loads, so code in it cannot widen it. The Ask page is served with the Allow all CSP and, before it runs anything, puts in a `<meta>` CSP that the app makes from the list (keeping only host names, so an entry cannot widen it); it runs nothing until it has it, and the workers it makes keep it. A page that navigates its frame to a page that reaches more gets nothing from the app, which talks only to the page that announced itself first. In all three, form submissions are blocked (`form-action 'none'`) and the app's `frame-src` keeps the frame from navigating to another site.
+- **A site that refuses it** (only in a build with a relay). A GET of an `https` address the network reaches that fails in the sandbox (a site that refuses browsers, CORS, or one out of reach) is asked of the app over the port. The app checks the address against the network again and has the fetch page fetch it (§3.6), which asks you; what comes back is the code's response. A request the CSP blocks is not asked about this way: on Ask, its site is asked about as above.
 - **Only when you ask.** Code from a model or a file runs when you press Run, open a page, or approve the tool. (File searches also run there, with the app's own code.)
 - **Private port.** The sandbox page announces itself once; after that the app talks to it only over a `MessagePort`, and checks the shape of everything that arrives (logs as text, localStorage as an object of strings up to 1.5 million characters, a tried page's screenshot as an image bitmap at most 4096 px on a side, which the app draws again).
 - **Only its own files.** A shown page gets only the files of its site (the nearest folder above it with an `index.html`).
+- **The page API** (Settings → Running code, for developers; off by default). A page you show from the Files tab (not one a model tries) gets `window.nbl`: it can read and write the text files of its site (but no AGENTS.md) and ask the model of a new chat (no tools, at most 20 times a minute). Each call goes to the app over the port, which checks it.
 - **Refuses to work with an origin.** Opened directly or framed without the sandbox attribute, the page does nothing.
-- **Time limits.** Runs stop after 10 seconds; a shown page that stops answering for 5 seconds is removed.
+- **Time limits.** Runs stop after 10 seconds, not counting the time a request waits in the fetch page; a shown page that stops answering for 5 seconds is removed.
 - **The shell** (`bash`; a build with `VITE_FILE_TOOLS=classic` offers list_files, search_files, move_file, delete_file and append_file instead) runs in a worker of its own there (`sandbox/shell-host.ts`), with the app's own code. It is given the paths, types and sizes of the files the model reaches, and gets a file's content only by asking the app over its port, which hands out only files of that tree (at most 2,000 files and 100 MB per command line). It has no network command and no command that runs code. It changes nothing itself: it gives back what the line changed, node by node, and the app checks each change against the file-access table and makes them all at once, or none (`src/lib/session.ts`, `src/features/files/state/shell.ts`). A line stopped by its time limit changes nothing.
 
 *Prevents:* model-written code reading your data, reaching the vault, or sending anything out while the network is off.
@@ -158,6 +160,7 @@ Only the fetch page (`fetch/main.ts`) may reach any `https` address. Models use 
 - It sends no cookies or referrer, takes only `https` addresses without a user name or password, and passes on at most 20 MB. The app keeps a file of any type as it is, and opens one only as a page in the sandbox (HTML, SVG), an image, a video, or a PDF drawn by pdf.js (the PDF is parsed in its worker, under the worker's CSP); any other is only downloaded.
 - **Relay** (optional, `relay/worker.js`, on your own Cloudflare account): used only when a site refuses browsers, and to learn where a redirect leads. It takes only public `https` addresses, follows no redirect itself (it tells the fetch page where one leads), passes on none of your headers, keeps nothing, and answers only to the origins you list. It sees every address that goes through it.
 - **Jina Reader** (`r.jina.ai`): used for reading only, when neither the site nor the relay works or the HTML holds almost no text. It sees the address, and your Jina key if you set one. The confirmation says so.
+- **For pages and code in the sandbox** (only with a relay; §3.5). A frame of the fetch page that shows only to ask takes the GETs that sites refused the sandbox, one question at a time, each with its address, unless you chose not to be asked again for its site or for every site (for pages and code, apart from reading and saving). The same redirect rules and size limit apply.
 
 *Prevents:* a prompt-injected model sending data out inside an address without you seeing it, also on a site you chose not to be asked about. **(strict setup only)** a script running in the app using the fetch page to reach any address; on the app's own origin it can drive that page directly.
 
@@ -213,7 +216,7 @@ Only one tab uses the data at a time (Web Locks, `src/state/tab.ts`). Another ta
 
 - The README tells you how to make a spend-limited key at each provider.
 - Costs are shown as reported, estimates are marked as estimates.
-- A reply's tool loop stops after the steps set in Settings → Chat (25 by default) until you press Continue; a page using the experimental page API may call the model at most 20 times a minute.
+- A reply's tool loop stops after the steps set in Settings → Chat (25 by default) until you press Continue; a page using the page API may call the model at most 20 times a minute.
 
 ## 4. Limits: what is not protected
 
@@ -233,11 +236,11 @@ Only one tab uses the data at a time (Web Locks, `src/state/tab.ts`). Another ta
 - **Data kept plain** (§3.4): the usage log, settings, skill names, timestamps, record sizes, the background picture, and the fetch page's data, even with a passphrase.
 - **Weak passphrases.** A copy of the browser profile can be attacked offline; PBKDF2 slows guessing but does not stop it for a short passphrase. A passkey makes unlocking as strong as the device's own unlock (PIN, fingerprint, face).
 - **Hosts that cannot send headers** (GitHub Pages and the like): the `<meta>` CSP cannot carry `frame-ancestors`, so other sites can frame the pages (the vault and fetch page still accept messages only from the app), and `nosniff`, `Referrer-Policy` and COOP are lost. The PDF worker runs without its CSP (a `<meta>` CSP does not reach workers). Project sites under one `*.github.io` share one origin, so your other project sites can read what the app stores.
-- **The sandbox's network (on by default, to the sites on the list).** Code and pages in the sandbox can send what they hold — the files given to them and whatever the model wrote into them, which can be anything the model has read in the conversation — to the sites on the list without asking (the library CDNs at first), and on Allow all to any https address. A prompt-injected model can write such code, and a page you open (one you were sent, too) can tell a site that you opened it. Requests go from your IP address, can reach other sites (with their cookies where your browser sends them to third parties) and devices on your network that serve https. On Ask, the sites on your list still see the addresses asked for; allowing a site when asked lets the request through with whatever it carries. "None" closes it, but for the gaps below.
+- **The sandbox's network (on by default, to the sites on the list).** Code and pages in the sandbox can send what they hold — the files given to them and whatever the model wrote into them, which can be anything the model has read in the conversation — to the sites on the list without asking (the library CDNs at first), and on Allow all to any https address. A prompt-injected model can write such code, and a page you open (one you were sent, too) can tell a site that you opened it. Requests go from your IP address, can reach other sites (with their cookies where your browser sends them to third parties) and devices on your network that serve https. On Ask, the sites on your list still see the addresses asked for; allowing a site when asked lets the request through with whatever it carries. With a relay, a site that refuses the sandbox can still be reached through the fetch page: fetching when asked (or not being asked again for the site) sends the address, with whatever the code put in it, to the site and the relay. "None" closes it, but for the gaps below.
 - **The sandbox with its network limited or off.** DNS prefetch hints are asked off, which browsers do not guarantee; peer connections (WebRTC) are blocked only in browsers that enforce the CSP's `webrtc` directive (not Chrome). The sandbox removes them from its own window, but a frame created inside it has its own.
 - **The relay** checks the `Origin` header, which any script outside a browser can fake, so others can use it within its rate limit, which Cloudflare applies loosely.
 - **Browser storage can be cleared.** Browsers may delete site data when space is low, and Safari deletes data of sites not opened for 7 days. The app asks the browser to keep its data (persistent storage) once there is something to keep; Settings → Privacy and data shows whether it does and asks again. Installing the app (on iPhone and iPad, adding it to the Home Screen) makes browsers keep it; the app offers this once, after the first conversation is saved. Keep backups.
-- **The experimental page API** (`VITE_EXPERIMENTAL_PAGE_API=1`): a page you show (possibly one a model wrote) can read and write its site's files (but no AGENTS.md), call the model (which costs money), and, with a relay, fetch https addresses, sending its site's files to any site you chose not to be asked about again. Never serve such a build to others.
+- **The page API** (Settings → Running code, for developers): while it is on, a page you show (possibly one a model wrote, or one you were sent) can change its site's files (but no AGENTS.md) and call the model, which costs money.
 - **No outside audit.** This design has not been reviewed by an independent security auditor.
 
 ## 5. Recommendations
@@ -250,6 +253,7 @@ Only one tab uses the data at a time (Web Locks, `src/state/tab.ts`). Another ta
 - **Encrypt backups** with a password, and keep them where only you can read them.
 - **Read what you approve**: the address in the fetch page, the code or skill script before you run it, the files a script wrote before you save them, the skill draft before you save it.
 - Allow a site (or every site) without asking only if you trust it with anything the model might put in an address.
+- Turn on the **page API** only while you use pages you wrote or trust: they can change their site's files and spend money on the model.
 - Import skills only from people you trust, and backups only if you made them or trust whoever did.
 - **Install the app** (on iPhone and iPad, add it to the Home Screen), and check in Settings → Privacy and data that the browser keeps the data (**persistent storage**).
 - Prefer a deployment that uses the strict setup, run by someone you trust, or by yourself.
@@ -262,7 +266,6 @@ Only one tab uses the data at a time (Web Locks, `src/state/tab.ts`). Another ta
 - On a **custom domain, turn on HSTS** at the host. The app does not send it itself; `*.workers.dev` and `*.pages.dev` are under `.dev`, which browsers always load over HTTPS.
 - Build from **source you have read**, pin it, and review dependency updates.
 - Deploy the **relay** only if you need it, with `ALLOWED_ORIGINS` set to your fetch page's origin.
-- Never serve a build with **`VITE_EXPERIMENTAL_PAGE_API`** to others.
 
 ## 6. Reporting a vulnerability, and disclaimer
 

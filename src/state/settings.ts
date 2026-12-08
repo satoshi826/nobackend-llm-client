@@ -64,6 +64,8 @@ export interface Settings {
   htmlFilePreview: boolean;
   /** What pages and code in the sandbox reach: only the sites on the user's list (state/sandbox-sites.ts), any https address, or nothing (lib/sandbox/client.ts) */
   sandboxNetwork: SandboxNetwork;
+  /** For developers: a page the user shows from the Files tab gets nbl.files and nbl.chat (features/files/state/page-api.ts) */
+  pageApi: boolean;
   /** Include images in JSON backups (large) */
   backupIncludeImages: boolean;
   /** Bookmarked models ('providerId|modelId'), shown together at the top of the model picker */
@@ -107,6 +109,7 @@ export const DEFAULT_SETTINGS: Settings = {
   codeRunButtons: true,
   htmlFilePreview: true,
   sandboxNetwork: 'allowlist',
+  pageApi: false,
   backupIncludeImages: false,
   suggestionCount: 3,
   suggestionTurns: 2,

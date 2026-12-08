@@ -12,7 +12,8 @@ import { checkArguments } from '../../lib/tools/check';
 import { buildRequestMessages, registerMessageTransform } from '../../lib/chat/request';
 import { attachmentsTransform } from './transform';
 import type { ModelInfo } from '../../lib/providers/types';
-import { moveItems, planRemoval, renameFolder, refreshFiles, saveInWorkDir, siteOf, siteSignature, workDirOf, writeAsPage } from './state';
+import { moveItems, pageOf, planRemoval, renameFolder, refreshFiles, saveInWorkDir, siteOf, siteSignature, workDirOf, writeAsPage } from './state';
+import { saveSettings } from '../../state/settings';
 import { pageApi } from './state/page-api';
 import { setText } from '../../lib/db/files';
 import { fetchRequest } from '../../state/fetch-page';
@@ -480,7 +481,23 @@ describe('moving into folders', () => {
   });
 });
 
-describe('pages\' own files (experimental page api)', () => {
+describe('pages\' own files (the page API)', () => {
+  it('gives the page API only to a page the user shows, and only with the setting on as it is shown', async () => {
+    await make({ id: 'p', path: 'site/index.html', origin: { kind: 'made' }, text: '<p>hi</p>', by: 'user' });
+    await refreshFiles();
+    const page = (await getFile('p'))!;
+    expect((await pageOf(page)).api).toBeUndefined();
+    await saveSettings({ pageApi: true });
+    try {
+      expect((await pageOf(page)).api?.files).toBeDefined();
+      expect((await pageOf(page)).api?.chat).toBeDefined();
+      // A page a model tries
+      expect((await pageOf(page, 'site/')).api).toBeUndefined();
+    } finally {
+      await saveSettings({ pageApi: false });
+    }
+  });
+
   it('reads, writes and lists only its site, and never reloads the page for its own writes', async () => {
     await make({ id: 'p', path: 'site/index.html', origin: { kind: 'made' }, text: '<p>hi</p>', by: 'user' });
     await make({ id: 'o', path: 'other/secret.txt', origin: { kind: 'made' }, text: 'no', by: 'user' });

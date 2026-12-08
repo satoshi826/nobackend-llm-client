@@ -11,6 +11,8 @@ interface Sandbox {
   onMessage?: (m: any, s: Sandbox) => void;
   /** What the app connected it with: on the page of the allowed sites, those sites and their CSP */
   allow?: { hosts: string[]; csp: string };
+  /** Whether it may ask for GETs to be fetched again through the app */
+  refetch?: boolean;
 }
 let sandboxes: Sandbox[];
 let ports: MessagePort[];
@@ -27,12 +29,12 @@ function frame() {
     setAttribute() {},
     remove: () => void (f.removed = true),
     contentWindow: {
-      postMessage(m: { type: string; allow?: Sandbox['allow'] }, _origin: string, [port]: MessagePort[]) {
+      postMessage(m: { type: string; allow?: Sandbox['allow']; refetch?: boolean }, _origin: string, [port]: MessagePort[]) {
         expect(m.type).toBe('connect');
         ports.push(port);
         const s: Sandbox = { got: [], send: (x) => {
           port.postMessage(x);
-        }, onMessage: respond, allow: m.allow };
+        }, onMessage: respond, allow: m.allow, refetch: m.refetch };
         const starts = startsAfter;
         port.onmessage = (e) => {
           s.got.push(e.data);
@@ -467,6 +469,85 @@ describe('running code in the sandbox', () => {
     ctrl.abort();
     expect(await runJavaScript('return 1', { signal: ctrl.signal })).toEqual({ logs: [], result: undefined, error: 'Stopped by the user.' });
     expect(sandboxes.slice(1).every((s) => s.got.length === 0)).toBe(true);
+  });
+});
+
+describe('fetching again through the app what a site refused the sandbox', () => {
+  const bytes = () => new TextEncoder().encode('[1, 2]').buffer as ArrayBuffer;
+
+  it('is offered to the sandbox only in a build that set it', async () => {
+    const { renderInFrame, refetchThrough } = await load();
+    const without = frame();
+    const stop = renderInFrame(without as unknown as HTMLIFrameElement, '', () => {}, { reach: 'web' });
+    announce(without);
+    await vi.waitFor(() => expect(sandboxes).toHaveLength(1));
+    expect(sandboxes[0].refetch).toBeUndefined();
+    sandboxes[0].send({ type: 'refetch', id: 1, url: 'https://a.example/x.json' });
+    await vi.waitFor(() => expect(sandboxes[0].got.find((m) => m.type === 'refetched')).toEqual({ type: 'refetched', id: 1, error: 'The app does not fetch it again.' }));
+    stop();
+
+    refetchThrough(async () => ({ url: 'https://a.example/x.json', mime: 'application/json', data: bytes() }));
+    const f = frame();
+    const stop2 = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { reach: 'web' });
+    announce(f);
+    await vi.waitFor(() => expect(sandboxes).toHaveLength(2));
+    expect(sandboxes[1].refetch).toBe(true);
+    stop2();
+  });
+
+  it('fetches only an https address the sandbox reaches, and passes on only an answer in its shape', async () => {
+    const { renderInFrame, refetchThrough } = await load();
+    const asked: string[] = [];
+    refetchThrough(async (url) => {
+      asked.push(url);
+      if (url.endsWith('/declined')) return { error: 'The fetch was declined.' };
+      if (url.endsWith('/odd')) return { url, mime: 'text/plain', data: 'not bytes' as unknown as ArrayBuffer };
+      return { url: `${url}?final`, mime: 'application/json', data: bytes() };
+    });
+    const f = frame();
+    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { reach: ['a.example'] });
+    announce(f);
+    await vi.waitFor(() => expect(sandboxes).toHaveLength(1));
+    const s = sandboxes[0];
+    s.send({ type: 'refetch', id: 1, url: 'https://a.example/data.json' });
+    s.send({ type: 'refetch', id: 2, url: 'https://b.example/data.json' });
+    s.send({ type: 'refetch', id: 3, url: 'http://a.example/data.json' });
+    s.send({ type: 'refetch', id: 4, url: 'https://a.example/declined' });
+    s.send({ type: 'refetch', id: 5, url: 'https://a.example/odd' });
+    s.send({ type: 'refetch', id: '6', url: 'https://a.example/data.json' });
+    s.send({ type: 'refetch', id: 7, url: 5 });
+    await vi.waitFor(() => expect(s.got.filter((m) => m.type === 'refetched')).toHaveLength(6));
+    const answers = Object.fromEntries(s.got.filter((m) => m.type === 'refetched').map(({ id, type: _type, ...r }) => [id, r]));
+    expect(answers[1]).toMatchObject({ url: 'https://a.example/data.json?final', mime: 'application/json' });
+    expect(new TextDecoder().decode(answers[1].data)).toBe('[1, 2]');
+    const refused = { error: 'The app does not fetch it again.' };
+    expect(answers[2]).toEqual(refused);
+    expect(answers[3]).toEqual(refused);
+    expect(answers[4]).toEqual({ error: 'The fetch was declined.' });
+    expect(answers[5]).toEqual({ error: 'The fetch page sent no file.' });
+    expect(answers[7]).toEqual(refused);
+    expect(asked).toEqual(['https://a.example/data.json', 'https://a.example/declined', 'https://a.example/odd']);
+    stop();
+  });
+
+  it('does not count the time a run waits for it, and ends the request with the run', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { runJavaScript, refetchThrough, RUN_TIMEOUT_MS } = await load();
+    let ended: AbortSignal | undefined;
+    refetchThrough((url, signal) => {
+      ended = signal;
+      return new Promise((resolve) => setTimeout(() => resolve({ url, mime: 'application/json', data: bytes() }), 3 * RUN_TIMEOUT_MS));
+    });
+    respond = (m, s) => {
+      if (m.type === 'run') {
+        s.onMessage = (a) => a.type === 'refetched' && s.send({ type: 'result', id: m.id, logs: ['got it'] });
+        setTimeout(() => s.send({ type: 'refetch', id: 1, job: m.id, url: 'https://a.example/data.json' }), 1000);
+      }
+    };
+    const p = runJavaScript('await fetch(...)', { reach: 'web' });
+    await vi.advanceTimersByTimeAsync(3 * RUN_TIMEOUT_MS + 2000);
+    expect(await p).toEqual({ logs: ['got it'], result: undefined, error: undefined });
+    expect(ended?.aborted).toBe(true);
   });
 });
 

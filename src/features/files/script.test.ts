@@ -68,6 +68,7 @@ const deps = (answer: string[] | null, over: Partial<ScriptDeps> = {}): ScriptDe
   libraries: async () => ({}),
   libraryNames: [],
   reach: 'none',
+  refetch: false,
   run: (job) => nodeScript(job, host),
   askSites: async () => 'deny',
   ask: async (id, files) => (asked.push({ id, files }), answer),
@@ -289,6 +290,15 @@ describe('run_javascript', () => {
     expect(described('web')).toContain("in an isolated sandbox: code inline");
     expect(described('web')).toContain("Its fetch reaches any https address, and an ES module can import a package from a CDN (import x from 'https://esm.sh/<package>').");
     expect(described(['cdn.jsdelivr.net', 'esm.sh'])).toContain('Its fetch and imports reach only the sites the user allows (now cdn.jsdelivr.net and esm.sh), and an ES module can import a package from a CDN among them by its https address; a request to another site fails, and the user is asked whether to allow it.');
+  });
+
+  it('tells that a GET a site refuses is fetched again through the app only in a build with a relay, and with a network', () => {
+    const refetched = " A GET to an https site that refuses browsers (CORS) is fetched again through the app's fetch page, which asks the user.";
+    const described = (reach: ScriptDeps['reach'], refetch: boolean) => makeRunJavaScriptTool(deps(null, { reach, refetch })).description;
+    expect(described('web', true)).toContain(refetched);
+    expect(described(['esm.sh'], true)).toContain(refetched);
+    expect(described('none', true)).not.toContain('CORS');
+    expect(described('web', false)).not.toContain('CORS');
   });
 
   it('asks the user about sites not allowed that the run asked for, and tells the model what they answered', async () => {

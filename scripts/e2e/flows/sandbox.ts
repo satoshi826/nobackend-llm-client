@@ -180,3 +180,90 @@ export const sandboxEscape: Flow = {
     if (requested.length) throw new Error(`Requested from api.example: ${JSON.stringify(requested)}`);
   }
 };
+
+/** The relay of the build sandboxRefetch runs on: answered by its route */
+const RELAY = 'https://relay.example/';
+/** A page whose script fetches from a site that refuses browsers, and shows what it got */
+const REFUSED_PAGE = `<!doctype html><meta charset="utf-8"><title>Refused</title><p id="out">waiting</p><script>fetch('https://nocors.example/page.json').then((r) => r.json().then((items) => { document.getElementById('out').textContent = 'got ' + items.length + ' items from ' + r.url; })).catch((e) => { document.getElementById('out').textContent = 'failed: ' + e.message; });</script>`;
+
+export const sandboxRefetch: Flow = {
+  name: 'sandbox-refetch',
+  label:
+    'in a build with a relay, on Allow all: run_javascript fetches from a site that refuses browsers (CORS) → the fetch page asks whether a page or code may fetch it → Fetch: the run gets it through the relay → a page shown from the Files tab fetches from that site → asked the same way → Fetch: the page shows what it got',
+  env: { VITE_FETCH_RELAY_URL: RELAY },
+  // The site refuses the sandbox and the fetch page (CORS), and the browser says so
+  expected: ['nocors.example', 'Access-Control-Allow-Origin', 'net::ERR_FAILED'],
+  reach: ['https://nocors.example', 'https://relay.example'],
+  sandboxReach: ['https://nocors.example'],
+  async run({ page, url, a11y, shot }) {
+    const relayed: string[] = [];
+    // Allowed only for its own site's pages (Playwright adds an Access-Control-Allow-Origin that lets the page in to a
+    // response that has none)
+    await page.context().route('https://nocors.example/**', (route) => route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': 'https://nocors.example' }, body: '[1, 2, 3]' }));
+    await page.context().route(`${RELAY}**`, (route) => {
+      relayed.push(new URL(route.request().url()).searchParams.get('url') ?? '');
+      return route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }, body: '[1, 2, 3]' });
+    });
+    await page.goto(url);
+    await addVenice(page);
+    await setNetwork(page, 'Allow all');
+    await closeSettings(page);
+
+    // Code: refused by the site, asked about in the fetch page, fetched through the relay
+    const fetchPage = page.frameLocator('iframe[src*="mode=page"]');
+    await runCode(page, fetchCode('https://nocors.example/data.json'));
+    await fetchPage.getByText('A page or code wants to fetch from the web').waitFor();
+    await fetchPage.getByText('https://nocors.example/data.json').waitFor();
+    await a11y('fetch page question for code');
+    await shot('fetch page question for code');
+    await fetchPage.getByRole('button', { name: 'Fetch' }).click();
+    await printed(page, 'got 3 items from https://nocors.example/data.json');
+    await settled(page);
+
+    // A page shown from the Files tab: the same
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/refused/refused.html', content: REFUSED_PAGE })}`);
+    await settled(page);
+    await openFilesTab(page);
+    await page.getByRole('main').getByText('refused', { exact: true }).click();
+    await page.getByRole('main').getByText('refused.html').click();
+    const preview = previewLayer(page).frameLocator('iframe[src*="/sandbox/"]');
+    await fetchPage.getByText('https://nocors.example/page.json').waitFor();
+    await fetchPage.getByRole('button', { name: 'Fetch' }).click();
+    await preview.getByText('got 3 items from https://nocors.example/page.json').waitFor();
+    if (JSON.stringify(relayed) !== JSON.stringify(['https://nocors.example/data.json', 'https://nocors.example/page.json'])) throw new Error(`Relayed: ${JSON.stringify(relayed)}`);
+  }
+};
+
+/** A page that uses the page API when it has it: writes a file of its site, then lists and reads them */
+const API_PAGE = `<!doctype html><meta charset="utf-8"><title>API</title><p id="out">waiting</p><script>(async () => { const out = document.getElementById('out'); if (!window.nbl) { out.textContent = 'no page API'; return; } await nbl.files.write('data/note.txt', 'written by the page'); out.textContent = (await nbl.files.list()).join(', ') + ' / ' + (await nbl.files.read('data/note.txt')); })();</script>`;
+
+export const pageApi: Flow = {
+  name: 'page-api',
+  label: 'a page shown from the Files tab has no window.nbl → Settings → Running code, for developers: the page API is turned on → shown again, the page writes, lists and reads the files of its site',
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/tool/index.html', content: API_PAGE })}`);
+    await settled(page);
+    await openFilesTab(page);
+    await page.getByRole('main').getByText('tool', { exact: true }).click();
+    const show = () => page.getByRole('main').getByText('index.html', { exact: true }).click();
+    const preview = previewLayer(page).frameLocator('iframe[src*="/sandbox/"]');
+    await show();
+    await preview.getByText('no page API').waitFor();
+    await page.keyboard.press('Escape');
+    await previewLayer(page).waitFor({ state: 'detached' });
+
+    await openSettings(page, 'Running code');
+    const toggle = page.getByRole('dialog', { name: 'Settings' }).getByRole('switch', { name: /^Let pages use their files and the model/ });
+    if (await toggle.isChecked()) throw new Error('The page API is on by default');
+    await toggle.check();
+    await toggle.scrollIntoViewIfNeeded();
+    await a11y('page API setting');
+    await shot('page API setting');
+    await closeSettings(page);
+
+    await show();
+    await preview.getByText('data/note.txt, index.html / written by the page').waitFor();
+  }
+};

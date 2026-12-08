@@ -13,7 +13,7 @@ import { ChatView } from './components/ChatView';
 import { lazyComponent } from './components/lazy';
 import { ModelPickerPlaceholder, SettingsPlaceholder } from './components/placeholders';
 import { FetchDialog, PageFetcher } from './components/FetchDialog';
-import { PAGE_WEB } from './lib/fetcher/config';
+import { SANDBOX_REFETCH } from './lib/fetcher/config';
 import { Button, cx, Icon, Spinner } from './components/ui';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { mainViews } from './components/extensions';
@@ -216,7 +216,7 @@ export function App() {
       <Modals />
       <Preview />
       <FetchDialog />
-      {PAGE_WEB && <PageFetcher />}
+      {SANDBOX_REFETCH && <PageFetcher />}
       <ConfirmDialog />
       <Toast />
     </div>

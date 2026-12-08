@@ -33,6 +33,8 @@ export interface Flow {
   sandboxReach?: string[];
   /** Calls deploy(): runs on a server and a copy of the build of its own, which no other flow loads */
   deploys?: boolean;
+  /** Build values on top of the mock providers' (a relay, say): runs on a build made with them, shared by the flows that ask for the same */
+  env?: Record<string, string>;
   run(c: FlowContext): Promise<void>;
 }
 

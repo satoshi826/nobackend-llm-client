@@ -5,6 +5,7 @@
 // listened to, and only the page that announced itself first gets what the app hands over: code that navigates its
 // frame to another sandbox page (one that reaches more) gets nothing.
 import { isSiteHost, sandboxCsp, sandboxPage, type SandboxNetwork } from '../../../csp.config';
+import { fetchableUrl } from '../fetcher/protocol';
 
 export { isSiteHost, LIBRARY_HOSTS, SANDBOX_NETWORKS, type SandboxNetwork } from '../../../csp.config';
 /** What the sandbox reaches: any https address, nothing, or the sites listed (hosts) */
@@ -36,9 +37,20 @@ export interface RunResult {
   blocked?: string[];
 }
 
+/** A GET fetched again through the app: what came (`url` after redirects), or why nothing did */
+export type Refetched = { url: string; mime: string; data: ArrayBuffer } | { error: string };
+let refetch: ((url: string, signal: AbortSignal) => Promise<Refetched>) | null = null;
 /**
- * Wait for the sandbox page in a frame to announce itself, then hand it a private port, and on the page of the allowed
- * sites, those sites and their CSP
+ * In a build with a relay: a GET of an https address that a page or code in the sandbox made and its site refused
+ * (CORS) is fetched again with `f` (the fetch page, which asks the user), when the sandbox's network reaches the address
+ */
+export function refetchThrough(f: (url: string, signal: AbortSignal) => Promise<Refetched>) {
+  refetch = f;
+}
+
+/**
+ * Wait for the sandbox page in a frame to announce itself, then hand it a private port, whether it may ask for GETs to
+ * be fetched again (refetch), and on the page of the allowed sites, those sites and their CSP
  */
 function connect(frame: HTMLIFrameElement, reach: SandboxReach, signal?: AbortSignal): Promise<MessagePort> {
   return new Promise((resolve) => {
@@ -47,7 +59,7 @@ function connect(frame: HTMLIFrameElement, reach: SandboxReach, signal?: AbortSi
       window.removeEventListener('message', onMessage);
       const ch = new MessageChannel();
       const hosts = typeof reach === 'string' ? null : reach.filter(isSiteHost);
-      frame.contentWindow!.postMessage({ type: 'connect', ...(hosts ? { allow: { hosts, csp: sandboxCsp(hosts, false) } } : {}) }, '*', [ch.port2]);
+      frame.contentWindow!.postMessage({ type: 'connect', ...(refetch ? { refetch: true } : {}), ...(hosts ? { allow: { hosts, csp: sandboxCsp(hosts, false) } } : {}) }, '*', [ch.port2]);
       resolve(ch.port1);
     };
     window.addEventListener('message', onMessage);
@@ -64,17 +76,15 @@ export interface SandboxPage {
   root?: string;
   /** Its localStorage: the items it starts with (asked at each showing), and where its changes go (checked: STORAGE_LIMIT) */
   storage?: { items(): Record<string, string>; save(items: Record<string, string>): void };
-  /** Experimental: what it may ask the app for (only a page the user shows; the page gets each as nbl.* or fetch) */
+  /** What it may ask the app for (only a page the user shows, with the setting on; the page gets each as nbl.*) */
   api?: PageApi;
 }
 
 /**
- * Experimental (VITE_EXPERIMENTAL_PAGE_API): what a shown page may ask the app for. Each throws an Error whose
- * message the page gets. paths are inside the page's site ('data/a.json')
+ * What a shown page may ask the app for (Settings → Running code, for developers). Each throws an Error whose message
+ * the page gets. paths are inside the page's site ('data/a.json')
  */
 export interface PageApi {
-  /** A GET of an https address, through the fetch page (fetch(url) on the page) */
-  fetch?(url: string, signal: AbortSignal): Promise<{ url: string; mime: string; data: ArrayBuffer }>;
   files?: {
     list(): Promise<string[]>;
     /** Text, a Blob for an image, null when there is no such file */
@@ -86,7 +96,7 @@ export interface PageApi {
 }
 
 /** The calls a page with this api gets (sandbox/sandbox.html builds nbl from them) */
-const apiNames = (api: PageApi) => [...(api.fetch ? ['fetch'] : []), ...(api.files ? ['files.list', 'files.read', 'files.write'] : []), ...(api.chat ? ['chat'] : [])];
+const apiNames = (api: PageApi) => [...(api.files ? ['files.list', 'files.read', 'files.write'] : []), ...(api.chat ? ['chat'] : [])];
 
 /** Answer a page's call, checking what it sent before using it */
 async function answerCall(port: MessagePort, api: PageApi, d: { id: number; name?: unknown; args?: unknown }, signal: AbortSignal) {
@@ -96,11 +106,6 @@ async function answerCall(port: MessagePort, api: PageApi, d: { id: number; name
     return args[k] as string;
   };
   try {
-    if (d.name === 'fetch' && api.fetch) {
-      const r = await api.fetch(str('url'), signal);
-      port.postMessage({ type: 'callResult', id: d.id, value: r }, [r.data]);
-      return;
-    }
     let value: unknown;
     if (d.name === 'files.list' && api.files) value = await api.files.list();
     else if (d.name === 'files.read' && api.files) value = await api.files.read(str('path'));
@@ -111,6 +116,74 @@ async function answerCall(port: MessagePort, api: PageApi, d: { id: number; name
   } catch (e) {
     port.postMessage({ type: 'callResult', id: d.id, error: (e as Error).message || String(e) });
   }
+}
+
+/**
+ * Time that stops while held: a run's or a tried page's time does not count while a request of it waits to be fetched
+ * again through the app (the user may be asked)
+ */
+interface Clock {
+  /** Runs fn after ms of time not held; returns what cancels it */
+  after(ms: number, fn: () => void): () => void;
+  hold(): void;
+  release(): void;
+}
+function holdableClock(): Clock {
+  type Wait = { left: number; since: number; timer?: ReturnType<typeof setTimeout>; fn(): void };
+  let held = 0;
+  const waits = new Set<Wait>();
+  const start = (w: Wait) => {
+    w.since = Date.now();
+    w.timer = setTimeout(() => (waits.delete(w), w.fn()), w.left);
+  };
+  return {
+    after(ms, fn) {
+      const w: Wait = { left: ms, since: 0, fn };
+      waits.add(w);
+      if (!held) start(w);
+      return () => (clearTimeout(w.timer), waits.delete(w));
+    },
+    hold() {
+      if (held++) return;
+      for (const w of waits) {
+        clearTimeout(w.timer);
+        w.left -= Date.now() - w.since;
+      }
+    },
+    release() {
+      if (!held || --held) return;
+      for (const w of waits) start(w);
+    }
+  };
+}
+/** Wait ms of the clock's time (a stop given ends the wait at once) */
+const sleepOn = (clock: Clock, ms: number, signal?: AbortSignal) =>
+  new Promise<void>((r) => {
+    const cancel = clock.after(ms, r);
+    signal?.addEventListener('abort', () => (cancel(), r()), { once: true });
+  });
+
+/**
+ * Answer the sandbox's request to fetch again a GET its site refused ({ type: 'refetch', id, url }) with { type:
+ * 'refetched', id, url, mime, data } or { type: 'refetched', id, error }: only in a build that set refetchThrough, for
+ * an https address the sandbox reaches, and while what asked is there (signal); the clock is held meanwhile
+ */
+async function answerRefetch(port: MessagePort, reach: SandboxReach, d: { id?: unknown; url?: unknown }, signal: AbortSignal | undefined, clock?: Clock) {
+  if (typeof d.id !== 'number') return;
+  const u = typeof d.url === 'string' ? fetchableUrl(d.url) : null;
+  const reaches = !!u && (reach === 'web' || (typeof reach !== 'string' && reach.includes(u.host)));
+  let r: Refetched = { error: 'The app does not fetch it again.' };
+  if (refetch && u && reaches && signal && !signal.aborted) {
+    clock?.hold();
+    try {
+      r = await refetch(u.href, signal);
+    } finally {
+      clock?.release();
+    }
+  }
+  if ('error' in r) port.postMessage({ type: 'refetched', id: d.id, error: String(r.error) });
+  else if (typeof r.url === 'string' && typeof r.mime === 'string' && r.data instanceof ArrayBuffer) port.postMessage({ type: 'refetched', id: d.id, url: r.url, mime: r.mime, data: r.data }, [r.data]);
+  else port.postMessage({ type: 'refetched', id: d.id, error: 'The fetch page sent no file.' });
 }
 
 /** A line of a shown page's console, or something that went wrong on it (sandbox/sandbox.html, watchPage) */
@@ -173,6 +246,7 @@ export function renderInFrame(
       const d = e.data as { type?: string; items?: unknown; entries?: unknown; id?: unknown; host?: unknown };
       if (d?.type === 'pong') last = Date.now();
       else if (d?.type === 'blocked') cleanHosts([d.host]).forEach((h) => onBlocked?.(h));
+      else if (d?.type === 'refetch') void answerRefetch(port, reach, d, ctrl.signal);
       else if (d?.type === 'call' && typeof d.id === 'number' && page?.api) void answerCall(port, page.api, d as { id: number }, ctrl.signal);
       else if (d?.type === 'log') onLog?.(cleanLogs(d.entries));
       else if (d?.type === 'storage' && page?.storage) {
@@ -363,6 +437,9 @@ export async function inspectPage(
   const ports = connect(f, reach, giveUp.signal);
   f.src = sandboxUrl(reach);
   document.body.append(f);
+  // Its waits do not count while it waits for a request to be fetched again, which ends with the inspection
+  const clock = holdableClock();
+  const done = new AbortController();
   const logs: PageLog[] = [];
   const blocked = new Set<string>();
   const answers = new Map<string, (d: { result?: unknown; error?: unknown; image?: unknown }) => void>();
@@ -389,6 +466,7 @@ export async function inspectPage(
       const d = e.data as { type?: string; id?: string; entries?: unknown; result?: unknown; error?: unknown; image?: unknown; host?: unknown };
       if (d?.type === 'started') started(heard.at);
       else if (d?.type === 'blocked') cleanHosts([d.host]).forEach((h) => blocked.add(h));
+      else if (d?.type === 'refetch') void answerRefetch(port, reach, d, done.signal, clock);
       else if (d?.type === 'log') logs.push(...cleanLogs(d.entries));
       else if ((d?.type === 'evalResult' || d?.type === 'shotResult') && typeof d.id === 'string') answers.get(d.id)?.(d);
     };
@@ -422,13 +500,13 @@ export async function inspectPage(
           answers.set(id, resolve);
           port.postMessage({ ...job, id });
         }),
-        sleep(ms).then(() => null),
+        sleepOn(clock, ms).then(() => null),
         stuck
       ]);
     /** Run code on the page: what it returned or threw, as text */
     const evalIn = (code: string, ms: number) =>
       ask({ type: 'eval', code }, ms).then((d) => (d && d !== 'stuck' ? { result: typeof d.result === 'string' ? d.result : undefined, error: typeof d.error === 'string' ? d.error : undefined } : d));
-    if ((await Promise.race([sleep(waitMs, signal), stuck])) === 'stuck') return closed();
+    if ((await Promise.race([sleepOn(clock, waitMs, signal), stuck])) === 'stuck') return closed();
     enter('script');
     const ran = script ? await evalIn(script, SCRIPT_MS) : undefined;
     if (ran === 'stuck') return closed();
@@ -454,6 +532,7 @@ export async function inspectPage(
     };
   } finally {
     clearInterval(watch);
+    done.abort();
     f.remove();
   }
 }
@@ -495,8 +574,11 @@ interface Hidden {
 }
 const shared = new Map<string, Hidden>();
 const reachKey = (reach: SandboxReach) => (typeof reach === 'string' ? reach : `allowlist:${reach.join(' ')}`);
-/** Jobs waiting for their answer, by id: each checks the shape of what arrives itself */
-const pending = new Map<string, (d: Record<string, unknown>) => void>();
+/**
+ * Jobs waiting for their answer, by id: answer checks the shape of what arrives itself; its requests fetched again
+ * hold its clock and end with it (signal)
+ */
+const pending = new Map<string, { answer(d: Record<string, unknown>): void; clock: Clock; signal: AbortSignal }>();
 
 /** Drop a shared frame (stuck past its time limit, or of sites no longer the list); the next run makes a fresh one */
 function resetShared(key: string) {
@@ -513,8 +595,13 @@ function hiddenFrame(reach: SandboxReach): Hidden {
   const port = connect(f, reach).then((port) => {
     port.onmessage = (e) => {
       const d = e.data as Record<string, unknown> | null;
+      if (d?.type === 'refetch') {
+        const job = typeof d.job === 'string' ? pending.get(d.job) : undefined;
+        void answerRefetch(port, reach, d, job?.signal, job?.clock);
+        return;
+      }
       if ((d?.type !== 'result' && d?.type !== 'scriptResult' && d?.type !== 'shellResult') || typeof d.id !== 'string') return;
-      pending.get(d.id)?.(d);
+      pending.get(d.id)?.answer(d);
       pending.delete(d.id);
     };
     return port;
@@ -538,7 +625,8 @@ export const stoppedOf = (d: Record<string, unknown>): Stopped | undefined => (d
  * Send a job to the sandbox page of what it reaches (none by default: the app's own code needs none) with transfer (ports or
  * buffers it takes over), and wait for its answer, taken by `answer` in its own shape. A worker's job stopped by its
  * time limit or the signal is answered by the sandbox with what it printed so far ({ stopped }); code on the page (dom)
- * is stopped by dropping its frame, and what it printed is lost
+ * is stopped by dropping its frame, and what it printed is lost. The time a request of it waits to be fetched again
+ * through the app does not count
  */
 export async function sandboxJob<T>(
   message: Record<string, unknown>,
@@ -554,29 +642,33 @@ export async function sandboxJob<T>(
   }
   const port = await h.port;
   const id = crypto.randomUUID();
+  const clock = holdableClock();
+  const fetching = new AbortController();
   return new Promise((resolve) => {
     const end = (d: Record<string, unknown>) => {
-      clearTimeout(guard);
+      cancelGuard();
       pending.delete(id);
+      fetching.abort();
       signal?.removeEventListener('abort', onAbort);
       own?.frame.remove();
       resolve(answer(d));
     };
     // A worker is stopped by the sandbox itself, so no answer by then means the sandbox failed
     const limit = dom ? RUN_TIMEOUT_MS : RUN_TIMEOUT_MS + 2000;
-    let guard = setTimeout(() => {
+    let cancelGuard = clock.after(limit, () => {
       if (!own) resetShared(key);
       end(own ? { stopped: 'time' } : { error: `Stopped: no answer within ${limit} ms.` });
-    }, limit);
+    });
     const onAbort = () => {
       if (own) return end({ stopped: 'user' });
       port.postMessage({ type: 'stop', id });
-      clearTimeout(guard);
-      guard = setTimeout(() => end({ stopped: 'user' }), STOP_MS);
+      cancelGuard();
+      const stopping = setTimeout(() => end({ stopped: 'user' }), STOP_MS);
+      cancelGuard = () => clearTimeout(stopping);
     };
     if (signal?.aborted) return end({ stopped: 'user' });
     signal?.addEventListener('abort', onAbort, { once: true });
-    pending.set(id, end);
+    pending.set(id, { answer: end, clock, signal: fetching.signal });
     port.postMessage({ ...message, id, timeoutMs: RUN_TIMEOUT_MS }, transfer);
   });
 }

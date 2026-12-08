@@ -7,8 +7,9 @@
   each blocks forms going anywhere; the app's own frame-src keeps it from navigating to another site. The page of
   the allowed sites has the web's CSP and narrows it to the sites the app sends before anything else runs here.
   Talking to the app: this page says { type: 'sandbox-ready' } to its parent once; the parent answers with
-  { type: 'connect' } and a MessagePort (on the page of the allowed sites, with allow: { hosts, csp }: the hosts
-  it may reach, and the CSP that says so, which it adds as a <meta> CSP; it does nothing without them), and
+  { type: 'connect' } and a MessagePort (with refetch: true, in a build with a relay, see refetching; on the page of
+  the allowed sites, with allow: { hosts, csp }: the hosts it may reach, and the CSP that says so, which it adds as a
+  <meta> CSP; it does nothing without them), and
   everything after goes over that port, which the HTML shown here cannot reach (so a page that replaced this one
   cannot talk to the app):
     { type: 'render', html, path?, files?, root?, storage?, api?, keepDrawings?, tried? }
@@ -21,14 +22,18 @@
                                            root ('/user/game/') if given, else from the page; with storage
                                            ({ key: value }) its localStorage starts with those items, and its changes
                                            go back as { type: 'storage', items }, at most every 0.5 s; with api
-                                           (experimental: names of calls the app answers) the page gets them, see
-                                           installApi; with keepDrawings (a page that will be pictured: shot) its
+                                           (names of calls the app answers) the page gets them, see installApi;
+                                           with keepDrawings (a page that will be pictured: shot) its
                                            WebGL canvases keep what they drew; with tried (a page a model tries) its
                                            log also tells of its sound (watchSound)
     { type: 'started' }                    (sent) the page given by render starts: its document is about to be
                                            written, so its scripts and files are what runs from now on
     { type: 'call', id, name, args }       (sent) a call of the shown page's api, answered with
                                            { type: 'callResult', id, value?, error? }
+    { type: 'refetch', id, url, job? }     (sent) fetch again through the app a GET of an https address this page
+                                           reaches that the site refused (job: the run's id, for a run), answered
+                                           with { type: 'refetched', id, url, mime, data } or { type: 'refetched',
+                                           id, error }
     { type: 'storage', items }             (sent) the shown page's localStorage after it changed
     { type: 'blocked', host }              (sent) the shown page, or code run on this page, asked for a site that is
                                            not among the allowed ones (told once for each host)
@@ -129,10 +134,82 @@
             Object.assign(console, saved);
           }
         }
+        // ---- a GET that a site refused (CORS: the browser rejects the fetch with a TypeError), fetched again through
+        // the app, which asks the user (the fetch page and the user's relay): only in a build with a relay (refetch at
+        // connect), for an https address this page's network reaches. What the CSP blocks is not asked about here: the
+        // app asks about its site (onViolation)
+        let refetchOn = false;
+        /** fetch, but a GET that fails with a TypeError is given to again(url, err), whose answer becomes the Response */
+        function refetching(plain, again) {
+          return (input, init) =>
+            plain(input, init).catch((err) => {
+              const req = typeof Request === 'function' && input instanceof Request ? input : null;
+              const method = String((init && init.method) || (req && req.method) || 'GET').toUpperCase();
+              if (!(err instanceof TypeError) || method !== 'GET') throw err;
+              return again(String(req ? req.url : input instanceof URL ? input.href : input), err).then((r) => {
+                const res = new Response(r.data, { status: 200, headers: { 'content-type': r.mime } });
+                Object.defineProperty(res, 'url', { value: r.url });
+                return res;
+              });
+            });
+        }
+        function mayRefetch(url) {
+          if (!refetchOn) return false;
+          let u;
+          try {
+            u = new URL(url);
+          } catch {
+            return false;
+          }
+          return u.protocol === 'https:' && !u.username && !u.password && (NETWORK.network === 'web' || (NETWORK.network === 'allowlist' && NETWORK.hosts.includes(u.host)));
+        }
+        const refetchFailed = (url, why) => 'Failed to fetch ' + url + ' from the sandbox, nor through the app: ' + why;
+        /** Ask the app to fetch url again (for the run job, if any); rejects with err when it is not asked */
+        function askRefetch(url, err, job) {
+          if (!mayRefetch(url)) return Promise.reject(err);
+          return askApp({ type: 'refetch', url, ...(job ? { job } : {}) }).catch((e) => {
+            throw new TypeError(refetchFailed(url, e.message));
+          });
+        }
+        // The run on this page now (dom), whose requests these are; none for a shown page
+        let domJob = null;
+        window.fetch = refetching(window.fetch.bind(window), (url, err) => askRefetch(url, err, domJob));
+        // A worker asks this page ({ refetch: { n, url } }), which answers it ({ refetched: { n, url, mime, data } },
+        // with error, or refused: rethrow the browser's error); the job's time stops meanwhile
+        const REFETCH_WORKER = `const refetching = ${refetching};
+const asked = new Map();
+let lastAsked = 0;
+self.fetch = refetching(self.fetch.bind(self), (url, err) => new Promise((resolve, reject) => {
+  const n = ++lastAsked;
+  asked.set(n, { resolve, reject, err });
+  postMessage({ refetch: { n, url } });
+}));
+const refetched = (a) => {
+  const w = asked.get(a.n);
+  if (!w) return;
+  asked.delete(a.n);
+  if (a.refused) w.reject(w.err);
+  else if (typeof a.error === 'string') w.reject(new TypeError(a.error));
+  else w.resolve(a);
+};`;
+        function refetchForWorker(worker, a, job, time) {
+          const n = a && a.n;
+          const url = String(a && a.url);
+          if (!mayRefetch(url)) return worker.postMessage({ refetched: { n, refused: true } });
+          time.hold();
+          askApp({ type: 'refetch', url, job })
+            .then(
+              (r) => worker.postMessage({ refetched: { n, url: r.url, mime: r.mime, data: r.data } }, [r.data]),
+              (e) => worker.postMessage({ refetched: { n, error: refetchFailed(url, e.message) } })
+            )
+            .finally(() => time.release());
+        }
+
         // A worker tells each line or piece of output as it comes ({ printed }), so a run stopped before it ends keeps it
         // A worker tells what the CSP blocks in it ({ blocked }): its CSP is this page's, the allowed sites' included
         const WATCH_WORKER = `addEventListener('securitypolicyviolation', (e) => postMessage({ blocked: e.blockedURI }));`;
-        const WORKER = `${WATCH_WORKER}\nconst runCode = ${runCode};\nonmessage = async (e) => {
+        const WORKER = `${WATCH_WORKER}\n${REFETCH_WORKER}\nconst runCode = ${runCode};\nonmessage = async (e) => {
+  if (e.data.refetched) return refetched(e.data.refetched);
   const r = await runCode(e.data.code, e.data.files, (line) => postMessage({ printed: line }));
   // What the CSP blocked is told in a task of its own, which may come after the request failed: it goes first
   setTimeout(() => postMessage(r));
@@ -140,7 +217,7 @@
         // Each CommonJS module of a script is a classic script of its own (from a blob: URL), so its stack frames carry
         // its lines; an ES module is a blob: URL that this classic worker imports (a module worker cannot start from a
         // blob: URL in a page with no origin), and the URLs it imports must stay until the run ends
-        const NODE_WORKER = `${WATCH_WORKER}\nconst nodeScript = ${nodeScript};
+        const NODE_WORKER = `${WATCH_WORKER}\n${REFETCH_WORKER}\nconst nodeScript = ${nodeScript};
 const host = {
   compile(code) {
     const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
@@ -155,7 +232,7 @@ const host = {
   load: (url) => import(url),
   blocked: (url) => postMessage({ blocked: url })
 };
-onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text) => postMessage({ printed: { kind, text } })));`;
+onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postMessage(await nodeScript(e.data, host, (kind, text) => postMessage({ printed: { kind, text } }))));`;
         // On this page (dom): a CommonJS module runs by indirect eval, named for its stack frames as importScripts names
         // it in a worker; an ES module is a blob: URL imported here
         let evalNames = 0;
@@ -171,32 +248,29 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
         };
         let port = null;
 
-        // ---- experimental: the shown page's api (only when the app gives one: a page the user shows, in a build
-        // with VITE_EXPERIMENTAL_PAGE_API). Every call goes to the app over the port; nothing here reaches the network
+        // ---- what this page asks the app, answered by id: a call of the shown page's api, a request fetched again
         const calls = new Map();
         let lastCall = 0;
-        function call(name, args) {
+        function askApp(m) {
           return new Promise((resolve, reject) => {
             const id = ++lastCall;
             calls.set(id, { resolve, reject });
-            port.postMessage({ type: 'call', id, name, args });
+            port.postMessage({ ...m, id });
           });
         }
-        function onCallResult(d) {
+        function onAnswer(d) {
           const c = calls.get(d.id);
           if (!c) return;
           calls.delete(d.id);
           if (typeof d.error === 'string') c.reject(new Error(d.error));
-          else c.resolve(d.value);
+          else c.resolve(d.type === 'refetched' ? d : d.value);
         }
-        const plainFetch = window.fetch;
-        /** https addresses fetched from the image elements, by address: their blob: URLs */
-        const proxied = new Map();
-        // nbl.files.list() / read(path) / write(path, text): the files of the page's site; nbl.chat(prompt, { system })
-        // the text of a model's answer; with fetch, fetch(url) of an https address (GET only) through the fetch page,
-        // and images from https addresses fetched the same way
+        // The shown page's api (only when the app gives one: a page the user shows, with the setting on in Settings →
+        // Running code). nbl.files.list() / read(path) / write(path, text): the files of the page's site;
+        // nbl.chat(prompt, { system }): the text of a model's answer. Every call goes to the app over the port
         function installApi(names) {
           const has = (n) => names.includes(n);
+          const call = (name, args) => askApp({ type: 'call', name, args });
           const nbl = {};
           if (has('files.list'))
             nbl.files = Object.freeze({
@@ -205,59 +279,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
               write: (path, text) => call('files.write', { path: String(path), text: String(text) })
             });
           if (has('chat')) nbl.chat = (prompt, o) => call('chat', { prompt: String(prompt), system: o && o.system != null ? String(o.system) : undefined });
-          if (has('fetch')) {
-            nbl.fetch = async (input, init) => {
-              const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input && input.url;
-              const method = ((init && init.method) || (input && typeof input === 'object' && input.method) || 'GET').toUpperCase();
-              if (method !== 'GET') throw new TypeError('Only GET requests can be made from the sandbox.');
-              if (!/^https:/i.test(String(url))) throw new TypeError('Only https addresses can be fetched from the sandbox: ' + url);
-              const r = await call('fetch', { url: String(url) });
-              const res = new Response(r.data, { status: 200, headers: { 'content-type': r.mime } });
-              Object.defineProperty(res, 'url', { value: r.url });
-              return res;
-            };
-            // Everything else goes to the browser's own fetch, where the CSP blocks it (site files are answered before
-            // this: openSite's serve)
-            window.fetch = (input, init) => {
-              const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input && input.url;
-              return /^https:/i.test(String(url)) ? nbl.fetch(input, init) : plainFetch.call(window, input, init);
-            };
-          }
           window.nbl = Object.freeze(nbl);
-        }
-        /** An image element's https address becomes a blob: URL of what the fetch page got (asked once per address) */
-        function proxyImage(img) {
-          const src = img.getAttribute('src');
-          if (img.hasAttribute('srcset') && /https:/i.test(img.getAttribute('srcset'))) img.removeAttribute('srcset');
-          if (!src || !/^https:/i.test(src)) return;
-          if (!proxied.has(src))
-            proxied.set(
-              src,
-              call('fetch', { url: src }).then(
-                (r) => URL.createObjectURL(new Blob([r.data], { type: r.mime })),
-                (err) => {
-                  console.warn('Image did not load: ' + src + ' (' + err.message + ')');
-                  return null;
-                }
-              )
-            );
-          img.dataset.nblSrc = src;
-          proxied.get(src).then((u) => u && img.getAttribute('src') === src && img.setAttribute('src', u));
-        }
-        function watchImages() {
-          new MutationObserver((records) => {
-            for (const r of records) {
-              if (r.type === 'attributes') {
-                if (r.target.tagName === 'IMG') proxyImage(r.target);
-                continue;
-              }
-              for (const n of r.addedNodes) {
-                if (n.nodeType !== 1) continue;
-                if (n.tagName === 'IMG') proxyImage(n);
-                for (const img of n.querySelectorAll('img')) proxyImage(img);
-              }
-            }
-          }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'srcset'] });
         }
 
         /** Workers running, by the id of their job: stopped by { type: 'stop', id } */
@@ -273,7 +295,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
           const finish = (m) => {
             if (done) return;
             done = true;
-            clearTimeout(timer);
+            time.clear();
             running.delete(d.id);
             worker.terminate();
             // Not before: in WebKit a worker whose own URL is revoked cannot load the blob: URLs it makes
@@ -281,8 +303,9 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             port.postMessage({ ...m, type, id: d.id, ...(blocked.size ? { blocked: [...blocked] } : {}) });
           };
           running.set(d.id, () => finish({ ...sofar.get(), stopped: 'user' }));
-          const timer = setTimeout(() => finish({ ...sofar.get(), stopped: 'time' }), d.timeoutMs);
+          const time = deadline(d.timeoutMs, () => finish({ ...sofar.get(), stopped: 'time' }));
           worker.onmessage = (m) => {
+            if (m.data && typeof m.data === 'object' && 'refetch' in m.data) return refetchForWorker(worker, m.data.refetch, d.id, time);
             const host = m.data && typeof m.data === 'object' && 'blocked' in m.data ? blockedHost(m.data.blocked) : null;
             if (host) blocked.add(host);
             else if (m.data && typeof m.data === 'object' && 'blocked' in m.data) return;
@@ -294,6 +317,30 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             finish({ ...sofar.get(), error: String(ev.message || 'Error') });
           };
           worker.postMessage(message, transfer);
+        }
+        // A time limit that stops while held: a run's time does not count while a request of it is fetched again
+        function deadline(ms, onEnd) {
+          let left = ms;
+          let since = Date.now();
+          let held = 0;
+          let over = false;
+          let timer = setTimeout(onEnd, ms);
+          return {
+            hold() {
+              if (over || held++) return;
+              clearTimeout(timer);
+              left -= Date.now() - since;
+            },
+            release() {
+              if (over || !held || --held) return;
+              since = Date.now();
+              timer = setTimeout(onEnd, left);
+            },
+            clear() {
+              over = true;
+              clearTimeout(timer);
+            }
+          };
         }
         // What a run has printed so far: its console lines (the last 1000, as runCode keeps them)
         function logsSoFar() {
@@ -323,10 +370,12 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
         // With dom: on this page, so the code has DOMParser (e.g. to try a scraper on a saved HTML file)
         async function runHere(d) {
           noPeers();
+          domJob = d.id;
           port.postMessage({ ...(await runCode(d.code, d.files)), type: 'result', id: d.id, ...blockedHere() });
         }
         async function scriptHere(d) {
           noPeers();
+          domJob = d.id;
           port.postMessage({ ...(await nodeScript({ ...d.job, network: NETWORK }, pageHost)), type: 'scriptResult', id: d.id, ...blockedHere() });
         }
 
@@ -452,8 +501,6 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
             'error',
             (e) => {
               const el = e.target;
-              // An image fetched through the app (proxyImage) tells its own failure
-              if (el && el.dataset && el.dataset.nblSrc) return;
               if (el && el !== window && el.nodeType === 1) {
                 // A module script fails when what it imports does not load, which is told on its own: an inline one
                 // names no file, and one of a site file names one that is there
@@ -466,8 +513,6 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
           addEventListener('unhandledrejection', (e) => note('exception', 'Unhandled rejection: ' + showValue(e.reason && e.reason.stack ? e.reason.stack : e.reason)));
           // A file the page asked for and did not get, with why: from the network, or not a file of its site
           const notLoaded = (raw) => {
-            // An image fetched through the app instead: told only if that fails
-            if (proxied.has(raw)) return;
             const imported = site?.missingImport(raw);
             if (imported)
               return note('resource', 'Did not load: ' + imported.path + ', imported by ' + imported.by + ' (no such file in the site' + (imported.byPage ? ')' : ': save it at that path, e.g. with fetch_file from the folder of the address ' + imported.by + ' came from)'));
@@ -593,7 +638,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
           const d = e.data || {};
           const given = e.ports[0];
           if (d.type === 'ping') port.postMessage({ type: 'pong', n: d.n });
-          else if (d.type === 'callResult') onCallResult(d);
+          else if (d.type === 'callResult' || d.type === 'refetched') onAnswer(d);
           else if (d.type === 'run' && typeof d.code === 'string') {
             const files = d.files && typeof d.files === 'object' ? d.files : {};
             if (d.dom) void runHere({ id: d.id, code: d.code, files });
@@ -629,7 +674,6 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
           document.open();
           const notLoaded = watchPage(names, site, inline, d.tried === true);
           site?.serve(window, notLoaded);
-          if (api.includes('fetch')) watchImages();
           // What runs from here is the page's: the app counts the time it gives the page from now
           port.postMessage({ type: 'started' });
           document.write(html);
@@ -640,6 +684,7 @@ onmessage = async (e) => postMessage(await nodeScript(e.data, host, (kind, text)
         function onConnect(e) {
           if (e.source !== parent || port || (e.data || {}).type !== 'connect' || !e.ports[0]) return;
           if (NETWORK.network === 'allowlist' && !allow(e.data.allow)) return;
+          refetchOn = e.data.refetch === true;
           port = e.ports[0];
           port.onmessage = onPortMessage;
           removeEventListener('message', onConnect);

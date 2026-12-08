@@ -88,6 +88,9 @@ export function SandboxSettings() {
         />
         {s.sandboxNetwork === 'allowlist' && <Sites />}
       </Group>
+      <Group title={t('settings.developer')} footer={t('settings.pageApiNote')}>
+        <ToggleRow checked={s.pageApi} onChange={(v) => saveSettings({ pageApi: v })} label={t('settings.pageApi')} hint={t('settings.pageApiDesc')} />
+      </Group>
     </div>
   );
 }

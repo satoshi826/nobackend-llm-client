@@ -4,22 +4,22 @@ import { skillMdFor } from '../../../lib/skills/skill';
 import type { Tool } from '../../../lib/tools/types';
 import type { SandboxReach } from '../../../lib/sandbox/client';
 import { t } from '../messages';
-import { allowedSites, details, isAbsolute, isSkillMd, obj, requirePath, str, type ToolContext } from './context';
+import { allowedSites, details, isAbsolute, isSkillMd, obj, REFETCH_NOTE, requirePath, str, type ToolContext } from './context';
 import { FILE_TOOLS_DEFAULT, WRITE_FILE } from './names';
 import { notText } from './variant';
 
-/**
- * What a page the user shows may call in a build with the experimental page API (VITE_EXPERIMENTAL_PAGE_API), for
- * the model writing it; web: with a relay, its fetch reaches https addresses
- */
-const pageApiNote = (web: boolean) =>
-  ` In this build a page the user opens (not one preview_page shows) also has window.nbl, whose calls return promises: nbl.files.list(), nbl.files.read(path) (text, a Blob, or null) and nbl.files.write(path, text) for the files of its site (paths from the site's top), and nbl.chat(prompt, { system }) for the text of one model answer (no tools)${web ? '; and its fetch() makes GET requests to https addresses the user allows' : ''}.`;
+/** What a page the user shows may call with the page API on (Settings → Running code, for developers), for the model writing it */
+const PAGE_API_NOTE =
+  " A page the user opens (not one preview_page shows) also has window.nbl, whose calls return promises: nbl.files.list(), nbl.files.read(path) (text, a Blob, or null) and nbl.files.write(path, text) for the files of its site (paths from the site's top), and nbl.chat(prompt, { system }) for the text of one model answer (no tools).";
 
-/** What a page in the sandbox loads besides its site's files, as its network lets it (Settings → Running code) */
-const pageReach = (reach: SandboxReach) =>
+/**
+ * What a page in the sandbox loads besides its site's files, as its network lets it (Settings → Running code); refetch:
+ * a GET its site refuses is fetched again through the app
+ */
+const pageReach = (reach: SandboxReach, refetch: boolean) =>
   reach === 'none'
     ? ' with no network: it loads the files of its site by relative path (CSS, JavaScript modules, images), not CDN scripts, web fonts or other addresses.'
-    : `: it loads the files of its site by relative path (CSS, JavaScript modules, images), and ${reach === 'web' ? 'any https address (CDN scripts, web fonts, APIs).' : `from the web ${allowedSites(reach)}; a request to another site is blocked, and the user is asked whether to allow it.`}`;
+    : `: it loads the files of its site by relative path (CSS, JavaScript modules, images), and ${reach === 'web' ? 'any https address (CDN scripts, web fonts, APIs).' : `from the web ${allowedSites(reach)}; a request to another site is blocked, and the user is asked whether to allow it.`}${refetch ? REFETCH_NOTE : ''}`;
 
 /** write_file in a skill's folder: SKILL.md saves the skill (made when new), any other path a text file of it */
 async function writeSkill(c: ToolContext, w: Extract<ModelPath, { store: 'skill' }>, content: string) {
@@ -36,11 +36,11 @@ async function writeSkill(c: ToolContext, w: Extract<ModelPath, { store: 'skill'
   return { content: saved + (await c.syntaxNote(path, content)), details: { name: path } };
 }
 
-/** write_file. reach: what pages reach; pageApi: the build gives shown pages the experimental page API (web: with a relay) */
-export const writeTool = (c: ToolContext, reach: SandboxReach, pageApi: { web: boolean } | undefined): Tool<{ path: string; content: string }> => ({
+/** write_file. reach: what pages reach; refetch: a GET a site refuses is fetched again through the app; pageApi: shown pages get nbl */
+export const writeTool = (c: ToolContext, reach: SandboxReach, refetch: boolean, pageApi: boolean): Tool<{ path: string; content: string }> => ({
   name: WRITE_FILE,
   label: t('tool.create'),
-  description: `Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat.${c.offers('write') ? ' To change part of a file, use edit_file.' : ''} Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox${pageReach(reach)} Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.${pageApi ? pageApiNote(pageApi.web) : ''}`,
+  description: `Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat.${c.offers('write') ? ' To change part of a file, use edit_file.' : ''} Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox${pageReach(reach, refetch)} Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.${pageApi ? PAGE_API_NOTE : ''}`,
   parameters: {
     type: 'object',
     properties: {

@@ -8,7 +8,7 @@ import { newId } from '../../../lib/db/repo';
 import { showToast } from '../../../state/ui';
 import { t } from '../messages';
 import { cleanStorage, type SandboxPage } from '../../../lib/sandbox/client';
-import { PAGE_API } from '../../../lib/fetcher/config';
+import { settings } from '../../../state/settings';
 import { pageApi } from './page-api';
 import { fileList } from './lists';
 
@@ -32,7 +32,7 @@ export function siteOf(pagePath: string, paths: string[]): string {
 export const STORAGE_FILE = 'localStorage.json';
 
 /**
- * Files the shown pages wrote themselves (their localStorage, and nbl.files with the experimental page api), by path
+ * Files the shown pages wrote themselves (their localStorage, and nbl.files with the page API), by path
  * key: such a write does not load the page again (siteSignature)
  */
 interface OwnWrites {
@@ -125,8 +125,8 @@ export async function pageOf(page: FileEntry, within?: string): Promise<SandboxP
       items: () => storageItems.get(storageKey) ?? first,
       save: (items) => void saveStorage(storagePath, items, page)
     },
-    // Only for a page the user shows, never one a model tries
-    ...(PAGE_API && within === undefined ? { api: pageApi(page, site, (path, text) => writeAsPage(path, text, page)) } : {})
+    // Only for a page the user shows, never one a model tries, with the setting on as it is shown
+    ...(settings.value.pageApi && within === undefined ? { api: pageApi(page, site, (path, text) => writeAsPage(path, text, page)) } : {})
   };
 }
 

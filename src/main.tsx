@@ -11,6 +11,9 @@ import { watchPageErrors } from './lib/error-log';
 import { perfMode, startPerfCounting } from './perf/counter';
 import { setDatabaseName } from './lib/db/schema';
 import { platform } from '#platform';
+import { SANDBOX_REFETCH } from './lib/fetcher/config';
+import { refetchThrough } from './lib/sandbox/client';
+import { fetchForPage } from './state/fetch-page';
 // Features register themselves with the core (extension points) when imported
 import './features';
 
@@ -20,6 +23,9 @@ if (perfMode) {
   startPerfCounting();
 }
 
+// A GET that a page or code in the sandbox made and its site refused is fetched again through the fetch page, in a
+// build with a relay
+if (SANDBOX_REFETCH) refetchThrough(fetchForPage);
 // The browser's offer to install the app comes early: the app keeps it for its own Install button
 watchInstall();
 // Uncaught errors are kept in memory for the diagnostics text (Settings → 情報)

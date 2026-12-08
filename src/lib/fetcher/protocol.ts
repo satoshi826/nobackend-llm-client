@@ -5,8 +5,8 @@
 export const MAX_FETCH_BYTES = 20 * 1024 * 1024;
 
 /**
- * read: a page's text for a model to read (may fall back to Jina Reader); save: a file kept as it is; page: what a
- * page shown in the sandbox asks for (experimental, pagesReachWeb)
+ * read: a page's text for a model to read (may fall back to Jina Reader); save: a file kept as it is; page: a GET that
+ * a page or code in the sandbox made and the site refused (CORS), fetched again (only with a relay)
  */
 export type FetchMode = 'read' | 'save' | 'page';
 /** How it was fetched: straight from the site, through the user's relay, or as text from Jina Reader (read only) */
@@ -21,14 +21,6 @@ export type FetchVia = 'direct' | 'relay' | 'jina';
 export function fetchRoutes(env: Record<string, string | undefined>): { direct: string; relay: string; jina: string } {
   return { direct: env.VITE_FETCH_DIRECT_URL || '', relay: env.VITE_FETCH_RELAY_URL || '', jina: (env.VITE_JINA_BASE_URL || 'https://r.jina.ai').replace(/\/+$/, '') };
 }
-
-/**
- * Experimental, off unless the build sets VITE_EXPERIMENTAL_PAGE_API=1: pages the user shows from the sandbox may use
- * their site's files and the model (nbl.files, nbl.chat)
- */
-export const pageApiOn = (env: Record<string, string | undefined>) => env.VITE_EXPERIMENTAL_PAGE_API === '1';
-/** ...and fetch from the web (GET, through the fetch page), only with a relay: without one most sites refuse browsers */
-export const pagesReachWeb = (env: Record<string, string | undefined>) => pageApiOn(env) && !!fetchRoutes(env).relay;
 
 /** The app's proof that it framed the page (sent once the page has loaded); the page shows nothing until then */
 export const FETCH_HELLO = { type: 'fetch-hello' } as const;
@@ -93,7 +85,7 @@ export function parseCheck(raw: string | null, href: string): FetchCheck | null 
 /** Most characters of a match shown in the question */
 export const MAX_MATCH_CHARS = 120;
 
-/** The app to a fetch page opened with mode=page, which stays open and takes the shown pages' requests in turn */
+/** The app to a fetch page opened with mode=page, which stays open and takes the sandbox's requests in turn */
 export type ToPageFetcher = { type: 'page-get'; id: string; url: string } | { type: 'page-cancel'; id: string };
 
 /**

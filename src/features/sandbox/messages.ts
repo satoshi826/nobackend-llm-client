@@ -23,7 +23,11 @@ export const t = defineMessages(
     'settings.sites.invalid': 'サイトの名前（cdn.example.com など）を入れてください。',
     'settings.sites.remove': '{host} を一覧から削除',
     'settings.sites.empty': 'サイトがありません。ページとコードは、どこにも接続できません。',
-    'settings.network.noneDesc': 'ページとコードは、どこにも接続できません。'
+    'settings.network.noneDesc': 'ページとコードは、どこにも接続できません。',
+    'settings.developer': '開発者向け',
+    'settings.pageApi': 'ページにファイルとモデルを使わせる',
+    'settings.pageApiDesc': 'モデルへの質問には料金がかかります（1 分に 20 回まで）。',
+    'settings.pageApiNote': 'ファイルタブで表示したページが、そのサイトのファイルを読み書きし（window.nbl.files）、モデルに尋ねられます（window.nbl.chat）。モデルが試すページには渡しません。'
   },
   {
     en: {
@@ -47,7 +51,11 @@ export const t = defineMessages(
       'settings.sites.invalid': 'Enter the name of a site, such as cdn.example.com.',
       'settings.sites.remove': 'Remove {host} from the list',
       'settings.sites.empty': 'No sites: pages and code reach nothing.',
-      'settings.network.noneDesc': 'Pages and code reach nothing on the network.'
+      'settings.network.noneDesc': 'Pages and code reach nothing on the network.',
+      'settings.developer': 'For developers',
+      'settings.pageApi': 'Let pages use their files and the model',
+      'settings.pageApiDesc': 'Asking the model costs money (at most 20 times a minute).',
+      'settings.pageApiNote': 'A page you show from the Files tab can read and change its site’s files (window.nbl.files) and ask the model (window.nbl.chat). Pages a model tries don’t get them.'
     },
     zh: {
       'tabLabel': '运行代码',
@@ -70,7 +78,11 @@ export const t = defineMessages(
       'settings.sites.invalid': '请输入网站名称，例如 cdn.example.com。',
       'settings.sites.remove': '从列表中移除 {host}',
       'settings.sites.empty': '没有网站：页面和代码无法连接任何网站。',
-      'settings.network.noneDesc': '页面和代码无法连接任何网络。'
+      'settings.network.noneDesc': '页面和代码无法连接任何网络。',
+      'settings.developer': '面向开发者',
+      'settings.pageApi': '允许页面使用其文件和模型',
+      'settings.pageApiDesc': '向模型提问会产生费用（每分钟最多 20 次）。',
+      'settings.pageApiNote': '在“文件”标签页中显示的页面可以读取和修改其站点的文件（window.nbl.files），并向模型提问（window.nbl.chat）。模型试用的页面不会获得这些。'
     }
   }
 );

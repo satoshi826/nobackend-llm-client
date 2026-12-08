@@ -30,7 +30,8 @@ import { t as tm } from '../../../lib/messages';
 import { fetchFromWeb } from '../../../state/fetch-page';
 import { checkFetch } from '../../../state/fetch-check';
 import type { Fetched } from '../../../lib/fetcher/protocol';
-import { PAGE_API, PAGE_WEB } from '../../../lib/fetcher/config';
+import { SANDBOX_REFETCH } from '../../../lib/fetcher/config';
+import { settings } from '../../../state/settings';
 import { inspectPage, runJavaScript, runScript, type SandboxReach } from '../../../lib/sandbox/client';
 import { librariesFor, libraryNames } from '../../../lib/sandbox/libraries';
 import { fileList, refreshFiles, textOf } from './lists';
@@ -451,7 +452,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
       }),
       toolNames: () => toolsNow(ctx)
     },
-    { skillLoaded, sees, reach, scale, ...(PAGE_API ? { pageApi: { web: PAGE_WEB } } : {}) }
+    { skillLoaded, sees, reach, refetch: SANDBOX_REFETCH, scale, pageApi: settings.value.pageApi }
   );
 }
 
@@ -485,6 +486,7 @@ export function javascriptTool({ conv, history, messageId, model }: ToolProvider
     libraries: librariesFor,
     libraryNames: libraryNames(),
     reach,
+    refetch: SANDBOX_REFETCH,
     run: (job, o) => runScript(job, { ...o, reach: runReach(conv.id) }),
     askSites: (id, hosts, signal) => askSites(conv.id, id, hosts, signal),
     ask: askToSave,

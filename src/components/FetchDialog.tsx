@@ -62,8 +62,8 @@ function FetchFrame({ title, src, done }: { title: string; src: string; done(r: 
 }
 
 /**
- * The fetch page that takes the shown pages' requests (experimental, PAGE_WEB): it stays open while any waits, out of
- * sight until it asks the user. Never remounted while open, so its queue and its questions stay
+ * The fetch page that takes the sandbox's requests its sites refused (SANDBOX_REFETCH): it stays open while any waits,
+ * out of sight until it asks the user. Never remounted while open, so its queue and its questions stay
  */
 export function PageFetcher() {
   const state = pageFetcher.value;

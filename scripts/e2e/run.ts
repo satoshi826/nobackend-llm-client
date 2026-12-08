@@ -231,9 +231,26 @@ async function main() {
     const app = join(TMP, 'app');
     await build(mock, app);
     const shared = await serve(app, children);
+    /** Builds made with a flow's own values (Flow.env), and their servers, by those values */
+    const built = new Map<string, Promise<string>>();
+    const builtWith = (env: Record<string, string>) => {
+      const key = JSON.stringify(env);
+      if (!built.has(key))
+        built.set(
+          key,
+          (async () => {
+            const dir = join(TMP, 'builds', String(built.size));
+            await build(mock, dir, [], env);
+            return serve(dir, children);
+          })()
+        );
+      return built.get(key)!;
+    };
     /** The build and its server for a flow: its own copy for a flow that deploys, on which deploy() puts a new release */
     const site = async (flow: Flow) => {
-      if (!flow.deploys) return { url: shared, deploy: () => Promise.reject(new Error(`${flow.name} is not marked as one that deploys`)) };
+      const notDeploying = () => Promise.reject(new Error(`${flow.name} is not marked as one that deploys`));
+      if (flow.env) return { url: await builtWith(flow.env), deploy: notDeploying };
+      if (!flow.deploys) return { url: shared, deploy: notDeploying };
       const dir = join(TMP, 'sites', flow.name);
       cpSync(app, dir, { recursive: true });
       let releases = 0;

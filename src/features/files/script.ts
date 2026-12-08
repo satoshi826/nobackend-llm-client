@@ -12,7 +12,7 @@ import { stoppedText, type SandboxReach, type ScriptJob, type ScriptResult, type
 import type { Tool } from '../../lib/tools/types';
 import { formatBytes, formatNumber, TranslatedError } from '../../lib/i18n';
 import { outsideNames, type FolderEntry, type OutsideFiles, type SitesAsked, type SkillFolders } from './tools';
-import { allowedSites, blockedText } from './tools/context';
+import { allowedSites, blockedText, REFETCH_NOTE } from './tools/context';
 import { t } from './messages';
 import { noScript } from './tools/variant';
 import { scaled } from '../../lib/tools/caps';
@@ -79,6 +79,8 @@ export interface ScriptDeps {
   libraryNames: string[];
   /** What its run reaches (Settings → Running code), as its description tells */
   reach: SandboxReach;
+  /** A GET its site refuses (CORS) is fetched again through the app (a build with a relay) */
+  refetch: boolean;
   /** dom: on the sandbox page, with document and DOMParser */
   run(job: ScriptJob, o: { dom: boolean; signal: AbortSignal }): Promise<ScriptResult>;
   /** Ask the user, on the call's card, about sites not allowed that the run asked for, and do as they answer: their answer, or null when stopped */
@@ -137,6 +139,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
       : deps.reach === 'web'
         ? " Its fetch reaches any https address, and an ES module can import a package from a CDN (import x from 'https://esm.sh/<package>')."
         : ` Its fetch and imports reach ${allowedSites(deps.reach)}, and an ES module can import a package from a CDN among them by its https address; a request to another site fails, and the user is asked whether to allow it.`;
+  const refetched = deps.refetch && deps.reach !== 'none' ? REFETCH_NOTE : '';
   /**
    * A file to run, by the path the model gave: its path as the model sees it, the skill it is in, and its size and
    * text (undefined: there is no such file); else why it cannot run: not a .js, .cjs or .mjs file
@@ -158,7 +161,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
   return {
     name: RUN_JAVASCRIPT,
     label: t('script.label'),
-    description: `Run JavaScript as Node runs it, in an isolated sandbox${deps.reach === 'none' ? ' with no network' : ''}: code inline as \`node -e\` runs it, or a .js file by its path as \`node <path> <args>\` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. It has Node's process, console, timers, fs, path, util and url${libs} by require or import, and .js and .json files by relative path; with dom: true, also document and DOMParser; no other packages or child processes.${network} It starts in the working folder, with its files; /skills/<name>/ and /attachments/ are there too. What it writes in the working folder is offered to the user to save.`,
+    description: `Run JavaScript as Node runs it, in an isolated sandbox${deps.reach === 'none' ? ' with no network' : ''}: code inline as \`node -e\` runs it, or a .js file by its path as \`node <path> <args>\` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. It has Node's process, console, timers, fs, path, util and url${libs} by require or import, and .js and .json files by relative path; with dom: true, also document and DOMParser; no other packages or child processes.${network}${refetched} It starts in the working folder, with its files; /skills/<name>/ and /attachments/ are there too. What it writes in the working folder is offered to the user to save.`,
     parameters: {
       type: 'object',
       properties: {

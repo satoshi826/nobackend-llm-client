@@ -40,13 +40,13 @@ export { inShell, listStep, moveStep, setFileToolsVariant, type FileToolsVariant
  * search_files and move_file (which can copy a file in, making the folder) once there is something to read; edit_file
  * and append_file something to write; delete_file something to delete; preview_page a page to open (only the working folder's).
  * skillLoaded: a skill is loaded in the conversation, so its folder is something to work on. sees: the conversation's
- * model sees images (preview_page offers a screenshot). pageApi: the build gives shown pages the experimental page
- * API (web: with a relay). reach: what pages in the sandbox reach (Settings → Running code). scale: the share of their
- * full caps the model's results get (lib/tools/caps.ts)
+ * model sees images (preview_page offers a screenshot). pageApi: pages the user shows get nbl (Settings → Running
+ * code). reach: what pages in the sandbox reach (Settings → Running code); refetch: a GET a site refuses is fetched again
+ * through the app (a build with a relay). scale: the share of their full caps the model's results get (lib/tools/caps.ts)
  */
 export function makeFileTools(
   deps: FileToolDeps,
-  { skillLoaded, sees, pageApi, reach, scale }: { skillLoaded: boolean; sees: boolean; pageApi?: { web: boolean }; reach: SandboxReach; scale?: number }
+  { skillLoaded, sees, pageApi = false, reach, refetch = false, scale }: { skillLoaded: boolean; sees: boolean; pageApi?: boolean; reach: SandboxReach; refetch?: boolean; scale?: number }
 ): Tool[] {
   const c = toolContext(deps, skillLoaded, scale);
   const reads = c.offers('read');
@@ -56,7 +56,7 @@ export function makeFileTools(
   const tools: Tool[] = [
     ...(shell ? [bashTool(c)] : [listTool(c)]),
     ...(reads ? [...(shell ? [] : [searchTool(c)]), readTool(c, sees)] : []),
-    writeTool(c, reach, pageApi),
+    writeTool(c, reach, refetch, pageApi),
     // The shell appends with >>
     ...(writes ? [editTool(c), ...(shell ? [] : [appendTool(c)])] : []),
     ...(reads && !shell ? [moveTool(c)] : []),

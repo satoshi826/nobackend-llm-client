@@ -161,14 +161,14 @@ The pages (`fetch/`, `vault/`, `sandbox/`), the Service Worker and the assets ar
 
 ### Reading pages and fetching files from the web
 
-Models reach the web in two ways, both through a separate fetch page (`/fetch/`, its own CSP) that shows the address and asks you first; you can have it stop asking for a site or for every site, for reading pages and for fetching files apart (kept in the fetch page's storage; forget it under Settings → Web → "Fetch page settings"). Addresses on such sites that appeared in the conversation (in your messages, search results, links on pages read) are then fetched without asking; one the model put together is always asked about, its new parts marked, with a warning when they hold text of the conversation (docs/security.md §3.6); a redirect to another site is asked about again. The app itself never reaches arbitrary addresses, nor Jina Reader. Code and pages in the sandbox are not the app: with its network on (Settings → Running code) they reach the web directly, without the fetch page. The fetch page tries the site directly, then your relay (when there is one), then Jina Reader (for reading only).
+Models reach the web in two ways, both through a separate fetch page (`/fetch/`, its own CSP) that shows the address and asks you first; you can have it stop asking for a site or for every site, for reading pages and for fetching files apart (kept in the fetch page's storage; forget it under Settings → Web → "Fetch page settings"). Addresses on such sites that appeared in the conversation (in your messages, search results, links on pages read) are then fetched without asking; one the model put together is always asked about, its new parts marked, with a warning when they hold text of the conversation (docs/security.md §3.6); a redirect to another site is asked about again. The app itself never reaches arbitrary addresses, nor Jina Reader. Code and pages in the sandbox are not the app: with its network on (Settings → Running code) they reach the web directly, without the fetch page, which they go through only for a site that refuses them, with a relay (below). The fetch page tries the site directly, then your relay (when there is one), then Jina Reader (for reading only).
 
 - **Read** (`fetch_url`, with what the model wants from the page): the page (HTML, text or PDF) becomes text in the app, and a separate call with no tools answers the request from it. Only that answer reaches the conversation's model, so instructions planted in the page have little hold. The reading model is the conversation's unless you pick one in Settings → Web ("Model that reads pages"). Pages that refuse direct fetching go through your relay (below); pages that still can't be fetched, and pages whose HTML holds almost no text (under about 400 visible characters, drawn by scripts), are read through Jina Reader (`r.jina.ai`).
 - **Save** (`fetch_file`): a file of any type is kept in the Files tab as it is (up to 20 MB). Text, CSV, HTML, code and PDFs are files the model can read; images are shown to you; other files are kept for you. To work with a page's markup (a scraper, say), save it and have the model read it, or try code on it with `run_javascript`.
 
 Jina Reader works without a key (up to 20 requests a minute per IP address). To raise the limit, enter an API key in the fetch page's settings (optional). The key is kept unencrypted in the fetch page's storage (with a passphrase too), sent only with requests to Jina Reader, and not included in backups.
 
-A browser can only fetch from sites that allow it (CORS): file and image hosts often do (GitHub raw files, Wikimedia, many CDNs), ordinary web pages often don't. For those, you can deploy your own relay (optional):
+A browser can only fetch from sites that allow it (CORS): file and image hosts often do (GitHub raw files, Wikimedia, many CDNs), ordinary web pages often don't. For those, you can deploy your own relay (optional); it serves pages and code in the sandbox too:
 
 ```bash
 # relay (relay/worker.js) on your Cloudflare account; set ALLOWED_ORIGINS in relay/wrangler.jsonc to the fetch page's origin (the app's, when they share a site)
@@ -180,19 +180,18 @@ VITE_FETCH_RELAY_URL=https://nobackend-fetch-relay.<account>.workers.dev npm run
 
 The relay only takes public https addresses, passes on none of your headers or cookies, keeps nothing, answers only to the allowed origins, follows no redirect itself (it tells the fetch page where one leads, and the fetch page asks you if it leaves the site), and asks Cloudflare to cap each IP at 30 requests a minute (the allowed origin is a header any script can fake, and the relay's address is readable in the app). Cloudflare applies this cap loosely: in a test it let every request through. Addresses you fetch through it are seen by it (your own Worker).
 
-### Experimental: pages that reach the web, their files and the model (at your own risk)
+### Pages and code that reach sites refusing browsers
 
-For your own builds only. With `VITE_EXPERIMENTAL_PAGE_API=1`, an HTML page in a folder that you show from the Files tab (not one a model tries) gets:
+With a relay in the build (above), a GET to an https address that a page or code in the sandbox makes, which the site refuses (CORS), is fetched again through the fetch page, on a site the sandbox's network reaches (Settings → Running code). The fetch page asks first, or not again for a site or for every site you choose (kept apart from reading and saving), and the page or code gets what came back. Other requests (not GET, not https, or to a site the network does not reach) fail as they would. Whatever the page or code put in the address goes to the site and the relay.
+
+### For developers: pages that use their files and the model
+
+Settings → Running code → "Let pages use their files and the model" (off by default). While it is on, an HTML page in a folder that you show from the Files tab (not one a model tries) gets:
 
 - `nbl.files.list()`, `nbl.files.read(path)`, `nbl.files.write(path, text)`: the files of its site (paths from the site's top; text only for writing).
 - `nbl.chat(prompt, { system })`: the text of an answer from the model a new chat would use (no tools, at most 20 a minute; the cost counts like any other).
-- With `VITE_FETCH_RELAY_URL` set too: `fetch(url)` of https addresses, GET only, through the fetch page, which asks about each (or not again for a site you choose; kept apart from reading and saving), and `<img>` from https addresses fetched the same way.
 
-```bash
-VITE_EXPERIMENTAL_PAGE_API=1 VITE_FETCH_RELAY_URL=https://nobackend-fetch-relay.<account>.workers.dev npm run build
-```
-
-A page sends whatever it puts in an address to the site, its site's files included, and a site you chose not to be asked about gets it without asking. Model calls from a page cost money. Don't serve such a build to others.
+Such a page can change its site's files, and its model calls cost money: turn it on only for pages you wrote or trust.
 
 ### Adding providers at build time
 

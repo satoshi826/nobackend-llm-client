@@ -659,12 +659,14 @@ describe('file tools', () => {
     expect(note).not.toContain('"p3.md"');
     expect(note).toContain('[2 more; list_files finds them]');
   });
-  it('tells the model about the page API only in a build that gives it, and about fetch only with a relay', () => {
-    const described = (pageApi?: { web: boolean }) => makeFileTools(memDeps().deps, { skillLoaded: false, sees: false, reach: 'none', pageApi }).find((t) => t.name === 'write_file')!.description;
-    expect(described()).not.toContain('nbl');
-    expect(described({ web: false })).toContain('nbl.files.write(path, text)');
-    expect(described({ web: false })).not.toContain('fetch()');
-    expect(described({ web: true })).toContain('fetch() makes GET requests');
+  it('tells the model about the page API only with the setting on, and about fetching again through the app only in a build with a relay and a network', () => {
+    const described = (o: { pageApi?: boolean; refetch?: boolean; reach?: SandboxReach }) => makeFileTools(memDeps().deps, { skillLoaded: false, sees: false, reach: 'web', ...o }).find((t) => t.name === 'write_file')!.description;
+    expect(described({})).not.toContain('nbl');
+    expect(described({ pageApi: true })).toContain('nbl.files.write(path, text)');
+    expect(described({ pageApi: true })).not.toContain('CORS');
+    expect(described({ refetch: true })).toContain(" A GET to an https site that refuses browsers (CORS) is fetched again through the app's fetch page, which asks the user.");
+    expect(described({ refetch: true, reach: ['esm.sh'] })).toContain('CORS');
+    expect(described({ refetch: true, reach: 'none' })).not.toContain('CORS');
   });
   it("tells what pages reach as the sandbox's network is set, and offers to save a page's libraries only with no network", () => {
     const described = (reach: SandboxReach, name: string) => makeFileTools(memDeps().deps, { skillLoaded: false, sees: false, reach }).find((t) => t.name === name)!.description;

@@ -7,13 +7,13 @@
 // read: a page for a model to read. Straight from the site, then through the user's relay, and as text from Jina
 // Reader when neither works or the HTML holds almost no text (a page drawn by scripts). save: a file, kept as it is.
 // Straight from the site is the browser's own fetch, or in the desktop app the shell's relay (fetchRoutes: direct).
-// page (experimental, only in builds where pagesReachWeb): no address; it stays open, takes GET requests from the
-// pages the user shows in the sandbox (ToPageFetcher), asks about each in turn, and answers each by its id.
+// page (only in a build with a relay): no address; it stays open, takes the GET requests of pages and code in the
+// sandbox that their site refused (ToPageFetcher), asks about each in turn, and answers each by its id.
 // The question lives here, out of the app's reach: neither a prompt-injected model nor a script running in the
 // app can fetch without the user (fully so when this page is on its own origin, VITE_FETCH_URL).
 // No dependencies on the app. The DOM is built with createElement and textContent only (no innerHTML).
 import { detectLang, formatBytes, formatNumber, getLang, setLang } from '../src/lib/i18n';
-import { fetchableUrl, fetchRoutes, MAX_FETCH_BYTES, nameFor, pagesReachWeb, parseCheck, type FetchCheck, type FetchFailure, type FetchMode, type LeakPlace, type FromFetcher, type ToPageFetcher } from '../src/lib/fetcher/protocol';
+import { fetchableUrl, fetchRoutes, MAX_FETCH_BYTES, nameFor, parseCheck, type FetchCheck, type FetchFailure, type FetchMode, type LeakPlace, type FromFetcher, type ToPageFetcher } from '../src/lib/fetcher/protocol';
 import '../vault/style.css';
 import { h, trashIcon, type Child } from '../vault/dom';
 import './style.css';
@@ -366,8 +366,9 @@ function renderSettings() {
 const redirectNote = (r: Req): Child =>
   r.blind ? h('p', { class: 'muted' }, t('redirectHidden', { host: r.url.host })) : r.from && h('p', { class: 'muted' }, t('redirected', { from: r.from.host }));
 
-// ---- mode=page: the shown pages' requests, asked about one at a time, fetched at most PAGE_PARALLEL at once ----
-const PAGE_FETCH = pagesReachWeb(env);
+// ---- mode=page: the sandbox's requests, asked about one at a time, fetched at most PAGE_PARALLEL at once. Only with a
+// relay: a site that refused the sandbox refuses this page's own request too
+const PAGE_FETCH = !!RELAY;
 const PAGE_PARALLEL = 4;
 type Job = Req & { id: string };
 /** Waiting for the user, in order; the one asked about now */

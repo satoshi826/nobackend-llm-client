@@ -1,6 +1,6 @@
-// Experimental (VITE_EXPERIMENTAL_PAGE_API): what a page the user shows from the sandbox may ask the app for. Its
-// site's files (nbl.files), a model's answer (nbl.chat), and with a relay, GETs of the web through the fetch page
-// (fetch). Pages a model tries (preview_page) get none of it.
+// What a page the user shows from the sandbox may ask the app for, with the setting on (Settings → Running code, for
+// developers): its site's files (nbl.files) and a model's answer (nbl.chat). Pages a model tries (preview_page) get none
+// of it.
 import * as fdb from '../../../lib/db/files';
 import { newId } from '../../../lib/db/repo';
 import type { FileEntry } from '../../../lib/db/catalog';
@@ -8,13 +8,11 @@ import { isInside, pathKey } from '../../../lib/paths';
 import { AGENTS_MD, workRelation } from '../../../lib/model-path';
 import { getPreset } from '../../../lib/providers/registry';
 import { completeText } from '../../../lib/chat/extract';
-import { PAGE_WEB } from '../../../lib/fetcher/config';
 import type { PageApi } from '../../../lib/sandbox/client';
 import { vaultTransport as transport } from '../../../lib/vault/client';
 import { authFor } from '../../../state/keys';
 import { accountInUse, defaultModel, providerById } from '../../../state/models';
 import { providerOptionsFor, recordUsage } from '../../../state/request-helpers';
-import { fetchForPage } from '../../../state/fetch-page';
 
 /** A page's model calls in a minute at most: a loop in a page must not run up a bill */
 const CHAT_PER_MINUTE = 20;
@@ -35,15 +33,6 @@ function sitePath(site: string, raw: string): string {
 export function pageApi(page: FileEntry, site: string, write: (path: string, text: string) => Promise<boolean>): PageApi {
   const chats: number[] = [];
   return {
-    ...(PAGE_WEB
-      ? {
-          fetch: async (url, signal) => {
-            const r = await fetchForPage(url, signal);
-            if ('error' in r) throw new Error(r.error);
-            return { url: r.url, mime: r.mime, data: r.data };
-          }
-        }
-      : {}),
     files: {
       list: async () =>
         (await fdb.listFiles())

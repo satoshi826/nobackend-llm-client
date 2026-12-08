@@ -33,6 +33,9 @@ export const inWords = (xs: string[], last: 'and' | 'or') => (xs.length > 1 ? `$
 /** The sites the sandbox reaches on Ask, as a tool's description tells them */
 export const allowedSites = (hosts: readonly string[]) => `only the sites the user allows (${hosts.length ? `now ${inWords([...hosts], 'and')}` : 'none yet'})`;
 
+/** What a run or a page gets of a site that refuses the sandbox, in a build with a relay (lib/sandbox/client.ts, refetchThrough) */
+export const REFETCH_NOTE = " A GET to an https site that refuses browsers (CORS) is fetched again through the app's fetch page, which asks the user.";
+
 /**
  * What the model is told of the sites a run or a tried page asked for that are not allowed, and of the user's answer;
  * again: what it does to reach them ('run it again')

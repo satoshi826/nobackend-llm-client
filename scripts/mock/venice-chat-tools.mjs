@@ -152,9 +152,9 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
       ['write_file', { path: 'js/added.js', content: 'window.added = 1;\n' }],
       ['write_file', { path: 'js/added-module.js', content: "import { sum } from './sum.js';\nwindow.addedModule = sum([1, 2, 3]);\n" }],
       ['write_file', { path: 'index.html', content: page }],
-      // Time for every load above to end before the page writes its line: about 0.1 s here, 0.4 s with every core
-      // busy, past 1 s on CI's macOS runner (which runs the flows about 3.5 times slower)
-      ['preview_page', { path: 'index.html', wait_ms: 3000 }]
+      // Read once the page has written its line, after every load above: about 0.1 s here, past 3 s on CI's macOS
+      // runner with WebKit, so no fixed wait suits both
+      ['preview_page', { path: 'index.html', wait_ms: 500, script: "while (document.getElementById('out').textContent === 'not run') await new Promise((r) => setTimeout(r, 50));" }]
     ];
     if (steps < plan.length) return finishTools(...plan[steps]);
     return finishText(`結果:\n\n\`\`\`\n${String(lastMsg?.content ?? '')}\n\`\`\``);

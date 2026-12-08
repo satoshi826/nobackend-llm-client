@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alarms, markedPieces, offersRemember, readable, skipsQuestion } from './composed';
+import { alarms, ALL_SITES, markedPieces, offersRemember, readable, skipsQuestion } from './composed';
 
 describe('a put-together address', () => {
   it('is asked about even on a site not asked about; one from the conversation is not', () => {
@@ -9,6 +9,10 @@ describe('a put-together address', () => {
     expect(skipsQuestion('trusted.example', remembered, { check: { composed: [] } })).toBe(false);
     expect(skipsQuestion('trusted.example', remembered, { check: null, blind: true })).toBe(false);
     expect(skipsQuestion('other.example', remembered, { check: null })).toBe(false);
+    // Every site not asked about: still asked about what the model put together, and a hidden redirect
+    expect(skipsQuestion('other.example', [ALL_SITES], { check: null })).toBe(true);
+    expect(skipsQuestion('other.example', [ALL_SITES], { check: { composed: [] } })).toBe(false);
+    expect(skipsQuestion('other.example', [ALL_SITES], { check: null, blind: true })).toBe(false);
   });
   it('shows its put-together parts marked', () => {
     const href = 'https://trusted.example/collect?d=secret';

@@ -111,7 +111,7 @@ export const DEFAULT_SETTINGS: Settings = {
   suggestionCount: 3,
   suggestionTurns: 2,
   suggestionModel: '',
-  toolPermissions: { web_search: 'allow', fetch_url: 'ask', load_skill: 'allow', generate_image: 'ask', run_javascript: 'ask' }
+  toolPermissions: { web_search: 'ask', fetch_url: 'ask', load_skill: 'allow', generate_image: 'ask', run_javascript: 'ask' }
 };
 
 export const settings = signal<Settings>(DEFAULT_SETTINGS);

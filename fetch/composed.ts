@@ -3,11 +3,17 @@
 // nowhere in the conversation marked. Every address is shown readable: percent-escapes decoded where that hides nothing.
 import type { FetchCheck } from '../src/lib/fetcher/protocol';
 
+/** A remembered entry that stands for every site */
+export const ALL_SITES = '*';
+
+/** Whether `host` is a site the user chose not to be asked about: listed, or every site is */
+export const remembers = (remembered: readonly string[], host: string) => remembered.includes(host) || remembered.includes(ALL_SITES);
+
 /**
  * Whether the question is skipped and the address fetched straight away: only on a site not asked about, for an
  * address that came from the conversation as it is, never for a redirect whose target is hidden
  */
-export const skipsQuestion = (host: string, remembered: readonly string[], o: { blind?: boolean; check: FetchCheck | null }) => !o.blind && !o.check && remembered.includes(host);
+export const skipsQuestion = (host: string, remembered: readonly string[], o: { blind?: boolean; check: FetchCheck | null }) => !o.blind && !o.check && remembers(remembered, host);
 
 /** A question offers not to ask again only for an address that came from the conversation, and not for a hidden redirect */
 export const offersRemember = (o: { blind?: boolean; check: FetchCheck | null }) => !o.blind && !o.check;

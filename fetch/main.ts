@@ -17,7 +17,7 @@ import { fetchableUrl, fetchRoutes, MAX_FETCH_BYTES, nameFor, pagesReachWeb, par
 import '../vault/style.css';
 import { h, trashIcon, type Child } from '../vault/dom';
 import './style.css';
-import { alarms, markedPieces, offersRemember, skipsQuestion } from './composed';
+import { alarms, ALL_SITES, markedPieces, offersRemember, remembers, skipsQuestion } from './composed';
 import { t } from './messages';
 import { MAX_REDIRECTS, redirectStep } from './redirect';
 import { mayRetry } from './retry';
@@ -340,7 +340,7 @@ function renderSettings() {
       h(
         'div',
         { class: 'card row' },
-        h('div', { class: 'fill' }, h('div', { class: 'mono' }, host), h('div', { class: 'muted' }, t(m === 'read' ? 'siteRead' : m === 'save' ? 'siteSave' : 'sitePage'))),
+        h('div', { class: 'fill' }, host === ALL_SITES ? h('div', {}, t('allSites')) : h('div', { class: 'mono' }, host), h('div', { class: 'muted' }, t(m === 'read' ? 'siteRead' : m === 'save' ? 'siteSave' : 'sitePage'))),
         h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn outline', onClick: () => (setAllowed(m, allowedSites()[m].filter((x) => x !== host)), renderSettings()) }, t('forget')))
       )
     )
@@ -416,7 +416,7 @@ function onPageRequest(d: ToPageFetcher) {
   const u = fetchableUrl(d.url);
   if (!u) return fail(d.id, t('badUrl'));
   const job = { id: d.id, url: u, hops: 0 };
-  if (allowedSites().page.includes(u.host)) return allow(job);
+  if (remembers(allowedSites().page, u.host)) return allow(job);
   ask(job);
 }
 
@@ -425,14 +425,18 @@ function ask(job: Job) {
   if (!asking) askNext();
 }
 
-/** The user answered about the job asked now: remembering its site lets the others waiting for that site go too */
-function answer(yes: boolean, remember: boolean) {
+/**
+ * The user answered about the job asked now: remembering its site (or every site) lets the others waiting for it go
+ * too
+ */
+function answer(yes: boolean, remember: 'site' | 'all' | null) {
   const job = asking;
   if (!job) return;
   asking = null;
   if (yes && remember) {
-    setAllowed('page', [...allowedSites().page, job.url.host]);
-    for (let i = toAsk.length - 1; i >= 0; i--) if (toAsk[i].url.host === job.url.host && !toAsk[i].blind) allow(toAsk.splice(i, 1)[0]);
+    const sites = [...allowedSites().page, remember === 'all' ? ALL_SITES : job.url.host];
+    setAllowed('page', sites);
+    for (let i = toAsk.length - 1; i >= 0; i--) if (remembers(sites, toAsk[i].url.host) && !toAsk[i].blind) allow(toAsk.splice(i, 1)[0]);
   }
   if (yes) allow(job);
   else fail(job.id, t('declined'));
@@ -445,7 +449,8 @@ function askNext() {
   if (!asking) return root.replaceChildren();
   const u = asking.url;
   const remember = h('input', { type: 'checkbox' });
-  const go = h('button', { type: 'button', class: 'btn primary', onClick: () => answer(true, remember.checked) }, t('fetch'));
+  const rememberAll = h('input', { type: 'checkbox' });
+  const go = h('button', { type: 'button', class: 'btn primary', onClick: () => answer(true, rememberAll.checked ? 'all' : remember.checked ? 'site' : null) }, t('fetch'));
   root.replaceChildren(
     h(
       'div',
@@ -457,9 +462,10 @@ function askNext() {
       h('p', { class: 'muted' }, t('noteDirect', { host: u.host })),
       RELAY && h('p', { class: 'muted' }, t('noteRelay', { host: u.host, relay: new URL(RELAY).host })),
       !asking.blind && h('label', { class: 'check' }, remember, t('rememberPage', { host: u.host })),
+      !asking.blind && h('label', { class: 'check' }, rememberAll, t('rememberPageAll')),
       !asking.blind && h('p', { class: 'muted' }, t('rememberPageNote', { host: u.host })),
       toAsk.length > 0 && h('p', { class: 'muted' }, t('moreWaiting', { n: formatNumber(toAsk.length) })),
-      h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn outline', onClick: () => answer(false, false) }, t('cancel')), go)
+      h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn outline', onClick: () => answer(false, null) }, t('cancel')), go)
     )
   );
   if (!matchMedia('(pointer: coarse)').matches) go.focus();
@@ -528,6 +534,7 @@ function question(r: Req) {
   const cancel = h('button', { type: 'button', class: alarm ? 'btn primary' : 'btn outline', onClick: close }, t('cancel'));
   const go = h('button', { type: 'button', class: alarm ? 'btn outline' : 'btn primary' }, t(mode === 'read' ? 'read' : 'fetch'));
   const remember = h('input', { type: 'checkbox' });
+  const rememberAll = h('input', { type: 'checkbox' });
   const run = async () => {
     go.disabled = true;
     go.setAttribute('aria-busy', 'true');
@@ -536,7 +543,8 @@ function question(r: Req) {
     status.textContent = t('progress', { size: formatBytes(0) });
     try {
       const got = await fetchFor(r, (n) => (status.textContent = t('progress', { size: formatBytes(n) })));
-      if (remember.checked) toRemember.push(u.host);
+      if (rememberAll.checked) toRemember.push(ALL_SITES);
+      else if (remember.checked) toRemember.push(u.host);
       if ('ask' in got) return question(got.ask);
       if (toRemember.length) setAllowed(mode, [...allowedSites()[mode], ...toRemember]);
       post(got, [got.data]);
@@ -560,7 +568,7 @@ function question(r: Req) {
   const forget = h(
     'p',
     { class: 'muted' },
-    t('allowedList', { hosts: allowed.join(', ') }),
+    t('allowedList', { hosts: allowed.map((x) => (x === ALL_SITES ? t('allSites') : x)).join(', ') }),
     ' ',
     h('button', { type: 'button', class: 'link', onClick: () => (setAllowed(mode, []), forget.remove()) }, t('forgetAll'))
   );
@@ -571,7 +579,7 @@ function question(r: Req) {
       h('strong', {}, t(mode === 'read' ? 'titleRead' : 'title')),
       h('div', {}, h('span', { class: 'muted' }, `${t('from')}: `), h('strong', {}, u.host)),
       address(u, c),
-      ...(c ? composedNote(u, c, allowed.includes(u.host)) : []),
+      ...(c ? composedNote(u, c, remembers(allowed, u.host)) : []),
       redirectNote(r),
       h('p', { class: 'muted' }, t('noteDirect', { host: u.host })),
       RELAY && h('p', { class: 'muted' }, t('noteRelay', { host: u.host, relay: new URL(RELAY).host })),
@@ -579,6 +587,7 @@ function question(r: Req) {
       mode === 'save' && h('p', {}, saveAs(u)),
       mode === 'save' && h('p', { class: 'muted' }, t('limit', { max: MAX_MB })),
       offersRemember({ blind: r.blind, check: c }) && h('label', { class: 'check' }, remember, t(mode === 'read' ? 'rememberRead' : 'rememberSave', { host: u.host })),
+      offersRemember({ blind: r.blind, check: c }) && h('label', { class: 'check' }, rememberAll, t(mode === 'read' ? 'rememberReadAll' : 'rememberSaveAll')),
       offersRemember({ blind: r.blind, check: c }) && h('p', { class: 'muted' }, t('rememberNote', { host: u.host })),
       allowed.length > 0 && forget,
       status,
@@ -609,7 +618,7 @@ else
   });
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (mode === 'page') answer(false, false);
+  if (mode === 'page') answer(false, null);
   else close();
 });
 new ResizeObserver(() => post({ type: 'fetch-resize', height: root.scrollHeight })).observe(root);

@@ -16,6 +16,7 @@ describe('redirectStep', () => {
   });
   it('follows a redirect to a site remembered for the mode', () => {
     expect(redirectStep(from, 'https://cdn.example/f.png', ['cdn.example'])).toEqual({ follow: new URL('https://cdn.example/f.png') });
+    expect(redirectStep(from, 'https://any.example/f.png', ['*'])).toEqual({ follow: new URL('https://any.example/f.png') });
   });
   it('asks without an address when the browser hides where it leads', () => {
     expect(redirectStep(from, null, ['allowed.example'])).toEqual({ ask: null });

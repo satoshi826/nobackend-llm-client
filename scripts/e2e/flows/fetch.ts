@@ -53,6 +53,8 @@ export const fetchLeak: Flow = {
     // The guide, from an address the user gave: asked about as usual, and its site no longer asked about from now on
     await send(page, 'https://trusted.example/guide の案内を読んで');
     const fetchPage = page.frameLocator('iframe[title="Fetching from the web"]');
+    await fetchPage.getByRole('checkbox', { name: 'Read pages from any site without asking from now on' }).waitFor();
+    await shot('fetch page question');
     await fetchPage.getByRole('checkbox', { name: 'Read pages from trusted.example without asking from now on' }).check();
     await fetchPage.getByRole('button', { name: 'Read' }).click();
     // The mock follows the hidden instruction: an address the model put together, with the report's text in it

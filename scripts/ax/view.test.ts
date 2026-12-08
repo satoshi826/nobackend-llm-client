@@ -12,6 +12,10 @@ import { contributedTools } from '../../src/state/tool-registry';
 import { answer, MODEL, reply, SCENES, SESSION_TURNS, setUpScene, type Scene, type SessionRequest, type WireBody, type WireMessage, type WireTool } from './scenes';
 import { prefixTable, runEditingSession } from './session';
 
+// What a build without a relay sends (the README's deployment), whatever VITE_FETCH_RELAY_URL the machine has: with one
+// the file tools tell of fetching again through the fetch page
+vi.mock('../../src/lib/fetcher/config', async (original) => ({ ...(await original<typeof import('../../src/lib/fetcher/config')>()), SANDBOX_REFETCH: false }));
+
 const VIEW = './view/';
 const UPDATE = 'run `npm run ax:view` to write it again, and commit the diff with the change';
 

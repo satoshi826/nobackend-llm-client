@@ -7,6 +7,8 @@ import type { SkillDraft } from '../../../lib/skills/skill';
 import type { InspectView, PageInspection, SiteAnswer } from '../../../lib/sandbox/client';
 import type { MovedName } from '../../../lib/model-path';
 import type { SyntaxProblem } from '../syntax';
+import type { PythonScript, ShellJob } from '../../../lib/sandbox/shell';
+import type { Permission } from '../../../lib/tools/types';
 
 /** A file in the working folder, as list_files gives it (path: inside the folder) */
 export interface FolderEntry {
@@ -116,9 +118,11 @@ export interface FileToolDeps {
   skills: SkillFolders;
   /**
    * Run a command line in the shell, on what the conversation's model reaches (the bash tool; none when it is not
-   * offered). missing: what "command not found" says of these names instead
+   * offered): missing, what "command not found" says of these names instead; python, what its python3 does
    */
-  shell?(line: string, missing: Record<string, string>, signal?: AbortSignal): Promise<ShellCall>;
+  shell?(line: string, o: ShellOptions): Promise<ShellCall>;
+  /** Whether models may run code (run_javascript's setting, which python3 follows): without asking, asking, or not */
+  codePermission(): Permission;
   /** The names of the tools the model is offered now */
   toolNames(): string[];
 }
@@ -132,6 +136,13 @@ export type PlannedChange =
   | { kind: 'text'; path: string; before: string | null; after: string; skill?: { before: SkillDraft | null; after: SkillDraft } }
   | { kind: 'delete'; path: string; bytes: number; text?: () => Promise<string>; uses?: FileUses }
   | { kind: 'move' | 'copy'; from: string; to: string; bytes: number; text?: () => Promise<string>; replaces: boolean };
+
+/** How the shell runs a line: what "command not found" says of these names instead, and what python3 does */
+export interface ShellOptions {
+  missing: Record<string, string>;
+  python: ShellJob['python'];
+  signal?: AbortSignal;
+}
 
 /** A command line the shell ran: what it printed, and what it changed as lib/file-access.ts's table takes it */
 export interface ShellCall {
@@ -147,6 +158,10 @@ export interface ShellCall {
   stopped?: string;
   /** Why none of its changes can be made (the table refuses one): nothing changed */
   refused?: string;
+  /** What its python3 commands were given to run */
+  python: PythonScript[];
+  /** Sites not allowed that its Python asked for (on Ask) */
+  blocked?: string[];
   /** Some change asks the user first: they see every change on the approval card */
   asks: boolean;
   /** Its changes, as the approval card shows them */

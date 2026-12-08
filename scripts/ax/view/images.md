@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (10) | 2509 |
+| Tool definitions (10) | 2551 |
 | System prompt | 159 |
 | Messages (text) | 215 |
-| Total | 2883 |
+| Total | 2925 |
 
 ## System prompt
 
@@ -187,10 +187,10 @@ Load the full instructions of a skill listed under "Skills".
 }
 ```
 
-### bash (173 tokens)
+### bash (215 tokens)
 
 ```
-Run a bash command line on the files you reach: the working folder (where it starts), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; `help` lists them) with pipes, redirection and loops; no network, no package managers, no other programs. Each call is a new shell. Changes the user must approve (rm, anything under /skills) are shown to them first; then all are made, or none.
+Run a bash command line on the files you reach: the working folder (where it starts), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; `help` lists them) with pipes, redirection and loops; no network, no package managers, no other programs but python3 (Pyodide, Python 3.14): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig. Each call is a new shell. Changes the user must approve (rm, anything under /skills) are shown to them first; then all are made, or none.
 ```
 
 ```json

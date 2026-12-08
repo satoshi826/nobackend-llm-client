@@ -1,6 +1,6 @@
 // On a file tool's approval card, what the call will change (the tool's plan): a text file's lines added and removed
 // (a SKILL.md's fields above its instructions'), a file deleted (and what else that takes away), or a file moved or
-// copied; the file run_javascript runs; and bash's changes with its command line
+// copied; the file run_javascript runs; and bash's changes, or the Python it runs, with its command line
 import type { ComponentChildren } from 'preact';
 import { Diff, FieldChange } from '../../../components/Diff';
 import { FileRow } from '../../../components/FileRow';
@@ -11,6 +11,8 @@ import type { SkillDraft } from '../../../lib/skills/skill';
 import type { FileUses, PlannedChange } from '../tools';
 import type { PlannedScript } from '../script';
 import type { BashPlan } from '../tools/bash';
+import type { PythonScript } from '../../../lib/sandbox/shell';
+import { Code } from '../../../components/Markdown';
 import { t } from '../messages';
 
 const Files = ({ children }: { children: ComponentChildren }) => <ul class="divide-y divide-line rounded-xl border border-line bg-glass">{children}</ul>;
@@ -77,17 +79,33 @@ export function PlannedScriptRun({ plan }: { plan: unknown }) {
   );
 }
 
+/** What a python3 command runs, named: its file, the code given with -c, the script on stdin, or a module of Python's own */
+const scriptName = (s: PythonScript) =>
+  s.kind === 'code' ? t('shell.pythonCode') : s.kind === 'stdin' ? t('shell.pythonStdin') : s.text === undefined ? (s.path ? t('shell.pythonNoText', { path: s.path }) : t('shell.pythonModule', { name: s.argv.join(' ') })) : (s.path ?? '');
+
 /**
- * On bash's approval card: every change its command line makes, each as the file tools show one, then the line itself.
- * The changes come first: they are what is approved (docs/principles.md §2), and a long line must not push them down
+ * On bash's approval card: every change its command line makes, each as the file tools show one, or the Python scripts
+ * it runs, each in full; then the line itself. They come first: they are what is approved (docs/principles.md §2), and
+ * a long line must not push them down
  */
 export function PlannedShellChanges({ plan }: { plan: unknown }) {
-  const { command, changes } = plan as BashPlan;
+  const { command, changes, python } = plan as BashPlan;
   return (
     <div class="space-y-3">
       {changes.map((c, i) => (
         <PlannedFileChange key={i} plan={c} />
       ))}
+      {python.length > 0 && (
+        <div class="space-y-2 text-xs">
+          <div class="text-muted">{t('shell.pythonScripts')}</div>
+          {python.map((s, i) => (
+            <div key={i}>
+              <div class={s.path && s.text !== undefined ? 'font-mono break-all text-muted' : 'break-all text-muted'}>{scriptName(s)}</div>
+              {s.text !== undefined && <Code class="mt-1 max-h-80 overflow-auto rounded-lg bg-sunken p-2 font-mono leading-5 whitespace-pre-wrap text-ink" text={s.text} lang="py" />}
+            </div>
+          ))}
+        </div>
+      )}
       <div class="text-xs">
         <div class="text-muted">{t('shell.command')}</div>
         {/* Wrapped in full, a long word broken where it must be; a long line scrolls within its own height */}

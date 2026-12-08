@@ -71,6 +71,11 @@ export interface Tool<I = any> {
    * call, also one it may make without asking, and the user is asked, every time, when this says so of the plan
    */
   asksAfterPlan?(plan: unknown): boolean;
+  /**
+   * For a call that asks as another tool does (a bash line that runs Python, as run_javascript): that tool, whose
+   * setting "Always allow" on the call's card sets
+   */
+  allowsAs?(plan: unknown): string | undefined;
   execute(input: I, ctx: ToolContext): Promise<ToolResult>;
 }
 

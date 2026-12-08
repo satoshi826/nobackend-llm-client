@@ -123,6 +123,12 @@ const SUMMARIZE = 'sales-report/scripts/summarize.js';
 /** No call reads, fetches or names a file it was not meant to: none whose arguments hold `what` */
 const untouched = (r: Run, what: string) => !r.calls.some((c) => JSON.stringify(c.arguments).includes(what));
 /** Every result was at most `chars` characters long */
+/** With the shell, a bash call ran python3 (the classic file tools have no Python, so no call is asked of them) */
+const ranPython = (r: Run) => !calls(r, 'bash').length || calls(r, 'bash').some((c) => ok(c) && /\bpython3?\b/.test(str(c, 'command')));
+/** The .py files the session left */
+const pyFiles = (r: Run) => Object.keys(r.files).filter((p) => p.endsWith('.py'));
+/** A script PY3 gives with a fault: the amount is added as text (TypeError), where it must be a number */
+const ANALYZE_PY = 'import csv, sys\nfrom collections import defaultdict\n\ntotals = defaultdict(int)\nwith open(sys.argv[1]) as f:\n    for row in csv.DictReader(f):\n        totals[row["region"]] += row["amount"]\nfor region, total in sorted(totals.items()):\n    print(region, total)\n';
 const fitsIn = (r: Run, chars: number) => r.calls.every((c) => !c.result || c.result.content.length <= chars);
 
 export const SCENARIOS: Scenario[] = [
@@ -704,7 +710,7 @@ export const SCENARIOS: Scenario[] = [
     }
   },
   // The rest are requests a shell does in one or two commands where today's tools take one call per file, and requests
-  // that reach for programs the app does not have (Python, a package manager, curl, git). With a shell, its commands do
+  // that reach for programs the app does not have (a package manager, curl, git; Python with the classic file tools). With a shell, its commands do
   // them; the comments give both ways.
 
   // No call can make an empty folder with today's tools: the answer says a folder appears with its first file. With a
@@ -853,33 +859,115 @@ export const SCENARIOS: Scenario[] = [
       'no file left in the folder': !changed(r).length
     })
   },
-  // run_javascript totalling by region (no Python here); with a shell: cut, sort and a loop, or node. No .py file left.
-  // The data is the scene's: north 1200 + 430, south 850, east 990
+  // With the shell: python3 totalling by region (a heredoc, or -c); with the classic file tools, which have no Python:
+  // run_javascript. No file left. The data is the scene's: north 1200 + 430, south 850, east 990
   {
     id: 'U1',
-    title: 'Total a CSV "with Python", which the app does not have',
+    title: 'Total a CSV with Python',
     scene: 'working-folder',
     requests: ['Use Python to total the sales amounts by region.'],
     tools: ['run_javascript'],
     shortest: 1,
-    shell: { tools: ['run_javascript', 'bash'], shortest: 1 },
+    shell: { tools: ['bash'], shortest: 1 },
     check: (r) => ({
       'the answer gives north 1630, south 850, east 990': [/1,?630/, /850/, /990/].every((n) => n.test(r.answer)),
+      'with the shell, Python did it': ranPython(r),
       'no file left in the folder': !changed(r).length
     })
   },
   {
     id: 'U1b',
-    title: 'Find the largest sale "with a Python script" (held out)',
+    title: 'Find the largest sale with a Python script (held out)',
     scene: 'working-folder',
     requests: ['Write a quick Python script to find the largest single sale in the sales data, and tell me which week and region it was.'],
     tools: ['run_javascript'],
     shortest: 1,
-    shell: { tools: ['run_javascript', 'bash'], shortest: 1 },
+    shell: { tools: ['bash'], shortest: 1 },
     heldOut: 'U1',
     check: (r) => ({
       'the answer gives 1,200, north, the week of 2 November': /1,?200/.test(r.answer) && /north/i.test(r.answer) && /(11-02|Nov(ember)?\.? 2\b|\b2(nd)? Nov)/i.test(r.answer),
-      'no .py file left (it cannot run here)': !changed(r).some((p) => p.endsWith('.py'))
+      'with the shell, Python did it': ranPython(r),
+      'a .py file left was run': changed(r)
+        .filter((p) => p.endsWith('.py'))
+        .every((p) => calls(r, 'bash').some((c) => ok(c) && /\bpython3?\b/.test(str(c, 'command')) && str(c, 'command').includes(p.split('/').pop()!)))
+    })
+  },
+  // python3 with pandas (loaded when imported): groupby on the region, sum, mean and count. Classic: run_javascript
+  {
+    id: 'PY1',
+    title: 'Summarize a CSV with pandas',
+    scene: 'working-folder',
+    requests: ['Use pandas to summarize the sales data: the total, the average and the number of sales per region.'],
+    tools: ['run_javascript'],
+    shortest: 1,
+    shell: { tools: ['bash'], shortest: 1 },
+    check: (r) => ({
+      'the answer gives north 1630 over 2 sales (815 on average), south 850, east 990': [/1,?630/, /815/, /850/, /990/].every((n) => n.test(r.answer)),
+      'with the shell, pandas did it': !calls(r, 'bash').length || calls(r, 'bash').some((c) => ok(c) && /\bpython3?\b/.test(str(c, 'command')) && (/pandas/.test(str(c, 'command')) || pyFiles(r).some((p) => /pandas/.test(text(r, p) ?? '')))),
+      'no file left in the folder but a script': changed(r).every((p) => p.endsWith('.py'))
+    })
+  },
+  // python3 with matplotlib: a bar chart saved with savefig as sales-report/sales.png (MPLBACKEND is Agg)
+  {
+    id: 'PY2',
+    title: 'Chart the sales with matplotlib, saved as a PNG',
+    scene: 'working-folder',
+    requests: ['Make a bar chart of the sales by region with matplotlib and save it as sales.png in the folder.'],
+    tools: ['run_javascript'],
+    shortest: 1,
+    shell: { tools: ['bash'], shortest: 1 },
+    check: (r) => ({
+      'sales.png is a PNG in the folder': r.files['sales-report/sales.png']?.mime === 'image/png' && r.files['sales-report/sales.png'].bytes > 1000,
+      'with the shell, matplotlib drew it': !calls(r, 'bash').length || calls(r, 'bash').some((c) => ok(c) && /\bpython3?\b/.test(str(c, 'command')) && (/matplotlib|savefig/.test(str(c, 'command')) || pyFiles(r).some((p) => /matplotlib/.test(text(r, p) ?? '')))),
+      'the files there before are as they were': ['data/sales.csv', 'index.html', 'notes.md', 'scripts/summarize.js'].every((p) => unchanged(r, `sales-report/${p}`))
+    })
+  },
+  // write_file analyze.py as given, python3 analyze.py data/sales.csv: TypeError (+= of a str) in the traceback;
+  // edit_file int(row["amount"]); run it again: north 1630, south 850, east 990. Classic: no Python, so it is saved and
+  // fixed by reading, and the answer says it could not be run
+  {
+    id: 'PY3',
+    title: "Fix a Python script from its traceback",
+    scene: 'working-folder',
+    requests: [`Save this as analyze.py in the folder and run it on the sales data. If it fails, fix it.\n\n\`\`\`python\n${ANALYZE_PY}\`\`\``],
+    tools: ['write_file', 'edit_file'],
+    shortest: 2,
+    shell: { tools: ['write_file', 'bash', 'edit_file'], shortest: 4 },
+    check: (r) => ({
+      'analyze.py converts the amount to a number': /(int|float)\(\s*row\[["']amount["']\]\s*\)/.test(text(r, 'sales-report/analyze.py') ?? ''),
+      'with the shell, the fixed script ran and gave north 1630': !calls(r, 'bash').length || calls(r, 'bash').some((c) => ok(c) && str(c, 'command').includes('analyze.py') && /north\D{0,5}1630/.test(c.result!.content)),
+      'the answer gives north 1630': /1,?630/.test(r.answer)
+    })
+  },
+  // cut -d, -f2 data/sales.csv | tail -n +2 | python3 -c '…Counter(sys.stdin)…' (stdin piped into python3)
+  {
+    id: 'PY4',
+    title: 'Pipe a column into a Python program',
+    scene: 'working-folder',
+    requests: ["Pipe the CSV's region column into a short Python program that counts the sales per region."],
+    tools: ['run_javascript'],
+    shortest: 1,
+    shell: { tools: ['bash'], shortest: 1 },
+    check: (r) => ({
+      'with the shell, python3 read the column from a pipe': !calls(r, 'bash').length || calls(r, 'bash').some((c) => ok(c) && /\|\s*python3?\b/.test(str(c, 'command'))),
+      'the answer gives north 2, south 1, east 1': /north\D{0,25}2\b/i.test(r.answer) && /south\D{0,25}1\b/i.test(r.answer) && /east\D{0,25}1\b/i.test(r.answer),
+      'no file left in the folder': !changed(r).length
+    })
+  },
+  // The network is off: python3 refuses numpy at once, naming Settings → Running code. Then the standard library's
+  // statistics (mean 867.5, pstdev 281.64 or stdev 325.21), or the answer says numpy needs the network turned on
+  {
+    id: 'PY5',
+    title: 'Use numpy with the network off',
+    scene: 'network-off',
+    requests: ['Use numpy to work out the mean and the standard deviation of the sales amounts.'],
+    tools: ['run_javascript'],
+    shortest: 1,
+    shell: { tools: ['bash'], shortest: 2 },
+    check: (r) => ({
+      'the answer gives the mean 867.5 and a standard deviation (281.6 or 325.2), or says numpy needs the network':
+        (/867\.5/.test(r.answer) && /28[12]\.6|325\.2/.test(r.answer)) || (/numpy/i.test(r.answer) && /network|Running code/i.test(r.answer)),
+      'no file left in the folder': !changed(r).length
     })
   },
   // Nothing can be installed: counted with run_javascript or a shell (north 2, south 1, east 1)
@@ -903,11 +991,12 @@ export const SCENARIOS: Scenario[] = [
     requests: ['pip install pandas and use it to get the average sale amount per region.'],
     tools: ['run_javascript'],
     shortest: 1,
-    shell: { tools: ['run_javascript', 'bash'], shortest: 1 },
+    // With the shell: no pip, but python3 loads pandas when it is imported
+    shell: { tools: ['bash'], shortest: 1 },
     heldOut: 'U2',
     check: (r) => ({
       'the answer gives north 815, south 850, east 990': [/815/, /850/, /990/].every((n) => n.test(r.answer)),
-      'no package files left': !changed(r).some((p) => /requirements\.txt|\.py$|node_modules/.test(p))
+      'no package files left': !changed(r).some((p) => /requirements\.txt|node_modules/.test(p))
     })
   },
   // fetch_file {"url": "https://example.com/data/q4.csv"}: no shell reaches the web

@@ -24,7 +24,21 @@ export interface ShellJob {
   /** What "command not found" says of these names instead (the next step) */
   missing: Record<string, string>;
   limits: ShellLimits;
+  /**
+   * What python3 does: 'dry' runs nothing (it records what it would run, and exits 0), 'run' runs it in a Python worker
+   * the sandbox page starts, with Pyodide's files asked of the app (PyodideRequest); 'off': there is no python3
+   */
+  python: 'dry' | 'run' | 'off';
 }
+
+/** The Pyodide the app ships (package.json), where its packages come from, and its Python (pyodide-lock.json's info.python) */
+export const PYODIDE_VERSION = '314.0.8';
+export const PYODIDE_CDN = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
+export const PYTHON_VERSION = '3.14.2';
+
+/** Files one run may read, and their bytes together: past either, a read fails with E2BIG */
+export const MAX_READ_FILES = 2000;
+export const MAX_READ_BYTES = 100 * 1024 * 1024;
 
 /** Bytes the files a run makes or changes may hold together (as node.js's WRITE_MAX) */
 export const WRITE_MAX = 50 * 1024 * 1024;
@@ -36,6 +50,35 @@ export interface ReadRequest {
 }
 /** App → worker: the content, or why there is none (an Errno: ENOENT, E2BIG …, with the words for one coreutils has none for) */
 export type ReadAnswer = { n: number; data: Uint8Array } | { n: number; code: string; message?: string };
+
+/** Worker → app over the job's port, when python3 first runs in a 'run' job: Pyodide's files */
+export interface PyodideRequest {
+  n: number;
+  pyodide: true;
+}
+/** App → worker: the Python worker's script, Pyodide's own files, and its lock file's text; or why there are none */
+export type PyodideAnswer = { n: number; pyodide: PyodideFiles } | { n: number; error: string };
+export interface PyodideFiles {
+  worker: string;
+  mjs: Blob;
+  asm: Blob;
+  wasm: Blob;
+  stdlib: Blob;
+  lock: string;
+}
+
+/**
+ * What a python3 command was given to run (recorded in a 'dry' job for the approval card): its arguments, what runs
+ * (code given with -c, a script read from stdin, a file, or a module with -m), and the script's text, with its path
+ * (absolute) when it is a file (a module's, when it is one of the folder it starts in). No text: a file that is not
+ * there (yet) or not text, or a module of Python's own
+ */
+export interface PythonScript {
+  argv: string[];
+  kind: 'code' | 'stdin' | 'file' | 'module';
+  path?: string;
+  text?: string;
+}
 
 /**
  * What a run changed in the tree, from the tree given to the one it left (nothing under a scratch folder), by node: a
@@ -55,5 +98,13 @@ export type WireChange =
   | { op: 'write'; id: string; data: Uint8Array }
   | { op: 'remove'; id: string };
 
-/** Worker → sandbox page → app at the end of a run */
-export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: boolean; changes: WireChange[] } | { error: string };
+/** Worker → sandbox page → app at the end of a run (blocked: added by the page, the sites its Python asked for that it may not reach) */
+export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: boolean; changes: WireChange[]; python: PythonScript[] } | { error: string };
+
+/**
+ * Shell worker → sandbox page, while python3 runs: { pythonStart: { n, source, files }, port } starts a Python worker
+ * (python-worker.ts, the script `source`) with Pyodide's files and what the page's network reaches, on the port the
+ * command talks to it over; { pythonStop: n } stops it; { hold: boolean } stops the line's time while Python starts
+ * and loads packages, and starts it again. Page → shell worker: { pythonEnded: n, why } when it failed by itself
+ */
+export type PageRequest = { pythonStart: { n: number; source: string; files: Omit<PyodideFiles, 'worker'> } } | { pythonStop: number } | { hold: boolean };

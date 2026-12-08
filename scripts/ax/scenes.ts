@@ -510,6 +510,16 @@ export const SCENES: Scene[] = [
     }
   },
   {
+    name: 'network-off',
+    about: 'The working-folder scene with the sandbox\u2019s network off (Settings \u2192 Running code \u2192 None): code that runs reaches no site, and python3 loads none of Pyodide\u2019s packages.',
+    conv: conversation('c-offline', 'sales-report/'),
+    async setup(conv) {
+      settings.value = { ...DEFAULT_SETTINGS, sandboxNetwork: 'none' };
+      await salesFolder(conv);
+      return [userMessage(conv, null, REQUEST)];
+    }
+  },
+  {
     name: 'skill-loaded',
     about: 'A conversation with no working folder in which an earlier turn loaded the user’s skill csv-report (the model called load_skill), whose folder holds SKILL.md, scripts/report.js and templates/report.html.',
     conv: conversation('c-skill'),

@@ -11,7 +11,7 @@ import { t as tm } from '../../../lib/messages';
 import type { PathContext } from '../../../lib/model-path';
 import { baseName, fileMime, folderOf, freeFolder, isTextMime, textMimeFromName } from '../../../lib/paths';
 import { runShell, type ShellChange, type ShellEntry } from '../../../lib/sandbox/shell';
-import { stoppedText } from '../../../lib/sandbox/client';
+import { stoppedText, type SandboxReach } from '../../../lib/sandbox/client';
 import { checkChanges, sessionTree, type Checked, type SessionTree } from '../../../lib/session';
 import { parseSkillMd, skillMdFor } from '../../../lib/skills/skill';
 import { SKILL_MD } from '../../../lib/skills/files';
@@ -21,7 +21,7 @@ import { VfsError, type FileNode, type NodeId } from '../../../lib/vfs/types';
 import { pathKey } from '../../../lib/vfs/names';
 import { conversations, updateConversation } from '../../../state/conversations';
 import type { FileEntry } from '../../../lib/db/catalog';
-import type { FileUses, OutsideFiles, PlannedChange, ShellCall, SkillFolders } from '../tools';
+import type { FileUses, OutsideFiles, PlannedChange, ShellCall, ShellOptions, SkillFolders } from '../tools';
 import { attachmentsView } from './attachments';
 import { skillNodeId, skillStore } from './skill-store';
 import { notText } from '../tools/variant';
@@ -47,6 +47,8 @@ export interface ShellDeps {
   deleted(files: FileEntry[]): Promise<void>;
   /** The share of the full output caps the model's results get (lib/tools/caps.ts) */
   scale: number;
+  /** What a line whose Python runs reaches (Settings → Running code), as it is when it runs */
+  reach(): SandboxReach;
 }
 
 const dec = new TextDecoder();
@@ -67,7 +69,7 @@ const bytesOf = async (c: string | Blob | null | undefined): Promise<Uint8Array>
 export function shellOf(d: ShellDeps) {
   const limits = { stdout: scaled(STDOUT, d.scale, 800), stderr: scaled(STDERR, d.scale, 400), buffer: BUFFER };
   const conv = (): Conversation | undefined => conversations.value.find((c) => c.id === d.convId);
-  return async function shell(line: string, missing: Record<string, string>, signal?: AbortSignal): Promise<ShellCall> {
+  return async function shell(line: string, { missing, python, signal }: ShellOptions): Promise<ShellCall> {
     await ensureCatalog();
     const store = skillStore(d.skills);
     const skills = new Tree();
@@ -90,20 +92,21 @@ export function shellOf(d: ShellDeps) {
     const content = async (id: string): Promise<string | Blob | undefined> => (inSkills(id) ? store.read(id, 'current', '') : ((await fdb.readBytes(id)) ?? undefined));
     const served = new Map<string, Uint8Array>();
     const r = await runShell(
-      { line, cwd: st.cwd, env: { HOME: st.cwd, USER: 'user', PATH: '/bin' }, tty: true, tree: st.entries, scratch: st.scratch, missing, limits },
+      { line, cwd: st.cwd, env: { HOME: st.cwd, USER: 'user', PATH: '/bin' }, tty: true, tree: st.entries, scratch: st.scratch, missing, limits, python },
       {
         async read(e: ShellEntry) {
           const data = await bytesOf(await content(e.id));
           served.set(e.id, data);
           return data;
         },
-        signal
+        signal,
+        reach: python === 'run' ? d.reach() : undefined
       }
     );
     // What it read of files from outside the conversation makes its output data
     const outsideRead = r.read.flatMap((id) => (catalogFile(id) && catalogFile(id)!.origin.kind !== 'made' ? [entry.get(id)!.path] : []));
-    const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, cut: r.cut, outside: outsideRead, asks: false, plans: [], apply: async () => '' };
-    if (r.stopped || r.error) return { ...base, stopped: r.stopped ? stoppedText(r.stopped) : r.error };
+    const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, cut: r.cut, outside: outsideRead, python: r.python, ...(r.blocked ? { blocked: r.blocked } : {}), asks: false, plans: [], apply: async () => '' };
+    if (r.stopped || r.error) return { ...base, stopped: r.stopped ? stoppedText(r.stopped, r.limitMs) : r.error };
     const checked = checkChanges(r.changes, st, d.paths());
     if ('refused' in checked) return { ...base, refused: checked.refused };
     const before = async (id: string) => served.get(id) ?? bytesOf(await content(id));

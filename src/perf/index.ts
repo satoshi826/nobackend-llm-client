@@ -306,7 +306,7 @@ async function shell(o: { line: string; files: number; folders: number }) {
     texts.set(path, fileText(i));
     tree.push({ id: path, path, kind: 'file', size: enc.encode(fileText(i)).length, mtime: 0, mode: 0o644, owner: 'work' });
   }
-  const job = { line: o.line, cwd: '/user/work', env: { HOME: '/user/work', USER: 'user', PATH: '/bin' }, tty: true, tree, scratch: ['/tmp'], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 50 * 1024 * 1024 } };
+  const job = { line: o.line, cwd: '/user/work', env: { HOME: '/user/work', USER: 'user', PATH: '/bin' }, tty: true, tree, scratch: ['/tmp'], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 50 * 1024 * 1024 }, python: 'off' as const };
   const r = await runShell(job, { read: async (e) => enc.encode(texts.get(e.id) ?? '') });
   const data = r.changes.reduce((n, c) => n + ('data' in c ? c.data.length : 0), 0);
   const json = JSON.stringify(r.changes.map((c) => ('data' in c ? { ...c, data: null } : c))).length;

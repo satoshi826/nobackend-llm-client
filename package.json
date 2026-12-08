@@ -34,7 +34,8 @@
     "marked": "^18.3.0",
     "modern-screenshot": "^4.7.0",
     "pdfjs-dist": "^6.5.438",
-    "preact": "^11.2.0"
+    "preact": "^11.2.0",
+    "pyodide": "314.0.8"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",

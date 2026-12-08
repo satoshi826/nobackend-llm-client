@@ -67,7 +67,7 @@ export const skillScripts: Flow = {
     await a11y('skill script stopped');
     await shot('skill script stopped');
     await openSettings(page, 'Running code');
-    const allowed = await page.getByRole('combobox', { name: 'Let models run JavaScript' }).inputValue();
+    const allowed = await page.getByRole('combobox', { name: 'Let models run code (JavaScript, Python)' }).inputValue();
     if (allowed !== 'allow') throw new Error(`The JavaScript setting is ${allowed}, not allow`);
     await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
     // An ES module runs too, as Node runs it, in the working folder with the files saved there

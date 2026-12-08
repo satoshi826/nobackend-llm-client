@@ -9,6 +9,7 @@ import { createServer } from 'vite';
 import { chromium, type Route } from 'playwright';
 import { APP_FILE, LOCK_FILE, ROOT, type AppInfo } from './app.ts';
 import type { Turn } from './session.ts';
+import { pyodidePackage, PYODIDE_CDN } from '../../pyodide-packages.ts';
 
 const IDLE_MS = 10 * 60_000;
 
@@ -20,11 +21,17 @@ const { fetchFixture } = (await vite.ssrLoadModule('/scripts/ax/call/fixtures.ts
 
 /**
  * The web as pages and code in the sandbox reach it (its network is on by default): what fetch_file would get from
- * the fixtures, else a host of theirs answers 404 and any other cannot be reached, so a session never reaches the
- * network and runs the same each time
+ * the fixtures, and Pyodide's packages from a cache checked against its lock file (../../pyodide-packages.ts), else a
+ * host of theirs answers 404 and any other cannot be reached, so a session never reaches the network but to fill that
+ * cache, and runs the same each time
  */
-function web(route: Route) {
-  const got = fetchFixture(route.request().url());
+async function web(route: Route) {
+  const url = route.request().url();
+  if (url.startsWith(PYODIDE_CDN)) {
+    const wheel = await pyodidePackage(url);
+    return wheel ? route.fulfill({ status: 200, body: wheel, headers: { 'content-type': 'application/octet-stream', 'access-control-allow-origin': '*' } }) : route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } });
+  }
+  const got = fetchFixture(url);
   if ('miss' in got) return got.miss === 'failed' && got.failure.kind === 'status' ? route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } }) : route.abort('internetdisconnected');
   return route.fulfill({ status: 200, body: Buffer.from(got.data), headers: { 'content-type': got.mime, 'access-control-allow-origin': '*' } });
 }

@@ -15,7 +15,7 @@ import { computed, signal } from '@preact/signals';
 import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings, pickLegacy } from '../../../state/feature-settings';
 import { contributedDynamicTools, contributedTools, registerToolProvider } from '../../../state/tool-registry';
-import { filesNote, makeFileTools, MAX_MATCHES, NO_FOLDER_NOTE, outsideNames, type Match, type SkillFolders } from '../tools';
+import { filesNote, makeFileTools, MAX_MATCHES, NO_FOLDER_NOTE, outsideNames, RUN_JAVASCRIPT, type Match, type SkillFolders } from '../tools';
 import { makeRunJavaScriptTool } from '../script';
 import { askToSave } from './saving';
 import { askSites } from './sites';
@@ -461,8 +461,10 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         read: modelRead,
         checkRead: checkReadByModel,
         deleted: deletedFiles,
-        scale
+        scale,
+        reach: () => runReach(conv.id)
       }),
+      codePermission: () => settings.value.toolPermissions[RUN_JAVASCRIPT] ?? 'ask',
       toolNames: () => toolsNow(ctx)
     },
     { skillLoaded, sees, reach, refetch: SANDBOX_REFETCH, scale, pageApi: settings.value.pageApi }

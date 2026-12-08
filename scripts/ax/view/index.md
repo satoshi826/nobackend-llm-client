@@ -4,19 +4,20 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 
 | Scene | Tools | System prompt | Messages | Total |
 | --- | --- | --- | --- | --- |
-| [no-folder](no-folder.md) | 1229 | 159 | 208 | 1596 |
-| [working-folder](working-folder.md) | 2134 | 159 | 195 | 2488 |
-| [skill-loaded](skill-loaded.md) | 1737 | 159 | 365 | 2261 |
-| [attachment](attachment.md) | 2134 | 159 | 272 | 2565 |
-| [images](images.md) | 2509 | 159 | 215 | 2883 |
-| [images-text-only](images-text-only.md) | 2407 | 159 | 215 | 2781 |
-| [made-image](made-image.md) | 1845 | 159 | 448 | 2452 |
-| [changed-outside](changed-outside.md) | 2134 | 159 | 409 | 2702 |
-| [garden-site](garden-site.md) | 2134 | 159 | 224 | 2517 |
-| [long-session](long-session.md) | 2134 | 159 | 3095 | 5388 |
-| [weekly-notes](weekly-notes.md) | 2134 | 159 | 221 | 2514 |
-| [small-model](small-model.md) | 2134 | 159 | 170 | 2463 |
-| [page-api](page-api.md) | 1257 | 159 | 257 | 1673 |
-| [all-tools](all-tools.md) | 2434 | 159 | 195 | 2788 |
+| [no-folder](no-folder.md) | 1270 | 159 | 208 | 1637 |
+| [working-folder](working-folder.md) | 2176 | 159 | 195 | 2530 |
+| [network-off](network-off.md) | 2119 | 159 | 195 | 2473 |
+| [skill-loaded](skill-loaded.md) | 1778 | 159 | 365 | 2302 |
+| [attachment](attachment.md) | 2176 | 159 | 272 | 2607 |
+| [images](images.md) | 2551 | 159 | 215 | 2925 |
+| [images-text-only](images-text-only.md) | 2449 | 159 | 215 | 2823 |
+| [made-image](made-image.md) | 1886 | 159 | 448 | 2493 |
+| [changed-outside](changed-outside.md) | 2176 | 159 | 409 | 2744 |
+| [garden-site](garden-site.md) | 2176 | 159 | 224 | 2559 |
+| [long-session](long-session.md) | 2176 | 159 | 3095 | 5430 |
+| [weekly-notes](weekly-notes.md) | 2176 | 159 | 221 | 2556 |
+| [small-model](small-model.md) | 2176 | 159 | 170 | 2505 |
+| [page-api](page-api.md) | 1298 | 159 | 257 | 1714 |
+| [all-tools](all-tools.md) | 2476 | 159 | 195 | 2830 |
 
 Over many turns: [session](session.md), a long editing conversation, each request and how much of it starts as the one before it did (what a prompt cache can serve).

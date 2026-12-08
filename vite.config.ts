@@ -124,6 +124,27 @@ function pdfCmapsPlugin(base: string): Plugin {
 }
 
 /**
+ * Pyodide's .mjs files as they are on disk, in the dev server, when asked for with no query (the ?url imports stay
+ * Vite's). The app fetches them as data for the sandbox (src/lib/sandbox/python.ts), where the dev server's rewrite of
+ * a module (imports of /@vite/client) cannot resolve; a build emits them untouched
+ */
+function pyodideRawPlugin(): Plugin {
+  const dir = resolve(__dirname, 'node_modules/pyodide');
+  return {
+    name: 'pyodide-raw',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const name = /\/node_modules\/pyodide\/([\w.-]+\.mjs)$/.exec(req.url ?? '')?.[1];
+        if (!name) return next();
+        res.setHeader('Content-Type', 'text/javascript');
+        res.end(readFileSync(resolve(dir, name)));
+      });
+    }
+  };
+}
+
+/**
  * The Service Worker (sw/sw.js → /sw.js) with this build's file list, so it can cache every script, stylesheet and
  * font at install, including screens that load their code later (components/lazy.tsx), and its pages: the app, and
  * the key vault when it is built on the app's origin (the app waits for it before its first screen).
@@ -214,7 +235,7 @@ export default defineConfig(({ mode, command }) => {
     base,
     define: { __APP_BUILD__: JSON.stringify(info) },
     resolve: { alias: platformModules(env) },
-    plugins: [preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), sandboxWorkerPlugin(command === 'build'), pdfCmapsPlugin(base), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
+    plugins: [preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), sandboxWorkerPlugin(command === 'build'), pdfCmapsPlugin(base), pyodideRawPlugin(), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
     build: {
       target: 'es2022',
       emptyOutDir: true,
@@ -229,8 +250,15 @@ export default defineConfig(({ mode, command }) => {
           ...(separateOrigins(env).vaultOrigin ? {} : { vault: resolve(__dirname, 'vault/index.html') }),
           ...(separateOrigins(env).fetchOrigin ? {} : { fetch: resolve(__dirname, 'fetch/index.html') })
         },
-        // Emit .mjs assets (the pdf.js worker) as .js so every static host serves them as JavaScript
-        output: { assetFileNames: (info: { names?: string[] }) => (info.names?.[0]?.endsWith('.mjs') ? 'assets/[name]-[hash].js' : 'assets/[name]-[hash][extname]') }
+        // Emit .mjs assets (the pdf.js worker) as .js so every static host serves them as JavaScript. Not Pyodide's:
+        // the app fetches them as data for the sandbox, and as .mjs they stay out of the files cached at install
+        // (serviceWorkerPlugin), cached only once python3 has run
+        output: {
+          assetFileNames: (info: { names?: string[] }) => {
+            const name = info.names?.[0] ?? '';
+            return name.endsWith('.mjs') && !name.startsWith('pyodide') ? 'assets/[name]-[hash].js' : 'assets/[name]-[hash][extname]';
+          }
+        }
       }
     },
     test: {

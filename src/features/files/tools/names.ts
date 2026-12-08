@@ -11,6 +11,7 @@ export const DELETE_FILE = 'delete_file';
 export const FETCH_FILE = 'fetch_file';
 export const PREVIEW_PAGE = 'preview_page';
 export const BASH = 'bash';
+export const RUN_JAVASCRIPT = 'run_javascript';
 /** The file tools whose cards show a file (bash's shows its command line) */
 const ON_FILES = [LIST_FILES, SEARCH_FILES, READ_FILE, WRITE_FILE, EDIT_FILE, APPEND_FILE, MOVE_FILE, DELETE_FILE, FETCH_FILE];
 /**

@@ -74,7 +74,7 @@ function ApprovalCard({ p }: { p: ToolPart }) {
           {t('tool.run')}
         </Button>
         {pending.canAlwaysAllow && (
-          <Button variant="outline" onClick={() => resolveApproval(p.toolCallId, { approved: true, always: true, input: edited })} title={t('tool.alwaysAllowTitle', { tool: labelOf(p.name) })}>
+          <Button variant="outline" onClick={() => resolveApproval(p.toolCallId, { approved: true, always: true, input: edited })} title={t('tool.alwaysAllowTitle', { tool: labelOf(pending.toolName) })}>
             <Icon name="check" />
             {t('tool.alwaysAllow')}
           </Button>

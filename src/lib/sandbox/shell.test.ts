@@ -28,7 +28,7 @@ function tree(files: Record<string, string>): { entries: ShellEntry[]; contents:
 /** Run a line as the sandbox does, in a worker of its own started from the bundled script (Node's, here) */
 async function run(line: string, files: Record<string, string>): Promise<ShellRun> {
   const t = tree(files);
-  const job: ShellJob = { line, cwd: '/user/w', env: { HOME: '/user/w' }, tty: false, tree: t.entries, scratch: ['/tmp'], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 } };
+  const job: ShellJob = { line, cwd: '/user/w', env: { HOME: '/user/w' }, tty: false, tree: t.entries, scratch: ['/tmp'], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 }, python: 'dry' };
   // What a browser worker has: onmessage and postMessage on its global
   const w = new Worker(`const { parentPort } = require('node:worker_threads'); globalThis.onmessage = null; globalThis.postMessage = (m) => parentPort.postMessage(m); parentPort.on('message', (data) => onmessage({ data }));\n${source}`, { eval: true });
   try {
@@ -39,7 +39,7 @@ async function run(line: string, files: Record<string, string>): Promise<ShellRu
     w.postMessage({ job, port: ch.port2 }, [ch.port2 as never]);
     const [d] = await once(w, 'message');
     ch.port1.close();
-    return { ...cleanResult({ ...d, type: 'shellResult' }, shellTree), read: [...served] };
+    return { ...cleanResult({ ...d, type: 'shellResult' }, shellTree), read: [...served], limitMs: 10_000 };
   } finally {
     await w.terminate();
   }
@@ -68,7 +68,7 @@ describe('the shell in the sandbox', () => {
 
 describe('what the sandbox sends back', () => {
   const t = new Tree(tree({ 'a.md': 'A', 'd/b.md': 'B' }).entries);
-  const result = (changes: unknown[]) => cleanResult({ code: 0, stdout: new Uint8Array(), stderr: new Uint8Array(), cut: false, changes }, t);
+  const result = (changes: unknown[], more: Record<string, unknown> = {}) => cleanResult({ code: 0, stdout: new Uint8Array(), stderr: new Uint8Array(), cut: false, changes, python: [], ...more }, t);
 
   it('works out where a node made in a moved folder ends up', () => {
     const r = result([
@@ -100,7 +100,16 @@ describe('what the sandbox sends back', () => {
     for (const changes of bad) expect(result(changes), JSON.stringify(changes)).toMatchObject({ changes: [], error: expect.stringMatching(/^The sandbox sent an unexpected result/) });
   });
 
+  it('takes the Python scripts a line ran in their shape only, and the sites its Python was refused as host names', () => {
+    const script = { argv: ['python3', 'a.py'], kind: 'file', path: '/user/w/a.py', text: 'print(1)' };
+    expect(result([], { python: [script, { argv: ['python3', '-c', 'x'], kind: 'code', text: 'x' }] }).python).toEqual([script, { argv: ['python3', '-c', 'x'], kind: 'code', text: 'x' }]);
+    const bad = [undefined, [{ argv: 'python3', kind: 'code' }], [{ argv: [], kind: 'shell' }], [{ argv: [], kind: 'file', path: 'a.py' }], [{ argv: [], kind: 'code', text: 1 }], Array.from({ length: 101 }, () => ({ argv: [], kind: 'code' }))];
+    for (const python of bad) expect(result([], { python }), JSON.stringify(python)?.slice(0, 80)).toMatchObject({ error: expect.stringMatching(/^The sandbox sent an unexpected result/) });
+    expect(result([], { blocked: ['cdn.example.com', 'not a host', 7] }).blocked).toEqual(['cdn.example.com']);
+    expect(result([], { blocked: [] })).not.toHaveProperty('blocked');
+  });
+
   it('gives no change of a run that was stopped', () => {
-    expect(cleanResult({ stopped: 'time', changes: [{ op: 'remove', id: 'id:/user/w/a.md' }] }, t)).toEqual({ code: 1, stdout: '', stderr: '', cut: false, changes: [], stopped: 'time' });
+    expect(cleanResult({ stopped: 'time', changes: [{ op: 'remove', id: 'id:/user/w/a.md' }] }, t)).toEqual({ code: 1, stdout: '', stderr: '', cut: false, changes: [], python: [], stopped: 'time' });
   });
 });

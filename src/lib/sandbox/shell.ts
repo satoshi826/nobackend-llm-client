@@ -2,14 +2,18 @@
 // (sandbox/shell-host.ts), gives it a file's content when a command reads it, and gives back what the line printed and
 // what it changed, checked: every change names a node of the tree or one made before it, and its paths are worked out
 // here from the tree, not taken from the sandbox. Nothing is changed here: the caller checks and makes the changes.
-import { WRITE_MAX, type ReadAnswer, type ShellEntry, type ShellJob, type WireChange } from '../../../sandbox/shell-protocol';
-import { sandboxJob, stoppedOf, type Stopped } from './client';
+import { MAX_READ_BYTES, MAX_READ_FILES, WRITE_MAX, type PyodideAnswer, type PythonScript, type ReadAnswer, type ShellEntry, type ShellJob, type WireChange } from '../../../sandbox/shell-protocol';
+import { cleanHosts, RUN_TIMEOUT_MS, sandboxJob, stoppedOf, type SandboxReach, type Stopped } from './client';
+import { pyodideFiles } from './python';
 
-export type { ShellEntry, ShellJob } from '../../../sandbox/shell-protocol';
+export type { PythonScript, ShellEntry, ShellJob } from '../../../sandbox/shell-protocol';
+export { MAX_READ_BYTES, MAX_READ_FILES, PYODIDE_CDN, PYTHON_VERSION } from '../../../sandbox/shell-protocol';
 
-/** Files one run may read, and their bytes together: past either, a read fails with E2BIG */
-export const MAX_READ_FILES = 2000;
-export const MAX_READ_BYTES = 100 * 1024 * 1024;
+/** The time limit of a line that runs Python (python: 'run'), its starting and its packages not counted */
+export const PYTHON_RUN_MS = 60_000;
+/** Python scripts one line may record, and their text together (a dry run's, for the approval card) */
+const MAX_SCRIPTS = 100;
+const MAX_SCRIPT_CHARS = 10 * 1024 * 1024;
 
 /**
  * What a run changed, node by node (sandbox/shell-protocol.ts WireChange), with where each ends up (path) and, for a
@@ -32,12 +36,18 @@ export interface ShellRun {
   cut: boolean;
   /** None when it was stopped or failed */
   changes: ShellChange[];
+  /** What its python3 commands were given to run (none when it was stopped or failed) */
+  python: PythonScript[];
   /** The ids of the tree's files whose content it was given */
   read: string[];
   /** It was stopped before it ended */
   stopped?: Stopped;
+  /** Its time limit */
+  limitMs: number;
   /** The sandbox failed, or sent what it should not have */
   error?: string;
+  /** Sites not allowed that its Python asked for (on Ask) */
+  blocked?: string[];
 }
 
 /** The worker's script, bundled with the shell (vite.config.ts): loaded when the shell first runs */
@@ -51,28 +61,39 @@ function workerSource(): Promise<string> {
 
 /**
  * Run a command line in the sandbox, on job.tree. read gives the content of one of its files (throwing an error with
- * an Errno `code` when it cannot: ENOENT, EACCES …), asked as a command first reads the file
+ * an Errno `code` when it cannot: ENOENT, EACCES …), asked as a command first reads the file. A line whose python3 runs
+ * (job.python 'run') runs on the sandbox page of `reach`, with PYTHON_RUN_MS
  */
-export async function runShell(job: ShellJob, { read, signal }: { read(entry: ShellEntry): Promise<Uint8Array>; signal?: AbortSignal }): Promise<ShellRun> {
+export async function runShell(job: ShellJob, { read, signal, reach }: { read(entry: ShellEntry): Promise<Uint8Array>; signal?: AbortSignal; reach?: SandboxReach }): Promise<ShellRun> {
   const tree = new Tree(job.tree);
   const ch = new MessageChannel();
-  const served = serveReads(ch.port1, tree, read);
+  const served = serveReads(ch.port1, tree, read, job.python === 'run' ? pyodideFiles : undefined);
+  const limitMs = job.python === 'run' ? PYTHON_RUN_MS : RUN_TIMEOUT_MS;
   try {
-    const r = await sandboxJob({ type: 'shell', source: await workerSource(), job }, { signal, transfer: [ch.port2] }, (d) => cleanResult(d, tree));
-    return { ...r, read: [...served] };
+    const r = await sandboxJob({ type: 'shell', source: await workerSource(), job }, { signal, transfer: [ch.port2], timeoutMs: limitMs, reach: job.python === 'run' ? reach : 'none' }, (d) => cleanResult(d, tree));
+    return { ...r, read: [...served], limitMs };
   } finally {
     ch.port1.close();
   }
 }
 
-/** Answer the worker's reads of the tree's files, within MAX_READ_FILES and MAX_READ_BYTES; returns the ids served */
-export function serveReads(port: MessagePort, tree: Tree, read: (entry: ShellEntry) => Promise<Uint8Array>): Set<string> {
+/**
+ * Answer the worker's reads of the tree's files, within MAX_READ_FILES and MAX_READ_BYTES, and with `pyodide`, its
+ * asking for Pyodide's files; returns the ids served
+ */
+export function serveReads(port: MessagePort, tree: Tree, read: (entry: ShellEntry) => Promise<Uint8Array>, pyodide?: typeof pyodideFiles): Set<string> {
   const served = new Set<string>();
   let bytes = 0;
   const tooMuch = `more than ${MAX_READ_FILES} files or ${MAX_READ_BYTES / 1024 / 1024} MB read by one command line`;
   port.onmessage = async (e) => {
-    const d = e.data as { n?: unknown; id?: unknown };
-    if (typeof d?.n !== 'number' || typeof d.id !== 'string') return;
+    const d = e.data as { n?: unknown; id?: unknown; pyodide?: unknown };
+    if (typeof d?.n !== 'number') return;
+    if (d.pyodide === true) {
+      const a: PyodideAnswer = pyodide ? await pyodide().then((p) => ({ n: d.n as number, pyodide: p }), (err) => ({ n: d.n as number, error: String((err as Error)?.message ?? err) })) : { n: d.n, error: 'Python does not run in this line' };
+      port.postMessage(a);
+      return;
+    }
+    if (typeof d.id !== 'string') return;
     const answer = (a: ReadAnswer) => {
       port.postMessage(a);
     };
@@ -110,18 +131,39 @@ export class Tree {
   }
 }
 
-const unexpected = (what: string): Omit<ShellRun, 'read'> => ({ code: 1, stdout: '', stderr: '', cut: false, changes: [], error: `The sandbox sent an unexpected result (${what}).` });
+type Cleaned = Omit<ShellRun, 'read' | 'limitMs'>;
+const nothing = { code: 1, stdout: '', stderr: '', cut: false, changes: [], python: [] };
+const unexpected = (what: string): Cleaned => ({ ...nothing, error: `The sandbox sent an unexpected result (${what}).` });
 
 /** A run's answer as the sandbox sent it, in its own shape only */
-export function cleanResult(d: Record<string, unknown>, tree: Tree): Omit<ShellRun, 'read'> {
+export function cleanResult(d: Record<string, unknown>, tree: Tree): Cleaned {
   const stopped = stoppedOf(d);
-  if (stopped) return { code: 1, stdout: '', stderr: '', cut: false, changes: [], stopped };
-  if (typeof d.error === 'string') return { code: 1, stdout: '', stderr: '', cut: false, changes: [], error: d.error };
+  const blocked = cleanHosts(d.blocked);
+  const sites = blocked.length ? { blocked } : {};
+  if (stopped) return { ...nothing, stopped, ...sites };
+  if (typeof d.error === 'string') return { ...nothing, error: d.error, ...sites };
   if (!Number.isInteger(d.code) || !(d.stdout instanceof Uint8Array) || !(d.stderr instanceof Uint8Array) || typeof d.cut !== 'boolean') return unexpected('its output');
   const changes = cleanChanges(d.changes, tree);
   if (typeof changes === 'string') return unexpected(changes);
+  const python = cleanScripts(d.python);
+  if (!python) return unexpected('its Python scripts');
   const dec = new TextDecoder();
-  return { code: d.code as number, stdout: dec.decode(d.stdout), stderr: dec.decode(d.stderr), cut: d.cut, changes };
+  return { code: d.code as number, stdout: dec.decode(d.stdout), stderr: dec.decode(d.stderr), cut: d.cut, changes, python, ...sites };
+}
+
+const KINDS = new Set(['code', 'stdin', 'file', 'module']);
+/** The Python scripts a run recorded, in their own shape only, within MAX_SCRIPTS and MAX_SCRIPT_CHARS; else undefined */
+function cleanScripts(raw: unknown): PythonScript[] | undefined {
+  if (!Array.isArray(raw) || raw.length > MAX_SCRIPTS) return undefined;
+  let chars = 0;
+  const out: PythonScript[] = [];
+  for (const s of raw as Partial<Record<string, unknown>>[]) {
+    if (!Array.isArray(s?.argv) || !s.argv.every((a) => typeof a === 'string') || !KINDS.has(s.kind as string) || (s.path !== undefined && !(typeof s.path === 'string' && s.path.startsWith('/'))) || (s.text !== undefined && typeof s.text !== 'string')) return undefined;
+    chars += (s.text as string | undefined)?.length ?? 0;
+    if (chars > MAX_SCRIPT_CHARS) return undefined;
+    out.push({ argv: s.argv as string[], kind: s.kind as PythonScript['kind'], ...(s.path !== undefined ? { path: s.path as string } : {}), ...(s.text !== undefined ? { text: s.text as string } : {}) });
+  }
+  return out;
 }
 
 /**

@@ -17,7 +17,7 @@ const networkOf = (reach: SandboxReach): SandboxNetwork => (typeof reach === 'st
 /** The sandbox page for what it reaches */
 export const sandboxUrl = (reach: SandboxReach) => `${(import.meta as any).env?.BASE_URL ?? '/'}${sandboxPage(networkOf(reach))}`;
 /** The sites blocked that the sandbox told of, in their own shape only (hosts, each once) */
-const cleanHosts = (raw: unknown): string[] => (Array.isArray(raw) ? [...new Set(raw.filter((h): h is string => typeof h === 'string' && isSiteHost(h)))].slice(0, 20) : []);
+export const cleanHosts = (raw: unknown): string[] => (Array.isArray(raw) ? [...new Set(raw.filter((h): h is string => typeof h === 'string' && isSiteHost(h)))].slice(0, 20) : []);
 /**
  * Scripts may run, and forms may be submitted so that their submit handlers run (without allow-forms the browser drops a
  * submission before its submit event; the CSP's form-action 'none' still stops it from going anywhere). No same-origin
@@ -648,6 +648,13 @@ function hiddenFrame(reach: SandboxReach): Hidden {
         void answerRefetch(port, reach, d, job?.signal, job?.clock);
         return;
       }
+      // A shell's Python starting or loading its packages: its time does not count meanwhile
+      if (d?.type === 'hold') {
+        const job = typeof d.job === 'string' ? pending.get(d.job) : undefined;
+        if (d.on === true) job?.clock.hold();
+        else if (d.on === false) job?.clock.release();
+        return;
+      }
       if ((d?.type !== 'result' && d?.type !== 'scriptResult' && d?.type !== 'shellResult') || typeof d.id !== 'string') return;
       pending.get(d.id)?.answer(d);
       pending.delete(d.id);
@@ -665,20 +672,20 @@ const STOP_MS = 1000;
 
 /** Why a run did not end by itself: its time limit, or the user */
 export type Stopped = 'time' | 'user';
-/** A stop as the model reads it */
-export const stoppedText = (why: Stopped) => (why === 'time' ? `Stopped after ${RUN_TIMEOUT_MS / 1000} s.` : 'Stopped by the user.');
+/** A stop as the model reads it (limitMs: the run's time limit) */
+export const stoppedText = (why: Stopped, limitMs = RUN_TIMEOUT_MS) => (why === 'time' ? `Stopped after ${limitMs / 1000} s.` : 'Stopped by the user.');
 export const stoppedOf = (d: Record<string, unknown>): Stopped | undefined => (d.stopped === 'time' || d.stopped === 'user' ? d.stopped : undefined);
 
 /**
  * Send a job to the sandbox page of what it reaches (none by default: the app's own code needs none) with transfer (ports or
  * buffers it takes over), and wait for its answer, taken by `answer` in its own shape. A worker's job stopped by its
- * time limit or the signal is answered by the sandbox with what it printed so far ({ stopped }); code on the page (dom)
- * is stopped by dropping its frame, and what it printed is lost. The time a request of it waits to be fetched again
- * through the app does not count
+ * time limit (timeoutMs) or the signal is answered by the sandbox with what it printed so far ({ stopped }); code on
+ * the page (dom) is stopped by dropping its frame, and what it printed is lost. The time a request of it waits to be
+ * fetched again through the app, and a shell's Python starting, do not count
  */
 export async function sandboxJob<T>(
   message: Record<string, unknown>,
-  { dom = false, reach = 'none', signal, transfer = [] }: { dom?: boolean; reach?: SandboxReach; signal?: AbortSignal; transfer?: Transferable[] },
+  { dom = false, reach = 'none', signal, transfer = [], timeoutMs = RUN_TIMEOUT_MS }: { dom?: boolean; reach?: SandboxReach; signal?: AbortSignal; transfer?: Transferable[]; timeoutMs?: number },
   answer: (d: Record<string, unknown>) => T
 ): Promise<T> {
   const key = reachKey(reach);
@@ -702,7 +709,7 @@ export async function sandboxJob<T>(
       resolve(answer(d));
     };
     // A worker is stopped by the sandbox itself, so no answer by then means the sandbox failed
-    const limit = dom ? RUN_TIMEOUT_MS : RUN_TIMEOUT_MS + 2000;
+    const limit = dom ? timeoutMs : timeoutMs + 2000;
     let cancelGuard = clock.after(limit, () => {
       if (!own) resetShared(key);
       end(own ? { stopped: 'time' } : { error: `Stopped: no answer within ${limit} ms.` });
@@ -717,7 +724,7 @@ export async function sandboxJob<T>(
     if (signal?.aborted) return end({ stopped: 'user' });
     signal?.addEventListener('abort', onAbort, { once: true });
     pending.set(id, { answer: end, clock, signal: fetching.signal });
-    port.postMessage({ ...message, id, timeoutMs: RUN_TIMEOUT_MS }, transfer);
+    port.postMessage({ ...message, id, timeoutMs }, transfer);
   });
 }
 

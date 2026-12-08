@@ -13,6 +13,8 @@ import { FileToolDetail, UserAttachments } from './components/Message';
 import { selectFilesTab, takeAttachments, uploadFiles } from './state';
 import { draftOf } from '../../state/drafts';
 import { settings } from '../../state/settings';
+import { pendingApprovals } from '../../state/approvals';
+import type { BashPlan } from './tools/bash';
 import { sentences } from '../../components/messages';
 import { APPEND_FILE, BASH, DELETE_FILE, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, LIST_FILES, MOVE_FILE, PREVIEW_PAGE, READ_FILE, SEARCH_FILES, WRITE_FILE } from './tools';
 import { PlannedFileChange, PlannedScriptRun, PlannedShellChanges } from './components/PlannedChange';
@@ -90,12 +92,15 @@ registerToolView({
   },
   Detail: ScriptRun
 });
-// bash: its card shows the command line and what it printed; its approval card every change the line makes
+// bash: its card shows the command line and what it printed; its approval card every change the line makes, or the
+// Python scripts it runs
 registerToolView({
   names: [BASH],
   label: () => t('shell.label'),
   icon: 'code',
   summary: (p) => (p.input as { command?: string } | undefined)?.command,
+  // A line that runs Python reaches what the sandbox's network does, and asks as run_javascript does
+  approvalNote: (p) => ((pendingApprovals.value[p.toolCallId]?.plan as BashPlan | undefined)?.python.length ? sentences(t(`script.network.${settings.value.sandboxNetwork}`), t('shell.pythonNote')) : ''),
   Plan: PlannedShellChanges,
   doneStatus: (p) => {
     const code = (p.uiDetails as ScriptDetails | undefined)?.code;

@@ -71,7 +71,12 @@
                                            (sandbox/shell-worker.ts, bundled), job and port as it takes them
                                            (sandbox/shell-protocol.ts); in a worker of its own, stopped after
                                            timeoutMs, and answer { type: 'shellResult', id, code, stdout, stderr, cut,
-                                           changes } or { type: 'shellResult', id, error }
+                                           changes, python, blocked? } or { type: 'shellResult', id, error }. Its
+                                           python3 has this page start a Python worker (sandbox/python-worker.ts,
+                                           bundled, its script and Pyodide's files sent by the shell's worker) and
+                                           stops it; while Python starts and loads packages the shell's worker holds
+                                           the time, which this page tells the app as
+    { type: 'hold', job, on }              (sent) the run's time stops (on) or goes on again
     { type: 'stop', id }                   stop the run, script or shell with that id at once
                                            A worker's run stopped (after timeoutMs, or by stop) is answered with what it
                                            printed until then (logs, or stdout and stderr; a shell's, nothing) and
@@ -365,25 +370,63 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           const worker = new Worker(url);
           let done = false;
           const blocked = new Set();
+          /** Python workers the job's python3 started, by their number */
+          const pythons = new Map();
+          let held = false;
           const finish = (m) => {
             if (done) return;
             done = true;
             time.clear();
             running.delete(d.id);
             worker.terminate();
+            for (const n of [...pythons.keys()]) stopPython(n);
             // Not before: in WebKit a worker whose own URL is revoked cannot load the blob: URLs it makes
             URL.revokeObjectURL(url);
             port.postMessage({ ...m, type, id: d.id, ...(blocked.size ? { blocked: [...blocked] } : {}) });
           };
           running.set(d.id, () => finish({ ...sofar.get(), stopped: 'user' }));
           const time = deadline(d.timeoutMs, () => finish({ ...sofar.get(), stopped: 'time' }));
-          worker.onmessage = (m) => {
-            if (m.data && typeof m.data === 'object' && 'refetch' in m.data) return refetchForWorker(worker, m.data.refetch, d.id, time);
-            const host = m.data && typeof m.data === 'object' && 'blocked' in m.data ? blockedHost(m.data.blocked) : null;
+          const noteBlocked = (uri) => {
+            const host = blockedHost(uri);
             if (host) blocked.add(host);
-            else if (m.data && typeof m.data === 'object' && 'blocked' in m.data) return;
-            else if (m.data && typeof m.data === 'object' && 'printed' in m.data) sofar.add(m.data.printed);
-            else finish(m.data);
+          };
+          // A Python worker: it tells only what the CSP blocks in it; its answers go to the shell's worker over the port
+          function startPython(p, given) {
+            if (done || !p || typeof p.n !== 'number' || typeof p.source !== 'string' || !given || pythons.has(p.n)) return;
+            const pyUrl = URL.createObjectURL(new Blob([p.source], { type: 'text/javascript' }));
+            const py = new Worker(pyUrl);
+            pythons.set(p.n, { py, pyUrl });
+            py.onmessage = (m) => m.data && typeof m.data === 'object' && 'blocked' in m.data && noteBlocked(m.data.blocked);
+            py.onerror = (ev) => {
+              ev.preventDefault();
+              stopPython(p.n);
+              worker.postMessage({ pythonEnded: p.n, why: String(ev.message || 'Python failed') });
+            };
+            py.postMessage({ files: p.files, network: { network: NETWORK.network }, port: given }, [given]);
+          }
+          function stopPython(n) {
+            const p = pythons.get(n);
+            if (!p) return;
+            pythons.delete(n);
+            p.py.terminate();
+            URL.revokeObjectURL(p.pyUrl);
+          }
+          worker.onmessage = (m) => {
+            const data = m.data && typeof m.data === 'object' ? m.data : null;
+            if (data && 'refetch' in data) return refetchForWorker(worker, data.refetch, d.id, time);
+            if (data && 'blocked' in data) return noteBlocked(data.blocked);
+            if (data && 'printed' in data) return sofar.add(data.printed);
+            if (type === 'shellResult' && data && 'pythonStart' in data) return startPython(data.pythonStart, m.ports[0]);
+            if (type === 'shellResult' && data && 'pythonStop' in data) return stopPython(data.pythonStop);
+            if (type === 'shellResult' && data && 'hold' in data) {
+              if (!!data.hold === held || done) return;
+              held = !!data.hold;
+              if (held) time.hold();
+              else time.release();
+              port.postMessage({ type: 'hold', job: d.id, on: held });
+              return;
+            }
+            finish(m.data);
           };
           worker.onerror = (ev) => {
             ev.preventDefault();

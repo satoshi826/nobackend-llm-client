@@ -16,8 +16,9 @@ import { ALLOWED_SITES, blockedText, REFETCH_NOTE } from './tools/context';
 import { t } from './messages';
 import { noScript } from './tools/variant';
 import { scaled } from '../../lib/tools/caps';
+import { RUN_JAVASCRIPT } from './tools/names';
 
-export const RUN_JAVASCRIPT = 'run_javascript';
+export { RUN_JAVASCRIPT };
 
 /** Where a run starts in a conversation with no working folder yet: an empty folder, which is not kept */
 const NO_FOLDER_CWD = '/tmp';

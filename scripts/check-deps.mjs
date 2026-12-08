@@ -37,7 +37,7 @@ function resolveImport(from, spec) {
 /** The imports of a file: each with whether it only brings types (erased when built, so no code of it runs) */
 function importsOf(file) {
   const src = readFileSync(file, 'utf8');
-  return [...src.matchAll(/(?:^|[\s;])(?:import|export)\s(type\s)?[^'"`]*?from\s+['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)|^import\s+['"]([^'"]+)['"]/gm)].map((m) => ({
+  return [...src.matchAll(/(?:^|[\s;])(?:import|export)\s(type\s)?[^'"`]*?from\s+['"]([^'"]+)['"]|(?<![\w.$])import\(\s*['"]([^'"]+)['"]\s*\)|^import\s+['"]([^'"]+)['"]/gm)].map((m) => ({
     spec: m[2] ?? m[3] ?? m[4],
     typeOnly: !!m[1]
   }));

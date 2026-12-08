@@ -195,10 +195,10 @@ export function Header() {
       {/* On a phone a part that names something about the conversation (its working folder) takes the title's place;
           the title stays the page's heading for screen readers */}
       <div class="group/title flex min-w-0 items-center gap-1">
-        <h1 class="min-w-0 truncate px-1.5 text-sm font-medium text-ink-strong max-md:group-has-[[data-names]]/title:sr-only">{draft ? t('header.newChat') : conv.title}</h1>
         {parts.map((p) => (
           <p.Component key={p.id} conv={conv} />
         ))}
+        <h1 class="min-w-0 truncate px-1.5 text-sm font-medium text-ink-strong max-md:group-has-[[data-names]]/title:sr-only">{draft ? t('header.newChat') : conv.title}</h1>
       </div>
       <div class="ml-auto flex shrink-0 items-center gap-0.5">
         {draft ? (

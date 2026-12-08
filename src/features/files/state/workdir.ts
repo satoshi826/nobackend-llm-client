@@ -154,6 +154,19 @@ export function giveWorkDir(conv: Conversation, folder: string): Promise<boolean
   });
 }
 
+/** Whether the conversation is the new chat not saved yet: none of its messages names a file, so its folder may still change */
+export const unsent = (conv: Conversation): boolean => draft.value.id === conv.id && !conversations.value.some((c) => c.id === conv.id);
+
+/**
+ * Take the working folder off the new chat not saved yet, as the user chose, so it can be given another or none; false,
+ * changing nothing, for a saved chat (it keeps its folder)
+ */
+export function dropWorkDir(conv: Conversation): boolean {
+  if (!unsent(conv) || !draft.value.workDirId) return false;
+  void updateConversation({ workDirId: undefined }, null);
+  return true;
+}
+
 /** The conversation's working folder as it is now ('todo-app/'; '' before its first file, or when it is gone) */
 export function workDirOf(convId: string): string {
   return folderPath(conversations.value.find((x) => x.id === convId)?.workDirId);

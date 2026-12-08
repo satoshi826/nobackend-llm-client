@@ -1,18 +1,19 @@
-// The conversation's working folder in the chat header: its path, which opens it in the Files tab, and the mark of its
-// AGENTS.md when that is sent as instructions; for a chat with none (yet, or since its folder was deleted), a control
-// that opens the chooser of a folder to give it, or a new one to make. A temporary chat shows only a folder
-// its model made: it is never given an existing one
+// The conversation's working folder in the chat header: a chip with its path, which opens it in the Files tab (and,
+// before the new chat is sent, a mark that takes it off), and the mark of its AGENTS.md when that is sent as
+// instructions; for a chat with none (yet, or since its folder was deleted), a control that opens the chooser of a
+// folder to give it, or a new one to make. A temporary chat shows only a folder its model made: it is never given an
+// existing one
 import { useContext, useState } from 'preact/hooks';
 import type { Conversation } from '../../../lib/db/schema';
 import { Chooser, ChooserList, ChooserRow } from '../../../components/Chooser';
-import { Button, EmptyState, Icon, MoreMark, ScrollArea, TextField, useBatches } from '../../../components/ui';
+import { Button, EmptyState, Icon, IconButton, MoreMark, ScrollArea, TextField, useBatches } from '../../../components/ui';
 import { atPath } from '../../../lib/db/catalog';
 import { AGENTS_MD } from '../../../lib/model-path';
 import { pathKey } from '../../../lib/paths';
 import { formatChanged } from '../../../lib/i18n';
 import { currentInstructions } from '../../../state/instructions';
 import { openPreview } from '../../../state/preview';
-import { createFolder, giveWorkDir, openFolder, shownWorkDir, workDirChoices } from '../state';
+import { createFolder, dropWorkDir, giveWorkDir, openFolder, shownWorkDir, unsent, workDirChoices } from '../state';
 import { t } from '../messages';
 import { t as tc } from '../../../components/messages';
 
@@ -26,7 +27,7 @@ export function WorkDirControl({ conv }: { conv: Conversation }) {
   const [choosing, setChoosing] = useState(false);
   const shown = shownWorkDir(conv);
   if (!shown) return null;
-  if (shown.kind === 'folder') return <Folder path={shown.path} />;
+  if (shown.kind === 'folder') return <Folder conv={conv} path={shown.path} />;
   if (conv.temporary) return null;
   const deleted = shown.kind === 'deleted';
   return (
@@ -37,6 +38,7 @@ export function WorkDirControl({ conv }: { conv: Conversation }) {
         class={CONTROL}
         data-names={deleted || undefined}
         aria-haspopup="dialog"
+        data-workdir-choose
         title={deleted ? t('workDir.deletedTitle') : t('workDir.noneTitle')}
         onClick={() => setChoosing(true)}
       >
@@ -49,15 +51,29 @@ export function WorkDirControl({ conv }: { conv: Conversation }) {
 }
 
 /** The working folder ('a/b/'), and its AGENTS.md while that is sent with this chat's replies */
-function Folder({ path }: { path: string }) {
+function Folder({ conv, path }: { conv: Conversation; path: string }) {
   const name = path.slice(0, -1);
   const agents = currentInstructions.value.folder ? atPath(path + AGENTS_MD) : undefined;
+  const removable = unsent(conv);
+  // Focus goes on to the control that chooses another, which takes the chip's place
+  const drop = (mark: HTMLElement) => {
+    const header = mark.closest('header');
+    if (dropWorkDir(conv)) requestAnimationFrame(() => header?.querySelector<HTMLElement>('[data-workdir-choose]')?.focus());
+  };
   return (
     <>
-      <Button class={CONTROL} data-names title={t('workDir.title')} aria-label={t('workDir.label', { name })} onClick={() => openFolder(path)}>
-        <Icon name="folder" class="size-3.5 shrink-0" />
-        <span class="truncate">{name}</span>
-      </Button>
+      {/* A chip, as a browser tab: before the new chat is sent, with the mark that takes the folder off inside it */}
+      <span class={`inline-flex h-8 min-w-0 items-center rounded-[10px] border border-line bg-glass${removable ? ' pr-1' : ''}`}>
+        <Button class={`${CONTROL} h-full!`} data-names title={t('workDir.title')} aria-label={t('workDir.label', { name })} onClick={() => openFolder(path)}>
+          <Icon name="folder" class="size-3.5 shrink-0" />
+          <span class="truncate">{name}</span>
+        </Button>
+        {removable && (
+          <IconButton class="size-6 shrink-0 rounded-md! p-0! text-muted hover:text-ink" label={t('workDir.remove')} title={t('workDir.removeTitle')} onClick={(e) => drop(e.currentTarget)}>
+            <Icon name="x" class="size-3" />
+          </IconButton>
+        )}
+      </span>
       {agents && (
         <Button class={CONTROL} title={t('workDir.agentsTitle')} aria-label={t('workDir.agentsLabel')} onClick={() => openPreview([{ fileId: agents.id }])}>
           <Icon name="book" class="size-3.5 shrink-0" />

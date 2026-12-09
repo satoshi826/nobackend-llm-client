@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildGenerateBody, mapImageModel, sizeFor, veniceEditCost, veniceImageProvider } from './providers/venice';
 import { fileUsage, filesTable, getFile, makeFolder, listFiles, newFile, createFile, readBytes, storeBytes, type NewBytes } from '../../../lib/db/files';
 import { setDataKey, unseal } from '../../../lib/db/sealed';
@@ -19,11 +19,7 @@ import { TranslatedError } from '../../../lib/i18n';
 import { savedPathOf, storeImages } from '../../../state/media';
 import type { Transport } from '../../../lib/providers/types';
 import { t as tp } from '../../../lib/providers/messages';
-import { setFileToolsVariant as useFileTools } from '../../files';
 
-// These are the classic file tools' (list_files, search_files, move_file, delete_file), and what their results say
-beforeAll(() => useFileTools('classic'));
-afterAll(() => useFileTools('bash'));
 
 registerMessageTransform(imageNote);
 registerMessageCleaner(cleanMediaFields);
@@ -295,9 +291,9 @@ describe('images in conversations', () => {
     // Another type, or a path taken: told why the path differs
     expect((await exec(['/user/game/assets/hero.webp'], 'assets/hero.png')).content).toContain('not exactly the path you gave');
     expect((await exec(['/user/game/assets/hero (2).png'], 'assets/hero.png')).content).toContain('a path already taken gets a number');
-    // No working folder and no path: saved at /attachments/, from where move_file brings it into the folder
+    // No working folder and no path: saved at /attachments/, from where bash's mv brings it into the folder
     const loose = await ran(['/attachments/20261127-160816.webp'], false).execute({ prompt: 'a' }, { signal: new AbortController().signal } as never);
-    expect(loose.content).toContain('Saved as "/attachments/20261127-160816.webp", outside any working folder. For a page to load one, move it into the working folder with move_file.');
+    expect(loose.content).toContain('Saved as "/attachments/20261127-160816.webp", outside any working folder. For a page to load one, move it into the working folder with `mv` (bash).');
     // A path that made the folder says so
     const made = await makeImageTool(async () => ({ fileIds: ['b1'], sizes: {}, paths: [asked], asked, inWorkDir: true, made: 'game/', model: 'Flux', blurred: false })).execute({ prompt: 'a', path: asked }, { signal: new AbortController().signal } as never);
     expect(made.content).toContain('a page there loads one by its relative path. This made the working folder /user/game/.');

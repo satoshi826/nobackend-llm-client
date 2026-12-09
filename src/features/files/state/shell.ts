@@ -24,7 +24,7 @@ import type { FileEntry } from '../../../lib/db/catalog';
 import type { FileUses, OutsideFiles, PlannedChange, ShellCall, ShellOptions, SkillFolders } from '../tools';
 import { attachmentsView } from './attachments';
 import { skillNodeId, skillStore } from './skill-store';
-import { notText } from '../tools/variant';
+import { notText } from '../tools/context';
 import { scaled } from '../../../lib/tools/caps';
 
 /** What the shell keeps of a line's output for the model, for a large context (lib/tools/caps.ts): the start of stdout, the end of stderr (bytes) */

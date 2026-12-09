@@ -16,7 +16,7 @@ import { settings } from '../../state/settings';
 import { pendingApprovals } from '../../state/approvals';
 import type { BashPlan } from './tools/bash';
 import { sentences } from '../../components/messages';
-import { APPEND_FILE, BASH, DELETE_FILE, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, LIST_FILES, MOVE_FILE, PREVIEW_PAGE, READ_FILE, SEARCH_FILES, WRITE_FILE } from './tools';
+import { BASH, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, PREVIEW_PAGE, READ_FILE, WRITE_FILE } from './tools';
 import { PlannedFileChange, PlannedScriptRun, PlannedShellChanges } from './components/PlannedChange';
 import { skillOfPath } from '../../lib/model-path';
 import { RUN_JAVASCRIPT, type ScriptDetails } from './script';
@@ -28,11 +28,10 @@ import { attachmentsMedia, attachmentsTransform } from './transform';
 import './media';
 
 /** The file tools that change files: their approval cards show the change planned */
-const CHANGES = new Set([WRITE_FILE, EDIT_FILE, APPEND_FILE, MOVE_FILE, DELETE_FILE]);
+const CHANGES = new Set([WRITE_FILE, EDIT_FILE]);
 
 export { claimWorkDir, conversationFile, conversationPath, javascriptTool, modelPathOf, openFiler, provideSkillFolders } from './state';
 export type { SkillFolders } from './tools';
-export { inShell, listStep, moveStep, setFileToolsVariant } from './tools';
 export { RUN_JAVASCRIPT } from './script';
 /** Text of a PDF (or other attachable file), for reading pages fetched from the web */
 export { extractText } from './extract';
@@ -59,17 +58,14 @@ registerToolView({
   icon: 'file',
   summary: (p) => {
     const d = p.uiDetails as { name?: string } | undefined;
-    const i = (p.input ?? {}) as { path?: string; pattern?: string };
-    return d?.name ?? i.path ?? i.pattern ?? '';
+    return d?.name ?? (p.input as { path?: string } | undefined)?.path ?? '';
   },
   doneStatus: (p) => (p.name === 'read_file' ? t('tool.readDone') : undefined),
-  // A change to a skill (where a copy or a move puts the file) reaches every conversation that uses it; a page tried
-  // reaches what the sandbox's network does
+  // A change to a skill reaches every conversation that uses it; a page tried reaches what the sandbox's network does
   approvalNote: (p) => {
     const network = settings.value.sandboxNetwork;
     if (p.name === PREVIEW_PAGE) return network === 'none' ? '' : t(`tool.previewNetwork.${network}`);
-    const i = (p.input ?? {}) as { path?: string; to?: string };
-    const skill = CHANGES.has(p.name) ? skillOfPath(i.to ?? i.path ?? '') : undefined;
+    const skill = CHANGES.has(p.name) ? skillOfPath((p.input as { path?: string } | undefined)?.path ?? '') : undefined;
     return skill ? t('plan.skillNote', { skill }) : '';
   },
   Plan: PlannedFileChange,
@@ -114,4 +110,4 @@ registerMessageTransform(attachmentsTransform);
 registerMessageMedia(attachmentsMedia);
 // What these give, the same call gets again: their old results may be left out of what is sent (not those of the tools
 // that change files, nor fetch_file's, which tells where it saved a file and would save another copy if called again)
-registerRepeatable(READ_FILE, LIST_FILES, SEARCH_FILES, PREVIEW_PAGE, RUN_JAVASCRIPT);
+registerRepeatable(READ_FILE, PREVIEW_PAGE, RUN_JAVASCRIPT);

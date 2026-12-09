@@ -304,7 +304,7 @@ async function changedOutside(path: string, body: string) {
 // ---- A long editing session ----
 // Eight turns in the sales-report folder, played as the app plays them: the model reads, writes and edits files, runs
 // the folder's script, searches, loads a deferred tool and deletes a file; before the third turn the user adds a skill.
-// run_javascript and search_files, which need a browser's sandbox, give fixed results. The scene long-session is the
+// run_javascript, which needs a browser's sandbox, gives a fixed result. The scene long-session is the
 // conversation after them; session.ts measures its requests
 
 /** The chart page the model writes in the first turn and reads again later (about 3,000 characters) */
@@ -423,7 +423,7 @@ export const SESSION_TURNS: SessionTurn[] = [
   {
     request: 'Add a README that says what each file is.',
     calls: [
-      ['list_files', {}],
+      ['bash', { command: 'ls -R' }],
       ['read_file', { path: 'scripts/summarize.js' }],
       ['write_file', { path: 'README.md', content: README }]
     ],
@@ -451,8 +451,7 @@ export const SESSION_TURNS: SessionTurn[] = [
 
 /** Results of the tools that need a browser's sandbox */
 const FIXED: Record<string, string> = {
-  run_javascript: '1630',
-  search_files: 'data/sales.csv:2: 2026-11-02,north,1200\ndata/sales.csv:4: 2026-11-16,north,430'
+  run_javascript: '1630'
 };
 const standIn = (t: Tool): Tool => (t.name in FIXED ? { ...t, plan: undefined, execute: async () => ({ content: FIXED[t.name] }) } : t);
 

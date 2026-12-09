@@ -24,7 +24,7 @@ What we take from them: run scenarios, keep the transcripts, score each run the 
 
 Not all at once like e2e: the scenarios that use the tools a change touches. Run them when the way a tool is called changes (a tool added, removed, merged or split; its parameters; its results, refusals included; the paths it takes) and for a new tool. A change of wording only needs the `view/` diff.
 
-- `npm run ax:list -- --tools edit_file,move_file`: the scenarios that use any of these tools.
+- `npm run ax:list -- --tools edit_file,bash`: the scenarios that use any of these tools.
 - `npm run ax:list -- --changed [<base>]`: the scenarios that use a tool whose definition in `view/` differs from `<base>`'s (default: the uncommitted change). A change to results does not show in `view/`: name its tools with `--tools`.
 
 In Claude Code, ask for an AX run: the project skill `.claude/skills/ax` runs the picked scenarios with tester subagents, grades them and writes the results file.
@@ -67,14 +67,13 @@ Ask for a short note on what each call rests on, never for the model's thinking 
 
 ## What ax:call does
 
-- Each call sets the scene up again and makes every call of the session so far, turn by turn, in a headless Chromium on the dev server: the argument check, prepare, plan, approval and execute are the app's, with its default settings, and files, run_javascript, preview_page and search_files run as in the app. The dev server and the browser start with the first call and are kept until 10 minutes pass without one (`tmp/ax/app.json`; a change to `call/server.ts` starts them again); a call then takes under a second.
+- Each call sets the scene up again and makes every call of the session so far, turn by turn, in a headless Chromium on the dev server: the argument check, prepare, plan, approval and execute are the app's, with its default settings, and files, bash, run_javascript and preview_page run as in the app. The dev server and the browser start with the first call and are kept until 10 minutes pass without one (`tmp/ax/app.json`; a change to `call/server.ts` starts them again); a call then takes under a second.
 - What the app would ask the user is answered yes, unless the scenario declines it (its approval cards and fetches, or the files run_javascript wrote), and shown in a line that starts with `[app]`.
 - When the tools sent from the next request on differ (a call made the working folder, or loaded a tool), an `[app]` line names them, with their definitions.
 - The web is not reached: fetch_file, fetch_url and web_search, and pages and code in the sandbox, get what `call/fixtures.ts` has (the scenarios' files and pages; stand-ins for three.js, Chart.js and p5.js on cdn.jsdelivr.net and unpkg.com, the last two also on cdnjs.cloudflare.com, by version, which draw nothing), and any other address fails as a missing or unreachable one does. fetch_url's answer comes from a separate reader model, which is not run: its result says so and gives the beginning of the page instead.
 - Image generation (the `images` scenes) runs OpenRouter's own code with its image API answered from `call/fixtures.ts`: two models, one that takes reference images and one that does not, and each image made is the same small PNG.
 - When an earlier call of the session gives another result this time (a script that prints the time), it is printed again, marked.
 - `--scene <scene> --request "<text>"` in place of `--scenario` starts a session with no scenario, to try a call.
-- `--variant classic` (on a session's first command) offers list_files, search_files, move_file, delete_file and append_file in place of the shell, `bash`, as a build with `VITE_FILE_TOOLS=classic` does; its tester reads the scene in `view/classic/`. A scenario's `tools` and `shortest` are its ways with those, its `shell` (where it differs) its ways with bash; ax:check grades a session against the ones it was offered, records a classic one's row as `<model> (classic)`, and lists the commands a bash line named that the shell has not.
 
 ## Grading
 
@@ -84,6 +83,7 @@ Ask for a short note on what each call rests on, never for the model's thinking 
 - **Calls:** against the scenario's shortest.
 - **Refusals:** each refused call, and whether the next call recovered (worked, not the same call again) or the model answered.
 - **Tokens:** what the requests carried in all, estimated as `view/` estimates them.
+- **Not in the shell:** the commands a bash line named that the shell has not.
 
 With `--record <model>` it adds a row to `results/<date>-<commit>.md` (scenario, model, pass, calls, refusals, tokens, and the same scenario and model in the last results file), and under it the calls with the tester's notes and its answer. A row that differs from the last run's: rerun it before blaming the change (one run is one sample), and say which change in `view/` is the likely cause (`git diff <last commit> -- scripts/ax/view`).
 

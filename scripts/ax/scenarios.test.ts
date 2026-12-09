@@ -25,7 +25,7 @@ describe('the scenarios', () => {
     expect(new Set(SCENARIOS.map((s) => s.id)).size).toBe(SCENARIOS.length);
     for (const s of SCENARIOS) {
       expect(SCENES.map((x) => x.name)).toContain(s.scene);
-      for (const t of [...s.tools, ...(s.shell?.tools ?? []), ...(s.decline ?? []), ...(s.noSave ?? [])]) expect(TOOLS, `${s.id}: ${t}`).toContain(t);
+      for (const t of [...s.tools, ...(s.decline ?? []), ...(s.noSave ?? [])]) expect(TOOLS, `${s.id}: ${t}`).toContain(t);
       if (s.heldOut) expect(SCENARIOS.map((x) => x.id), `${s.id} is held out from`).toContain(s.heldOut);
     }
   });

@@ -1,9 +1,7 @@
 // An AX tester's calls, run by the app with no browser window, key or network (scripts/ax/README.md).
 //
-//   npm run ax:call -- --session <name> --scenario <id> [--variant classic]
-//       starts a session of a scenario (scripts/ax/scenarios.ts): its scene, requests, and what the user turns down;
-//       with --variant classic, the app offers list_files, search_files, move_file, delete_file and append_file in place of the
-//       shell (the tester reads the scene in scripts/ax/view/classic/)
+//   npm run ax:call -- --session <name> --scenario <id>
+//       starts a session of a scenario (scripts/ax/scenarios.ts): its scene, requests, and what the user turns down
 //   npm run ax:call -- --session <name> --scene <scene> [--request "<text>"] [--decline <tools>] [--no-save <tools>]
 //       starts a session with no scenario: a scene, the user's request in place of [REQUEST], and the tools whose
 //       approval card or fetch the user declines, or of whose files (run_javascript) the user saves none (comma-separated)
@@ -50,9 +48,7 @@ function args() {
   const session = value('--session');
   if (!session || !/^[\w-]+$/.test(session)) fail('Give --session <name> (letters, digits, - and _).');
   const answer = value('--answer');
-  const variant = value('--variant');
-  if (variant !== undefined && variant !== 'classic') fail('--variant takes classic.');
-  const o = { session, scenario: value('--scenario'), variant: variant as 'classic' | undefined, scene: value('--scene'), request: value('--request'), decline: flag('--decline'), noSave: flag('--no-save') };
+  const o = { session, scenario: value('--scenario'), scene: value('--scene'), request: value('--request'), decline: flag('--decline'), noSave: flag('--no-save') };
   const stdin = (v: string) => (v === '-' ? readFileSync(0, 'utf8') : v);
   if (answer !== undefined) return { ...o, answer: stdin(answer).trim(), call: undefined };
   if (a.length > 1) fail('Give one call, as JSON in one argument: {"note": "…", "name": "<tool>", "arguments": {…}}.');
@@ -76,14 +72,14 @@ if (!had) {
   let s: Session;
   if (o.scenario) {
     const sc = SCENARIOS.find((x) => x.id === o.scenario) ?? fail(`No scenario ${o.scenario}: ${SCENARIOS.map((x) => x.id).join(', ')}.`);
-    s = { scene: sc.scene, scenario: sc.id, requests: sc.requests, decline: sc.decline ?? [], noSave: sc.noSave ?? [], turns: [{ steps: [] }], printed: [], ...(o.variant ? { variant: o.variant } : {}) };
+    s = { scene: sc.scene, scenario: sc.id, requests: sc.requests, decline: sc.decline ?? [], noSave: sc.noSave ?? [], turns: [{ steps: [] }], printed: [] };
   } else {
     if (!o.scene || !SCENES.includes(o.scene)) fail(`Start the session with --scenario <id>, or --scene (${SCENES.join(', ')}).`);
-    s = { scene: o.scene, requests: o.request !== undefined ? [o.request] : [], decline: list(o.decline), noSave: list(o.noSave), turns: [{ steps: [] }], printed: [], ...(o.variant ? { variant: o.variant } : {}) };
+    s = { scene: o.scene, requests: o.request !== undefined ? [o.request] : [], decline: list(o.decline), noSave: list(o.noSave), turns: [{ steps: [] }], printed: [] };
   }
   saveSession(o.session, s);
-  console.log(`Session ${o.session} is ready in the scene ${s.scene}${s.scenario ? ` (scenario ${s.scenario})` : ''}${s.variant ? `, with ${s.variant}` : ''}.`);
-} else if (o.scenario || o.scene || o.request !== undefined || o.variant) {
+  console.log(`Session ${o.session} is ready in the scene ${s.scene}${s.scenario ? ` (scenario ${s.scenario})` : ''}.`);
+} else if (o.scenario || o.scene || o.request !== undefined) {
   fail(`The session ${o.session} has started already (${had.scenario ?? had.scene}): leave --scenario, --scene and --request out, or start another session.`);
 } else {
   const turn = had.turns.at(-1)!;

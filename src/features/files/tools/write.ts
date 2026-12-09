@@ -4,9 +4,8 @@ import { skillMdFor } from '../../../lib/skills/skill';
 import type { Tool } from '../../../lib/tools/types';
 import type { SandboxReach } from '../../../lib/sandbox/client';
 import { t } from '../messages';
-import { ALLOWED_SITES, details, isAbsolute, isSkillMd, obj, REFETCH_NOTE, requirePath, str, type ToolContext } from './context';
+import { ALLOWED_SITES, details, isAbsolute, isSkillMd, notText, obj, REFETCH_NOTE, requirePath, str, type ToolContext } from './context';
 import { FILE_TOOLS_DEFAULT, WRITE_FILE } from './names';
-import { notText } from './variant';
 
 /** With the page API on (Settings → Running code, for developers), where the model writing a page learns of it */
 const PAGE_API_NOTE = " A page the user opens can use the model and its site's files through window.nbl: load the skill page-api first.";

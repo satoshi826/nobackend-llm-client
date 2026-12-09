@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../lib/db/schema';
 import { readSkillSources } from '../../lib/skills/package';
 import { zip } from '../../lib/zip';
@@ -9,11 +9,7 @@ import { contributedDynamicTools } from '../../state/tool-registry';
 import { checkArguments } from '../../lib/tools/check';
 import type { Conversation, MessageRecord } from '../../lib/db/schema';
 import type { ModelInfo } from '../../lib/providers/types';
-import { setFileToolsVariant as useFileTools } from '../files';
 
-// These are the classic file tools' (list_files, search_files, move_file, delete_file), and what their results say
-beforeAll(() => useFileTools('classic'));
-afterAll(() => useFileTools('bash'));
 
 const md = (body: string, extra = '') => `---\nname: forms\ndescription: Fills forms.\n${extra}---\n${body}\n`;
 const blob = (s: string | Uint8Array) => new Blob([s as BlobPart]);
@@ -107,23 +103,18 @@ describe("a skill's folder, as file tools reach it", () => {
     await run('write_file', { path: '/skills/forms/scripts/fill.js', content: 'fill()' });
     expect(await skillFileList(forms().id)).toEqual([{ path: 'scripts/fill.js', mime: 'text/javascript', bytes: 6 }]);
     expect((await run('read_file', { path: '/skills/forms/SKILL.md' })).content).toContain('     2\tname: forms');
-    expect((await run('list_files', { pattern: '/skills/forms/**' })).content).toMatch(/^\/skills\/forms\/scripts\/fill\.js \(text\/javascript, 6 bytes\)\n\/skills\/forms\/SKILL\.md \(text\/markdown, \d+ bytes\)$/);
   });
 
-  it('changes its SKILL.md in place, keeping its files and the keys written in it, and changes, moves and deletes its files', async () => {
+  it('changes its SKILL.md in place, keeping its files and the keys written in it, and changes its files', async () => {
     const s = await saveImported(await pkgOf({ 'SKILL.md': md('Old steps.', 'license: MIT\n'), 'a.md': 'A', 'b.md': 'B' }));
     await run('edit_file', { path: '/skills/forms/SKILL.md', old_string: 'Old steps.', new_string: 'New steps.' });
     expect(forms()).toMatchObject({ id: s.id, body: 'New steps.', frontmatter: 'license: MIT' });
     expect(forms().createdBy).toBeUndefined();
     await run('edit_file', { path: '/skills/forms/a.md', old_string: 'A', new_string: 'A!' });
     expect(await readSkillFile(s.id, 'a.md')).toBe('A!');
-    await run('move_file', { path: '/skills/forms/b.md', to: '/skills/forms/ref/b.md' });
-    await run('delete_file', { path: '/skills/forms/a.md' });
-    expect((await skillFileList(s.id)).map((f) => f.path)).toEqual(['ref/b.md']);
-    expect(await readSkillFile(s.id, 'ref/b.md')).toBe('B');
     // Past a skill's limits nothing is saved
-    await expect(run('write_file', { path: '/skills/forms/ref', content: 'x' })).rejects.toMatchObject({ english: '"ref" is a file, so it can\'t be used as a folder.' });
-    expect((await skillFileList(s.id)).map((f) => f.path)).toEqual(['ref/b.md']);
+    await expect(run('write_file', { path: '/skills/forms/a.md/x.md', content: 'x' })).rejects.toMatchObject({ english: '"a.md" is a file, so it can\'t be used as a folder.' });
+    expect((await skillFileList(s.id)).map((f) => f.path)).toEqual(['a.md', 'b.md']);
   });
 });
 

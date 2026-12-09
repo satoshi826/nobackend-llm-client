@@ -114,7 +114,7 @@ export function serializeSkillMd(s: SkillDraft): string {
 // ---- Skills in a conversation ----
 
 /** The file tools whose success at a skill's SKILL.md means the model has its instructions */
-const SKILL_MD_TOOLS = new Set(['read_file', 'write_file', 'edit_file', 'append_file']);
+const SKILL_MD_TOOLS = new Set(['read_file', 'write_file', 'edit_file']);
 
 /**
  * Skills loaded in this conversation: picked in the input box (MessageRecord.skills), loaded by the model with

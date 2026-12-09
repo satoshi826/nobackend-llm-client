@@ -4,7 +4,7 @@
 // Chat refuses (400) a request that would be stored (store not false), reasoning sent back with encrypted content the
 // mock did not give it, a call without its output, and a turn continued after its calls without the reasoning that led
 // to them. A model that reasons gives a summary of it only when asked (reasoning.summary), and "未認証" refuses that as
-// for an organization not verified. "道具" makes two calls in one response (bash ls and pwd, or list_files twice);
+// for an organization not verified. "道具" makes two calls in one response (bash ls and pwd);
 // "天気" / "検索" with web_search on searches first. Every answer tells the effort and summary asked for and how many
 // reasoning items came back
 import { fail, failureAsked } from './failures.mjs';
@@ -94,13 +94,12 @@ async function responses(res, req, b) {
     ev({ type: 'response.completed', response: { id, status: 'completed', service_tier: b.service_tier === 'flex' ? 'flex' : 'default', usage: { input_tokens: 20, input_tokens_details: { cached_tokens: 0 }, output_tokens, output_tokens_details: { reasoning_tokens: reasons ? 8 : 0 } } } });
     res.end();
   };
-  // Two calls in one response: bash's ls and pwd, or list_files twice (they run without asking)
-  const lister = ['bash', 'list_files'].find((n) => (b.tools ?? []).some((t) => t.type === 'function' && t.name === n));
-  if (text.includes('道具') && lister && !toolTurn) {
+  // Two calls in one response: bash's ls and pwd (they run without asking)
+  const lists = (b.tools ?? []).some((t) => t.type === 'function' && t.name === 'bash');
+  if (text.includes('道具') && lists && !toolTurn) {
     await message('ファイルを見ます。');
-    const args = lister === 'bash' ? [{ command: 'ls -R' }, { command: 'pwd' }] : [{ pattern: '**' }, { pattern: '*' }];
-    for (const [i, a] of args.entries()) {
-      const call = { type: 'function_call', id: `fc_mock${i}`, call_id: `call_mock${Date.now()}_${i}`, name: lister, arguments: '' };
+    for (const [i, a] of [{ command: 'ls -R' }, { command: 'pwd' }].entries()) {
+      const call = { type: 'function_call', id: `fc_mock${i}`, call_id: `call_mock${Date.now()}_${i}`, name: 'bash', arguments: '' };
       ev({ type: 'response.output_item.added', output_index: at, item: call });
       ev({ type: 'response.function_call_arguments.delta', item_id: call.id, output_index: at, delta: JSON.stringify(a) });
       ev({ type: 'response.output_item.done', output_index: at, item: { ...call, arguments: JSON.stringify(a), status: 'completed' } });

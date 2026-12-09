@@ -71,7 +71,7 @@ describe('the table of what a model may do to a file', () => {
     for (const to of RELATIONS) expect(moveOp(to, true, 'a')).toBe('rename');
     expect(moveOp('work', false, 'a')).toBe('moveIn');
     expect(moveOp('agentsMd', false, 'a')).toBe('moveIn');
-    for (const to of ['skill', 'skillMd'] as const) expect(outcome(() => moveOp(to, false, '/attachments/a.png'))).toMatch(/^move_file moves a file within .*To put "\/attachments\/a\.png" elsewhere, copy it with copy: true/);
+    for (const to of ['skill', 'skillMd'] as const) expect(outcome(() => moveOp(to, false, '/attachments/a.png'))).toMatch(/^`mv` moves a file within .*To put "\/attachments\/a\.png" elsewhere, `cp` it/);
   });
 
   it('marks in listings only the files that differ from their place', () => {

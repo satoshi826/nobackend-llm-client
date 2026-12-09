@@ -102,7 +102,7 @@ beforeEach(async () => {
 });
 
 describe('bash', () => {
-  it('takes the place of list_files, search_files, move_file, delete_file and append_file', async () => {
+  it('is offered with read_file, write_file and edit_file, which it does not replace', async () => {
     const c = await working('c', { 'a.md': 'A' });
     const { names } = await bash(c, 'ls');
     expect(names.filter((n) => /files?$|^bash$/.test(n))).toEqual(['bash', 'read_file', 'write_file', 'edit_file', 'fetch_file']);

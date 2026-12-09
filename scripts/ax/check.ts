@@ -29,9 +29,6 @@ const session: Session = loadSession(name) ?? fail(`No session ${name}.`);
 const id = value('--scenario') ?? session.scenario ?? fail('Give --scenario <id>: the session was not started from one.');
 const scenario = SCENARIOS.find((s) => s.id === id) ?? fail(`No scenario ${id}.`);
 const model = value('--record');
-/** With the shell, the scenario's ways with it; with the classic tools, its own, and the rows say so by their model */
-const shortest = !session.variant && scenario.shell ? scenario.shell.shortest : scenario.shortest;
-const label = (m: string) => (session.variant ? `${m} (${session.variant})` : m);
 
 const { printed, state } = await runInApp(session);
 const run = runOf(state);
@@ -58,7 +55,7 @@ const missing = run.calls
 const report = [
   `${scenario.id} ${scenario.title} (session ${name}): ${pass ? 'PASS' : 'FAIL'}`,
   ...criteria.map(([c, met]) => `  ${met ? 'ok  ' : 'FAIL'} ${c}`),
-  `Calls: ${run.calls.length} (shortest ${shortest})`,
+  `Calls: ${run.calls.length} (shortest ${scenario.shortest})`,
   `Refusals: ${refusals.length ? `${refusals.length}, ${refusals.filter((r) => r.recovered).length} recovered` : 'none'}`,
   ...refusals.map((r) => `  ${r.line}`),
   `Tokens sent (estimated): ${state.tokens.sent} in ${state.tokens.requests} requests`,
@@ -68,7 +65,7 @@ const report = [
 ];
 console.log(report.join('\n'));
 
-if (model) record(label(model));
+if (model) record(model);
 
 /** Adds the run to today's results file for this commit, made with the last file's name when new */
 function record(model: string) {
@@ -90,7 +87,7 @@ function record(model: string) {
       ].join('\n\n');
   const lastRows = last ? rows(readFileSync(join(RESULTS, last), 'utf8')).filter((r) => r[0] === scenario.id && r[1] === model) : [];
   const lastRun = lastRows.length ? `${lastRows.filter((r) => r[3] === 'pass').length}/${lastRows.length} pass, calls ${lastRows.map((r) => r[4].split(' ')[0]).join(', ')}` : '–';
-  const row = `| ${scenario.id} | ${model} | ${name} | ${pass ? 'pass' : 'fail'} | ${run.calls.length} / ${shortest} | ${refusals.length} (${refusals.filter((r) => r.recovered).length}) | ${state.tokens.sent} | ${lastRun} |`;
+  const row = `| ${scenario.id} | ${model} | ${name} | ${pass ? 'pass' : 'fail'} | ${run.calls.length} / ${scenario.shortest} | ${refusals.length} (${refusals.filter((r) => r.recovered).length}) | ${state.tokens.sent} | ${lastRun} |`;
   const lines = doc.split('\n');
   lines.splice(lines.findLastIndex((l) => l.startsWith('|')) + 1, 0, row);
   const cell = (s: string) => s.replace(/\s+/g, ' ').trim();

@@ -14,11 +14,13 @@ import { formatBytes, formatNumber, TranslatedError } from '../../lib/i18n';
 import { outsideNames, type FolderEntry, type OutsideFiles, type SitesAsked, type SkillFolders } from './tools';
 import { ALLOWED_SITES, blockedText, REFETCH_NOTE } from './tools/context';
 import { t } from './messages';
-import { noScript } from './tools/variant';
 import { scaled } from '../../lib/tools/caps';
 import { RUN_JAVASCRIPT } from './tools/names';
 
 export { RUN_JAVASCRIPT };
+
+/** A script path that names no file: the next step names the shell's commands */
+const noScript = (path: string) => new TranslatedError(() => t('shell.scriptNoFile', { path }));
 
 /** Where a run starts in a conversation with no working folder yet: an empty folder, which is not kept */
 const NO_FOLDER_CWD = '/tmp';

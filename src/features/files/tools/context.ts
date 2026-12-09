@@ -3,7 +3,7 @@
 import type { FileEntry } from '../../../lib/db/catalog';
 import { MAX_FILE_CHARS } from '../../../lib/db/files';
 import { baseName, isTextMime, pathKey } from '../../../lib/paths';
-import { attachmentPath, resolveModelMove, resolveModelPath, skillPath, userPath, type ModelPath, type PathContext, type Verdict } from '../../../lib/model-path';
+import { attachmentPath, resolveModelPath, skillPath, userPath, type ModelPath, type PathContext, type Verdict } from '../../../lib/model-path';
 import { allows, type FileOp, type Relation } from '../../../lib/file-access';
 import { SKILL_MD, type SkillFile } from '../../../lib/skills/files';
 import { parseSkillMd, skillMdFor } from '../../../lib/skills/skill';
@@ -11,7 +11,6 @@ import { TranslatedError } from '../../../lib/i18n';
 import type { SiteAnswer } from '../../../lib/sandbox/client';
 import { t } from '../messages';
 import type { FileToolDeps, FileToolDetails, OutsideFiles, PlannedChange } from './types';
-import { inShell, noFile, noSkillFile, notText } from './variant';
 
 export const details = (f: FileEntry): FileToolDetails => ({ fileId: f.id, name: f.path });
 export const str = (r: Record<string, unknown>, k: string) => (typeof r[k] === 'string' ? (r[k] as string) : '');
@@ -26,6 +25,11 @@ export function requirePath(r: Record<string, unknown>): string {
   if (!path) throw new TranslatedError(() => t('tool.missingPath'));
   return path;
 }
+
+// Refusals that name the next step, in the shell's commands
+export const noFile = (path: string) => new TranslatedError(() => t('shell.noFile', { path }));
+export const notText = (name: string, mime: string) => new TranslatedError(() => t('shell.notText', { name, mime }));
+export const noSkillFile = (skill: string, inner: string) => new TranslatedError(() => t('shell.noSkillFile', { path: skillPath(skill, inner), dir: skillPath(skill, '').slice(0, -1) }));
 
 /** Words in a list: "a", "a or b", "a, b or c" */
 export const inWords = (xs: string[], last: 'and' | 'or') => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} ${last} ${xs.at(-1)}` : (xs[0] ?? ''));
@@ -79,9 +83,8 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean, scale = 1)
     ...(skillLoaded ? (['skill', 'skillMd', 'builtin'] as const) : []),
     ...outside.map((a): Relation => (a.own ? 'own' : 'attached'))
   ];
-  const ctx = (): PathContext => ({ workDir: deps.workDir(), skills: deps.skills.list(), ...outsideNames(deps.attachments()), shell: inShell() });
+  const ctx = (): PathContext => ({ workDir: deps.workDir(), skills: deps.skills.list(), ...outsideNames(deps.attachments()) });
   const where = <O extends FileOp>(raw: string, op: O, o?: { canAsk?: boolean }) => resolveModelPath(raw, ctx(), op, o);
-  const whereMove = (from: string, to: string, copy: boolean) => resolveModelMove(from, to, ctx(), copy);
   /**
    * Whether a call asks the user every time, by what the table says of the paths it takes as they resolve now (one that
    * no longer resolves asks: its plan then fails, and nothing is asked)
@@ -172,10 +175,10 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean, scale = 1)
   const skillMdIn = (found: Found) => (found.store === 'skill' && isSkillMd(found.file.path) ? found.skill : undefined);
 
   /** Save a text file's new text; a skill's SKILL.md only when it still makes that skill */
-  async function saveText(found: Found, next: string, append?: boolean): Promise<{ bytes: number; card: FileToolDetails }> {
+  async function saveText(found: Found, next: string): Promise<{ bytes: number; card: FileToolDetails }> {
     if (next.length > MAX_FILE_CHARS) throw new TranslatedError(() => t('tool.fileTooBig'));
     if (found.store === 'work') {
-      const u = await deps.update(found.file.id, next, append);
+      const u = await deps.update(found.file.id, next);
       return { bytes: u.bytes, card: details(u) };
     }
     if (isSkillMd(found.file.path)) skillMdFor(found.skill, next);
@@ -188,7 +191,7 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean, scale = 1)
     const p = await deps.syntax(path, text);
     if (!p) return '';
     const at = `${path}${p.line ? `:${p.line}${p.col ? `:${p.col}` : ''}` : ''}`;
-    return `\nSyntax error${p.inline ? ' in an inline script' : ''} at ${at}: ${p.message}. The file is saved as written: fix it${inShell() ? '' : ', unless append_file adds the rest'}.`;
+    return `\nSyntax error${p.inline ? ' in an inline script' : ''} at ${at}: ${p.message}. The file is saved as written: fix it.`;
   }
 
   return {
@@ -201,7 +204,6 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean, scale = 1)
     /** Some file the tools have to work on lets a model do one of these (lib/file-access.ts) */
     offers: (...ops: FileOp[]) => present.some((r) => ops.some((op) => allows(r, op))),
     where,
-    whereMove,
     asks,
     workPath,
     pathOf,

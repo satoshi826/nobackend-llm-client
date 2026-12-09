@@ -5,7 +5,7 @@ import * as fdb from '../../../lib/db/files';
 import { allFolders, atPath, catalogFile, ensureCatalog, filesIn, folderAt, folderPath, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
 import { changedOutside } from '../../../lib/db/file-store';
 import { attachmentsOf, fileUses, modelPathOf } from './attachments';
-import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, textMimeFromName, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
+import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord, Origin } from '../../../lib/db/schema';
 import { conversations, currentId, draft, updateConversation, writingOf } from '../../../state/conversations';
@@ -14,7 +14,7 @@ import { computed } from '@preact/signals';
 import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings } from '../../../state/feature-settings';
 import { contributedDynamicTools, contributedTools, registerToolProvider } from '../../../state/tool-registry';
-import { filesNote, makeFileTools, MAX_MATCHES, NO_FOLDER_NOTE, outsideNames, RUN_JAVASCRIPT, type Match, type SkillFolders } from '../tools';
+import { filesNote, makeFileTools, NO_FOLDER_NOTE, outsideNames, RUN_JAVASCRIPT, type SkillFolders } from '../tools';
 import { makeRunJavaScriptTool } from '../script';
 import { askToSave } from './saving';
 import { askSites } from './sites';
@@ -31,14 +31,14 @@ import { checkFetch } from '../../../state/fetch-check';
 import type { Fetched } from '../../../lib/fetcher/protocol';
 import { SANDBOX_REFETCH } from '../../../lib/fetcher/config';
 import { settings } from '../../../state/settings';
-import { inspectPage, runJavaScript, runScript, type SandboxReach } from '../../../lib/sandbox/client';
+import { inspectPage, runScript, type SandboxReach } from '../../../lib/sandbox/client';
 import { librariesFor, libraryNames } from '../../../lib/sandbox/libraries';
 import { catalogLoads, fileList, refreshFiles, textOf } from './lists';
-import { deletedFiles, deleteFiles } from './manage';
+import { deletedFiles } from './manage';
 import { pageOf } from './pages';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
 import { showToast } from '../../../state/ui';
-import { noFile, noSkillFile, notText } from '../tools/variant';
+import { noFile, noSkillFile, notText } from '../tools/context';
 import { resultScale } from '../../../lib/tools/caps';
 
 /** Let chat models work on the files of their working folder (the file tools) */
@@ -203,7 +203,7 @@ async function marked<T extends { file: FileEntry }>(r: T, origin: Origin): Prom
 /**
  * The content a model last read of each text file another program changed (desktop: its Files folder), by that
  * content's time. While a file's current content is another program's, a model replaces it only after reading it:
- * else it would write over a change it never saw. edit_file and append_file read the text they change, so they pass
+ * else it would write over a change it never saw. edit_file reads the text it changes, so it passes
  */
 const readByModel = new Map<string, number>();
 
@@ -314,27 +314,6 @@ export async function conversationFile(conv: Conversation, history: readonly Mes
 }
 
 /**
- * Lines of these texts (by path) that match a pattern from the model. It runs in a sandbox worker, stopped after
- * RUN_TIMEOUT_MS: a pattern that backtracks without end must not freeze the app
- */
-async function searchTexts(pattern: string, ignoreCase: boolean, files: Record<string, string>): Promise<Match[]> {
-  const code = `const re = new RegExp(${JSON.stringify(pattern)}, ${JSON.stringify(ignoreCase ? 'i' : '')});
-const out = [];
-for (const [path, text] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
-  const lines = text.split('\\n');
-  for (let i = 0; i < lines.length; i++) {
-    if (!re.test(lines[i])) continue;
-    out.push({ path, line: i + 1, text: lines[i].slice(0, 2000) });
-    if (out.length > ${MAX_MATCHES}) return out;
-  }
-}
-return out;`;
-  const r = await runJavaScript(code, { files });
-  if (r.error || r.result === undefined) throw new TranslatedError(() => t('tool.searchFailed', { message: r.error ?? '' }));
-  return JSON.parse(r.result) as Match[];
-}
-
-/**
  * The skills' folders file tools and run_javascript reach, given by the skills feature (provideSkillFolders): until
  * it does, none. Given, not imported: importing the skills feature here would register it before this one
  */
@@ -404,40 +383,12 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         modelRead(f);
         return text;
       },
-      async bytes(f) {
-        return (await fdb.readBytes(f.id)) ?? new Blob([], { type: f.mime });
-      },
-      async update(id, text, append) {
+      async update(id, text) {
         const f = checked(await fdb.getFile(id), 'write');
         if (f.kind !== 'text') throw notText(f.path, f.mime);
-        return fdb.setText(id, text, 'model', append);
+        return fdb.setText(id, text, 'model');
       },
       list: async () => (dir() ? listInWorkDir(dir()) : []),
-      async texts(pick) {
-        const d = dir();
-        await ensureCatalog();
-        const picked = d ? filesIn(d).filter((f) => f.kind === 'text' && pick(userPath(f.path))) : [];
-        const texts = await fdb.readTexts(picked.map((f) => f.id));
-        return Object.fromEntries(picked.map((f) => [userPath(f.path), texts.get(f.id) ?? '']));
-      },
-      search: searchTexts,
-      move(id, to, makes) {
-        return inWorkDir(conv.id, makes ?? '', async (dir, space) => {
-          const full = fitPath(dir + to, userPath);
-          // Read inside the queue: an edit or a move waiting before this one is kept
-          const before = catalogFile(id);
-          const f = checked(before, before && dir && isInside(before.path, dir) ? 'rename' : 'moveIn');
-          if (!pathFree(full, space, id)) throw new TranslatedError(() => t('tool.moveTaken', { name: userPath(full) }));
-          // A text file takes the type its new name says; any other keeps its own
-          return fdb.putFile({ ...f, path: full, ...(f.kind === 'text' ? { mime: textMimeFromName(full) } : {}) });
-        });
-      },
-      async remove(id) {
-        checked(await fdb.getFile(id), 'delete');
-        // An answer's slot that showed it is emptied
-        await deleteFiles([id]);
-      },
-      usesOf: (f) => fileUses(conv.id, f),
       async inspect(f, o, signal) {
         // Only what lies in the working folder, even when the page's site reaches above it
         const page = await pageOf(f, dir());
@@ -514,7 +465,7 @@ export function javascriptTool({ conv, history, messageId, model }: ToolProvider
   });
 }
 
-/** Files of the working folder listed in its note at most (the rest are found with list_files) */
+/** Files of the working folder listed in its note at most (the rest are found with ls -R) */
 const NOTE_FILES = 100;
 
 /** The file tools for a reply (turn: the answer so far), when the settings let models use them */

@@ -1,11 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { SkillFile } from '../../lib/skills/files';
 import { makeSkillTool } from './tools';
-import { setFileToolsVariant as useFileTools } from '../files';
 
-// These are the classic file tools' (list_files, search_files, move_file, delete_file), and what their results say
-beforeAll(() => useFileTools('classic'));
-afterAll(() => useFileTools('bash'));
 
 const ctx = { signal: new AbortController().signal, toolCallId: 'call-1' } as any;
 const file = (path: string, mime = 'text/markdown', bytes = 3): SkillFile => ({ path, mime, bytes });
@@ -29,7 +25,7 @@ describe('load_skill', () => {
     );
     const many = (await tool.execute({ name: 'many' }, ctx)).content;
     expect(many).toContain('Files in /skills/many/ (53; ');
-    expect(many).toContain('- /skills/many/r/49.md (3 bytes)\n[3 more; list_files with the pattern "/skills/many/**" lists them all]');
+    expect(many).toContain('- /skills/many/r/49.md (3 bytes)\n[3 more; `ls -R /skills/many` (bash) lists them all]');
     expect(many).not.toContain('r/50.md');
     expect((await tool.execute({ name: 'plain' }, ctx)).content).toBe('<skill name="plain">\nPlain.\n</skill>');
   });

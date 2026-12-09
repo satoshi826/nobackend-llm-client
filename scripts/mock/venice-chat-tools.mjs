@@ -216,22 +216,22 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     const ans = `窓辺の猫の絵を描きました。\n\n${String(lastMsg.content ?? '')}`;
     return finishText(ans, { prompt_tokens: 200, completion_tokens: ans.length });
   }
-  // "絵をページに入れて" after "絵を描いて" in a chat without a working folder: bash's mv (or move_file) moves the image
+  // "絵をページに入れて" after "絵を描いて" in a chat without a working folder: bash's mv moves the image
   // in from the /attachments/ path generate_image gave (to /user/cat-page/…, which makes the folder), then write_file
   // makes the page that shows it
   const madeImage = [...msgs].reverse().map((m) => m.role === 'tool' && /Saved as "(\/attachments\/[^"]*\.(\w+))"/.exec(String(m.content ?? ''))).find(Boolean);
-  if ((offered('move_file') || offered('bash')) && lastMsg?.role === 'user' && userText.includes('絵をページに入れて') && madeImage) {
+  if (offered('bash') && lastMsg?.role === 'user' && userText.includes('絵をページに入れて') && madeImage) {
     await send({ content: '絵を作業フォルダに入れて、ページを作ります。' });
     const to = `/user/cat-page/assets/cat.${madeImage[2]}`;
-    return offered('bash') ? finishTools('bash', { command: `mkdir -p /user/cat-page/assets && mv "${madeImage[1]}" ${to}` }) : finishTools('move_file', { path: madeImage[1], to });
+    return finishTools('bash', { command: `mkdir -p /user/cat-page/assets && mv "${madeImage[1]}" ${to}` });
   }
-  if (lastMsg?.role === 'tool' && ['move_file', 'bash'].includes(lastCallName) && userText.includes('絵をページに入れて')) {
+  if (lastMsg?.role === 'tool' && lastCallName === 'bash' && userText.includes('絵をページに入れて')) {
     // Where it went, relative to the page
     const to = (/ to "([^"]+)"/.exec(String(lastMsg.content ?? ''))?.[1] ?? `assets/cat.${madeImage?.[2] ?? 'png'}`).replace(/^\/user\/[^/]+\//, '');
     return finishTools('write_file', { path: 'index.html', content: `<!doctype html>\n<html><body>\n<h1>Cat</h1>\n<img src="${to}" alt="A cat">\n</body></html>\n` });
   }
-  // File tools: "レポートにまとめて" creates a Markdown file, "追記して" appends to the first file the latest list of
-  // the working folder names, "結論を直して" edits it, "読んで" (with a file listed) reads it
+  // File tools: "レポートにまとめて" creates a Markdown file, "追記して" appends (bash's >>) to the first file the
+  // latest list of the working folder names, "結論を直して" edits it, "読んで" (with a file listed) reads it
   const listed = /^- ("(?:[^"\\]|\\.)*") \(/m.exec(told.split('Files in it').at(-1))?.[1];
   const listedFile = listed && JSON.parse(listed);
   // "このアプリについて教えて": loads about_app, calls it, and answers with its heading and the session's setup line
@@ -274,9 +274,9 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
       content: '# 調査レポート\n\n## 概要\nモックで作ったレポートです。\n\n## 比較\n\n| 項目 | A | B |\n|---|---|---|\n| 価格 | 安い | 高い |\n| 速度 | 速い | 普通 |\n\n## 結論\n結論は未定です。\n'
     });
   }
-  if (offered('append_file') && lastMsg?.role === 'user' && userText.includes('追記して') && listedFile) {
+  if (offered('bash') && lastMsg?.role === 'user' && userText.includes('追記して') && listedFile) {
     await send({ content: '続きを書き足します。' });
-    return finishTools('append_file', { path: listedFile, content: '\n## 補足\n追記した段落です。\n' });
+    return finishTools('bash', { command: `printf '\\n## 補足\\n追記した段落です。\\n' >> "${listedFile}"` });
   }
   if (offered('edit_file') && lastMsg?.role === 'user' && userText.includes('結論を直して') && listedFile) {
     await send({ content: '結論を書き直します。' });
@@ -314,7 +314,7 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     const ans = `ページを試しました。${/frames: \d+/.exec(String(lastMsg.content ?? ''))?.[0] ?? '描画されませんでした。'}`;
     return finishText(ans, { prompt_tokens: 300, completion_tokens: ans.length }, COST);
   }
-  if (lastMsg?.role === 'tool' && ['write_file', 'append_file', 'edit_file', 'read_file'].includes(lastCallName) && !userText.includes('スクリプトを実行して')) {
+  if (lastMsg?.role === 'tool' && (['write_file', 'edit_file', 'read_file'].includes(lastCallName) || (lastCallName === 'bash' && userText.includes('追記して'))) && !userText.includes('スクリプトを実行して')) {
     const ans = lastCallName === 'read_file' ? `読みました（${String(lastMsg.content ?? '').length} 文字）。` : `ファイルに保存しました。${String(lastMsg.content ?? '').slice(0, 60)}`;
     return finishText(ans, { prompt_tokens: 300, completion_tokens: ans.length }, COST);
   }
@@ -395,9 +395,9 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     }
     if (lastMsg?.role === 'tool' && lastCallName === 'fetch_file') {
       await send({ content: `保存の結果: ${String(lastMsg.content).slice(0, 300)}\n\n` });
-      return offered('bash') ? finishTools('bash', { command: 'ls -l' }) : finishTools('list_files', { pattern: '**' });
+      return finishTools('bash', { command: 'ls -l' });
     }
-    if (lastMsg?.role === 'tool' && ['list_files', 'bash'].includes(lastCallName)) return finishText(`一覧: ${String(lastMsg.content).slice(0, 300)}`);
+    if (lastMsg?.role === 'tool' && lastCallName === 'bash') return finishText(`一覧: ${String(lastMsg.content).slice(0, 300)}`);
   }
   // "ページを読んで": read a page straight away (fetch_url, no search first)
   if (offered('fetch_url') && lastMsg?.role === 'user' && userText.includes('ページを読んで')) {

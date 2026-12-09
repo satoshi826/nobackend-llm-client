@@ -1,7 +1,7 @@
 // Lists the AX scenarios to run for a change (scripts/ax/README.md): those that use any of the tools named.
 //
 //   npm run ax:list                                every scenario
-//   npm run ax:list -- --tools edit_file,move_file  those that use any of these tools
+//   npm run ax:list -- --tools edit_file,bash      those that use any of these tools
 //   npm run ax:list -- --changed [<base>]          those that use a tool whose definition in scripts/ax/view/ differs
 //                                                  from <base>'s (default HEAD: the uncommitted change)
 import { execFileSync } from 'node:child_process';
@@ -54,9 +54,9 @@ else if (at('--changed') >= 0) {
   console.log(`Tools whose definitions differ from ${base}: ${[...tools].join(', ') || 'none'}.`);
   if (changed.prompts.length) console.log(`The system prompt differs in: ${changed.prompts.join(', ')} (pick scenarios of those scenes by hand if the change bears on them).`);
 }
-const picked = SCENARIOS.filter((s) => !tools || [...s.tools, ...(s.shell?.tools ?? [])].some((t) => tools.has(t)));
+const picked = SCENARIOS.filter((s) => !tools || s.tools.some((t) => tools.has(t)));
 for (const s of picked)
   console.log(
-    `${s.id.padEnd(4)} ${s.scene.padEnd(15)} ${String(s.shortest).padStart(2)} calls  ${s.tools.join(', ')}${s.shell ? `; with bash ${s.shell.shortest}: ${s.shell.tools.join(', ')}` : ''}  ${s.title}${s.heldOut ? ` (held out from ${s.heldOut})` : ''}`
+    `${s.id.padEnd(4)} ${s.scene.padEnd(15)} ${String(s.shortest).padStart(2)} calls  ${s.tools.join(', ')}  ${s.title}${s.heldOut ? ` (held out from ${s.heldOut})` : ''}`
   );
 if (tools) console.log(`ids: ${picked.map((s) => s.id).join(',') || 'none'}`);

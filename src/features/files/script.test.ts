@@ -1,15 +1,11 @@
 import { runInThisContext } from 'node:vm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { SkillFile } from '../../lib/skills/files';
 import type { FileEntry } from '../../lib/db/catalog';
 import type { ScriptJob, ScriptResult } from '../../lib/sandbox/client';
 import { makeRunJavaScriptTool, MAX_MOUNT_FILES, type ScriptDeps, type ScriptOutputFile } from './script';
 import nodeSource from '../../../sandbox/node.js?raw';
-import { setFileToolsVariant as useFileTools } from './tools';
 
-// These are the classic file tools' (list_files, search_files, move_file, delete_file), and what their results say
-beforeAll(() => useFileTools('classic'));
-afterAll(() => useFileTools('bash'));
 
 const ctx = { signal: new AbortController().signal, toolCallId: 'call-1' } as any;
 const file = (path: string, mime = 'text/markdown', bytes = 3): SkillFile => ({ path, mime, bytes });
@@ -227,8 +223,8 @@ describe('run_javascript', () => {
     expect(() => tool.prepare({ path: '/skills/greeter/../other/x.js' })).toThrow();
     expect(() => tool.prepare({ path: '/skills/other/a.js' })).toThrow(expect.objectContaining({ english: expect.stringContaining('There is no skill "other"') }));
     for (const raw of [{}, { code: ' ' }, { code: 'x', path: HELLO }]) expect(() => tool.prepare(raw)).toThrow(expect.objectContaining({ english: 'Give either code (the JavaScript to run) or path (a .js file to run), not both.' }));
-    await expect(run(deps(null), { path: '/skills/greeter/scripts/none.js' })).rejects.toMatchObject({ english: 'There is no file "/skills/greeter/scripts/none.js": list_files lists the files there are.' });
-    await expect(tool.plan!(tool.prepare({ path: 'app.js' }))).rejects.toMatchObject({ english: 'There is no file "/user/todo/app.js": list_files lists the files there are.' });
+    await expect(run(deps(null), { path: '/skills/greeter/scripts/none.js' })).rejects.toMatchObject({ english: 'There is no file "/skills/greeter/scripts/none.js": `ls` (bash) lists the files there are.' });
+    await expect(tool.plan!(tool.prepare({ path: 'app.js' }))).rejects.toMatchObject({ english: 'There is no file "/user/todo/app.js": `ls` (bash) lists the files there are.' });
   });
 
   it('refuses a working folder too large to give to a run, before running it', async () => {

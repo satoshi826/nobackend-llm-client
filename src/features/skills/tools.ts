@@ -9,7 +9,6 @@ import { isTextMime } from '../../lib/paths';
 import type { Tool } from '../../lib/tools/types';
 import { t } from './messages';
 import { TranslatedError } from '../../lib/i18n';
-import { listStep } from '../files';
 
 export const LOAD_SKILL = 'load_skill';
 
@@ -48,7 +47,7 @@ export function makeSkillTool(list: Pick<Skill, 'id' | 'name' | 'body'>[], files
       const own = await files(s.id);
       // After the instructions, so the model knows what the skill has, at the paths file tools take
       const lines = own.slice(0, LISTED_FILES).map((f) => `- ${skillPath(s.name, f.path)} (${isTextMime(f.mime) ? '' : `binary: ${f.mime}, `}${f.bytes} bytes)`);
-      const more = own.length > LISTED_FILES ? `\n[${own.length - LISTED_FILES} more; ${listStep(skillPath(s.name, ''))} lists them all]` : '';
+      const more = own.length > LISTED_FILES ? `\n[${own.length - LISTED_FILES} more; \`ls -R ${skillPath(s.name, '').slice(0, -1)}\` (bash) lists them all]` : '';
       const listed = own.length ? `\n\nFiles in ${skillPath(s.name, '')} (${own.length}; read with read_file, change with edit_file, run a .js with run_javascript):\n${lines.join('\n')}${more}` : '';
       return { content: skillBlock(s) + listed, details: { name: s.name, chars: s.body.length } };
     }

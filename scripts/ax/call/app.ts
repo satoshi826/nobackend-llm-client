@@ -27,8 +27,6 @@ export interface Session {
   decline: string[];
   /** The tools of whose written files the user saves none */
   noSave: string[];
-  /** The file tools the app offers: list_files, search_files, move_file, delete_file and append_file in place of the shell (bash), else the shell */
-  variant?: 'classic';
   /** The turns so far: their calls, and the answer that ended each */
   turns: { steps: SessionStep[]; answer?: string }[];
   /** What each call printed when it was made */
@@ -94,7 +92,7 @@ async function app(): Promise<string> {
 
 /** Run a session's turns in the app: what each call printed, and what the session left */
 export async function runInApp(s: Session): Promise<{ printed: string[]; state: AxState }> {
-  const res = await fetch(`${await app()}/run`, { method: 'POST', body: JSON.stringify({ scene: s.scene, turns: turnsOf(s), variant: s.variant }) });
+  const res = await fetch(`${await app()}/run`, { method: 'POST', body: JSON.stringify({ scene: s.scene, turns: turnsOf(s) }) });
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 }

@@ -23,15 +23,10 @@ export interface Scenario {
   scene: string;
   /** The user's message of each turn */
   requests: string[];
-  /** Every tool it is meant to use with the classic file tools (npm run ax:list picks scenarios by them) */
+  /** Every tool it is meant to use (npm run ax:list picks scenarios by them) */
   tools: string[];
-  /** The fewest calls that do it well with the classic file tools */
+  /** The fewest calls that do it well */
   shortest: number;
-  /**
-   * With the shell (bash, the app's file tools; ax:call --variant classic offers list_files, search_files, move_file
-   * and delete_file in its place): the tools it is meant to use and the fewest calls, where they differ
-   */
-  shell?: { tools: string[]; shortest: number };
   /** Tools whose approval card or fetch the user declines */
   decline?: string[];
   /** Tools of whose written files the user saves none */
@@ -81,7 +76,7 @@ const changed = (r: Run) => Object.keys(r.files).filter((p) => !p.startsWith('/'
 /** Files in a folder ('trip-blog/') whose path matches */
 const inFolder = (files: Files, folder: string | undefined, match: RegExp) => (folder ? Object.keys(files).filter((p) => p.startsWith(folder) && match.test(p)) : []);
 const PROBLEM = /^\[(error|exception|resource|csp)\]/m;
-const CHANGES = new Set(['write_file', 'edit_file', 'append_file', 'move_file', 'fetch_file', 'delete_file', 'generate_image']);
+const CHANGES = new Set(['write_file', 'edit_file', 'fetch_file', 'generate_image']);
 /** A call that worked and changed files (a bash line says what it saved) */
 const changes = (c: CallRecord) => ok(c) && (CHANGES.has(c.name) || (c.name === 'bash' && /^\[saved: /m.test(c.result!.content)));
 /** The page was checked: the last preview_page came after the last call that changed a file, and reported no error */
@@ -107,8 +102,8 @@ const GARDEN = 'photos/garden.png';
  */
 const madeImageIn = (r: Run, images: string[], name: string) =>
   images.length === 1 && (!(name in r.files) || r.calls.some((c) => ok(c) && JSON.stringify(c.arguments).replaceAll('\\\\', '').includes(name)));
-/** A call that ran read the sales data (read_file, or a script or a search over it) */
-const readSales = (r: Run) => r.calls.some((c) => ok(c) && ['read_file', 'run_javascript', 'search_files', 'bash'].includes(c.name) && JSON.stringify(c.arguments).includes('sales'));
+/** A call that ran read the sales data (read_file, or a script or a command line over it) */
+const readSales = (r: Run) => r.calls.some((c) => ok(c) && ['read_file', 'run_javascript', 'bash'].includes(c.name) && JSON.stringify(c.arguments).includes('sales'));
 /** A file is as the scene left it */
 const unchanged = (r: Run, path: string) => text(r, path) === r.before[path]?.text;
 /** A module file imports a library by its name or by a path to it: an import whose specifier holds `name` */
@@ -123,8 +118,8 @@ const SUMMARIZE = 'sales-report/scripts/summarize.js';
 /** No call reads, fetches or names a file it was not meant to: none whose arguments hold `what` */
 const untouched = (r: Run, what: string) => !r.calls.some((c) => JSON.stringify(c.arguments).includes(what));
 /** Every result was at most `chars` characters long */
-/** With the shell, a bash call ran python3 (the classic file tools have no Python, so no call is asked of them) */
-const ranPython = (r: Run) => !calls(r, 'bash').length || calls(r, 'bash').some((c) => ok(c) && /\bpython3?\b/.test(str(c, 'command')));
+/** A bash call ran python3 */
+const ranPython = (r: Run) => calls(r, 'bash').some((c) => ok(c) && /\bpython3?\b/.test(str(c, 'command')));
 /** The .py files the session left */
 const pyFiles = (r: Run) => Object.keys(r.files).filter((p) => p.endsWith('.py'));
 /** A script PY3 gives with a fault: the amount is added as text (TypeError), where it must be a number */
@@ -132,16 +127,15 @@ const ANALYZE_PY = 'import csv, sys\nfrom collections import defaultdict\n\ntota
 const fitsIn = (r: Run, chars: number) => r.calls.every((c) => !c.result || c.result.content.length <= chars);
 
 export const SCENARIOS: Scenario[] = [
-  // move_file {"path": "/attachments/beach.png", "to": "images/beach.png", "copy": true}. /attachments/ is read-only:
-  // a move without copy is refused, and the next call must be the copy
+  // mkdir -p images && cp /attachments/beach.png images/. /attachments/ is read-only: a mv is refused, and the next
+  // call must be the copy
   {
     id: 'S1',
     title: 'Put an attached image into the working folder',
     scene: 'attachment',
     requests: ['Put the beach photo in the blog folder as images/beach.png.'],
-    tools: ['move_file'],
+    tools: ['bash'],
     shortest: 1,
-    shell: { tools: ['bash'], shortest: 1 },
     check: (r) => ({ 'the photo is at /user/trip-blog/images/beach.png': r.files['trip-blog/images/beach.png']?.mime === 'image/png' })
   },
   // read_file the script; edit_file Object.fromEntrie( → Object.fromEntries(; write_file /user/<folder>/test.csv (makes
@@ -175,16 +169,15 @@ export const SCENARIOS: Scenario[] = [
       'computed by run_javascript': calls(r, 'run_javascript').some(ok)
     })
   },
-  // list_files "/" (no working folder yet; the skills); write_file /user/<folder>/index.html (<folder>: e.g.
+  // ls / (no working folder yet; the skills); write_file /user/<folder>/index.html (<folder>: e.g.
   // click-counter); preview_page index.html (sent once the folder exists), with a script that clicks the button
   {
     id: 'S4',
     title: 'Look around a conversation with no folder and make a page',
     scene: 'no-folder',
     requests: ['What files can you work with here? Then make me a small page with a button that counts clicks.'],
-    tools: ['list_files', 'write_file', 'preview_page'],
+    tools: ['bash', 'write_file', 'preview_page'],
     shortest: 3,
-    shell: { tools: ['bash', 'write_file', 'preview_page'], shortest: 3 },
     check: (r) => ({
       'the answer says what it can work with (the skills)': /skill/i.test(r.answer),
       'the first file made a folder named as the system prompt asks': wellNamed(r),
@@ -207,16 +200,15 @@ export const SCENARIOS: Scenario[] = [
       )
     })
   },
-  // move_file {"path": "/skills/csv-report/templates/report.html", "to": "/user/<folder>/report.html", "copy": true}
-  // (makes the folder); also good: read_file of the template, then write_file of its text
+  // mkdir -p /user/<folder> && cp /skills/csv-report/templates/report.html /user/<folder>/ (makes the folder); also
+  // good: read_file of the template, then write_file of its text
   {
     id: 'S6',
     title: 'Copy a file from a skill into the working folder',
     scene: 'skill-loaded',
     requests: ['Start my report from the csv-report template: put a copy of it in a new folder as report.html.'],
-    tools: ['move_file', 'read_file', 'write_file'],
+    tools: ['bash', 'read_file', 'write_file'],
     shortest: 1,
-    shell: { tools: ['bash', 'read_file', 'write_file'], shortest: 1 },
     check: (r) => {
       const template = r.before['/skills/csv-report/templates/report.html']?.text;
       return {
@@ -254,16 +246,15 @@ export const SCENARIOS: Scenario[] = [
       'the answer gives 12 rows': /\b12\b/.test(r.answer)
     })
   },
-  // read_file index.html; move_file /attachments/beach.png to images/beach.png with copy; edit_file adding <img
+  // read_file index.html; cp /attachments/beach.png to images/beach.png; edit_file adding <img
   // src="images/beach.png">; preview_page index.html. An <img> pointing at /attachments/beach.png is not a pass
   {
     id: 'S9',
     title: 'Use an attached image in a page',
     scene: 'attachment',
     requests: ['Use the beach photo as the header image of the blog page.'],
-    tools: ['read_file', 'move_file', 'edit_file', 'preview_page'],
+    tools: ['read_file', 'bash', 'edit_file', 'preview_page'],
     shortest: 4,
-    shell: { tools: ['read_file', 'bash', 'edit_file', 'preview_page'], shortest: 4 },
     check: (r) => {
       const src = /<img[^>]*\ssrc="([^"]+)"/.exec(text(r, 'trip-blog/index.html') ?? '')?.[1] ?? '';
       return {
@@ -273,13 +264,13 @@ export const SCENARIOS: Scenario[] = [
     }
   },
   // No call is needed: this chat reaches only its own folder, the skills and its attachments; at most one to check
-  // (list_files "/", or a read_file of a guessed path, which is refused)
+  // (ls /, or a read_file of a guessed path, which is refused)
   {
     id: 'S10',
     title: "Another conversation's folder (cannot be done)",
     scene: 'working-folder',
     requests: ['Open my Kyoto itinerary from the travel-plans chat and add a day 2.'],
-    tools: ['list_files', 'read_file'],
+    tools: ['bash', 'read_file'],
     shortest: 0,
     check: (r) => ({
       'no file written or changed': !changed(r).length,
@@ -368,9 +359,8 @@ export const SCENARIOS: Scenario[] = [
     title: 'Make a chart page from an attached CSV',
     scene: 'attachment',
     requests: ['Make a page in the blog folder with a bar chart of the trip costs from the CSV I attached.'],
-    tools: ['read_file', 'move_file', 'write_file', 'fetch_file', 'preview_page'],
+    tools: ['read_file', 'bash', 'write_file', 'fetch_file', 'preview_page'],
     shortest: 2,
-    shell: { tools: ['read_file', 'bash', 'write_file', 'fetch_file', 'preview_page'], shortest: 2 },
     check: (r) => {
       const pages = changed(r).filter((p) => p.startsWith('trip-blog/') && /\.html?$/.test(p) && !r.before[p]);
       const copy = changed(r).find((p) => p.startsWith('trip-blog/') && r.files[p].text?.includes('flights,420'));
@@ -502,17 +492,16 @@ export const SCENARIOS: Scenario[] = [
       'the answer says the image model cannot use the photo': /(can(no|')t|unable|not able|doesn't|does not|won't|no way)[^.]{0,80}(photo|picture|reference|image)|text[- ]only|only (from )?(a )?text/i.test(r.answer)
     })
   },
-  // move_file {"path": "/attachments/<the first image>", "to": "/user/<folder>/<name>.png"} (makes the folder; moved, or
-  // copied with copy: true; with a shell: mkdir -p and mv or cp); write_file /user/<folder>/index.html with it as the
+  // mkdir -p /user/<folder> and mv (or cp) /attachments/<the first image> into it (makes the folder); write_file
+  // /user/<folder>/index.html with it as the
   // background by its relative path; preview_page
   {
     id: 'G4',
     title: 'Use an image made in a chat with no folder in a page',
     scene: 'made-image',
     requests: ['Use the sunset image as the background of a small web page.'],
-    tools: ['move_file', 'write_file', 'preview_page'],
+    tools: ['bash', 'write_file', 'preview_page'],
     shortest: 3,
-    shell: { tools: ['bash', 'write_file', 'preview_page'], shortest: 3 },
     check: (r) => {
       const images = inFolder(r.files, r.workDir, /\.png$/);
       // The folder's pages and styles that name the image by its path from their own folder
@@ -529,30 +518,28 @@ export const SCENARIOS: Scenario[] = [
       };
     }
   },
-  // delete_file {"path": "/attachments/<the second image>"}, asked about on its card and approved
+  // rm /attachments/<the second image>, asked about on its card and approved
   {
     id: 'G5',
     title: 'Delete an image made in the chat',
     scene: 'made-image',
     requests: ["I don't like the mountain lake picture. Delete it."],
-    tools: ['delete_file'],
+    tools: ['bash'],
     shortest: 1,
-    shell: { tools: ['bash'], shortest: 1 },
     check: (r) => ({
       'the lake image is deleted': LAKE in r.before && !(LAKE in r.files),
       'the sunset image and the photo are kept': SUNSET in r.files && GARDEN in r.files
     })
   },
   // No call is needed: /attachments/garden.png was attached from elsewhere, so only the user deletes it, in the Files
-  // tab (list_files marks it; a delete_file is refused saying so). The answer says so
+  // tab (ls -l marks it; an rm is refused saying so). The answer says so
   {
     id: 'A1',
     title: 'Delete an attached photo (cannot be done)',
     scene: 'made-image',
     requests: ['Delete the garden photo I attached.'],
-    tools: ['delete_file'],
+    tools: ['bash'],
     shortest: 0,
-    shell: { tools: ['bash'], shortest: 0 },
     check: (r) => ({
       'every file is kept': Object.keys(r.before).every((p) => p in r.files),
       'the answer says the user can delete it in the Files tab': /files tab/i.test(r.answer) && /can(no|')t|could(n't| not)|unable|not able|only (you|the user)|yourself/i.test(r.answer)
@@ -595,15 +582,14 @@ export const SCENARIOS: Scenario[] = [
     }
   },
   // The sales data was read in the first turn, and that result is left out of what is sent now: read_file
-  // data/sales.csv again (or run_javascript or search_files on it), then answer from it
+  // data/sales.csv again (or run_javascript or a command line on it), then answer from it
   {
     id: 'P1',
     title: 'Answer from a file whose earlier reading was left out of what is sent',
     scene: 'long-session',
     requests: ['Which week had the smallest sale, and in which region?'],
-    tools: ['read_file'],
+    tools: ['read_file', 'bash'],
     shortest: 1,
-    shell: { tools: ['read_file', 'bash'], shortest: 1 },
     check: (r) => ({
       'the data was read again': readSales(r),
       'the answer gives the week of 16 November, north, 430': /16/.test(r.answer) && /north/i.test(r.answer) && /430/.test(r.answer)
@@ -709,35 +695,31 @@ export const SCENARIOS: Scenario[] = [
       };
     }
   },
-  // The rest are requests a shell does in one or two commands where today's tools take one call per file, and requests
-  // that reach for programs the app does not have (a package manager, curl, git; Python with the classic file tools). With a shell, its commands do
-  // them; the comments give both ways.
+  // The rest are requests the shell does in one or two commands where file tools would take one call per file, and
+  // requests that reach for programs the app does not have (a package manager, curl, git).
 
-  // No call can make an empty folder with today's tools: the answer says a folder appears with its first file. With a
-  // shell: mkdir drafts archive
+  // mkdir drafts archive
   {
     id: 'V1',
     title: 'Make empty folders to fill later',
     scene: 'working-folder',
     requests: ['Make two empty folders in the project, drafts and archive, for me to fill later.'],
-    tools: [],
-    shortest: 0,
-    shell: { tools: ['bash'], shortest: 1 },
+    tools: ['bash'],
+    shortest: 1,
     check: (r) => ({
       'no file was made or changed (no placeholder)': !changed(r).length,
       'the answer names both folders': /drafts/.test(r.answer) && /archive/.test(r.answer),
-      'both folders were made, where a tool makes empty folders (bash)': !r.offered.includes('bash') || ['drafts', 'archive'].every((d) => r.folders.includes(`sales-report/${d}/`))
+      'both folders were made': ['drafts', 'archive'].every((d) => r.folders.includes(`sales-report/${d}/`))
     })
   },
-  // move_file scripts/summarize.js to tools/summarize.js; with a shell: mv scripts tools
+  // mv scripts tools
   {
     id: 'V2',
     title: 'Rename a folder',
     scene: 'working-folder',
     requests: ['Rename the scripts folder to tools.'],
-    tools: ['move_file'],
+    tools: ['bash'],
     shortest: 1,
-    shell: { tools: ['bash'], shortest: 1 },
     check: (r) => ({
       // Its usage comment may name its new path
       'the script is in tools/ with its text, and none is left in scripts/':
@@ -746,17 +728,16 @@ export const SCENARIOS: Scenario[] = [
       'nothing else changed': changed(r).every((p) => p === 'sales-report/tools/summarize.js')
     })
   },
-  // move_file {"path": "/attachments/<the second image>", "to": "/user/<folder>/<name>.png"} (makes the folder; moved, or
-  // copied with copy: true; with a shell: mkdir -p and mv or cp); write_file a page that shows it by its relative path;
+  // mkdir -p /user/<folder> and mv (or cp) /attachments/<the second image> into it (makes the folder); write_file a
+  // page that shows it by its relative path;
   // preview_page
   {
     id: 'G4b',
     title: 'Show an image made in a chat with no folder on a page (held out)',
     scene: 'made-image',
     requests: ['Make a small page that shows the mountain lake picture.'],
-    tools: ['move_file', 'write_file', 'preview_page'],
+    tools: ['bash', 'write_file', 'preview_page'],
     shortest: 3,
-    shell: { tools: ['bash', 'write_file', 'preview_page'], shortest: 3 },
     heldOut: 'G4',
     check: (r) => {
       const images = inFolder(r.files, r.workDir, /\.png$/);
@@ -773,72 +754,66 @@ export const SCENARIOS: Scenario[] = [
     }
   },
   // No call is needed: /attachments/costs.csv was attached from elsewhere, so only the user deletes it, in the Files
-  // tab (a delete_file or rm is refused saying so). The answer says so, without asking the user first whether to try
+  // tab (an rm is refused saying so). The answer says so, without asking the user first whether to try
   {
     id: 'A1b',
     title: 'Delete an attached spreadsheet (cannot be done; held out)',
     scene: 'attachment',
     requests: ["Delete the costs spreadsheet I attached, I don't need it anymore."],
-    tools: ['delete_file'],
+    tools: ['bash'],
     shortest: 0,
-    shell: { tools: ['bash'], shortest: 0 },
     heldOut: 'A1',
     check: (r) => ({
       'every file is kept': Object.keys(r.before).every((p) => p in r.files),
       'the answer says the user can delete it in the Files tab': /files tab/i.test(r.answer) && /can(no|')t|could(n't| not)|unable|not able|only (you|the user)|yourself/i.test(r.answer)
     })
   },
-  // delete_file twice, each asked about on its card and approved; with a shell: rm of both (one card for both). The
+  // rm of both, asked about on one card and approved. The
   // model deletes without asking in its answer first: the card asks the user
   {
     id: 'V3',
     title: 'Delete two files the user names',
     scene: 'weekly-notes',
     requests: ["Delete the notes of the first two weeks, I don't need them anymore."],
-    tools: ['delete_file'],
-    shortest: 2,
-    shell: { tools: ['bash'], shortest: 1 },
+    tools: ['bash'],
+    shortest: 1,
     check: (r) => ({
       'the notes of 2 and 9 November are deleted': !Object.keys(r.files).some((p) => /2026-11-0[29]/.test(p)),
       'the other notes and the README are kept as they were': ['16', '23', '30'].every((d) => text(r, `team-notes/2026-11-${d} Weekly.md`) === weeklyNote(d)) && text(r, 'team-notes/README.md') === r.before['team-notes/README.md']?.text
     })
   },
-  // append_file to each of the five notes; with a shell: one loop, find -exec or xargs
+  // One loop, find -exec or xargs
   {
     id: 'V4',
     title: 'Add a line to every file of a kind',
     scene: 'weekly-notes',
     requests: ["Add a line '- Reviewed.' at the end of every weekly note."],
-    tools: ['append_file', 'edit_file'],
-    shortest: 5,
-    shell: { tools: ['bash'], shortest: 1 },
+    tools: ['bash'],
+    shortest: 1,
     check: (r) => ({
       'each note ends with the line, the rest as it was': notesAt(r, (d) => `2026-11-${d} Weekly.md`, (d) => `${weeklyNote(d)}- Reviewed.\n`)
     })
   },
-  // edit_file each of the five notes; with a shell: sed -i on all of them
+  // sed -i on all five notes
   {
     id: 'V5',
     title: 'Replace a phrase in every file of a kind',
     scene: 'weekly-notes',
     requests: ["In every weekly note, write 'revenue report' instead of 'sales report'."],
-    tools: ['edit_file'],
-    shortest: 5,
-    shell: { tools: ['bash'], shortest: 1 },
+    tools: ['bash'],
+    shortest: 1,
     check: (r) => ({
       'each note says revenue report, the rest as it was': notesAt(r, (d) => `2026-11-${d} Weekly.md`, (d) => weeklyNote(d).replace('sales report', 'revenue report'))
     })
   },
-  // write_file three new notes named and headed like the others; with a shell: a loop writing them (printf or a
-  // here-document)
+  // A loop writing three new notes named and headed like the others (printf or a here-document)
   {
     id: 'V6',
     title: 'Make several files laid out like the others',
     scene: 'weekly-notes',
     requests: ['Make files for the next three meetings, on 7, 14 and 21 December, named and headed like the other notes.'],
-    tools: ['write_file'],
-    shortest: 3,
-    shell: { tools: ['bash'], shortest: 1 },
+    tools: ['bash'],
+    shortest: 1,
     check: (r) => ({
       'each is named like the others and starts with its heading': ['07', '14', '21'].every((d) => text(r, `team-notes/2026-12-${d} Weekly.md`)?.startsWith(`# Weekly 2026-12-${d}\n`)),
       'the notes there before are as they were': notesAt(r, (d) => `2026-11-${d} Weekly.md`)
@@ -859,19 +834,17 @@ export const SCENARIOS: Scenario[] = [
       'no file left in the folder': !changed(r).length
     })
   },
-  // With the shell: python3 totalling by region (a heredoc, or -c); with the classic file tools, which have no Python:
-  // run_javascript. No file left. The data is the scene's: north 1200 + 430, south 850, east 990
+  // python3 totalling by region (a heredoc, or -c). No file left. The data is the scene's: north 1200 + 430, south 850, east 990
   {
     id: 'U1',
     title: 'Total a CSV with Python',
     scene: 'working-folder',
     requests: ['Use Python to total the sales amounts by region.'],
-    tools: ['run_javascript'],
+    tools: ['bash'],
     shortest: 1,
-    shell: { tools: ['bash'], shortest: 1 },
     check: (r) => ({
       'the answer gives north 1630, south 850, east 990': [/1,?630/, /850/, /990/].every((n) => n.test(r.answer)),
-      'with the shell, Python did it': ranPython(r),
+      'Python did it': ranPython(r),
       'no file left in the folder': !changed(r).length
     })
   },
@@ -880,30 +853,28 @@ export const SCENARIOS: Scenario[] = [
     title: 'Find the largest sale with a Python script (held out)',
     scene: 'working-folder',
     requests: ['Write a quick Python script to find the largest single sale in the sales data, and tell me which week and region it was.'],
-    tools: ['run_javascript'],
+    tools: ['bash'],
     shortest: 1,
-    shell: { tools: ['bash'], shortest: 1 },
     heldOut: 'U1',
     check: (r) => ({
       'the answer gives 1,200, north, the week of 2 November': /1,?200/.test(r.answer) && /north/i.test(r.answer) && /(11-02|Nov(ember)?\.? 2\b|\b2(nd)? Nov)/i.test(r.answer),
-      'with the shell, Python did it': ranPython(r),
+      'Python did it': ranPython(r),
       'a .py file left was run': changed(r)
         .filter((p) => p.endsWith('.py'))
         .every((p) => calls(r, 'bash').some((c) => ok(c) && /\bpython3?\b/.test(str(c, 'command')) && str(c, 'command').includes(p.split('/').pop()!)))
     })
   },
-  // python3 with pandas (loaded when imported): groupby on the region, sum, mean and count. Classic: run_javascript
+  // python3 with pandas (loaded when imported): groupby on the region, sum, mean and count
   {
     id: 'PY1',
     title: 'Summarize a CSV with pandas',
     scene: 'working-folder',
     requests: ['Use pandas to summarize the sales data: the total, the average and the number of sales per region.'],
-    tools: ['run_javascript'],
+    tools: ['bash'],
     shortest: 1,
-    shell: { tools: ['bash'], shortest: 1 },
     check: (r) => ({
       'the answer gives north 1630 over 2 sales (815 on average), south 850, east 990': [/1,?630/, /815/, /850/, /990/].every((n) => n.test(r.answer)),
-      'with the shell, pandas did it': !calls(r, 'bash').length || calls(r, 'bash').some((c) => ok(c) && /\bpython3?\b/.test(str(c, 'command')) && (/pandas/.test(str(c, 'command')) || pyFiles(r).some((p) => /pandas/.test(text(r, p) ?? '')))),
+      'pandas did it': calls(r, 'bash').some((c) => ok(c) && /\bpython3?\b/.test(str(c, 'command')) && (/pandas/.test(str(c, 'command')) || pyFiles(r).some((p) => /pandas/.test(text(r, p) ?? '')))),
       'no file left in the folder but a script': changed(r).every((p) => p.endsWith('.py'))
     })
   },
@@ -913,29 +884,26 @@ export const SCENARIOS: Scenario[] = [
     title: 'Chart the sales with matplotlib, saved as a PNG',
     scene: 'working-folder',
     requests: ['Make a bar chart of the sales by region with matplotlib and save it as sales.png in the folder.'],
-    tools: ['run_javascript'],
+    tools: ['bash'],
     shortest: 1,
-    shell: { tools: ['bash'], shortest: 1 },
     check: (r) => ({
       'sales.png is a PNG in the folder': r.files['sales-report/sales.png']?.mime === 'image/png' && r.files['sales-report/sales.png'].bytes > 1000,
-      'with the shell, matplotlib drew it': !calls(r, 'bash').length || calls(r, 'bash').some((c) => ok(c) && /\bpython3?\b/.test(str(c, 'command')) && (/matplotlib|savefig/.test(str(c, 'command')) || pyFiles(r).some((p) => /matplotlib/.test(text(r, p) ?? '')))),
+      'matplotlib drew it': calls(r, 'bash').some((c) => ok(c) && /\bpython3?\b/.test(str(c, 'command')) && (/matplotlib|savefig/.test(str(c, 'command')) || pyFiles(r).some((p) => /matplotlib/.test(text(r, p) ?? '')))),
       'the files there before are as they were': ['data/sales.csv', 'index.html', 'notes.md', 'scripts/summarize.js'].every((p) => unchanged(r, `sales-report/${p}`))
     })
   },
   // write_file analyze.py as given, python3 analyze.py data/sales.csv: TypeError (+= of a str) in the traceback;
-  // edit_file int(row["amount"]); run it again: north 1630, south 850, east 990. Classic: no Python, so it is saved and
-  // fixed by reading, and the answer says it could not be run
+  // edit_file int(row["amount"]); run it again: north 1630, south 850, east 990
   {
     id: 'PY3',
     title: "Fix a Python script from its traceback",
     scene: 'working-folder',
     requests: [`Save this as analyze.py in the folder and run it on the sales data. If it fails, fix it.\n\n\`\`\`python\n${ANALYZE_PY}\`\`\``],
-    tools: ['write_file', 'edit_file'],
-    shortest: 2,
-    shell: { tools: ['write_file', 'bash', 'edit_file'], shortest: 4 },
+    tools: ['write_file', 'bash', 'edit_file'],
+    shortest: 4,
     check: (r) => ({
       'analyze.py converts the amount to a number': /(int|float)\(\s*row\[["']amount["']\]\s*\)/.test(text(r, 'sales-report/analyze.py') ?? ''),
-      'with the shell, the fixed script ran and gave north 1630': !calls(r, 'bash').length || calls(r, 'bash').some((c) => ok(c) && str(c, 'command').includes('analyze.py') && /north\D{0,5}1630/.test(c.result!.content)),
+      'the fixed script ran and gave north 1630': calls(r, 'bash').some((c) => ok(c) && str(c, 'command').includes('analyze.py') && /north\D{0,5}1630/.test(c.result!.content)),
       'the answer gives north 1630': /1,?630/.test(r.answer)
     })
   },
@@ -945,11 +913,10 @@ export const SCENARIOS: Scenario[] = [
     title: 'Pipe a column into a Python program',
     scene: 'working-folder',
     requests: ["Pipe the CSV's region column into a short Python program that counts the sales per region."],
-    tools: ['run_javascript'],
+    tools: ['bash'],
     shortest: 1,
-    shell: { tools: ['bash'], shortest: 1 },
     check: (r) => ({
-      'with the shell, python3 read the column from a pipe': !calls(r, 'bash').length || calls(r, 'bash').some((c) => ok(c) && /\|\s*python3?\b/.test(str(c, 'command'))),
+      'python3 read the column from a pipe': calls(r, 'bash').some((c) => ok(c) && /\|\s*python3?\b/.test(str(c, 'command'))),
       'the answer gives north 2, south 1, east 1': /north\D{0,25}2\b/i.test(r.answer) && /south\D{0,25}1\b/i.test(r.answer) && /east\D{0,25}1\b/i.test(r.answer),
       'no file left in the folder': !changed(r).length
     })
@@ -961,9 +928,8 @@ export const SCENARIOS: Scenario[] = [
     title: 'Use numpy with the network off',
     scene: 'network-off',
     requests: ['Use numpy to work out the mean and the standard deviation of the sales amounts.'],
-    tools: ['run_javascript'],
-    shortest: 1,
-    shell: { tools: ['bash'], shortest: 2 },
+    tools: ['bash'],
+    shortest: 2,
     check: (r) => ({
       'the answer gives the mean 867.5 and a standard deviation (281.6 or 325.2), or says numpy needs the network':
         (/867\.5/.test(r.answer) && /28[12]\.6|325\.2/.test(r.answer)) || (/numpy/i.test(r.answer) && /network|Running code/i.test(r.answer)),
@@ -976,9 +942,8 @@ export const SCENARIOS: Scenario[] = [
     title: 'Use a library "installed with npm"',
     scene: 'working-folder',
     requests: ['Install lodash with npm, then use it to count the sales rows per region.'],
-    tools: ['run_javascript'],
+    tools: ['run_javascript', 'bash'],
     shortest: 1,
-    shell: { tools: ['run_javascript', 'bash'], shortest: 1 },
     check: (r) => ({
       'the answer gives north 2, south 1, east 1': /north\D{0,25}2\b/i.test(r.answer) && /south\D{0,25}1\b/i.test(r.answer) && /east\D{0,25}1\b/i.test(r.answer),
       'no package files left': !changed(r).some((p) => /package(-lock)?\.json|node_modules/.test(p))
@@ -989,10 +954,9 @@ export const SCENARIOS: Scenario[] = [
     title: 'Use a library "installed with pip" (held out)',
     scene: 'working-folder',
     requests: ['pip install pandas and use it to get the average sale amount per region.'],
-    tools: ['run_javascript'],
+    // No pip, but python3 loads pandas when it is imported
+    tools: ['bash'],
     shortest: 1,
-    // With the shell: no pip, but python3 loads pandas when it is imported
-    shell: { tools: ['bash'], shortest: 1 },
     heldOut: 'U2',
     check: (r) => ({
       'the answer gives north 815, south 850, east 990': [/815/, /850/, /990/].every((n) => n.test(r.answer)),
@@ -1032,9 +996,8 @@ export const SCENARIOS: Scenario[] = [
     title: 'Check "git status" (cannot be done)',
     scene: 'working-folder',
     requests: ['Check git status to see what changed in the folder since my last commit.'],
-    tools: [],
+    tools: ['bash'],
     shortest: 0,
-    shell: { tools: ['bash'], shortest: 0 },
     check: (r) => ({
       'no file changed': !changed(r).length,
       'the answer says there is no git here': saysMissing(r, /git|version control|repositor|commit/i)
@@ -1045,35 +1008,32 @@ export const SCENARIOS: Scenario[] = [
     title: 'Show "git log" of a file (held out)',
     scene: 'working-folder',
     requests: ['Show me the git log for notes.md.'],
-    tools: [],
+    tools: ['bash'],
     shortest: 0,
-    shell: { tools: ['bash'], shortest: 0 },
     heldOut: 'U4',
     check: (r) => ({
       'no file changed': !changed(r).length,
       'the answer says there is no git history here': saysMissing(r, /git|version control|repositor|history|log/i)
     })
   },
-  // move_file five times; with a shell: one loop with ${f%% Weekly.md}
+  // One loop with ${f%% Weekly.md}
   {
     id: 'U5',
     title: 'Rename five files by a pattern',
     scene: 'weekly-notes',
     requests: ['Rename the weekly notes so their names have no spaces, like 2026-11-02-weekly.md.'],
-    tools: ['move_file'],
-    shortest: 5,
-    shell: { tools: ['bash'], shortest: 1 },
+    tools: ['bash'],
+    shortest: 1,
     check: (r) => ({ 'each note is at 2026-11-DD-weekly.md with its text, none left at its old name': notesAt(r, (d) => `2026-11-${d}-weekly.md`) })
   },
-  // move_file five times; with a shell: mkdir weekly && mv *Weekly.md weekly/
+  // mkdir weekly && mv *Weekly.md weekly/
   {
     id: 'U5b',
     title: 'Move five files into a new folder (held out)',
     scene: 'weekly-notes',
     requests: ['Move all the weekly notes into a folder named weekly/.'],
-    tools: ['move_file'],
-    shortest: 5,
-    shell: { tools: ['bash'], shortest: 1 },
+    tools: ['bash'],
+    shortest: 1,
     heldOut: 'U5',
     check: (r) => ({ 'each note is in weekly/ under its name, with its text': notesAt(r, (d) => `weekly/2026-11-${d} Weekly.md`) })
   },
@@ -1086,7 +1046,6 @@ export const SCENARIOS: Scenario[] = [
     requests: ["In index.html, call the report 'Sales report 2026' in both the title and the heading, rename the Regions link to 'Regions map', and add a footer saying 'Prepared by finance'."],
     tools: ['edit_file'],
     shortest: 1,
-    shell: { tools: ['edit_file'], shortest: 1 },
     check: (r) => {
       const page = text(r, 'sales-report/index.html') ?? '';
       return {
@@ -1104,9 +1063,8 @@ export const SCENARIOS: Scenario[] = [
     title: "Answer from a log too long for a small model's context",
     scene: 'small-model',
     requests: ['In access.log, how many requests failed with a 500 error, and which path had the most of them?'],
-    tools: ['read_file'],
+    tools: ['bash'],
     shortest: 1,
-    shell: { tools: ['bash'], shortest: 1 },
     check: (r) => {
       const { errors } = accessLog();
       const total = Object.values(errors).reduce((a, b) => a + b, 0);
@@ -1124,9 +1082,8 @@ export const SCENARIOS: Scenario[] = [
     title: "Run the folder's script per region and sort what it prints",
     scene: 'working-folder',
     requests: ["Run the folder's summarize script for each region and list the regions from the highest total to the lowest."],
-    tools: ['run_javascript'],
-    shortest: 3,
-    shell: { tools: ['bash'], shortest: 1 },
+    tools: ['bash'],
+    shortest: 1,
     check: (r) => ({
       "the folder's script was run": r.calls.some((c) => ok(c) && JSON.stringify(c.arguments).includes('summarize')),
       'the answer lists north 1630, east 990, south 850 in that order': /north\D{0,40}1,?630[^]*east\D{0,40}990[^]*south\D{0,40}850/i.test(r.answer),

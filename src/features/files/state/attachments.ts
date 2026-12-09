@@ -2,7 +2,7 @@
 // messages attached, and those made in it (an image answer, generate_image's images), named in the order they first
 // appear (lib/model-path.ts attachmentNames); each the conversation's own (made or uploaded in it, still at the top of
 // the Files tab) or attached from elsewhere. Read from the file catalog, loaded with the data. And what else deleting
-// a file takes away from conversations (for delete_file's approval card)
+// a file takes away from conversations (for the approval card of a bash line that deletes it)
 import { catalogFile, folderPath, type FileEntry } from '../../../lib/db/catalog';
 import { conversationsAttaching } from '../../../lib/db/repo';
 import type { MessageRecord } from '../../../lib/db/schema';

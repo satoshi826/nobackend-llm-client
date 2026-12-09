@@ -20,6 +20,6 @@ export function imageNote(m: MessageRecord, parts: Part[], history: readonly Mes
   if (n === 0 && p.op === 'generate') return [{ type: 'text', text: `[The generated image was deleted: ${prompt}]` }];
   const done =
     p.op === 'generate' ? `Generated ${n === 1 ? 'an image' : `${n} images`}` : p.op === 'upscale' ? 'Upscaled the image' : 'Removed the image background';
-  // Their paths: tools reach the images by them (generate_image's reference_images, move_file)
+  // Their paths: tools reach the images by them (generate_image's reference_images, bash)
   return [{ type: 'text', text: `[${done} (${paths.join(', ')}): ${prompt}]` }];
 }

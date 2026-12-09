@@ -235,13 +235,13 @@ Add a README that says what each file is.
 ```
 
 
-[call call_9] list_files {}
+[call call_9] bash {"command":"ls -R"}
 ```
 
 ### tool (result of call_9)
 
 ```
-The tool failed: The tool "list_files" is not available.
+The tool failed: document is not defined
 ```
 
 ### assistant

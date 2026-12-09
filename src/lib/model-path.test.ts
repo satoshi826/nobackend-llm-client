@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setLang, TranslatedError } from './i18n';
-import { attachmentNames, READ_ONLY_TOPS, resolveModelGlob, resolveModelMove, resolveModelPath, skillMdOf, skillPath, userPath } from './model-path';
+import { attachmentNames, READ_ONLY_TOPS, resolveModelMove, resolveModelPath, skillMdOf, skillPath, userPath } from './model-path';
 
 // Messages are matched in English
 beforeAll(() => setLang('en'));
@@ -51,8 +51,8 @@ describe('paths in the working folder', () => {
       expect(refusal(() => resolveModelPath(p, ctx, 'read'))).toBe(`"${p}" is outside this conversation's working folder: file tools reach only /user/todo-app/… (a relative path starts there).`);
   });
 
-  it('refuses a folder, pointing to list_files', () => {
-    expect(refusal(() => resolveModelPath('/user/todo-app/', ctx, 'read'))).toMatch(/is a folder, not a file: list_files with the pattern "\/user\/todo-app\/\*\*"/);
+  it('refuses a folder, pointing to ls', () => {
+    expect(refusal(() => resolveModelPath('/user/todo-app/', ctx, 'read'))).toBe('"/user/todo-app" is a folder, not a file: `ls /user/todo-app` lists what is in it.');
     expect(refusal(() => resolveModelPath('.', ctx, 'read'))).toMatch(/is a folder/);
   });
 });
@@ -106,9 +106,9 @@ describe('paths in skills', () => {
     for (const p of ['/skills/pdf-filler/SKILL.md', '/skills/pdf-filler/', '/skills/pdf-filler']) expect(refusal(() => resolveModelPath(p, ctx, 'delete'))).toMatch(/^Only the user renames or deletes a skill, in Settings → Skills/);
   });
 
-  it('refuses a folder, pointing to list_files', () => {
-    expect(refusal(() => resolveModelPath('/skills/', ctx, 'read'))).toMatch(/pattern "\/skills\/\*\*"/);
-    expect(refusal(() => resolveModelPath('/skills/pdf-filler', ctx, 'read'))).toMatch(/pattern "\/skills\/pdf-filler\/\*\*"/);
+  it('refuses a folder, pointing to ls', () => {
+    expect(refusal(() => resolveModelPath('/skills/', ctx, 'read'))).toMatch(/`ls \/skills`/);
+    expect(refusal(() => resolveModelPath('/skills/pdf-filler', ctx, 'read'))).toMatch(/`ls \/skills\/pdf-filler`/);
   });
 });
 
@@ -134,28 +134,21 @@ describe('paths refused anywhere', () => {
 });
 
 describe('moves', () => {
-  const move = (from: string, to: string, copy = false) => resolveModelMove(from, to, ctx, copy);
+  const move = (from: string, to: string) => resolveModelMove(from, to, ctx);
 
-  it('renames within the working folder or one skill, moves the conversation\'s own files in, and copies the rest', () => {
+  it('renames within the working folder or one skill, moves the conversation\'s own files in, and refuses the rest', () => {
     expect(move('a.md', 'b/a.md')).toMatchObject({ src: { relation: 'work' }, dest: { relation: 'work', inner: 'b/a.md' }, verdict: 'allow' });
     expect(move('/skills/pdf-filler/a.js', '/skills/pdf-filler/b.js').verdict).toBe('ask');
     expect(move('/attachments/made.png', 'assets/made.png')).toMatchObject({ src: { relation: 'own', id: 'm1' }, verdict: 'allow' });
-    expect(resolveModelMove('/attachments/made.png', '/user/page/made.png', at(''), false).dest).toMatchObject({ inner: 'made.png', makes: 'page/' });
+    expect(resolveModelMove('/attachments/made.png', '/user/page/made.png', at('')).dest).toMatchObject({ inner: 'made.png', makes: 'page/' });
     for (const [from, to] of [
       ['/skills/pdf-filler/a.js', 'a.js'],
       ['a.md', '/skills/pdf-filler/a.md'],
       ['/attachments/made.png', '/skills/pdf-filler/made.png']
     ])
-      expect(refusal(() => move(from, to))).toMatch(/^move_file moves a file within the working folder or within one skill/);
-    expect(refusal(() => move('/attachments/photo.png', 'photo.png'))).toMatch(/was attached from elsewhere, so it is read-only here: copy it/);
+      expect(refusal(() => move(from, to))).toMatch(/^`mv` moves a file within the working folder or within one skill/);
+    expect(refusal(() => move('/attachments/photo.png', 'photo.png'))).toMatch(/was attached from elsewhere, so it is read-only here: `cp` it/);
     expect(refusal(() => move('/skills/pdf-filler/SKILL.md', '/skills/pdf-filler/x.md'))).toMatch(/^Only the user renames or deletes a skill/);
-  });
-
-  it('copies anything it reads, asking only for a copy into a skill', () => {
-    expect(move('/skills/pdf-filler/a.js', 'a.js', true).verdict).toBe('allow');
-    expect(move('/attachments/photo.png', 'photo.png', true).verdict).toBe('allow');
-    expect(move('a.md', '/skills/pdf-filler/a.md', true).verdict).toBe('ask');
-    expect(refusal(() => move('a.md', '/skills/skill-creator/a.md', true))).toMatch(/built-in skill/);
   });
 });
 
@@ -191,14 +184,13 @@ describe('the conversation\'s files outside its working folder', () => {
     for (const dir of ['todo-app/', '']) expect(resolveModelPath('/attachments/Photo.png', at(dir), 'read')).toEqual({ store: 'attachment', relation: 'attached', id: 'p1', verdict: 'allow' });
     expect(resolveModelPath('/attachments/photo (2).png', ctx, 'read')).toMatchObject({ id: 'p2' });
     expect(resolveModelPath('/attachments/made.png', ctx, 'delete')).toEqual({ store: 'attachment', relation: 'own', id: 'm1', verdict: 'ask' });
-    expect(refusal(() => resolveModelPath('/attachments/made.png', ctx, 'write'))).toMatch(/where it can't be changed, renamed or opened as a page: move it into the working folder with move_file/);
-    expect(refusal(() => resolveModelPath('/attachments/photo.png', ctx, 'write'))).toMatch(/was attached from elsewhere, so it is read-only here: copy it into the working folder/);
+    expect(refusal(() => resolveModelPath('/attachments/made.png', ctx, 'write'))).toMatch(/where it can't be changed, renamed or opened as a page: `mv` it into the working folder/);
+    expect(refusal(() => resolveModelPath('/attachments/photo.png', ctx, 'write'))).toMatch(/was attached from elsewhere, so it is read-only here: `cp` it into the working folder/);
     expect(refusal(() => resolveModelPath('/attachments/photo.png', ctx, 'delete'))).toMatch(/only the user can delete it, in the Files tab/);
     expect(refusal(() => resolveModelPath('/attachments/new.md', ctx, 'write'))).toMatch(/^\/attachments\/ holds only the files this conversation already has/);
-    expect(refusal(() => resolveModelPath('/attachments/x.png', ctx, 'read'))).toBe('There is no "/attachments/x.png": list_files with the pattern "/attachments/*" lists this conversation\'s files outside its working folder.');
+    expect(refusal(() => resolveModelPath('/attachments/x.png', ctx, 'read'))).toBe('There is no "/attachments/x.png": `ls -l /attachments` lists this conversation\'s files outside its working folder.');
     expect(refusal(() => resolveModelPath('/attachments/x.png', { ...ctx, attachments: [] }, 'read'))).toMatch(/has no files outside its working folder/);
     expect(refusal(() => resolveModelPath('/attachments/', ctx, 'read'))).toMatch(/is a folder/);
-    expect(resolveModelGlob('/attachments/*.png', '', 'list')).toEqual({ store: 'attachments', glob: '/attachments/*.png' });
   });
 
   it('name a file now in the working folder only by its path there', () => {
@@ -208,34 +200,5 @@ describe('the conversation\'s files outside its working folder', () => {
   it('are never sent where a write would ask, by a tool that cannot show the change', () => {
     expect(refusal(() => resolveModelPath('/skills/pdf-filler/a.png', ctx, 'write', { canAsk: false }))).toMatch(/changes only after the user sees and approves the change, which this tool can't show/);
     expect(resolveModelPath('a.png', ctx, 'write', { canAsk: false }).verdict).toBe('allow');
-  });
-});
-
-describe('globs of list_files and search_files', () => {
-  it('looks through the working folder, a relative glob starting there', () => {
-    expect(resolveModelGlob('**/*.js', 'todo-app/', 'list')).toEqual({ store: 'work', glob: '/user/todo-app/**/*.js' });
-    expect(resolveModelGlob('', 'todo-app/', 'list')).toEqual({ store: 'work', glob: '/user/todo-app/**' });
-    expect(resolveModelGlob('/user/**', 'todo-app/', 'list')).toEqual({ store: 'work', glob: '/user/**' });
-    expect(resolveModelGlob('/user/todo-app/css/*', 'todo-app/', 'list')).toEqual({ store: 'work', glob: '/user/todo-app/css/*' });
-    expect(resolveModelGlob('/user/projects/*/x', 'projects/todo/', 'list')).toEqual({ store: 'work', glob: '/user/projects/*/x' });
-  });
-
-  it('looks through every skill for a glob in /skills', () => {
-    expect(resolveModelGlob('/skills/*/SKILL.md', '', 'list')).toEqual({ store: 'skills', glob: '/skills/*/SKILL.md' });
-  });
-
-  it('lists the top as `ls /` does, never their files; a search of the top is refused', () => {
-    for (const g of ['/', '/*', '/**', ' //** ']) for (const dir of ['todo-app/', '']) expect(resolveModelGlob(g, dir, 'list')).toEqual({ store: 'top' });
-    expect(refusal(() => resolveModelGlob('/**', 'todo-app/', 'search'))).toMatch(/is not a place file tools reach/);
-    expect(refusal(() => resolveModelGlob('/*.md', 'todo-app/', 'list'))).toMatch(/is not a place file tools reach/);
-  });
-
-  it('refuses another folder under /user, a glob outside both, "..", and the working folder before it exists', () => {
-    expect(refusal(() => resolveModelGlob('/user/other/**', 'todo-app/', 'list'))).toMatch(/outside this conversation's working folder/);
-    expect(refusal(() => resolveModelGlob('/user/projects/other/**', 'projects/todo/', 'list'))).toMatch(/outside this conversation's working folder/);
-    expect(refusal(() => resolveModelGlob('/etc/*', 'todo-app/', 'list'))).toMatch(/is not a place file tools reach/);
-    expect(refusal(() => resolveModelGlob('../**', 'todo-app/', 'list'))).toMatch(/drive-letter part/);
-    expect(refusal(() => resolveModelGlob('**', '', 'list'))).toMatch(/no working folder yet/);
-    expect(refusal(() => resolveModelGlob('/user/**', '', 'list'))).toMatch(/no working folder yet/);
   });
 });

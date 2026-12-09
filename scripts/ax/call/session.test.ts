@@ -1,7 +1,6 @@
 import 'fake-indexeddb/auto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import '../../../src/features';
-import { setFileToolsVariant } from '../../../src/features/files';
 import { atPath, ensureCatalog, folderPath } from '../../../src/lib/db/catalog';
 import { readText } from '../../../src/lib/db/files';
 import { conversations } from '../../../src/state/conversations';
@@ -12,10 +11,7 @@ beforeAll(() => {
   // What the browser gives the app: images an attachment shows are measured, and messages being written are drawn per frame
   vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
   vi.stubGlobal('requestAnimationFrame', (f: () => void) => setTimeout(f, 0));
-  // The calls below are the classic file tools'
-  setFileToolsVariant('classic');
 });
-afterAll(() => setFileToolsVariant('bash'));
 
 /** A session of one turn: each call's result */
 const results = async (scene: string, steps: Step[], request?: string) => (await runSession(scene, [{ ...(request ? { request } : {}), steps }])).results;
@@ -26,22 +22,21 @@ const exists = async (path: string) => {
 };
 
 describe('a session of calls in a scene', () => {
-  it('sets the scene up as the snapshot does, and runs the calls on it: a move out of /attachments/ is refused, a copy is made', async () => {
+  it('sets the scene up as the snapshot does, and runs the calls on it: a write to /attachments/ is refused, one in the folder is made', async () => {
     const steps: Step[] = [
-      { name: 'move_file', arguments: { path: '/attachments/beach.png', to: 'images/beach.png' } },
-      { name: 'move_file', arguments: { path: '/attachments/beach.png', to: 'images/beach.png', copy: true } }
+      { name: 'write_file', arguments: { path: '/attachments/beach.png', content: 'x' } },
+      { name: 'write_file', arguments: { path: 'images/caption.md', content: 'A beach.' } }
     ];
-    const [moved, copied] = await results('attachment', steps);
-    expect(moved.result).toEqual({ content: expect.stringContaining('copy: true'), isError: true });
-    expect(copied.result).toEqual({ content: 'Copied "/attachments/beach.png" to "/user/trip-blog/images/beach.png".', isError: false });
-    expect((await exists('trip-blog/images/beach.png'))?.mime).toBe('image/png');
+    const [refused, written] = await results('attachment', steps);
+    expect(refused.result).toEqual({ content: expect.stringContaining('`cp`'), isError: true });
+    expect(written.result?.content).toMatch(/^Created "\/user\/trip-blog\/images\/caption.md"/);
+    expect(await exists('trip-blog/images/caption.md')).toBeDefined();
     expect(await exists('trip-blog/index.html')).toBeDefined();
   });
 
   it('starts every session from the scene: what an earlier one made is gone', async () => {
-    const [listed] = await results('attachment', [{ name: 'list_files', arguments: {} }]);
-    expect(listed.result?.content).toContain('index.html');
-    expect(listed.result?.content).not.toContain('images/beach.png');
+    const [read] = await results('attachment', [{ name: 'read_file', arguments: { path: 'images/caption.md' } }]);
+    expect(read.result?.isError).toBe(true);
   });
 
   it('gives the result that makes the working folder, and the tools sent from then on', async () => {
@@ -56,18 +51,18 @@ describe('a session of calls in a scene', () => {
     expect(made.tools?.added.map((t) => t.function.name)).toContain('preview_page');
     expect(made.tools?.changed.map((t) => t.function.name)).toContain('write_file');
     expect(folderPath(conversations.value.find((c) => c.id === 'c-none')?.workDirId)).toBe('click-counter/');
-    expect(formatStep(2, steps[1], made)).toMatch(/^## Call 2: write_file\nResult:\nCreated "\/user\/click-counter\/index.html"[^]*\[app\] From the next request on, these tools are also sent:\n\{"name":"search_files"/);
+    expect(formatStep(2, steps[1], made)).toMatch(/^## Call 2: write_file\nResult:\nCreated "\/user\/click-counter\/index.html"[^]*\[app\] From the next request on, these tools are also sent:\n\{"name":"read_file"/);
   });
 
   it('shows the approval card and the user’s answer: approved by default, declined when the step says so', async () => {
-    const [declined, deleted] = await results('working-folder', [
-      { name: 'delete_file', arguments: { path: 'notes.md' }, decline: true },
-      { name: 'delete_file', arguments: { path: 'notes.md' } }
+    const [declined, written] = await results('working-folder', [
+      { name: 'write_file', arguments: { path: 'AGENTS.md', content: 'Be brief.' }, decline: true },
+      { name: 'write_file', arguments: { path: 'AGENTS.md', content: 'Be brief.' } }
     ]);
-    expect(declined.asked).toEqual([expect.stringMatching(/^An approval card was shown to the user \(Delete file; plan: \{"kind":"delete","path":"\/user\/sales-report\/notes.md".*\); the user declined\.$/)]);
+    expect(declined.asked).toEqual([expect.stringMatching(/^An approval card was shown to the user \(Create file; plan: \{"kind":"text","path":"\/user\/sales-report\/AGENTS.md".*\); the user declined\.$/)]);
     expect(declined.result).toEqual({ content: 'The user denied running this tool.', isError: true });
-    expect(deleted.asked[0]).toMatch(/the user approved\.$/);
-    expect(deleted.result).toEqual({ content: 'Deleted "/user/sales-report/notes.md".', isError: false });
+    expect(written.asked[0]).toMatch(/the user approved\.$/);
+    expect(written.result?.content).toMatch(/^Created "\/user\/sales-report\/AGENTS.md"/);
   });
 
   it('answers a fetch from the fixtures, after the fetch page asked; an address not there fails as a fetch fails', async () => {
@@ -87,7 +82,7 @@ describe('a session of calls in a scene', () => {
   });
 
   it('gives arguments that are not JSON back as the app does', async () => {
-    const [r] = await results('no-folder', [{ name: 'list_files', arguments: '{"pattern": "/"' }]);
+    const [r] = await results('no-folder', [{ name: 'write_file', arguments: '{"path": "/"' }]);
     expect(r.result?.isError).toBe(true);
     expect(r.result?.content).toContain('Could not parse the arguments');
   });

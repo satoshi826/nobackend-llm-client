@@ -10,7 +10,7 @@ import type { SyntaxProblem } from '../syntax';
 import type { Cuts, PythonScript, ShellJob } from '../../../lib/sandbox/shell';
 import type { Permission } from '../../../lib/tools/types';
 
-/** A file in the working folder, as list_files gives it (path: inside the folder) */
+/** A file in the working folder (path: inside the folder) */
 export interface FolderEntry {
   path: string;
   mime: string;
@@ -37,13 +37,6 @@ export interface OutsideFiles {
 export interface FileUses {
   here: boolean;
   others: number;
-}
-
-/** A line search_files found */
-export interface Match {
-  path: string;
-  line: number;
-  text: string;
 }
 
 /** The skills' folders, by the skill's name (paths inside the folder; its SKILL.md is the skill itself) */
@@ -77,25 +70,10 @@ export interface FileToolDeps {
   write(path: string, data: string | Blob, makes?: string, origin?: Origin): Promise<{ file: FileEntry; replaced: boolean; unchanged?: boolean }>;
   /** A text file's current text or the one before its last change (previous; '' when there is none), or a PDF's text */
   text(f: FileEntry, previous?: boolean): Promise<string>;
-  /** A file's bytes, typed */
-  bytes(f: FileEntry): Promise<Blob>;
-  /** Save a new text of a working-folder file (append: the file's previous text stays as it was) */
-  update(id: string, text: string, append?: boolean): Promise<FileEntry>;
+  /** Save a new text of a working-folder file */
+  update(id: string, text: string): Promise<FileEntry>;
   /** The files in the working folder */
   list(): Promise<FolderEntry[]>;
-  /** The texts of the working folder's text files whose path (as the model sees it) passes `pick`, by that path */
-  texts(pick: (path: string) => boolean): Promise<Record<string, string>>;
-  /** Lines of these texts (by path) that match a regular expression, run where a pattern that never ends can't hang the app */
-  search(pattern: string, ignoreCase: boolean, files: Record<string, string>): Promise<Match[]>;
-  /**
-   * Give a file another path in the working folder (made when there is none: named `makes`): one of it, or one of the
-   * conversation's own outside it. Throws when that path is taken, or the file may no longer be moved (the user moved it)
-   */
-  move(id: string, to: string, makes?: string): Promise<FileEntry>;
-  /** Delete a file of the working folder, or one of the conversation's own outside it */
-  remove(id: string): Promise<void>;
-  /** What else deleting a file takes away */
-  usesOf(f: FileEntry): Promise<FileUses>;
   /** Open a page of the working folder out of sight and read back what happened on it (nothing it stores is kept) */
   inspect(f: FileEntry, o: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view: InspectView; freshStorage?: boolean }, signal: AbortSignal): Promise<PageInspection>;
   /**
@@ -117,10 +95,10 @@ export interface FileToolDeps {
   syntax(path: string, text: string): Promise<SyntaxProblem | undefined>;
   skills: SkillFolders;
   /**
-   * Run a command line in the shell, on what the conversation's model reaches (the bash tool; none when it is not
-   * offered): missing, what "command not found" says of these names instead; python, what its python3 does
+   * Run a command line in the shell, on what the conversation's model reaches (the bash tool): missing, what "command
+   * not found" says of these names instead; python, what its python3 does
    */
-  shell?(line: string, o: ShellOptions): Promise<ShellCall>;
+  shell(line: string, o: ShellOptions): Promise<ShellCall>;
   /** Whether models may run code (run_javascript's setting, which python3 follows): without asking, asking, or not */
   codePermission(): Permission;
   /** The names of the tools the model is offered now */

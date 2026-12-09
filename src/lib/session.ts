@@ -134,8 +134,8 @@ export interface Checked {
 }
 
 /**
- * The changes a run made, checked against the table as the conversation's model may make them (ctx: its paths, with
- * shell: true so a refusal names commands): what each is, and whether the user is asked; else why none can be made
+ * The changes a run made, checked against the table as the conversation's model may make them (ctx: its paths): what
+ * each is, and whether the user is asked; else why none can be made
  */
 export function checkChanges(changes: readonly ShellChange[], tree: SessionTree, ctx: PathContext): Checked | { refused: string } {
   if (changes.length > MAX_CHANGES) return { refused: inEnglish(() => t('shell.tooMany', { n: changes.length, max: MAX_CHANGES })) };
@@ -143,7 +143,7 @@ export function checkChanges(changes: readonly ShellChange[], tree: SessionTree,
   for (const c of changes) if (c.op === 'mkdir' || c.op === 'create' || c.op === 'copy') kinds.set(c.id, c.op === 'mkdir' ? 'dir' : 'file');
   // A skill whose SKILL.md this run makes takes its other files in the same run
   const made = changes.flatMap((c) => (c.op === 'create' || c.op === 'copy' ? [skillMdOf(c.path)] : [])).filter((s): s is string => !!s);
-  const cx: PathContext = { ...ctx, shell: true, skills: [...ctx.skills, ...made.filter((n) => !ctx.skills.some((s) => s.name === n)).map((name) => ({ name, builtin: false }))] };
+  const cx: PathContext = { ...ctx, skills: [...ctx.skills, ...made.filter((n) => !ctx.skills.some((s) => s.name === n)).map((name) => ({ name, builtin: false }))] };
   const byPath = new Map(tree.entries.map((e) => [e.path, e]));
   const out: Checked = { verdict: 'allow', user: [], skills: [] };
   const ask = (v: Verdict) => {
@@ -189,7 +189,7 @@ export function checkChanges(changes: readonly ShellChange[], tree: SessionTree,
         if (w.store === 'skill') out.skills.push({ op: 'remove', id: c.id, skill: w.skill, inner: w.inner });
         else out.user.push(c);
       } else if (kinds.get(c.id) === 'file') {
-        const m = resolveModelMove(c.from, c.path, cx, false);
+        const m = resolveModelMove(c.from, c.path, cx);
         ask(m.verdict);
         if (m.src.store === 'skill' && m.dest.store === 'skill') out.skills.push({ op: 'move', id: c.id, skill: m.src.skill, from: m.src.inner, to: m.dest.inner });
         else {
@@ -201,7 +201,7 @@ export function checkChanges(changes: readonly ShellChange[], tree: SessionTree,
         if (place?.mount !== 'skills' || !place.skill || !place.inner) throw refusedSkill(c.from);
         for (const e of tree.entries) {
           if (e.kind !== 'file' || !e.path.startsWith(`${c.from}/`)) continue;
-          const m = resolveModelMove(e.path, c.path + e.path.slice(c.from.length), cx, false);
+          const m = resolveModelMove(e.path, c.path + e.path.slice(c.from.length), cx);
           ask(m.verdict);
           if (m.src.store === 'skill' && m.dest.store === 'skill') out.skills.push({ op: 'move', id: e.id, skill: m.src.skill, from: m.src.inner, to: m.dest.inner });
         }
@@ -213,7 +213,7 @@ export function checkChanges(changes: readonly ShellChange[], tree: SessionTree,
           if (byPath.get(c.from.slice(0, c.from.lastIndexOf('/')))?.id !== c.parent) throw refusedAt(c.path, cx);
         } else {
           resolveModelPath(`${c.path}/_`, cx, 'write');
-          for (const e of tree.entries) if (e.kind === 'file' && e.path.startsWith(`${c.from}/`)) ask(resolveModelMove(e.path, c.path + e.path.slice(c.from.length), cx, false).verdict);
+          for (const e of tree.entries) if (e.kind === 'file' && e.path.startsWith(`${c.from}/`)) ask(resolveModelMove(e.path, c.path + e.path.slice(c.from.length), cx).verdict);
         }
         out.user.push(c);
       }

@@ -2,7 +2,6 @@
 // ones are kept. A conversation's image and video modes are not carried over.
 import type { MessageRecord } from '../../lib/db/schema';
 import type { MessageCleaner } from '../../lib/db/export';
-import { editAsGeneration } from '../../lib/db/convert';
 import type { ImageExtras, ImageParams, ImageReference, VideoParams } from './records';
 
 export const cleanMediaFields: MessageCleaner = (m: any): Partial<MessageRecord> => ({
@@ -30,9 +29,7 @@ export const cleanMediaFields: MessageCleaner = (m: any): Partial<MessageRecord>
 });
 
 /** Keep only well-formed image request fields */
-function cleanImageParams(raw: any): ImageParams | undefined {
-  // Development only, goes before the first release: an edit by instructions saved before is a generation from its image
-  const x = editAsGeneration(raw);
+function cleanImageParams(x: any): ImageParams | undefined {
   if (!x || typeof x !== 'object' || !['generate', 'upscale', 'remove-bg'].includes(x.op) || !isStr(x.providerId)) return undefined;
   return {
     op: x.op,

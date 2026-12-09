@@ -1,16 +1,14 @@
 // The Files tab's folders are nodes of their own: an empty one stays after the data is opened again, renaming or
 // moving one writes its one node and a conversation working in it keeps it (it names the folder by id), and their
-// names and kinds are encrypted with a passphrase. Data stored before files were nodes becomes nodes as it loads
-// (development only, goes before the first release).
+// names and kinds are encrypted with a passphrase.
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { db, type Conversation, type FileRecord } from './schema';
-import { seal, setDataKey } from './sealed';
+import { db, type Conversation } from './schema';
+import { setDataKey } from './sealed';
 import { generateDataKey } from '../crypto/data';
 import { folderAt, folderPath, resetCatalog, withTakenPaths } from './catalog';
-import { createFile, getFile, listFiles, listFolders, makeFolder, newFile, readText, removeFolders } from './files';
-import { convertWorkDirs, moveFolder } from './paths';
-import { writeContents } from './contents';
+import { createFile, getFile, listFiles, listFolders, makeFolder, newFile, removeFolders } from './files';
+import { moveFolder } from './paths';
 
 const conv = (id: string, extra: object = {}) =>
   ({ id, title: id, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], ...extra }) as Conversation;
@@ -59,34 +57,5 @@ describe('folders', () => {
     expect((await listFiles()).map((f) => f.path).sort()).toEqual(['ARCHIVE/Trip 2026/days/one.md', 'ARCHIVE/Trip 2026/plan.md', 'other/x.md']);
     const raw = JSON.stringify(await db().nodes.toArray());
     for (const plain of ['Trip', 'days', 'dir', 'parent', 'one.md']) expect(raw).not.toContain(plain);
-  });
-});
-
-describe('data stored before files were nodes (development only)', () => {
-  it('becomes nodes as it loads: one folder per path, names every disk takes, and a stop halfway goes on', async () => {
-    const key = await generateDataKey();
-    setDataKey(key);
-    const rec = (id: string, path: string): FileRecord => ({ id, path, mime: 'text/markdown', origin: { kind: 'made' }, createdAt: 1, updatedAt: 2, bytes: 1, preview: id, current: { at: 2, by: 'model' } });
-    const records = [rec('a', 'Trip/a.md'), rec('b', 'trip/days/b.md'), rec('c', 'notes:old/c?.md')];
-    for (const r of records) {
-      const sealed = await seal('files', r, key);
-      await writeContents(r.id, { current: r.id }, key, () => db().files.put(sealed));
-    }
-    // A stop after the first folder was written: the next load goes on from there
-    await db().nodes.put(await seal('nodes', { id: 'made-before', parent: null, name: 'Trip', kind: 'dir', createdAt: 1, updatedAt: 1, attrs: {} }, key));
-    expect((await listFiles()).map((f) => [f.id, f.path]).sort()).toEqual([
-      ['a', 'Trip/a.md'],
-      ['b', 'Trip/days/b.md'],
-      ['c', 'notes_old/c_.md']
-    ]);
-    expect(folderAt('trip/')!.id).toBe('made-before');
-    expect(await db().files.count()).toBe(0);
-    expect(await readText('b')).toBe('b');
-    // Conversations name their working folder by its id from then on
-    const old = { ...conv('w'), workDir: 'trip/days/' } as Conversation;
-    await db().conversations.put(await seal('conversations', old, key));
-    const [changed] = await convertWorkDirs([old]);
-    expect(folderPath(changed.workDirId)).toBe('Trip/days/');
-    expect('workDir' in changed).toBe(false);
   });
 });

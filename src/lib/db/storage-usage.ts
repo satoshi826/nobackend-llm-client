@@ -40,9 +40,11 @@ async function files(): Promise<Pick<StorageBreakdown, 'texts' | 'images' | 'vid
   const into = (kind: FileKind | undefined) => (kind === 'image' ? out.images : kind === 'video' ? out.videos : kind === 'text' ? out.texts : out.others);
   await ensureCatalog();
   const kinds = new Map<string, FileKind>();
-  await db().files.each((r) => {
+  await db().nodes.each((r) => {
     const kind = catalogFile(r.id)?.kind;
-    if (kind) kinds.set(r.id, kind);
+    // A folder
+    if (!kind) return;
+    kinds.set(r.id, kind);
     const use = into(kind);
     use.count++;
     use.bytes += approxBytes(r);

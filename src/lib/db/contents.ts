@@ -19,7 +19,7 @@
 // getFile() (a lazy File; shown through object URLs); encrypted ones are decrypted in the Worker a chunk at a time,
 // transferred back and joined into a Blob. Where OPFS is missing (some private modes), this module keeps using
 // IndexedDB.
-import { approxBytes, db, type FileData, type SealedBytes } from './schema';
+import { approxBytes, db, type FileData } from './schema';
 import { currentDataKey, seal, unseal } from './sealed';
 import { isStoredAs, openStored, storedBytes } from './bytes';
 import type { DataKey } from '../crypto/data';
@@ -37,8 +37,8 @@ async function rowOf(fileId: string, slot: Slot, content: Content, key: DataKey 
 export const contentRows = (fileId: string, contents: Contents, key: DataKey | null): Promise<FileData[]> =>
   Promise.all(Object.entries(contents).map(([slot, c]) => rowOf(fileId, slot as Slot, c, key)));
 
-/** The tables a content's row is written with: its node's (and, development only, the record before nodes: convert.ts) */
-const withRecords = () => [db().nodes, db().files, db().fileData];
+/** The tables a content's row is written with: its node's */
+const withRecords = () => [db().nodes, db().fileData];
 
 /** A content: its text, or its bytes typed `mime` (encrypted bytes are stored without a type); undefined when there is none */
 export async function readContent(fileId: string, slot: Slot, mime: string): Promise<string | Blob | undefined> {
@@ -71,14 +71,6 @@ export async function writeContents(fileId: string, contents: Contents, key: Dat
     if (rows.length) await db().fileData.bulkPut(rows);
     await alongside?.();
   });
-}
-
-/**
- * Development only, goes with convert.ts: store bytes in the form the table before files kept them (encrypted or
- * not), as they are
- */
-export async function moveStoredBytes(fileId: string, contents: Partial<Record<'current' | 'thumb', Blob | SealedBytes>>): Promise<void> {
-  await db().fileData.bulkPut(Object.entries(contents).map(([slot, data]) => ({ id: rowId(fileId, slot as Slot), fileId, data })));
 }
 
 /** Run alongside (the records' removal; it only writes to the record tables), then remove their contents with it */

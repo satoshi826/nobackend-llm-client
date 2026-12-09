@@ -1,7 +1,6 @@
 import { signal } from '@preact/signals';
 import * as repo from '../lib/db/repo';
-import { defineFeatureSettings, pickLegacy } from './feature-settings';
-import { registerDataLoader } from './lifecycle';
+import { defineFeatureSettings } from './feature-settings';
 import { detectLang, getLang, setLang, setLanguageTracker, type Lang } from '../lib/i18n';
 import type { Permission } from '../lib/tools/types';
 import type { SandboxNetwork } from '../lib/sandbox/client';
@@ -124,36 +123,14 @@ export const SIDEBAR_WIDTH = { min: 220, max: 480 };
 
 /** Stored settings over the defaults (tool permissions merged one by one) */
 export function settingsFrom(stored: Partial<Settings>): Settings {
-  // Development only (goes before the first release): the default instructions moved to textSettings
-  const { defaultSystemPrompt: _moved, ...rest } = stored as Partial<Settings> & { defaultSystemPrompt?: unknown };
-  return { ...DEFAULT_SETTINGS, ...rest, toolPermissions: { ...DEFAULT_SETTINGS.toolPermissions, ...rest.toolPermissions } };
+  return { ...DEFAULT_SETTINGS, ...stored, toolPermissions: { ...DEFAULT_SETTINGS.toolPermissions, ...stored.toolPermissions } };
 }
 
 /**
  * The user's own text among the core settings: the instructions every chat is sent with (state/instructions.ts).
  * Sealed with a passphrase like conversations, so it is read with the data, after unlocking
  */
-export const textSettings = defineFeatureSettings('chat', { instructions: '' }, {
-  sealed: true,
-  // Development only (goes before the first release): it used to be in the core record, in plain text, as the
-  // instructions new chats started with
-  legacy: (old) => {
-    const { defaultSystemPrompt } = pickLegacy(old, { defaultSystemPrompt: '' });
-    return defaultSystemPrompt ? { instructions: defaultSystemPrompt } : {};
-  }
-});
-// Development only (goes before the first release): the instructions new chats started with become those of every chat
-registerDataLoader(async () => {
-  const { defaultSystemPrompt: was, ...rest } = textSettings.value.value as { instructions: string; defaultSystemPrompt?: unknown };
-  if (was === undefined) return;
-  textSettings.value.value = { ...rest, instructions: rest.instructions || (typeof was === 'string' ? was : '') };
-  await textSettings.save({});
-});
-// Development only (goes before the first release): once moved, drop the plain copy from the core record
-registerDataLoader(async () => {
-  const stored = await repo.getSetting<Record<string, unknown>>('settings', {});
-  if ('defaultSystemPrompt' in stored) await repo.setSetting('settings', settings.value);
-});
+export const textSettings = defineFeatureSettings('chat', { instructions: '' }, { sealed: true });
 
 export async function loadSettings() {
   settings.value = settingsFrom(await repo.getSetting<Partial<Settings>>('settings', {}));

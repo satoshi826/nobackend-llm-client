@@ -1,10 +1,10 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { generateDataKey, sealBytes } from '../crypto/data';
+import { generateDataKey } from '../crypto/data';
 import { CHUNK_BYTES, TAG_BYTES } from '../crypto/chunks';
 import { setDataKey } from './sealed';
 import { db } from './schema';
-import { moveStoredBytes, readContent, resealContents, writeContents } from './contents';
+import { readContent, resealContents, writeContents } from './contents';
 
 /** n bytes, every byte value among them */
 const bytes = (n: number) => new Uint8Array(n).map((_, i) => (i * 7) & 0xff);
@@ -15,7 +15,7 @@ const stored = async (id: string) => {
 /** The sizes of a content's stored chunks; null when it is not stored in chunks */
 const chunkSizes = async (id: string) => {
   const data = await stored(id);
-  return data && !(data instanceof Blob) && 'chunks' in data ? data.chunks.map((c) => c.size) : null;
+  return data && !(data instanceof Blob) ? data.chunks.map((c) => c.size) : null;
 };
 const read = async (id: string, mime = '') => new Uint8Array(await ((await readContent(id, 'current', mime)) as Blob).arrayBuffer());
 const nothing = async () => {};
@@ -63,22 +63,4 @@ describe('file contents in storage', () => {
     expect(await read('f')).toEqual(plain);
   });
 
-  // Development only, goes before the first release
-  it('reads bytes encrypted whole, as stored before chunks, and puts them in chunks when written again or resealed', async () => {
-    const key = await generateDataKey();
-    setDataKey(key);
-    const old = async (id: string, text: string) => {
-      const s = await sealBytes(key, new TextEncoder().encode(text).buffer);
-      await moveStoredBytes(id, { current: { iv: s.iv, data: new Blob([s.data]) } });
-    };
-    await old('a', 'old a');
-    await old('b', 'old b');
-    expect(await chunkSizes('a')).toBeNull();
-    expect(await ((await readContent('a', 'current', 'text/plain')) as Blob).text()).toBe('old a');
-    await writeContents('a', { current: new Blob(['new a']) }, key);
-    expect(await chunkSizes('a')).toEqual([5 + TAG_BYTES]);
-    await resealContents('b', key, key, nothing);
-    expect(await chunkSizes('b')).toEqual([5 + TAG_BYTES]);
-    expect(await ((await readContent('b', 'current', 'text/plain')) as Blob).text()).toBe('old b');
-  });
 });

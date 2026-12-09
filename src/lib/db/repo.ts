@@ -6,7 +6,6 @@ import { openValue, seal, sealValue, unseal, type SealedTable } from './sealed';
 import type { Sealed } from '../crypto/data';
 import type { DataKey } from '../crypto/data';
 import { DATA_TABLES } from './data-tables';
-import { renameFields } from './convert';
 import { contentCount } from './contents';
 
 const memConversations = new Map<string, Conversation>();
@@ -72,7 +71,7 @@ export async function listMessages(conversationId: string): Promise<MessageRecor
   if (memConversations.has(conversationId)) {
     return [...memMessages.values()].filter((m) => m.conversationId === conversationId);
   }
-  return Promise.all((await db().messages.where('conversationId').equals(conversationId).toArray()).map(async (m) => renameFields(await unseal(m))));
+  return Promise.all((await db().messages.where('conversationId').equals(conversationId).toArray()).map((m) => unseal(m)));
 }
 
 /**
@@ -96,14 +95,14 @@ export async function listHead(conversationId: string, leafId: string, n: number
     for (const m of beside) path.set(m.id, m);
     return { rows: [...path.values()], count: await db().messages.where('conversationId').equals(conversationId).count() };
   });
-  return { messages: await Promise.all(rows.map(async (m) => renameFields(await unseal(m)))), all: rows.length === count };
+  return { messages: await Promise.all(rows.map((m) => unseal(m))), all: rows.length === count };
 }
 
 export async function getMessage(id: string): Promise<MessageRecord | undefined> {
   const mem = memMessages.get(id);
   if (mem) return mem;
   const m = await db().messages.get(id);
-  return m ? renameFields(await unseal(m)) : undefined;
+  return m ? unseal(m) : undefined;
 }
 
 /** Save a message; a temporary conversation's (its conversation saved before it) stays in memory */
@@ -322,7 +321,7 @@ export async function wipeAll(): Promise<void> {
 /** Row counts per table (diagnostics; reads no content) */
 export async function tableCounts(): Promise<Record<string, number>> {
   const d = db();
-  const names = ['conversations', 'messages', 'nodes', 'files', 'fileData', 'blobs', 'skills', 'skillFiles', 'usage', 'models'] as const;
+  const names = ['conversations', 'messages', 'nodes', 'fileData', 'skills', 'skillFiles', 'usage', 'models'] as const;
   const out: Record<string, number> = {};
   for (const n of names) out[n] = await (n === 'fileData' ? contentCount() : d.table(n).count());
   return out;

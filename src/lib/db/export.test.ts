@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BACKUP_ENTRY, BACKUP_ZIP_LIMITS, EXPORT_FORMAT, EXPORT_VERSION, exportBackup, importAll, importBackup, registerMessageCleaner, upgradeBackup, validate } from './export';
+import { BACKUP_ENTRY, BACKUP_ZIP_LIMITS, EXPORT_FORMAT, EXPORT_VERSION, exportBackup, importAll, importBackup, registerMessageCleaner, validate } from './export';
 import { folderPath, resetCatalog } from './catalog';
 import { createFile, listFiles, listFolders, makeFolder, newFile, readBytes, storeBytes } from './files';
 import { getConversation } from './repo';
@@ -143,16 +143,6 @@ describe('validate (backup files)', () => {
     expect(v.skills![0].createdBy).toBeUndefined();
     expect(v.skills![1]).toMatchObject({ modelInvocable: false, createdBy: 'model' });
     expect(v.settings).toEqual([]);
-  });
-
-  it('takes an older backup\'s image bytes from base64 (before v7) or from the zip entry its row names, as files', async () => {
-    const im = (data: unknown, id = 'i') => ({ id, mime: 'image/png', createdAt: 1, data });
-    const png = new Blob(['png']);
-    const v = validate(...upgradeBackup(file({ version: 8, images: [im(btoa('old'), 'a'), im({ file: 'media/1.png' }, 'b'), im({ file: 'media/9.png' }, 'c'), im(5, 'd')] }), new Map([['media/1.png', png]])));
-    const images = v.files as { id: string; current: { data: Blob } }[];
-    expect(images.map((x) => x.id)).toEqual(['a', 'b']);
-    expect(await images[0].current.data.text()).toBe('old');
-    expect(await images[1].current.data.text()).toBe('png');
   });
 });
 

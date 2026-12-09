@@ -1,7 +1,7 @@
 // Bytes in storage (files' contents and thumbnails, skills' files): kept as a Blob, or with a passphrase encrypted
 // apart from their record, a chunk at a time (crypto/chunks.ts), so that reading them does not hold them whole in
 // memory. The encrypted chunks carry no type: a file's type is in its encrypted record.
-import { openBytes, openChunks, sealChunks, type DataKey, type SealedChunks } from '../crypto/data';
+import { openChunks, sealChunks, type DataKey, type SealedChunks } from '../crypto/data';
 import type { StoredBytes } from './schema';
 import { DataLockedError } from './sealed';
 
@@ -22,20 +22,15 @@ export async function storedBytes(data: Blob, key: DataKey | null): Promise<Blob
  */
 export async function bytesInMemory(data: StoredBytes): Promise<StoredBytes> {
   if (data instanceof Blob) return copy(data);
-  if ('chunks' in data) return { iv: data.iv, chunks: await Promise.all(data.chunks.map(copy)) };
-  return { iv: data.iv, data: await copy(data.data) };
+  return { iv: data.iv, chunks: await Promise.all(data.chunks.map(copy)) };
 }
 
 /** Stored bytes back as a Blob of type `mime` */
 export async function openStored(data: StoredBytes, mime: string, key: DataKey | null): Promise<Blob> {
   if (data instanceof Blob) return data.type === mime ? data : data.slice(0, data.size, mime);
   if (!key) throw new DataLockedError();
-  if ('chunks' in data) return openChunks(key, data, mime);
-  return new Blob([await openBytes(key, { iv: data.iv, data: await data.data.arrayBuffer() })], { type: mime });
+  return openChunks(key, data, mime);
 }
 
-/**
- * Whether stored bytes are in the form a key asks for: in chunks encrypted with it, or plain without one. Bytes
- * encrypted whole are not (development only, goes before the first release): resealing puts them in chunks
- */
-export const isStoredAs = (data: StoredBytes, from: DataKey | null, to: DataKey | null): boolean => (to ? !(data instanceof Blob) && 'chunks' in data && from === to : data instanceof Blob);
+/** Whether stored bytes are in the form a key asks for: in chunks encrypted with it, or plain without one */
+export const isStoredAs = (data: StoredBytes, from: DataKey | null, to: DataKey | null): boolean => (to ? !(data instanceof Blob) && from === to : data instanceof Blob);

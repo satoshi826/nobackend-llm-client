@@ -525,10 +525,7 @@ export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): Ex
   const out: ExportedFile[] = [];
   for (const f of raw as any[]) {
     if (!f || !isStr(f.id) || !isStr(f.path) || !isStr(f.mime) || !MIME.test(f.mime)) continue;
-    // Development only, goes before the first release: a type taken as text only now (application/javascript, say),
-    // held as bytes in a backup from before, comes in as bytes and is kept as text (importFiles)
-    const wasBytes = !/^(text\/|application\/(json|xml)$|image\/svg\+xml$)/.test(f.mime) && isStr(f.current?.data?.file);
-    const text = isTextMime(f.mime) && !wasBytes;
+    const text = isTextMime(f.mime);
     const version = (v: any): ExportedVersion | undefined => {
       if (!v || typeof v !== 'object') return undefined;
       const stamp: Stamp = { at: Number.isFinite(v.at) ? v.at : Date.now(), by: ['user', 'upload', 'outside'].includes(v.by) ? v.by : 'model' };
@@ -577,10 +574,9 @@ function importFiles(files: ExportedFile[]): Promise<number> {
         throw e;
       }
       const { current, previous, ...rest } = f;
-      // Development only, goes before the first release: bytes of a type taken as text only now are kept as text
-      const body = async (v: ExportedVersion) => ('text' in v ? v.text : isTextMime(f.mime) ? v.data.text() : v.data);
-      const now = await body(current);
-      const before = previous && (await body(previous));
+      const body = (v: ExportedVersion) => ('text' in v ? v.text : v.data);
+      const now = body(current);
+      const before = previous && body(previous);
       const record: FileRecord = {
         ...rest,
         path,
@@ -611,8 +607,6 @@ export const filesTable: DataTable<ExportedFile> = {
   clean: (raw, { files }) => cleanFiles(raw, files),
   importRows: (rows) => importFiles(rows),
   async reseal(from, to, onProgress) {
-    // Converted first (under the old key), so nothing in an older shape is written in the clear
-    await ensureCatalog();
     await fileStore.reseal?.(from, to, onProgress);
     resetCatalog();
   },

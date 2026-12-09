@@ -1,8 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import type { ChatMessage, ModelInfo, ProviderError } from '../providers/types';
 import type { UsageRecord } from '../usage';
-import { sealedFromBase64, type Sealed, type SealedChunks } from '../crypto/data';
-import { fromBase64 } from '../base64';
+import type { Sealed, SealedChunks } from '../crypto/data';
 import { tableWritten } from './changes';
 import type { Node, Stamp } from '../vfs/types';
 
@@ -132,12 +131,6 @@ export interface FileRecord {
  */
 export type NodeRecord = Node;
 
-/**
- * Development only, goes before the first release: a file's record before files and folders were nodes (its whole
- * path in one field), read only while stored data is converted (lib/db/convert.ts)
- */
-export type OldFileRecord = FileRecord;
-
 /** Characters of a text file kept in its record, for cards and lists */
 export const PREVIEW_CHARS = 300;
 
@@ -166,13 +159,6 @@ export type FileData =
   | { id: string; fileId: string; text: string }
   /** Any other file's version, or a thumbnail */
   | { id: string; fileId: string; data: StoredBytes };
-
-/** A row of the table before fileTexts (read only while stored data is converted; goes before release) */
-export interface FileVersionText {
-  id: string;
-  fileId: string;
-  text: string;
-}
 
 /** Skill (SKILL.md-compatible work instructions) */
 export interface Skill {
@@ -213,35 +199,8 @@ export interface SettingRecord {
   enc?: Sealed;
 }
 
-/**
- * Development only, goes before the first release: bytes encrypted whole, as they were stored before they were
- * encrypted in chunks (SealedChunks). The ciphertext is kept as a Blob
- */
-export interface SealedBytes {
-  iv: Uint8Array<ArrayBuffer>;
-  data: Blob;
-}
-
-/** Bytes as stored (lib/db/bytes.ts): plain, encrypted in chunks, or encrypted whole (development only) */
-export type StoredBytes = Blob | SealedChunks | SealedBytes;
-
-/**
- * A stored image or video in the table before files held every file (read only while stored data is converted: goes
- * before release). With a passphrase the bytes (enc), the thumbnail and the info (infoEnc) were encrypted
- */
-export interface BlobRecord {
-  id: string;
-  conversationId?: string;
-  messageId?: string;
-  createdAt: number;
-  mime: string;
-  size: number;
-  blob?: Blob;
-  enc?: SealedBytes;
-  thumb?: Blob | SealedBytes;
-  info?: { path?: string; origin?: Origin };
-  infoEnc?: Sealed;
-}
+/** Bytes as stored (lib/db/bytes.ts): plain, or encrypted in chunks */
+export type StoredBytes = Blob | SealedChunks;
 
 export interface ModelRecord extends ModelInfo {
   fetchedAt: number;
@@ -250,122 +209,31 @@ export interface ModelRecord extends ModelInfo {
 export class AppDB extends Dexie {
   conversations!: Table<Conversation, string>;
   messages!: Table<MessageRecord, string>;
-  blobs!: Table<BlobRecord, string>;
   models!: Table<ModelRecord, [string, string]>;
   settings!: Table<SettingRecord, string>;
   skills!: Table<Skill, string>;
   skillFiles!: Table<SkillFileRecord, string>;
   usage!: Table<UsageRecord, string>;
-  files!: Table<OldFileRecord, string>;
   nodes!: Table<NodeRecord, string>;
-  fileVersions!: Table<FileVersionText, string>;
   fileData!: Table<FileData, string>;
 
   constructor(name = 'nobackend-llm-client') {
     super(name);
-    this.version(1).stores({
-      conversations: 'id, updatedAt, folderId, pinned, *tags',
+    // One version: the app has no release whose data needs upgrading. Tables of earlier shapes go (null)
+    this.version(17).stores({
+      conversations: 'id, updatedAt, pinned, *tags',
       messages: 'id, conversationId, parentId, groupId, createdAt',
-      blobs: 'id, hash',
-      prompts: 'id, name, updatedAt',
-      providers: 'id',
       models: '[providerId+id], providerId, fetchedAt',
-      secrets: 'id',
-      settings: 'key'
+      settings: 'key',
+      skills: 'id, name, updatedAt',
+      skillFiles: 'id, skillId',
+      usage: 'id, at, providerId, conversationId',
+      nodes: 'id',
+      fileData: 'id, fileId',
+      blobs: null,
+      files: null,
+      fileVersions: null
     });
-    // v2: secrets removed since keys are kept by the key vault (a separate page). providers removed too since connections come from presets
-    this.version(2).stores({ secrets: null, providers: null });
-    // v5: images (blobs) indexed by conversation and time; the old hash index was never used
-    this.version(5).stores({ blobs: 'id, conversationId, createdAt' });
-    // v3: skills
-    this.version(3).stores({ skills: 'id, name, updatedAt' });
-    // v6: files (documents written by the model, files the user uploaded)
-    this.version(6).stores({ files: 'id, updatedAt, conversationId, kind' });
-    // v7: usage records indexed by conversation (the header shows each conversation's cost)
-    this.version(7).stores({ usage: 'id, at, providerId, conversationId' });
-    // v8: encrypted image bytes kept as Blobs (were ArrayBuffers, which every read of a record loaded into memory)
-    // v9: earlier versions of a file in their own table (the file record keeps the current one). Records in the
-    // old shape (all versions inside, possibly encrypted) are converted when the catalog loads: lib/db/convert.ts
-    this.version(9).stores({ fileVersions: 'id, fileId' });
-    // v10: conversations lose the folderId index (a field never used; folders now hold files, see workDir)
-    this.version(10).stores({ conversations: 'id, updatedAt, pinned, *tags' });
-    // v11: file texts in their own table (a file record is what lists show); the kind index goes (origin replaced it).
-    // Stored records are converted once after unlock (lib/db/convert.ts), as they are encrypted
-    this.version(11).stores({ files: 'id, updatedAt, conversationId', fileTexts: 'id, fileId' });
-    // v12 (development only, goes before the first release): encrypted data as bytes (was base64 text). Only the
-    // encoding changes, so this needs no key and runs even while the data is locked
-    this.version(12).stores({}).upgrade(async (tx) => {
-      type Old = { iv: string; ct: string };
-      const isOld = (x: unknown): x is Old => typeof (x as Old | undefined)?.ct === 'string';
-      for (const name of ['conversations', 'messages', 'prompts', 'skills', 'files', 'fileTexts', 'fileVersions']) {
-        await tx
-          .table(name)
-          .toCollection()
-          .modify((r: { enc?: unknown }) => {
-            if (isOld(r.enc)) r.enc = sealedFromBase64(r.enc);
-          });
-      }
-      await tx
-        .table('blobs')
-        .toCollection()
-        .modify((r: { infoEnc?: unknown; enc?: { iv: unknown }; thumb?: unknown }) => {
-          if (isOld(r.infoEnc)) r.infoEnc = sealedFromBase64(r.infoEnc);
-          if (typeof r.enc?.iv === 'string') r.enc.iv = fromBase64(r.enc.iv);
-          const thumb = r.thumb as { iv?: unknown } | undefined;
-          if (thumb && !(thumb instanceof Blob) && typeof thumb.iv === 'string') thumb.iv = fromBase64(thumb.iv);
-        });
-    });
-    // v13: a skill's files (SKILL.md's folder); a skill stored before has none
-    this.version(13).stores({ skillFiles: 'id, skillId' });
-    // v14 (development only, goes before the first release): every file's content in one table, images and videos
-    // too. Texts move as they are (their ciphertext is bound to no table); the records of images (blobs) are
-    // encrypted, so they move after unlock (lib/db/convert.ts). Dexie drops fileTexts only after this upgrade ran
-    this.version(14)
-      .stores({ fileData: 'id, fileId', fileTexts: null })
-      .upgrade(async (tx) => {
-        const rows = await tx.table('fileTexts').toArray();
-        if (rows.length) await tx.table('fileData').bulkPut(rows);
-      });
-    // v15: files and folders as nodes of a tree (an entry: the folder's id and a name), folders kept even when empty.
-    // Files' records move from files after unlock, as they are encrypted (lib/db/convert.ts); contents stay by id
-    this.version(15).stores({ nodes: 'id' });
-    // v16: saved prompts go (the app no longer keeps a list of system prompts)
-    this.version(16).stores({ prompts: null });
-    this.version(8)
-      .stores({ blobs: 'id, conversationId, createdAt' })
-      .upgrade((tx) =>
-        tx
-          .table('blobs')
-          .toCollection()
-          .modify((r: { enc?: { iv: string; data: Blob | ArrayBuffer } }) => {
-            if (r.enc && !(r.enc.data instanceof Blob)) r.enc = { iv: r.enc.iv, data: new Blob([r.enc.data]) };
-          })
-      );
-    // v4: usage records (survive deleting conversations). Rebuilt from the usage of existing answers
-    this.version(4)
-      .stores({ usage: 'id, at, providerId' })
-      .upgrade(async (tx) => {
-        const rows: UsageRecord[] = [];
-        await tx
-          .table('messages')
-          .filter((m: MessageRecord) => m.role === 'assistant' && !!(m.meta?.usage || m.meta?.costUsd !== undefined))
-          .each((m: MessageRecord) => {
-            const u = m.meta?.usage ?? {};
-            rows.push({
-              id: m.id,
-              at: m.createdAt,
-              providerId: m.meta?.providerId ?? '',
-              model: m.meta?.model ?? '',
-              kind: 'chat',
-              inputTokens: u.inputTokens ?? 0,
-              cachedInputTokens: u.cachedInputTokens ?? 0,
-              outputTokens: u.outputTokens ?? 0,
-              reasoningTokens: u.reasoningTokens ?? 0,
-              ...(m.meta?.costUsd !== undefined ? { costUsd: m.meta.costUsd } : {})
-            });
-          });
-        if (rows.length) await tx.table('usage').bulkPut(rows);
-      });
   }
 }
 

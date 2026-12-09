@@ -2,7 +2,7 @@
 // tool's and downloads' switches.
 import { computed } from '@preact/signals';
 import type { ImageExtras } from '../records';
-import { defineFeatureSettings, pickLegacy } from '../../../state/feature-settings';
+import { defineFeatureSettings } from '../../../state/feature-settings';
 import type { ImageModelInfo, TagFamily } from './providers/common';
 import { qualityTagsText, withQualityTags, type QualityTagsByFamily } from './presets';
 import type { TagSuggestions } from './tags';
@@ -43,13 +43,7 @@ const DEFAULT_IMAGE_SETTINGS = {
   tagSuggestions: 'auto' as TagSuggestions
 };
 // Sealed: image mode's last options hold the user's own text (the negative prompt)
-export const imageSettings = defineFeatureSettings('images', DEFAULT_IMAGE_SETTINGS, {
-  sealed: true,
-  legacy: (old) => {
-    const p = pickLegacy(old, DEFAULT_IMAGE_SETTINGS);
-    return p.imageDefaults ? { ...p, imageDefaults: { ...DEFAULT_IMAGE_SETTINGS.imageDefaults, ...p.imageDefaults } } : p;
-  }
-});
+export const imageSettings = defineFeatureSettings('images', DEFAULT_IMAGE_SETTINGS, { sealed: true });
 
 /** Image mode's options, with the defaults of options added after they were saved */
 export const imageDefaults = computed((): ImageDefaults => ({ ...DEFAULT_IMAGE_SETTINGS.imageDefaults, ...imageSettings.value.value.imageDefaults }));

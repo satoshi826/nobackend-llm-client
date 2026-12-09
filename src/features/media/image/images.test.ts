@@ -1,18 +1,17 @@
 import 'fake-indexeddb/auto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildGenerateBody, mapImageModel, sizeFor, veniceEditCost, veniceImageProvider } from './providers/venice';
-import { fileUsage, filesTable, getFile, makeFolder, listFiles, newFile, createFile, readBytes, readThumb, storeBytes, type NewBytes } from '../../../lib/db/files';
+import { fileUsage, filesTable, getFile, makeFolder, listFiles, newFile, createFile, readBytes, storeBytes, type NewBytes } from '../../../lib/db/files';
 import { setDataKey, unseal } from '../../../lib/db/sealed';
 import { resetCatalog } from '../../../lib/db/catalog';
-import { convertImage, renameFields } from '../../../lib/db/convert';
-import { generateDataKey, sealBytes, sealJSON } from '../../../lib/crypto/data';
+import { generateDataKey } from '../../../lib/crypto/data';
 import { db, type MessageRecord } from '../../../lib/db/schema';
 import type { ImageParams } from '../records';
 import * as repo from '../../../lib/db/repo';
 import { onFilesChange } from '../../../lib/db/changes';
 import { buildRequestMessages, registerMessageTransform } from '../../../lib/chat/request';
 import { imageNote } from './transform';
-import { registerMessageCleaner, upgradeBackup, validate } from '../../../lib/db/export';
+import { registerMessageCleaner, validate } from '../../../lib/db/export';
 import { cleanMediaFields } from '../backup';
 import { generationCost, ImageApiError } from './providers/common';
 import { imageStems, makeImageTool } from './tool';
@@ -38,7 +37,7 @@ const params = (o: Partial<ImageParams> = {}): ImageParams => ({ op: 'generate',
 
 afterEach(async () => {
   setDataKey(null);
-  await Promise.all([db().blobs.clear(), db().files.clear(), db().nodes.clear(), db().fileData.clear()]);
+  await Promise.all([db().nodes.clear(), db().fileData.clear()]);
   await filesTable.onConversationDeleted!('tmp', { temporary: true, withItems: false });
   resetCatalog();
 });
@@ -193,58 +192,6 @@ describe('image storage', () => {
       vi.useRealTimers();
     }
   });
-  it('moves images from the table before files held them all, as the data loads, giving one without a path its time name', async () => {
-    const at = new Date(2026, 0, 2, 3, 4, 5).getTime();
-    await db().blobs.put({ id: 'old', mime: 'image/png', createdAt: at, size: 1, blob: new Blob(['x'], { type: 'image/png' }) });
-    resetCatalog();
-    expect((await listImages()).find((i) => i.id === 'old')?.path).toBe('20260102-030405.png');
-    // Written as a file, so it keeps that name; the old row is gone
-    expect((await db().nodes.get('old'))?.name).toBe('20260102-030405.png');
-    expect(await db().blobs.count()).toBe(0);
-    expect(await (await getImage('old'))!.text()).toBe('x');
-  });
-  it('moves encrypted images as they are (bytes and thumbnail not encrypted again), and goes on after a stop halfway', async () => {
-    const key = await generateDataKey();
-    setDataKey(key);
-    const sealed = async (text: string) => {
-      const s = await sealBytes(key, new TextEncoder().encode(text).buffer);
-      return { iv: s.iv, data: new Blob([s.data], { type: 'image/png' }) };
-    };
-    const row = async (id: string, path: string) => ({
-      id,
-      conversationId: 'c1',
-      messageId: 'm1',
-      createdAt: 5,
-      mime: 'image/png',
-      size: 3,
-      enc: await sealed(`${id}-bytes`),
-      thumb: await sealed(`${id}-thumb`),
-      infoEnc: await sealJSON(key, { path, origin: { kind: 'web', url: 'https://a.example/x.png' } })
-    });
-    await db().blobs.bulkPut([await row('a', 'pics/a.png'), await row('b', 'pics/b.png')]);
-    // One moved, then the app stopped: the next load moves the other
-    const space = { ownerOf: () => undefined, holds: () => false };
-    expect((await convertImage('a', space))?.path).toBe('pics/a.png');
-    resetCatalog();
-    expect((await listImages()).map((i) => i.path).sort()).toEqual(['pics/a.png', 'pics/b.png']);
-    expect(await db().blobs.count()).toBe(0);
-    const b = (await getFile('b'))!;
-    expect(b).toMatchObject({ mime: 'image/png', messageId: 'm1', origin: { kind: 'web', url: 'https://a.example/x.png' }, bytes: 3, updatedAt: 5 });
-    expect(await (await getImage('b'))!.text()).toBe('b-bytes');
-    expect(await (await readThumb('b'))!.text()).toBe('b-thumb');
-    // Its record is encrypted; the encrypted bytes carry no type
-    expect(JSON.stringify(await db().nodes.get('b'))).not.toContain('pics');
-    const moved = await db().fileData.get('b:current');
-    expect(moved && 'data' in moved && !(moved.data instanceof Blob) && 'data' in moved.data && moved.data.data.type).toBe('');
-  });
-  it('reads an edit stored before (op edit) as a generation from its image', () => {
-    const edit = { op: 'edit', providerId: 'openai', model: 'gpt-image-2', prompt: 'add a hat', variants: 1, safeMode: false, format: 'png', sourceFileId: 'src-1' };
-    const m = renameFields({ id: 'm', imageRequest: edit, image: { params: edit } } as unknown as MessageRecord);
-    for (const p of [m.imageRequest!, m.image!.params]) {
-      expect(p).toMatchObject({ op: 'generate', model: 'gpt-image-2', prompt: 'add a hat', references: [{ fileId: 'src-1', role: 'content' }] });
-      expect(p).not.toHaveProperty('sourceFileId');
-    }
-  });
   it('keeps a brought-in image\'s name and origin, encrypted with a passphrase', async () => {
     const key = await generateDataKey();
     setDataKey(key);
@@ -303,21 +250,18 @@ describe('images in conversations', () => {
   });
 
   it('backups keep image parts and requests', () => {
-    const v = validate(...upgradeBackup({
+    const v = validate({
       format: 'nobackend-llm-client/export',
-      version: 5,
+      version: 11,
       conversations: [{ id: 'c', title: 't', createdAt: 1, updatedAt: 1 }],
       messages: [
         { id: 'u', conversationId: 'c', role: 'user', parts: [{ type: 'text', text: 'a cat' }], imageRequest: params({ op: 'bogus' as never }) },
         { id: 'a', conversationId: 'c', role: 'assistant', parts: [{ type: 'file', fileId: 'b', name: 'x', mimeType: 'image/png', width: 8, height: 8 }, { type: 'file', fileId: 'z', mimeType: 'text/html' }], image: { params: params(), seed: 3 } }
-      ],
-      prompts: [],
-      images: [{ id: 'b', conversationId: 'c', messageId: 'a', createdAt: 1, mime: 'image/png', data: 'AA==' }, { id: 'bad' }]
-    }, new Map()));
+      ]
+    });
     expect(v.messages[0].imageRequest).toBeUndefined();
     expect(v.messages[1].parts).toEqual([{ type: 'file', fileId: 'b', name: 'x', mimeType: 'image/png', width: 8, height: 8 }]);
     expect(v.messages[1].image).toMatchObject({ params: { op: 'generate', prompt: 'a cat' }, seed: 3 });
-    expect(v.files).toMatchObject([{ id: 'b', mime: 'image/png', messageId: 'a' }]);
   });
 
   it('generate_image tool validates input', async () => {

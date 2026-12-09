@@ -61,27 +61,3 @@ export async function sealChunks(k: DataKey, data: Blob): Promise<SealedChunks> 
 
 /** Chunks sealed by sealChunks back as a Blob of type `type`, decrypted one at a time */
 export const openChunks = (k: DataKey, s: SealedChunks, type: string): Promise<Blob> => decryptChunks(k.key, s.iv, s.chunks, type);
-
-/** Development only, goes before the first release: raw bytes encrypted whole, as they were stored before chunks */
-export async function sealBytes(k: DataKey, data: ArrayBuffer): Promise<{ iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer }> {
-  const iv = crypto.getRandomValues(new Uint8Array(new ArrayBuffer(IV_BYTES)));
-  return { iv, data: await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k.key, data) };
-}
-
-/** Development only, goes before the first release: bytes sealed by sealBytes back */
-export async function openBytes(k: DataKey, s: { iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer }): Promise<ArrayBuffer> {
-  return crypto.subtle.decrypt({ name: 'AES-GCM', iv: s.iv }, k.key, s.data);
-}
-
-/**
- * Development only (goes before the first release, with the schema upgrade that uses it): data sealed before it was
- * stored as bytes, with the IV and the ciphertext in base64
- */
-export function sealedFromBase64(old: { iv: string; ct: string }): Sealed {
-  const iv = fromBase64(old.iv);
-  const ct = fromBase64(old.ct);
-  const out = new Uint8Array(new ArrayBuffer(iv.length + ct.length));
-  out.set(iv);
-  out.set(ct, iv.length);
-  return out;
-}

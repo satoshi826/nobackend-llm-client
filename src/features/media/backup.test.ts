@@ -36,10 +36,6 @@ describe('image and video fields of a backup', () => {
     const extra = (x: unknown) => imported({ imageRequest: { op: 'generate', providerId: 'v', extra: x } }).imageRequest!.extra;
     expect(extra({ steps: 30, guidance: 'x', quality: 'high', compression: 140, promptRewrite: false, script: 'x' })).toEqual({ steps: 30, quality: 'high', compression: 100, promptRewrite: false });
     expect(extra({ steps: 'x' })).toBeUndefined();
-    // An edit by instructions from before (op edit) is a generation from its image
-    const edit = imported({ imageRequest: { op: 'edit', providerId: 'v', prompt: 'add a hat', sourceFileId: 'src-1' } }).imageRequest!;
-    expect(edit).toMatchObject({ op: 'generate', prompt: 'add a hat', references: [{ fileId: 'src-1', role: 'content' }] });
-    expect(edit.sourceFileId).toBeUndefined();
     expect(imported({ image: { params: { op: 'nope' } } }).image).toBeUndefined();
   });
 

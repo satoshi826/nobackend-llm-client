@@ -6,12 +6,10 @@ import { db, type Conversation, type MessageRecord, type Skill } from './schema'
 import { FRONTMATTER_MAX, validateSkill } from '../skills/skill';
 import { openValue, seal, unseal } from './sealed';
 import { DATA_TABLES } from './data-tables';
-import { renameFields } from './convert';
 import type { Attachment, SavedChatOptions } from './schema';
 import type { Part } from '../providers/types';
 import { t } from './messages';
-import { cleanFolderName, extOf, extOfMime, pathFits, textMimeFromName, timeName } from '../paths';
-import { base64ToBlob } from '../base64';
+import { cleanFolderName, extOf, pathFits } from '../paths';
 import { isZip, unzip, zip, ZipError, ZipTooLargeError, type ZipEntry } from '../zip';
 import { ensureCatalog, folderPath } from './catalog';
 import { importWorkDir } from './files';
@@ -96,7 +94,7 @@ export async function exportBackup(includeBinary = false): Promise<Blob> {
   await ensureCatalog();
   const exported = ({ workDirId, ...c }: Conversation): ExportedConversation => ({ ...c, ...(folderPath(workDirId) ? { workDir: folderPath(workDirId) } : {}) });
   list('conversations', (await openAll(await d.conversations.toArray())).map(exported));
-  list('messages', (await openAll(await d.messages.toArray())).map(renameFields));
+  list('messages', await openAll(await d.messages.toArray()));
   list('skills', await openAll(await d.skills.toArray()));
   for (const table of DATA_TABLES) {
     list(table.key, await table.exportRows({ includeBinary }));
@@ -142,7 +140,7 @@ export interface ImportResult {
 
 /** Validate the format, then merge (existing IDs are not overwritten, i.e. skipped). files: the zip's entries by name */
 export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> = new Map()): Promise<ImportResult> {
-  const f = validate(...upgradeBackup(raw, files));
+  const f = validate(raw, files);
   const d = db();
   const res: ImportResult = { conversations: 0, messages: 0, skills: 0, skipped: 0, tables: {} };
   // Encrypt up front, outside the transaction (awaiting inside would close the transaction)
@@ -287,43 +285,6 @@ function cleanMeta(x: any): MessageRecord['meta'] {
     finishReason: str(x.finishReason),
     truncated: num(x.truncated)
   };
-}
-
-/**
- * Development only, goes before the first release with the backups of v6 to v8 (backups/): a backup of an older
- * version in the shape of v9, which is v10's without folders, so validate knows only that. Its images (and videos)
- * become files with their bytes (base64 ones, before v7, become entries of their own), its files' versions their
- * current and previous text, and its messages name stored files as today
- */
-export function upgradeBackup(raw: unknown, files: ReadonlyMap<string, Blob>): [unknown, ReadonlyMap<string, Blob>] {
-  const r = raw as Record<string, any> | null;
-  if (!r || typeof r !== 'object' || typeof r.version !== 'number' || r.version >= 9) return [raw, files];
-  const entries = new Map(files);
-  const origin = (o: any): unknown => (o?.kind === 'web' ? { kind: 'web', url: o.url } : o?.kind === 'upload' ? { kind: 'upload' } : { kind: 'made' });
-  const texts = (Array.isArray(r.files) ? r.files : []).flatMap((f: any) => {
-    if (!f || !isStr(f.name) || !Array.isArray(f.versions)) return [];
-    const [previous, current] = f.versions.length > 1 ? f.versions.slice(-2) : [undefined, f.versions[0]];
-    // Older still: kind ('document' | 'upload') and url in place of origin
-    const from = f.origin ?? (isStr(f.url) ? { kind: 'web', url: f.url } : { kind: f.kind === 'upload' ? 'upload' : 'made' });
-    return [{ id: f.id, path: f.name, mime: textMimeFromName(f.name), origin: origin(from), conversationId: f.conversationId, createdAt: f.createdAt, updatedAt: f.updatedAt, current, ...(previous ? { previous } : {}) }];
-  });
-  const images = (Array.isArray(r.images) ? r.images : []).flatMap((im: any) => {
-    if (!im || !isStr(im.id) || !isStr(im.mime)) return [];
-    let data = im.data;
-    if (isStr(data)) {
-      const name = `v${r.version}/${im.id}`;
-      entries.set(name, base64ToBlob(data, im.mime));
-      data = { file: name };
-    }
-    // Its info: { path, origin } since v7, { name, source } before, or none (made before images had paths)
-    const info = im.info ?? {};
-    const from = origin(info.origin ?? info.source);
-    const at = Number.isFinite(im.createdAt) ? im.createdAt : Date.now();
-    return [{ id: im.id, path: info.path ?? info.name ?? timeName(at, extOfMime(im.mime)), mime: im.mime, origin: from, conversationId: im.conversationId, messageId: im.messageId, createdAt: at, updatedAt: at, current: { at, by: (from as { kind: string }).kind === 'made' ? 'model' : 'upload', data } }];
-  });
-  const messages = Array.isArray(r.messages) ? r.messages.map((m: unknown) => (m && typeof m === 'object' ? renameFields(m) : m)) : r.messages;
-  const { images: _i, ...rest } = r;
-  return [{ ...rest, messages, files: [...texts, ...images] }, entries];
 }
 
 export function validate(raw: unknown, files: ReadonlyMap<string, Blob> = new Map()): ExportFile {

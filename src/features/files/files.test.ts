@@ -3,12 +3,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cleanFiles, createFile, deleteFiles, filesTable, getFile, listFiles, newFile, readText, setText } from '../../lib/db/files';
 import { baseName, cleanFileName, fitPath, folderOf, pathFits } from '../../lib/paths';
 import { entryOf, resetCatalog, type FileEntry, type TextEntry } from '../../lib/db/catalog';
-import type { FileNode } from '../../lib/vfs/types';
-import { seal, setDataKey, unseal } from '../../lib/db/sealed';
-import { generateDataKey } from '../../lib/crypto/data';
 import { exportBackup, type ExportFile, importAll } from '../../lib/db/export';
 import { db } from '../../lib/db/schema';
-import { storedFileIds, writeContents } from '../../lib/db/contents';
+import { storedFileIds } from '../../lib/db/contents';
 import { textBytes, type MessageRecord } from '../../lib/db/schema';
 import { buildRequestMessages } from '../../lib/chat/request';
 import { attachmentsTransform, fileBlock, withAttachments } from './transform';
@@ -1089,92 +1086,6 @@ describe('file storage and backups', () => {
     expect(await readText('file-1', 'previous')).toBe('one');
     await deleteFiles(['file-1']);
     expect(await storedFileIds()).not.toContain('file-1');
-  });
-  it('converts records in older shapes as the catalog loads (encrypted too)', { timeout: 30_000 }, async () => {
-    const key = await generateDataKey();
-    setDataKey(key);
-    try {
-      // Before v9: every version inside; only the newest two stay
-      const legacy = { id: 'old-1', name: 'old.md', mime: 'text/markdown', kind: 'upload', source: 'PDF から抽出', createdAt: 1, updatedAt: 2, size: 3, versions: [{ v: 1, at: 1, text: 'zero', by: 'model' }, { v: 2, at: 2, text: 'first', by: 'model' }, { v: 3, at: 3, text: 'new', by: 'user' }] };
-      // v9: the current version inside, a list of earlier ones, their texts as rows '<id>:<v>'
-      const v9 = { id: 'v9', name: 'v9.md', mime: 'text/markdown', kind: 'document', url: 'https://example.com/a', createdAt: 1, updatedAt: 2, size: 1, current: { v: 3, at: 3, text: 'c', by: 'user', note: 'x' }, history: [{ v: 1, at: 1, by: 'model' }, { v: 2, at: 2, by: 'model' }] };
-      // Then: the current text inside, the previous one in a row '<id>'
-      const v10 = { id: 'v10', name: 'v10.md', mime: 'text/markdown', kind: 'document', createdAt: 1, updatedAt: 2, size: 1, current: { at: 3, text: 'now', by: 'model' }, previous: { at: 2, by: 'user' } };
-      // v11 at first: named, not given a path, and sized in characters
-      const sized = { id: 'v11', name: 'v11.md', mime: 'text/markdown', origin: { kind: 'made' }, createdAt: 1, updatedAt: 2, size: 2, preview: 'あい', current: { at: 2, by: 'model' } };
-      await db().files.bulkPut([await seal('files', legacy as never), await seal('files', v9 as never), await seal('files', v10 as never), await seal('files', sized as never)]);
-      await db().fileData.put(await seal('fileData', { id: 'v11:current', fileId: 'v11', text: 'あい' }));
-      await db().fileVersions.bulkPut([
-        await seal('fileVersions', { id: 'v9:1', fileId: 'v9', v: 1, text: 'a' } as never),
-        await seal('fileVersions', { id: 'v9:2', fileId: 'v9', v: 2, text: 'b' } as never),
-        await seal('fileVersions', { id: 'v10', fileId: 'v10', text: 'before' } as never)
-      ]);
-      resetCatalog();
-      const old = (await getFile('old-1'))!;
-      expect(old.origin).toEqual({ kind: 'upload' });
-      expect('fromPdf' in old).toBe(false);
-      expect(await readText('old-1')).toBe('new');
-      expect(await readText('old-1', 'previous')).toBe('first');
-      const g = (await getFile('v9'))!;
-      expect(g.current).toEqual({ at: 3, by: 'user' });
-      expect(g.origin).toEqual({ kind: 'web', url: 'https://example.com/a' });
-      expect(await readText('v9', 'previous')).toBe('b');
-      expect(await readText('v10')).toBe('now');
-      expect(await readText('v10', 'previous')).toBe('before');
-      // Sizes are in UTF-8 bytes
-      expect(old.bytes).toBe(3);
-      expect((await getFile('v11'))!.bytes).toBe(6);
-      expect((await getFile('v11'))!.path).toBe('v11.md');
-      expect(await readText('v11')).toBe('あい');
-      expect('size' in (await unseal((await db().nodes.get('v11'))!))).toBe(false);
-      // Written back as nodes, encrypted; the old rows are gone
-      expect(await db().files.count()).toBe(0);
-      const raw = await db().nodes.get('old-1');
-      expect((raw as unknown as Record<string, unknown>).versions).toBeUndefined();
-      expect(JSON.stringify(raw)).not.toContain('first');
-      expect(await db().fileVersions.count()).toBe(0);
-      expect(JSON.stringify(await db().fileData.get('old-1:current'))).not.toContain('new');
-    } finally {
-      setDataKey(null);
-    }
-  });
-  it('keeps a file whose type says text but that was stored as bytes as text, as the catalog loads it (encrypted too)', async () => {
-    // Without the records the tests before left, encrypted with their keys
-    await Promise.all([db().files.clear(), db().nodes.clear(), db().fileData.clear()]);
-    const key = await generateDataKey();
-    setDataKey(key);
-    try {
-      // Saved while application/javascript was not taken as text: its bytes, and those before its last change
-      const at = { at: 1, by: 'upload' as const };
-      const js = { id: 'js', path: 'scene/three.min.js', mime: 'application/javascript', origin: { kind: 'web' as const, url: 'https://cdn.example/three.min.js' }, createdAt: 1, updatedAt: 2, bytes: 16, current: at, previous: at };
-      // One that is no text at all keeps its bytes, under a type that says so
-      const odd = { id: 'odd', path: 'scene/odd.js', mime: 'application/javascript', origin: { kind: 'made' as const }, createdAt: 1, updatedAt: 2, bytes: 3, current: at };
-      await db().files.bulkPut([await seal('files', js), await seal('files', odd)]);
-      await writeContents('js', { current: new Blob(['var THREE = {};\n']), previous: new Blob(['var OLD;']) }, key);
-      await writeContents('odd', { current: new Blob([new Uint8Array([0, 1, 2])]) }, key);
-      resetCatalog();
-      const f = (await getFile('js'))!;
-      expect(f.kind === 'text' && f.preview).toBe('var THREE = {};\n');
-      expect(f.mime).toBe('application/javascript');
-      expect(await readText('js')).toBe('var THREE = {};\n');
-      expect(await readText('js', 'previous')).toBe('var OLD;');
-      expect((await getFile('odd'))!.mime).toBe('application/octet-stream');
-      // Written back so: the next load reads it as it is
-      resetCatalog();
-      expect((await unseal((await db().nodes.get('js'))!) as FileNode).preview).toBe('var THREE = {};\n');
-      expect(await readText('js')).toBe('var THREE = {};\n');
-      await deleteFiles(['js', 'odd']);
-    } finally {
-      setDataKey(null);
-    }
-  });
-  it('takes in a backup\'s file whose type says text but that it holds as bytes, as text', async () => {
-    const rows = cleanFiles([{ id: 'b-js', path: 'lib/a.js', mime: 'application/javascript', origin: { kind: 'upload' }, current: { at: 1, data: { file: 'files/b-js' } } }], new Map([['files/b-js', new Blob(['let a = 1;'])]]));
-    expect(rows.map((r) => [r.path, r.mime])).toEqual([['lib/a.js', 'application/javascript']]);
-    expect(await filesTable.importRows(rows)).toBe(1);
-    expect((await getFile('b-js'))!.kind).toBe('text');
-    expect(await readText('b-js')).toBe('let a = 1;');
-    await deleteFiles(['b-js']);
   });
   it('gives a file of a backup whose path is in use a number as it comes in: the file already there keeps its path', async () => {
     await createFile(newFile({ id: 'here', path: 'notes/a.md', origin: { kind: 'made' }, text: 'mine', by: 'user' }), 'mine');

@@ -1,9 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFile, getFile, listFiles, makeFolder, newFile, readBytes, readText, storeBytes, type NewBytes } from '../../lib/db/files';
-import { folderPath, resetCatalog } from '../../lib/db/catalog';
-import { folderNameFor } from '../../lib/paths';
-import { moveIntoWorkDirs } from '../../lib/db/paths';
+import { resetCatalog } from '../../lib/db/catalog';
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 import { putConversation } from '../../lib/db/repo';
 import { conversations } from '../../state/conversations';
@@ -202,9 +200,6 @@ describe('working folder', () => {
     await expect(toolsFor(b).run('read_file', { path: '/user/notes/x.md' })).rejects.toThrow();
     await expect(toolsFor(d).run('write_file', { path: 'x.md', content: '3' })).rejects.toThrow(/作業フォルダがありません/);
     expect(workDirOf('d')).toBe('');
-    // When no one chose a name (a fetched file came first): after the file, and the date only for nothing better
-    expect(folderNameFor('Market Report.pdf', 0)).toBe('Market Report/');
-    expect(folderNameFor('..', new Date(2026, 10, 27).getTime())).toBe('2026-11-27/');
   });
 
   it('reaches only its own folder; a file attached from outside is read but not changed', async () => {
@@ -361,42 +356,6 @@ describe('files in requests', () => {
     expect(sent[1]).toContain('<file name="/attachments/a (3).md">');
     expect(sent.join('')).not.toMatch(/id=/);
     expect((await toolsFor(c, history).run('read_file', { path: '/attachments/a (3).md' })).content).toContain('second');
-  });
-});
-
-describe('moving older data', () => {
-  it('keeps a conversation’s own top folder as its working folder, and moves loose files into one named after them', async () => {
-    const site = conv('site');
-    const loose = conv('loose');
-    await putConversation(site);
-    await putConversation(loose);
-    await make({ id: 'p', path: 'site/index.html', origin: { kind: 'made' }, text: '<link href="style.css">', by: 'model', conversationId: 'site' });
-    await make({ id: 's', path: 'site/style.css', origin: { kind: 'made' }, text: 'p{}', by: 'model', conversationId: 'site' });
-    await make({ id: 'c', path: 'counter.html', origin: { kind: 'made' }, text: '<p>', by: 'model', conversationId: 'loose' });
-    await make({ id: 'j', path: 'js/app.js', origin: { kind: 'made' }, text: '1', by: 'model', conversationId: 'loose' });
-    // An image attached in the chat stays where the user put it
-    await putImage({ id: 'img', mime: 'image/png', conversationId: 'loose', origin: { kind: 'upload' }, name: 'cat.png' }, new Blob(['x'], { type: 'image/png' }));
-    const moved = await moveIntoWorkDirs([site, loose]);
-    expect(moved.map((x) => folderPath(x.workDirId))).toEqual(['site/', 'counter/']);
-    expect(folderPath((await db().conversations.get('site'))!.workDirId)).toBe('site/');
-    expect((await getFile('p'))!.path).toBe('site/index.html');
-    // Moved together, so references between them still hold
-    expect((await getFile('c'))!.path).toBe('counter/counter.html');
-    expect((await getFile('j'))!.path).toBe('counter/js/app.js');
-    expect((await listImages()).find((im) => im.id === 'img')!.path).toBe('cat.png');
-    // Done once: a conversation with a folder is left alone
-    expect(await moveIntoWorkDirs(moved)).toEqual([]);
-  });
-
-  it('moves a conversation whose top folder holds other files too', async () => {
-    const c = conv('mixed');
-    await putConversation(c);
-    await make({ id: 'a', path: 'shared/a.md', origin: { kind: 'made' }, text: 'a', by: 'model', conversationId: 'mixed' });
-    await make({ id: 'b', path: 'shared/b.md', origin: { kind: 'upload' }, text: 'b', by: 'upload' });
-    const [m] = await moveIntoWorkDirs([c]);
-    expect(folderPath(m.workDirId)).toBe('a/');
-    expect((await getFile('a'))!.path).toBe('a/shared/a.md');
-    expect((await getFile('b'))!.path).toBe('shared/b.md');
   });
 });
 

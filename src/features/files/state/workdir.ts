@@ -2,7 +2,6 @@
 // skills' folders, as the skills feature gives them, and the conversation's other files at /attachments/) and
 // run_javascript, and loading the data
 import * as fdb from '../../../lib/db/files';
-import { convertWorkDirs, moveIntoWorkDirs } from '../../../lib/db/paths';
 import { allFolders, atPath, catalogFile, ensureCatalog, filesIn, folderAt, folderPath, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
 import { changedOutside } from '../../../lib/db/file-store';
 import { attachmentsOf, fileUses, modelPathOf } from './attachments';
@@ -13,7 +12,7 @@ import { conversations, currentId, draft, updateConversation, writingOf } from '
 import { filesVersion } from '../../../state/stored';
 import { computed } from '@preact/signals';
 import { registerDataLoader } from '../../../state/lifecycle';
-import { defineFeatureSettings, pickLegacy } from '../../../state/feature-settings';
+import { defineFeatureSettings } from '../../../state/feature-settings';
 import { contributedDynamicTools, contributedTools, registerToolProvider } from '../../../state/tool-registry';
 import { filesNote, makeFileTools, MAX_MATCHES, NO_FOLDER_NOTE, outsideNames, RUN_JAVASCRIPT, type Match, type SkillFolders } from '../tools';
 import { makeRunJavaScriptTool } from '../script';
@@ -43,7 +42,7 @@ import { noFile, noSkillFile, notText } from '../tools/variant';
 import { resultScale } from '../../../lib/tools/caps';
 
 /** Let chat models work on the files of their working folder (the file tools) */
-export const fileSettings = defineFeatureSettings('files', { fileTools: true }, { legacy: (old) => pickLegacy(old, { fileTools: true }) });
+export const fileSettings = defineFeatureSettings('files', { fileTools: true });
 
 /**
  * Keep what was fetched, as it is, in the conversation's working folder (so its tools can reach it): a text file as
@@ -540,16 +539,10 @@ registerToolProvider({
   }
 });
 
-// Once the data can be read (and after an import), after the first screen: the catalog loads (converting data in older
-// shapes), conversations from before working folders were folders' ids, or from before working folders, get one
-// (development only, goes before release)
+// Once the data can be read (and after an import), after the first screen: the catalog loads
 registerDataLoader(
   async () => {
-    await fdb.listFiles();
-    for (const convert of [convertWorkDirs, moveIntoWorkDirs]) {
-      const moved = await convert(conversations.value);
-      if (moved.length) conversations.value = conversations.value.map((c) => moved.find((m) => m.id === c.id) ?? c);
-    }
+    await ensureCatalog();
     catalogLoads.value++;
     if (fileList.peek()) await refreshFiles();
   },

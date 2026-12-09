@@ -1,8 +1,5 @@
-import 'fake-indexeddb/auto';
-import Dexie from 'dexie';
 import { describe, expect, it } from 'vitest';
 import { bucketFor, bucketStart, estimateCost, makeUsageRecord, summarizeUsage, type UsageRecord } from './usage';
-import { AppDB } from './db/schema';
 
 const DAY = 86_400_000;
 const rec = (o: Partial<UsageRecord>): UsageRecord => ({ id: Math.random().toString(36), at: 0, providerId: 'p', model: 'm', kind: 'chat', inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 0, ...o });
@@ -73,21 +70,4 @@ describe('usage', () => {
     expect(s.by.conversation.map((c) => c.key)).toEqual(['c2', 'c1']);
   });
 
-  it('backfills the usage log from existing replies when upgrading the database', async () => {
-    const name = 'usage-upgrade-test';
-    const old = new Dexie(name);
-    old.version(3).stores({ conversations: 'id', messages: 'id, conversationId', blobs: 'id', prompts: 'id', models: '[providerId+id]', settings: 'key', skills: 'id, name, updatedAt' });
-    await old.open();
-    await old.table('messages').bulkPut([
-      { id: 'a1', conversationId: 'c', role: 'assistant', parts: [], createdAt: 5, status: 'done', meta: { providerId: 'venice', model: 'x', usage: { inputTokens: 3, outputTokens: 4 }, costUsd: 0.1 } },
-      { id: 'u1', conversationId: 'c', role: 'user', parts: [], createdAt: 4, status: 'done' }
-    ]);
-    old.close();
-    const db = new AppDB(name);
-    await db.open();
-    expect(await db.usage.toArray()).toEqual([
-      { id: 'a1', at: 5, providerId: 'venice', model: 'x', kind: 'chat', inputTokens: 3, cachedInputTokens: 0, outputTokens: 4, reasoningTokens: 0, costUsd: 0.1 }
-    ]);
-    db.close();
-  });
 });

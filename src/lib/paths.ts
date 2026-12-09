@@ -216,19 +216,6 @@ export function timeName(at: number, ext: string): string {
   return `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.${ext}`;
 }
 
-/** A folder named by a local date: '2026-11-27/' */
-export function dateFolder(at: number): string {
-  const d = new Date(at);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}/`;
-}
-
-/** A folder's name when no one chose one: after a file ('report.md' → 'report/'), else by the date */
-export function folderNameFor(path: string, at: number): string {
-  const base = baseName(path);
-  const dot = base.lastIndexOf('.');
-  return cleanFolderName(dot > 0 ? base.slice(0, dot) : base) || dateFolder(at);
-}
-
 /** Something that has a path: a file */
 export interface PathOwner {
   id: string;

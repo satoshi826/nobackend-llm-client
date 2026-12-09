@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { generateDataKey, importDataKey, openBytes, openJSON, sealBytes, sealJSON, sealedFromBase64 } from './data';
+import { generateDataKey, importDataKey, openJSON, sealJSON } from './data';
 
 describe('data key', () => {
-  it('round-trips JSON and bytes, with a fresh IV every time', async () => {
+  it('round-trips JSON, with a fresh IV every time', async () => {
     const k = await generateDataKey();
     const value = { title: '秘密', n: 3, list: [1, 'two'] };
     const a = await sealJSON(k, value);
@@ -11,10 +11,6 @@ describe('data key', () => {
     expect(a).not.toEqual(b);
     expect(new TextDecoder().decode(a)).not.toContain('秘密');
     expect(await openJSON(k, a)).toEqual(value);
-
-    const bytes = new Uint8Array([0, 1, 2, 250, 255]).buffer;
-    const s = await sealBytes(k, bytes);
-    expect(new Uint8Array(await openBytes(k, s))).toEqual(new Uint8Array(bytes));
   });
 
   it('opens data again after the key is restored from its raw form', async () => {
@@ -34,12 +30,5 @@ describe('data key', () => {
     const tampered = s.slice();
     tampered[12] ^= 1;
     await expect(openJSON(k, tampered)).rejects.toThrow();
-  });
-
-  it('opens data sealed before it was stored as bytes, once converted', async () => {
-    const k = await generateDataKey();
-    const s = await sealJSON(k, { a: 1 });
-    const b64 = (x: Uint8Array) => btoa(String.fromCharCode(...x));
-    expect(await openJSON(k, sealedFromBase64({ iv: b64(s.subarray(0, 12)), ct: b64(s.subarray(12)) }))).toEqual({ a: 1 });
   });
 });

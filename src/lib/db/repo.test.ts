@@ -163,6 +163,6 @@ describe('settings and counts', () => {
     await repo.putConversation(conv('a'));
     await repo.putMessage(msg('a1', 'a', 'x'));
     const counts = await repo.tableCounts();
-    expect(counts).toMatchObject({ conversations: 1, messages: 1, files: 0, usage: 0 });
+    expect(counts).toMatchObject({ conversations: 1, messages: 1, nodes: 0, usage: 0 });
   });
 });

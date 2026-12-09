@@ -1,17 +1,14 @@
 // The file store of the web: files and folders as nodes in the nodes table, contents in fileData (contents.ts), both
-// encrypted with a passphrase (sealed.ts). Nothing changes them outside the app. A commit is one transaction. Records
-// stored before files were nodes are converted as they are listed (convert.ts).
+// encrypted with a passphrase (sealed.ts). Nothing changes them outside the app. A commit is one transaction.
 import { db, type FileData, type NodeRecord } from './schema';
 import { currentDataKey, seal, unseal } from './sealed';
 import { contentRows, readContent, readCurrentTexts, resealContents } from './contents';
-import { convertFiles } from './convert';
 import type { Store } from '../vfs/store';
 
 export const fileStore: Store = {
   async list() {
     // Opened together (decrypting is cheap)
-    const nodes = await Promise.all((await db().nodes.toArray()).map((r) => unseal(r)));
-    return convertFiles(nodes);
+    return Promise.all((await db().nodes.toArray()).map((r) => unseal(r)));
   },
   read: readContent,
   readTexts: readCurrentTexts,

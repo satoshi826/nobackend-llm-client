@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { storageBreakdown } from './storage-usage';
 import { approxBytes, db } from './schema';
+import { createFile, newFile } from './files';
 
 describe('storage breakdown', () => {
   it('counts binary data as is and characters by the bytes they take', () => {
@@ -25,5 +26,12 @@ describe('storage breakdown', () => {
     expect(b.texts).toEqual({ count: 0, bytes: 0 });
     expect(b.images).toEqual({ count: 0, bytes: 0 });
     expect(b.videos).toEqual({ count: 0, bytes: 0 });
+  });
+
+  it('counts each file by its kind, and no folder', async () => {
+    await createFile(newFile({ id: 't', path: 'notes/a.md', origin: { kind: 'made' }, text: 'hello', by: 'model' }), 'hello');
+    const b = await storageBreakdown();
+    expect(b.texts.count).toBe(1);
+    expect(b.texts.bytes).toBeGreaterThan(5);
   });
 });

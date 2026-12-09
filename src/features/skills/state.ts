@@ -47,9 +47,7 @@ const BUILTINS = BUILTIN_SKILLS.map((b): Skill & { needs?: 'pageApi' } => ({
 /** Built-in skills offered (including ones turned off): those whose setting is on */
 export const builtinSkills = computed((): Skill[] => BUILTINS.filter((b) => !b.needs || settings.value[b.needs]));
 /** Built-in skills that are turned off */
-export const skillSettings = defineFeatureSettings('skills', { disabledBuiltinSkills: [] as string[] }, {
-  legacy: (old) => (Array.isArray(old.disabledBuiltinSkills) ? { disabledBuiltinSkills: old.disabledBuiltinSkills.filter((x): x is string => typeof x === 'string') } : {})
-});
+export const skillSettings = defineFeatureSettings('skills', { disabledBuiltinSkills: [] as string[] });
 /** Usable skills (enabled built-ins + user skills) */
 export const allSkills = computed(() => [...builtinSkills.value.filter((s) => !skillSettings.value.value.disabledBuiltinSkills.includes(s.name)), ...skills.value]);
 /** Skills the model can choose from the list */

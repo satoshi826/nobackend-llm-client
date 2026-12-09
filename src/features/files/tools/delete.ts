@@ -7,7 +7,6 @@ import type { PlannedChange } from './types';
 export const deleteTool = (c: ToolContext): Tool<{ path: string }> => ({
   name: DELETE_FILE,
   label: t('tool.delete'),
-  deferred: 'Delete a file.',
   description: 'Delete a file of any type. It cannot be undone, so delete only what is no longer needed (a leftover, or a file the user asked to remove).',
   parameters: { type: 'object', properties: { path: c.PATH }, required: ['path'] },
   risk: 'write',

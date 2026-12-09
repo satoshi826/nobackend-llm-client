@@ -28,15 +28,11 @@ describe('about_app', () => {
     expect(sent.find((x) => x.name === LOAD_TOOLS)?.description ?? '').not.toContain(ABOUT_APP);
   });
 
-  it('is a line in load_tools once turned on, and sent in full once loaded', () => {
+  it('is sent in full once turned on', () => {
     settings.value = { ...DEFAULT_SETTINGS, appInfoTools: true };
     const none = step();
-    expect(none.sent.map((x) => x.name)).not.toContain(ABOUT_APP);
-    const load = none.sent.find((x) => x.name === LOAD_TOOLS)!;
-    expect(load.description).toContain(`- ${ABOUT_APP}: `);
-    expect(load.parameters).toMatchObject({ properties: { names: { items: { enum: expect.arrayContaining([ABOUT_APP]) } } } });
-    expect(none.callable.map((x) => x.name)).toContain(ABOUT_APP);
-    expect(step([ABOUT_APP]).sent.map((x) => x.name)).toContain(ABOUT_APP);
+    expect(none.sent.map((x) => x.name)).toContain(ABOUT_APP);
+    expect(none.sent.map((x) => x.name)).not.toContain(LOAD_TOOLS);
   });
 
   it('answers with the fixed text and this session’s facts, and nothing of the user’s', async () => {

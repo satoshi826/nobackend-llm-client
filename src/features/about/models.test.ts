@@ -69,12 +69,9 @@ describe('list_models', () => {
     expect(sent.find((x) => x.name === LOAD_TOOLS)?.description ?? '').not.toContain(LIST_MODELS);
   });
 
-  it('is a line in load_tools with about_app once turned on, and takes only the providers in use', () => {
+  it('is sent in full with about_app once turned on, and takes only the providers in use', () => {
     on();
-    const none = step();
-    expect(none.sent.map((x) => x.name)).not.toContain(LIST_MODELS);
-    expect(none.sent.find((x) => x.name === LOAD_TOOLS)!.description).toContain(`- ${LIST_MODELS}: `);
-    const tool = step([LIST_MODELS]).sent.find((x) => x.name === LIST_MODELS)!;
+    const tool = step().sent.find((x) => x.name === LIST_MODELS)!;
     expect(tool.parameters).toMatchObject({ properties: { provider: { enum: ['openrouter', 'venice'] }, kind: { enum: ['chat', 'image', 'video'] } } });
     expect(tool.parameters).not.toHaveProperty('required');
   });

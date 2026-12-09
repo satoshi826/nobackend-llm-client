@@ -4,7 +4,7 @@
 //   then GET /videos/{id}/content (the MP4, same host, with the key)
 // - a first and a last frame go in frame_images as data: URLs; Veo's negative prompt goes as its endpoint's own
 //   option (provider.options, the passthrough the list allows)
-import { joinUrl } from '../../../../lib/providers/openai-compatible';
+import { joinUrl } from '../../../../lib/providers/send';
 import { OPENROUTER_ROUTING_PARAMS, openrouterRouting } from '../../../../lib/providers/presets/openrouter';
 import { detailOf, ProviderFailure } from '../../../../lib/providers/errors';
 import { blobToDataUrl } from '../../../../lib/base64';

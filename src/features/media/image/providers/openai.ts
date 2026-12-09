@@ -2,7 +2,7 @@
 // The model list needs the key (/v1/models, filtered to GPT Image models). They always return base64; aspect ratios
 // map to the sizes the model accepts, and "quality" takes the resolution menu. Prices are a table (the API lists
 // none). GPT Image makes images from images too (POST /v1/images/edits, as JSON with the images as data: URLs).
-import { joinUrl } from '../../../../lib/providers/openai-compatible';
+import { joinUrl } from '../../../../lib/providers/send';
 import { blobToDataUrl } from '../../../../lib/base64';
 import { ProviderFailure } from '../../../../lib/providers/errors';
 import { b64Images, fetchModelList, jsonPost, send } from '../../api';

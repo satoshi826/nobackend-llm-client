@@ -2,7 +2,7 @@
 // prices per model from /images/models/{id}/endpoints (fetched when the model is chosen),
 // POST /images with response_format b64_json. The request's reported cost is recorded as spend.
 // Models that take input_references make images from images (sent there as data: URLs); some need one.
-import { joinUrl } from '../../../../lib/providers/openai-compatible';
+import { joinUrl } from '../../../../lib/providers/send';
 import { OPENROUTER_ROUTING_PARAMS, openrouterRouting } from '../../../../lib/providers/presets/openrouter';
 import { blobToDataUrl } from '../../../../lib/base64';
 import { ProviderFailure } from '../../../../lib/providers/errors';

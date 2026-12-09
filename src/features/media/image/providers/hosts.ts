@@ -7,7 +7,7 @@
 // - DeepInfra: image models in the chat model list (tag image-gen), a price per image; sizes as width x height
 // - Together: image models in its keyed model list (type image); no prices in the list
 import { blobToDataUrl } from '../../../../lib/base64';
-import { joinUrl } from '../../../../lib/providers/openai-compatible';
+import { joinUrl } from '../../../../lib/providers/send';
 import { ProviderFailure } from '../../../../lib/providers/errors';
 import { b64Images, fetchModelList, jsonPost, send, type CallContext } from '../../api';
 import type { ImageProvider } from './types';

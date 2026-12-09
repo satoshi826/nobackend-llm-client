@@ -19,9 +19,6 @@ import { classifyError, ProviderFailure } from './errors';
 import { send } from './send';
 import { numberOf } from './presets/define';
 
-// The media providers' requests take joinUrl from here
-export { joinUrl } from './send';
-
 /**
  * What the model reads for a tool call that failed, was denied or never ended, its answer stopped first (undefined for
  * one that ran): in English, whatever the UI language. The app's own texts come as modelError; a tool's raw error and

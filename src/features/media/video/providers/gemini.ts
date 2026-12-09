@@ -1,7 +1,7 @@
 // Gemini Omni Flash video (https://aistudio.google.com/docs/omni.md), through the Interactions API.
 // One request answers with the video (inline base64, or a files/ address on the same host), so there is no job to
 // wait on after a reload. The model and its prices are a table (the docs list no video models through the API).
-import { joinUrl } from '../../../../lib/providers/openai-compatible';
+import { joinUrl } from '../../../../lib/providers/send';
 import { base64ToBlob, blobToBase64 } from '../../../../lib/base64';
 import type { VideoParams } from '../../records';
 import { ProviderFailure } from '../../../../lib/providers/errors';

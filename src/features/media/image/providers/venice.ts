@@ -1,7 +1,7 @@
 // Venice image API (https://docs.venice.ai/api-reference/endpoint/image/generate and friends).
 // Requests that need the key go through the transport with an AuthRef (the vault attaches the key).
 // Images come back as base64 / raw bytes, so no new host has to be allowed by the CSP.
-import { joinUrl } from '../../../../lib/providers/openai-compatible';
+import { joinUrl } from '../../../../lib/providers/send';
 import { detailOf } from '../../../../lib/providers/errors';
 import { base64ToBlob, blobToBase64 } from '../../../../lib/base64';
 import type { ImageParams } from '../../records';

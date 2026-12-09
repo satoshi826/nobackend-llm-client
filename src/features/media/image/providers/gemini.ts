@@ -2,7 +2,7 @@
 // The model list needs the key (the Gemini models list, filtered to image models). One image per request.
 // Prices are a table (the API lists none); unknown models show "費用不明".
 // Images to make one from go inline (base64) before the prompt, in the same generateContent.
-import { joinUrl } from '../../../../lib/providers/openai-compatible';
+import { joinUrl } from '../../../../lib/providers/send';
 import { base64ToBlob, blobToBase64 } from '../../../../lib/base64';
 import type { ImageParams } from '../../records';
 import { ProviderFailure } from '../../../../lib/providers/errors';

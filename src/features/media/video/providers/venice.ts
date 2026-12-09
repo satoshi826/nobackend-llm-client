@@ -5,7 +5,7 @@
 // - job: POST /video/queue → queue_id; POST /video/retrieve answers JSON while it runs, then the MP4 itself. Some
 //   models instead hand out a one-time keyless download_url when queued (on private-share.venice.ai), fetched
 //   without the key once retrieve says COMPLETED. After a download the media is deleted at Venice (/video/complete)
-import { joinUrl } from '../../../../lib/providers/openai-compatible';
+import { joinUrl } from '../../../../lib/providers/send';
 import { plainTransport } from '../../../../lib/providers/transport';
 import { blobToDataUrl } from '../../../../lib/base64';
 import type { VideoParams } from '../../records';

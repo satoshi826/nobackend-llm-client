@@ -270,4 +270,4 @@ VITE_CUSTOM_PROVIDERS='[{"id":"ollama","label":"Ollama","baseUrl":"http://localh
 
 ## 许可证
 
-MIT（[LICENSE](LICENSE)）。构建时会把所打包的软件包（Dexie、pdf.js、DOMPurify、highlight.js、marked、Preact 等）的许可证写入 `licenses.md`，并与应用一同提供。字体（Inter，SIL OFL）的许可证以 `licenses-fonts.txt` 提供，Pyodide 的许可证（MPL-2.0；其中的 Python 标准库为 PSF 许可证）以 `licenses-pyodide.txt` 提供。Danbooru 标签列表由 DraconicDragon/dbr-e621-lists-archive（Unlicense）生成。
+MIT（[LICENSE](LICENSE)）。构建时会把所打包的软件包（CodeMirror、Dexie、pdf.js、DOMPurify、highlight.js、marked、Preact 等）的许可证写入 `licenses.md`，并与应用一同提供。字体（Inter，SIL OFL）的许可证以 `licenses-fonts.txt` 提供，Pyodide 的许可证（MPL-2.0；其中的 Python 标准库为 PSF 许可证）以 `licenses-pyodide.txt` 提供。Danbooru 标签列表由 DraconicDragon/dbr-e621-lists-archive（Unlicense）生成。

@@ -270,4 +270,4 @@ The software is provided "as is", without warranty of any kind, under the MIT Li
 
 ## License
 
-MIT ([LICENSE](LICENSE)). A build also writes `licenses.md` with the licenses of the packages it bundles (Dexie, pdf.js, DOMPurify, highlight.js, marked, Preact and others) and serves it next to the app, with the font's license (Inter, SIL OFL) as `licenses-fonts.txt`, and Pyodide's (MPL-2.0, with the Python standard library's PSF license) as `licenses-pyodide.txt`. The Danbooru tag list is built from DraconicDragon/dbr-e621-lists-archive (Unlicense).
+MIT ([LICENSE](LICENSE)). A build also writes `licenses.md` with the licenses of the packages it bundles (CodeMirror, Dexie, pdf.js, DOMPurify, highlight.js, marked, Preact and others) and serves it next to the app, with the font's license (Inter, SIL OFL) as `licenses-fonts.txt`, and Pyodide's (MPL-2.0, with the Python standard library's PSF license) as `licenses-pyodide.txt`. The Danbooru tag list is built from DraconicDragon/dbr-e621-lists-archive (Unlicense).

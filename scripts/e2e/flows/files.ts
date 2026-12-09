@@ -531,3 +531,227 @@ export const binaryFiles: Flow = {
     await settled(page);
   }
 };
+
+/** A script of a few lines, all in view, with a word it uses several times */
+const SAMPLE_JS = `// Adds up the prices of a list
+export function total(items) {
+  let count = 0;
+  for (const item of items) count += item.price;
+  return count;
+}
+
+const items = [{ price: 3 }, { price: 4 }];
+console.log('count', total(items));
+`;
+
+/** A text as long as a file holds (2,000,000 characters), whose last line is far below what is drawn */
+function longText(): { text: string; last: string } {
+  const lines: string[] = [];
+  let length = 0;
+  for (let i = 1; length < 1_990_000; i++) {
+    lines.push(`Line ${i} of a long text: the quick brown fox jumps over the lazy dog, again and again.`);
+    length += lines.at(-1)!.length + 1;
+  }
+  return { text: lines.join('\n'), last: lines.at(-1)! };
+}
+
+export const codeEditor: Flow = {
+  name: 'code-editor',
+  label:
+    'a script uploaded in the Files tab shows in the preview as code with line numbers, highlighted as in the chat, under a header that names its language and its lines → the header unwraps and wraps the lines, and copies the whole text (in Chromium) → Ctrl/Cmd+F in the code opens the search box, with no replace: the count says which match is selected among how many, and follows Enter, Shift+Enter and the step buttons; match case, whole word and regular expression change what matches, and a regular expression that is not valid is told; Esc closes the box, not the preview → Edit opens the editor with the focus in it: a change enables Save; the search box opens a replace row, whose field takes the focus, and replaces all; Esc closes the box, and undoing the changes disables Save → Cancel puts the focus back on Edit → a change saved shows in the preview → a text of 2,000,000 characters opens and is searched with no long frame (in Chromium, on a 4× slower CPU), copies whole once all is selected (in Chromium) and prints whole, its last line too, though only the lines in view are drawn → a Markdown file prints as it is shown',
+  async run({ page, url, a11y, focus, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    const long = longText();
+    await openFilesTab(page);
+    const main = page.getByRole('main');
+    await main.locator('input[type="file"]').setInputFiles([
+      { name: 'app.js', mimeType: 'text/javascript', buffer: Buffer.from(SAMPLE_JS) },
+      { name: 'long.txt', mimeType: 'text/plain', buffer: Buffer.from(long.text) },
+      { name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Notes\n\nPrinted as shown.\n') }
+    ]);
+    for (const name of ['app.js', 'long.txt', 'notes.md']) await main.getByText(name, { exact: true }).waitFor();
+
+    // The script as code: line numbers, and its keywords coloured as a code block in the chat colours them
+    await main.getByText('app.js', { exact: true }).click();
+    const layer = previewLayer(page);
+    const code = layer.getByRole('textbox', { name: 'File contents' });
+    await code.locator('.hljs-keyword').first().waitFor();
+    await layer.locator('.cm-lineNumbers').getByText('10', { exact: true }).waitFor();
+    await a11y('code in the preview');
+    await focus('code in the preview');
+    await shot('script in the preview');
+    // Its header: what the text is, and its lines wrapped until the toggle unwraps them
+    await layer.getByText('JavaScript', { exact: true }).waitFor();
+    await layer.getByText('10 lines', { exact: true }).waitFor();
+    const wrap = layer.getByRole('button', { name: 'Wrap lines' });
+    const pressed = (l: typeof wrap) => l.getAttribute('aria-pressed');
+    const wrapped = () => code.evaluate((e) => e.classList.contains('cm-lineWrapping'));
+    if ((await pressed(wrap)) !== 'true' || !(await wrapped())) throw new Error('Lines are not wrapped at first');
+    await wrap.click();
+    await until('the lines to be unwrapped', async () => (await pressed(wrap)) === 'false' && !(await wrapped()));
+    await wrap.click();
+    await until('the lines to be wrapped again', async () => (await pressed(wrap)) === 'true' && (await wrapped()));
+    // Its copy button copies the whole text (in Chromium, which lets the page read the clipboard)
+    const chromium = page.context().browser()?.browserType().name() === 'chromium';
+    if (chromium) {
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      await layer.getByRole('button', { name: 'Copy contents' }).click();
+      await page.getByText('Copied', { exact: true }).waitFor();
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      if (copied !== SAMPLE_JS) throw new Error(`The copy button copied "${copied}"`);
+    }
+
+    // Its search box, from the keyboard in the code: the count follows the steps, and the toggles change what matches
+    await code.click();
+    await page.keyboard.press('ControlOrMeta+f');
+    const find = layer.getByRole('textbox', { name: 'Find' });
+    await until('the search field to take the focus', () => find.evaluate((e) => e === document.activeElement));
+    if (await layer.getByRole('button', { name: 'Find and replace' }).count()) throw new Error('The search box offers to replace in a file only shown');
+    const box = layer.getByRole('search');
+    const count = async () => (await box.locator('span.tabular-nums').textContent())?.trim();
+    const countIs = (text: string | RegExp) => until(`the count to say ${text}`, async () => ((c) => (typeof text === 'string' ? c === text : text.test(c ?? '')))(await count()));
+    await page.keyboard.type('count');
+    await countIs(/^[1-4] \/ 4$/);
+    await code.locator('.cm-searchMatch-selected').waitFor();
+    const at = Number((await count())!.split(' / ')[0]);
+    await page.keyboard.press('Enter');
+    await countIs(`${(at % 4) + 1} / 4`);
+    await page.keyboard.press('Shift+Enter');
+    await countIs(`${at} / 4`);
+    await box.getByRole('button', { name: 'Next match' }).click();
+    await countIs(`${(at % 4) + 1} / 4`);
+    await box.getByRole('button', { name: 'Previous match' }).click();
+    await countIs(`${at} / 4`);
+    const toggle = async (name: string, search: string, off: string | RegExp, on: string | RegExp) => {
+      await find.fill(search);
+      await countIs(off);
+      const button = box.getByRole('button', { name });
+      await button.click();
+      if ((await pressed(button)) !== 'true') throw new Error(`${name} is not shown pressed`);
+      await countIs(on);
+      await button.click();
+      await countIs(off);
+    };
+    await toggle('Match case', 'COUNT', /\/ 4$/, 'None');
+    await toggle('Whole word', 'price', /\/ 4$/, /\/ 3$/);
+    await toggle('Regular expression', 'c.unt', 'None', /\/ 4$/);
+    // A regular expression that is not valid is told, not searched for
+    await box.getByRole('button', { name: 'Regular expression' }).click();
+    await find.fill('(');
+    await box.getByText('Not a valid regular expression').waitFor();
+    await find.fill('count');
+    await countIs(/\/ 4$/);
+    await box.getByRole('button', { name: 'Regular expression' }).click();
+    await a11y('search in the preview');
+    await shot('search in the preview');
+    // Esc closes the box and leaves the preview open, with the focus back in the code
+    await page.keyboard.press('Escape');
+    await find.waitFor({ state: 'detached' });
+    await until('the focus back in the code', () => code.evaluate((e) => e === document.activeElement));
+
+    // Edited: the focus goes in; a change enables Save, and undone, disables it again
+    const edit = layer.getByRole('button', { name: 'Edit' });
+    const save = layer.getByRole('button', { name: 'Save' });
+    const isFocused = (l: typeof edit) => l.evaluate((e) => e === document.activeElement);
+    await edit.click();
+    const editor = layer.getByRole('textbox', { name: 'File contents' });
+    await until('the editor to take the focus', () => isFocused(editor));
+    if (await save.isEnabled()) throw new Error('Save is enabled before anything changed');
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('// added');
+    await page.keyboard.press('Enter');
+    await until('Save to be enabled', () => save.isEnabled());
+    await layer.getByText('11 lines', { exact: true }).waitFor();
+    // Its search box replaces, in a row opened on demand
+    await page.keyboard.press('ControlOrMeta+f');
+    await find.fill('count');
+    await countIs(/\/ 4$/);
+    await box.getByRole('button', { name: 'Find and replace' }).click();
+    const replaceWith = box.getByRole('textbox', { name: 'Replace with' });
+    await until('the replace field to take the focus', () => isFocused(replaceWith));
+    await page.keyboard.type('sum');
+    await a11y('search in the editor');
+    await shot('search in the editor');
+    await box.getByRole('button', { name: 'Replace all' }).click();
+    await countIs('None');
+    await editor.getByText('let sum = 0;').waitFor();
+    await page.keyboard.press('Escape');
+    await find.waitFor({ state: 'detached' });
+    await until('the editor to take the focus back', () => isFocused(editor));
+    await page.keyboard.press('ControlOrMeta+z');
+    await editor.getByText('let count = 0;').waitFor();
+    await until('Save to be disabled once the changes are undone', async () => {
+      await page.keyboard.press('ControlOrMeta+z');
+      return !(await save.isEnabled());
+    });
+    // Cancelled: the focus is back on Edit
+    await page.keyboard.type('x');
+    await layer.getByRole('button', { name: 'Cancel' }).click();
+    await until('the focus back on Edit', () => isFocused(edit));
+    // Saved: the preview shows the new text
+    await page.keyboard.press('Enter');
+    await until('the editor to take the focus', () => isFocused(editor));
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('// saved');
+    await save.click();
+    await code.getByText('// saved').waitFor();
+    await page.keyboard.press('Escape');
+    await layer.waitFor({ state: 'detached' });
+
+    // A long text: no long frame as it opens or as a word is searched for in it (Chromium measures frames), and printed whole
+    const cdp = chromium ? await page.context().newCDPSession(page) : null;
+    await cdp?.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    await page.evaluate((measure) => {
+      const w = window as unknown as { frames_: number[]; printed: string | null };
+      w.frames_ = [];
+      if (measure) new PerformanceObserver((l) => w.frames_.push(...l.getEntries().map((e) => e.duration))).observe({ type: 'long-animation-frame' });
+      // What would be printed, and not the browser's print dialog
+      w.printed = null;
+      window.print = () => {
+        const root = document.getElementById('print-root')!;
+        w.printed = root.textContent;
+        root.remove();
+      };
+    }, chromium);
+    await main.getByText('long.txt', { exact: true }).click();
+    await code.getByText('Line 1 of a long text', { exact: false }).waitFor();
+    await page.waitForTimeout(1000);
+    const longest = () => page.evaluate(() => Math.max(0, ...(window as unknown as { frames_: number[] }).frames_.splice(0)));
+    const opening = await longest();
+    if (opening > 400) throw new Error(`Opening a long text held the page for a frame of ${Math.round(opening)} ms`);
+    // Typing a word found nowhere in it: the whole text is searched, a part at a time
+    await code.click();
+    await page.keyboard.press('ControlOrMeta+f');
+    await page.keyboard.type('zebra', { delay: 50 });
+    await countIs('None');
+    const searching = await longest();
+    if (searching > 400) throw new Error(`Searching a long text held the page for a frame of ${Math.round(searching)} ms`);
+    await cdp?.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    await page.keyboard.press('Escape');
+    await find.waitFor({ state: 'detached' });
+    if (await code.getByText(long.last).count()) throw new Error('The last line of the long text is drawn though it is out of view');
+    // Selected whole and copied, it is the whole text (in Chromium, which lets the page read the clipboard)
+    if (chromium) {
+      await code.click();
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.press('ControlOrMeta+c');
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      if (copied !== long.text) throw new Error(`Copied ${copied.length} characters of the ${long.text.length} the long text holds`);
+    }
+    const printed = async () => {
+      await layer.getByRole('button', { name: 'More actions' }).click();
+      await page.getByRole('menuitem', { name: 'Print or save as PDF' }).click();
+      return (await until('the print', () => page.evaluate(() => (window as unknown as { printed: string | null }).printed)))!;
+    };
+    if (!(await printed()).includes(long.last)) throw new Error('The print of the long text leaves out its last line');
+    await page.keyboard.press('Escape');
+    await layer.waitFor({ state: 'detached' });
+    // Markdown prints as it is shown
+    await page.evaluate(() => ((window as unknown as { printed: string | null }).printed = null));
+    await main.getByText('notes.md', { exact: true }).click();
+    await layer.getByRole('heading', { name: 'Notes' }).waitFor();
+    const md = await printed();
+    if (!md.includes('Printed as shown.') || md.includes('# Notes')) throw new Error(`The Markdown file prints as "${md}", not as it is shown`);
+  }
+};

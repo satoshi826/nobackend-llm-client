@@ -270,4 +270,4 @@ VITE_CUSTOM_PROVIDERS='[{"id":"ollama","label":"Ollama","baseUrl":"http://localh
 
 ## ライセンス
 
-MIT です（[LICENSE](LICENSE)）。ビルドすると、同梱しているパッケージ（Dexie、pdf.js、DOMPurify、highlight.js、marked、Preact など）のライセンスを `licenses.md` に書き出し、アプリと一緒に配信します。フォント（Inter、SIL OFL）のライセンスは `licenses-fonts.txt`、Pyodide のライセンス（MPL-2.0。同梱の Python 標準ライブラリは PSF ライセンス）は `licenses-pyodide.txt` として配信します。Danbooru のタグ一覧は DraconicDragon/dbr-e621-lists-archive（Unlicense）から作っています。
+MIT です（[LICENSE](LICENSE)）。ビルドすると、同梱しているパッケージ（CodeMirror、Dexie、pdf.js、DOMPurify、highlight.js、marked、Preact など）のライセンスを `licenses.md` に書き出し、アプリと一緒に配信します。フォント（Inter、SIL OFL）のライセンスは `licenses-fonts.txt`、Pyodide のライセンス（MPL-2.0。同梱の Python 標準ライブラリは PSF ライセンス）は `licenses-pyodide.txt` として配信します。Danbooru のタグ一覧は DraconicDragon/dbr-e621-lists-archive（Unlicense）から作っています。

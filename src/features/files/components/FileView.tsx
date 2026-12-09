@@ -5,10 +5,11 @@ import { extOf } from '../../../lib/paths';
 import type { TextEntry } from '../../../lib/db/catalog';
 import { showToast } from '../../../state/ui';
 import { copyText } from '../../../components/clipboard';
-import { Code, Markdown } from '../../../components/Markdown';
+import { Markdown } from '../../../components/Markdown';
+import { CodeEditor } from '../../../components/code-editor';
 import { useDialog } from '../../../components/dialog';
 import { PreviewBar } from '../../../components/preview/Preview';
-import { Button, Icon, IconButton, Later, Modal, Segmented, Spinner, cx, useFocusWhen, useInPlace } from '../../../components/ui';
+import { Button, Icon, IconButton, Later, Modal, Segmented, Spinner, cx, useInPlace } from '../../../components/ui';
 import { SandboxFrame, svgPage } from '../../../components/SandboxFrame';
 import { isProblem, type PageLog, type SandboxPage } from '../../../lib/sandbox/client';
 import { settings } from '../../../state/settings';
@@ -23,10 +24,11 @@ export function FileView({ f }: { f: TextEntry }) {
   // Its text, read with it (records carry no texts). A newer version of the file is shown once it is read: until then
   // the one before stays
   const [text, setText] = useState<string | null>(null);
-  // The text edited in place of its view; the keyboard comes back to its button
+  // The text edited in place of its view; the keyboard comes back to its button. Whether it was changed, and how to read
+  // it (once, to save it)
   const edit = useInPlace<HTMLButtonElement>();
-  const [draft, setDraft] = useState('');
-  const editor = useFocusWhen<HTMLTextAreaElement>(edit.open);
+  const [changed, setChanged] = useState(false);
+  const draft = useRef<() => string>(() => '');
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let alive = true;
@@ -55,12 +57,19 @@ export function FileView({ f }: { f: TextEntry }) {
   const print = () => {
     const src = body.current;
     if (!src) return;
-    // Print a copy of the document alone (the app's own layout clips scrolling content)
+    // Print a copy of the document alone (the app's own layout clips scrolling content); the code editor draws only the
+    // lines in view, so its copy is the whole text
     const root = document.createElement('div');
     root.id = 'print-root';
     const h = document.createElement('h1');
     h.textContent = f.path;
-    root.append(h, src.cloneNode(true));
+    const copy = src.cloneNode(true) as HTMLElement;
+    for (const code of copy.querySelectorAll('.cm-editor')) {
+      const pre = document.createElement('pre');
+      pre.textContent = shown;
+      code.replaceWith(pre);
+    }
+    root.append(h, copy);
     document.body.append(root);
     const done = () => {
       root.remove();
@@ -85,7 +94,7 @@ export function FileView({ f }: { f: TextEntry }) {
                 aria-label={t('file.edit')}
                 title={t('file.editTitle')}
                 onClick={() => {
-                  setDraft(shown);
+                  setChanged(false);
                   edit.show();
                 }}
               >
@@ -110,12 +119,16 @@ export function FileView({ f }: { f: TextEntry }) {
       <WebSource f={f} />
       {edit.open ? (
         <div class="flex min-h-0 flex-1 flex-col gap-2 p-3">
-          <textarea
-            class="glass min-h-0 w-full flex-1 resize-none rounded-[18px] p-4 font-mono text-sm text-ink-strong outline-none focus:border-line-strong"
-            ref={editor}
-            value={draft}
-            aria-label={t('file.content')}
-            onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)}
+          <CodeEditor
+            class="min-h-0 flex-1"
+            text={shown}
+            lang={ext}
+            label={t('file.content')}
+            autoFocus
+            onChange={(c, read) => {
+              draft.current = read;
+              setChanged(c);
+            }}
           />
           <div class="flex justify-end gap-2">
             <Button variant="outline" onClick={() => edit.close(true)}>
@@ -123,9 +136,9 @@ export function FileView({ f }: { f: TextEntry }) {
             </Button>
             <Button
               variant="primary"
-              disabled={draft === shown}
+              disabled={!changed}
               onClick={async () => {
-                await saveUserText(f.id, draft);
+                await saveUserText(f.id, draft.current());
                 edit.close(true);
                 showToast(t('file.savedNew'));
               }}
@@ -145,9 +158,6 @@ export function FileView({ f }: { f: TextEntry }) {
     </>
   );
 }
-
-/** How a file's code is set: as it is, in lines that wrap */
-const CODE = 'font-mono text-sm break-words whitespace-pre-wrap';
 
 function FileBody({ file, text, ext }: { file: TextEntry; text: string; ext: string }) {
   if (ext === 'md' || ext === 'markdown') return <Markdown text={text} />;
@@ -185,7 +195,7 @@ function FileBody({ file, text, ext }: { file: TextEntry; text: string; ext: str
       );
     }
   }
-  return <Code class={CODE} text={text} lang={ext} />;
+  return <CodeEditor text={text} lang={ext} label={t('file.content')} />;
 }
 
 /** How each kind of log line is labelled */
@@ -281,7 +291,7 @@ function PageBody({ file, text, svg }: { file: TextEntry; text: string; svg: boo
           </div>
         )
       ) : (
-        <Code class={CODE} text={text} lang={svg ? 'svg' : 'html'} />
+        <CodeEditor text={text} lang={svg ? 'svg' : 'html'} label={t('file.content')} />
       )}
       {logOpen && (
         <Modal title={t('file.logTitle')} onClose={() => setLogOpen(false)} wide>

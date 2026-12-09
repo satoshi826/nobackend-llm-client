@@ -9,7 +9,7 @@ import type { Conversation, Origin } from '../../../lib/db/schema';
 import { TranslatedError } from '../../../lib/i18n';
 import { t as tm } from '../../../lib/messages';
 import { skillMdOf, type PathContext } from '../../../lib/model-path';
-import { asText, baseName, fileMime, folderOf, freeFolder, isTextMime, textMimeFromName } from '../../../lib/paths';
+import { asText, baseName, contentMime, extOf, folderOf, freeFolder, isTextMime, textMimeFromName } from '../../../lib/paths';
 import { runShell, type ShellChange, type ShellEntry } from '../../../lib/sandbox/shell';
 import { stoppedText, type SandboxReach } from '../../../lib/sandbox/client';
 import { checkChanges, sessionTree, type Checked, type SessionTree } from '../../../lib/session';
@@ -21,7 +21,7 @@ import type { FileEntry } from '../../../lib/db/catalog';
 import type { FileUses, OutsideFiles, PlannedChange, ShellCall, ShellOptions, SkillFolders } from '../tools';
 import { attachmentsView } from './attachments';
 import { skillNodeId, skillStore } from './skill-store';
-import { notText, textPlan } from '../tools/context';
+import { textPlan } from '../tools/context';
 import { scaled } from '../../../lib/tools/caps';
 
 /** What the shell keeps of a line's output for the model, for a large context (lib/tools/caps.ts): the start of stdout, the end of stderr (bytes) */
@@ -49,9 +49,9 @@ export interface ShellDeps {
 }
 
 const dec = new TextDecoder();
-const bytesOf = async (c: string | Blob | null | undefined): Promise<Uint8Array> => {
+const bytesOf = async (c: Uint8Array | string | Blob | null | undefined): Promise<Uint8Array> => {
   if (c === null || c === undefined) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
-  return typeof c === 'string' ? new TextEncoder().encode(c) : new Uint8Array(await c.arrayBuffer());
+  return typeof c === 'string' ? new TextEncoder().encode(c) : c instanceof Uint8Array ? c : new Uint8Array(await c.arrayBuffer());
 };
 
 export function shellOf(d: ShellDeps) {
@@ -153,20 +153,20 @@ interface Got {
   store: ReturnType<typeof skillStore>;
 }
 
-/** A file's content for a store: a text as text (refused when its bytes are not UTF-8), anything else as bytes of its type */
-async function contentFor(path: string, data: Uint8Array | string | Blob, mime?: string): Promise<{ data: string | Blob; mime: string }> {
-  if (typeof data === 'string') return { data, mime: mime ?? textMimeFromName(path) };
-  const blob = data instanceof Blob ? data : new Blob([data as Uint8Array<ArrayBuffer>]);
-  const type = mime ?? (await fileMime(path, blob, blob.type));
-  if (!isTextMime(type)) return { data: blob.slice(0, blob.size, type), mime: type };
-  const text = asText(new Uint8Array(await blob.arrayBuffer()));
-  if (text === undefined) throw notText(path, type);
-  return { data: text, mime: type };
+/**
+ * A content as a store keeps it at a name, as on a disk: what its bytes and the name say it is (lib/paths.ts
+ * contentMime), a text as text and anything else as bytes of that type
+ */
+async function contentFor(name: string, data: Uint8Array | string | Blob): Promise<{ data: string | Blob; mime: string }> {
+  const bytes = await bytesOf(data);
+  const mime = contentMime(name, bytes);
+  if (!isTextMime(mime)) return { data: data instanceof Blob ? data.slice(0, data.size, mime) : new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mime }), mime };
+  return { data: typeof data === 'string' ? data : asText(bytes)!, mime };
 }
 
 /**
  * Make a line's changes: refused, with nothing made, when a file it read or changes changed since (the line runs
- * again), when a file another program changed is written over unread, or when a content does not fit its file
+ * again), or when a file another program changed is written over unread
  */
 async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, conv: Conversation | undefined): Promise<string> {
   const entry = new Map(st.entries.map((e) => [e.id, e]));
@@ -185,12 +185,11 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
     if (!n) made.set(id, (n = newId()));
     return n;
   };
-  /** A file's content to copy: its text, or its bytes of its type; and where it came from (a copy keeps an upload's or a fetch's origin) */
-  const source = async (id: string): Promise<{ data: string | Blob; mime: string; origin: Origin }> => {
+  /** A file's content to copy, and where it came from (a copy keeps an upload's or a fetch's origin) */
+  const source = async (id: string): Promise<{ data: string | Blob; origin: Origin }> => {
     const c = await got.content(id);
-    const f = catalogFile(id);
     if (c === undefined) throw new VfsError('EAGAIN', entry.get(id)?.path ?? id);
-    return { data: c, mime: f?.mime ?? (typeof c === 'string' ? textMimeFromName(entry.get(id)!.path) : c.type), origin: f?.origin ?? { kind: 'made' } };
+    return { data: c, origin: catalogFile(id)?.origin ?? { kind: 'made' } };
   };
   const changes: fdb.NodeChange[] = [];
   const deleted: FileEntry[] = [];
@@ -213,7 +212,7 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
     } else if (c.op === 'copy') {
       expects(c.of);
       const s = await source(c.of);
-      const { data, mime } = await contentFor(c.name, s.data, isTextMime(s.mime) ? textMimeFromName(c.name) : s.mime);
+      const { data, mime } = await contentFor(c.name, s.data);
       changes.push({ op: 'create', id: idOf(c.id)!, parent: idOf(c.parent), name: c.name, data, mime, origin: s.origin, conversationId: d.convId });
       counts.made++;
     } else if (c.op === 'write') {
@@ -222,12 +221,17 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
       if (!f) throw changed(entry.get(c.id)?.path ?? c.path);
       // Over a change another program made, only after the model read it (this line reading it counts)
       if (!got.served.has(c.id)) d.checkRead(f);
-      const { data } = await contentFor(c.path, c.data, f.mime);
-      changes.push({ op: 'write', id: c.id, data });
+      const { data, mime } = await contentFor(c.path, c.data);
+      changes.push({ op: 'write', id: c.id, data, mime });
       counts.written++;
     } else if (c.op === 'move') {
       expects(c.id);
-      changes.push({ op: 'move', id: c.id, parent: idOf(c.parent), name: c.name });
+      // A file of bytes under a name of another extension is what its bytes and that name say: of another type, or a
+      // text (a text's type is its name's: lib/db/files.ts)
+      const f = catalogFile(c.id);
+      const as = f && f.kind !== 'text' && extOf(f.path) !== extOf(c.name) ? await contentFor(c.name, await bytesOf(await got.content(c.id))) : undefined;
+      changes.push({ op: 'move', id: c.id, parent: idOf(c.parent), name: c.name, ...(as && typeof as.data !== 'string' ? { mime: as.mime } : {}) });
+      if (typeof as?.data === 'string') changes.push({ op: 'write', id: c.id, data: as.data, mime: as.mime });
       counts.moved++;
     } else {
       expects(c.id);
@@ -260,7 +264,7 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
 const changed = (path: string) => new TranslatedError(() => tm('shell.changedMeanwhile', { path }));
 
 /** The skills' changes as the skills' store takes them, by the ids it gives (skill-store.ts) */
-async function skillOpsOf(checked: Checked, source: (id: string) => Promise<{ data: string | Blob; mime: string }>, counts: Record<string, number>): Promise<StoreOp[]> {
+async function skillOpsOf(checked: Checked, source: (id: string) => Promise<{ data: string | Blob }>, counts: Record<string, number>): Promise<StoreOp[]> {
   const ops: StoreOp[] = [];
   const at = (skill: string, inner: string, id = skillNodeId(skill, inner)): FileNode => ({
     id,

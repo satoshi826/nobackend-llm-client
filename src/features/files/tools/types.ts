@@ -64,8 +64,8 @@ export interface FileToolDeps {
    * Write a text, or bytes of the Blob's type, at `path` in the working folder (made when there is none: named `makes`)
    * and return the file; replaced: the folder had a file there, and this is its new content; unchanged: it had this
    * text already, and nothing was saved. origin: where the content came from, when not made here (a copy of an upload
-   * or a fetched file), which the file then keeps. Throws when a file of the other kind or another type, or a folder,
-   * has the path
+   * or a fetched file), which the file then keeps. A file there of another kind or type becomes this one, as on a disk.
+   * Throws when a folder has the path
    */
   write(path: string, data: string | Blob, makes?: string, origin?: Origin): Promise<{ file: FileEntry; replaced: boolean; unchanged?: boolean }>;
   /** A text file's current text or the one before its last change (previous; '' when there is none), or a PDF's text */

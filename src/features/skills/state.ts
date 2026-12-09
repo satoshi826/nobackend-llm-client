@@ -7,7 +7,7 @@ import { deleteSkill, listSkillFiles, listSkills, putSkill, readSkillFileData, t
 import { textBytes, type Skill } from '../../lib/db/schema';
 import { serializeSkillMd, skillCatalog, skillMdFor, validateSkill, type SkillDraft } from '../../lib/skills/skill';
 import { cleanSkillPath, SKILL_MD, type SkillFile } from '../../lib/skills/files';
-import { fileMime, isTextMime, pathKey } from '../../lib/paths';
+import { contentMime, extOf, isTextMime, pathKey, textMimeFromName } from '../../lib/paths';
 import type { PackageFile, SkillPackage } from '../../lib/skills/package';
 import { BUILTIN_NAMES, BUILTIN_SKILLS } from '../../lib/skills/builtin';
 import { defineFeatureSettings } from '../../state/feature-settings';
@@ -222,8 +222,9 @@ function userSkill(name: string): Skill {
 
 /**
  * Write a file of a skill's folder for a model: SKILL.md (its text, read as skillMdFor reads it) saves the skill, made
- * when there is none (marked as the model's); any other path gets the data as its file, a text or bytes of a type, new
- * or in place of the one there. Throws past a skill's limits (lib/skills/files.ts)
+ * when there is none (marked as the model's); any other path gets the data as its file, new or in place of the one
+ * there, of the type it makes there, as on a disk: a text the type its name gives, bytes what they and the name say
+ * (lib/paths.ts contentMime). Throws past a skill's limits (lib/skills/files.ts)
  */
 async function writeInSkill(name: string, path: string, data: string | Blob): Promise<void> {
   if (pathKey(path) === pathKey(SKILL_MD)) {
@@ -233,7 +234,7 @@ async function writeInSkill(name: string, path: string, data: string | Blob): Pr
   }
   const s = userSkill(name);
   const blob = typeof data === 'string' ? new Blob([data]) : data;
-  const mime = await fileMime(path, blob, blob.type);
+  const mime = typeof data === 'string' ? textMimeFromName(path) : contentMime(path, new Uint8Array(await data.arrayBuffer()));
   const others = (await listSkillFiles(s.id)).filter((f) => pathKey(f.path) !== pathKey(path));
   await saveSkill(s, s.id, undefined, [...others.map(({ id, path }) => ({ id, path })), { path, mime, data: blob.slice(0, blob.size, mime) }]);
 }
@@ -245,10 +246,22 @@ async function removeInSkill(name: string, path: string): Promise<void> {
   await saveSkill(s, s.id, undefined, kept.map(({ id, path }) => ({ id, path })));
 }
 
-/** Give a file of a skill's folder another path in it */
+/**
+ * Give a file of a skill's folder another path in it; under a name of another extension it takes the type it makes
+ * there, as writeInSkill gives it
+ */
 async function moveInSkill(name: string, from: string, to: string): Promise<void> {
   const s = userSkill(name);
-  const files = (await listSkillFiles(s.id)).map(({ id, path }) => ({ id, path: pathKey(path) === pathKey(from) ? to : path }));
+  const files: SkillFileWrite[] = [];
+  for (const f of await listSkillFiles(s.id)) {
+    if (pathKey(f.path) !== pathKey(from)) files.push({ id: f.id, path: f.path });
+    else if (extOf(from) === extOf(to)) files.push({ id: f.id, path: to });
+    else {
+      const data = (await readSkillFileData(f.id)) ?? new Blob();
+      const mime = isTextMime(f.mime) ? textMimeFromName(to) : contentMime(to, new Uint8Array(await data.arrayBuffer()));
+      files.push({ path: to, mime, data: data.slice(0, data.size, mime) });
+    }
+  }
   await saveSkill(s, s.id, undefined, files);
 }
 

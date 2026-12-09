@@ -14,7 +14,7 @@ import { TranslatedError } from '../i18n';
 import { baseName, cleanFileName, cleanFolderName, extOfMime, fitPath, folderOf, freeDir, freePath, isTextMime, pathFits, textMimeFromName, timeName, type PathSpace } from '../paths';
 import { fileStore } from '#file-store';
 import type { Content, Contents, Slot, StoreOp } from '../vfs/store';
-import { VfsError, type DirNode, type Node, type NodeId } from '../vfs/types';
+import { VfsError, type DirNode, type FileNode, type Node, type NodeId } from '../vfs/types';
 
 /** Upper bound for one file's text */
 export const MAX_FILE_CHARS = 2_000_000;
@@ -263,18 +263,36 @@ export async function createBytes(o: NewRecord, data: Blob, temporary = false): 
 }
 
 /**
- * Save new bytes as a file's current content (a file that is not text, whose type stays); the bytes it replaces
- * become the previous ones, and its thumbnail is made again
+ * A file with a new current content, a text or bytes, of the type `mime` (a file is what was last written to it, as on
+ * a disk): the content it replaces is kept as the one before (for undo) while both are text or both bytes, and an
+ * image's thumbnail is made again (the image itself where none can be made, so the one before is not shown for it)
  */
-export async function setBytes(id: string, data: Blob, by: SavedBy): Promise<FileEntry> {
+async function withContent(n: FileNode, data: string | Blob, mime: string, by: SavedBy, now: number): Promise<{ node: FileNode; contents: Contents }> {
+  const text = typeof data === 'string' ? data : undefined;
+  const before = isTextMime(n.mime) === (text !== undefined) ? await content(n.id, 'current') : undefined;
+  const { preview: _p, previous: _b, ...rest } = n;
+  return {
+    node: {
+      ...rest,
+      mime,
+      bytes: text === undefined ? (data as Blob).size : textBytes(text),
+      ...(text !== undefined ? { preview: text.slice(0, PREVIEW_CHARS) } : {}),
+      updatedAt: now,
+      current: { at: now, by },
+      ...(before !== undefined ? { previous: n.current } : {})
+    },
+    contents: { current: data, ...(before !== undefined ? { previous: before } : {}), ...(mime.startsWith('image/') && data instanceof Blob ? { thumb: data } : {}), ...(await thumbOf(mime, data)) }
+  };
+}
+
+/** Save a new current content of any type at a file's path, which becomes what it holds (withContent) */
+export async function setContent(id: string, data: string | Blob, mime: string, by: SavedBy): Promise<FileEntry> {
   await ensureCatalog();
-  const f = catalogFile(id);
-  if (!f) throw new Error(`No file ${id}`);
-  if (f.kind === 'text') throw new Error(`${f.path} is a text file`);
-  const now = Date.now();
-  const before = await readBytes(id);
-  const next: FileEntry = { ...f, bytes: data.size, updatedAt: now, current: { at: now, by }, previous: f.current };
-  return write(next, { current: data, ...(before ? { previous: before } : {}), ...(await thumbOf(f.mime, data)) }, isTemporary(id));
+  const n = tree.get(id);
+  if (n?.kind !== 'file') throw new Error(`No file ${id}`);
+  const { node, contents } = await withContent(n, data, mime, by, Date.now());
+  await userFs.commit([{ op: 'put', node, contents }], { held: isTemporary(id) });
+  return catalogFile(id)!;
 }
 
 export async function deleteFiles(ids: string[]): Promise<void> {
@@ -285,20 +303,21 @@ export async function deleteFiles(ids: string[]): Promise<void> {
 
 /**
  * A change to the Files tab's files and folders, by node (a command line's, as lib/session.ts sorts them): a folder
- * made, a file made with its content (text, or bytes of `mime`), a file's new content, a node put in another folder or
- * under another name, a node removed (a folder with all that was in it, which come as changes of their own)
+ * made, a file made with its content (text, or bytes of `mime`), a file's new content and the type it makes it, a node
+ * put in another folder or under another name (a file of bytes with the type its bytes and that name make), a node
+ * removed (a folder with all that was in it, which come as changes of their own)
  */
 export type NodeChange =
   | { op: 'mkdir'; id: NodeId; parent: NodeId | null; name: string }
   | { op: 'create'; id: NodeId; parent: NodeId | null; name: string; data: string | Blob; mime: string; origin: Origin; conversationId?: string }
-  | { op: 'write'; id: NodeId; data: string | Blob }
-  | { op: 'move'; id: NodeId; parent: NodeId | null; name: string }
+  | { op: 'write'; id: NodeId; data: string | Blob; mime: string }
+  | { op: 'move'; id: NodeId; parent: NodeId | null; name: string; mime?: string }
   | { op: 'remove'; id: NodeId };
 
 /**
  * Make changes all at once, or none: none when a node in `expect` changed since its time there (its updatedAt when it
  * was read: VfsError EAGAIN), or when the tree would not take them (a name taken …). A file's new content keeps the one
- * it replaces as the one before (for undo); a text file put under another name takes the type the name gives; new
+ * it replaces as the one before (for undo: withContent); a text file put under another name takes the type the name gives; new
  * nodes of a temporary chat are held in memory only
  */
 export async function changeFiles(changes: readonly NodeChange[], o: { by: SavedBy; expect: ReadonlyMap<NodeId, number>; temporary: boolean }): Promise<void> {
@@ -320,21 +339,14 @@ export async function changeFiles(changes: readonly NodeChange[], o: { by: Saved
       contents.set(c.id, { current: c.data, ...(await thumbOf(c.mime, c.data)) });
     } else if (c.op === 'move') {
       const n = node(c.id);
-      nodes.set(c.id, { ...n, parent: c.parent, name: c.name, ...(n.kind === 'file' && isTextMime(n.mime) ? { mime: textMimeFromName(c.name) } : {}) });
+      const mime = n.kind === 'file' ? (c.mime ?? (isTextMime(n.mime) ? textMimeFromName(c.name) : undefined)) : undefined;
+      nodes.set(c.id, { ...n, parent: c.parent, name: c.name, ...(mime ? { mime } : {}) });
     } else {
       const n = node(c.id);
       if (n.kind !== 'file') throw new VfsError('EISDIR', tree.pathOf(c.id));
-      const text = typeof c.data === 'string' ? c.data : undefined;
-      const before = await content(c.id, 'current');
-      nodes.set(c.id, {
-        ...n,
-        bytes: text === undefined ? (c.data as Blob).size : textBytes(text),
-        ...(text !== undefined ? { preview: text.slice(0, PREVIEW_CHARS) } : {}),
-        updatedAt: now,
-        current: { at: now, by: o.by },
-        previous: n.current
-      });
-      contents.set(c.id, { current: c.data, ...(before !== undefined ? { previous: before } : {}), ...(await thumbOf(n.mime, c.data)) });
+      const w = await withContent(n, c.data, c.mime, o.by, now);
+      nodes.set(c.id, w.node);
+      contents.set(c.id, w.contents);
     }
   }
   const ops: StoreOp[] = [...nodes.values()].map((n) => ({ op: 'put' as const, node: n, ...(contents.has(n.id) ? { contents: contents.get(n.id) } : {}) }));

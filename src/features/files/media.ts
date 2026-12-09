@@ -38,36 +38,42 @@ type Resolved = { media: MediaPart[]; text?: string };
  * (some hundred images), not every one sent since the app was opened, which a phone would run out of memory for
  */
 const KEPT_CHARS = 32 * 1024 * 1024;
-/** What was sent, by file version and model, the least recently sent first; chars: its base64's, once it is made */
-const made = new Map<string, { r: Promise<Resolved>; chars: number }>();
-let kept = 0;
 
-/** What is sent for a file to a model: made the first time, kept, and dropped as KEPT_CHARS says */
-function sent(key: string, make: () => Promise<Resolved>): Promise<Resolved> {
-  const had = made.get(key);
-  if (had) {
-    made.delete(key);
-    made.set(key, had);
-    return had.r;
-  }
-  const e = { r: make(), chars: 0 };
-  made.set(key, e);
-  e.r.then(
-    (x) => {
-      if (made.get(key) !== e) return;
-      e.chars = x.media.reduce((n, p) => n + (p.data?.length ?? 0), 0);
-      kept += e.chars;
-      for (const [k, old] of made) {
-        if (kept <= KEPT_CHARS || k === key) break;
-        made.delete(k);
-        kept -= old.chars;
-      }
-    },
-    // A failure is not kept; the file's own text (or a note) goes in its place
-    () => made.get(key) === e && made.delete(key)
-  );
-  return e.r;
+/**
+ * What is sent for a file to a model, by its key (file version and model): made the first time and kept, up to
+ * `limit` characters of base64 in all, the least recently sent going first
+ */
+export function keptUpTo(limit: number) {
+  /** What was sent, the least recently sent first; chars: its base64's, once it is made */
+  const made = new Map<string, { r: Promise<Resolved>; chars: number }>();
+  let kept = 0;
+  return (key: string, make: () => Promise<Resolved>): Promise<Resolved> => {
+    const had = made.get(key);
+    if (had) {
+      made.delete(key);
+      made.set(key, had);
+      return had.r;
+    }
+    const e = { r: make(), chars: 0 };
+    made.set(key, e);
+    e.r.then(
+      (x) => {
+        if (made.get(key) !== e) return;
+        e.chars = x.media.reduce((n, p) => n + (p.data?.length ?? 0), 0);
+        kept += e.chars;
+        for (const [k, old] of made) {
+          if (kept <= limit || k === key) break;
+          made.delete(k);
+          kept -= old.chars;
+        }
+      },
+      // A failure is not kept; the file's own text (or a note) goes in its place
+      () => made.get(key) === e && made.delete(key)
+    );
+    return e.r;
+  };
 }
+const sent = keptUpTo(KEPT_CHARS);
 
 /** What goes in place of a file a model cannot take */
 const unseen = (m: MediaPart, why: string): Resolved => ({ media: [], text: m.text ?? why });

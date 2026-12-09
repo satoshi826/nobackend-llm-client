@@ -49,6 +49,9 @@ const BINARY_MIME: Record<string, string> = {
   webm: 'video/webm',
   mp3: 'audio/mpeg',
   m4a: 'audio/mp4',
+  mov: 'video/quicktime',
+  heic: 'image/heic',
+  heif: 'image/heif',
   wav: 'audio/wav',
   ogg: 'audio/ogg',
   pdf: 'application/pdf',
@@ -128,6 +131,40 @@ export async function fileMime(path: string, data: Blob, given = ''): Promise<st
   if (named && !isTextMime(named)) return named;
   if (await looksLikeText(data)) return named ?? 'text/plain';
   return 'application/octet-stream';
+}
+
+/**
+ * Types told by their first bytes (at `at`), as the shell's `file` tells them; a container's (zip, ISO media) gives way
+ * to a type in it that the name gives (`within`)
+ */
+const SIGNATURES: { mime: string; bytes: number[]; at?: number; within?: RegExp }[] = [
+  { mime: 'image/png', bytes: [0x89, 0x50, 0x4e, 0x47] },
+  { mime: 'image/jpeg', bytes: [0xff, 0xd8, 0xff] },
+  { mime: 'image/gif', bytes: [0x47, 0x49, 0x46, 0x38] },
+  { mime: 'image/webp', bytes: [0x57, 0x45, 0x42, 0x50], at: 8 },
+  { mime: 'image/avif', bytes: [0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66], at: 4 },
+  { mime: 'video/mp4', bytes: [0x66, 0x74, 0x79, 0x70], at: 4, within: /^(video\/quicktime|audio\/mp4|image\/(heic|heif))$/ },
+  { mime: 'video/webm', bytes: [0x1a, 0x45, 0xdf, 0xa3] },
+  { mime: 'audio/wav', bytes: [0x57, 0x41, 0x56, 0x45], at: 8 },
+  { mime: 'audio/ogg', bytes: [0x4f, 0x67, 0x67, 0x53] },
+  { mime: 'application/pdf', bytes: [0x25, 0x50, 0x44, 0x46, 0x2d] },
+  { mime: 'application/zip', bytes: [0x50, 0x4b, 0x03, 0x04], within: /^application\/vnd\.openxmlformats-/ },
+  { mime: 'application/gzip', bytes: [0x1f, 0x8b] }
+];
+/** Types whose bytes say what they are: a name does not give them to bytes that do not */
+const SIGNED = new Set(SIGNATURES.map((s) => s.mime));
+
+/**
+ * What bytes written at a name are, as on a disk, where a file is what was last written to it: the type their first
+ * bytes say (SIGNATURES), else text of the name's type when they read as UTF-8 text with no NUL, else the name's type
+ * where bytes cannot say it (a font, an MP3), else application/octet-stream
+ */
+export function contentMime(name: string, bytes: Uint8Array): string {
+  const named = mimeFromName(name);
+  const signed = SIGNATURES.find((s) => s.bytes.every((b, i) => bytes[(s.at ?? 0) + i] === b));
+  if (signed) return named && signed.within?.test(named) ? named : signed.mime;
+  if (asText(bytes) !== undefined) return textMimeFromName(name);
+  return named && !isTextMime(named) && !SIGNED.has(named) ? named : 'application/octet-stream';
 }
 
 /** The parts of a raw path: NFC, no control characters, `\` as `/`, without empty, `.`, `..` and drive-letter parts */

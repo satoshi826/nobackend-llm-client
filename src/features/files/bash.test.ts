@@ -2,9 +2,9 @@
 // the test's own thread), its changes are made all at once through the table, asked about when a cell asks, and
 // refused whole when a file changed after the line read it.
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createFile, listFiles, makeFolder, newFile, readText, setText, storeBytes } from '../../lib/db/files';
-import { atPath, folderPath, resetCatalog } from '../../lib/db/catalog';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createFile, listFiles, makeFolder, newFile, readBytes, readText, readThumb, setText, storeBytes } from '../../lib/db/files';
+import { atPath, folderPath, resetCatalog, tree, userFs } from '../../lib/db/catalog';
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 import { putConversation } from '../../lib/db/repo';
 import { conversations } from '../../state/conversations';
@@ -278,7 +278,7 @@ function skillFolders() {
   const files = new Map<string, string | Blob>([
     ['SKILL.md', '---\nname: pdf-filler\ndescription: Fills PDFs.\n---\n\nRun scripts/fill.js.\n'],
     ['scripts/fill.js', 'const a = 1;\n'],
-    ['assets/logo.png', new Blob([new Uint8Array([137, 80, 78])], { type: 'image/png' })]
+    ['assets/logo.png', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })]
   ]);
   const folders: SkillFolders = {
     list: () => [{ name: 'pdf-filler', builtin: false, updatedAt: 1 }],
@@ -346,5 +346,80 @@ describe("bash on skills' files and images", () => {
       ['move', '/user/trip/assets/hero.jpg → /user/trip/notes.md'],
       ['delete', '/user/trip/notes.md']
     ]);
+    await over.run();
+    expect(atPath('trip/notes.md')).toMatchObject({ id: 'hero', mime: 'image/jpeg', kind: 'image' });
+    expect((await listFiles()).some((f) => f.id === 'c-notes.md')).toBe(false);
+  });
+
+  it('gives a file the type of what was last written at its path, as on a disk: by its bytes, else its name', async () => {
+    const jpeg = new Uint8Array([255, 216, 255, 224]);
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10]);
+    const c = await working('c', {});
+    await storeBytes({ id: 'hero', mime: 'image/jpeg', origin: { kind: 'made' }, conversationId: 'c', folder: 'trip/', name: 'hero.jpg' }, new Blob([jpeg], { type: 'image/jpeg' }), false);
+    await storeBytes({ id: 'logo', mime: 'image/png', origin: { kind: 'made' }, conversationId: 'c', folder: 'trip/', name: 'logo.png' }, new Blob([png], { type: 'image/png' }), false);
+    await storeBytes({ id: 'blob', mime: 'application/octet-stream', origin: { kind: 'made' }, conversationId: 'c', folder: 'trip/', name: 'data.bin' }, new Blob(['a,b\n']), false);
+    // Renamed, JPEG bytes stay a JPEG; bytes that read as text become a text file of the new name
+    expect(await out(c, 'mv hero.jpg hero.png && mv data.bin data.csv')).toBe('[saved: 2 moved or renamed. Pages that refer to what moved by its old path need editing]');
+    expect(atPath('trip/hero.png')).toMatchObject({ id: 'hero', mime: 'image/jpeg', kind: 'image' });
+    expect(atPath('trip/data.csv')).toMatchObject({ id: 'blob', mime: 'text/csv', kind: 'text' });
+    expect(await text('trip/data.csv')).toBe('a,b\n');
+    // PNG bytes copied over the JPEG make it a PNG, its id kept and its thumbnail made again (here, where none can be
+    // drawn, the image itself)
+    await userFs.commit([{ op: 'put', node: tree.get('hero')!, contents: { thumb: new Blob(['old']) } }]);
+    await (await bash(c, 'cp logo.png hero.png')).run();
+    expect(atPath('trip/hero.png')).toMatchObject({ id: 'hero', mime: 'image/png', kind: 'image', bytes: 6 });
+    expect([...new Uint8Array(await (await readThumb('hero'))!.arrayBuffer())]).toEqual([...png]);
+    // The JPEG is the one before, for undo
+    expect([...new Uint8Array(await (await readBytes('hero', 'previous'))!.arrayBuffer())]).toEqual([...jpeg]);
+    // A text written over it makes it a text file; an image copied over a text, an image again
+    await (await bash(c, 'echo x > hero.png')).run();
+    expect(atPath('trip/hero.png')).toMatchObject({ id: 'hero', mime: 'text/plain', kind: 'text', bytes: 2 });
+    expect(await text('trip/hero.png')).toBe('x\n');
+    await (await bash(c, 'cp logo.png hero.png && cp logo.png copy.jpeg')).run();
+    expect(atPath('trip/hero.png')).toMatchObject({ id: 'hero', mime: 'image/png', kind: 'image' });
+    expect(atPath('trip/copy.jpeg')).toMatchObject({ mime: 'image/png', kind: 'image' });
+  });
+});
+
+describe("bash on the skills feature's own folders", () => {
+  // The skills feature gives its folders when first imported
+  afterAll(() => provideSkillFolders({ list: () => [], files: () => [], read: async () => undefined, write: async () => {}, remove: async () => {}, move: async () => {} }));
+
+  it('refuses an image copied over a SKILL.md, which must be text with front matter', async () => {
+    const skills = await import('../skills/state');
+    await skills.loadSkills();
+    const s = await skills.saveSkill({ name: 'pdf-filler', description: 'Fills PDFs.', body: 'Run.', modelInvocable: true }, undefined, undefined, [
+      { path: 'assets/logo.png', mime: 'image/png', data: new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }) }
+    ]);
+    const c = await working('c', {});
+    expect(await out(c, 'cp /skills/pdf-filler/assets/logo.png /skills/pdf-filler/SKILL.md')).toBe('[Nothing was changed: There is no name and description enclosed in "---" at the top. Write it in the SKILL.md format.]');
+    expect(skills.skills.value.find((x) => x.id === s.id)).toMatchObject({ body: 'Run.', description: 'Fills PDFs.' });
+    expect(await out(c, 'echo x > /skills/pdf-filler/SKILL.md')).toBe('[Nothing was changed: There is no name and description enclosed in "---" at the top. Write it in the SKILL.md format.]');
+  });
+
+  it("gives a skill's file the type of what was last written or moved there, as on a disk", async () => {
+    const skills = await import('../skills/state');
+    await skills.loadSkills();
+    const s = await skills.saveSkill({ name: 'pdf-filler', description: 'Fills PDFs.', body: 'Run.', modelInvocable: true }, undefined, undefined, [
+      { path: 'assets/logo.png', mime: 'image/png', data: new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }) },
+      { path: 'assets/photo.jpg', mime: 'image/jpeg', data: new Blob([new Uint8Array([255, 216, 255, 224])], { type: 'image/jpeg' }) },
+      { path: 'data.bin', mime: 'application/octet-stream', data: new Blob(['a,b\n']) }
+    ]);
+    const c = await working('c', {});
+    const typeOf = async (path: string) => (await skills.skillFileList(s.id)).find((f) => f.path === path)?.mime;
+    const at = '/skills/pdf-filler';
+    expect((await (await bash(c, `mv ${at}/assets/photo.jpg ${at}/assets/photo.png && mv ${at}/data.bin ${at}/data.csv`)).run()).content).toBe('[saved: 2 moved or renamed. Pages that refer to what moved by its old path need editing]');
+    expect(await typeOf('assets/photo.png')).toBe('image/jpeg');
+    expect(await typeOf('data.csv')).toBe('text/csv');
+    expect(await skills.readSkillFile(s.id, 'data.csv')).toBe('a,b\n');
+    await (await bash(c, `echo x > ${at}/assets/logo.png && cp ${at}/assets/photo.png ${at}/assets/copy.gif`)).run();
+    expect(await typeOf('assets/logo.png')).toBe('text/plain');
+    expect(await skills.readSkillFile(s.id, 'assets/logo.png')).toBe('x\n');
+    expect(await typeOf('assets/copy.gif')).toBe('image/jpeg');
+    // write_file puts a text over an image of the skill
+    const write = contributedTools({ conv: c, history: [], model, messageId: '' }).find((x) => x.name === 'write_file')!;
+    expect((await write.execute(write.prepare(checkArguments(write, { path: `${at}/assets/photo.png`, content: 'y' })), ctx)).content).toBe(`Replaced the text of "${at}/assets/photo.png" (1 bytes).`);
+    expect(await typeOf('assets/photo.png')).toBe('text/plain');
+    expect(await skills.readSkillFile(s.id, 'assets/photo.png')).toBe('y');
   });
 });

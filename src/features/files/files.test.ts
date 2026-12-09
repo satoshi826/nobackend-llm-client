@@ -642,7 +642,9 @@ describe('file tools in skills', () => {
     );
     expect((await run(deps, 'write_file', { path: '/skills/notes/ref/a.md', content: 'A' })).content).toBe('Created "/skills/notes/ref/a.md" (1 bytes).');
     expect([...skills.get('notes')!.keys()]).toEqual(['SKILL.md', 'ref/a.md']);
-    expect(await refusal(deps, 'write_file', { path: '/skills/pdf-filler/assets/logo.png', content: 'x' })).toMatch(/is not a text file \(image\/png\)/);
+    // A text over an image of the skill makes it a text, as on a disk
+    expect((await run(deps, 'write_file', { path: '/skills/pdf-filler/assets/logo.png', content: 'x' })).content).toBe('Replaced the text of "/skills/pdf-filler/assets/logo.png" (1 bytes).');
+    expect(skills.get('pdf-filler')!.get('assets/logo.png')).toBe('x');
   });
   it('edits a skill\'s files, and its SKILL.md only while it still makes the skill', async () => {
     const { deps, skills } = memDeps();

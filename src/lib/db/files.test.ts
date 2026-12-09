@@ -54,7 +54,7 @@ describe('a picture of an HTML page', () => {
 
     await setPageThumb('p', edited.current.at, view());
     expect(await thumbText('p')).toBe('480x360');
-    await changeFiles([{ op: 'write', id: 'p', data: 'three' }], { by: 'model', expect: new Map(), temporary: false });
+    await changeFiles([{ op: 'write', id: 'p', data: 'three', mime: 'text/html' }], { by: 'model', expect: new Map(), temporary: false });
     expect(hasPageThumb((await getFile('p'))!)).toBe(false);
     expect(await readThumb('p')).toBeNull();
   });

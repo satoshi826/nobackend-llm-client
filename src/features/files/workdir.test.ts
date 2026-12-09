@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFile, getFile, listFiles, makeFolder, newFile, readBytes, readText, storeBytes, type NewBytes } from '../../lib/db/files';
-import { resetCatalog } from '../../lib/db/catalog';
+import { atPath, resetCatalog } from '../../lib/db/catalog';
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 import { putConversation } from '../../lib/db/repo';
 import { conversations } from '../../state/conversations';
@@ -220,7 +220,7 @@ describe('working folder', () => {
     expect(await readText('out')).toBe('secret');
   });
 
-  it('tells an image of its folder from a missing file, and changes no image as text', async () => {
+  it('tells an image of its folder from a missing file, edits no image as text, and writes a text over it as on a disk', async () => {
     const c = await working('c', 'game/');
     conversations.value = [c];
     const png = () => new Blob(['x'], { type: 'image/png' });
@@ -230,8 +230,10 @@ describe('working folder', () => {
     // The text tools tell a file that is not text from a missing one
     expect((await tools.run('read_file', { path: 'hero.png' })).media).toMatchObject([{ fileId: 'hero', mimeType: 'image/png' }]);
     await expect(tools.run('edit_file', { path: 'hero.png', old_string: 'x', new_string: 'y' })).rejects.toThrow(/image\/png/);
-    await expect(tools.run('write_file', { path: 'hero.png', content: 'x' })).rejects.toThrow(/image\/png/);
     await expect(tools.run('read_file', { path: 'hero.md' })).rejects.toThrow(/No file "hero.md"|ありません/);
+    // A whole new text makes it a text file (its id kept)
+    expect((await tools.run('write_file', { path: 'hero.png', content: 'x' })).content).toMatch(/^Replaced/);
+    expect(atPath('game/hero.png')).toMatchObject({ id: 'hero', kind: 'text', mime: 'text/plain' });
   });
 
   it('reads an image made in the conversation at /attachments/; never another conversation’s', async () => {
@@ -312,7 +314,7 @@ describe('sites', () => {
 });
 
 describe('saving what other tools made', () => {
-  it('saves a text or bytes; bytes replace bytes of the same type (the ones before kept), and nothing replaces another kind', async () => {
+  it('saves a text or bytes; what is saved at a path replaces the file there, which becomes what was saved (bytes before bytes kept)', async () => {
     // With no working folder nothing is saved: a folder is never named for the model
     const none = conv('n');
     await putConversation(none);
@@ -331,9 +333,15 @@ describe('saving what other tools made', () => {
     const badge = (await listFiles()).find((f) => f.path === 'made/badge.png')!;
     expect(badge).toMatchObject({ kind: 'image', bytes: 5, previous: { by: 'model' } });
     expect([...new Uint8Array(await (await readBytes(badge.id, 'previous'))!.arrayBuffer())].at(-1)).toBe(1);
-    const refused = await saveInWorkDir(c, [{ path: 'badge.png', text: 'x' }, { path: 'out.txt', data: png(3), mime: 'image/png' }, { path: 'badge.png', data: png(4), mime: 'image/webp' }]);
-    expect(refused.map((r) => 'error' in r)).toEqual([true, true, true]);
-    expect(await readText((await listFiles()).find((f) => f.path === 'made/out.txt')!.id)).toBe('hi');
+    // As on a disk: text over an image makes a text file, bytes over a text an image (same ids)
+    expect(await saveInWorkDir(c, [{ path: 'badge.png', text: 'x' }, { path: 'out.txt', data: png(3), mime: 'image/png' }])).toEqual([
+      { path: 'badge.png', replaced: true },
+      { path: 'out.txt', replaced: true }
+    ]);
+    const now = await listFiles();
+    expect(now.find((f) => f.path === 'made/badge.png')).toMatchObject({ id: badge.id, kind: 'text', mime: 'text/plain', bytes: 1 });
+    expect(await readText(badge.id)).toBe('x');
+    expect(now.find((f) => f.path === 'made/out.txt')).toMatchObject({ kind: 'image', mime: 'image/png', bytes: 5 });
   });
 });
 

@@ -4,7 +4,7 @@ import { skillMdFor } from '../../../lib/skills/skill';
 import type { Tool } from '../../../lib/tools/types';
 import type { SandboxReach } from '../../../lib/sandbox/client';
 import { t } from '../messages';
-import { ALLOWED_SITES, details, isAbsolute, isSkillMd, notText, pathTool, REFETCH_NOTE, skillFile, str, type ToolContext } from './context';
+import { ALLOWED_SITES, details, isAbsolute, isSkillMd, pathTool, REFETCH_NOTE, skillFile, str, type ToolContext } from './context';
 import { FILE_TOOLS_DEFAULT, WRITE_FILE } from './names';
 
 /** With the page API on (Settings → Running code, for developers), where the model writing a page learns of it */
@@ -21,17 +21,10 @@ const pageReach = (reach: SandboxReach, refetch: boolean) =>
 
 type SkillAt = Extract<ModelPath, { store: 'skill' }>;
 
-/** The text file of a skill a write replaces (undefined: it makes one), else why it cannot: the file there is not text */
-function skillTextAt(c: ToolContext, w: SkillAt) {
-  const had = skillFile(c.deps.skills, w.skill, w.inner);
-  if (had && !isTextMime(had.mime)) throw notText(skillPath(w.skill, w.inner), had.mime);
-  return had;
-}
-
 /** write_file in a skill's folder: SKILL.md saves the skill (made when new), any other path a text file of it */
 async function writeSkill(c: ToolContext, w: SkillAt, content: string) {
   const path = skillPath(w.skill, w.inner);
-  const had = skillTextAt(c, w);
+  const had = skillFile(c.deps.skills, w.skill, w.inner);
   await c.deps.skills.write(w.skill, w.inner, content);
   const bytes = new Blob([content]).size;
   const saved = !had
@@ -69,15 +62,17 @@ export const writeTool = (c: ToolContext, reach: SandboxReach, refetch: boolean,
   async plan(i) {
     const w = c.where(i.path, 'write');
     if (w.store === 'skill') {
-      const had = skillTextAt(c, w);
-      const before = had ? (((await c.deps.skills.read(w.skill, had.path)) as string | undefined) ?? '') : null;
+      // A file of bytes there becomes this text, as on a disk
+      const had = skillFile(c.deps.skills, w.skill, w.inner);
+      const before = had ? (isTextMime(had.mime) ? (((await c.deps.skills.read(w.skill, had.path)) as string | undefined) ?? '') : `[${had.bytes} bytes]`) : null;
       return c.textPlan(skillPath(w.skill, w.inner), before, i.content, isSkillMd(w.inner) ? w.skill : undefined);
     }
     const asked = cleanFileName(w.inner);
     const path = (isAbsolute(i.path) ? undefined : await c.withoutFolderName(asked)) ?? asked;
     const f = await c.deps.at(path);
-    if (f && f.kind !== 'text') throw notText(path, f.mime);
-    return c.textPlan(userPath((c.deps.workDir() || w.makes) + path), f ? await c.deps.text(f) : null, i.content);
+    // A file of bytes there becomes this text, as on a disk
+    const before = f ? (f.kind === 'text' ? await c.deps.text(f) : `[${f.bytes} bytes]`) : null;
+    return c.textPlan(userPath((c.deps.workDir() || w.makes) + path), before, i.content);
   },
   async execute(i) {
     const w = c.where(i.path, 'write');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkNames, cleanFileName, cleanFolderName, fileMime, fitPath, freeDir, freeFolder, freePath, isInside, isTextMime, pathFits, pathFree, pathKey, spaceOf } from './paths';
+import { checkNames, cleanFileName, cleanFolderName, contentMime, fileMime, fitPath, freeDir, freeFolder, freePath, isInside, isTextMime, pathFits, pathFree, pathKey, spaceOf } from './paths';
 
 const owners = [
   { id: '1', path: 'Todo/index.html' },
@@ -110,5 +110,35 @@ describe('a file\'s type where it comes in', () => {
     expect(await fileMime('three.min.js', blob('var THREE = {};'), 'application/javascript')).toBe('application/javascript');
     // Bytes that are not text are not kept as text, whatever the type says
     expect(await fileMime('three.min.js', blob(new Uint8Array([0, 1, 2])), 'application/javascript')).toBe('application/octet-stream');
+  });
+});
+
+describe('a file\'s type where it is written, as on a disk', () => {
+  const bytes = (...b: number[]) => new Uint8Array(b);
+  const text = (t: string) => new TextEncoder().encode(t);
+  const png = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a);
+  const ftyp = (brand: string) => new Uint8Array([0, 0, 0, 0x18, ...text('ftyp'), ...text(brand)]);
+  it('is what its first bytes say, whatever its name', () => {
+    expect(contentMime('hero.png', bytes(0xff, 0xd8, 0xff, 0xe0))).toBe('image/jpeg');
+    expect(contentMime('hero.jpeg', png)).toBe('image/png');
+    expect(contentMime('notes.md', png)).toBe('image/png');
+    expect(contentMime('a.bin', new Uint8Array([...text('RIFF'), 0, 0, 0, 0, ...text('WEBP')]))).toBe('image/webp');
+    expect(contentMime('doc.txt', text('%PDF-1.7\n'))).toBe('application/pdf');
+    expect(contentMime('clip', ftyp('isom'))).toBe('video/mp4');
+    expect(contentMime('pic.mp4', ftyp('avif'))).toBe('image/avif');
+  });
+  it('is a type in a container its name gives (a .docx is a zip, an .m4a or a .heic ISO media)', () => {
+    expect(contentMime('report.docx', bytes(0x50, 0x4b, 0x03, 0x04))).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    expect(contentMime('report.png', bytes(0x50, 0x4b, 0x03, 0x04))).toBe('application/zip');
+    expect(contentMime('voice.m4a', ftyp('M4A '))).toBe('audio/mp4');
+    expect(contentMime('photo.heic', ftyp('heic'))).toBe('image/heic');
+  });
+  it('is text of its name\'s type for text, else its name\'s type only where bytes cannot say it', () => {
+    expect(contentMime('hero.jpeg', text('x\n'))).toBe('text/plain');
+    expect(contentMime('data.csv', text('a,b'))).toBe('text/csv');
+    expect(contentMime('song.mp3', bytes(0x49, 0x44, 0x33, 0xff))).toBe('audio/mpeg');
+    expect(contentMime('font.ttf', bytes(0, 1, 0, 0))).toBe('font/ttf');
+    expect(contentMime('hero.png', bytes(0, 1, 0xff))).toBe('application/octet-stream');
+    expect(contentMime('notes.md', bytes(0, 1, 0xff))).toBe('application/octet-stream');
   });
 });

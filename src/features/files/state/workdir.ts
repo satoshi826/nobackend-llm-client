@@ -5,7 +5,7 @@ import * as fdb from '../../../lib/db/files';
 import { allFolders, atPath, catalogFile, ensureCatalog, filesIn, folderAt, folderPath, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
 import { changedOutside } from '../../../lib/db/file-store';
 import { attachmentsOf, fileUses, modelPathOf } from './attachments';
-import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
+import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, pathFree, pathKey, textMimeFromName, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord, Origin } from '../../../lib/db/schema';
 import { conversations, currentId, draft, updateConversation, writingOf } from '../../../state/conversations';
@@ -216,21 +216,20 @@ function checkReadByModel(f: FileEntry) {
 /**
  * Write a text file at `path` (cleaned, relative to the working folder, which this makes when there is none: named
  * `folder`), as write_file writes: one file per path, so a path the folder has gets the new text
- * (the one before stays for undo; the same text again saves nothing). origin: where the text came from (a copy's).
- * Throws when a file that is not text, or a folder, has the path, and when another program changed the file there
- * since a model read it
+ * (the one before stays for undo; the same text again saves nothing), and a file of bytes there becomes a text file, as
+ * on a disk. origin: where the text came from (a copy's). Throws when a folder has the path, and when another program
+ * changed the file there since a model read it
  */
 function writeInWorkDir(conv: Conversation, path: string, text: string, folder = '', origin: Origin = { kind: 'made' }): Promise<{ file: TextEntry; replaced: boolean; unchanged?: boolean }> {
   return inWorkDir(conv.id, folder, async (d, space) => {
     const full = fitPath(d + path, userPath);
     const at = atPath(full);
     if (at?.kind === 'text' && (await fdb.readText(at.id)) === text) return marked({ file: at, replaced: true, unchanged: true }, origin);
-    if (at?.kind === 'text') {
+    if (at) {
       checkReadByModel(at);
-      return marked({ file: await fdb.setText(at.id, text, 'model'), replaced: true }, origin);
+      const file = at.kind === 'text' ? await fdb.setText(at.id, text, 'model') : ((await fdb.setContent(at.id, text, textMimeFromName(full), 'model')) as TextEntry);
+      return marked({ file, replaced: true }, origin);
     }
-    // A file stays what it is: text is not written over bytes
-    if (at) throw notText(path, at.mime);
     if (!pathFree(full, space)) throw new TranslatedError(() => t('tool.pathTaken', { name: path }));
     const f = fdb.newFile({ id: newId(), path: full, origin, text, by: 'model', conversationId: conv.id });
     return { file: await fdb.createFile(f, text, !!conv.temporary), replaced: false };
@@ -239,16 +238,18 @@ function writeInWorkDir(conv: Conversation, path: string, text: string, folder =
 
 /**
  * Write a file that is not text at `path` (relative to the working folder, made when there is none, named `folder`):
- * new, or the new bytes of a file of the same kind there (the ones before stay for undo). origin: where the bytes
- * came from (a copy's). Throws when a text file or a folder has the path
+ * new, or the new content of the file there, which becomes a file of `mime`, as on a disk (bytes before stay for undo).
+ * origin: where the bytes came from (a copy's). Throws when a folder has the path, and when another program changed
+ * the file there since a model read it
  */
 function writeBytesInWorkDir(conv: Conversation, path: string, data: Blob, mime: string, folder = '', origin: Origin = { kind: 'made' }): Promise<{ file: FileEntry; replaced: boolean }> {
   return inWorkDir(conv.id, folder, async (d, space) => {
     const full = fitPath(d + path, userPath);
     const at = atPath(full);
-    // A file stays what it is: bytes are not written over a text, and a file keeps its type
-    if (at && (at.kind === 'text' || at.mime !== mime)) throw new TranslatedError(() => t('tool.otherKind', { name: path, mime: at.mime }));
-    if (at) return marked({ file: await fdb.setBytes(at.id, data, 'model'), replaced: true }, origin);
+    if (at) {
+      checkReadByModel(at);
+      return marked({ file: await fdb.setContent(at.id, data, mime, 'model'), replaced: true }, origin);
+    }
     if (!pathFree(full, space)) throw new TranslatedError(() => t('tool.pathTaken', { name: path }));
     return { file: await fdb.createBytes({ id: newId(), path: full, mime, origin, by: 'model', conversationId: conv.id }, data, !!conv.temporary), replaced: false };
   });
@@ -256,8 +257,8 @@ function writeBytesInWorkDir(conv: Conversation, path: string, data: Blob, mime:
 
 /**
  * Files run_javascript made, saved in the conversation's working folder as write_file saves a text (the user agreed):
- * a text, or bytes of a type. For each, whether it replaced a file, or why it was not saved (a file of the other kind
- * or another type, or a folder, at its path)
+ * a text, or bytes of a type. For each, whether it replaced a file, or why it was not saved (a folder at its path, a
+ * file another program changed)
  */
 export async function saveInWorkDir(conv: Conversation, files: ({ path: string; text: string } | { path: string; data: Blob; mime: string })[]): Promise<({ path: string; replaced: boolean } | { path: string; error: string })[]> {
   const out: ({ path: string; replaced: boolean } | { path: string; error: string })[] = [];

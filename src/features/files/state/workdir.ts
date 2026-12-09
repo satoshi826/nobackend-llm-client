@@ -3,7 +3,7 @@
 // run_javascript, and loading the data
 import * as fdb from '../../../lib/db/files';
 import { convertWorkDirs, moveIntoWorkDirs } from '../../../lib/db/paths';
-import { allFiles, allFolders, atPath, catalogFile, ensureCatalog, folderAt, folderPath, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
+import { allFolders, atPath, catalogFile, ensureCatalog, filesIn, folderAt, folderPath, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
 import { changedOutside } from '../../../lib/db/file-store';
 import { attachmentsOf, fileUses, modelPathOf } from './attachments';
 import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, textMimeFromName, pathFree, pathKey, type PathSpace } from '../../../lib/paths';
@@ -11,7 +11,7 @@ import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord, Origin } from '../../../lib/db/schema';
 import { conversations, currentId, draft, updateConversation, writingOf } from '../../../state/conversations';
 import { filesVersion } from '../../../state/stored';
-import { computed, signal } from '@preact/signals';
+import { computed } from '@preact/signals';
 import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings, pickLegacy } from '../../../state/feature-settings';
 import { contributedDynamicTools, contributedTools, registerToolProvider } from '../../../state/tool-registry';
@@ -34,13 +34,11 @@ import { SANDBOX_REFETCH } from '../../../lib/fetcher/config';
 import { settings } from '../../../state/settings';
 import { inspectPage, runJavaScript, runScript, type SandboxReach } from '../../../lib/sandbox/client';
 import { librariesFor, libraryNames } from '../../../lib/sandbox/libraries';
-import { fileList, refreshFiles, textOf } from './lists';
+import { catalogLoads, fileList, refreshFiles, textOf } from './lists';
 import { deletedFiles, deleteFiles } from './manage';
-import { shellOf } from './shell';
 import { pageOf } from './pages';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
 import { showToast } from '../../../state/ui';
-import { parseInSandbox, syntaxProblem } from '../syntax';
 import { noFile, noSkillFile, notText } from '../tools/variant';
 import { resultScale } from '../../../lib/tools/caps';
 
@@ -70,9 +68,6 @@ async function saveFetched(r: Fetched, conv: Conversation, to?: { path: string; 
   if (whole && whole.length > fdb.MAX_FILE_CHARS) showToast(t('import.truncated', { name: r.name, n: formatNumber(fdb.MAX_FILE_CHARS) }), 'error');
   return file;
 }
-
-/** Bumped once the catalog is loaded (and after an import), for what shows its folders before they change */
-const catalogLoads = signal(0);
 
 /** A conversation's working folder as the screen shows it: its path ('todo-app/'), none yet, or none since it was deleted */
 export type ShownWorkDir = { kind: 'folder'; path: string } | { kind: 'none' } | { kind: 'deleted' };
@@ -285,7 +280,7 @@ export async function saveInWorkDir(conv: Conversation, files: ({ path: string; 
 /** A file in the working folder by its path there (as given, then with the extension a text file gets) */
 async function inDirAt(dir: string, ref: string): Promise<FileEntry | undefined> {
   if (!dir) return undefined;
-  await fdb.listFiles();
+  await ensureCatalog();
   return atPath(dir + cleanFileName(ref, extOf(ref) || 'md'));
 }
 
@@ -357,8 +352,10 @@ export const provideSkillFolders = (f: SkillFolders) => {
 };
 
 /** The files in a working folder, at their paths inside it */
-const listInWorkDir = async (dir: string) =>
-  (await fdb.listFiles()).filter((f) => isInside(f.path, dir)).map((f) => ({ path: f.path.slice(dir.length), mime: f.mime, bytes: f.bytes }));
+async function listInWorkDir(dir: string) {
+  await ensureCatalog();
+  return filesIn(dir).map((f) => ({ path: f.path.slice(dir.length), mime: f.mime, bytes: f.bytes }));
+}
 
 /** The names of the tools a reply's model is offered now (as its answer so far makes them), as the runner sends them */
 function toolsNow(ctx: ToolProviderContext): string[] {
@@ -419,7 +416,8 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
       list: async () => (dir() ? listInWorkDir(dir()) : []),
       async texts(pick) {
         const d = dir();
-        const picked = d ? (await fdb.listFiles()).filter((f) => f.kind === 'text' && isInside(f.path, d) && pick(userPath(f.path))) : [];
+        await ensureCatalog();
+        const picked = d ? filesIn(d).filter((f) => f.kind === 'text' && pick(userPath(f.path))) : [];
         const texts = await fdb.readTexts(picked.map((f) => f.id));
         return Object.fromEntries(picked.map((f) => [userPath(f.path), texts.get(f.id) ?? '']));
       },
@@ -450,20 +448,27 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
       },
       askSites: (id, hosts, signal) => askSites(conv.id, id, hosts, signal),
       pathOf: (f) => (dir() && isInside(f.path, dir()) ? userPath(f.path) : undefined),
-      syntax: (path, text) => syntaxProblem(path, text, parseInSandbox),
+      // The checks and the shell load the first time a reply uses them, not with the first screen
+      async syntax(path, text) {
+        const { parseInSandbox, syntaxProblem } = await import('../syntax');
+        return syntaxProblem(path, text, parseInSandbox);
+      },
       skills: skillFolders,
-      shell: shellOf({
-        convId: conv.id,
-        attachments,
-        skills: skillFolders,
-        paths: () => ({ workDir: dir(), skills: skillFolders.list(), ...outsideNames(attachments()) }),
-        usesOf: (f) => fileUses(conv.id, f),
-        read: modelRead,
-        checkRead: checkReadByModel,
-        deleted: deletedFiles,
-        scale,
-        reach: () => runReach(conv.id)
-      }),
+      async shell(line, o) {
+        const { shellOf } = await import('./shell');
+        return shellOf({
+          convId: conv.id,
+          attachments,
+          skills: skillFolders,
+          paths: () => ({ workDir: dir(), skills: skillFolders.list(), ...outsideNames(attachments()) }),
+          usesOf: (f) => fileUses(conv.id, f),
+          read: modelRead,
+          checkRead: checkReadByModel,
+          deleted: deletedFiles,
+          scale,
+          reach: () => runReach(conv.id)
+        })(line, o);
+      },
       codePermission: () => settings.value.toolPermissions[RUN_JAVASCRIPT] ?? 'ask',
       toolNames: () => toolsNow(ctx)
     },
@@ -529,7 +534,7 @@ registerToolProvider({
     if (!fileSettings.value.value.fileTools) return undefined;
     if (!dir) return NO_FOLDER_NOTE;
     // The catalog is loaded before a reply starts (generation.ts waits for the data)
-    const files = allFiles().filter((f) => isInside(f.path, dir)).map((f) => ({ path: f.path.slice(dir.length), mime: f.mime }));
+    const files = filesIn(dir).map((f) => ({ path: f.path.slice(dir.length), mime: f.mime }));
     const outside = attachmentsOf(conv.id, history).files;
     return filesNote(dir, files, { max: NOTE_FILES, outside: outside.length > 0 });
   }

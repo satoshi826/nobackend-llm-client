@@ -19,6 +19,7 @@ export const userFs = new Vfs(fileStore);
 export const tree = new Tree();
 const held = new Set<NodeId>();
 let loading: Promise<void> | null = null;
+let loaded = false;
 /** Entries made, kept while their node and path stay the same (a row that did not change gets the same entry) */
 const made = new Map<NodeId, { node: FileNode; path: string; entry: FileEntry }>();
 
@@ -45,6 +46,7 @@ function forgetStored() {
   tree.remove([...tree.all()].filter((n) => !held.has(n.id)).map((n) => n.id));
   for (const id of made.keys()) if (!tree.get(id)) made.delete(id);
   loading = null;
+  loaded = false;
 }
 
 /** What a file holds, from its type: text is read and written as text; the rest are bytes */
@@ -103,6 +105,7 @@ export function ensureCatalog(): Promise<void> {
     .then((got) => {
       tree.put(got.nodes);
       for (const id of got.held) held.add(id);
+      loaded = true;
     })
     .catch((e) => {
       loading = null;
@@ -118,6 +121,8 @@ export function resetCatalog() {
 }
 
 // ---- reading (call ensureCatalog first) ----
+/** The catalog is loaded: what reads it finds every file */
+export const catalogLoaded = (): boolean => loaded;
 export function catalogFile(id: string): FileEntry | undefined {
   const n = tree.get(id);
   return n?.kind === 'file' ? entryOfNode(n) : undefined;
@@ -127,6 +132,13 @@ export const isTemporary = (id: string): boolean => held.has(id);
 export function allFiles(): FileEntry[] {
   const out: FileEntry[] = [];
   for (const n of tree.all()) if (n.kind === 'file') out.push(entryOfNode(n));
+  return out.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+/** The files in the folder at this path ('a/b/') and in the folders inside it, most recently changed first */
+export function filesIn(dir: string): FileEntry[] {
+  const d = folderAt(dir);
+  const out: FileEntry[] = [];
+  if (d) for (const n of tree.descendants(d.id)) if (n.kind === 'file') out.push(entryOfNode(n));
   return out.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 /** The file at this path */

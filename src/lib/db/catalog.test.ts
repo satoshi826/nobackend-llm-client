@@ -3,7 +3,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from './schema';
-import { atPath, folderAt, resetCatalog } from './catalog';
+import { atPath, filesIn, folderAt, resetCatalog } from './catalog';
 import { createFile, getFile, listFiles, newFile } from './files';
 import { onFilesChange } from './changes';
 import { nodeOf } from './nodes';
@@ -52,5 +52,15 @@ describe('changes outside the app', () => {
     expect(watching.tell).not.toBeNull();
     resetCatalog();
     expect(watching.tell).toBeNull();
+  });
+});
+
+describe('a folder’s files', () => {
+  it('are those in it and in the folders inside it, whatever the case of its path, most recently changed first', async () => {
+    await createFile({ ...file('a', 'notes/a.md', 'one'), updatedAt: 1 }, 'one');
+    await createFile({ ...file('b', 'notes/deep/b.md', 'two'), updatedAt: 2 }, 'two');
+    await createFile(file('c', 'notes-old/c.md', 'three'), 'three');
+    expect(filesIn('NOTES/').map((f) => f.id)).toEqual(['b', 'a']);
+    expect(filesIn('none/')).toEqual([]);
   });
 });

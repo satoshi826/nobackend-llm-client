@@ -1,7 +1,7 @@
 // What lists show: files without their contents, from the catalog (lib/db/catalog.ts), and searching them
 import { effect, signal } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
-import type { FileEntry, FolderEntry } from '../../../lib/db/catalog';
+import { catalogFile, catalogLoaded, ensureCatalog, type FileEntry, type FolderEntry } from '../../../lib/db/catalog';
 import { filesVersion } from '../../../state/stored';
 import { pdfText } from '../extract';
 
@@ -24,6 +24,23 @@ effect(() => {
 });
 
 export const getFile = fdb.getFile;
+
+/** Bumped each time the catalog is loaded (also after an import), for what reads it before files change */
+export const catalogLoads = signal(0);
+
+/**
+ * A stored file as the catalog has it now, read again as files change: the same entry while it does not change.
+ * undefined while the catalog loads, null when there is no such file
+ */
+export function fileEntry(id: string): FileEntry | null | undefined {
+  void filesVersion.value;
+  void catalogLoads.value;
+  if (!catalogLoaded()) {
+    void ensureCatalog().then(() => catalogLoads.value++, () => {});
+    return undefined;
+  }
+  return catalogFile(id) ?? null;
+}
 
 /** Lowercased texts for searching inside files, by id with the change they belong to (read the first time a search needs them) */
 const searchTexts = new Map<string, { at: number; text: string }>();

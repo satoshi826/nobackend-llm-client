@@ -558,7 +558,7 @@ function longText(): { text: string; last: string } {
 export const codeEditor: Flow = {
   name: 'code-editor',
   label:
-    'a script uploaded in the Files tab shows in the preview as code with line numbers, highlighted as in the chat, under a header that names its language and its lines → the header unwraps and wraps the lines, and copies the whole text (in Chromium) → Ctrl/Cmd+F in the code opens the search box, with no replace: the count says which match is selected among how many, and follows Enter, Shift+Enter and the step buttons; match case, whole word and regular expression change what matches, and a regular expression that is not valid is told; Esc closes the box, not the preview → Edit opens the editor with the focus in it: a change enables Save; the search box opens a replace row, whose field takes the focus, and replaces all; Esc closes the box, and undoing the changes disables Save → Cancel puts the focus back on Edit → a change saved shows in the preview → a text of 2,000,000 characters opens and is searched with no long frame (in Chromium, on a 4× slower CPU), copies whole once all is selected (in Chromium) and prints whole, its last line too, though only the lines in view are drawn → a Markdown file prints as it is shown',
+    'a script uploaded in the Files tab shows in the preview as code with line numbers, highlighted as in the chat, under a strip that names its language and its lines → the strip unwraps and wraps the lines, and copies the whole text (in Chromium) → Ctrl/Cmd+F in the code opens the search box: the count says which match is selected among how many, and follows Enter, Shift+Enter and the step buttons; match case, whole word and regular expression change what matches, and a regular expression that is not valid is told; Esc closes the box, not the preview → a change shows Save in the bar; the search box opens a replace row, whose field takes the focus, and replaces all; Esc closes the box, and undoing the changes takes Save away → a change saved shows in the preview → a text of 2,000,000 characters opens and is searched with no long frame (in Chromium, on a 4× slower CPU), copies whole once all is selected (in Chromium) and prints whole, its last line too, though only the lines in view are drawn → a Markdown file prints as it is shown',
   async run({ page, url, a11y, focus, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -581,7 +581,7 @@ export const codeEditor: Flow = {
     await a11y('code in the preview');
     await focus('code in the preview');
     await shot('script in the preview');
-    // Its header: what the text is, and its lines wrapped until the toggle unwraps them
+    // Its strip: what the text is, and its lines wrapped until the toggle unwraps them
     await layer.getByText('JavaScript', { exact: true }).waitFor();
     await layer.getByText('10 lines', { exact: true }).waitFor();
     const wrap = layer.getByRole('button', { name: 'Wrap lines' });
@@ -607,7 +607,6 @@ export const codeEditor: Flow = {
     await page.keyboard.press('ControlOrMeta+f');
     const find = layer.getByRole('textbox', { name: 'Find' });
     await until('the search field to take the focus', () => find.evaluate((e) => e === document.activeElement));
-    if (await layer.getByRole('button', { name: 'Find and replace' }).count()) throw new Error('The search box offers to replace in a file only shown');
     const box = layer.getByRole('search');
     const count = async () => (await box.locator('span.tabular-nums').textContent())?.trim();
     const countIs = (text: string | RegExp) => until(`the count to say ${text}`, async () => ((c) => (typeof text === 'string' ? c === text : text.test(c ?? '')))(await count()));
@@ -650,18 +649,14 @@ export const codeEditor: Flow = {
     await find.waitFor({ state: 'detached' });
     await until('the focus back in the code', () => code.evaluate((e) => e === document.activeElement));
 
-    // Edited: the focus goes in; a change enables Save, and undone, disables it again
-    const edit = layer.getByRole('button', { name: 'Edit' });
-    const save = layer.getByRole('button', { name: 'Save' });
-    const isFocused = (l: typeof edit) => l.evaluate((e) => e === document.activeElement);
-    await edit.click();
-    const editor = layer.getByRole('textbox', { name: 'File contents' });
-    await until('the editor to take the focus', () => isFocused(editor));
-    if (await save.isEnabled()) throw new Error('Save is enabled before anything changed');
+    // Edited where it shows: a change shows Save in the bar, and undone, takes it away again
+    const save = layer.getByRole('button', { name: 'Save', exact: true });
+    const isFocused = (l: typeof save) => l.evaluate((e) => e === document.activeElement);
+    if (await save.count()) throw new Error('Save shows before anything changed');
     await page.keyboard.press('ControlOrMeta+End');
     await page.keyboard.type('// added');
     await page.keyboard.press('Enter');
-    await until('Save to be enabled', () => save.isEnabled());
+    await save.waitFor();
     await layer.getByText('11 lines', { exact: true }).waitFor();
     // Its search box replaces, in a row opened on demand
     await page.keyboard.press('ControlOrMeta+f');
@@ -675,26 +670,21 @@ export const codeEditor: Flow = {
     await shot('search in the editor');
     await box.getByRole('button', { name: 'Replace all' }).click();
     await countIs('None');
-    await editor.getByText('let sum = 0;').waitFor();
+    await code.getByText('let sum = 0;').waitFor();
     await page.keyboard.press('Escape');
     await find.waitFor({ state: 'detached' });
-    await until('the editor to take the focus back', () => isFocused(editor));
+    await until('the code to take the focus back', () => isFocused(code));
     await page.keyboard.press('ControlOrMeta+z');
-    await editor.getByText('let count = 0;').waitFor();
-    await until('Save to be disabled once the changes are undone', async () => {
+    await code.getByText('let count = 0;').waitFor();
+    await until('Save to go once the changes are undone', async () => {
       await page.keyboard.press('ControlOrMeta+z');
-      return !(await save.isEnabled());
+      return !(await save.count());
     });
-    // Cancelled: the focus is back on Edit
-    await page.keyboard.type('x');
-    await layer.getByRole('button', { name: 'Cancel' }).click();
-    await until('the focus back on Edit', () => isFocused(edit));
-    // Saved: the preview shows the new text
-    await page.keyboard.press('Enter');
-    await until('the editor to take the focus', () => isFocused(editor));
+    // Saved: the preview shows the new text, with nothing left to save
     await page.keyboard.press('ControlOrMeta+End');
     await page.keyboard.type('// saved');
     await save.click();
+    await save.waitFor({ state: 'detached' });
     await code.getByText('// saved').waitFor();
     await page.keyboard.press('Escape');
     await layer.waitFor({ state: 'detached' });

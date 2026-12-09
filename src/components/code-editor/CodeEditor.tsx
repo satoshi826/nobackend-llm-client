@@ -1,10 +1,13 @@
-// A file's text in CodeMirror: read (selectable, searchable) or edited. Only the lines in view are drawn, and the
-// language of the file's extension highlights it as it loads, so a long text opens at once
+// A file's text in CodeMirror, edited: only the lines in view are drawn, and the language of the file's extension
+// highlights it as it loads, so a long text opens at once. Its tools (what the text is, wrapping, search, copy) go
+// where the one showing it puts them
 import './styles';
+import { createPortal } from 'preact/compat';
+import type { RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { Compartment, EditorState, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, Transaction, type Text } from '@codemirror/state';
 import { EditorView, drawSelection, dropCursor, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, isolateHistory } from '@codemirror/commands';
 import { closeSearchPanel, highlightSelectionMatches, openSearchPanel, searchKeymap, searchPanelOpen } from '@codemirror/search';
 import { bracketMatching, indentOnInput, syntaxHighlighting } from '@codemirror/language';
 import { tagHighlighter, tags } from '@lezer/highlight';
@@ -15,20 +18,31 @@ import { languageName, loadLanguage } from './languages';
 import { t } from './messages';
 import { searchBox } from './search';
 
+/** What the one showing the editor can do to it */
+export interface CodeEditorControl {
+  /** Back to the saved text, as a change that can be undone */
+  revert(): void;
+}
+
 export interface CodeEditorProps {
-  /** The text shown; while editing, the text the edit starts from */
+  /**
+   * The saved text, which the edit starts from. A newer one takes its place: the editor shows it where nothing was
+   * changed, and keeps the changes otherwise
+   */
   text: string;
   /** The file's extension, which names its language */
   lang: string;
   /** The text's accessible name */
   label: string;
   /**
-   * Makes it an editor: called on each change with whether the text differs from `text`, and how to read it (reading a
-   * long text takes time: only when it is needed)
+   * Called when the text comes to differ from the saved one, or no longer does, and on each change while it does, with
+   * how to read it (reading a long text takes time: only when it is needed)
    */
-  onChange?(changed: boolean, read: () => string): void;
-  /** Takes the focus once drawn */
-  autoFocus?: boolean;
+  onChange(changed: boolean, read: () => string): void;
+  /** Where its tools go; none while null (it is not on screen) */
+  tools: HTMLElement | null;
+  /** Given what the editor can be asked to do, once it is made */
+  control?: RefObject<CodeEditorControl | null>;
   class?: string;
 }
 
@@ -155,17 +169,13 @@ const theme = EditorView.theme({
   '.cm-panel.cm-dialog .cm-dialog-close:active': { transform: 'scale(.97)' }
 });
 
-/** What reading and editing share: line numbers (the current one brighter), the colours */
-const common: Extension = [lineNumbers(), highlightActiveLineGutter(), highlightSpecialChars(), drawSelection(), syntaxHighlighting(highlighter), theme];
-
-/** An editor fills the box it is given and scrolls inside it; a text read is as tall as its lines */
-const filling = EditorView.theme({ '&': { height: '100%' } });
-
-/** The text's name, and for reading a way to reach it with the keyboard (an editor's text takes the focus itself) */
-const contentAttributes = (label: string, editing: boolean) => EditorView.contentAttributes.of(editing ? { 'aria-label': label } : { 'aria-label': label, tabindex: '0' });
+/** Line numbers (the current one brighter), the colours, and filling the box it is given, scrolling inside it */
+const look = [lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), highlightSpecialChars(), drawSelection(), syntaxHighlighting(highlighter), theme, EditorView.theme({ '&': { height: '100%' } })];
 
 /** Where an editor's language, its words, its text's name and the wrapping of its lines go, to be changed as it shows */
 const slots = { language: new Compartment(), words: new Compartment(), label: new Compartment(), wrap: new Compartment() };
+
+const named = (label: string) => EditorView.contentAttributes.of({ 'aria-label': label });
 
 /** Whether long lines wrap: on at first, and kept as last chosen while the app is open (not stored) */
 let wrapping = true;
@@ -179,15 +189,26 @@ const namedPanelButtons = EditorView.updateListener.of((u) => {
   for (const b of u.view.dom.querySelectorAll(':scope > .cm-panels .cm-dialog button[aria-label]:not([data-tip])')) b.setAttribute('data-tip', b.getAttribute('aria-label')!);
 });
 
-export function CodeEditor({ text, lang, label, onChange, autoFocus, class: className }: CodeEditorProps) {
+/** The change that turns one text into another: what lies between the start and the end they share */
+function changeBetween(from: string, to: string): { from: number; to: number; insert: string } {
+  const most = Math.min(from.length, to.length);
+  let start = 0;
+  while (start < most && from.charCodeAt(start) === to.charCodeAt(start)) start++;
+  let end = 0;
+  while (end < most - start && from.charCodeAt(from.length - 1 - end) === to.charCodeAt(to.length - 1 - end)) end++;
+  return { from: start, to: from.length - end, insert: to.slice(start, to.length - end) };
+}
+
+export function CodeEditor({ text, lang, label, onChange, tools, control, class: className }: CodeEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const report = useRef(onChange);
   report.current = onChange;
-  const editing = !!onChange;
+  // The saved text as the editor holds it, which changes are measured against
+  const base = useRef<Text | null>(null);
   const words = phrases();
   // The app's language and the name the words and the text were last given in
-  const named = useRef({ ui: getLang(), label });
+  const given = useRef({ ui: getLang(), label });
   const [lines, setLines] = useState(0);
   const [wrap, setWrap] = useState(wrapping);
 
@@ -197,35 +218,32 @@ export function CodeEditor({ text, lang, label, onChange, autoFocus, class: clas
     const state = EditorState.create({
       doc: text,
       extensions: [
-        common,
+        look,
         slots.language.of([]),
         slots.words.of(EditorState.phrases.of(words)),
-        slots.label.of(contentAttributes(label, editing)),
+        slots.label.of(named(label)),
         slots.wrap.of(wrapLines(wrap)),
-        searchBox(editing),
+        searchBox(),
         namedPanelButtons,
-        EditorView.updateListener.of((u) => u.docChanged && setLines(u.state.doc.lines)),
-        editing
-          ? [
-              filling,
-              highlightActiveLine(),
-              history(),
-              dropCursor(),
-              indentOnInput(),
-              bracketMatching(),
-              highlightSelectionMatches(),
-              keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap]),
-              EditorView.updateListener.of((u) => {
-                if (u.docChanged) report.current?.(!u.state.doc.eq(state.doc), () => u.state.doc.toString());
-              })
-            ]
-          : [EditorState.readOnly.of(true), EditorView.editable.of(false), keymap.of([...defaultKeymap, ...searchKeymap])]
+        history(),
+        dropCursor(),
+        indentOnInput(),
+        bracketMatching(),
+        highlightSelectionMatches(),
+        keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap]),
+        EditorView.updateListener.of((u) => {
+          if (!u.docChanged) return;
+          setLines(u.state.doc.lines);
+          report.current(!u.state.doc.eq(base.current!), () => u.state.doc.toString());
+        })
       ]
     });
+    base.current = state.doc;
     const v = new EditorView({ state, parent: host.current! });
     view.current = v;
     setLines(state.doc.lines);
-    if (autoFocus) v.focus();
+    // A step of its own in the undo history, not joined to the typing just before it
+    if (control) control.current = { revert: () => v.dispatch({ changes: changeBetween(v.state.doc.toString(), base.current!.toString()), annotations: isolateHistory.of('full') }) };
     // Esc closes the panel that asks for a line, or the search box, before anything around the editor (the preview, whose
     // own Esc runs first, on the way down) closes
     const onKey = (e: KeyboardEvent) => {
@@ -242,18 +260,23 @@ export function CodeEditor({ text, lang, label, onChange, autoFocus, class: clas
       removeEventListener('keydown', onKey, true);
       v.destroy();
       view.current = null;
+      if (control) control.current = null;
     };
     // oxlint-disable-next-line react/exhaustive-deps -- made once (above)
   }, []);
 
-  // A newer text replaces the one read (an edit goes on from the text it started from)
+  // A newer saved text: shown in place of the old one where nothing was changed (only what differs, so the cursor and the
+  // scroll stay, and not as a change to undo), else the changes are kept and measured against it
   const shown = useRef(text);
   useLayoutEffect(() => {
     const v = view.current;
-    if (!v || editing || shown.current === text) return;
+    if (!v || shown.current === text) return;
     shown.current = text;
-    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } });
-  }, [text, editing]);
+    const was = base.current!;
+    base.current = v.state.toText(text);
+    if (v.state.doc.eq(was)) v.dispatch({ changes: changeBetween(v.state.doc.toString(), base.current.toString()), annotations: Transaction.addToHistory.of(false) });
+    else report.current(!v.state.doc.eq(base.current), () => v.state.doc.toString());
+  }, [text]);
 
   useEffect(() => {
     let alive = true;
@@ -270,9 +293,9 @@ export function CodeEditor({ text, lang, label, onChange, autoFocus, class: clas
   const ui = getLang();
   useEffect(() => {
     const v = view.current;
-    if (!v || (named.current.ui === ui && named.current.label === label)) return;
-    named.current = { ui, label };
-    v.dispatch({ effects: [slots.words.reconfigure(EditorState.phrases.of(words)), slots.label.reconfigure(contentAttributes(label, editing))] });
+    if (!v || (given.current.ui === ui && given.current.label === label)) return;
+    given.current = { ui, label };
+    v.dispatch({ effects: [slots.words.reconfigure(EditorState.phrases.of(words)), slots.label.reconfigure(named(label))] });
     // oxlint-disable-next-line react/exhaustive-deps -- the words are made anew on each render, in the language ui names
   }, [ui, label]);
 
@@ -283,23 +306,30 @@ export function CodeEditor({ text, lang, label, onChange, autoFocus, class: clas
   };
   const run = (f: (v: EditorView) => unknown) => () => view.current && f(view.current);
   return (
-    // Framed as the chat's code blocks are: what the text is, and what can be done with all of it, above it
-    <div class={cx('flex min-w-0 flex-col overflow-clip rounded-xl border border-line bg-sunken', editing && 'transition focus-within:border-line-strong', className)}>
-      <div class="flex h-9 shrink-0 items-center gap-1 bg-glass pr-1 pl-3 text-xs text-muted print:hidden">
-        <span class="truncate text-ink">{languageName(lang) ?? t('editor.plainText')}</span>
-        <span aria-hidden="true">·</span>
-        <span class="mr-auto shrink-0 tabular-nums">{lines === 1 ? t('editor.oneLine') : t('editor.lines', { n: formatNumber(lines) })}</span>
-        <IconButton class="shrink-0 p-1.5! text-muted hover:text-ink aria-pressed:bg-accent-soft aria-pressed:text-ink-strong" label={t('editor.wrap')} aria-pressed={wrap} onClick={toggleWrap}>
-          <Icon name="wrap" />
-        </IconButton>
-        <IconButton class="shrink-0 p-1.5! text-muted hover:text-ink" label={t('editor.search')} onClick={run(openSearchPanel)}>
-          <Icon name="search" />
-        </IconButton>
-        <IconButton class="shrink-0 p-1.5! text-muted hover:text-ink" label={t('editor.copy')} onClick={run((v) => copyText(v.state.doc.toString()))}>
-          <Icon name="copy" />
-        </IconButton>
-      </div>
-      <div ref={host} class={cx('min-w-0', editing && 'min-h-0 flex-1')} />
-    </div>
+    <>
+      {tools &&
+        createPortal(
+          <>
+            {/* What the text is, where there is room for it */}
+            <span class="hidden min-w-0 items-center gap-1 pr-1 text-xs text-muted sm:flex">
+              <span class="truncate text-ink">{languageName(lang) ?? t('editor.plainText')}</span>
+              <span aria-hidden="true">·</span>
+              <span class="shrink-0 tabular-nums">{lines === 1 ? t('editor.oneLine') : t('editor.lines', { n: formatNumber(lines) })}</span>
+            </span>
+            <IconButton class="shrink-0 aria-pressed:bg-accent-soft aria-pressed:text-ink-strong" label={t('editor.wrap')} aria-pressed={wrap} onClick={toggleWrap}>
+              <Icon name="wrap" />
+            </IconButton>
+            <IconButton class="shrink-0" label={t('editor.search')} onClick={run(openSearchPanel)}>
+              <Icon name="search" />
+            </IconButton>
+            <IconButton class="shrink-0" label={t('editor.copy')} onClick={run((v) => copyText(v.state.doc.toString()))}>
+              <Icon name="copy" />
+            </IconButton>
+          </>,
+          tools
+        )}
+      {/* Framed as the chat's code blocks are */}
+      <div ref={host} class={cx('min-h-0 min-w-0 overflow-clip rounded-xl border border-line bg-sunken transition focus-within:border-line-strong', className)} />
+    </>
   );
 }

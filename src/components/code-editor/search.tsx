@@ -1,6 +1,6 @@
 // The code editor's search box, in place of CodeMirror's search panel: one line floating at the top right of the
 // text, with the match case / whole word / regular expression toggles in its field, where the current match is among
-// how many, and the steps to the previous and next. An editor also replaces, in a row under it opened on demand
+// how many, and the steps to the previous and next; and a row under it, opened on demand, that replaces
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { signal, type Signal } from '@preact/signals';
@@ -132,7 +132,7 @@ interface Change {
   doc: boolean;
 }
 
-function SearchBox({ view, editing, changed }: { view: EditorView; editing: boolean; changed: Signal<Change> }) {
+function SearchBox({ view, changed }: { view: EditorView; changed: Signal<Change> }) {
   // Drawn again on each change of the editor that matters to it (the query, the text, the selection)
   const { n, query: typed, doc } = changed.value;
   const q = getSearchQuery(view.state);
@@ -221,11 +221,9 @@ function SearchBox({ view, editing, changed }: { view: EditorView; editing: bool
         <span class="min-w-10 shrink-0 px-1 text-center text-xs whitespace-nowrap text-muted tabular-nums">{invalid ? '' : countText(matches, view.state)}</span>
         <Step label={t('editor.previous')} icon="arrow-up" onPress={() => findPrevious(view)} />
         <Step label={t('editor.next')} icon="arrow-down" onPress={() => findNext(view)} />
-        {editing && (
-          <IconButton class="shrink-0 p-1!" label={t('editor.showReplace')} aria-expanded={replacing} onClick={() => setReplacing(!replacing)}>
-            <Chevron open={replacing} class="size-4 text-muted" />
-          </IconButton>
-        )}
+        <IconButton class="shrink-0 p-1!" label={t('editor.showReplace')} aria-expanded={replacing} onClick={() => setReplacing(!replacing)}>
+          <Chevron open={replacing} class="size-4 text-muted" />
+        </IconButton>
         <IconButton class="shrink-0 p-1!" label={t('editor.close')} onClick={() => closeSearchPanel(view)}>
           <Icon name="x" class="size-4" />
         </IconButton>
@@ -235,7 +233,7 @@ function SearchBox({ view, editing, changed }: { view: EditorView; editing: bool
           {t('editor.invalidRegexp')}
         </p>
       )}
-      {editing && replacing && (
+      {replacing && (
         <div class="mt-1 flex items-center gap-1">
           <div class={FIELD}>
             <input
@@ -261,7 +259,7 @@ function SearchBox({ view, editing, changed }: { view: EditorView; editing: bool
 }
 
 /** The search, with the box as its panel. A match a step reveals stands clear of the box */
-export function searchBox(editing: boolean): Extension {
+export function searchBox(): Extension {
   return [
     search({
       top: true,
@@ -269,7 +267,7 @@ export function searchBox(editing: boolean): Extension {
         const changed = signal<Change>({ n: 0, query: false, doc: false });
         const dom = document.createElement('div');
         dom.className = 'cm-find';
-        render(<SearchBox view={view} editing={editing} changed={changed} />, dom);
+        render(<SearchBox view={view} changed={changed} />, dom);
         return {
           dom,
           top: true,

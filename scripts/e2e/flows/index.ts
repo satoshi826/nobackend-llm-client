@@ -7,6 +7,7 @@ import { binaryFiles, codeEditor, files, siteFiles, triedPage, vision, workingFo
 import type { Flow } from './helpers.ts';
 import { imageReferences, images, video } from './media.ts';
 import { update } from './offline.ts';
+import { filePreview } from './preview.ts';
 import { python } from './python.ts';
 import { pageApi, sandboxEscape, sandboxNetwork, sandboxRefetch } from './sandbox.ts';
 import { keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, phone } from './screens.ts';
@@ -15,4 +16,4 @@ import { aboutApp, stepLimit } from './tools.ts';
 
 export type { Flow } from './helpers.ts';
 
-export const FLOWS: Flow[] = [chat, lock, backup, install, mirror, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchLeak, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, usage, errors, video, imageReferences, sidebar, switching, drafts, branches, stepLimit, aboutApp, thinking, instructions, newChatEntries, workingFolder, codeEditor];
+export const FLOWS: Flow[] = [chat, lock, backup, install, mirror, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchLeak, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, usage, errors, video, imageReferences, sidebar, switching, drafts, branches, stepLimit, aboutApp, thinking, instructions, newChatEntries, workingFolder, codeEditor, filePreview];

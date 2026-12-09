@@ -1,11 +1,12 @@
-// A PDF on its page: its pages drawn by pdf.js (in its worker, under the worker's CSP) as they come near the screen,
-// each keeping its place before it is drawn, or the text taken out of it
+// A PDF in the preview: its pages drawn by pdf.js (in its worker, under the worker's CSP) as they come near the screen,
+// each keeping its place before it is drawn, or the text taken out of it (read only), chosen in the strip over them
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { readBytes } from '../../../lib/db/files';
 import { Segmented, Spinner } from '../../../components/ui';
 import { drawPdfPage, openPdf, pdfPageSize, type PdfDoc } from '../extract';
 import { textOf } from '../state';
+import { BodyStrip } from './common';
 import { t } from '../messages';
 
 /** A page's longer side when drawn, in CSS pixels (times the screen's ratio): sharp at the page's width */
@@ -66,32 +67,43 @@ export function PdfBody({ f }: { f: FileEntry }) {
     void textOf(f).then(setText, (e: Error) => setText(e.message));
   }, [view, text, f]);
   return (
-    <div class="space-y-3">
-      <Segmented
-        label={t('file.viewAs')}
-        items={[
-          { id: 'pages', label: t('pdf.pages'), icon: 'eye' },
-          { id: 'text', label: t('pdf.text'), icon: 'file' }
-        ]}
-        value={view}
-        onChange={setView}
-      />
-      {error ? (
-        <p class="text-sm text-danger">{error}</p>
-      ) : view === 'text' ? (
-        <>
-          <p class="text-xs text-muted">{t('file.pdfNote')}</p>
-          {text === null ? <Spinner class="size-5" /> : <pre class="text-sm whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{text}</pre>}
-        </>
-      ) : !doc ? (
-        <Spinner class="size-5" />
-      ) : (
-        <div class="space-y-3">
-          {Array.from({ length: doc.numPages }, (_, i) => (
-            <PdfPage key={i} doc={doc} n={i + 1} />
-          ))}
+    <>
+      <BodyStrip>
+        <Segmented
+          label={t('file.viewAs')}
+          items={[
+            { id: 'pages', label: t('pdf.pages'), icon: 'eye' },
+            { id: 'text', label: t('pdf.text'), icon: 'file' }
+          ]}
+          value={view}
+          onChange={setView}
+        />
+      </BodyStrip>
+      <div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 sm:px-3">
+        <div class="glass rise mx-auto mb-3 w-full max-w-3xl space-y-3 rounded-[22px] px-3 py-4 sm:mb-4 sm:px-5">
+          <PdfContent doc={doc} text={view === 'text' ? text : undefined} error={error} />
         </div>
-      )}
-    </div>
+      </div>
+    </>
+  );
+}
+
+/** Its pages, or its text when one is given (null while it is taken out) */
+function PdfContent({ doc, text, error }: { doc: PdfDoc | null; text: string | null | undefined; error: string }) {
+  if (error) return <p class="text-sm text-danger">{error}</p>;
+  if (text !== undefined)
+    return (
+      <>
+        <p class="text-xs text-muted">{t('file.pdfNote')}</p>
+        {text === null ? <Spinner class="size-5" /> : <pre class="text-sm whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{text}</pre>}
+      </>
+    );
+  if (!doc) return <Spinner class="size-5" />;
+  return (
+    <>
+      {Array.from({ length: doc.numPages }, (_, i) => (
+        <PdfPage key={i} doc={doc} n={i + 1} />
+      ))}
+    </>
   );
 }

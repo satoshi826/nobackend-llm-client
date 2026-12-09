@@ -1,5 +1,5 @@
 // Small shared pieces of the Files feature UI
-import type { ButtonHTMLAttributes, ComponentChildren } from 'preact';
+import type { ButtonHTMLAttributes, ComponentChildren, Ref } from 'preact';
 import type { FileRecord } from '../../../lib/db/schema';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { baseName, extOf, folderOf } from '../../../lib/paths';
@@ -12,7 +12,7 @@ import { attachExisting, attachTo, deletedHow, deleteFiles, openFolder, renameFi
 import { conversationTitles, currentConv, openConversation } from '../../../state/conversations';
 import { mainView } from '../../../state/ui';
 import { ConversationPicker } from '../../../components/ConversationPicker';
-import { closePreview } from '../../../state/preview';
+import { hasUnsaved, leavePreview } from '../../../components/preview/unsaved';
 import { t } from '../messages';
 import { sentences } from '../../../components/messages';
 
@@ -147,13 +147,13 @@ export function SubBar({ start, beforeEnd, end }: { start: ComponentChildren; be
 
 /**
  * Where a file in the preview is: the path of its folder ('' is the top), each part leading to that folder in the Files
- * tab (the preview closes first), and the chat it was made in
+ * tab (the preview closes first, asking about changes not saved), and the chat it was made in
  */
 export function FilePlace({ f }: { f: FileEntry }) {
   const folder = folderOf(f.path);
   const parts = folder.slice(0, -1).split('/').filter(Boolean);
   const crumb = (to: string, name: string) => (
-    <Crumb folder={to} onClick={() => void closePreview().then(() => openFolder(to || null))}>
+    <Crumb folder={to} onClick={() => void leavePreview().then((left) => left && openFolder(to || null))}>
       {name}
     </Crumb>
   );
@@ -173,7 +173,7 @@ export function FilePlace({ f }: { f: FileEntry }) {
   );
 }
 
-/** The chat something was made in, as a link to it (shown while that chat exists); the preview closes first */
+/** The chat something was made in, as a link to it (shown while that chat exists); the preview closes first, as above */
 export function SourceChat({ conversationId }: { conversationId?: string }) {
   const title = conversationId ? conversationTitles.value.get(conversationId) : undefined;
   if (!conversationId || title === undefined) return null;
@@ -182,7 +182,7 @@ export function SourceChat({ conversationId }: { conversationId?: string }) {
       type="button"
       class="flex max-w-[16rem] min-w-0 shrink items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted hover:bg-glass-strong hover:text-ink"
       data-tip={t('file.openSourceTitle', { title })}
-      onClick={() => void closePreview().then(() => openConversation(conversationId))}
+      onClick={() => void leavePreview().then((left) => left && void openConversation(conversationId))}
     >
       <Icon name="chat" class="size-3.5 shrink-0" />
       <span class="truncate">{title}</span>
@@ -263,7 +263,7 @@ export function UseInChat({ files, compact, disabled }: { files: readonly FileEn
   const [choosing, setChoosing] = useState(false);
   const attach = () => {
     // A conversation is on screen behind: the files go to the one the user sees
-    if (mainView.peek().kind === 'chat') void closePreview().then(() => attachExisting(files, currentConv.peek()));
+    if (mainView.peek().kind === 'chat') void leavePreview().then((left) => left && void attachExisting(files, currentConv.peek()));
     else setChoosing(true);
   };
   return (
@@ -277,14 +277,18 @@ export function UseInChat({ files, compact, disabled }: { files: readonly FileEn
   );
 }
 
-/** Delete the file in the preview, once the user confirms (it leaves the preview, which shows the next item) */
+/**
+ * Delete the file in the preview, once the user confirms (it leaves the preview, which shows the next item); the question
+ * says when changes not saved go with it
+ */
 export function DeleteFileButton({ f }: { f: FileEntry }) {
   return (
     <IconButton
       variant="remove"
       label={t('file.deleteTitle')}
       onClick={async () => {
-        if (await askConfirm({ title: t('file.deleteTitle'), message: sentences(t('file.deleteMessage', { name: f.path }), deletedHow()), confirmLabel: t('delete'), danger: true })) await deleteFiles([f.id]);
+        const message = sentences(t('file.deleteMessage', { name: f.path }), deletedHow(), hasUnsaved() && t('file.deleteUnsaved'));
+        if (await askConfirm({ title: t('file.deleteTitle'), message, confirmLabel: t('delete'), danger: true })) await deleteFiles([f.id]);
       }}
     >
       <Icon name="trash" />
@@ -304,5 +308,18 @@ export function WebSource({ f }: { f: FileEntry }) {
         {f.origin.url}
       </WebLink>
     </p>
+  );
+}
+
+/**
+ * The row over a file's body in the preview: how it is shown, when it can be shown more than one way (at the left, in
+ * the same place for each way), and the tools of the way it is shown (at the right, put in `tools` by what shows it)
+ */
+export function BodyStrip({ children, tools }: { children?: ComponentChildren; tools?: Ref<HTMLDivElement> }) {
+  return (
+    <div class="flex min-h-11 shrink-0 items-center gap-2 px-2 py-1 sm:px-3">
+      {children}
+      <div ref={tools} class="ml-auto flex min-w-0 items-center justify-end gap-0.5" />
+    </div>
   );
 }

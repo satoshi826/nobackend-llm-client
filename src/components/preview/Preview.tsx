@@ -3,18 +3,20 @@
 // where the item is, its place in the set and the steps to the others (also the arrow keys, and a swipe on a picture).
 // Below, what the item holds: a stored file as the feature that registered it draws it (extensions.ts filePreview), an
 // image a message holds itself in MediaViewer. The bar's own controls stay as the items change, so the keyboard stays
-// on them; what each item puts in the bar it gives with PreviewBar
+// on them; what each item puts in the bar it gives with PreviewBar. Closing it and stepping ask first when the item
+// holds changes not saved (unsaved.ts)
 import { createContext, type ComponentChildren } from 'preact';
 import { createPortal } from 'preact/compat';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { formatNumber } from '../../lib/i18n';
-import { closePreview, preview, stepPreview, type HeldImage } from '../../state/preview';
+import { preview, type HeldImage } from '../../state/preview';
 import { useDialog } from '../dialog';
 import { filePreview } from '../extensions';
 import { lazyComponent } from '../lazy';
 import { PicturePlaceholder } from '../placeholders';
 import { Icon, IconButton, Placeholder, cx } from '../ui';
 import { t } from './messages';
+import { leavePreview, stepFromPreview } from './unsaved';
 
 /** Where in the bar an item's own parts go */
 const Slots = createContext<{ title: HTMLElement; actions: HTMLElement; place: HTMLElement } | null>(null);
@@ -68,13 +70,13 @@ export function Preview() {
   const [title, setTitle] = useState<HTMLElement | null>(null);
   const [actions, setActions] = useState<HTMLElement | null>(null);
   const [place, setPlace] = useState<HTMLElement | null>(null);
-  useDialog(root, { onClose: () => void closePreview(), active: !!p });
+  useDialog(root, { onClose: () => void leavePreview(), active: !!p });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.defaultPrevented) return;
       const target = e.target as HTMLElement;
       if (target.closest(OWN_ARROWS) || (target !== document.body && target.closest('[role="dialog"]') !== root.current)) return;
-      stepPreview(e.key === 'ArrowRight' ? 1 : -1);
+      void stepFromPreview(e.key === 'ArrowRight' ? 1 : -1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -85,7 +87,7 @@ export function Preview() {
   const many = p.items.length > 1;
   const Stored = filePreview.Component;
   return (
-    <div class="backdrop fixed inset-0 z-[35] flex md:p-6" onMouseDown={(e) => e.target === e.currentTarget && void closePreview()}>
+    <div class="backdrop fixed inset-0 z-[35] flex md:p-6" onMouseDown={(e) => e.target === e.currentTarget && void leavePreview()}>
       <div
         ref={root}
         role="dialog"
@@ -96,7 +98,7 @@ export function Preview() {
         <div class="flex min-h-12 items-center gap-1 px-2 pt-1.5 sm:px-3">
           <div ref={setTitle} class="flex min-w-0 flex-1 items-center gap-1.5" />
           <div ref={setActions} class="flex shrink-0 items-center gap-1" />
-          <IconButton label={t('preview.close')} onClick={() => void closePreview()} data-dialog-close>
+          <IconButton label={t('preview.close')} onClick={() => void leavePreview()} data-dialog-close>
             <Icon name="x" />
           </IconButton>
         </div>
@@ -105,11 +107,11 @@ export function Preview() {
           <div ref={setPlace} class="flex min-w-0 flex-1 items-center gap-1" />
           {many && (
             <div class="flex shrink-0 items-center gap-0.5 text-xs text-muted tabular-nums">
-              <IconButton class="p-1.5!" label={t('preview.prev')} onClick={() => stepPreview(-1)}>
+              <IconButton class="p-1.5!" label={t('preview.prev')} onClick={() => void stepFromPreview(-1)}>
                 <Icon name="chevron-left" class="size-4" />
               </IconButton>
               {t('preview.at', { n: formatNumber(p.index + 1), total: formatNumber(p.items.length) })}
-              <IconButton class="p-1.5!" label={t('preview.next')} onClick={() => stepPreview(1)}>
+              <IconButton class="p-1.5!" label={t('preview.next')} onClick={() => void stepFromPreview(1)}>
                 <Icon name="chevron-right" class="size-4" />
               </IconButton>
             </div>

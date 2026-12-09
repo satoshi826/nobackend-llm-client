@@ -9,6 +9,7 @@ A chat client for LLM APIs that doesn't need a server and doesn't keep logs. It'
 - **No backend**: static files only. Your browser talks directly to the provider's API with your key. No account, no analytics, no third-party scripts.
 - **Your data stays local**: conversations and settings are stored in your browser (IndexedDB).
 - **Optional passphrase**: encrypts both API keys and conversations at rest. The whole app stays behind a lock screen until you unlock it.
+- **The browser is the sandbox**: code and pages a model writes run in an isolated frame, with no access to your keys, your conversations or your computer. Nothing is installed, and what they may reach on the web is your choice (Settings → Running code).
 
 The UI is available in Japanese, English and Simplified Chinese (automatic, or chosen in Settings → Appearance). Principles and rules: [docs/principles.md](docs/principles.md).
 

@@ -79,6 +79,12 @@ export interface SandboxPage {
   storage?: { items(): Record<string, string>; save(items: Record<string, string>): void };
   /** What it may ask the app for (only a page the user shows, with the setting on; the page gets each as nbl.*) */
   api?: PageApi;
+  /**
+   * Where a picture of its view goes, for its file (asked at each showing; none: it is not pictured): taken
+   * PICTURE_AFTER_MS after it starts, when the app is idle, its WebGL canvases keeping what they drew for it. An
+   * ImageBitmap of a sane size, which the taker draws again and closes
+   */
+  picture?(): ((view: ImageBitmap) => void) | undefined;
 }
 
 /**
@@ -258,7 +264,8 @@ export function cleanStorage(raw: unknown): Record<string, string> | null {
 /**
  * Show html in a sandbox frame (call when the frame is created, on the page of `reach`: sandboxUrl) and keep checking
  * that the page answers; onStuck runs when it stops answering, so the caller can remove the frame. With page, the
- * html's references to the site's files use those files (sandbox/rewrite.js), and its localStorage is the page's own.
+ * html's references to the site's files use those files (sandbox/rewrite.js), its localStorage is the page's own, and
+ * it is pictured for its file when page.picture asks for it.
  * onLog gets its console output and errors as they come, onBlocked each site not allowed that it asked for. Returns a
  * cleanup function
  */
@@ -289,9 +296,11 @@ export function renderInFrame(
       ctrl.signal.addEventListener('abort', end, { once: true });
       void answerCall(port, api, d, stop.signal).finally(() => (calls.delete(d.id), ctrl.signal.removeEventListener('abort', end)));
     };
+    const picture = page?.picture?.();
     port.onmessage = (e) => {
       const d = e.data as { type?: string; items?: unknown; entries?: unknown; id?: unknown; host?: unknown };
       if (d?.type === 'pong') last = Date.now();
+      else if (d?.type === 'started' && picture) void pictureForFile(port, picture, ctrl.signal);
       else if (d?.type === 'blocked') cleanHosts([d.host]).forEach((h) => onBlocked?.(h));
       else if (d?.type === 'refetch') void answerRefetch(port, reach, d, ctrl.signal);
       else if (d?.type === 'call' && typeof d.id === 'number' && page?.api && !calls.has(d.id)) answer(page.api, d as { id: number });
@@ -305,7 +314,12 @@ export function renderInFrame(
     };
     // With page: path and files (Blobs go across without copying their bytes), the localStorage it starts with, and
     // the calls it may make
-    port.postMessage({ type: 'render', html, ...(page ? { path: page.path, files: page.files, root: page.root, storage: page.storage?.items(), api: page.api && apiNames(page.api) } : {}) });
+    port.postMessage({
+      type: 'render',
+      html,
+      ...(page ? { path: page.path, files: page.files, root: page.root, storage: page.storage?.items(), api: page.api && apiNames(page.api) } : {}),
+      ...(picture ? { keepDrawings: true } : {})
+    });
     timer = setInterval(() => {
       if (Date.now() - last <= STUCK_MS) {
         port.postMessage({ type: 'ping', n: ++n });
@@ -430,20 +444,61 @@ function loadShotLibrary(): Promise<string> {
   return shotLibrary;
 }
 
-/**
- * A tried page's picture as the sandbox sent it: an ImageBitmap of a sane size only (the page may have sent anything),
- * drawn again at most SHOT_SIDE long as WebP (PNG where the browser writes no WebP)
- */
-async function shotImage(raw: unknown): Promise<Blob> {
+/** A picture as the sandbox sent it: an ImageBitmap of a sane size only (the page may have sent anything; another is closed) */
+function arrivedShot(raw: unknown): ImageBitmap {
   if (!(raw instanceof ImageBitmap)) throw new Error('the sandbox sent no picture');
+  if (raw.width && raw.height && raw.width <= SHOT_MAX_ARRIVING && raw.height <= SHOT_MAX_ARRIVING) return raw;
+  raw.close();
+  throw new Error('the picture has an unexpected size');
+}
+
+/** A tried page's picture as the sandbox sent it, drawn again at most SHOT_SIDE long as WebP (PNG where the browser writes no WebP) */
+async function shotImage(raw: unknown): Promise<Blob> {
+  const shot = arrivedShot(raw);
   try {
-    if (!raw.width || !raw.height || raw.width > SHOT_MAX_ARRIVING || raw.height > SHOT_MAX_ARRIVING) throw new Error('the picture has an unexpected size');
-    const scale = Math.min(1, SHOT_SIDE / Math.max(raw.width, raw.height));
-    const canvas = new OffscreenCanvas(Math.max(1, Math.round(raw.width * scale)), Math.max(1, Math.round(raw.height * scale)));
-    canvas.getContext('2d')!.drawImage(raw, 0, 0, canvas.width, canvas.height);
+    const scale = Math.min(1, SHOT_SIDE / Math.max(shot.width, shot.height));
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round(shot.width * scale)), Math.max(1, Math.round(shot.height * scale)));
+    canvas.getContext('2d')!.drawImage(shot, 0, 0, canvas.width, canvas.height);
     return await canvas.convertToBlob({ type: 'image/webp', quality: 0.8 });
   } finally {
-    raw.close();
+    shot.close();
+  }
+}
+
+/** How long a page has run when it is pictured for its file, and how long its picture may take after it is asked for */
+const PICTURE_AFTER_MS = 1500;
+const PICTURE_MS = 10_000;
+
+/** When the app has nothing else to do (at most a second from now; Safari has no requestIdleCallback) */
+const idle = () => new Promise<void>((resolve) => ('requestIdleCallback' in window ? requestIdleCallback(() => resolve(), { timeout: 1000 }) : setTimeout(resolve, 0)));
+
+/**
+ * Picture a started page for its file (SandboxPage.picture), PICTURE_AFTER_MS after it started and when the app is
+ * idle, and give the picture to take. Settles when that is done, at most PICTURE_MS after it was asked for; nothing
+ * comes of a failure (the page's doing, or a browser that cannot picture it), or of a page going first (stop)
+ */
+async function pictureForFile(port: MessagePort, take: (view: ImageBitmap) => void, stop: AbortSignal): Promise<void> {
+  await sleep(PICTURE_AFTER_MS, stop);
+  if (!stop.aborted) await idle();
+  const code = stop.aborted ? null : await loadShotLibrary().catch(() => null);
+  if (!code || stop.aborted) return;
+  const id = crypto.randomUUID();
+  let onShot = (_e: MessageEvent) => {};
+  const answer = new Promise<unknown>((resolve) => {
+    onShot = (e) => {
+      const d = e.data as { type?: string; id?: unknown; image?: unknown } | null;
+      if (d?.type === 'shotResult' && d.id === id) resolve(d.image);
+    };
+  });
+  // Beside the port's own listener: what the page is told and answers otherwise stays as it is
+  port.addEventListener('message', onShot);
+  port.postMessage({ type: 'shot', id, code });
+  const image = await Promise.race([answer, sleep(PICTURE_MS, stop)]);
+  port.removeEventListener('message', onShot);
+  try {
+    if (image) take(arrivedShot(image));
+  } catch {
+    // No picture: the card shows the page's code, and it is pictured again the next time it is shown
   }
 }
 
@@ -454,7 +509,7 @@ async function shotImage(raw: unknown): Promise<Blob> {
  * time), run `script` on it if given (for at most
  * SCRIPT_MS), and read back its log, the text it shows, with layout where its key elements are, and with screenshot a
  * picture of its view. A page that does not answer for STUCK_MS is closed then, whatever it was doing. The frame is
- * removed afterwards
+ * removed afterwards (once its picture for its file is taken, when page.picture asks for one)
  */
 export async function inspectPage(
   html: string,
@@ -493,6 +548,10 @@ export async function inspectPage(
   const answers = new Map<string, (d: { result?: unknown; error?: unknown; image?: unknown }) => void>();
   let watch: ReturnType<typeof setInterval> | undefined;
   const blockedOf = () => (blocked.size ? { blocked: [...blocked] } : {});
+  const forFile = page?.picture?.();
+  // Its picture for its file, once it started: the frame stays for it after the inspection, unless the page was closed
+  let picturing: Promise<void> | undefined;
+  let read = false;
   try {
     // The sandbox has RUN_TIMEOUT_MS to load and to set the page up; the page's own time (waitMs, STUCK_MS) counts from
     // its start, so a slow device does not take the setup out of it
@@ -512,8 +571,10 @@ export async function inspectPage(
     port.onmessage = (e) => {
       heard = { stage, at: Date.now() };
       const d = e.data as { type?: string; id?: string; entries?: unknown; result?: unknown; error?: unknown; image?: unknown; host?: unknown };
-      if (d?.type === 'started') started(heard.at);
-      else if (d?.type === 'blocked') cleanHosts([d.host]).forEach((h) => blocked.add(h));
+      if (d?.type === 'started') {
+        started(heard.at);
+        if (forFile) picturing = pictureForFile(port, forFile, done.signal);
+      } else if (d?.type === 'blocked') cleanHosts([d.host]).forEach((h) => blocked.add(h));
       else if (d?.type === 'refetch') void answerRefetch(port, reach, d, done.signal, clock);
       else if (d?.type === 'log') logs.push(...cleanLogs(d.entries));
       else if ((d?.type === 'evalResult' || d?.type === 'shotResult') && typeof d.id === 'string') answers.get(d.id)?.(d);
@@ -522,7 +583,7 @@ export async function inspectPage(
       type: 'render',
       html,
       ...(page ? { path: page.path, files: page.files, root: page.root, storage: freshStorage ? undefined : page.storage?.items() } : {}),
-      ...(screenshot ? { keepDrawings: true } : {}),
+      ...(screenshot || forFile ? { keepDrawings: true } : {}),
       tried: true
     });
     const opened = await Promise.race([start, late]);
@@ -568,6 +629,7 @@ export async function inspectPage(
     const picture = library ? await takeShot(library, ask) : undefined;
     // The last logs go out at most 0.2 s after they happen
     await sleep(250);
+    read = true;
     return {
       logs,
       text: shown.result ?? '',
@@ -580,8 +642,9 @@ export async function inspectPage(
     };
   } finally {
     clearInterval(watch);
-    done.abort();
-    f.remove();
+    const end = () => (done.abort(), f.remove());
+    if (read && picturing) void picturing.then(end);
+    else end();
   }
 }
 

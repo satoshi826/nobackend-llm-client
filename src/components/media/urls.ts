@@ -34,30 +34,33 @@ function releaseUrl(key: string) {
   }
 }
 
-/** Forget (and free) the URLs of deleted items */
+/** Forget (and free) the URLs of deleted items, of every version */
 export function releaseMediaUrls(ids: string[]) {
-  for (const id of ids)
-    for (const key of [`full:${id}`, `thumb:${id}`]) {
-      const e = urls.get(key);
-      urls.delete(key);
-      void e?.url.then((u) => u && URL.revokeObjectURL(u));
-    }
+  const gone = new Set(ids);
+  for (const [key, e] of urls) {
+    if (!gone.has(key.split(':')[1])) continue;
+    urls.delete(key);
+    void e.url.then((u) => u && URL.revokeObjectURL(u));
+  }
 }
 
-/** The URL of an image: the whole, or its thumbnail. Loads only once `enabled` (e.g. near the screen) */
-export function useImageUrl(fileId: string | undefined, size: 'full' | 'thumb' = 'full', enabled = true): string | null | undefined {
+/**
+ * The URL of an image: the whole, or its thumbnail. Loads only once `enabled` (e.g. near the screen); version: of the
+ * file's content (its current stamp's time), so a new one is loaded, not the one kept
+ */
+export function useImageUrl(fileId: string | undefined, size: 'full' | 'thumb' = 'full', enabled = true, version?: number): string | null | undefined {
   const [url, setUrl] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     setUrl(undefined);
     if (!fileId || !enabled) return;
     let alive = true;
-    const key = `${size}:${fileId}`;
+    const key = `${size}:${fileId}:${version ?? ''}`;
     void acquireUrl(key, () => loadMedia(fileId, size)).then((u) => alive && setUrl(u));
     return () => {
       alive = false;
       releaseUrl(key);
     };
-  }, [fileId, size, enabled]);
+  }, [fileId, size, enabled, version]);
   return url;
 }
 

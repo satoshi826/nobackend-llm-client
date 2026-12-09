@@ -721,9 +721,9 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           }
         }
 
-        // ---- a picture of the shown page (preview_page's screenshot), drawn here: no browser API pictures a page, so
-        // the library the app sends (modern-screenshot, its UMD build) copies the page with its computed styles into
-        // an SVG foreignObject and draws that on a canvas. The picture goes back as an ImageBitmap
+        // ---- a picture of the shown page (preview_page's screenshot, an HTML file's thumbnail), drawn here: no browser
+        // API pictures a page, so the library the app sends (modern-screenshot, its UMD build) copies the page with its
+        // computed styles into an SVG foreignObject and draws that on a canvas. The picture goes back as an ImageBitmap
 
         // A WebGL canvas keeps what it drew (preserveDrawingBuffer), so a page that drew once, or between frames, can
         // still be pictured. Asked by the render of a page that will be pictured, before its scripts run

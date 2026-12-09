@@ -89,6 +89,8 @@ declare module '../vfs/types' {
     conversationId?: string;
     /** The answer that shows it (images and videos a chat made) */
     messageId?: string;
+    /** A text file's: the version (its current stamp's time) its thumbnail is a picture of */
+    thumbOf?: number;
   }
 }
 
@@ -117,6 +119,11 @@ export interface FileRecord {
   previous?: Stamp;
   /** Text files only: the current text's first PREVIEW_CHARS characters, for cards and name search */
   preview?: string;
+  /**
+   * Text files only: the version (its current stamp's time) its thumbnail is a picture of (an HTML page's view, for its
+   * card); one of an earlier version is not its picture
+   */
+  thumbOf?: number;
 }
 
 /**

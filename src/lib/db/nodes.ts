@@ -5,7 +5,7 @@ import type { FileNode, NodeId } from '../vfs/types';
 
 /** A file's node as its record, at its path */
 export function recordOfNode(n: FileNode, path: string): FileRecord {
-  const { origin = { kind: 'made' }, conversationId, messageId } = n.attrs;
+  const { origin = { kind: 'made' }, conversationId, messageId, thumbOf } = n.attrs;
   return {
     id: n.id,
     path,
@@ -18,7 +18,8 @@ export function recordOfNode(n: FileNode, path: string): FileRecord {
     bytes: n.bytes,
     current: n.current,
     ...(n.previous ? { previous: n.previous } : {}),
-    ...(n.preview !== undefined ? { preview: n.preview } : {})
+    ...(n.preview !== undefined ? { preview: n.preview } : {}),
+    ...(thumbOf !== undefined ? { thumbOf } : {})
   };
 }
 
@@ -31,7 +32,12 @@ export function nodeOf(r: FileRecord, parent: NodeId | null, name: string): File
     kind: 'file',
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
-    attrs: { origin: r.origin, ...(r.conversationId ? { conversationId: r.conversationId } : {}), ...(r.messageId ? { messageId: r.messageId } : {}) },
+    attrs: {
+      origin: r.origin,
+      ...(r.conversationId ? { conversationId: r.conversationId } : {}),
+      ...(r.messageId ? { messageId: r.messageId } : {}),
+      ...(r.thumbOf !== undefined ? { thumbOf: r.thumbOf } : {})
+    },
     mime: r.mime,
     bytes: r.bytes,
     current: r.current,

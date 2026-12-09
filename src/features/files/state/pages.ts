@@ -1,7 +1,7 @@
 // Pages: their site, the files it gives them, and their localStorage
 import { effect } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
-import { atPath, withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
+import { atPath, catalogFile, withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
 import { folderOf, isInside, pathFree, pathKey } from '../../../lib/paths';
 import { userPath } from '../../../lib/model-path';
 import { newId } from '../../../lib/db/repo';
@@ -91,13 +91,15 @@ function parseStorage(text: string): Record<string, string> {
  * What a page's preview may load by relative path: the files of its site, keyed by their path in it ('/' in the page
  * is the site's top), texts as text and the rest as bytes, and its localStorage. Nothing outside the site, so a page
  * cannot read unrelated files; with `within` (a model trying a page), nothing outside that folder either, and what is
- * told of the page names its files by the paths a model uses. Texts stop at PAGE_TEXT_LIMIT
+ * told of the page names its files by the paths a model uses. Texts stop at PAGE_TEXT_LIMIT. Shown or tried, it is
+ * pictured for its file's card while that has no picture of its current version
  */
 export async function pageOf(page: FileEntry, within?: string): Promise<SandboxPage> {
   const files = await fdb.listFiles();
   const site = siteOf(page.path, files.map((f) => f.path));
   const out: Record<string, string | Blob> = {};
-  if (!site) return { path: page.path, files: out };
+  const picture = () => pictureOf(page.id);
+  if (!site) return { path: page.path, files: out, picture };
   const inSite = files.filter((f) => f.id !== page.id && isInside(f.path, site) && (within === undefined || isInside(f.path, within))).sort((a, b) => a.path.localeCompare(b.path));
   const texts = await fdb.readTexts(inSite.filter((f) => f.kind === 'text').map((f) => f.id));
   let chars = 0;
@@ -126,8 +128,20 @@ export async function pageOf(page: FileEntry, within?: string): Promise<SandboxP
       save: (items) => void saveStorage(storagePath, items, page)
     },
     // Only for a page the user shows, never one a model tries, with the setting on as it is shown
-    ...(settings.value.pageApi && within === undefined ? { api: pageApi(page, site, (path, text) => writeAsPage(path, text, page)) } : {})
+    ...(settings.value.pageApi && within === undefined ? { api: pageApi(page, site, (path, text) => writeAsPage(path, text, page)) } : {}),
+    picture
   };
+}
+
+/**
+ * Where a picture of an HTML page's view goes, as it is shown: its file's thumbnail, for the version shown; none while
+ * the file has a picture of that version. A picture that fails is not told: it is taken the next time it is shown
+ */
+function pictureOf(id: string): ((view: ImageBitmap) => void) | undefined {
+  const f = catalogFile(id);
+  if (f?.kind !== 'text' || !/\.html?$/i.test(f.path) || fdb.hasPageThumb(f)) return undefined;
+  const version = f.current.at;
+  return (view) => void fdb.setPageThumb(id, version, view).catch(() => {});
 }
 
 /** Keep a page's localStorage in its site's storage file (made on the first write) */

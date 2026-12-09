@@ -1,10 +1,11 @@
 // Files: every file the app keeps, of any type: documents a model wrote, images and videos a chat made, files the
 // user brought in, data a page saved; and the folders they are in. A file's record holds what lists show; its contents
-// are apart: the current one, the one before its last change (for undo), nothing older, and a thumbnail for images and
-// videos. A text is kept as text, anything else as bytes. These functions take and give files by path, over the
-// filesystem of /user (catalog.ts userFs): a file is a node in a folder, and a path's folders are made as a file is put
-// there. Lists and path checks read the catalog, which the filesystem keeps up to date; a content is read only when it
-// is needed. The files of temporary chats are held in memory only.
+// are apart: the current one, the one before its last change (for undo), nothing older, and a thumbnail for images,
+// videos and HTML pages (a picture of the page, of the version thumbOf names). A text is kept as text, anything else as
+// bytes. These functions take and give files by path, over the filesystem of /user (catalog.ts userFs): a file is a
+// node in a folder, and a path's folders are made as a file is put there. Lists and path checks read the catalog, which
+// the filesystem keeps up to date; a content is read only when it is needed. The files of temporary chats are held in
+// memory only.
 import { PREVIEW_CHARS, textBytes, type FileRecord, type Origin, type SavedBy, type Stamp } from './schema';
 import type { DataTable } from './data-tables';
 import { allFiles, allFolders, catalogFile, ensureCatalog, folderAt, isTemporary, recordOf, resetCatalog, tree, userFs, withTakenPaths, type FileEntry, type FolderEntry, type TextEntry } from './catalog';
@@ -93,20 +94,45 @@ export async function createFile(f: FileRecord, text: string, temporary = false)
 /** Longest side of a thumbnail (sharp in a grid tile on a 2x screen) */
 const THUMB_SIZE = 480;
 
-/** A small copy for grids and previews (null where the browser cannot draw off screen, or for what is no picture) */
-async function makeThumb(blob: Blob): Promise<Blob | null> {
+/** A picture drawn again at most THUMB_SIZE long, and closed */
+async function drawThumb(bmp: ImageBitmap): Promise<Blob> {
   try {
-    const bmp = await createImageBitmap(blob);
     const scale = Math.min(1, THUMB_SIZE / Math.max(bmp.width, bmp.height));
     const canvas = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * scale)), Math.max(1, Math.round(bmp.height * scale)));
     canvas.getContext('2d')!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    bmp.close();
     // WebP keeps transparency (background removal); a browser that cannot write it gives PNG
-    const thumb = await canvas.convertToBlob({ type: THUMB_MIME, quality: 0.8 });
+    return await canvas.convertToBlob({ type: THUMB_MIME, quality: 0.8 });
+  } finally {
+    bmp.close();
+  }
+}
+
+/** A small copy for grids and previews (null where the browser cannot draw off screen, or for what is no picture) */
+async function makeThumb(blob: Blob): Promise<Blob | null> {
+  try {
+    const thumb = await drawThumb(await createImageBitmap(blob));
     return thumb.size < blob.size ? thumb : blob;
   } catch {
     return null;
   }
+}
+
+/** Whether a text file's thumbnail is a picture of its current version */
+export const hasPageThumb = (f: FileRecord | FileEntry): boolean => f.thumbOf === f.current.at;
+
+/**
+ * Keep a picture of an HTML page's view (from the sandbox: drawn again here, at most THUMB_SIZE long) as its file's
+ * thumbnail, for the version shown (its current stamp's time). Not when the file changed since, or is gone; its
+ * record's times stay, as its content did not change
+ */
+export async function setPageThumb(id: string, version: number, view: ImageBitmap): Promise<void> {
+  const thumb = await drawThumb(view);
+  // In the queue of saves, and only over the node as it was read: a change saved meanwhile is never written over
+  await withTakenPaths(async () => {
+    const n = tree.get(id);
+    if (n?.kind !== 'file' || n.current.at !== version) return;
+    await userFs.commit([{ op: 'put', node: { ...n, attrs: { ...n.attrs, thumbOf: version } }, contents: { thumb } }], { expect: new Map([[id, n.updatedAt]]) });
+  });
 }
 
 /** A new file of bytes, as lists of what was brought in or made describe it */
@@ -191,14 +217,17 @@ export async function readBytes(id: string, which: 'current' | 'previous' = 'cur
   return typeof c === 'string' ? new Blob([c], { type: f.mime }) : c;
 }
 
-/** An image's or a video's thumbnail (made when first needed for an image stored without one); null when there is none */
+/**
+ * A file's thumbnail: an image's (made when first needed for an image stored without one), a video's, or a picture of
+ * an HTML page of its current version; null when there is none
+ */
 export async function readThumb(id: string): Promise<Blob | null> {
   await ensureCatalog();
   const f = catalogFile(id);
-  if (!f || (f.kind !== 'image' && f.kind !== 'video')) return null;
+  if (!f || (f.kind === 'text' ? !hasPageThumb(f) : f.kind !== 'image' && f.kind !== 'video')) return null;
   const had = await content(id, 'thumb');
   if (had instanceof Blob) return had;
-  if (f.kind === 'video') return null;
+  if (f.kind !== 'image') return null;
   const full = await readBytes(id);
   const thumb = full && (await makeThumb(full));
   if (!thumb) return full;

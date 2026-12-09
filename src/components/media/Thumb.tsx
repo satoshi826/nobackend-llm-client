@@ -32,18 +32,19 @@ type Picture = { fileId: string; src?: undefined } | { src: string; fileId?: und
 
 /**
  * A thumbnail's picture, loaded when it comes near the screen. It fills the positioned box that holds it, whose shape
- * the caller fixes, so nothing moves when the image arrives. full: shown whole at full resolution
+ * the caller fixes, so nothing moves when the image arrives. full: shown whole at full resolution; version: of the
+ * file's content, loaded again when it changes; top: its top shown when it is taller than the box (a page's view)
  */
-export function MediaImage({ fileId, src, alt, full }: Picture & { alt: string; full?: boolean }) {
+export function MediaImage({ fileId, src, alt, full, version, top }: Picture & { alt: string; full?: boolean; version?: number; top?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   const near = useNearScreen(ref);
-  const loaded = useImageUrl(fileId, full ? 'full' : 'thumb', near);
+  const loaded = useImageUrl(fileId, full ? 'full' : 'thumb', near, version);
   const url = src ?? loaded;
   return (
     <span ref={ref} class="absolute inset-0">
       {url ? (
         // Not draggable itself: dragging moves what holds it (a file card onto a folder), not a copy of the picture
-        <img src={url} alt={alt} draggable={false} class={cx('h-full w-full transition group-hover:scale-[1.02]', full ? 'object-contain' : 'object-cover')} decoding="async" />
+        <img src={url} alt={alt} draggable={false} class={cx('h-full w-full transition group-hover:scale-[1.02]', full ? 'object-contain' : 'object-cover', top && 'object-top')} decoding="async" />
       ) : url === null ? (
         <span class="grid h-full w-full place-items-center text-xs text-faint">{t('thumb.failed')}</span>
       ) : null}

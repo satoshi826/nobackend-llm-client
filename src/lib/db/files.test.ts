@@ -1,0 +1,79 @@
+// An HTML page's picture is its file's thumbnail only for the version it was taken of: a change of the text in any way
+// leaves it unshown until the page is pictured again.
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from './schema';
+import { resetCatalog } from './catalog';
+import { changeFiles, createFile, filesTable, getFile, hasPageThumb, newFile, putFile, readThumb, setPageThumb, setText } from './files';
+
+/** A canvas that draws nothing and writes its size, so a test sees how large the picture was drawn again */
+vi.stubGlobal(
+  'OffscreenCanvas',
+  class {
+    constructor(
+      public width: number,
+      public height: number
+    ) {}
+    getContext = () => ({ drawImage() {} });
+    convertToBlob = async (o: { type: string }) => new Blob([`${this.width}x${this.height}`], { type: o.type });
+  }
+);
+/** A picture as the sandbox sends it */
+function view(width = 1024, height = 768) {
+  const v = { width, height, closed: false, close: () => void (v.closed = true) };
+  return v as unknown as ImageBitmap & { closed: boolean };
+}
+
+const page = (id: string, path: string, text: string) => createFile(newFile({ id, path, origin: { kind: 'made' }, text, by: 'model' }), text);
+const thumbText = async (id: string) => (await readThumb(id))?.text() ?? null;
+
+beforeEach(async () => {
+  await Promise.all(db().tables.map((t) => t.clear()));
+  resetCatalog();
+});
+
+describe('a picture of an HTML page', () => {
+  it('is kept for the version shown, drawn again at most 480 px long, the record\'s times as they were', async () => {
+    const f = await page('p', 'site/index.html', '<h1>One</h1>');
+    expect(await readThumb('p')).toBeNull();
+    const v = view();
+    await setPageThumb('p', f.current.at, v);
+    expect(v.closed).toBe(true);
+    expect(await thumbText('p')).toBe('480x360');
+    const now = (await getFile('p'))!;
+    expect(hasPageThumb(now)).toBe(true);
+    expect(now.updatedAt).toBe(f.updatedAt);
+  });
+
+  it('is not shown once the text changes, by the user, a tool or a command, and is taken again for the new version', async () => {
+    const f = await page('p', 'index.html', 'one');
+    await setPageThumb('p', f.current.at, view());
+    const edited = await setText('p', 'two', 'user', false, f.current.at + 1000);
+    expect(hasPageThumb(edited)).toBe(false);
+    expect(await readThumb('p')).toBeNull();
+
+    await setPageThumb('p', edited.current.at, view());
+    expect(await thumbText('p')).toBe('480x360');
+    await changeFiles([{ op: 'write', id: 'p', data: 'three' }], { by: 'model', expect: new Map(), temporary: false });
+    expect(hasPageThumb((await getFile('p'))!)).toBe(false);
+    expect(await readThumb('p')).toBeNull();
+  });
+
+  it('of a version the file no longer has is not kept', async () => {
+    const f = await page('p', 'index.html', 'one');
+    const edited = await setText('p', 'two', 'model', false, f.current.at + 1000);
+    await setPageThumb('p', f.current.at, view());
+    expect((await getFile('p'))!.thumbOf).toBeUndefined();
+    expect(await readThumb('p')).toBeNull();
+    expect(edited.thumbOf).toBeUndefined();
+  });
+
+  it('stays through a rename, and is left out of a backup', async () => {
+    const f = await page('p', 'index.html', 'one');
+    await setPageThumb('p', f.current.at, view(375, 812));
+    await putFile({ ...(await getFile('p'))!, path: 'home.html' });
+    expect(await thumbText('p')).toBe('222x480');
+    const [row] = await filesTable.exportRows({ includeBinary: true });
+    expect(row).not.toHaveProperty('thumbOf');
+  });
+});

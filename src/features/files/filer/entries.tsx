@@ -6,6 +6,7 @@ import { memo } from 'preact/compat';
 import { MediaImage } from '../../../components/media/Thumb';
 import { Checkbox, Icon, cx, type IconName } from '../../../components/ui';
 import { formatBytes, formatNumber } from '../../../lib/i18n';
+import { hasPageThumb } from '../../../lib/db/files';
 import { previewText, type FilerItem, type FolderItem } from './items';
 import { filerFolder, type FilerPrefs } from '../state';
 import { ActionMenu, formatDate, PathName, type MenuAction } from '../components/common';
@@ -198,6 +199,8 @@ export const FolderTile = memo(function FolderTile({ f, picked, api }: { f: Fold
 /** An entry as a card; drawn again only when it or its check changes */
 export const Card = memo(function Card({ it, picked, api }: { it: FilerItem; picked: boolean; api: EntryApi }) {
   const entry = useEntry(it.key, api);
+  // An HTML page shows a picture of its view once it has one of its current version (taken as it is shown), else its code
+  const page = it.file.kind === 'text' && (it.ext === 'html' || it.ext === 'htm') && hasPageThumb(it.file);
   return (
     <div
       data-entry={it.key}
@@ -210,8 +213,10 @@ export const Card = memo(function Card({ it, picked, api }: { it: FilerItem; pic
       <Checkbox round checked={picked} label={t('filer.select', { name: it.name })} onChange={(_, e) => entry.pick(e)} class={cx('absolute top-2 left-2 z-10', hoverCheck(picked))} />
       {/* The picture or the text's beginning opens it too, under the pointer or a finger; for the keyboard and screen
           readers the name below is the card's one control */}
-      <div aria-hidden="true" class={cx('relative aspect-[4/3] w-full cursor-pointer overflow-hidden', it.file.kind === 'text' ? 'bg-sunken px-3 pt-3' : 'bg-glass-strong')} onClick={entry.click}>
-        {it.file.kind === 'text' ? (
+      <div aria-hidden="true" class={cx('relative aspect-[4/3] w-full cursor-pointer overflow-hidden', it.file.kind === 'text' && !page ? 'bg-sunken px-3 pt-3' : 'bg-glass-strong')} onClick={entry.click}>
+        {page ? (
+          <MediaImage fileId={it.id} alt="" version={it.file.current.at} top />
+        ) : it.file.kind === 'text' ? (
           <pre
             class={cx(
               'h-full overflow-hidden text-[11px] leading-snug whitespace-pre-wrap text-muted [overflow-wrap:anywhere] [mask-image:linear-gradient(to_bottom,black_55%,transparent)]',
@@ -222,7 +227,7 @@ export const Card = memo(function Card({ it, picked, api }: { it: FilerItem; pic
           </pre>
         ) : it.kind === 'image' || it.kind === 'video' ? (
           <>
-            <MediaImage fileId={it.id} alt="" />
+            <MediaImage fileId={it.id} alt="" version={it.file.current.at} />
             {it.kind === 'video' && (
               <span class="absolute inset-0 grid place-items-center">
                 <span class="grid size-10 place-items-center rounded-full bg-black/60 text-white">

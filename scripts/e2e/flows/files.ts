@@ -7,7 +7,7 @@ import { addVenice, type Flow, openFilesTab, pickFiles, pickModel, previewLayer,
 
 export const files: Flow = {
   name: 'files',
-  label: 'a model writes an HTML page and its script with a tool → open the page from the Files tab: it shows in the preview over the folder view, whose entries stay behind → it is shown in standards mode, and the script it loads by a relative path runs, logs, and keeps its count in localStorage.json for the next showing → Esc closes the preview, back to the same folder view at its address → a script with a syntax error is told, and its fix shows the changed line → an image is saved at the path the model gives → one made in a chat without a working folder: the approval card of its delete says it is shown in an answer of this chat, and it is moved in by its /attachments/ path, making the folder, and the page next to it shows it → a page the model tries with preview_page runs its animation frames → stopped while a call waits for approval, the chat goes on → a page that loads modules through an import map runs with no error',
+  label: 'a model writes an HTML page and its script with a tool → open the page from the Files tab: it shows in the preview over the folder view, whose entries stay behind → it is shown in standards mode, and the script it loads by a relative path runs, logs, and keeps its count in localStorage.json for the next showing → Esc closes the preview, back to the same folder view at its address, where the page\'s card shows a picture of it → a script with a syntax error is told, and its fix shows the changed line → an image is saved at the path the model gives → one made in a chat without a working folder: the approval card of its delete says it is shown in an answer of this chat, and it is moved in by its /attachments/ path, making the folder, and the page next to it shows it → a page the model tries with preview_page runs its animation frames, and its card shows a picture of it → stopped while a call waits for approval, the chat goes on → a page that loads modules through an import map runs with no error',
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -56,6 +56,9 @@ export const files: Flow = {
     await until('the page shown again', () => frame.evaluate((f) => !f.isConnected));
     await preview.getByText('2', { exact: true }).waitFor();
     await shot('preview-over-folder');
+    // Shown for 1.5 s, the page is pictured: its card behind the preview shows the picture in place of its code
+    const card = page.getByRole('main').locator('[data-entry]', { hasText: 'counter.html' });
+    await card.locator('img').waitFor();
     // Esc closes it: the same folder view is there, at the same address
     const folderHash = '#/files/counter-page/';
     await until('the address of the file over its folder', () => page.evaluate(() => location.hash.startsWith('#/f/')));
@@ -64,6 +67,8 @@ export const files: Flow = {
     await until('the address of the folder', async () => (await page.evaluate(() => location.hash)) === folderHash);
     await page.getByRole('main').getByText('localStorage.json').waitFor();
     await page.getByRole('main').getByText('counter.html').waitFor();
+    await card.locator('img').waitFor();
+    await shot('page-card-picture');
     // Back in the chat, a script with a syntax error: the write tells where (WebKit tells no column); the fix shows the
     // changed line and no error
     await page.getByRole('tab', { name: 'Chats' }).click();
@@ -120,6 +125,10 @@ export const files: Flow = {
     // A frame the browser does not draw gets none in Chromium and WebKit (at most one a second where hidden frames are
     // throttled); a drawn one gets up to 60, but only 8 on a CI machine running four flows at once
     if (frames <= 2) throw new Error(`The tried page drew ${frames} animation frames in a second, not more than 2`);
+    // Tried for the first time, it was pictured for its card too
+    await page.getByRole('tab', { name: 'Files' }).click();
+    await page.getByRole('main').locator('[data-entry]', { hasText: 'game.html' }).locator('img').waitFor();
+    await page.getByRole('tab', { name: 'Chats' }).click();
     // Stopped while a call waits for approval, the chat still goes on: the call goes to the next request with a result
     // saying it did not run (the mock, like the real APIs, refuses a call without one)
     await send(page, 'ゲームを作って');

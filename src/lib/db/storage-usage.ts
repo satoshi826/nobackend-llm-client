@@ -12,7 +12,7 @@ export interface StorageUse {
 export interface StorageBreakdown {
   /** Conversations and their messages (count: conversations) */
   conversations: StorageUse;
-  /** Text files with their earlier versions (count: files) */
+  /** Text files with their earlier versions and pages' pictures (count: files) */
   texts: StorageUse;
   /** Images with their thumbnails and earlier versions */
   images: StorageUse;

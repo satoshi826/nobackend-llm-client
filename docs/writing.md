@@ -7,6 +7,7 @@ Languages: Japanese (reference), English, Simplified Chinese. The language setti
 ## Code
 
 - Each folder keeps its messages next to its code in `messages.ts`, exporting `t` (several folders' messages in one file: import with an alias, e.g. `import { t as tf } from '../files/messages'`). TypeScript enforces the same keys in every language.
+- A `messages.ts` calls `defineMessages` once, and each text is written as a plain string (no computed keys or values): a build moves the Japanese and Chinese tables into a chunk per language, and stops on a table it cannot read.
 - Keys are camelCase and grouped by prefix (`filer.upload`, `filer.emptyHint`).
 - Never build sentences from fragments: one template with `{placeholders}` per sentence (word order differs between languages).
 - Never compute translated text at module load (`const LABEL = t('x')` at top level): call `t()` during render or inside functions, because the language can change at runtime.

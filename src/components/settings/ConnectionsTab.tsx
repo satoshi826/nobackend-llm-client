@@ -13,10 +13,11 @@ import { Badge, Button, HelpTip, Icon, Select, cx, useInPlace } from '../ui';
 import { Group, Row, Switch, ToggleRow } from './settings-ui';
 import { AccountRow } from './AccountRow';
 import { AddConnection } from '../AddConnection';
+import { AddressField } from '../AddressField';
 import { connectionFeatures, textOf } from '../extensions';
 import { t } from './messages';
 
-/** A connection's key, what it offers, and its own settings */
+/** A connection's address (one on the user's machine), its key, what it offers, and its own settings */
 function ConnectionDetails({ id }: { id: string }) {
   const preset = getPreset(id);
   const values = providerSettingsOf(id, preset.settings);
@@ -29,6 +30,7 @@ function ConnectionDetails({ id }: { id: string }) {
           <Badge key={o}>{o}</Badge>
         ))}
       </div>
+      {accountById(id)?.loopback && <AddressField id={id} />}
       <KeyPanel accountId={id} compact />
       {!!preset.settings?.length && (
         <div class="divide-y divide-line rounded-xl bg-sunken [&>div]:px-3">

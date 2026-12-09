@@ -8,6 +8,7 @@
     "src/lib/keys/accounts.ts",
     "src/lib/providers/endpoints.ts",
     "src/lib/providers/errors.ts",
+    "src/lib/providers/loopback.ts",
     "src/lib/providers/messages.ts",
     "src/lib/tools/messages.ts",
     "src/lib/tools/services.ts",

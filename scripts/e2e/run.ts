@@ -319,7 +319,7 @@ async function main() {
       // Printed at once when the flow ends, not mixed with the lines of the flows running beside it
       const lines: string[] = [];
       try {
-        await flow.run({ page, url, newContext: open, tmp, deploy, a11y, focus, shot });
+        await flow.run({ page, url, mock, newContext: open, tmp, deploy, a11y, focus, shot });
         // Off any tooltip
         await page.mouse.move(0, 0);
         await page.screenshot({ path: join(screens, `${flow.name}.png`), animations: 'disabled' });

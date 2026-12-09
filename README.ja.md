@@ -17,7 +17,7 @@
 
 ## できること
 
-- **接続先**: Venice、OpenRouter、Anthropic、Google Gemini、OpenAI、DeepSeek、Groq、NanoGPT、DeepInfra、Cerebras、Novita、Chutes、Together と、ビルド時に足す OpenAI 互換の接続先（Ollama など）。特別扱いの接続先はなく、最初に使う接続先を選びます。
+- **接続先**: Venice、OpenRouter、Anthropic、Google Gemini、OpenAI、DeepSeek、Groq、NanoGPT、DeepInfra、Cerebras、Novita、Chutes、Together と、設定で指定する自分のパソコンのサーバー（Ollama、LM Studio など）、ビルド時に足す OpenAI 互換の接続先。特別扱いの接続先はなく、最初に使う接続先を選びます。
 - **モデル一覧**: ブックマーク（接続先をまたいで☆を付けたモデル）、並び替え（おすすめ・新しい順・名前・価格・コンテキスト長）と絞り込み（private・思考・画像・検索・無料）ができ、価格・能力・公開日・特価の終わる日時と、モデルごとの詳細（学習データの時期、提供元の説明）も表示します。
 - **チャット**: ストリーミング、思考の表示、Markdown とコードのハイライト、会話ツリー（再生成・編集・別のモデルで再生成）、どこにも保存しない一時チャット（最初のメッセージの前に、チャットのヘッダーで切り替え）。回答に失敗したときは、何が起きて何をすればよいかを示し、アプリでできることはボタンで出します（接続とキーを開く、クレジットを追加、会話を圧縮、再生成、別のモデルで再生成）。
 - **サンドボックス**: HTML と SVG のファイルはページとして表示し、html・svg・js のコードブロックには「実行」ボタンが付きます。チャットのモデルは、正確な計算や会話のファイルの処理、スキルのスクリプトの実行に、JavaScript を Node と同じように実行できます（`run_javascript`、実行前に確認）。シェルの `python3` で Python も実行でき（Pyodide。numpy・pandas・matplotlib などのパッケージは import したときに CDN から読み込み、openpyxl・xlsxwriter・python-docx・python-pptx・pypdf・seaborn・tabulate はアプリと一緒に配布します。`run_javascript` と同じく実行前に確認）、書いたファイルは作業フォルダに保存されます。どれもアプリに触れられない隔離された枠の中で動き、ページとコードは Web に接続できます（既定ではライブラリの CDN と、尋ねられて許可したサイトに。そこで「すべてのサイトを許可」も選べます。設定 → コードの実行 で、確認なしで https のどのアドレスにも、またはなしにできます）。
@@ -195,6 +195,10 @@ VITE_FETCH_RELAY_URL=https://nobackend-fetch-relay.<アカウント>.workers.dev
 
 オンの間は、組み込みスキル `page-api` がモデルにそうしたページの書き方を伝えます。そうしたページはサイトのファイルを変えられ、モデルの呼び出しには費用がかかります。自分で書いたか信頼できるページにだけオンにしてください。
 
+### 自分のパソコンのサーバー
+
+**ローカル** を追加し、アドレスを指定します（最初は `http://localhost:11434/v1`。`localhost` か `127.0.0.1` だけで、ポートは自由）。サーバーがこのサイトからの通信（CORS）を許可している必要があり、Ollama なら `OLLAMA_ORIGINS=https://<サイト>` を付けて起動し、LM Studio ならサーバー設定の Enable CORS をオンにします。キーはなくても使え、設定した場合は金庫がこのパソコンのそのアドレスのチャットとモデル一覧にだけ送ります。
+
 ### ビルド時に接続先を足す
 
 `VITE_CUSTOM_PROVIDERS` に、OpenAI 互換の接続先を JSON の配列で指定します。接続先の一覧・金庫の送り先・CSP に自動で入ります。
@@ -211,7 +215,7 @@ VITE_CUSTOM_PROVIDERS='[{"id":"ollama","label":"Ollama","baseUrl":"http://localh
 | `keyOptional` | キーなしで使える |
 | `publicModels` | モデル一覧をキーなしで取れる |
 
-指定が不正だとビルドが止まります。接続先がこのサイトからの通信（CORS）を許可している必要があり、Ollama なら `OLLAMA_ORIGINS=https://<サイト>` を付けて起動します。キーの送り先をビルド時に固定しているので、画面から接続先を足すことはできません。
+指定が不正だとビルドが止まります。接続先がこのサイトからの通信（CORS）を許可している必要があり、Ollama なら `OLLAMA_ORIGINS=https://<サイト>` を付けて起動します。キーの送り先をビルド時に固定しているので、ほかの接続先を画面から足すことはできません。
 
 ## パスフレーズ（キーと会話の保護）
 

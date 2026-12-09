@@ -235,9 +235,12 @@
     exit();
   }
 
-  /** local: Ollama (or desktop/probe/ollama-standin.mjs) on localhost:11434, chosen on the first run and used without a key */
+  /** local: Ollama (or desktop/probe/ollama-standin.mjs) on localhost:11434, Local's address at first, chosen on the first run and used without a key */
   async function local() {
-    await step('first run: choose Ollama (no key)', async () => (await until('Ollama', () => button(/^Ollama/))).click());
+    await step('first run: choose Local and connect at its first address (no key)', async () => {
+      (await until('Local', () => button(/^(Local|ローカル)/))).click();
+      (await until('Connect', () => button(/^(Connect|接続)$/))).click();
+    });
     await step('send a message, streamed answer from localhost:11434', async () => {
       await sendMessage('Hello Ollama');
       await until('the answer', () => /モック応答[\s\S]*Hello Ollama/.test(lastMessage()), 30000);

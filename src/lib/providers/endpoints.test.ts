@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { appDirectOrigins, endpointsOf, keyedProviderOrigins, parseCustomProviders } from './endpoints';
+import { LOOPBACK_ORIGINS } from './loopback';
+import { appCsp, fetchCsp, SANDBOX_NETWORKS, sandboxCsp, sandboxPageCsp, vaultCsp } from '../../../csp.config';
 
 const one = (def: object) => JSON.stringify([def]);
 
@@ -36,13 +38,13 @@ describe('parseCustomProviders', () => {
   });
 
   it('allows plain http only for this machine', () => {
-    for (const host of ['localhost:11434', '127.0.0.1:8080', '[::1]:1234']) expect(parseCustomProviders(one({ id: 'local', baseUrl: `http://${host}/v1` }))).toHaveLength(1);
+    for (const host of ['localhost:11434', '127.0.0.1:8080', '[::1]:1234']) expect(parseCustomProviders(one({ id: 'mine', baseUrl: `http://${host}/v1` }))).toHaveLength(1);
     expect(() => parseCustomProviders(one({ id: 'x', baseUrl: 'http://192.168.0.2/v1' }))).toThrow();
     expect(() => parseCustomProviders(one({ id: 'x', baseUrl: 'ftp://x.example.com' }))).toThrow();
   });
 
   it('rejects bad ids, ids already taken, and URLs with a query, a fragment or credentials', () => {
-    for (const id of ['', 'Upper', '-lead', 'a'.repeat(33), 'tavily', 'openai', 7]) expect(() => parseCustomProviders(one({ id, baseUrl: 'https://x.example.com' }))).toThrow();
+    for (const id of ['', 'Upper', '-lead', 'a'.repeat(33), 'tavily', 'openai', 'local', 7]) expect(() => parseCustomProviders(one({ id, baseUrl: 'https://x.example.com' }))).toThrow();
     expect(() => parseCustomProviders(JSON.stringify([{ id: 'a', baseUrl: 'https://a.example.com' }, { id: 'a', baseUrl: 'https://b.example.com' }]))).toThrow();
     for (const baseUrl of ['https://x.example.com/v1?key=1', 'https://x.example.com/#a', 'https://user@x.example.com', 'not a url']) expect(() => parseCustomProviders(one({ id: 'x', baseUrl }))).toThrow();
     expect(() => parseCustomProviders('{"id":"x"}')).toThrow();
@@ -59,5 +61,13 @@ describe('origins', () => {
     expect(direct).not.toContain('https://api.anthropic.com');
     expect(keyed).toEqual(expect.arrayContaining(['https://open.example.com', 'https://closed.example.com', 'https://api.anthropic.com']));
     expect(new Set(keyed).size).toBe(keyed.length);
+  });
+
+  it('lets the app and the vault reach the local server at any port of a loopback host, and the sandbox and the fetch page never', () => {
+    expect(LOOPBACK_ORIGINS).toEqual(['http://localhost:*', 'http://127.0.0.1:*', 'https://localhost:*', 'https://127.0.0.1:*']);
+    const connect = (csp: string) => csp.split('; ').find((d) => d.startsWith('connect-src '))!.split(' ');
+    expect(connect(appCsp({}))).toEqual(expect.arrayContaining(LOOPBACK_ORIGINS));
+    expect(connect(vaultCsp({}, ["'self'"]))).toEqual(expect.arrayContaining(LOOPBACK_ORIGINS));
+    for (const csp of [...SANDBOX_NETWORKS.map((n) => sandboxPageCsp(n)), sandboxCsp(['localhost', 'cdn.jsdelivr.net']), fetchCsp({}, ["'self'"])]) expect(csp).not.toMatch(/localhost|127\.0\.0\.1/);
   });
 });

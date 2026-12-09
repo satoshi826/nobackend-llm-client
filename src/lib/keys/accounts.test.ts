@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ACCOUNT_IDS, ACCOUNTS, accountById, providerConfigOf } from './accounts';
 import { PRESETS } from '../providers/registry';
 import { ENDPOINTS, keyedProviderOrigins } from '../providers/endpoints';
+import { LOOPBACK_ORIGINS } from '../providers/loopback';
 import { setLang } from '../i18n';
 
 afterEach(() => setLang('ja'));
@@ -9,6 +10,7 @@ afterEach(() => setLang('ja'));
 describe('accounts', () => {
   it('has one LLM account per preset, bound to the host of its base URL, and one for each tool service', () => {
     for (const [id, p] of Object.entries(PRESETS)) {
+      if (ENDPOINTS[id].loopback) continue;
       expect(ACCOUNTS[id]).toMatchObject({ id, kind: 'llm', label: p.label, host: new URL(ENDPOINTS[id].baseUrl).host, keyOptional: ENDPOINTS[id].keyOptional });
     }
     expect(accountById('tavily')).toMatchObject({ kind: 'tool', host: 'api.tavily.com', keyOptional: false });
@@ -17,8 +19,14 @@ describe('accounts', () => {
   });
 
   it('sends keys only to provider hosts the vault is allowed to reach', () => {
-    const allowed = new Set(keyedProviderOrigins({}).map((o) => new URL(o).host));
-    for (const a of Object.values(ACCOUNTS)) if (a.kind === 'llm') expect(allowed.has(a.host)).toBe(true);
+    const allowed = new Set(keyedProviderOrigins({}));
+    for (const a of Object.values(ACCOUNTS)) if (a.kind === 'llm' && !a.loopback) expect(allowed.has(`https://${a.host}`)).toBe(true);
+  });
+
+  it('binds the local server to no host of its own: any loopback host, only its chat and model list at the end of a path', () => {
+    expect(accountById('local')).toMatchObject({ kind: 'llm', host: '', loopback: true, keyOptional: true, paths: ['/chat/completions', '/models'] });
+    expect(accountById('local')!.keyCheck).toBeUndefined();
+    expect(keyedProviderOrigins({})).toEqual(expect.arrayContaining(LOOPBACK_ORIGINS));
   });
 
   it('puts the key in the header each provider expects, Bearer by default', () => {
@@ -54,5 +62,14 @@ describe('looking accounts up', () => {
   it('finds only accounts the app defines, not names every object has', () => {
     expect(accountById('openrouter')?.host).toBe('openrouter.ai');
     for (const id of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) expect(accountById(id)).toBeUndefined();
+  });
+});
+
+describe('the Local connection’s name', () => {
+  it('is a word, not a proper noun: it follows the language wherever it is shown', () => {
+    setLang('ja');
+    expect([accountById('local')!.label, PRESETS.local.label, providerConfigOf('local')!.name]).toEqual(['ローカル', 'ローカル', 'ローカル']);
+    setLang('en');
+    expect([accountById('local')!.label, PRESETS.local.label, providerConfigOf('local')!.name]).toEqual(['Local', 'Local', 'Local']);
   });
 });

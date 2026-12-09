@@ -27,7 +27,8 @@ export const t = defineMessages(
     'custom.duplicateId': '{where}.id「{id}」は使えません（重複）。別の id にしてください。',
     'custom.badUrl': '{where}.baseUrl が URL ではありません。',
     'custom.insecureUrl': '{where}.baseUrl は https（ローカルなら http）にしてください。',
-    'custom.urlExtras': '{where}.baseUrl に認証情報やクエリは書けません。'
+    'custom.urlExtras': '{where}.baseUrl に認証情報やクエリは書けません。',
+    'local.label': 'ローカル'
   },
   {
     en: {
@@ -54,7 +55,8 @@ export const t = defineMessages(
       'custom.duplicateId': '{where}.id "{id}" cannot be used (duplicate). Use another id.',
       'custom.badUrl': '{where}.baseUrl is not a URL.',
       'custom.insecureUrl': '{where}.baseUrl must use https (http only for local hosts).',
-      'custom.urlExtras': '{where}.baseUrl cannot contain credentials or a query.'
+      'custom.urlExtras': '{where}.baseUrl cannot contain credentials or a query.',
+      'local.label': 'Local'
     },
     zh: {
       'stream.stopped': '已停止。',
@@ -80,7 +82,8 @@ export const t = defineMessages(
       'custom.duplicateId': '{where}.id“{id}”不可用（重复）。请换一个 id。',
       'custom.badUrl': '{where}.baseUrl 不是 URL。',
       'custom.insecureUrl': '{where}.baseUrl 必须使用 https（本地地址可用 http）。',
-      'custom.urlExtras': '{where}.baseUrl 不能包含凭据或查询参数。'
+      'custom.urlExtras': '{where}.baseUrl 不能包含凭据或查询参数。',
+      'local.label': '本地'
     }
   }
 );

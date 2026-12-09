@@ -1,8 +1,9 @@
 // The providers' connections, fixed at build time: where requests go, how a key is sent and checked, and whether the
 // model list needs one. Presets, the key vault's accounts and allowlist, and the CSP destinations are all built from
 // here. Used from both the browser (import.meta.env) and Node (vite config, csp.config.ts), so it depends on no other
-// module (its messages use only the dependency-free i18n).
+// module but the dependency-free loopback rule (its messages use only the dependency-free i18n).
 import { t as tp } from './messages';
+import { LOOPBACK_ORIGINS } from './loopback';
 
 export type Env = Record<string, string | undefined>;
 export type AdapterKind = 'openai-compatible' | 'openai-responses' | 'anthropic' | 'gemini';
@@ -19,6 +20,11 @@ export interface Endpoint {
   publicModels: boolean;
   /** Usable without a key (e.g. local Ollama) */
   keyOptional: boolean;
+  /**
+   * A server on the user's own machine, whose address the user sets at runtime (loopback.ts: a loopback host, any
+   * port); baseUrl is the address until then. Its key goes to any loopback host, only to `paths` at the end of a path
+   */
+  loopback?: true;
   /** Header the key goes in (default: Authorization: Bearer <key>) */
   keyHeader?: { name: string; prefix?: string };
   /** Headers every request carries */
@@ -36,11 +42,13 @@ export interface Endpoint {
   downloads?: string[];
 }
 
-type Builtin = Omit<Endpoint, 'id' | 'baseUrl' | 'name' | 'kind' | 'publicModels' | 'keyOptional' | 'paths'> &
-  Partial<Pick<Endpoint, 'name' | 'kind' | 'publicModels' | 'paths'>> & {
-    /** Default base URL, overridable with this variable (for mocks during development) */
+type Builtin = Omit<Endpoint, 'id' | 'label' | 'baseUrl' | 'name' | 'kind' | 'publicModels' | 'keyOptional' | 'paths'> &
+  Partial<Pick<Endpoint, 'name' | 'kind' | 'publicModels' | 'keyOptional' | 'paths'>> & {
+    /** A provider's name; a name that is a word, not a proper noun, as the text in the current language */
+    label: string | (() => string);
+    /** Default base URL, overridable with this variable (for mocks during development; none where the user sets it) */
     url: string;
-    env: string;
+    env?: string;
   };
 
 /** Paths every provider of a kind is called on (chat and the model list); a provider's own paths add to these */
@@ -99,7 +107,9 @@ const BUILTIN: Record<string, Builtin> = {
   },
   deepseek: { label: 'DeepSeek', url: 'https://api.deepseek.com', env: 'VITE_DEEPSEEK_BASE_URL', keyCheck: 'models', paths: ['user/balance'] },
   openai: { label: 'OpenAI', kind: 'openai-responses', url: 'https://api.openai.com/v1', env: 'VITE_OPENAI_BASE_URL', keyCheck: 'models', paths: ['images/generations', 'images/edits'] },
-  groq: { label: 'Groq', url: 'https://api.groq.com/openai/v1', env: 'VITE_GROQ_BASE_URL', keyCheck: 'models' }
+  groq: { label: 'Groq', url: 'https://api.groq.com/openai/v1', env: 'VITE_GROQ_BASE_URL', keyCheck: 'models' },
+  // Ollama's address until the user sets another (LM Studio, llama.cpp's server, vLLM, ...); the key, if any, is not checked
+  local: { label: () => tp('local.label'), url: 'http://localhost:11434/v1', loopback: true, publicModels: true, keyOptional: true }
 };
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -154,27 +164,36 @@ export function parseCustomProviders(json: string | undefined): Endpoint[] {
 
 /** Every provider's connection: the built-in ones (base URLs overridable from `env`), then the custom ones */
 export function endpointsOf(env: Env): Endpoint[] {
-  const builtins = Object.entries(BUILTIN).map(([id, { url, env: name, ...b }]): Endpoint => ({
-    id,
-    name: b.label,
-    kind: 'openai-compatible',
-    publicModels: false,
-    keyOptional: false,
-    ...b,
-    baseUrl: env[name] || url,
-    paths: [...KIND_PATHS[b.kind ?? 'openai-compatible'], ...(b.paths ?? [])]
-  }));
+  const builtins = Object.entries(BUILTIN).map(([id, { url, env: name, label, ...b }]): Endpoint => {
+    const e: Endpoint = {
+      id,
+      label: '',
+      name: '',
+      kind: 'openai-compatible',
+      publicModels: false,
+      keyOptional: false,
+      ...b,
+      baseUrl: (name && env[name]) || url,
+      paths: [...KIND_PATHS[b.kind ?? 'openai-compatible'], ...(b.paths ?? [])]
+    };
+    if (typeof label === 'string') return { ...e, label, name: b.name ?? label };
+    // Read when shown, so it follows the language
+    return Object.defineProperties(e, { label: { get: label, enumerable: true }, name: { get: label, enumerable: true } });
+  });
   return [...builtins, ...parseCustomProviders(env.VITE_CUSTOM_PROVIDERS)];
 }
 
 /** The connections of this build (in Node, with no build environment, the defaults) */
 export const ENDPOINTS: Record<string, Endpoint> = Object.fromEntries(endpointsOf((import.meta as any).env ?? {}).map((e) => [e.id, e]));
 
+/** Where a connection's requests go, as CSP sources: its base URL's origin, or every loopback origin */
+const originsOf = (e: Endpoint) => (e.loopback ? LOOPBACK_ORIGINS : [new URL(e.baseUrl).origin]);
+
 /** Providers the app may call directly without the vault (keyless model lists and downloads, keyless providers) */
 export function appDirectOrigins(env: Env): string[] {
   const out: string[] = [];
   for (const e of endpointsOf(env)) {
-    if (e.publicModels) out.push(new URL(e.baseUrl).origin);
+    if (e.publicModels) out.push(...originsOf(e));
     out.push(...(e.downloads ?? []));
   }
   return [...new Set(out)];
@@ -182,5 +201,5 @@ export function appDirectOrigins(env: Env): string[] {
 
 /** Providers called with a key attached (the vault's destinations) */
 export function keyedProviderOrigins(env: Env): string[] {
-  return [...new Set(endpointsOf(env).map((e) => new URL(e.baseUrl).origin))];
+  return [...new Set(endpointsOf(env).flatMap(originsOf))];
 }

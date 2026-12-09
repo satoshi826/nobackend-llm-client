@@ -1,6 +1,7 @@
 // Accounts whose API keys we hold (LLM providers + external services used by tools).
 // The key vault attaches keys only for accounts listed here, and only to the host and paths listed here.
-// The app cannot change this (fixed at build time). Built from data alone (no provider code), so the vault page stays small.
+// The app cannot change this (fixed at build time; a loopback account's address is the app's, but only ever a loopback
+// host). Built from data alone (no provider code), so the vault page stays small.
 import { ENDPOINTS } from '../providers/endpoints';
 import { SERVICES } from '../tools/services';
 import type { ProviderConfig } from '../providers/types';
@@ -8,9 +9,11 @@ import type { ProviderConfig } from '../providers/types';
 export interface Account {
   id: string;
   label: string;
-  /** Host the key may be attached to */
+  /** Host the key may be attached to ('' for a loopback account) */
   host: string;
-  /** Paths on that host the key may be attached to (from the root; `*` is one path parameter) */
+  /** The key may be attached to any loopback host (LOOPBACK_HOSTS) on any port instead, its paths under any path there */
+  loopback?: true;
+  /** Paths on that host the key may be attached to (from the root, or for a loopback account the end of the path; `*` is one path parameter) */
   paths: string[];
   kind: 'llm' | 'tool';
   /** Usable without a key (with limits) */
@@ -36,9 +39,10 @@ export const ACCOUNTS: Record<string, Account> = {};
 for (const e of Object.values(ENDPOINTS)) {
   ACCOUNTS[e.id] = {
     id: e.id,
-    label: e.label,
-    host: hostOf(e.baseUrl),
-    paths: pathsOf(e.baseUrl, e.paths),
+    get label() {
+      return e.label;
+    },
+    ...(e.loopback ? { host: '', loopback: true as const, paths: e.paths.map((p) => `/${p}`) } : { host: hostOf(e.baseUrl), paths: pathsOf(e.baseUrl, e.paths) }),
     kind: 'llm',
     keyOptional: e.keyOptional,
     keyHeader: e.keyHeader ? { name: e.keyHeader.name, prefix: e.keyHeader.prefix ?? '' } : BEARER,
@@ -69,7 +73,17 @@ export function accountById(id: string): Account | undefined {
 /** A provider's connection (nothing for tool services) */
 export function providerConfigOf(id: string): ProviderConfig | undefined {
   const e = Object.hasOwn(ENDPOINTS, id) ? ENDPOINTS[id] : undefined;
-  return e && { id, name: e.name, kind: e.kind, baseUrl: e.baseUrl, headers: e.headers };
+  return (
+    e && {
+      id,
+      get name() {
+        return e.name;
+      },
+      kind: e.kind,
+      baseUrl: e.baseUrl,
+      headers: e.headers
+    }
+  );
 }
 
 /** Key status (what the vault tells the app; never the key itself) */

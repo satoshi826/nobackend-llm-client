@@ -4,6 +4,8 @@ import { allowedHosts, handle, validateRequest } from './core';
 import { keyedFetch, label } from './store';
 import { t } from './messages';
 import { ACCOUNTS } from '../src/lib/keys/accounts';
+import { formatList } from '../src/lib/i18n';
+import { LOOPBACK_HOSTS } from '../src/lib/providers/loopback';
 import type { FromVault } from '../src/lib/vault/protocol';
 
 const req = (over: Partial<{ providerId: string; url: string; method: any; body: any }> = {}) => ({
@@ -180,6 +182,60 @@ describe('key vault: only the API paths the app uses', () => {
     globalThis.fetch = vi.fn() as any;
     try {
       await expect(keyedFetch('openrouter', 'https://openrouter.ai/api/v1/keys', { method: 'POST' }, 'sk-or')).rejects.toThrow();
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+});
+
+describe('key vault: the local server, whose address the app sets', () => {
+  const local = (url: string) => validateRequest(req({ providerId: 'local', url }));
+  it('lets its key go to chat and the model list under any path of a loopback host, on any port', () => {
+    expect(allowedHosts('local')).toEqual(['localhost', '127.0.0.1']);
+    for (const url of [
+      'http://localhost:11434/v1/chat/completions',
+      'http://localhost:11434/v1/models',
+      'http://127.0.0.1:1234/v1/models',
+      'https://localhost:8443/api/openai/v1/chat/completions',
+      'http://localhost/models'
+    ])
+      expect(local(url), url).toBeNull();
+  });
+  it('refuses its key to any other host, however it is written', () => {
+    for (const url of [
+      'https://evil.example/v1/chat/completions',
+      'http://192.168.1.10:11434/v1/chat/completions',
+      'http://localhost.evil.example/v1/models',
+      'http://[::1]:11434/v1/models',
+      'http://user:pass@localhost:11434/v1/models',
+      'ftp://localhost/v1/models'
+    ])
+      expect(local(url), url).toBe(t('store.hostMismatch', { name: label('local'), host: formatList(LOOPBACK_HOSTS) }));
+  });
+  it('refuses its key to other paths there, and paths dressed up as allowed ones', () => {
+    for (const url of [
+      'http://localhost:11434/api/pull',
+      'http://localhost:11434/v1/models/x',
+      'http://localhost:11434/v1/chat/completions/',
+      'http://localhost:11434/v1/api%2fmodels',
+      'http://localhost:11434/v1//models',
+      'http://localhost:11434/v1/embeddings'
+    ])
+      expect(local(url), url).toBe(t('store.pathMismatch', { name: label('local'), host: formatList(LOOPBACK_HOSTS), path: new URL(url).pathname }));
+  });
+  it("never lets another account's key go to a loopback host", () => {
+    for (const a of Object.values(ACCOUNTS)) {
+      if (a.loopback) continue;
+      for (const url of ['http://localhost:11434/v1/chat/completions', 'http://127.0.0.1:11434/v1/models', 'https://localhost/v1/messages'])
+        expect(validateRequest(req({ providerId: a.id, url })), `${a.id} ${url}`).not.toBeNull();
+    }
+  });
+  it('does not fetch a refused address', async () => {
+    const orig = globalThis.fetch;
+    globalThis.fetch = vi.fn() as any;
+    try {
+      await expect(keyedFetch('local', 'https://evil.example/v1/chat/completions', { method: 'POST' }, 'k')).rejects.toThrow();
       expect(globalThis.fetch).not.toHaveBeenCalled();
     } finally {
       globalThis.fetch = orig;

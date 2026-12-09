@@ -3,7 +3,8 @@
 //   app:   only requests that need no key (model lists, providers used without a key)
 //   vault: requests that carry a key (LLMs, Tavily)
 // Web pages are fetched only by the fetch page (its own CSP), never by the app
-// Provider destinations come from src/lib/providers/endpoints.ts (including VITE_CUSTOM_PROVIDERS at build time).
+// Provider destinations come from src/lib/providers/endpoints.ts (including VITE_CUSTOM_PROVIDERS at build time, and
+// every port of the loopback hosts for the server on the user's machine, whose address is set at runtime).
 import { fetchRoutes } from './src/lib/fetcher/protocol';
 import { appDirectOrigins, keyedProviderOrigins, type Env } from './src/lib/providers/endpoints';
 

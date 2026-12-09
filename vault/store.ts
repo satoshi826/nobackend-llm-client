@@ -8,7 +8,8 @@
 import { decryptSecret, encryptSecret, MIN_PASSPHRASE_LENGTH, WrongPassphraseError, type EncryptedBlob } from '../src/lib/crypto/passphrase';
 import { ACCOUNT_IDS, accountById, type KeyStatus, type VaultState } from '../src/lib/keys/accounts';
 import { failureOf, sendOrFail } from '../src/lib/providers/errors';
-import { formatNumber } from '../src/lib/i18n';
+import { isLoopbackUrl, LOOPBACK_HOSTS } from '../src/lib/providers/loopback';
+import { formatList, formatNumber } from '../src/lib/i18n';
 import { t } from './messages';
 import { b64url, openWithPrf, randomBytes, sealWithPrf, unb64url, type SealedPassphrase } from './passkey';
 import { fromBase64, toBase64 } from '../src/lib/base64';
@@ -144,7 +145,7 @@ type Result = { ok: boolean; message: string };
 // ---- State ----
 export function allowedHosts(id: string): string[] {
   const a = accountById(id);
-  return a ? [a.host] : [];
+  return !a ? [] : a.loopback ? LOOPBACK_HOSTS : [a.host];
 }
 
 export function label(id: string): string {
@@ -499,15 +500,16 @@ function segmentFits(pattern: string, seg: string): boolean {
 }
 
 /**
- * Whether a URL's path is one of these patterns, segment by segment as it is sent. A segment outside SEGMENT, a dot
- * segment or an empty one (`//`, a trailing `/`) never matches; the query is not part of it
+ * Whether a URL's path is one of these patterns (or, with anyPrefix, ends in one), segment by segment as it is sent.
+ * A segment outside SEGMENT, a dot segment or an empty one (`//`, a trailing `/`) never matches; the query is not part of it
  */
-function pathFits(patterns: string[], pathname: string): boolean {
+function pathFits(patterns: string[], pathname: string, anyPrefix = false): boolean {
   const segs = pathname.slice(1).split('/');
   if (!segs.every((seg) => SEGMENT.test(seg) && !DOTS.test(seg))) return false;
   return patterns.some((p) => {
     const ps = p.slice(1).split('/');
-    return ps.length === segs.length && ps.every((x, i) => segmentFits(x, segs[i]));
+    const end = segs.slice(-ps.length);
+    return (anyPrefix ? segs.length >= ps.length : segs.length === ps.length) && ps.every((x, i) => segmentFits(x, end[i]));
   });
 }
 
@@ -515,16 +517,22 @@ function pathFits(patterns: string[], pathname: string): boolean {
 export function refusal(id: string, url: string): string | null {
   const a = accountById(id);
   if (!a) return t('common.unsupportedProvider');
-  const otherHost = t('store.hostMismatch', { name: a.label, host: a.host });
+  const host = formatList(allowedHosts(id));
+  const otherHost = t('store.hostMismatch', { name: a.label, host });
   let u: URL;
   try {
     u = new URL(url);
   } catch {
     return otherHost;
   }
-  const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]';
-  if ((u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) || u.username || u.password || u.host !== a.host) return otherHost;
-  return pathFits(a.paths, u.pathname) ? null : t('store.pathMismatch', { name: a.label, host: a.host, path: u.pathname });
+  if (a.loopback) {
+    // Any port of a loopback host: the address is the user's, set in the app
+    if (!isLoopbackUrl(u)) return otherHost;
+  } else {
+    const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]';
+    if ((u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) || u.username || u.password || u.host !== a.host) return otherHost;
+  }
+  return pathFits(a.paths, u.pathname, a.loopback) ? null : t('store.pathMismatch', { name: a.label, host, path: u.pathname });
 }
 
 export class KeyError extends Error {

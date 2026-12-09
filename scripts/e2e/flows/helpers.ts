@@ -8,6 +8,8 @@ export interface FlowContext {
   page: Page;
   /** The app's address */
   url: string;
+  /** The mock providers' address (scripts/mock/), on this machine */
+  mock: string;
   /** Another browser that has never opened the app, watched like the first */
   newContext(): Promise<BrowserContext>;
   /** The flow's own folder for downloads, removed after the run */

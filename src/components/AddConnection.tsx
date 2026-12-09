@@ -1,19 +1,30 @@
 // Adding a connection: choose a provider, then save its key. The provider becomes a connection, turned on, once its
-// key is stored (a provider that needs no key, at once). Used on the first screen and in Settings → 接続とキー
+// key is stored (a provider that needs no key, at once; one on the user's machine, once its address is set). Used on
+// the first screen and in Settings → 接続とキー
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { getPreset } from '../lib/providers/registry';
 import { accountById } from '../lib/keys/accounts';
 import { keyStatus } from '../state/keys';
 import { connections, hostOfProvider, providers, setProviderEnabled } from '../state/models';
 import { KeyPanel } from './KeyPanel';
+import { AddressField } from './AddressField';
 import { Button, Icon } from './ui';
 import { t } from './messages';
 
-/** compact: inside a card of the settings (the key's rows are recessed, and where keys are kept is told there already) */
-export function AddConnection({ onAdded, heading = true, compact }: { onAdded(id: string): void; heading?: boolean; compact?: boolean }) {
-  const [chosen, setChosen] = useState<string | null>(null);
-  const keyless = chosen ? !!accountById(chosen)?.keyOptional : false;
-  const saved = chosen !== null && (keyless || keyStatus(chosen).present);
+/**
+ * compact: inside a card of the settings (the key's rows are recessed, and where keys are kept is told there already).
+ * onChoose: told the provider chosen, and null on going back to the list
+ */
+export function AddConnection({ onAdded, onChoose, heading = true, compact }: { onAdded(id: string): void; onChoose?(id: string | null): void; heading?: boolean; compact?: boolean }) {
+  const [chosen, setChosenState] = useState<string | null>(null);
+  const [addressSet, setAddressSet] = useState(false);
+  const setChosen = (id: string | null) => {
+    setChosenState(id);
+    setAddressSet(false);
+    onChoose?.(id);
+  };
+  const account = chosen ? accountById(chosen) : undefined;
+  const saved = chosen !== null && (account?.loopback ? addressSet : !!account?.keyOptional || keyStatus(chosen).present);
   // onAdded may change identity every render: the latest one is told, once per provider saved
   const latestOnAdded = useRef(onAdded);
   latestOnAdded.current = onAdded;
@@ -22,6 +33,20 @@ export function AddConnection({ onAdded, heading = true, compact }: { onAdded(id
     void setProviderEnabled(chosen, true).then(() => latestOnAdded.current(chosen));
   }, [chosen, saved]);
 
+  const back = (
+    <Button variant="outline" class="text-xs" onClick={() => setChosen(null)}>
+      <Icon name="chevron-left" class="size-3.5" />
+      {t('conn.back')}
+    </Button>
+  );
+  if (chosen && !saved && account?.loopback)
+    return (
+      <div class="space-y-3">
+        <p class="text-xs text-muted">{t('conn.addressNote')}</p>
+        <AddressField id={chosen} connect onSaved={() => setAddressSet(true)} />
+        {back}
+      </div>
+    );
   if (chosen && !saved) {
     const keyUrl = getPreset(chosen).keyUrl;
     return (
@@ -35,10 +60,7 @@ export function AddConnection({ onAdded, heading = true, compact }: { onAdded(id
           </p>
         )}
         <KeyPanel accountId={chosen} compact={compact} />
-        <Button variant="outline" class="text-xs" onClick={() => setChosen(null)}>
-          <Icon name="chevron-left" class="size-3.5" />
-          {t('conn.back')}
-        </Button>
+        {back}
       </div>
     );
   }

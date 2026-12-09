@@ -1,5 +1,5 @@
 // Screens shown instead of the conversation: empty new chat, first provider, key setup / unlock, passphrase prompt
-import { useLayoutEffect, useRef } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { currentConv, updateConversation } from '../../state/conversations';
 import { vaultState } from '../../state/keys';
 import { providerById } from '../../state/models';
@@ -7,6 +7,7 @@ import { saveSettings } from '../../state/settings';
 import { composerFocus, openSettings, type SettingsTab } from '../../state/ui';
 import { KeyPanel, VaultSecurityPanel } from '../KeyPanel';
 import { AddConnection } from '../AddConnection';
+import { accountById } from '../../lib/keys/accounts';
 import { newChatEntries, textOf } from '../extensions';
 import { touchDevice } from '../device';
 import { Button, Icon } from '../ui';
@@ -75,6 +76,9 @@ function Entries() {
 
 /** Screen for adding the first connection (when no connection is on) */
 export function ProviderChooser() {
+  const [chosen, setChosen] = useState<string | null>(null);
+  // A server on this machine has no key to make: it is started and allows this site instead
+  const steps = chosen && accountById(chosen)?.loopback ? [t('onb.step1'), t('onb.localStep2'), t('onb.localStep3')] : [t('onb.step1'), t('onb.step2'), t('onb.step3')];
   return (
     <div class="scroll-thin flex-1 overflow-y-auto">
       <div class="mx-auto max-w-lg px-5 py-10">
@@ -86,7 +90,7 @@ export function ProviderChooser() {
           {t('onb.introAny')}
         </p>
         <ol class="mt-5 space-y-2">
-          {[t('onb.step1'), t('onb.step2'), t('onb.step3')].map((step, i) => (
+          {steps.map((step, i) => (
             <li key={i} class="flex gap-3 text-sm leading-6">
               <span class="grid size-6 shrink-0 place-items-center rounded-full bg-glass-strong text-xs font-semibold">{i + 1}</span>
               {step}
@@ -100,6 +104,7 @@ export function ProviderChooser() {
         <h2 class="mt-6 mb-2 text-sm font-semibold">{t('onb.chooseProvider')}</h2>
         <AddConnection
           heading={false}
+          onChoose={setChosen}
           onAdded={(id) => {
             // A conversation that already uses this provider keeps its model
             if (id !== currentConv.value.providerId) void updateConversation({ providerId: id, modelId: '' });

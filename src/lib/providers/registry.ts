@@ -4,8 +4,9 @@ import { venicePreset } from './presets/venice';
 import { openrouterPreset } from './presets/openrouter';
 import { anthropicPreset, customPreset, deepseekPreset, geminiPreset, groqPreset, openaiPreset } from './presets/more';
 import { hostPresets } from './presets/hosts';
+import { localPreset } from './presets/local';
 
-const BUILTIN = Object.fromEntries([venicePreset, openrouterPreset, anthropicPreset, geminiPreset, openaiPreset, deepseekPreset, groqPreset, ...hostPresets].map((p) => [p.id, p]));
+const BUILTIN = Object.fromEntries([venicePreset, openrouterPreset, anthropicPreset, geminiPreset, openaiPreset, deepseekPreset, groqPreset, ...hostPresets, localPreset].map((p) => [p.id, p]));
 
 /** One preset per connection: the built-in ones, and an OpenAI-compatible one for each provider added at build time */
 export const PRESETS: Record<string, ProviderPreset> = Object.fromEntries(Object.values(ENDPOINTS).map((e) => [e.id, BUILTIN[e.id] ?? customPreset(e)]));

@@ -37,6 +37,8 @@ export interface Settings {
    * needs no key is a connection while it is here. A connection with a key that is not here is turned off
    */
   enabledProviders: string[];
+  /** Addresses the user set for connections on this machine (endpoints.ts loopback), by provider id (state/addresses.ts) */
+  addresses: Record<string, string>;
   /** Send earlier answers' reasoning back to models it helps (the provider says which: chat-options.ts sendsReasoningBack) */
   resendReasoning: boolean;
   /** Compact automatically when the input exceeds compactThreshold of the context length (compact.ts compactionDue) */
@@ -94,6 +96,7 @@ export const DEFAULT_SETTINGS: Settings = {
   keepDataAskedAt: null,
   installOffered: false,
   enabledProviders: [],
+  addresses: {},
   resendReasoning: true,
   autoCompact: true,
   compactThreshold: 0.7,

@@ -17,7 +17,7 @@
 
 ## 功能
 
-- **提供商**: Venice、OpenRouter、Anthropic、Google Gemini、OpenAI、DeepSeek、Groq、NanoGPT、DeepInfra、Cerebras、Novita、Chutes、Together，以及在构建时添加的 OpenAI 兼容端点（如 Ollama）。没有哪个提供商被特殊对待，首次启动时由你选择使用哪个。
+- **提供商**: Venice、OpenRouter、Anthropic、Google Gemini、OpenAI、DeepSeek、Groq、NanoGPT、DeepInfra、Cerebras、Novita、Chutes、Together，以及在设置中指定的你自己电脑上的服务器（如 Ollama、LM Studio）和在构建时添加的 OpenAI 兼容端点。没有哪个提供商被特殊对待，首次启动时由你选择使用哪个。
 - **模型列表**: 书签（跨提供方标星的模型）、排序（推荐 / 最新 / 名称 / 价格 / 上下文长度）和筛选（private / 思考 / 图像 / 搜索 / 免费），并显示价格、能力、发布日期和特价的结束时间，以及每个模型的详情（知识截止时间、提供方的说明）。
 - **聊天**: 流式输出、显示推理过程、Markdown 和代码高亮、对话树（重新生成、编辑、换模型重新生成），以及从不保存的临时对话（在发送第一条消息前，于聊天顶部切换）。回答失败时会说明发生了什么、该怎么做，应用能做的操作以按钮给出（打开连接与密钥、充值、压缩对话、重新生成、用其他模型重新生成）。
 - **沙箱**: HTML 和 SVG 文件以页面形式显示，html / svg / js 代码块带有“运行”按钮，聊天模型可以像 Node 一样运行 JavaScript，用于精确计算、处理对话的文件和运行技能的脚本（`run_javascript`，运行前确认）。也可以用 shell 中的 `python3` 运行 Python（Pyodide；numpy、pandas、matplotlib 等软件包在 import 时从其 CDN 加载，openpyxl、xlsxwriter、python-docx、python-pptx、pypdf、seaborn、tabulate 随应用一同提供；与 `run_javascript` 一样运行前确认），写入的文件保存在工作文件夹中。这些都在无法访问应用的隔离框架中运行，页面和代码可以连接网络（默认可连接库的 CDN，以及在询问时你允许的网站，询问时也可以选择“允许所有网站”；可在 设置 → 运行代码 中改为不经询问连接任何 https 地址，或完全不连接）。
@@ -195,6 +195,10 @@ VITE_FETCH_RELAY_URL=https://nobackend-fetch-relay.<账户>.workers.dev npm run 
 
 开启期间，内置技能 `page-api` 会告诉模型如何编写这样的页面。这样的页面可以修改其站点的文件，调用模型会产生费用：只为自己编写或信任的页面开启。
 
+### 你自己电脑上的服务器
+
+添加 **本地** 并设置其地址（初始为 `http://localhost:11434/v1`；只能是 `localhost` 或 `127.0.0.1`，端口不限）。服务器必须允许来自你站点的 CORS：Ollama 需要带上 `OLLAMA_ORIGINS=https://<你的站点>` 启动；LM Studio 需在服务器设置中打开 Enable CORS。密钥可选；保管库只会把它发送到这台电脑上该地址的聊天和模型列表路径。
+
 ### 在构建时添加提供商
 
 `VITE_CUSTOM_PROVIDERS` 接收一个 OpenAI 兼容端点的 JSON 数组。它们会自动加入提供商列表、保管库的允许主机以及 CSP。
@@ -211,7 +215,7 @@ VITE_CUSTOM_PROVIDERS='[{"id":"ollama","label":"Ollama","baseUrl":"http://localh
 | `keyOptional` | 无需密钥即可使用 |
 | `publicModels` | 无需密钥即可获取模型列表 |
 
-配置无效时构建会失败。端点必须允许来自你站点的 CORS；Ollama 需要带上 `OLLAMA_ORIGINS=https://<你的站点>` 启动。由于密钥的发送目标在构建时固定，无法在界面中运行时添加提供商。
+配置无效时构建会失败。端点必须允许来自你站点的 CORS；Ollama 需要带上 `OLLAMA_ORIGINS=https://<你的站点>` 启动。由于密钥的发送目标在构建时固定，无法在界面中运行时添加其他提供商。
 
 ## 口令（保护密钥和对话）
 

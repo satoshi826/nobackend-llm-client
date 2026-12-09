@@ -17,7 +17,7 @@ What the security design protects, and where it stops: [docs/security.md](docs/s
 
 ## Features
 
-- **Providers**: Venice, OpenRouter, Anthropic, Google Gemini, OpenAI, DeepSeek, Groq, NanoGPT, DeepInfra, Cerebras, Novita, Chutes, Together, plus OpenAI-compatible endpoints added at build time (e.g. Ollama). No provider is privileged; you choose which to use on first launch.
+- **Providers**: Venice, OpenRouter, Anthropic, Google Gemini, OpenAI, DeepSeek, Groq, NanoGPT, DeepInfra, Cerebras, Novita, Chutes, Together, plus a server on your own machine, such as Ollama or LM Studio, set in Settings, and OpenAI-compatible endpoints added at build time. No provider is privileged; you choose which to use on first launch.
 - **Model list**: bookmarks (starred models across providers), sort (recommended / newest / name / price / context length) and filter (private / reasoning / images / search / free), with pricing, capabilities, release date and the end of a sale price shown, and each model's details (knowledge cutoff, the provider's description).
 - **Chat**: streaming, visible reasoning, Markdown and code highlighting, a conversation tree (regenerate, edit, regenerate with another model), temporary chats that are never saved (toggle in the chat header before the first message), instructions for every chat (Settings → Chat), and a working folder's `AGENTS.md` sent after them (a model's change to one is asked every time). A failed answer says what went wrong and what to do, with a button where the app can do it (open connections and keys, add credit, compact the conversation, regenerate, regenerate with another model).
 - **Sandbox**: HTML and SVG files open as a page, html / svg / js code blocks get a Run button, and chat models can run JavaScript as Node runs it (`run_javascript`, asks first) for exact calculations, on the chat's files, and to run skills' scripts, and Python as `python3` in their shell (Pyodide, with packages such as numpy, pandas and matplotlib loaded from its CDN when imported, and openpyxl, xlsxwriter, python-docx, python-pptx, pypdf, seaborn and tabulate shipped with the app; asks first, as `run_javascript` does), with the files it writes saved in the working folder. All of it runs in an isolated frame with no access to the app; pages and code reach the web (by default the library CDNs, and any other site once you allow it when asked, or every site from then on; all https addresses without asking, or nothing, in Settings → Running code).
@@ -195,6 +195,10 @@ Settings → Running code → "Let pages use their files and the model" (off by 
 
 With the setting on, the built-in skill `page-api` tells a model how to write such pages. Such a page can change its site's files, and its model calls cost money: turn it on only for pages you wrote or trust.
 
+### A server on your own machine
+
+Add **Local** and set its address (`http://localhost:11434/v1` at first; only `localhost` or `127.0.0.1`, any port). The server must allow CORS from your site: start Ollama with `OLLAMA_ORIGINS=https://<your-site>`; in LM Studio, turn on Enable CORS in the server settings. A key is optional; the vault sends it only to that address's chat and model-list paths on this machine.
+
 ### Adding providers at build time
 
 `VITE_CUSTOM_PROVIDERS` takes a JSON array of OpenAI-compatible endpoints. They're added to the provider list, the vault's allowed hosts, and the CSP.
@@ -211,7 +215,7 @@ VITE_CUSTOM_PROVIDERS='[{"id":"ollama","label":"Ollama","baseUrl":"http://localh
 | `keyOptional` | usable without a key |
 | `publicModels` | the model list can be fetched without a key |
 
-An invalid value fails the build. The endpoint must allow CORS from your site; for Ollama, start it with `OLLAMA_ORIGINS=https://<your-site>`. Providers cannot be added from the UI at runtime, because key destinations are fixed at build time.
+An invalid value fails the build. The endpoint must allow CORS from your site; for Ollama, start it with `OLLAMA_ORIGINS=https://<your-site>`. Other providers cannot be added from the UI at runtime, because key destinations are fixed at build time.
 
 ## Passphrase (protecting keys and conversations)
 

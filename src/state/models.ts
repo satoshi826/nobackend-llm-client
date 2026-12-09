@@ -12,12 +12,20 @@ import { ENDPOINTS } from '../lib/providers/endpoints';
 import { compareModels } from '../lib/model-list';
 import { saveSettings, settings } from './settings';
 import { withListPrices } from '../lib/providers/prices';
+import { addressOf } from './addresses';
 
 type ModelsState = { loading: boolean; error: ProviderError | null; fetchedAt: number | null; needsKey?: boolean };
 const EMPTY_MODELS_STATE: ModelsState = { loading: false, error: null, fetchedAt: null };
 
-/** Providers are determined by presets (not stored) */
-export const providers = signal<ProviderConfig[]>(PRESET_ORDER.map((id) => providerConfigOf(id)!));
+/** Providers are determined by presets (not stored); one on the user's machine goes to the address set for it */
+export const providers = computed<ProviderConfig[]>(() =>
+  PRESET_ORDER.map((id) => {
+    const cfg = providerConfigOf(id)!;
+    // A fresh object: set in place, so its name stays the one that follows the language
+    if (ENDPOINTS[id].loopback) cfg.baseUrl = addressOf(id);
+    return cfg;
+  })
+);
 export const models = signal<ModelInfo[]>([]);
 export const modelsStates = signal<Record<string, ModelsState>>({});
 
@@ -95,8 +103,9 @@ export async function refreshModels(providerId: string) {
   }
   setState({ ...(modelsStates.value[providerId] ?? EMPTY_MODELS_STATE), loading: true, error: null, needsKey: false });
   try {
-    // Public model lists are fetched without a key. For ones that need a key, have the vault attach it
-    const list = preset.modelsNeedKey
+    // Public model lists are fetched without a key (unless one is set for a connection that may take one). For ones
+    // that need a key, have the vault attach it
+    const list = preset.modelsNeedKey || (needsNoKey(cfg) && keyReady(providerId))
       ? await getAdapter(cfg).listModels(cfg, preset, vaultTransport, authFor(providerId))
       : await getAdapter(cfg).listModels(cfg, preset, plainTransport);
     await repo.replaceModels(cfg.id, list);

@@ -66,8 +66,8 @@ The vault page (`vault/`) is the only page that reads, stores, shows or sends AP
 
 Before sending, the vault (`keyedFetch`, `refusal` in `vault/store.ts`):
 
-- accepts only the providers built into this build and only the host fixed for each at build time (`src/lib/keys/accounts.ts`); providers cannot be added at runtime;
-- accepts on that host only the API paths the app calls with the key: chat, the model list, and per provider its images, video, balance and key check (`paths` in `src/lib/providers/endpoints.ts` and `src/lib/tools/services.ts`). OpenAI's chat is `/v1/responses` alone, asked with `store: false`, so no response is kept there and none can be read back (`responses/{id}` and `conversations` are not allowed). A provider added at build time (`VITE_CUSTOM_PROVIDERS`) gets only `chat/completions` and `models` under its base URL;
+- accepts only the providers built into this build and only the host fixed for each at build time (`src/lib/keys/accounts.ts`); providers cannot be added at runtime. The one exception is the local connection (a server on your own machine): its address is set in the app, so the vault takes it from each request, but sends its key only to `localhost` or `127.0.0.1` (any port, `http` or `https`), and no other provider's key ever goes there;
+- accepts on that host only the API paths the app calls with the key: chat, the model list, and per provider its images, video, balance and key check (`paths` in `src/lib/providers/endpoints.ts` and `src/lib/tools/services.ts`). OpenAI's chat is `/v1/responses` alone, asked with `store: false`, so no response is kept there and none can be read back (`responses/{id}` and `conversations` are not allowed). A provider added at build time (`VITE_CUSTOM_PROVIDERS`) gets only `chat/completions` and `models` under its base URL, and the local connection only a path ending in `chat/completions` or `models`;
 - compares the path as it is sent, segment by segment, and takes only segments of letters, digits and `-._~:`: a path with any percent-encoding (an encoded or doubly encoded `.`, `/` or `\`), `;`, a dot segment (`..`), or an empty segment (`//`) matches none of them, and a path parameter (an id, a model name) is never only dots; the query string is not compared;
 - accepts only `https` (plain `http` only for localhost) and no user name or password in the address;
 - accepts only `GET` and `POST`, with a text body;
@@ -87,8 +87,8 @@ Every document gets a strict Content Security Policy, built in one place (`csp.c
 
 | Page | Scripts | Network (`connect-src`) | Other |
 |---|---|---|---|
-| App | `'self'` only, no inline | `'self'` and the providers it calls without a key | `img-src 'self' data: blob:`, `media-src blob:`, `form-action 'none'`, `frame-ancestors 'none'`, `webrtc 'block'`, Trusted Types |
-| Key vault | `'self'` only | providers that take a key, and Tavily | `frame-ancestors`: the app; `webrtc 'block'`; Trusted Types with no policy |
+| App | `'self'` only, no inline | `'self'`, the providers it calls without a key, and any port of `localhost` and `127.0.0.1` (the local connection) | `img-src 'self' data: blob:`, `media-src blob:`, `form-action 'none'`, `frame-ancestors 'none'`, `webrtc 'block'`, Trusted Types |
+| Key vault | `'self'` only | providers that take a key, Tavily, and any port of `localhost` and `127.0.0.1` (the local connection) | `frame-ancestors`: the app; `webrtc 'block'`; Trusted Types with no policy |
 | Fetch page | `'self'` only | `https:` | `frame-ancestors`: the app; `webrtc 'block'`; Trusted Types with no policy |
 | Sandbox | inline and `eval` allowed; with the network on, also from the addresses it reaches | Ask: the sites on the user's list; Allow all: `https: wss:`; None: `'none'` | one page per setting (Ask: the Allow all header, narrowed by a `<meta>` CSP the page puts in before it runs anything); other fetch directives (`img-src`, `font-src`, `frame-src`…) reach the same addresses; `form-action 'none'`; `webrtc 'block'` except on Allow all |
 | PDF worker | none loaded (`default-src 'none'`) | `'none'` | no `eval` or WebAssembly; Trusted Types with no policy |
@@ -122,7 +122,7 @@ Without a passphrase, keys and data are stored as they are. With one:
 - for each file, how many contents it keeps (an earlier version, a thumbnail), whose encrypted sizes show roughly how large it is;
 - the size of each encrypted record, which shows roughly how long each message is;
 - the usage log: time, provider, model, kind of request, tokens, cost and conversation id of each request;
-- other settings: language, theme, chosen and starred models, tool permissions, auto-lock time, web settings, the sandbox's network, the page API switch and the like;
+- other settings: language, theme, chosen and starred models, the local connection's address, tool permissions, auto-lock time, web settings, the sandbox's network, the page API switch and the like;
 - the background picture;
 - the cached model lists;
 - in the vault: which providers have a key and when it was saved, and the passkey records (credential id, salt, the encrypted passphrase);

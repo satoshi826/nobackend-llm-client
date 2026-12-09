@@ -20,7 +20,9 @@ export function definePreset(e: Endpoint, own: Partial<Omit<ProviderPreset, 'id'
   const host = new URL(e.baseUrl).host;
   const preset: ProviderPreset = {
     id,
-    label: e.label,
+    get label() {
+      return e.label;
+    },
     modelsNeedKey: !e.publicModels,
     params: own.params,
     get tagline() {

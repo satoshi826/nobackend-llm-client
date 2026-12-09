@@ -1,11 +1,13 @@
 // A mock of every provider the app talks to, for development and testing (never calls a real API), on one port: Venice
-// at /api/v1, Anthropic, Gemini, OpenRouter, OpenAI and Together under their names, Tavily, Jina Reader and the fetch page's relay.
+// at /api/v1, Anthropic, Gemini, OpenRouter, OpenAI and Together under their names, a server on the user's machine at
+// /local/v1 (and at /local-nocors/v1, not allowing this site), Tavily, Jina Reader and the fetch page's relay.
 // Its keys and keywords: README "Try it without real APIs".
 // Usage: npm run mock  → VITE_VENICE_BASE_URL=http://localhost:8787/api/v1 npm run dev
 import http from 'node:http';
 import { anthropic } from './anthropic.mjs';
 import { gemini } from './gemini.mjs';
 import { port } from './http.mjs';
+import { local } from './local.mjs';
 import { openai } from './openai.mjs';
 import { openrouter } from './openrouter.mjs';
 import { together } from './together.mjs';
@@ -28,15 +30,17 @@ function route(url, path) {
   if (url.pathname.startsWith('/openrouter/api/v1/')) return openrouter;
   if (url.pathname.startsWith('/openai/v1/')) return openai;
   if (url.pathname.startsWith('/together/v1/')) return together;
+  if (/^\/local(-nocors)?\/v1\//.test(url.pathname)) return local;
   if (url.pathname === '/tavily/search' || url.pathname === '/relay' || url.pathname.startsWith('/jina/')) return web;
   if (path === '/chat/completions') return veniceChat;
   return venice;
 }
 
 const server = http.createServer(async (req, res) => {
-  cors(req, res);
-  if (req.method === 'OPTIONS') return res.writeHead(204).end();
   const url = new URL(req.url, `http://localhost:${port}`);
+  // The local server not allowing this site answers as it would, without the headers that let the browser read it
+  if (!url.pathname.startsWith('/local-nocors/')) cors(req, res);
+  if (req.method === 'OPTIONS') return res.writeHead(204).end();
   const path = url.pathname.replace(/^\/api\/v1/, '');
   return route(url, path)(req, res, url, path);
 });

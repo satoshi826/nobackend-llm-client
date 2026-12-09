@@ -66,8 +66,8 @@ API キーを読む・保存する・表示する・送るのは、キー金庫�
 
 送る前に、金庫は次を確かめます（`vault/store.ts` の `keyedFetch`、`refusal`）。
 
-- このビルドに組み込まれた接続先だけ、それぞれビルド時に決まったホストだけを受け付ける（`src/lib/keys/accounts.ts`）。実行中に接続先は増やせない
-- そのホストでは、アプリがキーを付けて呼ぶ API のパスだけを受け付ける。チャット・モデル一覧と、接続先ごとの画像・動画・残高・キーの確認（`src/lib/providers/endpoints.ts` と `src/lib/tools/services.ts` の `paths`）。OpenAI のチャットは `/v1/responses` だけで、`store: false` を付けて送るため、応答は OpenAI に保存されず、読み戻すこともできない（`responses/{id}` と `conversations` は許可しない）。ビルド時に追加した接続先（`VITE_CUSTOM_PROVIDERS`）は、ベース URL の下の `chat/completions` と `models` だけ
+- このビルドに組み込まれた接続先だけ、それぞれビルド時に決まったホストだけを受け付ける（`src/lib/keys/accounts.ts`）。実行中に接続先は増やせない。例外はローカル接続（自分のパソコンのサーバー）だけで、アドレスはアプリで設定するため金庫は各リクエストのアドレスを使うが、そのキーは `localhost` か `127.0.0.1`（ポートは自由、`http` か `https`）にだけ送り、ほかの接続先のキーはそこへ送らない
+- そのホストでは、アプリがキーを付けて呼ぶ API のパスだけを受け付ける。チャット・モデル一覧と、接続先ごとの画像・動画・残高・キーの確認（`src/lib/providers/endpoints.ts` と `src/lib/tools/services.ts` の `paths`）。OpenAI のチャットは `/v1/responses` だけで、`store: false` を付けて送るため、応答は OpenAI に保存されず、読み戻すこともできない（`responses/{id}` と `conversations` は許可しない）。ビルド時に追加した接続先（`VITE_CUSTOM_PROVIDERS`）は、ベース URL の下の `chat/completions` と `models` だけ、ローカル接続は `chat/completions` か `models` で終わるパスだけ
 - パスは送るままの形でセグメントごとに比べ、英数字と `-._~:` だけのセグメントだけを受け付ける。パーセントエンコード（エンコードや二重エンコードした `.`、`/`、`\`）、`;`、ドットのセグメント（`..`）、空のセグメント（`//`）を含むパスはどれにも当たらず、パスの中の値（ID、モデル名）がドットだけのものも当たらない。クエリ文字列は比べない
 - `https` だけを受け付ける（素の `http` は localhost だけ）。アドレスにユーザー名・パスワードを含むものは断る
 - `GET` と `POST` だけ、本文は文字列だけを受け付ける
@@ -87,8 +87,8 @@ API キーを読む・保存する・表示する・送るのは、キー金庫�
 
 | ページ | スクリプト | 通信先（`connect-src`） | そのほか |
 |---|---|---|---|
-| アプリ | `'self'` のみ、インライン不可 | `'self'` と、キーなしで呼ぶ接続先 | `img-src 'self' data: blob:`、`media-src blob:`、`form-action 'none'`、`frame-ancestors 'none'`、`webrtc 'block'`、Trusted Types |
-| キー金庫 | `'self'` のみ | キーを使う接続先と Tavily | `frame-ancestors` はアプリだけ、`webrtc 'block'`、ポリシーなしの Trusted Types |
+| アプリ | `'self'` のみ、インライン不可 | `'self'`、キーなしで呼ぶ接続先、`localhost` と `127.0.0.1` の全ポート（ローカル接続） | `img-src 'self' data: blob:`、`media-src blob:`、`form-action 'none'`、`frame-ancestors 'none'`、`webrtc 'block'`、Trusted Types |
+| キー金庫 | `'self'` のみ | キーを使う接続先、Tavily、`localhost` と `127.0.0.1` の全ポート（ローカル接続） | `frame-ancestors` はアプリだけ、`webrtc 'block'`、ポリシーなしの Trusted Types |
 | 取得用ページ | `'self'` のみ | `https:` | `frame-ancestors` はアプリだけ、`webrtc 'block'`、ポリシーなしの Trusted Types |
 | サンドボックス | インラインと `eval` を許可。ネットワークがオンなら、接続できるアドレスからも | 確認する: 利用者の一覧にあるサイト、すべて許可: `https: wss:`、なし: `'none'` | 設定ごとに別のページ（確認するでは、すべて許可の CSP を、ページが何かを動かす前に入れる `<meta>` の CSP で絞る）。ほかの取得の指定（`img-src`・`font-src`・`frame-src` など）も同じアドレスに届く。`form-action 'none'`。すべて許可以外では `webrtc 'block'` |
 | PDF 用 Worker | 何も読み込まない（`default-src 'none'`） | `'none'` | `eval` と WebAssembly は不可、ポリシーなしの Trusted Types |
@@ -122,7 +122,7 @@ API キーを読む・保存する・表示する・送るのは、キー金庫�
 - ファイルごとに保存している中身の数（1 つ前の版、サムネイル）。暗号文の大きさから、ファイルのおおよその大きさがわかる
 - 暗号化した各記録の大きさ（各メッセージのおおよその長さがわかる）
 - 使用量の記録: リクエストごとの時刻、接続先、モデル、種類、トークン数、料金、会話 ID
-- そのほかの設定: 表示言語、テーマ、選んだモデルとブックマークしたモデル、ツールの許可、自動ロックの時間、Web の設定、サンドボックスのネットワーク、ページ API のスイッチなど
+- そのほかの設定: 表示言語、テーマ、選んだモデルとブックマークしたモデル、ローカル接続のアドレス、ツールの許可、自動ロックの時間、Web の設定、サンドボックスのネットワーク、ページ API のスイッチなど
 - 背景の画像
 - モデル一覧のキャッシュ
 - 金庫の中: どの接続先にキーがあり、いつ保存したか。パスキーの記録（credential ID、salt、暗号化したパスフレーズ）

@@ -80,9 +80,6 @@ export interface ScriptDeps {
   /** Such a file's text, else its bytes */
   data(f: FileEntry): Promise<string | Blob>;
   skills: Pick<SkillFolders, 'list' | 'files' | 'read'>;
-  /** The libraries these sources require (lib/sandbox/libraries.ts), and the names of all there are */
-  libraries(sources: string[]): Promise<Record<string, string>>;
-  libraryNames: string[];
   /** What its run reaches (Settings → Running code), as its description tells */
   reach: SandboxReach;
   /** A GET its site refuses (CORS) is fetched again through the app (a build with a relay) */
@@ -152,7 +149,6 @@ interface Mounted {
 }
 
 export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
-  const libs = deps.libraryNames.length ? `, the libraries ${deps.libraryNames.join(', ')} by name` : '';
   const network =
     deps.reach === 'none'
       ? ''
@@ -181,7 +177,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
   return {
     name: RUN_JAVASCRIPT,
     label: t('script.label'),
-    description: `Run JavaScript as Node runs it, in an isolated sandbox${deps.reach === 'none' ? ' with no network' : ''}: code inline as \`node -e\` runs it, or a .js file by its path as \`node <path> <args>\` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. It has Node's process, console, timers, fs, path, util and url${libs} by require or import, and .js and .json files by relative path; with dom: true, also document and DOMParser; no other packages or child processes.${network}${refetched} It starts in the working folder, with its files; /skills/<name>/ and /attachments/ are there too. What it writes in the working folder is offered to the user to save.`,
+    description: `Run JavaScript as Node runs it, in an isolated sandbox${deps.reach === 'none' ? ' with no network' : ''}: code inline as \`node -e\` runs it, or a .js file by its path as \`node <path> <args>\` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. It has Node's process, console, timers, fs, path, util and url by require or import, and .js and .json files by relative path; with dom: true, also document and DOMParser; no other packages or child processes.${network}${refetched} It starts in the working folder, with its files; /skills/<name>/ and /attachments/ are there too. What it writes in the working folder is offered to the user to save.`,
     parameters: {
       type: 'object',
       properties: {
@@ -236,14 +232,12 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
       const main = script && mounted.find((m) => pathKey(m.path) === pathKey(script.path))?.path;
       if (script && !main) throw noScript(script.path);
       const files: Record<string, string | Uint8Array> = {};
-      const sources = 'code' in i ? [i.code] : [];
       for (const m of mounted) {
         const data = await m.read();
         if (data === undefined) continue;
         files[m.path] = await sandboxData(data);
-        if (typeof data === 'string' && isScript(m.path)) sources.push(data);
       }
-      const run = { args: i.args, cwd, files, readOnly: [...READ_ONLY_TOPS], libraries: await deps.libraries(sources), libraryNames: deps.libraryNames };
+      const run = { args: i.args, cwd, files, readOnly: [...READ_ONLY_TOPS] };
       const r = await deps.run('code' in i ? { code: i.code, ...run } : { main: main!, ...run }, { dom: i.dom, signal: ctx.signal });
       const what = main ?? 'The code';
       const sites = r.blocked && { hosts: r.blocked, answer: await deps.askSites(ctx.toolCallId, r.blocked, ctx.signal) };

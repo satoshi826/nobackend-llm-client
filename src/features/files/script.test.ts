@@ -61,8 +61,6 @@ const deps = (answer: string[] | null, over: Partial<ScriptDeps> = {}): ScriptDe
     files: (name) => (name === 'greeter' ? Object.entries(skillFiles).map(([path, v]) => file(path, mimeOf(path, v), 1)) : [file('SKILL.md')]),
     read: async (_name, path) => skillFiles[path]
   },
-  libraries: async () => ({}),
-  libraryNames: [],
   reach: 'none',
   refetch: false,
   run: (job) => nodeScript(job, host),
@@ -86,7 +84,6 @@ describe('run_javascript', () => {
     const tool = makeRunJavaScriptTool(d);
     expect(tool.alwaysAsk).toBeUndefined();
     expect(tool.risk).toBe('exec');
-    expect(tool.description).not.toContain('libraries');
     expect(tool.description).toContain('It starts in the working folder, with its files');
     expect(tool.summarize(tool.prepare({ path: HELLO, args: ['world'] }))).toBe('/skills/greeter/scripts/hello.js world');
     const r = await run(d, { path: HELLO, args: ['world'] });
@@ -268,19 +265,10 @@ describe('run_javascript', () => {
     expect(await plan.text()).toBe(skillFiles['scripts/hello.js']);
   });
 
-  it("names the libraries there are, and hands the ones the skill's scripts require to the run", async () => {
+  it('hands the files that are not text to the run as their bytes', async () => {
     let job: ScriptJob | undefined;
-    const d = deps(null, {
-      libraryNames: ['tiny'],
-      libraries: async (sources): Promise<Record<string, string>> => (sources.some((x) => x.includes("require('tiny')")) ? { tiny: 'exports.n = 1;' } : {}),
-      skills: { ...deps(null).skills, read: async (_name, path) => (path === 'scripts/hello.js' ? "console.log(require('tiny').n)" : skillFiles[path]) },
-      run: async (j) => ((job = j), nodeScript(j, host))
-    });
-    expect(makeRunJavaScriptTool(d).description).toContain('the libraries tiny by name');
-    const r = await run(d, { path: HELLO });
-    expect(job?.libraries).toEqual({ tiny: 'exports.n = 1;' });
+    await run(deps(null, { run: async (j) => ((job = j), nodeScript(j, host)) }), { path: HELLO });
     expect(job?.files['/skills/greeter/assets/logo.png']).toEqual(new Uint8Array([137, 80]));
-    expect(r.content).toContain('stdout:\n1\n');
   });
 
   it("tells what its code reaches as the sandbox's network is set", () => {

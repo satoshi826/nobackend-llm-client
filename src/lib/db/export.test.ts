@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BACKUP_ENTRY, BACKUP_ZIP_LIMITS, EXPORT_FORMAT, EXPORT_VERSION, exportBackup, importAll, importBackup, registerMessageCleaner, validate } from './export';
+import { BACKUP_ENTRY, BACKUP_ZIP_LIMITS, EXPORT_FORMAT, EXPORT_VERSION, exportBackup, importAll, importBackup, validate } from './export';
+import { registerMessageCleaner } from './message-cleaners';
 import { folderPath, resetCatalog } from './catalog';
 import { createFile, listFiles, listFolders, makeFolder, newFile, readBytes, storeBytes } from './files';
 import { getConversation } from './repo';

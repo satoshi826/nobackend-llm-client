@@ -134,8 +134,6 @@ export interface ToolView {
    * open under a disclosure, closed
    */
   Plan?: ComponentType<{ plan: unknown }>;
-  /** A whole approval card of its own (replaces the default one) */
-  Approval?: ComponentType<{ p: ToolPart }>;
 }
 
 /** Content a feature renders inside an assistant message (e.g. generated images) */

@@ -98,10 +98,7 @@ function ApprovalCard({ p }: { p: ToolPart }) {
 export const ToolCallCard = memo(function ToolCallCard({ p, live, owner }: { p: ToolPart; live: boolean; owner?: { conversationId: string; messageId: string } }) {
   const [open, setOpen] = useState(false);
   const view = toolViewFor(p.name);
-  if (p.state === 'approval-requested' && live && pendingApprovals.value[p.toolCallId]) {
-    const Approval = view?.Approval ?? ApprovalCard;
-    return <Approval p={p} />;
-  }
+  if (p.state === 'approval-requested' && live && pendingApprovals.value[p.toolCallId]) return <ApprovalCard p={p} />;
   let status: string;
   let tone = 'text-muted';
   switch (p.state) {

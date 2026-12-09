@@ -31,8 +31,7 @@ import { checkFetch } from '../../../state/fetch-check';
 import type { Fetched } from '../../../lib/fetcher/protocol';
 import { SANDBOX_REFETCH } from '../../../lib/fetcher/config';
 import { settings } from '../../../state/settings';
-import { inspectPage, runScript, type SandboxReach } from '../../../lib/sandbox/client';
-import { librariesFor, libraryNames } from '../../../lib/sandbox/libraries';
+import { runScript, type SandboxReach } from '../../../lib/sandbox/client';
 import { catalogLoads, fileList, refreshFiles, textOf } from './lists';
 import { deletedFiles } from './manage';
 import { pageOf } from './pages';
@@ -393,6 +392,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         // Only what lies in the working folder, even when the page's site reaches above it
         const page = await pageOf(f, dir());
         const items = page.storage?.items() ?? {};
+        const { inspectPage } = await import('../../../lib/sandbox/inspect');
         // Its data as the user's preview has it (empty with o.freshStorage), but what it stores while being tried is not kept
         return inspectPage(await fdb.readText(f.id), { ...page, storage: { items: () => items, save: () => {} } }, { ...o, reach: runReach(conv.id), signal });
       },
@@ -453,8 +453,6 @@ export function javascriptTool({ conv, history, messageId, model }: ToolProvider
     },
     data: dataOf,
     skills: skillFolders,
-    libraries: librariesFor,
-    libraryNames: libraryNames(),
     reach,
     refetch: SANDBOX_REFETCH,
     run: (job, o) => runScript(job, { ...o, reach: runReach(conv.id) }),

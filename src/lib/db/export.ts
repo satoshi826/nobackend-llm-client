@@ -13,6 +13,7 @@ import { cleanFolderName, extOf, pathFits } from '../paths';
 import { isZip, unzip, zip, ZipError, ZipTooLargeError, type ZipEntry } from '../zip';
 import { ensureCatalog, folderPath } from './catalog';
 import { importWorkDir } from './files';
+import { featureFields } from './message-cleaners';
 
 const openAll = <T extends object>(rows: T[]) => Promise.all(rows.map((r) => unseal(r)));
 
@@ -190,17 +191,6 @@ export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> =
   return res;
 }
 
-/**
- * A feature's fields on a message, as a backup brings them in: given the backup's message as it is, the feature's
- * fields kept from it, cleaned (a field that is not well-formed is left out). Cleaners run in registration order
- */
-export type MessageCleaner = (raw: Readonly<Record<string, unknown>>) => Partial<MessageRecord>;
-const messageCleaners: MessageCleaner[] = [];
-
-export function registerMessageCleaner(c: MessageCleaner) {
-  if (!messageCleaners.includes(c)) messageCleaners.push(c);
-}
-
 function cleanAttachments(x: unknown): Attachment[] | undefined {
   if (!Array.isArray(x)) return undefined;
   const out = x
@@ -312,7 +302,7 @@ export function validate(raw: unknown, files: ReadonlyMap<string, Blob> = new Ma
     .filter((m) => m && isStr(m.id) && convIds.has(m.conversationId) && (m.role === 'user' || m.role === 'assistant' || m.role === 'system') && Array.isArray(m.parts))
     .map((m) => ({
       // Features' fields first: a feature cannot replace the core's
-      ...Object.assign({}, ...messageCleaners.map((c) => c(m as object as Readonly<Record<string, unknown>>))),
+      ...featureFields(m as object as Readonly<Record<string, unknown>>),
       id: m.id,
       conversationId: m.conversationId,
       parentId: isStr(m.parentId) ? m.parentId : null,

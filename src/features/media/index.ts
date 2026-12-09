@@ -13,7 +13,7 @@ import { lazyComponent } from '../../components/lazy';
 import { SettingsPanelPlaceholder } from '../../components/placeholders';
 import { registerMessageTransform } from '../../lib/chat/request';
 import { registerDownloadTransform, registerPromptSource } from '../../state/media';
-import { registerMessageCleaner } from '../../lib/db/export';
+import { registerMessageCleaner } from '../../lib/db/message-cleaners';
 import type { MessageRecord } from '../../lib/db/schema';
 import type { Part } from '../../lib/providers/types';
 import { imageEntry, MediaAbove, MediaChips, mediaMode } from './components/Composer';

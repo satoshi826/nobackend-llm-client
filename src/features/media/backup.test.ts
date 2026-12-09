@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { EXPORT_FORMAT, exportBackup, importBackup, registerMessageCleaner, validate } from '../../lib/db/export';
+import { EXPORT_FORMAT, exportBackup, importBackup, validate } from '../../lib/db/export';
+import { registerMessageCleaner } from '../../lib/db/message-cleaners';
 import { resetCatalog } from '../../lib/db/catalog';
 import { db, type MessageRecord } from '../../lib/db/schema';
 import * as repo from '../../lib/db/repo';

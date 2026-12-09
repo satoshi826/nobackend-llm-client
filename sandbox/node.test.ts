@@ -33,16 +33,14 @@ const host: Host = {
   load: (url) => import(/* @vite-ignore */ url)
 };
 
-const run = (files: Record<string, string | Uint8Array>, o: { main?: string; args?: string[]; libraries?: Record<string, string>; libraryNames?: string[]; onPrint?: (kind: string, text: string) => void } = {}) =>
+const run = (files: Record<string, string | Uint8Array>, o: { main?: string; args?: string[]; onPrint?: (kind: string, text: string) => void } = {}) =>
   nodeScript(
     {
       main: o.main ?? '/skill/scripts/main.js',
       args: o.args ?? [],
       cwd: '/work',
       files,
-      readOnly: ['/skill'],
-      libraries: o.libraries ?? {},
-      libraryNames: o.libraryNames ?? Object.keys(o.libraries ?? {})
+      readOnly: ['/skill']
     },
     host,
     o.onPrint
@@ -51,7 +49,7 @@ const run = (files: Record<string, string | Uint8Array>, o: { main?: string; arg
 describe('code given inline, as node -e runs it', () => {
   it('runs as [eval] in cwd, with its arguments after node, requiring files there; an import or top-level await makes it a module', async () => {
     const files = { '/work/lib.js': 'module.exports = 2;', '/work/m.mjs': 'export const three = 3;' };
-    const job = (code: string) => ({ code, args: ['x'], cwd: '/work', files, readOnly: [], libraries: {}, libraryNames: [] });
+    const job = (code: string) => ({ code, args: ['x'], cwd: '/work', files, readOnly: [] });
     const cjs = await nodeScript(job("console.log(__filename, __dirname, process.argv.slice(1), require('./lib') + require('./lib.js'), require('fs').readdirSync('.'))"), host);
     expect(cjs.stdout).toBe("[eval] . [ 'x' ] 4 [ 'lib.js', 'm.mjs' ]\n");
     const esm = await nodeScript(job("import { three } from './m.mjs';\nconst n = await Promise.resolve(three);\nconsole.log(n, typeof require)"), host);
@@ -149,7 +147,7 @@ helper.fail();`,
     expect(r.stderr).not.toContain('blob:');
   });
 
-  it('says what went wrong with a module that cannot load: syntax, an ES module required, packages, libraries not loaded', async () => {
+  it('says what went wrong with a module that cannot load: syntax, an ES module required, packages', async () => {
     const syntax = await run({ '/skill/scripts/main.js': 'const x = ;' });
     expect(syntax.code).toBe(1);
     expect(syntax.stderr).toMatch(/^SyntaxError: .+ \(in \/skill\/scripts\/main\.js\)\n$/);
@@ -159,8 +157,6 @@ helper.fail();`,
     }
     const pkg = await run({ '/skill/scripts/main.js': "require('lodash');" });
     expect(pkg.stderr).toContain("Cannot find module 'lodash'. A script here can require or import fs, path, util, url, module and its skill's own .js, .mjs and .json files");
-    const lib = await run({ '/skill/scripts/main.js': "const name = 'tiny'; require(name);" }, { libraryNames: ['tiny'] });
-    expect(lib.stderr).toContain("The library 'tiny' was not loaded");
   });
 
   it('runs an ES module: .mjs, or a .js with module syntax, with its imports, top-level await and import.meta', async () => {
@@ -212,13 +208,6 @@ process.exitCode = 3;`,
     const missing = await run({ '/skill/scripts/main.mjs': "// import 'not-this-one'\nimport x from 'lodash';" }, { main: '/skill/scripts/main.mjs' });
     expect(missing.code).toBe(1);
     expect(missing.stderr).toContain("Cannot find module 'lodash'");
-    const lib = await run({ '/skill/scripts/main.mjs': "import { twice } from 'tiny';\nconsole.log(twice(2));" }, { main: '/skill/scripts/main.mjs', libraries: { tiny: 'exports.twice = (n) => n * 2;' } });
-    expect(lib).toMatchObject({ code: 0, stdout: '4\n' });
-  });
-
-  it('gives a library the app loaded by its name, as a CommonJS module', async () => {
-    const r = await run({ '/skill/scripts/main.js': "const tiny = require('tiny'); console.log(tiny.twice(21), require('tiny') === tiny);" }, { libraries: { tiny: 'exports.twice = (n) => n * 2;' } });
-    expect(r).toMatchObject({ code: 0, stdout: '42 true\n' });
   });
 
   it('keeps at most a million characters of what it prints, its first and its last half million, and says how much there was', async () => {
@@ -254,7 +243,7 @@ describe('the network', () => {
   // Each run its own code: Node keeps a module imported from the same data: URL
   let runs = 0;
   const withNetwork = (code: string, network: unknown, blocked?: (url: string) => void) =>
-    nodeScript({ code: `${code}\n// ${++runs}`, args: [], cwd: '/work', files: {}, readOnly: [], libraries: {}, libraryNames: [], network }, { ...host, blocked });
+    nodeScript({ code: `${code}\n// ${++runs}`, args: [], cwd: '/work', files: {}, readOnly: [], network }, { ...host, blocked });
 
   it("fetches with the worker's own fetch where the sandbox reaches, and the run waits for the request and its body", async () => {
     let answer: (r: Response) => void = () => {};

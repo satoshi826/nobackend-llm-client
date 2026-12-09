@@ -60,7 +60,7 @@ const flush = () => new Promise((r) => setImmediate(r)).then(() => new Promise((
 let frames: Frame[];
 async function load() {
   vi.resetModules();
-  return import('./client');
+  return { ...(await import('./client')), ...(await import('./inspect')) };
 }
 
 beforeEach(() => {
@@ -552,7 +552,7 @@ describe('fetching again through the app what a site refused the sandbox', () =>
 });
 
 describe('running a skill\'s script in the sandbox', () => {
-  const job = { main: '/skill/a.js', args: ['x'], cwd: '/work', files: { '/skill/a.js': 'console.log(1)' }, readOnly: ['/skill'], libraries: {}, libraryNames: [] };
+  const job = { main: '/skill/a.js', args: ['x'], cwd: '/work', files: { '/skill/a.js': 'console.log(1)' }, readOnly: ['/skill'] };
   it('sends the job, and takes back its result in its own shape only', async () => {
     const { runScript } = await load();
     let got: any;

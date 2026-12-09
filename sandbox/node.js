@@ -5,13 +5,11 @@
 // tag. It changes no global but the one ES modules reach it by (Symbol.for('nodeScript')): what a script sees as
 // process, console, the timers and fetch are given to each CommonJS module, as Node gives require and module, and
 // declared on the first line of each ES module.
-//   nodeScript(job, host, onPrint): job is { main or code, args, cwd, files, readOnly, libraries, libraryNames, network }:
+//   nodeScript(job, host, onPrint): job is { main or code, args, cwd, files, readOnly, network }:
 //     main: the script's absolute path ('/skills/x/scripts/fill.js'), or code: the code itself, run as `node -e` runs
 //     it (named [eval]); args: its arguments (strings); cwd: the directory
 //     relative paths start from; files: { absolute path: text or Uint8Array }, the files it starts with; readOnly:
-//     directories nothing may be written in ('/skills'); libraries: { name: source of a CommonJS module } that require
-//     gives by name; libraryNames: every library the app could have given (to tell one not loaded from an unknown one);
-//     network: what the sandbox page's CSP lets it reach, { network: 'web' | 'allowlist' | 'none', hosts } (the page
+//     directories nothing may be written in ('/skills'); network: what the sandbox page's CSP lets it reach, { network: 'web' | 'allowlist' | 'none', hosts } (the page
 //     puts it in; hosts: the allowed sites): its fetch and its imports of https addresses are refused at once, saying
 //     why, where the CSP would refuse them, and a site not allowed is told to host.blocked(url).
 //   host: host.compile(code) runs a classic script and returns the name its stack frames carry (a blob: URL in the
@@ -528,9 +526,8 @@ function nodeScript(job, host, onPrint) {
     const builtins = { fs, 'fs/promises': fs.promises, path, 'path/posix': path, util, process, timers, url };
     builtins.module = { builtinModules: Object.keys(builtins), createRequire: (f) => requireFrom(path.dirname(String(f).startsWith('file:') ? url.fileURLToPath(f) : String(f))) };
     const notFound = (id) => {
-      const libs = Object.keys(job.libraries);
       const e = new Error(
-        `Cannot find module '${id}'. A script here can require or import fs, path, util, url, module${libs.length ? ', ' + libs.join(', ') : ''} and its skill's own .js, .mjs and .json files by a relative path: this is not Node, and no other package is installed.`
+        `Cannot find module '${id}'. A script here can require or import fs, path, util, url, module and its skill's own .js, .mjs and .json files by a relative path: this is not Node, and no other package is installed.`
       );
       e.code = 'MODULE_NOT_FOUND';
       return e;
@@ -546,22 +543,19 @@ function nodeScript(job, host, onPrint) {
         const name = id.replace(/^node:/, '');
         if (Object.hasOwn(builtins, name)) return builtins[name];
         if (/^\.{0,2}(\/|$)/.test(id)) return load(resolveFile(id, dir));
-        if (Object.hasOwn(job.libraries, id)) return load('/node_modules/' + id + '/index.js', job.libraries[id]);
-        if (job.libraryNames.includes(id))
-          throw new Error(`The library '${id}' was not loaded: libraries are loaded before a script runs, for each require('${id}') written with the name in quotes in the script or a file it requires.`);
         throw notFound(id);
       };
       req.resolve = (id) => resolveFile(id, dir);
       req.cache = {};
       return req;
     }
-    function load(file, source) {
+    function load(file) {
       const had = cache.get(file);
       if (had) return had.exports;
-      if (source === undefined && typeByName(file) === 'module') throw requireEsm(file);
+      if (typeByName(file) === 'module') throw requireEsm(file);
       const module = { id: file, filename: file, path: path.dirname(file), exports: {}, loaded: false, children: [], paths: [] };
       cache.set(file, module);
-      const text = source ?? textOf(file);
+      const text = textOf(file);
       if (file.endsWith('.json')) {
         try {
           module.exports = JSON.parse(text);
@@ -604,7 +598,7 @@ function nodeScript(job, host, onPrint) {
     const SCOPE = ['process', 'console', 'global', 'setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', 'clearImmediate', 'fetch'];
     const bridge = { scope: { process, console, global: globalThis, ...timers, fetch }, values: [] };
     globalThis[Symbol.for('nodeScript')] = bridge;
-    const moduleUrls = new Map(); // a file, 'node:fs' or 'lib:name' → the URL of its module
+    const moduleUrls = new Map(); // a file or 'node:fs' → the URL of its module
     // A JSON file is a JavaScript module of its value: the CSP blocks JSON modules (they load as connect-src), so the
     // import's `with { type: 'json' }`, which Node asks for, is taken off
     const jsonUrls = new Set();
@@ -684,7 +678,7 @@ function nodeScript(job, host, onPrint) {
         if (why) throw new Error(`Cannot import ${spec}: ${why}`);
         return spec;
       }
-      if (!/^(\.{0,2}\/|file:)/.test(spec)) return valueModule('lib:' + spec, requireFrom(path.dirname(from))(spec));
+      if (!/^(\.{0,2}\/|file:)/.test(spec)) throw notFound(spec);
       const file = resolveFile(spec.startsWith('file:') ? url.fileURLToPath(spec) : spec, path.dirname(from));
       if (file.endsWith('.json')) {
         const u = valueModule(file, load(file));

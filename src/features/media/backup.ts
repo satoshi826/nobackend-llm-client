@@ -1,7 +1,7 @@
 // Image and video fields of messages as a backup brings them in (registered with lib/db/export.ts): only well-formed
 // ones are kept. A conversation's image and video modes are not carried over.
 import type { MessageRecord } from '../../lib/db/schema';
-import type { MessageCleaner } from '../../lib/db/export';
+import type { MessageCleaner } from '../../lib/db/message-cleaners';
 import type { ImageExtras, ImageParams, ImageReference, VideoParams } from './records';
 
 export const cleanMediaFields: MessageCleaner = (m: any): Partial<MessageRecord> => ({

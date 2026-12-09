@@ -8,7 +8,8 @@ import * as repo from './repo';
 import { listFiles, listFolders, readBytes, readText } from './files';
 import { folderPath, resetCatalog } from './catalog';
 import { listSkillFiles, readSkillFileData } from './skills';
-import { EXPORT_VERSION, importBackup, registerMessageCleaner } from './export';
+import { EXPORT_VERSION, importBackup } from './export';
+import { registerMessageCleaner } from './message-cleaners';
 import { db } from './schema';
 import { cleanMediaFields } from '../../features/media/backup';
 

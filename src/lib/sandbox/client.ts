@@ -7,7 +7,6 @@
 import { isSiteHost, sandboxCsp, sandboxPage, type SandboxNetwork } from '../../../csp.config';
 import { fetchableUrl } from '../fetcher/protocol';
 import { NotJsonError, type Completion, type CompletionChunk, type CompletionRequest } from '../chat/completions';
-import { pythonWheel } from './python';
 
 export { isSiteHost, LIBRARY_HOSTS, SANDBOX_NETWORKS, type SandboxNetwork } from '../../../csp.config';
 /** What the sandbox reaches: any https address, nothing, or the sites listed (hosts) */
@@ -54,7 +53,7 @@ export function refetchThrough(f: (url: string, signal: AbortSignal) => Promise<
  * Wait for the sandbox page in a frame to announce itself, then hand it a private port, whether it may ask for GETs to
  * be fetched again (refetch), and on the page of the allowed sites, those sites and their CSP
  */
-function connect(frame: HTMLIFrameElement, reach: SandboxReach, signal?: AbortSignal): Promise<MessagePort> {
+export function connect(frame: HTMLIFrameElement, reach: SandboxReach, signal?: AbortSignal): Promise<MessagePort> {
   return new Promise((resolve) => {
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frame.contentWindow || (e.data as { type?: string })?.type !== 'sandbox-ready') return;
@@ -167,13 +166,13 @@ async function answerCall(port: MessagePort, api: PageApi, d: { id: number; name
  * Time that stops while held: a run's or a tried page's time does not count while a request of it waits to be fetched
  * again through the app (the user may be asked)
  */
-interface Clock {
+export interface Clock {
   /** Runs fn after ms of time not held; returns what cancels it */
   after(ms: number, fn: () => void): () => void;
   hold(): void;
   release(): void;
 }
-function holdableClock(): Clock {
+export function holdableClock(): Clock {
   type Wait = { left: number; since: number; timer?: ReturnType<typeof setTimeout>; fn(): void };
   let held = 0;
   const waits = new Set<Wait>();
@@ -202,7 +201,7 @@ function holdableClock(): Clock {
   };
 }
 /** Wait ms of the clock's time (a stop given ends the wait at once) */
-const sleepOn = (clock: Clock, ms: number, signal?: AbortSignal) =>
+export const sleepOn = (clock: Clock, ms: number, signal?: AbortSignal) =>
   new Promise<void>((r) => {
     const cancel = clock.after(ms, r);
     signal?.addEventListener('abort', () => (cancel(), r()), { once: true });
@@ -213,7 +212,7 @@ const sleepOn = (clock: Clock, ms: number, signal?: AbortSignal) =>
  * 'refetched', id, url, mime, data } or { type: 'refetched', id, error }: only in a build that set refetchThrough, for
  * an https address the sandbox reaches, and while what asked is there (signal); the clock is held meanwhile
  */
-async function answerRefetch(port: MessagePort, reach: SandboxReach, d: { id?: unknown; url?: unknown }, signal: AbortSignal | undefined, clock?: Clock) {
+export async function answerRefetch(port: MessagePort, reach: SandboxReach, d: { id?: unknown; url?: unknown }, signal: AbortSignal | undefined, clock?: Clock) {
   if (typeof d.id !== 'number') return;
   const u = typeof d.url === 'string' ? fetchableUrl(d.url) : null;
   const reaches = !!u && (reach === 'web' || (typeof reach !== 'string' && reach.includes(u.host)));
@@ -233,7 +232,7 @@ async function answerRefetch(port: MessagePort, reach: SandboxReach, d: { id?: u
 
 /** Answer the sandbox's asking for a wheel of the Python packages the app ships ({ type: 'pythonFile', id, name }) */
 function answerPythonFile(port: MessagePort, id: number, name: string) {
-  pythonWheel(name).then(
+  import('./python').then(({ pythonWheel }) => pythonWheel(name)).then(
     (value) => {
       port.postMessage({ type: 'callResult', id, value });
     },
@@ -251,7 +250,7 @@ export interface PageLog {
 const LOG_LEVELS = new Set<string>(['log', 'info', 'warn', 'error', 'debug', 'exception', 'resource', 'csp']);
 
 /** Log entries as the sandbox sent them, in their own shape only */
-function cleanLogs(raw: unknown): PageLog[] {
+export function cleanLogs(raw: unknown): PageLog[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((e) => (e && LOG_LEVELS.has(e.level) && typeof e.text === 'string' ? [{ level: e.level, text: e.text.slice(0, 1000) }] : []));
 }
@@ -351,7 +350,7 @@ export function renderInFrame(
   };
 }
 
-// ---- trying a page: shown in a hidden frame, its log and text read back ----
+// ---- trying a page (inspect.ts, loaded on first use): what it reads back ----
 export interface PageInspection {
   logs: PageLog[];
   /** The text the page shows (document.body.innerText) */
@@ -377,8 +376,6 @@ export interface PageInspection {
 /** The sizes of a tried page's view: a desktop window, or a phone held upright */
 export const INSPECT_VIEWS = { desktop: { width: 1024, height: 768 }, phone: { width: 375, height: 812 } };
 export type InspectView = keyof typeof INSPECT_VIEWS;
-/** A tried page's picture is at most this long on its longer side (the views are within it) */
-const SHOT_SIDE = 1024;
 /** A picture arriving larger than this on a side is not taken (the page may have sent it) */
 const SHOT_MAX_ARRIVING = 4096;
 /** How long the script given to a tried page may run */
@@ -389,7 +386,7 @@ export interface PageLayout {
   /** The whole page, scrolled or not */
   page: { width: number; height: number };
   boxes: LayoutBox[];
-  /** Key elements past LAYOUT_BOXES, not listed */
+  /** Key elements past those listed (inspect.ts LAYOUT_BOXES) */
   more: number;
 }
 export interface LayoutBox {
@@ -404,53 +401,10 @@ export interface LayoutBox {
   /** Not drawn (display, visibility, opacity, no size), or drawn outside the view */
   hidden?: 'hidden' | 'outside';
 }
-/** Key elements listed at most */
-const LAYOUT_BOXES = 30;
-
-/**
- * Run on a tried page: its key elements (headings, buttons, form fields, images, canvases, those with an id), in
- * document order, with their boxes. An image with no alt is told by the whole URL it loads, which the sandbox names
- * as its file (a data: URL is cut like any label)
- */
-const LAYOUT_CODE = `const all = [...document.querySelectorAll('[id], h1, h2, h3, h4, h5, h6, button, input, select, textarea, img, canvas, video, svg')].filter((el) => !el.closest('svg') || el.tagName.toLowerCase() === 'svg');
-const short = (s) => { s = String(s || '').replace(/\\s+/g, ' ').trim(); return s.length > 40 ? s.slice(0, 40) + '…' : s; };
-const boxes = all.slice(0, ${LAYOUT_BOXES}).map((el) => {
-  const r = el.getBoundingClientRect();
-  const cs = getComputedStyle(el);
-  const tag = el.tagName.toLowerCase();
-  const src = tag === 'img' && !el.getAttribute('alt') && !/^data:/.test(el.src) ? el.src : '';
-  const label = tag === 'img' ? el.getAttribute('alt') || el.getAttribute('src') : tag === 'canvas' ? el.width + '×' + el.height + ' px drawing' : tag === 'input' || tag === 'select' || tag === 'textarea' ? el.getAttribute('placeholder') || el.value || el.type : el.innerText || el.getAttribute('aria-label');
-  const hidden = !r.width || !r.height || cs.visibility !== 'visible' || Number(cs.opacity) === 0 ? 'hidden' : r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight ? 'outside' : undefined;
-  return { name: tag + (el.id ? '#' + el.id : ''), label: src || short(label), x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height), hidden };
-});
-const root = document.scrollingElement || document.documentElement;
-return { page: { width: root.scrollWidth, height: root.scrollHeight }, boxes, more: Math.max(0, all.length - boxes.length) };`;
-
-/** A layout as the page sent it, in its own shape only (the page may have changed anything it runs with) */
-function cleanLayout(raw: string | undefined): PageLayout | undefined {
-  try {
-    const v = JSON.parse(raw ?? '') as { page?: { width?: unknown; height?: unknown }; boxes?: unknown; more?: unknown };
-    const num = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : 0);
-    const str = (x: unknown, max = 60) => (typeof x === 'string' ? x.slice(0, max) : '');
-    const boxes = (Array.isArray(v.boxes) ? v.boxes.slice(0, LAYOUT_BOXES) : []).map((b: Record<string, unknown>): LayoutBox => ({
-      name: str(b?.name),
-      // An image's file: a whole path
-      label: str(b?.label, 300),
-      x: num(b?.x),
-      y: num(b?.y),
-      width: num(b?.width),
-      height: num(b?.height),
-      ...(b?.hidden === 'hidden' || b?.hidden === 'outside' ? { hidden: b.hidden } : {})
-    }));
-    return { page: { width: num(v.page?.width), height: num(v.page?.height) }, boxes, more: num(v.more) };
-  } catch {
-    return undefined;
-  }
-}
 
 /** The library that pictures a page in the sandbox (its UMD build, as text): loaded when a picture is first asked for */
 let shotLibrary: Promise<string> | undefined;
-function loadShotLibrary(): Promise<string> {
+export function loadShotLibrary(): Promise<string> {
   shotLibrary ??= import('modern-screenshot/dist/index.js?raw').then((m) => m.default);
   // A failed load is tried again next time
   shotLibrary.catch(() => (shotLibrary = undefined));
@@ -458,24 +412,11 @@ function loadShotLibrary(): Promise<string> {
 }
 
 /** A picture as the sandbox sent it: an ImageBitmap of a sane size only (the page may have sent anything; another is closed) */
-function arrivedShot(raw: unknown): ImageBitmap {
+export function arrivedShot(raw: unknown): ImageBitmap {
   if (!(raw instanceof ImageBitmap)) throw new Error('the sandbox sent no picture');
   if (raw.width && raw.height && raw.width <= SHOT_MAX_ARRIVING && raw.height <= SHOT_MAX_ARRIVING) return raw;
   raw.close();
   throw new Error('the picture has an unexpected size');
-}
-
-/** A tried page's picture as the sandbox sent it, drawn again at most SHOT_SIDE long as WebP (PNG where the browser writes no WebP) */
-async function shotImage(raw: unknown): Promise<Blob> {
-  const shot = arrivedShot(raw);
-  try {
-    const scale = Math.min(1, SHOT_SIDE / Math.max(shot.width, shot.height));
-    const canvas = new OffscreenCanvas(Math.max(1, Math.round(shot.width * scale)), Math.max(1, Math.round(shot.height * scale)));
-    canvas.getContext('2d')!.drawImage(shot, 0, 0, canvas.width, canvas.height);
-    return await canvas.convertToBlob({ type: 'image/webp', quality: 0.8 });
-  } finally {
-    shot.close();
-  }
 }
 
 /** How long a page has run when it is pictured for its file, and how long its picture may take after it is asked for */
@@ -490,7 +431,7 @@ const idle = () => new Promise<void>((resolve) => ('requestIdleCallback' in wind
  * idle, and give the picture to take. Settles when that is done, at most PICTURE_MS after it was asked for; nothing
  * comes of a failure (the page's doing, or a browser that cannot picture it), or of a page going first (stop)
  */
-async function pictureForFile(port: MessagePort, take: (view: ImageBitmap) => void, stop: AbortSignal): Promise<void> {
+export async function pictureForFile(port: MessagePort, take: (view: ImageBitmap) => void, stop: AbortSignal): Promise<void> {
   await sleep(PICTURE_AFTER_MS, stop);
   if (!stop.aborted) await idle();
   const code = stop.aborted ? null : await loadShotLibrary().catch(() => null);
@@ -515,174 +456,8 @@ async function pictureForFile(port: MessagePort, take: (view: ImageBitmap) => vo
   }
 }
 
-/**
- * Show a page in a hidden sandbox frame of the size of `view`, on the sandbox page of `reach` (none by default; its
- * localStorage only in memory, nothing saved; with freshStorage it starts empty instead of with the page's items), wait
- * `waitMs` from its start (the sandbox says when its document is written: its own scripts and files have all of that
- * time), run `script` on it if given (for at most
- * SCRIPT_MS), and read back its log, the text it shows, with layout where its key elements are, and with screenshot a
- * picture of its view. A page that does not answer for STUCK_MS is closed then, whatever it was doing. The frame is
- * removed afterwards (once its picture for its file is taken, when page.picture asks for one)
- */
-export async function inspectPage(
-  html: string,
-  page: SandboxPage | undefined,
-  {
-    waitMs,
-    script,
-    layout,
-    screenshot,
-    view = 'desktop',
-    freshStorage,
-    reach = 'none',
-    signal
-  }: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view?: InspectView; freshStorage?: boolean; reach?: SandboxReach; signal?: AbortSignal }
-): Promise<PageInspection> {
-  const size = INSPECT_VIEWS[view];
-  const library = screenshot ? loadShotLibrary() : undefined;
-  const f = document.createElement('iframe');
-  f.setAttribute('sandbox', SANDBOX_FLAGS);
-  f.setAttribute('aria-hidden', 'true');
-  f.tabIndex = -1;
-  f.inert = true;
-  // Laid out at the view's size and drawn, but unseen and beneath the app: what the page shows depends on its size, and
-  // a frame the browser does not draw (outside the window, visibility:hidden) gets no animation frames, so its
-  // requestAnimationFrame loops would never run
-  f.style.cssText = `position:fixed;left:0;top:0;width:${size.width}px;height:${size.height}px;border:0;opacity:0;pointer-events:none;z-index:-2147483648`;
-  const giveUp = new AbortController();
-  const ports = connect(f, reach, giveUp.signal);
-  f.src = sandboxUrl(reach);
-  document.body.append(f);
-  // Its waits do not count while it waits for a request to be fetched again, which ends with the inspection
-  const clock = holdableClock();
-  const done = new AbortController();
-  const logs: PageLog[] = [];
-  const blocked = new Set<string>();
-  const answers = new Map<string, (d: { result?: unknown; error?: unknown; image?: unknown }) => void>();
-  let watch: ReturnType<typeof setInterval> | undefined;
-  const blockedOf = () => (blocked.size ? { blocked: [...blocked] } : {});
-  const forFile = page?.picture?.();
-  // Its picture for its file, once it started: the frame stays for it after the inspection, unless the page was closed
-  let picturing: Promise<void> | undefined;
-  let read = false;
-  try {
-    // The sandbox has RUN_TIMEOUT_MS to load and to set the page up; the page's own time (waitMs, STUCK_MS) counts from
-    // its start, so a slow device does not take the setup out of it
-    const late = sleep(RUN_TIMEOUT_MS, signal).then(() => null);
-    const notStarted = (): PageInspection => ({ logs, text: '', closed: { notStarted: true }, ...blockedOf() });
-    const port = await Promise.race([ports, late]);
-    if (!port) {
-      giveUp.abort();
-      return notStarted();
-    }
-    // What it was doing when it last answered, and when: a page silent for STUCK_MS since then is stuck
-    type Stage = 'wait' | 'script' | 'reading';
-    let stage: Stage = 'wait';
-    let heard: { stage: Stage; at: number } = { stage, at: Date.now() };
-    let started: (at: number) => void = () => {};
-    const start = new Promise<number>((resolve) => (started = resolve));
-    port.onmessage = (e) => {
-      heard = { stage, at: Date.now() };
-      const d = e.data as { type?: string; id?: string; entries?: unknown; result?: unknown; error?: unknown; image?: unknown; host?: unknown };
-      if (d?.type === 'started') {
-        started(heard.at);
-        if (forFile) picturing = pictureForFile(port, forFile, done.signal);
-      } else if (d?.type === 'blocked') cleanHosts([d.host]).forEach((h) => blocked.add(h));
-      else if (d?.type === 'refetch') void answerRefetch(port, reach, d, done.signal, clock);
-      else if (d?.type === 'log') logs.push(...cleanLogs(d.entries));
-      else if ((d?.type === 'evalResult' || d?.type === 'shotResult') && typeof d.id === 'string') answers.get(d.id)?.(d);
-    };
-    port.postMessage({
-      type: 'render',
-      html,
-      ...(page ? { path: page.path, files: page.files, root: page.root, storage: freshStorage ? undefined : page.storage?.items() } : {}),
-      ...(screenshot || forFile ? { keepDrawings: true } : {}),
-      tried: true
-    });
-    const opened = await Promise.race([start, late]);
-    if (opened === null) return notStarted();
-    heard = { stage, at: opened };
-    const stuck = new Promise<'stuck'>((resolve) => {
-      watch = setInterval(() => {
-        if (Date.now() - heard.at > STUCK_MS) resolve('stuck');
-        else port.postMessage({ type: 'ping', n: 0 });
-      }, 1000);
-    });
-    // A check sent as each stage begins tells whether the page was still answering then
-    const enter = (next: Stage) => {
-      stage = next;
-      port.postMessage({ type: 'ping', n: 0 });
-    };
-    const closed = (): PageInspection => ({ logs, text: '', closed: { stuck: heard.stage, at: heard.at - opened }, ...blockedOf() });
-    /** Send the page a job and wait for its answer: null when there is none within `ms`, 'stuck' when the page stops answering first */
-    const ask = (job: { type: string; code: string }, ms: number) =>
-      Promise.race([
-        new Promise<{ result?: unknown; error?: unknown; image?: unknown }>((resolve) => {
-          const id = crypto.randomUUID();
-          answers.set(id, resolve);
-          port.postMessage({ ...job, id });
-        }),
-        sleepOn(clock, ms).then(() => null),
-        stuck
-      ]);
-    /** Run code on the page: what it returned or threw, as text */
-    const evalIn = (code: string, ms: number) =>
-      ask({ type: 'eval', code }, ms).then((d) => (d && d !== 'stuck' ? { result: typeof d.result === 'string' ? d.result : undefined, error: typeof d.error === 'string' ? d.error : undefined } : d));
-    if ((await Promise.race([sleepOn(clock, waitMs, signal), stuck])) === 'stuck') return closed();
-    enter('script');
-    const ran = script ? await evalIn(script, SCRIPT_MS) : undefined;
-    if (ran === 'stuck') return closed();
-    enter('reading');
-    // Changes the script made, and logs it caused, have a moment to show
-    if (script) await sleep(300);
-    // Reading answers at once on a page that is not busy: one that does not answer is stuck
-    const shown = await evalIn('return document.body ? document.body.innerText : ""', STUCK_MS);
-    if (!shown || shown === 'stuck') return { ...closed(), scriptResult: ran?.result, scriptError: ran?.error };
-    const boxes = layout ? await evalIn(LAYOUT_CODE, 2000) : undefined;
-    const picture = library ? await takeShot(library, ask) : undefined;
-    // The last logs go out at most 0.2 s after they happen
-    await sleep(250);
-    read = true;
-    return {
-      logs,
-      text: shown.result ?? '',
-      scriptResult: ran?.result,
-      scriptError: ran?.error,
-      ...(ran === null ? { scriptTimedOut: true } : {}),
-      ...(boxes && boxes !== 'stuck' ? { layout: cleanLayout(boxes.result) } : {}),
-      ...(picture ? { screenshot: picture } : {}),
-      ...blockedOf()
-    };
-  } finally {
-    clearInterval(watch);
-    const end = () => (done.abort(), f.remove());
-    if (read && picturing) void picturing.then(end);
-    else end();
-  }
-}
-
-/**
- * Picture a tried page with the library (its source on the way): the picture, or why there is none, as one clause the
- * tool's sentence ends with (an error's text, from the sandbox or the browser, on one line and without its final period)
- */
-async function takeShot(
-  library: Promise<string>,
-  ask: (job: { type: string; code: string }, ms: number) => Promise<{ error?: unknown; image?: unknown } | null | 'stuck'>
-): Promise<{ image: Blob } | { error: string }> {
-  const why = (text: string) => ({ error: text.replace(/\s+/g, ' ').trim().slice(0, 300).replace(/[\s.]+$/, '') || 'no reason was given' });
-  try {
-    const d = await ask({ type: 'shot', code: await library }, 10_000);
-    if (d === 'stuck') return why(`the page stopped answering for ${STUCK_MS / 1000} s while it was pictured`);
-    if (!d) return why('the page did not finish its picture within 10 s');
-    if (typeof d.error === 'string') return why(d.error);
-    return { image: await shotImage(d.image) };
-  } catch (e) {
-    return why((e as Error)?.message || String(e));
-  }
-}
-
 /** Wait ms (a stop given ends the wait at once) */
-const sleep = (ms: number, signal?: AbortSignal) =>
+export const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((r) => {
     const timer = setTimeout(r, ms);
     signal?.addEventListener('abort', () => (clearTimeout(timer), r()), { once: true });
@@ -867,10 +642,6 @@ interface ScriptRun {
   files: Record<string, string | Uint8Array>;
   /** Directories nothing may be written in */
   readOnly: string[];
-  /** Libraries require() and import give by name: the source of a CommonJS module each (libraries.ts) */
-  libraries: Record<string, string>;
-  /** Every library the app has, loaded or not (to say why one is missing) */
-  libraryNames: string[];
 }
 
 export interface ScriptResult {

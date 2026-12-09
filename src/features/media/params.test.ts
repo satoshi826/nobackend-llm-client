@@ -3,6 +3,7 @@
 // or sets is carried by some request. The requests are made through the providers themselves, with every option set
 import { describe, expect, it } from 'vitest';
 import type { Transport } from '../../lib/providers/types';
+import { PRESETS } from '../../lib/providers/registry';
 import { checkParams } from '../../lib/providers/param-check';
 import type { ImageParams, VideoParams } from './records';
 import type { ImageModelInfo } from './image/providers/common';
@@ -43,7 +44,7 @@ function recorder(): { transport: Transport; bodies: unknown[] } {
 }
 
 /** Every connection setting on */
-const SETTINGS = { noLowBits: true, cheapest: true, flex: true, includeSystemPrompt: true };
+const SETTINGS = Object.fromEntries(Object.values(PRESETS).flatMap((p) => (p.settings ?? []).map((x) => [x.key, true])));
 const png = () => new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' });
 
 /** A model that takes everything an image model can */
@@ -111,8 +112,22 @@ describe("each image provider's parameter list", () => {
   }
 });
 
-const videoModel = (providerId: string, id: string): VideoModelInfo => ({ providerId, id, name: id, privacy: 'unknown', input: 'either', durations: [5], resolutions: ['720p'], aspects: ['16:9'], audio: 'optional' });
-const VIDEO: VideoParams = { providerId: 'p', model: 'm', prompt: 'a cat', duration: 5, resolution: '720p', aspectRatio: '16:9', audio: true };
+/** A model that takes everything a video model can */
+const videoModel = (providerId: string, id: string): VideoModelInfo => ({
+  providerId,
+  id,
+  name: id,
+  privacy: 'unknown',
+  input: 'either',
+  durations: [5],
+  resolutions: ['720p'],
+  aspects: ['16:9'],
+  audio: 'optional',
+  lastFrame: true,
+  seed: true,
+  negativePrompt: true
+});
+const VIDEO: VideoParams = { providerId: 'p', model: 'm', prompt: 'a cat', duration: 5, resolution: '720p', aspectRatio: '16:9', audio: true, seed: 3, negativePrompt: 'blur' };
 
 const VIDEO_PROVIDERS: VideoProvider[] = [veniceVideoProvider, openrouterVideoProvider, geminiVideoProvider];
 
@@ -124,8 +139,8 @@ describe("each video provider's parameter list", () => {
       const m = videoModel(provider.id, 'v');
       const p = { ...VIDEO, providerId: provider.id, model: m.id };
       await provider.quote(p, m, c);
-      for (const frame of [null, png()]) {
-        const job = await provider.start(p, m, frame, c);
+      for (const frames of [{ first: null }, { first: png(), last: png() }]) {
+        const job = await provider.start(p, m, frames, c);
         if ('id' in job && provider.check) await provider.check(job, c);
       }
       const { unlisted, unsent } = checkParams(provider.params, bodies);

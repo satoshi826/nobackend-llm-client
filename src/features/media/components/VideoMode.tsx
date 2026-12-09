@@ -1,7 +1,7 @@
 // Video mode's parts of the input box: its options, its model, and the first frame (where attaching is in a chat)
 import { useEffect, useRef } from 'preact/hooks';
 import { MediaThumb } from '../../../components/media/Thumb';
-import { Icon, IconButton, Segmented, Select } from '../../../components/ui';
+import { Button, Icon, IconButton, Segmented, Select, TextArea, TextField } from '../../../components/ui';
 import { formatNumber, formatUsd } from '../../../lib/i18n';
 import { videoProviderOf } from '../video/providers/types';
 import {
@@ -9,14 +9,17 @@ import {
   chooseVideoModel,
   currentVideoModel,
   firstFrame,
+  lastFrame,
   loadVideoModels,
   modelRef,
   offeredModels,
   modeParams,
   pickFirstFrame,
+  pickLastFrame,
   privacyLabelOf,
   readyVideoProviders,
   setVideoDefaults,
+  videoExtras,
   videoModels,
   videoModelsError,
   videoReady
@@ -68,10 +71,71 @@ export function VideoOptions() {
         </OptionRow>
       )}
       {m.audio === 'optional' && <SwitchRow label={tv('bar.audio')} checked={!!p.audio} onChange={(v) => void setVideoDefaults({ audio: v })} />}
-      {m.durations.length <= 1 && m.resolutions.length <= 1 && (firstFrame.value || m.aspects.length <= 1) && m.audio !== 'optional' && (
+      {/* A last frame follows a first one */}
+      {m.lastFrame && firstFrame.value && (
+        <OptionRow label={tv('bar.lastFrame')} hint={tv('bar.lastFrameHint')}>
+          <LastFrame />
+        </OptionRow>
+      )}
+      {m.negativePrompt && (
+        <OptionRow label={tv('bar.negative')} wide>
+          <TextArea
+            compact
+            rows={2}
+            class="block w-full resize-none"
+            placeholder={tv('bar.negativePlaceholder')}
+            value={videoExtras.value.negativePrompt}
+            aria-label={tv('bar.negative')}
+            onInput={(e) => (videoExtras.value = { ...videoExtras.value, negativePrompt: (e.target as HTMLTextAreaElement).value })}
+          />
+        </OptionRow>
+      )}
+      {m.seed && (
+        <OptionRow label={tv('bar.seed')}>
+          <TextField
+            compact
+            class="w-36 tabular-nums"
+            inputMode="numeric"
+            placeholder={tv('bar.seedPlaceholder')}
+            value={videoExtras.value.seed}
+            aria-label={tv('bar.seed')}
+            onInput={(e) => (videoExtras.value = { ...videoExtras.value, seed: (e.target as HTMLInputElement).value.replace(/[^\d-]/g, '') })}
+          />
+        </OptionRow>
+      )}
+      {m.durations.length <= 1 && m.resolutions.length <= 1 && (firstFrame.value || m.aspects.length <= 1) && m.audio !== 'optional' && !(m.lastFrame && firstFrame.value) && !m.negativePrompt && !m.seed && (
         <p class="py-2.5 text-xs text-muted">{tv('bar.noOptions', { model: m.name })}</p>
       )}
     </OptionsButton>
+  );
+}
+
+/** The last frame: choose an image, or the one chosen (and a way to take it off) */
+function LastFrame() {
+  const input = useRef<HTMLInputElement>(null);
+  const frame = lastFrame.value;
+  const pick = async (file: File | undefined) => {
+    if (file?.type.startsWith('image/')) await pickLastFrame(file);
+  };
+  return (
+    <span class="flex shrink-0 items-center gap-1">
+      {frame ? (
+        <>
+          <span data-tip={tv('bar.lastFrameName', { name: frame.name ?? tv('bar.frameImage') })}>
+            <MediaThumb fileId={frame.fileId} alt={tv('bar.lastFrame')} class="block size-8 rounded-md!" onOpen={() => input.current?.click()} />
+          </span>
+          <IconButton class="p-1.5! text-muted hover:text-ink" label={tv('bar.lastFrameClear')} onClick={() => (lastFrame.value = null)}>
+            <Icon name="x" class="size-3.5" />
+          </IconButton>
+        </>
+      ) : (
+        <Button variant="outline" class="text-xs" onClick={() => input.current?.click()}>
+          <Icon name="image" class="size-3.5" />
+          {tv('bar.lastFramePick')}
+        </Button>
+      )}
+      <input ref={input} type="file" accept="image/*" class="hidden" onChange={(e) => void pick((e.target as HTMLInputElement).files?.[0]).then(() => ((e.target as HTMLInputElement).value = ''))} />
+    </span>
   );
 }
 

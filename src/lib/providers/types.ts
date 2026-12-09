@@ -11,7 +11,13 @@ export interface ModelCapabilities {
   vision?: boolean;
   tools?: boolean;
   reasoning?: boolean;
+  /**
+   * How much the model can be asked to think, in the provider's words ('low', 'high'...): ChatParams.reasoningEffort.
+   * 'none' is thinking turned off, listed where the model can be told not to think
+   */
   reasoningEffort?: string[];
+  /** The level of reasoningEffort the model takes when a request names none ('none': it thinks only when asked) */
+  defaultEffort?: string;
   webSearch?: boolean;
   jsonSchema?: boolean;
   /** Replies can contain generated images (native image output) */
@@ -166,6 +172,7 @@ export type ResponseFormat = { type: 'json' } | { type: 'json-schema'; name: str
 export interface ChatParams {
   temperature?: number;
   maxTokens?: number;
+  /** One of the model's reasoningEffort levels ('none': do not think); none sent: the model's default */
   reasoningEffort?: string;
 }
 

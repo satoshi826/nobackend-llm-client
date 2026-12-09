@@ -3,6 +3,7 @@
 // A tool left out costs no tokens: neither it nor the notes that go with it are sent. Saved with the chat (and its
 // backups); a new chat starts from the defaults.
 import type { Conversation, SavedChatOptions } from '../lib/db/schema';
+import type { ModelCapabilities } from '../lib/providers/types';
 import { getPreset } from '../lib/providers/registry';
 import { settings } from './settings';
 import { currentConv, updateConversation } from './conversations';
@@ -12,7 +13,7 @@ export interface ChatOptions {
   off: ReadonlySet<string>;
   /** The most an answer may be, in tokens (null: the model's own limit) */
   maxTokens: number | null;
-  /** How much the model thinks, from its own list (null: its default) */
+  /** How much the model thinks, one of its levels ('none': not at all; null: its default) */
   reasoningEffort: string | null;
   /** Send the model's earlier reasoning back with the history (null: as the model needs, with Settings → チャット on) */
   resendReasoning: boolean | null;
@@ -56,6 +57,22 @@ export function sendsReasoningBack(conv: Pick<Conversation, 'options'>, provider
   const need = earlierReasoningOf(providerId, modelId);
   if (need === 'never' || need === 'required') return need === 'required';
   return chatOptionsOf(conv).resendReasoning ?? (settings.value.resendReasoning && need === 'helps');
+}
+
+/** Levels from least to most, thinking turned off first: providers list theirs in any order */
+export const EFFORT_NAMES = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+const effortRank = (e: string) => {
+  const i = (EFFORT_NAMES as readonly string[]).indexOf(e);
+  return i < 0 ? EFFORT_NAMES.length : i;
+};
+
+/**
+ * The steps of a model's thinking control: its levels from least to most (off first, where it can be turned off), and
+ * the one it takes when none is chosen, when its provider says (left undefined when that is not one of the levels)
+ */
+export function thinkingSteps(c: ModelCapabilities | undefined): { levels: string[]; default?: string } {
+  const levels = [...new Set(c?.reasoningEffort ?? [])].sort((a, b) => effortRank(a) - effortRank(b));
+  return { levels, ...(c?.defaultEffort && levels.includes(c.defaultEffort) ? { default: c.defaultEffort } : {}) };
 }
 
 /** Whether a tool is offered in this chat (neither it nor its group is turned off) */

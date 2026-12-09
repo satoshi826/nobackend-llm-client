@@ -1,8 +1,9 @@
 // Adapter for the Anthropic Messages API (not OpenAI-compatible, so a separate implementation).
 // - the vault attaches the key in the x-api-key header (preset.keyHeader)
 // - calling directly from the browser needs the anthropic-dangerous-direct-browser-access header (the connection's headers)
-// - thinking is never turned on (the chat's effort, output_config.effort, works with or without it). Models that
-//   think unless told otherwise (Claude 5 and later) are asked for it as a readable summary (display "summarized"): their default, "omitted", streams thinking blocks with no text.
+// - thinking follows the chat's level (claudeThinking): left to the model when none is chosen, turned off with
+//   'none', and adaptive with output_config.effort at a level, as a readable summary (display "summarized": the
+//   default of Claude 4.7 and later, "omitted", streams thinking blocks with no text).
 //   Each thinking block that arrived whole is kept with its signature (a reasoning part) and sent back unchanged, in
 //   its place in its step, on every later request: within the turn, in later turns (unless the user turned resending
 //   reasoning off) and after a switch to another model, whose API drops the blocks it cannot read. Blocks whose
@@ -34,10 +35,13 @@ export const ANTHROPIC_PARAMS: ParamList = {
   temperature: { offered: 'Settings → Chat, at most 1' },
   'output_config.effort': { offered: 'the levels the model list gives (capabilities.effort)' },
   'output_config.format': { auto: 'a JSON Schema a side job or a page asks for' },
-  'thinking.type': { auto: 'adaptive on Claude 5 and later, which think unless told otherwise' },
-  'thinking.display': { auto: 'summarized: their default, omitted, shows no text' },
-  'thinking.block_binding': { auto: 'drop_block: a thinking block sent back after what came before it changed is dropped, not refused' },
-  'thinking.budget_tokens': { out: 'not yet offered: thinking on for Claude 4, and off (disabled, between_tools) for Claude 5, which the model list says each model takes' },
+  'thinking.type': {
+    offered:
+      "the chat's level: off (disabled, or between_tools where only that is taken) where the model list says the model takes it and adaptive thinking; adaptive at a level, and on Claude 5 and later, which think unless told otherwise"
+  },
+  'thinking.display': { auto: 'summarized: the default of Claude 4.7 and later, omitted, shows no text' },
+  'thinking.block_binding': { auto: 'Claude 5 and later: a thinking block sent back after what came before it changed is dropped, not refused' },
+  'thinking.budget_tokens': { out: 'extended thinking (enabled) is taken only by models with no adaptive thinking (Claude 4.5), deprecated on 4.6 and refused from 4.7' },
   tools: { auto: "the app's tools the chat has on, and web search (web_search_20250305, which every model takes) when it is on" },
   web_search_20260209: { out: 'dynamic filtering (20260209, 20260318) runs search inside code execution, whose blocks the adapter does not read; and it is not ZDR-eligible by default' },
   tool_choice: { auto: 'what a side job or a page asks for' },
@@ -126,13 +130,24 @@ export function toAnthropic(messages: ChatMessage[]): { system: string; messages
   return { system: system.join('\n\n'), messages: out };
 }
 
+/** Claude models whose thinking is turned off only before their first tool call (between_tools), not altogether */
+const OFF_BETWEEN_TOOLS = /^claude-sonnet-5-5(\b|-)/;
+
 /**
- * Whether the model thinks when the request says nothing about thinking: Claude 5 and later (claude-<family>-<major>…).
- * They reject thinking turned off or given a budget, and take adaptive thinking; older models do not think unless asked
+ * How a model thinks, by its name (claude-<line>-<major>[-<minor>]): a request carries no model list, so the adapter
+ * goes by the name, and the preset's mapping, which reads the list, is checked against it for the default models.
+ * byDefault: it thinks when the request says nothing (Claude 5 and later); adaptive: it takes adaptive thinking
+ * (Claude 4.6 and later); off: the type that turns it off; defaultEffort: the level it takes when none is named
+ * (docs: effort, "Default effort"), 'none' for a model that thinks only when asked
  */
-function thinksByDefault(model: string): boolean {
-  const major = /^claude-[a-z]+-(\d+)/.exec(model)?.[1];
-  return !!major && Number(major) >= 5;
+export function claudeThinking(model: string): { byDefault: boolean; adaptive: boolean; off: 'disabled' | 'between_tools'; defaultEffort: string } {
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2})(?!\d))?/.exec(model);
+  const major = Number(m?.[2] ?? 0);
+  const minor = Number(m?.[3] ?? 0);
+  const byDefault = major >= 5;
+  const adaptive = byDefault || (major === 4 && minor >= 6);
+  const defaultEffort = byDefault ? (/^claude-(opus|haiku)-5-5(\b|-)/.test(model) ? 'medium' : 'high') : adaptive ? 'none' : 'high';
+  return { byDefault, adaptive, off: OFF_BETWEEN_TOOLS.test(model) ? 'between_tools' : 'disabled', defaultEffort };
 }
 
 /** Block types a cache breakpoint may be put on */
@@ -156,14 +171,20 @@ export function buildAnthropicBody(req: ChatRequest): Record<string, any> {
   const format = req.responseFormat;
   const output: Record<string, unknown> = {};
   if (format?.type === 'json-schema') output.format = { type: 'json_schema', schema: format.schema };
-  if (p.reasoningEffort) output.effort = p.reasoningEffort;
+  const how = claudeThinking(req.model);
+  const off = p.reasoningEffort === 'none';
+  if (p.reasoningEffort && !off) output.effort = p.reasoningEffort;
   if (Object.keys(output).length) body.output_config = output;
   const instructions = format?.type === 'json' ? [system, JSON_ONLY].filter(Boolean).join('\n\n') : system;
   if (instructions) body.system = [{ type: 'text', text: instructions, cache_control: { type: 'ephemeral' } }];
-  // The same thinking, billed the same, with its summary shown instead of an empty block. A thinking block sent back
-  // after what came before it changed is dropped, not refused (accounts made since 2026-08-31 are refused by default):
-  // a turn's tools change when it loads some, and older answers are sent in a shape of their own
-  if (thinksByDefault(req.model)) body.thinking = { type: 'adaptive', display: 'summarized', block_binding: { prefix_mismatch_behavior: 'drop_block' } };
+  // Turned off (with nothing else: display and block_binding are refused with it); else adaptive where the model
+  // thinks by default or a level was chosen (a model with no adaptive thinking takes the level as its effort alone),
+  // with its summary shown instead of an empty block. On Claude 5, a thinking block sent back after what came before
+  // it changed is dropped, not refused (accounts made since 2026-08-31 are refused by default): a turn's tools change
+  // when it loads some, and older answers are sent in a shape of their own
+  if (off) body.thinking = { type: how.off };
+  else if (how.byDefault || (p.reasoningEffort && how.adaptive))
+    body.thinking = { type: 'adaptive', display: 'summarized', ...(how.byDefault ? { block_binding: { prefix_mismatch_behavior: 'drop_block' } } : {}) };
   if (p.temperature !== undefined) body.temperature = Math.min(1, p.temperature);
   const tools: any[] = (req.tools ?? []).map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
   if (req.webSearch) tools.push(WEB_SEARCH_TOOL);
@@ -222,7 +243,7 @@ export const anthropicAdapter: ProviderAdapter = {
       res = await send(cfg, preset, transport, auth, 'messages', {
         method: 'POST',
         // block_binding is taken only with its beta
-        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...(body.thinking ? { 'anthropic-beta': THINKING_BINDING_BETA } : {}) },
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...(body.thinking?.block_binding ? { 'anthropic-beta': THINKING_BINDING_BETA } : {}) },
         body: JSON.stringify(body),
         signal: req.signal
       });

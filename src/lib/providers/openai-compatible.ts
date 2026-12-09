@@ -142,7 +142,7 @@ export const CHAT_COMPLETIONS_PARAMS: ParamList = {
   stream_options: { auto: 'include_usage: the tokens of each answer' },
   temperature: { offered: 'Settings → Chat; the model list does not say which models take it' },
   max_completion_tokens: { offered: "the chat's answer length, up to the model list's longest" },
-  reasoning_effort: { out: 'not yet offered: the model list gives no levels' },
+  reasoning_effort: { out: "an OpenAI-style model list gives no levels; each preset that knows them (from its list or its docs) offers it" },
   tools: { auto: "the app's tools the chat has on" },
   tool_choice: { auto: 'what a side job or a page asks for' },
   response_format: { auto: 'JSON a side job or a page asks for' },

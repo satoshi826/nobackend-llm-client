@@ -21,12 +21,22 @@ export interface VideoModelInfo {
   aspects: string[];
   /** Sound: always made, made on request, or never */
   audio: 'always' | 'optional' | 'none';
+  /** It takes a last frame after the first, a seed, a negative prompt */
+  lastFrame?: boolean;
+  seed?: boolean;
+  negativePrompt?: boolean;
   /**
    * USD per second of video when the list says: keyed `resolution|audio`, `resolution|silent` or `resolution|`
    * (resolution in lower case, '' for any)
    */
   perSecond?: Record<string, number>;
   offline?: boolean;
+}
+
+/** The images a video starts and ends at */
+export interface VideoFrames {
+  first: Blob | null;
+  last?: Blob | null;
 }
 
 export interface VideoCallContext {
@@ -63,8 +73,8 @@ export interface VideoProvider {
   quote(p: VideoParams, m: VideoModelInfo | undefined, ctx: VideoCallContext): Promise<number | undefined>;
   /** The quote is the provider's own price for the request (recorded as spend), not an estimate */
   quoteIsPrice?: boolean;
-  /** Start a job; a provider that answers in one request returns the video itself */
-  start(p: VideoParams, m: VideoModelInfo | undefined, firstFrame: Blob | null, ctx: VideoCallContext): Promise<VideoJob | VideoDone>;
+  /** Start a job from the request's frames (its first, and its last where the model takes one); a provider that answers in one request returns the video itself */
+  start(p: VideoParams, m: VideoModelInfo | undefined, frames: VideoFrames, ctx: VideoCallContext): Promise<VideoJob | VideoDone>;
   /** Ask about a job (providers with jobs) */
   check?(job: VideoJob, ctx: VideoCallContext): Promise<VideoWaiting | VideoDone>;
   /** Seconds between asks */

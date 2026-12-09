@@ -132,7 +132,10 @@ export function ImageOptions() {
   const aspects = [...new Set(sizes.flatMap((s) => (s.aspect ? [s.aspect] : [])))];
   const tiers = sizes.filter((s) => s.aspect && s.aspect === size?.aspect);
   const named = sizes.filter((s) => !s.aspect);
-  const tierLabel = m.constraints.tierLabel === 'quality' ? ti('bar.quality') : ti('bar.resolution');
+  const quality = m.constraints.tierLabel === 'quality';
+  const tierLabel = quality ? ti('bar.quality') : ti('bar.resolution');
+  // Quality levels in words (Low, Extra high), resolutions as the provider names them (1K, 2K)
+  const tierText = (tier: string | undefined) => (quality && tier ? extraValueText(tier) : tier);
   const counts = [1, 2, 3, 4].slice(0, m.maxImages ?? 4);
   const variants = Math.min(d.variants, counts.length);
   const styles = hasOption(m, 'styles') ? imageStyles.value : [];
@@ -144,7 +147,7 @@ export function ImageOptions() {
   const enhance = !!d.enhancePrompt && hasOption(m, 'enhance');
   const unpriced = referencesUnpriced(p, m);
   const more = cost !== undefined && (enhance || unpriced);
-  const summary = [size?.aspect ?? size?.id, tiers.length > 1 && size?.tier, variants > 1 && imageCount(variants), styles.length > 0 && d.style, refs > 0 && ti('bar.refs', { n: formatNumber(refs) })]
+  const summary = [size?.aspect ?? size?.id, tiers.length > 1 && tierText(size?.tier), variants > 1 && imageCount(variants), styles.length > 0 && d.style, refs > 0 && ti('bar.refs', { n: formatNumber(refs) })]
     .filter(Boolean)
     .join(' · ');
   return (
@@ -166,7 +169,7 @@ export function ImageOptions() {
       )}
       {tiers.length > 1 && (
         <OptionRow label={tierLabel}>
-          <Choose label={tierLabel} value={size?.id ?? ''} items={tiers.map((s) => ({ id: s.id, label: s.tier ?? s.id }))} onChange={(id) => void setImageDefaults({ size: id })} />
+          <Choose label={tierLabel} value={size?.id ?? ''} items={tiers.map((s) => ({ id: s.id, label: tierText(s.tier) ?? s.id }))} onChange={(id) => void setImageDefaults({ size: id })} />
         </OptionRow>
       )}
       {named.length > 1 && (

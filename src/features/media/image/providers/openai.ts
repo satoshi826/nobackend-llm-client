@@ -9,7 +9,14 @@ import type { ImageProvider } from './types';
 import { ImageApiError, aspectAndTier, fetchModelList, jsonPost, sendImageRequest, sizeGrid, type ExtraParam, type ImageModelInfo } from './common';
 import { t } from '../messages';
 
-const SIZES: Record<string, string> = { '1:1': '1024x1024', '3:2': '1536x1024', '2:3': '1024x1536' };
+/**
+ * The size of each aspect ratio: the three standard ones, and custom sizes (every current model takes them: sides in
+ * multiples of 16, from 655,360 to 8,294,400 pixels) of about the same area for the others
+ */
+const SIZES: Record<string, string> = { '1:1': '1024x1024', '3:2': '1536x1024', '2:3': '1024x1536', '4:3': '1280x960', '3:4': '960x1280', '16:9': '1536x864', '9:16': '864x1536' };
+/** The quality levels a model takes: GPT Image 2.5 and 2.6 add xhigh and max (the image generation guide, read 2026-12-09) */
+const qualitiesOf = (id: string) => (/^gpt-image-2(-\d{4}-\d{2}-\d{2})?$/.test(id) ? ['low', 'medium', 'high'] : ['low', 'medium', 'high', 'xhigh', 'max']);
+const STANDARD = new Set(['1:1', '3:2', '2:3']);
 /**
  * USD per image by quality, for square / non-square sizes, from the per-image table of
  * https://developers.openai.com/api/docs/guides/image-generation (read 2026-12-09); a dated snapshot takes its
@@ -43,8 +50,8 @@ export function mapOpenAIImageModel(raw: any, providerId = 'openai'): ImageModel
     traits: [],
     promptStyle: 'natural',
     constraints: {
-      // Square and other sizes cost differently, per quality
-      sizes: sizeGrid(Object.keys(SIZES), ['low', 'medium', 'high'], (aspect, quality) => (row ? (SIZES[aspect] === '1024x1024' ? row.square : row.wide)[quality!] : undefined)),
+      // Square and other sizes cost differently, per quality; the table prices only the three standard sizes
+      sizes: sizeGrid(Object.keys(SIZES), qualitiesOf(id), (aspect, quality) => (row && STANDARD.has(aspect) ? (SIZES[aspect] === '1024x1024' ? row.square : row.wide)[quality!] : undefined)),
       defaultSize: '1:1 medium',
       tierLabel: 'quality'
     },
@@ -86,15 +93,15 @@ export const openaiImageProvider: ImageProvider = {
     model: { auto: 'the chosen model' },
     prompt: { auto: 'the prompt' },
     n: { offered: 'the number of images, up to 4' },
-    size: { offered: 'by aspect ratio: 1024x1024, 1536x1024, 1024x1536; other sizes are not yet offered' },
-    quality: { offered: 'low, medium, high; xhigh and max (GPT Image 2.5 and later) are not yet offered' },
+    size: { offered: 'by aspect ratio: the three standard sizes, and custom sizes of about one megapixel for 4:3, 3:4, 16:9, 9:16; larger ones (up to 3840x2160) are not yet offered' },
+    quality: { offered: 'low, medium, high, and xhigh and max on GPT Image 2.5 and 2.6 (by name: the model list gives none)' },
     output_format: { offered: 'the format chosen' },
     background: { offered: 'opaque or transparent, but on gpt-image-2, which draws no transparent one' },
     output_compression: { offered: 'for JPEG and WebP' },
     moderation: { offered: 'auto or low' },
     images: { offered: 'reference images (images/edits), up to 16' },
     input_fidelity: { out: 'gpt-image-2 does not take it, and the models that did are retired' },
-    complexity: { out: 'not yet offered' },
+    complexity: { out: 'not yet offered: how much GPT Image 2.6 plans an image (high when left out)' },
     stream: { out: 'not used: the whole image is awaited' }
   },
   keyedList: true,

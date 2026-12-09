@@ -470,8 +470,8 @@ export const branches: Flow = {
 export const thinking: Flow = {
   name: 'thinking',
   label:
-    'an Anthropic model that thinks by default is asked for a summary of its thinking: the answer shows it with its length and opens to its text → thinking that comes back with no text shows that the model thought, with no count and nothing to open → its thinking goes back unchanged with every later request: before the tool call it led to, in later turns, and to another model',
-  async run({ page, url, a11y }) {
+    'an Anthropic model that thinks by default is asked for a summary of its thinking: the answer shows it with its length and opens to its text → thinking that comes back with no text shows that the model thought, with no count and nothing to open → its thinking goes back unchanged with every later request: before the tool call it led to, in later turns, and to another model → one menu sets how much a model thinks: Off first, the model\'s default marked; Off on a model that thinks by default sends thinking turned off, a level on one that thinks only when asked turns it on',
+  async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addFirstProvider(page, /^Anthropic/, 'mock-ant');
     await pickModel(page, 'Claude Mock 5');
@@ -498,10 +498,40 @@ export const thinking: Flow = {
     await settled(page);
     // Another model gets them too (its API drops what it cannot read): the four of the three answers
     await modelButton(page).click();
-    await page.getByRole('dialog', { name: 'Choose a model' }).getByRole('button', { name: /^Claude Mock(?! 5)/ }).click();
+    await page.getByRole('dialog', { name: 'Choose a model' }).getByRole('button', { name: /^Claude Mock(?! \d)/ }).click();
     await page.getByRole('button', { name: /^Choose a model: Claude Mock$/ }).waitFor();
     await send(page, '別のモデルで');
     await reply('別のモデルで').filter({ hasText: '送り返された思考: 4' }).waitFor();
+    await settled(page);
+    // A model with no levels has no menu
+    const options = page.getByRole('button', { name: 'Tools & output' });
+    const effort = page.getByRole('dialog', { name: 'Tools and output for this chat' }).getByRole('combobox', { name: 'Reasoning effort' });
+    await options.click();
+    if (await effort.count()) throw new Error('A model that cannot be told how much to think has the menu');
+    await page.keyboard.press('Escape');
+    // The menu, as the model list gives the levels: Off first, the default marked; Off sends thinking turned off
+    const levels = () => effort.locator('option').allTextContents();
+    await pickModel(page, 'Claude Mock 5');
+    await options.click();
+    const five = await levels();
+    if (five.join() !== 'Off,Low,Medium,High (default),Extra high,Max') throw new Error(`Claude Mock 5's levels: ${five.join()}`);
+    await effort.selectOption({ label: 'Off' });
+    await shot('thinking off and levels', { phone: true });
+    await a11y('the thinking menu');
+    await page.keyboard.press('Escape');
+    await send(page, 'オフで答えて');
+    await reply('オフで答えて').filter({ hasText: 'thinking: disabled / effort: -' }).waitFor();
+    await settled(page);
+    if (await reply('オフで答えて').getByText(/^Reasoning/).count()) throw new Error('An answer with thinking turned off shows thinking');
+    // A model that thinks only when asked: Off is its default; a level turns adaptive thinking on
+    await pickModel(page, 'Claude Mock 4.6');
+    await options.click();
+    const four = await levels();
+    if (four.join() !== 'Off (default),Low,Medium,High,Max') throw new Error(`Claude Mock 4.6's levels: ${four.join()}`);
+    await effort.selectOption({ label: 'High' });
+    await page.keyboard.press('Escape');
+    await send(page, '高で答えて');
+    await reply('高で答えて').filter({ hasText: 'thinking: adaptive / effort: high' }).waitFor();
     await settled(page);
   }
 };

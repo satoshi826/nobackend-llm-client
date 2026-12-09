@@ -13,6 +13,8 @@ import { jsonPost, policyError, seconds, sendVideoRequest, VideoApiError, type V
 import { t } from '../messages';
 
 const INPUT: Record<string, VideoModelInfo['input']> = { 'text-to-video': 'text', 'image-to-video': 'image' };
+/** Models that make the way from a first frame to a last one (the list has no field for it; their names and descriptions say so) */
+const TO_LAST_FRAME = /first-last-frame|transition/;
 
 export function mapVeniceVideoModel(raw: any, providerId = 'venice'): VideoModelInfo | null {
   const spec = raw?.model_spec ?? {};
@@ -30,7 +32,8 @@ export function mapVeniceVideoModel(raw: any, providerId = 'venice'): VideoModel
     resolutions: list(c.resolutions),
     aspects: list(c.aspect_ratios),
     audio: c.audio ? (c.audio_configurable ? 'optional' : 'always') : 'none',
-    offline: !!spec.offline
+    offline: !!spec.offline,
+    ...(input === 'image' && TO_LAST_FRAME.test(String(raw.id)) ? { lastFrame: true } : {})
   };
 }
 
@@ -61,8 +64,8 @@ export const veniceVideoProvider: VideoProvider = {
     audio: { offered: 'sound, on the models the list says make it on request' },
     image_url: { offered: 'a first frame, for the image-to-video models' },
     queue_id: { auto: 'the job asked about' },
-    end_image_url: { out: 'not yet offered: a last frame' },
-    negative_prompt: { out: 'not yet offered' },
+    end_image_url: { offered: 'a last frame, on the models whose names say they make the way to one (first-last-frame, transition): the list has no field for it' },
+    negative_prompt: { out: 'neither the docs nor the model list say which models take it, and its changelog says it was disabled' },
     image_strength: { out: 'not yet offered' },
     reference_image_urls: { out: 'not yet offered' }
   },
@@ -77,8 +80,13 @@ export const veniceVideoProvider: VideoProvider = {
     const q = (await res.json())?.quote;
     return typeof q === 'number' ? q : undefined;
   },
-  async start(p, m, firstFrame, c) {
-    const body = { ...veniceVideoBody(p, m), prompt: p.prompt, ...(firstFrame ? { image_url: await blobToDataUrl(firstFrame) } : {}) };
+  async start(p, m, frames, c) {
+    const body = {
+      ...veniceVideoBody(p, m),
+      prompt: p.prompt,
+      ...(frames.first ? { image_url: await blobToDataUrl(frames.first) } : {}),
+      ...(frames.first && frames.last && m?.lastFrame ? { end_image_url: await blobToDataUrl(frames.last) } : {})
+    };
     const res = await sendVideoRequest(c.transport, joinUrl(c.config.baseUrl, 'video/queue'), jsonPost(body, c.signal), c.auth, rejected);
     const data = await res.json();
     if (typeof data?.queue_id !== 'string') throw new VideoApiError({ kind: 'server', message: t('err.noJob') });

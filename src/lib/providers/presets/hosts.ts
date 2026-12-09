@@ -25,10 +25,16 @@ function pricing(input: number | undefined, output: number | undefined, cached?:
   return { inputPerMTok: input, outputPerMTok: output, ...(cached !== undefined ? { cachedInputPerMTok: cached } : {}), currency: 'USD' };
 }
 
+/** A model's levels and default from a table of the provider's docs, by its id (for lists that say nothing of them) */
+function effortsOf(table: [RegExp, string[], string?][], id: string): Pick<ModelInfo['capabilities'], 'reasoningEffort' | 'defaultEffort'> {
+  const row = table.find(([match]) => match.test(id));
+  return row ? { reasoningEffort: row[1], ...(row[2] ? { defaultEffort: row[2] } : {}) } : {};
+}
+
 /** The shared parts of these presets: OpenAI-compatible, reasoning never sent back. params: what differs from Chat Completions' */
 function host(
   id: string,
-  o: Pick<ProviderPreset, 'mapModel' | 'modelsPath' | 'balanceApi' | 'keyUrl' | 'creditUrl' | 'defaultModels'> & {
+  o: Pick<ProviderPreset, 'mapModel' | 'modelsPath' | 'balanceApi' | 'keyUrl' | 'creditUrl' | 'defaultModels' | 'transformRequest'> & {
     hasPrivateModels?: boolean;
     /** Its cheaper flex tier, as the part of the list price it costs */
     flexPriceFactor?: number;
@@ -43,6 +49,7 @@ function host(
     keyUrl: o.keyUrl,
     creditUrl: o.creditUrl,
     defaultModels: o.defaultModels,
+    ...(o.transformRequest ? { transformRequest: o.transformRequest } : {}),
     ...(o.hasPrivateModels
       ? {
           copy: {
@@ -98,6 +105,13 @@ export const deepinfraPreset = host('deepinfra', {
   defaultModels: ['deepseek-ai/DeepSeek-V4.1-Flash-1017', 'deepseek-ai/DeepSeek-V4.1-Flash', 'openai/gpt-oss-120b'],
   // Flex is billed at 0.8 of the standard price, on the models that offer it
   flexPriceFactor: 0.8,
+  params: {
+    reasoning_effort: {
+      offered: "the models the list tags reasoning_effort (a tag the docs do not explain), with the reasoning guide's levels and default (high); 'none' turns thinking off, but on gpt-oss, which always thinks"
+    },
+    'reasoning.enabled': { out: "reasoning_effort 'none' does the same" },
+    chat_template_kwargs: { out: "a model's own template options; reasoning_effort turns thinking off" }
+  },
   mapModel(raw, providerId) {
     const id = str(raw?.id);
     const m = raw?.metadata ?? {};
@@ -108,19 +122,37 @@ export const deepinfraPreset = host('deepinfra', {
       description: str(m.description),
       contextLength: num(m.context_length),
       maxOutputTokens: num(m.max_tokens),
-      capabilities: { tools: true, vision: tags.includes('vision') || tags.includes('vlm'), reasoning: tags.includes('reasoning') },
+      capabilities: {
+        tools: true,
+        vision: tags.includes('vision') || tags.includes('vlm'),
+        reasoning: tags.includes('reasoning'),
+        ...(tags.includes('reasoning_effort') ? { reasoningEffort: [...(/gpt-oss/.test(id) ? [] : ['none']), 'low', 'medium', 'high'], defaultEffort: 'high' } : {})
+      },
       pricing: pricing(num(m.pricing?.input_tokens), num(m.pricing?.output_tokens), num(m.pricing?.cache_read_tokens))
     });
   }
 });
 
 // ---- Cerebras: very fast inference; its public model list sits outside /v1 ----
+/** Levels and defaults of the chat API's reasoning_effort table (read 2026-12-09); the list says only that a model reasons */
+const CEREBRAS_EFFORTS: [RegExp, string[], string][] = [
+  [/^gpt-oss-120b$/, ['low', 'medium', 'high'], 'medium'],
+  [/^qwen-3\.8-27b$/, ['none', 'low', 'medium', 'high'], 'high'],
+  [/^gemma-4-31b$/, ['none', 'low', 'medium', 'high'], 'none'],
+  [/^kimi-k3$/, ['low', 'high', 'max'], 'max'],
+  [/^kimi-k3\.1-pro$/, ['low', 'medium', 'high', 'max'], 'max'],
+  [/^zai-glm-5\.3-flash$/, ['low', 'high', 'max'], 'max']
+];
 export const cerebrasPreset = host('cerebras', {
   // The console; keys are under API Keys in its menu
   keyUrl: 'https://cloud.cerebras.ai',
   creditUrl: 'https://cloud.cerebras.ai',
   defaultModels: ['gpt-oss-120b'],
   modelsPath: '../public/v1/models',
+  params: {
+    reasoning_effort: { offered: "the levels of the chat API's table, by model (the model list gives none)" },
+    clear_thinking: { out: 'reasoning is never sent back to these models' }
+  },
   mapModel(raw, providerId) {
     const id = str(raw?.id);
     if (!id) return null;
@@ -135,7 +167,7 @@ export const cerebrasPreset = host('cerebras', {
       releasedAt: timeOf(raw.created),
       contextLength: num(raw.limits?.max_context_length),
       maxOutputTokens: num(raw.limits?.max_completion_tokens),
-      capabilities: { tools: !!(c.tools ?? c.function_calling), vision: !!c.vision, reasoning: !!c.reasoning },
+      capabilities: { tools: !!(c.tools ?? c.function_calling), vision: !!c.vision, reasoning: !!c.reasoning, ...effortsOf(CEREBRAS_EFFORTS, id) },
       pricing: pricing(perM(raw.pricing?.prompt), perM(raw.pricing?.completion)),
       deprecated: raw.deprecated ? {} : undefined
     });
@@ -147,6 +179,10 @@ export const novitaPreset = host('novita', {
   keyUrl: 'https://novita.ai/settings/key-management',
   creditUrl: 'https://novita.ai/billing',
   defaultModels: ['deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-v4.1-flash'],
+  params: {
+    reasoning_effort: { out: "Novita's chat API does not take it" },
+    enable_thinking: { out: "not offered: the model list cannot tell the models that turn thinking off (its 'reasoning' feature is on always-on models too)" }
+  },
   mapModel(raw, providerId) {
     const id = str(raw?.id);
     if (!id || raw.model_type !== 'chat' || (raw.status !== undefined && raw.status !== 1)) return null;
@@ -167,6 +203,10 @@ export const novitaPreset = host('novita', {
 export const chutesPreset = host('chutes', {
   defaultModels: ['deepseek-ai/DeepSeek-V4.1-Flash-1017'],
   hasPrivateModels: true,
+  params: {
+    reasoning_effort: { out: "not in Chutes' docs, nor in its models' request fields" },
+    chat_template_kwargs: { out: 'thinking turned off is documented for one model only (Kimi K2.6)' }
+  },
   mapModel(raw, providerId) {
     const id = str(raw?.id);
     if (!id || !(raw.output_modalities ?? ['text']).includes('text')) return null;
@@ -191,17 +231,38 @@ export const chutesPreset = host('chutes', {
 });
 
 // ---- Together: open models; zero data retention by default; the model list needs a key ----
+/**
+ * Levels from the reasoning guide (read 2026-12-09; the model list says nothing of reasoning): gpt-oss's three, and
+ * thinking turned off ('none', sent as reasoning.enabled false) on the hybrid models it names, DeepSeek V4 Pro with its
+ * two levels
+ */
+const TOGETHER_EFFORTS: [RegExp, string[], string?][] = [
+  [/^openai\/gpt-oss-/, ['low', 'medium', 'high'], 'medium'],
+  [/^deepseek-ai\/DeepSeek-V4-Pro-0813$/, ['none', 'high', 'max']],
+  [/^(MiniMaxAI\/MiniMax-M3\.1-Flash|zai-org\/GLM-5\.2|moonshotai\/Kimi-K3|Qwen\/Qwen3\.6-Plus|Qwen\/Qwen3\.5-9B)$/, ['none']]
+];
 // Its list is a plain array (not { data }); `type` tells chat models apart and prices are per 1M tokens
 export const togetherPreset = host('together', {
   keyUrl: 'https://api.together.ai/settings/projects/~current/api-keys',
   creditUrl: 'https://api.together.ai/settings/organization/~current/billing',
   defaultModels: ['deepseek-ai/DeepSeek-V4.1-Flash-1017', 'deepseek-ai/DeepSeek-V4.1-Flash'],
+  params: {
+    reasoning_effort: { offered: "the levels of the reasoning guide, by model (the model list gives none); 'none' goes as reasoning.enabled" },
+    'reasoning.enabled': { offered: "false for 'none': thinking off, on the hybrid models the reasoning guide names" },
+    chat_template_kwargs: { out: 'reasoning.enabled turns thinking off' }
+  },
+  transformRequest(body) {
+    if (body.reasoning_effort !== 'none') return body;
+    const { reasoning_effort: _none, ...rest } = body;
+    return { ...rest, reasoning: { enabled: false } };
+  },
   mapModel(raw, providerId) {
     const id = str(raw?.id);
     if (!id || (raw.type !== undefined && raw.type !== 'chat')) return null;
+    const efforts = effortsOf(TOGETHER_EFFORTS, id);
     return model(providerId, id, str(raw.display_name), {
       contextLength: num(raw.context_length),
-      capabilities: { tools: true },
+      capabilities: { tools: true, ...(efforts.reasoningEffort ? { reasoning: true, ...efforts } : {}) },
       pricing: pricing(num(raw.pricing?.input), num(raw.pricing?.output), num(raw.pricing?.cached_input))
     });
   }

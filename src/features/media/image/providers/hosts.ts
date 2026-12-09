@@ -216,10 +216,29 @@ export const deepinfraImageProvider: ImageProvider = {
 };
 
 // ---- Together ----
+/**
+ * What each FLUX model takes besides the size, from the parameters guide's compatibility table (read 2026-12-09; the
+ * model list says nothing of it, and the other models' parameters are not documented): a seed on all of them, a
+ * negative prompt on FLUX.1, steps (with the default the guide gives; 20, the API's, elsewhere) and guidance (the
+ * API's default) where the table ticks them. The ranges are the guide's advice, not limits it states
+ */
+const TOGETHER_OPTIONS: [RegExp, { negativePrompt?: true; steps?: [max: number, def: number]; guidance?: true }][] = [
+  [/FLUX\.1-schnell/i, { negativePrompt: true, steps: [12, 4] }],
+  [/FLUX\.1\.1-pro/i, { negativePrompt: true }],
+  [/FLUX\.2-(dev|flex)/i, { steps: [50, 20], guidance: true }],
+  [/FLUX\.1-kontext/i, { steps: [50, 28] }],
+  [/FLUX/i, {}]
+];
+
 export function mapTogetherImageModel(raw: any, providerId = 'together'): ImageModelInfo | null {
   const id = typeof raw?.id === 'string' ? raw.id : '';
   if (!id || raw?.type !== 'image') return null;
   const name = typeof raw.display_name === 'string' ? raw.display_name : id;
+  const o = TOGETHER_OPTIONS.find(([match]) => match.test(id))?.[1];
+  const extras: ExtraParam[] = [
+    ...(o?.steps ? [{ key: 'steps' as const, kind: 'range' as const, min: 1, max: o.steps[0], step: 1, default: o.steps[1] }] : []),
+    ...(o?.guidance ? [{ key: 'guidance' as const, kind: 'range' as const, min: 1, max: 10, step: 0.5, default: 3.5 }] : [])
+  ];
   return {
     providerId,
     id,
@@ -229,7 +248,8 @@ export function mapTogetherImageModel(raw: any, providerId = 'together'): ImageM
     ...promptStyleOf(name),
     constraints: { sizes: sizeGrid(DEFAULT_ASPECTS), defaultSize: '1:1' },
     pricing: {},
-    options: { seed: false, negativePrompt: false, styles: false, enhance: false }
+    options: { seed: !!o, negativePrompt: !!o?.negativePrompt, styles: false, enhance: false },
+    ...(extras.length ? { extras } : {})
   };
 }
 
@@ -244,17 +264,38 @@ export const togetherImageProvider: ImageProvider = {
     width: { offered: 'by aspect ratio, about one megapixel' },
     height: { offered: 'by aspect ratio, about one megapixel' },
     response_format: { auto: 'base64: the image comes in the answer (a URL would be on a host the app does not reach)' },
-    seed: { out: 'not yet offered' },
-    negative_prompt: { out: 'not yet offered' },
-    steps: { out: 'not yet offered' },
-    guidance_scale: { out: 'not yet offered' },
-    image_url: { out: 'not yet offered: a reference image' }
+    seed: { offered: "the FLUX models, by name: the parameters guide's table (the model list says nothing of it)" },
+    negative_prompt: { offered: "FLUX.1 Schnell and FLUX.1.1 Pro, by name: the parameters guide's table" },
+    steps: { offered: "the FLUX models the parameters guide's table ticks, by name, from its default" },
+    guidance_scale: { offered: "FLUX.2 Dev and Flex, by name: the parameters guide's table" },
+    image_url: { out: 'not yet offered: a reference image' },
+    reference_images: { out: 'not yet offered: reference images' },
+    output_format: { out: "the type is read from the bytes; JPEG, the API's default, for now" },
+    disable_safety_checker: { out: 'not offered' },
+    prompt_upsampling: { out: 'not yet offered: FLUX.2 Pro reworks the prompt (on by default)' }
   },
   keyedList: true,
   listModels: (cfg, transport, auth) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'models'), auth, (r) => mapTogetherImageModel(r, cfg.id), (data) => (Array.isArray(data) ? data : data?.data)),
   generate(p, m, c) {
     const [width, height] = sizeFor(aspectAndTier(m, p).aspect);
-    return generateImages(c.config, c.transport, c.auth, { model: p.model, prompt: p.prompt, n: imageCount(p, m), width, height, response_format: 'base64' }, c.signal);
+    return generateImages(
+      c.config,
+      c.transport,
+      c.auth,
+      {
+        model: p.model,
+        prompt: p.prompt,
+        n: imageCount(p, m),
+        width,
+        height,
+        ...(p.seed !== undefined && hasOption(m, 'seed') ? { seed: p.seed } : {}),
+        ...(p.negativePrompt && hasOption(m, 'negativePrompt') ? { negative_prompt: p.negativePrompt } : {}),
+        ...(p.extra?.steps !== undefined ? { steps: p.extra.steps } : {}),
+        ...(p.extra?.guidance !== undefined ? { guidance_scale: p.extra.guidance } : {}),
+        response_format: 'base64'
+      },
+      c.signal
+    );
   },
   privacyLabel: () => ({ tone: 'zinc', label: 'Together', title: t('privacy.togetherTitle') })
 };

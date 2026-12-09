@@ -12,12 +12,15 @@ const ENOUGH_BITS = ['fp6', 'int8', 'fp8', 'fp16', 'bf16', 'fp32', 'unknown'];
 
 /**
  * The connection's choices of where a request may go (OpenRouter's provider object), for chat, image and video
- * requests alike: never to endpoints that store or train on prompts, and the routing settings where that API takes
- * them (quantization is a choice of text models' endpoints; video endpoints cannot be sorted)
+ * requests alike: never to endpoints that store or train on prompts, only to those that keep no data when the
+ * connection says so (videos too: no video endpoint does, so OpenRouter refuses them rather than the setting being
+ * dropped), and the routing settings where that API takes them (quantization is a choice of text models' endpoints;
+ * video endpoints cannot be sorted)
  */
 export function openrouterRouting(settings: Record<string, boolean>, kind: 'chat' | 'image' | 'video'): Record<string, unknown> {
   return {
     data_collection: 'deny',
+    ...(settings.zdr ? { zdr: true } : {}),
     ...(kind === 'chat' && settings.noLowBits ? { quantizations: ENOUGH_BITS } : {}),
     ...(kind !== 'video' && settings.cheapest ? { sort: 'price' } : {})
   };
@@ -26,7 +29,7 @@ export function openrouterRouting(settings: Record<string, boolean>, kind: 'chat
 /** The routing parameters of every OpenRouter request (provider), and what the app does with each */
 export const OPENROUTER_ROUTING_PARAMS: ParamList = {
   'provider.data_collection': { auto: 'deny: no endpoint that stores or trains on prompts' },
-  'provider.zdr': { out: 'not yet offered: only endpoints that keep no data' }
+  'provider.zdr': { offered: "the connection's setting to use only endpoints that keep no data" }
 };
 
 /**
@@ -77,6 +80,19 @@ function markForCache(body: Record<string, any>): Record<string, any> {
   return { ...body, messages: system, cache_control: { type: 'ephemeral' } };
 }
 
+/**
+ * The levels a model takes, from its reasoning object: its supported_efforts (none: no level to choose), with 'none'
+ * where reasoning is not mandatory and taken out where it is; a list without the object (older) gets the usual three
+ */
+function reasoningLevels(raw: any, params: string[]): string[] | undefined {
+  if (!params.includes('reasoning')) return undefined;
+  const r = raw.reasoning;
+  if (!r || typeof r !== 'object') return ['low', 'medium', 'high'];
+  const listed: string[] = Array.isArray(r.supported_efforts) ? r.supported_efforts.map(String).filter((e: string) => e !== 'none') : [];
+  const levels = r.mandatory === true ? listed : ['none', ...listed];
+  return levels.length ? levels : undefined;
+}
+
 /** Per-token price string → USD per million tokens */
 function perMTok(v: unknown): number | undefined {
   const n = typeof v === 'string' ? parseFloat(v) : typeof v === 'number' ? v : NaN;
@@ -119,8 +135,10 @@ export const openrouterPreset = definePreset(ENDPOINTS.openrouter, {
     'provider.quantizations': { offered: "the connection's setting to leave out low-bit endpoints" },
     'provider.sort': { offered: "the connection's setting to take the cheapest endpoint" },
     reasoning_effort: { out: 'sent as reasoning.effort' },
-    'reasoning.effort': { offered: 'the levels the model list gives (reasoning.supported_efforts)' },
-    'reasoning.enabled': { out: 'not yet offered: thinking turned off' },
+    'reasoning.effort': { offered: "the levels the model list gives (reasoning.supported_efforts), and 'none' where it says reasoning is not mandatory" },
+    'reasoning.enabled': { out: "effort 'none' turns reasoning off, as the docs say to" },
+    'reasoning.max_tokens': { out: 'a budget instead of a level, on the few models the list says take one (supports_max_tokens): their levels are offered' },
+    'reasoning.exclude': { out: 'the reasoning is shown' },
     usage: { auto: 'include: the cost of each answer' },
     session_id: { auto: "the conversation's id: its requests reach the endpoint that holds its cache" },
     cache_control: { auto: 'Claude models: the prompt cache, marked as the Anthropic adapter marks it' },
@@ -134,6 +152,7 @@ export const openrouterPreset = definePreset(ENDPOINTS.openrouter, {
     const inputs: string[] = Array.isArray(raw.architecture?.input_modalities) ? raw.architecture.input_modalities : [];
     const outputs: string[] = Array.isArray(raw.architecture?.output_modalities) ? raw.architecture.output_modalities : ['text'];
     if (!outputs.includes('text')) return null; // exclude image-generation-only models etc.
+    const levels = reasoningLevels(raw, params);
     return {
       providerId,
       id: String(raw.id),
@@ -147,8 +166,8 @@ export const openrouterPreset = definePreset(ENDPOINTS.openrouter, {
         vision: inputs.includes('image'),
         tools: params.includes('tools'),
         reasoning: params.includes('reasoning') || params.includes('include_reasoning'),
-        // The model's own levels when listed (max, xhigh, minimal, none...); OpenRouter maps the usual three for the rest
-        reasoningEffort: !params.includes('reasoning') ? undefined : Array.isArray(raw.reasoning?.supported_efforts) ? raw.reasoning.supported_efforts.map(String) : ['low', 'medium', 'high'],
+        reasoningEffort: levels,
+        defaultEffort: levels && (raw.reasoning?.default_enabled === false ? 'none' : typeof raw.reasoning?.default_effort === 'string' ? raw.reasoning.default_effort : undefined),
         webSearch: params.includes('tools'),
         jsonSchema: params.includes('structured_outputs'),
         imageOutput: outputs.includes('image')
@@ -178,6 +197,16 @@ export const openrouterPreset = definePreset(ENDPOINTS.openrouter, {
         return tp('openrouter.noLowBitsDesc');
       },
       default: true
+    },
+    {
+      key: 'zdr',
+      get label() {
+        return tp('openrouter.zdr');
+      },
+      get desc() {
+        return tp('openrouter.zdrDesc');
+      },
+      default: false
     },
     {
       key: 'cheapest',

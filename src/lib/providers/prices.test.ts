@@ -38,6 +38,10 @@ describe('cache writes', () => {
   it('prices Anthropic cache writes at 1.25x the input, and no write for the others', () => {
     expect(listPrice('anthropic', 'claude-haiku-5-5')?.cacheWritePerMTok).toBe(0.125);
     expect(listPrice('openai', 'gpt-5')?.cacheWritePerMTok).toBeUndefined();
+    // OpenAI bills 30-minute cache writes at 1.25x from GPT-5.6 on; GPT-6.2 Sol reads at 0.05x
+    expect(listPrice('openai', 'gpt-6.2-sol')).toMatchObject({ inputPerMTok: 2, cachedInputPerMTok: 0.1, cacheWritePerMTok: 2.5 });
+    expect(listPrice('openai', 'gpt-5.6-luna')?.cacheWritePerMTok).toBe(0.25);
+    expect(listPrice('openai', 'gpt-5.5')?.cacheWritePerMTok).toBeUndefined();
   });
 });
 

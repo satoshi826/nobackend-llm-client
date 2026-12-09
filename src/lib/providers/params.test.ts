@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChatMessage, ChatRequest, ModelCapabilities, ModelInfo, ProviderPreset } from './types';
 import { PRESETS } from './registry';
 import { ENDPOINTS } from './endpoints';
-import { customPreset } from './presets/more';
+import { anthropicPreset, customPreset } from './presets/more';
 import { buildChatBody } from './openai-compatible';
 import { buildAnthropicBody } from './anthropic';
 import { buildGeminiBody } from './gemini';
@@ -17,16 +17,18 @@ const yes = { supported: true };
 const ENTRY: Record<string, (id: string) => unknown> = {
   venice: (id) => ({
     id,
-    model_spec: { capabilities: { supportsVision: true, supportsFunctionCalling: true, supportsReasoning: true, supportsReasoningEffort: true, reasoningEffortOptions: ['low', 'high'], supportsWebSearch: true, supportsResponseSchema: true } }
+    model_spec: {
+      capabilities: { supportsVision: true, supportsFunctionCalling: true, supportsReasoning: true, supportsReasoningEffort: true, reasoningEffortOptions: ['none', 'low', 'high'], defaultReasoningEffort: 'low', supportsWebSearch: true, supportsResponseSchema: true }
+    }
   }),
   openrouter: (id) => ({
     id,
     supported_parameters: ['tools', 'reasoning', 'structured_outputs'],
     architecture: { input_modalities: ['text', 'image'], output_modalities: id.includes('image') ? ['text', 'image'] : ['text'] },
-    reasoning: { supported_efforts: ['low', 'medium', 'high'] }
+    reasoning: { mandatory: false, default_enabled: true, supported_efforts: ['high', 'medium', 'low', 'none'], default_effort: 'medium' }
   }),
   nanogpt: (id) => ({ id, capabilities: { tool_calling: true, vision: true, reasoning: true }, reasoning_efforts: ['low', 'high'] }),
-  deepinfra: (id) => ({ id, metadata: { tags: ['chat', 'reasoning', 'vision'] } }),
+  deepinfra: (id) => ({ id, metadata: { tags: ['chat', 'reasoning', 'reasoning_effort', 'vision'] } }),
   cerebras: (id) => ({ id, capabilities: { tools: true, reasoning: true } }),
   novita: (id) => ({ id, model_type: 'chat', features: ['function-calling', 'reasoning'], input_modalities: ['text', 'image'] }),
   chutes: (id) => ({ id, supported_features: ['tools', 'reasoning'], input_modalities: ['text', 'image'] }),
@@ -39,37 +41,46 @@ const ENTRY: Record<string, (id: string) => unknown> = {
       structured_outputs: yes,
       server_tools: { supported: true, web_search: yes },
       effort: { supported: true, low: yes, medium: yes, high: yes, xhigh: yes, max: yes },
-      thinking: { supported: true, types: { adaptive: yes, disabled: yes } }
+      thinking: { supported: true, types: { adaptive: yes, enabled: { supported: false }, disabled: { supported: !id.startsWith('claude-sonnet-5-5') }, between_tools: { supported: id.startsWith('claude-sonnet-5-5') } } }
     }
   }),
   gemini: (id) => ({ name: `models/${id}`, supportedGenerationMethods: ['generateContent'], thinking: true }),
   openai: (id) => ({ id, created: 1_800_000_000 }),
-  deepseek: (id) => ({ id, input_modalities: ['text', 'image'], effort: { supported_levels: ['low', 'high', 'max'] } }),
+  deepseek: (id) => ({ id, input_modalities: ['text', 'image'], effort: { supported_levels: ['low', 'high', 'max'], default_level: 'high' } }),
   groq: (id) => ({ id, context_window: 131072 })
 };
 
-type Expected = Partial<Record<'reasoningEffort' | 'vision' | 'reasoning', boolean>>;
+type Expected = Partial<Record<'reasoningEffort' | 'vision' | 'reasoning' | 'off', boolean>>;
 /** What each preset's default models must get from their entry: effort levels where the app offers them, images where the models take them */
 const EXPECTED: Record<string, Expected | ((id: string) => Expected)> = {
-  openrouter: { reasoningEffort: true, vision: true },
+  openrouter: { reasoningEffort: true, off: true, vision: true },
   nanogpt: { reasoningEffort: true, vision: true },
-  deepinfra: { reasoning: true, vision: true },
-  cerebras: { reasoning: true },
+  deepinfra: (id) => ({ reasoning: true, reasoningEffort: true, off: !id.includes('gpt-oss'), vision: true }),
+  cerebras: { reasoning: true, reasoningEffort: true },
   novita: { reasoning: true },
   chutes: { reasoning: true },
   together: {},
-  anthropic: { reasoningEffort: true, vision: true },
-  gemini: { reasoning: true, vision: true },
-  openai: { reasoningEffort: true, vision: true },
-  deepseek: { reasoningEffort: true, vision: true },
-  // Its list says nothing of either: names tell the models that think
-  groq: (id) => ({ reasoning: id.includes('gpt-oss') })
+  anthropic: { reasoningEffort: true, off: true, vision: true },
+  // Gemini 4 cannot be told not to think; the alias's target is not documented, so it has no levels
+  gemini: (id) => ({ reasoning: true, reasoningEffort: id !== 'gemini-flash-latest', off: false, vision: true }),
+  // 'none' only where the model's page lists it
+  openai: (id) => ({ reasoningEffort: true, off: id === 'gpt-6-sol', vision: true }),
+  deepseek: { reasoningEffort: true, off: true, vision: true },
+  // Its list says nothing of either: names tell the models that think, and the docs' table their levels
+  groq: (id) => ({ reasoning: id.includes('gpt-oss'), reasoningEffort: id.includes('gpt-oss'), off: false })
 };
 
 /** Models besides the defaults whose requests carry what the defaults' do not (Claude's cache marks, images in the answer) */
-const MORE_MODELS: Record<string, string[]> = { openrouter: ['anthropic/claude-sonnet-5', 'google/gemini-3-pro-image'], gemini: ['gemini-3-pro-image'], venice: ['venice-uncensored'] };
+const MORE_MODELS: Record<string, string[]> = {
+  openrouter: ['anthropic/claude-sonnet-5', 'google/gemini-3-pro-image'],
+  gemini: ['gemini-3-pro-image'],
+  venice: ['venice-uncensored'],
+  // Thinking off on Claude 4.6, turned on at a level
+  anthropic: ['claude-sonnet-4-6'],
+  together: ['openai/gpt-oss-120b', 'zai-org/GLM-5.2']
+};
 
-const has = (c: ModelCapabilities, k: keyof Expected) => (k === 'reasoningEffort' ? !!c.reasoningEffort?.length : !!c[k]);
+const has = (c: ModelCapabilities, k: keyof Expected) => (k === 'reasoningEffort' ? !!c.reasoningEffort?.some((e) => e !== 'none') : k === 'off' ? !!c.reasoningEffort?.includes('none') : !!c[k]);
 
 const msg = (role: ChatMessage['role'], parts: ChatMessage['parts']): ChatMessage => ({ id: role, role, parts });
 const MESSAGES: ChatMessage[] = [
@@ -84,7 +95,10 @@ const MESSAGES: ChatMessage[] = [
   msg('user', [{ type: 'text', text: 'Thanks' }])
 ];
 
-/** The chat request bodies the app can send a model of this preset: every option the app sets, as it would set it */
+/**
+ * The chat request bodies the app can send a model of this preset: every option the app sets, as it would set it, at
+ * each of the model's thinking levels
+ */
 function bodies(preset: ProviderPreset, m: ModelInfo): unknown[] {
   const settings = Object.fromEntries((preset.settings ?? []).map((s) => [s.key, true]));
   const search = preset.nativeWebSearch?.supports(m.id, m) ?? false;
@@ -96,7 +110,7 @@ function bodies(preset: ProviderPreset, m: ModelInfo): unknown[] {
     const base: ChatRequest = {
       model: m.id,
       messages: MESSAGES,
-      params: { temperature: 0.7, maxTokens: 1000, ...(m.capabilities.reasoningEffort?.length ? { reasoningEffort: m.capabilities.reasoningEffort[0] } : {}) },
+      params: { temperature: 0.7, maxTokens: 1000 },
       tools: [{ name: 'lookup', description: 'Look it up', parameters: { type: 'object' } }],
       toolChoice: 'auto',
       responseFormat: { type: 'json-schema', name: 'reply', schema: { type: 'object' } },
@@ -107,7 +121,8 @@ function bodies(preset: ProviderPreset, m: ModelInfo): unknown[] {
       maxOutputTokens: m.maxOutputTokens,
       signal: new AbortController().signal
     };
-    return [build(base), build({ ...base, params: undefined, tools: undefined, toolChoice: undefined, responseFormat: { type: 'json' } })];
+    const levels = (m.capabilities.reasoningEffort ?? []).map((reasoningEffort) => build({ ...base, params: { ...base.params, reasoningEffort } }));
+    return [build(base), ...levels, build({ ...base, params: undefined, tools: undefined, toolChoice: undefined, responseFormat: { type: 'json' } })];
   });
 }
 
@@ -148,4 +163,15 @@ describe("each preset's default models", () => {
       }
     });
   }
+});
+
+describe("Anthropic's thinking, which a request decides by the model's name", () => {
+  it('turns it off and on as the model list says each default model takes it', () => {
+    for (const id of [...anthropicPreset.defaultModels!, 'claude-sonnet-4-6']) {
+      const types = (ENTRY.anthropic(id) as any).capabilities.thinking.types;
+      const thinkingAt = (reasoningEffort?: string) => buildAnthropicBody({ model: id, messages: MESSAGES, params: { reasoningEffort }, signal: new AbortController().signal }).thinking;
+      expect(types[thinkingAt('none').type]?.supported, `${id}: off`).toBe(true);
+      expect(types[thinkingAt('high').type]?.supported, `${id}: at a level`).toBe(true);
+    }
+  });
 });

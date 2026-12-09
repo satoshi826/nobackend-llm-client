@@ -82,17 +82,31 @@ export function videoModelOf(providerId: string | undefined, id: string | undefi
 /** The first frame chosen in video mode (an image of the Files tab); models are then those that start from an image */
 export const firstFrame = signal<{ fileId: string; name?: string } | null>(null);
 
-/** Use an image from the user's device as the first frame: kept in the Files tab like any file brought into the chat (a temporary chat's in memory) */
-export async function pickFirstFrame(file: File) {
+/** The last frame, after the first, for models that take one */
+export const lastFrame = signal<{ fileId: string; name?: string } | null>(null);
+/** The seed and the negative prompt typed in video mode's options, used by the models that take them (not saved) */
+export const videoExtras = signal<{ seed: string; negativePrompt: string }>({ seed: '', negativePrompt: '' });
+
+/** Use an image from the user's device as a frame: kept in the Files tab like any file brought into the chat (a temporary chat's in memory) */
+async function storeFrame(file: File): Promise<{ fileId: string; name: string }> {
   const id = repo.newId();
   const conv = currentConv.peek();
   await storeBytes({ id, mime: file.type, origin: { kind: 'upload' }, conversationId: conv.id, name: file.name }, file, !!conv.temporary);
-  firstFrame.value = { fileId: id, name: file.name };
+  return { fileId: id, name: file.name };
 }
-// It belongs to the conversation it was chosen in
+export async function pickFirstFrame(file: File) {
+  firstFrame.value = await storeFrame(file);
+}
+export async function pickLastFrame(file: File) {
+  lastFrame.value = await storeFrame(file);
+}
+// The frames belong to the conversation they were chosen in; a last frame goes with its first
 effect(() => {
   void currentId.value;
   firstFrame.value = null;
+});
+effect(() => {
+  if (!firstFrame.value) lastFrame.value = null;
 });
 
 /** Models for what video mode starts from: a prompt alone, or a first frame */
@@ -129,6 +143,7 @@ const nearest = (list: number[], want: number): number => list.reduce((best, n) 
 /** Parameters for a request from video mode: the saved choices, fitted to what the model offers */
 export function modeParams(prompt: string): VideoParams {
   const d = videoSettings.value.value.videoDefaults;
+  const x = videoExtras.value;
   const m = currentVideoModel.value;
   return {
     providerId: m?.providerId ?? '',
@@ -138,7 +153,10 @@ export function modeParams(prompt: string): VideoParams {
     resolution: pick(m?.resolutions ?? [], d.resolution),
     aspectRatio: firstFrame.value ? undefined : pick(m?.aspects ?? [], d.aspectRatio),
     audio: m?.audio === 'optional' ? d.audio : m?.audio === 'always',
-    startFileId: firstFrame.value?.fileId
+    startFileId: firstFrame.value?.fileId,
+    ...(m?.lastFrame && firstFrame.value && lastFrame.value ? { endFileId: lastFrame.value.fileId } : {}),
+    ...(m?.seed && /^-?\d+$/.test(x.seed.trim()) ? { seed: Number(x.seed.trim()) } : {}),
+    ...(m?.negativePrompt && x.negativePrompt.trim() ? { negativePrompt: x.negativePrompt.trim() } : {})
   };
 }
 
@@ -149,7 +167,8 @@ effect(() => {
   if (!currentConv.value.videoMode || !videoReady.value) return;
   const p = modeParams('');
   const m = videoModelOf(p.providerId, p.model);
-  const key = JSON.stringify({ ...p, startFileId: undefined });
+  // What the price does not depend on is left out (typing a negative prompt asks nothing)
+  const key = JSON.stringify({ ...p, startFileId: undefined, endFileId: undefined, seed: undefined, negativePrompt: undefined });
   if (!m || modeQuote.peek().key === key) return;
   modeQuote.value = { key, asking: true };
   clearTimeout(quoteTimer);
@@ -294,8 +313,9 @@ async function follow(conv: Conversation, msg: MessageRecord) {
       // The price shown before sending, recorded unless the provider reports what it charged
       const quote = await provider.quote(p, model, ctx).catch(() => undefined);
       const frame = p.startFileId ? await readBytes(p.startFileId) : null;
-      if (p.startFileId && !frame) throw new VideoApiError({ kind: 'bad-request', message: t('err.noFrame') });
-      const started = await provider.start(p, model, frame, ctx);
+      const last = p.endFileId ? await readBytes(p.endFileId) : null;
+      if ((p.startFileId && !frame) || (p.endFileId && !last)) throw new VideoApiError({ kind: 'bad-request', message: t('err.noFrame') });
+      const started = await provider.start(p, model, { first: frame, last }, ctx);
       const video = { ...cur.video!, costUsd: quote, costEstimated: !provider.quoteIsPrice };
       if (isDone(started)) {
         done = started;

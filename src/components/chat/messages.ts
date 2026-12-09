@@ -65,6 +65,7 @@ export const t = defineMessages(
     'opts.maxN': '{n} トークン',
     'opts.effort': '思考の量',
     'opts.effortDefault': 'モデルの既定',
+    'opts.effortIsDefault': '{level}（既定）',
     'opts.effort.none': 'オフ',
     'opts.effort.minimal': '最小',
     'opts.effort.low': '低',
@@ -74,7 +75,6 @@ export const t = defineMessages(
     'opts.effort.max': '最大',
     'opts.resend': '思考を次のやり取りで送り返す',
     'opts.resendDesc': 'オフにすると、思考は画面に残りますが、モデルには送りません。その分のトークンが減ります。既定はモデルと設定の「会話」に従います。',
-    'opts.expand': '{name} のツールを表示',
     'opts.reset': '既定に戻す',
 
     // Onboarding
@@ -198,6 +198,7 @@ export const t = defineMessages(
       'opts.maxN': '{n} tokens',
       'opts.effort': 'Reasoning effort',
       'opts.effortDefault': 'Model default',
+      'opts.effortIsDefault': '{level} (default)',
       'opts.effort.none': 'Off',
       'opts.effort.minimal': 'Minimal',
       'opts.effort.low': 'Low',
@@ -207,7 +208,6 @@ export const t = defineMessages(
       'opts.effort.max': 'Max',
       'opts.resend': 'Send reasoning back in later turns',
       'opts.resendDesc': 'When off, reasoning stays on screen but is not sent to the model, which saves its tokens. By default this follows the model and Settings → Chat.',
-      'opts.expand': 'Show the tools of {name}',
       'opts.reset': 'Reset to defaults',
 
       'onb.tempHeading': 'Temporary chat',
@@ -320,6 +320,7 @@ export const t = defineMessages(
       'opts.maxN': '{n} token',
       'opts.effort': '思考量',
       'opts.effortDefault': '模型默认',
+      'opts.effortIsDefault': '{level}（默认）',
       'opts.effort.none': '关闭',
       'opts.effort.minimal': '最少',
       'opts.effort.low': '低',
@@ -329,7 +330,6 @@ export const t = defineMessages(
       'opts.effort.max': '最大',
       'opts.resend': '在后续对话中回传思考',
       'opts.resendDesc': '关闭后，思考仍显示在画面上，但不会发送给模型，可节省相应的 token。默认取决于模型和设置中的“对话”。',
-      'opts.expand': '显示 {name} 的工具',
       'opts.reset': '恢复默认',
 
       'onb.tempHeading': '临时对话',

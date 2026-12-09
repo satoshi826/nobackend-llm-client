@@ -52,7 +52,7 @@ npm run tags:update # 同梱の Danbooru タグ一覧を、アーカイブの最
 ### 実際の API を使わずに試す（モックサーバー）
 
 ```bash
-npm run mock      # Venice / Anthropic / Gemini / OpenRouter / OpenAI / Tavily / Jina Reader 互換のモック（:8787）
+npm run mock      # Venice / Anthropic / Gemini / OpenRouter / OpenAI / Together / Tavily / Jina Reader 互換のモック（:8787）
 VITE_VENICE_BASE_URL=http://localhost:8787/api/v1 \
 VITE_ANTHROPIC_BASE_URL=http://localhost:8787/anthropic/v1 \
 VITE_TAVILY_BASE_URL=http://localhost:8787/tavily \
@@ -60,7 +60,7 @@ VITE_JINA_BASE_URL=http://localhost:8787/jina \
 npm run dev
 ```
 
-**モックのキー**: Venice は `mock-key`、Anthropic は `mock-ant`、Tavily は `tvly-mock`。Gemini（`mock-gem`）・OpenRouter（`mock-or`。モデル一覧・残高・画像・動画と、短く答えるチャット。チャットの使用量には、プロンプトキャッシュが読んだ分と書いた分が入ります。Mock Claude は Claude と同じく、要求が印を付けたところだけキャッシュします）・OpenAI（`mock-oai`）は、`VITE_GEMINI_BASE_URL=http://localhost:8787/gemini/v1beta`、`VITE_OPENROUTER_BASE_URL=http://localhost:8787/openrouter/api/v1`、`VITE_OPENAI_BASE_URL=http://localhost:8787/openai/v1` で使えます。モックは Venice・OpenAI・Gemini・OpenRouter の画像モデルも返して PNG を作ります。3 つの動画 API の作成も受け付け、何度か問い合わせると短い動画を返します。画像や動画のプロンプトに `違反` を含めるとコンテンツポリシーによる拒否（Venice は言い換えの提案付き）、画像のプロンプトに `ぼかし` を含めるとぼかした結果が返り、チャットのモデルに「絵を描いて」と頼むと（画像のツールがオンなら）`path: assets/cat.png` を付けて `generate_image` を呼び、作業フォルダのないチャットでそのあと「絵をページに入れて」と頼むと、その画像を ID で `move_file` して作業フォルダに入れ、それを表示するページを書きます。画像を添付して「この写真をイラストにして」と頼むと、その画像を `reference_images` に入れて `generate_image` を呼びます（参照画像を使える画像モデル、たとえば Mock Image Edit を、画像モードで画像を付けて選んでおきます）。「スクリプトを書いて」では構文エラーのあるスクリプトを書き、「スクリプトを直して」では `edit_file` で直します（ファイルのツールがオンなら）。
+**モックのキー**: Venice は `mock-key`、Anthropic は `mock-ant`、Tavily は `tvly-mock`。Gemini（`mock-gem`）・OpenRouter（`mock-or`。モデル一覧・残高・画像・動画と、短く答えるチャット。チャットの使用量には、プロンプトキャッシュが読んだ分と書いた分が入ります。Mock Claude は Claude と同じく、要求が印を付けたところだけキャッシュします）・OpenAI（`mock-oai`）は、`VITE_GEMINI_BASE_URL=http://localhost:8787/gemini/v1beta`、`VITE_OPENROUTER_BASE_URL=http://localhost:8787/openrouter/api/v1`、`VITE_OPENAI_BASE_URL=http://localhost:8787/openai/v1` で、Together（`mock-tg`）は `VITE_TOGETHER_BASE_URL=http://localhost:8787/together/v1` で使えます。Anthropic の Claude Mock 5 は既定で考え、Claude Mock 4.6 は求められたときだけ考えます。どちらも本物の一覧と同じく思考の量と思考の種類を載せ、モデルが受け付けないものを求める要求は拒否し（400）、答えには求められた思考の種類と量が入ります。OpenAI は GPT-6 のモデル（gpt-6-sol は量 `none` を受け付け、gpt-6.2-sol は拒否）と GPT Image 2・2.6 を、Together は思考を切り替えられるチャットモデルと FLUX の画像モデル 2 つを返します。どのモックも、モデルが受け付けない画質・サイズ・画像の設定と、OpenRouter の動画の最後の場面・シード・Veo のネガティブプロンプトを拒否します（データを保持しない設定の動画も拒否）。モックは Venice・OpenAI・Gemini・OpenRouter の画像モデルも返して PNG を作ります。3 つの動画 API の作成も受け付け、何度か問い合わせると短い動画を返します。画像や動画のプロンプトに `違反` を含めるとコンテンツポリシーによる拒否（Venice は言い換えの提案付き）、画像のプロンプトに `ぼかし` を含めるとぼかした結果が返り、チャットのモデルに「絵を描いて」と頼むと（画像のツールがオンなら）`path: assets/cat.png` を付けて `generate_image` を呼び、作業フォルダのないチャットでそのあと「絵をページに入れて」と頼むと、その画像を ID で `move_file` して作業フォルダに入れ、それを表示するページを書きます。画像を添付して「この写真をイラストにして」と頼むと、その画像を `reference_images` に入れて `generate_image` を呼びます（参照画像を使える画像モデル、たとえば Mock Image Edit を、画像モードで画像を付けて選んでおきます）。「スクリプトを書いて」では構文エラーのあるスクリプトを書き、「スクリプトを直して」では `edit_file` で直します（ファイルのツールがオンなら）。
 
 **メッセージ中のキーワード**でモックの動きが変わります。
 

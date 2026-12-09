@@ -1,5 +1,5 @@
 // A mock of every provider the app talks to, for development and testing (never calls a real API), on one port: Venice
-// at /api/v1, Anthropic, Gemini, OpenRouter and OpenAI under their names, Tavily, Jina Reader and the fetch page's relay.
+// at /api/v1, Anthropic, Gemini, OpenRouter, OpenAI and Together under their names, Tavily, Jina Reader and the fetch page's relay.
 // Its keys and keywords: README "Try it without real APIs".
 // Usage: npm run mock  → VITE_VENICE_BASE_URL=http://localhost:8787/api/v1 npm run dev
 import http from 'node:http';
@@ -8,6 +8,7 @@ import { gemini } from './gemini.mjs';
 import { port } from './http.mjs';
 import { openai } from './openai.mjs';
 import { openrouter } from './openrouter.mjs';
+import { together } from './together.mjs';
 import { veniceChat } from './venice-chat.mjs';
 import { venice } from './venice.mjs';
 import { web } from './web.mjs';
@@ -26,6 +27,7 @@ function route(url, path) {
   if (url.pathname.startsWith('/gemini/v1beta/')) return gemini;
   if (url.pathname.startsWith('/openrouter/api/v1/')) return openrouter;
   if (url.pathname.startsWith('/openai/v1/')) return openai;
+  if (url.pathname.startsWith('/together/v1/')) return together;
   if (url.pathname === '/tavily/search' || url.pathname === '/relay' || url.pathname.startsWith('/jina/')) return web;
   if (path === '/chat/completions') return veniceChat;
   return venice;

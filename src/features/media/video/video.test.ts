@@ -49,7 +49,7 @@ describe('Venice video', () => {
       json({ success: true })
     ]);
     const c = ctx(tr, 'https://api.venice.ai/api/v1');
-    const job = await veniceVideoProvider.start(params(), undefined, new Blob(['png'], { type: 'image/png' }), c);
+    const job = await veniceVideoProvider.start(params(), undefined, { first: new Blob(['png'], { type: 'image/png' }) }, c);
     expect(job).toEqual({ id: 'q1' });
     expect(tr.calls[0].body.image_url).toMatch(/^data:image\/png;base64,/);
     expect(await veniceVideoProvider.check!({ id: 'q1' }, c)).toEqual({ progress: 0.5 });
@@ -68,7 +68,7 @@ describe('Venice video', () => {
     });
     const tr = fakeTransport([json({ model: 'm', queue_id: 'q2', download_url: 'https://private-share.venice.ai/v1/share/read/x' }), json({ status: 'COMPLETED' })]);
     const c = ctx(tr, 'https://api.venice.ai/api/v1');
-    const job = await veniceVideoProvider.start(params(), undefined, null, c);
+    const job = await veniceVideoProvider.start(params(), undefined, { first: null }, c);
     expect(job).toEqual({ id: 'q2', downloadUrl: 'https://private-share.venice.ai/v1/share/read/x' });
     const done = await veniceVideoProvider.check!(job as never, c);
     expect(isDone(done) && done.video.size).toBe(8);
@@ -83,11 +83,27 @@ describe('Venice video', () => {
   });
 });
 
+describe('Venice video: a last frame', () => {
+  it('goes to the models whose names say they make the way to one, after a first frame', async () => {
+    const model = (id: string) => mapVeniceVideoModel({ id, model_spec: { constraints: { model_type: 'image-to-video', durations: ['5s'] } } })!;
+    expect(model('pixverse-c1-transition').lastFrame).toBe(true);
+    expect(model('flux-3-first-last-frame-to-video').lastFrame).toBe(true);
+    expect(model('wan-3-0-image-to-video')).not.toHaveProperty('lastFrame');
+    const tr = fakeTransport([json({ queue_id: 'q' })]);
+    await veniceVideoProvider.start(params(), model('pixverse-c1-transition'), { first: new Blob(['a'], { type: 'image/png' }), last: new Blob(['b'], { type: 'image/png' }) }, ctx(tr, 'https://api.venice.ai/api/v1'));
+    expect(tr.calls[0].body.end_image_url).toMatch(/^data:image\/png;base64,/);
+  });
+});
+
 describe("OpenRouter videos follow the connection's routing", () => {
   it('deny data collection always; the routing settings video endpoints do not take are left out', async () => {
     const tr = fakeTransport([json({ id: 'j1' })]);
-    await openrouterVideoProvider.start(params({ providerId: 'openrouter' }), undefined, null, { ...ctx(tr, 'https://openrouter.ai/api/v1'), settings: { noLowBits: true, cheapest: true } });
+    await openrouterVideoProvider.start(params({ providerId: 'openrouter' }), undefined, { first: null }, { ...ctx(tr, 'https://openrouter.ai/api/v1'), settings: { noLowBits: true, cheapest: true } });
     expect(tr.calls[0].body.provider).toEqual({ data_collection: 'deny' });
+    // No video endpoint keeps no data: OpenRouter refuses the video rather than the setting being dropped
+    const zdr = fakeTransport([json({ id: 'j2' })]);
+    await openrouterVideoProvider.start(params({ providerId: 'openrouter' }), undefined, { first: null }, { ...ctx(zdr, 'https://openrouter.ai/api/v1'), settings: { zdr: true } });
+    expect(zdr.calls[0].body.provider).toEqual({ data_collection: 'deny', zdr: true });
   });
 });
 
@@ -117,6 +133,32 @@ describe('OpenRouter video', () => {
       generate_audio: false,
       frame_images: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AA' }, frame_type: 'first_frame' }]
     });
+  });
+
+  it('sends a last frame, a seed and Veo\'s negative prompt to the models the list says take them, and to no other', async () => {
+    const veo = mapOpenRouterVideoModel({
+      id: 'google/veo-3.1',
+      supported_frame_images: ['first_frame', 'last_frame'],
+      seed: true,
+      allowed_passthrough_parameters: ['personGeneration', 'negativePrompt']
+    })!;
+    expect(veo).toMatchObject({ lastFrame: true, seed: true, negativePrompt: true });
+    const other = mapOpenRouterVideoModel({ id: 'x-ai/grok-imagine-video', supported_frame_images: ['first_frame'], seed: null })!;
+    expect(other).not.toHaveProperty('lastFrame');
+    expect(other).not.toHaveProperty('seed');
+    const p = params({ providerId: 'openrouter', seed: 9, negativePrompt: 'blur' });
+    const send = async (m: typeof veo) => {
+      const tr = fakeTransport([json({ id: 'j1' })]);
+      await openrouterVideoProvider.start(p, m, { first: new Blob(['a'], { type: 'image/png' }), last: new Blob(['b'], { type: 'image/png' }) }, ctx(tr, 'https://openrouter.ai/api/v1'));
+      return tr.calls[0].body;
+    };
+    const body = await send(veo);
+    expect(body.frame_images.map((f: any) => f.frame_type)).toEqual(['first_frame', 'last_frame']);
+    expect(body).toMatchObject({ seed: 9, provider: { data_collection: 'deny', options: { 'google-vertex': { parameters: { negativePrompt: 'blur' } } } } });
+    const plain = await send(other);
+    expect(plain.frame_images).toHaveLength(1);
+    expect(plain).not.toHaveProperty('seed');
+    expect(plain.provider).toEqual({ data_collection: 'deny' });
   });
 
   it('waits while generating, then fetches the content with the reported cost', async () => {
@@ -150,7 +192,7 @@ describe('Gemini video', () => {
     const [m] = GEMINI_VIDEO_MODELS();
     expect(await geminiVideoProvider.quote(params({ duration: 10, resolution: '720p' }), m, ctx(fakeTransport([]), ''))).toBeCloseTo(0.7);
     const c = ctx(fakeTransport([json({ status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'video', mime_type: 'video/mp4', data: btoa('abcd') }] }] })]), 'https://generativelanguage.googleapis.com/v1beta');
-    const done = await geminiVideoProvider.start(params(), m, null, c);
+    const done = await geminiVideoProvider.start(params(), m, { first: null }, c);
     expect(isDone(done) && done.video.type).toBe('video/mp4');
   });
 });

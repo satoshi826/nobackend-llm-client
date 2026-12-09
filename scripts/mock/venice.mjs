@@ -46,6 +46,7 @@ const shareJobs = new Set();
 const VENICE_VIDEO_MODELS = [
   { id: 'mock-video-t2v', type: 'video', model_spec: { name: 'Mock Video', privacy: 'private', constraints: { model_type: 'text-to-video', aspect_ratios: ['16:9', '9:16'], resolutions: ['480p', '720p'], durations: ['5s', '10s'], audio: true, audio_configurable: true } } },
   { id: 'mock-video-i2v', type: 'video', model_spec: { name: 'Mock Video (image)', privacy: 'private', constraints: { model_type: 'image-to-video', resolutions: ['720p'], durations: ['5s'], audio: false } } },
+  { id: 'mock-video-transition', type: 'video', model_spec: { name: 'Mock Video Transition', privacy: 'private', constraints: { model_type: 'image-to-video', resolutions: ['720p'], durations: ['5s'], audio: false } } },
   { id: 'mock-video-private-t2v', type: 'video', model_spec: { name: 'Mock Video Share', privacy: 'anonymized', constraints: { model_type: 'text-to-video', aspect_ratios: ['16:9'], resolutions: ['720p'], durations: ['5s'], audio: true, audio_configurable: false } } },
   { id: 'mock-video-edit', type: 'video', model_spec: { name: 'Mock Video Edit', constraints: { model_type: 'video' } } }
 ];
@@ -156,6 +157,8 @@ export async function venice(req, res, url, path) {
     if (path === '/video/quote') return json(res, 200, { quote: (parseInt(body.duration) || 5) * (body.resolution === '480p' ? 0.03 : 0.05) + (body.audio ? 0.05 : 0) });
     if (path === '/video/queue') {
       if (String(body.prompt).includes('違反')) return json(res, 422, { error: 'Your prompt violates the content policy', suggested_prompt: 'a calm landscape' });
+      // A last frame goes only to a model that makes the way to one, after a first frame
+      if (body.end_image_url && (!String(body.model).includes('transition') || !body.image_url)) return json(res, 400, { error: 'end_image_url is not supported for this model' });
       const id = queueVideo('vq');
       if (String(body.model).includes('private')) shareJobs.add(id);
       return json(res, 200, { model: body.model, queue_id: id, ...(shareJobs.has(id) ? { download_url: `http://localhost:${port}/share/${id}` } : {}) });

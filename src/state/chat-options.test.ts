@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { earlierReasoningOf, sendsReasoningBack } from './chat-options';
+import { earlierReasoningOf, sendsReasoningBack, thinkingSteps } from './chat-options';
 import { DEFAULT_SETTINGS, settings } from './settings';
 
 const c = {};
@@ -27,5 +27,16 @@ describe('sending earlier reasoning back', () => {
     expect(sendsReasoningBack(on, 'openrouter', 'qwen/qwen3.6-plus')).toBe(true);
     expect(sendsReasoningBack(on, 'openai', 'gpt-6.2-sol')).toBe(false);
     expect(sendsReasoningBack({ options: { resendReasoning: false } }, 'deepseek', 'deepseek-flash')).toBe(true);
+  });
+});
+
+describe("the thinking control's steps", () => {
+  it('orders the levels from off to the most, whatever order the provider lists them in, and marks the default only when it is a level', () => {
+    expect(thinkingSteps({ reasoningEffort: ['max', 'xhigh', 'high', 'low', 'none'], defaultEffort: 'none' })).toEqual({ levels: ['none', 'low', 'high', 'xhigh', 'max'], default: 'none' });
+    expect(thinkingSteps({ reasoningEffort: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high' })).toEqual({ levels: ['low', 'medium', 'high', 'xhigh'], default: 'high' });
+    expect(thinkingSteps({ reasoningEffort: ['low', 'high'], defaultEffort: 'medium' })).toEqual({ levels: ['low', 'high'] });
+    // A level of the provider's own goes after the ones the app knows
+    expect(thinkingSteps({ reasoningEffort: ['ultra', 'low'] }).levels).toEqual(['low', 'ultra']);
+    expect(thinkingSteps(undefined)).toEqual({ levels: [] });
   });
 });

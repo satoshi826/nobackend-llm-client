@@ -20,7 +20,8 @@ export const GEMINI_PARAMS: ParamList = {
   'generationConfig.temperature': { offered: 'Settings → Chat' },
   'generationConfig.maxOutputTokens': { offered: "the chat's answer length, up to the model list's longest" },
   'generationConfig.thinkingConfig.includeThoughts': { auto: 'thinking models: their thought summaries are shown' },
-  'generationConfig.thinkingConfig.thinkingLevel': { out: 'not yet offered: the levels differ by model, and the model list does not give them' },
+  'generationConfig.thinkingConfig.thinkingLevel': { offered: "the levels of the thinking guide's table, by the model's name (the model list says only that a model thinks); no model can turn thinking off" },
+  'generationConfig.thinkingConfig.thinkingBudget': { out: 'Gemini 2.5 only, retired but Flash-Lite (off by default); refused together with thinkingLevel' },
   'generationConfig.responseModalities': { auto: 'TEXT and IMAGE for the models whose name says they make images' },
   'generationConfig.responseMimeType': { auto: 'JSON a side job or a page asks for' },
   'generationConfig.responseJsonSchema': { auto: 'a JSON Schema a side job or a page asks for' },
@@ -35,6 +36,25 @@ export const GEMINI_PARAMS: ParamList = {
 
 /** Models that think and can return thought summaries */
 export const geminiThinks = (model: string) => /gemini-(2\.5|[3-9]|\d{2})/.test(model) && !/-image/.test(model);
+
+/**
+ * The thinking levels a model takes (thinkingLevel), with its default, from the thinking guide's table (read
+ * 2026-12-09): the model list says only that a model thinks. None for a model the table does not list (an alias such
+ * as gemini-flash-latest, whose target is not documented); a level outside a model's set is refused
+ */
+const GEMINI_LEVELS: [RegExp, string[], string][] = [
+  [/^gemini-4-(neon|hydrogen)/, ['low', 'medium', 'high', 'xhigh'], 'high'],
+  [/^gemini-4-/, ['low', 'medium', 'high'], 'medium'],
+  [/^gemini-3\.8-flash/, ['low', 'medium', 'high'], 'medium'],
+  [/^gemini-3\.6-flash/, ['minimal', 'low', 'medium', 'high'], 'medium'],
+  [/^gemini-3\.(5|1)-flash-lite/, ['minimal', 'low', 'medium', 'high'], 'minimal'],
+  [/^gemini-3\.1-pro/, ['low', 'medium', 'high'], 'high'],
+  [/^gemini-3-flash/, ['minimal', 'low', 'medium', 'high'], 'high']
+];
+export function geminiLevels(model: string): { levels: string[]; default: string } | undefined {
+  const row = GEMINI_LEVELS.find(([match]) => match.test(model));
+  return row && { levels: row[1], default: row[2] };
+}
 
 function toolResult(t: ToolPart): unknown {
   const failure = toolFailureText(t);
@@ -89,7 +109,7 @@ export function buildGeminiBody(req: ChatRequest): Record<string, any> {
   const generationConfig: Record<string, any> = {};
   if (p.temperature !== undefined) generationConfig.temperature = p.temperature;
   if (p.maxTokens !== undefined) generationConfig.maxOutputTokens = p.maxTokens;
-  if (geminiThinks(req.model)) generationConfig.thinkingConfig = { includeThoughts: true };
+  if (geminiThinks(req.model)) generationConfig.thinkingConfig = { includeThoughts: true, ...(p.reasoningEffort ? { thinkingLevel: p.reasoningEffort.toUpperCase() } : {}) };
   if (req.imageOutput) generationConfig.responseModalities = ['TEXT', 'IMAGE'];
   if (req.responseFormat) generationConfig.responseMimeType = 'application/json';
   if (req.responseFormat?.type === 'json-schema') generationConfig.responseJsonSchema = req.responseFormat.schema;

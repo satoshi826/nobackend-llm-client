@@ -175,8 +175,13 @@ async function tagModel(page: Page, a11y: FlowContext['a11y'], shot: FlowContext
 
 export const video: Flow = {
   name: 'video',
-  label: 'video mode with the mock video model → its options and price → the job is waited for → the video plays from storage',
+  label:
+    'video mode with the mock video model → its options and price → the job is waited for → the video plays from storage → a first frame, then a model that makes the way to a last one: its options take a last frame, sent after the first',
   async run({ page, url, a11y, shot }) {
+    const queued: { image_url?: string; end_image_url?: string }[] = [];
+    page.on('request', (r) => {
+      if (r.url().endsWith('/video/queue')) queued.push(r.postDataJSON());
+    });
     await page.goto(url);
     await addVenice(page);
     await page.getByRole('button', { name: 'Video', exact: true }).click();
@@ -200,6 +205,27 @@ export const video: Flow = {
     const clip = page.locator('[data-message-id] video').first();
     await until('the video to load', () => clip.evaluate((e: HTMLVideoElement) => e.readyState >= 1 && e.duration > 0));
     await a11y('video answer');
+    // A last frame: offered only after a first, by a model that takes one
+    const settings = page.getByRole('dialog', { name: 'Video settings' });
+    await pickFiles(page, () => page.getByRole('button', { name: 'First frame', exact: true }).click(), { name: 'dawn.png', mimeType: 'image/png', buffer: samplePng() });
+    await page.getByRole('button', { name: /^Video model:/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: /Mock Video \(image\)/ }).click();
+    await page.getByRole('button', { name: /^Video settings/ }).click();
+    if (await settings.getByText('Last frame', { exact: true }).count()) throw new Error('A model that takes no last frame offers one');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^Video model:/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: /Mock Video Transition/ }).click();
+    await page.getByRole('button', { name: /^Video settings/ }).click();
+    await pickFiles(page, () => settings.getByRole('button', { name: 'Choose image' }).click(), { name: 'dusk.png', mimeType: 'image/png', buffer: samplePng() });
+    await settings.getByRole('button', { name: 'Remove the last frame' }).waitFor();
+    await shot('video options with a last frame');
+    await a11y('video options with a last frame');
+    await page.keyboard.press('Escape');
+    await page.getByPlaceholder('Describe the video').fill('From dawn to dusk');
+    await page.getByRole('button', { name: 'Generate', exact: true }).click();
+    await until('the job to be queued with both frames', () => queued.some((b) => b.image_url?.startsWith('data:image/png') && b.end_image_url?.startsWith('data:image/png')));
+    // The first video, played, shows its own controls: this one is the only one still to play
+    await page.getByRole('button', { name: 'Play the video' }).waitFor({ timeout: 30_000 });
   }
 };
 

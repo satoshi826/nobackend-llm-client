@@ -6,13 +6,16 @@
 // - Only the base tier: prompts above 200k / 272k tokens (Gemini Pro, OpenAI) and Claude Haiku 5.5 above 100k
 //   cost more than shown.
 // - DeepSeek: the peak price (off-peak is half), so the estimate errs high.
-// - Cache writes: Anthropic's 5-minute writes, 1.25x the input (WRITE_FACTOR); the other providers here charge none.
+// - Cache writes: Anthropic's 5-minute writes and OpenAI's 30-minute writes (GPT-5.6 and later), 1.25x the input
+//   (writeFactor); the other providers here, and OpenAI's earlier models, charge none. OpenAI's cached input on GPT-6.1
+//   and 6.2 (0.05x) is in the table as listed.
 // - Scheduled changes (`next`) switch on their date.
 //
-// Sources, fetched 2026-11-26:
+// Sources, fetched 2026-11-26 (OpenAI's again, and its prompt-caching guide, 2026-12-09):
 //   https://platform.claude.com/docs/en/about-claude/pricing
 //   https://aistudio.google.com/docs/pricing
 //   https://developers.openai.com/api/docs/pricing
+//   https://developers.openai.com/api/docs/guides/prompt-caching
 //   https://api-docs.deepseek.com/quick_start/pricing
 //   https://console.groq.com/docs/models
 import type { ModelInfo } from './types';
@@ -72,7 +75,7 @@ const TABLE: Record<string, Row[]> = {
     ['gpt-6-astra', 10, 1, 50],
     ['gpt-6-sol', 2, 0.2, 10],
     ['gpt-6-luna', 0.1, 0.01, 0.5],
-    ['gpt-5.6-sol', 4, 0.4, 20],
+    ['gpt-5.6-sol', 5, 0.5, 30],
     ['gpt-5.6-terra', 2, 0.2, 12],
     ['gpt-5.6-luna', 0.2, 0.02, 1.2],
     ['gpt-5.5-pro', 30, null, 180],
@@ -111,7 +114,8 @@ const TABLE: Record<string, Row[]> = {
 };
 
 /** What writing to the prompt cache costs, as a multiple of the input price, where it costs more than input */
-const WRITE_FACTOR: Record<string, number> = { anthropic: 1.25 };
+const writeFactor = (presetId: string, modelId: string): number | undefined =>
+  presetId === 'anthropic' || (presetId === 'openai' && /^gpt-(5\.([6-9]|\d{2})|([6-9]|\d{2})(\.\d+)?)-/.test(modelId)) ? 1.25 : undefined;
 
 /** A dated snapshot of a model: claude-haiku-4-5-20251001, gpt-4o-2024-08-06 */
 const SNAPSHOT = /^-(\d{8}|\d{4}-\d{2}-\d{2})$/;
@@ -122,7 +126,7 @@ export function listPrice(presetId: string, modelId: string, today = new Date().
   if (!row) return undefined;
   const [, input, cached, output, next] = row;
   const p = next && today >= next.from ? next : { input, cached, output };
-  const write = WRITE_FACTOR[presetId];
+  const write = writeFactor(presetId, modelId);
   return {
     inputPerMTok: p.input,
     outputPerMTok: p.output,

@@ -2,8 +2,8 @@
 // at build time.
 import type { ModelInfo, ProviderEvent, ProviderPreset } from '../types';
 import { CHAT_COMPLETIONS_PARAMS, numberOf } from '../openai-compatible';
-import { ANTHROPIC_PARAMS } from '../anthropic';
-import { GEMINI_PARAMS } from '../gemini';
+import { ANTHROPIC_PARAMS, claudeThinking } from '../anthropic';
+import { GEMINI_PARAMS, geminiLevels } from '../gemini';
 import { ENDPOINTS, type Endpoint } from '../endpoints';
 import { definePreset, FLEX_PARAMS, flexTier } from './define';
 import { t as tp } from './messages';
@@ -37,8 +37,12 @@ export const anthropicPreset = definePreset(ENDPOINTS.anthropic, {
     const cap = raw.capabilities;
     const has = (c: any) => (cap ? c?.supported === true : true);
     const ends = typeof raw.retires_at === 'string' ? raw.retires_at.slice(0, 10) : undefined;
-    // The effort levels the model takes (output_config.effort), as the list names them
+    // The effort levels the model takes (output_config.effort), as the list names them, after 'none' where it says
+    // thinking can be turned off and turned on as the level asks (adaptive); its default level, the list does not say
     const efforts = cap?.effort?.supported === true ? Object.keys(cap.effort).filter((k) => k !== 'supported' && cap.effort[k]?.supported === true) : [];
+    const types = cap?.thinking?.types ?? {};
+    const off = types.adaptive?.supported === true && (types.disabled?.supported === true || types.between_tools?.supported === true);
+    const levels = off && efforts.length ? ['none', ...efforts] : efforts;
     return model(providerId, String(raw.id), String(raw.display_name ?? raw.id), {
       releasedAt: timeOf(raw.created_at),
       contextLength: typeof raw.max_input_tokens === 'number' ? raw.max_input_tokens : undefined,
@@ -47,7 +51,8 @@ export const anthropicPreset = definePreset(ENDPOINTS.anthropic, {
         tools: true,
         vision: has(cap?.image_input),
         reasoning: cap ? cap.thinking?.supported === true : undefined,
-        reasoningEffort: efforts.length ? efforts : undefined,
+        reasoningEffort: levels.length ? levels : undefined,
+        defaultEffort: levels.length ? claudeThinking(String(raw.id)).defaultEffort : undefined,
         webSearch: has(cap?.server_tools?.web_search),
         jsonSchema: cap ? has(cap.structured_outputs) : undefined
       },
@@ -93,6 +98,7 @@ export const geminiPreset = definePreset(ENDPOINTS.gemini, {
     const methods: string[] = Array.isArray(raw.supportedGenerationMethods) ? raw.supportedGenerationMethods : ['generateContent'];
     if (!methods.includes('generateContent')) return null;
     const imageOutput = geminiImageOut(id);
+    const thinking = geminiLevels(id);
     return model(providerId, id, String(raw.displayName ?? raw.display_name ?? id), {
       description: typeof raw.description === 'string' ? raw.description : undefined,
       contextLength: typeof raw.inputTokenLimit === 'number' ? raw.inputTokenLimit : undefined,
@@ -101,6 +107,8 @@ export const geminiPreset = definePreset(ENDPOINTS.gemini, {
         tools: !id.startsWith('gemma') && !imageOutput,
         vision: true,
         reasoning: raw.thinking === true || /2\.5|thinking|[3-9]\./.test(id),
+        reasoningEffort: thinking?.levels,
+        defaultEffort: thinking?.default,
         webSearch: geminiSearches(id),
         imageOutput
       }
@@ -110,12 +118,14 @@ export const geminiPreset = definePreset(ENDPOINTS.gemini, {
 
 // ---- OpenAI (Chat Completions; images go through the images feature with the same key) ----
 /**
- * The effort levels of a model by its name (the model list says nothing of what a model can do): GPT-6 and later as
- * GPT-6's models page lists them ('none' on gpt-6 and gpt-6.1 only), GPT-5 and the o-series the three common ones
+ * The effort levels of a model and its default, by its name (the model list says nothing of what a model can do), as
+ * the model pages list them (read 2026-12-09): 'none' on gpt-6-sol, gpt-6-luna and gpt-6.1-terra only, the default
+ * medium where a page says so (GPT-6.2 and Astra say none); GPT-5 and the o-series the three common ones
  */
-function openaiEfforts(id: string): string[] | undefined {
-  if (/^gpt-([6-9]|\d{2})/.test(id)) return [...(/^gpt-6(\.1)?-/.test(id) ? ['none'] : []), 'low', 'medium', 'high', 'xhigh', 'max'];
-  if (/^o\d|^gpt-5/.test(id)) return ['low', 'medium', 'high'];
+function openaiEfforts(id: string): { levels: string[]; default?: string } | undefined {
+  if (/^gpt-([6-9]|\d{2})/.test(id))
+    return { levels: [...(/^gpt-6-(sol|luna)|^gpt-6\.1-terra/.test(id) ? ['none'] : []), 'low', 'medium', 'high', 'xhigh', 'max'], ...(/^gpt-6(\.1)?-(sol|luna|terra)/.test(id) ? { default: 'medium' } : {}) };
+  if (/^o\d|^gpt-5/.test(id)) return { levels: ['low', 'medium', 'high'], default: 'medium' };
   return undefined;
 }
 /** Models that take no images (every model since GPT-4o takes them) */
@@ -140,7 +150,7 @@ export const openaiPreset = definePreset(ENDPOINTS.openai, {
     ...CHAT_COMPLETIONS_PARAMS,
     ...FLEX_PARAMS,
     max_completion_tokens: { offered: "the chat's answer length (the model list gives no longest)" },
-    reasoning_effort: { offered: "the levels of the model's family, by its name: the model list gives none" },
+    reasoning_effort: { offered: "the levels of the model's page, by its name ('none' turns thinking off): the model list gives none" },
     prompt_cache_key: { auto: "the conversation's id: its requests reach the machine that holds its cache" },
     verbosity: { out: 'not yet offered' },
     web_search_options: { out: 'not yet offered: search on Chat Completions takes the search models, left out of the list' }
@@ -154,7 +164,7 @@ export const openaiPreset = definePreset(ENDPOINTS.openai, {
     const efforts = openaiEfforts(id);
     return model(providerId, id, id, {
       releasedAt: timeOf(raw.created),
-      capabilities: { tools: true, vision: !OPENAI_TEXT_ONLY.test(id), reasoning: !!efforts, reasoningEffort: efforts },
+      capabilities: { tools: true, vision: !OPENAI_TEXT_ONLY.test(id), reasoning: !!efforts, reasoningEffort: efforts?.levels, defaultEffort: efforts?.default },
       deprecated: typeof raw.shutdown_date === 'string' ? { date: raw.shutdown_date } : undefined
     });
   }
@@ -179,24 +189,41 @@ export const deepseekPreset = definePreset(ENDPOINTS.deepseek, {
   modelsPath: 'models',
   params: {
     ...CHAT_COMPLETIONS_PARAMS,
-    reasoning_effort: { offered: 'the levels the model list gives (effort.supported_levels)' },
-    thinking: { out: 'not yet offered: thinking turned off (thinking.type disabled)' }
+    reasoning_effort: { offered: "the levels the model list gives (effort.supported_levels), after 'none', which turns thinking off (every model, as the docs say)" },
+    thinking: { out: "reasoning_effort 'none' turns thinking off as thinking.type disabled does" }
   },
   mapModel(raw, providerId) {
     if (!raw?.id) return null;
     const id = String(raw.id);
     const inputs: string[] = Array.isArray(raw.input_modalities) ? raw.input_modalities : [];
-    const levels: unknown[] = Array.isArray(raw.effort?.supported_levels) ? raw.effort.supported_levels : [];
+    // The list leaves out 'none', which every model takes; it thinks unless told otherwise, at the default level given
+    const levels: string[] = Array.isArray(raw.effort?.supported_levels) ? raw.effort.supported_levels.map(String) : [];
+    const defaultLevel = typeof raw.effort?.default_level === 'string' ? raw.effort.default_level : undefined;
     return model(providerId, id, typeof raw.name === 'string' ? raw.name : id, {
       contextLength: numberOf(raw.context_window),
       maxOutputTokens: numberOf(raw.max_output_tokens),
-      capabilities: { tools: true, vision: inputs.includes('image'), reasoning: raw.effort ? true : id.includes('reasoner'), reasoningEffort: levels.length ? levels.map(String) : undefined }
+      capabilities: {
+        tools: true,
+        vision: inputs.includes('image'),
+        reasoning: raw.effort ? true : id.includes('reasoner'),
+        reasoningEffort: levels.length ? ['none', ...levels.filter((l) => l !== 'none')] : undefined,
+        defaultEffort: levels.length ? defaultLevel : undefined
+      }
     });
   }
 });
 
 // ---- Groq ----
 const GROQ_SKIP = /whisper|tts|guard|playai|orpheus|distil|compound/;
+/**
+ * Levels and default of the models Groq's reasoning docs list (read 2026-12-09; its model list says nothing of
+ * reasoning): 'none' turns Qwen's thinking off, and is its default (no reasoning unless asked)
+ */
+const GROQ_EFFORTS: [RegExp, string[], string][] = [
+  [/^openai\/gpt-oss-(20b|120b)$/, ['low', 'medium', 'high'], 'medium'],
+  [/^qwen\/qwen3\.8-27b$/, ['none', 'low', 'medium', 'high'], 'none'],
+  [/^meta-models\/muse-spark-open$/, ['low', 'medium', 'high', 'xhigh'], 'xhigh']
+];
 /** Models with Groq's built-in browser search (gpt-oss) */
 const groqSearches = (id: string) => /^openai\/gpt-oss-(20b|120b)$/.test(id);
 
@@ -238,7 +265,7 @@ export const groqPreset = definePreset(ENDPOINTS.groq, {
   defaultModels: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile'],
   reasoningResend: 'never',
   modelsPath: 'models',
-  params: CHAT_COMPLETIONS_PARAMS,
+  params: { ...CHAT_COMPLETIONS_PARAMS, reasoning_effort: { offered: "the levels of Groq's reasoning docs, by model (its model list gives none)" } },
   // Groq's browser search on the gpt-oss models
   nativeWebSearch: {
     supports: (id) => groqSearches(id),
@@ -255,11 +282,18 @@ export const groqPreset = definePreset(ENDPOINTS.groq, {
     if (!raw?.id || raw.active === false) return null;
     const id = String(raw.id);
     if (GROQ_SKIP.test(id)) return null;
+    const efforts = GROQ_EFFORTS.find(([match]) => match.test(id));
     return model(providerId, id, id, {
       releasedAt: timeOf(raw.created),
       contextLength: typeof raw.context_window === 'number' ? raw.context_window : undefined,
       maxOutputTokens: typeof raw.max_completion_tokens === 'number' ? raw.max_completion_tokens : undefined,
-      capabilities: { tools: true, reasoning: /gpt-oss|qwen3|deepseek-r1|qwq/.test(id), webSearch: groqSearches(id) }
+      capabilities: {
+        tools: true,
+        reasoning: !!efforts || /gpt-oss|qwen3|deepseek-r1|qwq/.test(id),
+        reasoningEffort: efforts?.[1],
+        defaultEffort: efforts?.[2],
+        webSearch: groqSearches(id)
+      }
     });
   }
 });

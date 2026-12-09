@@ -93,6 +93,12 @@ export interface VideoParams {
   audio?: boolean;
   /** The first frame: a stored image file */
   startFileId?: string;
+  /** The last frame, after a first one: a stored image file (models that take one) */
+  endFileId?: string;
+  /** Models that take one */
+  seed?: number;
+  /** What the video should not show (models that take it) */
+  negativePrompt?: string;
 }
 
 /** A video job at the provider, kept while it runs so waiting can go on after a reload */

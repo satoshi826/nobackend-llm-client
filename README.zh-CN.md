@@ -52,7 +52,7 @@ npm run tags:update # 用存档中最新的列表重建内置的 Danbooru 标签
 ### 不用真实 API 试用（模拟服务器）
 
 ```bash
-npm run mock      # 兼容 Venice / Anthropic / Gemini / OpenRouter / OpenAI / Tavily / Jina Reader 的模拟服务器（:8787）
+npm run mock      # 兼容 Venice / Anthropic / Gemini / OpenRouter / OpenAI / Together / Tavily / Jina Reader 的模拟服务器（:8787）
 VITE_VENICE_BASE_URL=http://localhost:8787/api/v1 \
 VITE_ANTHROPIC_BASE_URL=http://localhost:8787/anthropic/v1 \
 VITE_TAVILY_BASE_URL=http://localhost:8787/tavily \
@@ -60,7 +60,7 @@ VITE_JINA_BASE_URL=http://localhost:8787/jina \
 npm run dev
 ```
 
-**模拟密钥**: Venice 用 `mock-key`，Anthropic 用 `mock-ant`，Tavily 用 `tvly-mock`。Gemini（`mock-gem`）、OpenRouter（`mock-or`，模型列表、余额、图像、视频，以及只做简短回答的聊天；聊天的用量会报告提示缓存读取和写入的部分，Mock Claude 与 Claude 一样只缓存请求标记的部分）和 OpenAI（`mock-oai`）通过 `VITE_GEMINI_BASE_URL=http://localhost:8787/gemini/v1beta`、`VITE_OPENROUTER_BASE_URL=http://localhost:8787/openrouter/api/v1`、`VITE_OPENAI_BASE_URL=http://localhost:8787/openai/v1` 使用。模拟服务器也提供 Venice、OpenAI、Gemini 和 OpenRouter 的图像模型并生成 PNG，并受理三个视频 API 的生成（查询几次后返回一段短视频）：图像或视频提示词包含 `違反` 时返回内容政策拒绝（Venice 附带改写建议），图像提示词包含 `ぼかし` 时返回模糊处理的结果；对聊天模型说“絵を描いて”（图像工具开启时）会以 `path: assets/cat.png` 调用 `generate_image`，在没有工作文件夹的对话中接着说“絵をページに入れて”会用 `move_file` 按 ID 把该图像移入工作文件夹，并写出显示它的页面；附加图像后说“この写真をイラストにして”，会把该图像放进 `reference_images` 调用 `generate_image`（需先在图像模式中附加图像，选好可使用参考图像的图像模型，例如 Mock Image Edit）；说“スクリプトを書いて”会写出带语法错误的脚本，说“スクリプトを直して”会用 `edit_file` 修正它（文件工具开启时）。
+**模拟密钥**: Venice 用 `mock-key`，Anthropic 用 `mock-ant`，Tavily 用 `tvly-mock`。Gemini（`mock-gem`）、OpenRouter（`mock-or`，模型列表、余额、图像、视频，以及只做简短回答的聊天；聊天的用量会报告提示缓存读取和写入的部分，Mock Claude 与 Claude 一样只缓存请求标记的部分）和 OpenAI（`mock-oai`）通过 `VITE_GEMINI_BASE_URL=http://localhost:8787/gemini/v1beta`、`VITE_OPENROUTER_BASE_URL=http://localhost:8787/openrouter/api/v1`、`VITE_OPENAI_BASE_URL=http://localhost:8787/openai/v1` 使用，Together（`mock-tg`）通过 `VITE_TOGETHER_BASE_URL=http://localhost:8787/together/v1` 使用。Anthropic 的 Claude Mock 5 默认思考，Claude Mock 4.6 只在被要求时思考；二者都像真实列表一样列出思考量和思考类型，拒绝（400）模型不支持的值，回答中会注明请求的思考类型和思考量。OpenAI 提供 GPT-6 模型（gpt-6-sol 接受 `none`，gpt-6.2-sol 拒绝）和 GPT Image 2、2.6；Together 提供一个可关闭思考的聊天模型和两个 FLUX 图像模型。各模拟服务都会拒绝模型不支持的画质、尺寸、图像选项，以及 OpenRouter 视频的尾帧、种子和 Veo 的反向提示词（开启零数据保留的视频也会被拒绝）。模拟服务器也提供 Venice、OpenAI、Gemini 和 OpenRouter 的图像模型并生成 PNG，并受理三个视频 API 的生成（查询几次后返回一段短视频）：图像或视频提示词包含 `違反` 时返回内容政策拒绝（Venice 附带改写建议），图像提示词包含 `ぼかし` 时返回模糊处理的结果；对聊天模型说“絵を描いて”（图像工具开启时）会以 `path: assets/cat.png` 调用 `generate_image`，在没有工作文件夹的对话中接着说“絵をページに入れて”会用 `move_file` 按 ID 把该图像移入工作文件夹，并写出显示它的页面；附加图像后说“この写真をイラストにして”，会把该图像放进 `reference_images` 调用 `generate_image`（需先在图像模式中附加图像，选好可使用参考图像的图像模型，例如 Mock Image Edit）；说“スクリプトを書いて”会写出带语法错误的脚本，说“スクリプトを直して”会用 `edit_file` 修正它（文件工具开启时）。
 
 消息中的**关键词**会改变模拟服务器的行为:
 

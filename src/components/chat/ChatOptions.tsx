@@ -3,7 +3,7 @@
 // the model thinks, and whether its earlier reasoning goes back to it. Saved with the chat (state/chat-options.ts).
 import { useRef, useState } from 'preact/hooks';
 import { currentConv, currentPath } from '../../state/conversations';
-import { chatOptionsOf, DEFAULT_CHAT_OPTIONS, earlierReasoningOf, sendsReasoningBack, setChatOptions, toolOn, type ChatOptions } from '../../state/chat-options';
+import { chatOptionsOf, DEFAULT_CHAT_OPTIONS, earlierReasoningOf, EFFORT_NAMES, sendsReasoningBack, setChatOptions, thinkingSteps, toolOn, type ChatOptions } from '../../state/chat-options';
 import { modelOf, providerById } from '../../state/models';
 import { toolGroups, type ToolGroup } from '../../state/tool-registry';
 import { formatNumber } from '../../lib/i18n';
@@ -13,12 +13,6 @@ import { Button, Chevron, Icon, Select, cx } from '../ui';
 import { t } from './messages';
 
 const MAX_TOKENS = [1000, 2000, 4000, 8000, 16000, 32000, 64000, 128000];
-/** Levels from least to most: providers list theirs in any order, the menu shows them in this one */
-const EFFORT_NAMES = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
-const effortRank = (e: string) => {
-  const i = (EFFORT_NAMES as readonly string[]).indexOf(e);
-  return i < 0 ? EFFORT_NAMES.length : i;
-};
 const effortLabel = (e: string) => ((EFFORT_NAMES as readonly string[]).includes(e) ? t(`opts.effort.${e as (typeof EFFORT_NAMES)[number]}`) : e);
 
 const changed = (o: ChatOptions) => o.off.size > 0 || o.maxTokens !== null || o.reasoningEffort !== null || o.resendReasoning !== null;
@@ -68,7 +62,7 @@ function ChatOptionsPanel() {
   const onTools = allTools.filter((x) => toolOn(o, x.group, x.name));
   const groupOn = (g: ToolGroup) => g.tools.some((x) => toolOn(o, g.id, x.name));
   const sum = (list: { tokens: number }[]) => list.reduce((n, x) => n + x.tokens, 0);
-  const efforts = [...(model?.capabilities.reasoningEffort ?? [])].sort((a, b) => effortRank(a) - effortRank(b));
+  const thinking = thinkingSteps(model?.capabilities);
   // Some providers never take earlier reasoning back, and some always need it: there is nothing to choose
   const cfg = providerById(conv.providerId);
   const need = cfg ? earlierReasoningOf(cfg.id, conv.modelId) : 'never';
@@ -98,7 +92,6 @@ function ChatOptionsPanel() {
                     type="button"
                     class="-mx-1 flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left hover:bg-glass-strong"
                     aria-expanded={open}
-                    aria-label={t('opts.expand', { name: g.label })}
                     onClick={() => setShown(open ? new Set([...shown].filter((x) => x !== g.id)) : new Set([...shown, g.id]))}
                   >
                     <span class="min-w-0 flex-1 truncate">{g.label}</span>
@@ -150,14 +143,16 @@ function ChatOptionsPanel() {
         </Select>
       </label>
 
-      {efforts.length > 0 && (
+      {/* One step per level, off first where the model can be told not to think; the model's own default, when its
+          provider says which, is that level marked as such, and chosen sends nothing */}
+      {thinking.levels.length > 0 && (
         <label class="flex items-center justify-between gap-3">
           {t('opts.effort')}
-          <Select compact value={o.reasoningEffort ?? ''} onChange={(e) => set({ reasoningEffort: (e.target as HTMLSelectElement).value || null })}>
-            <option value="">{t('opts.effortDefault')}</option>
-            {efforts.map((x) => (
-              <option key={x} value={x}>
-                {effortLabel(x)}
+          <Select compact value={o.reasoningEffort === thinking.default ? '' : (o.reasoningEffort ?? '')} onChange={(e) => set({ reasoningEffort: (e.target as HTMLSelectElement).value || null })}>
+            {!thinking.default && <option value="">{t('opts.effortDefault')}</option>}
+            {thinking.levels.map((x) => (
+              <option key={x} value={x === thinking.default ? '' : x}>
+                {x === thinking.default ? t('opts.effortIsDefault', { level: effortLabel(x) }) : effortLabel(x)}
               </option>
             ))}
           </Select>

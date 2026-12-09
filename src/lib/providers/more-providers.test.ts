@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { ANTHROPIC_DEFAULT_MAX_TOKENS, anthropicAdapter, buildAnthropicBody, toAnthropic } from './anthropic';
 import { anthropicPreset, customPreset, deepseekPreset, geminiPreset, groqPreset } from './presets/more';
 import { buildChatBody } from './openai-compatible';
+import { buildGeminiBody } from './gemini';
+import { openrouterPreset } from './presets/openrouter';
+import { togetherPreset } from './presets/hosts';
 import { appDirectOrigins, keyedProviderOrigins, parseCustomProviders } from './endpoints';
 import { appCsp, vaultCsp } from '../../../csp.config';
 import type { ChatMessage, ProviderConfig, ProviderEvent, Transport } from './types';
@@ -75,6 +78,23 @@ describe('Anthropic adapter', () => {
     for (const model of ['claude-opus-5-5', 'claude-fable-5-2', 'claude-mythos-5-1', 'claude-sonnet-5', 'claude-haiku-5-5', 'claude-opus-6'])
       expect(body(model).thinking, model).toEqual({ type: 'adaptive', display: 'summarized', block_binding: { prefix_mismatch_behavior: 'drop_block' } });
     for (const model of ['claude-opus-4-8', 'claude-sonnet-4-6', 'claude-haiku-4-5', 'claude-3-5-sonnet-20241022', 'm']) expect(body(model).thinking, model).toBeUndefined();
+  });
+
+  it("follows the chat's thinking level: off with nothing else, adaptive with the effort at a level, the effort alone on a model without adaptive thinking", () => {
+    const body = (model: string, reasoningEffort: string) => buildAnthropicBody({ model, messages: [msg('user', [{ type: 'text', text: 'hi' }])], params: { reasoningEffort }, signal: new AbortController().signal });
+    // Off: display and block_binding are refused with it, and an effort above high too on some models
+    expect(body('claude-sonnet-5', 'none')).toMatchObject({ thinking: { type: 'disabled' } });
+    expect(body('claude-sonnet-5', 'none').thinking).toEqual({ type: 'disabled' });
+    expect(body('claude-sonnet-5', 'none')).not.toHaveProperty('output_config');
+    expect(body('claude-sonnet-5-5', 'none').thinking).toEqual({ type: 'between_tools' });
+    expect(body('claude-sonnet-4-6', 'none').thinking).toEqual({ type: 'disabled' });
+    // A level turns Claude 4.6's thinking on (adaptive, its summary shown); block_binding is for Claude 5's kept thinking
+    expect(body('claude-sonnet-4-6', 'high')).toMatchObject({ thinking: { type: 'adaptive', display: 'summarized' }, output_config: { effort: 'high' } });
+    expect(body('claude-sonnet-4-6', 'high').thinking).not.toHaveProperty('block_binding');
+    expect(body('claude-opus-5-5', 'max')).toMatchObject({ thinking: { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } }, output_config: { effort: 'max' } });
+    const older = body('claude-opus-4-5-20251101', 'high');
+    expect(older).not.toHaveProperty('thinking');
+    expect(older.output_config).toEqual({ effort: 'high' });
   });
 
   it('streams a thinking summary as reasoning, and keeps its signature in a step sent back as received', async () => {
@@ -227,6 +247,22 @@ describe('OpenAI-compatible presets', () => {
     expect(ds.filter((m: any) => m.role === 'assistant').map((m: any) => m.reasoning_content)).toEqual(['thought', 'tool thought', 'last']);
     expect(deepseekPreset.earlierReasoning?.('deepseek-flash')).toBe('required');
     expect(buildChatBody(groqPreset, req).messages.some((m: any) => 'reasoning_content' in m)).toBe(false);
+  });
+  it("send thinking turned off in each provider's words", () => {
+    const off = { ...req, params: { reasoningEffort: 'none' } };
+    expect(buildChatBody(deepseekPreset, off).reasoning_effort).toBe('none');
+    expect(buildChatBody(openrouterPreset, off).reasoning).toEqual({ effort: 'none' });
+    const together = buildChatBody(togetherPreset, off);
+    expect(together.reasoning).toEqual({ enabled: false });
+    expect(together).not.toHaveProperty('reasoning_effort');
+    expect(buildChatBody(togetherPreset, { ...req, params: { reasoningEffort: 'high' } }).reasoning_effort).toBe('high');
+  });
+  it("send Gemini's thinking level, and none when the chat chose none", () => {
+    const body = (reasoningEffort?: string) => buildGeminiBody({ model: 'gemini-4-hydrogen', messages: withReasoning, params: { reasoningEffort }, signal: new AbortController().signal }).generationConfig;
+    expect(body('xhigh').thinkingConfig).toEqual({ includeThoughts: true, thinkingLevel: 'XHIGH' });
+    expect(body().thinkingConfig).toEqual({ includeThoughts: true });
+    expect(geminiPreset.mapModel!({ name: 'models/gemini-4-hydrogen' }, 'gemini')!.capabilities).toMatchObject({ reasoningEffort: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high' });
+    expect(geminiPreset.mapModel!({ name: 'models/gemini-3.5-flash-lite' }, 'gemini')!.capabilities).toMatchObject({ reasoningEffort: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'minimal' });
   });
   it('map only chat models', () => {
     expect(geminiPreset.mapModel!({ id: 'models/gemini-2.5-flash' }, 'gemini')?.id).toBe('gemini-2.5-flash');

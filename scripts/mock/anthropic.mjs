@@ -1,5 +1,8 @@
-// Anthropic's Messages API, at /anthropic/v1 (key "mock-ant" in x-api-key). Claude Mock 5 thinks as Claude 5 models do
-// (text only with display "summarized"; "思考を省略" → no text whatever was asked). Thinking blocks sent back must carry
+// Anthropic's Messages API, at /anthropic/v1 (key "mock-ant" in x-api-key). Its models list their capabilities as the
+// real list does, and a request asking for a thinking type or an effort its model does not take is refused (400):
+// Claude Mock 5 thinks as Claude 5 models do unless turned off (text only with display "summarized"; "思考を省略" → no
+// text whatever was asked), Claude Mock 4.6 only when asked (adaptive), Claude Mock not at all. Every answer tells the
+// thinking type and effort it was asked for. Thinking blocks sent back must carry
 // the signature the mock gave them, and with thinking on, a turn continued after tool calls must start with its
 // thinking block (else 400); "道具" → it lists the files first (bash or list_files). Every answer tells how many thinking blocks came back
 import { fail, failureAsked } from './failures.mjs';
@@ -10,16 +13,27 @@ function mockSignature(thinking) {
   return 'MOCKSIG.' + Buffer.from(thinking).toString('base64');
 }
 
+const yes = { supported: true };
+const no = { supported: false };
+/** Capabilities as the real list gives them: every key present, each level and type with its own support */
+const capabilities = (effort, types) => ({
+  image_input: yes,
+  pdf_input: yes,
+  structured_outputs: yes,
+  server_tools: { supported: true, web_search: yes },
+  effort: { supported: effort.length > 0, ...Object.fromEntries(['low', 'medium', 'high', 'xhigh', 'max'].map((l) => [l, effort.includes(l) ? yes : no])) },
+  thinking: { supported: types.length > 0, types: Object.fromEntries(['adaptive', 'enabled', 'disabled', 'between_tools'].map((k) => [k, types.includes(k) ? yes : no])) }
+});
+const MODELS = [
+  { id: 'claude-mock-1', display_name: 'Claude Mock', max_input_tokens: 200000, max_tokens: 8192, capabilities: capabilities([], []) },
+  { id: 'claude-mock-4-6', display_name: 'Claude Mock 4.6', max_input_tokens: 1000000, max_tokens: 128000, capabilities: capabilities(['low', 'medium', 'high', 'max'], ['adaptive', 'disabled']) },
+  { id: 'claude-mock-5', display_name: 'Claude Mock 5', max_input_tokens: 1000000, max_tokens: 128000, capabilities: capabilities(['low', 'medium', 'high', 'xhigh', 'max'], ['adaptive', 'disabled']) }
+];
+
 export async function anthropic(req, res, url) {
   if (req.headers['x-api-key'] !== 'mock-ant') return json(res, 401, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } });
   if (!req.headers['anthropic-version']) return json(res, 400, { type: 'error', error: { type: 'invalid_request_error', message: 'anthropic-version header is required' } });
-  if (url.pathname === '/anthropic/v1/models')
-    return json(res, 200, {
-      data: [
-        { id: 'claude-mock-1', display_name: 'Claude Mock', max_input_tokens: 200000, max_tokens: 8192 },
-        { id: 'claude-mock-5', display_name: 'Claude Mock 5', max_input_tokens: 1000000, max_tokens: 128000 }
-      ]
-    });
+  if (url.pathname === '/anthropic/v1/models') return json(res, 200, { data: MODELS });
   if (url.pathname === '/anthropic/v1/messages' && req.method === 'POST') {
     const b = await readBody(req);
     const lastUser = [...b.messages].reverse().find((m) => m.role === 'user');
@@ -27,9 +41,14 @@ export async function anthropic(req, res, url) {
     const failure = failureAsked(lastUser, b);
     if (fail(res, req, 'anthropic', failure)) return;
     const refuse = (message) => json(res, 400, { type: 'error', error: { type: 'invalid_request_error', message } });
-    // A model of Claude 5 and later thinks unless told otherwise, and refuses thinking turned off or given a budget
-    const thinks = Number(/^claude-[a-z]+-(\d+)/.exec(b.model)?.[1]) >= 5;
-    if (thinks && b.thinking && b.thinking.type !== 'adaptive') return refuse(`thinking.type "${b.thinking.type}" is not supported for this model; use "adaptive"`);
+    // What the model takes, as its list says; a model of Claude 5 and later thinks unless told otherwise
+    const caps = MODELS.find((m) => m.id === b.model)?.capabilities;
+    const type = b.thinking?.type;
+    if (type && caps?.thinking.types[type]?.supported !== true) return refuse(`thinking.type "${type}" is not supported for this model`);
+    if ((type === 'disabled' || type === 'between_tools') && (b.thinking.display || b.thinking.block_binding)) return refuse(`thinking: Extra inputs are not permitted with type "${type}"`);
+    const effort = b.output_config?.effort;
+    if (effort && caps?.effort[effort]?.supported !== true) return refuse(`output_config.effort "${effort}" is not supported for this model`);
+    const thinks = type === 'adaptive' || (!type && Number(/^claude-[a-z]+-(\d+)/.exec(b.model)?.[1]) >= 5);
     if (b.thinking?.block_binding && !String(req.headers['anthropic-beta'] ?? '').split(',').includes('thinking-binding-controls-2026-08-01')) return refuse('thinking.block_binding: Extra inputs are not permitted');
     // Thinking sent back: unchanged, with its signature
     const thoughts = b.messages.flatMap((m, i) => (m.role === 'assistant' && Array.isArray(m.content) ? m.content.map((c, j) => ({ c, at: `messages.${i}.content.${j}` })) : [])).filter(({ c }) => c.type === 'thinking');
@@ -119,7 +138,7 @@ export async function anthropic(req, res, url) {
     ev({ type: 'content_block_start', index: at, content_block: { type: 'text', text: '' } });
     const ans = toolTurn
       ? '道具の結果を受け取りました' + returned
-      : 'Anthropic モックの応答です。system: ' + (b.system ? 'あり' : 'なし') + ' / max_tokens: ' + b.max_tokens + returned + ' / あなた: ' + text.slice(0, 40);
+      : 'Anthropic モックの応答です。system: ' + (b.system ? 'あり' : 'なし') + ' / max_tokens: ' + b.max_tokens + returned + ` / thinking: ${type ?? '-'} / effort: ${effort ?? '-'}` + ' / あなた: ' + text.slice(0, 40);
     for (const p of chunked(ans)) { ev({ type: 'content_block_delta', index: at, delta: { type: 'text_delta', text: p } }); await sleep(15); }
     ev({ type: 'content_block_stop', index: at });
     ev({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: ans.length } });

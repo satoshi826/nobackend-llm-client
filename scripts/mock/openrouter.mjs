@@ -1,5 +1,7 @@
 // OpenRouter, at /openrouter/api/v1 (key "mock-or"): the model lists, the key's balance, chat (a short answer, its usage
-// with what the prompt cache read and wrote: prompt-cache.mjs), images and videos
+// with what the prompt cache read and wrote: prompt-cache.mjs), images and videos. A video request is refused (400) as
+// OpenRouter would: a last frame, a seed or an endpoint option the model's list entry does not take, and zero data
+// retention (no video endpoint keeps none)
 import { chunk, chunked, json, port, readBody, sleep } from './http.mjs';
 import { promptCache } from './prompt-cache.mjs';
 import { colourFor, makePng } from './images.mjs';
@@ -33,7 +35,7 @@ async function chat(res, body) {
 export async function openrouter(req, res, url) {
   const p = url.pathname.slice('/openrouter/api/v1'.length);
   if (p === '/videos/models') return json(res, 200, { data: [
-    { id: 'mock/veo', name: 'Mock Veo', supported_durations: [4, 8], supported_resolutions: ['720p', '1080p'], supported_aspect_ratios: ['16:9', '9:16'], supported_frame_images: ['first_frame', 'last_frame'], generate_audio: true, seed: true, pricing_skus: { duration_seconds_with_audio: '0.40', duration_seconds_without_audio: '0.20' } },
+    { id: 'mock/veo', name: 'Mock Veo', supported_durations: [4, 8], supported_resolutions: ['720p', '1080p'], supported_aspect_ratios: ['16:9', '9:16'], supported_frame_images: ['first_frame', 'last_frame'], generate_audio: true, seed: true, allowed_passthrough_parameters: ['negativePrompt'], pricing_skus: { duration_seconds_with_audio: '0.40', duration_seconds_without_audio: '0.20' } },
     { id: 'mock/wan', name: 'Mock Wan', supported_durations: [5], supported_resolutions: ['480p', '720p'], supported_aspect_ratios: null, supported_frame_images: null, generate_audio: false, seed: false, pricing_skus: { duration_seconds_480p: '0.05', duration_seconds_720p: '0.10' } }
   ] });
   if (p === '/images/models') return json(res, 200, { data: [
@@ -51,6 +53,18 @@ export async function openrouter(req, res, url) {
   if (p === '/videos' && req.method === 'POST') {
     const b = await readBody(req);
     if (String(b.prompt).includes('違反')) return json(res, 400, { error: { code: 400, message: 'Content policy violation' } });
+    const veo = b.model === 'mock/veo';
+    const frames = (b.frame_images ?? []).map((f) => f.frame_type);
+    const wrong = b.provider?.zdr
+      ? 'No endpoints found matching your data policy (Zero data retention)'
+      : frames.includes('last_frame') && (!veo || !frames.includes('first_frame'))
+        ? 'last_frame is not supported here'
+        : b.seed !== undefined && !veo
+          ? 'seed is not supported by this model'
+          : b.provider?.options && (!veo || typeof b.provider.options['google-vertex']?.parameters?.negativePrompt !== 'string')
+            ? 'provider.options: parameters not allowed for this model'
+            : '';
+    if (wrong) return json(res, 400, { error: { code: 400, message: wrong } });
     const id = queueVideo('ov');
     return json(res, 202, { id, polling_url: `http://localhost:${port}/openrouter/api/v1/videos/${id}`, status: 'pending' });
   }

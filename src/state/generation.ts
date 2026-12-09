@@ -16,7 +16,7 @@ import { accountInUse, modelOf, providerById } from './models';
 import { conversations, currentConv, currentId, endWriting, messages, pathTo, persistDraft, saveMessage, showMessage, shownPath, touchConversation, updateConversation, whenMessagesLoaded } from './conversations';
 import { heldEdit, openSettings, showToast } from './ui';
 import { chatOptionsOf, sendsReasoningBack } from './chat-options';
-import type { ChatParams, ProviderConfig, Usage } from '../lib/providers/types';
+import type { ChatParams, ModelInfo, ProviderConfig, Usage } from '../lib/providers/types';
 import { contributedBuiltinWebSearch, contributedDynamicTools, contributedTools, permissionOf, requestHandlerFor, systemPromptFor, withNotes, type ToolProviderContext } from './tool-registry';
 import { beginRun, endRun, runs } from './runs';
 import { observeProviderBalance } from './balance';
@@ -92,13 +92,18 @@ const storageFull = (e: unknown): boolean => {
   return err?.name === 'QuotaExceededError' || err?.inner?.name === 'QuotaExceededError';
 };
 
-/** The request's parameters: the temperature from settings, and this chat's answer length and reasoning effort */
-function replyParams(conv: Conversation): ChatParams | undefined {
+/**
+ * The request's parameters: the temperature from settings, and this chat's answer length and reasoning effort; an
+ * effort chosen for another model goes only if this one takes it (else the model's own default); with the model's
+ * list not here, as chosen
+ */
+function replyParams(conv: Conversation, model: ModelInfo | undefined): ChatParams | undefined {
   const o = chatOptionsOf(conv);
+  const effort = o.reasoningEffort && (!model || model.capabilities.reasoningEffort?.includes(o.reasoningEffort)) ? o.reasoningEffort : undefined;
   const p: ChatParams = {
     ...(settings.value.temperature != null ? { temperature: settings.value.temperature } : {}),
     ...(o.maxTokens ? { maxTokens: o.maxTokens } : {}),
-    ...(o.reasoningEffort ? { reasoningEffort: o.reasoningEffort } : {})
+    ...(effort ? { reasoningEffort: effort } : {})
   };
   return Object.keys(p).length ? p : undefined;
 }
@@ -178,7 +183,7 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
       model: modelId,
       history,
       systemPrompt,
-      params: replyParams(conv),
+      params: replyParams(conv, model),
       providerOptions,
       webSearch: nativeSearch === 'off' ? undefined : nativeSearch,
       imageOutput: !!model?.capabilities.imageOutput,

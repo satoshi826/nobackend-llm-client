@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { mapOpenRouterImageModel, openrouterImageProvider, pricingFromEndpoints } from './providers/openrouter';
 import { buildGenerateBody, buildMultiEditBody, mapImageModel } from './providers/venice';
-import { mapNanoImageModel, nanogptImageProvider } from './providers/hosts';
+import { mapNanoImageModel, mapTogetherImageModel, nanogptImageProvider, togetherImageProvider } from './providers/hosts';
 import lists from './fixtures/model-lists.json';
 import { buildGeminiImageBody, geminiImageProvider, mapGeminiImageModel } from './providers/gemini';
 import { buildOpenAIImageBody, mapOpenAIImageModel, openAISize, openaiImageProvider } from './providers/openai';
@@ -51,7 +51,7 @@ describe('OpenRouter image provider', () => {
 });
 
 describe("OpenRouter images follow the connection's routing", () => {
-  it('deny data collection always, and take the cheapest endpoint when the connection says so', async () => {
+  it('deny data collection always, and keep to endpoints that keep no data and take the cheapest when the connection says so', async () => {
     const send = async (settings: Record<string, boolean>) => {
       const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
       await openrouterImageProvider.generate(params({ model: 'a/b' }), undefined, { config: cfg('https://or/api/v1'), settings, auth: undefined, transport: t });
@@ -60,6 +60,7 @@ describe("OpenRouter images follow the connection's routing", () => {
     expect(await send({})).toEqual({ data_collection: 'deny' });
     // Quantization is a choice of text models' endpoints only
     expect(await send({ noLowBits: true, cheapest: true })).toEqual({ data_collection: 'deny', sort: 'price' });
+    expect(await send({ zdr: true })).toEqual({ data_collection: 'deny', zdr: true });
   });
 });
 
@@ -91,20 +92,26 @@ describe('OpenAI image provider', () => {
   it('maps GPT Image and ignores other models (DALL·E is shut down)', () => {
     for (const id of ['gpt-4o', 'dall-e-3']) expect(mapOpenAIImageModel({ id })).toBeNull();
     const gpt = mapOpenAIImageModel({ id: 'gpt-image-2' })!;
-    expect([...new Set(gpt.constraints.sizes.map((s) => s.aspect))]).toEqual(['1:1', '3:2', '2:3']);
+    expect([...new Set(gpt.constraints.sizes.map((s) => s.aspect))]).toEqual(['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16']);
     expect(gpt.constraints).toMatchObject({ defaultSize: '1:1 medium', tierLabel: 'quality' });
     expect(gpt.constraints.sizes.filter((s) => s.aspect === '1:1').map((s) => s.tier)).toEqual(['low', 'medium', 'high']);
+    // GPT Image 2.5 and 2.6 take two more quality levels
+    for (const id of ['gpt-image-2.5-flare', 'gpt-image-2.6-sunburst']) expect(mapOpenAIImageModel({ id })!.constraints.sizes.filter((s) => s.aspect === '1:1').map((s) => s.tier)).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
   });
   it('maps aspect ratios to sizes', () => {
     const gpt = mapOpenAIImageModel({ id: 'gpt-image-2' })!;
     expect(openAISize(params({ model: 'gpt-image-2', size: '3:2 high' }), gpt)).toEqual({ size: '1536x1024', quality: 'high' });
-    expect(openAISize(params({ model: 'gpt-image-2', aspectRatio: '16:9' })).size).toBe('1024x1024');
+    // A custom size in multiples of 16 for the other aspect ratios; an aspect ratio the model has not, the square
+    expect(openAISize(params({ model: 'gpt-image-2', size: '16:9 medium' }), gpt).size).toBe('1536x864');
+    expect(openAISize(params({ model: 'gpt-image-2', aspectRatio: '21:9' })).size).toBe('1024x1024');
   });
   it('prices the current GPT Image models from the table, and leaves the others unknown', () => {
     const cost = (model: string, size: string) => generationCost(params({ model, size }), mapOpenAIImageModel({ id: model })!);
     expect(generationCost(params({ model: 'gpt-image-2', size: '1:1 high', variants: 2 }), mapOpenAIImageModel({ id: 'gpt-image-2' })!)).toBeCloseTo(0.422);
     expect(cost('gpt-image-2', '3:2 low')).toBeCloseTo(0.005);
     expect(cost('gpt-image-2-2026-04-21', '2:3 medium')).toBeCloseTo(0.041);
+    // The table prices the three standard sizes only
+    expect(cost('gpt-image-2', '16:9 medium')).toBeUndefined();
     // Priced only per token, or shut down: no price rather than another model's
     for (const model of ['gpt-image-2.6-sunburst', 'gpt-image-2.5-flare', 'gpt-image-1', 'gpt-image-1.5', 'gpt-image-1-mini', 'gpt-image-9']) expect(cost(model, '1:1 medium')).toBeUndefined();
   });
@@ -118,6 +125,26 @@ describe('OpenAI image provider', () => {
   });
 });
 
+describe('Together image provider', () => {
+  it("offers each FLUX model what the parameters guide's table says it takes, and sends only that", async () => {
+    const model = (id: string) => mapTogetherImageModel({ id, type: 'image' })!;
+    expect(model('black-forest-labs/FLUX.1-schnell')).toMatchObject({ options: { seed: true, negativePrompt: true }, extras: [{ key: 'steps', max: 12, default: 4 }] });
+    expect(model('black-forest-labs/FLUX.2-flex')).toMatchObject({ options: { seed: true, negativePrompt: false }, extras: [{ key: 'steps', default: 20 }, { key: 'guidance', default: 3.5 }] });
+    expect(model('black-forest-labs/FLUX.2-pro').extras).toBeUndefined();
+    expect(model('ByteDance-Seed/Seedream-4.0')).toMatchObject({ options: { seed: false, negativePrompt: false } });
+    const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
+    const send = (id: string, extra?: object) =>
+      togetherImageProvider.generate(params({ model: id, seed: 7, negativePrompt: 'dogs', extra }), model(id), { config: cfg('https://tg/v1'), settings: {}, auth: undefined, transport: t });
+    await send('black-forest-labs/FLUX.1-schnell', { steps: 6 });
+    expect(calls[0].body).toMatchObject({ seed: 7, negative_prompt: 'dogs', steps: 6 });
+    await send('black-forest-labs/FLUX.2-dev', { guidance: 5 });
+    expect(calls[1].body).toMatchObject({ seed: 7, guidance_scale: 5 });
+    expect(calls[1].body).not.toHaveProperty('negative_prompt');
+    await send('ByteDance-Seed/Seedream-4.0');
+    expect(calls[2].body).not.toHaveProperty('seed');
+  });
+});
+
 describe('image sizes', () => {
   const m = mapOpenAIImageModel({ id: 'gpt-image-2' })!;
   it('finds a size by id, by aspect ratio and tier, by aspect in the default tier, else the default', () => {
@@ -125,7 +152,7 @@ describe('image sizes', () => {
     expect(sizeOf(m, { aspectRatio: '2:3', resolution: 'high' })?.id).toBe('2:3 high');
     // A tier of another model (Venice's "2K") falls back to this model's default tier
     expect(sizeOf(m, { size: '2:3 2K', aspectRatio: '2:3', resolution: '2K' })?.id).toBe('2:3 medium');
-    expect(sizeOf(m, { aspectRatio: '16:9' })?.id).toBe('1:1 medium');
+    expect(sizeOf(m, { aspectRatio: '21:9' })?.id).toBe('1:1 medium');
   });
 });
 

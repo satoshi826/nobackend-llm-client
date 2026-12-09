@@ -93,7 +93,10 @@ function cleanVideoParams(x: any): VideoParams | undefined {
     resolution: str(x.resolution),
     aspectRatio: str(x.aspectRatio),
     audio: x.audio === true || undefined,
-    startFileId: str(x.startFileId)
+    startFileId: str(x.startFileId),
+    endFileId: str(x.endFileId),
+    seed: typeof x.seed === 'number' && Number.isInteger(x.seed) ? x.seed : undefined,
+    negativePrompt: str(x.negativePrompt)
   };
 }
 

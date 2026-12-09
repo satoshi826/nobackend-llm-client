@@ -56,14 +56,15 @@ export const venicePreset = definePreset(ENDPOINTS.venice, {
   modelsPath: 'models?type=text',
   params: {
     ...CHAT_COMPLETIONS_PARAMS,
-    reasoning_effort: { offered: 'the levels the model list gives (reasoningEffortOptions)' },
+    reasoning_effort: { offered: "the levels the model list gives (reasoningEffortOptions, where 'none' turns thinking off) and its default" },
     prompt_cache_key: { auto: "the conversation's id: its requests reach the cache that holds it" },
     'venice_parameters.include_venice_system_prompt': { offered: "the connection's setting (off for side jobs)" },
     'venice_parameters.enable_web_search': { offered: 'web search, on the models the list says can' },
     'venice_parameters.enable_web_citations': { auto: 'with web search: its sources' },
     'venice_parameters.include_search_results_in_stream': { auto: 'with web search: its sources' },
     'venice_parameters.strip_thinking_response': { auto: 'side jobs read only the answer' },
-    'venice_parameters.disable_thinking': { out: 'not yet offered: thinking turned off' }
+    'venice_parameters.disable_thinking': { out: "reasoning_effort 'none' turns thinking off where the list offers it; which other models take this, neither the list nor the docs say" },
+    'reasoning.enabled': { out: "reasoning_effort 'none' does the same" }
   },
   get corsHint() {
     return tp('cors.venice');
@@ -85,7 +86,8 @@ export const venicePreset = definePreset(ENDPOINTS.venice, {
         vision: !!cap.supportsVision,
         tools: !!cap.supportsFunctionCalling,
         reasoning: !!cap.supportsReasoning,
-        reasoningEffort: cap.supportsReasoningEffort && Array.isArray(cap.reasoningEffortOptions) ? cap.reasoningEffortOptions : undefined,
+        reasoningEffort: cap.supportsReasoningEffort && Array.isArray(cap.reasoningEffortOptions) ? cap.reasoningEffortOptions.map(String) : undefined,
+        defaultEffort: cap.supportsReasoningEffort && typeof cap.defaultReasoningEffort === 'string' ? cap.defaultReasoningEffort : undefined,
         webSearch: !!cap.supportsWebSearch,
         jsonSchema: !!cap.supportsResponseSchema
       },

@@ -60,8 +60,8 @@ export const geminiVideoProvider: VideoProvider = {
     const rate = perSecondFor(m, p.resolution, true);
     return rate === undefined ? undefined : rate * p.duration;
   },
-  async start(p, _m, firstFrame, c) {
-    const frame = firstFrame ? { mime: firstFrame.type || 'image/png', data: await blobToBase64(firstFrame) } : undefined;
+  async start(p, _m, { first }, c) {
+    const frame = first ? { mime: first.type || 'image/png', data: await blobToBase64(first) } : undefined;
     const res = await sendVideoRequest(c.transport, joinUrl(c.config.baseUrl, 'interactions'), jsonPost(geminiVideoBody(p, frame), c.signal), c.auth);
     const v = videoOf(await res.json());
     if (v?.data) return { video: base64ToBlob(v.data, v.mime) };

@@ -17,16 +17,21 @@ describe('model lists', () => {
       {
         id: 'a/b',
         supported_parameters: ['tools', 'reasoning'],
-        reasoning: { supported_efforts: ['max', 'xhigh', 'high', 'low', 'none'], default_effort: 'high' },
+        reasoning: { mandatory: false, default_enabled: false, supported_efforts: ['max', 'xhigh', 'high', 'low', 'none'], default_effort: 'high' },
         pricing: { prompt: '0.000008', completion: '0.000008', input_cache_read: '0.000002' },
         expiration_date: '2027-02-10'
       },
       'openrouter'
     )!;
-    expect(m.capabilities.reasoningEffort).toEqual(['max', 'xhigh', 'high', 'low', 'none']);
+    // Off first; off by default when the list says reasoning is not on unless asked
+    expect(m.capabilities).toMatchObject({ reasoningEffort: ['none', 'max', 'xhigh', 'high', 'low'], defaultEffort: 'none' });
     expect(m.pricing).toMatchObject({ inputPerMTok: 8, cachedInputPerMTok: 2 });
     expect(m.deprecated).toEqual({ date: '2027-02-10' });
-    // A reasoning model without listed levels gets the usual three
+    // Reasoning that cannot be turned off has no off; one with no levels, only off; an older list the usual three
+    const reasoning = (r: object) => openrouterPreset.mapModel!({ id: 'c/d', supported_parameters: ['reasoning'], reasoning: r }, 'openrouter')!.capabilities;
+    expect(reasoning({ mandatory: true, supported_efforts: ['high', 'medium', 'none'], default_effort: 'medium' })).toMatchObject({ reasoningEffort: ['high', 'medium'], defaultEffort: 'medium' });
+    expect(reasoning({ mandatory: false, default_enabled: true, supports_max_tokens: true }).reasoningEffort).toEqual(['none']);
+    expect(reasoning({ mandatory: true, default_enabled: true }).reasoningEffort).toBeUndefined();
     expect(openrouterPreset.mapModel!({ id: 'c/d', supported_parameters: ['reasoning'] }, 'openrouter')!.capabilities.reasoningEffort).toEqual(['low', 'medium', 'high']);
   });
 
@@ -56,7 +61,14 @@ describe('model lists', () => {
       thinking: { supported: true, types: { adaptive: yes, disabled: yes } }
     };
     const m = anthropicPreset.mapModel!({ id: 'claude-x', display_name: 'X', capabilities, lifecycle: 'deprecated', retires_at: '2027-01-15T00:00:00Z' }, 'anthropic')!;
-    expect(m.capabilities).toEqual({ tools: true, vision: false, reasoning: true, reasoningEffort: ['low', 'medium', 'high', 'max'], webSearch: true, jsonSchema: true });
+    // Off first where adaptive thinking can be turned off; the default level by the model's name (the list has none)
+    expect(m.capabilities).toEqual({ tools: true, vision: false, reasoning: true, reasoningEffort: ['none', 'low', 'medium', 'high', 'max'], defaultEffort: 'high', webSearch: true, jsonSchema: true });
+    const thinking = (id: string, types: object) => anthropicPreset.mapModel!({ id, capabilities: { ...capabilities, thinking: { supported: true, types } } }, 'anthropic')!.capabilities;
+    expect(thinking('claude-opus-5-5', { adaptive: yes, disabled: no, between_tools: no })).toMatchObject({ reasoningEffort: ['low', 'medium', 'high', 'max'], defaultEffort: 'medium' });
+    expect(thinking('claude-sonnet-5-5', { adaptive: yes, disabled: no, between_tools: yes })).toMatchObject({ reasoningEffort: ['none', 'low', 'medium', 'high', 'max'] });
+    expect(thinking('claude-sonnet-4-6', { adaptive: yes, disabled: yes })).toMatchObject({ reasoningEffort: ['none', 'low', 'medium', 'high', 'max'], defaultEffort: 'none' });
+    // Claude 4.5 takes no adaptive thinking: its levels are its effort alone
+    expect(thinking('claude-opus-4-5-20251101', { adaptive: no, enabled: yes, disabled: yes }).reasoningEffort).toEqual(['low', 'medium', 'high', 'max']);
     const plain = anthropicPreset.mapModel!({ id: 'claude-z', capabilities: { ...capabilities, effort: { supported: false, low: no }, thinking: { supported: false } } }, 'anthropic')!;
     expect(plain.capabilities).toMatchObject({ reasoning: false, reasoningEffort: undefined });
     expect(m.deprecated).toEqual({ date: '2027-01-15' });
@@ -70,14 +82,18 @@ describe('model lists', () => {
       { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', context_window: 1048576, max_output_tokens: 393216, input_modalities: ['text', 'image'], effort: { supported_levels: ['low', 'high', 'max'], default_level: 'high' } },
       'deepseek'
     )!;
-    expect(m).toMatchObject({ name: 'DeepSeek-V4.1-Flash', contextLength: 1048576, maxOutputTokens: 393216, capabilities: { vision: true, reasoning: true, reasoningEffort: ['low', 'high', 'max'] } });
+    // 'none', which turns thinking off, is not listed but taken by every model
+    expect(m).toMatchObject({ name: 'DeepSeek-V4.1-Flash', contextLength: 1048576, maxOutputTokens: 393216, capabilities: { vision: true, reasoning: true, reasoningEffort: ['none', 'low', 'high', 'max'], defaultEffort: 'high' } });
     expect(deepseekPreset.mapModel!({ id: 'deepseek-v4-pro', input_modalities: ['text'] }, 'deepseek')!.capabilities).toMatchObject({ vision: false, reasoning: false });
   });
 
   it("OpenAI: effort levels and images by the model's family (its list says neither)", () => {
     const caps = (id: string) => openaiPreset.mapModel!({ id }, 'openai')!.capabilities;
     expect(caps('gpt-6.2-sol')).toMatchObject({ vision: true, reasoning: true, reasoningEffort: ['low', 'medium', 'high', 'xhigh', 'max'] });
-    expect(caps('gpt-6-luna').reasoningEffort).toEqual(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
+    expect(caps('gpt-6.2-sol').defaultEffort).toBeUndefined();
+    expect(caps('gpt-6-luna')).toMatchObject({ reasoningEffort: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium' });
+    // gpt-6.1-sol refuses 'none'
+    expect(caps('gpt-6.1-sol')).toMatchObject({ reasoningEffort: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium' });
     expect(caps('gpt-7-nova').reasoningEffort).toContain('max');
     expect(caps('gpt-5.4')).toMatchObject({ vision: true, reasoningEffort: ['low', 'medium', 'high'] });
     expect(caps('gpt-4o')).toMatchObject({ vision: true, reasoning: false });

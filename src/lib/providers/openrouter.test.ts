@@ -52,6 +52,7 @@ describe('OpenRouter preset', () => {
     expect(byDefault.provider.quantizations).not.toContain('int4');
     expect(byDefault.provider.sort).toBeUndefined();
     expect(request({ noLowBits: false, cheapest: true }).provider).toEqual({ data_collection: 'deny', sort: 'price' });
+    expect(request({ noLowBits: false, zdr: true }).provider).toEqual({ data_collection: 'deny', zdr: true });
   });
   it('marks the system prompt and, at the top, the last block for Claude, and keeps a conversation on one upstream endpoint', () => {
     const request = (model: string) =>

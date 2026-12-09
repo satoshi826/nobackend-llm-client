@@ -1,5 +1,4 @@
 // Screen shown until unlocked while conversations are encrypted (hides the sidebar, search, and all conversations)
-import { wipeEverything } from '../state/data';
 import { dataLock } from '../state/lock';
 import { VaultUnlockPanel } from './KeyPanel';
 import { askConfirm } from './ConfirmDialog';
@@ -16,7 +15,8 @@ export function LockScreen() {
       danger: true,
       requireText: t('confirm.deleteWord')
     }).then((ok) => {
-      if (ok) void wipeEverything();
+      // Loaded only for this: the first screen does not hold the data management code
+      if (ok) void import('../state/data').then((m) => m.wipeEverything());
     });
   return (
     <div class="grid h-full place-items-center overflow-y-auto px-5 py-10">

@@ -2,6 +2,8 @@
 // compressed already): a zip is a Blob made of its headers and the entries' own Blobs. Reading hands out slices of the
 // file for stored entries, and inflates deflated ones (zips made by other tools, such as a skill's) only when one is
 // opened. ZIP64 records are written only when a zip needs them (65,535 entries or more, or past 4 GiB)
+import { crc32 } from './crc32';
+
 const MAX16 = 0xffff;
 const MAX32 = 0xffffffff;
 const LOCAL = 0x04034b50;
@@ -21,23 +23,6 @@ export class ZipTooLargeError extends ZipError {}
 export interface ZipEntry {
   name: string;
   data: Blob;
-}
-
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-/** CRC-32 of the bytes, continued from crc (the CRC of what came before them) */
-export function crc32(bytes: Uint8Array, crc = 0): number {
-  let c = ~crc;
-  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
-  return ~c >>> 0;
 }
 
 async function crcOf(blob: Blob): Promise<number> {

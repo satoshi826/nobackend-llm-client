@@ -5,56 +5,17 @@
 // - thoughtSignature: Gemini 3 requires the signed parts of the current turn back, so a step with function calls is
 //   kept verbatim (provider-content) and sent back as is while the turn runs; earlier turns are sent as plain parts
 // - Google Search grounding (tools: google_search) → sources; image output (responseModalities) → image events
-import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, ParamList, Part, ProviderAdapter, ProviderEvent } from './types';
+import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, Part, ProviderAdapter, ProviderEvent } from './types';
 import { classifyError } from './errors';
-import { mediaOf, postStream, send, stepsOf, textOf, toolFailureText } from './openai-compatible';
+import { mediaOf, postStream, stepsOf, textOf, toolFailureText } from './openai-compatible';
+import { send } from './send';
 import { Blocks, streamAnswer } from './stream';
 import { t as tp } from './messages';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
 
-/** The generateContent parameters buildGeminiBody sends or leaves out */
-export const GEMINI_PARAMS: ParamList = {
-  contents: { auto: 'the conversation' },
-  systemInstruction: { auto: 'the instructions' },
-  'generationConfig.temperature': { offered: 'Settings → Chat' },
-  'generationConfig.maxOutputTokens': { offered: "the chat's answer length, up to the model list's longest" },
-  'generationConfig.thinkingConfig.includeThoughts': { auto: 'thinking models: their thought summaries are shown' },
-  'generationConfig.thinkingConfig.thinkingLevel': { offered: "the levels of the thinking guide's table, by the model's name (the model list says only that a model thinks); no model can turn thinking off" },
-  'generationConfig.thinkingConfig.thinkingBudget': { out: 'Gemini 2.5 only, retired but Flash-Lite (off by default); refused together with thinkingLevel' },
-  'generationConfig.responseModalities': { auto: 'TEXT and IMAGE for the models whose name says they make images' },
-  'generationConfig.responseMimeType': { auto: 'JSON a side job or a page asks for' },
-  'generationConfig.responseJsonSchema': { auto: 'a JSON Schema a side job or a page asks for' },
-  'generationConfig.topP': { out: 'not yet offered' },
-  'generationConfig.topK': { out: 'not yet offered' },
-  'generationConfig.stopSequences': { out: 'not yet offered' },
-  'generationConfig.seed': { out: 'not yet offered' },
-  tools: { auto: "the app's tools the chat has on, and Google Search when web search is on" },
-  toolConfig: { auto: 'what a side job or a page asks for' },
-  safetySettings: { out: 'not yet offered' }
-};
-
 /** Models that think and can return thought summaries */
 export const geminiThinks = (model: string) => /gemini-(2\.5|[3-9]|\d{2})/.test(model) && !/-image/.test(model);
-
-/**
- * The thinking levels a model takes (thinkingLevel), with its default, from the thinking guide's table (read
- * 2026-12-09): the model list says only that a model thinks. None for a model the table does not list (an alias such
- * as gemini-flash-latest, whose target is not documented); a level outside a model's set is refused
- */
-const GEMINI_LEVELS: [RegExp, string[], string][] = [
-  [/^gemini-4-(neon|hydrogen)/, ['low', 'medium', 'high', 'xhigh'], 'high'],
-  [/^gemini-4-/, ['low', 'medium', 'high'], 'medium'],
-  [/^gemini-3\.8-flash/, ['low', 'medium', 'high'], 'medium'],
-  [/^gemini-3\.6-flash/, ['minimal', 'low', 'medium', 'high'], 'medium'],
-  [/^gemini-3\.(5|1)-flash-lite/, ['minimal', 'low', 'medium', 'high'], 'minimal'],
-  [/^gemini-3\.1-pro/, ['low', 'medium', 'high'], 'high'],
-  [/^gemini-3-flash/, ['minimal', 'low', 'medium', 'high'], 'high']
-];
-export function geminiLevels(model: string): { levels: string[]; default: string } | undefined {
-  const row = GEMINI_LEVELS.find(([match]) => match.test(model));
-  return row && { levels: row[1], default: row[2] };
-}
 
 function toolResult(t: ToolPart): unknown {
   const failure = toolFailureText(t);

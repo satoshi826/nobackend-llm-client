@@ -24,9 +24,11 @@
 //   The user sees the searches (a line each, with its query) and their results as sources, not the code runs.
 //   A step that used server tools is kept verbatim (provider-content, with its container) and sent back as is while
 //   the turn runs, naming the container (required after pause_turn); later turns send only the answer text.
-import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, ParamList, ProviderAdapter, ProviderEvent, Part } from './types';
+import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, ProviderAdapter, ProviderEvent, Part } from './types';
 import { classifyError } from './errors';
-import { mediaOf, send, textOf, toolResultText } from './openai-compatible';
+import { mediaOf, textOf, toolResultText } from './openai-compatible';
+import { send } from './send';
+import { claudeThinking } from './apis';
 import { parseArgs, streamAnswer } from './stream';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
@@ -45,39 +47,6 @@ export function filtersSearch(model: string): boolean {
 }
 
 const THINKING_BINDING_BETA = 'thinking-binding-controls-2026-08-01';
-/** The Messages API parameters buildAnthropicBody sends or leaves out */
-export const ANTHROPIC_PARAMS: ParamList = {
-  model: { auto: "the chat's model" },
-  messages: { auto: 'the conversation, marked for the prompt cache' },
-  system: { auto: 'the instructions, marked for the prompt cache' },
-  stream: { auto: 'the answer shows as it is written' },
-  max_tokens: { offered: "the chat's answer length; else the model list's longest (the API needs one)" },
-  temperature: { offered: 'Settings → Chat, at most 1' },
-  'output_config.effort': { offered: 'the levels the model list gives (capabilities.effort)' },
-  'output_config.format': { auto: 'a JSON Schema a side job or a page asks for' },
-  'thinking.type': {
-    offered:
-      "the chat's level: off (disabled, or between_tools where only that is taken) where the model list says the model takes it and adaptive thinking; adaptive at a level, and on Claude 5 and later, which think unless told otherwise"
-  },
-  'thinking.display': { auto: 'summarized: the default of Claude 4.7 and later, omitted, shows no text' },
-  'thinking.block_binding': { auto: 'Claude 5 and later: a thinking block sent back after what came before it changed is dropped, not refused' },
-  'thinking.budget_tokens': { out: 'extended thinking (enabled) is taken only by models with no adaptive thinking (Claude 4.5), deprecated on 4.6 and refused from 4.7' },
-  tools: {
-    auto: "the app's tools the chat has on, and web search when it is on, at most 5 searches: web_search_20260209 (results filtered in code execution) on Claude 4.6 and later, web_search_20250305 on older models, which refuse 20260209"
-  },
-  container: { auto: "the container the turn's earlier steps ran their code in (dynamic filtering), while the turn runs" },
-  web_search_20260318: { out: 'adds only response_inclusion, whose "excluded" drops the search results the answer lists as sources' },
-  'web_search.allowed_callers': { out: 'left at its default: from code execution on 20260209 (the filtering); ["direct"] is what 20250305 does' },
-  'web_search.allowed_domains': { out: 'not yet offered' },
-  'web_search.blocked_domains': { out: 'not yet offered' },
-  'web_search.user_location': { out: 'not yet offered' },
-  web_fetch_20260209: { out: "pages are read with the app's fetch_url, through the fetch page, which asks the user; Anthropic's fetch (and web_fetch_20250910) would reach them without asking" },
-  tool_choice: { auto: 'what a side job or a page asks for' },
-  top_p: { out: 'not yet offered' },
-  top_k: { out: 'not yet offered' },
-  stop_sequences: { out: 'not yet offered' },
-  service_tier: { out: 'not yet offered' }
-};
 /** The instruction for an answer asked for as any JSON object */
 const JSON_ONLY = 'Answer with one JSON object only, with no text before or after it.';
 
@@ -155,26 +124,6 @@ export function toAnthropic(messages: ChatMessage[]): { system: string; messages
     flush();
   }
   return { system: system.join('\n\n'), messages: out, container };
-}
-
-/** Claude models whose thinking is turned off only before their first tool call (between_tools), not altogether */
-const OFF_BETWEEN_TOOLS = /^claude-sonnet-5-5(\b|-)/;
-
-/**
- * How a model thinks, by its name (claude-<line>-<major>[-<minor>]): a request carries no model list, so the adapter
- * goes by the name, and the preset's mapping, which reads the list, is checked against it for the default models.
- * byDefault: it thinks when the request says nothing (Claude 5 and later); adaptive: it takes adaptive thinking
- * (Claude 4.6 and later); off: the type that turns it off; defaultEffort: the level it takes when none is named
- * (docs: effort, "Default effort"), 'none' for a model that thinks only when asked
- */
-export function claudeThinking(model: string): { byDefault: boolean; adaptive: boolean; off: 'disabled' | 'between_tools'; defaultEffort: string } {
-  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2})(?!\d))?/.exec(model);
-  const major = Number(m?.[2] ?? 0);
-  const minor = Number(m?.[3] ?? 0);
-  const byDefault = major >= 5;
-  const adaptive = byDefault || (major === 4 && minor >= 6);
-  const defaultEffort = byDefault ? (/^claude-(opus|haiku)-5-5(\b|-)/.test(model) ? 'medium' : 'high') : adaptive ? 'none' : 'high';
-  return { byDefault, adaptive, off: OFF_BETWEEN_TOOLS.test(model) ? 'between_tools' : 'disabled', defaultEffort };
 }
 
 /** Block types a cache breakpoint may be put on */

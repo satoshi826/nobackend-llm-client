@@ -5,6 +5,12 @@ import { t as tp } from './messages';
 
 type Key = Parameters<typeof tp>[0];
 
+/** A number from a JSON number or numeric string (model lists, balances, errors) */
+export function numberOf(x: unknown): number | undefined {
+  const n = typeof x === 'string' ? parseFloat(x) : x;
+  return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
+}
+
 /**
  * The preset of a connection. Its tagline and key guide are the texts `<id>.tagline` and `<id>.keyGuide`, its CORS
  * hint names its host; `own` may replace them. Getters in `own` stay getters (texts follow the current language)

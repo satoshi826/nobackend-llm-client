@@ -2,7 +2,7 @@
 // usage tab
 import { signal } from '@preact/signals';
 import { PRESETS } from '../lib/providers/registry';
-import { send } from '../lib/providers/openai-compatible';
+import { send } from '../lib/providers/send';
 import { vaultTransport as transport } from '../lib/vault/client';
 import { authFor, keyReady } from './keys';
 import { providerById, providers } from './models';

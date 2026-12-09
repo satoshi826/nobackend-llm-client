@@ -1,6 +1,7 @@
 import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { crc32, isZip, listZip, unzip, zip, ZipError, ZipTooLargeError } from './zip';
+import { crc32 } from './crc32';
+import { isZip, listZip, unzip, zip, ZipError, ZipTooLargeError } from './zip';
 
 const bytes = (s: string) => new TextEncoder().encode(s);
 /** No limit on what is unzipped */

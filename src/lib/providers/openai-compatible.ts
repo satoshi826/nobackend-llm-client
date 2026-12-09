@@ -1,6 +1,5 @@
 // OpenAI-compatible Chat Completions adapter (every provider but Anthropic and Gemini, the custom ones added at build time included)
 import type {
-  ParamList,
   ChatMessage,
   ChatRequest,
   AuthRef,
@@ -16,13 +15,12 @@ import type {
 } from './types';
 import { Blocks, parseArgs, streamAnswer } from './stream';
 import { ThinkSplitter } from './think-splitter';
-import { classifyError, ProviderFailure, sendOrFail } from './errors';
+import { classifyError, ProviderFailure } from './errors';
+import { send } from './send';
+import { numberOf } from './presets/define';
 
-/** A number from a JSON number or numeric string */
-export function numberOf(x: unknown): number | undefined {
-  const n = typeof x === 'string' ? parseFloat(x) : x;
-  return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
-}
+// The media providers' requests take joinUrl from here
+export { joinUrl } from './send';
 
 /**
  * What the model reads for a tool call that failed, was denied or never ended, its answer stopped first (undefined for
@@ -43,20 +41,6 @@ export function toolFailureText(t: Extract<Part, { type: 'tool' }>): string | un
 /** What the model reads as a tool call's result: what went wrong, or the tool's output as text */
 export function toolResultText(t: Extract<Part, { type: 'tool' }>): string {
   return toolFailureText(t) ?? (typeof t.modelOutput === 'string' ? t.modelOutput : JSON.stringify(t.modelOutput ?? null));
-}
-
-export function joinUrl(base: string, path: string): string {
-  // "../x" climbs out of the base path (e.g. a model list kept beside /v1)
-  if (path.startsWith('../')) return new URL(path, base.replace(/\/+$/, '') + '/').toString();
-  return base.replace(/\/+$/, '') + '/' + path.replace(/^\/+/, '');
-}
-
-/**
- * Send a request to a provider (its connection's headers added). Not reaching it, or an error answer, throws a
- * ProviderFailure with the common error
- */
-export function send(cfg: ProviderConfig, preset: ProviderPreset, transport: Transport, auth: AuthRef | undefined, path: string, init: RequestInit & { headers: Record<string, string> }): Promise<Response> {
-  return sendOrFail(() => transport.fetch(joinUrl(cfg.baseUrl, path), { ...init, headers: { ...init.headers, ...cfg.headers } }, auth), preset.corsHint);
 }
 
 /** A body to send instead of one the provider refused with this error (undefined: the refusal stands) */
@@ -165,25 +149,6 @@ function limitReasoning(msgs: any[], mode: 'always' | 'tool-turns' | 'never'): a
     return rest;
   });
 }
-
-/** The Chat Completions parameters buildChatBody sends or leaves out; each preset adds its own and overrides these */
-export const CHAT_COMPLETIONS_PARAMS: ParamList = {
-  model: { auto: "the chat's model" },
-  messages: { auto: 'the conversation' },
-  stream: { auto: 'the answer shows as it is written' },
-  stream_options: { auto: 'include_usage: the tokens of each answer' },
-  temperature: { offered: 'Settings → Chat; the model list does not say which models take it' },
-  max_completion_tokens: { offered: "the chat's answer length, up to the model list's longest" },
-  reasoning_effort: { out: "an OpenAI-style model list gives no levels; each preset that knows them (from its list or its docs) offers it" },
-  tools: { auto: "the app's tools the chat has on" },
-  tool_choice: { auto: 'what a side job or a page asks for' },
-  response_format: { auto: 'JSON a side job or a page asks for' },
-  top_p: { out: 'not yet offered' },
-  stop: { out: 'not yet offered' },
-  seed: { out: 'not yet offered' },
-  frequency_penalty: { out: 'not yet offered' },
-  presence_penalty: { out: 'not yet offered' }
-};
 
 export function buildChatBody(preset: ProviderPreset, req: ChatRequest): Record<string, any> {
   const p = req.params ?? {};

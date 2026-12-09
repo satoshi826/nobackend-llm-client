@@ -1,7 +1,7 @@
 import type { ModelInfo, ProviderEvent } from '../types';
-import { CHAT_COMPLETIONS_PARAMS, numberOf } from '../openai-compatible';
+import { CHAT_COMPLETIONS_PARAMS } from '../apis';
 import { ENDPOINTS } from '../endpoints';
-import { definePreset, openWeightReasoning } from './define';
+import { definePreset, numberOf, openWeightReasoning } from './define';
 import { timeOf } from './hosts';
 import { t as tp } from './messages';
 

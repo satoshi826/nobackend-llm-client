@@ -1,8 +1,4 @@
 import type { ProviderAdapter, ProviderConfig, ProviderPreset } from './types';
-import { openAICompatibleAdapter } from './openai-compatible';
-import { openaiResponsesAdapter } from './openai-responses';
-import { anthropicAdapter } from './anthropic';
-import { geminiAdapter } from './gemini';
 import { ENDPOINTS } from './endpoints';
 import { venicePreset } from './presets/venice';
 import { openrouterPreset } from './presets/openrouter';
@@ -25,6 +21,20 @@ export function getPreset(id: string): ProviderPreset {
   return p;
 }
 
-const ADAPTERS: Record<ProviderConfig['kind'], ProviderAdapter> = { 'openai-compatible': openAICompatibleAdapter, 'openai-responses': openaiResponsesAdapter, anthropic: anthropicAdapter, gemini: geminiAdapter };
+/** Each API's adapter, loaded when a request first needs it (a chat, a model list): the first screen shows only presets */
+const ADAPTERS: Record<ProviderConfig['kind'], () => Promise<ProviderAdapter>> = {
+  'openai-compatible': () => import('./openai-compatible').then((m) => m.openAICompatibleAdapter),
+  'openai-responses': () => import('./openai-responses').then((m) => m.openaiResponsesAdapter),
+  anthropic: () => import('./anthropic').then((m) => m.anthropicAdapter),
+  gemini: () => import('./gemini').then((m) => m.geminiAdapter)
+};
 
-export const getAdapter = (cfg: ProviderConfig): ProviderAdapter => ADAPTERS[cfg.kind];
+export function getAdapter(cfg: ProviderConfig): ProviderAdapter {
+  const load = ADAPTERS[cfg.kind];
+  return {
+    listModels: async (...a) => (await load()).listModels(...a),
+    async *chat(...a) {
+      yield* (await load()).chat(...a);
+    }
+  };
+}

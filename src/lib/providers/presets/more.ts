@@ -1,12 +1,9 @@
 // Built-in providers other than Venice / OpenRouter and the open-model hosts, and OpenAI-compatible providers added
 // at build time.
 import type { ModelInfo, ProviderEvent, ProviderPreset } from '../types';
-import { CHAT_COMPLETIONS_PARAMS, numberOf } from '../openai-compatible';
-import { ANTHROPIC_PARAMS, claudeThinking } from '../anthropic';
-import { GEMINI_PARAMS, geminiLevels } from '../gemini';
-import { openaiEfforts, RESPONSES_PARAMS } from '../openai-responses';
+import { ANTHROPIC_PARAMS, CHAT_COMPLETIONS_PARAMS, claudeThinking, GEMINI_PARAMS, geminiLevels, openaiEfforts, RESPONSES_PARAMS } from '../apis';
 import { ENDPOINTS, type Endpoint } from '../endpoints';
-import { definePreset, FLEX_PARAMS, flexTier } from './define';
+import { definePreset, FLEX_PARAMS, flexTier, numberOf } from './define';
 import { t as tp } from './messages';
 import { timeOf } from './hosts';
 

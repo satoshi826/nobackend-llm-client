@@ -2,7 +2,7 @@
 // web feature passes in).
 // Fetched external content is passed to the model explicitly marked as "untrusted data" (prompt injection defence).
 import { errorFromFetchFailure, errorFromResponse, ProviderFailure, providerToolError } from '../../lib/providers/errors';
-import { joinUrl } from '../../lib/providers/openai-compatible';
+import { joinUrl } from '../../lib/providers/send';
 import { SERVICES } from '../../lib/tools/services';
 import type { Tool, ToolContext, ToolResult, ToolSource } from '../../lib/tools/types';
 import { fetchableUrl } from '../../lib/fetcher/protocol';

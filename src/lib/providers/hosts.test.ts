@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cerebrasPreset, chutesPreset, deepinfraPreset, nanogptPreset, novitaPreset, togetherPreset } from './presets/hosts';
 import { appDirectOrigins, keyedProviderOrigins } from './endpoints';
-import { joinUrl } from './openai-compatible';
+import { joinUrl } from './send';
 
 // Trimmed entries in the shapes the providers' model lists had on 2026-11-26
 describe('open-model hosts', () => {

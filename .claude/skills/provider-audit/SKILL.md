@@ -9,7 +9,7 @@ Proposes changes; applies none. The rules it checks are the three in docs/princi
 
 ## Where the app keeps each provider
 
-- **Parameter lists** (`params`, offered / auto / out): chat in each preset (`src/lib/providers/presets/*.ts`; the shared Chat Completions list in `openai-compatible.ts`, Anthropic's in `anthropic.ts`, Gemini's in `gemini.ts`), images in `src/features/media/image/providers/*.ts`, videos in `src/features/media/video/providers/*.ts`. Their tests: `src/lib/providers/params.test.ts`, `src/features/media/params.test.ts`.
+- **Parameter lists** (`params`, offered / auto / out): chat in each preset (`src/lib/providers/presets/*.ts`; the lists each API shares, Chat Completions, Responses, Anthropic's and Gemini's, in `src/lib/providers/apis.ts`), images in `src/features/media/image/providers/*.ts`, videos in `src/features/media/video/providers/*.ts`. Their tests: `src/lib/providers/params.test.ts`, `src/features/media/params.test.ts`.
 - **Request code**: `buildChatBody` + the preset's `transformRequest` / `requestOptions`, `buildAnthropicBody`, `buildGeminiBody`, each media provider's `generate` / `start`.
 - **Model-list mapping**: each preset's `mapModel`, each media provider's `map…Model`; the default models' test entries in `params.test.ts` (`ENTRY`).
 

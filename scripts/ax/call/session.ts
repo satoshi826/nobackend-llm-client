@@ -13,7 +13,7 @@ import type { FetchMiss } from '../../../src/lib/fetcher/miss';
 import { serializeSkillMd } from '../../../src/lib/skills/skill';
 import type { Tool } from '../../../src/lib/tools/types';
 import { SERVICES } from '../../../src/lib/tools/services';
-import { joinUrl } from '../../../src/lib/providers/openai-compatible';
+import { joinUrl } from '../../../src/lib/providers/send';
 import type { Transport } from '../../../src/lib/providers/types';
 import { conversations, currentId, messages, showMessage, shownId } from '../../../src/state/conversations';
 import { fetchFromWeb, fetchRequest } from '../../../src/state/fetch-page';

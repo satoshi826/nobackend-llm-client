@@ -1,5 +1,6 @@
 // Data management (backup, import, delete all)
 import * as repo from '../lib/db/repo';
+import { exportBackup, importBackup } from '../lib/db/export';
 import { fileUsage } from '../lib/db/files';
 import { saveSettings, settings } from './settings';
 import { loadConversations } from './conversations';
@@ -40,7 +41,6 @@ function outOfMemory(e: unknown): boolean {
 export async function downloadExport(password?: string) {
   let file: Blob;
   try {
-    const { exportBackup } = await import('../lib/db/export');
     const plain = await exportBackup(settings.value.backupIncludeImages);
     file = password ? await encryptFile(plain, password, ENCRYPTED_BACKUP_FORMAT) : plain;
     const ext = password ? 'encrypted' : plain.type === 'application/zip' ? 'zip' : 'json';
@@ -59,7 +59,6 @@ export async function downloadExport(password?: string) {
 export async function importFromFile(file: File, password?: string) {
   let r;
   try {
-    const { importBackup } = await import('../lib/db/export');
     r = await importBackup(await opened(file, password));
   } catch (e) {
     throw outOfMemory(e) ? new Error(t('data.importTooLarge')) : e;

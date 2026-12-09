@@ -1,7 +1,7 @@
 // How an image was made, written into a copy of its file in the form AUTOMATIC1111's web UI writes it, which image
 // tools and sites (its PNG Info, ComfyUI, Civitai, …) read: the text under "parameters" in a PNG, and the EXIF
 // UserComment in a JPEG or a WebP. Only the metadata is added or replaced; the image data stays byte for byte.
-import { crc32 } from '../zip';
+import { crc32 } from '../crc32';
 
 /** What is known of how an image was made */
 export interface ImageParameters {

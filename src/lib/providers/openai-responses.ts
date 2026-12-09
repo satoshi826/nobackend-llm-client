@@ -7,64 +7,15 @@
 //   is asked again without one). It goes back as that item, in its place: within the turn always (the API wants it
 //   with the calls' outputs), in later turns while the chat sends reasoning back. Reasoning no item follows is left out
 // - web search is OpenAI's web_search tool; the citations in the answer become its sources
-import type { ChatMessage, ChatRequest, MediaPart, ParamList, Part, ProviderAdapter, ProviderEvent, ProviderPreset, ReasoningSignature } from './types';
+import type { ChatMessage, ChatRequest, MediaPart, Part, ProviderAdapter, ProviderEvent, ProviderPreset, ReasoningSignature } from './types';
 import { classifyError } from './errors';
+import { openaiEfforts } from './apis';
 import { asksFlex, mediaOf, openAICompatibleAdapter, postStream, standardTier, stepsOf, textOf, toolResultText, type Fallback } from './openai-compatible';
 import { parseArgs, streamAnswer } from './stream';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
 /** Web searches per answer at most (each one is billed) */
 const MAX_SEARCHES = 5;
-
-/**
- * The effort levels of a model and its default, by its name (the model list says nothing of what a model can do), as
- * the model pages list them (read 2026-12-09): 'none' on gpt-6-sol, gpt-6-luna and gpt-6.1-terra only, the default
- * medium where a page says so (GPT-6.2 and Astra say none); GPT-5 and the o-series the three common ones. A model with
- * none does not reason
- */
-export function openaiEfforts(id: string): { levels: string[]; default?: string } | undefined {
-  if (/^gpt-([6-9]|\d{2})/.test(id))
-    return { levels: [...(/^gpt-6-(sol|luna)|^gpt-6\.1-terra/.test(id) ? ['none'] : []), 'low', 'medium', 'high', 'xhigh', 'max'], ...(/^gpt-6(\.1)?-(sol|luna|terra)/.test(id) ? { default: 'medium' } : {}) };
-  if (/^o\d|^gpt-5/.test(id)) return { levels: ['low', 'medium', 'high'], default: 'medium' };
-  return undefined;
-}
-
-/** The Responses parameters buildResponsesBody sends or leaves out (the preset adds the flex tier's) */
-export const RESPONSES_PARAMS: ParamList = {
-  model: { auto: "the chat's model" },
-  input: { auto: 'the conversation, with images and PDFs as input parts and earlier reasoning as its encrypted items' },
-  instructions: { auto: 'the instructions' },
-  store: { auto: 'false: OpenAI keeps no response, so nothing of a conversation stays there to be read back' },
-  stream: { auto: 'the answer shows as it is written' },
-  include: { auto: "reasoning.encrypted_content, on models that reason: their reasoning comes back to be sent again (store is false). Search sources are the answer's citations, which have titles" },
-  max_output_tokens: { offered: "the chat's answer length (the model list gives no longest)" },
-  'reasoning.effort': { offered: "the levels of the model's page, by its name ('none' turns thinking off where the page lists it): the model list gives none" },
-  'reasoning.summary': { auto: 'auto, on models that reason: the summary is the reasoning shown; asked again without it for an organization not verified for summaries' },
-  'reasoning.context': { out: 'its default keeps what the conversation sends back, which the chat chooses' },
-  'reasoning.mode': { out: 'not yet offered' },
-  temperature: { offered: 'Settings → Chat, on models that do not reason (reasoning models refuse it)' },
-  tools: { auto: "the app's tools the chat has on (strict where their schema is already strict-ready, else not, so the API does not reshape it), and web_search when it is on" },
-  web_search_preview: { out: 'the legacy search tool; web_search replaces it' },
-  image_generation: { out: 'images are made by the images feature with the same key (images/generations)' },
-  max_tool_calls: { auto: 'with web search: at most 5 searches an answer (each is billed)' },
-  tool_choice: { auto: 'what a side job or a page asks for' },
-  parallel_tool_calls: { out: 'its default (true): several calls in one step, which the app runs' },
-  'text.format': { auto: 'JSON a side job or a page asks for' },
-  'text.verbosity': { out: 'not yet offered' },
-  prompt_cache_key: { auto: "the conversation's id: its requests reach the machine that holds its cache" },
-  prompt_cache_options: { out: 'the default (implicit caching) serves the start a request shares with the one before' },
-  previous_response_id: { out: 'it needs stored responses: the conversation is sent whole instead' },
-  conversation: { out: 'it keeps the conversation at OpenAI: sent whole instead' },
-  context_management: { out: 'the app compacts the conversation itself' },
-  truncation: { out: 'the app fits the conversation to the context itself' },
-  background: { out: 'answers stream as they are written' },
-  metadata: { out: 'nothing to tag: no response is stored' },
-  safety_identifier: { out: 'it would identify the user' },
-  user: { out: 'it would identify the user' },
-  top_p: { out: 'not yet offered' },
-  top_logprobs: { out: 'not yet offered' },
-  stream_options: { out: 'its default pads the deltas (include_obfuscation), against reading the text from their sizes' }
-};
 
 /** A media part as an input part: an image, or a PDF as a file */
 const inputMedia = (m: MediaPart) =>

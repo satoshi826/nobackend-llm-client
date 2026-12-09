@@ -3,9 +3,9 @@
 // Their model lists carry prices, context and capabilities; each has its own shape, read here.
 // Reasoning comes as `reasoning` / `reasoning_content` or inline <think> (all handled by the adapter); it is never sent back.
 import type { ModelInfo, ProviderPreset } from '../types';
-import { CHAT_COMPLETIONS_PARAMS, numberOf as num } from '../openai-compatible';
+import { CHAT_COMPLETIONS_PARAMS } from '../apis';
 import { ENDPOINTS } from '../endpoints';
-import { definePreset, FLEX_PARAMS, flexTier } from './define';
+import { definePreset, FLEX_PARAMS, flexTier, numberOf as num } from './define';
 import { t as tp } from './messages';
 
 const str = (x: unknown): string | undefined => (typeof x === 'string' && x ? x : undefined);

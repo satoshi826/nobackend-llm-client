@@ -9,7 +9,6 @@ import { serializeSkillMd, skillCatalog, skillMdFor, validateSkill, type SkillDr
 import { cleanSkillPath, SKILL_MD, type SkillFile } from '../../lib/skills/files';
 import { fileMime, isTextMime, pathKey } from '../../lib/paths';
 import type { PackageFile, SkillPackage } from '../../lib/skills/package';
-import { zip } from '../../lib/zip';
 import { BUILTIN_NAMES, BUILTIN_SKILLS } from '../../lib/skills/builtin';
 import { defineFeatureSettings } from '../../state/feature-settings';
 import { settings } from '../../state/settings';
@@ -171,7 +170,7 @@ export async function downloadSkill(s: Skill) {
   const files = await listSkillFiles(s.id);
   const md = new Blob([serializeSkillMd(s)], { type: 'application/octet-stream' });
   const blob = files.length
-    ? await zip([{ name: `${s.name}/${SKILL_MD}`, data: md }, ...(await Promise.all(files.map(async (f) => ({ name: `${s.name}/${f.path}`, data: (await readSkillFileData(f.id))! }))))])
+    ? await (await import('../../lib/zip')).zip([{ name: `${s.name}/${SKILL_MD}`, data: md }, ...(await Promise.all(files.map(async (f) => ({ name: `${s.name}/${f.path}`, data: (await readSkillFileData(f.id))! }))))])
     : md;
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

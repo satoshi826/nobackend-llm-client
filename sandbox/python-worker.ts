@@ -2,21 +2,24 @@
 // hands its text, with Pyodide's files, to the shell's python3 command; the sandbox page starts it, ahead of the command
 // that takes it or for it, and gives it to one command. The page gives it Pyodide's files and what the page's network
 // reaches, and it starts Pyodide from those files (never from the network); then the port to the command, which gives
-// it what to run (python-runner.ts). It loads the packages the code imports from Pyodide's CDN where the network
-// reaches it, runs the code, and answers on the port: { started }, { packages } as it loads them, { running }, then
-// { result } or { failed }. The page stops it afterwards.
+// it what to run (python-runner.ts). Before that it imports the modules of Pyodide's packages the Python before it
+// imported, when the page names them (a run of data work imports the same ones again). It loads the packages the code
+// imports from Pyodide's CDN where the network reaches it, runs the code, and answers on the port: { started },
+// { packages } as it loads them, { running }, then { result } or { failed }; and tells the page { imported }, the
+// modules the run imported from packages, for the Python after it. The page stops it afterwards.
 import type { loadPyodide as LoadPyodide, PyodideAPI } from 'pyodide';
-import { runPython, type PyResult, type PyRun } from './python-runner';
+import { importAhead, importedFromPackages, runPython, type PyResult, type PyRun } from './python-runner';
 import { PYODIDE_CDN, type PyodideFiles } from './shell-protocol';
 
 /** Where Pyodide looks for its files: never fetched, answered from the files given (fetch below) */
 const INDEX = 'pyodide-files:/';
 const CDN_HOST = new URL(PYODIDE_CDN).host;
 
-/** What the page gives it first: Pyodide's files and what its network reaches */
+/** What the page gives it first: Pyodide's files, what its network reaches, and the modules to import ahead */
 interface Start {
   files: Omit<PyodideFiles, 'worker'>;
   network: { network: 'web' | 'allowlist' | 'none' };
+  ahead: string[];
 }
 /** Then, when a command takes it: the port to the command */
 interface Take {
@@ -58,10 +61,18 @@ async function start(files: Start['files']): Promise<PyodideAPI> {
 
 const inWords = (names: string[]) => (names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
+/** Starts Pyodide, then imports ahead what it was asked to: a package that does not load is left to the run */
+async function startAhead({ files, network, ahead }: Start): Promise<PyodideAPI> {
+  const py = await start(files);
+  if (ahead.length && network.network !== 'none')
+    await importAhead(py, JSON.parse(files.lock), ahead, (names) => py.loadPackage(names, { messageCallback: () => {}, errorCallback: () => {} }).then(() => {})).catch(() => {});
+  return py;
+}
+
 let begun: (Start & { started: Promise<PyodideAPI> }) | undefined;
 onmessage = (e: MessageEvent<Start | Take>) => {
   if ('files' in e.data) {
-    begun = { ...e.data, started: start(e.data.files) };
+    begun = { ...e.data, started: startAhead(e.data) };
     // A Python that did not start says so to the command that takes it
     begun.started.catch(() => {});
   } else if (begun) serve(e.data.port, begun);
@@ -102,6 +113,11 @@ function serve(port: MessagePort, { files, network, started }: NonNullable<typeo
       });
     } catch (err) {
       return say({ failed: `python3: ${(err as Error)?.message ?? err}` });
+    }
+    try {
+      postMessage({ imported: importedFromPackages(py, JSON.parse(files.lock)) });
+    } catch {
+      // A Python the code left unusable names nothing
     }
     say({ result: r }, [r.stdout.buffer, r.stderr.buffer, ...r.edits.flatMap((x) => (x.op === 'write' ? [x.data.buffer] : []))]);
   };

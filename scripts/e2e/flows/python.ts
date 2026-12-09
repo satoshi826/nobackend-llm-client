@@ -26,7 +26,7 @@ EOF`;
 export const python: Flow = {
   name: 'python',
   label:
-    "a bash line running python3 -c asks first, its card showing the code → once run, what it printed comes back → a script given args, allowed always, reads the working folder's CSV and its file is saved → a heredoc writes a PNG → stdin piped in is read → an exit code and a traceback come back as Python gives them → numpy loads from Pyodide's CDN (served from the sha256-checked cache) → a run stopped by the user changes nothing → with the network off, numpy fails at once, fetching nothing",
+    "a bash line running python3 -c asks first, its card showing the code → once run, what it printed comes back → a script given args, allowed always, reads the working folder's CSV and its file is saved → a heredoc writes a PNG → stdin piped in is read → an exit code and a traceback come back as Python gives them → with the network off, numpy fails at once, fetching nothing → numpy loads from Pyodide's CDN (served from the sha256-checked cache) → the next python3 finds numpy imported ahead → a run stopped by the user changes nothing",
   sandboxReach: [new URL(PYODIDE_CDN).origin],
   async run({ page, url, a11y, shot }) {
     const fetched: string[] = [];
@@ -88,22 +88,8 @@ export const python: Flow = {
     await traceback.waitFor({ timeout: 30_000 });
     await settled(page);
 
-    // A package: numpy, from Pyodide's CDN (its wheel checked against the lock file, here and by Pyodide)
-    await send(page, bash("python3 -c 'import numpy as np; print(np.arange(5).sum())'"));
-    await latest(page).getByText(/^結果: 10$/).waitFor({ timeout: 90_000 });
-    await settled(page);
-    if (!fetched.some((u) => /\/numpy-[^/]+\.whl$/.test(u))) throw new Error(`numpy was not fetched from Pyodide's CDN: ${JSON.stringify(fetched)}`);
-
-    // Stopped by the user: what it wrote is not made
-    await send(page, bash("python3 -c 'open(\"late.txt\", \"w\").write(\"x\"); import time; time.sleep(30)'"));
-    await page.waitForTimeout(3000);
-    await page.getByRole('button', { name: 'Stop', exact: true }).click();
-    await settled(page);
-    await send(page, bash('ls late.txt'));
-    await latest(page).getByText(/^結果: .*No such file or directory/).waitFor();
-    await settled(page);
-
-    // The network off: a package fails at once, naming the setting, and nothing is fetched
+    // The network off, before any package was loaded: a package fails at once, naming the setting, and nothing is
+    // fetched; then back on
     await openSettings(page, 'Running code');
     if ((await page.getByRole('combobox', { name: 'Let models run code (JavaScript, Python)' }).inputValue()) !== 'allow') throw new Error('Always allow on a Python card did not allow running code');
     await page.getByRole('tablist', { name: 'Network' }).getByRole('tab', { name: 'None' }).click();
@@ -113,5 +99,28 @@ export const python: Flow = {
     await latest(page).getByText(/^python3: numpy is not in Python's standard library .* the sandbox's network is off \(Settings → Running code\)/s).waitFor({ timeout: 30_000 });
     await settled(page);
     if (fetched.length !== before) throw new Error(`With the network off, Python fetched ${JSON.stringify(fetched.slice(before))}`);
+    await openSettings(page, 'Running code');
+    await page.getByRole('tablist', { name: 'Network' }).getByRole('tab', { name: 'Ask' }).click();
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
+
+    // A package: numpy, from Pyodide's CDN (its wheel checked against the lock file, here and by Pyodide)
+    await send(page, bash("python3 -c 'import numpy as np; print(np.arange(5).sum())'"));
+    await latest(page).getByText(/^結果: 10$/).waitFor({ timeout: 90_000 });
+    await settled(page);
+    if (!fetched.some((u) => /\/numpy-[^/]+\.whl$/.test(u))) throw new Error(`numpy was not fetched from Pyodide's CDN: ${JSON.stringify(fetched)}`);
+
+    // The next Python imported numpy before the line came, as the run before it did
+    await send(page, bash("python3 -c 'import sys; print(\"numpy\" in sys.modules)'"));
+    await latest(page).getByText(/^結果: True$/).waitFor({ timeout: 90_000 });
+    await settled(page);
+
+    // Stopped by the user: what it wrote is not made
+    await send(page, bash("python3 -c 'open(\"late.txt\", \"w\").write(\"x\"); import time; time.sleep(30)'"));
+    await page.waitForTimeout(3000);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await settled(page);
+    await send(page, bash('ls late.txt'));
+    await latest(page).getByText(/^結果: .*No such file or directory/).waitFor();
+    await settled(page);
   }
 };

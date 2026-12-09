@@ -5,6 +5,7 @@
 // Node's Pyodide.
 import type { PyodideAPI } from 'pyodide';
 import { pyDiff, type PyEdit } from './python-diff';
+import { PY_ENV } from './shell-protocol';
 
 /** What a python3 command runs, with what */
 export interface PyRun {
@@ -161,8 +162,62 @@ export function packagesFor(lock: { packages: Record<string, { name: string; imp
   return [...new Set(imports.flatMap((i) => byImport.get(i) ?? []))].sort();
 }
 
+type Lock = Parameters<typeof packagesFor>[0];
+/** A module's dotted name, and how many are imported ahead at most */
+const MODULE_NAME = /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$/;
+const AHEAD_MAX = 5000;
+
+/** The top-level names Pyodide's packages loaded in this Python give */
+function loadedImports(py: PyodideAPI, lock: Lock): Set<string> {
+  return new Set(Object.values(lock.packages).flatMap((p) => (p.name in py.loadedPackages ? (p.imports ?? []) : [])));
+}
+
+/** The modules this Python imported from Pyodide's packages, in the order it imported them */
+export function importedFromPackages(py: PyodideAPI, lock: Lock): string[] {
+  const tops = loadedImports(py, lock);
+  if (!tops.size) return [];
+  const g = py.toPy({});
+  const list = py.runPython('list(__import__("sys").modules)', { globals: g }) as { toJs(): string[]; destroy(): void };
+  const names = list.toJs();
+  list.destroy();
+  g.destroy();
+  return names.filter((n) => MODULE_NAME.test(n) && tops.has(n.split('.')[0])).slice(0, AHEAD_MAX);
+}
+
+/** Imports each module not imported yet, with what a run's environment says to its packages; one that fails is skipped */
+const IMPORT_AHEAD = String.raw`
+import importlib, os, sys
+os.environ.update(env)
+sys.dont_write_bytecode = True
+for name in names:
+    if name not in sys.modules:
+        try:
+            importlib.import_module(name)
+        except BaseException:
+            pass
+`;
+
+/**
+ * Loads and imports, in a Python that has run nothing, the modules a Python before it imported from Pyodide's packages
+ * (names it was told, so only those of the packages in the lock file): the next command finds them imported. Throws
+ * what `load` throws
+ */
+export async function importAhead(py: PyodideAPI, lock: Lock, names: string[], load: (packages: string[]) => Promise<void>): Promise<void> {
+  const wanted = names.filter((n) => MODULE_NAME.test(n)).slice(0, AHEAD_MAX);
+  const packages = packagesFor(lock, [...new Set(wanted.map((n) => n.split('.')[0]))]);
+  if (!packages.length) return;
+  await load(packages);
+  const tops = loadedImports(py, lock);
+  const g = py.toPy({ names: wanted.filter((n) => tops.has(n.split('.')[0])), env: PY_ENV });
+  try {
+    py.runPython(IMPORT_AHEAD, { globals: g });
+  } finally {
+    g.destroy();
+  }
+}
+
 /** Run a python3 command in a Pyodide started for it alone */
-export async function runPython(py: PyodideAPI, run: PyRun, lock: Parameters<typeof packagesFor>[0], packages: LoadPackages): Promise<PyResult> {
+export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages: LoadPackages): Promise<PyResult> {
   const FS = py.FS;
   for (const d of [...run.dirs].sort()) FS.mkdirTree(d);
   for (const [path, data] of Object.entries(run.files)) {
@@ -185,7 +240,7 @@ export async function runPython(py: PyodideAPI, run: PyRun, lock: Parameters<typ
     },
     isatty: false
   });
-  const fail = await packages(packagesFor(lock, importsOf(py, run)));
+  const fail = await packages(packagesFor(lock, importsOf(py, run)).filter((n) => !(n in py.loadedPackages)));
   if (fail !== undefined) return { code: 1, stdout: new Uint8Array(), stderr: new TextEncoder().encode(`${fail}\n`), edits: [] };
   py.runPython(RUNNER);
   const runner = py.globals.get('_nbl_run') as ((spec: string) => number) & { destroy(): void };

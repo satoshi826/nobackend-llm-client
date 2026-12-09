@@ -35,6 +35,11 @@ export interface ShellJob {
 export const PYODIDE_VERSION = '314.0.8';
 export const PYODIDE_CDN = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
 export const PYTHON_VERSION = '3.14.2';
+/**
+ * The environment every python3 run starts with, under the shell's own variables. Matplotlib draws without a screen and
+ * keeps its font cache out of the folders whose changes come back: the cache is not the user's file
+ */
+export const PY_ENV = { PYTHONDONTWRITEBYTECODE: '1', MPLBACKEND: 'Agg', MPLCONFIGDIR: '/home/pyodide/.config/matplotlib' };
 
 /** Files one run may read, and their bytes together: past either, a read fails with E2BIG */
 export const MAX_READ_FILES = 2000;

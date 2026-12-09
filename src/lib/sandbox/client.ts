@@ -697,6 +697,19 @@ function resetShared(key: string) {
   shared.delete(key);
 }
 
+/**
+ * Stop the Python started ahead in every shared frame but the one of `reach` (python3 runs there now): one in a page of
+ * a network the user no longer has would go on loading packages for a command that never comes
+ */
+export function dropSparesBut(reach: SandboxReach) {
+  const key = reachKey(reach);
+  for (const [k, h] of shared)
+    if (k !== key)
+      void h.port.then((port) => {
+        port.postMessage({ type: 'dropSpare' });
+      });
+}
+
 function hiddenFrame(reach: SandboxReach): Hidden {
   const f = document.createElement('iframe');
   f.setAttribute('sandbox', SANDBOX_FLAGS);

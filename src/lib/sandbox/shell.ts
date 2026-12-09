@@ -3,7 +3,7 @@
 // what it changed, checked: every change names a node of the tree or one made before it, and its paths are worked out
 // here from the tree, not taken from the sandbox. Nothing is changed here: the caller checks and makes the changes.
 import { MAX_READ_BYTES, MAX_READ_FILES, WRITE_MAX, type PyodideAnswer, type PythonScript, type ReadAnswer, type ShellEntry, type ShellJob, type WireChange } from '../../../sandbox/shell-protocol';
-import { cleanHosts, RUN_TIMEOUT_MS, sandboxJob, stoppedOf, type SandboxReach, type Stopped } from './client';
+import { cleanHosts, dropSparesBut, RUN_TIMEOUT_MS, sandboxJob, stoppedOf, type SandboxReach, type Stopped } from './client';
 import { pyodideFiles } from './python';
 
 export type { PythonScript, ShellEntry, ShellJob } from '../../../sandbox/shell-protocol';
@@ -69,6 +69,7 @@ export async function runShell(job: ShellJob, { read, signal, reach }: { read(en
   const ch = new MessageChannel();
   const served = serveReads(ch.port1, tree, read, job.python === 'run' ? pyodideFiles : undefined);
   const limitMs = job.python === 'run' ? PYTHON_RUN_MS : RUN_TIMEOUT_MS;
+  if (job.python === 'run') dropSparesBut(reach ?? 'none');
   try {
     const r = await sandboxJob({ type: 'shell', source: await workerSource(), job }, { signal, transfer: [ch.port2], timeoutMs: limitMs, reach: job.python === 'run' ? reach : 'none' }, (d) => cleanResult(d, tree));
     return { ...r, read: [...served], limitMs };

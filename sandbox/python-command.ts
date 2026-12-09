@@ -9,7 +9,7 @@ import { readAll, TooBig } from '../src/lib/shell/io';
 import { errno, resolvePath, strerror } from '../src/lib/shell/args';
 import { parsePythonArgs, PYTHON_USAGE, type PythonArgs } from './python-args';
 import type { PyResult, PyRun } from './python-runner';
-import { PYTHON_VERSION, type PyodideFiles, type PythonScript } from './shell-protocol';
+import { PY_ENV, PYTHON_VERSION, type PyodideFiles, type PythonScript } from './shell-protocol';
 
 /** Starting Python (Pyodide's files from the app, and Pyodide itself), then loading the packages the code imports */
 export const START_MS = 60_000;
@@ -103,7 +103,7 @@ async function runIt(ctx: CommandContext, host: PythonHost, a: Extract<PythonArg
     main: a.kind === 'code' ? { kind: 'code', code: a.code, filename: '<string>' } : a.kind === 'stdin' ? { kind: 'code', code: new TextDecoder().decode(stdin), filename: '<stdin>' } : a.kind === 'file' ? { kind: 'file', path: script! } : { kind: 'module', module: a.module },
     argv: a.kind === 'code' ? ['-c', ...a.args] : a.kind === 'stdin' ? [ctx.argv.includes('-') ? '-' : '', ...a.args] : a.kind === 'file' ? [a.path, ...a.args] : ['-m', ...a.args],
     cwd: ctx.cwd,
-    env: { PYTHONDONTWRITEBYTECODE: '1', MPLBACKEND: 'Agg', MPLCONFIGDIR: '/tmp/matplotlib', ...env },
+    env: { ...PY_ENV, ...env },
     isolated: a.isolated,
     stdin: a.kind === 'stdin' ? new Uint8Array() : stdin,
     files: given.files,

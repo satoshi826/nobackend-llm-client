@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { loadPyodide } from 'pyodide';
-import { packagesFor, runPython, type PyRun } from './python-runner';
+import { importAhead, importedFromPackages, packagesFor, runPython, type PyRun } from './python-runner';
 import { PYODIDE_CDN, PYODIDE_VERSION, PYTHON_VERSION } from './shell-protocol';
 
 const LOCK = JSON.parse(readFileSync('node_modules/pyodide/pyodide-lock.json', 'utf8'));
@@ -84,6 +84,40 @@ describe('runPython', () => {
 describe('packagesFor', () => {
   it("names Pyodide's packages by what they are imported as, and none for the standard library", () => {
     expect(packagesFor(LOCK, ['PIL', 'json', 'matplotlib', 'sklearn'])).toEqual(['Pillow', 'matplotlib', 'scikit-learn']);
+  });
+});
+
+describe('importing ahead', () => {
+  // A lock file whose one package gives modules of the standard library, "loaded" by setting it as Pyodide does
+  const FAKE = { packages: { fake: { name: 'fake', imports: ['csv', 'difflib'] } } };
+  const load = (py: Awaited<ReturnType<typeof loadPyodide>>, asked: string[][]) => async (names: string[]) => {
+    asked.push(names);
+    for (const n of names) (py.loadedPackages as Record<string, string>)[n] = 'test';
+  };
+  const has = (py: Awaited<ReturnType<typeof loadPyodide>>, name: string) => py.runPython(`__import__('sys').modules.get(${JSON.stringify(name)}) is not None`, { globals: py.toPy({}) });
+
+  it("loads the packages of the names given and imports those modules, only of the lock file's packages", async () => {
+    const py = await loadPyodide();
+    const asked: string[][] = [];
+    await importAhead(py, FAKE, ['csv', 'difflib', 'fractions', 'no such', 'csv.nosuch'], load(py, asked));
+    expect(asked).toEqual([['fake']]);
+    expect([has(py, 'csv'), has(py, 'difflib'), has(py, 'fractions')]).toEqual([true, true, false]);
+    expect(py.runPython('__import__("os").environ["MPLBACKEND"]', { globals: py.toPy({}) })).toBe('Agg');
+  });
+
+  it('asks for nothing when no name is of a package', async () => {
+    const py = await loadPyodide();
+    const asked: string[][] = [];
+    await importAhead(py, FAKE, ['fractions', 'os.path'], load(py, asked));
+    expect(asked).toEqual([]);
+  });
+
+  it("names the modules a run imported from the loaded packages, in the order it imported them", async () => {
+    const py = await loadPyodide();
+    expect(importedFromPackages(py, FAKE)).toEqual([]);
+    (py.loadedPackages as Record<string, string>).fake = 'test';
+    py.runPython('import difflib, csv', { globals: py.toPy({}) });
+    expect(importedFromPackages(py, FAKE)).toEqual(['difflib', 'csv']);
   });
 });
 

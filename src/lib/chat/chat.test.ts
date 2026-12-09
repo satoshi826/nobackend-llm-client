@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyEvent, buildRequestMessages, runAssistant } from './runner';
 import { deepestLatestLeaf, moveChildren, pathToLeaf, resolveLeaf } from './tree';
 import type { MessageRecord } from '../db/schema';
@@ -501,6 +501,99 @@ describe('tool execution loop', () => {
     const call = out.parts.find((p) => p.type === 'tool') as any;
     expect(out.status).toBe('aborted');
     expect([call.state, call.modelError]).toEqual(['output-error', 'Stopped by the user.']);
+  });
+
+  describe('calls of one step that may run at the same time', () => {
+    const callsOf = (...calls: [string, unknown][]) => [
+      { choices: [{ delta: { tool_calls: calls.map(([name, args], index) => ({ index, id: `c${index}`, function: { name, arguments: JSON.stringify(args) } })) }, finish_reason: 'tool_calls' }] }
+    ];
+    /** A tool that takes ms of the clock, logging when each call starts and ends */
+    const slow = (name: string, log: string[], extra: Partial<Tool> = {}): Tool<{ q: string }> => ({
+      ...echo,
+      name,
+      label: name,
+      parallel: true,
+      execute: (i, ctx) =>
+        new Promise((resolve, reject) => {
+          log.push(`start ${i.q}`);
+          const timer = setTimeout(() => (log.push(`end ${i.q}`), resolve({ content: `read ${i.q}` })), Number(i.q.split(':')[1] ?? 1000));
+          ctx.signal.addEventListener('abort', () => (clearTimeout(timer), reject(new Error('cut off'))));
+        }),
+      ...extra
+    });
+    const results = (body: any) => body.messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
+    afterEach(() => vi.useRealTimers());
+
+    it('takes as long as the slowest of three reads, not their sum, and gives the results in the order called', async () => {
+      vi.useFakeTimers();
+      const log: string[] = [];
+      const read = slow('read', log);
+      const done = run([callsOf(['read', { q: 'a:300' }], ['read', { q: 'b:100' }], ['read', { q: 'c:200' }]), answer('ok')], { tools: [read] });
+      await vi.advanceTimersByTimeAsync(300);
+      const { out, bodies } = await done;
+      expect(log).toEqual(['start a:300', 'start b:100', 'start c:200', 'end b:100', 'end c:200', 'end a:300']);
+      expect(results(bodies[1])).toEqual(['read a:300', 'read b:100', 'read c:200']);
+      const tools = out.parts.filter((p) => p.type === 'tool') as any[];
+      expect(tools.map((p) => p.endedAt - p.startedAt)).toEqual([300, 100, 200]);
+      expect(Math.max(...tools.map((p) => p.endedAt)) - Math.min(...tools.map((p) => p.startedAt))).toBe(300);
+    });
+
+    it('runs any other call after the ones before it end, and the ones after it once it ends', async () => {
+      vi.useFakeTimers();
+      const log: string[] = [];
+      const read = slow('read', log);
+      const save = slow('save', log, { parallel: undefined, risk: 'write' });
+      const asked: string[] = [];
+      const done = run([callsOf(['read', { q: 'a:100' }], ['read', { q: 'b:100' }], ['save', { q: 's:100' }], ['read', { q: 'c:100' }], ['read', { q: 'd:100' }]), answer('ok')], {
+        tools: [read, save],
+        permissionFor: (tool) => (tool.name === 'save' ? 'ask' : 'allow'),
+        requestApproval: async (req) => (asked.push(`${(req.input as any).q} after ${log.length} events`), { approved: true })
+      });
+      await vi.advanceTimersByTimeAsync(300);
+      const { bodies } = await done;
+      expect(asked).toEqual(['s:100 after 4 events']);
+      expect(log).toEqual(['start a:100', 'start b:100', 'end a:100', 'end b:100', 'start s:100', 'end s:100', 'start c:100', 'start d:100', 'end c:100', 'end d:100']);
+      expect(results(bodies[1])).toEqual(['read a:100', 'read b:100', 'read s:100', 'read c:100', 'read d:100']);
+    });
+
+    it('asks about one call at a time when the settings ask for a tool that may run at the same time', async () => {
+      vi.useFakeTimers();
+      const log: string[] = [];
+      let open = 0;
+      let most = 0;
+      const done = run([callsOf(['read', { q: 'a:100' }], ['read', { q: 'b:100' }]), answer('ok')], {
+        tools: [slow('read', log)],
+        permissionFor: () => 'ask',
+        requestApproval: async () => {
+          most = Math.max(most, ++open);
+          await new Promise((r) => setTimeout(r, 50));
+          open--;
+          return { approved: true };
+        }
+      });
+      await vi.advanceTimersByTimeAsync(300);
+      await done;
+      expect(most).toBe(1);
+      expect(log).toEqual(['start a:100', 'end a:100', 'start b:100', 'end b:100']);
+    });
+
+    it('stops every call that runs when the user stops, each with a result saying so', async () => {
+      vi.useFakeTimers();
+      const ctrl = new AbortController();
+      const done = run([callsOf(['read', { q: 'a:1000' }], ['read', { q: 'b:1000' }], ['read', { q: 'c:1000' }])], { tools: [slow('read', [])], signal: ctrl.signal });
+      await vi.advanceTimersByTimeAsync(100);
+      ctrl.abort();
+      const { out, bodies } = await done;
+      expect(bodies).toHaveLength(1);
+      expect(out.status).toBe('aborted');
+      expect((out.parts.filter((p) => p.type === 'tool') as any[]).map((p) => [p.state, p.modelError])).toEqual(Array(3).fill(['output-error', 'Stopped by the user.']));
+    });
+
+    it('still stops on the third same call, made in one step', async () => {
+      const { out, bodies } = await run([callsOf(['read', { q: 'x:0' }], ['read', { q: 'x:0' }], ['read', { q: 'x:0' }])], { tools: [slow('read', [])] });
+      expect(bodies).toHaveLength(1);
+      expect((out.parts.filter((p) => p.type === 'tool') as any[]).map((p) => p.state)).toEqual(['output-available', 'output-available', 'output-error']);
+    });
   });
 
   it('stops when the same call repeats', async () => {

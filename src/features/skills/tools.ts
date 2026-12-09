@@ -35,6 +35,7 @@ export function makeSkillTool(list: Pick<Skill, 'id' | 'name' | 'body'>[], files
       required: ['name']
     },
     risk: 'read',
+    parallel: true,
     summarize: (i) => i.name,
     prepare(raw) {
       const name = (raw as { name?: unknown })?.name;

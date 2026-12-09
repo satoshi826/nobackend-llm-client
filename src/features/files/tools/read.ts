@@ -32,6 +32,7 @@ export function readTool(c: ToolContext, sees: boolean): Tool<{ path: string; of
     },
     risk: 'read',
     defaultPermission: FILE_TOOLS_DEFAULT,
+    parallel: true,
     summarize: (i) => `${i.offset > 1 ? `${i.path}:${i.offset}` : i.path}${i.pages ? ` (pages ${i.pages})` : ''}${i.previous ? ' (previous)' : ''}`,
     prepare(raw) {
       const r = obj(raw);

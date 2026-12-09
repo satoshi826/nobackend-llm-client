@@ -48,6 +48,12 @@ export interface Tool<I = any> {
    */
   confirmsItself?: boolean;
   /**
+   * Its calls change nothing, ask the user nothing while they run and need no earlier call's result (reading, listing,
+   * searching): one the settings let run without asking runs at the same time as the calls of its step next to it
+   * that may too. A tool with a plan that asks (asksAfterPlan) never sets it
+   */
+  parallel?: boolean;
+  /**
    * For a tool a conversation seldom needs: what it does in one line, sent in place of its definition until the model
    * loads it with load_tools or calls it (deferred.ts)
    */

@@ -44,6 +44,7 @@ function makeLoadTool(deferred: Tool[], loaded: Set<string>): Tool<{ names: stri
     parameters: { type: 'object', properties: { names: { type: 'array', items: { type: 'string', enum: names } } }, required: ['names'] },
     risk: 'read',
     defaultPermission: 'allow',
+    parallel: true,
     summarize: (i) => i.names.join(', '),
     prepare(raw) {
       const asked = [...new Set((raw as { names: string[] }).names)];

@@ -224,6 +224,32 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
     if (calls.length === 0 || tools.length === 0) break;
     msg.status = 'streaming';
     let stop = false;
+    // Calls next to each other that may run at the same time and need no asking do (Tool.parallel); any other call
+    // waits for them before it plans, asks or runs, and the calls after it wait for it
+    const running: Promise<void>[] = [];
+    const settle = () => Promise.all(running.splice(0));
+    const execute = async (call: ToolPart, tool: Tool, input: unknown) => {
+      call.state = 'input-available';
+      call.startedAt = Date.now();
+      o.onUpdate(msg);
+      try {
+        const r = await tool.execute(input, { ...o.toolContext!, signal: o.signal, toolCallId: call.toolCallId });
+        call.modelOutput = r.content;
+        if (r.media?.length) call.modelMedia = r.media;
+        call.uiDetails = r.details;
+        call.state = r.isError ? 'output-error' : 'output-available';
+        if (r.isError) call.error = r.content;
+        else if (tool.risk === 'write') callCounts.clear();
+        for (const s of r.sources ?? []) {
+          if (!msg.parts.some((p) => p.type === 'source' && p.url === s.url)) msg.parts.push({ type: 'source', url: s.url, title: s.title, snippet: s.snippet });
+        }
+      } catch (e) {
+        // Only the user stops a run (the stop button, deleting the chat): whatever the tool threw then, the model reads that
+        fail(call, o.signal.aborted ? new TranslatedError(() => t('run.toolStopped')) : e);
+      }
+      call.endedAt = Date.now();
+      o.onUpdate(msg);
+    };
     for (const call of calls) {
       if (o.signal.aborted) break;
       if (call.state === 'output-error') continue; // argument parse failures go back to the model as is
@@ -253,6 +279,13 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
         deny(call, true, () => t('run.forbidden'));
         continue;
       }
+      if (tool.parallel && perm === 'allow') {
+        call.approval = { approved: true, auto: true };
+        running.push(execute(call, tool, input));
+        continue;
+      }
+      await settle();
+      if (o.signal.aborted) break;
       // A tool whose changes are known only from its plan makes it first, and asks when the plan says so
       let plan: unknown;
       let planned = false;
@@ -301,27 +334,9 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
       } else {
         call.approval = { approved: true, auto: true };
       }
-      call.state = 'input-available';
-      call.startedAt = Date.now();
-      o.onUpdate(msg);
-      try {
-        const r = await tool.execute(input, { ...o.toolContext!, signal: o.signal, toolCallId: call.toolCallId });
-        call.modelOutput = r.content;
-        if (r.media?.length) call.modelMedia = r.media;
-        call.uiDetails = r.details;
-        call.state = r.isError ? 'output-error' : 'output-available';
-        if (r.isError) call.error = r.content;
-        else if (tool.risk === 'write') callCounts.clear();
-        for (const s of r.sources ?? []) {
-          if (!msg.parts.some((p) => p.type === 'source' && p.url === s.url)) msg.parts.push({ type: 'source', url: s.url, title: s.title, snippet: s.snippet });
-        }
-      } catch (e) {
-        // Only the user stops a run (the stop button, deleting the chat): whatever the tool threw then, the model reads that
-        fail(call, o.signal.aborted ? new TranslatedError(() => t('run.toolStopped')) : e);
-      }
-      call.endedAt = Date.now();
-      o.onUpdate(msg);
+      await execute(call, tool, input);
     }
+    await settle();
     if (o.signal.aborted) {
       msg.status = 'aborted';
       break;

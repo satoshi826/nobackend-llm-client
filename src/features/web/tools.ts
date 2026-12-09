@@ -59,6 +59,7 @@ export const webSearchTool: Tool<SearchInput> = {
     };
   },
   risk: 'network',
+  parallel: true,
   summarize: (i) => i.query,
   prepare(raw) {
     const r = (raw ?? {}) as Record<string, unknown>;

@@ -61,6 +61,7 @@ export function makeAboutAppTool(model: ModelInfo | undefined): Tool<Record<stri
     parameters: { type: 'object', properties: {} },
     risk: 'read',
     defaultPermission: 'allow',
+    parallel: true,
     summarize: () => '',
     prepare: () => ({}),
     execute: async () => ({ content: `${ABOUT_APP_TEXT}\n\n${sessionFacts(model)}` })

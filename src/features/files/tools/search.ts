@@ -27,6 +27,7 @@ export const searchTool = (c: ToolContext): Tool<{ pattern: string; glob: string
   },
   risk: 'read',
   defaultPermission: FILE_TOOLS_DEFAULT,
+  parallel: true,
   summarize: (i) => i.pattern,
   prepare(raw) {
     const r = obj(raw);

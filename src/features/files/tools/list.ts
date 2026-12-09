@@ -40,6 +40,7 @@ export const listTool = (c: ToolContext): Tool<{ pattern: string }> => ({
   parameters: { type: 'object', properties: { pattern: { type: 'string', description: `Optional; default ${c.hasFolder ? '"**" (every file in the working folder)' : '"/"'}.` } } },
   risk: 'read',
   defaultPermission: FILE_TOOLS_DEFAULT,
+  parallel: true,
   summarize: (i) => i.pattern,
   prepare(raw) {
     const pattern = str(obj(raw), 'pattern').trim() || (c.hasFolder ? '**' : '/');

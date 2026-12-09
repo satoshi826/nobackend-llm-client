@@ -13,7 +13,7 @@ export function registerDataLoader(fn: () => Promise<void>, o: { later?: boolean
 
 /** The loaders the first screen needs */
 export async function loadFeatureData() {
-  for (const l of loaders) if (!l.later) await l.fn();
+  await Promise.all(loaders.filter((l) => !l.later).map((l) => l.fn()));
 }
 
 /** The rest, once the first screen is there */

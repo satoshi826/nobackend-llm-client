@@ -34,6 +34,14 @@ export async function pythonWheels(): Promise<Map<string, Buffer>> {
   return new Map(await Promise.all(PYTHON_PACKAGES.map(async (p) => [p.file, await wheel(p)] as const)));
 }
 
+/**
+ * Vitest's global setup (vite.config.ts): the wheels are taken before any test file runs, as tests do not reach the
+ * network (src/test-setup.ts) and the Python tests load them
+ */
+export async function setup() {
+  await pythonWheels();
+}
+
 /** The entries of a zip whose names match, with their text (entries stored or deflated, as wheels have them) */
 function zipTexts(zip: Buffer, wanted: (name: string) => boolean): [string, string][] {
   const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));

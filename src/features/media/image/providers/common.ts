@@ -1,7 +1,5 @@
-// What every image provider shares: the model description, errors, and the request helper.
-import type { AuthRef, ProviderError, Transport } from '../../../../lib/providers/types';
+// What every image provider shares: the model description, its sizes, prices, reference images and options.
 import type { ImageExtras, ImageParams } from '../../records';
-import { classifyError, failureOf, isAbort } from '../../../../lib/providers/errors';
 import { formatNumber, TranslatedError } from '../../../../lib/i18n';
 import { t } from '../messages';
 
@@ -43,8 +41,8 @@ export interface ImageModelInfo {
   maxImages?: number;
   /** Images the model takes in, by role; left out when it takes none */
   references?: ReferenceCapability;
-  /** Options image mode shows for this model (missing = all of them, as for Venice) */
-  options?: { seed?: boolean; negativePrompt?: boolean; styles?: boolean; enhance?: boolean };
+  /** The options of image mode the model takes (none when left out) */
+  options?: ImageOption[];
   /** The settings of its own the model takes (ImageExtras), as its list publishes them */
   extras?: ExtraParam[];
   offline?: boolean;
@@ -208,73 +206,10 @@ export function promptStyleOf(name: string, description = ''): Pick<ImageModelIn
 /** A prompt's length as providers count it (code points, so an emoji is one) */
 export const promptLength = (s: string) => [...s].length;
 
-/** Whether image mode should offer an option for this model */
-export const hasOption = (m: ImageModelInfo | undefined, k: keyof NonNullable<ImageModelInfo['options']>) => !m?.options || !!m.options[k];
+export type ImageOption = 'seed' | 'negativePrompt' | 'styles' | 'enhance';
 
-/** Aspect ratios offered for models that take width/height instead of aspect_ratio */
-export const DEFAULT_ASPECTS = ['1:1', '4:3', '3:4', '16:9', '9:16'];
-
-/** Error from an image API, with the alternatives a provider may suggest after a content-policy rejection */
-export class ImageApiError extends Error {
-  constructor(
-    public readonly error: ProviderError,
-    public readonly suggestion?: { prompt?: string; model?: string }
-  ) {
-    super(error.message);
-  }
-}
-
-/**
- * Send a request; network failures and non-2xx responses become ImageApiError. rejected: a provider's own reading
- * of an error response, tried first (undefined falls through to the shared one)
- */
-export async function sendImageRequest(
-  transport: Transport,
-  url: string,
-  init: RequestInit,
-  auth: AuthRef | undefined,
-  rejected?: (status: number, body: any) => ImageApiError | undefined
-): Promise<Response> {
-  let res: Response;
-  try {
-    res = await transport.fetch(url, init, auth);
-  } catch (e) {
-    if (isAbort(e)) throw e;
-    throw new ImageApiError(failureOf(e));
-  }
-  if (!res.ok) {
-    let body: any = null;
-    try {
-      body = await res.json();
-    } catch {
-      /* not JSON */
-    }
-    const own = rejected?.(res.status, body);
-    if (own) throw own;
-    throw new ImageApiError(classifyError(res.status, body, res.headers.get('retry-after')));
-  }
-  return res;
-}
-
-/** GET a model list and map its entries (found in data.data unless list says otherwise), dropping the ones map rejects */
-export async function fetchModelList(
-  transport: Transport,
-  url: string,
-  auth: AuthRef | undefined,
-  map: (raw: unknown) => ImageModelInfo | null,
-  list: (data: any) => unknown = (data) => data?.data
-): Promise<ImageModelInfo[]> {
-  const res = await sendImageRequest(transport, url, { method: 'GET', headers: { Accept: 'application/json' } }, auth);
-  const items = list(await res.json());
-  return (Array.isArray(items) ? items : []).map(map).filter((m): m is ImageModelInfo => !!m);
-}
-
-export const jsonPost = (body: unknown, signal?: AbortSignal): RequestInit => ({
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-  body: JSON.stringify(body),
-  signal
-});
+/** Whether image mode should offer an option for this model (every one while the model is not known) */
+export const hasOption = (m: ImageModelInfo | undefined, k: ImageOption) => !m || !!m.options?.includes(k);
 
 /** Run one request per image for providers that make one image per call (in parallel, at most 4) */
 export async function perImage<T>(count: number, run: (i: number) => Promise<T>): Promise<T[]> {

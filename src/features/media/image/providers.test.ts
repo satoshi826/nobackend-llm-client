@@ -10,7 +10,7 @@ import { extrasFor, generationCost, hasOption, referencesUnpriced as unpriced, r
 import { fitSize } from './fit';
 import type { ImageParams } from '../records';
 import type { Transport } from '../../../lib/providers/types';
-import type { Connection } from '../connection';
+import type { Connection } from '../api';
 
 const params = (extra: Partial<ImageParams> = {}): ImageParams => ({ op: 'generate', providerId: 'x', model: 'm', prompt: '猫', variants: 1, safeMode: false, format: 'png', ...extra });
 const png = 'iVBORw0KGgo=';
@@ -128,10 +128,10 @@ describe('OpenAI image provider', () => {
 describe('Together image provider', () => {
   it("offers each FLUX model what the parameters guide's table says it takes, and sends only that", async () => {
     const model = (id: string) => mapTogetherImageModel({ id, type: 'image' })!;
-    expect(model('black-forest-labs/FLUX.1-schnell')).toMatchObject({ options: { seed: true, negativePrompt: true }, extras: [{ key: 'steps', max: 12, default: 4 }] });
-    expect(model('black-forest-labs/FLUX.2-flex')).toMatchObject({ options: { seed: true, negativePrompt: false }, extras: [{ key: 'steps', default: 20 }, { key: 'guidance', default: 3.5 }] });
+    expect(model('black-forest-labs/FLUX.1-schnell')).toMatchObject({ options: ['seed', 'negativePrompt'], extras: [{ key: 'steps', max: 12, default: 4 }] });
+    expect(model('black-forest-labs/FLUX.2-flex')).toMatchObject({ options: ['seed'], extras: [{ key: 'steps', default: 20 }, { key: 'guidance', default: 3.5 }] });
     expect(model('black-forest-labs/FLUX.2-pro').extras).toBeUndefined();
-    expect(model('ByteDance-Seed/Seedream-4.0')).toMatchObject({ options: { seed: false, negativePrompt: false } });
+    expect(model('ByteDance-Seed/Seedream-4.0').options).toBeUndefined();
     const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
     const send = (id: string, extra?: object) =>
       togetherImageProvider.generate(params({ model: id, seed: 7, negativePrompt: 'dogs', extra }), model(id), { config: cfg('https://tg/v1'), settings: {}, auth: undefined, transport: t });

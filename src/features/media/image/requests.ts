@@ -6,13 +6,13 @@ import type { ImageParams, ImageReference, ImageResult } from '../records';
 import { catalogFile, ensureCatalog } from '../../../lib/db/catalog';
 import { baseName } from '../../../lib/paths';
 import { composerFocus, showToast } from '../../../state/ui';
-import { setDraftText } from '../../../state/drafts';
+import { draftOf, setDraftText } from '../../../state/drafts';
 import { currentConv, currentId, messages, persistDraft, saveMessage, updateConversation } from '../../../state/conversations';
 import { cancelSuggestions } from '../../../state/suggestions';
-import { registerUserRequestHandler } from '../../../state/tool-registry';
 import { extrasFor, hasOption, sizeOf, type ImageModelInfo } from './providers/common';
 import { qualityTagsAdded, withQualityTags } from './presets';
-import { imageDefaults, imageSettings, modelRef, setImageDefaults, withModelExtras } from './settings';
+import { imageDefaults, imageSettings, setImageDefaults, withModelExtras } from './settings';
+import { modelRef, setImageMode } from '../state';
 import {
   currentImageModel,
   editModelFor,
@@ -22,9 +22,8 @@ import {
   imageModelFor,
   imageModelOf,
   imageModels,
-  imageProviderReady,
   loadImageModels,
-  setImageMode,
+  promptUse,
   type EditOp
 } from './models';
 import { addReferences, modeReferences, modeReferencesFor } from './references';
@@ -85,6 +84,13 @@ export function modeParams(prompt: string): ImageParams {
   };
 }
 
+/** Whether image mode can send the conversation's draft: a model, a prompt within its limit, references it can use */
+export function modeReady(conv: Conversation): boolean {
+  const m = currentImageModel.value;
+  const use = promptUse(modeParams(draftOf(conv.id).text.trim()));
+  return !!m && !(use && use.n > use.limit) && !modeReferencesFor(m).trouble;
+}
+
 /** Send an image prompt from the input box */
 export async function sendImagePrompt(prompt: string) {
   if (!prompt.trim() || !ensureImageKey()) return;
@@ -124,12 +130,12 @@ async function addUserRequest(conv: Conversation, p: ImageParams, text: string):
 
 /** Upscale an image or remove its background. from: the provider that made it (see editProviderFor) */
 export async function imageAction(op: EditOp, sourceFileId: string, opts: { scale?: 2 | 4; from?: { providerId?: string } } = {}) {
-  const provider = editProviderFor(op, opts.from);
-  if (!provider) return;
+  const providerId = editProviderFor(op, opts.from);
+  if (!providerId) return;
   const text = op === 'upscale' ? t('request.upscaleText', { scale: opts.scale ?? 2 }) : t('request.removeBgText');
   // In a new chat (an image whose conversation was deleted) the request starts a saved conversation
   const conv = await persistDraft(text);
-  const p: ImageParams = { op, providerId: provider.id, model: '', prompt: '', variants: 1, safeMode: false, format: 'png', sourceFileId, ...(op === 'upscale' ? { scale: opts.scale ?? 2 } : {}) };
+  const p: ImageParams = { op, providerId, model: '', prompt: '', variants: 1, safeMode: false, format: 'png', sourceFileId, ...(op === 'upscale' ? { scale: opts.scale ?? 2 } : {}) };
   await addUserRequest(conv, p, text);
 }
 
@@ -201,15 +207,3 @@ export async function retryWithSuggestion(assistantId: string, use: 'prompt' | '
   if (!a?.parentId || !currentId.value || !s) return;
   await runImageJob(currentId.value, a.parentId, use === 'prompt' && s.prompt ? { prompt: s.prompt } : s.model ? { model: s.model } : {});
 }
-
-// Regenerating / editing an image request runs the image job again (with a new seed). Upscaling and background
-// removal take no prompt, so their text is not edited
-registerUserRequestHandler({
-  id: 'images',
-  matches: (m) => !!m.imageRequest,
-  run: async (convId, userMsgId) => {
-    await runImageJob(convId, userMsgId, { seed: undefined });
-  },
-  ready: (m) => !!m.imageRequest && imageProviderReady(m.imageRequest.providerId),
-  edit: (orig, text) => (orig.imageRequest?.op === 'generate' ? { imageRequest: { ...orig.imageRequest, prompt: text } } : undefined)
-});

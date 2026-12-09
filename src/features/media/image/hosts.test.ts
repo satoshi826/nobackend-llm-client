@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { mapDeepInfraImageModel, mapNanoImageModel, mapTogetherImageModel, nanogptImageProvider, sizeFor, sniffMime } from './providers/hosts';
+import { mapDeepInfraImageModel, mapNanoImageModel, mapTogetherImageModel, nanogptImageProvider, sizeFor } from './providers/hosts';
+import { sniffMime } from '../api';
 import { generationCost } from './providers/common';
 import type { ImageParams } from '../records';
 

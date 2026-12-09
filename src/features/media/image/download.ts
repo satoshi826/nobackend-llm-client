@@ -6,8 +6,8 @@ import * as repo from '../../../lib/db/repo';
 import { parametersText, withParameters, type ImageParameters } from '../../../lib/media/metadata';
 import { messages } from '../../../state/conversations';
 import { sentPrompt } from './presets';
-import { imageProviderOf } from './providers/types';
 import { imageSettings } from './settings';
+import { providerName } from '../state';
 import { GENERATE_IMAGE, type ImageToolDetails } from './tool';
 
 /** How an image answer made the image (upscales and removed backgrounds have no prompt to tell) */
@@ -25,7 +25,7 @@ function fromAnswer(m: MessageRecord, fileId: string): ImageParameters | undefin
     width: part?.type === 'file' ? part.width : undefined,
     height: part?.type === 'file' ? part.height : undefined,
     model: p.model,
-    provider: imageProviderOf(p.providerId)?.label ?? p.providerId
+    provider: providerName(p.providerId)
   };
 }
 

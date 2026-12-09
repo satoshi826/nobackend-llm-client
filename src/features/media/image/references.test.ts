@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { addReferences, modeReferences, modeReferencesFor, removeReferences } from './references';
-import { imageSavePath, toolReferenceIds } from './tool';
+import { imageSavePath, toolReferenceIds } from './tool-run';
 import { makeImageTool } from './tool';
 import { makeFolder, storeBytes } from '../../../lib/db/files';
 import { conversations } from '../../../state/conversations';

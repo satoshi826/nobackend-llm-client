@@ -1,21 +1,21 @@
 // Image and video answers in the chat, one pattern for both: while made, the same working line; then the result in its
 // own shape; recovery (a suggested prompt or model, waiting again) as buttons in the answer. What every answer has
-// (regenerate, the model, the cost) is in the line under it, as for a chat answer (AssistantExtra.Footer)
+// (regenerate, the model, the cost) is in the line under it, as for a chat answer (AssistantExtra.Footer). On the first
+// screen: model names show as stored until the media chunk is here, and a press waits for it
 import { useEffect, useState } from 'preact/hooks';
 import type { MessageRecord } from '../../../lib/db/schema';
+import type { ImageReference } from '../records';
 import type { Part } from '../../../lib/providers/types';
 import { formatNumber, formatUsd } from '../../../lib/i18n';
 import { IdleButton, IdleIconButton } from '../../../components/IdleButton';
-import { Disclosure, Icon, IconButton, Shimmer, Spinner } from '../../../components/ui';
+import { Disclosure, Icon, IconButton, Shimmer, Spinner, cx } from '../../../components/ui';
 import { MediaGrid, singleBox } from '../../../components/media/Thumb';
-import { useBlobUrl } from '../../../components/media/urls';
-import { imageModelOf, imageProviderReady } from '../image/models';
-import { regenerateImage, retryWithSuggestion, reuseImageSettings } from '../image/requests';
+import { useBlobUrl, useImageUrl } from '../../../components/media/urls';
+import { openPreview } from '../../../state/preview';
 import { extrasText, t as ti } from '../image/messages';
-import { resumeVideoJob, runVideoJob, videoModelOf, videoProgress, videoProviderReady } from '../video/state';
-import { videoProviderOf } from '../video/providers/types';
+import { imageProviderReady, videoProgress, videoProviderReady } from '../state';
 import { t as tv } from '../video/messages';
-import { RequestReferences } from './References';
+import { loadRuntime, runtime } from '../lazy';
 import { referenceMax } from '../image/providers/common';
 import { t } from '../messages';
 
@@ -87,13 +87,13 @@ export function ImageAnswer({ m }: { m: MessageRecord }) {
       {m.status === 'error' && img.suggestion && rerun && (
         <div class="flex flex-wrap gap-1.5">
           {img.suggestion.prompt && (
-            <IdleButton class="text-xs" variant="outline" title={img.suggestion.prompt} onClick={() => void retryWithSuggestion(m.id, 'prompt')}>
+            <IdleButton class="text-xs" variant="outline" title={img.suggestion.prompt} onClick={async () => (await loadRuntime()).retryWithSuggestion(m.id, 'prompt')}>
               <Icon name="wand" class="size-3.5" />
               {ti('retry.prompt')}
             </IdleButton>
           )}
           {img.suggestion.model && (
-            <IdleButton class="text-xs" variant="outline" onClick={() => void retryWithSuggestion(m.id, 'model')}>
+            <IdleButton class="text-xs" variant="outline" onClick={async () => (await loadRuntime()).retryWithSuggestion(m.id, 'model')}>
               <Icon name="swap" class="size-3.5" />
               {ti('retry.model', { model: img.suggestion.model })}
             </IdleButton>
@@ -113,17 +113,17 @@ export function ImageFooter({ m }: { m: MessageRecord }) {
   return (
     <>
       {m.status === 'done' && p.op === 'generate' && img.seed !== undefined && imageProviderReady(p.providerId) && (
-        <IdleIconButton label={ti('regen.same')} title={ti('regen.sameTitle')} onClick={() => void regenerateImage(m.id, 'same')}>
+        <IdleIconButton label={ti('regen.same')} title={ti('regen.sameTitle')} onClick={async () => (await loadRuntime()).regenerateImage(m.id, 'same')}>
           <Icon name="history" class="size-3.5" />
         </IdleIconButton>
       )}
       {p.op === 'generate' && imageProviderReady(p.providerId) && (
-        <IconButton label={ti('reuse.label')} title={ti('reuse.title')} onClick={() => void reuseImageSettings(img)}>
+        <IconButton label={ti('reuse.label')} title={ti('reuse.title')} onClick={async () => (await loadRuntime()).reuseImageSettings(img)}>
           <Icon name="sliders" class="size-3.5" />
         </IconButton>
       )}
       <span class="ml-1 truncate">
-        {p.op === 'generate' ? (imageModelOf(p.providerId, p.model)?.name ?? p.model) : p.op === 'upscale' ? ti('info.upscale', { scale: p.scale ?? 2 }) : ti('info.removeBg')}
+        {p.op === 'generate' ? (runtime.value?.imageModelOf(p.providerId, p.model)?.name ?? p.model) : p.op === 'upscale' ? ti('info.upscale', { scale: p.scale ?? 2 }) : ti('info.removeBg')}
       </span>
       {first?.width && (
         <span class="ml-2 tabular-nums">
@@ -152,7 +152,7 @@ function VideoAnswerBody({ m }: { m: MessageRecord }) {
   const [playing, setPlaying] = useState(false);
   const poster = useBlobUrl(file?.fileId, 'thumb');
   const src = useBlobUrl(playing ? file?.fileId : undefined);
-  const resumable = !!videoProviderOf(p.providerId)?.check;
+  const resumable = !!runtime.value?.videoProviderOf(p.providerId)?.check;
   if (m.status === 'streaming') return <Working label={tv('answer.making')} since={m.createdAt} progress={videoProgress.value[m.id]} note={resumable ? tv('answer.waitNote') : tv('answer.waitNoteOnce')} />;
   // Waiting again and making again need the provider's key
   const rerun = videoProviderReady(p.providerId);
@@ -180,13 +180,13 @@ function VideoAnswerBody({ m }: { m: MessageRecord }) {
       {rerun && (((m.status === 'aborted' || m.status === 'error') && v.job) || (m.status === 'error' && v.suggestedModel && m.parentId)) && (
         <div class="flex flex-wrap gap-1.5">
           {(m.status === 'aborted' || m.status === 'error') && v.job && (
-            <IdleButton class="text-xs" variant="outline" onClick={() => void resumeVideoJob(m.id)}>
+            <IdleButton class="text-xs" variant="outline" onClick={async () => (await loadRuntime()).resumeVideoJob(m.id)}>
               <Icon name="refresh" class="size-3.5" />
               {tv('answer.waitAgain')}
             </IdleButton>
           )}
           {m.status === 'error' && v.suggestedModel && m.parentId && (
-            <IdleButton class="text-xs" variant="outline" onClick={() => void runVideoJob(m.conversationId, m.parentId!, { model: v.suggestedModel })}>
+            <IdleButton class="text-xs" variant="outline" onClick={async () => (await loadRuntime()).runVideoJob(m.conversationId, m.parentId!, { model: v.suggestedModel })}>
               <Icon name="swap" class="size-3.5" />
               {tv('answer.tryModel', { model: v.suggestedModel })}
             </IdleButton>
@@ -204,7 +204,7 @@ export function VideoFooter({ m }: { m: MessageRecord }) {
   const cost = costText(v.costUsd, v.costEstimated);
   return (
     <>
-      <span class="ml-1 truncate">{videoModelOf(p.providerId, p.model)?.name ?? p.model}</span>
+      <span class="ml-1 truncate">{runtime.value?.videoModelOf(p.providerId, p.model)?.name ?? p.model}</span>
       <span class="ml-2 tabular-nums">{[seconds(p.duration), p.resolution, p.aspectRatio].filter(Boolean).join(' · ')}</span>
       {cost && <span class="ml-2 tabular-nums">{cost}</span>}
     </>
@@ -212,6 +212,46 @@ export function VideoFooter({ m }: { m: MessageRecord }) {
 }
 
 // ---- requests ----
+/** What a reference is used as: the style, the source (a model that takes one), else its number in the prompt */
+export function roleLabel(role: ImageReference['role'] | undefined, i: number, max: number): string {
+  if (role === 'style') return ti('ref.style');
+  return max === 1 && i === 0 ? ti('ref.source') : ti('ref.n', { n: formatNumber(i + 1) });
+}
+
+export const openViewer = (ids: string[], index: number) => openPreview(ids.map((fileId) => ({ fileId })), index);
+
+/** One reference of a request: its thumbnail (opening the viewer), or a frame saying it was deleted */
+function RequestThumb({ fileId, label, open }: { fileId: string; label: string; open(): void }) {
+  const url = useImageUrl(fileId, 'thumb');
+  return (
+    <span class="block w-10">
+      {url === null ? (
+        <span class="grid size-10 place-items-center rounded-lg border border-dashed border-line text-center text-[11px] leading-3 text-faint">{ti('ref.deleted')}</span>
+      ) : (
+        <button type="button" class="group relative block size-10 overflow-hidden rounded-lg bg-glass-strong" aria-label={label} data-tip={label} onClick={open}>
+          {url && <img src={url} alt="" class="h-full w-full object-cover transition group-hover:scale-[1.02]" />}
+        </button>
+      )}
+      <span class="mt-0.5 block truncate text-center text-[11px] leading-4 text-muted">{label}</span>
+    </span>
+  );
+}
+
+/**
+ * The reference images of a request (under its label, on generate_image's card): each one with what it was used as.
+ * max: how many its model takes, when known (one is its source)
+ */
+export function RequestReferences({ refs, max = refs.length, align = 'end' }: { refs: ImageReference[]; max?: number; align?: 'start' | 'end' }) {
+  const ids = refs.map((r) => r.fileId);
+  return (
+    <div class={cx('flex flex-wrap gap-1.5', align === 'end' ? 'mb-1.5 justify-end' : 'mt-0.5')}>
+      {refs.map((r, i) => (
+        <RequestThumb key={r.fileId} fileId={r.fileId} label={roleLabel(r.role, i, max)} open={() => openViewer(ids, i)} />
+      ))}
+    </div>
+  );
+}
+
 /** The label above a user message that asked for an image or a video */
 export function UserMediaRequest({ m }: { m: MessageRecord }) {
   const r = m.imageRequest;
@@ -232,7 +272,7 @@ export function UserMediaRequest({ m }: { m: MessageRecord }) {
         <Icon name={r ? 'image' : 'video'} class="size-3.5" />
         {text}
       </div>
-      {!!r?.references?.length && <RequestReferences refs={r.references} max={referenceMax(imageModelOf(r.providerId, r.model)) || undefined} />}
+      {!!r?.references?.length && <RequestReferences refs={r.references} max={referenceMax(runtime.value?.imageModelOf(r.providerId, r.model)) || undefined} />}
     </>
   );
 }

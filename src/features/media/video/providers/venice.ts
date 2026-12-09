@@ -9,10 +9,17 @@ import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import { plainTransport } from '../../../../lib/providers/transport';
 import { blobToDataUrl } from '../../../../lib/base64';
 import type { VideoParams } from '../../records';
-import { jsonPost, policyError, seconds, sendVideoRequest, VideoApiError, type VideoModelInfo, type VideoProvider } from './types';
+import { ProviderFailure } from '../../../../lib/providers/errors';
+import { fetchModelList, jsonPost, send } from '../../api';
+import { policyError, type VideoModelInfo, type VideoProvider } from './types';
 import { t } from '../messages';
 
 const INPUT: Record<string, VideoModelInfo['input']> = { 'text-to-video': 'text', 'image-to-video': 'image' };
+/** "5s" → 5 */
+const seconds = (x: unknown): number | undefined => {
+  const n = typeof x === 'number' ? x : Number(String(x).replace(/s$/, ''));
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+};
 /** Models that make the way from a first frame to a last one (the list has no field for it; their names and descriptions say so) */
 const TO_LAST_FRAME = /first-last-frame|transition/;
 
@@ -52,9 +59,6 @@ export function veniceVideoBody(p: VideoParams, m: VideoModelInfo | undefined): 
 const rejected = (status: number, body: any) => (status === 422 ? policyError(typeof body?.error?.recommended_model === 'string' ? body.error.recommended_model : undefined) : undefined);
 
 export const veniceVideoProvider: VideoProvider = {
-  id: 'venice',
-  label: 'Venice',
-  account: 'venice',
   params: {
     model: { auto: 'the chosen model' },
     prompt: { auto: 'the prompt' },
@@ -69,14 +73,10 @@ export const veniceVideoProvider: VideoProvider = {
     image_strength: { out: 'not yet offered' },
     reference_image_urls: { out: 'not yet offered' }
   },
-  async listModels(cfg, transport) {
-    const res = await sendVideoRequest(transport, joinUrl(cfg.baseUrl, 'models?type=video'), { method: 'GET', headers: { Accept: 'application/json' } }, undefined);
-    const data = (await res.json())?.data;
-    return (Array.isArray(data) ? data : []).map((r) => mapVeniceVideoModel(r, cfg.id)).filter((m): m is VideoModelInfo => !!m);
-  },
+  listModels: (c) => fetchModelList(c, joinUrl(c.config.baseUrl, 'models?type=video'), (r) => mapVeniceVideoModel(r, c.config.id)),
   quoteIsPrice: true,
   async quote(p, m, c) {
-    const res = await sendVideoRequest(c.transport, joinUrl(c.config.baseUrl, 'video/quote'), jsonPost(veniceVideoBody(p, m), c.signal), c.auth);
+    const res = await send(c, joinUrl(c.config.baseUrl, 'video/quote'), jsonPost(veniceVideoBody(p, m), c.signal));
     const q = (await res.json())?.quote;
     return typeof q === 'number' ? q : undefined;
   },
@@ -87,14 +87,14 @@ export const veniceVideoProvider: VideoProvider = {
       ...(frames.first ? { image_url: await blobToDataUrl(frames.first) } : {}),
       ...(frames.first && frames.last && m?.lastFrame ? { end_image_url: await blobToDataUrl(frames.last) } : {})
     };
-    const res = await sendVideoRequest(c.transport, joinUrl(c.config.baseUrl, 'video/queue'), jsonPost(body, c.signal), c.auth, rejected);
+    const res = await send(c, joinUrl(c.config.baseUrl, 'video/queue'), jsonPost(body, c.signal), rejected);
     const data = await res.json();
-    if (typeof data?.queue_id !== 'string') throw new VideoApiError({ kind: 'server', message: t('err.noJob') });
+    if (typeof data?.queue_id !== 'string') throw new ProviderFailure({ kind: 'server', message: t('err.noJob') });
     return { id: data.queue_id, ...(typeof data.download_url === 'string' ? { downloadUrl: data.download_url } : {}) };
   },
   pollSeconds: 5,
   async check(job, c) {
-    const res = await sendVideoRequest(c.transport, joinUrl(c.config.baseUrl, 'video/retrieve'), { ...jsonPost({ queue_id: job.id }, c.signal), headers: { 'Content-Type': 'application/json' } }, c.auth, rejected);
+    const res = await send(c, joinUrl(c.config.baseUrl, 'video/retrieve'), { ...jsonPost({ queue_id: job.id }, c.signal), headers: { 'Content-Type': 'application/json' } }, rejected);
     if ((res.headers.get('content-type') ?? '').startsWith('video/')) {
       const video = await res.blob();
       // The copy at Venice is no longer needed (a failure leaves it to expire)
@@ -103,9 +103,9 @@ export const veniceVideoProvider: VideoProvider = {
     }
     const data = await res.json();
     if (data?.status === 'COMPLETED') {
-      if (!job.downloadUrl) throw new VideoApiError({ kind: 'server', message: t('err.noVideo') });
+      if (!job.downloadUrl) throw new ProviderFailure({ kind: 'server', message: t('err.noVideo') });
       // A keyless one-time address: fetched by the app itself, without the key
-      const dl = await sendVideoRequest(plainTransport, job.downloadUrl, { method: 'GET', signal: c.signal }, undefined);
+      const dl = await send({ transport: plainTransport, auth: undefined }, job.downloadUrl, { method: 'GET', signal: c.signal });
       return { video: await dl.blob() };
     }
     const avg = Number(data?.average_execution_time);

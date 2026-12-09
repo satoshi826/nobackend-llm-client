@@ -3,10 +3,12 @@
 // map to the sizes the model accepts, and "quality" takes the resolution menu. Prices are a table (the API lists
 // none). GPT Image makes images from images too (POST /v1/images/edits, as JSON with the images as data: URLs).
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
-import { base64ToBlob, blobToDataUrl } from '../../../../lib/base64';
+import { blobToDataUrl } from '../../../../lib/base64';
+import { ProviderFailure } from '../../../../lib/providers/errors';
+import { b64Images, fetchModelList, jsonPost, send } from '../../api';
 import type { ImageParams } from '../../records';
 import type { ImageProvider } from './types';
-import { ImageApiError, aspectAndTier, fetchModelList, jsonPost, sendImageRequest, sizeGrid, type ExtraParam, type ImageModelInfo } from './common';
+import { aspectAndTier, sizeGrid, type ExtraParam, type ImageModelInfo } from './common';
 import { t } from '../messages';
 
 /**
@@ -58,7 +60,6 @@ export function mapOpenAIImageModel(raw: any, providerId = 'openai'): ImageModel
     // Up to 16 images, billed by their tokens
     pricing: { referencesUnpriced: true },
     references: { content: { max: 16 } },
-    options: { seed: false, negativePrompt: false, styles: false, enhance: false },
     extras: openAIExtras(id)
   };
 }
@@ -86,9 +87,6 @@ export function buildOpenAIImageBody(p: ImageParams, n: number, m?: ImageModelIn
 }
 
 export const openaiImageProvider: ImageProvider = {
-  id: 'openai',
-  label: 'OpenAI',
-  account: 'openai',
   params: {
     model: { auto: 'the chosen model' },
     prompt: { auto: 'the prompt' },
@@ -104,21 +102,15 @@ export const openaiImageProvider: ImageProvider = {
     complexity: { out: 'not yet offered: how much GPT Image 2.6 plans an image (high when left out)' },
     stream: { out: 'not used: the whole image is awaited' }
   },
-  keyedList: true,
-  listModels: (cfg, transport, auth) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'models'), auth, (r) => mapOpenAIImageModel(r, cfg.id)),
+  listModels: (c) => fetchModelList(c, joinUrl(c.config.baseUrl, 'models'), (r) => mapOpenAIImageModel(r, c.config.id)),
   async generate(p, m, c, refs = []) {
-    const mime = `image/${p.format}`;
-    const read = async (res: Response) => {
-      const data = await res.json();
-      return (Array.isArray(data?.data) ? data.data : []).filter((x: any) => typeof x?.b64_json === 'string').map((x: any) => base64ToBlob(x.b64_json, mime));
-    };
-    const at = (path: string) => joinUrl(c.config.baseUrl, path);
-    const n = Math.min(4, Math.max(1, p.variants));
+    const body = buildOpenAIImageBody(p, Math.min(4, Math.max(1, p.variants)), m);
     // Images to make it from go to /images/edits
-    const images = refs.length
-      ? await read(await sendImageRequest(c.transport, at('images/edits'), jsonPost({ ...buildOpenAIImageBody(p, n, m), images: await Promise.all(refs.map(async (r) => ({ image_url: await blobToDataUrl(r.image) }))) }, c.signal), c.auth))
-      : await read(await sendImageRequest(c.transport, at('images/generations'), jsonPost(buildOpenAIImageBody(p, n, m), c.signal), c.auth));
-    if (!images.length) throw new ImageApiError({ kind: 'bad-request', message: t('err.noImage') });
+    const res = refs.length
+      ? await send(c, joinUrl(c.config.baseUrl, 'images/edits'), jsonPost({ ...body, images: await Promise.all(refs.map(async (r) => ({ image_url: await blobToDataUrl(r.image) }))) }, c.signal))
+      : await send(c, joinUrl(c.config.baseUrl, 'images/generations'), jsonPost(body, c.signal));
+    const images = b64Images(await res.json(), () => `image/${p.format}`);
+    if (!images.length) throw new ProviderFailure({ kind: 'bad-request', message: t('err.noImage') });
     return { images };
   },
   // A data: URL of at most 20,971,520 characters

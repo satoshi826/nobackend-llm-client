@@ -3,8 +3,9 @@
 import { computed } from '@preact/signals';
 import type { ImageExtras } from '../records';
 import { defineFeatureSettings } from '../../../state/feature-settings';
-import type { ImageModelInfo, TagFamily } from './providers/common';
-import { qualityTagsText, withQualityTags, type QualityTagsByFamily } from './presets';
+import { modelRef } from '../state';
+import type { ImageModelInfo } from './providers/common';
+import type { QualityTagsByFamily } from './presets';
 import type { TagSuggestions } from './tags';
 
 export interface ImageDefaults {
@@ -48,19 +49,12 @@ export const imageSettings = defineFeatureSettings('images', DEFAULT_IMAGE_SETTI
 /** Image mode's options, with the defaults of options added after they were saved */
 export const imageDefaults = computed((): ImageDefaults => ({ ...DEFAULT_IMAGE_SETTINGS.imageDefaults, ...imageSettings.value.value.imageDefaults }));
 
-/** "provider|model" (how a model choice is stored on a conversation) */
-export const modelRef = (m: { providerId: string; id: string }) => `${m.providerId}|${m.id}`;
+/** The aspect ratios offered for models sized by width and height, and to generate_image */
+export const ASPECTS = ['1:1', '4:3', '3:4', '16:9', '9:16'];
+
 
 export async function setImageDefaults(patch: Partial<ImageDefaults>) {
   await imageSettings.save({ imageDefaults: { ...imageDefaults.value, ...patch } });
-}
-
-/** The quality tags a family gets: the user's own, else the recommended ones */
-export const qualityTagsOf = (family: TagFamily) => qualityTagsText(family, imageDefaults.value.qualityTagsByFamily);
-
-/** Change a family's quality tags; undefined goes back to the recommended ones */
-export async function setQualityTags(family: TagFamily, text: string | undefined) {
-  await setImageDefaults({ qualityTagsByFamily: withQualityTags(imageDefaults.value.qualityTagsByFamily, family, text) });
 }
 
 /** Choose a value of a model's own setting for image mode; its default (or undefined) takes the change away */

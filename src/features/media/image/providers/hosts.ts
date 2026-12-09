@@ -6,12 +6,13 @@
 //   are offered as they are (no aspect ratios) and sent as `size`
 // - DeepInfra: image models in the chat model list (tag image-gen), a price per image; sizes as width x height
 // - Together: image models in its keyed model list (type image); no prices in the list
-import type { Connection } from '../../connection';
-import type { AuthRef, Transport } from '../../../../lib/providers/types';
 import { blobToDataUrl } from '../../../../lib/base64';
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
+import { ProviderFailure } from '../../../../lib/providers/errors';
+import { b64Images, fetchModelList, jsonPost, send, type CallContext } from '../../api';
 import type { ImageProvider } from './types';
-import { DEFAULT_ASPECTS, ImageApiError, aspectAndTier, fetchModelList, hasOption, imageCount, jsonPost, promptStyleOf, sendImageRequest, sizeGrid, sizeOf, type ExtraParam, type ImageModelInfo, type ReferenceCapability } from './common';
+import { aspectAndTier, hasOption, imageCount, promptStyleOf, sizeGrid, sizeOf, type ExtraParam, type ImageModelInfo, type ReferenceCapability } from './common';
+import { ASPECTS } from '../settings';
 import { t } from '../messages';
 
 const num = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
@@ -20,27 +21,11 @@ const num = (x: unknown): number | undefined => (typeof x === 'number' && Number
 const SIZES: Record<string, [number, number]> = { '1:1': [1024, 1024], '4:3': [1152, 896], '3:4': [896, 1152], '16:9': [1344, 768], '9:16': [768, 1344] };
 export const sizeFor = (aspect: string | undefined): [number, number] => SIZES[aspect ?? '1:1'] ?? SIZES['1:1'];
 
-/** The image type from its first bytes (PNG, JPEG, WebP, GIF); PNG when unknown */
-export function sniffMime(bytes: Uint8Array): string {
-  if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg';
-  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return 'image/gif';
-  if (bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'image/webp';
-  return 'image/png';
-}
-
-function fromBase64(b64: string): Blob {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new Blob([bytes], { type: sniffMime(bytes) });
-}
-
 /** POST {base}/images/generations and read the base64 images out of data[] */
-async function generateImages(cfg: Connection, transport: Transport, auth: AuthRef | undefined, body: Record<string, unknown>, signal?: AbortSignal) {
-  const res = await sendImageRequest(transport, joinUrl(cfg.baseUrl, 'images/generations'), jsonPost(body, signal), auth);
-  const data = await res.json();
-  const images = (Array.isArray(data?.data) ? data.data : []).filter((x: any) => typeof x?.b64_json === 'string').map((x: any) => fromBase64(x.b64_json));
-  if (!images.length) throw new ImageApiError({ kind: 'bad-request', message: t('err.noImage') });
+async function generateImages(c: CallContext, body: Record<string, unknown>) {
+  const data = await (await send(c, joinUrl(c.config.baseUrl, 'images/generations'), jsonPost(body, c.signal))).json();
+  const images = b64Images(data);
+  if (!images.length) throw new ProviderFailure({ kind: 'bad-request', message: t('err.noImage') });
   const cost = num(data?.cost) ?? num(data?.usage?.cost);
   return { images, ...(cost !== undefined ? { costUsd: cost } : {}) };
 }
@@ -117,15 +102,12 @@ export function mapNanoImageModel(raw: any, providerId = 'nanogpt'): ImageModelI
     pricing: takesImages ? nanoReferencePricing(raw?.pricing ?? {}) : {},
     ...(takesImages ? { references: nanoReferences(raw) } : {}),
     // A seed where the model lists one (negative_prompt is listed too, but the API reference does not document it)
-    options: { seed: !!raw?.supported_parameters?.seed, negativePrompt: false, styles: false, enhance: false },
+    ...(raw?.supported_parameters?.seed ? { options: ['seed' as const] } : {}),
     ...(extras.length ? { extras } : {})
   };
 }
 
 export const nanogptImageProvider: ImageProvider = {
-  id: 'nanogpt',
-  label: 'NanoGPT',
-  account: 'nanogpt',
   params: {
     model: { auto: 'the chosen model' },
     prompt: { auto: 'the prompt' },
@@ -143,31 +125,25 @@ export const nanogptImageProvider: ImageProvider = {
     response_format: { auto: 'b64_json: the image comes in the answer (a URL would be on a host the app does not reach)' },
     negative_prompt: { out: 'models list it, but the API reference does not document it' }
   },
-  listModels: (cfg, transport) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'image-models'), undefined, (r) => mapNanoImageModel(r, cfg.id)),
+  listModels: (c) => fetchModelList(c, joinUrl(c.config.baseUrl, 'image-models'), (r) => mapNanoImageModel(r, c.config.id)),
   async generate(p, m, c, refs = []) {
     const size = sizeOf(m, p)?.id;
     const urls = await Promise.all(refs.map((r) => blobToDataUrl(r.image)));
-    return generateImages(
-      c.config,
-      c.transport,
-      c.auth,
-      {
-        model: p.model,
-        prompt: p.prompt,
-        n: imageCount(p, m),
-        ...(size ? { size } : {}),
-        ...(p.seed !== undefined && hasOption(m, 'seed') ? { seed: p.seed } : {}),
-        ...(urls.length === 1 ? { imageDataUrl: urls[0] } : urls.length ? { imageDataUrls: urls } : {}),
-        ...(urls.length && p.strength !== undefined && m?.references?.content?.strength ? { strength: p.strength } : {}),
-        ...(p.extra?.steps !== undefined ? { num_inference_steps: p.extra.steps } : {}),
-        ...(p.extra?.guidance !== undefined ? { guidance_scale: p.extra.guidance } : {}),
-        ...(p.extra?.quality ? { quality: p.extra.quality } : {}),
-        ...(p.extra?.background ? { background: p.extra.background } : {}),
-        ...(p.extra?.promptRewrite !== undefined ? { enable_prompt_expansion: p.extra.promptRewrite } : {}),
-        response_format: 'b64_json'
-      },
-      c.signal
-    );
+    return generateImages(c, {
+      model: p.model,
+      prompt: p.prompt,
+      n: imageCount(p, m),
+      ...(size ? { size } : {}),
+      ...(p.seed !== undefined && hasOption(m, 'seed') ? { seed: p.seed } : {}),
+      ...(urls.length === 1 ? { imageDataUrl: urls[0] } : urls.length ? { imageDataUrls: urls } : {}),
+      ...(urls.length && p.strength !== undefined && m?.references?.content?.strength ? { strength: p.strength } : {}),
+      ...(p.extra?.steps !== undefined ? { num_inference_steps: p.extra.steps } : {}),
+      ...(p.extra?.guidance !== undefined ? { guidance_scale: p.extra.guidance } : {}),
+      ...(p.extra?.quality ? { quality: p.extra.quality } : {}),
+      ...(p.extra?.background ? { background: p.extra.background } : {}),
+      ...(p.extra?.promptRewrite !== undefined ? { enable_prompt_expansion: p.extra.promptRewrite } : {}),
+      response_format: 'b64_json'
+    });
   },
   // Data URLs of up to 4 MB each
   referenceLimit: { bytes: 2_900_000, pixels: 16_777_216 },
@@ -190,16 +166,12 @@ export function mapDeepInfraImageModel(raw: any, providerId = 'deepinfra'): Imag
     privacy: 'unknown',
     traits: [],
     ...promptStyleOf(id, typeof m.description === 'string' ? m.description : ''),
-    constraints: { sizes: sizeGrid(DEFAULT_ASPECTS), defaultSize: '1:1' },
-    pricing: each !== undefined ? { generation: each } : {},
-    options: { seed: false, negativePrompt: false, styles: false, enhance: false }
+    constraints: { sizes: sizeGrid(ASPECTS), defaultSize: '1:1' },
+    pricing: each !== undefined ? { generation: each } : {}
   };
 }
 
 export const deepinfraImageProvider: ImageProvider = {
-  id: 'deepinfra',
-  label: 'DeepInfra',
-  account: 'deepinfra',
   params: {
     model: { auto: 'the chosen model' },
     prompt: { auto: 'the prompt' },
@@ -207,10 +179,10 @@ export const deepinfraImageProvider: ImageProvider = {
     size: { offered: 'width x height by aspect ratio, about one megapixel' },
     response_format: { auto: 'b64_json: the image comes in the answer (a URL would be on a host the app does not reach)' }
   },
-  listModels: (cfg, transport) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'models'), undefined, (r) => mapDeepInfraImageModel(r, cfg.id)),
+  listModels: (c) => fetchModelList(c, joinUrl(c.config.baseUrl, 'models'), (r) => mapDeepInfraImageModel(r, c.config.id)),
   generate(p, m, c) {
     const [w, h] = sizeFor(aspectAndTier(m, p).aspect);
-    return generateImages(c.config, c.transport, c.auth, { model: p.model, prompt: p.prompt, n: imageCount(p, m), size: `${w}x${h}`, response_format: 'b64_json' }, c.signal);
+    return generateImages(c, { model: p.model, prompt: p.prompt, n: imageCount(p, m), size: `${w}x${h}`, response_format: 'b64_json' });
   },
   privacyLabel: () => ({ tone: 'zinc', label: 'DeepInfra', title: t('privacy.deepinfraTitle') })
 };
@@ -246,17 +218,14 @@ export function mapTogetherImageModel(raw: any, providerId = 'together'): ImageM
     privacy: 'unknown',
     traits: [],
     ...promptStyleOf(name),
-    constraints: { sizes: sizeGrid(DEFAULT_ASPECTS), defaultSize: '1:1' },
+    constraints: { sizes: sizeGrid(ASPECTS), defaultSize: '1:1' },
     pricing: {},
-    options: { seed: !!o, negativePrompt: !!o?.negativePrompt, styles: false, enhance: false },
+    ...(o ? { options: o.negativePrompt ? ['seed' as const, 'negativePrompt' as const] : ['seed' as const] } : {}),
     ...(extras.length ? { extras } : {})
   };
 }
 
 export const togetherImageProvider: ImageProvider = {
-  id: 'together',
-  label: 'Together',
-  account: 'together',
   params: {
     model: { auto: 'the chosen model' },
     prompt: { auto: 'the prompt' },
@@ -274,28 +243,21 @@ export const togetherImageProvider: ImageProvider = {
     disable_safety_checker: { out: 'not offered' },
     prompt_upsampling: { out: 'not yet offered: FLUX.2 Pro reworks the prompt (on by default)' }
   },
-  keyedList: true,
-  listModels: (cfg, transport, auth) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'models'), auth, (r) => mapTogetherImageModel(r, cfg.id), (data) => (Array.isArray(data) ? data : data?.data)),
+  listModels: (c) => fetchModelList(c, joinUrl(c.config.baseUrl, 'models'), (r) => mapTogetherImageModel(r, c.config.id), (data) => (Array.isArray(data) ? data : data?.data)),
   generate(p, m, c) {
     const [width, height] = sizeFor(aspectAndTier(m, p).aspect);
-    return generateImages(
-      c.config,
-      c.transport,
-      c.auth,
-      {
-        model: p.model,
-        prompt: p.prompt,
-        n: imageCount(p, m),
-        width,
-        height,
-        ...(p.seed !== undefined && hasOption(m, 'seed') ? { seed: p.seed } : {}),
-        ...(p.negativePrompt && hasOption(m, 'negativePrompt') ? { negative_prompt: p.negativePrompt } : {}),
-        ...(p.extra?.steps !== undefined ? { steps: p.extra.steps } : {}),
-        ...(p.extra?.guidance !== undefined ? { guidance_scale: p.extra.guidance } : {}),
-        response_format: 'base64'
-      },
-      c.signal
-    );
+    return generateImages(c, {
+      model: p.model,
+      prompt: p.prompt,
+      n: imageCount(p, m),
+      width,
+      height,
+      ...(p.seed !== undefined && hasOption(m, 'seed') ? { seed: p.seed } : {}),
+      ...(p.negativePrompt && hasOption(m, 'negativePrompt') ? { negative_prompt: p.negativePrompt } : {}),
+      ...(p.extra?.steps !== undefined ? { steps: p.extra.steps } : {}),
+      ...(p.extra?.guidance !== undefined ? { guidance_scale: p.extra.guidance } : {}),
+      response_format: 'base64'
+    });
   },
   privacyLabel: () => ({ tone: 'zinc', label: 'Together', title: t('privacy.togetherTitle') })
 };

@@ -6,7 +6,7 @@ import type { TranslatedError } from '../../../lib/i18n';
 import { currentConv, currentId } from '../../../state/conversations';
 import type { ImageReference } from '../records';
 import { referenceRole, referenceTrouble, type ImageModelInfo } from './providers/common';
-import { setImageMode } from './models';
+import { setImageMode } from '../state';
 
 /** A reference image attached in image mode: its file, and its name for the tooltip */
 export interface ModeReference {

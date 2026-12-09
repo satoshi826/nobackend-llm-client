@@ -4,8 +4,7 @@ import type { Conversation } from '../../../lib/db/schema';
 import type { ImageParams } from '../records';
 import { recordUsage } from '../../../state/request-helpers';
 import { generationCost } from './providers/common';
-import { imageProviderOf } from './providers/types';
-import { imageModelOf } from './models';
+import { imageModelOf, imageProviderOf } from './models';
 
 /** What a request costs (estimate; undefined when unknown) */
 export function estimateCost(p: ImageParams): number | undefined {

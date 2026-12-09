@@ -2,12 +2,13 @@
 // The model list needs the key (the Gemini models list, filtered to image models). One image per request.
 // Prices are a table (the API lists none); unknown models show "費用不明".
 // Images to make one from go inline (base64) before the prompt, in the same generateContent.
-import type { Connection } from '../../connection';
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import { base64ToBlob, blobToBase64 } from '../../../../lib/base64';
 import type { ImageParams } from '../../records';
+import { ProviderFailure } from '../../../../lib/providers/errors';
+import { fetchModelList, jsonPost, send, type Connection } from '../../api';
 import type { ImageProvider } from './types';
-import { ImageApiError, aspectAndTier, fetchModelList, jsonPost, perImage, sendImageRequest, sizeGrid, type ImageModelInfo } from './common';
+import { aspectAndTier, perImage, sizeGrid, type ImageModelInfo } from './common';
 import { t } from '../messages';
 
 const ASPECTS = ['1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9'];
@@ -41,7 +42,7 @@ export function mapGeminiImageModel(raw: any, providerId = 'gemini'): ImageModel
     // Images go in the same request, billed by their tokens (Gemini 2.5 Flash Image works best with up to 3)
     pricing: { ...(price ? { generation: price.generation } : {}), referencesUnpriced: true },
     references: { content: { max: id.startsWith('gemini-2.5-flash-image') ? 3 : 14 } },
-    options: { seed: true, negativePrompt: false, styles: false, enhance: false }
+    options: ['seed']
   };
 }
 
@@ -67,9 +68,6 @@ async function imagesOf(res: Response): Promise<Blob[]> {
 const contentUrl = (cfg: Connection, model: string) => joinUrl(cfg.baseUrl, `models/${encodeURIComponent(model)}:generateContent`);
 
 export const geminiImageProvider: ImageProvider = {
-  id: 'gemini',
-  label: 'Gemini',
-  account: 'gemini',
   params: {
     contents: { auto: 'the prompt, after the reference images' },
     'generationConfig.responseModalities': { auto: 'IMAGE' },
@@ -78,15 +76,14 @@ export const geminiImageProvider: ImageProvider = {
     'generationConfig.seed': { offered: 'every image model' },
     safetySettings: { out: 'not yet offered' }
   },
-  keyedList: true,
-  listModels: (cfg, transport, auth) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'models?pageSize=200'), auth, (r) => mapGeminiImageModel(r, cfg.id), (data) => data?.models),
+  listModels: (c) => fetchModelList(c, joinUrl(c.config.baseUrl, 'models?pageSize=200'), (r) => mapGeminiImageModel(r, c.config.id), (data) => data?.models),
   async generate(p, m, c, refs = []) {
     const inline = await Promise.all(refs.map(async (r) => ({ mimeType: r.image.type || 'image/png', data: await blobToBase64(r.image) })));
     const results = await perImage(p.variants, async (i) =>
-      imagesOf(await sendImageRequest(c.transport, contentUrl(c.config, p.model), jsonPost(buildGeminiImageBody(p, p.seed !== undefined ? p.seed + i : undefined, m, inline), c.signal), c.auth))
+      imagesOf(await send(c, contentUrl(c.config, p.model), jsonPost(buildGeminiImageBody(p, p.seed !== undefined ? p.seed + i : undefined, m, inline), c.signal)))
     );
     const images = results.flat();
-    if (!images.length) throw new ImageApiError({ kind: 'bad-request', message: t('err.noImage') });
+    if (!images.length) throw new ProviderFailure({ kind: 'bad-request', message: t('err.noImage') });
     return { images };
   },
   // Inline data: the whole request under 20 MB (base64 is a third larger)

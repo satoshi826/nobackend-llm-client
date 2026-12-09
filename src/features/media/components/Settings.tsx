@@ -4,17 +4,17 @@ import { useEffect } from 'preact/hooks';
 import { SearchChoice, Select } from '../../../components/ui';
 import { Group, PermissionRow, Row, ToggleRow } from '../../../components/settings-ui';
 import { formatList, formatUsd } from '../../../lib/i18n';
-import { imageSettings, modelRef } from '../image/settings';
-import { defaultImageModel, generationModels, imageReady, loadImageModels, privacyLabelOf, setDefaultImageModel } from '../image/models';
+import { imageSettings } from '../image/settings';
+import { defaultImageModel, generationModels, loadImageModels, privacyLabelOf, setDefaultImageModel } from '../image/models';
+import { IMAGE_PROVIDERS, imageReady, modelRef, providerName } from '../state';
 import { estimateCost } from '../image/cost';
-import { toolParams } from '../image/tool';
-import { imageProviderList, imageProviderOf } from '../image/providers/types';
+import { toolParams } from '../image/tool-run';
 import { tagModelLabel } from '../image/presets';
 import { t } from '../image/messages';
 import { sentences } from '../../../components/messages';
 
 /** Every image provider, A to Z (for texts that name them) */
-const imageProviderNames = () => formatList(imageProviderList().map((p) => p.label).sort((a, b) => a.localeCompare(b)));
+const imageProviderNames = () => formatList(IMAGE_PROVIDERS.map(providerName).sort((a, b) => a.localeCompare(b)));
 
 /** The default image model (tool and image mode) */
 function DefaultModelRow() {
@@ -43,7 +43,7 @@ function DefaultModelRow() {
               return {
                 value: modelRef(x),
                 label: x.privacy === 'anonymized' ? t('bar.relayed', { name: x.name }) : x.name,
-                sub: imageProviderOf(x.providerId)?.label ?? x.providerId,
+                sub: providerName(x.providerId),
                 badge: kind ? { label: kind, title: t('model.tagsTitle') } : undefined
               };
             })}

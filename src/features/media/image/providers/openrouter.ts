@@ -4,9 +4,12 @@
 // Models that take input_references make images from images (sent there as data: URLs); some need one.
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import { OPENROUTER_ROUTING_PARAMS, openrouterRouting } from '../../../../lib/providers/presets/openrouter';
-import { base64ToBlob, blobToDataUrl } from '../../../../lib/base64';
+import { blobToDataUrl } from '../../../../lib/base64';
+import { ProviderFailure } from '../../../../lib/providers/errors';
+import { b64Images, fetchModelList, getJson, jsonPost, send } from '../../api';
 import type { ImageProvider } from './types';
-import { DEFAULT_ASPECTS, ImageApiError, aspectAndTier, fetchModelList, jsonPost, perImage, promptStyleOf, sendImageRequest, sizeGrid, type ExtraParam, type ImageModelInfo } from './common';
+import { aspectAndTier, perImage, promptStyleOf, sizeGrid, type ExtraParam, type ImageModelInfo } from './common';
+import { ASPECTS } from '../settings';
 import { t } from '../messages';
 
 const enumOf = (sp: any, k: string): string[] | undefined => (sp?.[k]?.type === 'enum' && Array.isArray(sp[k].values) ? sp[k].values.map(String).filter((v: string) => v !== 'auto') : undefined);
@@ -40,13 +43,13 @@ export function mapOpenRouterImageModel(raw: any, providerId = 'openrouter'): Im
     traits: [],
     ...promptStyleOf(name, typeof raw.description === 'string' ? raw.description : ''),
     constraints: {
-      sizes: sizeGrid(aspects?.length ? aspects : DEFAULT_ASPECTS, resolutions ?? []),
+      sizes: sizeGrid(aspects?.length ? aspects : ASPECTS, resolutions ?? []),
       defaultSize: [aspects?.includes('1:1') || !aspects?.length ? '1:1' : aspects[0], resolutions?.includes('1K') ? '1K' : resolutions?.[0]].filter(Boolean).join(' '),
       tierLabel: 'resolution'
     },
     pricing: {},
     ...(refs ? { references: { content: { max: Number(refs.max), ...(refs.min >= 1 ? { required: true as const } : {}) } } } : {}),
-    options: { seed: sp.seed?.type === 'boolean' || !!sp.seed, negativePrompt: false, styles: false, enhance: false },
+    ...(sp.seed ? { options: ['seed' as const] } : {}),
     ...(extras.length ? { extras } : {})
   };
 }
@@ -71,15 +74,11 @@ export function pricingFromEndpoints(json: any): ImageModelInfo['pricing'] {
 /** The images (and reported cost) of a POST /images answer */
 async function readImages(res: Response): Promise<{ images: Blob[]; cost?: number }> {
   const data = await res.json();
-  const items: any[] = Array.isArray(data?.data) ? data.data : [];
-  const images = items.filter((x) => typeof x?.b64_json === 'string').map((x) => base64ToBlob(x.b64_json, typeof x.media_type === 'string' ? x.media_type : 'image/png'));
+  const images = b64Images(data, (x) => (typeof x.media_type === 'string' ? x.media_type : 'image/png'));
   return { images, cost: typeof data?.usage?.cost === 'number' ? data.usage.cost : undefined };
 }
 
 export const openrouterImageProvider: ImageProvider = {
-  id: 'openrouter',
-  label: 'OpenRouter',
-  account: 'openrouter',
   params: {
     ...OPENROUTER_ROUTING_PARAMS,
     'provider.sort': { offered: "the connection's setting to take the cheapest endpoint" },
@@ -102,10 +101,9 @@ export const openrouterImageProvider: ImageProvider = {
     frame_duration_ms: { out: 'not yet offered: animated GIFs' },
     stream: { out: 'not used: the whole image is awaited' }
   },
-  listModels: (cfg, transport) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'images/models'), undefined, (r) => mapOpenRouterImageModel(r, cfg.id)),
-  async loadPricing(m, cfg, transport) {
-    const res = await sendImageRequest(transport, joinUrl(cfg.baseUrl, `images/models/${m.id}/endpoints`), { method: 'GET', headers: { Accept: 'application/json' } }, undefined);
-    const pricing = pricingFromEndpoints(await res.json());
+  listModels: (c) => fetchModelList(c, joinUrl(c.config.baseUrl, 'images/models'), (r) => mapOpenRouterImageModel(r, c.config.id)),
+  async loadPricing(m, c) {
+    const pricing = pricingFromEndpoints(await getJson(c, joinUrl(c.config.baseUrl, `images/models/${m.id}/endpoints`)));
     return Object.keys(pricing).length ? { ...m, pricing } : m;
   },
   async generate(p, m, c, refs = []) {
@@ -120,10 +118,10 @@ export const openrouterImageProvider: ImageProvider = {
     if (p.extra?.compression !== undefined) body.output_compression = p.extra.compression;
     // One image per request (single-image endpoints refuse n above 1); variants run in parallel
     const results = await perImage(p.variants, async (i) =>
-      readImages(await sendImageRequest(c.transport, joinUrl(c.config.baseUrl, 'images'), jsonPost({ ...body, ...(p.seed !== undefined ? { seed: p.seed + i } : {}) }, c.signal), c.auth))
+      readImages(await send(c, joinUrl(c.config.baseUrl, 'images'), jsonPost({ ...body, ...(p.seed !== undefined ? { seed: p.seed + i } : {}) }, c.signal)))
     );
     const images = results.flatMap((r) => r.images);
-    if (!images.length) throw new ImageApiError({ kind: 'server', message: t('err.noImage') });
+    if (!images.length) throw new ProviderFailure({ kind: 'server', message: t('err.noImage') });
     const costs = results.map((r) => r.cost);
     return { images, costUsd: costs.every((x) => x !== undefined) ? costs.reduce((a, b) => a! + b!, 0) : undefined };
   },

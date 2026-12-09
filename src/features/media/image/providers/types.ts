@@ -1,21 +1,12 @@
-// Image providers: one adapter per service (Venice, OpenRouter, Gemini, OpenAI, NanoGPT, DeepInfra, Together).
-// The image state calls providers only through this interface.
-import type { Connection } from '../../connection';
+// Image providers: one adapter per service (Venice, OpenRouter, Gemini, OpenAI, NanoGPT, DeepInfra, Together), listed
+// by id in models.ts. The image state calls providers only through this interface.
 import type { ImageParams, ImageReference } from '../../records';
-import type { AuthRef, ParamList, Transport } from '../../../../lib/providers/types';
+import type { ParamList } from '../../../../lib/providers/types';
+import type { CallContext, PrivacyLabel } from '../../api';
 import type { ImageModelInfo } from './common';
 import type { ReferenceLimit } from '../fit';
 
 export type { ImageModelInfo };
-
-export interface ImageCallContext {
-  config: Connection;
-  /** The connection's own settings (its preset's ProviderSetting values) */
-  settings: Record<string, boolean>;
-  auth: AuthRef | undefined;
-  transport: Transport;
-  signal?: AbortSignal;
-}
 
 export interface GeneratedImages {
   images: Blob[];
@@ -34,41 +25,20 @@ export interface SentReference {
 }
 
 export interface ImageProvider {
-  id: string;
-  label: string;
-  /** Vault account holding the key (an LLM provider id or a service id) */
-  account: string;
   /** The parameters its requests can carry, and what the app does with each (docs/principles.md §4) */
   params: ParamList;
-  /** Image models. auth is set for providers whose list needs the key (keyedList) */
-  listModels(config: Connection, transport: Transport, auth?: AuthRef): Promise<ImageModelInfo[]>;
-  /** The model list needs the key (fetched through the key vault) */
-  keyedList?: boolean;
+  /** Image models (with the key where the connection's list needs one) */
+  listModels(c: CallContext): Promise<ImageModelInfo[]>;
   /** Prices fetched separately for one model (OpenRouter); returns the model with pricing filled in */
-  loadPricing?(model: ImageModelInfo, config: Connection, transport: Transport): Promise<ImageModelInfo>;
-  listStyles?(ctx: ImageCallContext): Promise<string[]>;
+  loadPricing?(model: ImageModelInfo, c: CallContext): Promise<ImageModelInfo>;
+  listStyles?(c: CallContext): Promise<string[]>;
   /** references: p.references as they are sent, in order (only for models that take them) */
-  generate(p: ImageParams, model: ImageModelInfo | undefined, ctx: ImageCallContext, references?: SentReference[]): Promise<GeneratedImages>;
+  generate(p: ImageParams, model: ImageModelInfo | undefined, c: CallContext, references?: SentReference[]): Promise<GeneratedImages>;
   /** What it takes per reference image, for providers with models that take them */
   referenceLimit?: ReferenceLimit;
-  upscale?(source: Blob, scale: 2 | 4, ctx: ImageCallContext): Promise<Blob>;
-  removeBackground?(source: Blob, ctx: ImageCallContext): Promise<Blob>;
+  upscale?(source: Blob, scale: 2 | 4, c: CallContext): Promise<Blob>;
+  removeBackground?(source: Blob, c: CallContext): Promise<Blob>;
   /** Estimated USD of an upscale or a background removal; undefined when unknown. Generating is priced from the model's sizes */
   editCost?(p: ImageParams): number | undefined;
-  /** Who sees the prompt, for the header badge and the tool approval card */
-  privacyLabel(model: ImageModelInfo | undefined): { tone: 'green' | 'amber' | 'zinc'; label: string; title: string };
-}
-
-const providers = new Map<string, ImageProvider>();
-
-export function registerImageProvider(p: ImageProvider) {
-  providers.set(p.id, p);
-}
-
-export function imageProviderOf(id: string): ImageProvider | undefined {
-  return providers.get(id);
-}
-
-export function imageProviderList(): ImageProvider[] {
-  return [...providers.values()];
+  privacyLabel(model: ImageModelInfo | undefined): PrivacyLabel;
 }

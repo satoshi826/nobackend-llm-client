@@ -1,20 +1,15 @@
 // Image and video mode in the input box, one pattern for both: a chip per mode below the box (one mode at a time:
 // while one is on only its chip shows, and pressing it goes back to chat), the active mode's options and model at the
-// right below the box, and what it needs inside the box (the first frame of a video, the tag help of a tag model)
+// right below the box, and what it needs inside the box (the first frame of a video, the tag help of a tag model).
+// The chips are on the first screen; what a mode shows and does is in the media chunk (lazy.ts), loaded when the
+// browser is idle or the mode is turned on
 import type { ComposerApi, ComposerMode, NewChatEntry } from '../../../components/extensions';
 import type { Conversation } from '../../../lib/db/schema';
-import { draftOf } from '../../../state/drafts';
-import { currentImageModel, imageReady, promptUse, setImageMode } from '../image/models';
-import { addReferenceFiles, modeReferencesFor } from '../image/references';
-import { modeParams as imageParams, sendImagePrompt } from '../image/requests';
+import { Bone, Chip, Icon, cx, type IconName } from '../../../components/ui';
+import { imageReady, setImageMode, setVideoMode, videoReady } from '../state';
+import { loadRuntime, lazyPart, runtime } from '../lazy';
 import { t as ti } from '../image/messages';
-import { currentVideoModel, pickFirstFrame, sendVideoPrompt, setVideoMode, videoReady } from '../video/state';
 import { t as tv } from '../video/messages';
-import { ImageEnd, ImageModel, ImageNotice, ImageOptions } from './ImageMode';
-import { VideoModel, VideoNotice, VideoOptions, VideoStart } from './VideoMode';
-import { TagSuggestions } from './TagSuggestions';
-import { ModeChip } from './Mode';
-import { ReferenceButton, ReferenceStrip } from './References';
 import { t } from '../messages';
 
 /** Image mode can be turned on: a provider makes images, and video mode does not have the input box */
@@ -28,6 +23,19 @@ export const imageEntry: NewChatEntry = {
   run: () => void setImageMode(true)
 };
 
+/**
+ * A mode's chip below the input box. Its text stays the same; while on (aria-pressed) it keeps the off chip's fill and
+ * takes the mode's edge, as the box does (styles.css: mode-edge)
+ */
+function ModeChip({ mode, icon, label, on, title, onClick }: { mode: 'image' | 'video'; icon: IconName; label: string; on: boolean; title: string; onClick(): void }) {
+  return (
+    <Chip aria-pressed={on} aria-label={label} title={title} class={cx('swap-in mode-edge', on && 'is-on text-ink-strong')} data-mode={mode} onClick={onClick}>
+      <Icon name={icon} class="size-3.5" />
+      <span class="@max-[22rem]:hidden">{label}</span>
+    </Chip>
+  );
+}
+
 /** The mode chips: shown while a provider can make it; while one mode is on, only its chip, to turn it off */
 export function MediaChips({ conv }: { conv: Conversation }) {
   const image = !!conv.imageMode;
@@ -40,24 +48,26 @@ export function MediaChips({ conv }: { conv: Conversation }) {
   );
 }
 
-/** Above the text: why the mode cannot send (no key, no model list), and tag suggestions */
+// What a mode shows, from the media chunk; while it loads, the buttons stand as bones of their shape
+const buttonBone = () => <Bone class="size-8 shrink-0 rounded-full" />;
+const barBone = () => <Bone class="h-7 w-20 rounded-full" />;
+const ImageAbove = lazyPart((m) => m.ImageAbove);
+const VideoAbove = lazyPart((m) => m.VideoNotice);
+const ImageStart = lazyPart<{ api: ComposerApi }>((m) => m.ReferenceButton, buttonBone);
+const ImageEnd = lazyPart((m) => m.ImageEnd);
+const ImageOptions = lazyPart((m) => m.ImageOptions, barBone);
+const ImageModel = lazyPart((m) => m.ImageModel, barBone);
+const VideoStart = lazyPart<{ api: ComposerApi }>((m) => m.VideoStart, buttonBone);
+const VideoOptions = lazyPart((m) => m.VideoOptions, barBone);
+const VideoModel = lazyPart((m) => m.VideoModel, barBone);
+
+/** Above the text: why the mode cannot send (no key, no model list), reference images and tag suggestions */
 export function MediaAbove({ conv, api }: { conv: Conversation; api: ComposerApi }) {
-  if (conv.imageMode)
-    return (
-      <>
-        <ImageNotice />
-        <ReferenceStrip />
-        <TagSuggestions api={api} />
-      </>
-    );
-  return conv.videoMode ? <VideoNotice /> : null;
+  return conv.imageMode ? <ImageAbove api={api} /> : conv.videoMode ? <VideoAbove /> : null;
 }
 
-/** A prompt over its model's limit is not sent (the count beside the text says why) */
-function promptTooLong(text: string) {
-  const use = promptUse(imageParams(text.trim()));
-  return !!use && use.n > use.limit;
-}
+/** Tag suggestions take the keys they handle while image mode is on */
+export const mediaKeys = (e: KeyboardEvent, api: ComposerApi) => !!runtime.value?.tagKeys(e, api);
 
 /** Hand the images among files dropped or pasted to a mode; false when there are none (the box then leaves them) */
 function takeImages(files: File[], take: (images: File[]) => void): boolean {
@@ -67,6 +77,8 @@ function takeImages(files: File[], take: (images: File[]) => void): boolean {
 }
 
 export function mediaMode(conv: Conversation): ComposerMode | null {
+  // Sending waits for the chunk: it says whether the model and the prompt can go
+  const rt = runtime.value;
   if (conv.imageMode)
     return {
       id: 'image',
@@ -74,12 +86,12 @@ export function mediaMode(conv: Conversation): ComposerMode | null {
       sendIcon: 'sparkle',
       placeholder: ti('mode.placeholder'),
       touchPlaceholder: ti('mode.touchPlaceholder'),
-      ready: imageReady.value && !!currentImageModel.value && !promptTooLong(draftOf(conv.id).text) && !modeReferencesFor(currentImageModel.value).trouble,
-      send: (text) => sendImagePrompt(text),
+      ready: imageReady.value && !!rt?.imageModeReady(conv),
+      send: async (text) => (await loadRuntime()).sendImagePrompt(text),
       leave: () => setImageMode(false),
       // Images dropped or pasted into the box become reference images
-      takeFiles: (files) => takeImages(files, (images) => void addReferenceFiles(images)),
-      Start: ReferenceButton,
+      takeFiles: (files) => takeImages(files, (images) => void loadRuntime().then((m) => m.addReferenceFiles(images))),
+      Start: ImageStart,
       End: ImageEnd,
       Options: ImageOptions,
       Model: ImageModel
@@ -91,11 +103,11 @@ export function mediaMode(conv: Conversation): ComposerMode | null {
       sendIcon: 'sparkle',
       placeholder: tv('mode.placeholder'),
       touchPlaceholder: tv('mode.touchPlaceholder'),
-      ready: videoReady.value && !!currentVideoModel.value,
-      send: (text) => sendVideoPrompt(text),
+      ready: videoReady.value && !!rt?.currentVideoModel.value,
+      send: async (text) => (await loadRuntime()).sendVideoPrompt(text),
       leave: () => setVideoMode(false),
       // An image dropped or pasted into the box becomes the first frame
-      takeFiles: (files) => takeImages(files, (images) => void pickFirstFrame(images[0])),
+      takeFiles: (files) => takeImages(files, (images) => void loadRuntime().then((m) => m.pickFirstFrame(images[0]))),
       Start: VideoStart,
       Options: VideoOptions,
       Model: VideoModel

@@ -24,8 +24,9 @@ import { loadSkills, saveSkill } from '../../src/features/skills/state';
 import { webSettings } from '../../src/features/web/state';
 import { setImageDefaults } from '../../src/features/media/image/settings';
 import { loadImageModels } from '../../src/features/media/image/models';
-import { registerImageProvider } from '../../src/features/media/image/providers/types';
+import { PROVIDERS } from '../../src/features/media/models';
 import { openrouterImageProvider } from '../../src/features/media/image/providers/openrouter';
+import { loadRuntime } from '../../src/features/media/lazy';
 import { IMAGE_MODELS, imageApi } from './call/fixtures';
 import { accessLog, WEEKS, weeklyNote } from './scenarios';
 
@@ -223,12 +224,14 @@ const GARDEN_FILES: Record<string, string> = {
  * `model` as the default image model (Settings → Images)
  */
 async function imageProvider(model: string) {
-  registerImageProvider({
+  PROVIDERS.image.openrouter = {
     ...openrouterImageProvider,
-    listModels: (cfg) => openrouterImageProvider.listModels(cfg, imageApi),
-    loadPricing: (m, cfg) => openrouterImageProvider.loadPricing!(m, cfg, imageApi),
+    listModels: (c) => openrouterImageProvider.listModels({ ...c, transport: imageApi }),
+    loadPricing: (m, c) => openrouterImageProvider.loadPricing!(m, { ...c, transport: imageApi }),
     generate: (p, m, c, refs) => openrouterImageProvider.generate(p, m, { ...c, transport: imageApi }, refs)
-  });
+  };
+  // The tool's description names the model once the media chunk is here
+  await loadRuntime();
   keyInfos.value = { openrouter: { ...EMPTY_KEY_STATUS, present: true } };
   settings.value = { ...DEFAULT_SETTINGS, enabledProviders: ['openrouter'] };
   await setImageDefaults({ providerId: 'openrouter', model });

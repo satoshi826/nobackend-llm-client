@@ -10,14 +10,17 @@ export class ProviderFailure extends Error {
 
 /** Normalize an HTTP error response into a ProviderError. Body and header contents are used only for display and never logged. */
 export async function errorFromResponse(res: Response): Promise<ProviderError> {
-  let body: any = null;
+  return classifyError(res.status, await bodyOf(res), res.headers.get('retry-after'));
+}
+
+/** An error response's body as JSON (null when it is not) */
+async function bodyOf(res: Response): Promise<any> {
   try {
     const text = await res.text();
-    body = text ? JSON.parse(text) : null;
+    return text ? JSON.parse(text) : null;
   } catch {
-    body = null;
+    return null;
   }
-  return classifyError(res.status, body, res.headers.get('retry-after'));
 }
 
 /**
@@ -164,15 +167,21 @@ export function errorFromFetchFailure(err: unknown, corsHint?: string): Provider
   return { kind: 'network-or-cors', message: tp('error.network'), hint: corsHint };
 }
 
-/** Send a request: not reaching the provider, or an error answer, throws a ProviderFailure (the common error) */
-export async function sendOrFail(send: () => Promise<Response>, corsHint?: string): Promise<Response> {
+/**
+ * Send a request: not reaching the provider, or an error answer, throws a ProviderFailure (the common error).
+ * rejected: the caller's own reading of an error answer (its status and JSON body), tried first
+ */
+export async function sendOrFail(send: () => Promise<Response>, corsHint?: string, rejected?: (status: number, body: any) => ProviderFailure | undefined): Promise<Response> {
   let res: Response;
   try {
     res = await send();
   } catch (e) {
     throw new ProviderFailure(failureOf(e, corsHint));
   }
-  if (!res.ok) throw new ProviderFailure(await errorFromResponse(res));
+  if (!res.ok) {
+    const body = await bodyOf(res);
+    throw rejected?.(res.status, body) ?? new ProviderFailure(classifyError(res.status, body, res.headers.get('retry-after')));
+  }
   return res;
 }
 

@@ -4,7 +4,8 @@ import type { Transport } from '../../../lib/providers/types';
 import { mapVeniceVideoModel, veniceVideoBody, veniceVideoProvider } from './providers/venice';
 import { mapOpenRouterVideoModel, openRouterVideoBody, openrouterVideoProvider, perSecondFromSkus } from './providers/openrouter';
 import { GEMINI_VIDEO_MODELS, geminiVideoBody, geminiVideoProvider, videoOf } from './providers/gemini';
-import { isDone, perSecondFor, VideoApiError, type VideoCallContext } from './providers/types';
+import { isDone, perSecondFor } from './providers/types';
+import { MediaApiError, type CallContext } from '../api';
 
 const params = (o: Partial<VideoParams> = {}): VideoParams => ({ providerId: 'venice', model: 'm', prompt: 'a cat', duration: 5, ...o });
 
@@ -23,7 +24,7 @@ function fakeTransport(answers: ((url: string, init?: RequestInit) => Response)[
 }
 const json = (body: unknown, status = 200) => () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const mp4 = () => () => new Response(new Blob([new Uint8Array([0, 0, 0, 24])]), { status: 200, headers: { 'Content-Type': 'video/mp4' } });
-const ctx = (transport: Transport, baseUrl: string): VideoCallContext => ({ config: { id: 'x', baseUrl } as never, settings: {}, auth: { provider: 'x' } as never, transport });
+const ctx = (transport: Transport, baseUrl: string): CallContext => ({ config: { id: 'x', baseUrl } as never, settings: {}, auth: { provider: 'x' } as never, transport });
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -78,8 +79,8 @@ describe('Venice video', () => {
   it('turns a content-policy rejection into one that names the suggested model', async () => {
     const c = ctx(fakeTransport([json({ error: { message: 'no', type: 'provider_content_policy', recommended_model: 'wan-2-7' } }, 422)]), 'https://api.venice.ai/api/v1');
     const e = await veniceVideoProvider.check!({ id: 'q' }, c).catch((x) => x);
-    expect(e).toBeInstanceOf(VideoApiError);
-    expect(e.suggestedModel).toBe('wan-2-7');
+    expect(e).toBeInstanceOf(MediaApiError);
+    expect(e.suggestion).toEqual({ model: 'wan-2-7' });
   });
 });
 

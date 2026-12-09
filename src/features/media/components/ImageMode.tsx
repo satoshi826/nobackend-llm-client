@@ -5,36 +5,26 @@ import { Button, Collapse, Disclosure, Icon, Segmented, Select, Slider, TextArea
 import { formatNumber, formatUsd } from '../../../lib/i18n';
 import type { ImageExtras, ImageParams } from '../records';
 import { extraApplies, extraValue, hasOption, referenceMax, referencesUnpriced, sizeOf, type ExtraParam, type ImageModelInfo, type TagFamily } from '../image/providers/common';
-import { imageProviderOf } from '../image/providers/types';
-import { TAG_PRESETS, tagModelLabel } from '../image/presets';
-import { imageDefaults, imageSettings, modelRef, qualityTagsOf, setExtra, setImageDefaults, setQualityTags } from '../image/settings';
-import { currentImageModel, defaultImageModel, generationModels, imageModels, imageModelsError, imageReady, imageStyles, loadImageModels, loadImageStyles, privacyLabelOf, promptUse, setConversationImageModel } from '../image/models';
+import { TAG_PRESETS, qualityTagsText, tagModelLabel, withQualityTags } from '../image/presets';
+import { imageDefaults, imageSettings, setExtra, setImageDefaults } from '../image/settings';
+import { imageReady, modelRef, providerName } from '../state';
+import { currentImageModel, defaultImageModel, generationModels, imageModels, imageModelsError, imageStyles, loadImageModels, loadImageStyles, privacyLabelOf, promptUse, setConversationImageModel } from '../image/models';
 import { modeReferences } from '../image/references';
 import { modeParams } from '../image/requests';
 import { estimateCost } from '../image/cost';
 import { extrasText, extraValueText, imageCount, t as ti } from '../image/messages';
-import { ModelButton, ModeNotice, OptionRow, OptionsButton, SwitchRow, type ModelEntry } from './Mode';
+import { Choose, ModelButton, ModeNotice, OptionRow, OptionsButton, SwitchRow, type ModelEntry } from './Mode';
+import { ReferenceStrip } from './References';
+import { TagSuggestions } from './TagSuggestions';
 import { t } from '../messages';
-
-/** Choices as a segmented control when they are few, else a menu */
-function Choose<T extends string>({ label, value, items, onChange }: { label: string; value: T; items: { id: T; label: string }[]; onChange(v: T): void }) {
-  if (items.length <= 4) return <Segmented size="sm" label={label} value={value} items={items} onChange={onChange} />;
-  return (
-    <Select compact aria-label={label} class="max-w-[10rem]" value={value} onChange={(e) => onChange((e.target as HTMLSelectElement).value as T)}>
-      {items.map((x) => (
-        <option key={x.id} value={x.id}>
-          {x.label}
-        </option>
-      ))}
-    </Select>
-  );
-}
 
 /** The quality tags of a tag model's family: on or off, and under the switch the tags themselves, to change */
 function QualityTags({ family }: { family: TagFamily }) {
-  const on = imageDefaults.value.qualityTags;
+  const { qualityTags: on, qualityTagsByFamily: byFamily } = imageDefaults.value;
   const preset = TAG_PRESETS[family];
-  const text = qualityTagsOf(family);
+  const text = qualityTagsText(family, byFamily);
+  // undefined goes back to the recommended ones
+  const setText = (text: string | undefined) => setImageDefaults({ qualityTagsByFamily: withQualityTags(byFamily, family, text) });
   return (
     <div>
       <SwitchRow label={ti('bar.qualityTags')} checked={on} onChange={(v) => void setImageDefaults({ qualityTags: v })} />
@@ -46,12 +36,12 @@ function QualityTags({ family }: { family: TagFamily }) {
             class="block w-full resize-none"
             value={text}
             aria-label={ti('bar.qualityField', { family: preset.name })}
-            onInput={(e) => void setQualityTags(family, (e.target as HTMLTextAreaElement).value)}
+            onInput={(e) => void setText((e.target as HTMLTextAreaElement).value)}
           />
           <div class="flex items-center justify-between gap-2">
             <span class="min-w-0 text-xs leading-5 text-muted">{ti(preset.at === 'start' ? 'bar.qualityStart' : 'bar.qualityEnd', { family: preset.name })}</span>
             {/* Its place is kept while the tags are the recommended ones, so nothing moves as they are edited */}
-            <Button class={cx('shrink-0 text-xs', text === preset.quality && 'invisible')} onClick={() => void setQualityTags(family, undefined)}>
+            <Button class={cx('shrink-0 text-xs', text === preset.quality && 'invisible')} onClick={() => void setText(undefined)}>
               <Icon name="refresh" class="size-3.5" />
               {ti('bar.qualityReset')}
             </Button>
@@ -265,7 +255,6 @@ export function ImageModel() {
   const groups = new Map<string, ModelEntry[]>();
   const base = modeParams('');
   for (const x of list) {
-    const p = imageProviderOf(x.providerId);
     const cost = estimateCost({ ...base, providerId: x.providerId, model: x.id, variants: 1, size: undefined, extra: undefined });
     const max = referenceMax(x);
     const kind = tagModelLabel(x);
@@ -282,7 +271,7 @@ export function ImageModel() {
       isDefault: !!def && modelRef(def) === modelRef(x),
       badge: kind ? { label: kind, title: ti('model.tagsTitle') } : undefined
     };
-    const key = p?.label ?? x.providerId;
+    const key = providerName(x.providerId);
     groups.set(key, [...(groups.get(key) ?? []), entry]);
   }
   return (
@@ -303,8 +292,19 @@ export function ImageModel() {
   );
 }
 
+/** Above the text: why image mode cannot send, the reference images, tag suggestions */
+export function ImageAbove({ api }: { api: ComposerApi }) {
+  return (
+    <>
+      <ImageNotice />
+      <ReferenceStrip />
+      <TagSuggestions api={api} />
+    </>
+  );
+}
+
 /** Above the text while image mode cannot send */
-export function ImageNotice() {
+function ImageNotice() {
   if (!imageReady.value) return <ModeNotice text={ti('bar.needKey')} action="key" />;
   if (!generationModels.value.length && imageModelsError.value) return <ModeNotice tone="danger" text={t('model.failed', { error: imageModelsError.value })} action={{ label: t('model.retry'), icon: 'refresh', run: () => void loadImageModels(true) }} />;
   return null;

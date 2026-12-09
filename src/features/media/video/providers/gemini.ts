@@ -4,7 +4,9 @@
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import { base64ToBlob, blobToBase64 } from '../../../../lib/base64';
 import type { VideoParams } from '../../records';
-import { jsonPost, perSecondFor, sendVideoRequest, VideoApiError, type VideoModelInfo, type VideoProvider } from './types';
+import { ProviderFailure } from '../../../../lib/providers/errors';
+import { jsonPost, send } from '../../api';
+import { perSecondFor, type VideoModelInfo, type VideoProvider } from './types';
 import { t } from '../messages';
 
 /** Google's price list: $12 per 1M output tokens, by the tokens a second takes at each resolution */
@@ -43,9 +45,6 @@ export function videoOf(interaction: any): { data?: string; uri?: string; mime: 
 }
 
 export const geminiVideoProvider: VideoProvider = {
-  id: 'gemini',
-  label: 'Gemini',
-  account: 'gemini',
   params: {
     model: { auto: 'the chosen model' },
     input: { auto: 'the prompt, after the first frame when one is given' },
@@ -55,22 +54,22 @@ export const geminiVideoProvider: VideoProvider = {
     'response_format.aspect_ratio': { offered: "the aspect ratios of the docs' table" },
     store: { auto: 'false: Google keeps no copy of the interaction' }
   },
-  listModels: async (cfg) => GEMINI_VIDEO_MODELS(cfg.id),
+  listModels: async (c) => GEMINI_VIDEO_MODELS(c.config.id),
   async quote(p, m) {
     const rate = perSecondFor(m, p.resolution, true);
     return rate === undefined ? undefined : rate * p.duration;
   },
   async start(p, _m, { first }, c) {
     const frame = first ? { mime: first.type || 'image/png', data: await blobToBase64(first) } : undefined;
-    const res = await sendVideoRequest(c.transport, joinUrl(c.config.baseUrl, 'interactions'), jsonPost(geminiVideoBody(p, frame), c.signal), c.auth);
+    const res = await send(c, joinUrl(c.config.baseUrl, 'interactions'), jsonPost(geminiVideoBody(p, frame), c.signal));
     const v = videoOf(await res.json());
     if (v?.data) return { video: base64ToBlob(v.data, v.mime) };
     // A files/ address on the same host (with the key)
     if (v?.uri && new URL(v.uri).origin === new URL(c.config.baseUrl).origin) {
-      const dl = await sendVideoRequest(c.transport, v.uri, { method: 'GET', signal: c.signal }, c.auth);
+      const dl = await send(c, v.uri, { method: 'GET', signal: c.signal });
       return { video: await dl.blob() };
     }
-    throw new VideoApiError({ kind: 'server', message: t('err.noVideo') });
+    throw new ProviderFailure({ kind: 'server', message: t('err.noVideo') });
   },
   privacyLabel: () => ({ tone: 'zinc', label: 'Gemini', title: t('privacy.geminiTitle') })
 };

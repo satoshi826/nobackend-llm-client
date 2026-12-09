@@ -6,7 +6,7 @@ import type { Conversation } from '../../lib/db/schema';
 
 const ready = signal(false);
 const setImageMode = vi.fn(async () => {});
-vi.mock(import('./image/models'), async (original) => ({ ...(await original()), imageReady: ready as never, setImageMode }));
+vi.mock(import('./state'), async (original) => ({ ...(await original()), imageReady: ready as never, setImageMode }));
 
 const { imageEntry } = await import('./components/Composer');
 const conv = (o: Partial<Conversation> = {}) => ({ id: 'c', ...o }) as Conversation;

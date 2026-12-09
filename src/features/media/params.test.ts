@@ -7,13 +7,14 @@ import { PRESETS } from '../../lib/providers/registry';
 import { checkParams } from '../../lib/providers/param-check';
 import type { ImageParams, VideoParams } from './records';
 import type { ImageModelInfo } from './image/providers/common';
-import type { ImageCallContext, ImageProvider } from './image/providers/types';
+import type { ImageProvider } from './image/providers/types';
+import type { CallContext } from './api';
 import { veniceImageProvider } from './image/providers/venice';
 import { openrouterImageProvider } from './image/providers/openrouter';
 import { geminiImageProvider } from './image/providers/gemini';
 import { openaiImageProvider } from './image/providers/openai';
 import { deepinfraImageProvider, nanogptImageProvider, togetherImageProvider } from './image/providers/hosts';
-import type { VideoCallContext, VideoModelInfo, VideoProvider } from './video/providers/types';
+import type { VideoModelInfo, VideoProvider } from './video/providers/types';
 import { veniceVideoProvider } from './video/providers/venice';
 import { openrouterVideoProvider } from './video/providers/openrouter';
 import { geminiVideoProvider } from './video/providers/gemini';
@@ -59,7 +60,7 @@ function imageModel(providerId: string, id: string, o: Partial<ImageModelInfo> =
     constraints: { sizes: [{ id: '16:9 2K', aspect: '16:9', tier: '2K' }], defaultSize: '16:9 2K' },
     pricing: {},
     references: { content: { max: 4, strength: true }, style: { max: 2, strength: true } },
-    options: { seed: true, negativePrompt: true, styles: true, enhance: true },
+    options: ['seed', 'negativePrompt', 'styles', 'enhance'],
     ...o
   };
 }
@@ -83,24 +84,24 @@ const IMAGE: ImageParams = {
 };
 
 /** The image providers, each with the model ids whose requests differ (sized by width and height, a sized Gemini) */
-const IMAGE_PROVIDERS: [ImageProvider, ImageModelInfo[]][] = [
-  [veniceImageProvider, [imageModel('venice', 'flux'), imageModel('venice', 'sdxl', { constraints: { sizes: [{ id: '16:9', aspect: '16:9' }], widthHeightDivisor: 8 } })]],
-  [openrouterImageProvider, [imageModel('openrouter', 'a/b')]],
-  [geminiImageProvider, [imageModel('gemini', 'gemini-3-pro-image')]],
-  [openaiImageProvider, [imageModel('openai', 'gpt-image-2')]],
-  [nanogptImageProvider, [imageModel('nanogpt', 'n')]],
-  [deepinfraImageProvider, [imageModel('deepinfra', 'd')]],
-  [togetherImageProvider, [imageModel('together', 't')]]
+const IMAGE_PROVIDERS: [string, ImageProvider, ImageModelInfo[]][] = [
+  ['venice', veniceImageProvider, [imageModel('venice', 'flux'), imageModel('venice', 'sdxl', { constraints: { sizes: [{ id: '16:9', aspect: '16:9' }], widthHeightDivisor: 8 } })]],
+  ['openrouter', openrouterImageProvider, [imageModel('openrouter', 'a/b')]],
+  ['gemini', geminiImageProvider, [imageModel('gemini', 'gemini-3-pro-image')]],
+  ['openai', openaiImageProvider, [imageModel('openai', 'gpt-image-2')]],
+  ['nanogpt', nanogptImageProvider, [imageModel('nanogpt', 'n')]],
+  ['deepinfra', deepinfraImageProvider, [imageModel('deepinfra', 'd')]],
+  ['together', togetherImageProvider, [imageModel('together', 't')]]
 ];
 
 describe("each image provider's parameter list", () => {
-  for (const [provider, models] of IMAGE_PROVIDERS) {
-    it(`${provider.id}: covers what its requests carry, and carries what it offers or sets`, async () => {
+  for (const [id, provider, models] of IMAGE_PROVIDERS) {
+    it(`${id}: covers what its requests carry, and carries what it offers or sets`, async () => {
       const { transport, bodies } = recorder();
-      const c: ImageCallContext = { config: { id: provider.id, baseUrl: 'https://p.test/v1' }, settings: SETTINGS, auth: undefined, transport };
+      const c: CallContext = { config: { id, baseUrl: 'https://p.test/v1' }, settings: SETTINGS, auth: undefined, transport };
       const refs = (role: 'content' | 'style', n: number) => Array.from({ length: n }, () => ({ image: png(), role }));
       for (const m of models) {
-        const p = { ...IMAGE, providerId: provider.id, model: m.id };
+        const p = { ...IMAGE, providerId: id, model: m.id };
         for (const r of [[], refs('content', 1), refs('content', 2), refs('style', 1)]) await provider.generate(p, m, c, r);
       }
       if (provider.upscale) await provider.upscale(png(), 2, c);
@@ -129,15 +130,19 @@ const videoModel = (providerId: string, id: string): VideoModelInfo => ({
 });
 const VIDEO: VideoParams = { providerId: 'p', model: 'm', prompt: 'a cat', duration: 5, resolution: '720p', aspectRatio: '16:9', audio: true, seed: 3, negativePrompt: 'blur' };
 
-const VIDEO_PROVIDERS: VideoProvider[] = [veniceVideoProvider, openrouterVideoProvider, geminiVideoProvider];
+const VIDEO_PROVIDERS: [string, VideoProvider][] = [
+  ['venice', veniceVideoProvider],
+  ['openrouter', openrouterVideoProvider],
+  ['gemini', geminiVideoProvider]
+];
 
 describe("each video provider's parameter list", () => {
-  for (const provider of VIDEO_PROVIDERS) {
-    it(`${provider.id}: covers what its requests carry, and carries what it offers or sets`, async () => {
+  for (const [id, provider] of VIDEO_PROVIDERS) {
+    it(`${id}: covers what its requests carry, and carries what it offers or sets`, async () => {
       const { transport, bodies } = recorder();
-      const c: VideoCallContext = { config: { id: provider.id, baseUrl: 'https://p.test/v1' }, settings: SETTINGS, auth: undefined, transport };
-      const m = videoModel(provider.id, 'v');
-      const p = { ...VIDEO, providerId: provider.id, model: m.id };
+      const c: CallContext = { config: { id, baseUrl: 'https://p.test/v1' }, settings: SETTINGS, auth: undefined, transport };
+      const m = videoModel(id, 'v');
+      const p = { ...VIDEO, providerId: id, model: m.id };
       await provider.quote(p, m, c);
       for (const frames of [{ first: null }, { first: png(), last: png() }]) {
         const job = await provider.start(p, m, frames, c);

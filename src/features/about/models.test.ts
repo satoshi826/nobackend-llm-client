@@ -40,7 +40,7 @@ beforeEach(async () => {
     chat('old-model', { offline: true })
   ];
   modelsStates.value = { venice: { loading: false, error: null, fetchedAt: Date.now() }, openrouter: { loading: false, error: null, fetchedAt: null } };
-  await repo.setSetting('cache:imageModels:v5:venice', {
+  await repo.setSetting('cache:imageModels:v6:venice', {
     at: Date.now(),
     list: [
       image('flux', { constraints: { sizes: [{ id: '1:1 1K', aspect: '1:1', tier: '1K', price: 0.04 }, { id: '1:1 2K', aspect: '1:1', tier: '2K', price: 0.08 }] }, pricing: {} }),

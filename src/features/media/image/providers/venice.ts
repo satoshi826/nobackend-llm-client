@@ -5,8 +5,11 @@ import { joinUrl } from '../../../../lib/providers/openai-compatible';
 import { detailOf } from '../../../../lib/providers/errors';
 import { base64ToBlob, blobToBase64 } from '../../../../lib/base64';
 import type { ImageParams } from '../../records';
-import type { ImageCallContext, ImageProvider, SentReference } from './types';
-import { ImageApiError, DEFAULT_ASPECTS, fetchModelList, perImage, promptStyleOf, sendImageRequest, sizeGrid, sizeOf, type ExtraParam, type ImageModelInfo } from './common';
+import { ProviderFailure } from '../../../../lib/providers/errors';
+import { fetchModelList, getJson, MediaApiError, send as sendTo, type CallContext } from '../../api';
+import type { ImageProvider, SentReference } from './types';
+import { perImage, promptStyleOf, sizeGrid, sizeOf, type ExtraParam, type ImageModelInfo } from './common';
+import { ASPECTS } from '../settings';
 import { t } from '../messages';
 
 const usd = (x: any): number | undefined => (typeof x?.usd === 'number' ? x.usd : undefined);
@@ -62,7 +65,7 @@ export function mapImageModel(raw: any, providerId = 'venice'): ImageModelInfo |
   const aspects: string[] | undefined = Array.isArray(c.aspectRatios) && c.aspectRatios.length ? c.aspectRatios.map(String) : undefined;
   const tiers: string[] = aspects && Array.isArray(c.resolutions) ? c.resolutions.map(String) : [];
   // An edit model that can take its shape from the first image does so by default
-  const defaultAspect = (typeof c.defaultAspectRatio === 'string' && c.defaultAspectRatio) || (edit && aspects?.includes('auto') ? 'auto' : (aspects ?? DEFAULT_ASPECTS)[0]);
+  const defaultAspect = (typeof c.defaultAspectRatio === 'string' && c.defaultAspectRatio) || (edit && aspects?.includes('auto') ? 'auto' : (aspects ?? ASPECTS)[0]);
   const defaultTier = typeof c.defaultResolution === 'string' && tiers.includes(c.defaultResolution) ? c.defaultResolution : tiers[0];
   const name = String(spec.name ?? raw.id);
   const extra = p.inputImages && usd(p.inputImages.additional) !== undefined ? { usd: usd(p.inputImages.additional)!, included: Number(p.inputImages.included) || 0 } : undefined;
@@ -78,17 +81,18 @@ export function mapImageModel(raw: any, providerId = 'venice'): ImageModelInfo |
     ...(typeof c.promptCharacterLimit === 'number' && c.promptCharacterLimit > 0 ? { promptLimit: c.promptCharacterLimit } : {}),
     constraints: {
       widthHeightDivisor: aspects ? undefined : typeof c.widthHeightDivisor === 'number' ? c.widthHeightDivisor : 8,
-      sizes: sizeGrid(aspects ?? DEFAULT_ASPECTS, tiers, (_a, tier) => (tier ? resolutionPrices[tier] : undefined)),
+      sizes: sizeGrid(aspects ?? ASPECTS, tiers, (_a, tier) => (tier ? resolutionPrices[tier] : undefined)),
       defaultSize: defaultTier ? `${defaultAspect} ${defaultTier}` : defaultAspect,
       tierLabel: 'resolution'
     },
     pricing: { generation: usd(edit ? p.inpaint : p.generation), ...(extra ? { perReference: extra } : {}) },
     // An edit model makes one image a request (several are asked for in parallel)
     ...(edit
-      ? { references: { content: { max: count(c.maxInputImages, c.combineImages === false ? 1 : 3), required: true as const } }, options: { seed: false, negativePrompt: false, styles: false, enhance: true } }
-      : spec.supportsStyleReferences
-        ? { references: { style: { max: count(c.maxStyleReferences, 1), ...(c.supportsStyleReferenceStrength ? { strength: true as const } : {}) } } }
-        : {}),
+      ? { references: { content: { max: count(c.maxInputImages, c.combineImages === false ? 1 : 3), required: true as const } }, options: ['enhance' as const] }
+      : {
+          options: ['seed', 'negativePrompt', 'styles', 'enhance'],
+          ...(spec.supportsStyleReferences ? { references: { style: { max: count(c.maxStyleReferences, 1), ...(c.supportsStyleReferenceStrength ? { strength: true as const } : {}) } } } : {})
+        }),
     ...(extras.length ? { extras } : {}),
     offline: !!spec.offline
   };
@@ -152,29 +156,29 @@ export function buildMultiEditBody(p: ImageParams, m: ImageModelInfo | undefined
 }
 
 /** A 422 is a content-policy rejection, with the prompt and model Venice may suggest instead */
-function policyError(status: number, body: any): ImageApiError | undefined {
+function policyError(status: number, body: any): MediaApiError | undefined {
   if (status !== 422) return undefined;
-  return new ImageApiError(
+  return new MediaApiError(
     { kind: 'content-policy', status: 422, message: t('err.policy'), detail: detailOf(typeof body?.error === 'string' ? body.error : undefined) },
     body && (body.suggested_prompt || body.recommended_model) ? { prompt: body.suggested_prompt || undefined, model: body.recommended_model || undefined } : undefined
   );
 }
 
-const send = (c: ImageCallContext, path: string, init: RequestInit) => sendImageRequest(c.transport, joinUrl(c.config.baseUrl, path), init, c.auth, policyError);
+const send = (c: CallContext, path: string, init: RequestInit) => sendTo(c, joinUrl(c.config.baseUrl, path), init, policyError);
 /** A JSON POST; the edit endpoints answer with image bytes */
 const post = (body: unknown, signal?: AbortSignal): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, image/*' }, body: JSON.stringify(body), signal });
 
 const MIME = { webp: 'image/webp', png: 'image/png', jpeg: 'image/jpeg' } as const;
 
 /** Endpoints that take one image and return raw image bytes */
-async function imageToImage(c: ImageCallContext, path: string, body: Record<string, unknown>): Promise<Blob> {
+async function imageToImage(c: CallContext, path: string, body: Record<string, unknown>): Promise<Blob> {
   const res = await send(c, path, post(body, c.signal));
   const type = res.headers.get('content-type') ?? '';
   if (type.includes('application/json')) {
     // Some endpoints may answer JSON with base64 images
     const data = await res.json();
     const b64 = Array.isArray(data?.images) ? data.images[0] : data?.image;
-    if (typeof b64 !== 'string') throw new ImageApiError({ kind: 'server', message: t('err.noImage') });
+    if (typeof b64 !== 'string') throw new ProviderFailure({ kind: 'server', message: t('err.noImage') });
     return base64ToBlob(b64, 'image/png');
   }
   return new Blob([await res.arrayBuffer()], { type: type.startsWith('image/') ? type : 'image/png' });
@@ -182,9 +186,6 @@ async function imageToImage(c: ImageCallContext, path: string, body: Record<stri
 
 /** Venice as an image provider (generate, from references too, plus upscale and background removal) */
 export const veniceImageProvider: ImageProvider = {
-  id: 'venice',
-  label: 'Venice',
-  account: 'venice',
   params: {
     model: { auto: 'the chosen model' },
     modelId: { auto: 'the chosen model (image/multi-edit)' },
@@ -216,12 +217,12 @@ export const veniceImageProvider: ImageProvider = {
     lora_strength: { out: 'the model list does not say which models use LoRAs' },
     enable_web_search: { out: 'not yet offered' }
   },
-  async listModels(cfg, transport) {
-    const lists = await Promise.all(['image', 'inpaint'].map((type) => fetchModelList(transport, joinUrl(cfg.baseUrl, `models?type=${type}`), undefined, (r: any) => (r?.type === type ? mapImageModel(r, cfg.id) : null))));
+  async listModels(c) {
+    const lists = await Promise.all(['image', 'inpaint'].map((type) => fetchModelList(c, joinUrl(c.config.baseUrl, `models?type=${type}`), (r) => (r?.type === type ? mapImageModel(r, c.config.id) : null))));
     return lists.flat().filter((m) => !m.offline);
   },
   async listStyles(c) {
-    const data = await (await send(c, 'image/styles', { method: 'GET', headers: { Accept: 'application/json' } })).json();
+    const data = await getJson(c, joinUrl(c.config.baseUrl, 'image/styles'));
     return Array.isArray(data?.data) ? data.data.map(String) : [];
   },
   async generate(p, m, c, refs = []) {

@@ -14,7 +14,8 @@ import { imageNote } from './transform';
 import { validate } from '../../../lib/db/export';
 import { registerMessageCleaner } from '../../../lib/db/message-cleaners';
 import { cleanMediaFields } from '../backup';
-import { generationCost, ImageApiError } from './providers/common';
+import { generationCost } from './providers/common';
+import { MediaApiError } from '../api';
 import { imageStems, makeImageTool } from './tool';
 import { TranslatedError } from '../../../lib/i18n';
 import { savedPathOf, storeImages } from '../../../state/media';
@@ -70,7 +71,7 @@ describe('Venice image API', () => {
         return new Response(JSON.stringify({ data: [{ id: `${type}-1`, type, model_spec: {} }, { id: 'chat', type: 'text', model_spec: {} }] }));
       }
     };
-    const list = await veniceImageProvider.listModels({ id: 'venice', baseUrl: 'https://v/api/v1' }, transport);
+    const list = await veniceImageProvider.listModels({ config: { id: 'venice', baseUrl: 'https://v/api/v1' }, settings: {}, auth: undefined, transport });
     expect(urls).toEqual(['https://v/api/v1/models?type=image', 'https://v/api/v1/models?type=inpaint']);
     expect(list.map((m) => [m.id, !!m.references?.content?.required])).toEqual([
       ['image-1', false],
@@ -133,7 +134,7 @@ describe('Venice image API', () => {
     expect(r).toMatchObject({ blurred: true, violations: 1 });
     const bad: Transport = { fetch: async () => new Response(JSON.stringify({ error: 'policy', suggested_prompt: 'a dog', recommended_model: 'chroma' }), { status: 422 }) };
     const err = await veniceImageProvider.generate(params(), widthModel, { config: cfg, settings: {}, auth: { keyId: 'venice' }, transport: bad }).catch((e) => e);
-    expect(err).toBeInstanceOf(ImageApiError);
+    expect(err).toBeInstanceOf(MediaApiError);
     expect(err.suggestion).toEqual({ prompt: 'a dog', model: 'chroma' });
   });
 

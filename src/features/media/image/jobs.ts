@@ -1,61 +1,72 @@
 // Image jobs: calling the provider for a request (generate, upscale, background removal) and saving its answer.
 import * as repo from '../../../lib/db/repo';
-import type { MessageError, MessageRecord } from '../../../lib/db/schema';
+import type { MessageRecord } from '../../../lib/db/schema';
 import type { ImageParams, ImageResult } from '../records';
 import { readBytes } from '../../../lib/db/files';
 import { conversations, messages, saveMessage, updateConversation } from '../../../state/conversations';
 import { storeImages } from '../../../state/media';
 import { beginRun, endRun } from '../../../state/runs';
-import { ImageApiError, extrasFor, hasOption, referenceTrouble, type ImageModelInfo } from './providers/common';
-import type { ImageProvider, SentReference } from './providers/types';
+import { ProviderFailure } from '../../../lib/providers/errors';
+import { extrasFor, hasOption, referenceTrouble, type ImageModelInfo } from './providers/common';
+import type { GeneratedImages, ImageProvider, SentReference } from './providers/types';
+import { MediaApiError } from '../api';
+import { callContext, messageErrorOf } from '../models';
+import { providerName } from '../state';
 import { fitReference } from './fit';
 import { sentPrompt } from './presets';
-import { EDIT_METHOD, callContext, ensureImageKey, imageModelOf, promptTooLong, providerFor } from './models';
+import { EDIT_METHOD, ensureImageKey, imageModelOf, promptTooLong, providerFor } from './models';
 import { recordImageUsage } from './cost';
 import { t } from './messages';
 
 /** A seed for a request that makes a new picture */
 export const randomSeed = () => Math.floor(Math.random() * 999_999_999);
 
-function checkPromptLength(p: ImageParams) {
-  const e = promptTooLong(p);
-  if (e) throw new ImageApiError({ kind: 'bad-request', message: e.message });
-}
+const badRequest = (message: string) => new ProviderFailure({ kind: 'bad-request', message });
 
 /** A request's reference images as its provider takes them, read and fitted to its limit (refused when one is gone) */
 export async function sentReferences(provider: ImageProvider, m: ImageModelInfo | undefined, p: ImageParams): Promise<SentReference[]> {
   const refs = p.references ?? [];
   const trouble = m && referenceTrouble(m, refs.length);
-  if (trouble) throw new ImageApiError({ kind: 'bad-request', message: trouble.message });
+  if (trouble) throw badRequest(trouble.message);
   if (!refs.length) return [];
-  if (!provider.referenceLimit) throw new ImageApiError({ kind: 'bad-request', message: t('ref.none') });
+  if (!provider.referenceLimit) throw badRequest(t('ref.none'));
   return Promise.all(
     refs.map(async (r) => {
       const blob = await readBytes(r.fileId);
-      if (!blob) throw new ImageApiError({ kind: 'bad-request', message: t('err.noReference') });
+      if (!blob) throw badRequest(t('err.noReference'));
       // A file that is no picture the browser can draw
       const image = await fitReference(blob, provider.referenceLimit!, refs.length).catch(() => {
-        throw new ImageApiError({ kind: 'bad-request', message: t('err.badReference') });
+        throw badRequest(t('err.badReference'));
       });
       return { role: r.role, image };
     })
   );
 }
 
+/**
+ * Make a generation's images (image mode and generate_image): its prompt checked against the model's limit, its
+ * reference images read and fitted, its quality tags added
+ */
+export async function generate(p: ImageParams, signal: AbortSignal): Promise<GeneratedImages> {
+  const tooLong = promptTooLong(p);
+  if (tooLong) throw badRequest(tooLong.message);
+  const provider = providerFor(p.providerId);
+  const m = imageModelOf(p.providerId, p.model);
+  const refs = await sentReferences(provider, m, p);
+  return provider.generate({ ...p, prompt: sentPrompt(p) }, m, callContext(p.providerId, signal), refs);
+}
+
 /** Call the provider for one job */
 async function call(p: ImageParams, signal: AbortSignal): Promise<{ blobs: Blob[]; result: Partial<ImageResult>; costUsd?: number }> {
-  const provider = providerFor(p.providerId);
-  const ctx = callContext(p.providerId, signal);
   if (p.op === 'generate') {
-    checkPromptLength(p);
-    const m = imageModelOf(p.providerId, p.model);
-    const refs = await sentReferences(provider, m, p);
-    const r = await provider.generate({ ...p, prompt: sentPrompt(p) }, m, ctx, refs);
+    const r = await generate(p, signal);
     return { blobs: r.images, result: { seed: p.seed, blurred: r.blurred || undefined, violations: r.violations || undefined, enhancedPrompt: r.enhancedPrompt }, costUsd: r.costUsd };
   }
+  const provider = providerFor(p.providerId);
+  const ctx = callContext(p.providerId, signal);
   const source = p.sourceFileId ? await readBytes(p.sourceFileId) : null;
-  if (!source) throw new ImageApiError({ kind: 'bad-request', message: t('err.noSource') });
-  if (!provider[EDIT_METHOD[p.op]]) throw new ImageApiError({ kind: 'bad-request', message: t('err.opUnsupported', { provider: provider.label }) });
+  if (!source) throw badRequest(t('err.noSource'));
+  if (!provider[EDIT_METHOD[p.op]]) throw badRequest(t('err.opUnsupported', { provider: providerName(p.providerId) }));
   const blob = p.op === 'upscale' ? await provider.upscale!(source, p.scale ?? 2, ctx) : await provider.removeBackground!(source, ctx);
   return { blobs: [blob], result: {} };
 }
@@ -91,20 +102,14 @@ export async function runImageJob(convId: string, userMsgId: string, override: P
   try {
     const { blobs, result, costUsd } = await call(p, ctrl.signal);
     if (!blobs.length)
-      throw new ImageApiError(result.violations ? { kind: 'content-policy', message: t('err.policy') } : { kind: 'bad-request', message: t('err.noImage') });
+      throw new ProviderFailure(result.violations ? { kind: 'content-policy', message: t('err.policy') } : { kind: 'bad-request', message: t('err.noImage') });
     const parts = await storeImages(conv, draft.id, blobs);
     const cost = recordImageUsage(conv, p, blobs.length, costUsd);
     final = { ...draft, parts, status: 'done', image: { params: p, ...result, costUsd: cost, costEstimated: costUsd === undefined } };
   } catch (e) {
     if (ctrl.signal.aborted) final = { ...draft, status: 'aborted' };
     else {
-      const err: MessageError = e instanceof ImageApiError ? e.error : { kind: 'server', message: String((e as Error)?.message ?? e) };
-      final = {
-        ...draft,
-        status: 'error',
-        error: { kind: err.kind, message: err.message, hint: err.hint, detail: err.detail, status: err.status },
-        image: { params: p, ...(e instanceof ImageApiError && e.suggestion ? { suggestion: e.suggestion } : {}) }
-      };
+      final = { ...draft, status: 'error', error: messageErrorOf(e), image: { params: p, ...(e instanceof MediaApiError && e.suggestion ? { suggestion: e.suggestion } : {}) } };
     }
   } finally {
     endRun(conv.id);

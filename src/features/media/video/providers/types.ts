@@ -1,10 +1,10 @@
-// Video providers: one adapter per service (Venice, OpenRouter, Gemini). The video state calls them only through
-// this interface. Each turns its API into the same steps: a price before sending, a job that is started and then
-// asked about until the video is ready (or, for a provider that answers in one request, the video right away).
-import type { Connection } from '../../connection';
+// Video providers: one adapter per service (Venice, OpenRouter, Gemini), listed by id in models.ts. The video state
+// calls them only through this interface. Each turns its API into the same steps: a price before sending, a job that
+// is started and then asked about until the video is ready (or, for a provider that answers in one request, the video
+// right away).
 import type { VideoJob, VideoParams } from '../../records';
-import type { AuthRef, ParamList, ProviderError, Transport } from '../../../../lib/providers/types';
-import { classifyError, failureOf, isAbort } from '../../../../lib/providers/errors';
+import type { ParamList } from '../../../../lib/providers/types';
+import { MediaApiError, type CallContext, type PrivacyLabel } from '../../api';
 import { t } from '../messages';
 
 export interface VideoModelInfo {
@@ -39,15 +39,6 @@ export interface VideoFrames {
   last?: Blob | null;
 }
 
-export interface VideoCallContext {
-  config: Connection;
-  /** The connection's own settings (its preset's ProviderSetting values) */
-  settings: Record<string, boolean>;
-  auth: AuthRef | undefined;
-  transport: Transport;
-  signal?: AbortSignal;
-}
-
 /** A finished video, and its cost as the provider reported it */
 export interface VideoDone {
   video: Blob;
@@ -62,39 +53,20 @@ export interface VideoWaiting {
 export const isDone = (x: VideoDone | VideoWaiting | VideoJob): x is VideoDone => 'video' in x;
 
 export interface VideoProvider {
-  id: string;
-  label: string;
-  /** Vault account holding the key */
-  account: string;
   /** The parameters its requests can carry, and what the app does with each (docs/principles.md §4) */
   params: ParamList;
-  listModels(config: Connection, transport: Transport): Promise<VideoModelInfo[]>;
+  listModels(c: CallContext): Promise<VideoModelInfo[]>;
   /** USD of a request before it is sent; undefined when unknown */
-  quote(p: VideoParams, m: VideoModelInfo | undefined, ctx: VideoCallContext): Promise<number | undefined>;
+  quote(p: VideoParams, m: VideoModelInfo | undefined, c: CallContext): Promise<number | undefined>;
   /** The quote is the provider's own price for the request (recorded as spend), not an estimate */
   quoteIsPrice?: boolean;
   /** Start a job from the request's frames (its first, and its last where the model takes one); a provider that answers in one request returns the video itself */
-  start(p: VideoParams, m: VideoModelInfo | undefined, frames: VideoFrames, ctx: VideoCallContext): Promise<VideoJob | VideoDone>;
+  start(p: VideoParams, m: VideoModelInfo | undefined, frames: VideoFrames, c: CallContext): Promise<VideoJob | VideoDone>;
   /** Ask about a job (providers with jobs) */
-  check?(job: VideoJob, ctx: VideoCallContext): Promise<VideoWaiting | VideoDone>;
+  check?(job: VideoJob, c: CallContext): Promise<VideoWaiting | VideoDone>;
   /** Seconds between asks */
   pollSeconds?: number;
-  /** Who sees the prompt, for the input box and the answer */
-  privacyLabel(m: VideoModelInfo | undefined): { tone: 'green' | 'amber' | 'zinc'; label: string; title: string };
-}
-
-const providers = new Map<string, VideoProvider>();
-
-export function registerVideoProvider(p: VideoProvider) {
-  providers.set(p.id, p);
-}
-
-export function videoProviderOf(id: string): VideoProvider | undefined {
-  return providers.get(id);
-}
-
-export function videoProviderList(): VideoProvider[] {
-  return [...providers.values()];
+  privacyLabel(m: VideoModelInfo | undefined): PrivacyLabel;
 }
 
 /** USD per second for a resolution and sound, from a model's list (the closest key that exists) */
@@ -107,60 +79,5 @@ export function perSecondFor(m: VideoModelInfo | undefined, resolution: string |
   return undefined;
 }
 
-/** Error from a video API, with a model the provider may suggest after a content-policy rejection */
-export class VideoApiError extends Error {
-  constructor(
-    public readonly error: ProviderError,
-    public readonly suggestedModel?: string
-  ) {
-    super(error.message);
-  }
-}
-
-/**
- * Send a request; network failures and non-2xx responses become VideoApiError. rejected: a provider's own reading
- * of an error response, tried first
- */
-export async function sendVideoRequest(
-  transport: Transport,
-  url: string,
-  init: RequestInit,
-  auth: AuthRef | undefined,
-  rejected?: (status: number, body: any) => VideoApiError | undefined
-): Promise<Response> {
-  let res: Response;
-  try {
-    res = await transport.fetch(url, init, auth);
-  } catch (e) {
-    if (isAbort(e)) throw e;
-    throw new VideoApiError(failureOf(e));
-  }
-  if (!res.ok) {
-    let body: any = null;
-    try {
-      body = await res.json();
-    } catch {
-      /* not JSON */
-    }
-    const own = rejected?.(res.status, body);
-    if (own) throw own;
-    throw new VideoApiError(classifyError(res.status, body, res.headers.get('retry-after')));
-  }
-  return res;
-}
-
-export const jsonPost = (body: unknown, signal?: AbortSignal): RequestInit => ({
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-  body: JSON.stringify(body),
-  signal
-});
-
-/** A content-policy rejection (the prompt or the first frame) */
-export const policyError = (suggestedModel?: string) => new VideoApiError({ kind: 'content-policy', status: 422, message: t('err.policy') }, suggestedModel);
-
-/** "5s" → 5 */
-export const seconds = (x: unknown): number | undefined => {
-  const n = typeof x === 'number' ? x : Number(String(x).replace(/s$/, ''));
-  return Number.isFinite(n) && n > 0 ? n : undefined;
-};
+/** A content-policy rejection (the prompt or the first frame), with a model the provider may suggest */
+export const policyError = (model?: string) => new MediaApiError({ kind: 'content-policy', status: 422, message: t('err.policy') }, model ? { model } : undefined);

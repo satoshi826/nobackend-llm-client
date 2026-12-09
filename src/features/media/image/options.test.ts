@@ -24,7 +24,7 @@ beforeEach(async () => {
   settings.value = { ...DEFAULT_SETTINGS, enabledProviders: ['venice'] };
   keyInfos.value = { venice: { ...EMPTY_KEY_STATUS, present: true } };
   // krea first: it is the default, so gpt-image-2 is stored in the conversation as a model chosen
-  await repo.setSetting('cache:imageModels:v5:venice', { at: Date.now(), list: [krea, gpt] });
+  await repo.setSetting('cache:imageModels:v6:venice', { at: Date.now(), list: [krea, gpt] });
   await loadImageModels();
   await setImageDefaults({ extras: {} });
   await updateConversation({ imageModel: 'venice|gpt-image-2' });

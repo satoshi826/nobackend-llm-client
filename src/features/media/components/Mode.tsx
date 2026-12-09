@@ -1,23 +1,24 @@
-// The parts image mode and video mode share in the input box: the mode chips, the options button with its popover,
+// The parts image mode and video mode share in the input box: the options button with its popover,
 // the model button with its list (the two at the right below the box), and the notice when no model can be used
 import type { ComponentChildren } from 'preact';
 import { useRef, useState } from 'preact/hooks';
 import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
-import { Badge, Button, Chip, Icon, Spinner, cx, type IconName } from '../../../components/ui';
+import { Badge, Button, Icon, Segmented, Select, Spinner, cx, type IconName } from '../../../components/ui';
 import { Switch } from '../../../components/settings-ui';
 import { openSettings } from '../../../state/ui';
 import { t } from '../messages';
 
-/**
- * A mode's chip below the input box. Its text stays the same; while on (aria-pressed) it keeps the off chip's fill and
- * takes the mode's edge, as the box does (styles.css: mode-edge)
- */
-export function ModeChip({ mode, icon, label, on, title, onClick }: { mode: 'image' | 'video'; icon: IconName; label: string; on: boolean; title: string; onClick(): void }) {
+/** Choices as a segmented control when they are few, else a menu */
+export function Choose<T extends string>({ label, value, items, onChange }: { label: string; value: T; items: { id: T; label: string }[]; onChange(v: T): void }) {
+  if (items.length <= 4) return <Segmented size="sm" label={label} value={value} items={items} onChange={onChange} />;
   return (
-    <Chip aria-pressed={on} aria-label={label} title={title} class={cx('swap-in mode-edge', on && 'is-on text-ink-strong')} data-mode={mode} onClick={onClick}>
-      <Icon name={icon} class="size-3.5" />
-      <span class="@max-[22rem]:hidden">{label}</span>
-    </Chip>
+    <Select compact aria-label={label} class="max-w-[10rem]" value={value} onChange={(e) => onChange((e.target as HTMLSelectElement).value as T)}>
+      {items.map((x) => (
+        <option key={x.id} value={x.id}>
+          {x.label}
+        </option>
+      ))}
+    </Select>
   );
 }
 

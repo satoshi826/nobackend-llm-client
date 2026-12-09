@@ -1,9 +1,8 @@
 // Video mode's parts of the input box: its options, its model, and the first frame (where attaching is in a chat)
 import { useEffect, useRef } from 'preact/hooks';
 import { MediaThumb } from '../../../components/media/Thumb';
-import { Button, Icon, IconButton, Segmented, Select, TextArea, TextField } from '../../../components/ui';
+import { Button, Icon, IconButton, TextArea, TextField } from '../../../components/ui';
 import { formatNumber, formatUsd } from '../../../lib/i18n';
-import { videoProviderOf } from '../video/providers/types';
 import {
   modeQuote,
   chooseVideoModel,
@@ -11,37 +10,23 @@ import {
   firstFrame,
   lastFrame,
   loadVideoModels,
-  modelRef,
   offeredModels,
   modeParams,
   pickFirstFrame,
   pickLastFrame,
   privacyLabelOf,
-  readyVideoProviders,
-  setVideoDefaults,
   videoExtras,
   videoModels,
   videoModelsError,
-  videoReady
+  videoProviderOf
 } from '../video/state';
+import { setVideoDefaults } from '../video/settings';
+import { modelRef, providerName, readyVideoProviders, videoReady } from '../state';
 import { t as tv } from '../video/messages';
-import { ModelButton, ModeNotice, OptionRow, OptionsButton, SwitchRow, type ModelEntry } from './Mode';
+import { Choose, ModelButton, ModeNotice, OptionRow, OptionsButton, SwitchRow, type ModelEntry } from './Mode';
 import { t } from '../messages';
 
 const seconds = (n: number) => tv('seconds', { n: formatNumber(n) });
-
-function Choose<T extends string>({ label, value, items, onChange }: { label: string; value: T; items: { id: T; label: string }[]; onChange(v: T): void }) {
-  if (items.length <= 4) return <Segmented size="sm" label={label} value={value} items={items} onChange={onChange} />;
-  return (
-    <Select compact aria-label={label} value={value} onChange={(e) => onChange((e.target as HTMLSelectElement).value as T)}>
-      {items.map((x) => (
-        <option key={x.id} value={x.id}>
-          {x.label}
-        </option>
-      ))}
-    </Select>
-  );
-}
 
 /** The video options button and its popover */
 export function VideoOptions() {
@@ -142,7 +127,7 @@ function LastFrame() {
 /** Where video prompts go: the conversation's video model, among those that fit the start (a prompt, or a first frame) */
 export function VideoModel() {
   // Again whenever a provider gets (or loses) its key
-  const ready = readyVideoProviders.value.map((p) => p.id).join();
+  const ready = readyVideoProviders.value.join();
   useEffect(() => {
     void loadVideoModels();
   }, [ready]);
@@ -150,7 +135,7 @@ export function VideoModel() {
   const list = offeredModels.value;
   const groups = new Map<string, ModelEntry[]>();
   for (const x of list) {
-    const key = videoProviderOf(x.providerId)?.label ?? x.providerId;
+    const key = providerName(x.providerId);
     groups.set(key, [...(groups.get(key) ?? []), { ref: modelRef(x), name: x.name, sub: [x.durations.map(seconds).join(' / '), x.resolutions.join(' / ')].filter(Boolean).join(' · '), relayed: x.privacy === 'anonymized' }]);
   }
   return (

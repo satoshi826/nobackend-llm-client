@@ -1,84 +1,54 @@
-// Image providers and models: which are ready, the model a conversation uses and the default one, style presets,
-// where edits run, image mode itself, and each model's prompt limit. Providers are reached only through the
-// ImageProvider interface.
+// Image providers and models: the models of the providers in use, the model a conversation uses and the default one,
+// style presets, where edits run, and each model's prompt limit. Providers are reached only through the ImageProvider
+// interface.
 import { computed, effect, signal } from '@preact/signals';
 import type { Conversation } from '../../../lib/db/schema';
 import type { ImageParams } from '../records';
-import { providerConfigOf } from '../../../lib/keys/accounts';
-import { plainTransport } from '../../../lib/providers/transport';
-import { vaultTransport as transport } from '../../../lib/vault/client';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
-import { authFor } from '../../../state/keys';
-import { accountInUse } from '../../../state/models';
-import { connectionSettingsOf } from '../../../state/request-helpers';
-import { openSettings, showToast } from '../../../state/ui';
 import { currentConv, updateConversation } from '../../../state/conversations';
-import { veniceImageProvider } from './providers/venice';
-import { openrouterImageProvider } from './providers/openrouter';
-import { geminiImageProvider } from './providers/gemini';
-import { openaiImageProvider } from './providers/openai';
-import { deepinfraImageProvider, nanogptImageProvider, togetherImageProvider } from './providers/hosts';
-import { ImageApiError, promptLength, type ImageModelInfo } from './providers/common';
-import { imageProviderList, imageProviderOf, registerImageProvider, type ImageCallContext, type ImageProvider } from './providers/types';
+import { promptLength, type ImageModelInfo } from './providers/common';
+import type { ImageProvider } from './providers/types';
 import { TAG_PRESETS, isPresetNegative, sentPrompt } from './presets';
-import { modelLists } from '../models';
+import { callContext, listContext, mediaModels, PROVIDERS } from '../models';
+import { imageProviderReady, modelRef, readyImageProviders } from '../state';
 import { suggestsTags } from './tags';
-import { imageDefaults, imageSettings, modelRef, setImageDefaults } from './settings';
+import { imageDefaults, imageSettings, setImageDefaults } from './settings';
 import { t } from './messages';
-
-// Image providers in menu order. A provider is offered once its key is set.
-registerImageProvider(veniceImageProvider);
-registerImageProvider(openrouterImageProvider);
-registerImageProvider(geminiImageProvider);
-registerImageProvider(openaiImageProvider);
-registerImageProvider(nanogptImageProvider);
-registerImageProvider(deepinfraImageProvider);
-registerImageProvider(togetherImageProvider);
 
 /** Changes to an existing image the provider makes by itself, and the provider method that runs each */
 export type EditOp = 'upscale' | 'remove-bg';
 export const EDIT_METHOD = { upscale: 'upscale', 'remove-bg': 'removeBackground' } as const;
 
-/** The image provider of an id (refused when it is not one) */
-export function providerFor(id: string): ImageProvider {
-  const p = imageProviderOf(id);
-  if (!p) throw new ImageApiError({ kind: 'bad-request', message: t('err.unsupportedProvider', { id }) });
-  return p;
-}
-
-/** What a call to an image provider takes: its connection, its key (through the vault) and its abort signal */
-export function callContext(providerId: string, signal?: AbortSignal): ImageCallContext {
-  const p = providerFor(providerId);
-  return { config: providerConfigOf(p.account)!, settings: connectionSettingsOf(p.account), auth: authFor(p.account), transport, signal };
-}
+const images = mediaModels<ImageModelInfo, ImageProvider>({
+  providers: PROVIDERS.image,
+  ready: readyImageProviders,
+  /** v6: the options a model takes are listed (none when left out) */
+  cacheKey: (id) => `cache:imageModels:v6:${id}`,
+  text: { unsupported: (id) => t('err.unsupportedProvider', { id }), needKey: () => t('bar.needKey') }
+});
+export const {
+  providerOf: imageProviderOf,
+  providerFor,
+  models: imageModels,
+  error: imageModelsError,
+  load: loadImageModels,
+  loaded: loadedImageModels,
+  modelOf: imageModelOf,
+  privacyLabelOf,
+  ensureKey: ensureImageKey
+} = images;
 
 /** Style presets per provider (loaded for the current model's provider) */
 const styleLists = signal<Record<string, string[]>>({});
 export const imageStyles = computed(() => styleLists.value[currentImageModel.value?.providerId ?? ''] ?? []);
 
-/** Image providers in use (key set, connection on): only their models are offered */
-export const readyImageProviders = computed(() => imageProviderList().filter((p) => accountInUse(p.account)));
-/** Image generation needs the key of at least one image provider */
-export const imageReady = computed(() => readyImageProviders.value.length > 0);
-/** Image models of every provider in use */
-const lists = modelLists({
-  providers: readyImageProviders,
-  /** v5: models list the settings of their own they take */
-  cacheKey: (id) => `cache:imageModels:v5:${id}`,
-  fetch: (p) => p.listModels(providerConfigOf(p.account)!, p.keyedList ? transport : plainTransport, p.keyedList ? authFor(p.account) : undefined)
-});
-export const imageModels = lists.models;
-export const imageModelsError = lists.error;
-export const loadImageModels = lists.load;
-export const loadedImageModels = lists.loaded;
-
 /**
  * Where an upscale or a background removal runs: the provider that made the image (from) when it offers it, else the
  * first ready one that does
  */
-export function editProviderFor(op: EditOp, from: { providerId?: string } = {}): ImageProvider | undefined {
-  const able = readyImageProviders.value.filter((p) => !!p[EDIT_METHOD[op]]);
-  return able.find((p) => p.id === from.providerId) ?? able[0];
+export function editProviderFor(op: EditOp, from: { providerId?: string } = {}): string | undefined {
+  const able = readyImageProviders.value.filter((id) => !!PROVIDERS.image[id][EDIT_METHOD[op]]);
+  return able.find((id) => id === from.providerId) ?? able[0];
 }
 
 /**
@@ -94,27 +64,19 @@ export function editModelFor(from: { providerId?: string; model?: string } = {})
 
 /** Style presets of the current model's provider (once per provider) */
 export async function loadImageStyles() {
-  const p = imageProviderOf(currentImageModel.value?.providerId ?? '');
-  if (!p?.listStyles || p.id in styleLists.value || !accountInUse(p.account)) return;
+  const id = currentImageModel.value?.providerId ?? '';
+  const p = imageProviderOf(id);
+  if (!p?.listStyles || id in styleLists.value || !imageProviderReady(id)) return;
   try {
-    const list = await p.listStyles(callContext(p.id));
-    styleLists.value = { ...styleLists.value, [p.id]: list };
+    const list = await p.listStyles(callContext(id));
+    styleLists.value = { ...styleLists.value, [id]: list };
   } catch {
     /* styles are optional */
   }
 }
 
-export function imageModelOf(providerId: string | undefined, id: string | undefined): ImageModelInfo | undefined {
-  return imageModels.value.find((m) => m.id === id && (!providerId || m.providerId === providerId));
-}
-
 /** Models that make images from text (those that need an image are left out of the menus) */
 export const generationModels = computed(() => imageModels.value.filter((m) => !m.references?.content?.required));
-
-function byRef(ref: string | undefined): ImageModelInfo | undefined {
-  const i = ref?.indexOf('|') ?? -1;
-  return ref && i > 0 ? imageModelOf(ref.slice(0, i), ref.slice(i + 1)) : undefined;
-}
 
 /** The default model: the one chosen in settings, else one its provider marks as default (Venice does), else the first one */
 export const defaultImageModel = computed(() => {
@@ -125,7 +87,7 @@ export const defaultImageModel = computed(() => {
 
 /** The model for a conversation: its own choice in image mode, else the default */
 export function imageModelFor(conv: Conversation | undefined): ImageModelInfo | undefined {
-  return byRef(conv?.imageModel) ?? defaultImageModel.value;
+  return images.byRef(conv?.imageModel) ?? defaultImageModel.value;
 }
 
 /** The model image mode (and the tool, in the current conversation) uses */
@@ -168,33 +130,13 @@ effect(() => {
     if (!p?.loadPricing || m.pricing.generation !== undefined || m.constraints.sizes.some((s) => s.price !== undefined)) continue;
     pricingAsked.add(modelRef(m));
     void p
-      .loadPricing(m, providerConfigOf(p.account)!, plainTransport)
+      .loadPricing(m, listContext(m.providerId))
       .then((priced) => {
-        if (priced !== m) lists.set(imageModels.peek().map((x) => (modelRef(x) === modelRef(m) ? priced : x)));
+        if (priced !== m) images.set(imageModels.peek().map((x) => (modelRef(x) === modelRef(m) ? priced : x)));
       })
       .catch(() => {});
   }
 });
-
-/** Whether an image provider can be used now (its key is set and unlocked) */
-export const imageProviderReady = (providerId: string) => accountInUse(imageProviderOf(providerId)?.account ?? providerId);
-
-export function ensureImageKey(providerId?: string): boolean {
-  if (providerId ? imageProviderReady(providerId) : imageReady.value) return true;
-  openSettings('connections');
-  showToast(t('bar.needKey'), 'error');
-  return false;
-}
-
-/** Turn image mode on/off for the current conversation (or the new chat) */
-export async function setImageMode(on: boolean) {
-  // It takes the input box over from video mode
-  await updateConversation(on ? { imageMode: true, videoMode: false } : { imageMode: false });
-  if (on) {
-    void loadImageModels();
-    void loadImageStyles();
-  }
-}
 
 /** A prompt's length and its model's limit, when the model has one */
 export function promptUse(p: ImageParams): { n: number; limit: number } | undefined {
@@ -212,9 +154,4 @@ export function promptRoom(p: ImageParams): number | undefined {
 export function promptTooLong(p: ImageParams): TranslatedError | undefined {
   const use = promptUse(p);
   return use && use.n > use.limit ? new TranslatedError(() => t('err.tooLong', { n: formatNumber(use.n), limit: formatNumber(use.limit) })) : undefined;
-}
-
-/** Who sees the prompt for a model (input box, tool approval card) */
-export function privacyLabelOf(m: ImageModelInfo | undefined) {
-  return (m && imageProviderOf(m.providerId)?.privacyLabel(m)) ?? { tone: 'zinc' as const, label: '', title: '' };
 }

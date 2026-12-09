@@ -10,73 +10,37 @@ import type { VideoParams } from '../records';
 import { readBytes, storeBytes } from '../../../lib/db/files';
 import { folderPath } from '../../../lib/db/catalog';
 import { baseName } from '../../../lib/paths';
-import { providerConfigOf } from '../../../lib/keys/accounts';
-import { plainTransport } from '../../../lib/providers/transport';
-import { vaultTransport as transport } from '../../../lib/vault/client';
-import { authFor, keyReady } from '../../../state/keys';
-import { accountInUse } from '../../../state/models';
-import { dataLock } from '../../../state/lock';
-import { defineFeatureSettings } from '../../../state/feature-settings';
-import { openSettings, showToast } from '../../../state/ui';
-import { connectionSettingsOf, recordUsage } from '../../../state/request-helpers';
+import { isAbort, ProviderFailure } from '../../../lib/providers/errors';
+import { keyReady } from '../../../state/keys';
+import { recordUsage } from '../../../state/request-helpers';
 import { conversations, currentConv, currentId, messages, persistDraft, saveMessage, showMessage, updateConversation } from '../../../state/conversations';
 import { beginRun, endRun } from '../../../state/runs';
 import { cancelSuggestions } from '../../../state/suggestions';
-import { registerUserRequestHandler } from '../../../state/tool-registry';
-import { veniceVideoProvider } from './providers/venice';
-import { openrouterVideoProvider } from './providers/openrouter';
-import { geminiVideoProvider } from './providers/gemini';
-import { isDone, registerVideoProvider, videoProviderList, videoProviderOf, VideoApiError, type VideoCallContext, type VideoDone, type VideoModelInfo, type VideoProvider } from './providers/types';
+import { showToast } from '../../../state/ui';
+import { isDone, type VideoDone, type VideoModelInfo, type VideoProvider } from './providers/types';
 import { posterOf } from './poster';
-import { modelLists } from '../models';
+import { callContext, mediaModels, messageErrorOf, PROVIDERS } from '../models';
+import { MediaApiError } from '../api';
+import { modelRef, PENDING_VIDEOS, readyVideoProviders, setVideoMode, videoProgress, videoReady } from '../state';
+import { setVideoDefaults, videoSettings } from './settings';
 import { t } from './messages';
 
-registerVideoProvider(veniceVideoProvider);
-registerVideoProvider(openrouterVideoProvider);
-registerVideoProvider(geminiVideoProvider);
-
-export interface VideoDefaults {
-  /** The default model ("provider|model" parts); empty: the first one */
-  providerId: string;
-  model: string;
-  duration: number;
-  resolution: string;
-  aspectRatio: string;
-  audio: boolean;
-}
-const DEFAULTS: VideoDefaults = { providerId: '', model: '', duration: 5, resolution: '720p', aspectRatio: '16:9', audio: true };
-export const videoSettings = defineFeatureSettings('video', { videoDefaults: DEFAULTS });
-
-/** Video providers in use (key set, connection on); video mode is offered only when there is one */
-export const readyVideoProviders = computed(() => videoProviderList().filter((p) => accountInUse(p.account)));
-export const videoReady = computed(() => readyVideoProviders.value.length > 0);
-
-function providerFor(id: string): VideoProvider {
-  const p = videoProviderOf(id);
-  if (!p) throw new VideoApiError({ kind: 'bad-request', message: t('err.unsupportedProvider', { id }) });
-  return p;
-}
-
-function callContext(providerId: string, signal?: AbortSignal): VideoCallContext {
-  const p = providerFor(providerId);
-  return { config: providerConfigOf(p.account)!, settings: connectionSettingsOf(p.account), auth: authFor(p.account), transport, signal };
-}
-
-// ---- models ----
-const lists = modelLists({
-  providers: readyVideoProviders,
+const videos = mediaModels<VideoModelInfo, VideoProvider>({
+  providers: PROVIDERS.video,
+  ready: readyVideoProviders,
   cacheKey: (id) => `cache:videoModels:${id}`,
-  fetch: (p) => p.listModels(providerConfigOf(p.account)!, plainTransport)
+  text: { unsupported: (id) => t('err.unsupportedProvider', { id }), needKey: () => t('bar.needKey') }
 });
-export const videoModels = lists.models;
-export const videoModelsError = lists.error;
-export const loadVideoModels = lists.load;
-export const loadedVideoModels = lists.loaded;
-
-export const modelRef = (m: { providerId: string; id: string }) => `${m.providerId}|${m.id}`;
-export function videoModelOf(providerId: string | undefined, id: string | undefined): VideoModelInfo | undefined {
-  return videoModels.value.find((m) => m.id === id && (!providerId || m.providerId === providerId));
-}
+export const {
+  providerOf: videoProviderOf,
+  models: videoModels,
+  error: videoModelsError,
+  load: loadVideoModels,
+  loaded: loadedVideoModels,
+  modelOf: videoModelOf,
+  privacyLabelOf,
+  ensureKey: ensureVideoKey
+} = videos;
 
 // ---- video mode ----
 /** The first frame chosen in video mode (an image of the Files tab); models are then those that start from an image */
@@ -100,10 +64,14 @@ export async function pickFirstFrame(file: File) {
 export async function pickLastFrame(file: File) {
   lastFrame.value = await storeFrame(file);
 }
-// The frames belong to the conversation they were chosen in; a last frame goes with its first
+// The frames belong to the conversation and the video mode they were chosen in; a last frame goes with its first
 effect(() => {
   void currentId.value;
   firstFrame.value = null;
+});
+const videoModeOn = computed(() => !!currentConv.value.videoMode);
+effect(() => {
+  if (!videoModeOn.value) firstFrame.value = null;
 });
 effect(() => {
   if (!firstFrame.value) lastFrame.value = null;
@@ -112,22 +80,13 @@ effect(() => {
 /** Models for what video mode starts from: a prompt alone, or a first frame */
 export const offeredModels = computed(() => videoModels.value.filter((m) => !m.offline && (firstFrame.value ? m.input !== 'text' : m.input !== 'image')));
 
-function byRef(ref: string | undefined): VideoModelInfo | undefined {
-  const i = ref?.indexOf('|') ?? -1;
-  return ref && i > 0 ? videoModelOf(ref.slice(0, i), ref.slice(i + 1)) : undefined;
-}
-
 /** The model video mode uses: the conversation's choice, else the default, when it fits its start; else the first that does */
 export const currentVideoModel = computed(() => {
   const list = offeredModels.value;
   const d = videoSettings.value.value.videoDefaults;
   const fits = (m: VideoModelInfo | undefined) => (m && list.includes(m) ? m : undefined);
-  return fits(byRef(currentConv.value.videoModel)) ?? fits(videoModelOf(d.providerId || undefined, d.model || undefined)) ?? list[0];
+  return fits(videos.byRef(currentConv.value.videoModel)) ?? fits(videoModelOf(d.providerId || undefined, d.model || undefined)) ?? list[0];
 });
-
-export async function setVideoDefaults(patch: Partial<VideoDefaults>) {
-  await videoSettings.save({ videoDefaults: { ...videoSettings.value.value.videoDefaults, ...patch } });
-}
 
 /** Choose the model for this conversation, and remember it as the default for new ones */
 export async function chooseVideoModel(m: VideoModelInfo) {
@@ -174,19 +133,13 @@ effect(() => {
   clearTimeout(quoteTimer);
   // Asked once the choices settle (Venice answers through the vault)
   quoteTimer = setTimeout(async () => {
-    const usd = await providerFor(p.providerId)
+    const usd = await videos
+      .providerFor(p.providerId)
       .quote(p, m, callContext(p.providerId))
       .catch(() => undefined);
     if (modeQuote.peek().key === key) modeQuote.value = { key, usd, asking: false };
   }, 400);
 });
-
-/** Turn video mode on/off for the current conversation (it takes the input box over from image mode) */
-export async function setVideoMode(on: boolean) {
-  await updateConversation(on ? { videoMode: true, imageMode: false } : { videoMode: false });
-  if (on) void loadVideoModels();
-  else firstFrame.value = null;
-}
 
 /** Start video mode from an image: video mode with it as the first frame */
 export async function makeVideoFrom(fileId: string, name?: string) {
@@ -194,28 +147,13 @@ export async function makeVideoFrom(fileId: string, name?: string) {
   await setVideoMode(true);
 }
 
-/** Whether a video provider can be used now (its key is set and unlocked) */
-export const videoProviderReady = (providerId: string) => accountInUse(videoProviderOf(providerId)?.account ?? providerId);
-
-function ensureVideoKey(providerId?: string): boolean {
-  if (providerId ? videoProviderReady(providerId) : videoReady.value) return true;
-  openSettings('connections');
-  showToast(t('bar.needKey'), 'error');
-  return false;
-}
-
 // ---- jobs ----
-/** How far along each running job is (0–1), by answer id */
-export const videoProgress = signal<Record<string, number>>({});
-
-/** Answers being waited for (ids only), so waiting goes on after a reload */
-const PENDING = 'video:pending';
 let pendingWrites = Promise.resolve();
 /** One change at a time (jobs finishing together must not drop each other's entry) */
 function setPending(convId: string, messageId: string, on: boolean): Promise<void> {
   pendingWrites = pendingWrites.then(async () => {
-    const list = (await repo.getSetting<{ convId: string; messageId: string }[]>(PENDING, [])).filter((x) => x.messageId !== messageId);
-    await repo.setSetting(PENDING, on ? [...list, { convId, messageId }] : list);
+    const list = (await repo.getSetting<{ convId: string; messageId: string }[]>(PENDING_VIDEOS, [])).filter((x) => x.messageId !== messageId);
+    await repo.setSetting(PENDING_VIDEOS, on ? [...list, { convId, messageId }] : list);
   });
   return pendingWrites;
 }
@@ -283,7 +221,7 @@ export async function resumeVideoJob(messageId: string) {
  * key (the job finishes once the key works again)
  */
 function transient(e: unknown): boolean {
-  if (!(e instanceof VideoApiError)) return (e as Error)?.name !== 'AbortError';
+  if (!(e instanceof ProviderFailure)) return !isAbort(e);
   const { kind, status } = e.error;
   return ['network-or-cors', 'rate-limit', 'overloaded', 'timeout', 'auth'].includes(kind) || (kind === 'server' && status !== undefined && status >= 500);
 }
@@ -297,7 +235,7 @@ const sleep = (ms: number, signal: AbortSignal) =>
 /** Run (or go on with) an answer's job until the video is stored, the job fails, or the user stops waiting */
 async function follow(conv: Conversation, msg: MessageRecord) {
   const p = msg.video!.params;
-  const provider = providerFor(p.providerId);
+  const provider = videos.providerFor(p.providerId);
   const ctrl = beginRun(conv.id);
   let cur = msg;
   const show = (m: MessageRecord) => {
@@ -314,7 +252,7 @@ async function follow(conv: Conversation, msg: MessageRecord) {
       const quote = await provider.quote(p, model, ctx).catch(() => undefined);
       const frame = p.startFileId ? await readBytes(p.startFileId) : null;
       const last = p.endFileId ? await readBytes(p.endFileId) : null;
-      if ((p.startFileId && !frame) || (p.endFileId && !last)) throw new VideoApiError({ kind: 'bad-request', message: t('err.noFrame') });
+      if ((p.startFileId && !frame) || (p.endFileId && !last)) throw new ProviderFailure({ kind: 'bad-request', message: t('err.noFrame') });
       const started = await provider.start(p, model, { first: frame, last }, ctx);
       const video = { ...cur.video!, costUsd: quote, costEstimated: !provider.quoteIsPrice };
       if (isDone(started)) {
@@ -348,10 +286,10 @@ async function follow(conv: Conversation, msg: MessageRecord) {
   } catch (e) {
     if (ctrl.signal.aborted) cur = { ...cur, status: 'aborted' };
     else {
-      const err = e instanceof VideoApiError ? e.error : { kind: 'server' as const, message: String((e as Error)?.message ?? e) };
       // A job the provider failed or refused is over; one that could not be checked may still finish (waited for again)
       const job = transient(e) ? cur.video!.job : undefined;
-      cur = { ...cur, status: 'error', error: { kind: err.kind, message: err.message, hint: err.hint, detail: err.detail, status: err.status }, video: { ...cur.video!, job, ...(e instanceof VideoApiError && e.suggestedModel ? { suggestedModel: e.suggestedModel } : {}) } };
+      const suggested = e instanceof MediaApiError ? e.suggestion?.model : undefined;
+      cur = { ...cur, status: 'error', error: messageErrorOf(e), video: { ...cur.video!, job, ...(suggested ? { suggestedModel: suggested } : {}) } };
     }
   } finally {
     endRun(conv.id);
@@ -374,35 +312,15 @@ async function storeVideo(conv: Conversation, messageId: string, video: Blob) {
   return { type: 'file' as const, fileId, name: baseName(path), mimeType: blob.type, ...(width ? { width, height } : {}) };
 }
 
-// After a reload (or unlocking), go on waiting for the jobs that were running
-let resumed = false;
-effect(() => {
-  const open = dataLock.value === 'none' || dataLock.value === 'unlocked';
-  if (resumed || !open || !videoReady.value || !conversations.value.length) return;
-  resumed = true;
-  void (async () => {
-    for (const { convId, messageId } of await repo.getSetting<{ convId: string; messageId: string }[]>(PENDING, [])) {
-      const conv = conversations.value.find((c) => c.id === convId);
-      const m = conv && (await repo.listMessages(convId)).find((x) => x.id === messageId);
-      if (!conv || !m?.video?.job || !keyReady(videoProviderOf(m.video.params.providerId)?.account ?? '')) {
-        await setPending(convId, messageId, false);
-        continue;
-      }
-      void follow(conv, { ...m, status: 'streaming' });
+/** Go on waiting for the jobs a reload (or locking) cut (state.ts asks once the data can be read) */
+export async function resumeVideoJobs() {
+  for (const { convId, messageId } of await repo.getSetting<{ convId: string; messageId: string }[]>(PENDING_VIDEOS, [])) {
+    const conv = conversations.value.find((c) => c.id === convId);
+    const m = conv && (await repo.listMessages(convId)).find((x) => x.id === messageId);
+    if (!conv || !m?.video?.job || !keyReady(m.video.params.providerId)) {
+      await setPending(convId, messageId, false);
+      continue;
     }
-  })();
-});
-
-/** Who sees the prompt for a model */
-export function privacyLabelOf(m: VideoModelInfo | undefined) {
-  return (m && videoProviderOf(m.providerId)?.privacyLabel(m)) ?? { tone: 'zinc' as const, label: '', title: '' };
+    void follow(conv, { ...m, status: 'streaming' });
+  }
 }
-
-// Regenerating / editing a video request makes the video again
-registerUserRequestHandler({
-  id: 'video',
-  matches: (m) => !!m.videoRequest,
-  run: (convId, userMsgId) => runVideoJob(convId, userMsgId),
-  ready: (m) => !!m.videoRequest && videoProviderReady(m.videoRequest.providerId),
-  edit: (orig, text) => (orig.videoRequest ? { videoRequest: { ...orig.videoRequest, prompt: text } } : undefined)
-});

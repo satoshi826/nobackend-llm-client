@@ -3,7 +3,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page } from 'playwright';
-import { addVenice, type Flow, openFilesTab, previewLayer, samplePdf, until } from './helpers.ts';
+import { addVenice, type Flow, openFilesTab, previewLayer, samplePdf, send, settled, until } from './helpers.ts';
 
 const MD = '# Trip notes\n\nA plan for the **weekend**.\n\n- Train at 9:00\n- Museum\n- Dinner by the river\n';
 const HTML = '<!doctype html><html><head><title>Hello</title></head><body style="font-family:sans-serif"><h1>Hello page</h1><p>A page in the sandbox.</p></body></html>';
@@ -18,6 +18,9 @@ async function answerDiscard(page: Page, discard: boolean) {
   await ask.waitFor({ state: 'detached' });
 }
 
+/** The browser's Back (the address changes within the page: nothing loads) */
+const back = (page: Page) => page.evaluate(() => history.back());
+
 /** Whether a box is as wide as the preview, but for small margins, and reaches down to its bottom */
 async function fillsBody(layer: Locator, box: Locator) {
   const outer = (await layer.boundingBox())!;
@@ -28,7 +31,7 @@ async function fillsBody(layer: Locator, box: Locator) {
 export const filePreview: Flow = {
   name: 'file-preview',
   label:
-    'a script shows only as its code, with its tools in the strip over it and no Save → a Markdown file opens as it reads, with a View / Code switch; edited in Code, Save shows in the bar, and View renders the change before it is saved; back in Code the edit can still be undone and redone → Save saves it → with a change not saved, closing (its button, Esc) and stepping to the next file ask first: Cancel keeps the change, Discard drops it → ⌘S / Ctrl+S saves → Discard changes in the menu drops the change, which Undo brings back → deleting with a change not saved says it goes too → an HTML page and a CSV table fill the body → a PDF has Pages / Text in the same strip',
+    'a script shows only as its code, with its tools in the strip over it and no Save → a Markdown file opens as it reads, with a View / Code switch; edited in Code, Save shows in the bar, and View renders the change before it is saved; back in Code the edit can still be undone and redone → Save saves it → with a change not saved, closing (its button, Esc, Back) and stepping to the next file ask first: Cancel keeps the change (after Back, at the address of the file again), Discard drops it → ⌘S / Ctrl+S saves → Discard changes in the menu drops the change, which Undo brings back → deleting with a change not saved says it goes too → an HTML page and a CSV table fill the body → a PDF has Pages / Text in the same strip → an mv by a model of the file open with a change not saved: the preview shows its new name, the change kept (in Chromium) → an rm of it by the model waits on its approval card, behind the preview: Back asks, Cancel keeps the change at the address of the file, Discard closes the preview back to the folder, and Run deletes the file',
   async run({ page, url, tmp, a11y, focus, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -104,6 +107,11 @@ export const filePreview: Flow = {
     await answerDiscard(page, false);
     await layer.getByRole('button', { name: 'Next', exact: true }).click();
     await answerDiscard(page, false);
+    // Back too: kept, the address is the file's again, so Back asks again
+    const fileAt = page.url();
+    await back(page);
+    await answerDiscard(page, false);
+    await until("the address to be the file's again", () => page.url() === fileAt);
     await code.getByText('(draft)').waitFor();
     await save.waitFor();
     // Discarded, it goes; opened again, the file is as saved
@@ -175,5 +183,74 @@ export const filePreview: Flow = {
     await shot('pdf');
     await switcher.getByRole('tab', { name: 'Text' }).click();
     await layer.getByText(/Hello from a PDF/).waitFor();
+    await page.keyboard.press('Escape');
+    await layer.waitFor({ state: 'detached' });
+
+    // A model's mv of the file open with a change not saved: the preview follows it to its new name, the change kept.
+    // The model's call is held until the file is open and changed: in Chromium, where routes see what goes through
+    // the service worker
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/drafts/plan.md', content: '# Plan\n' })}`);
+    await settled(page);
+    const mv = `#call bash ${JSON.stringify({ command: 'mv /user/drafts/plan.md /user/drafts/trip.md' })}`;
+    if (page.context().browser()?.browserType().name() === 'chromium') {
+      let letGo!: () => void;
+      const held = new Promise<void>((r) => (letGo = r));
+      await page.context().route('**/chat/completions', async (route) => {
+        if (route.request().postData()?.includes('trip.md')) await held;
+        await route.continue();
+      });
+      await send(page, mv);
+      await openFilesTab(page);
+      await page.getByText('drafts', { exact: true }).first().click();
+      await main.getByText('plan.md', { exact: true }).click();
+      await switcher.getByRole('tab', { name: 'Code' }).click();
+      await code.click();
+      await page.keyboard.press('ControlOrMeta+End');
+      await page.keyboard.type('Moved with me');
+      await save.waitFor();
+      letGo();
+      await layer.getByText('trip.md', { exact: true }).waitFor();
+      await code.getByText('Moved with me').waitFor();
+      await save.waitFor();
+      await page.context().unroute('**/chat/completions');
+      await page.keyboard.press('ControlOrMeta+s');
+      await save.waitFor({ state: 'detached' });
+      await page.keyboard.press('Escape');
+      await layer.waitFor({ state: 'detached' });
+      await page.getByRole('tab', { name: 'Chats' }).click();
+    } else await send(page, mv);
+    await settled(page);
+
+    // Its rm waits on the approval card, which the preview covers: leaving the preview asks first
+    await send(page, `#call bash ${JSON.stringify({ command: 'rm /user/drafts/trip.md' })}`);
+    const approval = page.getByRole('group', { name: 'Confirm tool run' });
+    await approval.waitFor();
+    await openFilesTab(page);
+    await page.getByText('drafts', { exact: true }).first().click();
+    const folderAt = page.url();
+    await main.getByText('trip.md', { exact: true }).click();
+    await switcher.getByRole('tab', { name: 'Code' }).click();
+    await code.click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('Not saved yet');
+    await save.waitFor();
+    const tripAt = page.url();
+    await back(page);
+    await page.getByRole('alertdialog').filter({ hasText: 'Discard changes?' }).waitFor();
+    await shot('back-with-unsaved-change');
+    await answerDiscard(page, false);
+    await until("the address to be the file's again", () => page.url() === tripAt);
+    await code.getByText('Not saved yet').waitFor();
+    await back(page);
+    await answerDiscard(page, true);
+    await layer.waitFor({ state: 'detached' });
+    if (page.url() !== folderAt) throw new Error(`Back with the change discarded went to ${page.url()}, not to the folder`);
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await approval.getByText('/user/drafts/trip.md').first().waitFor();
+    await approval.getByRole('button', { name: 'Run', exact: true }).click();
+    await settled(page);
+    await openFilesTab(page);
+    await main.getByText('trip.md', { exact: true }).waitFor({ state: 'detached' });
   }
 };

@@ -1,8 +1,9 @@
 // Changes not saved in the item the preview shows (a text edited), and the one question asked before they would be
-// lost: the preview closing (its button, Esc, a click beside it, a way out to another screen) or stepping to another item;
-// leaving the page (closing the tab, reloading) gets the browser's own question
+// lost: the preview closing (its button, Esc, a click beside it, Back or Forward, a way out to another screen) or stepping
+// to another item; leaving the page (closing the tab, reloading) gets the browser's own question
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import { closePreview, stepPreview } from '../../state/preview';
+import { guardLayer } from '../../state/router';
 import { askConfirm } from '../ConfirmDialog';
 import { t } from './messages';
 
@@ -32,11 +33,15 @@ if (typeof addEventListener === 'function')
     if (hasUnsaved()) e.preventDefault();
   });
 
+const askDiscard = () => askConfirm({ title: t('unsaved.title'), message: t('unsaved.message'), confirmLabel: t('unsaved.discard'), danger: true });
+
 /** Whether the item shown may go: at once when it holds nothing unsaved, else once the user chooses to drop the changes */
 export function mayLeave(): Promise<boolean> {
-  if (!hasUnsaved()) return Promise.resolve(true);
-  return askConfirm({ title: t('unsaved.title'), message: t('unsaved.message'), confirmLabel: t('unsaved.discard'), danger: true });
+  return hasUnsaved() ? askDiscard() : Promise.resolve(true);
 }
+
+// Back and Forward ask too, before the preview goes
+guardLayer(() => !hasUnsaved() || askDiscard());
 
 /** Close the preview, if the user lets what is unsaved go; resolved with whether it closed, once it has */
 export async function leavePreview(): Promise<boolean> {

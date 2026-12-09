@@ -221,10 +221,10 @@ process.exitCode = 3;`,
     expect(r).toMatchObject({ code: 0, stdout: '42 true\n' });
   });
 
-  it('keeps at most a million characters of what it prints, and says how much there was', async () => {
-    const r = await run({ '/skill/scripts/main.js': "process.stdout.write('x'.repeat(1_200_000));" });
-    expect(r.stdout.length).toBe(1_000_000);
-    expect(r.stdoutChars).toBe(1_200_000);
+  it('keeps at most a million characters of what it prints, its first and its last half million, and says how much there was', async () => {
+    const r = await run({ '/skill/scripts/main.js': "process.stdout.write('a'.repeat(600_000)); for (let i = 0; i < 1000; i++) process.stdout.write('x'.repeat(1000)); console.log('END');" });
+    expect(r.stdout).toBe(`${'a'.repeat(500_000)}${'x'.repeat(499_996)}END\n`);
+    expect(r.stdoutChars).toBe(1_600_004);
   });
 
   it('tells what it prints as it prints it, within the same limit, so a run stopped midway keeps it', async () => {

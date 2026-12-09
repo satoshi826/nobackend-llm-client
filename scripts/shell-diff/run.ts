@@ -4,7 +4,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { COMMANDS, makeShell, MemoryFs } from '../../src/lib/shell';
+import init from '@sqlite.org/sqlite-wasm';
+import { COMMANDS, makeShell, MemoryFs, sqliteCommand } from '../../src/lib/shell';
+import { sqlEngine } from '../../sandbox/sqlite-engine';
 
 /** Files by path from the working folder ('a/b.txt') with their text; a path ending in '/' is an empty folder */
 export type Files = Record<string, string>;
@@ -26,11 +28,11 @@ const HOME = '/w';
  * the first line of each program's --version. Others word some errors otherwise (older coreutils; uutils, which Ubuntu
  * 26.04 has in their place), so the comparison holds only with these
  */
-const REFERENCE = ['5.2', 'ls (GNU coreutils) 9.4', 'grep (GNU grep) 3.11', 'sed (GNU sed) 4.9', 'find (GNU findutils) 4.9.0', 'diff (GNU diffutils) 3.10', 'mawk 1.3.4 20240123', 'jq-1.7'];
+const REFERENCE = ['5.2', 'ls (GNU coreutils) 9.4', 'grep (GNU grep) 3.11', 'sed (GNU sed) 4.9', 'find (GNU findutils) 4.9.0', 'diff (GNU diffutils) 3.10', 'mawk 1.3.4 20240123', 'jq-1.7', 'sqlite3 3.45.1'];
 
 /** The programs here that are not the reference's, as they say they are; none when this is the reference system */
 export function notReference(): string[] {
-  const script = 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"; for p in ls grep sed find diff; do { "$p" --version 2>/dev/null || echo "$p: no --version"; } | head -n1; done; { awk -W version 2>/dev/null || echo "awk: not mawk"; } | head -n1; jq --version 2>/dev/null || echo "no jq"';
+  const script = 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"; for p in ls grep sed find diff; do { "$p" --version 2>/dev/null || echo "$p: no --version"; } | head -n1; done; { awk -W version 2>/dev/null || echo "awk: not mawk"; } | head -n1; jq --version 2>/dev/null || echo "no jq"; echo "sqlite3 $(sqlite3 -version 2>/dev/null | cut -d" " -f1)"';
   const here = spawnSync('bash', ['-c', script], { encoding: 'utf8' }).stdout?.split('\n') ?? [];
   return REFERENCE.flatMap((want, i) => (here[i] === want ? [] : [`${here[i] || 'no bash'}, not ${want}`]));
 }
@@ -77,7 +79,9 @@ export function runReference(line: string, files: Files): Outcome {
   }
 }
 
-const shell = makeShell({ commands: COMMANDS, missing: () => undefined, limits: { stdout: 1 << 20, stderr: 1 << 20, buffer: 1 << 24 } });
+// sqlite3 on SQLite's WebAssembly build, as the sandbox runs it
+const sqlite = sqlEngine(await init());
+const shell = makeShell({ commands: [...COMMANDS, sqliteCommand(async () => sqlite)], missing: () => undefined, limits: { stdout: 1 << 20, stderr: 1 << 20, buffer: 1 << 24 } });
 
 /** Bytes as one character each, as the reference's output is read */
 const latin1 = (b: Uint8Array) => Array.from(b, (c) => String.fromCharCode(c)).join('');

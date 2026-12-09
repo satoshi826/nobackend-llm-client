@@ -93,12 +93,23 @@ export interface Command {
 }
 
 export interface ShellLimits {
-  /** Bytes of stdout kept: the start (the rest is cut) */
+  /** Bytes of stdout kept: its start (two thirds) and its end (a third), the middle left out past them */
   stdout: number;
-  /** Bytes of stderr kept: the end */
+  /** Bytes of stderr kept: its start (a third) and its end (two thirds) */
   stderr: number;
   /** Bytes a command substitution, a here-document, a redirection to a file or a command reading its input whole holds */
   buffer: number;
+}
+
+/**
+ * Where the middle of an output was left out: after the first `at` bytes kept, `bytes` bytes, in lines `from` to `to`
+ * (counted from 1; a line the gap cuts counts)
+ */
+export interface Gap {
+  at: number;
+  bytes: number;
+  from: number;
+  to: number;
 }
 
 export interface ShellResult {
@@ -106,8 +117,8 @@ export interface ShellResult {
   code: number;
   stdout: Uint8Array;
   stderr: Uint8Array;
-  /** stdout or stderr was longer than the limits, and cut */
-  cut: boolean;
+  /** Where stdout or stderr, longer than its limit, was cut */
+  cut: { stdout?: Gap; stderr?: Gap };
 }
 
 export interface RunOptions {
@@ -124,4 +135,63 @@ export interface RunOptions {
 export interface Shell {
   /** Runs a command line in a new shell: nothing is kept from one run to the next */
   run(line: string, o: RunOptions): Promise<ShellResult>;
+}
+
+// ---- SQLite, which sqlite3 runs on: its host gives the shell an engine ----
+
+/** A value of a result row: its type, and its text as SQLite gives it; a blob's bytes */
+export type SqlValue = { type: 'null' } | { type: 'integer' | 'real' | 'text'; text: string } | { type: 'blob'; bytes: Uint8Array };
+
+/**
+ * What SQLite said went wrong: its message and result code; for a statement that did not compile, where it starts
+ * (`at`, characters into the SQL given) and where in it SQLite found the error (`offset`, characters; -1 when not said)
+ */
+export class SqlError extends Error {
+  constructor(
+    message: string,
+    readonly code: number,
+    readonly at = 0,
+    readonly offset = -1
+  ) {
+    super(message);
+  }
+}
+
+/** A compiled statement */
+export interface SqlStatement {
+  /** Its result columns' names */
+  readonly columns: string[];
+  /** 1 for EXPLAIN, 2 for EXPLAIN QUERY PLAN, else 0 */
+  readonly explain: 0 | 1 | 2;
+  /** Runs it to its next row: the row, or null once it is done; throws SqlError */
+  step(): SqlValue[] | null;
+  /** Binds these to its parameters in order, as text or NULL, ready to run again */
+  bind(values: (string | null)[]): void;
+}
+
+/** A database in memory */
+export interface SqlDatabase {
+  /**
+   * The statements of `sql`, each compiled once the one before it is taken (so it may use what that one made) and let
+   * go when the next one is, with where it starts (characters into `sql`; the spaces after a statement are skipped).
+   * Throws SqlError for one that does not compile
+   */
+  statements(sql: string): Generator<{ statement: SqlStatement; at: number }, void, undefined>;
+  /** Its bytes, as a database file holds them; none for a new one nothing was written to */
+  bytes(): Uint8Array;
+  close(): void;
+}
+
+export interface SqlEngine {
+  /** SQLite's version and source id, as sqlite3 -version prints them */
+  version: string;
+  /** Whether a word is one of SQLite's keywords (a name that is one is quoted) */
+  keyword(word: string): boolean;
+  /** Whether `sql` ends with a whole statement (sqlite3_complete) */
+  complete(sql: string): boolean;
+  /**
+   * A database in memory holding a file's bytes (null: a new one), read-only when asked. Its SQL reaches no file:
+   * ATTACH and VACUUM INTO take only ':memory:'. Throws SqlError
+   */
+  open(data: Uint8Array | null, readonly: boolean): SqlDatabase;
 }

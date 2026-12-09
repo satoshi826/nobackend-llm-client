@@ -20,6 +20,13 @@ import { loadPyodide } from 'pyodide';
 import type { PageLink } from '../../../sandbox/shell-host';
 import { runPython, type PyRun } from '../../../sandbox/python-runner';
 
+// SQLite's Node build, for the files the app would hand the sandbox
+vi.mock('../../../sandbox/sqlite-engine', async (original) => {
+  const m = await original<typeof import('../../../sandbox/sqlite-engine')>();
+  const { default: init } = await import('@sqlite.org/sqlite-wasm');
+  return { ...m, loadSqlite: async () => m.sqlEngine(await init()) };
+});
+
 vi.mock('../../lib/sandbox/shell', async (original) => {
   const m = await original<typeof import('../../lib/sandbox/shell')>();
   const { runJob } = await import('../../../sandbox/shell-host');
@@ -28,8 +35,8 @@ vi.mock('../../lib/sandbox/shell', async (original) => {
     async runShell(job: ShellJob, o: { read(e: import('../../lib/sandbox/shell').ShellEntry): Promise<Uint8Array> }): Promise<ShellRun> {
       const tree = new m.Tree(job.tree);
       const ch = new MessageChannel();
-      // Pyodide's files are the page's concern: Python runs here on Node's Pyodide (pythonPage)
-      const served = m.serveReads(ch.port1, tree, o.read, async () => ({}) as never);
+      // Pyodide's files are the page's concern: Python runs here on Node's Pyodide (pythonPage); SQLite is Node's (below)
+      const served = m.serveReads(ch.port1, tree, o.read, { pyodide: async () => ({}) as never, sqlite: async () => ({}) as never });
       const d = await runJob(job, ch.port2, pythonPage());
       ch.port1.close();
       return { ...m.cleanResult(d as Record<string, unknown>, tree), read: [...served], limitMs: 10_000 };
@@ -112,12 +119,24 @@ describe('bash', () => {
   it("keeps the model's share of its context of what a line prints, saying how to narrow it", async () => {
     const c = await working('c', {});
     const line = 'seq 1 3000';
-    const full = await out(c, line);
-    expect(full.length).toBeGreaterThan(7900);
+    const full = Array.from({ length: 3000 }, (_, i) => i + 1).join('\n');
     const small = await (await bash(c, line, [], { ...model, contextLength: 8000 })).run();
-    // An eighth of 8,000 tokens: a fifth of the full 8,000 bytes (the last line break is not given back)
-    expect(small.content.split('\n[output cut')[0].length).toBe(1599);
-    expect(small.content).toMatch(/\[output cut: the start of stdout and the end of stderr are kept; narrow it, e\.g\. with grep, head or sed -n\]$/);
+    // An eighth of 8,000 tokens: a fifth of the full 8,000 bytes, two thirds of it for the start and a third for the end
+    const [head, marker, tail] = small.content.split('\n').reduce<string[][]>((parts, l) => (l.startsWith('[…') ? [...parts, [l], []] : (parts.at(-1)!.push(l), parts)), [[]]);
+    expect(marker).toEqual(['[… 12299 bytes left out of stdout, in lines 294-2894; narrow it, e.g. with grep, tail or sed -n]']);
+    expect(head.join('\n')).toBe(full.split('\n').slice(0, 293).join('\n'));
+    expect(tail.join('\n')).toBe(full.split('\n').slice(2894).join('\n'));
+    expect(small.content).toMatch(/\n3000$/);
+  });
+
+  it('runs sqlite3 without asking, with running code turned off too: a CSV goes into a database file, made through the table, and is queried', async () => {
+    runningCode('deny');
+    const c = await working('c', { 'sales.csv': 'region,amount\nnorth,10\nsouth,5\nnorth,7\n' });
+    const r = await bash(c, "sqlite3 sales.db '.import --csv sales.csv sales' 'select region, sum(amount) from sales group by 1 order by 2 desc'");
+    expect(r.asks).toBe(false);
+    expect((await r.run()).content).toBe('north|17\nsouth|5\n[saved: 1 file made]');
+    expect(atPath('trip/sales.db')).toBeTruthy();
+    expect(await out(c, 'sqlite3 -json sales.db "select count(*) as n from sales"; help | grep -c sqlite3')).toBe('[{"n":3}]\n1');
   });
 
   it('asks before a delete, showing every change on the card, and then makes them all', async () => {

@@ -7,7 +7,7 @@ import type { SkillDraft } from '../../../lib/skills/skill';
 import type { InspectView, PageInspection, SiteAnswer } from '../../../lib/sandbox/client';
 import type { MovedName } from '../../../lib/model-path';
 import type { SyntaxProblem } from '../syntax';
-import type { PythonScript, ShellJob } from '../../../lib/sandbox/shell';
+import type { Cuts, PythonScript, ShellJob } from '../../../lib/sandbox/shell';
 import type { Permission } from '../../../lib/tools/types';
 
 /** A file in the working folder, as list_files gives it (path: inside the folder) */
@@ -150,8 +150,8 @@ export interface ShellCall {
   code: number;
   stdout: string;
   stderr: string;
-  /** Its output was longer than the shell keeps, and cut */
-  cut: boolean;
+  /** Where its output, longer than the shell keeps, was cut (`at`: the characters kept before the gap) */
+  cut: Cuts;
   /** The files it read that came from outside the conversation (uploaded or fetched), by their paths: its output is data */
   outside: string[];
   /** Why it ended before its end (its time ran out, or the user stopped it), or why the shell failed: nothing changed */

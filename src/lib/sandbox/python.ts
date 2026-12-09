@@ -13,7 +13,8 @@ import lockUrl from 'pyodide/pyodide-lock.json?url';
 /* oxlint-enable import/default */
 import { PYODIDE_FILES, type PyodideFiles } from '../../../sandbox/shell-protocol';
 
-async function get(url: string, type: string): Promise<Blob> {
+/** A file of the app's, as a Blob of this type */
+export async function fetchBlob(url: string, type: string): Promise<Blob> {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
   const b = await r.blob();
@@ -25,11 +26,11 @@ export function pyodideFiles(): Promise<PyodideFiles> {
   files ??= (async () => {
     const [worker, mjs, asm, wasm, stdlib, lock] = await Promise.all([
       import('../../../sandbox/python-worker.ts?sandbox-worker').then((m) => m.default),
-      get(mjsUrl, 'text/javascript'),
-      get(asmUrl, 'text/javascript'),
-      get(wasmUrl, 'application/wasm'),
-      get(stdlibUrl, 'application/zip'),
-      Promise.all([get(lockUrl, 'application/json').then((b) => b.text()), import('./python-packages')]).then(([text, { withPythonPackages }]) => withPythonPackages(text, PYODIDE_FILES))
+      fetchBlob(mjsUrl, 'text/javascript'),
+      fetchBlob(asmUrl, 'text/javascript'),
+      fetchBlob(wasmUrl, 'application/wasm'),
+      fetchBlob(stdlibUrl, 'application/zip'),
+      Promise.all([fetchBlob(lockUrl, 'application/json').then((b) => b.text()), import('./python-packages')]).then(([text, { withPythonPackages }]) => withPythonPackages(text, PYODIDE_FILES))
     ]);
     return { worker, mjs, asm, wasm, stdlib, lock };
   })();
@@ -45,7 +46,7 @@ export function pythonWheel(name: string): Promise<Blob> {
   if (!wheel) {
     wheel = import('virtual:python-packages').then(({ default: urls }) => {
       if (!Object.hasOwn(urls, name)) throw new Error(`${name} is not among the Python packages the app ships`);
-      return get(urls[name], 'application/zip');
+      return fetchBlob(urls[name], 'application/zip');
     });
     wheels.set(name, wheel);
     // A failed load is tried again next time

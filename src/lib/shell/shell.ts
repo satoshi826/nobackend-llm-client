@@ -1,7 +1,7 @@
 // The interpreter: runs a parsed line on a ShellFs, one new shell per run (nothing kept between runs).
 import { arith, ArithError, type ArithVars } from './arith';
 import { errno, fileTest, intTest, resolvePath, strerror } from './args';
-import { BrokenPipe, Collector, empty, fromBytes, Pipe, readLine, text, TooBig } from './io';
+import { BrokenPipe, Collector, empty, Ends, fromBytes, Pipe, readLine, text, TooBig } from './io';
 import { parse, ParseError, type Cond, type Node, type Part, type Redir, type Word } from './parse';
 import { hasGlob, patternRe, patternSource, quotePattern, regexSource } from './pattern';
 import type { Command, CommandContext, RunOptions, Shell, ShellLimits, ShellResult, Sink, Source } from './types';
@@ -111,16 +111,19 @@ export function makeShell(config: ShellConfig): Shell {
 }
 
 class Run {
-  private out: Collector;
-  private err: Collector;
+  private out: Ends;
+  private err: Ends;
   private steps = 0;
   constructor(
     private config: ShellConfig,
     private table: Map<string, Command>,
     private o: RunOptions
   ) {
-    this.out = new Collector(config.limits.stdout, 'head');
-    this.err = new Collector(config.limits.stderr, 'tail');
+    // stdout's start shows what it is (a header, the first records) and its end how it ended (a total, a last error);
+    // stderr's first error is often the cause, and its last what stopped the line
+    const { stdout, stderr } = config.limits;
+    this.out = new Ends(Math.ceil((stdout * 2) / 3), Math.floor(stdout / 3));
+    this.err = new Ends(Math.ceil(stderr / 3), Math.floor((stderr * 2) / 3));
   }
 
   async main(line: string): Promise<ShellResult> {
@@ -129,7 +132,9 @@ class Run {
     vars.set('PWD', { value: this.o.cwd, exported: true });
     const st: State = { vars, name: 'bash', args: [], cwd: this.o.cwd, errexit: false, nounset: false, pipefail: false, status: 0, subst: 0, cond: 0, loops: 0, line: 1 };
     const code = await this.script(line, st, { stdin: empty(), stdout: this.out, stderr: this.err, tty: !!this.o.tty });
-    return { code, stdout: this.out.bytes(), stderr: this.err.bytes(), cut: this.out.cut || this.err.cut };
+    const out = this.out.result();
+    const err = this.err.result();
+    return { code, stdout: out.bytes, stderr: err.bytes, cut: { ...(out.gap ? { stdout: out.gap } : {}), ...(err.gap ? { stderr: err.gap } : {}) } };
   }
 
   /** Runs a line in `st` (a new shell's): its status */
@@ -503,7 +508,7 @@ class Run {
           await this.say(io, st, `${target}: ${strerror(e)}`);
           return 1;
         }
-        const sink2 = files.find((f) => f.path === path)?.sink ?? new Collector(this.config.limits.buffer, 'throw');
+        const sink2 = files.find((f) => f.path === path)?.sink ?? new Collector(this.config.limits.buffer);
         files.push({ path, sink: sink2, append });
         sink = sink2;
       }
@@ -990,7 +995,7 @@ class Run {
     const sub = copy(st);
     sub.cond = 0;
     sub.loops = 0;
-    const out = new Collector(this.config.limits.buffer, 'throw');
+    const out = new Collector(this.config.limits.buffer);
     let s: number;
     try {
       s = await this.exec(body, sub, { ...io, stdout: out, tty: false });

@@ -4,18 +4,18 @@ The scenes of [../index.md](../index.md) with list_files, search_files, move_fil
 
 | Scene | Tools | Against bash | Total | Against bash |
 | --- | --- | --- | --- | --- |
-| [no-folder](no-folder.md) | 1136 | -134 | 1503 | -134 |
-| [working-folder](working-folder.md) | 2571 | 395 | 2925 | 395 |
-| [network-off](network-off.md) | 2514 | 395 | 2868 | 395 |
-| [skill-loaded](skill-loaded.md) | 2178 | 400 | 2702 | 400 |
-| [attachment](attachment.md) | 2571 | 395 | 3002 | 395 |
-| [images](images.md) | 2946 | 395 | 3320 | 395 |
-| [images-text-only](images-text-only.md) | 2844 | 395 | 3218 | 395 |
-| [made-image](made-image.md) | 2178 | 292 | 2785 | 292 |
-| [changed-outside](changed-outside.md) | 2571 | 395 | 3139 | 395 |
-| [garden-site](garden-site.md) | 2571 | 395 | 2954 | 395 |
-| [long-session](long-session.md) | 2571 | 395 | 5854 | 424 |
-| [weekly-notes](weekly-notes.md) | 2571 | 395 | 2951 | 395 |
-| [small-model](small-model.md) | 2571 | 395 | 2900 | 395 |
-| [page-api](page-api.md) | 1164 | -134 | 1580 | -134 |
-| [all-tools](all-tools.md) | 2809 | 333 | 3163 | 333 |
+| [no-folder](no-folder.md) | 1136 | -138 | 1503 | -138 |
+| [working-folder](working-folder.md) | 2572 | 393 | 2926 | 393 |
+| [network-off](network-off.md) | 2515 | 393 | 2869 | 393 |
+| [skill-loaded](skill-loaded.md) | 2190 | 408 | 2714 | 408 |
+| [attachment](attachment.md) | 2572 | 393 | 3003 | 393 |
+| [images](images.md) | 2947 | 393 | 3321 | 393 |
+| [images-text-only](images-text-only.md) | 2845 | 393 | 3219 | 393 |
+| [made-image](made-image.md) | 2196 | 306 | 2803 | 306 |
+| [changed-outside](changed-outside.md) | 2572 | 393 | 3140 | 393 |
+| [garden-site](garden-site.md) | 2572 | 393 | 2955 | 393 |
+| [long-session](long-session.md) | 2572 | 393 | 5855 | 422 |
+| [weekly-notes](weekly-notes.md) | 2572 | 393 | 2952 | 393 |
+| [small-model](small-model.md) | 2572 | 393 | 2901 | 393 |
+| [page-api](page-api.md) | 1164 | -138 | 1580 | -138 |
+| [all-tools](all-tools.md) | 3046 | 393 | 3400 | 393 |

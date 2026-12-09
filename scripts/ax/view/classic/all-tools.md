@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (14) | 2809 |
+| Tool definitions (16) | 3046 |
 | System prompt | 159 |
 | Messages (text) | 195 |
-| Total | 3163 |
+| Total | 3400 |
 
 ## System prompt
 
@@ -43,7 +43,7 @@ Today's date: 2026-11-30 (Monday).
 [REQUEST]
 ```
 
-## Tools sent (14)
+## Tools sent (16)
 
 ### run_javascript (362 tokens)
 
@@ -149,6 +149,64 @@ Load the full instructions of a skill listed under "Skills".
   "required": [
     "name"
   ]
+}
+```
+
+### about_app (87 tokens)
+
+```
+Tells you what app you are running in and how it works (a browser-only client: data, keys, sandbox, web fetches, tool permissions, limits), with this session's version, setup, browser and model. Call it when the user asks about this app or for ideas to improve it.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {}
+}
+```
+
+### list_models (210 tokens)
+
+```
+Lists the models this app can use now, one line each with its prices, context length, capabilities, release date and privacy, at most 50; narrow with the arguments, all optional. Call it when the user asks which model to use, or about models' prices or features.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "description": "Words that must all appear in the id, name, description or family"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "chat",
+        "image",
+        "video"
+      ]
+    },
+    "capability": {
+      "type": "string",
+      "enum": [
+        "vision",
+        "tools",
+        "reasoning",
+        "web_search",
+        "json_schema",
+        "image_output",
+        "image_references",
+        "style_references",
+        "first_frame",
+        "audio"
+      ],
+      "description": "image_references: images to draw from; style_references: images of a style; first_frame: a video from an image"
+    },
+    "provider": {
+      "type": "string"
+    }
+  }
 }
 ```
 
@@ -373,6 +431,27 @@ Rename a file, or move it into another folder, within the working folder or one 
 }
 ```
 
+### delete_file (75 tokens)
+
+```
+Delete a file of any type. It cannot be undone, so delete only what is no longer needed (a leftover, or a file the user asked to remove).
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "The file's path."
+    }
+  },
+  "required": [
+    "path"
+  ]
+}
+```
+
 ### preview_page (427 tokens)
 
 ```
@@ -448,119 +527,5 @@ Save a file of any type from an https address into the working folder, as it is.
   "required": [
     "url"
   ]
-}
-```
-
-### load_tools (135 tokens)
-
-```
-Load these tools before using them; each can then be called from your next step on:
-- about_app: what app you run in and how it works, to answer questions about it or suggest improvements
-- list_models: the models the app can use now, with prices, capabilities and privacy, to compare or suggest one
-- delete_file: Delete a file.
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "names": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "enum": [
-          "about_app",
-          "list_models",
-          "delete_file"
-        ]
-      }
-    }
-  },
-  "required": [
-    "names"
-  ]
-}
-```
-
-## Deferred tools (3)
-
-Not sent until the model loads them with load_tools (or calls one); then sent with every request after that.
-
-### delete_file (75 tokens)
-
-```
-Delete a file of any type. It cannot be undone, so delete only what is no longer needed (a leftover, or a file the user asked to remove).
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "path": {
-      "type": "string",
-      "description": "The file's path."
-    }
-  },
-  "required": [
-    "path"
-  ]
-}
-```
-
-### about_app (87 tokens)
-
-```
-Tells you what app you are running in and how it works (a browser-only client: data, keys, sandbox, web fetches, tool permissions, limits), with this session's version, setup, browser and model. Call it when the user asks about this app or for ideas to improve it.
-```
-
-```json
-{
-  "type": "object",
-  "properties": {}
-}
-```
-
-### list_models (210 tokens)
-
-```
-Lists the models this app can use now, one line each with its prices, context length, capabilities, release date and privacy, at most 50; narrow with the arguments, all optional. Call it when the user asks which model to use, or about models' prices or features.
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "query": {
-      "type": "string",
-      "description": "Words that must all appear in the id, name, description or family"
-    },
-    "kind": {
-      "type": "string",
-      "enum": [
-        "chat",
-        "image",
-        "video"
-      ]
-    },
-    "capability": {
-      "type": "string",
-      "enum": [
-        "vision",
-        "tools",
-        "reasoning",
-        "web_search",
-        "json_schema",
-        "image_output",
-        "image_references",
-        "style_references",
-        "first_frame",
-        "audio"
-      ],
-      "description": "image_references: images to draw from; style_references: images of a style; first_frame: a video from an image"
-    },
-    "provider": {
-      "type": "string"
-    }
-  }
 }
 ```

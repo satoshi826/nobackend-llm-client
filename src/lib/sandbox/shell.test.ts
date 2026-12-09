@@ -68,7 +68,7 @@ describe('the shell in the sandbox', () => {
 
 describe('what the sandbox sends back', () => {
   const t = new Tree(tree({ 'a.md': 'A', 'd/b.md': 'B' }).entries);
-  const result = (changes: unknown[], more: Record<string, unknown> = {}) => cleanResult({ code: 0, stdout: new Uint8Array(), stderr: new Uint8Array(), cut: false, changes, python: [], ...more }, t);
+  const result = (changes: unknown[], more: Record<string, unknown> = {}) => cleanResult({ code: 0, stdout: new Uint8Array(), stderr: new Uint8Array(), cut: {}, changes, python: [], ...more }, t);
 
   it('works out where a node made in a moved folder ends up', () => {
     const r = result([
@@ -109,7 +109,15 @@ describe('what the sandbox sends back', () => {
     expect(result([], { blocked: [] })).not.toHaveProperty('blocked');
   });
 
+  it('takes where an output was cut only when it fits the output, counting what was kept before it in characters', () => {
+    const out = enc.encode('héllo\nworld\n');
+    const gap = { at: 7, bytes: 100, from: 2, to: 9 };
+    expect(result([], { stdout: out, cut: { stdout: gap } })).toMatchObject({ stdout: 'héllo\nworld\n', cut: { stdout: { ...gap, at: 6 } } });
+    for (const cut of [undefined, { stdout: { ...gap, at: 14 } }, { stdout: { ...gap, bytes: 0 } }, { stdout: { ...gap, to: 1 } }, { stderr: { ...gap, at: 1 } }])
+      expect(result([], { stdout: out, cut }), JSON.stringify(cut)).toMatchObject({ error: 'The sandbox sent an unexpected result (its output).' });
+  });
+
   it('gives no change of a run that was stopped', () => {
-    expect(cleanResult({ stopped: 'time', changes: [{ op: 'remove', id: 'id:/user/w/a.md' }] }, t)).toEqual({ code: 1, stdout: '', stderr: '', cut: false, changes: [], python: [], stopped: 'time' });
+    expect(cleanResult({ stopped: 'time', changes: [{ op: 'remove', id: 'id:/user/w/a.md' }] }, t)).toEqual({ code: 1, stdout: '', stderr: '', cut: {}, changes: [], python: [], stopped: 'time' });
   });
 });

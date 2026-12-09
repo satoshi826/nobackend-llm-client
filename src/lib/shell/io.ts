@@ -1,5 +1,5 @@
 // Streams between commands: pipes with back-pressure, the shell's own outputs, and helpers commands read and write with.
-import type { CommandContext, Sink, Source } from './types';
+import type { CommandContext, Gap, Sink, Source } from './types';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -85,35 +85,87 @@ export class Pipe implements Sink {
   }
 }
 
-/** Collects what is written, up to `max` bytes; past it: throws TooBig, or keeps the start ('head') or end ('tail') */
+/** Collects what is written, up to `max` bytes; past it, throws TooBig */
 export class Collector implements Sink {
   private parts: Uint8Array[] = [];
-  size = 0;
-  cut = false;
-  constructor(
-    private max: number,
-    private over: 'throw' | 'head' | 'tail'
-  ) {}
+  private size = 0;
+  constructor(private max: number) {}
   async write(d: Uint8Array | string) {
     const b = toBytes(d);
-    if (this.size + b.length <= this.max) {
-      this.parts.push(b);
-      this.size += b.length;
-      return;
-    }
-    if (this.over === 'throw') throw new TooBig();
-    this.cut = true;
-    if (this.over === 'head') {
-      if (this.size < this.max) this.parts.push(b.subarray(0, this.max - this.size));
-      this.size = this.max;
-      return;
-    }
-    const all = concat([...this.parts, b]);
-    this.parts = [all.subarray(Math.max(0, all.length - this.max))];
-    this.size = this.parts[0].length;
+    if (this.size + b.length > this.max) throw new TooBig();
+    this.parts.push(b);
+    this.size += b.length;
   }
   bytes() {
     return concat(this.parts);
+  }
+}
+
+const lineBreaks = (b: Uint8Array) => {
+  let n = 0;
+  for (let i = b.indexOf(10); i >= 0; i = b.indexOf(10, i + 1)) n++;
+  return n;
+};
+const isContinuation = (byte: number | undefined) => byte !== undefined && (byte & 0xc0) === 0x80;
+
+/**
+ * Keeps the start and the end of what is written, `head` and `tail` bytes, and counts what is left out between them
+ * (Gap). Each part ends at a line break where that keeps at least three quarters of it, else at a whole character
+ */
+export class Ends implements Sink {
+  private first: Uint8Array[] = [];
+  private firstSize = 0;
+  /** The first byte after the start, once there is one */
+  private next: number | undefined;
+  private last: Uint8Array[] = [];
+  private lastSize = 0;
+  private total = 0;
+  private breaks = 0;
+  constructor(
+    private head: number,
+    private tail: number
+  ) {}
+  async write(d: Uint8Array | string) {
+    let b = toBytes(d);
+    this.total += b.length;
+    this.breaks += lineBreaks(b);
+    if (this.firstSize < this.head) {
+      const part = b.subarray(0, this.head - this.firstSize);
+      this.first.push(part);
+      this.firstSize += part.length;
+      b = b.subarray(part.length);
+    }
+    if (!b.length) return;
+    this.next ??= b[0];
+    this.last.push(b);
+    this.lastSize += b.length;
+    // Dropped in steps, so that a stream of small writes is not copied on each one; the byte before the end stays
+    if (this.lastSize > 2 * this.tail + 4096) {
+      const all = concat(this.last);
+      this.last = [all.slice(all.length - this.tail - 1)];
+      this.lastSize = this.tail + 1;
+    }
+  }
+  /** What was kept, and where the bytes left out were */
+  result(): { bytes: Uint8Array; gap?: Gap } {
+    const first = concat(this.first);
+    const rest = concat(this.last);
+    if (this.total <= this.head + this.tail) return { bytes: concat([first, rest]) };
+    // rest holds more than the end: the byte before it is there too
+    const last = rest.subarray(rest.length - this.tail);
+    const before = rest[rest.length - this.tail - 1];
+    // The start ends after a line break, or before a character it would cut
+    let h = first.lastIndexOf(10) + 1;
+    if (h < (first.length * 3) / 4) for (h = first.length; h > 0 && isContinuation(h < first.length ? first[h] : this.next); h--);
+    // The end starts after a line break, or at a whole character
+    let t = last.indexOf(10) + 1;
+    if (t === 0 || t > last.length / 4) for (t = 0; t < last.length && isContinuation(last[t]); t++);
+    const head = first.subarray(0, h);
+    const tail = last.subarray(t);
+    const breaks = lineBreaks(head);
+    const left = this.total - head.length - tail.length;
+    const endsLine = (t > 0 ? last[t - 1] : before) === 10;
+    return { bytes: concat([head, tail]), gap: { at: head.length, bytes: left, from: breaks + 1, to: this.breaks - lineBreaks(tail) + (endsLine ? 0 : 1) } };
   }
 }
 

@@ -17,10 +17,10 @@
 //   host: host.compile(code) runs a classic script and returns the name its stack frames carry (a blob: URL in the
 //   worker); host.module(code) returns a URL that an import loads JavaScript code from, and host.load(url) imports it;
 //   host.blocked(url) is told of an address refused because its site is not among the allowed ones.
-//   onPrint(kind, text), if given, gets what it prints as it prints it ('stdout' or 'stderr', within OUT_MAX), so that
-//   a run stopped before it ends still has its output.
-//   Resolves to { code, stdout, stderr, stdoutChars, stderrChars, written }: the exit code, what it printed (each cut at
-//   OUT_MAX; the *Chars say how much there was), and { absolute path: text or Uint8Array } of every file it wrote that
+//   onPrint(kind, text), if given, gets what it prints as it prints it ('stdout' or 'stderr', its first OUT_MAX / 2
+//   characters), so that a run stopped before it ends still has its output.
+//   Resolves to { code, stdout, stderr, stdoutChars, stderrChars, written }: the exit code, what it printed (past OUT_MAX,
+//   its first and its last OUT_MAX / 2 characters; the *Chars say how much there was), and { absolute path: text or Uint8Array } of every file it wrote that
 //   still exists. It ends as Node does: on process.exit, on an error nothing caught, or once no timer or request is left.
 function nodeScript(job, host, onPrint) {
   'use strict';
@@ -117,13 +117,18 @@ function nodeScript(job, host, onPrint) {
     return lines.join('\n');
   }
   const out = { stdout: '', stderr: '', stdoutChars: 0, stderrChars: 0 };
+  /** What came after the start, its end kept (cut back now and then, not on every print) */
+  const ends = { stdout: '', stderr: '' };
   const print = (kind, s) => {
     s = typeof s === 'string' ? s : ArrayBuffer.isView(s) ? dec.decode(s) : String(s);
-    const kept = s.slice(0, OUT_MAX - out[kind].length);
+    const kept = s.slice(0, OUT_MAX / 2 - out[kind].length);
     out[kind] += kept;
     out[kind + 'Chars'] += s.length;
     if (kept && onPrint) onPrint(kind, kept);
+    if (kept.length < s.length) ends[kind] += s.slice(kept.length);
+    if (ends[kind].length > OUT_MAX) ends[kind] = ends[kind].slice(-OUT_MAX / 2);
   };
+  const printed = () => ({ ...out, stdout: out.stdout + ends.stdout.slice(-OUT_MAX / 2), stderr: out.stderr + ends.stderr.slice(-OUT_MAX / 2) });
   /** A value as Node's console shows it (shortened: no colours, nested objects two levels deep) */
   function inspect(v, depth = 2, seen = []) {
     if (typeof v === 'string') return seen.length ? `'${v.replace(/'/g, "\\'")}'` : v;
@@ -416,7 +421,7 @@ function nodeScript(job, host, onPrint) {
       done = true;
       const kept = {};
       for (const a of written) if (files.has(a)) kept[a] = files.get(a);
-      resolve({ code, ...out, written: kept });
+      resolve({ code, ...printed(), written: kept });
     };
     /** What ends a run: process.exit, or an error nothing caught (printed as Node prints it, exit code 1) */
     const crash = (e) => {

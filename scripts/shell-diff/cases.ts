@@ -1,6 +1,6 @@
 // The command lines the shell is compared on with real bash: those models ran in the bash experiment (AX sessions of
 // 2026-12-01), then the edges around them. Each runs in a working folder holding `files`. The reference is Ubuntu
-// 24.04's bash, GNU tools, mawk 1.3.4 as awk and jq 1.7.1 (run.ts, Dockerfile). GNU find lists a folder in the order
+// 24.04's bash, GNU tools, mawk 1.3.4 as awk, jq 1.7.1 and sqlite3 3.45.1 (run.ts, Dockerfile). GNU find lists a folder in the order
 // the filesystem returns it, which differs between runs: a case where find prints more than one path sorts them.
 import type { Files } from './run';
 
@@ -465,6 +465,24 @@ cat out.txt` },
   { line: `jq -r '.[] | .city' people.json | sort -u; jq -r 'map(.city) | unique | .[]' people.json; jq -c 'group_by(.age) | map(map(.name))' people.json`, files: JSONS },
   { line: `jq -c 'getpath(["server", "port"]), getpath(["nope", "x"])' config.json; jq -c '.server | to_entries | map(select(.key | test("o"))) | from_entries' config.json`, files: JSONS },
   { line: `jq -c '[.[] | {name, older: (.age > 28)}] | map(select(.older)) | length, (map(.name) | contains(["Ann"])), (["foobar"] | inside(["foobar", "x"])), ("foobar" | contains("bar"))' people.json`, files: JSONS },
+
+  // ---- sqlite3 (3.45.1; the app's SQLite is newer, so a database file's bytes differ and cases remove what they make) ----
+  { line: `sqlite3 s.db '.import --csv data/sales.csv sales' 'select region, sum(amount) from sales group by 1 order by 2 desc' && rm s.db`, files: SALES },
+  { line: `sqlite3 s.db <<'EOF'\n.import --csv data/sales.csv sales\n.headers on\n.mode column\nselect region, count(*) as n, sum(amount) as total from sales group by region order by total desc;\n.mode box\nselect * from sales where amount > 900;\n.mode markdown\nselect date, amount from sales limit 2;\nEOF\nrm s.db`, files: SALES },
+  { line: `sqlite3 -csv -header :memory: ".import --csv --skip 1 data/sales.csv t" "select * from t limit 1" ".schema"; sqlite3 -json :memory: '.import --csv data/sales.csv t' 'select * from t'`, files: SALES },
+  { line: `for m in list csv tabs line json column table box markdown; do sqlite3 -cmd ".mode $m" :memory: "select 1 as a, 'x y' as bb, null as c union all select 22, 'q\\"\\"q', 3.5"; done` },
+  { line: `sqlite3 -header -separator ';' -nullvalue NULL :memory: "select null as n, 'a;b' as s"; sqlite3 -line :memory: "select 1 as a, 'two' as longer_name"; sqlite3 -tabs -noheader :memory: "select 1, 2"` },
+  { line: `sqlite3 -box :memory: "select 'é' as x, 'a' || char(10) || 'bc' as y union all select 'tab' || char(9) || 'x', 'z'"; sqlite3 -table :memory: "select 1 as a where 0"` },
+  { line: `printf 'name,a\nAnn,1\nBob\nCy,2,3\n' > r.csv; sqlite3 :memory: '.import --csv r.csv t' 'select * from t' '.import --csv d.csv u' .schema; sqlite3 :memory: '.import --csv none.csv t'; echo $?; : > e.csv; sqlite3 :memory: '.import --csv e.csv t'; echo $?; sqlite3 :memory: '.import --csv' > /dev/null; echo $?`, files: { 'd.csv': '\uFEFFa,a,,b\r\n1,2,3,4\r\n' } },
+  { line: `printf 'create table t(name text, n int);\n.import --csv --skip 1 data/sales.csv t\nselect typeof(n), count(*) from t group by 1;\n' | sqlite3`, files: SALES },
+  { line: `sqlite3 :memory: 'select * from nope' 'select 2'; echo $?; sqlite3 :memory: 'selec 1'; echo $?; sqlite3 :memory: 'create table t(a unique); insert into t values(1),(1)'; echo $?; sqlite3 :memory: "select aaaaaaaaaa, bbbbbbbbbbbbbbbbbbb, ccccccccccccccccccccccccc, ddddddd, eeeee from (select 1 as aaaaaaaaaa)"; echo $?` },
+  { line: `printf 'select 1;\nselect * from nope;\nselect (1;\ncreate table t(a unique);\ninsert into t values(1);\ninsert into t values(1);\nselect\n  4;\nselect (5\n' | sqlite3; echo $?; printf 'select 1;\nselect x;\nselect 3;\n' | sqlite3 -bail; echo $?` },
+  { line: `sqlite3 :memory: .foo; echo $?; sqlite3 -nope; echo $?; sqlite3 :memory: '.mode nope'; echo $?; sqlite3 :memory: '.headers maybe' 'select 1 as a'; echo $?; sqlite3 :memory: .mode; sqlite3 :memory: '.exit 3'; echo $?; printf 'select 1;\n.quit\nselect 2;\n' | sqlite3; echo $?`, loose: ['stderr'], why: "sqlite3 lists every mode it has in .mode's error, more than this one has" },
+  { line: `mkdir d; sqlite3 d 'select 1'; echo $?; sqlite3 new.db 'select 1'; wc -c < new.db; sqlite3 none.db '.headers on'; ls; seq 2000 > x.db; sqlite3 x.db 'select * from t'; echo $?; sqlite3 x.db .tables; echo $?; rm new.db` },
+  { line: `sqlite3 :memory: "create table bb(x); create table a(y); create view v as select a.y, 1, y+1 as \\"my col\\" from a; create table \\"Odd Name\\"(z /* note */); create index i on a(y)" .tables '.tables b%' .schema '.schema a'` },
+  { line: `printf 'select 41;\nselect x;\nselect 43;\n' > q.sql; sqlite3 :memory: '.read q.sql'; echo $?; printf '.read q.sql\nselect 44;\n' | sqlite3; echo $?; sqlite3 :memory: '.read none.sql'; echo $?` },
+  { line: `sqlite3 o1.db 'create table t(a); insert into t values (1), (2)' && sqlite3 :memory: '.open o1.db' 'select sum(a) from t' && sqlite3 -readonly o1.db 'insert into t values (3)'; echo $?; sqlite3 o1.db 'select count(*) from t'; rm o1.db` },
+  { line: `sqlite3 :memory: 'create table t(a); create table u(b)' 'explain query plan select * from t where a > (select max(b) from u) and a < (select min(b) from u where b > 5)'; sqlite3 :memory: ".print hello 'big world'" '.separator , "\\n"' "select 1, 2"` },
 
   // ---- Syntax ----
   { line: 'echo "unclosed' },

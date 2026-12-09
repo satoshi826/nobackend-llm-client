@@ -124,22 +124,24 @@ function pdfCmapsPlugin(base: string): Plugin {
   };
 }
 
+/** The packages whose .mjs files the app fetches as data for the sandbox (src/lib/sandbox/python.ts, sqlite.ts) */
+const SANDBOX_MODULES = /\/node_modules\/(pyodide\/[\w.-]+|@sqlite\.org\/sqlite-wasm\/dist\/[\w.-]+)\.mjs$/;
+
 /**
- * Pyodide's .mjs files as they are on disk, in the dev server, when asked for with no query (the ?url imports stay
- * Vite's). The app fetches them as data for the sandbox (src/lib/sandbox/python.ts), where the dev server's rewrite of
- * a module (imports of /@vite/client) cannot resolve; a build emits them untouched
+ * The sandbox's .mjs files (SANDBOX_MODULES) as they are on disk, in the dev server, when asked for with no query (the
+ * ?url imports stay Vite's): in the sandbox, the dev server's rewrite of a module (imports of /@vite/client) cannot
+ * resolve; a build emits them untouched
  */
-function pyodideRawPlugin(): Plugin {
-  const dir = resolve(__dirname, 'node_modules/pyodide');
+function sandboxModulesRawPlugin(): Plugin {
   return {
-    name: 'pyodide-raw',
+    name: 'sandbox-modules-raw',
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        const name = /\/node_modules\/pyodide\/([\w.-]+\.mjs)$/.exec(req.url ?? '')?.[1];
-        if (!name) return next();
+        const path = SANDBOX_MODULES.exec(req.url ?? '')?.[0];
+        if (!path) return next();
         res.setHeader('Content-Type', 'text/javascript');
-        res.end(readFileSync(resolve(dir, name)));
+        res.end(readFileSync(resolve(__dirname, `.${path}`)));
       });
     }
   };
@@ -260,7 +262,7 @@ export default defineConfig(({ mode, command }) => {
     base,
     define: { __APP_BUILD__: JSON.stringify(info) },
     resolve: { alias: platformModules(env) },
-    plugins: [preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), sandboxWorkerPlugin(command === 'build'), pdfCmapsPlugin(base), pyodideRawPlugin(), pythonPackagesPlugin(), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
+    plugins: [preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), sandboxWorkerPlugin(command === 'build'), pdfCmapsPlugin(base), sandboxModulesRawPlugin(), pythonPackagesPlugin(), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
     build: {
       target: 'es2022',
       emptyOutDir: true,
@@ -275,13 +277,14 @@ export default defineConfig(({ mode, command }) => {
           ...(separateOrigins(env).vaultOrigin ? {} : { vault: resolve(__dirname, 'vault/index.html') }),
           ...(separateOrigins(env).fetchOrigin ? {} : { fetch: resolve(__dirname, 'fetch/index.html') })
         },
-        // Emit .mjs assets (the pdf.js worker) as .js so every static host serves them as JavaScript. Not Pyodide's:
-        // the app fetches them as data for the sandbox, and as .mjs they stay out of the files cached at install
-        // (serviceWorkerPlugin), cached only once python3 has run
+        // Emit .mjs assets (the pdf.js worker) as .js so every static host serves them as JavaScript. Not the
+        // sandbox's (SANDBOX_MODULES): the app fetches them as data, and as .mjs they stay out of the files cached at
+        // install (serviceWorkerPlugin), cached only once python3 or sqlite3 has run
         output: {
-          assetFileNames: (info: { names?: string[] }) => {
+          assetFileNames: (info: { names?: string[]; originalFileNames?: string[] }) => {
             const name = info.names?.[0] ?? '';
-            return name.endsWith('.mjs') && !name.startsWith('pyodide') ? 'assets/[name]-[hash].js' : 'assets/[name]-[hash][extname]';
+            const sandbox = info.originalFileNames?.some((f) => SANDBOX_MODULES.test(`/${f}`));
+            return name.endsWith('.mjs') && !sandbox ? 'assets/[name]-[hash].js' : 'assets/[name]-[hash][extname]';
           }
         }
       }

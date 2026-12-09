@@ -197,16 +197,20 @@ describe('run_javascript', () => {
     expect(saved).toEqual([]);
   });
 
-  it('cuts long output for the model: the start of stdout, the end of stderr', async () => {
-    const long = { code: 0, stdout: 'o'.repeat(9000), stderr: 'e'.repeat(4500) + 'END', stdoutChars: 2_000_000, stderrChars: 4503, written: {} };
+  it('cuts long output for the model: the start and the end of each, at line breaks or between whole characters', async () => {
+    // What the sandbox kept of 2,000,000 characters: the first and the last of them
+    const lines = Array.from({ length: 1000 }, (_, i) => `line ${i + 1}`).join('\n');
+    const long = { code: 0, stdout: `${lines}\n${'o'.repeat(5000)}😀\nTOTAL 42\n`, stderr: `${'e'.repeat(4500)}\nError: END`, stdoutChars: 2_000_000, stderrChars: 4511, written: {} };
     const r = await run(deps(null, { run: async () => long }), { path: HELLO });
-    expect(r.content).toContain(`${'o'.repeat(8000)}\n[stdout is cut at 8000 of its 2000000 characters; print only the part you need, or a summary]`);
-    expect(r.content).toContain('[the first 503 characters of stderr are left out]\n');
-    expect(r.content).toMatch(/eEND\nIt wrote no files in \/user\/todo\.$/);
+    // stdout: two thirds of 8,000 for the start, ending after a line break; a third for the end, its emoji whole
+    const head = lines.slice(0, lines.lastIndexOf('\n', 5334 - 1) + 1);
+    expect(head).toMatch(/\nline 604\n$/);
+    expect(r.content).toContain(`stdout:\n${head}[… 1992006 characters of stdout left out; print only the part you need, or a summary]\n${'o'.repeat(2654)}😀\nTOTAL 42\n`);
+    // stderr: a third of 4,000 for the start, two thirds for the end, where the error is
+    expect(r.content).toContain(`stderr:\n${'e'.repeat(1334)}\n[… 511 characters of stderr left out; print only the part you need, or a summary]\n${'e'.repeat(2655)}\nError: END`);
     // A model with a small context gets less of each
     const small = await run(deps(null, { run: async () => long, scale: 0.1 }), { path: HELLO });
-    expect(small.content).toContain(`stdout:\n${'o'.repeat(800)}\n[stdout is cut at 800 of its 2000000 characters;`);
-    expect(small.content).toContain('[the first 4103 characters of stderr are left out]\n');
+    expect(small.content).toContain(`\nline 67\n[… 1999207 characters of stdout left out; print only the part you need, or a summary]\n${'o'.repeat(254)}😀\nTOTAL 42\n`);
   });
 
   it('refuses what is not a JavaScript file (.js, .cjs, .mjs), or both code and path, before running anything', async () => {

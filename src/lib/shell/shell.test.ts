@@ -56,12 +56,39 @@ describe('the shell', () => {
     expect((await sh('! true; echo $?')).out).toBe('1\n');
   });
 
-  it('cuts long output and says so', async () => {
+  it('keeps the start and the end of a long output, cut at line breaks, saying which lines and bytes were left out', async () => {
+    const full = Array.from({ length: 100000 }, (_, i) => `${i + 1}\n`).join('');
     const r = await sh('seq 1 100000');
-    expect(r.out.length).toBe(8000);
-    expect(r.cut).toBe(true);
+    // Two thirds of 8,000 bytes for the start, ending after its last line break; a third for the end, from its first
+    const gap = r.cut.stdout!;
+    expect(gap).toEqual({ at: 5333, bytes: full.length - r.out.length, from: 1289, to: 99556 });
+    expect(r.out).toBe(full.slice(0, gap.at) + full.slice(gap.at + gap.bytes));
+    expect(r.out.slice(0, gap.at)).toMatch(/\n1288\n$/);
+    expect(r.out.slice(gap.at)).toMatch(/^99557\n[^]*\n100000\n$/);
+    expect(r.out.length).toBeLessThanOrEqual(8000);
+    expect(r.cut.stderr).toBeUndefined();
     expect((await sh('seq 1 1000000 | head -n 2')).out).toBe('1\n2\n');
     expect((await sh('while true; do echo x; done | head -n 1; echo $?')).out).toBe('x\n0\n');
+  });
+
+  it('keeps all of an output that fits, and cuts one with no line break only between whole characters', async () => {
+    const fits = await sh("printf '%07d\\n' $(seq 1 1000)");
+    expect(fits.out.length).toBe(8000);
+    expect(fits.cut).toEqual({});
+    // 2,500 four-byte characters (10,000 bytes): 5,334 and 2,666 bytes would each cut one in two
+    const r = await sh('for i in $(seq 2500); do printf 😀; done');
+    expect(r.out).toBe('😀'.repeat(1333 + 666));
+    expect(r.cut.stdout).toEqual({ at: 5332, bytes: 10000 - 5332 - 2664, from: 1, to: 1 });
+  });
+
+  it('keeps more of the end of stderr, where the error that stopped a line is', async () => {
+    const r = await sh('seq 1 1000 >&2; echo done');
+    const gap = r.cut.stderr!;
+    // A third of 2,000 bytes for the start, two thirds for the end
+    expect(r.err.slice(0, gap.at)).toMatch(/^1\n2\n[^]*\n193\n$/);
+    expect(r.err.slice(gap.at)).toMatch(/^669\n[^]*\n1000\n$/);
+    expect(gap).toEqual({ at: 664, bytes: 1900, from: 194, to: 668 });
+    expect(r.out).toBe('done\n');
   });
 
   it('can be aborted in an endless loop', async () => {

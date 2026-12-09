@@ -1,7 +1,9 @@
 // What the app and the sandbox's shell worker (shell-host.ts) say to each other. The app sends a job with the tree the
 // shell reaches (paths, types, sizes: no contents) and a port of its own; the worker asks over that port for a file's
 // content when a command reads it, and answers with what the line printed and what it changed.
-import type { ShellLimits, ShellStat } from '../src/lib/shell/types';
+import type { Gap, ShellLimits, ShellStat } from '../src/lib/shell/types';
+
+export type { Gap };
 
 /** A file or folder the shell reaches: what ls and stat show of it, where it is, and the id the app knows it by */
 export interface ShellEntry extends ShellStat {
@@ -77,6 +79,18 @@ export interface PyodideFiles {
   lock: string;
 }
 
+/** Worker → app over the job's port, when sqlite3 first opens a database: SQLite's files */
+export interface SqliteRequest {
+  n: number;
+  sqlite: true;
+}
+/** App → worker: SQLite's module and its WebAssembly (the package @sqlite.org/sqlite-wasm); or why there are none */
+export type SqliteAnswer = { n: number; sqlite: SqliteFiles } | { n: number; error: string };
+export interface SqliteFiles {
+  mjs: Blob;
+  wasm: Blob;
+}
+
 /**
  * What a python3 command was given to run (recorded in a 'dry' job for the approval card): its arguments, what runs
  * (code given with -c, a script read from stdin, a file, or a module with -m), and the script's text, with its path
@@ -109,7 +123,7 @@ export type WireChange =
   | { op: 'remove'; id: string };
 
 /** Worker → sandbox page → app at the end of a run (blocked: added by the page, the sites its Python asked for that it may not reach) */
-export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: boolean; changes: WireChange[]; python: PythonScript[] } | { error: string };
+export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: { stdout?: Gap; stderr?: Gap }; changes: WireChange[]; python: PythonScript[] } | { error: string };
 
 /**
  * Shell worker → sandbox page, while python3 runs: { pythonStart: { n, source, files }, port } gives the command a

@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (11) | 2178 |
+| Tool definitions (11) | 2196 |
 | System prompt | 159 |
 | Messages (text) | 448 |
-| Total | 2785 |
+| Total | 2803 |
 
 ## System prompt
 
@@ -364,6 +364,27 @@ Rename a file, or move it into another folder, within the working folder or one 
 }
 ```
 
+### delete_file (92 tokens)
+
+```
+Delete a file of any type. It cannot be undone, so delete only what is no longer needed (a leftover, or a file the user asked to remove).
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "The file's path: /user/<folder>/…, /skills/<name>/… or /attachments/<name>."
+    }
+  },
+  "required": [
+    "path"
+  ]
+}
+```
+
 ### fetch_file (106 tokens)
 
 ```
@@ -385,58 +406,6 @@ Save a file of any type from an https address into the working folder, as it is.
   },
   "required": [
     "url"
-  ]
-}
-```
-
-### load_tools (74 tokens)
-
-```
-Load these tools before using them; each can then be called from your next step on:
-- delete_file: Delete a file.
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "names": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "enum": [
-          "delete_file"
-        ]
-      }
-    }
-  },
-  "required": [
-    "names"
-  ]
-}
-```
-
-## Deferred tools (1)
-
-Not sent until the model loads them with load_tools (or calls one); then sent with every request after that.
-
-### delete_file (92 tokens)
-
-```
-Delete a file of any type. It cannot be undone, so delete only what is no longer needed (a leftover, or a file the user asked to remove).
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "path": {
-      "type": "string",
-      "description": "The file's path: /user/<folder>/…, /skills/<name>/… or /attachments/<name>."
-    }
-  },
-  "required": [
-    "path"
   ]
 }
 ```

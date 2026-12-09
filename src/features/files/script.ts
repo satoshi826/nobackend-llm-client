@@ -22,7 +22,10 @@ export { RUN_JAVASCRIPT };
 
 /** Where a run starts in a conversation with no working folder yet: an empty folder, which is not kept */
 const NO_FOLDER_CWD = '/tmp';
-/** Characters of stdout (its start) and of stderr (its end, where errors are) given back to the model, for a large context (lib/tools/caps.ts) */
+/**
+ * Characters of stdout and of stderr given back to the model, for a large context (lib/tools/caps.ts): their start and
+ * their end, stdout's start the larger part (what it is), stderr's end (the error that stopped it)
+ */
 const STDOUT_CHARS = 8000;
 const STDERR_CHARS = 4000;
 /** Files written by one run offered for saving at most */
@@ -94,12 +97,26 @@ export interface ScriptDeps {
   scale: number;
 }
 
-/** Text cut to `max` characters, keeping its start (or end), with a note on how much there was and how to see the rest */
-function clip(text: string, total: number, max: number, what: string, keepEnd = false): string {
+const isHigh = (c: number) => c >= 0xd800 && c < 0xdc00;
+const isLow = (c: number) => c >= 0xdc00 && c < 0xe000;
+
+/**
+ * Text of `total` characters (its first and its last ones, when the sandbox kept only those) cut to `max`: its start
+ * (the `head` share of them) and its end, with a line between saying how much was left out and how to see the rest. Each
+ * part ends at a line break where that keeps three quarters of it, else between whole characters
+ */
+function clip(text: string, total: number, max: number, what: string, head: number): string {
   if (total <= max && text.length <= max) return text;
-  return keepEnd
-    ? `[the first ${total - max} characters of ${what} are left out]\n${text.slice(-max)}`
-    : `${text.slice(0, max)}\n[${what} is cut at ${max} of its ${total} characters; print only the part you need, or a summary]`;
+  let h = Math.ceil(max * head);
+  const line = text.lastIndexOf('\n', h - 1) + 1;
+  if (line >= h * 0.75) h = line;
+  else if (isHigh(text.charCodeAt(h - 1))) h--;
+  let t = Math.max(h, text.length - (max - Math.ceil(max * head)));
+  const next = text.indexOf('\n', t) + 1;
+  if (next > 0 && next - t <= (text.length - t) / 4) t = next;
+  else if (isLow(text.charCodeAt(t))) t++;
+  const start = text.slice(0, h);
+  return `${start}${start && !start.endsWith('\n') ? '\n' : ''}[… ${total - h - (text.length - t)} characters of ${what} left out; print only the part you need, or a summary]\n${text.slice(t)}`;
 }
 
 /** A file's bytes as text, when they are UTF-8 with no NUL (as a working-folder file can hold), else null */
@@ -231,8 +248,8 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
       const blocked = sites ? [blockedText(sites.hosts, sites.answer, 'run it again')] : [];
       const printed: ScriptPrinted = {
         code: r.code,
-        stdout: clip(r.stdout, r.stdoutChars, scaled(STDOUT_CHARS, deps.scale, 800), 'stdout'),
-        stderr: clip(r.stderr, r.stderrChars, scaled(STDERR_CHARS, deps.scale, 400), 'stderr', true)
+        stdout: clip(r.stdout, r.stdoutChars, scaled(STDOUT_CHARS, deps.scale, 800), 'stdout', 2 / 3),
+        stderr: clip(r.stderr, r.stderrChars, scaled(STDERR_CHARS, deps.scale, 400), 'stderr', 1 / 3)
       };
       const output = [`stdout:\n${printed.stdout || '(nothing)'}`, ...(printed.stderr ? [`stderr:\n${printed.stderr}`] : [])];
       const past = notGiven.length ? [`Not given to it, past the ${formatNumber(MAX_MOUNT_FILES)} files or ${formatBytes(MAX_MOUNT_BYTES)} a run gets: ${notGiven.join(', ')}.`] : [];

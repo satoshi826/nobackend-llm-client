@@ -21,15 +21,19 @@ import { currentInstructions } from './instructions';
 
 export const compactingConv = signal<string | null>(null);
 
+/** The open conversation's model: the same while the conversation changes otherwise */
+const currentModel = computed(() => modelOf(currentConv.value.providerId, currentConv.value.modelId));
+
 /** The estimate of what the current path sends, the model's context length, the share of it used, and the input budget */
 /** agentsMd: the part of the instructions that is the working folder's AGENTS.md */
 export const contextUsage = computed<RequestEstimate & { agentsMd: number; limit: number | null; ratio: number | null; budget: number | null }>(() => {
-  const conv = currentConv.value;
-  const model = modelOf(conv.providerId, conv.modelId);
+  const model = currentModel.value;
   const budget = inputBudget(model?.contextLength, model?.maxOutputTokens);
   const path = currentPath.value;
   const instructions = currentInstructions.value;
-  const e = estimateRequest(path, systemPromptFor({ conv, messageId: '', model, history: path }, instructions), budget);
+  // The system prompt is made from the instructions, the model and the path: another change of the conversation
+  // estimates nothing again
+  const e = estimateRequest(path, systemPromptFor({ conv: currentConv.peek(), messageId: '', model, history: path }, instructions), budget);
   const limit = model?.contextLength ?? null;
   return { ...e, agentsMd: instructions.folder ? estimateTokens(instructions.folder) : 0, limit, ratio: limit ? e.total / limit : null, budget };
 });

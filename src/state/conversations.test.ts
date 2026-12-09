@@ -190,6 +190,18 @@ describe('opening a conversation', () => {
     expect(currentPath.value.map((m) => m.id)).toEqual(['u1', 'a1']);
   });
 
+  it('keeps its path while other conversations, or its own fields but the leaf, change', async () => {
+    await store(conv('c', { currentLeafId: 'a1' }), [msg('u1', null, 1), msg('a1', 'u1', 2)]);
+    await store(conv('d'));
+    await openConversation('c');
+    const path = currentPath.value;
+    await updateConversation({ title: 'renamed' }, 'd');
+    await updateConversation({ pinned: 1 }, 'c');
+    expect(currentPath.value).toBe(path);
+    await updateConversation({ currentLeafId: 'u1' }, 'c');
+    expect(currentPath.value.map((m) => m.id)).toEqual(['u1']);
+  });
+
   it('opens from the address after a reload, and ignores addresses of conversations that do not exist', async () => {
     await store(conv('c', { currentLeafId: 'u1' }), [msg('u1', null, 1)]);
     await restoreRoute('#/c/nope');
@@ -342,6 +354,26 @@ describe('saving a message', () => {
     expect(messages.value.map((m) => m.parts)).toEqual([[{ type: 'text', text: 'u1' }], [{ type: 'text', text: 'done' }]]);
     expect(liveMessages.has('a1')).toBe(false);
     expect((await repo.listMessages('c')).map((m) => m.id).sort()).toEqual(['a1', 'u1']);
+  });
+
+  it('shows a message being written once a frame, as a copy that keeps the parts that did not change', async () => {
+    await store(conv('c'), [msg('u1', null, 1)]);
+    await openConversation('c');
+    const w: MessageRecord = msg('a1', 'u1', 2, { status: 'streaming', parts: [{ type: 'text', text: 'a' }] });
+    await saveMessage(w);
+    const first = messages.value[1];
+    expect(first).not.toBe(w);
+    // The writer goes on changing its own object: the screen takes a copy of it at the next frame
+    w.parts.push({ type: 'text', text: 'b' });
+    await saveMessage(w);
+    w.parts[1] = { type: 'text', text: 'bc' };
+    await saveMessage(w);
+    expect(writingOf('a1')?.value ?? first).toBe(first);
+    await new Promise((r) => requestAnimationFrame(r));
+    const shown = writingOf('a1')!.value;
+    expect(shown.parts.map((p) => (p as { text: string }).text)).toEqual(['a', 'bc']);
+    expect(shown.parts[0]).toBe(first.parts[0]);
+    expect(liveMessages.get('a1')).toBe(w);
   });
 
   it('only saves a message of a conversation that is not open, and keeps a temporary chat’s out of the database', async () => {

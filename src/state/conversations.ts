@@ -79,11 +79,14 @@ export const currentDraft = computed(() => draftOf(currentConv.value.id));
 /** The open conversation's messages by id */
 export const messagesById = computed(() => new Map(messages.value.map((m) => [m.id, m])));
 
-/** The path on screen: the shown conversation's (the latest part of it while the rest is read) */
-export const shownPath = computed<MessageRecord[]>(() => {
+/** The leaf of the shown conversation: the path and what is made from it follow it, not every change to the list */
+const shownLeaf = computed(() => {
   const id = shownId.value;
-  return id ? pathToLeaf(messagesById.value, conversations.value.find((c) => c.id === id)?.currentLeafId ?? null) : [];
+  return id ? (conversations.value.find((c) => c.id === id)?.currentLeafId ?? null) : null;
 });
+
+/** The path on screen: the shown conversation's (the latest part of it while the rest is read) */
+export const shownPath = computed<MessageRecord[]>(() => (shownId.value ? pathToLeaf(messagesById.value, shownLeaf.value) : []));
 
 /** The open conversation's path, once all its messages are read (empty until then) */
 export const currentPath = computed<MessageRecord[]>(() => (messagesLoaded.value ? shownPath.value : []));
@@ -136,7 +139,10 @@ export function startNewChat(temporary = false) {
   setHash(null);
 }
 
-/** Messages being written (status 'streaming'), newer than their saved copy: reopening their conversation shows these */
+/**
+ * Messages being written (status 'streaming'), newer than their saved copy: reopening their conversation shows these.
+ * Each is the writer's own object, which it keeps changing: what keeps one copies it (`copyOf`)
+ */
 export const liveMessages = new Map<string, MessageRecord>();
 
 /**
@@ -171,13 +177,22 @@ export function takeWriting(updates: Map<string, MessageRecord>): Map<string, Me
   return settled;
 }
 
-/** Changes to messages being written, shown once per frame */
+/**
+ * A copy of a message as it is now, to show or keep while its writer goes on changing it: a part that did not change
+ * since it was last shown stays the same object, so what shows it is not drawn again
+ */
+function copyOf(m: MessageRecord): MessageRecord {
+  const before = (writing.get(m.id)?.peek() ?? messagesById.peek().get(m.id))?.parts;
+  return { ...m, parts: m.parts.map((p, i) => (before?.[i] && sameFields(before[i], p) ? before[i] : { ...p })) };
+}
+
+/** Messages being written whose changes wait for the next frame: copied and shown then, once however often they changed */
 const pending = new Map<string, MessageRecord>();
 let pendingFrame = 0;
 function flushPending() {
   pendingFrame = 0;
   if (!pending.size) return;
-  const ups = new Map(pending);
+  const ups = new Map([...pending].map(([id, m]) => [id, copyOf(m)]));
   pending.clear();
   batch(() => {
     const settled = takeWriting(ups);
@@ -190,22 +205,21 @@ function flushPending() {
  * being written is kept in memory until it ends, and its changes are shown once per frame; any other change at once
  */
 export function showMessage(m: MessageRecord) {
-  // The runner keeps changing the message it writes (each part's own fields): a part that did not change since it was
-  // last shown stays the same object, so what shows it is not drawn again
-  const before = liveMessages.get(m.id)?.parts;
-  const copy = { ...m, parts: m.parts.map((p, i) => (before?.[i] && sameFields(before[i], p) ? before[i] : { ...p })) };
-  if (copy.status === 'streaming') liveMessages.set(copy.id, copy);
-  else endWriting(copy.id);
-  if (copy.conversationId === opening?.id) opening.changed.set(copy.id, copy);
-  if (copy.conversationId !== shownId.value) return;
-  if (!messagesById.value.has(copy.id)) messages.value = [...messages.value, copy];
-  else if (copy.status === 'streaming') {
-    pending.set(copy.id, copy);
-    if (!pendingFrame) pendingFrame = requestAnimationFrame(flushPending);
-  } else {
-    pending.delete(copy.id);
-    messages.value = messages.value.map((x) => (x.id === copy.id ? copy : x));
+  const streaming = m.status === 'streaming';
+  if (streaming) liveMessages.set(m.id, m);
+  if (m.conversationId === opening?.id) opening.changed.set(m.id, copyOf(m));
+  if (m.conversationId === shownId.value) {
+    const shown = messagesById.value.has(m.id);
+    if (shown && streaming) {
+      pending.set(m.id, m);
+      if (!pendingFrame) pendingFrame = requestAnimationFrame(flushPending);
+      return;
+    }
+    pending.delete(m.id);
+    const copy = copyOf(m);
+    messages.value = shown ? messages.value.map((x) => (x.id === copy.id ? copy : x)) : [...messages.value, copy];
   }
+  if (!streaming) endWriting(m.id);
 }
 
 function sameFields(a: object, b: object): boolean {
@@ -288,9 +302,11 @@ export async function openConversation(id: string) {
 function show(load: Opening, read: MessageRecord[], all: boolean) {
   const first = shownId.value !== load.id;
   const kept = first ? load.changed : messagesById.value;
-  const list = read.map((m) => kept.get(m.id) ?? liveMessages.get(m.id) ?? (m.status === 'streaming' ? { ...m, status: 'aborted' as const } : m));
+  const newer = new Map(kept);
+  for (const m of liveMessages.values()) if (m.conversationId === load.id && !newer.has(m.id)) newer.set(m.id, copyOf(m));
+  const list = read.map((m) => newer.get(m.id) ?? (m.status === 'streaming' ? { ...m, status: 'aborted' as const } : m));
   const ids = new Set(list.map((m) => m.id));
-  for (const m of [...kept.values(), ...liveMessages.values()]) {
+  for (const m of newer.values()) {
     if (m.conversationId !== load.id || ids.has(m.id)) continue;
     ids.add(m.id);
     list.push(m);
@@ -317,7 +333,7 @@ export async function pathTo(convId: string, leafId: string | null): Promise<Mes
   if (opening?.id === convId) await opening.done;
   if (shownId.value === convId && complete.value) return pathToLeaf(messagesById.value, leafId);
   const read = await repo.listMessages(convId);
-  return pathToLeaf(new Map(read.map((m) => [m.id, liveMessages.get(m.id) ?? m])), leafId);
+  return pathToLeaf(new Map(read.map((m) => [m.id, liveMessages.has(m.id) ? copyOf(liveMessages.get(m.id)!) : m])), leafId);
 }
 
 /** Change the conversation's settings (changes the draft if it is a draft) */
@@ -333,9 +349,13 @@ export async function updateConversation(patch: Partial<Conversation>, id: strin
   await repo.putConversation(next);
 }
 
+/** Something happened in a conversation (a reply ended): it moves up the list, in one change of it */
 export function touchConversation(id: string) {
-  conversations.value = sortConversations(conversations.value);
-  void updateConversation({ updatedAt: Date.now() }, id);
+  const conv = conversations.value.find((c) => c.id === id);
+  if (!conv) return;
+  const next = { ...conv, updatedAt: Date.now() };
+  conversations.value = sortConversations(conversations.value.map((c) => (c.id === id ? next : c)));
+  void repo.putConversation(next);
 }
 
 /** If it is a draft, save it as a conversation */

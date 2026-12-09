@@ -3,7 +3,7 @@
 // when a reply starts and never copied into the conversation, so a change reaches every chat at its next reply, and
 // the same text goes with every turn until the user changes it: the start of what is sent stays the same
 // (docs/principles.md §5). A model's change to an AGENTS.md asks the user every time (lib/file-access.ts).
-import { effect, signal } from '@preact/signals';
+import { computed, effect, signal } from '@preact/signals';
 import { atPath, ensureCatalog, folderPath } from '../lib/db/catalog';
 import { readText } from '../lib/db/files';
 import type { Conversation } from '../lib/db/schema';
@@ -51,17 +51,31 @@ export async function instructionsFor(conv: Conversation): Promise<Instructions>
 /** The open conversation's instructions, as its next reply would send them (the context meter counts them) */
 export const currentInstructions = signal<Instructions>({ user: '', folder: '' });
 
-// Read again when the conversation, the user's instructions or a file changes; a read overtaken by a later one is dropped
+const openId = computed(() => currentConv.value.id);
+/**
+ * The AGENTS.md at the top of the open conversation's working folder as the catalog lists it: another entry once it is
+ * written, renamed or gone
+ */
+const agentsMdEntry = computed(() => {
+  void filesVersion.value;
+  const dir = folderPath(currentConv.value.workDirId);
+  return dir ? atPath(dir + AGENTS_MD) : undefined;
+});
+
+// Read again when the conversation, the user's instructions or that AGENTS.md changes (not with every change of the
+// conversation or of another file); a read overtaken by a later one is dropped
 let reads = 0;
 effect(() => {
-  const conv = currentConv.value;
+  void openId.value;
+  void agentsMdEntry.value;
   const user = userInstructions();
-  void filesVersion.value;
+  const conv = currentConv.peek();
   const n = ++reads;
   void laterDataLoaded()
     .then(() => folderInstructions(conv))
     .catch(() => '')
     .then((folder) => {
-      if (n === reads) currentInstructions.value = { user, folder };
+      const now = currentInstructions.peek();
+      if (n === reads && (now.user !== user || now.folder !== folder)) currentInstructions.value = { user, folder };
     });
 });

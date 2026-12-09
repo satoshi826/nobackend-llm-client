@@ -3,16 +3,16 @@
 // measured into --chat-top / --chat-bottom, which the content uses as padding. --chat-fade is the space
 // under the input box (the chip row): messages fade out there, since the chips have gaps between them.
 import { useLayoutEffect, useRef } from 'preact/hooks';
-import { currentId, shownId } from '../state/conversations';
-import { chatProviderId, shownSetup } from '../state/setup';
-import { Header } from './chat/Header';
-import { Composer } from './chat/Composer';
-import { InstallNote } from './chat/InstallNote';
-import { LossNote } from './chat/LossNote';
-import { MessageList, MessageSkeleton } from './chat/MessageList';
-import { EmptyState, KeySetup, PassphrasePrompt, ProviderChooser } from './chat/Onboarding';
-import { useSwitchMotion } from './chat/switch-motion';
-import { cx, PLACEHOLDER_MS, useHeld } from './ui';
+import { currentId, shownId } from '../../state/conversations';
+import { chatProviderId, shownSetup } from '../../state/setup';
+import { Header } from './Header';
+import { Composer } from './Composer';
+import { InstallNote } from './InstallNote';
+import { LossNote } from './LossNote';
+import { MessageList, MessageSkeleton } from './MessageList';
+import { EmptyState, KeySetup, PassphrasePrompt, ProviderChooser } from './Onboarding';
+import { useSwitchMotion } from './switch-motion';
+import { cx, PLACEHOLDER_MS, useHeld } from '../ui';
 
 export function ChatView() {
   const shown = shownId.value;

@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { shownPath } from '../../state/conversations';
 import { suggestingFor } from '../../state/suggestions';
-import { MessageItem } from '../MessageItem';
+import { MessageItem } from './MessageItem';
 import { Bone, BoneLines, Placeholder, ScrollArea, cx } from '../ui';
 import { t } from './messages';
 

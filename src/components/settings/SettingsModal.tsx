@@ -1,20 +1,20 @@
 // Settings: core tabs, tabs registered by features, then privacy & data and about. Tabs in a column beside the page
 // from sm up; on phones, a list of the tabs that opens each one as a page of its own, with a back button
-import { modal, settingsTab, type SettingsTab } from '../state/ui';
-import { connections } from '../state/models';
-import { APP_BUILD, isDevBuild } from '../state/version';
-import { LANG_NAMES, getLang } from '../lib/i18n';
-import { settingsTabs, textOf, type SettingsTabDef } from './extensions';
+import { modal, settingsTab, type SettingsTab } from '../../state/ui';
+import { connections } from '../../state/models';
+import { APP_BUILD, isDevBuild } from '../../state/version';
+import { LANG_NAMES, getLang } from '../../lib/i18n';
+import { settingsTabs, textOf, type SettingsTabDef } from '../extensions';
 import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef } from 'preact/hooks';
-import { Icon, Modal, ScrollArea, SideTabs, useMediaQuery, type IconName } from './ui';
-import { Group } from './settings-ui';
-import { AppearanceTab } from './settings/AppearanceTab';
-import { ChatTab } from './settings/ChatTab';
-import { ConnectionsTab } from './settings/ConnectionsTab';
-import { PrivacyTab } from './settings/PrivacyTab';
-import { AboutTab } from './settings/AboutTab';
-import { t } from './messages';
+import { Icon, Modal, ScrollArea, SideTabs, useMediaQuery, type IconName } from '../ui';
+import { Group } from '../settings-ui';
+import { AppearanceTab } from './AppearanceTab';
+import { ChatTab } from './ChatTab';
+import { ConnectionsTab } from './ConnectionsTab';
+import { PrivacyTab } from './PrivacyTab';
+import { AboutTab } from './AboutTab';
+import { t } from '../messages';
 
 /** Below Tailwind's sm, where the modal fills the screen */
 const PHONE = '(max-width: 639.98px)';

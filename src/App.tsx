@@ -9,7 +9,7 @@ import { dataLock, dataWork } from './state/lock';
 import { modal, toast } from './state/ui';
 import { LockScreen } from './components/LockScreen';
 import { Sidebar } from './components/Sidebar';
-import { ChatView } from './components/ChatView';
+import { ChatView } from './components/chat/ChatView';
 import { lazyComponent } from './components/lazy';
 import { ModelPickerPlaceholder, SettingsPlaceholder } from './components/placeholders';
 import { FetchDialog, PageFetcher } from './components/FetchDialog';
@@ -26,7 +26,7 @@ import { t as ts } from './components/settings/messages';
 // Screens that are not on the first screen load their code when first opened (components/lazy.tsx)
 const closeModal = () => (modal.value = null);
 const ModelPicker = lazyComponent(() => import('./components/ModelPicker').then((m) => m.ModelPicker), { placeholder: ModelPickerPlaceholder, overlay: true, onDismiss: closeModal });
-const SettingsModal = lazyComponent(() => import('./components/SettingsModal').then((m) => m.SettingsModal), { placeholder: SettingsPlaceholder, overlay: true, onDismiss: closeModal });
+const SettingsModal = lazyComponent(() => import('./components/settings/SettingsModal').then((m) => m.SettingsModal), { placeholder: SettingsPlaceholder, overlay: true, onDismiss: closeModal });
 
 /**
  * The chat, or a screen a feature registered (e.g. the Files tab). Another screen chosen is drawn once the press has shown

@@ -4,11 +4,11 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
-import type { MessageError, MessageRecord } from '../lib/db/schema';
-import { messages } from '../state/conversations';
-import { heldEdit } from '../state/ui';
+import type { MessageError, MessageRecord } from '../../lib/db/schema';
+import { messages } from '../../state/conversations';
+import { heldEdit } from '../../state/ui';
 import { MessageItem } from './MessageItem';
-import { t } from './messages';
+import { t } from '../messages';
 
 /** Where a failed answer offers to regenerate (↻) and to with another model (▾): the error notice or the footer */
 function regenerateControls(error: MessageError) {

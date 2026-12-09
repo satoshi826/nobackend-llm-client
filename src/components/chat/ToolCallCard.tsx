@@ -2,10 +2,10 @@
 // What is shown for each tool (label, icon, summary, details, approval note) comes from the tool views features register.
 import { memo } from 'preact/compat';
 import { useState } from 'preact/hooks';
-import { pendingApprovals, resolveApproval } from '../state/approvals';
-import { Button, Chevron, Collapse, Disclosure, Icon, Shimmer, Spinner, TextArea, TextField, cx } from './ui';
-import { textOf, toolViewFor, type ToolPart } from './extensions';
-import { sentences, t } from './messages';
+import { pendingApprovals, resolveApproval } from '../../state/approvals';
+import { Button, Chevron, Collapse, Disclosure, Icon, Shimmer, Spinner, TextArea, TextField, cx } from '../ui';
+import { textOf, toolViewFor, type ToolPart } from '../extensions';
+import { sentences, t } from '../messages';
 
 const labelOf = (name: string) => toolViewFor(name)?.label?.(name) ?? name;
 

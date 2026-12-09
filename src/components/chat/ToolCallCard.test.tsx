@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import { ToolCallCard } from './ToolCallCard';
-import type { ToolPart } from './extensions';
+import type { ToolPart } from '../extensions';
 
 const failed: ToolPart = { type: 'tool', toolCallId: 't1', name: 'some_tool', argsText: '{}', state: 'output-error', error: 'HTTP 404 from files.example.' };
 

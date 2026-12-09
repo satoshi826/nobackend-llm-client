@@ -5,6 +5,7 @@ import { preloadLazyComponents } from './components/lazy';
 import { installSmoothScroll } from './components/smooth-scroll';
 import { installTooltips } from './components/tooltip';
 import { init } from './state/app';
+import { applyLanguage } from './state/settings';
 import { watchForUpdates } from './state/version';
 import { watchInstall } from './state/keep-data';
 import { watchPageErrors } from './lib/error-log';
@@ -30,7 +31,8 @@ if (SANDBOX_REFETCH) refetchThrough(fetchForPage);
 watchInstall();
 // Uncaught errors are kept in memory for the diagnostics text (Settings → 情報)
 watchPageErrors(window);
-render(<App />, document.getElementById('app')!);
+// The first screen is drawn once its language's text has loaded: the browser's language until the settings are read
+void applyLanguage().finally(() => render(<App />, document.getElementById('app')!));
 // Nothing moves as the page opens: what fades in when the user switches something (styles.css .swap-in) waits for
 // their first press or key
 const touched = () => document.documentElement.setAttribute('data-touched', '');

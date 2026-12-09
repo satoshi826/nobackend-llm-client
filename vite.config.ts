@@ -1,11 +1,12 @@
-import { build, defineConfig, loadEnv, type Plugin } from 'vite';
+import { build, defineConfig, loadEnv, parseSync, type Plugin } from 'vite';
 import preact from '@preact/preset-vite';
 import tailwindcss from '@tailwindcss/vite';
-import { resolve } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 import { readdirSync, readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { appHeadersFile, appPagePolicies, cspMetaTag, SANDBOX_NETWORKS, sandboxPage, sandboxPageCsp, separateOrigins, type SandboxNetwork } from './csp.config';
 import { PYTHON_PACKAGES_DIR, pythonLicenses, pythonWheels } from './scripts/python-packages';
+import PAGE_CODE from './scripts/lint/page-code.json' with { type: 'json' };
 
 /** Where the app is served from: '/' at a domain root, '/repo/' under a subpath (VITE_BASE_PATH, e.g. GitHub Pages project sites) */
 function basePath(env: Record<string, string | undefined>): string {
@@ -200,6 +201,80 @@ function serviceWorkerPlugin(base: string): Plugin {
 }
 
 /**
+ * The UI text in Japanese and in Chinese, in a chunk per language (`virtual:language/ja`, `/zh`), so the app loads only
+ * the language it shows (src/lib/i18n/load.ts). A build takes the Japanese and Chinese tables out of each messages.ts
+ * under src/ (`defineMessages(ja, { en, zh })`) and puts load.ts's texts() in their place; English stays, as text a
+ * model reads is in English whatever the UI language. The files the key vault and the fetch page run
+ * (scripts/lint/page-code.json) keep their three languages: those pages load no language and are reviewed as they
+ * are. The dev server and tests keep every table in place
+ */
+function languageChunksPlugin(): Plugin {
+  const ID = 'virtual:language/';
+  const kept = new Set([...PAGE_CODE.vault, ...PAGE_CODE.fetch]);
+  const name = (file: string) => relative(__dirname, file).split(sep).join('/');
+  const moved = (file: string) => /^src\/(.+\/)?messages\.ts$/.test(name(file)) && !kept.has(name(file));
+  type Node = { type: string; start: number; end: number; [k: string]: any };
+  /** A messages.ts's Japanese and Chinese tables: where each is written, and its texts */
+  const tablesOf = (file: string, code: string) => {
+    const calls: Node[] = [];
+    const walk = (n: unknown): void => {
+      if (Array.isArray(n)) n.forEach(walk);
+      else if (n && typeof n === 'object') {
+        if ((n as Node).type === 'CallExpression' && (n as Node).callee.name === 'defineMessages') calls.push(n as Node);
+        Object.values(n).forEach(walk);
+      }
+    };
+    walk(parseSync(file, code, { lang: 'ts' }).program);
+    const fail = (why: string) => new Error(`${name(file)}: ${why} (vite.config.ts languageChunksPlugin)`);
+    if (calls.length !== 1) throw fail(`${calls.length} calls of defineMessages, not one`);
+    const [ja, others] = calls[0].arguments as Node[];
+    const zh = others?.properties?.find((p: Node) => p.key?.name === 'zh')?.value as Node | undefined;
+    const texts = (table: Node | undefined) => {
+      if (table?.type !== 'ObjectExpression') throw fail('a table that is not written out as an object');
+      return Object.fromEntries(
+        table.properties.map((p: Node) => {
+          const text = p.value.type === 'Literal' ? p.value.value : p.value.type === 'TemplateLiteral' && !p.value.expressions.length ? p.value.quasis[0].value.cooked : undefined;
+          if (p.type !== 'Property' || p.computed || typeof text !== 'string') throw fail(`a text that is not a string as it is written (${code.slice(p.start, p.end).slice(0, 60)})`);
+          return [p.key.name ?? p.key.value, text];
+        })
+      );
+    };
+    return { ja: { at: ja, texts: texts(ja) }, zh: { at: zh as Node, texts: texts(zh) } };
+  };
+  let building = false;
+  return {
+    name: 'language-chunks',
+    enforce: 'pre',
+    configResolved(config) {
+      building = config.command === 'build';
+    },
+    // Named for the chunk's file (assets/language-ja-<hash>.js)
+    resolveId: (id) => (id.startsWith(ID) ? `\0language-${id.slice(ID.length)}` : undefined),
+    load(id) {
+      if (!id.startsWith('\0language-')) return;
+      const lang = id.slice('\0language-'.length) as 'ja' | 'zh';
+      const all: Record<string, Record<string, string>> = {};
+      if (building)
+        for (const f of readdirSync(resolve(__dirname, 'src'), { recursive: true, encoding: 'utf8' }).sort()) {
+          const file = resolve(__dirname, 'src', f);
+          if (moved(file)) all[name(file)] = tablesOf(file, readFileSync(file, 'utf8'))[lang].texts;
+        }
+      // Parsed as JSON: faster than the same object as code
+      return `export default JSON.parse(${JSON.stringify(JSON.stringify(all))});`;
+    },
+    transform(code, id) {
+      if (!building || !moved(id)) return;
+      const { ja, zh } = tablesOf(id, code);
+      const call = (lang: string) => `__texts(${JSON.stringify(lang)}, ${JSON.stringify(name(id))})`;
+      return (
+        `import { texts as __texts } from ${JSON.stringify(resolve(__dirname, 'src/lib/i18n/load.ts'))};\n` +
+        code.slice(0, ja.at.start) + call('ja') + code.slice(ja.at.end, zh.at.start) + call('zh') + code.slice(zh.at.end)
+      );
+    }
+  };
+}
+
+/**
  * The font's license (SIL OFL), served as licenses-fonts.txt: the font is loaded from CSS, so the bundled licenses
  * (licenses.md) do not list it, and the OFL asks for its text to go with every copy of the font
  */
@@ -262,7 +337,7 @@ export default defineConfig(({ mode, command }) => {
     base,
     define: { __APP_BUILD__: JSON.stringify(info) },
     resolve: { alias: platformModules(env) },
-    plugins: [preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), sandboxWorkerPlugin(command === 'build'), pdfCmapsPlugin(base), sandboxModulesRawPlugin(), pythonPackagesPlugin(), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
+    plugins: [languageChunksPlugin(), preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), sandboxWorkerPlugin(command === 'build'), pdfCmapsPlugin(base), sandboxModulesRawPlugin(), pythonPackagesPlugin(), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
     build: {
       target: 'es2022',
       emptyOutDir: true,

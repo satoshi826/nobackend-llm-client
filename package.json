@@ -20,7 +20,7 @@
     "ax:check": "node --no-warnings=ExperimentalWarning scripts/ax/check.ts",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
-    "lint:deps": "node scripts/check-deps.mjs",
+    "lint:deps": "node scripts/lint/deps.mjs",
     "perf": "node --no-warnings=ExperimentalWarning scripts/perf/run.ts",
     "e2e": "node --no-warnings=ExperimentalWarning scripts/e2e/run.ts",
     "tags:update": "node --no-warnings=ExperimentalWarning scripts/update-tags.ts"

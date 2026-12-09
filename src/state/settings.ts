@@ -2,6 +2,7 @@ import { signal } from '@preact/signals';
 import * as repo from '../lib/db/repo';
 import { defineFeatureSettings } from './feature-settings';
 import { detectLang, getLang, setLang, setLanguageTracker, type Lang } from '../lib/i18n';
+import { loadLanguage } from '../lib/i18n/load';
 import type { Permission } from '../lib/tools/types';
 import type { SandboxNetwork } from '../lib/sandbox/client';
 
@@ -135,14 +136,14 @@ export const textSettings = defineFeatureSettings('chat', { instructions: '' }, 
 export async function loadSettings() {
   settings.value = settingsFrom(await repo.getSetting<Partial<Settings>>('settings', {}));
   applyTheme();
-  applyLanguage();
+  await applyLanguage();
 }
 
 export async function saveSettings(patch: Partial<Settings>) {
   settings.value = { ...settings.value, ...patch };
   await repo.setSetting('settings', settings.value);
   if ('theme' in patch) applyTheme();
-  if ('language' in patch) applyLanguage();
+  if ('language' in patch) await applyLanguage();
 }
 
 /** Value of a provider-specific setting (the preset's default if unset) */
@@ -161,8 +162,13 @@ export const uiLang = signal<Lang>(getLang());
 // Every piece of text read during a render subscribes that component to the language
 setLanguageTracker(() => void uiLang.value);
 
-export function applyLanguage() {
-  const l = settings.value.language === 'auto' ? detectLang() : settings.value.language;
+/** Shows the language the settings give, once its text has loaded */
+export async function applyLanguage() {
+  const wanted = () => (settings.value.language === 'auto' ? detectLang() : settings.value.language);
+  const l = wanted();
+  await loadLanguage(l);
+  // The setting changed meanwhile: show that one
+  if (l !== wanted()) return applyLanguage();
   setLang(l);
   uiLang.value = l;
   document.documentElement.lang = l;

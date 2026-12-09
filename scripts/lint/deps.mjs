@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
-const ROOT = resolve(dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+const ROOT = resolve(dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../..');
 const rel = (p) => relative(ROOT, p).split(sep).join('/');
 const isTest = (f) => /\.test\.tsx?$/.test(f);
 
@@ -86,25 +86,11 @@ for (const file of files) {
 /**
  * The code each separate page runs from outside its own folder: the scripts its entry reaches through imports that
  * bring code, and packages. Everything here runs on the page's origin, where the key vault holds the keys and the fetch
- * page reaches any address, so a file joining a list is reviewed for that before it is added.
+ * page reaches any address, so a file joining a list is reviewed for that before it is added. The lists are in
+ * scripts/lint/page-code.json, which the app's build reads too: the messages.ts files there keep all their languages
+ * (vite.config.ts languageChunksPlugin).
  */
-const PAGE_CODE = {
-  vault: [
-    'src/lib/base64.ts',
-    'src/lib/crypto/chunks.ts',
-    'src/lib/crypto/messages.ts',
-    'src/lib/crypto/passphrase.ts',
-    'src/lib/i18n/index.ts',
-    'src/lib/keys/accounts.ts',
-    'src/lib/providers/endpoints.ts',
-    'src/lib/providers/errors.ts',
-    'src/lib/providers/messages.ts',
-    'src/lib/tools/messages.ts',
-    'src/lib/tools/services.ts',
-    'src/lib/vault/protocol.ts'
-  ],
-  fetch: ['src/lib/fetcher/protocol.ts', 'src/lib/i18n/index.ts', 'vault/dom.ts']
-};
+const PAGE_CODE = JSON.parse(readFileSync(join(ROOT, 'scripts/lint/page-code.json'), 'utf8'));
 
 for (const [page, listed] of Object.entries(PAGE_CODE)) {
   const reached = new Set();

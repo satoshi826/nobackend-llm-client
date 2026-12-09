@@ -1,0 +1,17 @@
+{
+  "vault": [
+    "src/lib/base64.ts",
+    "src/lib/crypto/chunks.ts",
+    "src/lib/crypto/messages.ts",
+    "src/lib/crypto/passphrase.ts",
+    "src/lib/i18n/index.ts",
+    "src/lib/keys/accounts.ts",
+    "src/lib/providers/endpoints.ts",
+    "src/lib/providers/errors.ts",
+    "src/lib/providers/messages.ts",
+    "src/lib/tools/messages.ts",
+    "src/lib/tools/services.ts",
+    "src/lib/vault/protocol.ts"
+  ],
+  "fetch": ["src/lib/fetcher/protocol.ts", "src/lib/i18n/index.ts", "vault/dom.ts"]
+}

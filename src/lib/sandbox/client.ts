@@ -7,6 +7,7 @@
 import { isSiteHost, sandboxCsp, sandboxPage, type SandboxNetwork } from '../../../csp.config';
 import { fetchableUrl } from '../fetcher/protocol';
 import { NotJsonError, type Completion, type CompletionChunk, type CompletionRequest } from '../chat/completions';
+import { pythonWheel } from './python';
 
 export { isSiteHost, LIBRARY_HOSTS, SANDBOX_NETWORKS, type SandboxNetwork } from '../../../csp.config';
 /** What the sandbox reaches: any https address, nothing, or the sites listed (hosts) */
@@ -228,6 +229,18 @@ async function answerRefetch(port: MessagePort, reach: SandboxReach, d: { id?: u
   if ('error' in r) port.postMessage({ type: 'refetched', id: d.id, error: String(r.error) });
   else if (typeof r.url === 'string' && typeof r.mime === 'string' && r.data instanceof ArrayBuffer) port.postMessage({ type: 'refetched', id: d.id, url: r.url, mime: r.mime, data: r.data }, [r.data]);
   else port.postMessage({ type: 'refetched', id: d.id, error: 'The fetch page sent no file.' });
+}
+
+/** Answer the sandbox's asking for a wheel of the Python packages the app ships ({ type: 'pythonFile', id, name }) */
+function answerPythonFile(port: MessagePort, id: number, name: string) {
+  pythonWheel(name).then(
+    (value) => {
+      port.postMessage({ type: 'callResult', id, value });
+    },
+    (err) => {
+      port.postMessage({ type: 'callResult', id, error: String((err as Error)?.message ?? err) });
+    }
+  );
 }
 
 /** A line of a shown page's console, or something that went wrong on it (sandbox/sandbox.html, watchPage) */
@@ -722,6 +735,11 @@ function hiddenFrame(reach: SandboxReach): Hidden {
       if (d?.type === 'refetch') {
         const job = typeof d.job === 'string' ? pending.get(d.job) : undefined;
         void answerRefetch(port, reach, d, job?.signal, job?.clock);
+        return;
+      }
+      // A shell's Python loading a package whose wheel the app ships
+      if (d?.type === 'pythonFile') {
+        if (typeof d.id === 'number' && typeof d.name === 'string') answerPythonFile(port, d.id, d.name);
         return;
       }
       // A shell's Python starting or loading its packages: its time does not count meanwhile

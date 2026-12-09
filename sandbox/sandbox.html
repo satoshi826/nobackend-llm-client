@@ -82,6 +82,9 @@
                                            printed until then (logs, or stdout and stderr; a shell's, nothing) and
                                            stopped: 'time' or 'user'
     { type: 'dropSpare' }                  stop the Python started ahead, if any (python3 runs in another page now)
+    { type: 'pythonFile', id, name }       (sent) a Python worker's Pyodide loads a package whose wheel the app ships:
+                                           the wheel by its file name, answered with { type: 'callResult', id, value }
+                                           (a Blob) or { type: 'callResult', id, error }
     { type: 'ping', n }                    answered with { type: 'pong', n } while this page is not stuck
   A page without an origin has no localStorage or sessionStorage of its own: sandbox/storage.js stands in for both
   (in memory; a shown page's localStorage is kept by the app when the render gives storage).
@@ -373,6 +376,19 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
         function newPython(source, files, ahead = []) {
           const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
           const py = new Worker(url);
+          // A wheel of the packages the app ships, which its Pyodide loads: asked of the app by its file name
+          py.addEventListener('message', (m) => {
+            const f = m.data && typeof m.data === 'object' ? m.data.file : null;
+            if (!f || typeof f.n !== 'number' || typeof f.name !== 'string') return;
+            askApp({ type: 'pythonFile', name: f.name }).then(
+              (blob) => {
+                py.postMessage({ file: blob instanceof Blob ? { n: f.n, blob } : { n: f.n, error: 'The app sent no file.' } });
+              },
+              (e) => {
+                py.postMessage({ file: { n: f.n, error: String(e && e.message) } });
+              }
+            );
+          });
           py.postMessage({ files, network: { network: NETWORK.network }, ahead });
           // What it imported is what it was started with, until its run names its own
           return { py, url, source, files, imported: ahead };

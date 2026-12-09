@@ -50,7 +50,7 @@ const isUnder = (path: string, dir: string) => path === dir || path.startsWith(d
 
 export function pythonCommands(host: PythonHost): Command[] {
   const run = (ctx: CommandContext) => python(ctx, host);
-  const summary = 'run Python (Pyodide): the standard library, and Pyodide’s packages, loaded when imported';
+  const summary = 'run Python (Pyodide): the standard library, Pyodide’s packages, and openpyxl, xlsxwriter, python-docx, python-pptx, pypdf, seaborn and tabulate, loaded when imported';
   return [
     { name: 'python3', summary, usage: PYTHON_USAGE, run },
     { name: 'python', summary, usage: PYTHON_USAGE.replace('python3', 'python'), run }

@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { readdirSync, readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { appHeadersFile, appPagePolicies, cspMetaTag, SANDBOX_NETWORKS, sandboxPage, sandboxPageCsp, separateOrigins, type SandboxNetwork } from './csp.config';
+import { PYTHON_PACKAGES_DIR, pythonLicenses, pythonWheels } from './scripts/python-packages';
 
 /** Where the app is served from: '/' at a domain root, '/repo/' under a subpath (VITE_BASE_PATH, e.g. GitHub Pages project sites) */
 function basePath(env: Record<string, string | undefined>): string {
@@ -145,6 +146,30 @@ function pyodideRawPlugin(): Plugin {
 }
 
 /**
+ * The wheels of the Python packages the app ships (src/lib/sandbox/python-packages.ts), as `virtual:python-packages`:
+ * each wheel's address by its file name. Each is taken from PyPI once and checked against its sha256
+ * (scripts/python-packages.ts), then served as a file of the app (a build hashes it into assets/, where the Service
+ * Worker caches it once a Python has loaded it); the app fetches one only when a Python loads it. A build also writes
+ * their licenses, as licenses-python-packages.txt
+ */
+function pythonPackagesPlugin(): Plugin {
+  const ID = 'virtual:python-packages';
+  let wheels: ReturnType<typeof pythonWheels> | undefined;
+  return {
+    name: 'python-packages',
+    resolveId: (id) => (id === ID ? `\0${ID}` : undefined),
+    async load(id) {
+      if (id !== `\0${ID}`) return;
+      const files = [...(await (wheels ??= pythonWheels())).keys()];
+      return [...files.map((f, i) => `import w${i} from ${JSON.stringify(`/${PYTHON_PACKAGES_DIR}/${f}?url`)};`), `export default { ${files.map((f, i) => `${JSON.stringify(f)}: w${i}`).join(', ')} };`].join('\n');
+    },
+    async generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'licenses-python-packages.txt', source: pythonLicenses(await (wheels ??= pythonWheels())) });
+    }
+  };
+}
+
+/**
  * The Service Worker (sw/sw.js → /sw.js) with this build's file list, so it can cache every script, stylesheet and
  * font at install, including screens that load their code later (components/lazy.tsx), and its pages: the app, and
  * the key vault when it is built on the app's origin (the app waits for it before its first screen).
@@ -235,7 +260,7 @@ export default defineConfig(({ mode, command }) => {
     base,
     define: { __APP_BUILD__: JSON.stringify(info) },
     resolve: { alias: platformModules(env) },
-    plugins: [preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), sandboxWorkerPlugin(command === 'build'), pdfCmapsPlugin(base), pyodideRawPlugin(), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
+    plugins: [preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), sandboxWorkerPlugin(command === 'build'), pdfCmapsPlugin(base), pyodideRawPlugin(), pythonPackagesPlugin(), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
     build: {
       target: 'es2022',
       emptyOutDir: true,

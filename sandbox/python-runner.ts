@@ -5,7 +5,7 @@
 // Node's Pyodide.
 import type { PyodideAPI } from 'pyodide';
 import { pyDiff, type PyEdit } from './python-diff';
-import { PY_ENV } from './shell-protocol';
+import { PY_ENV, PYODIDE_FILES } from './shell-protocol';
 
 /** What a python3 command runs, with what */
 export interface PyRun {
@@ -155,14 +155,34 @@ function importsOf(py: PyodideAPI, run: PyRun): string[] {
   return [...names].filter((n) => !local(n));
 }
 
+/** Pyodide's lock file, as far as the runner reads it: each package by its normalized name */
+export interface Lock {
+  packages: Record<string, { name: string; imports?: string[]; depends?: string[]; file_name?: string }>;
+}
+
 /** Pyodide's packages these imports need (by its package names), from its lock file */
-export function packagesFor(lock: { packages: Record<string, { name: string; imports?: string[] }> }, imports: string[]): string[] {
+export function packagesFor(lock: Lock, imports: string[]): string[] {
   const byImport = new Map<string, string>();
   for (const p of Object.values(lock.packages)) for (const i of p.imports ?? []) byImport.set(i, p.name);
   return [...new Set(imports.flatMap((i) => byImport.get(i) ?? []))].sort();
 }
 
-type Lock = Parameters<typeof packagesFor>[0];
+/**
+ * Of these packages and all they depend on, those whose wheel comes from Pyodide's CDN: all but the ones the app ships,
+ * whose lock file entries name them among the files it hands over (PYODIDE_FILES)
+ */
+export function fromCdn(lock: Lock, names: string[]): string[] {
+  const seen = new Set<string>();
+  const visit = (name: string) => {
+    const key = name.toLowerCase().replace(/[-_.]+/g, '-');
+    if (seen.has(key)) return;
+    seen.add(key);
+    for (const d of lock.packages[key]?.depends ?? []) visit(d);
+  };
+  names.forEach(visit);
+  return [...seen].flatMap((k) => (lock.packages[k]?.file_name?.startsWith(PYODIDE_FILES) ? [] : [lock.packages[k]?.name ?? k])).sort();
+}
+
 /** A module's dotted name, and how many are imported ahead at most */
 const MODULE_NAME = /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$/;
 const AHEAD_MAX = 5000;

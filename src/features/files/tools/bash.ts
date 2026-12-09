@@ -33,7 +33,7 @@ export function missingCommands(has: (name: string) => boolean, python: boolean)
   const js = has(RUN_JAVASCRIPT);
   const others = 'Do it with the commands there are (sed, cut, sort, uniq, grep …).';
   const code = python ? `For code, use python3${js ? ', or run_javascript: JavaScript as Node runs it, with fs over these same files' : ''}.` : js ? 'For code, use run_javascript: JavaScript as Node runs it, with fs over these same files.' : others;
-  const packages = `Nothing can be installed here.${python ? " python3 has Python's standard library, and loads Pyodide's packages (numpy, pandas, matplotlib and more) when the code imports them." : ''}${js ? " run_javascript has Node's built-in modules." : ''} Or do it with the commands there are (sed, cut, sort, uniq …).`;
+  const packages = `Nothing can be installed here.${python ? " python3 has Python's standard library, and loads Pyodide's packages (numpy, pandas, matplotlib and more) and openpyxl, xlsxwriter, python-docx, python-pptx, pypdf, seaborn and tabulate when the code imports them (import xlsxwriter before pandas writes with it)." : ''}${js ? " run_javascript has Node's built-in modules." : ''} Or do it with the commands there are (sed, cut, sort, uniq …).`;
   const web = [has(FETCH_FILE) && 'fetch_file saves a file from the web into the working folder', has('fetch_url') && 'fetch_url reads a page'].filter(Boolean) as string[];
   const groups: [string[], string][] = [
     [['ruby', 'perl', 'php', 'deno', 'bun', 'java', 'go', 'gcc', 'make', 'sqlite3'], code],

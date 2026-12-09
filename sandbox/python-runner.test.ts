@@ -1,25 +1,35 @@
 // @vitest-environment node
-// The runner on Node's Pyodide (the package the app ships), with the standard library only: no package is fetched
+// The runner on Node's Pyodide (the package the app ships), with the standard library and the Python packages the app
+// ships (their wheels from tmp/python-packages, taken from PyPI the first time): none of Pyodide's CDN is fetched
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadPyodide } from 'pyodide';
+import { PYTHON_PACKAGES_DIR, pythonWheels } from '../scripts/python-packages';
+import { withPythonPackages } from '../src/lib/sandbox/python-packages';
 import { importAhead, importedFromPackages, packagesFor, runPython, type PyRun } from './python-runner';
 import { PYODIDE_CDN, PYODIDE_VERSION, PYTHON_VERSION } from './shell-protocol';
 
-const LOCK = JSON.parse(readFileSync('node_modules/pyodide/pyodide-lock.json', 'utf8'));
+const LOCK_TEXT = readFileSync('node_modules/pyodide/pyodide-lock.json', 'utf8');
+const LOCK = JSON.parse(LOCK_TEXT);
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 
-/** A run in /user/w with these files there, in a Pyodide started for it */
-async function run(main: PyRun['main'], o: { files?: Record<string, string>; argv?: string[]; stdin?: string; asked?: string[][] } = {}) {
-  const py = await loadPyodide();
+/**
+ * A run in /user/w with these files there, in a Pyodide started for it: with `shipped`, the Python packages the app
+ * ships load (from their wheels on disk) and nothing else does
+ */
+async function run(main: PyRun['main'], o: { files?: Record<string, string>; argv?: string[]; stdin?: string; asked?: string[][]; shipped?: boolean } = {}) {
+  const lock = o.shipped ? (await pythonWheels(), JSON.parse(withPythonPackages(LOCK_TEXT, `${resolve(PYTHON_PACKAGES_DIR)}/`))) : LOCK;
+  const py = await loadPyodide(o.shipped ? { lockFileContents: JSON.stringify(lock) } : {});
   const files = Object.fromEntries(Object.entries(o.files ?? {}).map(([n, s]) => [`/user/w/${n}`, enc(s)]));
   const r = await runPython(
     py,
     { main, argv: o.argv ?? ['-c'], cwd: '/user/w', env: { HOME: '/home/pyodide' }, isolated: false, stdin: enc(o.stdin ?? ''), files, dirs: ['/user', '/user/w'], roots: ['/user'], max: 1 << 20 },
-    LOCK,
+    lock,
     async (names) => {
       o.asked?.push(names);
+      if (o.shipped && names.every((n) => lock.packages[n]?.file_name.startsWith('/'))) return void (await py.loadPackage(names, { messageCallback: () => {} }));
       return names.length ? `python3: ${names.join(', ')} cannot be loaded in this test` : undefined;
     }
   );
@@ -78,6 +88,43 @@ describe('runPython', () => {
     const r = await run(code('import helper, json'), { files: { 'helper.py': 'import numpy.linalg\nfrom pandas import DataFrame\n' }, asked });
     expect(asked).toEqual([['numpy', 'pandas']]);
     expect(r).toMatchObject({ code: 1, out: '', err: 'python3: numpy, pandas cannot be loaded in this test\n', edits: [] });
+  });
+});
+
+// A PDF of one page that says "Hello PDF", written with the standard library
+const PDF = String.raw`
+content = b"BT /F1 12 Tf 10 50 Td (Hello PDF) Tj ET"
+objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+out, at = b"%PDF-1.4\n", []
+for i, o in enumerate(objs):
+    at.append(len(out))
+    out += b"%d 0 obj\n" % (i + 1) + o + b"\nendobj\n"
+xref = len(out)
+out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % a for a in at)
+out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+open("hello.pdf", "wb").write(out)
+`;
+
+describe('the Python packages the app ships', () => {
+  it('load when imported: openpyxl writes an .xlsx and reads it back, as it reads one XlsxWriter wrote', async () => {
+    const asked: string[][] = [];
+    const r = await run(
+      code(`import openpyxl, xlsxwriter
+wb = openpyxl.Workbook(); wb.active.append(["a", 1]); wb.save("a.xlsx")
+book = xlsxwriter.Workbook("b.xlsx"); book.add_worksheet().write_row(0, 0, ["b", 2]); book.close()
+print([[c.value for c in openpyxl.load_workbook(f).active[1]] for f in ("a.xlsx", "b.xlsx")])`),
+      { shipped: true, asked }
+    );
+    expect(asked).toEqual([['openpyxl', 'xlsxwriter']]);
+    expect(r).toMatchObject({ code: 0, out: "[['a', 1], ['b', 2]]\n", err: '' });
+    expect(r.edits.map((e) => e.op === 'write' && e.path)).toEqual(['/user/w/a.xlsx', '/user/w/b.xlsx']);
+  });
+
+  it('pypdf reads the text of a PDF, and tabulate lays out a table', async () => {
+    const r = await run(code(`${PDF}\nimport pypdf, tabulate\nprint(pypdf.PdfReader("hello.pdf").pages[0].extract_text())\nprint(tabulate.tabulate([["a", 1]], headers=["k", "v"]))`), { shipped: true });
+    expect(r).toMatchObject({ code: 0, out: 'Hello PDF\nk      v\n---  ---\na      1\n', err: '' });
   });
 });
 

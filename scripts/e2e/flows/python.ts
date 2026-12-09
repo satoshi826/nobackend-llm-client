@@ -1,5 +1,6 @@
 // The shell's python3: Pyodide in the sandbox, run on copies of the files a line reaches, giving back what it changed
 import { pyodidePackage, PYODIDE_CDN } from '../../pyodide-packages.ts';
+import { PYTHON_PACKAGES } from '../../../src/lib/sandbox/python-packages.ts';
 import { addVenice, type Flow, openSettings, send, settled } from './helpers.ts';
 
 const latest = (page: Parameters<Flow['run']>[0]['page']) => page.locator('[data-message-id]').last();
@@ -23,13 +24,68 @@ open("chart.png", "wb").write(png)
 print("wrote", len(png), "bytes")
 EOF`;
 
+// The Python packages the app ships: XlsxWriter writes an .xlsx that pandas reads (with openpyxl, loaded with pandas);
+// openpyxl writes one that pandas reads back; python-docx writes a .docx (lxml from Pyodide's CDN); pypdf reads the text of
+// a PDF the standard library wrote; seaborn draws a PNG
+const XLSX = `python3 - <<'EOF'
+import xlsxwriter
+book = xlsxwriter.Workbook("scores.xlsx")
+sheet = book.add_worksheet()
+for i, row in enumerate([["name", "score"], ["a", 3], ["b", 5]]):
+    sheet.write_row(i, 0, row)
+book.close()
+print("written")
+EOF`;
+const OPENPYXL = `python3 - <<'EOF'
+import openpyxl, pandas as pd
+wb = openpyxl.Workbook()
+wb.active.append(["item", "n"])
+wb.active.append(["x", 4])
+wb.save("report.xlsx")
+print(pd.read_excel("report.xlsx").to_dict("records"))
+EOF`;
+const DOCX = `python3 - <<'EOF'
+import docx
+d = docx.Document()
+d.add_heading("Report", 0)
+d.add_paragraph("total 18")
+d.save("report.docx")
+print([p.text for p in docx.Document("report.docx").paragraphs])
+EOF`;
+const PDF = String.raw`python3 - <<'EOF'
+content = b"BT /F1 12 Tf 10 50 Td (Hello PDF) Tj ET"
+objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+out, at = b"%PDF-1.4\n", []
+for i, o in enumerate(objs):
+    at.append(len(out))
+    out += b"%d 0 obj\n" % (i + 1) + o + b"\nendobj\n"
+xref = len(out)
+out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % a for a in at)
+out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+open("hello.pdf", "wb").write(out)
+import pypdf
+print(pypdf.PdfReader("hello.pdf").pages[0].extract_text())
+EOF`;
+const SEABORN = `python3 - <<'EOF'
+import seaborn as sns, matplotlib.pyplot as plt
+sns.barplot(x=["a", "b"], y=[3, 5])
+plt.savefig("bars.png")
+print(open("bars.png", "rb").read()[1:4].decode())
+EOF`;
+
 export const python: Flow = {
   name: 'python',
   label:
-    "a bash line running python3 -c asks first, its card showing the code → once run, what it printed comes back → a script given args, allowed always, reads the working folder's CSV and its file is saved → a heredoc writes a PNG → stdin piped in is read → an exit code and a traceback come back as Python gives them → with the network off, numpy fails at once, fetching nothing → numpy loads from Pyodide's CDN (served from the sha256-checked cache) → the next python3 finds numpy imported ahead → a run stopped by the user changes nothing",
+    "a bash line running python3 -c asks first, its card showing the code → once run, what it printed comes back → a script given args, allowed always, reads the working folder's CSV and its file is saved → a heredoc writes a PNG → stdin piped in is read → an exit code and a traceback come back as Python gives them → with the network off, numpy fails at once, fetching nothing → numpy loads from Pyodide's CDN (served from the sha256-checked cache) → the next python3 finds numpy imported ahead → the packages the app ships come from the app, never the CDN: XlsxWriter writes an .xlsx that pandas reads, openpyxl writes one pandas reads back, python-docx writes a .docx, pypdf reads a PDF, seaborn draws a PNG → with the network off, openpyxl still loads and python-docx says it needs lxml → a run stopped by the user changes nothing",
   sandboxReach: [new URL(PYODIDE_CDN).origin],
   async run({ page, url, a11y, shot }) {
     const fetched: string[] = [];
+    const fromApp: string[] = [];
+    page.on('request', (r) => {
+      if (/\/assets\/[^/]+\.whl$/.test(new URL(r.url()).pathname)) fromApp.push(r.url());
+    });
     await page.context().route(`${PYODIDE_CDN}**`, async (route) => {
       fetched.push(route.request().url());
       const body = await pyodidePackage(route.request().url());
@@ -113,6 +169,54 @@ export const python: Flow = {
     await send(page, bash("python3 -c 'import sys; print(\"numpy\" in sys.modules)'"));
     await latest(page).getByText(/^結果: True$/).waitFor({ timeout: 90_000 });
     await settled(page);
+
+    // The packages the app ships, from the app (each its wheel at most once), never from Pyodide's CDN
+    await send(page, bash(XLSX));
+    await latest(page).getByText(/^結果: written\s*\[saved: 1 file made\]$/).waitFor({ timeout: 90_000 });
+    await settled(page);
+    await send(page, bash(`python3 -c 'import pandas as pd; print(pd.read_excel("scores.xlsx")["score"].sum())'`));
+    await latest(page).getByText(/^結果: 8$/).waitFor({ timeout: 90_000 });
+    await settled(page);
+    await send(page, bash(OPENPYXL));
+    await latest(page).getByText(/^結果: \[\{'item': 'x', 'n': 4\}\]\s*\[saved: 1 file made\]$/).waitFor({ timeout: 90_000 });
+    await settled(page);
+    await send(page, bash(DOCX));
+    await latest(page).getByText(/^結果: \['Report', 'total 18'\]\s*\[saved: 1 file made\]$/).waitFor({ timeout: 90_000 });
+    await settled(page);
+    await send(page, bash(PDF));
+    await latest(page).getByText(/^結果: Hello PDF\s*\[saved: 1 file made\]$/).waitFor({ timeout: 90_000 });
+    await settled(page);
+    await send(page, bash(SEABORN));
+    await latest(page).getByText(/^結果: PNG\s*\[saved: 1 file made\]$/).waitFor({ timeout: 90_000 });
+    await settled(page);
+    const shipped = PYTHON_PACKAGES.map((p) => p.file);
+    const wheel = (u: string) => shipped.find((f) => u.slice(u.lastIndexOf('/') + 1).startsWith(f.slice(0, -'.whl'.length)));
+    if (fetched.some((u) => shipped.some((f) => u.endsWith(`/${f}`)))) throw new Error(`A package the app ships was fetched from Pyodide's CDN: ${JSON.stringify(fetched)}`);
+    const loaded = fromApp.map(wheel);
+    const want = shipped.filter((f) => !f.startsWith('python_pptx') && !f.startsWith('tabulate'));
+    if (want.some((f) => !loaded.includes(f)) || new Set(loaded).size !== loaded.length) throw new Error(`The app did not hand over each wheel once: ${JSON.stringify(fromApp)}`);
+    if (fetched.some((u) => /\/lxml-[^/]+\.whl$/.test(u)) !== true) throw new Error(`python-docx did not load lxml from Pyodide's CDN: ${JSON.stringify(fetched)}`);
+
+    // The network off: openpyxl still loads (the app's own file), python-docx names what it needs from the CDN. First
+    // the Python started ahead on Ask ends its fetching (of what seaborn needs), which is not this step's
+    for (let n = -1; n !== fetched.length; ) {
+      n = fetched.length;
+      await page.waitForTimeout(3000);
+    }
+    await openSettings(page, 'Running code');
+    await page.getByRole('tablist', { name: 'Network' }).getByRole('tab', { name: 'None' }).click();
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
+    const offline = fetched.length;
+    await send(page, bash(`python3 -c 'import openpyxl; print(openpyxl.load_workbook("report.xlsx").active["A2"].value)'`));
+    await latest(page).getByText(/^結果: x$/).waitFor({ timeout: 90_000 });
+    await settled(page);
+    await send(page, bash(`python3 -c 'import docx'`));
+    await latest(page).getByText(/^python3: lxml and typing-extensions are not in Python's standard library but among Pyodide's packages \(python-docx needs them\), .* the sandbox's network is off/s).waitFor({ timeout: 30_000 });
+    await settled(page);
+    if (fetched.length !== offline) throw new Error(`With the network off, Python fetched ${JSON.stringify(fetched.slice(offline))}`);
+    await openSettings(page, 'Running code');
+    await page.getByRole('tablist', { name: 'Network' }).getByRole('tab', { name: 'Ask' }).click();
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
 
     // Stopped by the user: what it wrote is not made
     await send(page, bash("python3 -c 'open(\"late.txt\", \"w\").write(\"x\"); import time; time.sleep(30)'"));

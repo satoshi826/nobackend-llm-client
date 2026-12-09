@@ -36,6 +36,11 @@ export const PYODIDE_VERSION = '314.0.8';
 export const PYODIDE_CDN = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
 export const PYTHON_VERSION = '3.14.2';
 /**
+ * Where a Python worker's Pyodide finds the files the app hands it (python-worker.ts answers them, never the network):
+ * its own, and the wheels of the packages the app ships, which their lock file entries name here
+ */
+export const PYODIDE_FILES = 'pyodide-files:/';
+/**
  * The environment every python3 run starts with, under the shell's own variables. Matplotlib draws without a screen and
  * keeps its font cache out of the folders whose changes come back: the cache is not the user's file
  */

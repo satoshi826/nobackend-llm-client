@@ -4,15 +4,15 @@
 // reaches, and it starts Pyodide from those files (never from the network); then the port to the command, which gives
 // it what to run (python-runner.ts). Before that it imports the modules of Pyodide's packages the Python before it
 // imported, when the page names them (a run of data work imports the same ones again). It loads the packages the code
-// imports from Pyodide's CDN where the network reaches it, runs the code, and answers on the port: { started },
+// imports: Pyodide's from its CDN where the network reaches it, and the wheels the app ships by asking the page
+// ({ file: { n, name } }), which asks the app and answers { file: { n, blob } } or { file: { n, error } }, network or
+// not. It runs the code, and answers on the port: { started },
 // { packages } as it loads them, { running }, then { result } or { failed }; and tells the page { imported }, the
 // modules the run imported from packages, for the Python after it. The page stops it afterwards.
 import type { loadPyodide as LoadPyodide, PyodideAPI } from 'pyodide';
-import { importAhead, importedFromPackages, runPython, type PyResult, type PyRun } from './python-runner';
-import { PYODIDE_CDN, type PyodideFiles } from './shell-protocol';
+import { fromCdn, importAhead, importedFromPackages, runPython, type Lock, type PyResult, type PyRun } from './python-runner';
+import { PYODIDE_CDN, PYODIDE_FILES as INDEX, type PyodideFiles } from './shell-protocol';
 
-/** Where Pyodide looks for its files: never fetched, answered from the files given (fetch below) */
-const INDEX = 'pyodide-files:/';
 const CDN_HOST = new URL(PYODIDE_CDN).host;
 
 /** What the page gives it first: Pyodide's files, what its network reaches, and the modules to import ahead */
@@ -25,6 +25,10 @@ interface Start {
 interface Take {
   port: MessagePort;
 }
+/** The page's answer to a file asked of it */
+interface FileAnswer {
+  file: { n: number; blob?: Blob; error?: string };
+}
 
 // What the CSP blocks here is told to the page, which asks the app about a site the user may allow
 addEventListener('securitypolicyviolation', (e) => postMessage({ blocked: e.blockedURI }));
@@ -34,14 +38,25 @@ addEventListener('securitypolicyviolation', (e) => postMessage({ blocked: e.bloc
 };
 
 let given: Start['files'] | undefined;
+/** Files asked of the page, by number */
+const asked = new Map<number, { resolve(b: Blob): void; reject(e: Error): void }>();
+let lastAsked = 0;
+const askPage = (name: string) =>
+  new Promise<Blob>((resolve, reject) => {
+    asked.set(++lastAsked, { resolve, reject });
+    postMessage({ file: { n: lastAsked, name } });
+  });
+
 const plainFetch = self.fetch.bind(self);
-self.fetch = (input, init) => {
+self.fetch = async (input, init) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
   if (!url.startsWith(INDEX)) return plainFetch(input, init);
   const name = url.slice(INDEX.length);
-  const blob = name === 'pyodide.asm.wasm' ? given?.wasm : name === 'python_stdlib.zip' ? given?.stdlib : undefined;
-  if (!blob) return Promise.reject(new TypeError(`${name} is not among Pyodide's files`));
-  return Promise.resolve(new Response(blob, { headers: { 'content-type': name.endsWith('.wasm') ? 'application/wasm' : 'application/zip' } }));
+  const own = name === 'pyodide.asm.wasm' || name === 'python_stdlib.zip';
+  const blob = own ? (name.endsWith('.wasm') ? given?.wasm : given?.stdlib) : await askPage(name);
+  // The app's own files, as its build checked them: no hash to check here (and no crypto.subtle in a page with no origin)
+  if (!blob) throw new TypeError(`${name} is not among Pyodide's files`);
+  return new Response(blob, { headers: { 'content-type': name.endsWith('.wasm') ? 'application/wasm' : 'application/zip' } });
 };
 
 async function start(files: Start['files']): Promise<PyodideAPI> {
@@ -61,17 +76,30 @@ async function start(files: Start['files']): Promise<PyodideAPI> {
 
 const inWords = (names: string[]) => (names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
-/** Starts Pyodide, then imports ahead what it was asked to: a package that does not load is left to the run */
+/**
+ * Starts Pyodide, then imports ahead what it was asked to: a package that does not load is left to the run, and so is
+ * one that needs Pyodide's CDN with the network off
+ */
 async function startAhead({ files, network, ahead }: Start): Promise<PyodideAPI> {
   const py = await start(files);
-  if (ahead.length && network.network !== 'none')
-    await importAhead(py, JSON.parse(files.lock), ahead, (names) => py.loadPackage(names, { messageCallback: () => {}, errorCallback: () => {} }).then(() => {})).catch(() => {});
+  const lock: Lock = JSON.parse(files.lock);
+  if (ahead.length)
+    await importAhead(py, lock, ahead, async (names) => {
+      if (network.network === 'none' && fromCdn(lock, names).length) throw new Error('the network is off');
+      await py.loadPackage(names, { messageCallback: () => {}, errorCallback: () => {} });
+    }).catch(() => {});
   return py;
 }
 
 let begun: (Start & { started: Promise<PyodideAPI> }) | undefined;
-onmessage = (e: MessageEvent<Start | Take>) => {
-  if ('files' in e.data) {
+onmessage = (e: MessageEvent<Start | Take | FileAnswer>) => {
+  if ('file' in e.data) {
+    const { n, blob, error } = e.data.file;
+    const w = asked.get(n);
+    asked.delete(n);
+    if (blob instanceof Blob) w?.resolve(blob);
+    else w?.reject(new TypeError(String(error)));
+  } else if ('files' in e.data) {
     begun = { ...e.data, started: startAhead(e.data) };
     // A Python that did not start says so to the command that takes it
     begun.started.catch(() => {});
@@ -91,13 +119,18 @@ function serve(port: MessagePort, { files, network, started }: NonNullable<typeo
     }
     say({ started: true });
     let r: PyResult;
+    const lock: Lock = JSON.parse(files.lock);
     try {
-      r = await runPython(py, m.data.run, JSON.parse(files.lock), async (names) => {
+      r = await runPython(py, m.data.run, lock, async (names) => {
         if (names.length) {
-          // With the network off nothing is fetched: a request would only be refused. On the allowed sites, one not
-          // on the list is blocked and the user asked about it
-          if (network.network === 'none')
-            return `python3: ${inWords(names)} ${names.length === 1 ? 'is' : 'are'} not in Python's standard library but among Pyodide's packages, which come from ${CDN_HOST}, and the sandbox's network is off (Settings → Running code). Use the standard library instead, or ask the user to turn the network on.`;
+          // With the network off nothing is fetched from Pyodide's CDN: a request would only be refused (the app's
+          // own wheels still load). On the allowed sites, one not on the list is blocked and the user asked about it
+          const cdn = network.network === 'none' ? fromCdn(lock, names) : [];
+          if (cdn.length) {
+            const via = names.filter((n) => !cdn.includes(n) && fromCdn(lock, [n]).length);
+            const needs = via.length ? ` (${inWords(via)} ${via.length === 1 ? 'needs' : 'need'} ${cdn.length === 1 ? 'it' : 'them'})` : '';
+            return `python3: ${inWords(cdn)} ${cdn.length === 1 ? 'is' : 'are'} not in Python's standard library but among Pyodide's packages${needs}, which come from ${CDN_HOST}, and the sandbox's network is off (Settings → Running code). Use the standard library instead, or ask the user to turn the network on.`;
+          }
           say({ packages: names });
           const errors: string[] = [];
           try {
@@ -106,7 +139,7 @@ function serve(port: MessagePort, { files, network, started }: NonNullable<typeo
             errors.push(String((err as Error)?.message ?? err));
           }
           const missing = names.filter((n) => !(n in py.loadedPackages));
-          if (missing.length) return `python3: could not load ${inWords(missing)} from ${PYODIDE_CDN}${errors.length ? `: ${errors.join('; ')}` : ''}`;
+          if (missing.length) return `python3: could not load ${inWords(missing)} from ${fromCdn(lock, missing).length ? PYODIDE_CDN : 'the app'}${errors.length ? `: ${errors.join('; ')}` : ''}`;
         }
         say({ running: true });
         return undefined;
@@ -115,7 +148,7 @@ function serve(port: MessagePort, { files, network, started }: NonNullable<typeo
       return say({ failed: `python3: ${(err as Error)?.message ?? err}` });
     }
     try {
-      postMessage({ imported: importedFromPackages(py, JSON.parse(files.lock)) });
+      postMessage({ imported: importedFromPackages(py, lock) });
     } catch {
       // A Python the code left unusable names nothing
     }

@@ -7,7 +7,7 @@ import { moveFolder as moveStoredFolder } from '../lib/db/paths';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
 import { currentId, currentPath, loadConversations, showMessage, touchConversation } from '../state/conversations';
 import { beginRun, endRun } from '../state/runs';
-import { saveSettings } from '../state/settings';
+import { saveSettings, settings } from '../state/settings';
 import { openModelPicker, openSettings } from '../state/ui';
 import type { ModelInfo, Part } from '../lib/providers/types';
 import type { PerfCounts } from './counter';
@@ -41,9 +41,18 @@ export interface SeedSpec {
   usage?: number;
   /** Skills of the user's own (the model may save many) */
   skills?: number;
+  /** A page in site/ (index.html, its stylesheet and its script), whose script draws a table of SITE_ROWS rows */
+  site?: boolean;
 }
 
 export const LONG_CONVERSATION = 'perf-long';
+/** Rows of the table the seeded site draws */
+const SITE_ROWS = 500;
+const SITE = {
+  'site/index.html': `<!doctype html><html><head><meta charset="utf-8"><title>Report</title><link rel="stylesheet" href="style.css"></head><body><h1>Report</h1><table><tbody id="rows"></tbody></table><script src="app.js"></script></body></html>`,
+  'site/style.css': `body { font: 14px system-ui; margin: 2rem } table { border-collapse: collapse } td { border: 1px solid #ccc; padding: 2px 6px }`,
+  'site/app.js': `const rows = document.getElementById('rows');\nfor (let i = 0; i < ${SITE_ROWS}; i++) rows.insertAdjacentHTML('beforeend', '<tr><td>' + i + '</td><td>Item ' + i + '</td><td>' + (i * 7) % 100 + '</td></tr>');\ndocument.body.dataset.drawn = 'yes';`
+};
 
 /**
  * The provider perf builds add (VITE_CUSTOM_PROVIDERS, set by scripts/perf): needs no key, and points at the mock
@@ -161,8 +170,8 @@ function mixedConversation(n: number, now: number): MessageRecord[] {
 /** Generate data for measurements (in perf mode's own database). Reload afterwards so the app starts from it */
 async function seed(spec: SeedSpec) {
   const now = Date.now();
-  // The chat shows only with a provider set up (and the passphrase question answered)
-  await saveSettings({ enabledProviders: [PERF_PROVIDER], passphrasePrompted: true });
+  // The chat shows only with a provider set up (and the passphrase question answered); one set up before stays
+  await saveSettings({ enabledProviders: [...new Set([...settings.peek().enabledProviders, PERF_PROVIDER])], passphrasePrompted: true });
   // Short conversations in one go (thousands of them), encrypted after encrypt() as the app would store them
   const convs: Conversation[] = [];
   const msgs: MessageRecord[] = [];
@@ -203,6 +212,7 @@ async function seed(spec: SeedSpec) {
     const path = c === null ? `folder-${i % folders}/notes-${i}.md` : `work-${c}/notes-${i}.md`;
     await createFile(newFile({ id: `perf-f${i}`, path, origin: { kind: 'made' }, text, by: 'model', conversationId: c === null ? undefined : `perf-c${c}` }), text);
   }
+  if (spec.site) for (const [i, [path, text]] of Object.entries(SITE).entries()) await createFile(newFile({ id: `perf-site-${i}`, path, origin: { kind: 'made' }, text, by: 'model' }), text);
   if (spec.usage) {
     const n = spec.usage;
     await db().usage.bulkPut(

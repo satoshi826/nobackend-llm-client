@@ -1,7 +1,9 @@
 # Measuring UI performance
 
 `npm run perf` builds two versions of the app, serves each, and runs the same scenarios on both in turn, each run in a
-fresh Chromium with the CPU slowed 4×. It prints a Markdown report and keeps every value in `tmp/perf/results/<time>/`.
+fresh Chromium with the CPU slowed 4×. It prints a Markdown report and keeps every value in `tmp/perf/results/<time>/`,
+saved after each scenario. A scenario that fails is listed at the end of the report (with a screenshot in `tmp/perf/`),
+and the others still run.
 
 ```bash
 npm run perf                                  # the last commit (base) against the working tree (head)
@@ -29,6 +31,10 @@ Each scenario fills an empty database (not measured), then measures its steps. F
 
 All but `time` are counted until the page has settled after it is ready (no long task for 1 s).
 
+The report also gives each build's startup size: the JS and CSS that load before the first screen (what `index.html`
+names, and the chunk of the UI text in Japanese or Chinese, `language-<lang>-*.js`), gzipped, the JS for each
+language.
+
 A difference is marked (🔴 slower, 🟢 faster) when the Mann–Whitney U test gives p < 0.01 and the medians differ by 3%
 or more. Counts that are the same in every run are compared as they are. Use 7 runs or more (the default): with 5 a
 side, even two sets of values that do not overlap stay above the limit.
@@ -40,7 +46,8 @@ side, even two sets of values that do not overlap stay above the limit.
   makes; a release build has none. It keeps its data in a database of its own, and exposes `window.__perf` (seeding
   data, a simulated streaming answer, and `start()` / `stop()` for counting by hand): `src/perf/counter.ts`,
   `src/perf/index.ts`.
-- Perf builds add a provider that needs no key and answers from the mock server, so the chat shows without keys.
+- Perf builds add a provider that needs no key and answers from the mock server, so the chat shows without keys, and
+  take Venice from the mock server too (image mode and video mode need a key of it: the `modes` scenario saves one).
 - Scenarios: `scenarios.ts`. A step's `ready` condition runs in the page and looks at what is on screen
   (`data-message-id`, `data-entry`).
 

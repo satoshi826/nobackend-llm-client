@@ -1,5 +1,6 @@
 // What a measurement does: each scenario seeds its data (not measured), then measures its steps in order.
 // `ready` conditions run in the page; they look at what is on screen (data-message-id, data-entry).
+import type { Locator, Page } from 'playwright';
 import type { Probe, Metrics } from './measure.ts';
 
 /** The data every scenario starts from (src/perf/index.ts seed) */
@@ -28,8 +29,31 @@ const shown = (id: string) => `!!document.querySelector('[data-message-id="${id}
 /** A conversation chosen in the sidebar: its row selected and its title in the header (before its messages show) */
 const chosen = (title: string) =>
   `!!document.querySelector('button[aria-current="true"]')?.textContent.includes(${JSON.stringify(title)}) && document.querySelector('main h1')?.textContent === ${JSON.stringify(title)}`;
-/** A click on a conversation's row in the sidebar, found before the step (finding it among the rows is not timed) */
+/** On a phone, the sidebar is a drawer: opened before what is timed */
+async function sidebar(page: Page) {
+  if (page.viewportSize()!.width >= 768 || (await page.locator('[data-dialog-backdrop]').count())) return;
+  await page.getByRole('button', { name: 'Menu', exact: true }).locator('visible=true').first().click();
+  // Slid in: a press on it is not held back by its motion
+  await page.locator('aside').evaluate(async (el) => {
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await Promise.all(el.getAnimations().map((a) => a.finished));
+  });
+}
+/** A long press, as a finger makes it on a touch screen */
+async function longPress(page: Page, target: Locator) {
+  const box = (await target.boundingBox())!;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
+  await page.waitForTimeout(700);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+/**
+ * A click on a conversation's row in the sidebar, found before the step (finding it among the rows, and opening the
+ * drawer on a phone, is not timed)
+ */
 async function rowClick(probe: Probe, title: string): Promise<() => Promise<void>> {
+  await sidebar(probe.page);
   const row = await probe.page.getByRole('button', { name: title, exact: true }).first().elementHandle();
   return () => row!.click();
 }
@@ -51,6 +75,7 @@ type ShellAnswer = { code: number; stderr: string; error?: string; read: number;
 const modelRows = () => `document.querySelectorAll('[role="dialog"] li').length`;
 
 export const SCENARIOS: Scenario[] = [
+  ...(['en', 'ja', 'zh'] as const).map(bootScenario),
   {
     name: 'chat',
     label: `Chat (a conversation of ${SEED.longMessages} messages)`,
@@ -124,14 +149,26 @@ export const SCENARIOS: Scenario[] = [
       const out: Record<string, Metrics> = {};
       // Ready when a screenful shows (an app that draws every entry first is ready only after all of them)
       out.open = await probe.load(`${base}/#/files?type=text`, `${entries()} >= 60`);
-      // Pick five entries one by one (their check boxes show on hover; clicked directly)
-      out.select = await probe.action(async () => {
-        const boxes = probe.page.locator('[data-entry] input[type="checkbox"]');
-        for (let i = 0; i < 5; i++) await boxes.nth(i).click({ force: true });
-      }, `document.querySelectorAll('[data-entry] input[type="checkbox"]:checked').length === 5`);
-      await probe.page.keyboard.press('Escape');
-      out.search = await probe.action(() => probe.page.getByRole('textbox').first().fill('notes-17'), `${entries()} < ${SEED.files} && ${entries()} > 0`);
-      await probe.page.getByRole('textbox').first().fill('');
+      // Pick five entries one by one: with their check boxes, which show on hover; on a phone, which has none, a long
+      // press on the first starts picking (not timed) and a tap picks each of the others
+      const picked = `document.querySelectorAll('[data-entry] input[type="checkbox"]:checked').length === 5`;
+      if (probe.page.viewportSize()!.width < 768) {
+        await longPress(probe.page, probe.page.locator('[data-entry]').first());
+        await probe.page.waitForFunction(`document.querySelectorAll('[data-entry] input[type="checkbox"]:checked').length === 1`, undefined, { timeout: 60_000 });
+        out.select = await probe.action(async () => {
+          for (let i = 1; i < 5; i++) await probe.page.locator('[data-entry]').nth(i).tap();
+        }, picked);
+      } else
+        out.select = await probe.action(async () => {
+          const boxes = probe.page.locator('[data-entry] input[type="checkbox"]');
+          for (let i = 0; i < 5; i++) await boxes.nth(i).click({ force: true });
+        }, picked);
+      await probe.page.getByRole('button', { name: 'Clear selection', exact: true }).click();
+      // On a phone the field opens from its button first (not timed)
+      if (probe.page.viewportSize()!.width < 640) await probe.page.getByRole('button', { name: 'Search files', exact: true }).click();
+      const field = probe.page.getByRole('textbox').locator('visible=true').first();
+      out.search = await probe.action(() => field.fill('notes-17'), `${entries()} < ${SEED.files} && ${entries()} > 0`);
+      await field.fill('');
       // Into a folder, as a link in the app does (the hash changes; the app does not reload)
       out.folder = await probe.action(
         () => probe.page.evaluate(() => (location.hash = '#/files/folder-3/')),
@@ -148,7 +185,7 @@ export const SCENARIOS: Scenario[] = [
       await prepare(probe, base, cpu, SEED_MANY);
       const out: Record<string, Metrics> = {};
       out.open = await probe.load(`${base}/#/c/perf-long`, shown(LAST_MESSAGE));
-      out.switch = await probe.action(() => probe.page.getByRole('button', { name: 'Conversation 0', exact: true }).first().click(), shown('perf-c0-a'));
+      out.switch = await probe.action(await rowClick(probe, 'Conversation 0'), shown('perf-c0-a'));
       // A message sent in an old conversation moves it to the top
       out.send = await probe.action(() => touch(probe, 'perf-c4000'), 'true');
       out.files = await probe.action(() => probe.page.evaluate(() => (location.hash = '#/files?type=text')), `${entries()} >= 60`);
@@ -173,6 +210,67 @@ export const SCENARIOS: Scenario[] = [
       await prepare(probe, base, cpu, { conversations: 150, files: LARGE_FILES, folders: 50 });
       const out: Record<string, Metrics> = {};
       out.open = await probe.load(`${base}/#/files?type=text`, `${entries()} >= 60`);
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  },
+  {
+    name: 'page',
+    label: `An HTML page in the preview (with its stylesheet and script, drawing a table), among ${SEED.files} files: opened, and drawn again`,
+    async run(probe, base, cpu) {
+      const { page } = probe;
+      await prepare(probe, base, cpu, { conversations: 3, files: SEED.files, folders: SEED.folders, site: true });
+      await probe.load(`${base}/#/files/site/`, `${entries()} >= 3`);
+      // The page in the sandbox's frame: drawn when its script has filled the table
+      const frame = page.frameLocator('iframe[title="Preview"]');
+      const drawn = () => frame.locator('body[data-drawn="yes"]').waitFor({ timeout: 120_000 });
+      const out: Record<string, Metrics> = {};
+      const entry = await page.locator('[data-entry] button').filter({ hasText: 'index.html' }).first().elementHandle();
+      out.open = await probe.action(
+        async () => {
+          await entry!.click();
+          await drawn();
+        },
+        'true',
+        { selected: `!!${previewShown}` }
+      );
+      // The page loaded and drawn anew, as its reload button does (the frame before it marked, so it is not taken for the new one)
+      await frame.locator('body').evaluate((b) => (b.dataset.drawn = 'before'));
+      out.reload = await probe.action(async () => {
+        await page.getByRole('button', { name: 'Reload the page', exact: true }).click();
+        await drawn();
+      }, 'true');
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  },
+  {
+    name: 'modes',
+    label: 'Image mode and video mode turned on in a conversation (Venice, answered by the mock server)',
+    async run(probe, base, cpu) {
+      const { page } = probe;
+      await page.goto(`${base}/`);
+      await page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
+      // Venice's key saved as on the first start, its passphrase left for later
+      await page.getByRole('button', { name: /Venice\.ai/ }).click();
+      const keys = page.frameLocator('iframe[title="Key settings"]');
+      await keys.getByRole('textbox').fill('mock-key');
+      await keys.getByRole('button', { name: /save/i }).click();
+      await page.frameLocator('iframe[title="Key protection"]').getByRole('textbox').first().waitFor();
+      await page.getByRole('button', { name: 'Later' }).click();
+      await page.evaluate((spec) => (window as unknown as Tools).__perf.seed(spec), { conversations: 3 });
+      await page.goto('about:blank');
+      await page.goto(`${base}/#/c/perf-c0`);
+      await page.waitForFunction(shown('perf-c0-a'), undefined, { timeout: 60_000 });
+      await page.getByRole('button', { name: 'Video', exact: true }).waitFor();
+      await probe.throttle(cpu);
+      const out: Record<string, Metrics> = {};
+      // Ready when the mode's model shows (its list loaded)
+      const model = (kind: string) => `[...document.querySelectorAll('button')].some((b) => /^${kind} model: (?!Loading)/.test(b.getAttribute('aria-label') ?? ''))`;
+      out.image = await probe.action(() => page.getByRole('button', { name: 'Image', exact: true }).click(), model('Image'));
+      await page.getByRole('button', { name: 'Image', exact: true }).click();
+      await page.getByRole('button', { name: 'Video', exact: true }).waitFor();
+      out.video = await probe.action(() => page.getByRole('button', { name: 'Video', exact: true }).click(), model('Video'));
       out.heap = { heap: await probe.heap() };
       return out;
     }
@@ -243,13 +341,17 @@ export const SCENARIOS: Scenario[] = [
       // The menu by the input box, as a person opens it to attach one
       out.menu = await probe.action(() => probe.page.getByRole('button', { name: 'Skills', exact: true }).first().click(), `document.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemcheckbox"]').length > 0`);
       await probe.page.keyboard.press('Escape');
-      // Ready when a screenful shows (a list that draws every skill first is ready only after all of them)
-      out.tab = await probe.action(() => probe.page.evaluate(() => (window as unknown as Tools).__perf.settingsTab('skills')), `document.body.textContent.includes('skill-019')`);
+      // Ready when a screenful shows (a list that draws every skill first is ready only after all of them): 20 skills,
+      // on a phone 2
+      const screenful = probe.page.viewportSize()!.width < 768 ? 'skill-001' : 'skill-019';
+      out.tab = await probe.action(() => probe.page.evaluate(() => (window as unknown as Tools).__perf.settingsTab('skills')), `document.body.textContent.includes('${screenful}')`);
       // Down to the end of the list, a screenful at a time
       out.scroll = await probe.action(async () => {
         for (let i = 0; i < 200; i++) {
           const done = await probe.page.evaluate(() => {
-            const area = document.querySelector('[role="tabpanel"]') as HTMLElement | null;
+            // The area that scrolls the list: the tab's page, or on a phone the page the tab opens
+            let area = [...document.querySelectorAll('[role="dialog"] *')].find((e) => e.textContent === 'skill-000') as HTMLElement | null;
+            while (area && !(area.scrollHeight > area.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(area).overflowY))) area = area.parentElement;
             if (!area) return false;
             area.scrollBy(0, area.clientHeight);
             return area.scrollTop + area.clientHeight >= area.scrollHeight - 2 && document.body.textContent.includes('skill-299');
@@ -375,6 +477,23 @@ export const SCENARIOS: Scenario[] = [
   }
 ];
 
+/** The app's first start (an empty database) in a browser set to `lang`, until its first screen shows */
+function bootScenario(lang: 'en' | 'ja' | 'zh'): Scenario {
+  return {
+    name: lang === 'en' ? 'boot' : `boot${lang[0].toUpperCase()}${lang[1]}`,
+    label: `The first start (an empty database), in ${{ en: 'English', ja: 'Japanese', zh: 'Chinese' }[lang]}`,
+    async run(probe, base, cpu) {
+      await probe.page.addInitScript((l) => Object.defineProperty(navigator, 'languages', { get: () => [l] }), lang);
+      await probe.throttle(cpu);
+      const out: Record<string, Metrics> = {};
+      // Its first screen: the sidebar, and the first steps with the providers to choose from
+      out.open = await probe.load(`${base}/`, `!!document.querySelector('aside') && !!document.querySelector('main h2')`);
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  };
+}
+
 /**
  * Opening a conversation of `n` messages of every kind (src/perf/index.ts longMixed) from the sidebar, with a
  * passphrase or without; then its next older page, and away to a short one and back
@@ -396,15 +515,16 @@ function openScenario(n: number, passphrase: boolean): Scenario {
         if (o.passphrase) await __perf.encrypt();
         await __perf.seed({ conversations: 3, longMessages: o.n, longMixed: true });
       }, { n, passphrase });
-      const toShort = await rowClick(probe, 'Conversation 0');
-      const toLong = await rowClick(probe, 'Long conversation');
-      await toShort();
+      // Each row found (and on a phone the drawer opened) just before its step: on a phone, a press closes the drawer
+      const toShort = () => rowClick(probe, 'Conversation 0');
+      const toLong = () => rowClick(probe, 'Long conversation');
+      await (await toShort())();
       await probe.page.waitForFunction(shown('perf-c0-a'), undefined, { timeout: 60_000 });
       await probe.throttle(cpu);
       const out: Record<string, Metrics> = {};
       // selected: until it shows as chosen; first: its first messages on screen; time: down to its last one
       const marks = { selected: chosen('Long conversation'), first: `!!document.querySelector('${long}')` };
-      out.open = await probe.action(toLong, last, marks);
+      out.open = await probe.action(await toLong(), last, marks);
       out.open.heap = await probe.heap();
       // Scrolled to the top: the page of messages above the ones shown
       const count = `document.querySelectorAll('${long}').length`;
@@ -413,8 +533,8 @@ function openScenario(n: number, passphrase: boolean): Scenario {
         () => probe.page.evaluate(() => (document.querySelector('.chat-scroll')!.scrollTop = 0)),
         `${count} > ${before}`
       );
-      out.toShort = await probe.action(toShort, shown('perf-c0-a'), { selected: chosen('Conversation 0') });
-      out.back = await probe.action(toLong, last, marks);
+      out.toShort = await probe.action(await toShort(), shown('perf-c0-a'), { selected: chosen('Conversation 0') });
+      out.back = await probe.action(await toLong(), last, marks);
       return out;
     }
   };
@@ -443,18 +563,8 @@ function viewsScenario(n: number): Scenario {
       await page.waitForFunction(last, undefined, { timeout: 60_000 });
       // Read whole and counted (the context meter shows its count), so the first step starts from a settled chat
       await page.waitForFunction(() => !!document.querySelector('button[aria-label^="Context usage"] .tabular-nums'), undefined, { timeout: 60_000 });
-      /** On a phone, the sidebar is a drawer: opened before what is timed */
-      const drawer = async () => {
-        if (!phone || (await page.locator('[data-dialog-backdrop]').count())) return;
-        await page.getByRole('button', { name: 'Menu', exact: true }).locator('visible=true').first().click();
-        // Slid in: a press on it is not held back by its motion
-        await page.locator('aside').evaluate(async (el) => {
-          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-          await Promise.all(el.getAnimations().map((a) => a.finished));
-        });
-      };
       const tabClick = async (name: string) => {
-        await drawer();
+        await sidebar(page);
         const el = await page.getByRole('tab', { name, exact: true }).elementHandle();
         return () => el!.click();
       };
@@ -477,7 +587,7 @@ function viewsScenario(n: number): Scenario {
       out.file = await probe.action(() => entry!.click(), `${named} && ${fileShown}.textContent.includes('Line 1 of file')`, { selected: named });
       await page.keyboard.press('Escape');
       await page.waitForFunction(`!${previewShown}`, undefined, { timeout: 60_000 });
-      await drawer();
+      await sidebar(page);
       const settings = await page.getByRole('button', { name: 'Settings', exact: true }).elementHandle();
       // Ready with its tabs: beside a tab's page, or on a phone in a list
       out.settings = await probe.action(() => settings!.click(), `!!document.querySelector('[role="dialog"] [role="tabpanel"], [role="dialog"] [data-tab]')`, {

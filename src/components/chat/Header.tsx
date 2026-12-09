@@ -41,12 +41,14 @@ function ContextMeter() {
   const u = loaded && counted ? contextUsage.value : null;
   const pct = u?.ratio != null ? Math.round(u.ratio * 100) : null;
   const busy = compactingConv.value === currentConv.value.id;
+  // What the button shows; its name says the same, so it is found by what is seen
+  const shown = !u ? '' : pct != null ? `${formatNumber(pct)}%` : `${formatNumber(Math.round(u.total / 1000))}K`;
   const tone = pct == null ? '' : pct >= 80 ? 'text-danger' : pct >= 60 ? 'text-warn' : '';
   return (
     <>
       <Button
         ref={ref}
-        aria-label={pct != null ? t('context.labelPct', { pct: formatNumber(pct) }) : t('context.label')}
+        aria-label={shown ? t('context.labelShown', { shown }) : t('context.label')}
         title={t('context.label')}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -55,7 +57,7 @@ function ContextMeter() {
         class={cx('text-xs', tone, open && 'bg-glass-strong')}
       >
         {busy ? <Spinner class="size-4" /> : <Icon name="compress" class="size-4" />}
-        {u && <span class="tabular-nums">{pct != null ? `${pct}%` : `${formatNumber(Math.round(u.total / 1000))}K`}</span>}
+        {shown && <span class="tabular-nums">{shown}</span>}
       </Button>
       {open && (
         <Popover anchor={ref.current} onClose={() => setOpen(false)} placement="bottom-end" role="dialog" label={t('context.label')} class="w-80 p-4!">

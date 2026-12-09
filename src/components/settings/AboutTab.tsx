@@ -5,7 +5,7 @@ import { APP_BUILD, checkForUpdate, checksForUpdates, isDevBuild, newerBuild, sh
 import { showToast } from '../../state/ui';
 import { formatDateTime } from '../../lib/i18n';
 import { Button, Chevron, Collapse, Icon, Spinner } from '../ui';
-import { Group, Row, ToggleRow } from '../settings-ui';
+import { Group, Row, ToggleRow } from './settings-ui';
 import { saveSettings, settings } from '../../state/settings';
 import { t } from './messages';
 

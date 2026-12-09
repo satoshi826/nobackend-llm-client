@@ -4,7 +4,7 @@ import type { ComponentChildren } from 'preact';
 import { useRef, useState } from 'preact/hooks';
 import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
 import { Badge, Button, Icon, Segmented, Select, Spinner, cx, type IconName } from '../../../components/ui';
-import { Switch } from '../../../components/settings-ui';
+import { Switch } from '../../../components/settings/settings-ui';
 import { openSettings } from '../../../state/ui';
 import { t } from '../messages';
 

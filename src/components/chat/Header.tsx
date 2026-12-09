@@ -5,7 +5,7 @@ import { compactConversation, compactingConv, compactionPreview, contextUsage, l
 import { settings } from '../../state/settings';
 import { isStreaming } from '../../state/runs';
 import { contextPanelOpen, openSettings } from '../../state/ui';
-import { conversationCosts, loadConversationCost } from '../../state/costs';
+import { conversationCosts, loadConversationCost } from '../../state/request-helpers';
 import { Fragment } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Badge, Button, Chip, Icon, Spinner, cx } from '../ui';

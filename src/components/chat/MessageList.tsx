@@ -31,8 +31,7 @@ export function MessageList({ inert, class: cls }: { inert?: boolean; class?: st
   // Gone from the path (another version chosen): from the same place, still at least a page
   const from = found >= 0 ? found : Math.min(oldest.at, Math.max(0, path.length - PAGE));
   const last = path[path.length - 1];
-  // Also scroll to the bottom when reply suggestions are added
-  const lastLen = last ? last.parts.reduce((n, p) => n + ('text' in p ? (p as { text: string }).text.length : 0), 0) + last.parts.length + (last.suggestions?.length ?? 0) + (suggestingFor.value === last.id ? 1 : 0) : 0;
+  const suggesting = suggestingFor.value;
 
   /**
    * Follow the end. Where this leaves the list is where the user's next move is measured from: the end may be above
@@ -48,10 +47,12 @@ export function MessageList({ inert, class: cls }: { inert?: boolean; class?: st
   useLayoutEffect(() => {
     if (scroller.current) toEnd(scroller.current);
   }, []);
+  // The path changes when a message starts or ends (a message being written grows in its own view, followed below), and
+  // when reply suggestions are asked for or arrive
   useEffect(() => {
     const el = scroller.current;
     if (el && stick.current) toEnd(el);
-  }, [path.length, lastLen]);
+  }, [path.length, last, suggesting]);
   // Content can grow after rendering (images loading, code highlighting): keep following the bottom. Not while a
   // message is edited in the list: its box grows where it is, and following the bottom would push it under the header
   useEffect(() => {

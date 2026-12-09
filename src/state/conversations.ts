@@ -47,26 +47,18 @@ function makeDraft(temporary: boolean): Conversation {
 
 export const draft = signal<Conversation>(makeDraft(false));
 
-// When the model list arrives later, fill in the draft's model
+// The draft's model is filled in when the model list arrives later, and, once the key status is known, a new chat that
+// landed on a provider without a usable key switches to one that can be used right away (the default is chosen before
+// keys are known at startup)
 effect(() => {
-  const d = draft.peek();
-  const vis = visibleModels.value;
-  if (!d.modelId && vis.length) {
-    const m = defaultModel();
-    draft.value = { ...d, providerId: m.providerId, modelId: m.modelId };
-  }
-});
-
-// Once the key status is known, a new chat that landed on a provider without a usable key
-// switches to one that can be used right away (the default is chosen before keys are known at startup)
-effect(() => {
-  if (!vaultStatusKnown.value) return;
+  const known = vaultStatusKnown.value;
   void keyInfos.value;
-  void visibleModels.value;
+  if (!visibleModels.value.length) return;
   const d = draft.peek();
-  if (currentId.peek() !== null || accountInUse(d.providerId)) return;
+  if (d.modelId && !(known && currentId.peek() === null && !accountInUse(d.providerId))) return;
   const m = defaultModel();
-  if (m.modelId && m.providerId !== d.providerId && accountInUse(m.providerId)) draft.value = { ...d, providerId: m.providerId, modelId: m.modelId };
+  if (!m.modelId || (d.modelId && (m.providerId === d.providerId || !accountInUse(m.providerId)))) return;
+  draft.value = { ...d, providerId: m.providerId, modelId: m.modelId };
 });
 
 export const isDraft = computed(() => currentId.value === null);

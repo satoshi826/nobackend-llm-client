@@ -1,6 +1,6 @@
 // Settings → ファイル
 import { useEffect, useState } from 'preact/hooks';
-import { Group, PermissionRow, Row, ToggleRow } from '../../../components/settings-ui';
+import { Group, PermissionRow, Row, ToggleRow } from '../../../components/settings/settings-ui';
 import { Button, Icon } from '../../../components/ui';
 import { FILE_TOOLS, FILE_TOOLS_DEFAULT, PREVIEW_PAGE } from '../tools';
 import { fileSettings, filesFolder, showInFinder } from '../state';

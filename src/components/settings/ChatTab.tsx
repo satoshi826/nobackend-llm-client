@@ -2,7 +2,7 @@
 import { saveSettings, settings, textSettings } from '../../state/settings';
 import { formatNumber } from '../../lib/i18n';
 import { Select, TextArea, TextField } from '../ui';
-import { Group, ModelChoice, Row, ToggleRow } from '../settings-ui';
+import { Group, ModelChoice, Row, ToggleRow } from './settings-ui';
 import { t } from './messages';
 
 export function ChatTab() {

@@ -5,7 +5,7 @@ import { showToast } from '../../state/ui';
 import { backgroundImage, backgroundOf, clearBackgroundImage, GLOW_ORDER, GLOW_PRESETS, loadBackgroundImage, MAX_SPEED, saveBackground, setBackgroundImage, type BackgroundSetting } from '../../state/background';
 import { LANGS, LANG_NAMES, type Lang } from '../../lib/i18n';
 import { Button, Segmented, Select, Slider, cx, Icon } from '../ui';
-import { Group, Row, ToggleRow } from '../settings-ui';
+import { Group, Row, ToggleRow } from './settings-ui';
 import { t } from './messages';
 
 const KINDS: BackgroundSetting['kind'][] = ['glow', 'solid', 'image'];

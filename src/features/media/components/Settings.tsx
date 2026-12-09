@@ -2,7 +2,7 @@
 // generate_image tool
 import { useEffect } from 'preact/hooks';
 import { SearchChoice, Select } from '../../../components/ui';
-import { Group, PermissionRow, Row, ToggleRow } from '../../../components/settings-ui';
+import { Group, PermissionRow, Row, ToggleRow } from '../../../components/settings/settings-ui';
 import { formatList, formatUsd } from '../../../lib/i18n';
 import { imageSettings } from '../image/settings';
 import { defaultImageModel, generationModels, loadImageModels, privacyLabelOf, setDefaultImageModel } from '../image/models';

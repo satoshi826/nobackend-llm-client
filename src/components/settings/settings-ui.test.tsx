@@ -5,7 +5,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import { ToggleRow } from './settings-ui';
-import { installTooltips } from './tooltip';
+import { installTooltips } from '../tooltip';
 
 const box = document.createElement('div');
 document.body.append(box);

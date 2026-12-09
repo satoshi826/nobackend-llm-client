@@ -12,7 +12,7 @@ import { fetchSettingsOpen } from '../../../state/fetch-page';
 import { KeyPanel } from '../../../components/KeyPanel';
 import { AccountRow } from '../../../components/settings/AccountRow';
 import { Button, Icon, Select, cx } from '../../../components/ui';
-import { Group, ModelChoice, PermissionRow, Row, ToggleRow } from '../../../components/settings-ui';
+import { Group, ModelChoice, PermissionRow, Row, ToggleRow } from '../../../components/settings/settings-ui';
 import { providerSearchRoute, webSettings } from '../state';
 import { t } from '../messages';
 import { sentences } from '../../../components/messages';

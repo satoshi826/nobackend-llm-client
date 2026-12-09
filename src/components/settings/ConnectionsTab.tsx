@@ -10,7 +10,7 @@ import { getPreset } from '../../lib/providers/registry';
 import { accountById } from '../../lib/keys/accounts';
 import { KeyPanel, VaultSecurityPanel } from '../KeyPanel';
 import { Badge, Button, HelpTip, Icon, Select, cx, useInPlace } from '../ui';
-import { Group, Row, Switch, ToggleRow } from '../settings-ui';
+import { Group, Row, Switch, ToggleRow } from './settings-ui';
 import { AccountRow } from './AccountRow';
 import { AddConnection } from '../AddConnection';
 import { connectionFeatures, textOf } from '../extensions';

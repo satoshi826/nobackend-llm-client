@@ -38,7 +38,10 @@ function toggleRun(btn: HTMLElement) {
   renderInto(<CodeRun kind={btn.dataset.run as 'html' | 'svg' | 'js'} code={block.querySelector('code')?.textContent ?? ''} />, box);
 }
 
-/** Renders Markdown (as sanitized nodes from renderMarkdown; no HTML string is inserted) */
+/**
+ * Renders Markdown (as sanitized nodes from renderMarkdown; no HTML string is inserted). citations: the addresses [n]
+ * links to, the same array while they are the same
+ */
 export function Markdown({ text, streaming, citations, class: className }: { text: string; streaming?: boolean; citations?: string[]; class?: string }) {
   const md = renderer.value;
   const ref = useRef<HTMLDivElement>(null);
@@ -50,15 +53,9 @@ export function Markdown({ text, streaming, citations, class: className }: { tex
     }
   }, [md, streaming, text, hlReady]);
 
-  // The same addresses keep the same array, so a new array from the parent with nothing changed renders nothing again
-  const cites = citations?.join('|') ?? '';
-  const kept = useRef({ cites, citations });
-  if (kept.current.cites !== cites) kept.current = { cites, citations };
-  const cited = kept.current.citations;
-
   // While streaming: the source already rendered for good (see settledEnd) and how many child nodes it made; and the
   // code fence still open at the end, once drawn: where its code starts in the source, and the text node holding it
-  const settled = useRef<{ src: string; cites: string; nodes: number; open: { at: number; code: Text } | null } | null>(null);
+  const settled = useRef<{ src: string; cites: string[] | undefined; nodes: number; open: { at: number; code: Text } | null } | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -69,13 +66,13 @@ export function Markdown({ text, streaming, citations, class: className }: { tex
     }
     if (!streaming) {
       settled.current = null;
-      el.replaceChildren(md.renderMarkdownCached(text, { highlight: hlReady, citations: cited }));
+      el.replaceChildren(md.renderMarkdownCached(text, { highlight: hlReady, citations }));
       return;
     }
     let s = settled.current;
-    if (!s || s.cites !== cites || !text.startsWith(s.src)) {
+    if (!s || s.cites !== citations || !text.startsWith(s.src)) {
       el.textContent = '';
-      s = settled.current = { src: '', cites, nodes: 0, open: null };
+      s = settled.current = { src: '', cites: citations, nodes: 0, open: null };
     }
     const { end, code } = md.settledEnd(text, s.src.length);
     // Code is shown as it is, but for the last line end (a carriage return or a NUL is left to the parser)
@@ -88,7 +85,7 @@ export function Markdown({ text, streaming, citations, class: className }: { tex
       return;
     }
     // No highlighting while streaming (expensive, and the code is incomplete)
-    const render = (src: string) => md.renderMarkdown(src, { highlight: false, citations: cited });
+    const render = (src: string) => md.renderMarkdown(src, { highlight: false, citations });
     while (el.childNodes.length > s.nodes) el.lastChild!.remove();
     if (end > s.src.length) {
       el.append(render(text.slice(s.src.length, end)));
@@ -97,12 +94,12 @@ export function Markdown({ text, streaming, citations, class: className }: { tex
     }
     el.append(render(text.slice(end)));
     // The open block drawn here as its code is, ready for more (citations may change the text: not then)
-    const shown = code < 0 || cited?.length ? null : el.lastElementChild?.matches('.code-block') ? el.lastElementChild.querySelector('code') : null;
+    const shown = code < 0 || citations?.length ? null : el.lastElementChild?.matches('.code-block') ? el.lastElementChild.querySelector('code') : null;
     if (shown && shown.textContent === text.slice(code, codeEnd) && shown.childNodes.length <= 1) {
       if (!shown.firstChild) shown.append('');
       s.open = { at: code, code: shown.firstChild as Text };
     } else s.open = null;
-  }, [md, text, streaming, hlReady, cites, cited]);
+  }, [md, text, streaming, hlReady, citations]);
 
   const onClick = async (e: MouseEvent) => {
     const runBtn = (e.target as HTMLElement).closest('[data-run]') as HTMLElement | null;

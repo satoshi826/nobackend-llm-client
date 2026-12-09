@@ -62,10 +62,6 @@ export function modelOf(providerId: string | undefined, id: string | undefined):
   return models.value.find((m) => m.id === id && (!providerId || m.providerId === providerId));
 }
 
-function sortModels(list: ModelInfo[]): ModelInfo[] {
-  return [...list].sort(compareModels('recommended'));
-}
-
 /** Read the stored list and refetch it if stale */
 export async function loadModels() {
   const cached: ModelInfo[] = [];
@@ -78,7 +74,7 @@ export async function loadModels() {
     states[p.id] = { ...EMPTY_MODELS_STATE, fetchedAt: list[0]?.fetchedAt ?? null };
   }
   batch(() => {
-    models.value = sortModels(cached);
+    models.value = cached.sort(compareModels('recommended'));
     modelsStates.value = states;
   });
   for (const p of enabledProviders.value) {
@@ -107,7 +103,7 @@ export async function refreshModels(providerId: string) {
     // Prices from the app's own list are added on reading, so a scheduled price change applies without refetching
     const priced = withListPrices(list, cfg.id);
     batch(() => {
-      models.value = sortModels([...models.value.filter((m) => m.providerId !== providerId), ...priced]);
+      models.value = [...models.value.filter((m) => m.providerId !== providerId), ...priced].sort(compareModels('recommended'));
       setState({ loading: false, error: null, fetchedAt: Date.now() });
     });
   } catch (e) {

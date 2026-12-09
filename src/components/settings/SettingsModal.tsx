@@ -8,7 +8,7 @@ import { settingsTabs, textOf, type SettingsTabDef } from '../extensions';
 import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import { Icon, Modal, ScrollArea, SideTabs, useMediaQuery, type IconName } from '../ui';
-import { Group } from '../settings-ui';
+import { Group } from './settings-ui';
 import { AppearanceTab } from './AppearanceTab';
 import { ChatTab } from './ChatTab';
 import { ConnectionsTab } from './ConnectionsTab';

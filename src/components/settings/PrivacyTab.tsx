@@ -14,7 +14,7 @@ import { askConfirm } from '../ConfirmDialog';
 import { safariClearsData } from '../device';
 
 import { Button, HelpTip, Icon, Spinner, TextField } from '../ui';
-import { Group, Row, ToggleRow } from '../settings-ui';
+import { Group, Row, ToggleRow } from './settings-ui';
 import { t } from './messages';
 import { sentences } from '../messages';
 import { formatBytes, formatDateTime, formatNumber } from '../../lib/i18n';

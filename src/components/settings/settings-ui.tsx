@@ -1,15 +1,15 @@
 // Building blocks of the settings screen, shared with the settings tabs that features register
 import type { ComponentChildren } from 'preact';
-import type { Permission } from '../lib/tools/types';
-import { keyStatus } from '../state/keys';
-import { modelKey, providerById, visibleModels } from '../state/models';
-import { saveSettings, settings } from '../state/settings';
+import type { Permission } from '../../lib/tools/types';
+import { keyStatus } from '../../state/keys';
+import { modelKey, providerById, visibleModels } from '../../state/models';
+import { saveSettings, settings } from '../../state/settings';
 import { useId } from 'preact/hooks';
-import { Collapse, HelpTip, SearchChoice, Select, cx, type Choice } from './ui';
-import { t } from './messages';
-import { formatUsd } from '../lib/i18n';
-import { arrangeModels, type ModelSort } from '../lib/model-list';
-import { ModelSortSelect } from './ModelSortSelect';
+import { Collapse, HelpTip, SearchChoice, Select, cx, type Choice } from '../ui';
+import { t } from '../messages';
+import { formatUsd } from '../../lib/i18n';
+import { arrangeModels, type ModelSort } from '../../lib/model-list';
+import { ModelSortSelect } from '../ModelSortSelect';
 
 /** Label of a permission choice (call it at render time: the language can change) */
 const permLabel = (p: Permission): string => t(`perm.${p}`);

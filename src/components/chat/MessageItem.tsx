@@ -49,7 +49,7 @@ const versions = computed(() => {
 });
 
 function SiblingNav({ m }: { m: MessageRecord }) {
-  // A string, so this re-renders only when the place changes (not on every streamed token)
+  // A string, so this re-renders only when the place changes (not when another message starts or ends)
   const pos = useComputed(() => versions.value.get(m.id)).value;
   if (!pos) return null;
   const [i, n] = pos.split(' ').map(Number);
@@ -259,6 +259,9 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
   const streaming = m.status === 'streaming';
   const model = modelOf(m.meta?.providerId, m.meta?.model);
   const sources = m.parts.filter((p) => p.type === 'source') as Extract<Part, { type: 'source' }>[];
+  // The same array while the addresses are the same, so the text is not drawn again when nothing in it changed
+  const citeKey = sources.map((s) => s.url).join('\n');
+  const citations = useMemo(() => (citeKey ? citeKey.split('\n') : undefined), [citeKey]);
   const hasText = m.parts.some((p) => p.type === 'text' && p.text);
   const usage = m.meta?.usage;
   const estimated = m.meta?.costUsd == null && usage ? estimateCost(usage, model?.pricing) : undefined;
@@ -266,7 +269,7 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
   const owner = assistantExtras.find((x) => x.owns?.(m));
   const owned = !!owner;
   // Its request runs again only when the feature can run it now (e.g. its provider still has a key)
-  // (computed: the message list changes on every streaming frame, the answer is the same)
+  // (computed: the messages change whenever one starts or ends, the answer seldom does)
   const rerunnable = useComputed(() => {
     const request = m.parentId ? messagesById.value.get(m.parentId) : undefined;
     const handler = requestHandlerFor(request);
@@ -286,7 +289,7 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
     <div class="group">
       {m.parts.map((p, i) => {
         if (p.type === 'reasoning') return <Reasoning key={i} part={p} streaming={streaming} />;
-        if (p.type === 'text') return <Markdown key={i} text={p.text} streaming={streaming && p.state === 'streaming'} citations={sources.map((s) => s.url)} />;
+        if (p.type === 'text') return <Markdown key={i} text={p.text} streaming={streaming && p.state === 'streaming'} citations={citations} />;
         // Loading deferred tools is the model's own bookkeeping: the user sees the tools it then calls
         if (p.type === 'tool') return p.name === LOAD_TOOLS ? null : <ToolCallCard key={i} p={p} live={streaming} owner={toolOwner} />;
         if (p.type === 'server-tool') return <ServerToolLine key={i} p={p} />;

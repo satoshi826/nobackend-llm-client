@@ -8,7 +8,7 @@ import { modelOf, providerById } from '../../state/models';
 import { toolGroups, type ToolGroup } from '../../state/tool-registry';
 import { formatNumber } from '../../lib/i18n';
 import { Popover } from '../menu';
-import { Switch } from '../settings-ui';
+import { Switch } from '../settings/settings-ui';
 import { Button, Chevron, HelpTip, Icon, Select, cx } from '../ui';
 import { t } from './messages';
 

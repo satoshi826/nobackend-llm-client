@@ -1,7 +1,6 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { parseModelRef, providerOptionsFor, recordUsage } from './request-helpers';
-import { conversationCosts } from './costs';
+import { conversationCosts, loadConversationCost, parseModelRef, providerOptionsFor, recordUsage } from './request-helpers';
 import { models } from './models';
 import { DEFAULT_SETTINGS, settings } from './settings';
 import * as repo from '../lib/db/repo';
@@ -52,10 +51,27 @@ describe('recordUsage', () => {
     expect(conversationCosts.value.t).toMatchObject({ usd: 0.1 });
   });
 
+  it('adds known costs, counts unknown ones and marks estimates', () => {
+    recordUsage({ id: 'u4', conversationId: 'c1', providerId: 'p', model: 'm', kind: 'image', costUsd: 0.01, temporary: true });
+    recordUsage({ id: 'u5', conversationId: 'c1', providerId: 'p', model: 'm', kind: 'image', costUsd: 0.02, costEstimated: true, temporary: true });
+    // An image with an unknown price is still recorded (it counts as "unknown" in the total)
+    recordUsage({ id: 'u6', conversationId: 'c1', providerId: 'p', model: 'm', kind: 'image', temporary: true });
+    expect(conversationCosts.value.c1).toEqual({ usd: 0.03, unknown: 1, estimated: true });
+  });
+
   it('records nothing for a request that reported neither tokens nor a cost', async () => {
     recordUsage({ id: 'u3', conversationId: 'c', providerId: 'venice', model: 'm', kind: 'suggest', usage: {} });
     await flush();
     expect(await repo.listUsage(null)).toEqual([]);
     expect(conversationCosts.value.c).toBeUndefined();
+  });
+});
+
+describe('loadConversationCost', () => {
+  it('reads a stored conversation back from the usage log', async () => {
+    await repo.addUsage({ id: 'a', at: 1, providerId: 'p', model: 'm', kind: 'chat', inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, reasoningTokens: 0, costUsd: 0.5, conversationId: 'c3' });
+    await repo.addUsage({ id: 'b', at: 2, providerId: 'p', model: 'm', kind: 'chat', inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, reasoningTokens: 0, costUsd: 0.25, conversationId: 'other' });
+    await loadConversationCost('c3');
+    expect(conversationCosts.value.c3).toEqual({ usd: 0.5, unknown: 0, estimated: false });
   });
 });

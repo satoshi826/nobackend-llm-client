@@ -4,7 +4,7 @@ import { saveSettings, settings } from '../../state/settings';
 import { allowSites, removeSite, sandboxSites, siteOf } from '../../state/sandbox-sites';
 import { SANDBOX_NETWORKS } from '../../lib/sandbox/client';
 import { Button, Icon, IconButton, Segmented, TextField } from '../../components/ui';
-import { Group, PermissionRow, Row, ToggleRow } from '../../components/settings-ui';
+import { Group, PermissionRow, Row, ToggleRow } from '../../components/settings/settings-ui';
 import { RUN_JAVASCRIPT } from '../files';
 import { t } from './messages';
 import { sentences } from '../../components/messages';

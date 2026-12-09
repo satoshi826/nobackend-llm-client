@@ -1,11 +1,11 @@
 // Shared by reply generation, compaction and reply suggestions
+import { signal } from '@preact/signals';
 import type { Usage } from '../lib/providers/types';
 import * as repo from '../lib/db/repo';
 import { getPreset, PRESETS } from '../lib/providers/registry';
-import { makeUsageRecord } from '../lib/usage';
+import { makeUsageRecord, type UsageRecord } from '../lib/usage';
 import { providerSettingsOf } from './settings';
 import { modelOf, providerById } from './models';
-import { addConversationCost } from './costs';
 
 /** A connection's own settings (its preset's ProviderSetting values), which every request made with it follows */
 export const connectionSettingsOf = (id: string): Record<string, boolean> => providerSettingsOf(id, PRESETS[id]?.settings);
@@ -17,6 +17,34 @@ export function providerOptionsFor(providerId: string, purpose: 'chat' | 'summar
   const preset = getPreset(cfg.id);
   const opts = preset.requestOptions?.({ purpose, webSearch, settings: connectionSettingsOf(cfg.id) });
   return opts ? { [preset.id]: opts } : undefined;
+}
+
+export interface ConversationCost {
+  /** Sum of the known costs (reported or estimated) in USD */
+  usd: number;
+  /** Requests whose cost is unknown (no price for the model) */
+  unknown: number;
+  /** Some of usd is an estimate */
+  estimated: boolean;
+}
+
+/** Estimated total cost of each conversation (shown in the chat header): stored conversations are read back from the usage log */
+export const conversationCosts = signal<Record<string, ConversationCost>>({});
+const costsLoaded = new Set<string>();
+
+function addCost(c: ConversationCost | undefined, r: Pick<UsageRecord, 'costUsd' | 'costEstimated'>): ConversationCost {
+  const base = c ?? { usd: 0, unknown: 0, estimated: false };
+  return r.costUsd === undefined ? { ...base, unknown: base.unknown + 1 } : { usd: base.usd + r.costUsd, unknown: base.unknown, estimated: base.estimated || !!r.costEstimated };
+}
+
+/** Read a stored conversation's total from the usage log (once) */
+export async function loadConversationCost(conversationId: string) {
+  if (!conversationId || costsLoaded.has(conversationId)) return;
+  costsLoaded.add(conversationId);
+  let total: ConversationCost | undefined;
+  for (const r of await repo.usageForConversation(conversationId)) total = addCost(total, r);
+  // Requests recorded while loading were already added to the signal; the log has them too, so the log wins
+  if (total) conversationCosts.value = { ...conversationCosts.value, [conversationId]: total };
 }
 
 /**
@@ -36,7 +64,8 @@ export function recordUsage(o: {
 }) {
   const r = makeUsageRecord({ ...o, at: Date.now() }, modelOf(o.providerId, o.model)?.pricing);
   if (!r) return;
-  if (o.conversationId) addConversationCost(o.conversationId, r);
+  const cid = o.conversationId;
+  if (cid) conversationCosts.value = { ...conversationCosts.value, [cid]: addCost(conversationCosts.value[cid], r) };
   if (!o.temporary) void repo.addUsage(r).catch(() => {});
 }
 

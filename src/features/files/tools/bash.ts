@@ -6,7 +6,8 @@
 // does (its setting), showing the scripts, and runs again for real; a change of it that must ask is refused. Then all
 // are made, or none.
 import type { Tool } from '../../../lib/tools/types';
-import { PYTHON_VERSION, type Gap, type PythonScript } from '../../../lib/sandbox/shell';
+import type { Gap, PythonScript } from '../../../lib/sandbox/shell';
+import { PYTHON_VERSION } from '../../../../sandbox/shell-protocol';
 import { blockedText, inWords, obj, str, type ToolContext } from './context';
 import { FETCH_FILE, PREVIEW_PAGE, BASH, RUN_JAVASCRIPT } from './names';
 import type { ShellCall } from './types';

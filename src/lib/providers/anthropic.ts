@@ -25,10 +25,9 @@
 //   A step that used server tools is kept verbatim (provider-content, with its container) and sent back as is while
 //   the turn runs, naming the container (required after pause_turn); later turns send only the answer text.
 import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, ParamList, ProviderAdapter, ProviderEvent, Part } from './types';
-import { parseSSE } from './sse';
-import { classifyError, failureOf, isAbort } from './errors';
+import { classifyError } from './errors';
 import { mediaOf, send, textOf, toolResultText } from './openai-compatible';
-import { t as tp } from './messages';
+import { parseArgs, streamAnswer } from './stream';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
 /** The answer length sent when neither the chat nor the model list gives one (the API requires a length) */
@@ -244,6 +243,21 @@ type Block =
   | { kind: 'server-tool'; args: string; raw: any }
   | { kind: 'other'; raw: any };
 
+/** A block's end; whole: its stop arrived (a thinking block's signature is complete only then) */
+function* blockEnd(index: number, b: Block, whole = false): Generator<ProviderEvent> {
+  if (b.kind === 'tool') {
+    const { input, parseError } = parseArgs(b.args);
+    b.raw.input = input;
+    yield { type: 'tool-call-end', index, input, parseError };
+  } else if (b.kind === 'server-tool') {
+    // A call Claude makes streams its input; a search its code makes arrives whole
+    if (b.args) b.raw.input = parseArgs(b.args).input;
+    if (b.raw.name === 'web_search') yield { type: 'server-tool', id: String(b.raw.id), name: 'web_search', query: queryOf(b.raw.input), state: 'running' };
+  } else if (b.kind === 'text') yield { type: 'text-end', index };
+  else if (b.kind === 'reasoning')
+    yield { type: 'reasoning-end', index, ...(whole && typeof b.raw.signature === 'string' && b.raw.signature ? { signature: { provider: 'anthropic', value: b.raw.signature } } : {}) };
+}
+
 /** The HTTP status each error type of the API goes with, for an error sent inside the stream (docs: API errors) */
 const STATUS_OF_ERROR: Record<string, number> = {
   invalid_request_error: 400,
@@ -266,66 +280,33 @@ export const anthropicAdapter: ProviderAdapter = {
     return list.map((raw) => preset.mapModel?.(raw, cfg.id)).filter((m): m is ModelInfo => !!m);
   },
 
-  async *chat(cfg, preset, auth, req, transport): AsyncGenerator<ProviderEvent> {
-    let res: Response;
-    try {
+  chat(cfg, preset, auth, req, transport) {
+    // Block number (Anthropic's index) → this app's block
+    const blocks = new Map<number, Block>();
+    const closeAll = function* (): Generator<ProviderEvent> {
+      for (const [index, b] of blocks) yield* blockEnd(index, b);
+      blocks.clear();
+    };
+    const request = () => {
       const body = buildAnthropicBody(req);
-      res = await send(cfg, preset, transport, auth, 'messages', {
+      return send(cfg, preset, transport, auth, 'messages', {
         method: 'POST',
         // block_binding is taken only with its beta
         headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...(body.thinking?.block_binding ? { 'anthropic-beta': THINKING_BINDING_BETA } : {}) },
         body: JSON.stringify(body),
         signal: req.signal
       });
-    } catch (e) {
-      yield { type: 'error', error: failureOf(e, preset.corsHint) };
-      return;
-    }
-    if (!res.body) {
-      yield { type: 'error', error: { kind: 'server', message: tp('stream.emptyBody') } };
-      return;
-    }
-    yield { type: 'start' };
-    // Block number (Anthropic's index) → this app's block, and every block as received (for provider-content)
-    const blocks = new Map<number, Block>();
-    const content: any[] = [];
-    let usedServerTools = false;
-    let container: string | undefined;
-    let usage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, webSearches: 0 };
-    let stop: string | undefined;
-    const parseArgs = (args: string): { input: unknown; parseError?: string } => {
-      try {
-        return { input: args ? JSON.parse(args) : {} };
-      } catch (e) {
-        return { input: {}, parseError: String(e) };
-      }
     };
-    /** whole: the block's stop arrived (a thinking block's signature is complete only then) */
-    const finish = function* (index: number, b: Block, whole = false): Generator<ProviderEvent> {
-      if (b.kind === 'tool') {
-        const { input, parseError } = parseArgs(b.args);
-        b.raw.input = input;
-        yield { type: 'tool-call-end', index, input, parseError };
-      } else if (b.kind === 'server-tool') {
-        // A call Claude makes streams its input; a search its code makes arrives whole
-        if (b.args) b.raw.input = parseArgs(b.args).input;
-        if (b.raw.name === 'web_search') yield { type: 'server-tool', id: String(b.raw.id), name: 'web_search', query: queryOf(b.raw.input), state: 'running' };
-      } else if (b.kind === 'text') yield { type: 'text-end', index };
-      else if (b.kind === 'reasoning')
-        yield { type: 'reasoning-end', index, ...(whole && typeof b.raw.signature === 'string' && b.raw.signature ? { signature: { provider: 'anthropic', value: b.raw.signature } } : {}) };
-    };
-    const closeAll = function* (): Generator<ProviderEvent> {
-      for (const [index, b] of blocks) yield* finish(index, b);
-      blocks.clear();
-    };
-    try {
-      for await (const msg of parseSSE(res.body, req.signal)) {
-        let d: any;
-        try {
-          d = JSON.parse(msg.data);
-        } catch {
-          continue;
-        }
+    return streamAnswer(req.signal, preset.corsHint, request, read, closeAll);
+
+    async function* read(data: AsyncIterable<any>): AsyncGenerator<ProviderEvent> {
+      // Every block as received (for provider-content)
+      const content: any[] = [];
+      let usedServerTools = false;
+      let container: string | undefined;
+      let usage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, webSearches: 0 };
+      let stop: string | undefined;
+      for await (const d of data) {
         switch (d?.type) {
           case 'message_start': {
             const u = d.message?.usage ?? {};
@@ -398,7 +379,7 @@ export const anthropicAdapter: ProviderAdapter = {
             const b = blocks.get(index);
             if (!b) break;
             blocks.delete(index);
-            yield* finish(index, b, true);
+            yield* blockEnd(index, b, true);
             break;
           }
           case 'message_delta': {
@@ -417,30 +398,20 @@ export const anthropicAdapter: ProviderAdapter = {
           }
         }
       }
-    } catch (e) {
       yield* closeAll();
-      yield isAbort(e) || req.signal.aborted
-        ? { type: 'error', error: { kind: 'aborted', message: tp('stream.stopped') } }
-        : { type: 'error', error: { kind: 'network-or-cors', message: tp('stream.disconnected') } };
-      return;
+      // A step with server tools is sent back exactly as received while the turn runs
+      if (usedServerTools) yield { type: 'provider-content', provider: 'anthropic', content: content.filter(Boolean), ...(container ? { container } : {}) };
+      yield {
+        type: 'usage',
+        usage: {
+          inputTokens: usage.inputTokens,
+          cachedInputTokens: usage.cachedInputTokens || undefined,
+          cacheWriteTokens: usage.cacheWriteTokens || undefined,
+          outputTokens: usage.outputTokens,
+          webSearches: usage.webSearches || undefined
+        }
+      };
+      yield { type: 'done', reason: mapStop(stop) };
     }
-    yield* closeAll();
-    if (req.signal.aborted) {
-      yield { type: 'error', error: { kind: 'aborted', message: tp('stream.stopped') } };
-      return;
-    }
-    // A step with server tools is sent back exactly as received while the turn runs
-    if (usedServerTools) yield { type: 'provider-content', provider: 'anthropic', content: content.filter(Boolean), ...(container ? { container } : {}) };
-    yield {
-      type: 'usage',
-      usage: {
-        inputTokens: usage.inputTokens,
-        cachedInputTokens: usage.cachedInputTokens || undefined,
-        cacheWriteTokens: usage.cacheWriteTokens || undefined,
-        outputTokens: usage.outputTokens,
-        webSearches: usage.webSearches || undefined
-      }
-    };
-    yield { type: 'done', reason: mapStop(stop) };
   }
 };

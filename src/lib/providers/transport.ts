@@ -12,7 +12,3 @@ export const plainTransport: Transport = {
     return fetch(url, { ...init, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
   }
 };
-
-export function hostOf(url: string): string {
-  return new URL(url).host;
-}

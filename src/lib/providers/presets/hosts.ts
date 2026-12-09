@@ -44,7 +44,7 @@ function host(
   return definePreset(ENDPOINTS[id], {
     reasoningResend: 'never',
     params: { ...CHAT_COMPLETIONS_PARAMS, ...(o.flexPriceFactor !== undefined ? FLEX_PARAMS : {}), ...o.params },
-    modelsPath: o.modelsPath ?? 'models',
+    modelsPath: o.modelsPath,
     mapModel: o.mapModel,
     keyUrl: o.keyUrl,
     creditUrl: o.creditUrl,

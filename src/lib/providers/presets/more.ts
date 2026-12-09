@@ -23,7 +23,6 @@ export const anthropicPreset = definePreset(ENDPOINTS.anthropic, {
   // Claude 4.6 and later read earlier thinking (older models' API drops it, free); a tool step's thinking went with it
   // while the turn ran, so sending it again keeps the start the cache holds
   earlierReasoning: () => 'helps',
-  modelsPath: 'models?limit=100',
   params: ANTHROPIC_PARAMS,
   // Anthropic's web search server tool (added by the adapter when ChatRequest.webSearch is set)
   nativeWebSearch: {
@@ -91,7 +90,6 @@ export const geminiPreset = definePreset(ENDPOINTS.gemini, {
       return tp('gemini.destinationNote');
     }
   },
-  modelsPath: 'models?pageSize=200',
   params: GEMINI_PARAMS,
   mapModel(raw, providerId) {
     const id = String(raw?.name ?? raw?.id ?? '').replace(/^models\//, '');
@@ -146,7 +144,6 @@ export const openaiPreset = definePreset(ENDPOINTS.openai, {
   // Flex is billed at Batch API rates, half the standard price
   ...flexTier(0.5),
   params: { ...RESPONSES_PARAMS, ...FLEX_PARAMS },
-  modelsPath: 'models',
   mapModel(raw, providerId) {
     const id = String(raw?.id ?? '');
     if (!/^(gpt-|o\d|chatgpt-)/.test(id) || OPENAI_SKIP.test(id)) return null;
@@ -175,7 +172,6 @@ export const deepseekPreset = definePreset(ENDPOINTS.deepseek, {
       return tp('deepseek.destinationNote');
     }
   },
-  modelsPath: 'models',
   params: {
     ...CHAT_COMPLETIONS_PARAMS,
     reasoning_effort: { offered: "the levels the model list gives (effort.supported_levels), after 'none', which turns thinking off (every model, as the docs say)" },
@@ -253,7 +249,6 @@ export const groqPreset = definePreset(ENDPOINTS.groq, {
   },
   defaultModels: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile'],
   reasoningResend: 'never',
-  modelsPath: 'models',
   params: { ...CHAT_COMPLETIONS_PARAMS, reasoning_effort: { offered: "the levels of Groq's reasoning docs, by model (its model list gives none)" } },
   // Groq's browser search on the gpt-oss models
   nativeWebSearch: {
@@ -301,7 +296,6 @@ export function customPreset(e: Endpoint): ProviderPreset {
     get corsHint() {
       return tp('custom.corsHint', { host });
     },
-    modelsPath: 'models',
     params: CHAT_COMPLETIONS_PARAMS
   });
 }

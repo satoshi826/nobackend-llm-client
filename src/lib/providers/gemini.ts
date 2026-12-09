@@ -6,9 +6,9 @@
 //   kept verbatim (provider-content) and sent back as is while the turn runs; earlier turns are sent as plain parts
 // - Google Search grounding (tools: google_search) → sources; image output (responseModalities) → image events
 import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, ParamList, Part, ProviderAdapter, ProviderEvent } from './types';
-import { parseSSE } from './sse';
-import { classifyError, failureOf, isAbort } from './errors';
-import { mediaOf, send, stepsOf, textOf, toolFailureText } from './openai-compatible';
+import { classifyError } from './errors';
+import { mediaOf, postStream, send, stepsOf, textOf, toolFailureText } from './openai-compatible';
+import { Blocks, streamAnswer } from './stream';
 import { t as tp } from './messages';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
@@ -157,62 +157,29 @@ export const geminiAdapter: ProviderAdapter = {
     return out;
   },
 
-  async *chat(cfg, preset, auth, req, transport): AsyncGenerator<ProviderEvent> {
-    let res: Response;
-    try {
-      res = await send(cfg, preset, transport, auth, `models/${encodeURIComponent(req.model)}:streamGenerateContent?alt=sse`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify(buildGeminiBody(req)),
-        signal: req.signal
-      });
-    } catch (e) {
-      yield { type: 'error', error: failureOf(e, preset.corsHint) };
-      return;
-    }
-    if (!res.body) {
-      yield { type: 'error', error: { kind: 'server', message: tp('stream.emptyBody') } };
-      return;
-    }
-    yield { type: 'start' };
-    let next = 0;
-    let open: { kind: 'text' | 'reasoning'; index: number } | null = null;
-    let calls = 0;
-    let finish: string | undefined;
-    let blocked: string | undefined;
-    const raw: any[] = [];
-    const seenSources = new Set<string>();
-    const seenQueries = new Set<string>();
-    let usage: { inputTokens?: number; cachedInputTokens?: number; outputTokens?: number; reasoningTokens?: number } = {};
-    const closeOpen = function* (): Generator<ProviderEvent> {
-      if (open) yield { type: open.kind === 'text' ? 'text-end' : 'reasoning-end', index: open.index };
-      open = null;
-    };
-    const emit = function* (kind: 'text' | 'reasoning', text: string): Generator<ProviderEvent> {
-      if (!open || open.kind !== kind) {
-        yield* closeOpen();
-        open = { kind, index: next++ };
-        yield { type: kind === 'text' ? 'text-start' : 'reasoning-start', index: open.index };
-      }
-      yield { type: kind === 'text' ? 'text-delta' : 'reasoning-delta', index: open.index, delta: text };
-    };
-    /** Keep the parts as received; plain text pieces are joined, signed parts stay on their own */
-    const keep = (part: any) => {
-      const last = raw[raw.length - 1];
-      const plain = (p: any) => typeof p?.text === 'string' && !p.thoughtSignature && Object.keys(p).every((k) => k === 'text' || k === 'thought');
-      if (plain(part) && plain(last) && !!last.thought === !!part.thought) last.text += part.text;
-      else raw.push(structuredClone(part));
-    };
-    try {
-      for await (const msg of parseSSE(res.body, req.signal)) {
-        let d: any;
-        try {
-          d = JSON.parse(msg.data);
-        } catch {
-          continue;
-        }
+  chat(cfg, preset, auth, req, transport) {
+    const blocks = new Blocks();
+    const request = () => postStream(cfg, preset, transport, auth, `models/${encodeURIComponent(req.model)}:streamGenerateContent?alt=sse`, buildGeminiBody(req), req.signal);
+    return streamAnswer(req.signal, preset.corsHint, request, read, () => blocks.close());
+
+    async function* read(data: AsyncIterable<any>): AsyncGenerator<ProviderEvent> {
+      let calls = 0;
+      let finish: string | undefined;
+      let blocked: string | undefined;
+      const raw: any[] = [];
+      const seenSources = new Set<string>();
+      const seenQueries = new Set<string>();
+      let usage: { inputTokens?: number; cachedInputTokens?: number; outputTokens?: number; reasoningTokens?: number } = {};
+      /** Keep the parts as received; plain text pieces are joined, signed parts stay on their own */
+      const keep = (part: any) => {
+        const last = raw[raw.length - 1];
+        const plain = (p: any) => typeof p?.text === 'string' && !p.thoughtSignature && Object.keys(p).every((k) => k === 'text' || k === 'thought');
+        if (plain(part) && plain(last) && !!last.thought === !!part.thought) last.text += part.text;
+        else raw.push(structuredClone(part));
+      };
+      for await (const d of data) {
         if (d?.error) {
-          yield* closeOpen();
+          yield* blocks.close();
           yield { type: 'error', error: classifyError(typeof d.error.code === 'number' ? d.error.code : undefined, d) };
           return;
         }
@@ -220,10 +187,9 @@ export const geminiAdapter: ProviderAdapter = {
         const cand = Array.isArray(d?.candidates) ? d.candidates[0] : undefined;
         for (const part of Array.isArray(cand?.content?.parts) ? cand.content.parts : []) {
           keep(part);
-          if (typeof part.text === 'string' && part.text) yield* emit(part.thought ? 'reasoning' : 'text', part.text);
+          if (typeof part.text === 'string' && part.text) yield* blocks.add(part.thought ? 'reasoning' : 'text', part.text);
           else if (part.functionCall) {
-            yield* closeOpen();
-            const index = next++;
+            const index = yield* blocks.next();
             const id = typeof part.functionCall.id === 'string' && part.functionCall.id ? part.functionCall.id : `gemini-${Date.now().toString(36)}-${index}`;
             const args = part.functionCall.args ?? {};
             calls++;
@@ -260,25 +226,15 @@ export const geminiAdapter: ProviderAdapter = {
           };
         }
       }
-    } catch (e) {
-      yield* closeOpen();
-      yield isAbort(e) || req.signal.aborted
-        ? { type: 'error', error: { kind: 'aborted', message: tp('stream.stopped') } }
-        : { type: 'error', error: { kind: 'network-or-cors', message: tp('stream.disconnected') } };
-      return;
+      yield* blocks.close();
+      if (blocked && !raw.length) {
+        yield { type: 'error', error: { kind: 'content-policy', message: tp('error.policy'), detail: `promptFeedback.blockReason: ${blocked}` } };
+        return;
+      }
+      // Signed parts of a step with function calls go back as they came (thoughtSignature)
+      if (calls > 0) yield { type: 'provider-content', provider: 'gemini', content: raw };
+      yield { type: 'usage', usage: { ...usage, webSearches: seenQueries.size || undefined } };
+      yield { type: 'done', reason: mapFinish(finish, calls > 0) };
     }
-    yield* closeOpen();
-    if (req.signal.aborted) {
-      yield { type: 'error', error: { kind: 'aborted', message: tp('stream.stopped') } };
-      return;
-    }
-    if (blocked && !raw.length) {
-      yield { type: 'error', error: { kind: 'content-policy', message: tp('error.policy'), detail: `promptFeedback.blockReason: ${blocked}` } };
-      return;
-    }
-    // Signed parts of a step with function calls go back as they came (thoughtSignature)
-    if (calls > 0) yield { type: 'provider-content', provider: 'gemini', content: raw };
-    yield { type: 'usage', usage: { ...usage, webSearches: seenQueries.size || undefined } };
-    yield { type: 'done', reason: mapFinish(finish, calls > 0) };
   }
 };

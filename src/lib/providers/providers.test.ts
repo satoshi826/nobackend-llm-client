@@ -8,7 +8,11 @@ import { estimateCost } from '../usage';
 import { venicePreset } from './presets/venice';
 import { plainTransport } from './transport';
 import { classifyError, ProviderFailure } from './errors';
-import type { ProviderConfig, ProviderEvent, Transport } from './types';
+import type { ProviderAdapter, ProviderConfig, ProviderEvent, ProviderPreset, Transport } from './types';
+import { openaiResponsesAdapter } from './openai-responses';
+import { anthropicAdapter } from './anthropic';
+import { geminiAdapter } from './gemini';
+import { t as tp } from './messages';
 import { providerConfigOf } from '../keys/accounts';
 
 function streamOf(chunks: string[]): ReadableStream<Uint8Array> {
@@ -30,7 +34,7 @@ async function collect<T>(it: AsyncIterable<T>): Promise<T[]> {
 describe('parseSSE', () => {
   it('handles events split across chunk boundaries, CRLF and comments', async () => {
     const msgs = await collect(parseSSE(streamOf(['data: {"a"', ':1}\r\n\r\n: keep-alive\n\nda', 'ta: [DONE]\n\n'])));
-    expect(msgs.map((m) => m.data)).toEqual(['{"a":1}', '[DONE]']);
+    expect(msgs).toEqual(['{"a":1}', '[DONE]']);
   });
   it('does not break multibyte characters that are split', async () => {
     const bytes = new TextEncoder().encode('data: こんにちは\n\n');
@@ -42,22 +46,18 @@ describe('parseSSE', () => {
       }
     });
     const msgs = await collect(parseSSE(s));
-    expect(msgs[0].data).toBe('こんにちは');
+    expect(msgs[0]).toBe('こんにちは');
   });
   it('emits the last data even without a trailing blank line', async () => {
     const msgs = await collect(parseSSE(streamOf(['data: x'])));
-    expect(msgs[0].data).toBe('x');
+    expect(msgs[0]).toBe('x');
   });
-  it('reads event and id fields and joins multi-line data with newlines', async () => {
-    const msgs = await collect(parseSSE(streamOf(['event: delta\nid: 7\ndata: a\ndata:b\n\nevent: ping\n\ndata: c\n\n'])));
-    expect(msgs).toEqual([
-      { event: 'delta', data: 'a\nb', id: '7' },
-      { event: undefined, data: 'c', id: '7' }
-    ]);
+  it('reads only data fields, and joins multi-line data with newlines', async () => {
+    expect(await collect(parseSSE(streamOf(['event: delta\nid: 7\ndata: a\ndata:b\n\nevent: ping\n\ndata: c\n\n'])))).toEqual(['a\nb', 'c']);
   });
   it('accepts bare CR line endings, and a CR at the end of a chunk followed by LF counts as one break', async () => {
-    expect((await collect(parseSSE(streamOf(['data: a\r\rdata: b\r\r'])))).map((m) => m.data)).toEqual(['a', 'b']);
-    expect((await collect(parseSSE(streamOf(['data: a\r', '\ndata: b\r\n\r\n'])))).map((m) => m.data)).toEqual(['a\nb']);
+    expect(await collect(parseSSE(streamOf(['data: a\r\rdata: b\r\r'])))).toEqual(['a', 'b']);
+    expect(await collect(parseSSE(streamOf(['data: a\r', '\ndata: b\r\n\r\n'])))).toEqual(['a\nb']);
   });
 });
 
@@ -194,6 +194,33 @@ describe('openAICompatibleAdapter.chat', () => {
     const evs = await collect(openAICompatibleAdapter.chat(cfg, venicePreset, cred, { model: 'm', messages: [], signal: new AbortController().signal }, t));
     const sources = evs.filter((e) => e.type === 'source');
     expect(sources).toHaveLength(1);
+  });
+});
+
+describe('an answer stopped or cut off', () => {
+  // A first piece of text in each adapter's stream
+  const adapters: [string, ProviderAdapter, ProviderPreset, string][] = [
+    ['Chat Completions', openAICompatibleAdapter, venicePreset, sse({ choices: [{ delta: { content: 'a' } }] })],
+    ['Responses', openaiResponsesAdapter, PRESETS.openai, sse({ type: 'response.output_item.added', output_index: 0, item: { type: 'message' } }) + sse({ type: 'response.output_text.delta', output_index: 0, delta: 'a' })],
+    ['Anthropic', anthropicAdapter, PRESETS.anthropic, sse({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }) + sse({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'a' } })],
+    ['Gemini', geminiAdapter, PRESETS.gemini, sse({ candidates: [{ content: { parts: [{ text: 'a' }] } }] })]
+  ];
+  it.each(adapters)('%s closes the open block, then says it was stopped or cut off', async (_, adapter, preset, first) => {
+    for (const [cut, kind] of [
+      [false, 'aborted'],
+      [true, 'network-or-cors']
+    ] as const) {
+      const ctrl = new AbortController();
+      const body = new ReadableStream<Uint8Array>({
+        start: (c) => c.enqueue(new TextEncoder().encode(first)),
+        pull: (c) => (cut ? c.error(new TypeError('network error')) : ctrl.abort())
+      });
+      const evs = await collect(adapter.chat(cfg, preset, cred, { model: 'm', messages: [], signal: ctrl.signal }, fakeTransport(() => new Response(body))));
+      expect(evs.slice(-2)).toEqual([
+        { type: 'text-end', index: 0 },
+        { type: 'error', error: { kind, message: tp(cut ? 'stream.disconnected' : 'stream.stopped') } }
+      ]);
+    }
   });
 });
 

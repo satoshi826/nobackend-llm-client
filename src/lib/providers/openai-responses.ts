@@ -8,10 +8,9 @@
 //   with the calls' outputs), in later turns while the chat sends reasoning back. Reasoning no item follows is left out
 // - web search is OpenAI's web_search tool; the citations in the answer become its sources
 import type { ChatMessage, ChatRequest, MediaPart, ParamList, Part, ProviderAdapter, ProviderEvent, ProviderPreset, ReasoningSignature } from './types';
-import { parseSSE } from './sse';
-import { classifyError, failureOf, isAbort } from './errors';
+import { classifyError } from './errors';
 import { asksFlex, mediaOf, openAICompatibleAdapter, postStream, standardTier, stepsOf, textOf, toolResultText, type Fallback } from './openai-compatible';
-import { t as tp } from './messages';
+import { parseArgs, streamAnswer } from './stream';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
 /** Web searches per answer at most (each one is billed) */
@@ -190,57 +189,38 @@ function sourceOf(a: any): ProviderEvent | undefined {
 
 type Open = { kind: 'text'; started: boolean } | { kind: 'reasoning'; parts: number } | { kind: 'tool'; args: string };
 
+/** An output item's end; item: the item as done, when it arrived whole */
+function* itemEnd(index: number, b: Open, item?: any): Generator<ProviderEvent> {
+  if (b.kind === 'text') {
+    if (b.started) yield { type: 'text-end', index };
+  } else if (b.kind === 'reasoning') {
+    const signature: ReasoningSignature | undefined = typeof item?.encrypted_content === 'string' && item.encrypted_content ? { provider: 'openai', value: item.encrypted_content, id: String(item.id) } : undefined;
+    yield { type: 'reasoning-end', index, ...(signature ? { signature } : {}) };
+  } else yield { type: 'tool-call-end', index, ...parseArgs(typeof item?.arguments === 'string' ? item.arguments : b.args) };
+}
+
 export const openaiResponsesAdapter: ProviderAdapter = {
   listModels: openAICompatibleAdapter.listModels,
 
-  async *chat(cfg, preset, auth, req, transport): AsyncGenerator<ProviderEvent> {
-    let res: Response;
-    try {
-      const body = buildResponsesBody(preset, req);
-      res = await postStream(cfg, preset, transport, auth, 'responses', noSummaries.has(cfg.id) ? dropSummary(body) : body, req.signal, [standardTier, withoutSummary(cfg.id)]);
-    } catch (e) {
-      yield { type: 'error', error: failureOf(e, preset.corsHint) };
-      return;
-    }
-    if (!res.body) {
-      yield { type: 'error', error: { kind: 'server', message: tp('stream.emptyBody') } };
-      return;
-    }
-    yield { type: 'start' };
+  chat(cfg, preset, auth, req, transport) {
     // Output items by their place in the output (the app's block index), while they are written
     const open = new Map<number, Open>();
-    let calls = 0;
-    let searches = 0;
-    let refused = false;
-    let final: any;
-    const parseArgs = (args: string): { input: unknown; parseError?: string } => {
-      try {
-        return { input: args ? JSON.parse(args) : {} };
-      } catch (e) {
-        return { input: {}, parseError: String(e) };
-      }
-    };
-    /** item: the item as done, when it arrived whole */
-    const finish = function* (index: number, b: Open, item?: any): Generator<ProviderEvent> {
-      if (b.kind === 'text') {
-        if (b.started) yield { type: 'text-end', index };
-      } else if (b.kind === 'reasoning') {
-        const signature: ReasoningSignature | undefined = typeof item?.encrypted_content === 'string' && item.encrypted_content ? { provider: 'openai', value: item.encrypted_content, id: String(item.id) } : undefined;
-        yield { type: 'reasoning-end', index, ...(signature ? { signature } : {}) };
-      } else yield { type: 'tool-call-end', index, ...parseArgs(typeof item?.arguments === 'string' ? item.arguments : b.args) };
-    };
     const closeAll = function* (): Generator<ProviderEvent> {
-      for (const [index, b] of open) yield* finish(index, b);
+      for (const [index, b] of open) yield* itemEnd(index, b);
       open.clear();
     };
-    try {
-      for await (const msg of parseSSE(res.body, req.signal)) {
-        let d: any;
-        try {
-          d = JSON.parse(msg.data);
-        } catch {
-          continue;
-        }
+    const request = () => {
+      const body = buildResponsesBody(preset, req);
+      return postStream(cfg, preset, transport, auth, 'responses', noSummaries.has(cfg.id) ? dropSummary(body) : body, req.signal, [standardTier, withoutSummary(cfg.id)]);
+    };
+    return streamAnswer(req.signal, preset.corsHint, request, read, closeAll);
+
+    async function* read(data: AsyncIterable<any>): AsyncGenerator<ProviderEvent> {
+      let calls = 0;
+      let searches = 0;
+      let refused = false;
+      let final: any;
+      for await (const d of data) {
         const index = Number(d?.output_index);
         const b = open.get(index);
         switch (d?.type) {
@@ -284,7 +264,7 @@ export const openaiResponsesAdapter: ProviderAdapter = {
             const item = d.item ?? {};
             if (b) {
               open.delete(index);
-              yield* finish(index, b, item);
+              yield* itemEnd(index, b, item);
             }
             if (item.type === 'message')
               for (const c of Array.isArray(item.content) ? item.content : [])
@@ -313,34 +293,24 @@ export const openaiResponsesAdapter: ProviderAdapter = {
           }
         }
       }
-    } catch (e) {
       yield* closeAll();
-      yield isAbort(e) || req.signal.aborted
-        ? { type: 'error', error: { kind: 'aborted', message: tp('stream.stopped') } }
-        : { type: 'error', error: { kind: 'network-or-cors', message: tp('stream.disconnected') } };
-      return;
+      const u = final?.usage;
+      if (u)
+        yield {
+          type: 'usage',
+          usage: {
+            inputTokens: u.input_tokens,
+            cachedInputTokens: u.input_tokens_details?.cached_tokens || undefined,
+            cacheWriteTokens: u.input_tokens_details?.cache_write_tokens || undefined,
+            outputTokens: u.output_tokens,
+            reasoningTokens: u.output_tokens_details?.reasoning_tokens || undefined,
+            webSearches: searches || undefined,
+            // The tier that served the answer, as the response says (priced lower when it was flex)
+            ...(final.service_tier === 'flex' && preset.flex ? { priceFactor: preset.flex.priceFactor } : {})
+          }
+        };
+      const cut = final?.status === 'incomplete' ? final.incomplete_details?.reason : undefined;
+      yield { type: 'done', reason: cut === 'max_output_tokens' ? 'length' : cut === 'content_filter' || refused ? 'content-filter' : calls ? 'tool-calls' : 'stop' };
     }
-    yield* closeAll();
-    if (req.signal.aborted) {
-      yield { type: 'error', error: { kind: 'aborted', message: tp('stream.stopped') } };
-      return;
-    }
-    const u = final?.usage;
-    if (u)
-      yield {
-        type: 'usage',
-        usage: {
-          inputTokens: u.input_tokens,
-          cachedInputTokens: u.input_tokens_details?.cached_tokens || undefined,
-          cacheWriteTokens: u.input_tokens_details?.cache_write_tokens || undefined,
-          outputTokens: u.output_tokens,
-          reasoningTokens: u.output_tokens_details?.reasoning_tokens || undefined,
-          webSearches: searches || undefined,
-          // The tier that served the answer, as the response says (priced lower when it was flex)
-          ...(final.service_tier === 'flex' && preset.flex ? { priceFactor: preset.flex.priceFactor } : {})
-        }
-      };
-    const cut = final?.status === 'incomplete' ? final.incomplete_details?.reason : undefined;
-    yield { type: 'done', reason: cut === 'max_output_tokens' ? 'length' : cut === 'content_filter' || refused ? 'content-filter' : calls ? 'tool-calls' : 'stop' };
   }
 };

@@ -14,10 +14,9 @@ import type {
   Part,
   Transport
 } from './types';
-import { parseSSE } from './sse';
+import { Blocks, parseArgs, streamAnswer } from './stream';
 import { ThinkSplitter } from './think-splitter';
-import { classifyError, failureOf, isAbort, ProviderFailure, sendOrFail } from './errors';
-import { t as tp } from './messages';
+import { classifyError, ProviderFailure, sendOrFail } from './errors';
 
 /** A number from a JSON number or numeric string */
 export function numberOf(x: unknown): number | undefined {
@@ -74,7 +73,7 @@ export const standardTier: Fallback = (body, e) => {
 export const asksFlex = (preset: ProviderPreset, req: ChatRequest) => !!preset.flex && req.providerOptions?.[preset.id]?.service_tier === 'flex';
 
 /** POST a streaming request; a refused one is sent again as the first fallback that takes it says, each fallback once */
-export async function postStream(cfg: ProviderConfig, preset: ProviderPreset, transport: Transport, auth: AuthRef | undefined, path: string, body: Record<string, any>, signal: AbortSignal, fallbacks: Fallback[]): Promise<Response> {
+export async function postStream(cfg: ProviderConfig, preset: ProviderPreset, transport: Transport, auth: AuthRef | undefined, path: string, body: Record<string, any>, signal: AbortSignal, fallbacks: Fallback[] = []): Promise<Response> {
   const left = [...fallbacks];
   for (;;) {
     try {
@@ -223,9 +222,7 @@ export const openAICompatibleAdapter: ProviderAdapter = {
     return mapped;
   },
 
-  chat(cfg, preset, auth, req, transport) {
-    return streamChat(cfg, preset, auth, req, transport);
-  }
+  chat: streamChat
 };
 
 function defaultMapModel(raw: any, providerId: string): ModelInfo | null {
@@ -233,44 +230,18 @@ function defaultMapModel(raw: any, providerId: string): ModelInfo | null {
   return { providerId, id: String(raw.id), name: String(raw.name ?? raw.id), capabilities: {}, privacy: 'unknown', source: 'fetched' };
 }
 
-async function* streamChat(
-  cfg: ProviderConfig,
-  preset: ProviderPreset,
-  auth: AuthRef | undefined,
-  req: ChatRequest,
-  transport: Transport
-): AsyncGenerator<ProviderEvent> {
-  let res: Response;
-  try {
-    res = await postStream(cfg, preset, transport, auth, 'chat/completions', buildChatBody(preset, req), req.signal, [standardTier]);
-  } catch (e) {
-    yield { type: 'error', error: failureOf(e, preset.corsHint) };
-    return;
-  }
-  if (!res.body) {
-    yield { type: 'error', error: { kind: 'server', message: tp('stream.emptyBody') } };
-    return;
-  }
-
-  yield { type: 'start' };
-  if (preset.readHeaders) for (const ev of preset.readHeaders(res.headers)) yield ev;
+function streamChat(cfg: ProviderConfig, preset: ProviderPreset, auth: AuthRef | undefined, req: ChatRequest, transport: Transport): AsyncIterable<ProviderEvent> {
   const state = new StreamState();
-  const seenSources = new Set<string>();
-  let finishReason: ProviderEvent & { type: 'done' } = { type: 'done', reason: 'stop' };
-  let gotFinish = false;
-  // The tier that served the answer, as the response says (priced lower when it was flex)
-  let tier: string | undefined;
+  const request = () => postStream(cfg, preset, transport, auth, 'chat/completions', buildChatBody(preset, req), req.signal, [standardTier]);
+  return streamAnswer(req.signal, preset.corsHint, request, read, () => state.closeAll());
 
-  try {
-    for await (const msg of parseSSE(res.body, req.signal)) {
-      const data = msg.data.trim();
-      if (data === '[DONE]') break;
-      let chunk: any;
-      try {
-        chunk = JSON.parse(data);
-      } catch {
-        continue; // ignore broken chunks
-      }
+  async function* read(data: AsyncIterable<any>, res: Response): AsyncGenerator<ProviderEvent> {
+    if (preset.readHeaders) yield* preset.readHeaders(res.headers);
+    const seenSources = new Set<string>();
+    let finish: ProviderEvent = { type: 'done', reason: 'stop' };
+    // The tier that served the answer, as the response says (priced lower when it was flex)
+    let tier: string | undefined;
+    for await (const chunk of data) {
       if (chunk?.error) {
         yield* state.closeAll();
         // Sent after the answer started (OpenRouter, NanoGPT, LiteLLM): the status, when given, is in the error's code or status
@@ -278,27 +249,21 @@ async function* streamChat(
         yield { type: 'error', error: classifyError(numberOf(e?.code) ?? numberOf(e?.status), chunk) };
         return;
       }
-      if (preset.parseExtra) {
-        for (const ev of preset.parseExtra(chunk, seenSources)) yield ev;
-      }
+      if (preset.parseExtra) yield* preset.parseExtra(chunk, seenSources);
       if (typeof chunk?.service_tier === 'string') tier = chunk.service_tier;
       const choice = Array.isArray(chunk?.choices) ? chunk.choices[0] : undefined;
       if (choice) {
         const delta = choice.delta ?? choice.message ?? {};
         const reasoning = delta.reasoning_content ?? delta.reasoning;
-        if (typeof reasoning === 'string' && reasoning) yield* state.reasoning(reasoning);
+        if (typeof reasoning === 'string') yield* state.blocks.add('reasoning', reasoning);
         if (typeof delta.content === 'string' && delta.content) yield* state.content(delta.content);
         if (Array.isArray(delta.tool_calls)) {
           for (const tc of delta.tool_calls) yield* state.toolCall(tc);
         }
-        if (choice.finish_reason) {
-          gotFinish = true;
-          finishReason = { type: 'done', reason: mapFinish(choice.finish_reason) };
-        }
+        if (choice.finish_reason) finish = { type: 'done', reason: mapFinish(choice.finish_reason) };
       }
-      const usage = chunk?.usage ?? chunk?.x_groq?.usage;
-      if (usage) {
-        const u = usage;
+      const u = chunk?.usage ?? chunk?.x_groq?.usage;
+      if (u) {
         const cost = chunk.cost?.usd ?? u.cost?.usd ?? (typeof u.cost === 'number' ? u.cost : undefined);
         yield {
           type: 'usage',
@@ -314,23 +279,9 @@ async function* streamChat(
         };
       }
     }
-  } catch (e) {
     yield* state.closeAll();
-    if (isAbort(e) || req.signal.aborted) {
-      yield { type: 'error', error: { kind: 'aborted', message: tp('stream.stopped') } };
-    } else {
-      yield { type: 'error', error: { kind: 'network-or-cors', message: tp('stream.disconnected') } };
-    }
-    return;
+    yield finish;
   }
-  if (req.signal.aborted) {
-    yield* state.closeAll();
-    yield { type: 'error', error: { kind: 'aborted', message: tp('stream.stopped') } };
-    return;
-  }
-  yield* state.closeAll();
-  if (!gotFinish && state.toolIndexMap.size > 0) finishReason = { type: 'done', reason: 'tool-calls' };
-  yield finishReason;
 }
 
 function mapFinish(r: string): 'stop' | 'length' | 'tool-calls' | 'content-filter' {
@@ -342,27 +293,22 @@ function mapFinish(r: string): 'stop' | 'length' | 'tool-calls' | 'content-filte
 
 /** State for converting chunks into block-level events */
 class StreamState {
-  private nextIndex = 0;
-  private open: { kind: 'text' | 'reasoning'; index: number } | null = null;
+  readonly blocks = new Blocks();
   private splitter = new ThinkSplitter();
-  toolIndexMap = new Map<number, { index: number; args: string; id: string; name: string }>();
-
-  *reasoning(delta: string): Generator<ProviderEvent> {
-    yield* this.emit('reasoning', delta);
-  }
+  /** The calls by their number in the stream */
+  private tools = new Map<number, { index: number; args: string }>();
 
   *content(delta: string): Generator<ProviderEvent> {
-    for (const seg of this.splitter.push(delta)) yield* this.emit(seg.kind, seg.text);
+    for (const seg of this.splitter.push(delta)) yield* this.blocks.add(seg.kind, seg.text);
   }
 
   *toolCall(tc: any): Generator<ProviderEvent> {
-    const key = typeof tc.index === 'number' ? tc.index : this.toolIndexMap.size;
-    let entry = this.toolIndexMap.get(key);
+    const key = typeof tc.index === 'number' ? tc.index : this.tools.size;
+    let entry = this.tools.get(key);
     if (!entry) {
-      yield* this.closeOpen();
-      entry = { index: this.nextIndex++, args: '', id: tc.id ?? `call_${key}_${Date.now()}`, name: tc.function?.name ?? '' };
-      this.toolIndexMap.set(key, entry);
-      yield { type: 'tool-call-start', index: entry.index, toolCallId: entry.id, name: entry.name };
+      entry = { index: yield* this.blocks.next(), args: '' };
+      this.tools.set(key, entry);
+      yield { type: 'tool-call-start', index: entry.index, toolCallId: tc.id ?? `call_${key}_${Date.now()}`, name: tc.function?.name ?? '' };
     }
     const args = tc.function?.arguments;
     if (typeof args === 'string' && args) {
@@ -371,38 +317,10 @@ class StreamState {
     }
   }
 
-  private *emit(kind: 'text' | 'reasoning', text: string): Generator<ProviderEvent> {
-    if (!text) return;
-    if (!this.open || this.open.kind !== kind) {
-      yield* this.closeOpen();
-      this.open = { kind, index: this.nextIndex++ };
-      yield { type: kind === 'text' ? 'text-start' : 'reasoning-start', index: this.open.index };
-    }
-    yield { type: kind === 'text' ? 'text-delta' : 'reasoning-delta', index: this.open.index, delta: text };
-  }
-
-  private *closeOpen(): Generator<ProviderEvent> {
-    if (this.open) {
-      yield { type: this.open.kind === 'text' ? 'text-end' : 'reasoning-end', index: this.open.index };
-      this.open = null;
-    }
-  }
-
   *closeAll(): Generator<ProviderEvent> {
-    for (const seg of this.splitter.flush()) yield* this.emit(seg.kind, seg.text);
-    yield* this.closeOpen();
-    for (const t of this.toolIndexMap.values()) {
-      let input: unknown = {};
-      let parseError: string | undefined;
-      if (t.args) {
-        try {
-          input = JSON.parse(t.args);
-        } catch (e) {
-          parseError = String(e);
-        }
-      }
-      yield { type: 'tool-call-end', index: t.index, input, parseError };
-    }
-    this.toolIndexMap.clear();
+    for (const seg of this.splitter.flush()) yield* this.blocks.add(seg.kind, seg.text);
+    yield* this.blocks.close();
+    for (const t of this.tools.values()) yield { type: 'tool-call-end', index: t.index, ...parseArgs(t.args) };
+    this.tools.clear();
   }
 }

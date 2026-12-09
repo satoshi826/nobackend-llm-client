@@ -363,6 +363,7 @@ export interface ProviderPreset {
     /** Rows added to the list of destinations */
     extraDestinations?: [string, string][];
   };
+  /** The model list's path, where it is not the adapter's own */
   modelsPath?: string;
   mapModel?(raw: any, providerId: string): ModelInfo | null;
   transformRequest?(body: Record<string, any>, req: ChatRequest): Record<string, any>;

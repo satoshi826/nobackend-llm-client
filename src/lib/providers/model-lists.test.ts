@@ -45,27 +45,43 @@ describe('model lists', () => {
     expect(cerebrasPreset.mapModel!({ id: 'new', deprecated: false }, 'cerebras')!.deprecated).toBeUndefined();
   });
 
-  it("Anthropic: capabilities and retirement from the list; an older list without them keeps today's set", () => {
+  it("Anthropic: capabilities, effort levels and retirement from the list; an older list without them keeps today's set", () => {
     const yes = { supported: true };
     const no = { supported: false };
-    const m = anthropicPreset.mapModel!(
-      { id: 'claude-x', display_name: 'X', capabilities: { image_input: no, structured_outputs: yes, server_tools: { web_search: yes, supported: true } }, lifecycle: 'deprecated', retires_at: '2027-01-15T00:00:00Z' },
-      'anthropic'
-    )!;
-    expect(m.capabilities).toEqual({ tools: true, vision: false, webSearch: true, jsonSchema: true });
+    const capabilities = {
+      image_input: no,
+      structured_outputs: yes,
+      server_tools: { web_search: yes, supported: true },
+      effort: { supported: true, low: yes, medium: yes, high: yes, xhigh: no, max: yes },
+      thinking: { supported: true, types: { adaptive: yes, disabled: yes } }
+    };
+    const m = anthropicPreset.mapModel!({ id: 'claude-x', display_name: 'X', capabilities, lifecycle: 'deprecated', retires_at: '2027-01-15T00:00:00Z' }, 'anthropic')!;
+    expect(m.capabilities).toEqual({ tools: true, vision: false, reasoning: true, reasoningEffort: ['low', 'medium', 'high', 'max'], webSearch: true, jsonSchema: true });
+    const plain = anthropicPreset.mapModel!({ id: 'claude-z', capabilities: { ...capabilities, effort: { supported: false, low: no }, thinking: { supported: false } } }, 'anthropic')!;
+    expect(plain.capabilities).toMatchObject({ reasoning: false, reasoningEffort: undefined });
     expect(m.deprecated).toEqual({ date: '2027-01-15' });
     const old = anthropicPreset.mapModel!({ id: 'claude-y', display_name: 'Y' }, 'anthropic')!;
     expect(old.capabilities).toMatchObject({ tools: true, vision: true, webSearch: true });
     expect(old.deprecated).toBeUndefined();
   });
 
-  it('DeepSeek: name, context, output, images and thinking from the list', () => {
+  it('DeepSeek: name, context, output, images, thinking and its levels from the list', () => {
     const m = deepseekPreset.mapModel!(
       { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', context_window: 1048576, max_output_tokens: 393216, input_modalities: ['text', 'image'], effort: { supported_levels: ['low', 'high', 'max'], default_level: 'high' } },
       'deepseek'
     )!;
-    expect(m).toMatchObject({ name: 'DeepSeek-V4.1-Flash', contextLength: 1048576, maxOutputTokens: 393216, capabilities: { vision: true, reasoning: true } });
+    expect(m).toMatchObject({ name: 'DeepSeek-V4.1-Flash', contextLength: 1048576, maxOutputTokens: 393216, capabilities: { vision: true, reasoning: true, reasoningEffort: ['low', 'high', 'max'] } });
     expect(deepseekPreset.mapModel!({ id: 'deepseek-v4-pro', input_modalities: ['text'] }, 'deepseek')!.capabilities).toMatchObject({ vision: false, reasoning: false });
+  });
+
+  it("OpenAI: effort levels and images by the model's family (its list says neither)", () => {
+    const caps = (id: string) => openaiPreset.mapModel!({ id }, 'openai')!.capabilities;
+    expect(caps('gpt-6.2-sol')).toMatchObject({ vision: true, reasoning: true, reasoningEffort: ['low', 'medium', 'high', 'xhigh', 'max'] });
+    expect(caps('gpt-6-luna').reasoningEffort).toEqual(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
+    expect(caps('gpt-7-nova').reasoningEffort).toContain('max');
+    expect(caps('gpt-5.4')).toMatchObject({ vision: true, reasoningEffort: ['low', 'medium', 'high'] });
+    expect(caps('gpt-4o')).toMatchObject({ vision: true, reasoning: false });
+    expect(caps('gpt-3.5-turbo').vision).toBe(false);
   });
 
   it('OpenAI: the shutdown date', () => {

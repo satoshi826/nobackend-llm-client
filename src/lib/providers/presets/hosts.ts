@@ -3,9 +3,9 @@
 // Their model lists carry prices, context and capabilities; each has its own shape, read here.
 // Reasoning comes as `reasoning` / `reasoning_content` or inline <think> (all handled by the adapter); it is never sent back.
 import type { ModelInfo, ProviderPreset } from '../types';
-import { numberOf as num } from '../openai-compatible';
+import { CHAT_COMPLETIONS_PARAMS, numberOf as num } from '../openai-compatible';
 import { ENDPOINTS } from '../endpoints';
-import { definePreset, flexTier } from './define';
+import { definePreset, FLEX_PARAMS, flexTier } from './define';
 import { t as tp } from './messages';
 
 const str = (x: unknown): string | undefined => (typeof x === 'string' && x ? x : undefined);
@@ -25,17 +25,19 @@ function pricing(input: number | undefined, output: number | undefined, cached?:
   return { inputPerMTok: input, outputPerMTok: output, ...(cached !== undefined ? { cachedInputPerMTok: cached } : {}), currency: 'USD' };
 }
 
-/** The shared parts of these presets: OpenAI-compatible, reasoning never sent back */
+/** The shared parts of these presets: OpenAI-compatible, reasoning never sent back. params: what differs from Chat Completions' */
 function host(
   id: string,
   o: Pick<ProviderPreset, 'mapModel' | 'modelsPath' | 'balanceApi' | 'keyUrl' | 'creditUrl' | 'defaultModels'> & {
     hasPrivateModels?: boolean;
     /** Its cheaper flex tier, as the part of the list price it costs */
     flexPriceFactor?: number;
+    params?: ProviderPreset['params'];
   }
 ): ProviderPreset {
   return definePreset(ENDPOINTS[id], {
     reasoningResend: 'never',
+    params: { ...CHAT_COMPLETIONS_PARAMS, ...(o.flexPriceFactor !== undefined ? FLEX_PARAMS : {}), ...o.params },
     modelsPath: o.modelsPath ?? 'models',
     mapModel: o.mapModel,
     keyUrl: o.keyUrl,
@@ -61,6 +63,7 @@ export const nanogptPreset = host('nanogpt', {
   defaultModels: ['deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-v4.1-flash', 'openai/gpt-oss-120b'],
   modelsPath: 'models?detailed=true',
   hasPrivateModels: true,
+  params: { reasoning_effort: { offered: 'the levels the model list gives (reasoning_efforts)' } },
   balanceApi: { path: '../check-balance', method: 'POST', read: (j) => num(j?.usd_balance) },
   mapModel(raw, providerId) {
     const id = str(raw?.id);

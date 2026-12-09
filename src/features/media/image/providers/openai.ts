@@ -12,25 +12,22 @@ import { t } from '../messages';
 const SIZES: Record<string, string> = { '1:1': '1024x1024', '3:2': '1536x1024', '2:3': '1024x1536' };
 /**
  * USD per image by quality, for square / non-square sizes, from the per-image table of
- * https://developers.openai.com/api/docs/guides/image-generation (read 2026-11-29); a dated snapshot takes its
+ * https://developers.openai.com/api/docs/guides/image-generation (read 2026-12-09); a dated snapshot takes its
  * model's row. A model the table does not list (the gpt-image-2.5 / 2.6 variants, priced only per token there)
  * matches no row, so its price shows as unknown
  */
 const PRICES: { match: RegExp; square: Record<string, number>; wide: Record<string, number> }[] = [
-  { match: /^gpt-image-2(-\d{4}-\d{2}-\d{2})?$/, square: { low: 0.006, medium: 0.053, high: 0.211 }, wide: { low: 0.005, medium: 0.041, high: 0.165 } },
-  { match: /^gpt-image-1\.5(-\d{4}-\d{2}-\d{2})?$/, square: { low: 0.009, medium: 0.034, high: 0.133 }, wide: { low: 0.013, medium: 0.05, high: 0.2 } },
-  { match: /^gpt-image-1-mini(-\d{4}-\d{2}-\d{2})?$/, square: { low: 0.005, medium: 0.011, high: 0.036 }, wide: { low: 0.006, medium: 0.015, high: 0.052 } }
+  { match: /^gpt-image-2(-\d{4}-\d{2}-\d{2})?$/, square: { low: 0.006, medium: 0.053, high: 0.211 }, wide: { low: 0.005, medium: 0.041, high: 0.165 } }
 ];
 /**
  * The settings GPT Image takes besides quality (the API lists none: by id): a background (gpt-image-2 draws no
- * transparent one, and whether it takes the setting at all is unclear), JPEG and WebP compression (100: none), the
- * moderation level, and on gpt-image-1.5 how closely an edit keeps its images' details
+ * transparent one, and whether it takes the setting at all is unclear), JPEG and WebP compression (100: none), and the
+ * moderation level
  */
 function openAIExtras(id: string): ExtraParam[] {
   const out: ExtraParam[] = [];
   if (!/^gpt-image-2(-\d{4}-\d{2}-\d{2})?$/.test(id)) out.push({ key: 'background', kind: 'choice', values: ['opaque', 'transparent'] });
   out.push({ key: 'compression', kind: 'range', min: 0, max: 100, step: 5, default: 100, formats: ['jpeg', 'webp'] }, { key: 'moderation', kind: 'choice', values: ['auto', 'low'], default: 'auto' });
-  if (/^gpt-image-1\.5(-\d{4}-\d{2}-\d{2})?$/.test(id)) out.push({ key: 'fidelity', kind: 'choice', values: ['low', 'high'], default: 'low', withReferences: true });
   return out;
 }
 
@@ -85,6 +82,21 @@ export const openaiImageProvider: ImageProvider = {
   id: 'openai',
   label: 'OpenAI',
   account: 'openai',
+  params: {
+    model: { auto: 'the chosen model' },
+    prompt: { auto: 'the prompt' },
+    n: { offered: 'the number of images, up to 4' },
+    size: { offered: 'by aspect ratio: 1024x1024, 1536x1024, 1024x1536; other sizes are not yet offered' },
+    quality: { offered: 'low, medium, high; xhigh and max (GPT Image 2.5 and later) are not yet offered' },
+    output_format: { offered: 'the format chosen' },
+    background: { offered: 'opaque or transparent, but on gpt-image-2, which draws no transparent one' },
+    output_compression: { offered: 'for JPEG and WebP' },
+    moderation: { offered: 'auto or low' },
+    images: { offered: 'reference images (images/edits), up to 16' },
+    input_fidelity: { out: 'gpt-image-2 does not take it, and the models that did are retired' },
+    complexity: { out: 'not yet offered' },
+    stream: { out: 'not used: the whole image is awaited' }
+  },
   keyedList: true,
   listModels: (cfg, transport, auth) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'models'), auth, (r) => mapOpenAIImageModel(r, cfg.id)),
   async generate(p, m, c, refs = []) {
@@ -97,7 +109,7 @@ export const openaiImageProvider: ImageProvider = {
     const n = Math.min(4, Math.max(1, p.variants));
     // Images to make it from go to /images/edits
     const images = refs.length
-      ? await read(await sendImageRequest(c.transport, at('images/edits'), jsonPost({ ...buildOpenAIImageBody(p, n, m), ...(p.extra?.fidelity ? { input_fidelity: p.extra.fidelity } : {}), images: await Promise.all(refs.map(async (r) => ({ image_url: await blobToDataUrl(r.image) }))) }, c.signal), c.auth))
+      ? await read(await sendImageRequest(c.transport, at('images/edits'), jsonPost({ ...buildOpenAIImageBody(p, n, m), images: await Promise.all(refs.map(async (r) => ({ image_url: await blobToDataUrl(r.image) }))) }, c.signal), c.auth))
       : await read(await sendImageRequest(c.transport, at('images/generations'), jsonPost(buildOpenAIImageBody(p, n, m), c.signal), c.auth));
     if (!images.length) throw new ImageApiError({ kind: 'bad-request', message: t('err.noImage') });
     return { images };

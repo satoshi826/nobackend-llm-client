@@ -36,7 +36,7 @@ describe('open-model hosts: images', () => {
         return new Response(JSON.stringify({ data: [{ b64_json: 'iVBORw0KGgo=' }] }), { status: 200 });
       }
     };
-    const ctx = { config: { baseUrl: 'https://nano.example/api/v1' } as any, auth: undefined, transport };
+    const ctx = { config: { baseUrl: 'https://nano.example/api/v1' } as any, settings: {}, auth: undefined, transport };
     for (const seed of [true, { type: 'integer', default: -1 }, undefined]) await nanogptImageProvider.generate(params({ seed: 7 }), nano(seed === undefined ? {} : { seed }), ctx);
     expect(bodies.map((b) => b.seed)).toEqual([7, 7, undefined]);
   });

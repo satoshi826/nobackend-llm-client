@@ -3,7 +3,7 @@
 // asked about until the video is ready (or, for a provider that answers in one request, the video right away).
 import type { Connection } from '../../connection';
 import type { VideoJob, VideoParams } from '../../records';
-import type { AuthRef, ProviderError, Transport } from '../../../../lib/providers/types';
+import type { AuthRef, ParamList, ProviderError, Transport } from '../../../../lib/providers/types';
 import { classifyError, failureOf, isAbort } from '../../../../lib/providers/errors';
 import { t } from '../messages';
 
@@ -31,6 +31,8 @@ export interface VideoModelInfo {
 
 export interface VideoCallContext {
   config: Connection;
+  /** The connection's own settings (its preset's ProviderSetting values) */
+  settings: Record<string, boolean>;
   auth: AuthRef | undefined;
   transport: Transport;
   signal?: AbortSignal;
@@ -54,6 +56,8 @@ export interface VideoProvider {
   label: string;
   /** Vault account holding the key */
   account: string;
+  /** The parameters its requests can carry, and what the app does with each (docs/principles.md §4) */
+  params: ParamList;
   listModels(config: Connection, transport: Transport): Promise<VideoModelInfo[]>;
   /** USD of a request before it is sent; undefined when unknown */
   quote(p: VideoParams, m: VideoModelInfo | undefined, ctx: VideoCallContext): Promise<number | undefined>;

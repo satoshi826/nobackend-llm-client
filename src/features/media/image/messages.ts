@@ -182,7 +182,6 @@ export const t = defineMessages(
     'extra.promptRewrite': 'モデル内でプロンプトを整える',
     'extra.promptRewriteHint': 'モデルの内部で行い、表示されません。オフにすると、書いたとおりに速く描きます。',
     'extra.moderation': 'フィルタの強さ',
-    'extra.fidelity': '参照画像の細部の保持',
     'value.low': '低',
     'value.medium': '中',
     'value.high': '高',
@@ -198,7 +197,6 @@ export const t = defineMessages(
     'shown.promptRewriteOn': 'プロンプトの調整あり',
     'shown.promptRewriteOff': 'プロンプトの調整なし',
     'shown.moderation': 'フィルタ {v}',
-    'shown.fidelity': '細部の保持 {v}',
     'model.noRefs': '参照画像を使えない',
     'model.fewerRefs': '参照画像は {n} 枚まで',
     'lb.reference': '参照に使う',
@@ -381,7 +379,6 @@ export const t = defineMessages(
       'extra.promptRewrite': 'Let the model refine the prompt internally',
       'extra.promptRewriteHint': 'Not shown. Turn off to draw from the prompt as written, faster.',
       'extra.moderation': 'Moderation',
-      'extra.fidelity': 'Keep reference details',
       'value.low': 'Low',
       'value.medium': 'Medium',
       'value.high': 'High',
@@ -397,7 +394,6 @@ export const t = defineMessages(
       'shown.promptRewriteOn': 'Prompt refined',
       'shown.promptRewriteOff': 'Prompt as written',
       'shown.moderation': 'Moderation {v}',
-      'shown.fidelity': 'Reference details {v}',
       'model.noRefs': "Can't use reference images",
       'model.fewerRefs': 'Up to {n} reference images',
       'lb.reference': 'Use as reference',
@@ -578,7 +574,6 @@ export const t = defineMessages(
       'extra.promptRewrite': '由模型在内部完善提示词',
       'extra.promptRewriteHint': '在模型内部进行，不会显示。关闭后按原文更快地生成。',
       'extra.moderation': '审核强度',
-      'extra.fidelity': '保留参考图像细节',
       'value.low': '低',
       'value.medium': '中',
       'value.high': '高',
@@ -594,7 +589,6 @@ export const t = defineMessages(
       'shown.promptRewriteOn': '已完善提示词',
       'shown.promptRewriteOff': '按原文提示词',
       'shown.moderation': '审核 {v}',
-      'shown.fidelity': '细节保留 {v}',
       'model.noRefs': '无法使用参考图像',
       'model.fewerRefs': '最多 {n} 张参考图像',
       'lb.reference': '用作参考',
@@ -622,8 +616,7 @@ export function extrasText(x: ImageExtras | undefined): string {
     x.background && t('shown.background', { v: extraValueText(x.background) }),
     x.compression !== undefined && t('shown.compression', { n: n(x.compression) }),
     x.promptRewrite !== undefined && t(x.promptRewrite ? 'shown.promptRewriteOn' : 'shown.promptRewriteOff'),
-    x.moderation && t('shown.moderation', { v: extraValueText(x.moderation) }),
-    x.fidelity && t('shown.fidelity', { v: extraValueText(x.fidelity) })
+    x.moderation && t('shown.moderation', { v: extraValueText(x.moderation) })
   ]
     .filter(Boolean)
     .join(' · ');

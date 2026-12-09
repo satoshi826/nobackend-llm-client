@@ -50,6 +50,18 @@ describe('Anthropic adapter', () => {
     expect(b.tools[0]).toEqual({ name: 'echo', description: 'd', input_schema: { type: 'object' } });
   });
 
+  it("sends the chat's effort as output_config.effort, beside a JSON Schema", () => {
+    const body = buildAnthropicBody({
+      model: 'claude-x',
+      messages: [msg('user', [{ type: 'text', text: 'hi' }])],
+      params: { reasoningEffort: 'low' },
+      responseFormat: { type: 'json-schema', name: 'r', schema: { type: 'object' } },
+      signal: new AbortController().signal
+    });
+    expect(body.output_config).toEqual({ effort: 'low', format: { type: 'json_schema', schema: { type: 'object' } } });
+    expect(buildAnthropicBody({ model: 'claude-x', messages: [msg('user', [{ type: 'text', text: 'hi' }])], signal: new AbortController().signal })).not.toHaveProperty('output_config');
+  });
+
   it("asks for the chat's answer length, else the model's longest, else a fixed one", () => {
     const body = (o: { maxTokens?: number; maxOutputTokens?: number }) =>
       buildAnthropicBody({ model: 'claude-x', messages: [msg('user', [{ type: 'text', text: 'hi' }])], params: o.maxTokens ? { maxTokens: o.maxTokens } : undefined, maxOutputTokens: o.maxOutputTokens, signal: new AbortController().signal }).max_tokens;

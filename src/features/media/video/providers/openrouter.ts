@@ -4,6 +4,7 @@
 //   then GET /videos/{id}/content (the MP4, same host, with the key)
 // - a first frame goes in frame_images as a data: URL
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
+import { OPENROUTER_ROUTING_PARAMS, openrouterRouting } from '../../../../lib/providers/presets/openrouter';
 import { detailOf } from '../../../../lib/providers/errors';
 import { blobToDataUrl } from '../../../../lib/base64';
 import type { VideoParams } from '../../records';
@@ -66,6 +67,25 @@ export const openrouterVideoProvider: VideoProvider = {
   id: 'openrouter',
   label: 'OpenRouter',
   account: 'openrouter',
+  params: {
+    ...OPENROUTER_ROUTING_PARAMS,
+    'provider.zdr': { out: 'no video endpoint keeps no data: routing with it fails' },
+    'provider.sort': { out: 'video endpoints cannot be sorted' },
+    model: { auto: 'the chosen model' },
+    prompt: { auto: 'the prompt' },
+    duration: { offered: 'the lengths the model list gives (supported_durations)' },
+    resolution: { offered: 'the resolutions the model list gives' },
+    aspect_ratio: { offered: 'the aspect ratios the model list gives' },
+    generate_audio: { offered: 'sound, where the model list prices it both ways; always sent, since endpoints differ when it is left out' },
+    frame_images: { offered: 'a first frame, on the models the list says take one; a last frame is not yet offered' },
+    seed: { out: 'not yet offered' },
+    size: { out: 'the size goes as resolution and aspect ratio' },
+    input_references: { out: 'not yet offered' },
+    task: { out: 'not yet offered: editing and extending a video' },
+    previous_job_id: { out: 'not yet offered: editing and extending a video' },
+    'provider.options': { out: "not yet offered: one endpoint's own options (Veo's negative prompt)" },
+    callback_url: { out: 'the app asks about the job instead (it has no server)' }
+  },
   async listModels(cfg, transport) {
     const res = await sendVideoRequest(transport, joinUrl(cfg.baseUrl, 'videos/models'), { method: 'GET', headers: { Accept: 'application/json' } }, undefined);
     const data = (await res.json())?.data;
@@ -76,7 +96,8 @@ export const openrouterVideoProvider: VideoProvider = {
     return rate === undefined ? undefined : rate * p.duration;
   },
   async start(p, m, firstFrame, c) {
-    const res = await sendVideoRequest(c.transport, joinUrl(c.config.baseUrl, 'videos'), jsonPost(openRouterVideoBody(p, m, firstFrame ? await blobToDataUrl(firstFrame) : undefined), c.signal), c.auth);
+    const body = { ...openRouterVideoBody(p, m, firstFrame ? await blobToDataUrl(firstFrame) : undefined), provider: openrouterRouting(c.settings, 'video') };
+    const res = await sendVideoRequest(c.transport, joinUrl(c.config.baseUrl, 'videos'), jsonPost(body, c.signal), c.auth);
     const data = await res.json();
     if (typeof data?.id !== 'string') throw new VideoApiError({ kind: 'server', message: t('err.noJob') });
     return { id: data.id };

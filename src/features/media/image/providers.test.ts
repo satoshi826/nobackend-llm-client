@@ -41,12 +41,25 @@ describe('OpenRouter image provider', () => {
   });
   it('makes one request per image and adds up the reported cost', async () => {
     const { t, calls } = recorder(() => ({ data: [{ b64_json: png, media_type: 'image/png' }], usage: { cost: 0.04 } }));
-    const r = await openrouterImageProvider.generate(params({ providerId: 'openrouter', model: 'a/b', variants: 2, aspectRatio: '16:9', seed: 7 }), undefined, { config: cfg('https://or/api/v1'), auth: { keyId: 'openrouter' }, transport: t });
+    const r = await openrouterImageProvider.generate(params({ providerId: 'openrouter', model: 'a/b', variants: 2, aspectRatio: '16:9', seed: 7 }), undefined, { config: cfg('https://or/api/v1'), settings: {}, auth: { keyId: 'openrouter' }, transport: t });
     expect(calls.map((c) => c.url)).toEqual(['https://or/api/v1/images', 'https://or/api/v1/images']);
     expect(calls[0].body).toMatchObject({ model: 'a/b', prompt: '猫', response_format: 'b64_json', aspect_ratio: '16:9', seed: 7 });
     expect(calls[1].body.seed).toBe(8);
     expect(r.images).toHaveLength(2);
     expect(r.costUsd).toBeCloseTo(0.08);
+  });
+});
+
+describe("OpenRouter images follow the connection's routing", () => {
+  it('deny data collection always, and take the cheapest endpoint when the connection says so', async () => {
+    const send = async (settings: Record<string, boolean>) => {
+      const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
+      await openrouterImageProvider.generate(params({ model: 'a/b' }), undefined, { config: cfg('https://or/api/v1'), settings, auth: undefined, transport: t });
+      return calls[0].body.provider;
+    };
+    expect(await send({})).toEqual({ data_collection: 'deny' });
+    // Quantization is a choice of text models' endpoints only
+    expect(await send({ noLowBits: true, cheapest: true })).toEqual({ data_collection: 'deny', sort: 'price' });
   });
 });
 
@@ -69,7 +82,7 @@ describe('Gemini image provider', () => {
   });
   it('skips thought images', async () => {
     const { t } = recorder(() => ({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: png }, thought: true }, { inlineData: { mimeType: 'image/png', data: png } }] } }] }));
-    const r = await geminiImageProvider.generate(params({ model: 'gemini-2.5-flash-image' }), undefined, { config: cfg('https://g/v1beta'), auth: { keyId: 'gemini' }, transport: t });
+    const r = await geminiImageProvider.generate(params({ model: 'gemini-2.5-flash-image' }), undefined, { config: cfg('https://g/v1beta'), settings: {}, auth: { keyId: 'gemini' }, transport: t });
     expect(r.images).toHaveLength(1);
   });
 });
@@ -92,15 +105,13 @@ describe('OpenAI image provider', () => {
     expect(generationCost(params({ model: 'gpt-image-2', size: '1:1 high', variants: 2 }), mapOpenAIImageModel({ id: 'gpt-image-2' })!)).toBeCloseTo(0.422);
     expect(cost('gpt-image-2', '3:2 low')).toBeCloseTo(0.005);
     expect(cost('gpt-image-2-2026-04-21', '2:3 medium')).toBeCloseTo(0.041);
-    expect(cost('gpt-image-1.5', '1:1 medium')).toBeCloseTo(0.034);
-    expect(cost('gpt-image-1-mini', '3:2 high')).toBeCloseTo(0.052);
     // Priced only per token, or shut down: no price rather than another model's
-    for (const model of ['gpt-image-2.6-sunburst', 'gpt-image-2.5-flare', 'gpt-image-1', 'gpt-image-9']) expect(cost(model, '1:1 medium')).toBeUndefined();
+    for (const model of ['gpt-image-2.6-sunburst', 'gpt-image-2.5-flare', 'gpt-image-1', 'gpt-image-1.5', 'gpt-image-1-mini', 'gpt-image-9']) expect(cost(model, '1:1 medium')).toBeUndefined();
   });
   it('builds the body, with n for the images made in one request', async () => {
     expect(buildOpenAIImageBody(params({ model: 'gpt-image-2', resolution: 'low', format: 'webp' }), 2)).toEqual({ model: 'gpt-image-2', prompt: '猫', n: 2, size: '1024x1024', quality: 'low', output_format: 'webp' });
     const { t, calls } = recorder(() => ({ data: [{ b64_json: png }, { b64_json: png }] }));
-    const r = await openaiImageProvider.generate(params({ model: 'gpt-image-2', variants: 2 }), undefined, { config: cfg('https://oa/v1'), auth: { keyId: 'openai' }, transport: t });
+    const r = await openaiImageProvider.generate(params({ model: 'gpt-image-2', variants: 2 }), undefined, { config: cfg('https://oa/v1'), settings: {}, auth: { keyId: 'openai' }, transport: t });
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe('https://oa/v1/images/generations');
     expect(r.images).toHaveLength(2);
@@ -166,7 +177,7 @@ describe('requests made from reference images', () => {
   it('OpenAI: GPT Image takes them at /images/edits as data: URLs, with n, size and quality', async () => {
     const m = mapOpenAIImageModel({ id: 'gpt-image-2' })!;
     const { t, calls } = recorder(() => ({ data: [{ b64_json: png }, { b64_json: png }] }));
-    await openaiImageProvider.generate(params({ model: 'gpt-image-2', variants: 2, size: '3:2 high' }), m, { config: cfg('https://oa/v1'), auth: { keyId: 'openai' }, transport: t }, [ref(), ref('image/webp')]);
+    await openaiImageProvider.generate(params({ model: 'gpt-image-2', variants: 2, size: '3:2 high' }), m, { config: cfg('https://oa/v1'), settings: {}, auth: { keyId: 'openai' }, transport: t }, [ref(), ref('image/webp')]);
     expect(calls[0].url).toBe('https://oa/v1/images/edits');
     expect(calls[0].body).toMatchObject({ model: 'gpt-image-2', n: 2, size: '1536x1024', quality: 'high', images: [{ image_url: data }, { image_url: 'data:image/webp;base64,YWJj' }] });
   });
@@ -176,14 +187,14 @@ describe('requests made from reference images', () => {
   });
   it('OpenRouter: as input_references in every request', async () => {
     const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
-    await openrouterImageProvider.generate(params({ model: 'a/b', variants: 2 }), undefined, { config: cfg('https://or/api/v1'), auth: undefined, transport: t }, [ref(), ref()]);
+    await openrouterImageProvider.generate(params({ model: 'a/b', variants: 2 }), undefined, { config: cfg('https://or/api/v1'), settings: {}, auth: undefined, transport: t }, [ref(), ref()]);
     expect(calls).toHaveLength(2);
     for (const c of calls) expect(c.body.input_references).toEqual([{ type: 'image_url', image_url: { url: data } }, { type: 'image_url', image_url: { url: data } }]);
   });
   it('NanoGPT: one as imageDataUrl, several as imageDataUrls, strength only for a model that takes it', async () => {
     const nano = (sp: Record<string, unknown> = {}) => mapNanoImageModel({ id: 'm', architecture: { input_modalities: ['text', 'image'] }, capabilities: { image_to_image: true }, supported_parameters: { max_input_images: 4, ...sp } })!;
     const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
-    const ctx = { config: cfg('https://nano/api/v1'), auth: undefined, transport: t };
+    const ctx = { config: cfg('https://nano/api/v1'), settings: {}, auth: undefined, transport: t };
     const { nanogptImageProvider } = await import('./providers/hosts');
     await nanogptImageProvider.generate(params({ strength: 0.3 }), nano(), ctx, [ref()]);
     await nanogptImageProvider.generate(params({ strength: 0.3 }), nano({ strength: { type: 'number' } }), ctx, [ref(), ref()]);
@@ -249,7 +260,7 @@ describe("a model's own settings, read from its list", () => {
     expect(nano.get('nano-banana-2')?.extras).toBeUndefined();
     expect(mapNanoImageModel({ id: 'g', architecture: { input_modalities: ['text'] }, supported_parameters: { background: ['auto', 'opaque', 'transparent'] } })?.extras).toEqual([{ key: 'background', kind: 'choice', values: ['opaque', 'transparent'] }]);
     const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
-    await nanogptImageProvider.generate(params({ extra: { steps: 20, guidance: 6.5, quality: 'high', background: 'transparent', promptRewrite: false } }), nano.get('moss-image'), { config: cfg('https://nano/api/v1'), auth: undefined, transport: t });
+    await nanogptImageProvider.generate(params({ extra: { steps: 20, guidance: 6.5, quality: 'high', background: 'transparent', promptRewrite: false } }), nano.get('moss-image'), { config: cfg('https://nano/api/v1'), settings: {}, auth: undefined, transport: t });
     expect(calls[0].body).toMatchObject({ num_inference_steps: 20, guidance_scale: 6.5, quality: 'high', background: 'transparent', enable_prompt_expansion: false });
   });
   it('OpenRouter: quality and background levels (auto leaves them to the model), compression for JPEG and WebP', async () => {
@@ -261,28 +272,26 @@ describe("a model's own settings, read from its list", () => {
     ]);
     expect(m.get('krea/k3-edit')?.extras).toBeUndefined();
     const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
-    await openrouterImageProvider.generate(params({ extra: { quality: 'xhigh', background: 'transparent', compression: 80 } }), undefined, { config: cfg('https://or/api/v1'), auth: undefined, transport: t });
+    await openrouterImageProvider.generate(params({ extra: { quality: 'xhigh', background: 'transparent', compression: 80 } }), undefined, { config: cfg('https://or/api/v1'), settings: {}, auth: undefined, transport: t });
     expect(calls[0].body).toMatchObject({ quality: 'xhigh', background: 'transparent', output_compression: 80 });
   });
-  it('OpenAI: background (none on gpt-image-2), compression, moderation, and on gpt-image-1.5 the fidelity of an edit', async () => {
+  it('OpenAI: background (none on gpt-image-2), compression and moderation', async () => {
     expect(mapOpenAIImageModel({ id: 'gpt-image-2' })?.extras?.map((s) => s.key)).toEqual(['compression', 'moderation']);
-    expect(mapOpenAIImageModel({ id: 'gpt-image-1-mini' })?.extras?.map((s) => s.key)).toEqual(['background', 'compression', 'moderation']);
-    const old = mapOpenAIImageModel({ id: 'gpt-image-1.5' })!;
-    expect(old.extras?.map((s) => s.key)).toEqual(['background', 'compression', 'moderation', 'fidelity']);
-    const extra = { background: 'transparent', compression: 70, moderation: 'low', fidelity: 'high' };
-    expect(buildOpenAIImageBody(params({ model: 'gpt-image-1.5', extra }), 1, old)).toMatchObject({ background: 'transparent', output_compression: 70, moderation: 'low' });
-    expect(buildOpenAIImageBody(params({ model: 'gpt-image-1.5', extra }), 1, old)).not.toHaveProperty('input_fidelity');
+    const later = mapOpenAIImageModel({ id: 'gpt-image-2.6-flare' })!;
+    expect(later.extras?.map((s) => s.key)).toEqual(['background', 'compression', 'moderation']);
+    const extra = { background: 'transparent', compression: 70, moderation: 'low' };
+    expect(buildOpenAIImageBody(params({ model: 'gpt-image-2.6-flare', extra }), 1, later)).toMatchObject({ background: 'transparent', output_compression: 70, moderation: 'low' });
     const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));
-    await openaiImageProvider.generate(params({ model: 'gpt-image-1.5', extra }), old, { config: cfg('https://oa/v1'), auth: { keyId: 'openai' }, transport: t }, [{ image: new Blob(['abc'], { type: 'image/png' }), role: 'content' }]);
-    expect(calls[0].body).toMatchObject({ input_fidelity: 'high', moderation: 'low' });
+    await openaiImageProvider.generate(params({ model: 'gpt-image-2.6-flare', extra }), later, { config: cfg('https://oa/v1'), settings: {}, auth: { keyId: 'openai' }, transport: t }, [{ image: new Blob(['abc'], { type: 'image/png' }), role: 'content' }]);
+    expect(calls[0].body).toMatchObject({ moderation: 'low' });
+    expect(calls[0].body).not.toHaveProperty('input_fidelity');
   });
   it('a request keeps only what its model takes, what applies to it, and what differs from the default', () => {
-    const old = mapOpenAIImageModel({ id: 'gpt-image-1.5' })!;
-    const refs = [{ fileId: 'f', role: 'content' as const }];
-    expect(extrasFor(old, { compression: 70, moderation: 'low', fidelity: 'high', steps: 30 }, { format: 'webp', references: refs })).toEqual({ compression: 70, moderation: 'low', fidelity: 'high' });
-    // Compression is for JPEG and WebP, fidelity for an edit; the default and values the model does not take are left out
-    expect(extrasFor(old, { compression: 70, fidelity: 'high', moderation: 'auto' }, { format: 'png' })).toBeUndefined();
-    expect(extrasFor(old, { compression: 170, background: 'green' }, { format: 'webp' })).toBeUndefined();
+    const m = mapOpenAIImageModel({ id: 'gpt-image-2.6-flare' })!;
+    expect(extrasFor(m, { compression: 70, moderation: 'low', steps: 30 }, { format: 'webp' })).toEqual({ compression: 70, moderation: 'low' });
+    // Compression is for JPEG and WebP; the default and values the model does not take are left out
+    expect(extrasFor(m, { compression: 70, moderation: 'auto' }, { format: 'png' })).toBeUndefined();
+    expect(extrasFor(m, { compression: 170, background: 'green' }, { format: 'webp' })).toBeUndefined();
     expect(extrasFor(undefined, { compression: 70 }, { format: 'webp' })).toBeUndefined();
   });
 });

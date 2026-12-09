@@ -2,7 +2,7 @@
 // The image state calls providers only through this interface.
 import type { Connection } from '../../connection';
 import type { ImageParams, ImageReference } from '../../records';
-import type { AuthRef, Transport } from '../../../../lib/providers/types';
+import type { AuthRef, ParamList, Transport } from '../../../../lib/providers/types';
 import type { ImageModelInfo } from './common';
 import type { ReferenceLimit } from '../fit';
 
@@ -10,6 +10,8 @@ export type { ImageModelInfo };
 
 export interface ImageCallContext {
   config: Connection;
+  /** The connection's own settings (its preset's ProviderSetting values) */
+  settings: Record<string, boolean>;
   auth: AuthRef | undefined;
   transport: Transport;
   signal?: AbortSignal;
@@ -36,6 +38,8 @@ export interface ImageProvider {
   label: string;
   /** Vault account holding the key (an LLM provider id or a service id) */
   account: string;
+  /** The parameters its requests can carry, and what the app does with each (docs/principles.md §4) */
+  params: ParamList;
   /** Image models. auth is set for providers whose list needs the key (keyedList) */
   listModels(config: Connection, transport: Transport, auth?: AuthRef): Promise<ImageModelInfo[]>;
   /** The model list needs the key (fetched through the key vault) */

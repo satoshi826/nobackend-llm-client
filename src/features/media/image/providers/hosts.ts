@@ -126,6 +126,23 @@ export const nanogptImageProvider: ImageProvider = {
   id: 'nanogpt',
   label: 'NanoGPT',
   account: 'nanogpt',
+  params: {
+    model: { auto: 'the chosen model' },
+    prompt: { auto: 'the prompt' },
+    n: { offered: 'the number of images, up to what the model list says' },
+    size: { offered: 'the size names the model list gives' },
+    seed: { offered: 'the models the list says take one' },
+    imageDataUrl: { offered: 'a reference image, on the models the list says take them' },
+    imageDataUrls: { offered: 'reference images, as many as the model list says' },
+    strength: { offered: 'the models the list says take it' },
+    num_inference_steps: { offered: 'the range the model list gives' },
+    guidance_scale: { offered: 'the range the model list gives' },
+    quality: { offered: 'the levels the model list gives' },
+    background: { offered: 'the values the model list gives' },
+    enable_prompt_expansion: { offered: 'the models the list says expand the prompt' },
+    response_format: { auto: 'b64_json: the image comes in the answer (a URL would be on a host the app does not reach)' },
+    negative_prompt: { out: 'models list it, but the API reference does not document it' }
+  },
   listModels: (cfg, transport) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'image-models'), undefined, (r) => mapNanoImageModel(r, cfg.id)),
   async generate(p, m, c, refs = []) {
     const size = sizeOf(m, p)?.id;
@@ -183,6 +200,13 @@ export const deepinfraImageProvider: ImageProvider = {
   id: 'deepinfra',
   label: 'DeepInfra',
   account: 'deepinfra',
+  params: {
+    model: { auto: 'the chosen model' },
+    prompt: { auto: 'the prompt' },
+    n: { offered: 'the number of images, up to 4' },
+    size: { offered: 'width x height by aspect ratio, about one megapixel' },
+    response_format: { auto: 'b64_json: the image comes in the answer (a URL would be on a host the app does not reach)' }
+  },
   listModels: (cfg, transport) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'models'), undefined, (r) => mapDeepInfraImageModel(r, cfg.id)),
   generate(p, m, c) {
     const [w, h] = sizeFor(aspectAndTier(m, p).aspect);
@@ -213,6 +237,19 @@ export const togetherImageProvider: ImageProvider = {
   id: 'together',
   label: 'Together',
   account: 'together',
+  params: {
+    model: { auto: 'the chosen model' },
+    prompt: { auto: 'the prompt' },
+    n: { offered: 'the number of images, up to 4' },
+    width: { offered: 'by aspect ratio, about one megapixel' },
+    height: { offered: 'by aspect ratio, about one megapixel' },
+    response_format: { auto: 'base64: the image comes in the answer (a URL would be on a host the app does not reach)' },
+    seed: { out: 'not yet offered' },
+    negative_prompt: { out: 'not yet offered' },
+    steps: { out: 'not yet offered' },
+    guidance_scale: { out: 'not yet offered' },
+    image_url: { out: 'not yet offered: a reference image' }
+  },
   keyedList: true,
   listModels: (cfg, transport, auth) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'models'), auth, (r) => mapTogetherImageModel(r, cfg.id), (data) => (Array.isArray(data) ? data : data?.data)),
   generate(p, m, c) {

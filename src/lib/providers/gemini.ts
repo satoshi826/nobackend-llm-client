@@ -5,13 +5,33 @@
 // - thoughtSignature: Gemini 3 requires the signed parts of the current turn back, so a step with function calls is
 //   kept verbatim (provider-content) and sent back as is while the turn runs; earlier turns are sent as plain parts
 // - Google Search grounding (tools: google_search) → sources; image output (responseModalities) → image events
-import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, Part, ProviderAdapter, ProviderEvent } from './types';
+import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, ParamList, Part, ProviderAdapter, ProviderEvent } from './types';
 import { parseSSE } from './sse';
 import { classifyError, failureOf, isAbort } from './errors';
 import { mediaOf, send, stepsOf, textOf, toolFailureText } from './openai-compatible';
 import { t as tp } from './messages';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
+
+/** The generateContent parameters buildGeminiBody sends or leaves out */
+export const GEMINI_PARAMS: ParamList = {
+  contents: { auto: 'the conversation' },
+  systemInstruction: { auto: 'the instructions' },
+  'generationConfig.temperature': { offered: 'Settings → Chat' },
+  'generationConfig.maxOutputTokens': { offered: "the chat's answer length, up to the model list's longest" },
+  'generationConfig.thinkingConfig.includeThoughts': { auto: 'thinking models: their thought summaries are shown' },
+  'generationConfig.thinkingConfig.thinkingLevel': { out: 'not yet offered: the levels differ by model, and the model list does not give them' },
+  'generationConfig.responseModalities': { auto: 'TEXT and IMAGE for the models whose name says they make images' },
+  'generationConfig.responseMimeType': { auto: 'JSON a side job or a page asks for' },
+  'generationConfig.responseJsonSchema': { auto: 'a JSON Schema a side job or a page asks for' },
+  'generationConfig.topP': { out: 'not yet offered' },
+  'generationConfig.topK': { out: 'not yet offered' },
+  'generationConfig.stopSequences': { out: 'not yet offered' },
+  'generationConfig.seed': { out: 'not yet offered' },
+  tools: { auto: "the app's tools the chat has on, and Google Search when web search is on" },
+  toolConfig: { auto: 'what a side job or a page asks for' },
+  safetySettings: { out: 'not yet offered' }
+};
 
 /** Models that think and can return thought summaries */
 export const geminiThinks = (model: string) => /gemini-(2\.5|[3-9]|\d{2})/.test(model) && !/-image/.test(model);
@@ -68,9 +88,7 @@ export function buildGeminiBody(req: ChatRequest): Record<string, any> {
   const p = req.params ?? {};
   const generationConfig: Record<string, any> = {};
   if (p.temperature !== undefined) generationConfig.temperature = p.temperature;
-  if (p.topP !== undefined) generationConfig.topP = p.topP;
   if (p.maxTokens !== undefined) generationConfig.maxOutputTokens = p.maxTokens;
-  if (p.stop?.length) generationConfig.stopSequences = p.stop;
   if (geminiThinks(req.model)) generationConfig.thinkingConfig = { includeThoughts: true };
   if (req.imageOutput) generationConfig.responseModalities = ['TEXT', 'IMAGE'];
   if (req.responseFormat) generationConfig.responseMimeType = 'application/json';

@@ -9,13 +9,14 @@ type Key = Parameters<typeof tp>[0];
  * The preset of a connection. Its tagline and key guide are the texts `<id>.tagline` and `<id>.keyGuide`, its CORS
  * hint names its host; `own` may replace them. Getters in `own` stay getters (texts follow the current language)
  */
-export function definePreset(e: Endpoint, own: Partial<Omit<ProviderPreset, 'id' | 'label' | 'modelsNeedKey'>> = {}): ProviderPreset {
+export function definePreset(e: Endpoint, own: Partial<Omit<ProviderPreset, 'id' | 'label' | 'modelsNeedKey'>> & Pick<ProviderPreset, 'params'>): ProviderPreset {
   const id = e.id;
   const host = new URL(e.baseUrl).host;
   const preset: ProviderPreset = {
     id,
     label: e.label,
     modelsNeedKey: !e.publicModels,
+    params: own.params,
     get tagline() {
       return tp(`${id}.tagline` as Key);
     },
@@ -35,6 +36,9 @@ export function definePreset(e: Endpoint, own: Partial<Omit<ProviderPreset, 'id'
  * across tool calls and turns; GLM 4.5 and later, which preserve it), and is not sent to the others
  */
 export const openWeightReasoning = (modelId: string): 'helps' | undefined => (/deepseek|kimi-k2|minimax-m2|glm-(4\.[5-9]|[5-9])/i.test(modelId) ? 'helps' : undefined);
+
+/** The parameter a connection with a flex tier (flexTier) sends */
+export const FLEX_PARAMS: ProviderPreset['params'] = { service_tier: { offered: "the connection's flex setting" } };
 
 /**
  * A provider's cheaper, lower-priority tier as a setting of the connection (off by default). A request it refuses is

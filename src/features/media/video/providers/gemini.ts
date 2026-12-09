@@ -46,6 +46,15 @@ export const geminiVideoProvider: VideoProvider = {
   id: 'gemini',
   label: 'Gemini',
   account: 'gemini',
+  params: {
+    model: { auto: 'the chosen model' },
+    input: { auto: 'the prompt, after the first frame when one is given' },
+    'response_format.type': { auto: 'video' },
+    'response_format.duration': { offered: "the lengths of the docs' table" },
+    'response_format.resolution': { offered: "the resolutions of the docs' table" },
+    'response_format.aspect_ratio': { offered: "the aspect ratios of the docs' table" },
+    store: { auto: 'false: Google keeps no copy of the interaction' }
+  },
   listModels: async (cfg) => GEMINI_VIDEO_MODELS(cfg.id),
   async quote(p, m) {
     const rate = perSecondFor(m, p.resolution, true);

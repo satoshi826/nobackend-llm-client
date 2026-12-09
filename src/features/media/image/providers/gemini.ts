@@ -70,6 +70,14 @@ export const geminiImageProvider: ImageProvider = {
   id: 'gemini',
   label: 'Gemini',
   account: 'gemini',
+  params: {
+    contents: { auto: 'the prompt, after the reference images' },
+    'generationConfig.responseModalities': { auto: 'IMAGE' },
+    'generationConfig.imageConfig.aspectRatio': { offered: "the aspect ratios of Google's image models (the model list gives none)" },
+    'generationConfig.imageConfig.imageSize': { offered: '1K, 2K, 4K on Gemini 3 and later, by name' },
+    'generationConfig.seed': { offered: 'every image model' },
+    safetySettings: { out: 'not yet offered' }
+  },
   keyedList: true,
   listModels: (cfg, transport, auth) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'models?pageSize=200'), auth, (r) => mapGeminiImageModel(r, cfg.id), (data) => data?.models),
   async generate(p, m, c, refs = []) {

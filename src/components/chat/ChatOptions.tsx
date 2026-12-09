@@ -12,7 +12,7 @@ import { Switch } from '../settings-ui';
 import { Button, Chevron, Icon, Select, cx } from '../ui';
 import { t } from './messages';
 
-const MAX_TOKENS = [1000, 2000, 4000, 8000, 16000, 32000];
+const MAX_TOKENS = [1000, 2000, 4000, 8000, 16000, 32000, 64000, 128000];
 /** Levels from least to most: providers list theirs in any order, the menu shows them in this one */
 const EFFORT_NAMES = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 const effortRank = (e: string) => {

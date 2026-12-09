@@ -23,7 +23,7 @@ function fakeTransport(answers: ((url: string, init?: RequestInit) => Response)[
 }
 const json = (body: unknown, status = 200) => () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const mp4 = () => () => new Response(new Blob([new Uint8Array([0, 0, 0, 24])]), { status: 200, headers: { 'Content-Type': 'video/mp4' } });
-const ctx = (transport: Transport, baseUrl: string): VideoCallContext => ({ config: { id: 'x', baseUrl } as never, auth: { provider: 'x' } as never, transport });
+const ctx = (transport: Transport, baseUrl: string): VideoCallContext => ({ config: { id: 'x', baseUrl } as never, settings: {}, auth: { provider: 'x' } as never, transport });
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -80,6 +80,14 @@ describe('Venice video', () => {
     const e = await veniceVideoProvider.check!({ id: 'q' }, c).catch((x) => x);
     expect(e).toBeInstanceOf(VideoApiError);
     expect(e.suggestedModel).toBe('wan-2-7');
+  });
+});
+
+describe("OpenRouter videos follow the connection's routing", () => {
+  it('deny data collection always; the routing settings video endpoints do not take are left out', async () => {
+    const tr = fakeTransport([json({ id: 'j1' })]);
+    await openrouterVideoProvider.start(params({ providerId: 'openrouter' }), undefined, null, { ...ctx(tr, 'https://openrouter.ai/api/v1'), settings: { noLowBits: true, cheapest: true } });
+    expect(tr.calls[0].body.provider).toEqual({ data_collection: 'deny' });
   });
 });
 

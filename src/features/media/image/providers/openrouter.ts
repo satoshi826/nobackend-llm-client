@@ -3,6 +3,7 @@
 // POST /images with response_format b64_json. The request's reported cost is recorded as spend.
 // Models that take input_references make images from images (sent there as data: URLs); some need one.
 import { joinUrl } from '../../../../lib/providers/openai-compatible';
+import { OPENROUTER_ROUTING_PARAMS, openrouterRouting } from '../../../../lib/providers/presets/openrouter';
 import { base64ToBlob, blobToDataUrl } from '../../../../lib/base64';
 import type { ImageProvider } from './types';
 import { DEFAULT_ASPECTS, ImageApiError, aspectAndTier, fetchModelList, jsonPost, perImage, promptStyleOf, sendImageRequest, sizeGrid, type ExtraParam, type ImageModelInfo } from './common';
@@ -79,6 +80,28 @@ export const openrouterImageProvider: ImageProvider = {
   id: 'openrouter',
   label: 'OpenRouter',
   account: 'openrouter',
+  params: {
+    ...OPENROUTER_ROUTING_PARAMS,
+    'provider.sort': { offered: "the connection's setting to take the cheapest endpoint" },
+    model: { auto: 'the chosen model' },
+    prompt: { auto: 'the prompt' },
+    response_format: { auto: 'b64_json: the image comes in the answer (a URL would be on a host the app does not reach)' },
+    output_format: { offered: 'the format chosen' },
+    aspect_ratio: { offered: 'the aspect ratios the model list gives (supported_parameters)' },
+    resolution: { offered: 'the resolutions the model list gives' },
+    seed: { offered: 'the models the list says take one' },
+    quality: { offered: 'the levels the model list gives' },
+    background: { offered: 'the values the model list gives' },
+    output_compression: { offered: 'the range the model list gives, for JPEG and WebP' },
+    input_references: { offered: 'reference images, as many as the model list says (input_references)' },
+    n: { out: 'single-image endpoints refuse it above 1: one request per image' },
+    size: { out: 'the size goes as aspect ratio and resolution' },
+    'provider.options': { out: "not yet offered: one endpoint's own options" },
+    markup: { out: 'not yet offered' },
+    frame_count: { out: 'not yet offered: animated GIFs' },
+    frame_duration_ms: { out: 'not yet offered: animated GIFs' },
+    stream: { out: 'not used: the whole image is awaited' }
+  },
   listModels: (cfg, transport) => fetchModelList(transport, joinUrl(cfg.baseUrl, 'images/models'), undefined, (r) => mapOpenRouterImageModel(r, cfg.id)),
   async loadPricing(m, cfg, transport) {
     const res = await sendImageRequest(transport, joinUrl(cfg.baseUrl, `images/models/${m.id}/endpoints`), { method: 'GET', headers: { Accept: 'application/json' } }, undefined);
@@ -86,7 +109,7 @@ export const openrouterImageProvider: ImageProvider = {
     return Object.keys(pricing).length ? { ...m, pricing } : m;
   },
   async generate(p, m, c, refs = []) {
-    const body: Record<string, unknown> = { model: p.model, prompt: p.prompt, response_format: 'b64_json', output_format: p.format };
+    const body: Record<string, unknown> = { model: p.model, prompt: p.prompt, response_format: 'b64_json', output_format: p.format, provider: openrouterRouting(c.settings, 'image') };
     if (refs.length) body.input_references = await Promise.all(refs.map(async (r) => ({ type: 'image_url', image_url: { url: await blobToDataUrl(r.image) } })));
     const { aspect, tier } = aspectAndTier(m, p);
     if (aspect) body.aspect_ratio = aspect;
@@ -95,7 +118,7 @@ export const openrouterImageProvider: ImageProvider = {
     if (p.extra?.quality) body.quality = p.extra.quality;
     if (p.extra?.background) body.background = p.extra.background;
     if (p.extra?.compression !== undefined) body.output_compression = p.extra.compression;
-    // One image per request (the API has no image count); variants run in parallel
+    // One image per request (single-image endpoints refuse n above 1); variants run in parallel
     const results = await perImage(p.variants, async (i) =>
       readImages(await sendImageRequest(c.transport, joinUrl(c.config.baseUrl, 'images'), jsonPost({ ...body, ...(p.seed !== undefined ? { seed: p.seed + i } : {}) }, c.signal), c.auth))
     );

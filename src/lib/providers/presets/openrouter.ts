@@ -1,5 +1,5 @@
-import type { ModelInfo, ProviderEvent } from '../types';
-import { numberOf } from '../openai-compatible';
+import type { ModelInfo, ParamList, ProviderEvent } from '../types';
+import { CHAT_COMPLETIONS_PARAMS, numberOf } from '../openai-compatible';
 import { ENDPOINTS } from '../endpoints';
 import { definePreset, openWeightReasoning } from './define';
 import { timeOf } from './hosts';
@@ -9,6 +9,25 @@ import { t as tp } from './messages';
 const MAX_RESULTS = 5;
 /** Quantizations of 6 bits or more, and providers that do not say (the noLowBits setting) */
 const ENOUGH_BITS = ['fp6', 'int8', 'fp8', 'fp16', 'bf16', 'fp32', 'unknown'];
+
+/**
+ * The connection's choices of where a request may go (OpenRouter's provider object), for chat, image and video
+ * requests alike: never to endpoints that store or train on prompts, and the routing settings where that API takes
+ * them (quantization is a choice of text models' endpoints; video endpoints cannot be sorted)
+ */
+export function openrouterRouting(settings: Record<string, boolean>, kind: 'chat' | 'image' | 'video'): Record<string, unknown> {
+  return {
+    data_collection: 'deny',
+    ...(kind === 'chat' && settings.noLowBits ? { quantizations: ENOUGH_BITS } : {}),
+    ...(kind !== 'video' && settings.cheapest ? { sort: 'price' } : {})
+  };
+}
+
+/** The routing parameters of every OpenRouter request (provider), and what the app does with each */
+export const OPENROUTER_ROUTING_PARAMS: ParamList = {
+  'provider.data_collection': { auto: 'deny: no endpoint that stores or trains on prompts' },
+  'provider.zdr': { out: 'not yet offered: only endpoints that keep no data' }
+};
 
 /**
  * Sources, images and search counts out of a chunk (streaming delta or a whole message).
@@ -94,6 +113,20 @@ export const openrouterPreset = definePreset(ENDPOINTS.openrouter, {
   },
   parseExtra: openrouterExtras,
   earlierReasoning: openWeightReasoning,
+  params: {
+    ...CHAT_COMPLETIONS_PARAMS,
+    ...OPENROUTER_ROUTING_PARAMS,
+    'provider.quantizations': { offered: "the connection's setting to leave out low-bit endpoints" },
+    'provider.sort': { offered: "the connection's setting to take the cheapest endpoint" },
+    reasoning_effort: { out: 'sent as reasoning.effort' },
+    'reasoning.effort': { offered: 'the levels the model list gives (reasoning.supported_efforts)' },
+    'reasoning.enabled': { out: 'not yet offered: thinking turned off' },
+    usage: { auto: 'include: the cost of each answer' },
+    session_id: { auto: "the conversation's id: its requests reach the endpoint that holds its cache" },
+    cache_control: { auto: 'Claude models: the prompt cache, marked as the Anthropic adapter marks it' },
+    modalities: { auto: 'image and text for the models the list says make images' },
+    verbosity: { out: 'not yet offered' }
+  },
 
   mapModel(raw: any, providerId: string): ModelInfo | null {
     if (!raw?.id) return null;
@@ -157,15 +190,12 @@ export const openrouterPreset = definePreset(ENDPOINTS.openrouter, {
       default: false
     }
   ],
-  // Provider routing preferences, put into body.provider next to data_collection (transformRequest)
-  requestOptions: ({ settings }) => ({
-    ...(settings.noLowBits ? { quantizations: ENOUGH_BITS } : {}),
-    ...(settings.cheapest ? { sort: 'price' } : {})
-  }),
+  // The connection's routing, as body.provider (transformRequest)
+  requestOptions: ({ settings }) => openrouterRouting(settings, 'chat'),
 
   transformRequest(body, req) {
-    // By default, do not route through providers that store or train on data; the routing settings go next to it
-    let out: Record<string, any> = { ...body, provider: { data_collection: 'deny', ...req.providerOptions?.openrouter }, usage: { include: true } };
+    // Never to endpoints that store or train on prompts, whatever the request's options say
+    let out: Record<string, any> = { ...body, provider: { ...req.providerOptions?.openrouter, data_collection: 'deny' }, usage: { include: true } };
     // A conversation's requests go to the upstream endpoint that holds its cache from the first one on
     if (req.cacheKey) out.session_id = req.cacheKey;
     if (CLAUDE.test(req.model)) out = markForCache(out);

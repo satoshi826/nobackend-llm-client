@@ -1,8 +1,8 @@
 // Adapter for the Anthropic Messages API (not OpenAI-compatible, so a separate implementation).
 // - the vault attaches the key in the x-api-key header (preset.keyHeader)
 // - calling directly from the browser needs the anthropic-dangerous-direct-browser-access header (the connection's headers)
-// - thinking is never turned on. Models that think unless told otherwise (Claude 5 and later) are asked for it as a
-//   readable summary (display "summarized"): their default, "omitted", streams thinking blocks with no text.
+// - thinking is never turned on (the chat's effort, output_config.effort, works with or without it). Models that
+//   think unless told otherwise (Claude 5 and later) are asked for it as a readable summary (display "summarized"): their default, "omitted", streams thinking blocks with no text.
 //   Each thinking block that arrived whole is kept with its signature (a reasoning part) and sent back unchanged, in
 //   its place in its step, on every later request: within the turn, in later turns (unless the user turned resending
 //   reasoning off) and after a switch to another model, whose API drops the blocks it cannot read. Blocks whose
@@ -11,7 +11,7 @@
 //   the dynamic-filtering versions add code execution blocks and a container to echo back.
 //   A step that used server tools is kept verbatim (provider-content) and sent back as is while the turn runs
 //   (required after pause_turn); later turns send only the answer text.
-import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, ProviderAdapter, ProviderEvent, Part } from './types';
+import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, ParamList, ProviderAdapter, ProviderEvent, Part } from './types';
 import { parseSSE } from './sse';
 import { classifyError, failureOf, isAbort } from './errors';
 import { mediaOf, send, textOf, toolFailureText } from './openai-compatible';
@@ -24,6 +24,28 @@ export const ANTHROPIC_DEFAULT_MAX_TOKENS = 8192;
 const MAX_SEARCHES = 5;
 const WEB_SEARCH_TOOL = { type: 'web_search_20250305', name: 'web_search', max_uses: MAX_SEARCHES };
 const THINKING_BINDING_BETA = 'thinking-binding-controls-2026-08-01';
+/** The Messages API parameters buildAnthropicBody sends or leaves out */
+export const ANTHROPIC_PARAMS: ParamList = {
+  model: { auto: "the chat's model" },
+  messages: { auto: 'the conversation, marked for the prompt cache' },
+  system: { auto: 'the instructions, marked for the prompt cache' },
+  stream: { auto: 'the answer shows as it is written' },
+  max_tokens: { offered: "the chat's answer length; else the model list's longest (the API needs one)" },
+  temperature: { offered: 'Settings → Chat, at most 1' },
+  'output_config.effort': { offered: 'the levels the model list gives (capabilities.effort)' },
+  'output_config.format': { auto: 'a JSON Schema a side job or a page asks for' },
+  'thinking.type': { auto: 'adaptive on Claude 5 and later, which think unless told otherwise' },
+  'thinking.display': { auto: 'summarized: their default, omitted, shows no text' },
+  'thinking.block_binding': { auto: 'drop_block: a thinking block sent back after what came before it changed is dropped, not refused' },
+  'thinking.budget_tokens': { out: 'not yet offered: thinking on for Claude 4, and off (disabled, between_tools) for Claude 5, which the model list says each model takes' },
+  tools: { auto: "the app's tools the chat has on, and web search (web_search_20250305, which every model takes) when it is on" },
+  web_search_20260209: { out: 'dynamic filtering (20260209, 20260318) runs search inside code execution, whose blocks the adapter does not read; and it is not ZDR-eligible by default' },
+  tool_choice: { auto: 'what a side job or a page asks for' },
+  top_p: { out: 'not yet offered' },
+  top_k: { out: 'not yet offered' },
+  stop_sequences: { out: 'not yet offered' },
+  service_tier: { out: 'not yet offered' }
+};
 /** The instruction for an answer asked for as any JSON object */
 const JSON_ONLY = 'Answer with one JSON object only, with no text before or after it.';
 
@@ -132,7 +154,10 @@ export function buildAnthropicBody(req: ChatRequest): Record<string, any> {
   };
   // A JSON Schema goes as structured output; any JSON object, which the API has no setting for, as an instruction
   const format = req.responseFormat;
-  if (format?.type === 'json-schema') body.output_config = { format: { type: 'json_schema', schema: format.schema } };
+  const output: Record<string, unknown> = {};
+  if (format?.type === 'json-schema') output.format = { type: 'json_schema', schema: format.schema };
+  if (p.reasoningEffort) output.effort = p.reasoningEffort;
+  if (Object.keys(output).length) body.output_config = output;
   const instructions = format?.type === 'json' ? [system, JSON_ONLY].filter(Boolean).join('\n\n') : system;
   if (instructions) body.system = [{ type: 'text', text: instructions, cache_control: { type: 'ephemeral' } }];
   // The same thinking, billed the same, with its summary shown instead of an empty block. A thinking block sent back
@@ -140,8 +165,6 @@ export function buildAnthropicBody(req: ChatRequest): Record<string, any> {
   // a turn's tools change when it loads some, and older answers are sent in a shape of their own
   if (thinksByDefault(req.model)) body.thinking = { type: 'adaptive', display: 'summarized', block_binding: { prefix_mismatch_behavior: 'drop_block' } };
   if (p.temperature !== undefined) body.temperature = Math.min(1, p.temperature);
-  if (p.topP !== undefined) body.top_p = p.topP;
-  if (p.stop?.length) body.stop_sequences = p.stop;
   const tools: any[] = (req.tools ?? []).map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
   if (req.webSearch) tools.push(WEB_SEARCH_TOOL);
   if (tools.length) body.tools = tools;

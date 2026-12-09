@@ -165,11 +165,8 @@ export type ResponseFormat = { type: 'json' } | { type: 'json-schema'; name: str
 
 export interface ChatParams {
   temperature?: number;
-  topP?: number;
   maxTokens?: number;
   reasoningEffort?: string;
-  stop?: string[];
-  seed?: number;
 }
 
 export interface ChatRequest {
@@ -258,6 +255,19 @@ export interface Transport {
   fetch(url: string, init: RequestInit, auth?: AuthRef): Promise<Response>;
 }
 
+/**
+ * What the app does with a parameter its provider documents for something the app does (docs/principles.md §4):
+ * offered to the user (and how a model's support for it is known), set by the app (the value, and why), or left out (why)
+ */
+export type ParamUse = { offered: string } | { auto: string } | { out: string };
+
+/**
+ * A provider's parameters by their place in its request body ('generationConfig.thinkingConfig.thinkingLevel'), and
+ * versions of a server tool left out by their type; an entry covers what lies under it. Checked against what the
+ * request builders send (param-check.ts)
+ */
+export type ParamList = Record<string, ParamUse>;
+
 /** Provider-specific setting (boolean; shown under Settings > Connections and keys) */
 export interface ProviderSetting {
   key: string;
@@ -326,6 +336,8 @@ export interface ProviderPreset {
   pdfInput?: boolean;
   /** Provider-specific request options (passed to transformRequest as req.providerOptions[preset.id]) */
   requestOptions?(ctx: RequestOptionsContext): Record<string, unknown> | undefined;
+  /** The parameters its chat requests can carry, and what the app does with each */
+  params: ParamList;
   /** Descriptive text for the UI */
   copy?: {
     /** Description of privacy: 'private' models */

@@ -62,7 +62,7 @@ function QualityTags({ family }: { family: TagFamily }) {
   );
 }
 
-const EXTRA_LABEL = { steps: 'extra.steps', guidance: 'extra.guidance', compression: 'extra.compression', quality: 'bar.quality', background: 'extra.background', moderation: 'extra.moderation', fidelity: 'extra.fidelity', promptRewrite: 'extra.promptRewrite' } as const;
+const EXTRA_LABEL = { steps: 'extra.steps', guidance: 'extra.guidance', compression: 'extra.compression', quality: 'bar.quality', background: 'extra.background', moderation: 'extra.moderation', promptRewrite: 'extra.promptRewrite' } as const;
 const EXTRA_HINT = { steps: 'extra.stepsHint', guidance: 'extra.guidanceHint', compression: 'extra.compressionHint', promptRewrite: 'extra.promptRewriteHint' } as const;
 const hintOf = (s: ExtraParam) => (s.key in EXTRA_HINT ? ti(EXTRA_HINT[s.key as keyof typeof EXTRA_HINT]) : undefined);
 

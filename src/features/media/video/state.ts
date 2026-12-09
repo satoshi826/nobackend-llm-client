@@ -18,7 +18,7 @@ import { accountInUse } from '../../../state/models';
 import { dataLock } from '../../../state/lock';
 import { defineFeatureSettings } from '../../../state/feature-settings';
 import { openSettings, showToast } from '../../../state/ui';
-import { recordUsage } from '../../../state/request-helpers';
+import { connectionSettingsOf, recordUsage } from '../../../state/request-helpers';
 import { conversations, currentConv, currentId, messages, persistDraft, saveMessage, showMessage, updateConversation } from '../../../state/conversations';
 import { beginRun, endRun } from '../../../state/runs';
 import { cancelSuggestions } from '../../../state/suggestions';
@@ -59,7 +59,7 @@ function providerFor(id: string): VideoProvider {
 
 function callContext(providerId: string, signal?: AbortSignal): VideoCallContext {
   const p = providerFor(providerId);
-  return { config: providerConfigOf(p.account)!, auth: authFor(p.account), transport, signal };
+  return { config: providerConfigOf(p.account)!, settings: connectionSettingsOf(p.account), auth: authFor(p.account), transport, signal };
 }
 
 // ---- models ----

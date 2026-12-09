@@ -10,6 +10,7 @@ import { vaultTransport as transport } from '../../../lib/vault/client';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
 import { authFor } from '../../../state/keys';
 import { accountInUse } from '../../../state/models';
+import { connectionSettingsOf } from '../../../state/request-helpers';
 import { openSettings, showToast } from '../../../state/ui';
 import { currentConv, updateConversation } from '../../../state/conversations';
 import { veniceImageProvider } from './providers/venice';
@@ -48,7 +49,7 @@ export function providerFor(id: string): ImageProvider {
 /** What a call to an image provider takes: its connection, its key (through the vault) and its abort signal */
 export function callContext(providerId: string, signal?: AbortSignal): ImageCallContext {
   const p = providerFor(providerId);
-  return { config: providerConfigOf(p.account)!, auth: authFor(p.account), transport, signal };
+  return { config: providerConfigOf(p.account)!, settings: connectionSettingsOf(p.account), auth: authFor(p.account), transport, signal };
 }
 
 /** Style presets per provider (loaded for the current model's provider) */

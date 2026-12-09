@@ -32,7 +32,7 @@ describe('provider-specific behaviour lives in presets', () => {
   });
   it('OpenRouter has no Venice options, only its own routing', () => {
     const opts = PRESETS.openrouter.requestOptions?.({ purpose: 'chat', webSearch: 'off', settings: { includeSystemPrompt: true, noLowBits: false, cheapest: true } });
-    expect(opts).toEqual({ sort: 'price' });
+    expect(opts).toEqual({ data_collection: 'deny', sort: 'price' });
   });
   it('the vault passes through headers declared by presets', () => {
     expect(PASSTHROUGH_HEADERS).toContain('x-venice-balance-usd');

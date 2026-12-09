@@ -27,8 +27,6 @@ export interface ImageExtras {
   promptRewrite?: boolean;
   /** How strictly the provider filters what it makes (OpenAI: auto, low) */
   moderation?: string;
-  /** How closely the result keeps the details of the reference images (OpenAI: low, high) */
-  fidelity?: string;
 }
 
 /** What an image request asks for (saved on the user message so it can be regenerated) */

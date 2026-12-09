@@ -92,7 +92,7 @@ describe('Venice image API', () => {
         return url.endsWith('multi-edit') ? new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } }) : new Response(JSON.stringify({ images: ['AAAA'] }));
       }
     };
-    const ctx = { config: { id: 'venice', baseUrl: 'https://v/api/v1' }, auth: { keyId: 'venice' }, transport };
+    const ctx = { config: { id: 'venice', baseUrl: 'https://v/api/v1' }, settings: {}, auth: { keyId: 'venice' }, transport };
     const image = new Blob(['abc'], { type: 'image/png' });
     const made = await veniceImageProvider.generate(params({ model: 'e', variants: 2, size: 'auto 2K', enhancePrompt: true }), edit, ctx, [{ image, role: 'content' }, { image, role: 'content' }]);
     expect(made.images).toHaveLength(2);
@@ -131,12 +131,12 @@ describe('Venice image API', () => {
       }
     };
     const cfg = { id: 'venice', baseUrl: 'https://api.venice.ai/api/v1' };
-    const r = await veniceImageProvider.generate(params(), widthModel, { config: cfg, auth: { keyId: 'venice' }, transport: ok });
+    const r = await veniceImageProvider.generate(params(), widthModel, { config: cfg, settings: {}, auth: { keyId: 'venice' }, transport: ok });
     expect(r.images).toHaveLength(1);
     expect(r.images[0].type).toBe('image/webp');
     expect(r).toMatchObject({ blurred: true, violations: 1 });
     const bad: Transport = { fetch: async () => new Response(JSON.stringify({ error: 'policy', suggested_prompt: 'a dog', recommended_model: 'chroma' }), { status: 422 }) };
-    const err = await veniceImageProvider.generate(params(), widthModel, { config: cfg, auth: { keyId: 'venice' }, transport: bad }).catch((e) => e);
+    const err = await veniceImageProvider.generate(params(), widthModel, { config: cfg, settings: {}, auth: { keyId: 'venice' }, transport: bad }).catch((e) => e);
     expect(err).toBeInstanceOf(ImageApiError);
     expect(err.suggestion).toEqual({ prompt: 'a dog', model: 'chroma' });
   });
@@ -144,7 +144,7 @@ describe('Venice image API', () => {
   it('says to try a rate limit with no wait known later, without another model: an image answer offers none', async () => {
     const limited: Transport = { fetch: async () => new Response(JSON.stringify({ error: 'Daily request limit reached for this model.', code: 'RATE_LIMIT_EXCEEDED' }), { status: 429 }) };
     const cfg = { id: 'venice', baseUrl: 'https://api.venice.ai/api/v1' };
-    const err = await veniceImageProvider.generate(params(), widthModel, { config: cfg, auth: { keyId: 'venice' }, transport: limited }).catch((e) => e);
+    const err = await veniceImageProvider.generate(params(), widthModel, { config: cfg, settings: {}, auth: { keyId: 'venice' }, transport: limited }).catch((e) => e);
     expect(err.error).toMatchObject({ kind: 'rate-limit', message: tp('error.rateLimit') });
   });
 });

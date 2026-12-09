@@ -1,5 +1,6 @@
 // OpenAI-compatible Chat Completions adapter (every provider but Anthropic and Gemini, the custom ones added at build time included)
 import type {
+  ParamList,
   ChatMessage,
   ChatRequest,
   AuthRef,
@@ -133,6 +134,25 @@ function limitReasoning(msgs: any[], mode: 'always' | 'tool-turns' | 'never'): a
   });
 }
 
+/** The Chat Completions parameters buildChatBody sends or leaves out; each preset adds its own and overrides these */
+export const CHAT_COMPLETIONS_PARAMS: ParamList = {
+  model: { auto: "the chat's model" },
+  messages: { auto: 'the conversation' },
+  stream: { auto: 'the answer shows as it is written' },
+  stream_options: { auto: 'include_usage: the tokens of each answer' },
+  temperature: { offered: 'Settings → Chat; the model list does not say which models take it' },
+  max_completion_tokens: { offered: "the chat's answer length, up to the model list's longest" },
+  reasoning_effort: { out: 'not yet offered: the model list gives no levels' },
+  tools: { auto: "the app's tools the chat has on" },
+  tool_choice: { auto: 'what a side job or a page asks for' },
+  response_format: { auto: 'JSON a side job or a page asks for' },
+  top_p: { out: 'not yet offered' },
+  stop: { out: 'not yet offered' },
+  seed: { out: 'not yet offered' },
+  frequency_penalty: { out: 'not yet offered' },
+  presence_penalty: { out: 'not yet offered' }
+};
+
 export function buildChatBody(preset: ProviderPreset, req: ChatRequest): Record<string, any> {
   const p = req.params ?? {};
   let body: Record<string, any> = {
@@ -142,11 +162,8 @@ export function buildChatBody(preset: ProviderPreset, req: ChatRequest): Record<
     stream_options: { include_usage: true }
   };
   if (p.temperature !== undefined) body.temperature = p.temperature;
-  if (p.topP !== undefined) body.top_p = p.topP;
   if (p.maxTokens !== undefined) body.max_completion_tokens = p.maxTokens;
   if (p.reasoningEffort) body.reasoning_effort = p.reasoningEffort;
-  if (p.stop?.length) body.stop = p.stop;
-  if (p.seed !== undefined) body.seed = p.seed;
   if (req.tools?.length) {
     body.tools = req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
     const choice = req.toolChoice;

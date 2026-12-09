@@ -52,6 +52,20 @@ export const veniceVideoProvider: VideoProvider = {
   id: 'venice',
   label: 'Venice',
   account: 'venice',
+  params: {
+    model: { auto: 'the chosen model' },
+    prompt: { auto: 'the prompt' },
+    duration: { offered: 'the lengths the model list gives' },
+    resolution: { offered: 'the resolutions the model list gives' },
+    aspect_ratio: { offered: 'the aspect ratios the model list gives' },
+    audio: { offered: 'sound, on the models the list says make it on request' },
+    image_url: { offered: 'a first frame, for the image-to-video models' },
+    queue_id: { auto: 'the job asked about' },
+    end_image_url: { out: 'not yet offered: a last frame' },
+    negative_prompt: { out: 'not yet offered' },
+    image_strength: { out: 'not yet offered' },
+    reference_image_urls: { out: 'not yet offered' }
+  },
   async listModels(cfg, transport) {
     const res = await sendVideoRequest(transport, joinUrl(cfg.baseUrl, 'models?type=video'), { method: 'GET', headers: { Accept: 'application/json' } }, undefined);
     const data = (await res.json())?.data;

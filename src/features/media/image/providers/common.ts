@@ -53,12 +53,11 @@ export interface ImageModelInfo {
 /**
  * A setting of a model's own: a number in a range, one of some values, or on/off, with the model's default (a choice
  * without one leaves it to the provider until the user picks a value). formats: it applies only to images saved in
- * one of these; withReferences: only to a request with reference images; prices: USD per image for a value, by the
- * size's tier (Venice prices its quality levels so)
+ * one of these; prices: USD per image for a value, by the size's tier (Venice prices its quality levels so)
  */
 export type ExtraParam =
   | { key: 'steps' | 'guidance' | 'compression'; kind: 'range'; min: number; max: number; step: number; default: number; formats?: ImageParams['format'][] }
-  | { key: 'quality' | 'background' | 'moderation' | 'fidelity'; kind: 'choice'; values: string[]; default?: string; withReferences?: true; prices?: Record<string, Record<string, number>> }
+  | { key: 'quality' | 'background' | 'moderation'; kind: 'choice'; values: string[]; default?: string; prices?: Record<string, Record<string, number>> }
   | { key: 'promptRewrite'; kind: 'switch'; default: boolean };
 
 /** Whether a value is one a model's setting takes */
@@ -68,8 +67,8 @@ function takes(s: ExtraParam, v: unknown): boolean {
   return typeof v === 'boolean';
 }
 
-/** Whether a model's setting applies to a request (the format it saves in, its reference images) */
-export const extraApplies = (s: ExtraParam, p: Pick<ImageParams, 'format' | 'references'>) => (s.kind !== 'range' || !s.formats || s.formats.includes(p.format)) && (s.kind !== 'choice' || !s.withReferences || !!p.references?.length);
+/** Whether a model's setting applies to a request (the format it saves in) */
+export const extraApplies = (s: ExtraParam, p: Pick<ImageParams, 'format'>) => s.kind !== 'range' || !s.formats || s.formats.includes(p.format);
 
 /** A setting's value for a request: the one chosen, when the model takes it, else the model's default */
 export const extraValue = (s: ExtraParam, chosen: ImageExtras | undefined) => (takes(s, chosen?.[s.key]) ? chosen![s.key] : s.default);
@@ -78,7 +77,7 @@ export const extraValue = (s: ExtraParam, chosen: ImageExtras | undefined) => (t
  * The settings a request sends a model: those chosen that the model takes and that apply to the request, left out
  * where they are the model's default (undefined when none is left)
  */
-export function extrasFor(m: ImageModelInfo | undefined, chosen: ImageExtras | undefined, p: Pick<ImageParams, 'format' | 'references'>): ImageExtras | undefined {
+export function extrasFor(m: ImageModelInfo | undefined, chosen: ImageExtras | undefined, p: Pick<ImageParams, 'format'>): ImageExtras | undefined {
   const out: Record<string, unknown> = {};
   for (const s of m?.extras ?? []) {
     const v = chosen?.[s.key];

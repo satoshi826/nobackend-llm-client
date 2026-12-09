@@ -1,5 +1,5 @@
 import type { ModelInfo, ProviderEvent } from '../types';
-import { numberOf } from '../openai-compatible';
+import { CHAT_COMPLETIONS_PARAMS, numberOf } from '../openai-compatible';
 import { ENDPOINTS } from '../endpoints';
 import { definePreset, openWeightReasoning } from './define';
 import { timeOf } from './hosts';
@@ -54,6 +54,17 @@ export const venicePreset = definePreset(ENDPOINTS.venice, {
     }
   },
   modelsPath: 'models?type=text',
+  params: {
+    ...CHAT_COMPLETIONS_PARAMS,
+    reasoning_effort: { offered: 'the levels the model list gives (reasoningEffortOptions)' },
+    prompt_cache_key: { auto: "the conversation's id: its requests reach the cache that holds it" },
+    'venice_parameters.include_venice_system_prompt': { offered: "the connection's setting (off for side jobs)" },
+    'venice_parameters.enable_web_search': { offered: 'web search, on the models the list says can' },
+    'venice_parameters.enable_web_citations': { auto: 'with web search: its sources' },
+    'venice_parameters.include_search_results_in_stream': { auto: 'with web search: its sources' },
+    'venice_parameters.strip_thinking_response': { auto: 'side jobs read only the answer' },
+    'venice_parameters.disable_thinking': { out: 'not yet offered: thinking turned off' }
+  },
   get corsHint() {
     return tp('cors.venice');
   },

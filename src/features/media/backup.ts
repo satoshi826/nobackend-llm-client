@@ -70,8 +70,7 @@ function cleanExtras(x: any): ImageExtras | undefined {
     background: str(x.background),
     compression: between(x.compression, 0, 100),
     promptRewrite: typeof x.promptRewrite === 'boolean' ? x.promptRewrite : undefined,
-    moderation: str(x.moderation),
-    fidelity: str(x.fidelity)
+    moderation: str(x.moderation)
   };
   const kept = Object.entries(out).filter(([, v]) => v !== undefined);
   return kept.length ? (Object.fromEntries(kept) as ImageExtras) : undefined;

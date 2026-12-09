@@ -300,14 +300,14 @@ describe('files in requests', () => {
 });
 
 describe('sites', () => {
-  it('is the nearest folder above a page with an index.html, else the page’s own folder; none at the top', () => {
-    const paths = ['p/todo/index.html', 'p/todo/pages/about.html', 'p/notes/memo.html', 'index.html', 'counter.html', 'P/TODO/js/x.html'];
-    expect(siteOf('p/todo/index.html', paths)).toBe('p/todo/');
-    expect(siteOf('p/todo/pages/about.html', paths)).toBe('p/todo/');
-    expect(siteOf('P/TODO/js/x.html', paths)).toBe('P/TODO/');
-    expect(siteOf('p/notes/memo.html', paths)).toBe('p/notes/');
+  it('is the nearest folder above a page with an index.html, else the page’s own folder; none at the top', async () => {
+    for (const path of ['p/todo/index.html', 'p/todo/pages/about.html', 'p/notes/memo.html', 'index.html', 'counter.html']) await make({ id: path, path, origin: { kind: 'made' }, text: '', by: 'user' });
+    expect(siteOf('p/todo/index.html')).toBe('p/todo/');
+    expect(siteOf('p/todo/pages/about.html')).toBe('p/todo/');
+    expect(siteOf('P/TODO/js/x.html')).toBe('P/TODO/');
+    expect(siteOf('p/notes/memo.html')).toBe('p/notes/');
     // The top is never a site, even with an index.html there
-    expect(siteOf('counter.html', paths)).toBe('');
+    expect(siteOf('counter.html')).toBe('');
   });
 });
 

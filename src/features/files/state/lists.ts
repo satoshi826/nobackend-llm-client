@@ -23,8 +23,6 @@ effect(() => {
   if (fileList.peek()) void refreshFiles();
 });
 
-export const getFile = fdb.getFile;
-
 /** Bumped each time the catalog is loaded (also after an import), for what reads it before files change */
 export const catalogLoads = signal(0);
 
@@ -57,8 +55,6 @@ export async function searchContents(query: string): Promise<Set<string>> {
   }
   return new Set(files.filter((f) => searchTexts.get(f.id)?.text.includes(q)).map((f) => f.id));
 }
-/** A file's current text (or the one before its last change) */
-export const readText = fdb.readText;
 
 /** PDFs' texts, by id with the change they belong to (taken out the first time they are needed) */
 const pdfTexts = new Map<string, { at: number; text: Promise<string> }>();
@@ -78,6 +74,3 @@ export async function textOf(f: FileEntry): Promise<string> {
   text.catch(() => pdfTexts.delete(f.id));
   return text;
 }
-
-/** How many stored files there are, and their bytes: all, or text files (text) or the others */
-export const fileUsage = fdb.fileUsage;

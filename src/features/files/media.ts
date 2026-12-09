@@ -1,6 +1,7 @@
 // Files a model is shown as themselves (lib/chat/request.ts MediaPart): an image to a model that sees, a PDF as a
 // document to a provider that reads PDFs, else as images of its pages to a model that sees, else as its text. What is
-// sent is made once per file version and kept while the app is open.
+// sent is made once per file version and kept while the app is open, up to KEPT_CHARS (the least recently sent goes
+// first).
 import type { MediaPart } from '../../lib/providers/types';
 import { registerMediaResolver, type MediaCaps } from '../../lib/chat/request';
 import { blobToBase64 } from '../../lib/base64';
@@ -31,7 +32,42 @@ async function sendable(blob: Blob): Promise<Blob> {
 }
 
 type Resolved = { media: MediaPart[]; text?: string };
-const made = new Map<string, Promise<Resolved>>();
+
+/**
+ * What is kept of what was sent, at most, in characters of its base64: the images and PDFs of a long conversation
+ * (some hundred images), not every one sent since the app was opened, which a phone would run out of memory for
+ */
+const KEPT_CHARS = 32 * 1024 * 1024;
+/** What was sent, by file version and model, the least recently sent first; chars: its base64's, once it is made */
+const made = new Map<string, { r: Promise<Resolved>; chars: number }>();
+let kept = 0;
+
+/** What is sent for a file to a model: made the first time, kept, and dropped as KEPT_CHARS says */
+function sent(key: string, make: () => Promise<Resolved>): Promise<Resolved> {
+  const had = made.get(key);
+  if (had) {
+    made.delete(key);
+    made.set(key, had);
+    return had.r;
+  }
+  const e = { r: make(), chars: 0 };
+  made.set(key, e);
+  e.r.then(
+    (x) => {
+      if (made.get(key) !== e) return;
+      e.chars = x.media.reduce((n, p) => n + (p.data?.length ?? 0), 0);
+      kept += e.chars;
+      for (const [k, old] of made) {
+        if (kept <= KEPT_CHARS || k === key) break;
+        made.delete(k);
+        kept -= old.chars;
+      }
+    },
+    // A failure is not kept; the file's own text (or a note) goes in its place
+    () => made.get(key) === e && made.delete(key)
+  );
+  return e.r;
+}
 
 /** What goes in place of a file a model cannot take */
 const unseen = (m: MediaPart, why: string): Resolved => ({ media: [], text: m.text ?? why });
@@ -60,12 +96,5 @@ async function resolve(m: MediaPart & { fileId: string }, caps: MediaCaps): Prom
 
 registerMediaResolver(async (m, caps) => {
   const key = `${m.fileId}:${(await getFile(m.fileId))?.updatedAt}:${m.pages ?? ''}:${caps.vision}:${caps.pdf}`;
-  let r = made.get(key);
-  if (!r) {
-    r = resolve(m, caps);
-    made.set(key, r);
-    // A failure is not kept; the file's own text (or a note) goes in its place
-    r.catch(() => made.delete(key));
-  }
-  return r.catch((e: Error) => ({ media: [], text: m.text ?? `[${m.name} could not be sent: ${e.message}]` }));
+  return sent(key, () => resolve(m, caps)).catch((e: Error) => ({ media: [], text: m.text ?? `[${m.name} could not be sent: ${e.message}]` }));
 });

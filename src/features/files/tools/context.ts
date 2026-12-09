@@ -3,14 +3,15 @@
 import type { FileEntry } from '../../../lib/db/catalog';
 import { MAX_FILE_CHARS } from '../../../lib/db/files';
 import { baseName, isTextMime, pathKey } from '../../../lib/paths';
-import { attachmentPath, resolveModelPath, skillPath, userPath, type ModelPath, type PathContext, type Verdict } from '../../../lib/model-path';
+import { attachmentPath, resolveModelPath, skillPath, userPath, type ModelPath, type PathContext, type PathFor, type Verdict } from '../../../lib/model-path';
 import { allows, type FileOp, type Relation } from '../../../lib/file-access';
 import { SKILL_MD, type SkillFile } from '../../../lib/skills/files';
 import { parseSkillMd, skillMdFor } from '../../../lib/skills/skill';
 import { TranslatedError } from '../../../lib/i18n';
 import type { SiteAnswer } from '../../../lib/sandbox/client';
+import type { Tool } from '../../../lib/tools/types';
 import { t } from '../messages';
-import type { FileToolDeps, FileToolDetails, OutsideFiles, PlannedChange } from './types';
+import type { FileToolDeps, FileToolDetails, OutsideFiles, PlannedChange, SkillFolders } from './types';
 
 export const details = (f: FileEntry): FileToolDetails => ({ fileId: f.id, name: f.path });
 export const str = (r: Record<string, unknown>, k: string) => (typeof r[k] === 'string' ? (r[k] as string) : '');
@@ -56,11 +57,24 @@ export function blockedText(hosts: string[], answer: SiteAnswer | null, again: s
   return `${not} The user did not allow ${them}.`;
 }
 
-/** What lib/model-path.ts takes of the conversation's files outside its working folder */
-export const outsideNames = (o: OutsideFiles): Pick<PathContext, 'attachments' | 'moved'> => ({
-  attachments: o.files.map((a) => ({ id: a.file.id, name: a.name, own: a.own })),
-  moved: o.moved
+/** The model's paths as lib/model-path.ts takes them: the working folder, the skills, and the files outside the folder */
+export const pathContext = (workDir: string, skills: Pick<SkillFolders, 'list'>, outside: OutsideFiles): PathContext => ({
+  workDir,
+  skills: skills.list(),
+  attachments: outside.files.map((a) => ({ id: a.file.id, name: a.name, own: a.own })),
+  moved: outside.moved
 });
+
+/** A skill's file by its path in the skill's folder, as paths compare */
+export const skillFile = (skills: Pick<SkillFolders, 'files'>, skill: string, inner: string): SkillFile | undefined =>
+  skills.files(skill).find((f) => pathKey(f.path) === pathKey(inner));
+
+/**
+ * A text file's planned new text (path: as the model sees it). skillMd: the skill whose SKILL.md it is, shown by its
+ * fields too, and refused when the new text would not make that skill
+ */
+export const textPlan = (path: string, before: string | null, after: string, skillMd?: string): PlannedChange =>
+  skillMd ? { kind: 'text', path, before, after, skill: { before: before === null ? null : parseSkillMd(before), after: skillMdFor(skillMd, after) } } : { kind: 'text', path, before, after };
 
 /** A file a tool found (path: as the model sees it): one of the Files tab (in the working folder, or one of the conversation's outside it), or one of a skill's folder */
 export type Found = { store: 'work'; file: FileEntry; path: string } | { store: 'skill'; skill: string; file: SkillFile; path: string };
@@ -83,7 +97,7 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean, scale = 1)
     ...(skillLoaded ? (['skill', 'skillMd', 'builtin'] as const) : []),
     ...outside.map((a): Relation => (a.own ? 'own' : 'attached'))
   ];
-  const ctx = (): PathContext => ({ workDir: deps.workDir(), skills: deps.skills.list(), ...outsideNames(deps.attachments()) });
+  const ctx = (): PathContext => pathContext(deps.workDir(), deps.skills, deps.attachments());
   const where = <O extends FileOp>(raw: string, op: O, o?: { canAsk?: boolean }) => resolveModelPath(raw, ctx(), op, o);
   /**
    * Whether a call asks the user every time, by what the table says of the paths it takes as they resolve now (one that
@@ -144,7 +158,7 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean, scale = 1)
     }
     if (w.store === 'skill') {
       const path = skillPath(w.skill, w.inner);
-      const f = deps.skills.files(w.skill).find((x) => pathKey(x.path) === pathKey(w.inner));
+      const f = skillFile(deps.skills, w.skill, w.inner);
       if (!f) throw noSkillFile(w.skill, w.inner);
       return { store: 'skill', skill: w.skill, file: f, path };
     }
@@ -165,12 +179,6 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean, scale = 1)
     return { found, text: await textOf(found) };
   }
 
-  /**
-   * A text file's planned new text (path: as the model sees it). skillMd: the skill whose SKILL.md it is, shown by its
-   * fields too, and refused when the new text would not make that skill
-   */
-  const textPlan = (path: string, before: string | null, after: string, skillMd?: string): PlannedChange =>
-    skillMd ? { kind: 'text', path, before, after, skill: { before: before === null ? null : parseSkillMd(before), after: skillMdFor(skillMd, after) } } : { kind: 'text', path, before, after };
   /** The skill whose SKILL.md a file found is */
   const skillMdIn = (found: Found) => (found.store === 'skill' && isSkillMd(found.file.path) ? found.skill : undefined);
 
@@ -221,5 +229,28 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean, scale = 1)
     skillMdIn,
     saveText,
     syntaxNote
+  };
+}
+
+/**
+ * A tool on the file a model names by its `path` argument for an operation: the path is required (a missing one is the
+ * model's slip, told so it writes the call again, not saved as untitled.md) and checked against the table before the
+ * user is asked (args reads the other arguments, with where the path resolved), a write asks every time where the
+ * table says so, and the tool's card names the path unless the tool says otherwise
+ */
+export function pathTool<I extends { path: string }, O extends FileOp>(
+  c: ToolContext,
+  op: O,
+  { args, ...tool }: Omit<Tool<I>, 'prepare' | 'summarize'> & Partial<Pick<Tool<I>, 'summarize'>> & { args(path: string, r: Record<string, unknown>, w: PathFor<O>): I }
+): Tool<I> {
+  return {
+    summarize: (i) => i.path,
+    ...(op === 'write' ? { alwaysAsk: (i: I) => c.asks(() => c.where(i.path, 'write').verdict) } : {}),
+    ...tool,
+    prepare(raw) {
+      const r = obj(raw);
+      const path = requirePath(r);
+      return args(path, r, c.where(path, op));
+    }
   };
 }

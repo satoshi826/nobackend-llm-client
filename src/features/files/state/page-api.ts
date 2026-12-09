@@ -3,8 +3,8 @@
 // OpenAI's Chat Completions shape (nbl.chat.completions.create). Pages a model tries (preview_page) get none of it.
 import * as fdb from '../../../lib/db/files';
 import { newId } from '../../../lib/db/repo';
-import type { FileEntry } from '../../../lib/db/catalog';
-import { isInside, pathKey } from '../../../lib/paths';
+import { atPath, ensureCatalog, filesIn, isTemporary, type FileEntry } from '../../../lib/db/catalog';
+import { pathKey } from '../../../lib/paths';
 import { AGENTS_MD, workRelation } from '../../../lib/model-path';
 import { getAdapter, getPreset } from '../../../lib/providers/registry';
 import type { ChatRequest, ModelInfo } from '../../../lib/providers/types';
@@ -38,15 +38,16 @@ export function pageApi(page: FileEntry, site: string, write: (path: string, tex
   const kept = new Map<string, KeptAnswer>();
   return {
     files: {
-      list: async () =>
-        (await fdb.listFiles())
-          .map((f) => f.path)
-          .filter((p) => isInside(p, site))
-          .map((p) => p.slice(site.length))
-          .sort(),
+      list: async () => {
+        await ensureCatalog();
+        return filesIn(site)
+          .map((f) => f.path.slice(site.length))
+          .sort();
+      },
       read: async (raw) => {
-        const key = pathKey(sitePath(site, raw));
-        const file = (await fdb.listFiles()).find((f) => pathKey(f.path) === key);
+        const path = sitePath(site, raw);
+        await ensureCatalog();
+        const file = atPath(path);
         if (!file) return null;
         return file.kind === 'text' ? fdb.readText(file.id) : fdb.readBytes(file.id);
       },
@@ -88,7 +89,7 @@ export function pageApi(page: FileEntry, site: string, write: (path: string, tex
             responseFormat: req.responseFormat,
             ...(req.stream ? { onChunk, usage: req.streamUsage } : {})
           },
-          (usage, costUsd) => recordUsage({ id: newId(), conversationId: page.conversationId, providerId: cfg.id, model: modelId, kind: 'chat', usage, costUsd, temporary: fdb.isTemporaryFile(page.id) })
+          (usage, costUsd) => recordUsage({ id: newId(), conversationId: page.conversationId, providerId: cfg.id, model: modelId, kind: 'chat', usage, costUsd, temporary: isTemporary(page.id) })
         );
         if (run.kept) {
           for (const call of run.completion.choices[0].message.tool_calls ?? []) kept.set(call.id, run.kept);

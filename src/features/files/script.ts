@@ -5,14 +5,14 @@
 // not write without asking: lib/model-path.ts READ_ONLY_TOPS); then the files it wrote in the working folder are
 // offered to the user to save. Pure definition: storage comes in through ScriptDeps
 import type { FileEntry } from '../../lib/db/catalog';
-import { cleanFileName, extOf, fileMime, isTextMime, pathKey } from '../../lib/paths';
+import { asText, cleanFileName, extOf, fileMime, isTextMime, pathKey } from '../../lib/paths';
 import { attachmentPath, READ_ONLY_TOPS, resolveModelPath, skillPath, userPath } from '../../lib/model-path';
 import { MAX_FILE_BYTES, MAX_FILE_CHARS } from '../../lib/db/files';
 import { stoppedText, type SandboxReach, type ScriptJob, type ScriptResult, type SiteAnswer, type Stopped } from '../../lib/sandbox/client';
 import type { Tool } from '../../lib/tools/types';
 import { formatBytes, formatNumber, TranslatedError } from '../../lib/i18n';
-import { outsideNames, type FolderEntry, type OutsideFiles, type SitesAsked, type SkillFolders } from './tools';
-import { ALLOWED_SITES, blockedText, REFETCH_NOTE } from './tools/context';
+import type { FolderEntry, OutsideFiles, SitesAsked, SkillFolders } from './tools';
+import { ALLOWED_SITES, blockedText, pathContext, REFETCH_NOTE, skillFile } from './tools/context';
 import { t } from './messages';
 import { scaled } from '../../lib/tools/caps';
 import { RUN_JAVASCRIPT } from './tools/names';
@@ -118,17 +118,6 @@ function clip(text: string, total: number, max: number, what: string, head: numb
   return `${start}${start && !start.endsWith('\n') ? '\n' : ''}[… ${total - h - (text.length - t)} characters of ${what} left out; print only the part you need, or a summary]\n${text.slice(t)}`;
 }
 
-/** A file's bytes as text, when they are UTF-8 with no NUL (as a working-folder file can hold), else null */
-function asText(v: string | Uint8Array): string | null {
-  if (typeof v === 'string') return v;
-  if (v.includes(0)) return null;
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(v);
-  } catch {
-    return null;
-  }
-}
-
 const sandboxData = async (data: string | Blob) => (typeof data === 'string' ? data : new Uint8Array(await data.arrayBuffer()));
 
 /** What run_javascript runs: code given inline, or a file by its path as the model sees it */
@@ -162,13 +151,13 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
    */
   const scriptPath = (raw: string) => {
     const outside = deps.attachments();
-    const w = resolveModelPath(raw, { workDir: deps.workDir(), skills: deps.skills.list(), ...outsideNames(outside) }, 'read');
+    const w = resolveModelPath(raw, pathContext(deps.workDir(), deps.skills, outside), 'read');
     const a = w.store === 'attachment' ? outside.files.find((x) => x.file.id === w.id)! : undefined;
     const path = w.store === 'work' ? userPath(deps.workDir() + w.inner) : w.store === 'skill' ? skillPath(w.skill, w.inner) : attachmentPath(a!.name);
     if (!isScript(path)) throw new TranslatedError(() => t('script.notJs', { path }));
     const file = async (): Promise<{ bytes: number; data: string | Blob } | undefined> => {
       if (a) return { bytes: a.file.bytes, data: await deps.data(a.file) };
-      const entry = w.store === 'skill' ? deps.skills.files(w.skill).find((f) => pathKey(f.path) === pathKey(w.inner)) : w.store === 'work' ? (await deps.list()).find((e) => pathKey(e.path) === pathKey(w.inner)) : undefined;
+      const entry = w.store === 'skill' ? skillFile(deps.skills, w.skill, w.inner) : w.store === 'work' ? (await deps.list()).find((e) => pathKey(e.path) === pathKey(w.inner)) : undefined;
       const data = entry && (w.store === 'skill' ? await deps.skills.read(w.skill, entry.path) : await deps.read(entry.path));
       return entry && data !== undefined ? { bytes: entry.bytes, data } : undefined;
     };
@@ -271,10 +260,10 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
           .map(async ([p, v]) => {
             const path = cleanFileName(p.slice(cwd.length + 1), 'txt');
             const bytes = typeof v === 'string' ? new TextEncoder().encode(v) : v;
-            const text = asText(v);
+            const text = typeof v === 'string' ? v : asText(v);
             const blob = new Blob([bytes as Uint8Array<ArrayBuffer>]);
             const mime = await fileMime(path, blob);
-            return { path, bytes: bytes.length, ...(text !== null && isTextMime(mime) ? { text } : { data: blob.slice(0, blob.size, mime), mime }) };
+            return { path, bytes: bytes.length, ...(text !== undefined && isTextMime(mime) ? { text } : { data: blob.slice(0, blob.size, mime), mime }) };
           })
       );
       /** A path of the working folder as the model sees it */

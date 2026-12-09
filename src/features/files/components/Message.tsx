@@ -2,11 +2,11 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { MessageRecord } from '../../../lib/db/schema';
 import type { FileEntry } from '../../../lib/db/catalog';
+import { getFile } from '../../../lib/db/files';
 import type { Part } from '../../../lib/providers/types';
 import { Icon } from '../../../components/ui';
 import { MediaThumb } from '../../../components/media/Thumb';
 import { openPreview } from '../../../state/preview';
-import { getFile } from '../state';
 import { filesVersion } from '../../../state/stored';
 import { PREVIEW_PAGE, type FileToolDetails } from '../tools';
 import { INSPECT_VIEWS } from '../../../lib/sandbox/client';

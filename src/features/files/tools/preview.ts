@@ -3,7 +3,7 @@ import { INSPECT_VIEWS, isProblem, RUN_TIMEOUT_MS, SCRIPT_MS, STUCK_MS, type Ins
 import { blobToBase64 } from '../../../lib/base64';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
-import { blockedText, details, int, obj, requirePath, str, type ToolContext } from './context';
+import { blockedText, details, int, pathTool, str, type ToolContext } from './context';
 import { PREVIEW_PAGE } from './names';
 import { scaled } from '../../../lib/tools/caps';
 
@@ -70,7 +70,7 @@ export function previewTool(
 ): Tool<{ path: string; wait_ms: number; script?: string; include_text: boolean; layout: boolean; screenshot: boolean; viewport: InspectView; fresh_storage: boolean }> {
   const logLines = scaled(PAGE_LOG_LINES, c.scale, 15);
   const text = scaled(PAGE_TEXT, c.scale, 500);
-  return {
+  return pathTool(c, 'page', {
     name: PREVIEW_PAGE,
     label: t('tool.preview'),
     description:
@@ -102,11 +102,7 @@ export function previewTool(
     },
     ...(sees ? {} : { withheld: { screenshot: () => t('tool.noScreenshot') } }),
     risk: 'exec',
-    summarize: (i) => i.path,
-    prepare(raw) {
-      const r = obj(raw);
-      const path = requirePath(r);
-      c.where(path, 'page');
+    args(path, r) {
       const script = str(r, 'script').trim();
       return {
         path,
@@ -146,5 +142,5 @@ export function previewTool(
         details: { ...details(f), problems: r.logs.filter(isProblem).length, ...(sites ? { sites } : {}) }
       };
     }
-  };
+  });
 }

@@ -8,23 +8,20 @@ import { newId } from '../../../lib/db/repo';
 import type { Conversation, Origin } from '../../../lib/db/schema';
 import { TranslatedError } from '../../../lib/i18n';
 import { t as tm } from '../../../lib/messages';
-import type { PathContext } from '../../../lib/model-path';
-import { baseName, fileMime, folderOf, freeFolder, isTextMime, textMimeFromName } from '../../../lib/paths';
+import { skillMdOf, type PathContext } from '../../../lib/model-path';
+import { asText, baseName, fileMime, folderOf, freeFolder, isTextMime, textMimeFromName } from '../../../lib/paths';
 import { runShell, type ShellChange, type ShellEntry } from '../../../lib/sandbox/shell';
 import { stoppedText, type SandboxReach } from '../../../lib/sandbox/client';
 import { checkChanges, sessionTree, type Checked, type SessionTree } from '../../../lib/session';
-import { parseSkillMd, skillMdFor } from '../../../lib/skills/skill';
-import { SKILL_MD } from '../../../lib/skills/files';
 import type { StoreOp } from '../../../lib/vfs/store';
 import { Tree } from '../../../lib/vfs/tree';
 import { VfsError, type FileNode, type NodeId } from '../../../lib/vfs/types';
-import { pathKey } from '../../../lib/vfs/names';
 import { conversations, updateConversation } from '../../../state/conversations';
 import type { FileEntry } from '../../../lib/db/catalog';
 import type { FileUses, OutsideFiles, PlannedChange, ShellCall, ShellOptions, SkillFolders } from '../tools';
 import { attachmentsView } from './attachments';
 import { skillNodeId, skillStore } from './skill-store';
-import { notText } from '../tools/context';
+import { notText, textPlan } from '../tools/context';
 import { scaled } from '../../../lib/tools/caps';
 
 /** What the shell keeps of a line's output for the model, for a large context (lib/tools/caps.ts): the start of stdout, the end of stderr (bytes) */
@@ -52,15 +49,6 @@ export interface ShellDeps {
 }
 
 const dec = new TextDecoder();
-/** Bytes as text, when they are UTF-8 with no NUL */
-function asText(b: Uint8Array): string | undefined {
-  if (b.includes(0)) return undefined;
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(b);
-  } catch {
-    return undefined;
-  }
-}
 const bytesOf = async (c: string | Blob | null | undefined): Promise<Uint8Array> => {
   if (c === null || c === undefined) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
   return typeof c === 'string' ? new TextEncoder().encode(c) : new Uint8Array(await c.arrayBuffer());
@@ -131,7 +119,7 @@ async function plansOf(changes: ShellChange[], entry: Map<string, ShellEntry>, b
       const after = asText(c.data);
       const was = c.op === 'write' ? await before(c.id) : null;
       const old = was && (asText(was) ?? `[${was.length} bytes]`);
-      out.push(textPlan(c.path, old, after ?? `[${c.data.length} bytes]`));
+      out.push(planText(c.path, old, after ?? `[${c.data.length} bytes]`));
     } else if (c.op === 'copy') {
       const of = entry.get(c.of)!;
       out.push({ kind: 'copy', from: of.path, to: c.path, bytes: of.size, replaces: false, ...(isText(of.path) ? { text: textOf(c.of) } : {}) });
@@ -149,14 +137,12 @@ async function plansOf(changes: ShellChange[], entry: Map<string, ShellEntry>, b
   return [...out, ...deletes.sort((a, b) => (a.path < b.path ? -1 : 1))];
 }
 
-/** A text's planned new content; a skill's SKILL.md shown by its fields too */
-function textPlan(path: string, before: string | null, after: string): PlannedChange {
-  const m = /^\/skills\/([^/]+)\/([^/]+)$/.exec(path);
-  if (!m || pathKey(m[2]) !== pathKey(SKILL_MD)) return { kind: 'text', path, before, after };
+/** A text's planned new content; a skill's SKILL.md shown by its fields too, unless it would not make the skill (then saving it fails) */
+function planText(path: string, before: string | null, after: string): PlannedChange {
   try {
-    return { kind: 'text', path, before, after, skill: { before: before === null ? null : parseSkillMd(before), after: skillMdFor(m[1], after) } };
+    return textPlan(path, before, after, skillMdOf(path));
   } catch {
-    return { kind: 'text', path, before, after };
+    return textPlan(path, before, after);
   }
 }
 

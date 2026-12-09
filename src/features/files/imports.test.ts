@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createFile, getFile, isTemporaryFile, newFile } from '../../lib/db/files';
+import { createFile, getFile, newFile } from '../../lib/db/files';
+import { isTemporary } from '../../lib/db/catalog';
 import { currentConv, currentId, openConversation, persistDraft, removeConversation, startNewChat } from '../../state/conversations';
 import { changeDraft, draftOf } from '../../state/drafts';
 import { openPreview, preview } from '../../state/preview';
@@ -60,7 +61,7 @@ describe('files uploaded from the input box', () => {
   it('of a temporary chat stay in memory and go with it', async () => {
     startNewChat(true);
     const id = await upload('secret.md');
-    expect(isTemporaryFile(id)).toBe(true);
+    expect(isTemporary(id)).toBe(true);
     const { conv } = await send();
     expect((await getFile(id))?.conversationId).toBe(conv.id);
     await removeConversation(conv.id);

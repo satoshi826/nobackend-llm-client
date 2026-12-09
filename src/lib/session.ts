@@ -6,7 +6,7 @@
 // with the next step in the shell's commands; then sorted by the store each is made in. Pure: reads and changes nothing.
 import type { ShellChange, ShellEntry } from './sandbox/shell';
 import { accessNote, cellOf, type Relation } from './file-access';
-import { resolveModelMove, resolveModelPath, workRelation, type PathContext, type Verdict } from './model-path';
+import { resolveModelMove, resolveModelPath, skillMdOf, workRelation, type PathContext, type Verdict } from './model-path';
 import { TranslatedError } from './i18n';
 import { t } from './messages';
 import { MOUNTS } from './vfs/mounts';
@@ -178,8 +178,11 @@ export function checkChanges(changes: readonly ShellChange[], tree: SessionTree,
       } else if (c.op === 'remove') {
         if (kinds.get(c.id) === 'dir') {
           // An empty folder goes without asking: what was in it is removed by changes of its own, each checked.
-          // A skill's folder is the skill itself
-          if (place?.mount === 'skills' && place.skill && !place.inner) throw refusedSkill(c.path);
+          // A skill's folder is the skill itself; a folder in it goes with its last file
+          if (place?.mount === 'skills' && place.skill) {
+            if (!place.inner) throw refusedSkill(c.path);
+            continue;
+          }
           if (place?.mount !== 'user' || place.relation !== 'work') throw refusedAt(c.path, cx);
           out.user.push(c);
           continue;
@@ -225,11 +228,6 @@ export function checkChanges(changes: readonly ShellChange[], tree: SessionTree,
 }
 
 const isUnder = (path: string, mount: string) => path === top(mount) || path.startsWith(mount);
-/** The skill whose SKILL.md a path is ('/skills/x/SKILL.md' → 'x') */
-function skillMdOf(path: string): string | undefined {
-  const m = /^\/skills\/([^/]+)\/([^/]+)$/.exec(path);
-  return m && pathKey(m[2]) === pathKey(SKILL_MD) ? m[1] : undefined;
-}
 const inEnglish = (text: () => string) => new TranslatedError(text).english;
 /** Why nothing may be made or changed at a path no one's file is at (a top, or a folder leading to the working folder) */
 function refusedAt(path: string, ctx: PathContext): TranslatedError {

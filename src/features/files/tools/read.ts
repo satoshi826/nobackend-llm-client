@@ -5,7 +5,7 @@ import { scaled } from '../../../lib/tools/caps';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
 import { fileBlock } from '../transform';
-import { details, int, obj, requirePath, str, type ToolContext } from './context';
+import { details, int, pathTool, str, type ToolContext } from './context';
 import { FILE_TOOLS_DEFAULT, READ_FILE } from './names';
 
 /** Pages of a PDF shown as images at most */
@@ -15,7 +15,7 @@ export const MAX_PDF_PAGES = 20;
 export function readTool(c: ToolContext, sees: boolean): Tool<{ path: string; offset: number; limit: number; previous: boolean; pages?: string }> {
   const lines = scaled(READ_LINES, c.scale, 100);
   const chunk = scaled(READ_CHUNK, c.scale, 1000);
-  return {
+  return pathTool(c, 'read', {
     name: READ_FILE,
     label: t('tool.read'),
     description: `Read a file. A text file comes with line numbers, a part at a time when it is long.${sees ? ' An image is shown to you: read one only when you need to look at it, since it costs many tokens.' : ''} A PDF is given as a document where it can be, else as ${sees ? 'images of its pages, else as ' : ''}its text.`,
@@ -34,10 +34,7 @@ export function readTool(c: ToolContext, sees: boolean): Tool<{ path: string; of
     defaultPermission: FILE_TOOLS_DEFAULT,
     parallel: true,
     summarize: (i) => `${i.offset > 1 ? `${i.path}:${i.offset}` : i.path}${i.pages ? ` (pages ${i.pages})` : ''}${i.previous ? ' (previous)' : ''}`,
-    prepare(raw) {
-      const r = obj(raw);
-      const path = requirePath(r);
-      c.where(path, 'read');
+    args(path, r) {
       const pages = str(r, 'pages').replace(/\s+/g, '');
       if (pages && !/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(pages)) throw new TranslatedError(() => t('tool.badPages', { pages }));
       return { path, offset: int(r.offset, 1) ?? 1, limit: Math.min(lines, int(r.limit, 1) ?? lines), previous: r.previous === true, ...(pages ? { pages } : {}) };
@@ -70,5 +67,5 @@ export function readTool(c: ToolContext, sees: boolean): Tool<{ path: string; of
       const which = i.previous ? `[the text from before the last change, saved ${new Date(f.previous!.at).toISOString()}; the current text is another]\n` : '';
       return { content: which + block, details: details(f) };
     }
-  };
+  });
 }

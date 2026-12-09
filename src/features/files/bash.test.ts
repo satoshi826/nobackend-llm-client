@@ -2,7 +2,7 @@
 // the test's own thread), its changes are made all at once through the table, asked about when a cell asks, and
 // refused whole when a file changed after the line read it.
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFile, listFiles, makeFolder, newFile, readText, setText, storeBytes } from '../../lib/db/files';
 import { atPath, folderPath, resetCatalog } from '../../lib/db/catalog';
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
@@ -12,7 +12,8 @@ import { contributedTools } from '../../state/tool-registry';
 import { checkArguments } from '../../lib/tools/check';
 import type { ModelInfo } from '../../lib/providers/types';
 import type { ShellJob, ShellRun } from '../../lib/sandbox/shell';
-import './state';
+import type { SkillFolders } from './tools';
+import { provideSkillFolders } from './state';
 import { missingCommands, type BashPlan } from './tools/bash';
 import { settings } from '../../state/settings';
 import { readFileSync } from 'node:fs';
@@ -269,5 +270,81 @@ describe('missingCommands', () => {
     const none = missingCommands(() => false, false);
     expect(none.python3).toMatch(/The user turned off running code \(Settings → Running code\)\. Do it with the commands there are/);
     expect(none.pip).not.toMatch(/python3/);
+  });
+});
+
+/** A user's skill, pdf-filler, with a script and a logo, kept in memory and given to the files feature as the skills feature gives its folders */
+function skillFolders() {
+  const files = new Map<string, string | Blob>([
+    ['SKILL.md', '---\nname: pdf-filler\ndescription: Fills PDFs.\n---\n\nRun scripts/fill.js.\n'],
+    ['scripts/fill.js', 'const a = 1;\n'],
+    ['assets/logo.png', new Blob([new Uint8Array([137, 80, 78])], { type: 'image/png' })]
+  ]);
+  const folders: SkillFolders = {
+    list: () => [{ name: 'pdf-filler', builtin: false, updatedAt: 1 }],
+    files: () => [...files].map(([path, d]) => ({ path, mime: typeof d === 'string' ? (path.endsWith('.js') ? 'text/javascript' : 'text/markdown') : d.type, bytes: typeof d === 'string' ? d.length : d.size })),
+    read: async (_, path) => files.get(path),
+    write: async (_, path, data) => void files.set(path, data),
+    remove: async (_, path) => void files.delete(path),
+    move: async (_, from, to) => {
+      files.set(to, files.get(from)!);
+      files.delete(from);
+    }
+  };
+  provideSkillFolders(folders);
+  return files;
+}
+
+describe("bash on skills' files and images", () => {
+  afterEach(() => provideSkillFolders({ list: () => [], files: () => [], read: async () => undefined, write: async () => {}, remove: async () => {}, move: async () => {} }));
+
+  it("moves and deletes a skill's files within the skill, asking first, and copies them in and out; never renames or deletes the skill", async () => {
+    const skill = skillFolders();
+    const c = await working('c', { 'form.md': 'Form' });
+    const moved = await bash(c, 'mv /skills/pdf-filler/scripts/fill.js /skills/pdf-filler/fill.js');
+    expect(moved.asks).toBe(true);
+    expect((await moved.run()).content).toBe('[saved: 1 moved or renamed. Pages that refer to what moved by its old path need editing]');
+    expect([...skill.keys()]).toEqual(['SKILL.md', 'assets/logo.png', 'fill.js']);
+    expect(await out(c, 'mv /skills/pdf-filler/fill.js fill.js')).toMatch(/^\[Nothing was changed: `mv` moves a file within the working folder or within one skill, .* To put "\/skills\/pdf-filler\/fill\.js" elsewhere, `cp` it/);
+    // Copied out without asking, the logo stays an image of its type; copied in, asked about
+    const copiedOut = await bash(c, 'cp /skills/pdf-filler/assets/logo.png logo.png');
+    expect(copiedOut.asks).toBe(false);
+    await copiedOut.run();
+    expect(atPath('trip/logo.png')?.mime).toBe('image/png');
+    const copiedIn = await bash(c, 'mkdir -p /skills/pdf-filler/reference && cp form.md /skills/pdf-filler/reference/form.md');
+    expect(copiedIn.asks).toBe(true);
+    await copiedIn.run();
+    expect(skill.get('reference/form.md')).toBe('Form');
+    const removed = await bash(c, 'rm /skills/pdf-filler/fill.js');
+    expect(removed.asks).toBe(true);
+    expect(removed.plan.changes).toEqual([{ kind: 'delete', path: '/skills/pdf-filler/fill.js', bytes: 13, text: expect.any(Function) }]);
+    expect((await removed.run()).content).toBe('[saved: 1 deleted]');
+    expect(skill.has('fill.js')).toBe(false);
+    // A folder in a skill goes with its files
+    const folder = await bash(c, 'rm -r /skills/pdf-filler/reference');
+    expect(folder.asks).toBe(true);
+    expect((await folder.run()).content).toBe('[saved: 1 deleted]');
+    for (const line of ['rm /skills/pdf-filler/SKILL.md', 'mv /skills/pdf-filler /skills/filler', 'rm -r /skills/pdf-filler'])
+      expect(await out(c, line), line).toMatch(/^\[Nothing was changed: Only the user renames or deletes a skill, in Settings → Skills/);
+    expect([...skill.keys()]).toEqual(['SKILL.md', 'assets/logo.png']);
+  });
+
+  it('moves an image as itself (its id and type kept), copies it as a new file of its type, and asks before one takes the path of a file there', async () => {
+    const c = await working('c', { 'notes.md': 'N' });
+    await storeBytes({ id: 'hero', mime: 'image/jpeg', origin: { kind: 'made' }, conversationId: 'c', folder: 'trip/', name: 'hero.jpeg' }, new Blob([new Uint8Array([255, 216, 255])], { type: 'image/jpeg' }), false);
+    const moved = await bash(c, 'mkdir assets && mv hero.jpeg assets/hero.jpg');
+    expect(moved.asks).toBe(false);
+    await moved.run();
+    expect(atPath('trip/assets/hero.jpg')).toMatchObject({ id: 'hero', mime: 'image/jpeg', kind: 'image' });
+    await (await bash(c, 'cp assets/hero.jpg copy.jpg')).run();
+    expect(atPath('trip/copy.jpg')).toMatchObject({ mime: 'image/jpeg', kind: 'image', bytes: 3 });
+    expect(atPath('trip/copy.jpg')?.id).not.toBe('hero');
+    // A name in use: the file there goes, so the user is asked, and is shown it on the card
+    const over = await bash(c, 'mv assets/hero.jpg notes.md');
+    expect(over.asks).toBe(true);
+    expect(over.plan.changes.map((p) => [p.kind, 'path' in p ? p.path : `${p.from} → ${p.to}`])).toEqual([
+      ['move', '/user/trip/assets/hero.jpg → /user/trip/notes.md'],
+      ['delete', '/user/trip/notes.md']
+    ]);
   });
 });

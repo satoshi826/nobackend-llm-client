@@ -100,18 +100,22 @@ const mimeFromName = (name: string): string | undefined => TEXT_MIME[extOf(name)
 /** Bytes looked at to tell text from other data */
 export const SNIFF_BYTES = 1 << 20;
 
-/** Whether bytes read as UTF-8 text with no NUL (their first SNIFF_BYTES) */
-async function looksLikeText(data: Blob): Promise<boolean> {
-  const bytes = new Uint8Array(await data.slice(0, SNIFF_BYTES).arrayBuffer());
-  if (bytes.includes(0)) return false;
+/**
+ * Bytes as text, when they are UTF-8 with no NUL; else undefined. cut: they are the start of more bytes, so a character
+ * cut at their end is not an error
+ */
+export function asText(bytes: Uint8Array, cut = false): string | undefined {
+  if (bytes.includes(0)) return undefined;
   try {
-    // A character cut at the end of what is looked at is not an error
-    new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: data.size > SNIFF_BYTES });
-    return true;
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: cut });
   } catch {
-    return false;
+    return undefined;
   }
 }
+
+/** Whether bytes read as UTF-8 text with no NUL (their first SNIFF_BYTES) */
+const looksLikeText = async (data: Blob): Promise<boolean> =>
+  asText(new Uint8Array(await data.slice(0, SNIFF_BYTES).arrayBuffer()), data.size > SNIFF_BYTES) !== undefined;
 
 /**
  * A file's type where it comes in (a file from the device or the web, one a skill or a script brings): the type it

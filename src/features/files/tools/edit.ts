@@ -2,7 +2,7 @@ import type { Tool } from '../../../lib/tools/types';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
 import { editView, nearMatch, occurrenceLines, type Replacement } from '../edit-view';
-import { details, obj, requirePath, str, type ToolContext } from './context';
+import { details, obj, pathTool, str, type ToolContext } from './context';
 import { EDIT_FILE, FILE_TOOLS_DEFAULT } from './names';
 
 /** One change: old_string, as it is in the file's current text, becomes new_string (every occurrence with replace_all) */
@@ -66,7 +66,7 @@ async function edited(c: ToolContext, i: EditInput) {
   return { found, cur, reps, next: next + cur.slice(from) };
 }
 
-export const editTool = (c: ToolContext): Tool<EditInput> => ({
+export const editTool = (c: ToolContext): Tool<EditInput> => pathTool(c, 'write', {
   name: EDIT_FILE,
   label: t('tool.edit'),
   description:
@@ -92,12 +92,7 @@ export const editTool = (c: ToolContext): Tool<EditInput> => ({
   },
   risk: 'write',
   defaultPermission: FILE_TOOLS_DEFAULT,
-  alwaysAsk: (i) => c.asks(() => c.where(i.path, 'write').verdict),
-  summarize: (i) => i.path,
-  prepare(raw) {
-    const r = obj(raw);
-    const path = requirePath(r);
-    c.where(path, 'write');
+  args(path, r) {
     const edits: unknown = r.edits;
     if (!Array.isArray(edits)) return { path, edits: [editOf(r)] };
     if (!edits.length) throw new TranslatedError(() => t('tool.noEdits'));

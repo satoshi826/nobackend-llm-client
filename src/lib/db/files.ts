@@ -24,22 +24,36 @@ export const MAX_FILE_BYTES = 30 * 1024 * 1024;
 /** The thumbnail's type when it is encrypted (made as WebP; a browser that cannot write it gives PNG, which shows as well) */
 const THUMB_MIME = 'image/webp';
 
-/** A text file's record (not saved) */
-export function newFile(o: { id: string; path: string; origin: Origin; text: string; by: SavedBy; conversationId?: string; mime?: string }): FileRecord {
-  const now = Date.now();
+/** What a new file's record is made from: who saved it, and where it came from */
+export interface NewRecord {
+  id: string;
+  path: string;
+  mime: string;
+  origin: Origin;
+  by: SavedBy;
+  /** The conversation it was made in or brought into, and the answer that shows it (images and videos a chat made) */
+  conversationId?: string;
+  messageId?: string;
+}
+
+/** A new file's record (not saved), for its content (a text, or bytes), made at `now` */
+function recordFor(o: NewRecord, data: string | Blob, now = Date.now()): FileRecord {
   return {
     id: o.id,
     path: o.path,
-    mime: o.mime ?? textMimeFromName(o.path),
+    mime: o.mime,
     origin: o.origin,
     ...(o.conversationId ? { conversationId: o.conversationId } : {}),
+    ...(o.messageId ? { messageId: o.messageId } : {}),
     createdAt: now,
     updatedAt: now,
-    bytes: textBytes(o.text),
-    preview: o.text.slice(0, PREVIEW_CHARS),
+    ...(typeof data === 'string' ? { bytes: textBytes(data), preview: data.slice(0, PREVIEW_CHARS) } : { bytes: data.size }),
     current: { at: now, by: o.by }
   };
 }
+
+/** A text file's record (not saved); its type the name's unless given */
+export const newFile = (o: Omit<NewRecord, 'mime'> & { text: string; mime?: string }): FileRecord => recordFor({ ...o, mime: o.mime ?? textMimeFromName(o.path) }, o.text);
 
 /** A content, from memory (a temporary file) or the store; a thumbnail typed as it is made */
 const content = (id: string, slot: Slot): Promise<Content | undefined> => userFs.read(id, slot, slot === 'thumb' ? THUMB_MIME : undefined);
@@ -117,6 +131,13 @@ async function makeThumb(blob: Blob): Promise<Blob | null> {
   }
 }
 
+/** The thumbnail of a content of a type, as its contents take it: an image's, or one made from a video's frame (poster) */
+async function thumbOf(mime: string, data: string | Blob, poster?: Blob): Promise<Pick<Contents, 'thumb'>> {
+  const from = poster ?? (mime.startsWith('image/') && data instanceof Blob ? data : undefined);
+  const thumb = from && (await makeThumb(from));
+  return thumb ? { thumb } : {};
+}
+
 /** Whether a text file's thumbnail is a picture of its current version */
 export const hasPageThumb = (f: FileRecord | FileEntry): boolean => f.thumbOf === f.current.at;
 
@@ -136,13 +157,7 @@ export async function setPageThumb(id: string, version: number, view: ImageBitma
 }
 
 /** A new file of bytes, as lists of what was brought in or made describe it */
-export interface NewBytes {
-  id: string;
-  mime: string;
-  origin: Origin;
-  /** The conversation it was made in or brought into, and the answer that shows it (images and videos a chat made) */
-  conversationId?: string;
-  messageId?: string;
+export interface NewBytes extends Omit<NewRecord, 'path' | 'by'> {
   /** The folder it goes in ('a/'; default: the top) */
   folder?: string;
   /** Its file name, when it has one; else it is named by the time it is saved: '20261127-160816.webp' */
@@ -155,24 +170,13 @@ export interface NewBytes {
  */
 export async function storeBytes(meta: NewBytes, blob: Blob, temporary: boolean, poster?: Blob): Promise<FileEntry> {
   const now = Date.now();
-  const thumb = meta.mime.startsWith('image/') || poster ? await makeThumb(poster ?? blob) : null;
+  const thumb = await thumbOf(meta.mime, blob, poster);
   // The path is chosen and saved in one turn of the queue, so two files saved in the same second get two names
   return withTakenPaths(async (space) => {
     const ext = extOfMime(meta.mime);
-    const want = (meta.folder ?? '') + (meta.name ?? timeName(now, ext));
-    const f: FileRecord = {
-      id: meta.id,
-      path: freePath(fitPath(cleanFileName(want, ext)), space),
-      mime: meta.mime,
-      origin: meta.origin,
-      ...(meta.conversationId ? { conversationId: meta.conversationId } : {}),
-      ...(meta.messageId ? { messageId: meta.messageId } : {}),
-      createdAt: now,
-      updatedAt: now,
-      bytes: blob.size,
-      current: { at: now, by: meta.origin.kind === 'made' ? 'model' : 'upload' }
-    };
-    return write(f, { current: blob, ...(thumb ? { thumb } : {}) }, temporary);
+    const path = freePath(fitPath(cleanFileName((meta.folder ?? '') + (meta.name ?? timeName(now, ext)), ext)), space);
+    const f = recordFor({ ...meta, path, by: meta.origin.kind === 'made' ? 'model' : 'upload' }, blob, now);
+    return write(f, { current: blob, ...thumb }, temporary);
   });
 }
 
@@ -252,11 +256,10 @@ export async function setText(id: string, text: string, by: SavedBy, keepPreviou
   return asText(await write(next, contents, isTemporary(id)));
 }
 
-/** Save a new file of bytes at the path its record names (the caller checked it is free) */
-export async function createBytes(f: FileRecord, data: Blob, temporary = false): Promise<FileEntry> {
+/** Save a new file of bytes at the path it names (the caller checked it is free) */
+export async function createBytes(o: NewRecord, data: Blob, temporary = false): Promise<FileEntry> {
   await ensureCatalog();
-  const thumb = f.mime.startsWith('image/') ? await makeThumb(data) : null;
-  return write(f, { current: data, ...(thumb ? { thumb } : {}) }, temporary);
+  return write(recordFor(o, data), { current: data, ...(await thumbOf(o.mime, data)) }, temporary);
 }
 
 /**
@@ -270,9 +273,8 @@ export async function setBytes(id: string, data: Blob, by: SavedBy): Promise<Fil
   if (f.kind === 'text') throw new Error(`${f.path} is a text file`);
   const now = Date.now();
   const before = await readBytes(id);
-  const thumb = f.kind === 'image' ? await makeThumb(data) : null;
   const next: FileEntry = { ...f, bytes: data.size, updatedAt: now, current: { at: now, by }, previous: f.current };
-  return write(next, { current: data, ...(before ? { previous: before } : {}), ...(thumb ? { thumb } : {}) }, isTemporary(id));
+  return write(next, { current: data, ...(before ? { previous: before } : {}), ...(await thumbOf(f.mime, data)) }, isTemporary(id));
 }
 
 export async function deleteFiles(ids: string[]): Promise<void> {
@@ -280,8 +282,6 @@ export async function deleteFiles(ids: string[]): Promise<void> {
   const there = ids.filter((id) => catalogFile(id));
   if (there.length) await userFs.commit([{ op: 'remove', ids: there }]);
 }
-
-export const isTemporaryFile = (id: string): boolean => isTemporary(id);
 
 /**
  * A change to the Files tab's files and folders, by node (a command line's, as lib/session.ts sorts them): a folder
@@ -316,20 +316,7 @@ export async function changeFiles(changes: readonly NodeChange[], o: { by: Saved
     if (c.op === 'remove') removed.push(c.id);
     else if (c.op === 'mkdir') nodes.set(c.id, { id: c.id, parent: c.parent, name: c.name, kind: 'dir', createdAt: now, updatedAt: now, attrs: {} });
     else if (c.op === 'create') {
-      const text = typeof c.data === 'string' ? c.data : undefined;
-      const r: FileRecord = {
-        id: c.id,
-        path: c.name,
-        mime: c.mime,
-        origin: c.origin,
-        ...(c.conversationId ? { conversationId: c.conversationId } : {}),
-        createdAt: now,
-        updatedAt: now,
-        bytes: text === undefined ? (c.data as Blob).size : textBytes(text),
-        ...(text !== undefined ? { preview: text.slice(0, PREVIEW_CHARS) } : {}),
-        current: { at: now, by: o.by }
-      };
-      nodes.set(c.id, nodeOf(r, c.parent, c.name));
+      nodes.set(c.id, nodeOf(recordFor({ ...c, path: c.name, by: o.by }, c.data, now), c.parent, c.name));
       contents.set(c.id, { current: c.data, ...(await thumbOf(c.mime, c.data)) });
     } else if (c.op === 'move') {
       const n = node(c.id);
@@ -355,11 +342,6 @@ export async function changeFiles(changes: readonly NodeChange[], o: { by: Saved
   await withTakenPaths(() => userFs.commit(ops, { held: o.temporary, expect: o.expect }));
 }
 
-/** An image's thumbnail, for a content it is given */
-const thumbOf = async (mime: string, data: string | Blob): Promise<Contents> => {
-  const thumb = mime.startsWith('image/') && data instanceof Blob ? await makeThumb(data) : null;
-  return thumb ? { thumb } : {};
-};
 
 /** The folder of the user's the files are kept in, where they are kept in one (the desktop app's Files folder) */
 export const filesFolder = fileStore.folder;

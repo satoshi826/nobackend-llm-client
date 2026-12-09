@@ -20,7 +20,8 @@ import { SandboxFrame, svgPage } from '../../../components/SandboxFrame';
 import { isProblem, type PageLog, type SandboxPage } from '../../../lib/sandbox/client';
 import { settings } from '../../../state/settings';
 import { parseDelimited } from '../csv';
-import { downloadFile, fileList, pageOf, readText, refreshFiles, saveUserText, siteSignature } from '../state';
+import { downloadFile, pageOf, saveUserText, siteSignature } from '../state';
+import { readText } from '../../../lib/db/files';
 import { ActionMenu, BodyStrip, DeleteFileButton, FileName, FilePlace, UseInChat, WebSource } from './common';
 import { FileBodyPlaceholder } from './placeholders';
 import { firstShown, viewOf, type TextView } from './views';
@@ -294,23 +295,18 @@ function PageView({ file, text, svg, tools }: { file: TextEntry; text: string; s
   // The files of its site, for references by relative path, and its localStorage. Loaded again when the site's files
   // or images change, but not when the page itself saved its localStorage (it already has that)
   const [files, setFiles] = useState<SandboxPage | undefined>(undefined);
-  useEffect(() => {
-    void refreshFiles();
-  }, []);
-  // Waits for the list, so the page is not shown once before it arrives and again after
-  const ready = !!fileList.value;
   const signature = siteSignature(file);
   // The newest record, but loaded again only for another page or site, not for each change of this record
   const latestFile = useRef(file);
   latestFile.current = file;
   useEffect(() => {
-    if (svg || !ready) return;
+    if (svg) return;
     let alive = true;
     void pageOf(latestFile.current).then((x) => alive && setFiles(x));
     return () => {
       alive = false;
     };
-  }, [file.id, file.path, signature, svg, ready]);
+  }, [file.id, file.path, signature, svg]);
   // What the shown page logged and what went wrong on it, for its current render
   const [log, setLog] = useState<{ render: string; entries: PageLog[] }>({ render: '', entries: [] });
   const onLog = (entries: PageLog[], render: string) =>

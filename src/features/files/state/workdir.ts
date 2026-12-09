@@ -14,7 +14,7 @@ import { computed } from '@preact/signals';
 import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings } from '../../../state/feature-settings';
 import { contributedDynamicTools, contributedTools, registerToolProvider } from '../../../state/tool-registry';
-import { filesNote, makeFileTools, NO_FOLDER_NOTE, outsideNames, RUN_JAVASCRIPT, type SkillFolders } from '../tools';
+import { filesNote, makeFileTools, NO_FOLDER_NOTE, pathContext, RUN_JAVASCRIPT, type SkillFolders } from '../tools';
 import { makeRunJavaScriptTool } from '../script';
 import { askToSave } from './saving';
 import { askSites } from './sites';
@@ -54,14 +54,13 @@ async function saveFetched(r: Fetched, conv: Conversation, to?: { path: string; 
   const mime = await fileMime(name, data, r.mime);
   const whole = isTextMime(mime) ? await data.text() : undefined;
   const text = whole?.slice(0, fdb.MAX_FILE_CHARS);
-  const base = { id: newId(), mime, origin: { kind: 'web' as const, url: r.url }, conversationId: conv.id };
+  const base = { id: newId(), mime, origin: { kind: 'web' as const, url: r.url }, by: 'upload' as const, conversationId: conv.id };
   const file = await inWorkDir(conv.id, to?.makes ?? '', async (dir, space) => {
     const path = freePath(fitPath(cleanFileName(dir + name, text === undefined ? extOfMime(mime) : 'txt'), userPath), space);
     // Under the name the address gave too: what changes only as the user sees it is not written here, unseen
     checkAccess(workRelation(path.slice(dir.length)), 'write', userPath(path), { canAsk: false });
-    if (text !== undefined) return fdb.createFile(fdb.newFile({ ...base, path, text, by: 'upload' }), text, !!conv.temporary);
-    const now = Date.now();
-    return fdb.createBytes({ ...base, path, createdAt: now, updatedAt: now, bytes: data.size, current: { at: now, by: 'upload' } }, data, !!conv.temporary);
+    if (text !== undefined) return fdb.createFile(fdb.newFile({ ...base, path, text }), text, !!conv.temporary);
+    return fdb.createBytes({ ...base, path }, data, !!conv.temporary);
   });
   if (whole && whole.length > fdb.MAX_FILE_CHARS) showToast(t('import.truncated', { name: r.name, n: formatNumber(fdb.MAX_FILE_CHARS) }), 'error');
   return file;
@@ -251,9 +250,7 @@ function writeBytesInWorkDir(conv: Conversation, path: string, data: Blob, mime:
     if (at && (at.kind === 'text' || at.mime !== mime)) throw new TranslatedError(() => t('tool.otherKind', { name: path, mime: at.mime }));
     if (at) return marked({ file: await fdb.setBytes(at.id, data, 'model'), replaced: true }, origin);
     if (!pathFree(full, space)) throw new TranslatedError(() => t('tool.pathTaken', { name: path }));
-    const now = Date.now();
-    const rec = { id: newId(), path: full, mime, origin, conversationId: conv.id, createdAt: now, updatedAt: now, bytes: data.size, current: { at: now, by: 'model' as const } };
-    return { file: await fdb.createBytes(rec, data, !!conv.temporary), replaced: false };
+    return { file: await fdb.createBytes({ id: newId(), path: full, mime, origin, by: 'model', conversationId: conv.id }, data, !!conv.temporary), replaced: false };
   });
 }
 
@@ -291,7 +288,7 @@ const dataOf = async (f: FileEntry): Promise<string | Blob> => (f.kind === 'text
  */
 export async function conversationPath<O extends FileOp>(conv: Conversation, history: readonly MessageRecord[], raw: string, op: O, o?: { canAsk?: boolean }) {
   await ensureCatalog();
-  return resolveModelPath(raw, { workDir: workDirOf(conv.id), skills: skillFolders.list(), ...outsideNames(attachmentsOf(conv.id, history)) }, op, o);
+  return resolveModelPath(raw, pathContext(workDirOf(conv.id), skillFolders, attachmentsOf(conv.id, history)), op, o);
 }
 
 /**
@@ -410,7 +407,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
           convId: conv.id,
           attachments,
           skills: skillFolders,
-          paths: () => ({ workDir: dir(), skills: skillFolders.list(), ...outsideNames(attachments()) }),
+          paths: () => pathContext(dir(), skillFolders, attachments()),
           usesOf: (f) => fileUses(conv.id, f),
           read: modelRead,
           checkRead: checkReadByModel,

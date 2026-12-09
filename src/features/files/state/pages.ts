@@ -1,7 +1,7 @@
 // Pages: their site, the files it gives them, and their localStorage
 import { effect } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
-import { atPath, catalogFile, withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
+import { atPath, catalogFile, ensureCatalog, filesIn, isTemporary, withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
 import { folderOf, isInside, pathFree, pathKey } from '../../../lib/paths';
 import { userPath } from '../../../lib/model-path';
 import { newId } from '../../../lib/db/repo';
@@ -9,22 +9,19 @@ import { showToast } from '../../../state/ui';
 import { t } from '../messages';
 import { cleanStorage, type SandboxPage } from '../../../lib/sandbox/client';
 import { settings } from '../../../state/settings';
+import { filesVersion } from '../../../state/stored';
 import { pageApi } from './page-api';
-import { fileList } from './lists';
+import { catalogLoads } from './lists';
 
 /** Text a page's preview receives from its site at most (characters) */
 const PAGE_TEXT_LIMIT = 5_000_000;
 
-/** Every path in use, for working out sites */
-const allPaths = () => (fileList.value ?? []).map((f) => f.path);
-
 /**
- * A page's site: the nearest folder at or above it that has an index.html, else its own folder; '' for a page at
- * the top, which has none ('a/b/index.html' makes 'a/b/' a site for every page under it)
+ * A page's site, as the catalog has the files: the nearest folder at or above it that has an index.html, else its own
+ * folder; '' for a page at the top, which has none ('a/b/index.html' makes 'a/b/' a site for every page under it)
  */
-export function siteOf(pagePath: string, paths: string[]): string {
-  const have = new Set(paths.map(pathKey));
-  for (let dir = folderOf(pagePath); dir; dir = folderOf(dir.slice(0, -1))) if (have.has(pathKey(`${dir}index.html`))) return dir;
+export function siteOf(pagePath: string): string {
+  for (let dir = folderOf(pagePath); dir; dir = folderOf(dir.slice(0, -1))) if (atPath(`${dir}index.html`)) return dir;
   return folderOf(pagePath);
 }
 
@@ -73,7 +70,7 @@ export async function writeAsPage(path: string, text: string, page: FileEntry): 
     w.before = null;
     w.stamps.add(f.updatedAt);
     ownWrites.set(k, w);
-    await fdb.createFile(f, text, fdb.isTemporaryFile(page.id));
+    await fdb.createFile(f, text, isTemporary(page.id));
     return true;
   });
 }
@@ -95,12 +92,14 @@ function parseStorage(text: string): Record<string, string> {
  * pictured for its file's card while that has no picture of its current version
  */
 export async function pageOf(page: FileEntry, within?: string): Promise<SandboxPage> {
-  const files = await fdb.listFiles();
-  const site = siteOf(page.path, files.map((f) => f.path));
+  await ensureCatalog();
+  const site = siteOf(page.path);
   const out: Record<string, string | Blob> = {};
   const picture = () => pictureOf(page.id);
   if (!site) return { path: page.path, files: out, picture };
-  const inSite = files.filter((f) => f.id !== page.id && isInside(f.path, site) && (within === undefined || isInside(f.path, within))).sort((a, b) => a.path.localeCompare(b.path));
+  const inSite = filesIn(site)
+    .filter((f) => f.id !== page.id && (within === undefined || isInside(f.path, within)))
+    .sort((a, b) => a.path.localeCompare(b.path));
   const texts = await fdb.readTexts(inSite.filter((f) => f.kind === 'text').map((f) => f.id));
   let chars = 0;
   for (const f of inSite) {
@@ -116,7 +115,7 @@ export async function pageOf(page: FileEntry, within?: string): Promise<SandboxP
   }
   const storagePath = `${site}${STORAGE_FILE}`;
   const storageKey = pathKey(storagePath);
-  const stored = files.find((f) => pathKey(f.path) === storageKey);
+  const stored = atPath(storagePath);
   const first = storageItems.get(storageKey) ?? (stored ? parseStorage(await fdb.readText(stored.id)) : {});
   return {
     path: page.path.slice(site.length),
@@ -163,12 +162,12 @@ async function saveStorage(path: string, items: Record<string, string>, page: Fi
  * loads again when this changes
  */
 export function siteSignature(page: FileEntry): string {
-  const files = fileList.value ?? [];
-  const site = siteOf(page.path, allPaths());
+  void filesVersion.value;
+  void catalogLoads.value;
+  const site = siteOf(page.path);
   if (!site) return '';
   const parts: string[] = [site];
-  for (const f of files) {
-    if (!isInside(f.path, site)) continue;
+  for (const f of filesIn(site)) {
     const own = ownWrite(f.path, f);
     if (!own) parts.push(`${f.id}:${f.path}:${f.updatedAt}`);
     else if (own.before !== null) parts.push(`${f.id}:${f.path}:${own.before}`);
@@ -176,15 +175,11 @@ export function siteSignature(page: FileEntry): string {
   return parts.sort().join('|');
 }
 
-/** Someone else changed a storage file: pages start from it again, not from what they saved last */
+/** Someone else changed a storage file, or deleted it: pages start from the file again, not from what they saved last */
 effect(() => {
-  for (const f of fileList.value ?? []) {
-    const k = pathKey(f.path);
-    if (storageItems.get(k) && !ownWrite(f.path, f)) storageItems.set(k, null);
+  void filesVersion.value;
+  for (const [k, items] of storageItems) {
+    const f = items && atPath(k);
+    if (items && !(f && ownWrite(k, f))) storageItems.set(k, null);
   }
-});
-// A deleted storage file: what the pages saved is gone too
-effect(() => {
-  const names = new Set((fileList.value ?? []).map((f) => pathKey(f.path)));
-  for (const k of storageItems.keys()) if (!names.has(k)) storageItems.set(k, null);
 });

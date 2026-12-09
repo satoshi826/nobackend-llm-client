@@ -20,9 +20,9 @@ import type { FileToolDeps } from './types';
 export * from './names';
 export type * from './types';
 export { MAX_PDF_PAGES } from './read';
-export { layoutText, logText } from './preview';
+export { logText } from './preview';
 export { filesNote, NO_FOLDER_NOTE } from './notes';
-export { outsideNames } from './context';
+export { pathContext } from './context';
 
 /**
  * The file tools, each offered when some file the conversation has to work on (in its working folder, a loaded

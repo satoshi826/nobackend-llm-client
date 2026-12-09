@@ -8,10 +8,22 @@
 //   its place in its step, on every later request: within the turn, in later turns (unless the user turned resending
 //   reasoning off) and after a switch to another model, whose API drops the blocks it cannot read. Blocks whose
 //   conversation changed since (the tools of the turn, the history) are dropped too (drop_block), not refused
-// - web search is Anthropic's server tool. The basic version is used:
-//   the dynamic-filtering versions add code execution blocks and a container to echo back.
-//   A step that used server tools is kept verbatim (provider-content) and sent back as is while the turn runs
-//   (required after pause_turn); later turns send only the answer text.
+// - web search is Anthropic's server tool, with max_uses MAX_SEARCHES. Claude 4.6 and later get web_search_20260209
+//   (filtersSearch): the model runs the searches from code execution and filters their results there before reading
+//   them (dynamic filtering), so a step also holds the code runs (server_tool_use "code_execution" and their
+//   *_tool_result blocks), each search's blocks carry a `caller` naming its run, and the response names the container
+//   the code ran in. Older models get web_search_20250305: 20260209 is called only from
+//   code, which a model without programmatic tool calling refuses (400). Code execution costs nothing in a request
+//   that carries 20260209; each search costs $10 per 1,000 with either version. The container's data is kept up to
+//   30 days, so 20260209 is not eligible for zero data retention (an organization with ZDR cannot call the API from
+//   a browser at all). Docs read 2026-12-09:
+//   https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool (versions, models, blocks, pricing)
+//   https://platform.claude.com/docs/en/agents-and-tools/tool-use/server-tools (allowed_callers, ZDR, pause_turn)
+//   https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool (free with 20260209, retention)
+//   https://platform.claude.com/docs/en/manage-claude/api-and-data-retention (eligibility; ZDR and browsers)
+//   The user sees the searches (a line each, with its query) and their results as sources, not the code runs.
+//   A step that used server tools is kept verbatim (provider-content, with its container) and sent back as is while
+//   the turn runs, naming the container (required after pause_turn); later turns send only the answer text.
 import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, ParamList, ProviderAdapter, ProviderEvent, Part } from './types';
 import { parseSSE } from './sse';
 import { classifyError, failureOf, isAbort } from './errors';
@@ -21,9 +33,18 @@ import { t as tp } from './messages';
 type ToolPart = Extract<Part, { type: 'tool' }>;
 /** The answer length sent when neither the chat nor the model list gives one (the API requires a length) */
 export const ANTHROPIC_DEFAULT_MAX_TOKENS = 8192;
-/** Searches per request at most (each one is billed) */
+/** Searches at most (each one is billed): in a turn, and in each request for searches from code (docs: "Max uses") */
 const MAX_SEARCHES = 5;
-const WEB_SEARCH_TOOL = { type: 'web_search_20250305', name: 'web_search', max_uses: MAX_SEARCHES };
+/**
+ * Whether the model takes web_search_20260209 (dynamic filtering): Claude 4.6 and later, and Mythos Preview (docs: web
+ * search tool, "Dynamic filtering"). It needs code that calls tools, which the model list reports as
+ * capabilities.code_execution: a request carries no model list, so it goes by the name, checked against the list for
+ * the default models
+ */
+export function filtersSearch(model: string): boolean {
+  return claudeThinking(model).adaptive || /^claude-mythos-preview(\b|-)/.test(model);
+}
+
 const THINKING_BINDING_BETA = 'thinking-binding-controls-2026-08-01';
 /** The Messages API parameters buildAnthropicBody sends or leaves out */
 export const ANTHROPIC_PARAMS: ParamList = {
@@ -42,8 +63,16 @@ export const ANTHROPIC_PARAMS: ParamList = {
   'thinking.display': { auto: 'summarized: the default of Claude 4.7 and later, omitted, shows no text' },
   'thinking.block_binding': { auto: 'Claude 5 and later: a thinking block sent back after what came before it changed is dropped, not refused' },
   'thinking.budget_tokens': { out: 'extended thinking (enabled) is taken only by models with no adaptive thinking (Claude 4.5), deprecated on 4.6 and refused from 4.7' },
-  tools: { auto: "the app's tools the chat has on, and web search (web_search_20250305, which every model takes) when it is on" },
-  web_search_20260209: { out: 'dynamic filtering (20260209, 20260318) runs search inside code execution, whose blocks the adapter does not read; and it is not ZDR-eligible by default' },
+  tools: {
+    auto: "the app's tools the chat has on, and web search when it is on, at most 5 searches: web_search_20260209 (results filtered in code execution) on Claude 4.6 and later, web_search_20250305 on older models, which refuse 20260209"
+  },
+  container: { auto: "the container the turn's earlier steps ran their code in (dynamic filtering), while the turn runs" },
+  web_search_20260318: { out: 'adds only response_inclusion, whose "excluded" drops the search results the answer lists as sources' },
+  'web_search.allowed_callers': { out: 'left at its default: from code execution on 20260209 (the filtering); ["direct"] is what 20250305 does' },
+  'web_search.allowed_domains': { out: 'not yet offered' },
+  'web_search.blocked_domains': { out: 'not yet offered' },
+  'web_search.user_location': { out: 'not yet offered' },
+  web_fetch_20260209: { out: "pages are read with the app's fetch_url, through the fetch page, which asks the user; Anthropic's fetch (and web_fetch_20250910) would reach them without asking" },
   tool_choice: { auto: 'what a side job or a page asks for' },
   top_p: { out: 'not yet offered' },
   top_k: { out: 'not yet offered' },
@@ -64,9 +93,11 @@ function toolResultContent(t: ToolPart): string | any[] {
 }
 
 /** Normalized messages → Anthropic system and messages */
-export function toAnthropic(messages: ChatMessage[]): { system: string; messages: any[] } {
+export function toAnthropic(messages: ChatMessage[]): { system: string; messages: any[]; container?: string } {
   const system: string[] = [];
   const out: any[] = [];
+  /** The container the turn's code ran in (the latest step's that names one) */
+  let container: string | undefined;
   const push = (role: 'user' | 'assistant', blocks: any[]) => {
     if (!blocks.length) return;
     const last = out[out.length - 1];
@@ -92,11 +123,12 @@ export function toAnthropic(messages: ChatMessage[]): { system: string; messages
       push('user', [...mediaOf(m.parts).map(anthropicMedia), ...(text.trim() ? [{ type: 'text', text }] : [])]);
       continue;
     }
-    // A step that used server tools goes back exactly as received
-    const raw = (m.vendorState?.providerContent as { provider?: string; content?: unknown[] } | undefined)?.content;
-    if (Array.isArray(raw) && raw.length) {
-      push('assistant', structuredClone(raw));
+    // A step that used server tools goes back exactly as received, in the container its code ran in
+    const pc = m.vendorState?.providerContent as { provider?: string; content?: unknown[]; container?: string } | undefined;
+    if (pc?.provider === 'anthropic' && Array.isArray(pc.content) && pc.content.length) {
+      push('assistant', structuredClone(pc.content));
       pushResults(m.parts);
+      container = pc.container ?? container;
       continue;
     }
     // Step by step, as the model answered: its thinking (signed by Anthropic), text and calls in their order, then the
@@ -123,7 +155,7 @@ export function toAnthropic(messages: ChatMessage[]): { system: string; messages
     }
     flush();
   }
-  return { system: system.join('\n\n'), messages: out };
+  return { system: system.join('\n\n'), messages: out, container };
 }
 
 /** Claude models whose thinking is turned off only before their first tool call (between_tools), not altogether */
@@ -150,7 +182,7 @@ export function claudeThinking(model: string): { byDefault: boolean; adaptive: b
 const CACHEABLE = new Set(['text', 'tool_use', 'tool_result', 'image', 'document']);
 
 export function buildAnthropicBody(req: ChatRequest): Record<string, any> {
-  const { system, messages } = toAnthropic(req.messages);
+  const { system, messages, container } = toAnthropic(req.messages);
   const p = req.params ?? {};
   // Prompt cache: put breakpoints after the system prompt and at the end of the last message
   const last = messages[messages.length - 1];
@@ -163,6 +195,8 @@ export function buildAnthropicBody(req: ChatRequest): Record<string, any> {
     messages,
     stream: true
   };
+  // Without it a continued turn runs in a new container, without what its code had (docs: server tools, pause_turn)
+  if (container) body.container = container;
   // A JSON Schema goes as structured output; any JSON object, which the API has no setting for, as an instruction
   const format = req.responseFormat;
   const output: Record<string, unknown> = {};
@@ -183,7 +217,7 @@ export function buildAnthropicBody(req: ChatRequest): Record<string, any> {
     body.thinking = { type: 'adaptive', display: 'summarized', ...(how.byDefault ? { block_binding: { prefix_mismatch_behavior: 'drop_block' } } : {}) };
   if (p.temperature !== undefined) body.temperature = Math.min(1, p.temperature);
   const tools: any[] = (req.tools ?? []).map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
-  if (req.webSearch) tools.push(WEB_SEARCH_TOOL);
+  if (req.webSearch) tools.push({ type: filtersSearch(req.model) ? 'web_search_20260209' : 'web_search_20250305', name: 'web_search', max_uses: MAX_SEARCHES });
   if (tools.length) body.tools = tools;
   const choice = req.toolChoice;
   if (choice && tools.length) body.tool_choice = choice === 'required' ? { type: 'any' } : typeof choice === 'string' ? { type: choice } : { type: 'tool', name: choice.name };
@@ -256,6 +290,7 @@ export const anthropicAdapter: ProviderAdapter = {
     const blocks = new Map<number, Block>();
     const content: any[] = [];
     let usedServerTools = false;
+    let container: string | undefined;
     let usage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, webSearches: 0 };
     let stop: string | undefined;
     const parseArgs = (args: string): { input: unknown; parseError?: string } => {
@@ -272,9 +307,9 @@ export const anthropicAdapter: ProviderAdapter = {
         b.raw.input = input;
         yield { type: 'tool-call-end', index, input, parseError };
       } else if (b.kind === 'server-tool') {
-        const { input } = parseArgs(b.args);
-        b.raw.input = input;
-        yield { type: 'server-tool', id: String(b.raw.id), name: String(b.raw.name), query: queryOf(input), state: 'running' };
+        // A call Claude makes streams its input; a search its code makes arrives whole
+        if (b.args) b.raw.input = parseArgs(b.args).input;
+        if (b.raw.name === 'web_search') yield { type: 'server-tool', id: String(b.raw.id), name: 'web_search', query: queryOf(b.raw.input), state: 'running' };
       } else if (b.kind === 'text') yield { type: 'text-end', index };
       else if (b.kind === 'reasoning')
         yield { type: 'reasoning-end', index, ...(whole && typeof b.raw.signature === 'string' && b.raw.signature ? { signature: { provider: 'anthropic', value: b.raw.signature } } : {}) };
@@ -297,6 +332,7 @@ export const anthropicAdapter: ProviderAdapter = {
             const cached = (u.cache_read_input_tokens ?? 0) as number;
             const written = (u.cache_creation_input_tokens ?? 0) as number;
             usage = { ...usage, inputTokens: (u.input_tokens ?? 0) + written + cached, cachedInputTokens: cached, cacheWriteTokens: written, outputTokens: u.output_tokens ?? 0 };
+            if (typeof d.message?.container?.id === 'string') container = d.message.container.id;
             break;
           }
           case 'content_block_start': {
@@ -309,7 +345,8 @@ export const anthropicAdapter: ProviderAdapter = {
             } else if (cb.type === 'server_tool_use') {
               usedServerTools = true;
               blocks.set(index, { kind: 'server-tool', args: '', raw: cb });
-              yield { type: 'server-tool', id: String(cb.id), name: String(cb.name), state: 'running' };
+              // Searches are shown; the code runs that filter their results are not
+              if (cb.name === 'web_search') yield { type: 'server-tool', id: String(cb.id), name: 'web_search', query: queryOf(cb.input), state: 'running' };
             } else if (cb.type === 'web_search_tool_result') {
               usedServerTools = true;
               blocks.set(index, { kind: 'other', raw: cb });
@@ -318,6 +355,11 @@ export const anthropicAdapter: ProviderAdapter = {
                 for (const r of cb.content) if (r?.type === 'web_search_result' && typeof r.url === 'string') yield { type: 'source', url: r.url, title: r.title };
                 yield { type: 'server-tool', id, name: 'web_search', state: 'done', resultCount: cb.content.length };
               } else yield { type: 'server-tool', id, name: 'web_search', state: 'error', error: String(cb.content?.error_code ?? 'error') };
+            } else if (typeof cb.type === 'string' && cb.type.endsWith('_tool_result')) {
+              // A code run's result (code_execution_, bash_code_execution_, text_editor_code_execution_): it may come
+              // in the response after its call, which then goes back verbatim too
+              usedServerTools = true;
+              blocks.set(index, { kind: 'other', raw: cb });
             } else if (cb.type === 'thinking') {
               blocks.set(index, { kind: 'reasoning', raw: cb });
               yield { type: 'reasoning-start', index };
@@ -363,7 +405,9 @@ export const anthropicAdapter: ProviderAdapter = {
             stop = d.delta?.stop_reason ?? stop;
             const u = d.usage ?? {};
             if (typeof u.output_tokens === 'number') usage.outputTokens = u.output_tokens;
+            // Searches from code count as searches; its code_execution_requests are free next to 20260209
             if (typeof u.server_tool_use?.web_search_requests === 'number') usage.webSearches = u.server_tool_use.web_search_requests;
+            if (typeof d.delta?.container?.id === 'string') container = d.delta.container.id;
             break;
           }
           case 'error': {
@@ -386,7 +430,7 @@ export const anthropicAdapter: ProviderAdapter = {
       return;
     }
     // A step with server tools is sent back exactly as received while the turn runs
-    if (usedServerTools) yield { type: 'provider-content', provider: 'anthropic', content: content.filter(Boolean) };
+    if (usedServerTools) yield { type: 'provider-content', provider: 'anthropic', content: content.filter(Boolean), ...(container ? { container } : {}) };
     yield {
       type: 'usage',
       usage: {

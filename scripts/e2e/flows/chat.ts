@@ -1,4 +1,4 @@
-// Flows of the conversation: answers, models, temporary chats, usage, errors, the sidebar, versions, thinking
+// Flows of the conversation: answers, models, temporary chats, usage, errors, the sidebar, versions, thinking, built-in search
 import type { Page } from 'playwright';
 import { addFirstProvider, addVenice, answer, ask, composer, type Flow, modelButton, openSettings, pickFiles, pickModel, previewLayer, send, settled, stored, until } from './helpers.ts';
 
@@ -532,6 +532,35 @@ export const thinking: Flow = {
     await page.keyboard.press('Escape');
     await send(page, '高で答えて');
     await reply('高で答えて').filter({ hasText: 'thinking: adaptive / effort: high' }).waitFor();
+    await settled(page);
+  }
+};
+
+export const builtinSearch: Flow = {
+  name: 'builtin-search',
+  label:
+    "Anthropic's own search on a model that filters the results in code (web_search_20260209): the search shows as a line with its query and its number of results, not the code run → the answer lists its sources → a turn paused inside the code run goes on in the container the code ran in",
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addFirstProvider(page, /^Anthropic/, 'mock-ant');
+    await pickModel(page, 'Claude Mock 5');
+    const reply = (text: string) => page.locator('[data-message-id]').filter({ hasText: text });
+    await send(page, '天気を検索して');
+    const answer = reply('検索した結果、モックでは晴れの予報です（web_search_20260209）');
+    await answer.waitFor();
+    await settled(page);
+    await answer.getByText('Web search', { exact: true }).waitFor();
+    await answer.getByText('天気を検索して', { exact: true }).waitFor();
+    await answer.getByText('3 results').waitFor();
+    if (await answer.getByText(/code_execution/).count()) throw new Error('The code run that filters the results is shown');
+    await answer.getByText('Sources').waitFor();
+    const sources = answer.getByRole('link', { name: /モックの検索結果/ });
+    await until('the three sources to be listed', async () => (await sources.count()) === 3);
+    await a11y('built-in search');
+    await shot('built-in search with sources');
+    // The mock goes on only in the container the paused code ran in
+    await send(page, '天気を検索して 一時停止');
+    await reply('（一時停止のあと続けました）検索結果によると晴れです。').waitFor();
     await settled(page);
   }
 };

@@ -8,7 +8,7 @@ import { PRESETS } from './registry';
 import { ENDPOINTS } from './endpoints';
 import { anthropicPreset, customPreset } from './presets/more';
 import { buildChatBody } from './openai-compatible';
-import { buildAnthropicBody } from './anthropic';
+import { buildAnthropicBody, filtersSearch } from './anthropic';
 import { buildGeminiBody } from './gemini';
 import { buildResponsesBody } from './openai-responses';
 import { checkParams } from './param-check';
@@ -40,7 +40,9 @@ const ENTRY: Record<string, (id: string) => unknown> = {
     capabilities: {
       image_input: yes,
       structured_outputs: yes,
-      server_tools: { supported: true, web_search: yes },
+      server_tools: { supported: true, web_search: yes, code_execution: yes },
+      // Code that calls the request's tools (programmatic tool calling): not on Claude Haiku 4.5
+      code_execution: { supported: !id.startsWith('claude-haiku-4-5') },
       effort: { supported: true, low: yes, medium: yes, high: yes, xhigh: yes, max: yes },
       thinking: { supported: true, types: { adaptive: yes, enabled: { supported: false }, disabled: { supported: !id.startsWith('claude-sonnet-5-5') }, between_tools: { supported: id.startsWith('claude-sonnet-5-5') } } }
     }
@@ -97,6 +99,14 @@ const MESSAGES: ChatMessage[] = [
   ]),
   msg('user', [{ type: 'text', text: 'Thanks' }])
 ];
+/** A turn continued after a step the provider gave whole (Anthropic's server tools, with the container its code ran in) */
+const CONTINUED: ChatMessage[] = [
+  ...MESSAGES,
+  {
+    ...msg('assistant', [{ type: 'text', text: 'Searching.' }]),
+    vendorState: { providerContent: { type: 'provider-content', provider: 'anthropic', content: [{ type: 'text', text: 'Searching.' }], container: 'container_1' } }
+  }
+];
 
 /**
  * The chat request bodies the app can send a model of this preset: every option the app sets, as it would set it, at
@@ -126,7 +136,12 @@ function bodies(preset: ProviderPreset, m: ModelInfo): unknown[] {
       signal: new AbortController().signal
     };
     const levels = (m.capabilities.reasoningEffort ?? []).map((reasoningEffort) => build({ ...base, params: { ...base.params, reasoningEffort } }));
-    return [build(base), ...levels, build({ ...base, params: undefined, tools: undefined, toolChoice: undefined, responseFormat: { type: 'json' } })];
+    return [
+      build(base),
+      ...levels,
+      build({ ...base, messages: CONTINUED }),
+      build({ ...base, params: undefined, tools: undefined, toolChoice: undefined, responseFormat: { type: 'json' } })
+    ];
   });
 }
 
@@ -176,6 +191,17 @@ describe("Anthropic's thinking, which a request decides by the model's name", ()
       const thinkingAt = (reasoningEffort?: string) => buildAnthropicBody({ model: id, messages: MESSAGES, params: { reasoningEffort }, signal: new AbortController().signal }).thinking;
       expect(types[thinkingAt('none').type]?.supported, `${id}: off`).toBe(true);
       expect(types[thinkingAt('high').type]?.supported, `${id}: at a level`).toBe(true);
+    }
+  });
+});
+
+describe("Anthropic's web search version, which a request decides by the model's name", () => {
+  it('filters results in code (20260209) exactly where the model list says code can call tools, else the basic version', () => {
+    for (const id of [...anthropicPreset.defaultModels!, 'claude-sonnet-4-6', 'claude-haiku-4-5-20251001']) {
+      const takes = (ENTRY.anthropic(id) as any).capabilities.code_execution.supported;
+      const tools = buildAnthropicBody({ model: id, messages: MESSAGES, webSearch: 'auto', signal: new AbortController().signal }).tools;
+      expect(tools, id).toEqual([{ type: takes ? 'web_search_20260209' : 'web_search_20250305', name: 'web_search', max_uses: 5 }]);
+      expect(filtersSearch(id), id).toBe(takes);
     }
   });
 });

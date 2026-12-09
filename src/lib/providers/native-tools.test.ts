@@ -48,6 +48,11 @@ describe('Anthropic web search', () => {
     expect(buildAnthropicBody(req()).tools).toBeUndefined();
     expect(buildAnthropicBody(req({ webSearch: 'auto' })).tools).toEqual([{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }]);
   });
+  it('gives Claude 4.6 and later the version that filters results in code, and older models the basic one', () => {
+    const type = (model: string) => buildAnthropicBody(req({ model, webSearch: 'auto' })).tools[0].type;
+    for (const model of ['claude-sonnet-4-6', 'claude-opus-4-8', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-mythos-preview']) expect(type(model), model).toBe('web_search_20260209');
+    for (const model of ['claude-haiku-4-5-20251001', 'claude-opus-4-5-20251101', 'claude-sonnet-4-5']) expect(type(model), model).toBe('web_search_20250305');
+  });
   it('turns server tool blocks and citations into events, and keeps the blocks verbatim', async () => {
     const cfg: ProviderConfig = providerConfigOf('anthropic')!;
     const evs = await collect(anthropicAdapter.chat(cfg, anthropicPreset, undefined, req({ webSearch: 'auto' }), once(searchTurn)));
@@ -107,6 +112,110 @@ describe('Anthropic web search', () => {
     expect(out.parts.some((p) => p.type === 'provider-content')).toBe(false);
     expect(out.parts.filter((p) => p.type === 'source')).toHaveLength(1);
     expect(out.parts.find((p) => p.type === 'server-tool')).toMatchObject({ query: '天気', state: 'done' });
+  });
+});
+
+// Dynamic filtering (web_search_20260209): the code run streams its input, the search it makes and its result arrive
+// whole with a caller, then the code run's result; the response names the container
+const caller = { type: 'code_execution_20260120', tool_id: 'srv_code' };
+const filteredTurn = [
+  { type: 'message_start', message: { usage: { input_tokens: 5, output_tokens: 1 } } },
+  { type: 'content_block_start', index: 0, content_block: { type: 'server_tool_use', id: 'srv_code', name: 'code_execution', input: {} } },
+  { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"code":"r = await web_search({\\"query\\": \\"天気\\"})"}' } },
+  { type: 'content_block_stop', index: 0 },
+  { type: 'content_block_start', index: 1, content_block: { type: 'server_tool_use', id: 'srv_ws', name: 'web_search', input: { query: '天気' }, caller } },
+  { type: 'content_block_stop', index: 1 },
+  {
+    type: 'content_block_start',
+    index: 2,
+    content_block: { type: 'web_search_tool_result', tool_use_id: 'srv_ws', caller, content: [1, 2].map((i) => ({ type: 'web_search_result', url: `https://${i}.example/`, title: `R${i}`, encrypted_content: `E${i}` })) }
+  },
+  { type: 'content_block_stop', index: 2 },
+  { type: 'content_block_start', index: 3, content_block: { type: 'code_execution_tool_result', tool_use_id: 'srv_code', content: { type: 'code_execution_result', stdout: '晴れ', stderr: '', return_code: 0, content: [] } } },
+  { type: 'content_block_stop', index: 3 },
+  { type: 'content_block_start', index: 4, content_block: { type: 'text', text: '' } },
+  { type: 'content_block_delta', index: 4, delta: { type: 'text_delta', text: '晴れ' } },
+  { type: 'content_block_delta', index: 4, delta: { type: 'citations_delta', citation: { type: 'web_search_result_location', url: 'https://1.example/', title: 'R1', encrypted_index: 'I1', cited_text: '晴れ' } } },
+  { type: 'content_block_stop', index: 4 },
+  { type: 'message_delta', delta: { stop_reason: 'end_turn', container: { id: 'container_1', expires_at: '2026-12-09T12:00:00Z' } }, usage: { output_tokens: 9, server_tool_use: { web_search_requests: 1 } } }
+];
+
+describe('Anthropic web search filtered in code (20260209)', () => {
+  const run = (events: unknown[]) => collect(anthropicAdapter.chat(providerConfigOf('anthropic')!, anthropicPreset, undefined, req({ model: 'claude-sonnet-5-5', webSearch: 'auto' }), once(events)));
+  it('shows the search with its query and results, not the code run, and lists the sources', async () => {
+    const evs = await run(filteredTurn);
+    const tools = evs.filter((e): e is Extract<ProviderEvent, { type: 'server-tool' }> => e.type === 'server-tool');
+    expect(tools.every((e) => e.id === 'srv_ws' && e.name === 'web_search')).toBe(true);
+    expect(tools[0]).toMatchObject({ query: '天気', state: 'running' });
+    expect(tools.at(-1)).toMatchObject({ state: 'done', resultCount: 2 });
+    expect(evs.filter((e) => e.type === 'source').map((e) => (e as { url: string }).url)).toEqual(['https://1.example/', 'https://2.example/', 'https://1.example/']);
+    expect(evs.find((e) => e.type === 'usage')).toMatchObject({ usage: { webSearches: 1 } });
+  });
+  it('keeps every block verbatim, the search its code made with its input, and the container', async () => {
+    const raw = (await run(filteredTurn)).find((e) => e.type === 'provider-content') as Extract<ProviderEvent, { type: 'provider-content' }>;
+    expect(raw.container).toBe('container_1');
+    expect(raw.content.map((b: any) => b.type)).toEqual(['server_tool_use', 'server_tool_use', 'web_search_tool_result', 'code_execution_tool_result', 'text']);
+    expect(raw.content[0]).toMatchObject({ name: 'code_execution', input: { code: 'r = await web_search({"query": "天気"})' } });
+    expect(raw.content[1]).toMatchObject({ input: { query: '天気' }, caller });
+  });
+  it('sends a step back as received, in the container its code ran in', async () => {
+    const raw = (await run(filteredTurn)).find((e) => e.type === 'provider-content') as Extract<ProviderEvent, { type: 'provider-content' }>;
+    const body = buildAnthropicBody(
+      req({ model: 'claude-sonnet-5-5', webSearch: 'auto', messages: [msg('user', [{ type: 'text', text: 'q' }]), { ...msg('assistant', [{ type: 'text', text: '晴れ' }]), vendorState: { providerContent: raw } }] })
+    );
+    expect(body.container).toBe('container_1');
+    // As received, but for the prompt cache's mark on the last block
+    expect(body.messages[1].content.map(({ cache_control: _c, ...b }: any) => b)).toEqual(raw.content);
+    // Another provider's raw step is not sent as Anthropic's
+    const other = buildAnthropicBody(req({ messages: [msg('user', [{ type: 'text', text: 'q' }]), { ...msg('assistant', [{ type: 'text', text: '晴れ' }]), vendorState: { providerContent: { provider: 'gemini', content: [{ text: 'x' }] } } }] }));
+    expect(other.messages[1].content).toMatchObject([{ type: 'text', text: '晴れ' }]);
+    expect(other.container).toBeUndefined();
+  });
+  it('the runner continues a paused turn in the same container', async () => {
+    const bodies: any[] = [];
+    const paused = [...filteredTurn.slice(0, 7), { type: 'message_delta', delta: { stop_reason: 'pause_turn', container: { id: 'container_1' } } }];
+    const responses = [paused, filteredTurn.slice(7)];
+    let n = 0;
+    const t: Transport = {
+      async fetch(_u, init) {
+        bodies.push(JSON.parse(String(init.body)));
+        return sse(responses[n++]);
+      }
+    };
+    const draft = { id: 'a', conversationId: 'c', parentId: 'u', role: 'assistant', parts: [], createdAt: 0, status: 'streaming' } as MessageRecord;
+    const out = await runAssistant({
+      provider: providerConfigOf('anthropic')!,
+      preset: anthropicPreset,
+      auth: undefined,
+      transport: t,
+      model: 'claude-sonnet-5-5',
+      history: [{ id: 'u', conversationId: 'c', parentId: null, role: 'user', parts: [{ type: 'text', text: '天気は' }], createdAt: 0, status: 'done' }],
+      systemPrompt: '',
+      draft,
+      webSearch: 'auto',
+      signal: new AbortController().signal,
+      onUpdate() {},
+      async persist() {}
+    });
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0].container).toBeUndefined();
+    expect(bodies[1].container).toBe('container_1');
+    expect(bodies[1].messages.at(-1).content.map((b: any) => b.type)).toEqual(['server_tool_use', 'server_tool_use', 'web_search_tool_result']);
+    expect(out.parts.find((p) => p.type === 'server-tool')).toMatchObject({ name: 'web_search', query: '天気', state: 'done', resultCount: 2 });
+    expect(out.parts.some((p) => p.type === 'provider-content')).toBe(false);
+  });
+  it('keeps verbatim a step that only finishes a code run called in the step before (with a client tool)', async () => {
+    const evs = await run([
+      { type: 'content_block_start', index: 0, content_block: { type: 'code_execution_tool_result', tool_use_id: 'srv_code', content: { type: 'code_execution_result', stdout: '', stderr: '', return_code: 0, content: [] } } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'content_block_start', index: 1, content_block: { type: 'text', text: 'done' } },
+      { type: 'content_block_stop', index: 1 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn', container: null } }
+    ]);
+    const raw = evs.find((e) => e.type === 'provider-content') as Extract<ProviderEvent, { type: 'provider-content' }>;
+    expect(raw.content.map((b: any) => b.type)).toEqual(['code_execution_tool_result', 'text']);
+    expect(raw.container).toBeUndefined();
+    expect(evs.some((e) => e.type === 'server-tool')).toBe(false);
   });
 });
 

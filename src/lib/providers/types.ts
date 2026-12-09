@@ -108,9 +108,10 @@ export type Part =
   | { type: 'server-tool'; id: string; name: string; query?: string; state: 'running' | 'done' | 'error'; resultCount?: number; error?: string }
   /**
    * The provider's own content blocks for one step, exactly as received. Sent back in place of the step's
-   * parts while the turn runs (some APIs require it, e.g. Anthropic after pause_turn); removed when the turn ends
+   * parts while the turn runs (some APIs require it, e.g. Anthropic after pause_turn); removed when the turn ends.
+   * container: the provider's workspace the step's code ran in, which the turn's later requests name (Anthropic)
    */
-  | { type: 'provider-content'; provider: string; content: unknown[] }
+  | { type: 'provider-content'; provider: string; content: unknown[]; container?: string }
   | {
       type: 'tool';
       toolCallId: string;
@@ -213,7 +214,7 @@ export type ProviderEvent =
   /** A provider-side tool started or changed (same id updates the same part) */
   | { type: 'server-tool'; id: string; name: string; query?: string; state: 'running' | 'done' | 'error'; resultCount?: number; error?: string }
   /** The step's content blocks as the provider sent them (see the provider-content part) */
-  | { type: 'provider-content'; provider: string; content: unknown[] }
+  | { type: 'provider-content'; provider: string; content: unknown[]; container?: string }
   /** A generated image in the reply (base64) */
   | { type: 'image'; data: string; mimeType: string }
   | { type: 'usage'; usage: Usage; costUsd?: number }

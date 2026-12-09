@@ -299,7 +299,7 @@ export async function runCompletion(events: AsyncIterable<ProviderEvent>, run: C
     } else if (ev.type === 'reasoning-end') {
       const part = thinking.get(ev.index);
       if (part && ev.signature) part.signature = ev.signature;
-    } else if (ev.type === 'provider-content') vendorState = { providerContent: { provider: ev.provider, content: ev.content } };
+    } else if (ev.type === 'provider-content') vendorState = { providerContent: ev };
     else if (ev.type === 'usage') {
       usage = ev.usage;
       onUsage?.(ev.usage, ev.costUsd);

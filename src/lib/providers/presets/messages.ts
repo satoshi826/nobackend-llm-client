@@ -25,7 +25,7 @@ export const t = defineMessages(
     'openrouter.pickerNote': 'OpenRouter は複数の提供元に中継します。このアプリは既定で「データを保存・学習に使う提供元」を経由しない設定（data_collection: deny）で送信します。',
     'openrouter.destinationNote': '実際に処理する提供元へ中継されます（データ収集する提供元は既定で除外）',
     'anthropic.tagline': 'Anthropic の Claude を直接使う。',
-    'anthropic.searchNote': '検索は Anthropic が行います。1,000 回あたり 10 ドルが追加でかかります（1 回の返答で最大 5 回）。',
+    'anthropic.searchNote': '検索は Anthropic が行い、1,000 回あたり 10 ドルかかります（1 回のリクエストで最大 5 回）。Claude 4.6 以降は、結果を絞り込む環境のデータが Anthropic に最大 30 日残ります。',
     'anthropic.keyGuide':
       'Anthropic Console（console.anthropic.com）の API Keys でキーを作り、Limits でワークスペースの利用上限（spend limit）を設定してください。キーが万一漏れても被害額が上限で止まります。',
     'openrouter.searchNote': '検索は OpenRouter が行います（既定は Exa。モデルの提供元が検索を持つ場合はそれを使用）。1 回あたり約 0.7 セントが追加でかかります。',
@@ -97,7 +97,7 @@ export const t = defineMessages(
       'openrouter.pickerNote': 'OpenRouter relays to multiple upstream providers. By default this app sends requests with a setting that avoids providers that store or train on data (data_collection: deny).',
       'openrouter.destinationNote': 'Relayed to the upstream provider that processes the request (providers that collect data are excluded by default)',
       'anthropic.tagline': "Use Anthropic's Claude directly.",
-      'anthropic.searchNote': 'Anthropic runs the search. It adds $10 per 1,000 searches (at most 5 per reply).',
+      'anthropic.searchNote': 'Anthropic runs the search, at $10 per 1,000 searches (at most 5 per request). On Claude 4.6 and later, the data of the environment that filters the results stays with Anthropic for up to 30 days.',
       'anthropic.keyGuide':
         'In the Anthropic Console (console.anthropic.com), create a key under API Keys and set a workspace spend limit under Limits. If the key ever leaks, the damage stops at the limit.',
       'openrouter.searchNote': "OpenRouter runs the search (Exa by default, or the model provider's own search when it has one). Each search adds about 0.7 cents.",
@@ -168,7 +168,7 @@ export const t = defineMessages(
       'openrouter.pickerNote': 'OpenRouter 会中转给多个提供方。本应用默认以不经过“会存储数据或用数据训练的提供方”的设置（data_collection: deny）发送。',
       'openrouter.destinationNote': '会中转给实际处理请求的提供方（默认排除收集数据的提供方）',
       'anthropic.tagline': '直接使用 Anthropic 的 Claude。',
-      'anthropic.searchNote': '搜索由 Anthropic 执行。每 1,000 次搜索额外收费 10 美元（每次回复最多 5 次）。',
+      'anthropic.searchNote': '搜索由 Anthropic 执行，每 1,000 次收费 10 美元（每次请求最多 5 次）。在 Claude 4.6 及更新的模型上，筛选结果的环境中的数据会在 Anthropic 保留最多 30 天。',
       'anthropic.keyGuide':
         '请在 Anthropic Console（console.anthropic.com）的 API Keys 中创建密钥，并在 Limits 中设置工作区的用量上限（spend limit）。即使密钥泄露，损失也会止于上限。',
       'openrouter.searchNote': '搜索由 OpenRouter 执行（默认使用 Exa；模型的提供方有自带搜索时使用其搜索）。每次搜索约额外收费 0.7 美分。',

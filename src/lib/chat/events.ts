@@ -69,7 +69,7 @@ export function applyEvent(msg: MessageRecord, ev: ProviderEvent, blocks: BlockM
       break;
     }
     case 'provider-content': {
-      msg.parts.push({ type: 'provider-content', provider: ev.provider, content: ev.content });
+      msg.parts.push({ ...ev });
       break;
     }
     case 'usage': {

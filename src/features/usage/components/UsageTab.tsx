@@ -10,7 +10,7 @@ import { PRESETS } from '../../../lib/providers/registry';
 import { ENDPOINTS } from '../../../lib/providers/endpoints';
 import { modal, showToast } from '../../../state/ui';
 import { askConfirm } from '../../../components/ConfirmDialog';
-import { Bone, Button, Chip, Collapse, EmptyState, Icon, IconButton, Later, Placeholder, Segmented, cx } from '../../../components/ui';
+import { Bone, Button, Chip, EmptyState, HelpTip, Icon, IconButton, Later, Placeholder, Segmented, cx } from '../../../components/ui';
 import { formatDate, formatList, formatNumber, formatDateTime, formatTime, formatUsd } from '../../../lib/i18n';
 import { t } from '../messages';
 
@@ -421,7 +421,6 @@ function BalanceSection() {
 export function UsageTab() {
   const [range, setRange] = useState<Range>('30');
   const [records, setRecords] = useState<{ list: UsageRecord[]; since: number | null; now: number } | null>(null);
-  const [about, setAbout] = useState(false);
   const [split, setSplit] = useState<UsageSplit>('provider');
 
   // The period and the one of the same length before it, read at once
@@ -447,17 +446,12 @@ export function UsageTab() {
       <div class="flex flex-wrap items-center gap-2">
         <Segmented label={t('range.label')} items={RANGES.map((r) => ({ id: r, label: rangeLabel(r) }))} value={range} onChange={setRange} />
         <div class="ml-auto flex items-center">
-          <IconButton onClick={() => setAbout(!about)} label={t('about')} aria-expanded={about} class={cx(about && 'text-ink-strong')}>
-            <Icon name="info" class="size-4" />
-          </IconButton>
+          <HelpTip label={t('about')} text={t('intro')} />
           <IconButton onClick={load} label={t('reload')}>
             <Icon name="refresh" class="size-3.5" />
           </IconButton>
         </div>
       </div>
-      <Collapse open={about}>
-        <p class="text-xs leading-5 text-muted">{t('intro')}</p>
-      </Collapse>
       {!s ? (
         <Later>
           <UsagePlaceholder />

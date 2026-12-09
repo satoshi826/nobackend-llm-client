@@ -64,15 +64,14 @@ export const t = defineMessages(
     'tab.imported': 'スキル「{name}」を取り込みました',
     'tab.importedUpdated': 'スキル「{name}」を更新しました',
     'tab.importFailed': '取り込めなかったファイル: {list}',
-    'tab.intro':
-      'スキルは、特定の作業のやり方をまとめた指示書です。依頼に合うときにモデルが読み込みます。入力欄の「スキル」や「/名前」で、自分で指定することもできます。',
+    'tab.intro': 'スキルは、特定の作業のやり方をまとめた指示書です。依頼に合うときにモデルが読み込みます。',
     'tab.warning':
       'スキルの指示はそのままモデルに渡ります。他の人が作ったスキルは、中身を確認してから取り込んでください。',
-    'tab.details': 'モデルには名前と説明だけを渡し、本文は依頼に合うときだけ読み込ませます（ツール呼び出しに対応したモデルのみ）。モデルはファイルのツールで、各スキルを /skills/<名前>/ のフォルダ（SKILL.md とファイル）として読み書きできます。スキルへの書き込みは、設定に関係なく毎回あなたの確認のあとで保存されます。会話の中で「この手順をスキルにして」と頼むと、組み込みの skill-creator の手順でモデルが下書きします（既存のスキルの手直しも同じ）。Claude のスキル（SKILL.md と、同じフォルダのスクリプトや参照ファイル）を取り込めます。ファイルはスキルと一緒に保存され、書き出しとバックアップにも含まれます。スキルを読み込んだ会話では、モデルが JavaScript のスクリプトを隔離された環境で実行できます（実行の前の確認は「コードの実行」の設定で選べます。書き出したファイルを保存するかは毎回確認します）。',
+    'tab.details': '入力欄の「スキル」や「/名前」で、自分で指定することもできます。モデルには名前と説明だけを渡し、本文は依頼に合うときだけ読み込ませます（ツール呼び出しに対応したモデルのみ）。会話で「この手順をスキルにして」と頼むと、モデルが下書きします。モデルによるスキルへの書き込みは、毎回あなたの確認のあとで保存されます。取り込むときは、保存する前に中身を確認できます。スキルのファイルは書き出しとバックアップに含まれ、スクリプトは隔離された環境で実行します（実行前の確認は「コードの実行」で選べます）。',
     'tab.about': 'スキルについて',
     'tab.import': 'ファイルから取り込む',
     'tab.importFolder': 'フォルダから取り込む',
-    'tab.importHint': 'SKILL.md、スキルの zip、SKILL.md の入ったフォルダを取り込めます。ここにドロップしても取り込めます。保存する前に中身を確認できます。',
+    'tab.importHint': 'SKILL.md、スキルの zip、SKILL.md の入ったフォルダを取り込めます。ここにドロップしても取り込めます。',
     'tab.yours': 'あなたのスキル',
 
     // a skill's files (edit view)
@@ -166,16 +165,14 @@ export const t = defineMessages(
       'tab.imported': 'Imported the skill "{name}"',
       'tab.importedUpdated': 'Updated the skill "{name}"',
       'tab.importFailed': "Couldn't import: {list}",
-      'tab.intro':
-        'A skill is a set of instructions for a particular kind of task. A model loads it when a request matches. You can also choose one yourself with Skills in the input box or by typing "/name".',
+      'tab.intro': 'A skill is a set of instructions for a particular kind of task. A model loads it when a request matches.',
       'tab.warning':
         "A skill's instructions go to the model as they are. Check skills made by others before you import them.",
-      'tab.details':
-        'Models get only a skill\'s name and description, and load the instructions when a request matches (models with tool calling only). With the file tools, models read and write each skill as the folder /skills/<name>/ (its SKILL.md and files); a write to a skill is saved only after you confirm it, every time, whatever the settings say. Ask in a conversation to "turn these steps into a skill" and a model drafts it following the built-in skill-creator (fixing an existing skill works the same way). You can import Claude skills (a SKILL.md with the scripts and reference files in its folder). The files are saved with the skill and included when you export it or back up. In a conversation that loaded the skill, the model can run its JavaScript scripts in an isolated space (whether you confirm each run is set in Running code; whether to save the files a script writes is asked every time).',
+      'tab.details': 'You can also choose one yourself with Skills in the input box or by typing "/name". Models get only a skill\'s name and description, and load the instructions when a request matches (models with tool calling only). Ask in a conversation to "turn these steps into a skill" and a model drafts it. A model\'s write to a skill is saved only after you confirm it, every time. When you import one, you can check what is inside before it is saved. A skill\'s files are included when you export it or back up, and its scripts run in an isolated space (whether you confirm each run is set in Running code).',
       'tab.about': 'About skills',
       'tab.import': 'Import from files',
       'tab.importFolder': 'Import a folder',
-      'tab.importHint': 'Import a SKILL.md, a skill\'s zip, or a folder with a SKILL.md, or drop them here. You can check what is inside before it is saved.',
+      'tab.importHint': "Import a SKILL.md, a skill's zip, or a folder with a SKILL.md, or drop them here.",
       'tab.yours': 'Your skills',
 
       'files.title': 'Files',
@@ -266,15 +263,14 @@ export const t = defineMessages(
       'tab.imported': '已导入技能“{name}”',
       'tab.importedUpdated': '已更新技能“{name}”',
       'tab.importFailed': '无法导入的文件：{list}',
-      'tab.intro':
-        '技能是把某类工作的做法整理成的指令。请求相符时，模型会加载它。也可以通过输入框中的“技能”或输入“/名称”自行指定。',
+      'tab.intro': '技能是把某类工作的做法整理成的指令。请求相符时，模型会加载它。',
       'tab.warning':
         '技能的指令会原样传给模型。导入他人制作的技能前，请先检查其内容。',
-      'tab.details': '模型只会收到技能的名称和描述，仅在请求相符时才加载正文（仅限支持工具调用的模型）。模型可以用文件工具把每个技能当作文件夹 /skills/<名称>/（SKILL.md 及其文件）来读写；对技能的写入无论设置如何，每次都要经你确认后才会保存。在对话中让模型“把这些步骤做成技能”，模型会按照内置的 skill-creator 起草（修改现有技能也一样）。可以导入 Claude 的技能（SKILL.md 及同一文件夹中的脚本和参考文件）。文件与技能一起保存，导出和备份时也会包含。在加载了该技能的对话中，模型可以在隔离的环境中运行其 JavaScript 脚本（运行前是否确认可在“运行代码”中设置；是否保存脚本写出的文件每次都会由你确认）。',
+      'tab.details': '也可以通过输入框中的“技能”或输入“/名称”自行指定。模型只会收到技能的名称和描述，仅在请求相符时才加载正文（仅限支持工具调用的模型）。在对话中让模型“把这些步骤做成技能”，模型会起草。模型对技能的写入每次都要经你确认后才会保存。导入时，可以在保存前查看其中的内容。技能的文件会包含在导出和备份中，其脚本在隔离的环境中运行（运行前是否确认可在“运行代码”中设置）。',
       'tab.about': '关于技能',
       'tab.import': '从文件导入',
       'tab.importFolder': '从文件夹导入',
-      'tab.importHint': '可以导入 SKILL.md、技能的 zip，或包含 SKILL.md 的文件夹，也可以拖放到这里。保存前可以查看其中的内容。',
+      'tab.importHint': '可以导入 SKILL.md、技能的 zip，或包含 SKILL.md 的文件夹，也可以拖放到这里。',
       'tab.yours': '你的技能',
 
       'files.title': '文件',

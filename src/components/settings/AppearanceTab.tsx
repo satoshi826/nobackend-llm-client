@@ -66,7 +66,7 @@ function Background() {
                 max={MAX_SPEED}
                 step={0.25}
                 format={(v) => (v === 0 ? t('bg.speedStill') : `×${v}`)}
-                desc={t('bg.speedDesc')}
+                help={t('bg.speedHelp')}
                 onChange={(v) => void saveBackground({ speed: v })}
               />
             }
@@ -149,7 +149,7 @@ export function AppearanceTab() {
     <div class="space-y-8">
       <Background />
       <Group title={t('scroll.title')}>
-        <ToggleRow checked={s.smoothScroll} onChange={(v) => void saveSettings({ smoothScroll: v })} label={t('scroll.smooth')} hint={t('scroll.smoothDesc')} />
+        <ToggleRow checked={s.smoothScroll} onChange={(v) => void saveSettings({ smoothScroll: v })} label={t('scroll.smooth')} help={t('scroll.smoothHelp')} />
       </Group>
       <Group title="言語 / Language">
         <Row

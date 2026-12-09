@@ -24,7 +24,7 @@ function Version() {
       </Group>
     ) : (
       // Where something outside the page updates it (the desktop shell), only what it is shows
-      <Group title={t('about.version')} footer={checksForUpdates ? t('about.updateNote') : undefined}>
+      <Group title={t('about.version')} help={checksForUpdates ? t('about.updateHelp') : undefined}>
         <Row label={t('about.version')} control={fact(APP_BUILD.version)} />
         <Row label={t('about.commit')} control={fact(<span data-tip={APP_BUILD.commit}>{shortCommit(APP_BUILD.commit)}</span>)} />
         <Row label={t('about.built')} control={fact(APP_BUILD.builtAt ? formatDateTime(new Date(APP_BUILD.builtAt)) : '-')} />
@@ -79,7 +79,7 @@ function Diagnostics() {
     return s;
   };
   return (
-    <Group title={t('about.diag')} note={t('about.diagDesc')} footer={t('about.diagNever')}>
+    <Group title={t('about.diag')} note={t('about.diagDesc')} help={`${t('about.diagIncludes')}\n\n${t('about.diagNever')}`}>
       <div class="space-y-2.5 px-4 py-3">
         <div class="flex flex-wrap gap-2">
           <Button
@@ -126,9 +126,9 @@ export function AboutTab() {
     <div class="space-y-8">
       <Version />
       <Diagnostics />
-      <Group title={t('about.developer')} footer={t('about.devRequestsNote')}>
-        <ToggleRow checked={settings.value.developerMode} onChange={(v) => saveSettings({ developerMode: v })} label={t('about.devRequests')} hint={t('about.devRequestsDesc')} />
-        <ToggleRow checked={settings.value.appInfoTools} onChange={(v) => saveSettings({ appInfoTools: v })} label={t('about.appInfoTools')} hint={t('about.appInfoToolsDesc')} />
+      <Group title={t('about.developer')}>
+        <ToggleRow checked={settings.value.developerMode} onChange={(v) => saveSettings({ developerMode: v })} label={t('about.devRequests')} help={t('about.devRequestsHelp')} />
+        <ToggleRow checked={settings.value.appInfoTools} onChange={(v) => saveSettings({ appInfoTools: v })} label={t('about.appInfoTools')} help={t('about.appInfoToolsHelp')} />
       </Group>
     </div>
   );

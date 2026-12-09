@@ -9,7 +9,7 @@ import { vaultIsolated, VAULT_ORIGIN } from '../../lib/vault/client';
 import { getPreset } from '../../lib/providers/registry';
 import { accountById } from '../../lib/keys/accounts';
 import { KeyPanel, VaultSecurityPanel } from '../KeyPanel';
-import { Badge, Button, Icon, Select, cx, useInPlace } from '../ui';
+import { Badge, Button, HelpTip, Icon, Select, cx, useInPlace } from '../ui';
 import { Group, Row, Switch, ToggleRow } from '../settings-ui';
 import { AccountRow } from './AccountRow';
 import { AddConnection } from '../AddConnection';
@@ -48,14 +48,13 @@ export function ConnectionsTab() {
   // Adding opens in place of its button; the keyboard comes back to it
   const add = useInPlace<HTMLButtonElement>();
   const enabled = new Set(enabledProviders.value.map((p) => p.id));
+  const vault = vaultIsolated ? t('conn.vaultIsolated', { host: new URL(VAULT_ORIGIN).host }) : t('conn.vaultSameOrigin');
   return (
     <div class="space-y-8">
-      <div class={cx('rounded-2xl p-4 text-xs leading-5', vaultIsolated ? 'bg-ok-soft text-ok' : 'bg-glass-strong text-ink')}>
-        <div class="mb-0.5 flex items-center gap-1 font-semibold">
-          <Icon name={vaultIsolated ? 'shield' : 'key'} class="size-3.5" />
-          {vaultIsolated ? t('conn.vaultIsolated', { host: new URL(VAULT_ORIGIN).host }) : t('conn.vaultSameOrigin')}
-        </div>
-        {vaultIsolated ? t('conn.vaultIsolatedText') : t('conn.vaultSameOriginText')}
+      <div data-tip-around class={cx('flex items-center gap-1 rounded-2xl px-4 py-3 text-xs leading-5 font-semibold', vaultIsolated ? 'bg-ok-soft text-ok' : 'bg-glass-strong text-ink')}>
+        <Icon name={vaultIsolated ? 'shield' : 'key'} class="size-3.5 shrink-0" />
+        {vault}
+        <HelpTip label={vault} text={vaultIsolated ? t('conn.vaultIsolatedText') : t('conn.vaultSameOriginText')} />
       </div>
       <Group title={t('conn.providers')}>
         {list.map((p) => {
@@ -112,7 +111,7 @@ export function ConnectionsTab() {
         <Group>
           <Row
             label={t('conn.autoLock')}
-            hint={t('conn.autoLockHint')}
+            help={t('conn.autoLockHelp')}
             control={
               <Select aria-label={t('conn.autoLock')} value={String(settings.value.autoLockMinutes)} onChange={(e) => saveSettings({ autoLockMinutes: Number((e.target as HTMLSelectElement).value) })}>
                 {[0, 5, 15, 30, 60].map((m) => (

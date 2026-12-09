@@ -2,6 +2,7 @@
 export { cx } from './cx';
 export { Chevron, Icon, type IconName } from './icons';
 export { Button, Chip, IconButton } from './buttons';
+export { HelpTip } from './help';
 export { WebLink } from './web-link';
 export { Checkbox, SearchChoice, SearchField, Select, Slider, TextArea, TextField, type Choice } from './fields';
 export { Collapse, Disclosure } from './disclosure';

@@ -11,6 +11,7 @@ import { toolParams } from '../image/tool';
 import { imageProviderList, imageProviderOf } from '../image/providers/types';
 import { tagModelLabel } from '../image/presets';
 import { t } from '../image/messages';
+import { sentences } from '../../../components/messages';
 
 /** Every image provider, A to Z (for texts that name them) */
 const imageProviderNames = () => formatList(imageProviderList().map((p) => p.label).sort((a, b) => a.localeCompare(b)));
@@ -24,12 +25,14 @@ function DefaultModelRow() {
   }, [ready]);
   const list = generationModels.value;
   const m = defaultImageModel.value;
-  if (!list.length) return <Row label={t('settings.model')} below={<p class="text-xs leading-5 text-muted">{t('settings.noModels', { providers: imageProviderNames() })}</p>} />;
+  // What images are made for and with, and where the model is changed
+  const help = sentences(t('settings.desc'), t('settings.modelDesc'));
+  if (!list.length) return <Row label={t('settings.model')} help={help} below={<p class="text-xs leading-5 text-muted">{t('settings.noModels', { providers: imageProviderNames() })}</p>} />;
   const cost = m ? estimateCost({ ...toolParams(undefined, {}), providerId: m.providerId, model: m.id }) : undefined;
   return (
     <Row
       label={t('settings.model')}
-      hint={t('settings.modelDesc')}
+      help={help}
       below={
         <>
           <SearchChoice
@@ -65,7 +68,7 @@ export function ImageSettings() {
   const saveImage = imageSettings.save;
   return (
     <div class="space-y-8">
-      <Group note={t('settings.desc')}>
+      <Group>
         <DefaultModelRow />
         <Row
           label={t('settings.format')}
@@ -80,7 +83,7 @@ export function ImageSettings() {
         <ToggleRow checked={s.downloadParameters} onChange={(v) => void saveImage({ downloadParameters: v })} label={t('settings.parameters')} hint={t('settings.parametersDesc')} />
       </Group>
       <Group>
-        <ToggleRow checked={s.imageTool} onChange={(v) => void saveImage({ imageTool: v })} label={t('settings.tool')} hint={t('settings.toolDesc')}>
+        <ToggleRow checked={s.imageTool} onChange={(v) => void saveImage({ imageTool: v })} label={t('settings.tool')} hint={t('settings.toolDesc')} help={t('settings.toolHelp')}>
           <PermissionRow label={t('settings.permission')} tools={['generate_image']} />
         </ToggleRow>
       </Group>

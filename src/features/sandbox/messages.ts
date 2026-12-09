@@ -8,9 +8,9 @@ export const t = defineMessages(
     'settings.tool': 'モデルによるコードの実行（JavaScript・Python）',
     'settings.toolDesc': 'JavaScript が書き出したファイルを保存するかは毎回確認します。Python によるファイルの変更は保存しますが、削除とスキルの変更はできません。',
     'settings.runButtons': 'コードブロックに「実行」ボタンを表示する',
-    'settings.runButtonsDesc': '会話や Markdown ファイルの html・svg・js のコードを、その場で表示・実行します。',
+    'settings.runButtonsHelp': '会話や Markdown ファイルの html・svg・js のコードを、その場で表示・実行します。',
     'settings.htmlPreview': 'HTML・SVG ファイルをプレビューで開く',
-    'settings.htmlPreviewDesc': 'オフにするとコードで開き、ページは「表示」を押したときだけ動きます。',
+    'settings.htmlPreviewHelp': 'オフにするとコードで開き、ページは「表示」を押したときだけ動きます。',
     'settings.network': 'ネットワーク',
     'settings.network.web': 'すべて許可',
     'settings.network.allowlist': '確認する',
@@ -27,7 +27,8 @@ export const t = defineMessages(
     'settings.developer': '開発者向け',
     'settings.pageApi': 'ページにファイルとモデルを使わせる',
     'settings.pageApiDesc': 'モデルへの質問には料金がかかります（1 分に 20 回まで）。',
-    'settings.pageApiNote': 'ファイルタブで表示したページが、そのサイトのファイルを読み書きし（window.nbl.files）、モデルに尋ねられます（window.nbl.chat）。モデルが試すページには渡しません。'
+    'settings.pageApiNote': 'ファイルタブで表示したページが、そのサイトのファイルを読み書きし、モデルに尋ねられます。',
+    'settings.pageApiHelp': 'ページからは window.nbl.files と window.nbl.chat で使います。モデルが試すページには渡しません。',
   },
   {
     en: {
@@ -36,9 +37,9 @@ export const t = defineMessages(
       'settings.tool': 'Let models run code (JavaScript, Python)',
       'settings.toolDesc': 'Saving the files JavaScript writes is asked about every time. What Python changes in files is saved, but it cannot delete files or change skills.',
       'settings.runButtons': 'Show "Run" on code blocks',
-      'settings.runButtonsDesc': 'Show or run html, svg and js code in conversations and Markdown files right where it is.',
+      'settings.runButtonsHelp': 'Show or run html, svg and js code in conversations and Markdown files right where it is.',
       'settings.htmlPreview': 'Open HTML and SVG files as a preview',
-      'settings.htmlPreviewDesc': 'When off they open as code, and the page runs only when you press View.',
+      'settings.htmlPreviewHelp': 'When off they open as code, and the page runs only when you press View.',
       'settings.network': 'Network',
       'settings.network.web': 'Allow all',
       'settings.network.allowlist': 'Ask',
@@ -55,7 +56,8 @@ export const t = defineMessages(
       'settings.developer': 'For developers',
       'settings.pageApi': 'Let pages use their files and the model',
       'settings.pageApiDesc': 'Asking the model costs money (at most 20 times a minute).',
-      'settings.pageApiNote': 'A page you show from the Files tab can read and change its site’s files (window.nbl.files) and ask the model (window.nbl.chat). Pages a model tries don’t get them.'
+      'settings.pageApiNote': 'A page you show from the Files tab can read and change its site’s files and ask the model.',
+      'settings.pageApiHelp': 'Pages use them through window.nbl.files and window.nbl.chat. Pages a model tries don’t get them.',
     },
     zh: {
       'tabLabel': '运行代码',
@@ -63,9 +65,9 @@ export const t = defineMessages(
       'settings.tool': '允许模型运行代码（JavaScript、Python）',
       'settings.toolDesc': '是否保存 JavaScript 写出的文件每次都会询问。Python 对文件的更改会被保存，但它不能删除文件或更改技能。',
       'settings.runButtons': '在代码块上显示“运行”按钮',
-      'settings.runButtonsDesc': '可以直接显示或运行对话和 Markdown 文件中的 html、svg 和 js 代码。',
+      'settings.runButtonsHelp': '可以直接显示或运行对话和 Markdown 文件中的 html、svg 和 js 代码。',
       'settings.htmlPreview': '以预览方式打开 HTML 和 SVG 文件',
-      'settings.htmlPreviewDesc': '关闭后将以代码方式打开，只有点击“预览”时页面才会运行。',
+      'settings.htmlPreviewHelp': '关闭后将以代码方式打开，只有点击“预览”时页面才会运行。',
       'settings.network': '网络',
       'settings.network.web': '全部允许',
       'settings.network.allowlist': '询问',
@@ -82,7 +84,8 @@ export const t = defineMessages(
       'settings.developer': '面向开发者',
       'settings.pageApi': '允许页面使用其文件和模型',
       'settings.pageApiDesc': '向模型提问会产生费用（每分钟最多 20 次）。',
-      'settings.pageApiNote': '在“文件”标签页中显示的页面可以读取和修改其站点的文件（window.nbl.files），并向模型提问（window.nbl.chat）。模型试用的页面不会获得这些。'
+      'settings.pageApiNote': '在“文件”标签页中显示的页面可以读取和修改其站点的文件，并向模型提问。',
+      'settings.pageApiHelp': '页面通过 window.nbl.files 和 window.nbl.chat 使用。模型试用的页面不会获得这些。',
     }
   }
 );

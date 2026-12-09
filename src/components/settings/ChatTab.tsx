@@ -1,20 +1,19 @@
 // Settings → チャット: the instructions for every chat (and what AGENTS.md adds), generation, reply suggestions, compaction
 import { saveSettings, settings, textSettings } from '../../state/settings';
 import { formatNumber } from '../../lib/i18n';
-import { Icon, Select, TextArea, TextField } from '../ui';
+import { Select, TextArea, TextField } from '../ui';
 import { Group, ModelChoice, Row, ToggleRow } from '../settings-ui';
 import { t } from './messages';
-import { around } from '../messages';
 
 export function ChatTab() {
   const s = settings.value;
-  const [lengthBefore, lengthAfter] = around(t('chat.lengthText'), 'icon');
   return (
     <div class="space-y-8">
-      <Group title={t('chat.instructionsTitle')} footer={t('chat.instructionsFooter')}>
+      <Group title={t('chat.instructionsTitle')}>
         <Row
           label={t('chat.instructions')}
           hint={t('chat.instructionsHint')}
+          help={t('chat.instructionsHelp')}
           below={
             <TextArea
               class="h-36 w-full"
@@ -27,10 +26,9 @@ export function ChatTab() {
         />
       </Group>
 
-      <Group title={t('chat.display')} footer={t('chat.providerSettingsNote')}>
+      <Group title={t('chat.display')} help={t('chat.generationHelp')}>
         <Row
           label={t('chat.temperature')}
-          hint={t('chat.temperatureHint')}
           control={
             <TextField
               type="number"
@@ -39,6 +37,7 @@ export function ChatTab() {
               step={0.1}
               class="w-24"
               aria-label={t('chat.temperature')}
+              placeholder={t('chat.temperatureDefault')}
               value={s.temperature ?? ''}
               onChange={(e) => {
                 const v = (e.target as HTMLInputElement).value;
@@ -49,7 +48,7 @@ export function ChatTab() {
         />
         <Row
           label={t('chat.toolSteps')}
-          hint={t('chat.toolStepsHint')}
+          help={t('chat.toolStepsHelp')}
           control={
             <Select aria-label={t('chat.toolSteps')} value={String(s.maxToolSteps)} onChange={(e) => saveSettings({ maxToolSteps: Number((e.target as HTMLSelectElement).value) })}>
               {[10, 25, 50, 100].map((n) => (
@@ -62,8 +61,14 @@ export function ChatTab() {
         />
       </Group>
 
-      <Group title={t('chat.suggestions')} footer={t('chat.suggestionsNote')}>
-        <ToggleRow checked={s.replySuggestions} onChange={(v) => saveSettings({ replySuggestions: v })} label={t('chat.suggestionsToggle')} hint={t('chat.suggestionsDesc')}>
+      <Group title={t('chat.suggestions')}>
+        <ToggleRow
+          checked={s.replySuggestions}
+          onChange={(v) => saveSettings({ replySuggestions: v })}
+          label={t('chat.suggestionsToggle')}
+          hint={t('chat.suggestionsCost')}
+          help={t('chat.suggestionsHelp')}
+        >
           <Row
             label={t('chat.suggestionCount')}
             control={
@@ -92,17 +97,7 @@ export function ChatTab() {
         </ToggleRow>
       </Group>
 
-      <Group
-        title={t('chat.length')}
-        note={
-          <>
-            {lengthBefore}
-            <Icon name="compress" class="inline size-3.5" />
-            {lengthAfter}
-          </>
-        }
-        footer={t('chat.cacheNote')}
-      >
+      <Group title={t('chat.length')} help={`${t('chat.lengthHelp')}\n\n${t('chat.cacheNote')}`}>
         <ToggleRow checked={s.autoCompact} onChange={(v) => saveSettings({ autoCompact: v })} label={t('chat.autoCompact')} hint={t('chat.autoCompactDesc')}>
           <Row
             label={t('chat.compactThreshold')}
@@ -118,7 +113,7 @@ export function ChatTab() {
           />
         </ToggleRow>
         <Row label={t('chat.compactModel')} below={<ModelChoice label={t('chat.compactModel')} value={s.compactModel} onChange={(v) => saveSettings({ compactModel: v })} />} />
-        <ToggleRow checked={s.resendReasoning} onChange={(v) => saveSettings({ resendReasoning: v })} label={t('chat.resendReasoning')} hint={t('chat.resendReasoningDesc')} />
+        <ToggleRow checked={s.resendReasoning} onChange={(v) => saveSettings({ resendReasoning: v })} label={t('chat.resendReasoning')} hint={t('chat.resendReasoningDesc')} help={t('chat.resendReasoningHelp')} />
       </Group>
     </div>
   );

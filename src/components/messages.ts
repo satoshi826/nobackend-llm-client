@@ -18,6 +18,8 @@ export const t = defineMessages(
 
     // shared building blocks (ui/, settings-ui.tsx, ConfirmDialog)
     'ui.close': '閉じる',
+    /** The help button beside a setting: {label} names the setting */
+    'ui.help': 'ヘルプ: {label}',
     'filePicker.filter': 'ファイル名で絞り込む',
     'filePicker.noMatch': '見つかりません',
     'ui.filter': '名前で絞り込む',
@@ -290,6 +292,7 @@ export const t = defineMessages(
       'app.startFailedText': 'Reloading may fix it. If it does not, copy the diagnostics and report the problem.',
 
       'ui.close': 'Close',
+      'ui.help': 'Help: {label}',
       'filePicker.filter': 'Filter by file name',
       'filePicker.noMatch': 'No matches',
       'ui.filter': 'Filter by name',
@@ -552,6 +555,7 @@ export const t = defineMessages(
       'app.startFailedText': '重新加载可能会解决。如果仍未解决，请复制诊断信息并报告问题。',
 
       'ui.close': '关闭',
+      'ui.help': '帮助：{label}',
       'filePicker.filter': '按文件名筛选',
       'filePicker.noMatch': '没有找到',
       'ui.filter': '按名称筛选',

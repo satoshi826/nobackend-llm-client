@@ -1,11 +1,12 @@
 // Form controls: text fields, selects, search, a choice among many, the checkbox and the slider
 import type { ComponentChildren, InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes } from 'preact';
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../messages';
 import { cx } from './cx';
 import { Collapse } from './disclosure';
 import { Badge } from './feedback';
 import { useFocusWhen } from './hooks';
+import { HelpTip } from './help';
 import { Chevron, Icon } from './icons';
 
 /** One look for every text field, text area, select and search box */
@@ -198,6 +199,7 @@ export function Slider({
   onChange,
   format,
   desc,
+  help,
   disabled,
   class: className
 }: {
@@ -209,19 +211,27 @@ export function Slider({
   onChange(v: number): void;
   format?(v: number): string;
   desc?: string;
+  /** What is needed but long, or needed only once, behind a help button beside the label */
+  help?: string;
   disabled?: boolean;
   class?: string;
 }) {
   const fill = max > min ? ((Math.min(max, Math.max(min, value)) - min) / (max - min)) * 100 : 0;
   const shown = format ? format(value) : String(value);
+  const id = useId();
   return (
-    <label class={cx('block text-sm', disabled && 'cursor-not-allowed opacity-50', className)}>
+    <div data-tip-around class={cx('block text-sm', disabled && 'cursor-not-allowed opacity-50', className)}>
       <span class="flex items-baseline justify-between gap-3">
-        {label}
+        <span class="flex items-center gap-1">
+          <label for={id}>{label}</label>
+          {help && <HelpTip label={label} text={help} />}
+        </span>
         <span class="text-xs tabular-nums text-muted">{shown}</span>
       </span>
       <input
+        id={id}
         type="range"
+        aria-describedby={desc ? `${id}-desc` : undefined}
         class="slider mt-2"
         min={min}
         max={max}
@@ -232,7 +242,11 @@ export function Slider({
         style={{ '--fill': `${fill}%` } as Record<string, string>}
         onInput={(e) => onChange(Number((e.target as HTMLInputElement).value))}
       />
-      {desc && <span class="mt-1 block text-xs text-muted">{desc}</span>}
-    </label>
+      {desc && (
+        <span id={`${id}-desc`} class="mt-1 block text-xs text-muted">
+          {desc}
+        </span>
+      )}
+    </div>
   );
 }

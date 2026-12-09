@@ -1,7 +1,7 @@
 // The header's ツール・出力: for this chat only, before it starts or along the way, which tools the model is offered
 // (all at once, by group, or one by one, each with about what it costs to send), how long an answer may be, how much
 // the model thinks, and whether its earlier reasoning goes back to it. Saved with the chat (state/chat-options.ts).
-import { useRef, useState } from 'preact/hooks';
+import { useId, useRef, useState } from 'preact/hooks';
 import { currentConv, currentPath } from '../../state/conversations';
 import { chatOptionsOf, DEFAULT_CHAT_OPTIONS, earlierReasoningOf, EFFORT_NAMES, sendsReasoningBack, setChatOptions, thinkingSteps, toolOn, type ChatOptions } from '../../state/chat-options';
 import { modelOf, providerById } from '../../state/models';
@@ -9,7 +9,7 @@ import { toolGroups, type ToolGroup } from '../../state/tool-registry';
 import { formatNumber } from '../../lib/i18n';
 import { Popover } from '../menu';
 import { Switch } from '../settings-ui';
-import { Button, Chevron, Icon, Select, cx } from '../ui';
+import { Button, Chevron, HelpTip, Icon, Select, cx } from '../ui';
 import { t } from './messages';
 
 const MAX_TOKENS = [1000, 2000, 4000, 8000, 16000, 32000, 64000, 128000];
@@ -57,6 +57,7 @@ function ChatOptionsPanel() {
   const model = modelOf(conv.providerId, conv.modelId);
   const groups = toolGroups({ conv, messageId: '', model, history: currentPath.value });
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
+  const resendId = useId();
   const set = (patch: Partial<ChatOptions>) => void setChatOptions(patch);
   const allTools = groups.flatMap((g) => g.tools.map((x) => ({ group: g.id, ...x })));
   const onTools = allTools.filter((x) => toolOn(o, x.group, x.name));
@@ -70,9 +71,9 @@ function ChatOptionsPanel() {
   const maxes = MAX_TOKENS.filter((n) => !model?.maxOutputTokens || n <= model.maxOutputTokens);
   return (
     <div class="space-y-4 text-sm">
-      <div>
+      <div data-tip-around class="flex items-center gap-1">
         <h2 class="font-semibold text-ink-strong">{t('opts.label')}</h2>
-        <p class="mt-0.5 text-xs text-muted">{t('opts.note')}</p>
+        <HelpTip label={t('opts.label')} text={t('opts.note')} />
       </div>
 
       <section class="space-y-1">
@@ -160,13 +161,15 @@ function ChatOptionsPanel() {
       )}
 
       {resends && (
-        <label class="flex cursor-pointer items-start justify-between gap-4">
-          <span>
-            {t('opts.resend')}
-            <span class="mt-0.5 block text-xs text-muted">{t('opts.resendDesc')}</span>
+        <div data-tip-around class="flex items-center justify-between gap-4">
+          <span class="flex items-center gap-1">
+            <label for={resendId} class="cursor-pointer">
+              {t('opts.resend')}
+            </label>
+            <HelpTip label={t('opts.resend')} text={t('opts.resendDesc')} />
           </span>
-          <Switch class="mt-0.5" checked={sendsReasoningBack(conv, conv.providerId, conv.modelId)} onChange={(v) => set({ resendReasoning: v })} />
-        </label>
+          <Switch id={resendId} checked={sendsReasoningBack(conv, conv.providerId, conv.modelId)} onChange={(v) => set({ resendReasoning: v })} />
+        </div>
       )}
 
       {changed(o) && (

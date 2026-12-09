@@ -3,11 +3,15 @@
 // - a control with no visible text (an icon button) shows its name, its aria-label
 // - text cut off with an ellipsis, or clamped to some lines, shows in full, and only while it is cut off
 // - data-tip="…" on an element adds an explanation where one is wanted beyond its name
+// - data-tip-press on such an element (a help button) shows it on a press too, and a second tap hides it: phones
+//   have no hover
 // Where: below what it names (above when there is no room); a cut-off text in a narrow column marked data-tip-beside
-// (the sidebar) shows beside the column instead, level with its row
-// Shown after 0.4 s of hover (at once when moving from one to the next), at once on keyboard focus; gone on a press,
-// a scroll, Esc or leaving. Not on touch, which has no hover. Hidden from screen readers: names and full texts are
-// already read from the page.
+// (the sidebar) shows beside the column instead, level with its row; a pressable one shows above the nearest
+// data-tip-around (its setting's row: below when there is no room), so it covers neither that setting's control nor
+// the text it explains
+// Shown after 0.4 s of hover (at once when moving from one to the next), at once on keyboard focus and on a press;
+// gone on another press, a scroll, Esc or leaving. Hover is not on touch. Hidden from screen readers: names and full
+// texts are already read from the page (a help button's text through its aria-describedby).
 
 const DELAY = 400;
 /** After one hides, the next shows at once within this long (moving along a row of buttons) */
@@ -21,6 +25,8 @@ let bubble: HTMLDivElement | null = null;
 let anchor: Element | null = null;
 let timer = 0;
 let hiddenAt = 0;
+/** The pressable element whose tip a touch's press found shown: the click that follows hides it rather than show it */
+let tapHides: Element | null = null;
 
 /** Whether the element's own text is cut off (an ellipsis on one line, or lines clamped) */
 function cutOff(el: Element): boolean {
@@ -65,6 +71,11 @@ function show(t: { el: Element; text: string; cut: boolean }) {
     bubble!.style.left = `${Math.round(Math.max(EDGE, Math.min(innerWidth - w - EDGE, left)))}px`;
     bubble!.style.top = `${Math.round(Math.max(EDGE, Math.min(innerHeight - h - EDGE, top)))}px`;
   };
+  // A pressable one (help): above its setting's row (below when there is no room), starting where it starts
+  if (t.el.hasAttribute('data-tip-press')) {
+    const a = (t.el.closest('[data-tip-around]') ?? t.el).getBoundingClientRect();
+    return place(r.left - 9, a.top - h - GAP >= EDGE ? a.top - h - GAP : a.bottom + GAP);
+  }
   // Cut-off text in a narrow column (data-tip-beside: the sidebar): beside the column, level with the row, so it
   // covers neither the other rows nor the row's own buttons
   const column = t.cut ? t.el.closest('[data-tip-beside]') : null;
@@ -98,6 +109,7 @@ function onOver(e: PointerEvent) {
 }
 
 function onOut(e: PointerEvent) {
+  if (e.pointerType === 'touch') return;
   if (anchor && !(e.relatedTarget instanceof Node && anchor.contains(e.relatedTarget))) hide();
 }
 
@@ -111,13 +123,37 @@ function onFocus(e: FocusEvent) {
   show(t);
 }
 
+const pressable = (target: EventTarget | null) => (target instanceof Element ? target.closest('[data-tip-press]') : null);
+
+function onDown(e: PointerEvent) {
+  const el = pressable(e.target);
+  tapHides = el && el === anchor && bubble?.dataset.shown !== undefined && e.pointerType === 'touch' ? el : null;
+  hide();
+}
+
+/** A press on a pressable element (a click, a tap, Enter or Space) shows its tip at once; a second tap hides it */
+function onClick(e: MouseEvent) {
+  const el = pressable(e.target);
+  if (!el) return;
+  if (tapHides === el) {
+    tapHides = null;
+    return;
+  }
+  const t = tipFor(el);
+  if (!t) return;
+  clearTimeout(timer);
+  anchor = t.el;
+  show(t);
+}
+
 /** Turn it on for the whole app (once, at startup) */
 export function installTooltips() {
   addEventListener('pointerover', onOver, true);
   addEventListener('pointerout', onOut, true);
   addEventListener('focusin', onFocus, true);
   addEventListener('focusout', hide, true);
-  addEventListener('pointerdown', hide, true);
+  addEventListener('pointerdown', onDown, true);
+  addEventListener('click', onClick, true);
   addEventListener('scroll', hide, true);
   addEventListener('keydown', (e) => e.key === 'Escape' && hide(), true);
 }

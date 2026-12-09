@@ -13,7 +13,7 @@ import { filesFolder, fileUsage } from '../../lib/db/files';
 import { askConfirm } from '../ConfirmDialog';
 import { safariClearsData } from '../device';
 
-import { Button, Icon, Spinner, TextField } from '../ui';
+import { Button, HelpTip, Icon, Spinner, TextField } from '../ui';
 import { Group, Row, ToggleRow } from '../settings-ui';
 import { t } from './messages';
 import { sentences } from '../messages';
@@ -80,7 +80,7 @@ export function PrivacyTab() {
   ];
   return (
     <div class="space-y-8 text-sm">
-      <Group title={t('privacy.destinations')} footer={t('privacy.destinationsNote')}>
+      <Group title={t('privacy.destinations')} help={t('privacy.destinationsHelp')}>
         {/* Two columns where there is room; on a phone the description goes under the destination */}
         {rows.map(([dest, what, more]) => (
           <div key={dest} class="px-4 py-3 text-xs sm:grid sm:grid-cols-[minmax(0,13rem)_1fr] sm:gap-3">
@@ -98,6 +98,7 @@ export function PrivacyTab() {
           <Row
             label={t('privacy.usage', { used: formatBytes(usage.used), quota: formatBytes(usage.quota) })}
             hint={kept ? t('privacy.persisted') : t('privacy.notPersisted')}
+            help={t('privacy.persistHelp')}
             below={
               (!kept || installPrompt.value || safariClearsData) && (
                 <div class="space-y-2.5">
@@ -135,7 +136,7 @@ export function PrivacyTab() {
         <Row below={<StorageParts />} />
       </Group>
 
-      <Group title={t('privacy.backup')} footer={sentences(t('privacy.includeBinaryOff'), s.lastBackupAt ? t('privacy.lastBackup', { date: formatDateTime(s.lastBackupAt) }) : t('privacy.noBackupYet'), t('privacy.noKeysInBackup'))}>
+      <Group title={t('privacy.backup')} footer={sentences(s.lastBackupAt ? t('privacy.lastBackup', { date: formatDateTime(s.lastBackupAt) }) : t('privacy.noBackupYet'), t('privacy.noKeysInBackup'))}>
         <ToggleRow checked={encrypt} onChange={setEncrypt} label={t('privacy.encrypt')} hint={t('privacy.encryptDesc')}>
           <Row
             below={
@@ -153,7 +154,8 @@ export function PrivacyTab() {
           checked={s.backupIncludeImages}
           onChange={(v) => void saveSettings({ backupIncludeImages: v })}
           label={t('privacy.includeBinary')}
-          hint={sentences(t('privacy.includeBinaryZip'), binUsage && t('privacy.includeBinaryNow', { count: formatNumber(binUsage.count), size: formatBytes(binUsage.bytes) }))}
+          hint={sentences(t('privacy.includeBinaryOff'), binUsage && t('privacy.includeBinaryNow', { count: formatNumber(binUsage.count), size: formatBytes(binUsage.bytes) }))}
+          help={t('privacy.includeBinaryHelp')}
         />
         <Row
           below={
@@ -296,7 +298,10 @@ function StorageParts() {
           </li>
         ))}
       </ul>
-      <p class="text-xs text-muted">{t('privacy.breakdownNote')}</p>
+      <p data-tip-around class="flex items-center gap-1 text-xs text-muted">
+        {t('privacy.breakdownNote')}
+        <HelpTip label={t('privacy.storage')} text={t('privacy.breakdownHelp')} />
+      </p>
     </div>
   );
 }

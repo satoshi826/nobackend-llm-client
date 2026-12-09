@@ -7,7 +7,7 @@ import type { Skill } from '../../../lib/db/schema';
 import { DESCRIPTION_MAX, type SkillDraft } from '../../../lib/skills/skill';
 import { NAME_MAX } from '../../../lib/skills/files';
 import { askConfirm } from '../../../components/ConfirmDialog';
-import { Button, Chevron, Collapse, EmptyState, Icon, IconButton, MoreMark, ScrollArea, TextArea, TextField, Checkbox, cx, useBatches, useInPlace } from '../../../components/ui';
+import { Button, Chevron, Collapse, EmptyState, HelpTip, Icon, IconButton, MoreMark, ScrollArea, TextArea, TextField, Checkbox, cx, useBatches, useInPlace } from '../../../components/ui';
 import { skillSettings, builtinSkills, downloadSkill, removeSkill, saveImported, saveSkill, setBuiltinEnabled, setModelInvocable, skills } from '../state';
 import { listSkillFiles } from '../../../lib/db/skills';
 import { readSkillSources, type ImportSource, type SkillPackage } from '../../../lib/skills/package';
@@ -193,7 +193,6 @@ export function SkillsTab() {
   const add = useInPlace<HTMLButtonElement>();
   const file = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
-  const [about, setAbout] = useState(false);
   const [over, setOver] = useState(false);
   // Skills read from what was picked or dropped, each saved or skipped after its review
   const [queue, setQueue] = useState<SkillPackage[]>([]);
@@ -227,15 +226,10 @@ export function SkillsTab() {
         if (e.dataTransfer) void droppedSources(e.dataTransfer).then(onImport);
       }}
     >
-      <div class="flex items-start gap-2">
-        <p class="flex-1 text-xs leading-5 text-muted">{t('tab.intro')}</p>
-        <IconButton onClick={() => setAbout(!about)} label={t('tab.about')} aria-expanded={about} class={cx('-mt-1 shrink-0', about && 'text-ink-strong')}>
-          <Icon name="info" class="size-4" />
-        </IconButton>
-      </div>
-      <Collapse open={about}>
-        <p class="text-xs leading-5 text-muted">{t('tab.details')}</p>
-      </Collapse>
+      <p data-tip-around class="text-xs leading-5 text-muted">
+        {t('tab.intro')}
+        <HelpTip label={t('tab.about')} text={t('tab.details')} class="ml-1" />
+      </p>
       <p class="rounded-lg bg-warn-soft p-2.5 text-xs text-warn">
         {t('tab.warning')}
       </p>

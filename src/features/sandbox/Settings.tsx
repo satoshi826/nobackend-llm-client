@@ -7,6 +7,7 @@ import { Button, Icon, IconButton, Segmented, TextField } from '../../components
 import { Group, PermissionRow, Row, ToggleRow } from '../../components/settings-ui';
 import { RUN_JAVASCRIPT } from '../files';
 import { t } from './messages';
+import { sentences } from '../../components/messages';
 
 /** The sites the sandbox may reach on Ask: each removable, and a field to add one */
 function Sites() {
@@ -69,10 +70,10 @@ export function SandboxSettings() {
   const s = settings.value;
   return (
     <div class="space-y-8">
-      <Group note={t('settings.desc')}>
-        <PermissionRow label={t('settings.tool')} hint={t('settings.toolDesc')} tools={[RUN_JAVASCRIPT]} />
-        <ToggleRow checked={s.codeRunButtons} onChange={(v) => saveSettings({ codeRunButtons: v })} label={t('settings.runButtons')} hint={t('settings.runButtonsDesc')} />
-        <ToggleRow checked={s.htmlFilePreview} onChange={(v) => saveSettings({ htmlFilePreview: v })} label={t('settings.htmlPreview')} hint={t('settings.htmlPreviewDesc')} />
+      <Group>
+        <PermissionRow label={t('settings.tool')} help={sentences(t('settings.desc'), t('settings.toolDesc'))} tools={[RUN_JAVASCRIPT]} />
+        <ToggleRow checked={s.codeRunButtons} onChange={(v) => saveSettings({ codeRunButtons: v })} label={t('settings.runButtons')} help={t('settings.runButtonsHelp')} />
+        <ToggleRow checked={s.htmlFilePreview} onChange={(v) => saveSettings({ htmlFilePreview: v })} label={t('settings.htmlPreview')} help={t('settings.htmlPreviewHelp')} />
       </Group>
       <Group title={t('settings.network')} footer={t(`settings.network.${s.sandboxNetwork}Desc`)}>
         <Row
@@ -89,7 +90,7 @@ export function SandboxSettings() {
         {s.sandboxNetwork === 'allowlist' && <Sites />}
       </Group>
       <Group title={t('settings.developer')} footer={t('settings.pageApiNote')}>
-        <ToggleRow checked={s.pageApi} onChange={(v) => saveSettings({ pageApi: v })} label={t('settings.pageApi')} hint={t('settings.pageApiDesc')} />
+        <ToggleRow checked={s.pageApi} onChange={(v) => saveSettings({ pageApi: v })} label={t('settings.pageApi')} hint={t('settings.pageApiDesc')} help={t('settings.pageApiHelp')} />
       </Group>
     </div>
   );

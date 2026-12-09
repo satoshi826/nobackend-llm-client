@@ -15,6 +15,7 @@ import { Button, Icon, Select, cx } from '../../../components/ui';
 import { Group, ModelChoice, PermissionRow, Row, ToggleRow } from '../../../components/settings-ui';
 import { providerSearchRoute, webSettings } from '../state';
 import { t } from '../messages';
+import { sentences } from '../../../components/messages';
 
 /** A row that only tells something (a search route, a fetch route): its mark, a name and what it means */
 function InfoRow({ mark, name, desc }: { mark: ComponentChildren; name: string; desc: string }) {
@@ -44,8 +45,8 @@ export function SearchSettings() {
   ];
   return (
     <div class="space-y-8">
-      <Group title={t('settings.searchTitle')} footer={t('settings.routesNote')}>
-        <ToggleRow checked={w.enabled} onChange={(v) => void webSettings.save({ enabled: v })} label={t('settings.enabled')} hint={t('settings.enabledDesc')}>
+      <Group title={t('settings.searchTitle')} help={t('settings.routesNote')}>
+        <ToggleRow checked={w.enabled} onChange={(v) => void webSettings.save({ enabled: v })} label={t('settings.enabled')}>
           {anyNative && (
             <Row
               label={t('settings.engine')}
@@ -81,18 +82,18 @@ export function SearchSettings() {
         })}
       </Group>
 
-      <Group title={t('settings.fetchTitle')} footer={t('settings.readNote')}>
+      <Group title={t('settings.fetchTitle')}>
         <ToggleRow
           checked={reads}
           onChange={(v) => saveSettings({ toolPermissions: { ...s.toolPermissions, fetch_url: v ? 'ask' : 'deny' } })}
           label={t('settings.readToggle')}
-          hint={t('settings.readDesc')}
+          help={sentences(t('settings.readDesc'), t('settings.readNote'))}
         >
           <Row label={t('settings.readerModel')} below={<ModelChoice label={t('settings.readerModel')} value={w.readerModel} onChange={(v) => void webSettings.save({ readerModel: v })} />} />
         </ToggleRow>
       </Group>
 
-      <Group title={t('settings.ways')} note={t('settings.waysDesc')} footer={relay ? undefined : t('settings.noRelay')}>
+      <Group title={t('settings.ways')} help={sentences(t('settings.waysDesc'), !relay && t('settings.relayBuild'))} footer={relay ? undefined : t('settings.noRelay')}>
         {ways.map(([name, desc], i) => (
           <InfoRow key={name} mark={i + 1} name={name} desc={desc} />
         ))}

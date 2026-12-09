@@ -15,8 +15,11 @@ describe('sending earlier reasoning back', () => {
     expect(sendsReasoningBack(c, 'anthropic', 'claude-sonnet-5-5')).toBe(true);
     expect(sendsReasoningBack(c, 'openrouter', 'moonshotai/kimi-k2-thinking')).toBe(true);
     expect(sendsReasoningBack(c, 'openrouter', 'qwen/qwen3.6-plus')).toBe(false);
-    expect(earlierReasoningOf('openai', 'gpt-6.2-sol')).toBe('never');
-    expect(sendsReasoningBack(c, 'openai', 'gpt-6.2-sol')).toBe(false);
+    // OpenAI's reasoning models read their encrypted reasoning; its models that do not reason have none
+    expect(sendsReasoningBack(c, 'openai', 'gpt-6.2-sol')).toBe(true);
+    expect(sendsReasoningBack(c, 'openai', 'gpt-4.1')).toBe(false);
+    expect(earlierReasoningOf('gemini', 'gemini-4-hydrogen')).toBe('never');
+    expect(sendsReasoningBack(c, 'gemini', 'gemini-4-hydrogen')).toBe(false);
   });
 
   it('lets the user turn it off, or on for a chat, but never where the provider requires it or takes none', () => {
@@ -25,7 +28,7 @@ describe('sending earlier reasoning back', () => {
     expect(sendsReasoningBack(c, 'deepseek', 'deepseek-flash')).toBe(true);
     const on = { options: { resendReasoning: true } };
     expect(sendsReasoningBack(on, 'openrouter', 'qwen/qwen3.6-plus')).toBe(true);
-    expect(sendsReasoningBack(on, 'openai', 'gpt-6.2-sol')).toBe(false);
+    expect(sendsReasoningBack(on, 'gemini', 'gemini-4-hydrogen')).toBe(false);
     expect(sendsReasoningBack({ options: { resendReasoning: false } }, 'deepseek', 'deepseek-flash')).toBe(true);
   });
 });

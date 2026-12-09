@@ -67,7 +67,7 @@ API キーを読む・保存する・表示する・送るのは、キー金庫�
 送る前に、金庫は次を確かめます（`vault/store.ts` の `keyedFetch`、`refusal`）。
 
 - このビルドに組み込まれた接続先だけ、それぞれビルド時に決まったホストだけを受け付ける（`src/lib/keys/accounts.ts`）。実行中に接続先は増やせない
-- そのホストでは、アプリがキーを付けて呼ぶ API のパスだけを受け付ける。チャット・モデル一覧と、接続先ごとの画像・動画・残高・キーの確認（`src/lib/providers/endpoints.ts` と `src/lib/tools/services.ts` の `paths`）。ビルド時に追加した接続先（`VITE_CUSTOM_PROVIDERS`）は、ベース URL の下の `chat/completions` と `models` だけ
+- そのホストでは、アプリがキーを付けて呼ぶ API のパスだけを受け付ける。チャット・モデル一覧と、接続先ごとの画像・動画・残高・キーの確認（`src/lib/providers/endpoints.ts` と `src/lib/tools/services.ts` の `paths`）。OpenAI のチャットは `/v1/responses` だけで、`store: false` を付けて送るため、応答は OpenAI に保存されず、読み戻すこともできない（`responses/{id}` と `conversations` は許可しない）。ビルド時に追加した接続先（`VITE_CUSTOM_PROVIDERS`）は、ベース URL の下の `chat/completions` と `models` だけ
 - パスは送るままの形でセグメントごとに比べ、英数字と `-._~:` だけのセグメントだけを受け付ける。パーセントエンコード（エンコードや二重エンコードした `.`、`/`、`\`）、`;`、ドットのセグメント（`..`）、空のセグメント（`//`）を含むパスはどれにも当たらず、パスの中の値（ID、モデル名）がドットだけのものも当たらない。クエリ文字列は比べない
 - `https` だけを受け付ける（素の `http` は localhost だけ）。アドレスにユーザー名・パスワードを含むものは断る
 - `GET` と `POST` だけ、本文は文字列だけを受け付ける

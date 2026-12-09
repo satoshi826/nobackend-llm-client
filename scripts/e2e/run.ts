@@ -35,6 +35,7 @@ const TMP = join(ROOT, 'tmp/e2e');
 const mockEnv = (mock: string) => ({
   VITE_VENICE_BASE_URL: `${mock}/api/v1`,
   VITE_ANTHROPIC_BASE_URL: `${mock}/anthropic/v1`,
+  VITE_OPENAI_BASE_URL: `${mock}/openai/v1`,
   VITE_TAVILY_BASE_URL: `${mock}/tavily`,
   VITE_JINA_BASE_URL: `${mock}/jina`
 });

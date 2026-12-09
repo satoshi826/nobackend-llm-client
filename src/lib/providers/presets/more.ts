@@ -4,6 +4,7 @@ import type { ModelInfo, ProviderEvent, ProviderPreset } from '../types';
 import { CHAT_COMPLETIONS_PARAMS, numberOf } from '../openai-compatible';
 import { ANTHROPIC_PARAMS, claudeThinking } from '../anthropic';
 import { GEMINI_PARAMS, geminiLevels } from '../gemini';
+import { openaiEfforts, RESPONSES_PARAMS } from '../openai-responses';
 import { ENDPOINTS, type Endpoint } from '../endpoints';
 import { definePreset, FLEX_PARAMS, flexTier } from './define';
 import { t as tp } from './messages';
@@ -116,29 +117,27 @@ export const geminiPreset = definePreset(ENDPOINTS.gemini, {
   }
 });
 
-// ---- OpenAI (Chat Completions; images go through the images feature with the same key) ----
-/**
- * The effort levels of a model and its default, by its name (the model list says nothing of what a model can do), as
- * the model pages list them (read 2026-12-09): 'none' on gpt-6-sol, gpt-6-luna and gpt-6.1-terra only, the default
- * medium where a page says so (GPT-6.2 and Astra say none); GPT-5 and the o-series the three common ones
- */
-function openaiEfforts(id: string): { levels: string[]; default?: string } | undefined {
-  if (/^gpt-([6-9]|\d{2})/.test(id))
-    return { levels: [...(/^gpt-6-(sol|luna)|^gpt-6\.1-terra/.test(id) ? ['none'] : []), 'low', 'medium', 'high', 'xhigh', 'max'], ...(/^gpt-6(\.1)?-(sol|luna|terra)/.test(id) ? { default: 'medium' } : {}) };
-  if (/^o\d|^gpt-5/.test(id)) return { levels: ['low', 'medium', 'high'], default: 'medium' };
-  return undefined;
-}
+// ---- OpenAI (Responses API: lib/providers/openai-responses.ts; images go through the images feature with the same key) ----
 /** Models that take no images (every model since GPT-4o takes them) */
 const OPENAI_TEXT_ONLY = /^gpt-3\.5|^gpt-4(-\d{4})?$|^o1-mini|^o3-mini/;
-const OPENAI_SKIP = /image|audio|realtime|tts|transcribe|embedding|moderation|search|instruct|dall-e|whisper|babbage|davinci|codex|computer-use|deep-research/;
+const OPENAI_SKIP = /image|audio|realtime|tts|transcribe|embedding|moderation|search|instruct|dall-e|whisper|babbage|davinci|computer-use|deep-research/;
+/** Models that take the web_search tool (the web search guide: GPT-4o and 4.1 but 4.1-nano, GPT-5 and later, o3 and later) */
+const openaiSearches = (id: string) => /^gpt-(4o|4\.1|[5-9]|\d{2})|^o[3-9]/.test(id) && !id.startsWith('gpt-4.1-nano');
 export const openaiPreset = definePreset(ENDPOINTS.openai, {
   pdfInput: true,
   keyUrl: 'https://platform.openai.com/api-keys',
   creditUrl: 'https://platform.openai.com/settings/organization/billing',
-  // Not yet tried with a real key: whether gpt-6.2-sol answers on Chat Completions
+  // Not yet tried with a real key
   defaultModels: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol'],
-  // Chat Completions does not take earlier reasoning back
-  reasoningResend: 'never',
+  // A reasoning model reads its earlier reasoning (encrypted items sent back), and it keeps the start the cache holds
+  earlierReasoning: (id) => (openaiEfforts(id) ? 'helps' : undefined),
+  // OpenAI's web_search tool (added by the adapter when ChatRequest.webSearch is set)
+  nativeWebSearch: {
+    supports: (id) => openaiSearches(id),
+    get note() {
+      return tp('openai.searchNote');
+    }
+  },
   copy: {
     get destinationNote() {
       return tp('openai.destinationNote');
@@ -146,17 +145,7 @@ export const openaiPreset = definePreset(ENDPOINTS.openai, {
   },
   // Flex is billed at Batch API rates, half the standard price
   ...flexTier(0.5),
-  params: {
-    ...CHAT_COMPLETIONS_PARAMS,
-    ...FLEX_PARAMS,
-    max_completion_tokens: { offered: "the chat's answer length (the model list gives no longest)" },
-    reasoning_effort: { offered: "the levels of the model's page, by its name ('none' turns thinking off): the model list gives none" },
-    prompt_cache_key: { auto: "the conversation's id: its requests reach the machine that holds its cache" },
-    verbosity: { out: 'not yet offered' },
-    web_search_options: { out: 'not yet offered: search on Chat Completions takes the search models, left out of the list' }
-  },
-  // A conversation's requests go to the machine that holds its cache
-  transformRequest: (body, req) => (req.cacheKey ? { ...body, prompt_cache_key: req.cacheKey } : body),
+  params: { ...RESPONSES_PARAMS, ...FLEX_PARAMS },
   modelsPath: 'models',
   mapModel(raw, providerId) {
     const id = String(raw?.id ?? '');
@@ -164,7 +153,7 @@ export const openaiPreset = definePreset(ENDPOINTS.openai, {
     const efforts = openaiEfforts(id);
     return model(providerId, id, id, {
       releasedAt: timeOf(raw.created),
-      capabilities: { tools: true, vision: !OPENAI_TEXT_ONLY.test(id), reasoning: !!efforts, reasoningEffort: efforts?.levels, defaultEffort: efforts?.default },
+      capabilities: { tools: true, vision: !OPENAI_TEXT_ONLY.test(id), reasoning: !!efforts, reasoningEffort: efforts?.levels, defaultEffort: efforts?.default, webSearch: openaiSearches(id) },
       deprecated: typeof raw.shutdown_date === 'string' ? { date: raw.shutdown_date } : undefined
     });
   }

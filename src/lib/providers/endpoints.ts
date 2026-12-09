@@ -5,7 +5,7 @@
 import { t as tp } from './messages';
 
 export type Env = Record<string, string | undefined>;
-export type AdapterKind = 'openai-compatible' | 'anthropic' | 'gemini';
+export type AdapterKind = 'openai-compatible' | 'openai-responses' | 'anthropic' | 'gemini';
 
 export interface Endpoint {
   id: string;
@@ -46,6 +46,7 @@ type Builtin = Omit<Endpoint, 'id' | 'baseUrl' | 'name' | 'kind' | 'publicModels
 /** Paths every provider of a kind is called on (chat and the model list); a provider's own paths add to these */
 const KIND_PATHS: Record<AdapterKind, string[]> = {
   'openai-compatible': ['chat/completions', 'models'],
+  'openai-responses': ['responses', 'models'],
   anthropic: ['messages', 'models'],
   gemini: ['models', 'models/*:streamGenerateContent']
 };
@@ -97,7 +98,7 @@ const BUILTIN: Record<string, Builtin> = {
     paths: ['models/*:generateContent', 'interactions', 'files/*:download']
   },
   deepseek: { label: 'DeepSeek', url: 'https://api.deepseek.com', env: 'VITE_DEEPSEEK_BASE_URL', keyCheck: 'models', paths: ['user/balance'] },
-  openai: { label: 'OpenAI', url: 'https://api.openai.com/v1', env: 'VITE_OPENAI_BASE_URL', keyCheck: 'models', paths: ['images/generations', 'images/edits'] },
+  openai: { label: 'OpenAI', kind: 'openai-responses', url: 'https://api.openai.com/v1', env: 'VITE_OPENAI_BASE_URL', keyCheck: 'models', paths: ['images/generations', 'images/edits'] },
   groq: { label: 'Groq', url: 'https://api.groq.com/openai/v1', env: 'VITE_GROQ_BASE_URL', keyCheck: 'models' }
 };
 

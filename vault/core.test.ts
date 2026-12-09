@@ -105,7 +105,7 @@ const USED: Record<string, string[]> = {
     'https://generativelanguage.googleapis.com/v1beta/files/abc123:download?alt=media'
   ],
   deepseek: ['https://api.deepseek.com/chat/completions', 'https://api.deepseek.com/models', 'https://api.deepseek.com/user/balance'],
-  openai: ['https://api.openai.com/v1/chat/completions', 'https://api.openai.com/v1/models', 'https://api.openai.com/v1/images/generations', 'https://api.openai.com/v1/images/edits'],
+  openai: ['https://api.openai.com/v1/responses', 'https://api.openai.com/v1/models', 'https://api.openai.com/v1/images/generations', 'https://api.openai.com/v1/images/edits'],
   groq: ['https://api.groq.com/openai/v1/chat/completions', 'https://api.groq.com/openai/v1/models'],
   tavily: ['https://api.tavily.com/search']
 };
@@ -125,7 +125,16 @@ const REFUSED: Record<string, string[]> = {
     'https://openrouter.ai/api/v1/videos/job%201',
     'https://openrouter.ai/api/v1/videos/...'
   ],
-  openai: ['https://api.openai.com/v1/organization/admin_api_keys', 'https://api.openai.com/v1/organization/projects/p/api_keys', 'https://api.openai.com/v1/files', 'https://api.openai.com/v1/chat/completions/abc'],
+  openai: [
+    'https://api.openai.com/v1/organization/admin_api_keys',
+    'https://api.openai.com/v1/organization/projects/p/api_keys',
+    'https://api.openai.com/v1/files',
+    // Chat goes to the Responses API only; a stored response, its input items or a conversation are never reached
+    'https://api.openai.com/v1/chat/completions',
+    'https://api.openai.com/v1/responses/resp_abc',
+    'https://api.openai.com/v1/responses/resp_abc/input_items',
+    'https://api.openai.com/v1/conversations'
+  ],
   anthropic: ['https://api.anthropic.com/v1/organizations/api_keys', 'https://api.anthropic.com/v1/organizations/users', 'https://api.anthropic.com/v1/files'],
   gemini: [
     'https://generativelanguage.googleapis.com/v1beta/files',

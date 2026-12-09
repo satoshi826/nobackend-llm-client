@@ -15,7 +15,7 @@
 import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, ParamList, ProviderAdapter, ProviderEvent, Part } from './types';
 import { parseSSE } from './sse';
 import { classifyError, failureOf, isAbort } from './errors';
-import { mediaOf, send, textOf, toolFailureText } from './openai-compatible';
+import { mediaOf, send, textOf, toolResultText } from './openai-compatible';
 import { t as tp } from './messages';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
@@ -52,10 +52,6 @@ export const ANTHROPIC_PARAMS: ParamList = {
 };
 /** The instruction for an answer asked for as any JSON object */
 const JSON_ONLY = 'Answer with one JSON object only, with no text before or after it.';
-
-function toolResultText(t: ToolPart): string {
-  return toolFailureText(t) ?? (typeof t.modelOutput === 'string' ? t.modelOutput : JSON.stringify(t.modelOutput ?? null));
-}
 
 /** A media part as a content block: an image, or a PDF as a document */
 const anthropicMedia = (m: MediaPart) => ({ type: m.mimeType === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: m.mimeType, data: m.data } });

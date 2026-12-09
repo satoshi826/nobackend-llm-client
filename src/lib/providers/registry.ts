@@ -1,5 +1,6 @@
 import type { ProviderAdapter, ProviderConfig, ProviderPreset } from './types';
 import { openAICompatibleAdapter } from './openai-compatible';
+import { openaiResponsesAdapter } from './openai-responses';
 import { anthropicAdapter } from './anthropic';
 import { geminiAdapter } from './gemini';
 import { ENDPOINTS } from './endpoints';
@@ -24,6 +25,6 @@ export function getPreset(id: string): ProviderPreset {
   return p;
 }
 
-const ADAPTERS: Record<ProviderConfig['kind'], ProviderAdapter> = { 'openai-compatible': openAICompatibleAdapter, anthropic: anthropicAdapter, gemini: geminiAdapter };
+const ADAPTERS: Record<ProviderConfig['kind'], ProviderAdapter> = { 'openai-compatible': openAICompatibleAdapter, 'openai-responses': openaiResponsesAdapter, anthropic: anthropicAdapter, gemini: geminiAdapter };
 
 export const getAdapter = (cfg: ProviderConfig): ProviderAdapter => ADAPTERS[cfg.kind];

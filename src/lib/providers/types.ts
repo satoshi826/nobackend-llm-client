@@ -85,13 +85,15 @@ export interface MediaPart {
 }
 
 /**
- * A provider's seal on a piece of reasoning (Anthropic's thinking signature). The provider wants the reasoning back
- * with it, unchanged; no other provider reads it
+ * A provider's seal on a piece of reasoning (Anthropic's thinking signature, OpenAI's encrypted reasoning). The
+ * provider wants the reasoning back with it, unchanged; no other provider reads it
  */
 export interface ReasoningSignature {
-  /** The adapter that made it ('anthropic') */
+  /** The adapter that made it ('anthropic', 'openai') */
   provider: string;
   value: string;
+  /** The provider's id of the reasoning, where it wants that back too (OpenAI's reasoning item) */
+  id?: string;
 }
 
 export type Part =

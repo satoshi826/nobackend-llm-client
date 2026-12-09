@@ -7,6 +7,7 @@ import type {
   ModelInfo,
   ProviderAdapter,
   ProviderConfig,
+  ProviderError,
   ProviderEvent,
   ProviderPreset,
   MediaPart,
@@ -40,6 +41,11 @@ export function toolFailureText(t: Extract<Part, { type: 'tool' }>): string | un
   return undefined;
 }
 
+/** What the model reads as a tool call's result: what went wrong, or the tool's output as text */
+export function toolResultText(t: Extract<Part, { type: 'tool' }>): string {
+  return toolFailureText(t) ?? (typeof t.modelOutput === 'string' ? t.modelOutput : JSON.stringify(t.modelOutput ?? null));
+}
+
 export function joinUrl(base: string, path: string): string {
   // "../x" climbs out of the base path (e.g. a model list kept beside /v1)
   if (path.startsWith('../')) return new URL(path, base.replace(/\/+$/, '') + '/').toString();
@@ -52,6 +58,36 @@ export function joinUrl(base: string, path: string): string {
  */
 export function send(cfg: ProviderConfig, preset: ProviderPreset, transport: Transport, auth: AuthRef | undefined, path: string, init: RequestInit & { headers: Record<string, string> }): Promise<Response> {
   return sendOrFail(() => transport.fetch(joinUrl(cfg.baseUrl, path), { ...init, headers: { ...init.headers, ...cfg.headers } }, auth), preset.corsHint);
+}
+
+/** A body to send instead of one the provider refused with this error (undefined: the refusal stands) */
+export type Fallback = (body: Record<string, any>, error: ProviderError) => Record<string, any> | undefined;
+
+/** The flex tier can refuse a request (busy, or not offered for this model): once more in the standard tier */
+export const standardTier: Fallback = (body, e) => {
+  if (body.service_tier !== 'flex' || e.status === undefined || e.status === 401 || e.status === 403) return undefined;
+  const { service_tier: _flex, ...standard } = body;
+  return standard;
+};
+
+/** Whether a request asks for the flex tier: the connection has one and its setting is on */
+export const asksFlex = (preset: ProviderPreset, req: ChatRequest) => !!preset.flex && req.providerOptions?.[preset.id]?.service_tier === 'flex';
+
+/** POST a streaming request; a refused one is sent again as the first fallback that takes it says, each fallback once */
+export async function postStream(cfg: ProviderConfig, preset: ProviderPreset, transport: Transport, auth: AuthRef | undefined, path: string, body: Record<string, any>, signal: AbortSignal, fallbacks: Fallback[]): Promise<Response> {
+  const left = [...fallbacks];
+  for (;;) {
+    try {
+      return await send(cfg, preset, transport, auth, path, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(body), signal });
+    } catch (e) {
+      if (!(e instanceof ProviderFailure)) throw e;
+      let next: Record<string, any> | undefined;
+      const i = left.findIndex((f) => (next = f(body, e.error)) !== undefined);
+      if (i < 0 || !next) throw e;
+      left.splice(i, 1);
+      body = next;
+    }
+  }
 }
 
 /** A message's text: its text parts, and the text of media parts that go without their file */
@@ -107,10 +143,7 @@ export function toOpenAIMessages(messages: ChatMessage[]): any[] {
       }
       out.push(msg);
       // Every call gets its result (one a stopped answer left unfinished says so): a call without one is refused
-      for (const t of toolParts) {
-        const content = toolFailureText(t) ?? (typeof t.modelOutput === 'string' ? t.modelOutput : JSON.stringify(t.modelOutput ?? null));
-        out.push({ role: 'tool', tool_call_id: t.toolCallId, content });
-      }
+      for (const t of toolParts) out.push({ role: 'tool', tool_call_id: t.toolCallId, content: toolResultText(t) });
       // A tool message carries text only: what the results show as files comes next, in a user message of its own
       const shown = toolParts.flatMap((t) => mediaOf(t.modelMedia ?? []).map((media) => ({ call: t, media })));
       if (shown.length)
@@ -172,7 +205,7 @@ export function buildChatBody(preset: ProviderPreset, req: ChatRequest): Record<
   const format = req.responseFormat;
   if (format?.type === 'json') body.response_format = { type: 'json_object' };
   else if (format) body.response_format = { type: 'json_schema', json_schema: { name: format.name, schema: format.schema, ...(format.strict !== undefined ? { strict: format.strict } : {}) } };
-  if (preset.flex && req.providerOptions?.[preset.id]?.service_tier === 'flex') body.service_tier = 'flex';
+  if (asksFlex(preset, req)) body.service_tier = 'flex';
   if (preset.transformRequest) body = preset.transformRequest(body, req);
   return body;
 }
@@ -207,18 +240,9 @@ async function* streamChat(
   req: ChatRequest,
   transport: Transport
 ): AsyncGenerator<ProviderEvent> {
-  const body = buildChatBody(preset, req);
-  const post = (b: Record<string, any>) =>
-    send(cfg, preset, transport, auth, 'chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(b), signal: req.signal });
   let res: Response;
   try {
-    res = await post(body).catch((e) => {
-      // The flex tier can refuse a request (busy, or not offered for this model): once more in the standard tier
-      const status = e instanceof ProviderFailure ? e.error.status : undefined;
-      if (body.service_tier !== 'flex' || status === undefined || status === 401 || status === 403) throw e;
-      const { service_tier: _flex, ...standard } = body;
-      return post(standard);
-    });
+    res = await postStream(cfg, preset, transport, auth, 'chat/completions', buildChatBody(preset, req), req.signal, [standardTier]);
   } catch (e) {
     yield { type: 'error', error: failureOf(e, preset.corsHint) };
     return;

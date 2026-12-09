@@ -67,7 +67,7 @@ The vault page (`vault/`) is the only page that reads, stores, shows or sends AP
 Before sending, the vault (`keyedFetch`, `refusal` in `vault/store.ts`):
 
 - accepts only the providers built into this build and only the host fixed for each at build time (`src/lib/keys/accounts.ts`); providers cannot be added at runtime;
-- accepts on that host only the API paths the app calls with the key: chat, the model list, and per provider its images, video, balance and key check (`paths` in `src/lib/providers/endpoints.ts` and `src/lib/tools/services.ts`). A provider added at build time (`VITE_CUSTOM_PROVIDERS`) gets only `chat/completions` and `models` under its base URL;
+- accepts on that host only the API paths the app calls with the key: chat, the model list, and per provider its images, video, balance and key check (`paths` in `src/lib/providers/endpoints.ts` and `src/lib/tools/services.ts`). OpenAI's chat is `/v1/responses` alone, asked with `store: false`, so no response is kept there and none can be read back (`responses/{id}` and `conversations` are not allowed). A provider added at build time (`VITE_CUSTOM_PROVIDERS`) gets only `chat/completions` and `models` under its base URL;
 - compares the path as it is sent, segment by segment, and takes only segments of letters, digits and `-._~:`: a path with any percent-encoding (an encoded or doubly encoded `.`, `/` or `\`), `;`, a dot segment (`..`), or an empty segment (`//`) matches none of them, and a path parameter (an id, a model name) is never only dots; the query string is not compared;
 - accepts only `https` (plain `http` only for localhost) and no user name or password in the address;
 - accepts only `GET` and `POST`, with a text body;

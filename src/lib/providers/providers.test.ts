@@ -273,10 +273,6 @@ describe('prompt cache', () => {
     expect(JSON.parse(String(capture.init!.body)).prompt_cache_key).toBe('conv-1');
     expect((evs.find((e) => e.type === 'usage') as any).usage).toMatchObject({ cachedInputTokens: 80, cacheWriteTokens: 15 });
   });
-  it('sends a cache key to OpenAI', () => {
-    const body = PRESETS.openai.transformRequest!({ model: 'm', messages: [] }, { model: 'm', messages: [], cacheKey: 'conv-1', signal: new AbortController().signal });
-    expect(body.prompt_cache_key).toBe('conv-1');
-  });
 });
 
 describe('balance APIs', () => {

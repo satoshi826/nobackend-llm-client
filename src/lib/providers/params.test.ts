@@ -10,6 +10,7 @@ import { anthropicPreset, customPreset } from './presets/more';
 import { buildChatBody } from './openai-compatible';
 import { buildAnthropicBody } from './anthropic';
 import { buildGeminiBody } from './gemini';
+import { buildResponsesBody } from './openai-responses';
 import { checkParams } from './param-check';
 
 const yes = { supported: true };
@@ -77,7 +78,9 @@ const MORE_MODELS: Record<string, string[]> = {
   venice: ['venice-uncensored'],
   // Thinking off on Claude 4.6, turned on at a level
   anthropic: ['claude-sonnet-4-6'],
-  together: ['openai/gpt-oss-120b', 'zai-org/GLM-5.2']
+  together: ['openai/gpt-oss-120b', 'zai-org/GLM-5.2'],
+  // One that does not reason, which takes temperature
+  openai: ['gpt-4.1']
 };
 
 const has = (c: ModelCapabilities, k: keyof Expected) => (k === 'reasoningEffort' ? !!c.reasoningEffort?.some((e) => e !== 'none') : k === 'off' ? !!c.reasoningEffort?.includes('none') : !!c[k]);
@@ -103,7 +106,8 @@ function bodies(preset: ProviderPreset, m: ModelInfo): unknown[] {
   const settings = Object.fromEntries((preset.settings ?? []).map((s) => [s.key, true]));
   const search = preset.nativeWebSearch?.supports(m.id, m) ?? false;
   const kind = ENDPOINTS[preset.id]?.kind ?? 'openai-compatible';
-  const build = (req: ChatRequest) => (kind === 'anthropic' ? buildAnthropicBody(req) : kind === 'gemini' ? buildGeminiBody(req) : buildChatBody(preset, req));
+  const build = (req: ChatRequest) =>
+    kind === 'anthropic' ? buildAnthropicBody(req) : kind === 'gemini' ? buildGeminiBody(req) : kind === 'openai-responses' ? buildResponsesBody(preset, req) : buildChatBody(preset, req);
   return (['chat', 'summary'] as const).flatMap((purpose) => {
     const webSearch = purpose === 'chat' && search ? 'on' : 'off';
     const options = preset.requestOptions?.({ purpose, webSearch, settings });

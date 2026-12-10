@@ -102,6 +102,10 @@ export function withTakenPaths<T>(fn: (space: PathSpace) => Promise<T>): Promise
 export function ensureCatalog(): Promise<void> {
   loading ??= userFs
     .load()
+    // The page answers input between reading the store and working out every path (each takes a while with thousands
+    // of files); the nodes are taken after it, with what changed meanwhile
+    .then(() => new Promise((r) => setTimeout(r, 0)))
+    .then(() => userFs.load())
     .then((got) => {
       tree.put(got.nodes);
       for (const id of got.held) held.add(id);

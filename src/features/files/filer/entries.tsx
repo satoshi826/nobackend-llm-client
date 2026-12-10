@@ -206,6 +206,9 @@ export const Card = memo(function Card({ it, picked, api }: { it: FilerItem; pic
       data-entry={it.key}
       class={cx(
         'lift group relative flex flex-col overflow-hidden rounded-[18px] border bg-glass select-none [-webkit-touch-callout:none]',
+        // A text's beginning takes a while to lay out: off screen it is skipped until it comes near (a picture is not:
+        // skipping it costs more as it scrolls in)
+        it.file.kind === 'text' && !page && '[content-visibility:auto] [contain-intrinsic-block-size:auto_200px]',
         picked ? 'border-accent ring-2 ring-accent/40' : 'border-line hover:border-line-strong'
       )}
       {...entry.handlers}

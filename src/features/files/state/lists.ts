@@ -11,7 +11,11 @@ export const folderList = signal<FolderEntry[]>([]);
 
 /** Bring the lists up to date (the catalog is in memory once loaded, so this is cheap) */
 export async function refreshFiles(): Promise<void> {
+  const first = !fileList.peek();
   const [files, folders] = await Promise.all([fdb.listFiles(), fdb.listFolders()]);
+  // The first time, the page answers input between working out the lists and drawing what shows them (each takes a
+  // while with thousands of files)
+  if (first) await new Promise((r) => setTimeout(r, 0));
   fileList.value = files;
   // The same list while no folder came, went or changed: what derives from it is not worked out again
   if (folders.length !== folderList.peek().length || folders.some((f, i) => f !== folderList.peek()[i])) folderList.value = folders;

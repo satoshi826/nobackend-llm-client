@@ -78,12 +78,14 @@ export function shellOf(d: ShellDeps) {
     const inSkills = (id: string) => st.places.get(id)?.mount === 'skills';
     /** The current content of a file of the tree */
     const content = async (id: string): Promise<string | Blob | undefined> => (inSkills(id) ? store.read(id, 'current', '') : ((await fdb.readBytes(id)) ?? undefined));
+    /** Its bytes: a text's encoded from the text as kept (made into bytes once, not through a Blob) */
+    const bytes = async (id: string): Promise<Uint8Array> => bytesOf(inSkills(id) ? await store.read(id, 'current', '') : await fdb.readStored(id));
     const served = new Map<string, Uint8Array>();
     const r = await runShell(
       { line, cwd: st.cwd, env: { HOME: st.cwd, USER: 'user', PATH: '/bin' }, tty: true, tree: st.entries, scratch: st.scratch, missing, limits, python },
       {
         async read(e: ShellEntry) {
-          const data = await bytesOf(await content(e.id));
+          const data = await bytes(e.id);
           served.set(e.id, data);
           return data;
         },
@@ -97,7 +99,7 @@ export function shellOf(d: ShellDeps) {
     if (r.stopped || r.error) return { ...base, stopped: r.stopped ? stoppedText(r.stopped, r.limitMs) : r.error };
     const checked = checkChanges(r.changes, st, d.paths());
     if ('refused' in checked) return { ...base, refused: checked.refused };
-    const before = async (id: string) => served.get(id) ?? bytesOf(await content(id));
+    const before = async (id: string) => served.get(id) ?? bytes(id);
     return {
       ...base,
       asks: checked.verdict === 'ask',

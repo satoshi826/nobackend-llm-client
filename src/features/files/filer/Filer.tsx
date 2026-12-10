@@ -5,6 +5,7 @@
 // click); entries can be dragged onto a folder, and files from the device dropped anywhere (into the open folder).
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { memo } from 'preact/compat';
 import { baseName, folderOf, isInside, pathKey } from '../../../lib/paths';
 import { confirmDeleteMedia } from '../../../components/media/Viewer';
 import { askConfirm } from '../../../components/ConfirmDialog';
@@ -39,6 +40,7 @@ import {
   setFilerPrefs,
   showInFinder,
   type FilerOrder,
+  type FilerPrefs,
   type FilerSort,
   type FilerView
 } from '../state';
@@ -320,21 +322,7 @@ export function Filer() {
         start={<span class="px-1 text-xs text-muted tabular-nums">{count === null ? '' : count === 1 ? t('filer.countOne') : t('filer.count', { n: formatNumber(count) })}</span>}
         // An open folder's chats: from memory, so with the folder at once, before its entries
         beforeEnd={here && <FolderChats path={here} />}
-        end={
-          <>
-            {/* How the list is shown: under the header, which keeps its room for the path and the search */}
-            <SortMenu prefs={prefs} />
-            <Segmented
-              label={t('filer.layout')}
-              items={[
-                { id: 'grid', label: t('filer.grid'), icon: 'grid', iconOnly: true },
-                { id: 'list', label: t('filer.list'), icon: 'list', iconOnly: true }
-              ]}
-              value={prefs.layout}
-              onChange={(layout) => void setFilerPrefs({ layout })}
-            />
-          </>
-        }
+        end={<ListControls prefs={prefs} />}
       />
 
       {/* Room at the top for a card that lifts on hover (the scroll area clips it otherwise) */}
@@ -405,6 +393,27 @@ export function Filer() {
     </main>
   );
 }
+
+/**
+ * How the list is shown: under the header, which keeps its room for the path and the search. Drawn again only when the
+ * preferences change (the layout switch measures where its highlight goes each time it is drawn)
+ */
+const ListControls = memo(function ListControls({ prefs }: { prefs: FilerPrefs }) {
+  return (
+    <>
+      <SortMenu prefs={prefs} />
+      <Segmented
+        label={t('filer.layout')}
+        items={[
+          { id: 'grid', label: t('filer.grid'), icon: 'grid', iconOnly: true },
+          { id: 'list', label: t('filer.list'), icon: 'list', iconOnly: true }
+        ]}
+        value={prefs.layout}
+        onChange={(layout) => void setFilerPrefs({ layout })}
+      />
+    </>
+  );
+});
 
 /** What the Files tab shows, as the header's title: the open folder's path (with its menu and what can be added), the type, or the chat */
 function FilerTitle({ api, add }: { api: EntryApi; add: MenuAction[] }) {

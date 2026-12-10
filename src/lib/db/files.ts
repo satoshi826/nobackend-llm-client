@@ -208,6 +208,13 @@ export async function readText(id: string, which: 'current' | 'previous' = 'curr
 /** The current texts of several text files, by id, read together ('' for one with none) */
 export const readTexts = (ids: string[]): Promise<Map<string, string>> => userFs.readTexts(ids);
 
+/** A file's current content as it is kept: a text as its text, other bytes typed by its type; null when it is not stored in this browser */
+export async function readStored(id: string): Promise<string | Blob | null> {
+  await ensureCatalog();
+  if (!catalogFile(id)) return null;
+  return (await content(id, 'current')) ?? null;
+}
+
 /**
  * A file's current content (or the one before its last change) as bytes, typed by its type (a text as UTF-8); null
  * when it is not stored in this browser

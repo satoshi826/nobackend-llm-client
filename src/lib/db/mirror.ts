@@ -4,7 +4,6 @@
 // marker then tells the app that the database it finds empty held data, and the copy brings those back.
 // The copy holds the rows as the database stores them: with a passphrase, encrypted, with the data key wrapped by the
 // passphrase as the database keeps it. Never an API key (the key vault keeps those), never a conversation or a file.
-import { fromBase64, toBase64 } from '../base64';
 import type { DataKey } from '../crypto/data';
 import { isTextMime } from '../paths';
 import { openStored } from './bytes';
@@ -12,6 +11,7 @@ import * as repo from './repo';
 import { db, databaseName, type SettingRecord, type Skill, type SkillFileRecord } from './schema';
 import { DATA_KEY_SETTING, openValue, unseal } from './sealed';
 import { putSkill } from './skills';
+import { pack, unpack } from './row-json';
 
 export type MirrorPart = 'settings' | 'skills';
 
@@ -82,30 +82,6 @@ export function writeStored(what: string, value: unknown) {
   if (!s) throw new Error('localStorage is not available');
   if (value === null) s.removeItem(keyOf(what));
   else s.setItem(keyOf(what), JSON.stringify(value));
-}
-
-// ---- Rows as JSON: bytes (encrypted fields, file contents) as base64 ----
-async function pack(v: unknown): Promise<unknown> {
-  if (v instanceof Uint8Array) return { $bytes: toBase64(v) };
-  if (v instanceof Blob) return { $blob: toBase64(await v.arrayBuffer()), type: v.type };
-  if (Array.isArray(v)) return Promise.all(v.map(pack));
-  if (v && typeof v === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v)) out[k] = await pack(x);
-    return out;
-  }
-  return v;
-}
-
-function unpack(v: unknown): any {
-  if (Array.isArray(v)) return v.map(unpack);
-  if (v && typeof v === 'object') {
-    const o = v as Record<string, unknown>;
-    if (typeof o.$bytes === 'string') return fromBase64(o.$bytes);
-    if (typeof o.$blob === 'string') return new Blob([fromBase64(o.$blob)], { type: String(o.type ?? '') });
-    return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, unpack(x)]));
-  }
-  return v;
 }
 
 const packed = async (v: unknown) => JSON.stringify(await pack(v));

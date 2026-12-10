@@ -8,6 +8,7 @@ import { dataLock } from '../../state/lock';
 import { closeLoss, loss, restoreCopy } from '../../state/mirror';
 import { showToast } from '../../state/ui';
 import { askConfirm } from '../ConfirmDialog';
+import { canRestoreFromFolder, restoreFromFolder } from '../restore-folder';
 import { Button, Icon, Spinner } from '../ui';
 import { t as tc } from '../messages';
 import { WithSettingsLink } from './Onboarding';
@@ -58,6 +59,7 @@ export function LossNote() {
             <>
               <p>{t('loss.what', { conversations: n(l.before.conversations), skills: n(l.before.skills), files: n(l.before.files) })}</p>
               <p>{copy ? t('loss.copy', { skills: n(copy.skills) }) : t('loss.noCopy')}</p>
+              {canRestoreFromFolder && <p>{t('loss.folder')}</p>}
               {copy && !canOpen && (
                 <p>
                   <WithSettingsLink text={t('loss.sealed')} label={t('onb.settingsLink')} tab="connections" />
@@ -76,6 +78,12 @@ export function LossNote() {
                   <Button variant="primary" disabled={busy} onClick={() => void restore()}>
                     {busy ? <Spinner class="size-4" /> : <Icon name="history" />}
                     {t('loss.restore')}
+                  </Button>
+                )}
+                {canRestoreFromFolder && (
+                  <Button variant={copy && canOpen ? 'outline' : 'primary'} disabled={busy} onClick={() => void restoreFromFolder()}>
+                    <Icon name="folder" />
+                    {tc('app.restoreFolder')}
                   </Button>
                 )}
                 <Button variant="outline" disabled={busy} onClick={decline}>

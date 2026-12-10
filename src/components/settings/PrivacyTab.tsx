@@ -11,12 +11,13 @@ import { accountById } from '../../lib/keys/accounts';
 import { FETCH_ROUTES } from '../../lib/fetcher/config';
 import { filesFolder, fileUsage } from '../../lib/db/files';
 import { askConfirm } from '../ConfirmDialog';
+import { canRestoreFromFolder, restoreFromFolder } from '../restore-folder';
 import { safariClearsData } from '../device';
 
 import { Button, HelpTip, Icon, Spinner, TextField } from '../ui';
 import { Group, Row, ToggleRow } from './settings-ui';
 import { t } from './messages';
-import { sentences } from '../messages';
+import { sentences, t as tc } from '../messages';
 import { formatBytes, formatDateTime, formatNumber } from '../../lib/i18n';
 
 const ONE_DECIMAL = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
@@ -188,6 +189,12 @@ export function PrivacyTab() {
                   <Icon name="upload" />
                   {t('privacy.import')}
                 </Button>
+                {canRestoreFromFolder && (
+                  <Button variant="outline" onClick={() => void restoreFromFolder()}>
+                    <Icon name="folder" />
+                    {tc('app.restoreFolder')}
+                  </Button>
+                )}
               </div>
               {pendingFile && (
                 <form

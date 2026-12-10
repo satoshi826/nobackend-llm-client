@@ -1,11 +1,16 @@
 // A folder picked in the browser, over a stand-in of the File System Access API: it lists and writes as the desktop
 // app's Files folder does (names folded, the system's files and dot folders left out, a write over a change refused),
-// waits for the user's leave, and the files move into it and back with their nodes.
+// waits for the user's leave, and the files move into it and back with their nodes. The copy of the data kept there
+// is written by groups, by one database, and comes back whole.
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from './schema';
 import { pickedDisk } from './picked-folder';
 import { StaleWrite } from './folder-store';
+import { readCopy, readCopyInfo, restoreCopy, writeCopy } from './folder-copy';
+import { onTableWrite } from './changes';
+import { seal, setDataKey, unseal } from './sealed';
+import { generateDataKey } from '../crypto/data';
 
 // A browser that lets the user pick a folder (the page's events are not needed here)
 vi.stubGlobal('showDirectoryPicker', () => undefined);
@@ -75,7 +80,7 @@ class FakeDir {
     return this.leave;
   }
   /** Puts a file at a path, as another program would */
-  put(path: string, text: string) {
+  put(path: string, text: string): void {
     const [first, ...rest] = path.split('/');
     if (rest.length) {
       let d = this.entries.get(first);
@@ -199,5 +204,91 @@ describe('moving the files into a folder and back', () => {
     expect(back.filesFolder()).toBeUndefined();
     expect(await back.readText('a')).toBe('plan');
     expect(await root.texts()).toEqual({ 'trip/plan.md': 'plan', 'more.md': 'more' });
+  });
+});
+
+describe('the copy of the data in the folder', () => {
+  const conv = (id: string, title: string) => ({ id, title, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [] }) as never;
+  const msg = (id: string, conversationId: string, content: string) => ({ id, conversationId, parentId: null, createdAt: 1, status: 'done', role: 'user', content }) as never;
+  const copyFiles = async (root: FakeDir) => Object.keys(await root.texts()).filter((p) => p.startsWith('.nobackend-llm-client/')).sort();
+
+  beforeEach(async () => {
+    setDataKey(null);
+    await Promise.all(db().tables.map((t) => t.clear()));
+  });
+
+  it('a delete tells the rows it removed, so their groups are known', async () => {
+    await db().messages.bulkPut([msg('m1', 'c1', 'hi'), msg('m2', 'c2', 'yo')]);
+    const heard: [string, unknown][] = [];
+    const off = onTableWrite((table, rows) => heard.push([table, rows && rows.map((r) => (r as { conversationId: string }).conversationId)]));
+    await db().messages.where('conversationId').equals('c2').delete();
+    await db().usage.clear();
+    off();
+    expect(heard).toEqual([
+      ['messages', ['c2']],
+      ['usage', null]
+    ]);
+  });
+
+  it('writes a group per conversation, skill, content and month, and only the groups changed', async () => {
+    const root = new FakeDir('notes');
+    await db().conversations.bulkPut([conv('c1', 'one'), conv('c2', 'two')]);
+    await db().messages.bulkPut([msg('m1', 'c1', 'hi'), msg('m2', 'c2', 'yo')]);
+    await db().fileData.bulkPut([{ id: 'f:previous', fileId: 'f', text: 'old' }, { id: 'f:thumb', fileId: 'f', data: new Blob(['x']) }] as never);
+    await db().usage.put({ id: 'u', at: Date.UTC(2026, 11, 3), providerId: 'p', model: 'm', kind: 'chat' } as never);
+    await db().settings.bulkPut([{ key: 'settings', value: { lang: 'ja' } }, { key: 'here:filesFolder', value: 'handle' }]);
+    expect(await writeCopy(asHandle(root), 'all')).toMatchObject({ at: expect.any(Number) });
+    expect(await copyFiles(root)).toEqual([
+      '.nobackend-llm-client/app.json',
+      '.nobackend-llm-client/contents/f.previous.json',
+      '.nobackend-llm-client/conversations/c1.json',
+      '.nobackend-llm-client/conversations/c2.json',
+      '.nobackend-llm-client/settings.json',
+      '.nobackend-llm-client/usage/2026-12.json'
+    ]);
+    expect((await root.texts())['.nobackend-llm-client/settings.json']).not.toContain('here:');
+
+    await db().conversations.delete('c2');
+    await db().messages.delete('m2');
+    await db().messages.put(msg('m1', 'c1', 'changed'));
+    await writeCopy(asHandle(root), ['conversations/c1', 'conversations/c2']);
+    const texts = await root.texts();
+    expect(texts['.nobackend-llm-client/conversations/c1.json']).toContain('changed');
+    expect(texts['.nobackend-llm-client/conversations/c2.json']).toBeUndefined();
+  });
+
+  it('is written by one database: another leaves it as it is, unless it takes it over', async () => {
+    const root = new FakeDir('notes');
+    await db().conversations.put(conv('c1', 'one'));
+    await writeCopy(asHandle(root), 'all');
+    const before = await readCopyInfo(asHandle(root));
+    // Another browser's database: a writer of its own
+    await db().settings.put({ key: 'here:copyWriter', value: 'other' });
+    expect(await writeCopy(asHandle(root), ['conversations/c1'])).toBe('other');
+    expect((await readCopyInfo(asHandle(root)))?.writer).toBe(before?.writer);
+    await writeCopy(asHandle(root), 'all', true);
+    expect((await readCopyInfo(asHandle(root)))?.writer).toBe('other');
+  });
+
+  it('comes back whole into an emptied database, encrypted again with the data key in use', async () => {
+    const root = new FakeDir('notes');
+    const before = await generateDataKey();
+    await db().conversations.put(await seal('conversations', conv('c1', 'secret title'), before));
+    await db().messages.put(await seal('messages', msg('m1', 'c1', 'hi'), before));
+    await db().settings.put({ key: 'secret:dataKey', value: { wrapped: 'the old key, wrapped' } });
+    await writeCopy(asHandle(root), 'all');
+
+    await Promise.all(db().tables.map((t) => t.clear()));
+    const now = await generateDataKey();
+    setDataKey(now);
+    await db().settings.put({ key: 'secret:dataKey', value: { wrapped: 'the new key, wrapped' } });
+    const copy = await readCopy(asHandle(root));
+    expect(copy?.wrapped).toBe('the old key, wrapped');
+    await restoreCopy(asHandle(root), copy!, before);
+
+    expect((await unseal((await db().conversations.get('c1'))!, now)) as { title: string }).toMatchObject({ title: 'secret title' });
+    expect((await unseal((await db().messages.get('m1'))!, now)) as unknown as { content: string }).toMatchObject({ content: 'hi' });
+    expect((await db().settings.get('secret:dataKey'))?.value).toEqual({ wrapped: 'the new key, wrapped' });
+    expect(await db().settings.get('here:filesFolder')).toBeDefined();
   });
 });

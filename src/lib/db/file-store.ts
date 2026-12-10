@@ -12,6 +12,9 @@ export const changedOutside = (path: string) => new TranslatedError(() => t('fil
 /** Whether the app may use the picked folder now: none (no folder), allowed, or waiting for the user's leave */
 export type FolderAccess = 'none' | 'allowed' | 'needed';
 
+/** The setting that holds the picked folder's handle (none: the browser's database); of this browser only, so not in backups */
+export const FOLDER_SETTING = 'here:filesFolder';
+
 /** Choosing where the files are kept, where the user can (a browser that lets them pick a folder; the desktop app's are always its Files folder) */
 export interface FolderChoice {
   /** Asks the user for a folder (null when they cancel) */
@@ -25,4 +28,6 @@ export interface FolderChoice {
   onAccess(fn: (a: FolderAccess) => void): () => void;
   /** Asks the user for leave to use the picked folder (from a click); true once given */
   allow(): Promise<boolean>;
+  /** The picked folder the files are kept in (null: the browser's database), once the files were first listed */
+  picked(): FileSystemDirectoryHandle | null;
 }

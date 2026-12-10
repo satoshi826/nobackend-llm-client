@@ -25,6 +25,10 @@ interface WithLeave {
   queryPermission(o: { mode: 'readwrite' }): Promise<PermissionState>;
   requestPermission(o: { mode: 'readwrite' }): Promise<PermissionState>;
 }
+
+/** Asks the user for leave to use a folder (from a click), when the browser does not give it already; true once given */
+export const askLeave = async (root: Dir) => (await (root as Dir & WithLeave).requestPermission({ mode: 'readwrite' })) === 'granted';
+
 interface Movable {
   move?(to: Dir, name: string): Promise<void>;
 }
@@ -283,7 +287,7 @@ export function pickedDisk(root: Dir, onAccess?: (allowed: boolean) => void) {
     trash: false,
     /** Asks the user for leave to use the folder (from a click); true once given */
     async allow() {
-      const ok = (await (root as Dir & WithLeave).requestPermission({ mode: 'readwrite' })) === 'granted';
+      const ok = await askLeave(root);
       tell(ok);
       if (ok) bump();
       return ok;

@@ -271,7 +271,7 @@ export function db(): AppDB {
     d.on('ready', () => {
       d.backendDB().onclose = () => stop('cleared');
     });
-    // Every write and delete, of any code, tells which table it changed
+    // Every write and delete, of any code, tells which rows of which table it changed: a delete reads its rows first
     d.use({
       stack: 'dbcore',
       name: 'table-writes',
@@ -282,10 +282,12 @@ export function db(): AppDB {
           return {
             ...table,
             mutate: (req) =>
-              table.mutate(req).then((res) => {
-                tableWritten(name);
-                return res;
-              })
+              (req.type === 'delete' ? table.getMany({ trans: req.trans, keys: req.keys }) : Dexie.Promise.resolve(req.type === 'deleteRange' ? null : req.values)).then((rows) =>
+                table.mutate(req).then((res) => {
+                  tableWritten(name, rows && rows.filter(Boolean));
+                  return res;
+                })
+              )
           };
         }
       })

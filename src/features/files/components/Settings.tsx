@@ -4,7 +4,8 @@ import { Group, PermissionRow, Row, ToggleRow } from '../../../components/settin
 import { Button, Icon } from '../../../components/ui';
 import { FILE_TOOLS, FILE_TOOLS_DEFAULT, PREVIEW_PAGE } from '../tools';
 import { allowFolder, fileSettings, filesFolder, folderAccess, folderChoice, moveToBrowser, moveToFolder, moving, showInFinder } from '../state';
-import { formatNumber } from '../../../lib/i18n';
+import { formatDateTime, formatNumber } from '../../../lib/i18n';
+import { copyState, takeOverCopy } from '../../../state/folder-copy';
 import { t } from '../messages';
 import { sentences } from '../../../components/messages';
 
@@ -62,18 +63,28 @@ function MoveButton({ onClick, label }: { onClick: () => void; label: string }) 
   );
 }
 
-/** The folder the user picked: its name, the leave to use it when the browser asks again, and the way back */
+/**
+ * The folder the user picked: its name, how the copy of the data there stands, the leave to use it when the browser
+ * asks again, and the way back
+ */
 function PickedFolder({ name }: { name: string }) {
   const needed = folderAccess.value === 'needed';
+  const copy = copyState.value;
+  const copyNote = copy === 'other' ? t('where.copyOther') : copy && t('where.copyAt', { time: formatDateTime(copy.at) });
   return (
     <Row
       label={name}
-      hint={moving.value ?? (needed ? t('where.needsAccess') : t('where.pickedHint'))}
+      hint={moving.value ?? (needed ? t('where.needsAccess') : sentences(t('where.pickedHint'), copyNote))}
       control={
         <div class="flex flex-wrap justify-end gap-2">
           {needed && (
             <Button variant="primary" class="text-xs" disabled={!!moving.value} onClick={() => void allowFolder()}>
               {t('where.allow')}
+            </Button>
+          )}
+          {copy === 'other' && (
+            <Button variant="outline" class="text-xs" disabled={!!moving.value} onClick={() => void takeOverCopy()}>
+              {t('where.takeOver')}
             </Button>
           )}
           <MoveButton onClick={() => void moveToBrowser(name)} label={t('where.toBrowser')} />

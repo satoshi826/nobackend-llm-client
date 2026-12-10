@@ -9,6 +9,9 @@ export const t = defineMessages(
     'compact.done': '古い {n} 件を要約しました',
     'compact.failed': '要約できませんでした: {message}',
     'conv.newChat': '新しいチャット',
+    'copy.none': '「{folder}」にはこのアプリのデータの写しがありません。',
+    'copy.notAllowed': '「{folder}」を使う許可がないため、戻せませんでした。',
+    'copy.sealed': 'この写しはパスフレーズで暗号化されています。先に「設定 → 接続とキー」で、写しを作ったときのパスフレーズを設定してください。',
     'data.passwordNeeded': 'このバックアップはパスワードで暗号化されています。',
     'data.exportTooLarge': 'バックアップが大きすぎて、このブラウザでは作れませんでした。ほかのタブを閉じてもう一度試すか、画像と動画を含めずに書き出してください。',
     'data.importTooLarge': 'バックアップが大きすぎて、このブラウザでは読み込めませんでした。ほかのタブを閉じてもう一度試してください。',
@@ -28,6 +31,9 @@ export const t = defineMessages(
   {
     en: {
       'approval.stopped': 'Stopped.',
+      'copy.none': '"{folder}" holds no copy of this app\'s data.',
+      'copy.notAllowed': 'The browser didn\'t allow using "{folder}", so nothing was brought back.',
+      'copy.sealed': 'This copy is encrypted with a passphrase. First set the passphrase it was made with, in Settings → Connections and keys.',
       'compact.tooShort': "The conversation isn't long enough to compact yet.",
       'compact.autoDone': 'The conversation got long, so the older messages ({n}) were summarized automatically',
       'compact.done': 'Summarized the older messages ({n})',
@@ -51,6 +57,9 @@ export const t = defineMessages(
     },
     zh: {
       'approval.stopped': '已停止。',
+      'copy.none': '“{folder}”中没有本应用数据的副本。',
+      'copy.notAllowed': '浏览器不允许使用“{folder}”，因此没有恢复任何内容。',
+      'copy.sealed': '此副本已用口令加密。请先在“设置 → 连接与密钥”中设置制作副本时使用的口令。',
       'compact.tooShort': '对话还没有长到需要压缩。',
       'compact.autoDone': '对话变长了，已自动将较早的 {n} 条消息总结为摘要',
       'compact.done': '已将较早的 {n} 条消息总结为摘要',

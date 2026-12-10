@@ -18,6 +18,7 @@ import { isStreaming } from './runs';
 import { holdData, tabState } from './tab';
 import { checkDataKept } from './keep-data';
 import { checkStoredData, noteCleared, watchStoredData } from './mirror';
+import { stopFolderCopy, watchFolderCopy } from './folder-copy';
 
 
 export const ready = signal(false);
@@ -27,7 +28,10 @@ export const startFailed = signal<string | null>(null);
 export const dataStopped = signal<DatabaseStop | null>(null);
 onDatabaseStopped((why) => {
   dataStopped.value = why;
-  if (why === 'cleared') noteCleared();
+  if (why === 'cleared') {
+    noteCleared();
+    stopFolderCopy();
+  }
 });
 
 /**
@@ -59,6 +63,7 @@ async function start() {
   // Before anything is written: whether the database lost what it held (state/mirror.ts)
   await checkStoredData();
   watchStoredData();
+  watchFolderCopy();
   // The vault page loads in its frame while the stored data is read (it is awaited before the first screen,
   // which depends on whether keys are set)
   const keys = connectKeys();

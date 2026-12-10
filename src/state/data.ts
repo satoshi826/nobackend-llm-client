@@ -11,6 +11,7 @@ import { decryptFile, decryptSecret, encryptFile, readFileHeader, UnsupportedBlo
 import { t } from './messages';
 import { keepData } from './keep-data';
 import { forgetStoredData } from './mirror';
+import { forgetFolderCopy } from './folder-copy';
 
 export type { StorageBreakdown } from '../lib/db/storage-usage';
 /** What each kind of data takes in this browser's storage */
@@ -96,6 +97,7 @@ export async function wipeEverything() {
   stopAll();
   // Nothing left to tell a loss by, nor to restore
   forgetStoredData();
+  await forgetFolderCopy();
   // Ask the vault to delete first, so keys are removed even if the vault is on another origin
   try {
     await Promise.race([clearAllKeys(), new Promise((r) => setTimeout(r, 3000))]);

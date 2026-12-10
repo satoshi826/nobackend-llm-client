@@ -5,6 +5,7 @@ import { signal } from '@preact/signals';
 import { folderChoice } from '../../../lib/db/files';
 import type { FolderAccess } from '../../../lib/db/file-store';
 import { askConfirm } from '../../../components/ConfirmDialog';
+import { restoreFromFolder } from '../../../components/restore-folder';
 import { showToast } from '../../../state/ui';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
@@ -31,14 +32,17 @@ async function move(run: () => Promise<void>) {
   }
 }
 
-/** Asks for a folder, then, once the user confirms, moves the files there */
+/**
+ * Asks for a folder, then, once the user confirms, moves the files there. A folder that holds a copy of the data (of
+ * this browser before it lost its data, or of another) offers to bring that back instead: only one database writes it
+ */
 export async function moveToFolder() {
   if (!folderChoice) return;
   const handle = await folderChoice.pick().catch((e: unknown) => {
     showToast(t('where.moveFailed', { message: (e as Error).message }), 'error');
     return null;
   });
-  if (!handle) return;
+  if (!handle || (await restoreFromFolder(handle))) return;
   const ok = await askConfirm({ title: t('where.toFolderTitle'), message: t('where.toFolderText', { folder: handle.name }), confirmLabel: t('where.toFolder') });
   if (ok) await move(() => folderChoice!.useFolder(handle, progress));
 }

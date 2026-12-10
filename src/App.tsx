@@ -2,6 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { dataStopped, ready, restoreHeldData, startFailed } from './state/app';
 import { tabState, takeOver } from './state/tab';
+import { pickedFolder, restoreFolderCopy } from './state/folder-copy';
 import { backgroundImage, backgroundOf, GLOW_PRESETS, loadBackgroundImage } from './state/background';
 import { uiLang } from './state/settings';
 import { dataLock, dataWork } from './state/lock';
@@ -134,25 +135,37 @@ const reloadButton = () => (
   </Button>
 );
 
-/** The browser deleted the data while the app was open: what the page still holds can be put back, or left */
+/**
+ * The browser deleted the data while the app was open: the copy in the folder the files are kept in can come back
+ * (and, when that fails, what the page still holds), or none of it
+ */
 function Cleared() {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const restore = () => {
+  const folder = pickedFolder();
+  const run = (restore: () => Promise<void>) => {
     setBusy(true);
-    restoreHeldData().catch((e) => {
+    restore().catch((e) => {
       setBusy(false);
       setFailed(t('app.restoreHeldFailed', { message: String((e as Error)?.message ?? e) }));
     });
   };
   return (
-    <Stopped title={t('app.clearedTitle')} text={t('app.clearedText')}>
+    <Stopped title={t('app.clearedTitle')} text={folder ? t('app.clearedFolderText', { folder: folder.name }) : t('app.clearedText')}>
       {failed && <p class="mt-3 text-sm text-danger">{failed}</p>}
       <div class="flex flex-wrap justify-center gap-2">
-        <Button variant="primary" class="mt-4" disabled={busy} onClick={restore}>
-          <Icon name="history" />
-          {t('app.restoreHeld')}
-        </Button>
+        {folder && (
+          <Button variant="primary" class="mt-4" disabled={busy} onClick={() => run(() => restoreFolderCopy(folder, { held: true }))}>
+            <Icon name="folder" />
+            {t('app.restoreFolder')}
+          </Button>
+        )}
+        {(!folder || failed) && (
+          <Button variant={folder ? 'outline' : 'primary'} class="mt-4" disabled={busy} onClick={() => run(restoreHeldData)}>
+            <Icon name="history" />
+            {t('app.restoreHeld')}
+          </Button>
+        )}
         <Button variant="outline" class="mt-4" disabled={busy} onClick={() => location.reload()}>
           {t('app.startEmpty')}
         </Button>

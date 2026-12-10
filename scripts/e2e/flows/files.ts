@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import type { Page } from 'playwright';
-import { addVenice, type Flow, openFilesTab, pickFiles, pickModel, previewLayer, samplePdf, samplePng, send, settled, until } from './helpers.ts';
+import { addVenice, answer, ask, type Flow, openFilesTab, pickFiles, pickModel, previewLayer, samplePdf, samplePng, send, settled, until } from './helpers.ts';
 
 export const files: Flow = {
   name: 'files',
@@ -746,14 +746,23 @@ export const codeEditor: Flow = {
   }
 };
 
-/** The files of the folder that stands in for the one the user picks (in the site's private file system), with their texts */
+/**
+ * The files of the folder that stands in for the one the user picks (in the site's private file system), with their
+ * texts. One the app removes while they are read (a write's temporary file, a group of the data's copy) is left out
+ */
 const pickedTexts = (page: Page) =>
   page.evaluate(async () => {
     const out: Record<string, string> = {};
     const walk = async (dir: FileSystemDirectoryHandle, prefix: string) => {
       for await (const h of (dir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
-        if (h.kind === 'directory') await walk(h as FileSystemDirectoryHandle, `${prefix}${h.name}/`);
-        else out[prefix + h.name] = await (await (h as FileSystemFileHandle).getFile()).text();
+        if (h.kind === 'directory') await walk(h as FileSystemDirectoryHandle, `${prefix}${h.name}/`).catch(() => {});
+        else {
+          const text = await (h as FileSystemFileHandle)
+            .getFile()
+            .then((f) => f.text())
+            .catch(() => null);
+          if (text !== null) out[prefix + h.name] = text;
+        }
       }
     };
     await walk(await (await navigator.storage.getDirectory()).getDirectoryHandle('picked', { create: true }), '');
@@ -768,7 +777,7 @@ async function filesSettings(page: Page) {
 
 export const pickedFolder: Flow = {
   name: 'picked-folder',
-  label: "a model writes a page → the files are moved to a folder the user picks (Chromium; a folder of the site's private file system stands in for the picker) → after the reload the Files tab shows them from the folder, which holds them as they are → a file another program puts in the folder shows up → moved back to the browser, the files stay in the app, and in the folder",
+  label: "a model writes a page → the files are moved to a folder the user picks (Chromium; a folder of the site's private file system stands in for the picker) → after the reload the folder holds them as they are → a conversation is copied into the folder → the browser deletes the site's data while the app is open → restored from the folder: the conversation and the files are back → the Files tab shows them from the folder → a file another program puts in the folder shows up → moved back to the browser, the files stay in the app, and in the folder",
   async run({ page, url, a11y, shot }) {
     if (page.context().browser()?.browserType().name() !== 'chromium') return;
     await page.addInitScript(() => {
@@ -793,7 +802,26 @@ export const pickedFolder: Flow = {
     const kept = await pickedTexts(page);
     if (!kept['counter-page/counter.html']?.includes('Counter')) throw new Error(`The folder holds ${JSON.stringify(Object.keys(kept))}`);
 
+    // The data is copied into the folder a moment after it changes: when the browser deletes it, all of it comes back
     await page.keyboard.press('Escape');
+    await ask(page, 'Something worth keeping');
+    await until(
+      'the conversation copied into the folder',
+      async () => Object.entries(await pickedTexts(page)).some(([path, text]) => path.startsWith('.nobackend-llm-client/conversations/') && text.includes('Something worth keeping')),
+      15_000
+    );
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Storage.clearDataForOrigin', { origin: new URL(url).origin, storageTypes: 'indexeddb,local_storage' });
+    await page.getByRole('heading', { name: "The browser deleted this app's data" }).waitFor();
+    await a11y('data deleted, kept in a folder');
+    await shot('data deleted, kept in a folder');
+    const restored = page.waitForEvent('load');
+    await page.getByRole('button', { name: 'Restore from the folder' }).click();
+    await restored;
+    // Asked in the page's conversation, which comes back with all its messages
+    await page.getByRole('button', { name: 'ページを作って' }).first().click();
+    await answer(page, 'Something worth keeping').waitFor();
+    await page.getByText('counter-page/counter.html').first().waitFor();
     await openFilesTab(page);
     await page.getByRole('main').getByText('counter-page').waitFor();
     // Another program puts a file in the folder: it shows up when the app hears of it

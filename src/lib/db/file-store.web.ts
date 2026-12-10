@@ -9,18 +9,17 @@ import { contentRows } from './contents';
 import { dbStore } from './file-store.db';
 import { folderStore } from './folder-store';
 import { canPickFolder, pickedDisk, pickFolder } from './picked-folder';
-import type { FolderAccess, FolderChoice } from './file-store';
+import { FOLDER_SETTING, type FolderAccess, type FolderChoice } from './file-store';
 import { formatNumber, TranslatedError } from '../i18n';
 import { t } from './messages';
 import { Tree } from '../vfs/tree';
 import type { Store } from '../vfs/store';
 import type { FileNode, Node } from '../vfs/types';
 
-/** The setting that holds the picked folder's handle (none: the browser's database); of this browser only, so not in backups */
-const FOLDER_SETTING = 'here:filesFolder';
 
 let active: Store = dbStore;
 let disk: ReturnType<typeof pickedDisk> | null = null;
+let root: FileSystemDirectoryHandle | null = null;
 let access: FolderAccess = 'none';
 const accessListeners = new Set<(a: FolderAccess) => void>();
 let chosen: Promise<void> | null = null;
@@ -35,6 +34,7 @@ function setAccess(a: FolderAccess) {
 async function choose() {
   const handle = await readHandle();
   if (!handle) return;
+  root = handle;
   disk = pickedDisk(handle, (allowed) => setAccess(allowed ? 'allowed' : 'needed'));
   active = folderStore(disk);
 }
@@ -131,5 +131,6 @@ export const folderChoice: FolderChoice | null = canPickFolder() ? {
     accessListeners.add(fn);
     return () => accessListeners.delete(fn);
   },
-  allow: async () => !!disk && (await disk.allow())
+  allow: async () => !!disk && (await disk.allow()),
+  picked: () => root
 } : null;

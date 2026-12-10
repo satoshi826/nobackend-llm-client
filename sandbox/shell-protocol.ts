@@ -1,18 +1,10 @@
 // What the app and the sandbox's shell worker (shell-host.ts) say to each other. The app sends a job with the tree the
 // shell reaches (paths, types, sizes: no contents) and a port of its own; the worker asks over that port for a file's
 // content when a command reads it, and answers with what the line printed and what it changed.
+import { isOneOf, isRecord, isStringMap, isStrings } from '../src/lib/parse';
 import type { Errno, Gap, ShellLimits, ShellStat } from '../src/lib/shell/types';
 
 export type { Gap };
-
-// ---- Parts for reading what another page or worker sent (the sandbox runs none of the app's code but the shell, so
-// not src/lib/parse.ts) ----
-
-/** A plain object (not null, not an array); its fields are still unknown */
-export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-export const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
-/** An object whose values are all strings */
-export const isStringMap = (v: unknown): v is Record<string, string> => isRecord(v) && Object.values(v).every((x) => typeof x === 'string');
 
 /** Every Errno, so that one sent is checked against them all */
 const ERRNOS: Record<Errno, true> = { ENOENT: true, EEXIST: true, EISDIR: true, ENOTDIR: true, ENOTEMPTY: true, EROFS: true, EACCES: true, ENOSPC: true, EINVAL: true, E2BIG: true };
@@ -47,8 +39,6 @@ export interface ShellJob {
 }
 
 const PYTHON_MODES = ['dry', 'run', 'off'] as const;
-/** Whether v is one of the listed values; narrows it to their union */
-export const isOneOf = <const T extends string>(list: readonly T[], v: unknown): v is T => list.some((x) => x === v);
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 function parseEntry(v: unknown): ShellEntry | undefined {

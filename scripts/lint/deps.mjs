@@ -60,7 +60,7 @@ const RULES = [
 
 const files = [...walk(join(ROOT, 'src')), ...walk(join(ROOT, 'vault')), ...walk(join(ROOT, 'fetch')), ...walk(join(ROOT, 'sandbox'))].filter((f) => !isTest(f));
 /** What the sandbox's scripts may run from outside their folder: they run on untrusted input next to code a model wrote */
-const SANDBOX_CODE = /^(src\/lib\/shell\/|src\/lib\/vfs\/names\.ts$)/;
+const SANDBOX_CODE = /^(src\/lib\/shell\/|src\/lib\/vfs\/names\.ts$|src\/lib\/parse\.ts$)/;
 const problems = [];
 let edges = 0;
 for (const file of files) {
@@ -68,7 +68,7 @@ for (const file of files) {
   for (const { spec, typeOnly } of importsOf(file)) {
     const target = resolveImport(file, spec);
     if (from.startsWith('sandbox/') && !typeOnly && !(target && (rel(target).startsWith('sandbox/') || SANDBOX_CODE.test(rel(target)))))
-      problems.push(`sandbox-runs-little: ${from} → ${target ? rel(target) : spec} (the sandbox runs only its own code, the shell and src/lib/vfs/names.ts)`);
+      problems.push(`sandbox-runs-little: ${from} → ${target ? rel(target) : spec} (the sandbox runs only its own code, the shell, src/lib/vfs/names.ts and src/lib/parse.ts)`);
     // The shell knows files only through its ShellFs and nothing of models or the app: no package, no other module
     if (from.startsWith('src/lib/shell/') && !(target && rel(target).startsWith('src/lib/shell/')))
       problems.push(`shell-is-alone: ${from} → ${target ? rel(target) : spec} (src/lib/shell imports nothing outside itself)`);

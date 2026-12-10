@@ -1,7 +1,7 @@
 // What a Python run changed in the files it was given: its filesystem afterwards compared, by bytes, with what it got,
 // as edits for the shell's filesystem. A file it removed whose bytes it then wrote elsewhere was moved (renamed); a
 // file it was not given is never taken as removed; __pycache__ is Python's own, never a change.
-import { isRecord } from './shell-protocol';
+import { isRecord } from '../src/lib/parse';
 
 /** Files by absolute path, and folders */
 export interface PyTree {

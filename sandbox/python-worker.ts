@@ -12,7 +12,8 @@
 import type { PyodideAPI } from 'pyodide';
 import { importPyodide } from './pyodide';
 import { fromCdn, importAhead, importedFromPackages, parseLock, parsePyRun, runPython, type PyResult } from './python-runner';
-import { isOneOf, isRecord, isStrings, parsePyodideFiles, PYODIDE_CDN, PYODIDE_FILES as INDEX, type PyodideFiles } from './shell-protocol';
+import { isOneOf, isRecord, isStrings } from '../src/lib/parse';
+import { parsePyodideFiles, PYODIDE_CDN, PYODIDE_FILES as INDEX, type PyodideFiles } from './shell-protocol';
 
 const CDN_HOST = new URL(PYODIDE_CDN).host;
 

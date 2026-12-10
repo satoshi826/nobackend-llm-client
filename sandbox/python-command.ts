@@ -9,7 +9,8 @@ import { readAll, TooBig } from '../src/lib/shell/io';
 import { errno, resolvePath, strerror } from '../src/lib/shell/args';
 import { parsePythonArgs, PYTHON_USAGE, type PythonArgs } from './python-args';
 import { parsePyResult, type PyResult, type PyRun } from './python-runner';
-import { isRecord, isStrings, PY_ENV, PYTHON_VERSION, type PyodideFiles, type PythonScript } from './shell-protocol';
+import { isRecord, isStrings } from '../src/lib/parse';
+import { PY_ENV, PYTHON_VERSION, type PyodideFiles, type PythonScript } from './shell-protocol';
 
 /** Starting Python (Pyodide's files from the app, and Pyodide itself), then loading the packages the code imports */
 export const START_MS = 60_000;

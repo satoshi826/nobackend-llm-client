@@ -7,6 +7,12 @@ export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v =
 /** Whether v is one of the listed values; narrows it to their union */
 export const isOneOf = <const T extends string | number>(list: readonly T[], v: unknown): v is T => list.some((x) => x === v);
 
+/** A list of strings */
+export const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+/** An object whose values are all strings */
+export const isStringMap = (v: unknown): v is Record<string, string> => isRecord(v) && Object.values(v).every((x) => typeof x === 'string');
+
 /** The text of a thrown value: its message when it has one, else the value as a string */
 export const messageOf = (e: unknown): string => (e instanceof Error ? e.message : isRecord(e) && typeof e.message === 'string' ? e.message : String(e));
 

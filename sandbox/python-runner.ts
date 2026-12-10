@@ -6,7 +6,8 @@
 import type { PyodideAPI } from 'pyodide';
 import { parsePyEdit, pyDiff, type PyEdit } from './python-diff';
 import { findImports, fsOf, globalFunction, runForStrings, toPyDict, type PyFs } from './pyodide';
-import { isRecord, isStringMap, isStrings, PY_ENV, PYODIDE_FILES } from './shell-protocol';
+import { isRecord, isStringMap, isStrings } from '../src/lib/parse';
+import { PY_ENV, PYODIDE_FILES } from './shell-protocol';
 
 /** What a python3 command runs, with what */
 export interface PyRun {

@@ -6,6 +6,7 @@
     "src/lib/crypto/passphrase.ts",
     "src/lib/i18n/index.ts",
     "src/lib/keys/accounts.ts",
+    "src/lib/parse.ts",
     "src/lib/providers/endpoints.ts",
     "src/lib/providers/errors.ts",
     "src/lib/providers/loopback.ts",
@@ -14,5 +15,5 @@
     "src/lib/tools/services.ts",
     "src/lib/vault/protocol.ts"
   ],
-  "fetch": ["src/lib/fetcher/protocol.ts", "src/lib/i18n/index.ts", "vault/dom.ts"]
+  "fetch": ["src/lib/fetcher/protocol.ts", "src/lib/i18n/index.ts", "src/lib/parse.ts", "vault/dom.ts"]
 }

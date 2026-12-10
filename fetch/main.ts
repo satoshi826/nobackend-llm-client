@@ -19,6 +19,7 @@ import { h, trashIcon, type Child } from '../vault/dom';
 import './style.css';
 import { alarms, ALL_SITES, markedPieces, offersRemember, remembers, skipsQuestion } from './composed';
 import { t } from './messages';
+import { messageOf } from '../src/lib/parse';
 import { MAX_REDIRECTS, redirectStep } from './redirect';
 import { mayRetry } from './retry';
 
@@ -561,7 +562,7 @@ function question(r: Req) {
       cancel.textContent = t('close');
       status.setAttribute('role', 'alert');
       status.className = 'err';
-      status.textContent = e instanceof Error ? e.message : String(e);
+      status.textContent = messageOf(e);
     }
   };
   go.addEventListener('click', () => void run());

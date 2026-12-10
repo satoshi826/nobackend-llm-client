@@ -9,6 +9,7 @@ import { decryptSecret, encryptSecret, MIN_PASSPHRASE_LENGTH, WrongPassphraseErr
 import { ACCOUNT_IDS, accountById, type KeyStatus, type VaultState } from '../src/lib/keys/accounts';
 import { failureOf, sendOrFail } from '../src/lib/providers/errors';
 import { isLoopbackUrl, LOOPBACK_HOSTS } from '../src/lib/providers/loopback';
+import { messageOf } from '../src/lib/parse';
 import { formatList, formatNumber } from '../src/lib/i18n';
 import { t } from './messages';
 import { b64url, openWithPrf, randomBytes, sealWithPrf, unb64url, type SealedPassphrase } from './passkey';
@@ -357,7 +358,7 @@ function webauthnFailure(e: unknown): Result {
   if (name === 'NotAllowedError' || name === 'AbortError') return { ok: false, message: t('passkey.cancelled') };
   if (name === 'InvalidStateError') return { ok: false, message: t('passkey.exists') };
   if (name === 'SecurityError' || name === 'NotSupportedError') return { ok: false, message: t('passkey.unsupported') };
-  return { ok: false, message: t('passkey.failed', { reason: e instanceof Error ? e.message : String(e) }) };
+  return { ok: false, message: t('passkey.failed', { reason: messageOf(e) }) };
 }
 
 type PrfResult = { ok: true; credentialId: string; output: ArrayBuffer } | { ok: false; message: string };

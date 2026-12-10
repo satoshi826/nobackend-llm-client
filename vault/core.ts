@@ -2,6 +2,7 @@
 import { PASSTHROUGH_HEADERS, type FromVault, type ToVault } from '../src/lib/vault/protocol';
 import { allStatus, allowedHosts, clearAll, KeyError, keyedFetch, lock, refusal, unwrapDataKey, wrapDataKey } from './store';
 import { t } from './messages';
+import { messageOf } from '../src/lib/parse';
 
 export { allowedHosts };
 
@@ -36,7 +37,7 @@ export async function handle(msg: ToVault, send: (m: FromVault, transfer?: Trans
       const value = msg.type === 'wrap-data-key' ? await wrapDataKey(String(msg.raw)) : await unwrapDataKey(msg.blob as never);
       send({ type: 'result', id: msg.id, ok: true, value });
     } catch (e) {
-      send({ type: 'result', id: msg.id, ok: false, message: e instanceof Error ? e.message : String(e) });
+      send({ type: 'result', id: msg.id, ok: false, message: messageOf(e) });
     }
     return;
   }

@@ -8,6 +8,7 @@ import type { Part, ProviderConfig, Transport } from '../providers/types';
 import { venicePreset } from '../providers/presets/venice';
 import { t as tp } from '../providers/messages';
 import { providerConfigOf } from '../keys/accounts';
+import { fieldsOf, listOf } from '../parse';
 
 function rec(id: string, role: MessageRecord['role'], parts: Part[], extra: Partial<MessageRecord> = {}): MessageRecord {
   return { id, conversationId: 'c', parentId: null, role, parts, createdAt: 0, status: 'done', ...extra };
@@ -15,7 +16,7 @@ function rec(id: string, role: MessageRecord['role'], parts: Part[], extra: Part
 const text = (t: string): Part => ({ type: 'text', text: t });
 
 const sse = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`;
-function streamTransport(chunks: string[], capture: { body?: any } = {}): Transport {
+function streamTransport(chunks: string[], capture: { body?: unknown } = {}): Transport {
   const enc = new TextEncoder();
   return {
     async fetch(_url, init) {
@@ -132,7 +133,7 @@ describe('summarize', () => {
   const plan: CompactionPlan = { previousSummary: null, toSummarize: [rec('u', 'user', [text('what is 2+2')]), rec('a', 'assistant', [text('4')])], kept: 4, coversUntilId: 'a', parentId: null };
 
   it('asks with the summary instruction, keeps only the text of the reply, and reports usage', async () => {
-    const capture: { body?: any } = {};
+    const capture: { body?: unknown } = {};
     const t = streamTransport(
       [
         sse({ choices: [{ delta: { reasoning_content: 'thinking' } }] }),
@@ -147,11 +148,13 @@ describe('summarize', () => {
     const out = await summarize(plan, opts(t, { onUsage: (u: unknown) => usage.push(u) }));
     expect(out).toBe('Two plus two.');
     expect(usage).toEqual([expect.objectContaining({ inputTokens: 7, outputTokens: 3 })]);
-    expect(capture.body.messages[0]).toMatchObject({ role: 'system', content: summaryInstruction() });
-    expect(capture.body.messages[1].content).toContain('what is 2+2');
+    const body = fieldsOf(capture.body);
+    const messages = listOf(body.messages);
+    expect(messages[0]).toMatchObject({ role: 'system', content: summaryInstruction() });
+    expect(fieldsOf(messages[1]).content).toContain('what is 2+2');
     // No fixed answer length or temperature: a reasoning model would spend it on thinking, some refuse a temperature
-    expect(capture.body.max_completion_tokens).toBeUndefined();
-    expect(capture.body.temperature).toBeUndefined();
+    expect(body.max_completion_tokens).toBeUndefined();
+    expect(body.temperature).toBeUndefined();
   });
 
   it('fails on an empty summary and on a provider error', async () => {

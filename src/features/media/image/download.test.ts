@@ -6,11 +6,12 @@ import type { ImageResult } from '../records';
 import * as repo from '../../../lib/db/repo';
 import { withImageParameters } from './download';
 import { imageSettings } from './settings';
+import { fake } from '../../../test-fakes';
 
 // A 3×2 PNG with no text chunks
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACAQMAAACnuvRZAAAAA1BMVEUzZpk7I4HSAAAADElEQVQI12NgYGAAAAAEAAEnNCcKAAAAAElFTkSuQmCC', 'base64');
 
-const file = (o: Partial<FileEntry> = {}) => ({ id: 'f1', kind: 'image', path: 'a.png', mime: 'image/png', conversationId: 'c1', messageId: 'm1', ...o }) as FileEntry;
+const file = (o: Partial<FileEntry> = {}) => fake<FileEntry>({ id: 'f1', kind: 'image', path: 'a.png', mime: 'image/png', conversationId: 'c1', messageId: 'm1', ...o });
 
 async function answer(image: Partial<ImageResult['params']>, result: Partial<ImageResult> = {}) {
   const m: MessageRecord = {

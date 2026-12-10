@@ -60,7 +60,9 @@ describe('media in requests', () => {
     const stored = [user({ type: 'media', fileId: 'i1', name: 'cat.png', mimeType: 'image/png' }, { type: 'text', text: 'hi' }), call([{ type: 'media', fileId: 'i1', name: 'cat.png', mimeType: 'image/png' }])];
     const seen = await resolveMedia(stored, { vision: true, pdf: false });
     expect(seen[0]!.parts[0]).toMatchObject({ type: 'media', data: 'X' });
-    expect((seen[1]!.parts[0] as { modelMedia: MediaPart[] }).modelMedia[0]!.data).toBe('X');
+    const tool = seen[1]!.parts[0];
+    if (tool?.type !== 'tool') throw new Error('Not a tool part');
+    expect(tool.modelMedia![0]!.data).toBe('X');
     const blind = await resolveMedia(stored, { vision: false, pdf: false });
     // What goes in a file's place, or with it, stands apart from the message's text in every adapter
     expect(blind[0]!.parts).toEqual([{ type: 'text', text: '[cat.png: not seen]' }, { type: 'text', text: '\n\nhi' }]);
@@ -68,7 +70,9 @@ describe('media in requests', () => {
     expect(JSON.stringify(toAnthropic(blind.slice(0, 1)))).toContain('[cat.png: not seen]\\n\\nhi');
     expect(JSON.stringify(toGemini(blind.slice(0, 1)))).toContain('[cat.png: not seen]\\n\\nhi');
     expect(blind[1]!.parts[0]).toMatchObject({ modelOutput: '"cat.png" (id: i1, image/png, 3 bytes):\n\n[cat.png: not seen]', modelMedia: [] });
-    expect((stored[0]!.parts[0] as MediaPart).data).toBeUndefined();
+    const kept = stored[0]!.parts[0];
+    if (kept?.type !== 'media') throw new Error('Not a media part');
+    expect(kept.data).toBeUndefined();
   });
 
   it('sends a picture with no file (a page\'s screenshot) as it is to a model that sees, else its text', async () => {

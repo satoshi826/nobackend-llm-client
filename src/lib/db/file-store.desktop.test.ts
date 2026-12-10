@@ -3,7 +3,8 @@
 // outside (dropping the content before and the thumbnail), a write over a change it has not heard of is refused, and a
 // folder is on disk only while files are in it.
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { assert, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fieldsOf, isStrings } from '../parse';
 import { db } from './schema';
 import { fileStore } from './file-store.desktop';
 import type { OutsideChange } from '../vfs/store';
@@ -29,7 +30,7 @@ vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
   const u = new URL(url, 'app://app.nbl.localhost');
   const p = u.searchParams;
   const path = p.get('path') ?? '';
-  const header = (n: string) => (init.headers as Record<string, string>)[n];
+  const header = (n: string) => new Headers(init.headers).get(n) ?? undefined;
   switch (u.pathname) {
     case '/__files/list':
       return reply(200, JSON.stringify({ root: '~/Documents/nobackend-llm-client', at, files: [...disk].map(([path, f]) => ({ path, size: f.data.length, mtime: 1000 + f.version, version: String(f.version) })) }));
@@ -65,7 +66,8 @@ vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
       return reply(200);
     }
     case '/__files/trash': {
-      const paths = JSON.parse(String(init.body)) as string[];
+      const paths: unknown = JSON.parse(String(init.body));
+      assert(isStrings(paths));
       trashed.push(paths);
       for (const k of paths) disk.delete(k);
       return reply(200, '[]');
@@ -140,8 +142,10 @@ describe('the desktop file store', () => {
     outside('a.md', 'changed outside');
     const c = await heard;
     expect(c.removed).toEqual([]);
-    expect(c.put).toEqual([expect.objectContaining({ id: 'a', name: 'a.md', attrs: { origin: { kind: 'upload' } }, current: expect.objectContaining({ by: 'outside' }), preview: 'changed outside' })]);
-    expect((c.put[0] as FileNode).previous).toBeUndefined();
+    const byOutside: unknown = expect.objectContaining({ by: 'outside' });
+    const changed: unknown = expect.objectContaining({ id: 'a', name: 'a.md', attrs: { origin: { kind: 'upload' } }, current: byOutside, preview: 'changed outside' });
+    expect(c.put).toEqual([changed]);
+    expect(fieldsOf(c.put[0]).previous).toBeUndefined();
     expect(await fileStore.read('a', 'previous', '')).toBeUndefined();
 
     const gone = nextChange();

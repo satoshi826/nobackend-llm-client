@@ -58,11 +58,11 @@ describe('encrypted backups', () => {
 
 describe('backups the browser cannot hold', () => {
   it('says the backup is too large instead of showing the engine\'s error', async () => {
-    class Huge extends Blob {
+    class Huge extends File {
       override text(): Promise<string> {
         throw new RangeError('Invalid string length');
       }
     }
-    await expect(importFromFile(new Huge(['{"format":"nobackend-llm-client/export"}']) as File)).rejects.toThrow(/大きすぎて/);
+    await expect(importFromFile(new Huge(['{"format":"nobackend-llm-client/export"}'], 'backup.json'))).rejects.toThrow(/大きすぎて/);
   });
 });

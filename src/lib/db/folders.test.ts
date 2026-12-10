@@ -10,8 +10,7 @@ import { folderAt, folderPath, resetCatalog, withTakenPaths } from './catalog';
 import { createFile, getFile, listFiles, listFolders, makeFolder, newFile, removeFolders } from './files';
 import { moveFolder } from './paths';
 
-const conv = (id: string, extra: object = {}) =>
-  ({ id, title: id, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], ...extra }) as Conversation;
+const conv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({ id, title: id, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], ...extra });
 const text = (id: string, path: string, body: string) => createFile(newFile({ id, path, origin: { kind: 'made' }, text: body, by: 'model' }), body);
 
 beforeEach(async () => {

@@ -112,8 +112,8 @@ describe('Anthropic adapter', () => {
     ]);
     const req = { model: 'claude-opus-5-5', messages: [msg('user', [{ type: 'text', text: 'x' }])], webSearch: 'auto' as const, signal: new AbortController().signal };
     for await (const ev of anthropicAdapter.chat(providerConfigOf('anthropic')!, anthropicPreset, undefined, req, { fetch: async () => turn })) evs.push(ev);
-    expect(evs.filter((e) => e.type === 'reasoning-delta').map((e: any) => e.delta).join('')).toBe('Weighing it.');
-    const raw = (evs.find((e) => e.type === 'provider-content') as Extract<ProviderEvent, { type: 'provider-content' }>).content;
+    expect(evs.flatMap((e) => (e.type === 'reasoning-delta' ? [e.delta] : [])).join('')).toBe('Weighing it.');
+    const raw = evs.flatMap((e) => (e.type === 'provider-content' ? [e.content] : []))[0]!;
     expect(raw[0]).toEqual({ type: 'thinking', thinking: 'Weighing it.', signature: 'SIG' });
     const sent = toAnthropic([msg('user', [{ type: 'text', text: 'x' }]), { ...msg('assistant', []), vendorState: { providerContent: { provider: 'anthropic', content: raw } } }]);
     expect(sent.messages[1]!.content).toEqual(raw);
@@ -139,7 +139,7 @@ describe('Anthropic adapter', () => {
     const evs: ProviderEvent[] = [];
     for await (const ev of anthropicAdapter.chat(providerConfigOf('anthropic')!, anthropicPreset, undefined, req, { fetch: async (_u, init) => ((sent = { init }), turn) })) evs.push(ev);
     // block_binding goes with its beta
-    expect((sent!.init.headers as Record<string, string>)['anthropic-beta']).toBe('thinking-binding-controls-2026-08-01');
+    expect(new Headers(sent!.init.headers).get('anthropic-beta')).toBe('thinking-binding-controls-2026-08-01');
     expect(evs.find((e) => e.type === 'reasoning-end')).toEqual({ type: 'reasoning-end', index: 0, signature: { provider: 'anthropic', value: 'SIG1' } });
     // No step kept as received: the thinking goes back from its part
     expect(evs.some((e) => e.type === 'provider-content')).toBe(false);
@@ -206,9 +206,9 @@ describe('Anthropic adapter', () => {
     const evs: ProviderEvent[] = [];
     for await (const ev of anthropicAdapter.chat(cfg, anthropicPreset, { keyId: 'anthropic' }, { model: 'm', messages: [msg('user', [{ type: 'text', text: 'x' }])], signal: new AbortController().signal }, t)) evs.push(ev);
     expect(sent!.url).toBe('https://api.anthropic.com/v1/messages');
-    expect((sent!.init.headers as Record<string, string>)['anthropic-dangerous-direct-browser-access']).toBe('true');
+    expect(new Headers(sent!.init.headers).get('anthropic-dangerous-direct-browser-access')).toBe('true');
     expect(sent!.auth).toEqual({ keyId: 'anthropic' });
-    expect(evs.filter((e) => e.type === 'text-delta').map((e: any) => e.delta).join('')).toBe('Hello');
+    expect(evs.flatMap((e) => (e.type === 'text-delta' ? [e.delta] : [])).join('')).toBe('Hello');
     expect(evs.find((e) => e.type === 'tool-call-end')).toMatchObject({ input: { q: 'a' } });
     expect(evs.find((e) => e.type === 'usage')).toMatchObject({ usage: { inputTokens: 100, cachedInputTokens: 80, cacheWriteTokens: 10, outputTokens: 20 } });
     expect(evs[evs.length - 1]).toEqual({ type: 'done', reason: 'tool-calls' });
@@ -219,7 +219,9 @@ describe('Anthropic adapter', () => {
     const run = async (res: Response) => {
       const evs: ProviderEvent[] = [];
       for await (const ev of anthropicAdapter.chat(cfg, anthropicPreset, { keyId: 'anthropic' }, { model: 'm', messages: [msg('user', [{ type: 'text', text: 'x' }])], signal: new AbortController().signal }, { fetch: async () => res })) evs.push(ev);
-      return evs[evs.length - 1] as Extract<ProviderEvent, { type: 'error' }>;
+      const last = evs.at(-1);
+      if (last?.type !== 'error') throw new Error('the stream did not end in an error');
+      return last;
     };
     const overloaded = await run(sse([{ event: 'error', data: { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } } }]));
     expect(overloaded.error).toMatchObject({ kind: 'overloaded', status: 529, detail: 'Overloaded' });
@@ -244,9 +246,9 @@ describe('OpenAI-compatible presets', () => {
   const req = { model: 'm', messages: withReasoning, signal: new AbortController().signal };
   it('sends each step its own reasoning: DeepSeek every step’s (its API refuses a request with tools without them), Groq none', () => {
     const ds = buildChatBody(deepseekPreset, req).messages;
-    expect(ds.filter((m: any) => m.role === 'assistant').map((m: any) => m.reasoning_content)).toEqual(['thought', 'tool thought', 'last']);
+    expect(ds.flatMap((m) => (m.role === 'assistant' ? [m.reasoning_content] : []))).toEqual(['thought', 'tool thought', 'last']);
     expect(deepseekPreset.earlierReasoning?.('deepseek-flash')).toBe('required');
-    expect(buildChatBody(groqPreset, req).messages.some((m: any) => 'reasoning_content' in m)).toBe(false);
+    expect(buildChatBody(groqPreset, req).messages.some((m) => 'reasoning_content' in m)).toBe(false);
   });
   it("send thinking turned off in each provider's words", () => {
     const off = { ...req, params: { reasoningEffort: 'none' } };

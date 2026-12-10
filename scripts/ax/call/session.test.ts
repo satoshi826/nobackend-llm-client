@@ -6,6 +6,7 @@ import { readText } from '../../../src/lib/db/files';
 import { conversations } from '../../../src/state/conversations';
 import { fetchFixture } from './fixtures';
 import { formatStep, runSession, type Step } from './session';
+import { containing } from '../../../src/test-fakes';
 
 beforeAll(() => {
   // What the browser gives the app: images an attachment shows are measured, and messages being written are drawn per frame
@@ -15,6 +16,8 @@ beforeAll(() => {
 
 /** A session of one turn: each call's result */
 const results = async (scene: string, steps: Step[], request?: string) => (await runSession(scene, [{ ...(request ? { request } : {}), steps }])).results;
+
+/** A string containing s, as an expectation's field (vitest types its matchers as any) */
 
 const exists = async (path: string) => {
   await ensureCatalog();
@@ -28,7 +31,7 @@ describe('a session of calls in a scene', () => {
       { name: 'write_file', arguments: { path: 'images/caption.md', content: 'A beach.' } }
     ];
     const [refused, written] = await results('attachment', steps);
-    expect(refused!.result).toEqual({ content: expect.stringContaining('`cp`'), isError: true });
+    expect(refused!.result).toEqual({ content: containing('`cp`'), isError: true });
     expect(written!.result?.content).toMatch(/^Created "\/user\/trip-blog\/images\/caption.md"/);
     expect(await exists('trip-blog/images/caption.md')).toBeDefined();
     expect(await exists('trip-blog/index.html')).toBeDefined();
@@ -76,7 +79,7 @@ describe('a session of calls in a scene', () => {
     expect(saved!.result?.content).toMatch(/^Saved "\/user\/sales-report\/q4.csv" from https:\/\/example.com\/data\/q4.csv \(text\/csv/);
     expect((await readText((await exists('sales-report/q4.csv'))!.id)).trim().split('\n')).toHaveLength(13);
     expect(missing!.asked[0]).toContain('(an address the model put together: the page marks its new parts)');
-    expect(missing!.result).toEqual({ content: expect.stringContaining('404'), isError: true });
+    expect(missing!.result).toEqual({ content: containing('404'), isError: true });
     expect(declined!.result?.isError).toBe(true);
     expect(await exists('sales-report/q4-again.csv')).toBeUndefined();
   });

@@ -1,14 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { LOAD_TOOLS, loadedTools, stepTools } from './deferred';
-import type { Tool } from './types';
+import type { Tool, ToolContext } from './types';
 import type { MessageRecord } from '../db/schema';
+import type { Part, ToolState } from '../providers/types';
 import { setLang } from '../i18n';
+import { fake } from '../../test-fakes';
 
-const tool = (name: string, deferred?: string) =>
-  ({ name, label: name, description: `does ${name} at length`, parameters: { type: 'object' }, risk: 'read', ...(deferred ? { deferred } : {}) }) as unknown as Tool;
+const tool = (name: string, deferred?: string): Tool => ({
+  name,
+  label: name,
+  description: `does ${name} at length`,
+  parameters: { type: 'object' },
+  risk: 'read',
+  ...(deferred ? { deferred } : {}),
+  summarize: () => name,
+  prepare: (raw) => raw,
+  execute: async () => ({ content: '' })
+});
 const all = [tool('read'), tool('move', 'Moves a file.'), tool('write'), tool('remove', 'Removes a file.')];
-const msg = (parts: unknown[]) => ({ id: 'a', conversationId: 'c', parentId: null, role: 'assistant', parts, createdAt: 0, status: 'done' }) as unknown as MessageRecord;
-const call = (name: string, state: string, input?: unknown) => ({ type: 'tool', toolCallId: name, name, argsText: '', state, input });
+const msg = (parts: Part[]): MessageRecord => ({ id: 'a', conversationId: 'c', parentId: null, role: 'assistant', parts, createdAt: 0, status: 'done' });
+const call = (name: string, state: ToolState, input?: unknown): Part => ({ type: 'tool', toolCallId: name, name, argsText: '', state, input });
 
 describe('deferred tools', () => {
   it('sends each tool not deferred, then load_tools listing the deferred ones in a line each, then those loaded', () => {
@@ -42,7 +53,7 @@ describe('deferred tools', () => {
     const load = stepTools(all, new Set(['move'])).sent[2]!;
     const input = load.prepare({ names: ['remove', 'move', 'remove'] });
     expect(input).toEqual({ names: ['remove', 'move'] });
-    const r = await load.execute(input, {} as never);
+    const r = await load.execute(input, fake<ToolContext>({}));
     expect(r.content).toBe('Loaded for the rest of the conversation, to call from your next step on:\n- remove: Removes a file.\n- move: Moves a file. (loaded already)');
   });
 

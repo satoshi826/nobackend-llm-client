@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // A long conversation's older messages, read after its latest ones show, change nothing on screen
 import 'fake-indexeddb/auto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import type { MessageRecord } from '../../lib/db/schema';
@@ -12,15 +12,11 @@ class Unobserved {
   observe() {}
   disconnect() {}
 }
-const saved = { io: globalThis.IntersectionObserver, ro: globalThis.ResizeObserver };
 beforeAll(() => {
-  globalThis.IntersectionObserver = Unobserved as unknown as typeof IntersectionObserver;
-  globalThis.ResizeObserver = Unobserved as unknown as typeof ResizeObserver;
+  vi.stubGlobal('IntersectionObserver', Unobserved);
+  vi.stubGlobal('ResizeObserver', Unobserved);
 });
-afterAll(() => {
-  globalThis.IntersectionObserver = saved.io;
-  globalThis.ResizeObserver = saved.ro;
-});
+afterAll(() => vi.unstubAllGlobals());
 
 const msg = (i: number): MessageRecord => ({ id: `m${i}`, conversationId: 'c', parentId: i ? `m${i - 1}` : null, role: i % 2 ? 'assistant' : 'user', parts: [{ type: 'text', text: `message ${i}` }], createdAt: i + 1, status: 'done' });
 

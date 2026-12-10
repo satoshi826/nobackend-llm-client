@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { openrouterPreset } from './presets/openrouter';
 import { buildChatBody } from './openai-compatible';
+import { fieldsOf, stringsOf } from '../parse';
 
 describe('OpenRouter preset', () => {
   it('maps model info (prices converted to per million tokens)', () => {
@@ -45,9 +46,12 @@ describe('OpenRouter preset', () => {
         signal: new AbortController().signal
       });
     const byDefault = request({ noLowBits: true, cheapest: false });
-    expect(byDefault.provider).toMatchObject({ data_collection: 'deny', quantizations: expect.arrayContaining(['fp8', 'unknown']) });
-    expect(byDefault.provider).not.toMatchObject({ quantizations: expect.arrayContaining(['fp4']) });
-    expect(byDefault.provider).not.toMatchObject({ quantizations: expect.arrayContaining(['int4']) });
+    expect(byDefault.provider).toMatchObject({ data_collection: 'deny' });
+    const quantizations = stringsOf(fieldsOf(byDefault.provider).quantizations);
+    expect(quantizations).toContain('fp8');
+    expect(quantizations).toContain('unknown');
+    expect(quantizations).not.toContain('fp4');
+    expect(quantizations).not.toContain('int4');
     expect(byDefault.provider).not.toHaveProperty('sort');
     expect(request({ noLowBits: false, cheapest: true }).provider).toEqual({ data_collection: 'deny', sort: 'price' });
     expect(request({ noLowBits: false, zdr: true }).provider).toEqual({ data_collection: 'deny', zdr: true });

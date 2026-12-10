@@ -1,18 +1,28 @@
 import { runInThisContext } from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import type { SkillFile } from '../../lib/skills/files';
 import type { FileEntry } from '../../lib/db/catalog';
 import type { ScriptJob, ScriptResult } from '../../lib/sandbox/client';
-import { makeRunJavaScriptTool, MAX_MOUNT_FILES, type ScriptDeps, type ScriptOutputFile } from './script';
+import { makeRunJavaScriptTool, MAX_MOUNT_FILES, type PlannedScript, type ScriptDeps, type ScriptOutputFile } from './script';
+import type { ToolContext } from '../../lib/tools/types';
+import { isRecord } from '../../lib/parse';
+import { containing, fake, matching } from '../../test-fakes';
 import nodeSource from '../../../sandbox/node.js?raw';
 
 
-const ctx = { signal: new AbortController().signal, toolCallId: 'call-1' } as any;
+const ctx = fake<ToolContext>({ signal: new AbortController().signal, toolCallId: 'call-1' });
 const file = (path: string, mime = 'text/markdown', bytes = 3): SkillFile => ({ path, mime, bytes });
+/** A string matching re, or containing s, as an expectation's field (vitest types its matchers as any) */
+/** run_javascript's plan of a run by path, told by its kind (the tool's plan is unknown to its callers) */
+const isPlannedScript = (p: unknown): p is PlannedScript => isRecord(p) && p.kind === 'script';
 
 // The sandbox's shim, run here as the worker runs it (each CommonJS module a script of its own, an ES module a data:
 // URL, its quotes encoded as it goes into a quoted specifier)
-const nodeScript = new Function(`${nodeSource}\nreturn nodeScript;`)() as (job: ScriptJob, host: object) => Promise<ScriptResult>;
+const loaded: unknown = Reflect.apply(new Function(`${nodeSource}\nreturn nodeScript;`), undefined, []);
+/** What the shim declares, as its first comment says (a script of plain JavaScript, so its types are told here) */
+const isNodeScript = (f: unknown): f is (job: ScriptJob, host: object) => Promise<ScriptResult> => typeof f === 'function';
+assert(isNodeScript(loaded));
+const nodeScript = loaded;
 let n = 0;
 const host = {
   compile(code: string) {
@@ -154,8 +164,9 @@ describe('run_javascript', () => {
     expect(declined.details).toMatchObject({ declined: true });
     // Bytes go as they are, typed by their name and bytes
     await run(deps(['logo.bin']), { path: HELLO, args: ['a'] });
-    const [bin] = saved[0] as { path: string; data: Blob; mime: string }[];
-    expect([bin!.path, bin!.mime, [...new Uint8Array(await bin!.data.arrayBuffer())]]).toEqual(['logo.bin', 'application/octet-stream', [0, 159, 146]]);
+    const [bin] = saved[0]!;
+    if (!bin || !('data' in bin)) throw new Error('not saved as bytes');
+    expect([bin.path, bin.mime, [...new Uint8Array(await bin.data.arrayBuffer())]]).toEqual(['logo.bin', 'application/octet-stream', [0, 159, 146]]);
   });
 
   it("offers nothing written outside the working folder, and the skill's folder cannot be written", async () => {
@@ -209,16 +220,16 @@ describe('run_javascript', () => {
   it('refuses what is not a JavaScript file (.js, .cjs, .mjs), or both code and path, before running anything', async () => {
     const tool = makeRunJavaScriptTool(deps(null));
     expect(() => tool.prepare({ path: '/skills/greeter/scripts/fill.py' })).toThrow(
-      expect.objectContaining({ english: expect.stringMatching(/^Only JavaScript files \(\.js, \.cjs, \.mjs\) run in this app, so "\/skills\/greeter\/scripts\/fill\.py" can't be run/) })
+      expect.objectContaining({ english: matching(/^Only JavaScript files \(\.js, \.cjs, \.mjs\) run in this app, so "\/skills\/greeter\/scripts\/fill\.py" can't be run/) })
     );
     expect(() => tool.prepare({ path: '/skills/greeter/run.sh' })).toThrow(/JavaScript/);
     expect(tool.prepare({ path: ' /skills/greeter/./scripts/x.mjs ' })).toMatchObject({ path: '/skills/greeter/scripts/x.mjs' });
     // A built-in skill's folder is read like any other
     expect(tool.prepare({ path: '/skills/skill-creator/x.js' })).toMatchObject({ path: '/skills/skill-creator/x.js' });
     // The working folder's scripts run too, by a relative path or from the top
-    for (const path of ['scripts/hello.js', '/user/todo/app.js']) expect(tool.prepare({ path })).toMatchObject({ path: expect.stringMatching(/^\/user\/todo\//) });
+    for (const path of ['scripts/hello.js', '/user/todo/app.js']) expect(tool.prepare({ path })).toMatchObject({ path: matching(/^\/user\/todo\//) });
     expect(() => tool.prepare({ path: '/skills/greeter/../other/x.js' })).toThrow();
-    expect(() => tool.prepare({ path: '/skills/other/a.js' })).toThrow(expect.objectContaining({ english: expect.stringContaining('There is no skill "other"') }));
+    expect(() => tool.prepare({ path: '/skills/other/a.js' })).toThrow(expect.objectContaining({ english: containing('There is no skill "other"') }));
     for (const raw of [{}, { code: ' ' }, { code: 'x', path: HELLO }]) expect(() => tool.prepare(raw)).toThrow(expect.objectContaining({ english: 'Give either code (the JavaScript to run) or path (a .js file to run), not both.' }));
     await expect(run(deps(null), { path: '/skills/greeter/scripts/none.js' })).rejects.toMatchObject({ english: 'There is no file "/skills/greeter/scripts/none.js": `ls` (bash) lists the files there are.' });
     await expect(tool.plan!(tool.prepare({ path: 'app.js' }))).rejects.toMatchObject({ english: 'There is no file "/user/todo/app.js": `ls` (bash) lists the files there are.' });
@@ -228,8 +239,8 @@ describe('run_javascript', () => {
     let ran = false;
     const many = Array.from({ length: MAX_MOUNT_FILES + 1 }, (_, i) => ({ path: `f${i}.md`, mime: 'text/markdown', bytes: 1 }));
     const d = deps(null, { list: async () => many, run: async (j) => ((ran = true), nodeScript(j, host)) });
-    await expect(run(d, { path: HELLO })).rejects.toMatchObject({ english: expect.stringMatching(/^The working folder is too large to give to a script: 1,001 files, 1,001 B \(at most 1,000 files and 50.0 MB\)/) });
-    await expect(run(deps(null, { list: async () => [{ path: 'big.bin', mime: 'application/octet-stream', bytes: 51 * 1024 * 1024 }] }), { path: HELLO })).rejects.toMatchObject({ english: expect.stringContaining('1 files, 51.0 MB') });
+    await expect(run(d, { path: HELLO })).rejects.toMatchObject({ english: matching(/^The working folder is too large to give to a script: 1,001 files, 1,001 B \(at most 1,000 files and 50.0 MB\)/) });
+    await expect(run(deps(null, { list: async () => [{ path: 'big.bin', mime: 'application/octet-stream', bytes: 51 * 1024 * 1024 }] }), { path: HELLO })).rejects.toMatchObject({ english: containing('1 files, 51.0 MB') });
     expect(ran).toBe(false);
   });
 
@@ -237,7 +248,7 @@ describe('run_javascript', () => {
     saved.length = 0;
     let job: ScriptJob | undefined;
     let dom: boolean | undefined;
-    const photo = { file: { id: 'p1', path: 'pics/a.csv', mime: 'text/csv', bytes: 4 } as FileEntry, name: 'a.csv', own: false };
+    const photo = { file: fake<FileEntry>({ id: 'p1', path: 'pics/a.csv', mime: 'text/csv', bytes: 4 }), name: 'a.csv', own: false };
     const d = deps(['sum.txt'], { attachments: () => ({ files: [photo], moved: [] }), data: async () => '1,2\n', run: (j, o) => ((job = j), (dom = o.dom), nodeScript(j, host)) });
     const tool = makeRunJavaScriptTool(d);
     const code = "const fs = require('fs');\nconst n = fs.readFileSync('notes.md', 'utf8').length + fs.readFileSync('/attachments/a.csv', 'utf8').split(',').length;\nfs.writeFileSync('sum.txt', String(n));\nconsole.log(__filename, n, process.argv.slice(1));\ntry { fs.writeFileSync('/attachments/x', 'x'); } catch (e) { console.log(e.code); }";
@@ -260,8 +271,9 @@ describe('run_javascript', () => {
 
   it('shows the file a run by path runs on its approval card, its text one press away', async () => {
     const tool = makeRunJavaScriptTool(deps(null));
-    const plan = (await tool.plan!(tool.prepare({ path: HELLO }))) as { path: string; bytes: number; text(): Promise<string> };
-    expect(plan).toMatchObject({ path: HELLO, bytes: 1 });
+    const plan = await tool.plan!(tool.prepare({ path: HELLO }));
+    expect(plan).toMatchObject({ kind: 'script', path: HELLO, bytes: 1 });
+    if (!isPlannedScript(plan)) throw new Error('not a script plan');
     expect(await plan.text()).toBe(skillFiles['scripts/hello.js']);
   });
 

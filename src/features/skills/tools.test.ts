@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { SkillFile } from '../../lib/skills/files';
 import { makeSkillTool } from './tools';
+import type { ToolContext } from '../../lib/tools/types';
+import { fake } from '../../test-fakes';
 
 
-const ctx = { signal: new AbortController().signal, toolCallId: 'call-1' } as any;
+const ctx = fake<ToolContext>({ signal: new AbortController().signal, toolCallId: 'call-1' });
 const file = (path: string, mime = 'text/markdown', bytes = 3): SkillFile => ({ path, mime, bytes });
 
 describe('load_skill', () => {

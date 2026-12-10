@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MessageRecord } from '../db/schema';
+import type { Part } from '../providers/types';
 import { parseSuggestions, recentExchanges, suggestionMessages } from './suggest';
 import { setLang } from '../i18n';
 
@@ -13,6 +14,12 @@ const rec = (id: string, role: MessageRecord['role'], text: string, extra: Parti
   status: 'done',
   ...extra
 });
+
+/** The text of a text part; a part of another kind fails the test */
+function textOf(p: Part | undefined): string {
+  if (p?.type !== 'text') throw new Error(`not a text part: ${JSON.stringify(p)}`);
+  return p.text;
+}
 
 const path = [
   rec('u1', 'user', 'first question'),
@@ -43,12 +50,12 @@ describe('reply suggestions', () => {
   it('asks for the requested count as a system instruction', () => {
     const msgs = suggestionMessages(path, 2, 4);
     expect(msgs[0]!.role).toBe('system');
-    expect((msgs[0]!.parts[0] as { text: string }).text).toContain('write 4 messages');
+    expect(textOf(msgs[0]!.parts[0])).toContain('write 4 messages');
     expect(msgs[1]!.role).toBe('user');
   });
 
   it('asks in English in every UI language, for replies in the user’s language (the UI language when unclear)', () => {
-    const sent = () => suggestionMessages(path, 1, 3).map((m) => (m.parts[0] as { text: string }).text);
+    const sent = () => suggestionMessages(path, 1, 3).map((m) => textOf(m.parts[0]));
     const ja = sent();
     expect(ja[0]).toContain('in the language the user writes in (if unclear, in Japanese)');
     expect(ja[1]).toBe('Conversation:\n\nUser: third question\n\nAssistant: third answer');

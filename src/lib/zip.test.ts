@@ -56,8 +56,8 @@ describe('zip (stored)', () => {
 
 /** A zip whose entries are deflated, as other tools write them; size overrides the size it gives for one */
 function deflatedZip(entries: { name: string; text: string; size?: number }[]): Blob {
-  const parts: Uint8Array[] = [];
-  const central: Uint8Array[] = [];
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  const central: Uint8Array<ArrayBuffer>[] = [];
   let offset = 0;
   for (const e of entries) {
     const name = bytes(e.name);
@@ -88,7 +88,7 @@ function deflatedZip(entries: { name: string; text: string; size?: number }[]): 
   end.setUint16(10, entries.length, true);
   end.setUint32(12, cdSize, true);
   end.setUint32(16, offset, true);
-  return new Blob([...parts, ...central, new Uint8Array(end.buffer)] as BlobPart[]);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)]);
 }
 
 describe('zip (deflated, made by other tools)', () => {

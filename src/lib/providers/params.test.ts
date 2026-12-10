@@ -15,6 +15,20 @@ import { checkParams } from './param-check';
 import { temperatureMax } from './apis';
 
 const yes = { supported: true };
+/** Anthropic's model-list entry, kept typed: the tests below hold requests against what it says */
+const anthropicEntry = (id: string) => ({
+  id,
+  max_tokens: 128000,
+  capabilities: {
+    image_input: yes,
+    structured_outputs: yes,
+    server_tools: { supported: true, web_search: yes, code_execution: yes },
+    // Code that calls the request's tools (programmatic tool calling): not on Claude Haiku 4.5
+    code_execution: { supported: !id.startsWith('claude-haiku-4-5') },
+    effort: { supported: true, low: yes, medium: yes, high: yes, xhigh: yes, max: yes },
+    thinking: { supported: true, types: { adaptive: yes, enabled: { supported: false }, disabled: { supported: !id.startsWith('claude-sonnet-5-5') }, between_tools: { supported: id.startsWith('claude-sonnet-5-5') } } }
+  }
+});
 /** A model-list entry of each provider's shape, saying what a model like `id` can do (as the real lists do) */
 const ENTRY: Record<string, (id: string) => unknown> = {
   venice: (id) => ({
@@ -35,26 +49,15 @@ const ENTRY: Record<string, (id: string) => unknown> = {
   novita: (id) => ({ id, model_type: 'chat', features: ['function-calling', 'reasoning'], input_modalities: ['text', 'image'] }),
   chutes: (id) => ({ id, supported_features: ['tools', 'reasoning'], input_modalities: ['text', 'image'] }),
   together: (id) => ({ id, type: 'chat' }),
-  anthropic: (id) => ({
-    id,
-    max_tokens: 128000,
-    capabilities: {
-      image_input: yes,
-      structured_outputs: yes,
-      server_tools: { supported: true, web_search: yes, code_execution: yes },
-      // Code that calls the request's tools (programmatic tool calling): not on Claude Haiku 4.5
-      code_execution: { supported: !id.startsWith('claude-haiku-4-5') },
-      effort: { supported: true, low: yes, medium: yes, high: yes, xhigh: yes, max: yes },
-      thinking: { supported: true, types: { adaptive: yes, enabled: { supported: false }, disabled: { supported: !id.startsWith('claude-sonnet-5-5') }, between_tools: { supported: id.startsWith('claude-sonnet-5-5') } } }
-    }
-  }),
+  anthropic: anthropicEntry,
   gemini: (id) => ({ name: `models/${id}`, supportedGenerationMethods: ['generateContent'], thinking: true }),
   openai: (id) => ({ id, created: 1_800_000_000 }),
   deepseek: (id) => ({ id, input_modalities: ['text', 'image'], effort: { supported_levels: ['low', 'high', 'max'], default_level: 'high' } }),
   groq: (id) => ({ id, context_window: 131072 })
 };
 
-type Expected = Partial<Record<'reasoningEffort' | 'vision' | 'reasoning' | 'off', boolean>>;
+const ASPECTS = ['reasoningEffort', 'vision', 'reasoning', 'off'] as const;
+type Expected = Partial<Record<(typeof ASPECTS)[number], boolean>>;
 /** What each preset's default models must get from their entry: effort levels where the app offers them, images where the models take them */
 const EXPECTED: Record<string, Expected | ((id: string) => Expected)> = {
   openrouter: { reasoningEffort: true, off: true, vision: true },
@@ -179,7 +182,8 @@ describe("each preset's default models", () => {
       for (const id of preset.defaultModels!) {
         const c = modelOf(preset, id).capabilities;
         const expected = EXPECTED[preset.id]!;
-        for (const [k, want] of Object.entries(typeof expected === 'function' ? expected(id) : expected) as [keyof Expected, boolean][]) expect(has(c, k), `${id}: ${k}`).toBe(want);
+        const wants = typeof expected === 'function' ? expected(id) : expected;
+        for (const k of ASPECTS) if (wants[k] !== undefined) expect(has(c, k), `${id}: ${k}`).toBe(wants[k]);
       }
     });
   }
@@ -188,10 +192,10 @@ describe("each preset's default models", () => {
 describe("Anthropic's thinking, which a request decides by the model's name", () => {
   it('turns it off and on as the model list says each default model takes it', () => {
     for (const id of [...anthropicPreset.defaultModels!, 'claude-sonnet-4-6']) {
-      const types = (ENTRY.anthropic!(id) as any).capabilities.thinking.types;
+      const types = anthropicEntry(id).capabilities.thinking.types;
       const thinkingAt = (reasoningEffort?: string) => buildAnthropicBody({ model: id, messages: MESSAGES, params: { reasoningEffort }, signal: new AbortController().signal }).thinking;
-      expect(types[thinkingAt('none')!.type]?.supported, `${id}: off`).toBe(true);
-      expect(types[thinkingAt('high')!.type]?.supported, `${id}: at a level`).toBe(true);
+      expect(types[thinkingAt('none')!.type].supported, `${id}: off`).toBe(true);
+      expect(types[thinkingAt('high')!.type].supported, `${id}: at a level`).toBe(true);
     }
   });
 });
@@ -199,7 +203,7 @@ describe("Anthropic's thinking, which a request decides by the model's name", ()
 describe("Anthropic's web search version, which a request decides by the model's name", () => {
   it('filters results in code (20260209) exactly where the model list says code can call tools, else the basic version', () => {
     for (const id of [...anthropicPreset.defaultModels!, 'claude-sonnet-4-6', 'claude-haiku-4-5-20251001']) {
-      const takes = (ENTRY.anthropic!(id) as any).capabilities.code_execution.supported;
+      const takes = anthropicEntry(id).capabilities.code_execution.supported;
       const tools = buildAnthropicBody({ model: id, messages: MESSAGES, webSearch: 'auto', signal: new AbortController().signal }).tools;
       expect(tools, id).toEqual([{ type: takes ? 'web_search_20260209' : 'web_search_20250305', name: 'web_search', max_uses: 5 }]);
       expect(filtersSearch(id), id).toBe(takes);
@@ -215,8 +219,13 @@ describe('the temperature a request carries, which a page is told of up front (t
         const req = (temperature: number): ChatRequest => ({ model: id, messages: MESSAGES, params: { temperature }, signal: new AbortController().signal });
         const sent = (t: number) => {
           const r = req(t);
-          const b: any = kind === 'anthropic' ? buildAnthropicBody(r) : kind === 'gemini' ? buildGeminiBody(r) : kind === 'openai-responses' ? buildResponsesBody(preset, r) : buildChatBody(preset, r);
-          return kind === 'gemini' ? b.generationConfig?.temperature : b.temperature;
+          return kind === 'anthropic'
+            ? buildAnthropicBody(r).temperature
+            : kind === 'gemini'
+              ? buildGeminiBody(r).generationConfig?.temperature
+              : kind === 'openai-responses'
+                ? buildResponsesBody(preset, r).temperature
+                : buildChatBody(preset, r).temperature;
         };
         const max = temperatureMax(kind, id);
         if (max === undefined) expect(sent(0.5), `${preset.id}: ${id}`).toBeUndefined();

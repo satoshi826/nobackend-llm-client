@@ -4,7 +4,8 @@ import { generateDataKey, importDataKey } from '../crypto/data';
 import { DataLockedError, seal, setDataKey, unseal } from './sealed';
 import { db, type Conversation, type MessageRecord } from './schema';
 import * as repo from './repo';
-import { exportBackup, type ExportFile, importAll } from './export';
+import { exportBackup, importAll } from './export';
+import { fieldsOf, listOf } from '../parse';
 
 const conv = (id: string): Conversation => ({
   id,
@@ -51,11 +52,11 @@ describe('sealed storage', () => {
   it('encrypts every field but the few kept plain, including fields no list names (a video request)', async () => {
     const k = await generateDataKey();
     const m = { id: 'm1', conversationId: 'c1', parentId: null, createdAt: 3, role: 'user', status: 'done', parts: [{ type: 'text', text: '秘密' }], videoRequest: { prompt: '秘密の動画', model: 'v' }, video: { job: { downloadUrl: 'https://once.example/x' } } };
-    const stored = (await seal('messages', m, k)) as Record<string, unknown>;
+    const stored = await seal('messages', m, k);
     expect(Object.keys(stored).sort()).toEqual(['conversationId', 'createdAt', 'enc', 'id', 'parentId']);
     expect(JSON.stringify(stored)).not.toContain('秘密');
     expect(JSON.stringify(stored)).not.toContain('once.example');
-    expect(await unseal(stored as typeof m, k)).toEqual(m);
+    expect(await unseal(stored, k)).toEqual(m);
   });
 
   it('stores settings that hold the user\'s text encrypted, reseals them, and opens them in backups', async () => {
@@ -67,7 +68,8 @@ describe('sealed storage', () => {
     expect(stored?.enc).toBeDefined();
     expect(JSON.stringify(stored)).not.toContain('秘密');
     expect(await repo.getSealedSetting('settings:test-text', null)).toEqual({ instructions: '秘密の指示' });
-    expect((JSON.parse(await (await exportBackup(false)).text()) as ExportFile).settings.find((x) => x.key === 'settings:test-text')?.value).toEqual({ instructions: '秘密の指示' });
+    const settings = listOf(fieldsOf(JSON.parse(await (await exportBackup(false)).text())).settings).map(fieldsOf);
+    expect(settings.find((x) => x.key === 'settings:test-text')?.value).toEqual({ instructions: '秘密の指示' });
     // Passphrase removed: back to plain text
     await repo.resealAll(k, null);
     setDataKey(null);
@@ -97,8 +99,8 @@ describe('sealed storage', () => {
     // Simulate an interruption: running it again does not break anything
     await repo.resealAll(k, k);
     setDataKey(k);
-    const ex: ExportFile = JSON.parse(await (await exportBackup()).text());
-    expect(ex.messages[0]!.parts).toEqual([{ type: 'text', text: 'こんにちは' }]);
+    const ex: unknown = JSON.parse(await (await exportBackup()).text());
+    expect(fieldsOf(listOf(fieldsOf(ex).messages)[0]).parts).toEqual([{ type: 'text', text: 'こんにちは' }]);
     await db().messages.clear();
     await db().conversations.clear();
     expect((await importAll(ex)).messages).toBe(1);

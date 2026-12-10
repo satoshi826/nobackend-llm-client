@@ -1,18 +1,20 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fieldsOf } from '../parse';
+import { fake } from '../../test-fakes';
 import type { PageApi, PageLog, RunResult } from './client';
 
 // The app's side of the sandbox, against stand-ins for the sandbox frame: the frame announces itself on the window, the
 // app hands it a private port, and from then on only that port is listened to.
 interface Sandbox {
   /** What the app sent over the port */
-  got: any[];
+  got: Record<string, unknown>[];
   send(m: unknown): void;
   /** Called for each message the app sends */
-  onMessage?: (m: any, s: Sandbox) => void;
+  onMessage?: (m: Record<string, unknown>, s: Sandbox) => void;
   /** What the app connected it with: on the page of the allowed sites, those sites and their CSP */
-  allow?: { hosts: string[]; csp: string };
+  allow?: unknown;
   /** Whether it may ask for GETs to be fetched again through the app */
-  refetch?: boolean;
+  refetch?: unknown;
 }
 let sandboxes: Sandbox[];
 let ports: MessagePort[];
@@ -21,29 +23,34 @@ let respond: Sandbox['onMessage'];
 /** After how long a sandbox made from now on says that the page it was given has started (never: null) */
 let startsAfter: number | null;
 
+/** The sandbox page taking the port the app connects it with */
+function connectSandbox(message: unknown, _target?: string | WindowPostMessageOptions, transfer?: Transferable[]) {
+  const m = fieldsOf(message);
+  expect(m.type).toBe('connect');
+  const port = transfer?.[0];
+  assert(port instanceof MessagePort);
+  ports.push(port);
+  const s: Sandbox = { got: [], send: (x) => {
+    port.postMessage(x);
+  }, onMessage: respond, allow: m.allow, refetch: m.refetch };
+  const starts = startsAfter;
+  port.onmessage = (e) => {
+    const d = fieldsOf(e.data);
+    s.got.push(d);
+    if (d.type === 'render' && starts !== null) setTimeout(() => s.send({ type: 'started' }), starts);
+    s.onMessage?.(d, s);
+  };
+  sandboxes.push(s);
+}
+
 function frame() {
   const f = {
     removed: false,
     src: '',
-    style: {},
+    style: fake<CSSStyleDeclaration>({}),
     setAttribute() {},
     remove: () => void (f.removed = true),
-    contentWindow: {
-      postMessage(m: { type: string; allow?: Sandbox['allow']; refetch?: boolean }, _origin: string, [port]: MessagePort[]) {
-        expect(m.type).toBe('connect');
-        ports.push(port!);
-        const s: Sandbox = { got: [], send: (x) => {
-          port!.postMessage(x);
-        }, onMessage: respond, allow: m.allow, refetch: m.refetch };
-        const starts = startsAfter;
-        port!.onmessage = (e) => {
-          s.got.push(e.data);
-          if (e.data.type === 'render' && starts !== null) setTimeout(() => s.send({ type: 'started' }), starts);
-          s.onMessage?.(e.data, s);
-        };
-        sandboxes.push(s);
-      }
-    }
+    contentWindow: fake<Window>({ postMessage: connectSandbox })
   };
   return f;
 }
@@ -90,7 +97,7 @@ describe('showing a page in the sandbox', () => {
   it('listens only to the sandbox page itself, not to what a shown page posts on the window', async () => {
     const { renderInFrame } = await load();
     const f = frame();
-    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '<p>hi</p>', () => {});
+    const stop = renderInFrame(fake<HTMLIFrameElement>(f), '<p>hi</p>', () => {});
     // Something else (the shown page, another frame) claiming to be the sandbox gets no port
     post({}, { type: 'sandbox-ready' });
     post(f.contentWindow, { type: 'something-else' });
@@ -107,7 +114,7 @@ describe('showing a page in the sandbox', () => {
     const read = vi.fn(async (path: string) => (path === 'boom.txt' ? Promise.reject(new Error('cannot read')) : `text of ${path}`));
     const api: PageApi = { files: { list: async () => ['a.txt'], read, write: async () => {} } };
     const f = frame();
-    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { page: { path: 'index.html', files: {}, api } });
+    const stop = renderInFrame(fake<HTMLIFrameElement>(f), '', () => {}, { page: { path: 'index.html', files: {}, api } });
     announce(f);
     await vi.waitFor(() => expect(sandboxes[0]?.got[0]).toMatchObject({ type: 'render', path: 'index.html', api: ['files.list', 'files.read', 'files.write'] }));
 
@@ -119,7 +126,7 @@ describe('showing a page in the sandbox', () => {
     s.send({ type: 'call', id: '5', name: 'files.list' });
     await vi.waitFor(() => expect(s.got.filter((m) => m.type === 'callResult')).toHaveLength(4));
     await flush();
-    const results = Object.fromEntries(s.got.filter((m) => m.type === 'callResult').map(({ id, ...r }) => [id, r]));
+    const results = Object.fromEntries(s.got.filter((m) => m.type === 'callResult').map(({ id, ...r }) => [String(id), r] as const));
     expect(results).toEqual({
       1: { type: 'callResult', value: 'text of a.txt' },
       2: { type: 'callResult', error: 'path must be a string' },
@@ -133,7 +140,7 @@ describe('showing a page in the sandbox', () => {
   it('gives a page without calls no answer to them', async () => {
     const { renderInFrame } = await load();
     const f = frame();
-    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { page: { path: 'index.html', files: {} } });
+    const stop = renderInFrame(fake<HTMLIFrameElement>(f), '', () => {}, { page: { path: 'index.html', files: {} } });
     announce(f);
     await vi.waitFor(() => expect(sandboxes[0]?.got).toHaveLength(1));
     sandboxes[0]!.send({ type: 'call', id: 1, name: 'files.list' });
@@ -147,7 +154,7 @@ describe('showing a page in the sandbox', () => {
     const logs: PageLog[][] = [];
     const save = vi.fn();
     const f = frame();
-    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { page: { path: 'index.html', files: {}, storage: { items: () => ({ theme: 'dark' }), save } }, onLog: (l) => logs.push(l) });
+    const stop = renderInFrame(fake<HTMLIFrameElement>(f), '', () => {}, { page: { path: 'index.html', files: {}, storage: { items: () => ({ theme: 'dark' }), save } }, onLog: (l) => logs.push(l) });
     announce(f);
     await vi.waitFor(() => expect(sandboxes[0]?.got[0]).toMatchObject({ storage: { theme: 'dark' } }));
     const s = sandboxes[0]!;
@@ -180,7 +187,7 @@ describe('showing a page in the sandbox', () => {
     const { renderInFrame } = await load();
     const f = frame();
     const stuck = vi.fn();
-    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', stuck);
+    const stop = renderInFrame(fake<HTMLIFrameElement>(f), '', stuck);
     announce(f);
     await vi.waitFor(() => expect(sandboxes).toHaveLength(1));
     // Answering each check keeps it shown
@@ -197,12 +204,12 @@ describe('showing a page in the sandbox', () => {
     stop();
 
     const never = vi.fn();
-    renderInFrame(frame() as unknown as HTMLIFrameElement, '', never);
+    renderInFrame(fake<HTMLIFrameElement>(frame()), '', never);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(never).toHaveBeenCalledOnce();
     // Closed before it loads: nothing more happens
     const closed = vi.fn();
-    renderInFrame(frame() as unknown as HTMLIFrameElement, '', closed)();
+    renderInFrame(fake<HTMLIFrameElement>(frame()), '', closed)();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(closed).not.toHaveBeenCalled();
   });
@@ -217,8 +224,8 @@ describe('trying a page in the sandbox', () => {
     const fresh = await inspectPage('<p>hi</p>', page, { waitMs: 0, freshStorage: true });
     expect(kept.text).toBe('shown text');
     expect(sandboxes[0]!.got[0]).toMatchObject({ type: 'render', root: '/user/game/', storage: { best: '9' } });
-    expect(sandboxes[1]!.got[0].type).toBe('render');
-    expect(sandboxes[1]!.got[0].storage).toBeUndefined();
+    expect(sandboxes[1]!.got[0]?.type).toBe('render');
+    expect(sandboxes[1]!.got[0]?.storage).toBeUndefined();
     expect(fresh.text).toBe('shown text');
     expect(frames.every((f) => f.removed)).toBe(true);
   });
@@ -245,8 +252,8 @@ describe('trying a page in the sandbox', () => {
     const opened = Date.now();
     answers = () => Date.now() - opened < 2000;
     const busy = await settle(inspectPage('<p>hi</p>', undefined, { waitMs: 10_000 }));
-    expect(busy.closed).toEqual({ stuck: 'wait', at: expect.any(Number) });
-    expect((busy.closed as { at: number }).at).toBeLessThan(2000);
+    assert(busy.closed?.stuck === 'wait');
+    expect(busy.closed.at).toBeLessThan(2000);
     expect(Date.now() - opened).toBeLessThan(2000 + STUCK_MS + 1500);
     // Busy from the script on
     let sent = Infinity;
@@ -313,11 +320,12 @@ describe('picturing a tried page', () => {
       if (m.type === 'shot') s.send({ type: 'shotResult', id: m.id, image: 'not a picture' });
     };
     const r = await inspectPage('<p>hi</p>', undefined, { waitMs: 0, screenshot: true, view: 'phone' });
-    expect(frames[0]!.style).toMatchObject({ cssText: expect.stringContaining('width:375px;height:812px') });
+    expect(frames[0]!.style.cssText).toContain('width:375px;height:812px');
     expect(sandboxes[0]!.got[0]).toMatchObject({ type: 'render', keepDrawings: true });
     const shot = sandboxes[0]!.got.find((m) => m.type === 'shot');
-    expect(shot.code).toContain('domToCanvas');
-    expect(r.screenshot).toEqual({ error: expect.any(String) });
+    expect(shot?.code).toContain('domToCanvas');
+    assert(r.screenshot && 'error' in r.screenshot);
+    expect(typeof r.screenshot.error).toBe('string');
     expect(r.text).toBe('text');
   });
 
@@ -334,15 +342,15 @@ describe('picturing a tried page', () => {
     const plain = await inspectPage('<p>hi</p>', undefined, { waitMs: 0 });
     expect(plain.screenshot).toBeUndefined();
     expect(sandboxes[2]!.got.some((m) => m.type === 'shot')).toBe(false);
-    expect(sandboxes[2]!.got[0].keepDrawings).toBeUndefined();
-    expect(frames[2]!.style).toMatchObject({ cssText: expect.stringContaining('width:1024px;height:768px') });
+    expect(sandboxes[2]!.got[0]?.keepDrawings).toBeUndefined();
+    expect(frames[2]!.style.cssText).toContain('width:1024px;height:768px');
   });
 });
 
 describe('running code in the sandbox', () => {
   it('sends the code and its files, and gives back the output in its own shape only', async () => {
     const { runJavaScript, runText } = await load();
-    let run: any;
+    let run: unknown;
     respond = (m, s) => {
       run = m;
       s.send({ type: 'result', id: 'someone-else', logs: ['not mine'] });
@@ -368,12 +376,12 @@ describe('running code in the sandbox', () => {
     await runJavaScript('1', { reach: ['esm.sh'] });
     expect(frames.map((f) => f.src)).toEqual(['/sandbox/', '/sandbox/web/', '/sandbox/allowlist/']);
     // The page of the allowed sites is told them, and their CSP, as it connects; the others are told nothing
-    expect(sandboxes.map((s) => s.allow?.hosts)).toEqual([undefined, undefined, ['esm.sh']]);
-    expect(sandboxes[2]!.allow?.csp).toContain('connect-src wss://esm.sh https://esm.sh;');
+    expect(sandboxes.map((s) => fieldsOf(s.allow).hosts)).toEqual([undefined, undefined, ['esm.sh']]);
+    expect(fieldsOf(sandboxes[2]!.allow).csp).toContain('connect-src wss://esm.sh https://esm.sh;');
     // Another list: a frame of its own, the last one's removed
     await runJavaScript('1', { reach: ['esm.sh', 'unpkg.com', '*'] });
     expect(frames[2]!.removed).toBe(true);
-    expect(sandboxes[3]!.allow?.hosts).toEqual(['esm.sh', 'unpkg.com']);
+    expect(fieldsOf(sandboxes[3]!.allow).hosts).toEqual(['esm.sh', 'unpkg.com']);
   });
 
   it('gives the sites not allowed that a run or a shown page asked for, as hosts only', async () => {
@@ -382,7 +390,7 @@ describe('running code in the sandbox', () => {
     expect((await runJavaScript('1', { reach: [] })).blocked).toEqual(['api.example.com']);
     const hosts: string[] = [];
     const f = frame();
-    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { reach: [], onBlocked: (h) => hosts.push(h) });
+    const stop = renderInFrame(fake<HTMLIFrameElement>(f), '', () => {}, { reach: [], onBlocked: (h) => hosts.push(h) });
     announce(f);
     await vi.waitFor(() => expect(sandboxes).toHaveLength(2));
     for (const host of ['cdn.example.com', 'not a host', 7]) sandboxes[1]!.send({ type: 'blocked', host });
@@ -400,7 +408,7 @@ describe('running code in the sandbox', () => {
     expect(sandboxes).toHaveLength(1);
 
     const f = frame();
-    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '<p>hi</p>', () => {});
+    const stop = renderInFrame(fake<HTMLIFrameElement>(f), '<p>hi</p>', () => {});
     announce(f);
     await vi.waitFor(() => expect(sandboxes).toHaveLength(2));
     announce(f);
@@ -436,7 +444,7 @@ describe('running code in the sandbox', () => {
     await vi.waitFor(() => expect(sandboxes[0]?.got[0]?.type).toBe('run'));
     ctrl.abort();
     expect(await p).toEqual({ logs: ['so far'], result: undefined, error: 'Stopped by the user.' });
-    expect(sandboxes[0]!.got[1]).toEqual({ type: 'stop', id: sandboxes[0]!.got[0].id });
+    expect(sandboxes[0]!.got[1]).toEqual({ type: 'stop', id: sandboxes[0]!.got[0]?.id });
     // The shared frame stays for the next run
     expect(frames[0]!.removed).toBe(false);
   });
@@ -478,7 +486,7 @@ describe('fetching again through the app what a site refused the sandbox', () =>
   it('is offered to the sandbox only in a build that set it', async () => {
     const { renderInFrame, refetchThrough } = await load();
     const without = frame();
-    const stop = renderInFrame(without as unknown as HTMLIFrameElement, '', () => {}, { reach: 'web' });
+    const stop = renderInFrame(fake<HTMLIFrameElement>(without), '', () => {}, { reach: 'web' });
     announce(without);
     await vi.waitFor(() => expect(sandboxes).toHaveLength(1));
     expect(sandboxes[0]!.refetch).toBeUndefined();
@@ -488,7 +496,7 @@ describe('fetching again through the app what a site refused the sandbox', () =>
 
     refetchThrough(async () => ({ url: 'https://a.example/x.json', mime: 'application/json', data: bytes() }));
     const f = frame();
-    const stop2 = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { reach: 'web' });
+    const stop2 = renderInFrame(fake<HTMLIFrameElement>(f), '', () => {}, { reach: 'web' });
     announce(f);
     await vi.waitFor(() => expect(sandboxes).toHaveLength(2));
     expect(sandboxes[1]!.refetch).toBe(true);
@@ -504,7 +512,7 @@ describe('fetching again through the app what a site refused the sandbox', () =>
       return { url: `${url}?final`, mime: 'application/json', data: bytes() };
     });
     const f = frame();
-    const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { reach: ['a.example'] });
+    const stop = renderInFrame(fake<HTMLIFrameElement>(f), '', () => {}, { reach: ['a.example'] });
     announce(f);
     await vi.waitFor(() => expect(sandboxes).toHaveLength(1));
     const s = sandboxes[0]!;
@@ -515,9 +523,11 @@ describe('fetching again through the app what a site refused the sandbox', () =>
     s.send({ type: 'refetch', id: '6', url: 'https://a.example/data.json' });
     s.send({ type: 'refetch', id: 7, url: 5 });
     await vi.waitFor(() => expect(s.got.filter((m) => m.type === 'refetched')).toHaveLength(4));
-    const answers = Object.fromEntries(s.got.filter((m) => m.type === 'refetched').map(({ id, type: _type, ...r }) => [id, r]));
+    const answers = Object.fromEntries(s.got.filter((m) => m.type === 'refetched').map(({ id, type: _type, ...r }) => [String(id), r] as const));
     expect(answers[1]).toMatchObject({ url: 'https://a.example/data.json?final', mime: 'application/json' });
-    expect(new TextDecoder().decode(answers[1].data)).toBe('[1, 2]');
+    const data = answers[1]?.data;
+    assert(data instanceof ArrayBuffer);
+    expect(new TextDecoder().decode(data)).toBe('[1, 2]');
     const refused = { error: 'The app does not fetch it again.' };
     expect(answers[2]).toEqual(refused);
     expect(answers[3]).toEqual(refused);
@@ -552,7 +562,7 @@ describe('running a skill\'s script in the sandbox', () => {
   const job = { main: '/skill/a.js', args: ['x'], cwd: '/work', files: { '/skill/a.js': 'console.log(1)' }, readOnly: ['/skill'] };
   it('sends the job, and takes back its result in its own shape only', async () => {
     const { runScript } = await load();
-    let got: any;
+    let got: unknown;
     respond = (m, s) => {
       got = m;
       s.send({ type: 'scriptResult', id: m.id, code: 2, stdout: 'out', stderr: 5, stdoutChars: 3, written: { '/work/a.txt': 'A', '/work/b.bin': new Uint8Array([1]), 'relative.txt': 'no', '/work/c': { not: 'data' } } });
@@ -577,7 +587,7 @@ describe('running a skill\'s script in the sandbox', () => {
     await vi.waitFor(() => expect(sandboxes[0]!.got.length).toBe(2));
     ctrl.abort();
     expect(await p).toMatchObject({ stdout: 'until the stop', stopped: 'user' });
-    expect(sandboxes[0]!.got.at(-1)).toEqual({ type: 'stop', id: sandboxes[0]!.got[1].id });
+    expect(sandboxes[0]!.got.at(-1)).toEqual({ type: 'stop', id: sandboxes[0]!.got[1]?.id });
     // The sandbox failed: told as an error, with what it printed
     sandboxes[0]!.onMessage = (m, s) => s.send({ type: 'scriptResult', id: m.id, stdout: 'x', error: 'Out of memory' });
     expect(await runScript(job)).toEqual({ code: 1, stdout: 'x', stderr: '', stdoutChars: 1, stderrChars: 0, written: {}, error: 'Out of memory' });

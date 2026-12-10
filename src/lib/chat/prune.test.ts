@@ -82,7 +82,8 @@ describe('leaving old tool results out', () => {
       rec('u9', 'user', [text('q')])
     ];
     const [first] = buildRequestMessages(history, '', { budget: 20_000 }).messages.filter((m) => m.role === 'assistant');
-    expect(first!.parts[0]).toMatchObject({ modelOutput: expect.stringContaining('5 characters and an image'), modelMedia: undefined });
+    expect(first!.parts[0]).toMatchObject({ modelMedia: undefined });
+    expect(first!.parts[0]).toHaveProperty('modelOutput', expect.stringContaining('5 characters and an image'));
     expect(first!.parts[1]).toMatchObject({ state: 'output-error' });
   });
 

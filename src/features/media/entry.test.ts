@@ -3,13 +3,14 @@
 import { signal } from '@preact/signals';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Conversation } from '../../lib/db/schema';
+import { fake } from '../../test-fakes';
 
 const ready = signal(false);
 const setImageMode = vi.fn(async () => {});
-vi.mock(import('./state'), async (original) => ({ ...(await original()), imageReady: ready as never, setImageMode }));
+vi.mock(import('./state'), async (original) => ({ ...(await original()), imageReady: ready, setImageMode }));
 
 const { imageEntry } = await import('./components/Composer');
-const conv = (o: Partial<Conversation> = {}) => ({ id: 'c', ...o }) as Conversation;
+const conv = (o: Partial<Conversation> = {}) => fake<Conversation>({ id: 'c', ...o });
 
 beforeEach(() => {
   ready.value = true;

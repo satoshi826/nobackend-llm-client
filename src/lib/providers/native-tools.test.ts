@@ -9,6 +9,7 @@ import { runAssistant } from '../chat/runner';
 import type { MessageRecord } from '../db/schema';
 import type { ChatMessage, ChatRequest, ProviderConfig, ProviderEvent, Transport } from './types';
 import { accountById, providerConfigOf } from '../keys/accounts';
+import { fieldsOf, listOf } from '../parse';
 
 const enc = new TextEncoder();
 function sse(events: unknown[]): Response {
@@ -23,6 +24,15 @@ async function collect(it: AsyncIterable<ProviderEvent>): Promise<ProviderEvent[
   return out;
 }
 const once = (events: unknown[]): Transport => ({ fetch: async () => sse(events) });
+/** The first event of a type, typed as that member of the union */
+function first<K extends ProviderEvent['type']>(evs: ProviderEvent[], type: K): ProviderEvent & { type: K } {
+  const e = evs.find((x): x is ProviderEvent & { type: K } => x.type === type);
+  if (!e) throw new Error(`No ${type} event`);
+  return e;
+}
+const deltas = (evs: ProviderEvent[], type: 'text-delta' | 'reasoning-delta') => evs.flatMap((e) => (e.type === type ? [e.delta] : [])).join('');
+/** The last message of a request body the code sent */
+const lastMessage = (body: unknown) => listOf(fieldsOf(body).messages).at(-1);
 
 // ---- Anthropic ----
 const searchTurn = [
@@ -62,7 +72,7 @@ describe('Anthropic web search', () => {
     expect(evs.filter((e) => e.type === 'server-tool').at(-1)).toMatchObject({ id: 'srv1', state: 'done', resultCount: 1 });
     expect(evs.find((e) => e.type === 'server-tool' && e.query)).toMatchObject({ query: '天気' });
     expect(evs.filter((e) => e.type === 'source')).toHaveLength(2); // result + citation (deduplicated later)
-    const raw = evs.find((e) => e.type === 'provider-content') as Extract<ProviderEvent, { type: 'provider-content' }>;
+    const raw = first(evs, 'provider-content');
     expect(raw.content).toHaveLength(3);
     expect(raw.content[0]).toMatchObject({ type: 'server_tool_use', input: { query: '天気' } });
     expect(raw.content[2]).toMatchObject({ type: 'text', text: '晴れ', citations: [{ encrypted_index: 'I1' }] });
@@ -72,12 +82,12 @@ describe('Anthropic web search', () => {
     const paused = [...searchTurn.slice(0, -1), { type: 'message_delta', delta: { stop_reason: 'pause_turn' }, usage: { output_tokens: 3 } }];
     const evs = await collect(anthropicAdapter.chat(providerConfigOf('anthropic')!, anthropicPreset, undefined, req({ webSearch: 'auto' }), once(paused)));
     expect(evs.at(-1)).toEqual({ type: 'done', reason: 'pause' });
-    const raw = (evs.find((e) => e.type === 'provider-content') as any).content;
+    const raw = first(evs, 'provider-content').content;
     const r = toAnthropic([msg('user', [{ type: 'text', text: 'q' }]), { ...msg('assistant', [{ type: 'text', text: '晴れ' }]), vendorState: { providerContent: { provider: 'anthropic', content: raw } } }]);
     expect(r.messages[1]!.content).toEqual(raw);
   });
   it('the runner continues a paused turn and drops the raw blocks at the end', async () => {
-    const bodies: any[] = [];
+    const bodies: unknown[] = [];
     const responses = [[...searchTurn.slice(0, -1), { type: 'message_delta', delta: { stop_reason: 'pause_turn' } }], [
       { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
       { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '。以上です' } },
@@ -91,7 +101,7 @@ describe('Anthropic web search', () => {
         return sse(responses[n++]!);
       }
     };
-    const draft = { id: 'a', conversationId: 'c', parentId: 'u', role: 'assistant', parts: [], createdAt: 0, status: 'streaming' } as MessageRecord;
+    const draft: MessageRecord = { id: 'a', conversationId: 'c', parentId: 'u', role: 'assistant', parts: [], createdAt: 0, status: 'streaming' };
     const out = await runAssistant({
       provider: providerConfigOf('anthropic')!,
       preset: anthropicPreset,
@@ -108,9 +118,9 @@ describe('Anthropic web search', () => {
     });
     expect(bodies).toHaveLength(2);
     // The second request ends with the paused assistant content, unchanged, and the same tools
-    expect(bodies[1].messages.at(-1).role).toBe('assistant');
-    expect(bodies[1].messages.at(-1).content[0]).toMatchObject({ type: 'server_tool_use', id: 'srv1' });
-    expect(bodies[1].tools).toEqual(bodies[0].tools);
+    expect(lastMessage(bodies[1])).toMatchObject({ role: 'assistant' });
+    expect(listOf(fieldsOf(lastMessage(bodies[1])).content)[0]).toMatchObject({ type: 'server_tool_use', id: 'srv1' });
+    expect(fieldsOf(bodies[1]).tools).toEqual(fieldsOf(bodies[0]).tools);
     expect(out.status).toBe('done');
     expect(out.parts.some((p) => p.type === 'provider-content')).toBe(false);
     expect(out.parts.filter((p) => p.type === 'source')).toHaveLength(1);
@@ -151,31 +161,36 @@ describe('Anthropic web search filtered in code (20260209)', () => {
     expect(tools.every((e) => e.id === 'srv_ws' && e.name === 'web_search')).toBe(true);
     expect(tools[0]).toMatchObject({ query: '天気', state: 'running' });
     expect(tools.at(-1)).toMatchObject({ state: 'done', resultCount: 2 });
-    expect(evs.filter((e) => e.type === 'source').map((e) => (e as { url: string }).url)).toEqual(['https://1.example/', 'https://2.example/', 'https://1.example/']);
+    expect(evs.flatMap((e) => (e.type === 'source' ? [e.url] : []))).toEqual(['https://1.example/', 'https://2.example/', 'https://1.example/']);
     expect(evs.find((e) => e.type === 'usage')).toMatchObject({ usage: { webSearches: 1 } });
   });
   it('keeps every block verbatim, the search its code made with its input, and the container', async () => {
-    const raw = (await run(filteredTurn)).find((e) => e.type === 'provider-content') as Extract<ProviderEvent, { type: 'provider-content' }>;
+    const raw = first(await run(filteredTurn), 'provider-content');
     expect(raw.container).toBe('container_1');
-    expect(raw.content.map((b: any) => b.type)).toEqual(['server_tool_use', 'server_tool_use', 'web_search_tool_result', 'code_execution_tool_result', 'text']);
+    expect(raw.content.map((b) => fieldsOf(b).type)).toEqual(['server_tool_use', 'server_tool_use', 'web_search_tool_result', 'code_execution_tool_result', 'text']);
     expect(raw.content[0]).toMatchObject({ name: 'code_execution', input: { code: 'r = await web_search({"query": "天気"})' } });
     expect(raw.content[1]).toMatchObject({ input: { query: '天気' }, caller });
   });
   it('sends a step back as received, in the container its code ran in', async () => {
-    const raw = (await run(filteredTurn)).find((e) => e.type === 'provider-content') as Extract<ProviderEvent, { type: 'provider-content' }>;
+    const raw = first(await run(filteredTurn), 'provider-content');
     const body = buildAnthropicBody(
       req({ model: 'claude-sonnet-5-5', webSearch: 'auto', messages: [msg('user', [{ type: 'text', text: 'q' }]), { ...msg('assistant', [{ type: 'text', text: '晴れ' }]), vendorState: { providerContent: raw } }] })
     );
     expect(body.container).toBe('container_1');
     // As received, but for the prompt cache's mark on the last block
-    expect(body.messages[1]!.content.map(({ cache_control: _c, ...b }: any) => b)).toEqual(raw.content);
+    expect(
+      body.messages[1]!.content.map((b) => {
+        const { cache_control: _c, ...rest } = fieldsOf(b);
+        return rest;
+      })
+    ).toEqual(raw.content);
     // Another provider's raw step is not sent as Anthropic's
     const other = buildAnthropicBody(req({ messages: [msg('user', [{ type: 'text', text: 'q' }]), { ...msg('assistant', [{ type: 'text', text: '晴れ' }]), vendorState: { providerContent: { provider: 'gemini', content: [{ text: 'x' }] } } }] }));
     expect(other.messages[1]!.content).toMatchObject([{ type: 'text', text: '晴れ' }]);
     expect(other.container).toBeUndefined();
   });
   it('the runner continues a paused turn in the same container', async () => {
-    const bodies: any[] = [];
+    const bodies: unknown[] = [];
     const paused = [...filteredTurn.slice(0, 7), { type: 'message_delta', delta: { stop_reason: 'pause_turn', container: { id: 'container_1' } } }];
     const responses = [paused, filteredTurn.slice(7)];
     let n = 0;
@@ -185,7 +200,7 @@ describe('Anthropic web search filtered in code (20260209)', () => {
         return sse(responses[n++]!);
       }
     };
-    const draft = { id: 'a', conversationId: 'c', parentId: 'u', role: 'assistant', parts: [], createdAt: 0, status: 'streaming' } as MessageRecord;
+    const draft: MessageRecord = { id: 'a', conversationId: 'c', parentId: 'u', role: 'assistant', parts: [], createdAt: 0, status: 'streaming' };
     const out = await runAssistant({
       provider: providerConfigOf('anthropic')!,
       preset: anthropicPreset,
@@ -201,9 +216,9 @@ describe('Anthropic web search filtered in code (20260209)', () => {
       async persist() {}
     });
     expect(bodies).toHaveLength(2);
-    expect(bodies[0].container).toBeUndefined();
-    expect(bodies[1].container).toBe('container_1');
-    expect(bodies[1].messages.at(-1).content.map((b: any) => b.type)).toEqual(['server_tool_use', 'server_tool_use', 'web_search_tool_result']);
+    expect(bodies[0]).not.toHaveProperty('container');
+    expect(bodies[1]).toMatchObject({ container: 'container_1' });
+    expect(listOf(fieldsOf(lastMessage(bodies[1])).content).map((b) => fieldsOf(b).type)).toEqual(['server_tool_use', 'server_tool_use', 'web_search_tool_result']);
     expect(out.parts.find((p) => p.type === 'server-tool')).toMatchObject({ name: 'web_search', query: '天気', state: 'done', resultCount: 2 });
     expect(out.parts.some((p) => p.type === 'provider-content')).toBe(false);
   });
@@ -215,8 +230,8 @@ describe('Anthropic web search filtered in code (20260209)', () => {
       { type: 'content_block_stop', index: 1 },
       { type: 'message_delta', delta: { stop_reason: 'end_turn', container: null } }
     ]);
-    const raw = evs.find((e) => e.type === 'provider-content') as Extract<ProviderEvent, { type: 'provider-content' }>;
-    expect(raw.content.map((b: any) => b.type)).toEqual(['code_execution_tool_result', 'text']);
+    const raw = first(evs, 'provider-content');
+    expect(raw.content.map((b) => fieldsOf(b).type)).toEqual(['code_execution_tool_result', 'text']);
     expect(raw.container).toBeUndefined();
     expect(evs.some((e) => e.type === 'server-tool')).toBe(false);
   });
@@ -266,15 +281,14 @@ describe('Gemini native adapter', () => {
     };
     const evs = await collect(geminiAdapter.chat(cfg, geminiPreset, { keyId: 'gemini' }, req({ model: 'gemini-3-pro' }), t));
     expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3-pro:streamGenerateContent?alt=sse');
-    expect(evs.filter((e) => e.type === 'reasoning-delta').map((e: any) => e.delta).join('')).toBe('考え');
-    expect(evs.filter((e) => e.type === 'text-delta').map((e: any) => e.delta).join('')).toBe('答えです');
+    expect(deltas(evs, 'reasoning-delta')).toBe('考え');
+    expect(deltas(evs, 'text-delta')).toBe('答えです');
     expect(evs.find((e) => e.type === 'tool-call-start')).toMatchObject({ toolCallId: 'fc1', name: 'echo' });
     expect(evs.find((e) => e.type === 'tool-call-end')).toMatchObject({ input: { q: 'x' } });
     expect(evs.find((e) => e.type === 'image')).toEqual({ type: 'image', data: 'iVBO', mimeType: 'image/png' });
     expect(evs.find((e) => e.type === 'source')).toMatchObject({ url: 'https://g.example/' });
     expect(evs.find((e) => e.type === 'server-tool')).toMatchObject({ query: '天気', state: 'done' });
-    const raw = (evs.find((e) => e.type === 'provider-content') as any).content;
-    expect(raw).toEqual([
+    expect(first(evs, 'provider-content').content).toEqual([
       { text: '考え', thought: true },
       { text: '答えです' },
       { functionCall: { id: 'fc1', name: 'echo', args: { q: 'x' } }, thoughtSignature: 'SIG' },
@@ -286,9 +300,9 @@ describe('Gemini native adapter', () => {
   it('reports a blocked prompt as a content-policy error and an error in the stream by its code', async () => {
     const cfg = providerConfigOf('gemini')!;
     const blocked = await collect(geminiAdapter.chat(cfg, geminiPreset, { keyId: 'gemini' }, req(), once([{ promptFeedback: { blockReason: 'PROHIBITED_CONTENT' } }])));
-    expect((blocked.at(-1) as any).error).toMatchObject({ kind: 'content-policy', detail: 'promptFeedback.blockReason: PROHIBITED_CONTENT' });
+    expect(blocked.at(-1)).toMatchObject({ type: 'error', error: { kind: 'content-policy', detail: 'promptFeedback.blockReason: PROHIBITED_CONTENT' } });
     const busy = await collect(geminiAdapter.chat(cfg, geminiPreset, { keyId: 'gemini' }, req(), once([{ error: { code: 503, message: 'The model is overloaded.', status: 'UNAVAILABLE' } }])));
-    expect((busy.at(-1) as any).error).toMatchObject({ kind: 'overloaded', status: 503 });
+    expect(busy.at(-1)).toMatchObject({ type: 'error', error: { kind: 'overloaded', status: 503 } });
   });
   it('sends signed parts back verbatim within the turn, and function responses with their ids', () => {
     const raw = [{ functionCall: { id: 'fc1', name: 'echo', args: {} }, thoughtSignature: 'SIG' }];

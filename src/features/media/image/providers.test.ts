@@ -11,15 +11,18 @@ import { fitSize } from './fit';
 import type { ImageParams } from '../records';
 import type { Transport } from '../../../lib/providers/types';
 import type { Connection } from '../api';
+import { fieldsOf, listOf } from '../../../lib/parse';
+import { near } from '../../../test-fakes';
 
 const params = (extra: Partial<ImageParams> = {}): ImageParams => ({ op: 'generate', providerId: 'x', model: 'm', prompt: '猫', variants: 1, safeMode: false, format: 'png', ...extra });
 const png = 'iVBORw0KGgo=';
 const cfg = (baseUrl: string): Connection => ({ id: 'p', baseUrl });
-function recorder(reply: (url: string, body: any) => unknown) {
-  const calls: { url: string; body: any; auth: unknown }[] = [];
+/** A number close to n, as an expectation's field (vitest types its matchers as any) */
+function recorder(reply: (url: string, body: Record<string, unknown>) => unknown) {
+  const calls: { url: string; body: Record<string, unknown>; auth: unknown }[] = [];
   const t: Transport = {
     async fetch(url, init, auth) {
-      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      const body = fieldsOf(init.body ? JSON.parse(String(init.body)) : undefined);
       calls.push({ url, body, auth });
       return new Response(JSON.stringify(reply(url, body)), { status: 200, headers: { 'content-type': 'application/json' } });
     }
@@ -79,7 +82,7 @@ describe('Gemini image provider', () => {
       contents: [{ role: 'user', parts: [{ text: '猫' }] }],
       generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9', imageSize: '2K' }, seed: 5 }
     });
-    expect((buildGeminiImageBody(params({ model: 'gemini-2.5-flash-image', resolution: '2K' })) as any).generationConfig.imageConfig).toBeUndefined();
+    expect(fieldsOf(buildGeminiImageBody(params({ model: 'gemini-2.5-flash-image', resolution: '2K' })).generationConfig).imageConfig).toBeUndefined();
   });
   it('skips thought images', async () => {
     const { t } = recorder(() => ({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: png }, thought: true }, { inlineData: { mimeType: 'image/png', data: png } }] } }] }));
@@ -160,7 +163,7 @@ describe('reference images a model takes in, read from its list', () => {
   const byId = <T extends { id: string }>(list: (T | null)[]) => new Map(list.filter((m): m is T => !!m).map((m) => [m.id, m]));
   it('Venice: edit models need content references (their own count, else 3, 1 when they cannot combine); some image models take style references', () => {
     const edit = byId(lists.veniceInpaint.map((r) => mapImageModel(r)));
-    expect(edit.get('gpt-image-2-edit')).toMatchObject({ references: { content: { max: 16, required: true } }, pricing: { generation: 0.34, perReference: { usd: expect.closeTo(0.0092), included: 1 } } });
+    expect(edit.get('gpt-image-2-edit')).toMatchObject({ references: { content: { max: 16, required: true } }, pricing: { generation: 0.34, perReference: { usd: near(0.0092), included: 1 } } });
     expect(edit.get('gpt-image-2-edit')?.constraints.sizes.find((s) => s.id === '1:1 2K')?.price).toBe(0.52);
     expect(edit.get('seedream-v5-5-edit')?.pricing.perReference).toMatchObject({ included: 0 });
     expect(edit.get('firered-image-edit')).toMatchObject({ references: { content: { max: 3 } }, constraints: { defaultSize: 'auto' } });
@@ -209,8 +212,8 @@ describe('requests made from reference images', () => {
     expect(calls[0]!.body).toMatchObject({ model: 'gpt-image-2', n: 2, size: '1536x1024', quality: 'high', images: [{ image_url: data }, { image_url: 'data:image/webp;base64,YWJj' }] });
   });
   it('Gemini: inline before the prompt, in order', () => {
-    const body = buildGeminiImageBody(params({ model: 'gemini-3-pro-image' }), undefined, undefined, [{ mimeType: 'image/png', data: 'AA' }, { mimeType: 'image/jpeg', data: 'BB' }]) as any;
-    expect(body.contents[0].parts).toEqual([{ inlineData: { mimeType: 'image/png', data: 'AA' } }, { inlineData: { mimeType: 'image/jpeg', data: 'BB' } }, { text: '猫' }]);
+    const body = buildGeminiImageBody(params({ model: 'gemini-3-pro-image' }), undefined, undefined, [{ mimeType: 'image/png', data: 'AA' }, { mimeType: 'image/jpeg', data: 'BB' }]);
+    expect(fieldsOf(listOf(body.contents)[0]).parts).toEqual([{ inlineData: { mimeType: 'image/png', data: 'AA' } }, { inlineData: { mimeType: 'image/jpeg', data: 'BB' } }, { text: '猫' }]);
   });
   it('OpenRouter: as input_references in every request', async () => {
     const { t, calls } = recorder(() => ({ data: [{ b64_json: png }] }));

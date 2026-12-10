@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { failedCall, NotJsonError, parseCompletionRequest, runCompletion, standInEvents, standInReply, toChatMessages, type CompletionChunk } from './completions';
+import { assert, describe, expect, it } from 'vitest';
+import { failedCall, NotJsonError, PageError, parseCompletionRequest, runCompletion, standInEvents, standInReply, toChatMessages, type CompletionChunk } from './completions';
 import type { ChatRequest, ProviderEvent } from '../providers/types';
 import { buildChatBody, toOpenAIMessages } from '../providers/openai-compatible';
 import { buildAnthropicBody } from '../providers/anthropic';
@@ -126,6 +126,13 @@ async function* events(list: ProviderEvent[]) {
 }
 const run = { id: 'chatcmpl-1', created: 100, model: 'venice/m' };
 
+/** What a run fails with, failing the test when it does not fail with a PageError */
+async function failure(p: Promise<unknown>): Promise<PageError> {
+  const e: unknown = await p.then(() => undefined, (x: unknown) => x);
+  if (!(e instanceof PageError)) throw new Error(`did not fail with a PageError: ${String(e)}`);
+  return e;
+}
+
 describe('a completion from the adapter\'s events', () => {
   const answer: ProviderEvent[] = [
     { type: 'start' },
@@ -179,8 +186,8 @@ describe('a completion from the adapter\'s events', () => {
     const said = (text: string): ProviderEvent[] => [{ type: 'text-delta', index: 0, delta: text }, { type: 'done', reason: 'stop' }];
     const json = { ...run, responseFormat: { type: 'json' as const } };
     expect((await runCompletion(events(said('{"mood":"calm"}')), json)).completion.choices[0]!.message.content).toBe('{"mood":"calm"}');
-    const err = await runCompletion(events(said('Sure! {"mood"')), json).catch((e) => e);
-    expect(err).toBeInstanceOf(NotJsonError);
+    const err = await failure(runCompletion(events(said('Sure! {"mood"')), json));
+    assert(err instanceof NotJsonError);
     expect(err.text).toBe('Sure! {"mood"');
   });
 
@@ -194,7 +201,7 @@ describe('a completion from the adapter\'s events', () => {
 
   it('throws the provider\'s error with its status, code, param and words, in English, and an AbortError when it was stopped', async () => {
     const refused = { kind: 'bad-request' as const, status: 400, message: '(the UI language)', detail: "Unsupported parameter: 'temperature'.", param: 'temperature' };
-    const err = await runCompletion(events([{ type: 'error', error: refused }]), run).catch((e) => e);
+    const err = await failure(runCompletion(events([{ type: 'error', error: refused }]), run));
     expect(err.message).toBe("The model call failed (bad_request, HTTP 400): Unsupported parameter: 'temperature'.");
     expect(err.fields).toEqual({ status: 400, code: 'bad_request', param: 'temperature', providerMessage: "Unsupported parameter: 'temperature'." });
     // Only what is known: no param the provider did not name, a wait it asked for
@@ -226,7 +233,7 @@ describe('the stand-in of a tried page: replies the model gives', () => {
     expect(chunks.map((c) => c.choices[0]!.delta.content ?? '')).toEqual(['Take ', 'this ', 'apple.', '']);
     const called = await runCompletion(standInEvents(standInReply({ tool_calls: [{ function: { name: 'give_item', arguments: { item: 'apple' } } }] })!), run);
     expect(called.completion.choices[0]).toMatchObject({ message: { content: null, tool_calls: [{ id: 'call_1', function: { name: 'give_item', arguments: '{"item":"apple"}' } }] }, finish_reason: 'tool_calls' });
-    const err = await runCompletion(standInEvents(standInReply({ error: { code: 'bad_request', status: 400, param: 'temperature', providerMessage: 'no' } })!), run).catch((e) => e);
+    const err = await failure(runCompletion(standInEvents(standInReply({ error: { code: 'bad_request', status: 400, param: 'temperature', providerMessage: 'no' } })!), run));
     expect(err.message).toBe('The model call failed (bad_request, HTTP 400): no');
     expect(err.fields).toEqual({ status: 400, code: 'bad_request', param: 'temperature', providerMessage: 'no' });
   });

@@ -6,17 +6,20 @@ import type { Conversation, MessageRecord } from '../lib/db/schema';
 import type { ModelInfo } from '../lib/providers/types';
 import { estimateTokens } from '../lib/chat/context';
 import { LOAD_TOOLS, stepTools } from '../lib/tools/deferred';
+import { fake, matching } from '../test-fakes';
 
-const conv = { id: 'c' } as Conversation;
+/** A string matching re, as an expectation's field (vitest types its matchers as any) */
+
+const conv = fake<Conversation>({ id: 'c' });
 const instructions = { user: 'Be brief.', folder: '' };
-const model = (capabilities: ModelInfo['capabilities']) => ({ capabilities }) as ModelInfo;
+const model = (capabilities: ModelInfo['capabilities']) => fake<ModelInfo>({ capabilities });
 
 describe('system prompt', () => {
   it('tells models that may see outside content to treat it as data, after the user’s own instructions', () => {
     const withTools = systemPromptFor({ conv, messageId: 'm', model: model({ tools: true }), history: [] }, instructions);
     expect(withTools.startsWith('Be brief.')).toBe(true);
     expect(withTools.endsWith(OUTSIDE_CONTENT_NOTE)).toBe(true);
-    const attached = [{ attachments: [{ fileId: 'f' }] }] as unknown as MessageRecord[];
+    const attached = [fake<MessageRecord>({ attachments: [{ fileId: 'f', name: 'a.png', mime: 'image/png', bytes: 1 }] })];
     expect(systemPromptFor({ conv, messageId: 'm', model: model({}), history: attached }, instructions)).toContain(OUTSIDE_CONTENT_NOTE);
   });
   it('sends the user’s instructions, then the working folder’s AGENTS.md, then the note', () => {
@@ -36,8 +39,8 @@ describe('system prompt', () => {
     }
   });
   it('keeps the notes with the user’s message a reply answers, in place of the ones it had', () => {
-    const user = { id: 'u', role: 'user', parts: [], notes: { old: 'x' } } as unknown as MessageRecord;
-    expect(withNotes({ conv, messageId: 'm', model: model({ tools: true }), history: [user] }).notes).toEqual({ date: expect.stringMatching(/^Today's date: /) });
+    const user = fake<MessageRecord>({ id: 'u', role: 'user', parts: [], notes: { old: 'x' } });
+    expect(withNotes({ conv, messageId: 'm', model: model({ tools: true }), history: [user] }).notes).toEqual({ date: matching(/^Today's date: /) });
     expect(withNotes({ conv, messageId: 'm', model: model({}), history: [user] })).not.toHaveProperty('notes');
   });
   it('leaves it out of a plain chat with no tools, search or files', () => {
@@ -47,7 +50,7 @@ describe('system prompt', () => {
 });
 
 describe('a chat’s tool options', () => {
-  const tool = (name: string) => ({ name, label: name.toUpperCase(), description: `does ${name}`, parameters: { type: 'object' }, risk: 'read' }) as unknown as Tool;
+  const tool = (name: string) => fake<Tool>({ name, label: name.toUpperCase(), description: `does ${name}`, parameters: { type: 'object' }, risk: 'read' });
   // Registered for these tests only (the registry is shared: the tests above must not see them)
   beforeAll(() => {
     registerToolProvider({ id: 'test-a', label: () => 'A', tools: () => [tool('a1'), tool('a2')], note: () => 'note A' });
@@ -110,7 +113,7 @@ describe('a chat’s tool options', () => {
 });
 
 describe('deferred tools in a chat', () => {
-  const tool = (name: string, deferred?: string) => ({ name, label: name, description: `does ${name} `.repeat(40), parameters: { type: 'object' }, risk: 'read', deferred }) as unknown as Tool;
+  const tool = (name: string, deferred?: string) => fake<Tool>({ name, label: name, description: `does ${name} `.repeat(40), parameters: { type: 'object' }, risk: 'read', deferred });
   beforeAll(() => registerToolProvider({ id: 'test-d', label: () => 'D', tools: () => [tool('d0'), tool('d1', 'Does d1.'), tool('d2', 'Does d2.')] }));
   const ctx = { conv: { ...conv, id: 'cd' }, messageId: 'm', model: model({ tools: true }), history: [] };
 

@@ -85,7 +85,7 @@ describe('the filesystem', () => {
 
   it('refuses a name no disk takes, one taken in the folder, a folder that is not there or is a file, a move into itself, and a folder removed with things in it', async () => {
     const { vfs, store } = await fs([dir('a', 'a'), file('f', 'x.md', 'a'), dir('b', 'b', 'a')]);
-    const refused = (ops: StoreOp[]) => expect(vfs.commit(ops)).rejects.toMatchObject({ code: expect.any(String) });
+    const refused = (ops: StoreOp[]) => expect(vfs.commit(ops)).rejects.toHaveProperty('code', expect.any(String));
     await refused([put(file('g', 'a:b.md', 'a'))]);
     await expect(vfs.commit([put(file('g', 'X.MD', 'a'))])).rejects.toMatchObject({ code: 'EEXIST' });
     await expect(vfs.commit([put(dir('g', 'x.md', 'a'))])).rejects.toMatchObject({ code: 'EEXIST' });

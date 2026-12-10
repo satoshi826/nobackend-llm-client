@@ -7,6 +7,7 @@ import * as repo from './repo';
 import { deleteSkill, listSkillFiles, listSkills, putSkill, readSkillFileData } from './skills';
 import { BACKUP_ZIP_LIMITS, EXPORT_VERSION, exportBackup, importBackup } from './export';
 import { unzip } from '../zip';
+import { fieldsOf, listOf, stringOf } from '../parse';
 
 const skill = (id: string, name = id): Skill => ({ id, name, description: 'Fills forms.', body: 'Use scripts/fill.js.', modelInvocable: true, createdAt: 1, updatedAt: 1 });
 const text = (path: string, s: string, mime = 'text/markdown') => ({ path, mime, data: new Blob([s], { type: mime }) });
@@ -85,12 +86,16 @@ describe('skill files', () => {
     await putSkill(skill('s1', 'forms'), [text('reference/a.md', '# A'), { path: 'assets/x.png', mime: 'image/png', data: new Blob([new Uint8Array([137, 80, 0, 1])]) }]);
     const backup = await exportBackup();
     const entries = await unzip(backup, BACKUP_ZIP_LIMITS);
-    const doc = JSON.parse(await entries.get('backup.json')!.text());
+    const doc = fieldsOf(JSON.parse(await entries.get('backup.json')!.text()));
     expect(doc.version).toBe(EXPORT_VERSION);
+    const zipped = listOf(doc.skillFiles).map((f) => {
+      const { path, data } = fieldsOf(f);
+      return `${stringOf(path)} ${stringOf(fieldsOf(data).file)?.replace(/\d+/, 'N')}`;
+    });
     // Each file keeps its extension in the zip
-    expect(doc.skillFiles.map((f: { path: string; data: { file: string } }) => [f.path, f.data.file.replace(/\d+/, 'N')]).sort()).toEqual([
-      ['assets/x.png', 'media/N.png'],
-      ['reference/a.md', 'media/N.md']
+    expect(zipped.sort()).toEqual([
+      'assets/x.png media/N.png',
+      'reference/a.md media/N.md'
     ]);
     await Promise.all(db().tables.map((t) => t.clear()));
     const r = await importBackup(backup);

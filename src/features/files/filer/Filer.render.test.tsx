@@ -2,7 +2,7 @@
 // How much the file manager draws when one thing changes, counted as the perf runs count it (src/perf/counter.ts):
 // picking an entry draws that entry again, and a new file draws its own card, not the others.
 import 'fake-indexeddb/auto';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import { startPerfCounting } from '../../../perf/counter';
@@ -20,8 +20,8 @@ const drawn = (name: string) => window.__perfCounts!.byName[name] ?? 0;
 const settle = () => act(async () => new Promise((r) => setTimeout(r, 30)));
 
 beforeAll(() => {
-  (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = NoObserver;
-  (globalThis as { ResizeObserver?: unknown }).ResizeObserver = NoObserver;
+  vi.stubGlobal('IntersectionObserver', NoObserver);
+  vi.stubGlobal('ResizeObserver', NoObserver);
   startPerfCounting();
 });
 

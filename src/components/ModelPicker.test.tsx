@@ -2,7 +2,7 @@
 // The model list: ↑↓ move between rows (Tab still goes through every control), and a row makes its details part only
 // once they are first opened
 import 'fake-indexeddb/auto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import { keyInfos } from '../state/keys';
@@ -24,8 +24,8 @@ const frames = () => act(async () => new Promise((r) => setTimeout(r, 60)));
 
 let box: HTMLDivElement;
 beforeAll(async () => {
-  (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = NoObserver;
-  globalThis.requestAnimationFrame ??= (f: FrameRequestCallback) => setTimeout(() => f(performance.now()), 16) as unknown as number;
+  vi.stubGlobal('IntersectionObserver', NoObserver);
+  globalThis.requestAnimationFrame ??= (f: FrameRequestCallback) => window.setTimeout(() => f(performance.now()), 16);
   setLang('en');
   keyInfos.value = { venice: { ...EMPTY_KEY_STATUS, present: true } };
   settings.value = { ...DEFAULT_SETTINGS, enabledProviders: ['venice'], modelFilters: [] };

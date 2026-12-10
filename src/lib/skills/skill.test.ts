@@ -9,9 +9,18 @@ import { skillsTransform } from '../../features/skills/transform';
 registerMessageTransform(skillsTransform);
 import type { MessageRecord, Skill } from '../db/schema';
 import { db } from '../db/schema';
-import { exportBackup, type ExportFile, importAll, validate } from '../db/export';
+import { exportBackup, importAll, validate } from '../db/export';
+import type { Part, ToolState } from '../providers/types';
+import type { ToolContext } from '../tools/types';
+import { fieldsOf, listOf } from '../parse';
 
-const ctx = { signal: new AbortController().signal, transport: { fetch: () => Promise.reject(new Error('no network')) }, authFor: () => undefined } as any;
+const ctx: ToolContext = { signal: new AbortController().signal, toolCallId: 't', transport: { fetch: () => Promise.reject(new Error('no network')) }, authFor: () => undefined };
+
+/** The text of a text part; a part of another kind fails the test */
+function textOf(p: Part | undefined): string {
+  if (p?.type !== 'text') throw new Error(`not a text part: ${JSON.stringify(p)}`);
+  return p.text;
+}
 
 describe('SKILL.md', () => {
   it('reads name, description and body (Claude format)', () => {
@@ -76,15 +85,16 @@ describe('skills sent to the model', () => {
     };
     const out = buildRequestMessages([u], '').messages;
     expect(out).toHaveLength(1);
-    const text = (out[0]!.parts[0] as { text: string }).text;
+    const text = textOf(out[0]!.parts[0]);
     expect(text).toContain('Reply in haiku');
     expect(text.endsWith('hello')).toBe(true);
-    expect((u.parts[0] as { text: string }).text).toBe('hello');
+    expect(textOf(u.parts[0])).toBe('hello');
   });
   it('load_skill returns the body, or an error listing available skills', async () => {
     const tool = makeSkillTool([{ id: 'a1', name: 'a', body: 'Body A' }], async () => []);
     // The names are not in the definition, which stays the same when a skill is added
-    expect((tool.parameters as any).properties.name.enum).toBeUndefined();
+    expect(tool.parameters).toHaveProperty('properties.name');
+    expect(tool.parameters).not.toHaveProperty('properties.name.enum');
     expect(tool.prepare({ name: 'a' })).toEqual({ name: 'a' });
     expect(() => tool.prepare({})).toThrow();
     const ok = await tool.execute({ name: 'a' }, ctx);
@@ -98,11 +108,11 @@ describe('skills in backups', () => {
   const skill = (id: string, name: string): Skill => ({ id, name, description: 'd', body: 'b', modelInvocable: true, createdAt: 1, updatedAt: 1 });
   it('exports skills and skips same-name ones on import', async () => {
     await db().skills.put(skill('s1', 'alpha'));
-    const ex: ExportFile = JSON.parse(await (await exportBackup()).text());
-    expect(ex.skills?.map((s) => s.name)).toEqual(['alpha']);
+    const ex = fieldsOf(JSON.parse(await (await exportBackup()).text()));
+    expect(listOf(ex.skills).map((s) => fieldsOf(s).name)).toEqual(['alpha']);
     await db().skills.clear();
     await db().skills.put(skill('other', 'alpha'));
-    const r = await importAll({ ...ex, skills: [...ex.skills!, skill('s2', 'beta')] });
+    const r = await importAll({ ...ex, skills: [...listOf(ex.skills), skill('s2', 'beta')] });
     expect(r.skills).toBe(1);
     expect((await db().skills.toArray()).map((s) => s.name).sort()).toEqual(['alpha', 'beta']);
   });
@@ -122,7 +132,7 @@ describe('skills in backups', () => {
 
 describe('skills in a conversation', () => {
   const msg = (o: Partial<MessageRecord>): MessageRecord => ({ id: 'x', conversationId: 'c', parentId: null, role: 'user', parts: [], createdAt: 1, status: 'done', ...o });
-  const call = (name: string, input: unknown, state = 'output-available') => msg({ role: 'assistant', parts: [{ type: 'tool', toolCallId: 't', name, argsText: '', input, state } as any] });
+  const call = (name: string, input: unknown, state: ToolState = 'output-available') => msg({ role: 'assistant', parts: [{ type: 'tool', toolCallId: 't', name, argsText: '', input, state }] });
   it('counts as loaded a skill picked, loaded with load_skill, or whose SKILL.md a file tool read or wrote', () => {
     expect([...loadedSkills([msg({ skills: [{ name: 'plain', body: 'b' }] })])]).toEqual(['plain']);
     expect([...loadedSkills([call('load_skill', { name: 'notes' })])]).toEqual(['notes']);

@@ -3,6 +3,7 @@ import { mapDeepInfraImageModel, mapNanoImageModel, mapTogetherImageModel, nanog
 import { sniffMime } from '../api';
 import { generationCost } from './providers/common';
 import type { ImageParams } from '../records';
+import { fieldsOf } from '../../../lib/parse';
 
 const params = (o: Partial<ImageParams> = {}): ImageParams => ({ op: 'generate', providerId: 'nanogpt', model: 'm', prompt: 'a cat', variants: 2, safeMode: false, format: 'png', ...o });
 
@@ -30,16 +31,16 @@ describe('open-model hosts: images', () => {
   });
   it('send a seed to the NanoGPT models that list one', async () => {
     const nano = (supported_parameters: Record<string, unknown>) => mapNanoImageModel({ id: 'm', architecture: { input_modalities: ['text'] }, supported_parameters: { resolutions: ['1024x1024'], ...supported_parameters } })!;
-    const bodies: any[] = [];
+    const bodies: unknown[] = [];
     const transport = {
       async fetch(_url: string, init: RequestInit) {
         bodies.push(JSON.parse(String(init.body)));
         return new Response(JSON.stringify({ data: [{ b64_json: 'iVBORw0KGgo=' }] }), { status: 200 });
       }
     };
-    const ctx = { config: { baseUrl: 'https://nano.example/api/v1' } as any, settings: {}, auth: undefined, transport };
+    const ctx = { config: { id: 'nanogpt', baseUrl: 'https://nano.example/api/v1' }, settings: {}, auth: undefined, transport };
     for (const seed of [true, { type: 'integer', default: -1 }, undefined]) await nanogptImageProvider.generate(params({ seed: 7 }), nano(seed === undefined ? {} : { seed }), ctx);
-    expect(bodies.map((b) => b.seed)).toEqual([7, 7, undefined]);
+    expect(bodies.map((b) => fieldsOf(b).seed)).toEqual([7, 7, undefined]);
   });
   it('read DeepInfra text-to-image models and their price per image', () => {
     const m = mapDeepInfraImageModel({ id: 'PrunaAI/p-image', metadata: { tags: ['image-gen'], pricing: { per_image_unit: 0.005 } } })!;

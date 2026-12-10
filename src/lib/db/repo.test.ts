@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, assert, describe, expect, it } from 'vitest';
 import * as repo from './repo';
 import { db, type Conversation, type MessageRecord, type ModelRecord } from './schema';
 import { setDataKey } from './sealed';
@@ -52,7 +52,9 @@ describe('conversations', () => {
     await repo.putConversation(conv('t', { temporary: true }));
     const m = msg('t1', 't', 'first');
     await repo.putMessage(m);
-    (m.parts[0] as { text: string }).text = 'changed';
+    const part = m.parts[0];
+    assert(part?.type === 'text');
+    part.text = 'changed';
     expect((await repo.listMessages('t'))[0]!.parts).toEqual([{ type: 'text', text: 'first' }]);
     expect(await db().messages.count()).toBe(0);
   });

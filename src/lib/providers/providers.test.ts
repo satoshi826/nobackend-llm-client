@@ -14,6 +14,7 @@ import { anthropicAdapter } from './anthropic';
 import { geminiAdapter } from './gemini';
 import { t as tp } from './messages';
 import { providerConfigOf } from '../keys/accounts';
+import { fieldsOf } from '../parse';
 
 function streamOf(chunks: string[]): ReadableStream<Uint8Array> {
   const enc = new TextEncoder();
@@ -30,6 +31,9 @@ async function collect<T>(it: AsyncIterable<T>): Promise<T[]> {
   for await (const x of it) out.push(x);
   return out;
 }
+
+/** The events of one type, typed as that member of the union */
+const ofType = <K extends ProviderEvent['type']>(evs: ProviderEvent[], type: K) => evs.filter((e): e is ProviderEvent & { type: K } => e.type === type);
 
 describe('parseSSE', () => {
   it('handles events split across chunk boundaries, CRLF and comments', async () => {
@@ -132,19 +136,16 @@ describe('openAICompatibleAdapter.chat', () => {
     );
     const types = evs.map((e) => e.type);
     expect(types).toEqual(['start', 'reasoning-start', 'reasoning-delta', 'reasoning-delta', 'reasoning-end', 'text-start', 'text-delta', 'text-delta', 'usage', 'text-end', 'done']);
-    const usage = evs.find((e) => e.type === 'usage') as Extract<ProviderEvent, { type: 'usage' }>;
-    expect(usage.costUsd).toBe(0.0012);
-    const body = JSON.parse(String(capture.init!.body));
-    expect(body.venice_parameters.include_venice_system_prompt).toBe(false);
-    expect(body.stream).toBe(true);
+    expect(ofType(evs, 'usage')[0]!.costUsd).toBe(0.0012);
+    expect(JSON.parse(String(capture.init!.body))).toMatchObject({ venice_parameters: { include_venice_system_prompt: false }, stream: true });
     expect(capture.url).toBe('https://api.venice.ai/api/v1/chat/completions');
   });
 
   it('also separates <think>-tag reasoning', async () => {
     const t = fakeTransport([sse({ choices: [{ delta: { content: '<think>ふむ</think>' } }] }), sse({ choices: [{ delta: { content: '結論' }, finish_reason: 'stop' }] })]);
     const evs = await collect(openAICompatibleAdapter.chat(cfg, venicePreset, cred, { model: 'm', messages: [], signal: new AbortController().signal }, t));
-    const r = evs.filter((e) => e.type === 'reasoning-delta').map((e: any) => e.delta).join('');
-    const x = evs.filter((e) => e.type === 'text-delta').map((e: any) => e.delta).join('');
+    const r = ofType(evs, 'reasoning-delta').map((e) => e.delta).join('');
+    const x = ofType(evs, 'text-delta').map((e) => e.delta).join('');
     expect(r).toBe('ふむ');
     expect(x).toBe('結論');
   });
@@ -152,13 +153,11 @@ describe('openAICompatibleAdapter.chat', () => {
   it('turns in-stream errors into classified error events', async () => {
     const t = fakeTransport([sse({ choices: [{ delta: { content: 'a' } }] }), sse({ error: { message: 'Model overloaded', retry_after: 3 } })]);
     const evs = await collect(openAICompatibleAdapter.chat(cfg, venicePreset, cred, { model: 'm', messages: [], signal: new AbortController().signal }, t));
-    const last = evs[evs.length - 1] as any;
-    expect(last.type).toBe('error');
-    expect(last.error).toMatchObject({ kind: 'overloaded', retryAfterMs: 3000, detail: 'Model overloaded' });
+    expect(evs.at(-1)).toMatchObject({ type: 'error', error: { kind: 'overloaded', retryAfterMs: 3000, detail: 'Model overloaded' } });
     // OpenRouter: the status in error.code, with finish_reason "error"
     const or = fakeTransport([sse({ error: { code: 429, message: 'Rate limited', metadata: { error_type: 'rate_limit_exceeded' } }, choices: [{ index: 0, delta: { content: '' }, finish_reason: 'error' }] })]);
     const orEvs = await collect(openAICompatibleAdapter.chat(cfg, venicePreset, cred, { model: 'm', messages: [], signal: new AbortController().signal }, or));
-    expect((orEvs[orEvs.length - 1] as any).error).toMatchObject({ kind: 'rate-limit', status: 429 });
+    expect(orEvs.at(-1)).toMatchObject({ type: 'error', error: { kind: 'rate-limit', status: 429 } });
   });
 
   it('gives a key vault network failure the app text and the provider’s CORS hint', async () => {
@@ -168,7 +167,7 @@ describe('openAICompatibleAdapter.chat', () => {
       }
     };
     const evs = await collect(openAICompatibleAdapter.chat(cfg, venicePreset, cred, { model: 'm', messages: [], signal: new AbortController().signal }, t));
-    expect((evs[0] as any).error).toMatchObject({ kind: 'network-or-cors', hint: venicePreset.corsHint });
+    expect(evs[0]).toMatchObject({ type: 'error', error: { kind: 'network-or-cors', hint: venicePreset.corsHint } });
   });
 
   it('accumulates tool_calls fragments and parses JSON at tool-call-end', async () => {
@@ -177,15 +176,14 @@ describe('openAICompatibleAdapter.chat', () => {
       sse({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"猫"}' } }] }, finish_reason: 'tool_calls' }] })
     ]);
     const evs = await collect(openAICompatibleAdapter.chat(cfg, venicePreset, cred, { model: 'm', messages: [], signal: new AbortController().signal }, t));
-    const end = evs.find((e) => e.type === 'tool-call-end') as any;
-    expect(end.input).toEqual({ q: '猫' });
+    expect(ofType(evs, 'tool-call-end')[0]!.input).toEqual({ q: '猫' });
     expect(evs[evs.length - 1]).toEqual({ type: 'done', reason: 'tool-calls' });
   });
 
   it('classifies HTTP 402 as insufficient-balance', async () => {
     const t = fakeTransport(() => new Response(JSON.stringify({ error: 'Insufficient balance' }), { status: 402 }));
     const evs = await collect(openAICompatibleAdapter.chat(cfg, venicePreset, cred, { model: 'm', messages: [], signal: new AbortController().signal }, t));
-    expect((evs[0] as any).error.kind).toBe('insufficient-balance');
+    expect(evs[0]).toMatchObject({ type: 'error', error: { kind: 'insufficient-balance' } });
   });
 
   it('turns Venice citations into source events (deduplicated)', async () => {
@@ -297,8 +295,8 @@ describe('prompt cache', () => {
       capture
     );
     const evs = await collect(openAICompatibleAdapter.chat(cfg, venicePreset, cred, { model: 'm', messages: [], cacheKey: 'conv-1', signal: new AbortController().signal }, t));
-    expect(JSON.parse(String(capture.init!.body)).prompt_cache_key).toBe('conv-1');
-    expect((evs.find((e) => e.type === 'usage') as any).usage).toMatchObject({ cachedInputTokens: 80, cacheWriteTokens: 15 });
+    expect(JSON.parse(String(capture.init!.body))).toMatchObject({ prompt_cache_key: 'conv-1' });
+    expect(ofType(evs, 'usage')[0]!.usage).toMatchObject({ cachedInputTokens: 80, cacheWriteTokens: 15 });
   });
 });
 
@@ -338,7 +336,7 @@ describe('flex tier', () => {
   ];
 
   it('asks for flex only when the setting is on, and prices an answer flex served at its share', async () => {
-    const bodies: any[] = [];
+    const bodies: unknown[] = [];
     const t: Transport = {
       async fetch(_url, init) {
         bodies.push(JSON.parse(String(init.body)));
@@ -346,16 +344,16 @@ describe('flex tier', () => {
       }
     };
     const evs = await ask(t, true);
-    expect(bodies[0].service_tier).toBe('flex');
-    const usage = evs.find((e) => e.type === 'usage') as Extract<ProviderEvent, { type: 'usage' }>;
+    expect(bodies[0]).toMatchObject({ service_tier: 'flex' });
+    const usage = ofType(evs, 'usage')[0]!;
     expect(usage.usage.priceFactor).toBe(0.5);
     expect(estimateCost(usage.usage, { inputPerMTok: 1, outputPerMTok: 2, currency: 'USD' })).toBeCloseTo((10 * 1 + 5 * 2) / 2 / 1e6);
     await ask(t, false);
-    expect(bodies[1].service_tier).toBeUndefined();
+    expect(bodies[1]).not.toHaveProperty('service_tier');
   });
 
   it('sends a request flex refuses again in the standard tier, priced in full', async () => {
-    const bodies: any[] = [];
+    const bodies: unknown[] = [];
     const t: Transport = {
       async fetch(_url, init) {
         bodies.push(JSON.parse(String(init.body)));
@@ -365,9 +363,8 @@ describe('flex tier', () => {
       }
     };
     const evs = await ask(t, true);
-    expect(bodies.map((b) => b.service_tier)).toEqual(['flex', undefined]);
+    expect(bodies.map((b) => fieldsOf(b).service_tier)).toEqual(['flex', undefined]);
     expect(evs.some((e) => e.type === 'error')).toBe(false);
-    const usage = evs.find((e) => e.type === 'usage') as Extract<ProviderEvent, { type: 'usage' }>;
-    expect(usage.usage.priceFactor).toBeUndefined();
+    expect(ofType(evs, 'usage')[0]!.usage.priceFactor).toBeUndefined();
   });
 });

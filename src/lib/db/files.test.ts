@@ -4,6 +4,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from './schema';
 import { resetCatalog } from './catalog';
+import { fake } from '../../test-fakes';
 import { changeFiles, createFile, filesTable, getFile, hasPageThumb, newFile, putFile, readThumb, setPageThumb, setText } from './files';
 
 /** A canvas that draws nothing and writes its size, so a test sees how large the picture was drawn again */
@@ -22,8 +23,8 @@ vi.stubGlobal(
 );
 /** A picture as the sandbox sends it */
 function view(width = 1024, height = 768) {
-  const v = { width, height, closed: false, close: () => void (v.closed = true) };
-  return v as unknown as ImageBitmap & { closed: boolean };
+  const v = fake<ImageBitmap & { closed: boolean }>({ width, height, closed: false, close: () => void (v.closed = true) });
+  return v;
 }
 
 const page = (id: string, path: string, text: string) => createFile(newFile({ id, path, origin: { kind: 'made' }, text, by: 'model' }), text);

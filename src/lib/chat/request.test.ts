@@ -7,6 +7,11 @@ function rec(id: string, role: MessageRecord['role'], parts: Part[], extra: Part
   return { id, conversationId: 'c', parentId: null, role, parts, createdAt: 0, status: 'done', ...extra };
 }
 const text = (t: string): Part => ({ type: 'text', text: t });
+/** The text of a text part; a part of another kind fails the test */
+function textOf(p: Part | undefined): string {
+  if (p?.type !== 'text') throw new Error(`not a text part: ${JSON.stringify(p)}`);
+  return p.text;
+}
 const compaction = (id: string, coversUntilId: string, summary: string) => rec(id, 'system', [text(summary)], { compaction: { summary, coversUntilId, count: 2 } });
 
 describe('afterCompaction', () => {
@@ -28,7 +33,7 @@ describe('buildRequestMessages with a summary', () => {
     const path = [rec('u1', 'user', [text('old')]), rec('a1', 'assistant', [text('old answer')]), compaction('k', 'a1', 'SUMMARY'), rec('u2', 'user', [text('new')])];
     const out = buildRequestMessages(path, '  Be brief.  ').messages;
     expect(out.map((m) => m.role)).toEqual(['system', 'user']);
-    const sys = (out[0]!.parts[0] as { text: string }).text;
+    const sys = textOf(out[0]!.parts[0]);
     expect(sys.startsWith('Be brief.\n\n')).toBe(true);
     expect(sys).toContain('SUMMARY');
     expect(out[1]!.id).toBe('u2');
@@ -37,7 +42,7 @@ describe('buildRequestMessages with a summary', () => {
   it('makes the summary the whole system prompt when there is none, and sends no system message otherwise', () => {
     const path = [rec('u1', 'user', [text('a')]), rec('a1', 'assistant', [text('b')]), compaction('k', 'a1', 'S'), rec('u2', 'user', [text('c')])];
     const out = buildRequestMessages(path, '   ').messages;
-    expect((out[0]!.parts[0] as { text: string }).text).toContain('S');
+    expect(textOf(out[0]!.parts[0])).toContain('S');
     expect(buildRequestMessages([rec('u1', 'user', [text('a')])], ' ').messages.map((m) => m.role)).toEqual(['user']);
   });
 });

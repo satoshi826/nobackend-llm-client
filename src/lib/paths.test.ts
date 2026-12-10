@@ -8,6 +8,16 @@ const owners = [
 ];
 const taken = spaceOf(owners);
 
+/** What fn throws */
+function thrown(fn: () => unknown): unknown {
+  try {
+    fn();
+  } catch (e) {
+    return e;
+  }
+  throw new Error('did not throw');
+}
+
 describe('paths', () => {
   it('cleans names into NFC, so a name from a Mac disk matches the one a model writes', () => {
     const nfd = 'が.md'; // が written as か + a combining mark
@@ -66,8 +76,8 @@ describe('paths', () => {
   it('takes only names every disk takes: what is named is refused, what comes in is changed', () => {
     expect(pathFits('trip/a:b.md')).toBe(false);
     expect(pathFits('CON/notes.md')).toBe(false);
-    expect(() => fitPath('trip/what?.md')).toThrow(expect.objectContaining({ english: expect.stringContaining('"what?.md" can\'t be used as a name') }));
-    expect(() => checkNames('a/b|c')).toThrow(expect.objectContaining({ english: expect.stringContaining('"b|c"') }));
+    expect(thrown(() => fitPath('trip/what?.md'))).toHaveProperty('english', expect.stringContaining('"what?.md" can\'t be used as a name'));
+    expect(thrown(() => checkNames('a/b|c'))).toHaveProperty('english', expect.stringContaining('"b|c"'));
     expect(() => checkNames(' notes / x.md ')).not.toThrow();
     expect(cleanFileName('Q&A: plan?.md')).toBe('Q&A_ plan_.md');
     expect(cleanFolderName('aux/ends.')).toBe('aux_/ends/');

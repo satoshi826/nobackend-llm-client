@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import type { VideoParams } from '../records';
 import type { Transport } from '../../../lib/providers/types';
 import { mapVeniceVideoModel, veniceVideoBody, veniceVideoProvider } from './providers/venice';
@@ -6,16 +6,17 @@ import { mapOpenRouterVideoModel, openRouterVideoBody, openrouterVideoProvider, 
 import { GEMINI_VIDEO_MODELS, geminiVideoBody, geminiVideoProvider, videoOf } from './providers/gemini';
 import { isDone, perSecondFor } from './providers/types';
 import { MediaApiError, type CallContext } from '../api';
+import { fieldsOf, listOf } from '../../../lib/parse';
 
 const params = (o: Partial<VideoParams> = {}): VideoParams => ({ providerId: 'venice', model: 'm', prompt: 'a cat', duration: 5, ...o });
 
 /** A transport that answers from a list of handlers in order, recording what was asked */
-function fakeTransport(answers: ((url: string, init?: RequestInit) => Response)[]): Transport & { calls: { url: string; body?: any; auth: boolean }[] } {
-  const calls: { url: string; body?: any; auth: boolean }[] = [];
+function fakeTransport(answers: ((url: string, init?: RequestInit) => Response)[]): Transport & { calls: { url: string; body: Record<string, unknown>; auth: boolean }[] } {
+  const calls: { url: string; body: Record<string, unknown>; auth: boolean }[] = [];
   return {
     calls,
     async fetch(url, init, auth) {
-      calls.push({ url, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined, auth: !!auth });
+      calls.push({ url, body: fieldsOf(typeof init?.body === 'string' ? JSON.parse(init.body) : undefined), auth: !!auth });
       const next = answers.shift();
       if (!next) throw new Error(`unexpected request ${url}`);
       return next(url, init);
@@ -24,7 +25,7 @@ function fakeTransport(answers: ((url: string, init?: RequestInit) => Response)[
 }
 const json = (body: unknown, status = 200) => () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const mp4 = () => () => new Response(new Blob([new Uint8Array([0, 0, 0, 24])]), { status: 200, headers: { 'Content-Type': 'video/mp4' } });
-const ctx = (transport: Transport, baseUrl: string): CallContext => ({ config: { id: 'x', baseUrl }, settings: {}, auth: { provider: 'x' } as never, transport });
+const ctx = (transport: Transport, baseUrl: string): CallContext => ({ config: { id: 'x', baseUrl }, settings: {}, auth: { keyId: 'x' }, transport });
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -71,15 +72,16 @@ describe('Venice video', () => {
     const c = ctx(tr, 'https://api.venice.ai/api/v1');
     const job = await veniceVideoProvider.start(params(), undefined, { first: null }, c);
     expect(job).toEqual({ id: 'q2', downloadUrl: 'https://private-share.venice.ai/v1/share/read/x' });
-    const done = await veniceVideoProvider.check!(job as never, c);
+    if (isDone(job)) throw new Error('done at once');
+    const done = await veniceVideoProvider.check!(job, c);
     expect(isDone(done) && done.video.size).toBe(8);
     expect(fetched).toEqual(['https://private-share.venice.ai/v1/share/read/x']);
   });
 
   it('turns a content-policy rejection into one that names the suggested model', async () => {
     const c = ctx(fakeTransport([json({ error: { message: 'no', type: 'provider_content_policy', recommended_model: 'wan-2-7' } }, 422)]), 'https://api.venice.ai/api/v1');
-    const e = await veniceVideoProvider.check!({ id: 'q' }, c).catch((x) => x);
-    expect(e).toBeInstanceOf(MediaApiError);
+    const e = await veniceVideoProvider.check!({ id: 'q' }, c).catch((x: unknown) => x);
+    assert(e instanceof MediaApiError);
     expect(e.suggestion).toEqual({ model: 'wan-2-7' });
   });
 });
@@ -154,7 +156,7 @@ describe('OpenRouter video', () => {
       return tr.calls[0]!.body;
     };
     const body = await send(veo);
-    expect(body.frame_images.map((f: any) => f.frame_type)).toEqual(['first_frame', 'last_frame']);
+    expect(listOf(body.frame_images).map((f) => fieldsOf(f).frame_type)).toEqual(['first_frame', 'last_frame']);
     expect(body).toMatchObject({ seed: 9, provider: { data_collection: 'deny', options: { 'google-vertex': { parameters: { negativePrompt: 'blur' } } } } });
     const plain = await send(other);
     expect(plain.frame_images).toHaveLength(1);

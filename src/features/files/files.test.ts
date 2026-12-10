@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { cleanFiles, createFile, deleteFiles, filesTable, getFile, listFiles, newFile, readText, setText } from '../../lib/db/files';
 import { baseName, cleanFileName, fitPath, folderOf, pathFits } from '../../lib/paths';
 import { entryOf, resetCatalog, type FileEntry, type TextEntry } from '../../lib/db/catalog';
-import { exportBackup, type ExportFile, importAll } from '../../lib/db/export';
+import { exportBackup, importAll } from '../../lib/db/export';
 import { db } from '../../lib/db/schema';
 import { storedFileIds } from '../../lib/db/contents';
 import { textBytes, type MessageRecord } from '../../lib/db/schema';
@@ -13,14 +13,17 @@ import { registerMessageTransform } from '../../lib/chat/request';
 
 registerMessageTransform(attachmentsTransform);
 import { parseDelimited } from './csv';
-import { filesNote, logText, makeFileTools, NO_FOLDER_NOTE, type FileToolDeps, type PlannedChange } from './tools';
+import { filesNote, logText, makeFileTools, NO_FOLDER_NOTE, type FileToolDeps } from './tools';
 import { READ_CHUNK, READ_LINES } from '../../lib/tools/lines';
 import { missError } from '../../lib/fetcher/miss';
 import type { SandboxReach, SiteAnswer } from '../../lib/sandbox/client';
 import { t as tm } from '../../lib/fetcher/messages';
 import { attachmentNames, userPath } from '../../lib/model-path';
 import { cellOf, checkAccess, FILE_OPS, RELATIONS, type FileOp, type Relation } from '../../lib/file-access';
-import type { TranslatedError } from '../../lib/i18n';
+import { TranslatedError } from '../../lib/i18n';
+import { fieldsOf, listOf, stringOf } from '../../lib/parse';
+import type { Transport } from '../../lib/providers/types';
+import { containing, fake, matching } from '../../test-fakes';
 import type { PageInspection } from '../../lib/sandbox/client';
 
 
@@ -28,9 +31,16 @@ import type { PageInspection } from '../../lib/sandbox/client';
 const binary = (id: string, path: string, mime: string, kind: 'image' | 'pdf' | 'other'): FileEntry => ({ id, path, mime, kind, origin: { kind: 'made' }, createdAt: 1, updatedAt: 1, bytes: 3, current: { at: 1, by: 'model' } });
 
 /** A text file's entry, as the catalog keeps it */
-const textEntry = (o: Parameters<typeof newFile>[0]) => entryOf(newFile(o)) as TextEntry;
+const textEntry = (o: Parameters<typeof newFile>[0]): TextEntry => {
+  const e = entryOf(newFile(o));
+  if (e.kind !== 'text') throw new Error(`${o.path} is not text`);
+  return e;
+};
 
-const ctx = { signal: new AbortController().signal, toolCallId: 't', transport: {} as never, authFor: () => undefined };
+const ctx = { signal: new AbortController().signal, toolCallId: 't', transport: fake<Transport>({}), authFor: () => undefined };
+/** A string matching re, or containing s, as an expectation's field (vitest types its matchers as any) */
+/** The English text of a refusal (a TranslatedError's), else the thrown value as a string */
+const englishOf = (e: unknown) => stringOf(fieldsOf(e).english) ?? String(e);
 
 const CREATOR_MD = '---\nname: skill-creator\ndescription: "Makes skills."\n---\n\nSteps.\n';
 const FILLER_MD = '---\nname: pdf-filler\ndescription: "Fills forms."\n---\n\nRun scripts/fill.js.\n';
@@ -79,7 +89,7 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
       if (same) {
         const file = await deps.update(same.id, data);
         // A mark of outside content is added, never taken off
-        if (origin.kind !== 'made' && file.origin.kind === 'made') files.set(file.id, { ...(file as TextEntry), origin });
+        if (origin.kind !== 'made' && file.origin.kind === 'made' && file.kind === 'text') files.set(file.id, { ...file, origin });
         return { file: files.get(file.id)!, replaced: true };
       }
       const f = textEntry({ id: `f${++n}`, path: full, origin, text: data, by: 'model' });
@@ -182,7 +192,7 @@ const refusal = async (deps: FileToolDeps, name: string, raw: unknown) => {
   try {
     await run(deps, name, raw);
   } catch (e) {
-    return (e as { english?: string }).english ?? String(e);
+    return englishOf(e);
   }
   throw new Error('not refused');
 };
@@ -214,7 +224,7 @@ describe('file tools', () => {
   it('names files by path, absolute or relative, and writing to a path the conversation has replaces that file', async () => {
     const { deps, files, texts } = memDeps();
     const c = await run(deps, 'write_file', { path: 'site//css/style.css', content: 'a{}' });
-    expect((c.details as { name: string }).name).toBe('work/site/css/style.css');
+    expect(c.details).toMatchObject({ name: 'work/site/css/style.css' });
     expect(c.content).toBe('Created "/user/work/site/css/style.css" (3 bytes). The user sees it as a file card: tell them briefly what it holds instead of repeating it.');
     const again = await run(deps, 'write_file', { path: '/user/work/site/css/style.css', content: 'b{}' });
     expect(again.content).toContain('Replaced');
@@ -240,8 +250,8 @@ describe('file tools', () => {
   it('creates, edits by find/replace and reads in chunks', async () => {
     const { deps, texts } = memDeps();
     const c = await run(deps, 'write_file', { path: 'report', content: '# Title\nintro' });
-    expect((c.details as { name: string }).name).toBe('work/report.md');
-    const id = (c.details as { fileId: string }).fileId;
+    expect(c.details).toMatchObject({ name: 'work/report.md' });
+    const id = stringOf(fieldsOf(c.details).fileId)!;
     await run(deps, 'edit_file', { path: '/user/work/report.md', old_string: 'intro', new_string: 'Introduction' });
     expect(texts.get(id)).toBe('# Title\nIntroduction');
     const r = await run(deps, 'read_file', { path: 'report.md' });
@@ -289,7 +299,7 @@ describe('file tools', () => {
       { old_string: '</body>', new_string: '<footer>By finance</footer>\n</body>' }
     ];
     // One that is not there, or that overlaps another, refuses them all and says which
-    await expect(run(deps, 'edit_file', { path: 'p.html', edits: [...edits, { old_string: 'nope', new_string: 'x' }] })).rejects.toMatchObject({ english: expect.stringMatching(/^Edit 4: old_string isn't in the file/) });
+    await expect(run(deps, 'edit_file', { path: 'p.html', edits: [...edits, { old_string: 'nope', new_string: 'x' }] })).rejects.toMatchObject({ english: matching(/^Edit 4: old_string isn't in the file/) });
     await expect(run(deps, 'edit_file', { path: 'p.html', edits: [edits[1], { old_string: 'Regions', new_string: 'R' }] })).rejects.toMatchObject({ english: 'Edits 1 and 2 change the same text: make them one edit.' });
     await expect(run(deps, 'edit_file', { path: 'p.html', edits: [edits[0], { old_string: 'x' }] })).rejects.toMatchObject({ english: 'Missing required parameter "edits[1].new_string": new_string (the text that replaces it) is missing. Use an empty string to delete.' });
     expect(text()).toBe(page);
@@ -307,8 +317,8 @@ describe('file tools', () => {
       '     5\t</body>'
     ]);
     // The approval card shows the change all the edits make together
-    const plan = (await tool(deps, 'edit_file').plan!({ path: 'p.html', edits: [{ old_string: 'By finance', new_string: 'By sales', replace_all: false }] })) as PlannedChange;
-    expect(plan).toMatchObject({ kind: 'text', after: expect.stringContaining('By sales') });
+    const plan = await tool(deps, 'edit_file').plan!({ path: 'p.html', edits: [{ old_string: 'By finance', new_string: 'By sales', replace_all: false }] });
+    expect(plan).toMatchObject({ kind: 'text', after: containing('By sales') });
   });
   it('shows changes that are close as one, and at most 40 lines of them', async () => {
     const { deps } = memDeps();
@@ -329,9 +339,9 @@ describe('file tools', () => {
     await run(deps, 'write_file', { path: 'g.js', content: 'function f() {\n    return 1;\n}\nf();\nf();' });
     const near = run(deps, 'edit_file', { path: 'g.js', old_string: 'function f() {\n  return 1;\n}', new_string: 'x' });
     await expect(near).rejects.toThrow(/1〜3 行目/);
-    await expect(near).rejects.toMatchObject({ english: expect.stringContaining('lines 1-3 differ from it only in spaces') });
-    await expect(near).rejects.toMatchObject({ english: expect.stringContaining('     2\t    return 1;') });
-    await expect(run(deps, 'edit_file', { path: 'g.js', old_string: 'f();', new_string: 'g();' })).rejects.toMatchObject({ english: expect.stringContaining('occurs 2 times in the file (lines 4, 5)') });
+    await expect(near).rejects.toMatchObject({ english: containing('lines 1-3 differ from it only in spaces') });
+    await expect(near).rejects.toMatchObject({ english: containing('     2\t    return 1;') });
+    await expect(run(deps, 'edit_file', { path: 'g.js', old_string: 'f();', new_string: 'g();' })).rejects.toMatchObject({ english: containing('occurs 2 times in the file (lines 4, 5)') });
   });
   it('tells a syntax error in what was written, and keeps the file as written', async () => {
     const { deps, files, texts } = memDeps();
@@ -420,7 +430,7 @@ describe('file tools', () => {
     expect(r.content).toContain('Text on the page:\nCount 5');
     // fresh_storage: as on a first visit, without localStorage.json
     expect((await run(deps, 'preview_page', { path: 'index.html', fresh_storage: true })).content).toContain('Text on the page:\nCount 0');
-    expect((r.details as { problems: number }).problems).toBe(1);
+    expect(r.details).toMatchObject({ problems: 1 });
     await expect(run(deps, 'preview_page', { path: 'notes.md' })).rejects.toThrow(/html/);
     expect(tool(deps, 'preview_page').prepare({ path: 'a.html', wait_ms: 99_999 })).toEqual({
       path: 'a.html',
@@ -442,7 +452,7 @@ describe('file tools', () => {
     const on = preview(trying(['chat.completions.create 1 (1 message): answered with nbl_replies[0]']), true);
     const replies = ['Hi.', { content: null, tool_calls: [{ function: { name: 'give_item', arguments: { item: 'apple' } } }] }, { error: { code: 'bad_request', status: 400, param: 'temperature', providerMessage: 'no temperature' } }];
     const r = await on.execute(on.prepare({ path: 'index.html', nbl_replies: replies }), ctx);
-    expect((asked.at(-1) as { replies: unknown }).replies).toEqual([
+    expect(fieldsOf(asked.at(-1)).replies).toEqual([
       { content: 'Hi.', toolCalls: [] },
       { content: '', toolCalls: [{ id: 'call_1', type: 'function', function: { name: 'give_item', arguments: '{"item":"apple"}' } }] },
       { error: { code: 'bad_request', status: 400, param: 'temperature', providerMessage: 'no temperature' } }
@@ -452,11 +462,11 @@ describe('file tools', () => {
     expect((await unused.execute(unused.prepare({ path: 'index.html', nbl_replies: ['Hi.'] }), ctx)).content).toContain('The page made no nbl.chat.completions.create call, so nbl_replies went unused.');
     // A reply in no shape it takes, and an error code the page never gets
     for (const bad of [{ role: 'user', content: 'x' }, { error: { code: 'teapot' } }, { tool_calls: [{ function: { name: 'bad name' } }] }])
-      expect(() => on.prepare({ path: 'index.html', nbl_replies: ['ok', bad] })).toThrow(expect.objectContaining({ english: expect.stringMatching(/^nbl_replies\[1\] must be/) }));
+      expect(() => on.prepare({ path: 'index.html', nbl_replies: ['ok', bad] })).toThrow(expect.objectContaining({ english: matching(/^nbl_replies\[1\] must be/) }));
     // With the setting off, pages have no nbl: not offered, and told why when given
     const off = preview(trying(), false);
-    expect((off.parameters as { properties: Record<string, unknown> }).properties.nbl_replies).toBeUndefined();
-    expect(() => off.prepare({ path: 'index.html', nbl_replies: [] })).toThrow(expect.objectContaining({ english: expect.stringMatching(/^Pages have no window\.nbl/) }));
+    expect(fieldsOf(off.parameters.properties).nbl_replies).toBeUndefined();
+    expect(() => off.prepare({ path: 'index.html', nbl_replies: [] })).toThrow(expect.objectContaining({ english: matching(/^Pages have no window\.nbl/) }));
   });
   it('shows a model that sees a screenshot of the page, in the view asked for; tells one that does not', async () => {
     const { deps } = memDeps();
@@ -481,9 +491,9 @@ describe('file tools', () => {
     expect((await failed.execute(failed.prepare({ path: 'index.html', screenshot: true }), ctx)).content).toContain('The screenshot could not be taken: boom.');
     // A model that cannot see is not offered one, and is told why when it asks anyway
     const blind = preview(shooting({ image }), false);
-    expect((blind.parameters as { properties: Record<string, unknown> }).properties.screenshot).toBeUndefined();
+    expect(fieldsOf(blind.parameters.properties).screenshot).toBeUndefined();
     expect(() => blind.prepare({ path: 'index.html', screenshot: true })).toThrow(
-      expect.objectContaining({ english: expect.stringMatching(/^This model cannot see images, so preview_page gives no screenshot\./) })
+      expect.objectContaining({ english: matching(/^This model cannot see images, so preview_page gives no screenshot\./) })
     );
   });
   it('tries a page without its text, or with where its key elements are', async () => {
@@ -592,7 +602,7 @@ describe('file tools', () => {
     // A loaded skill is something to work on; a page to try needs the folder
     expect(offered('', { skillLoaded: true })).toEqual(['bash', 'read_file', 'write_file', 'edit_file', 'fetch_file']);
     expect(offered('work/')).toEqual(['bash', 'read_file', 'write_file', 'edit_file', 'preview_page', 'fetch_file']);
-    expect((tool(memDeps(new Set(), '').deps, 'write_file').parameters as { required: string[] }).required).toEqual(['path', 'content']);
+    expect(tool(memDeps(new Set(), '').deps, 'write_file').parameters.required).toEqual(['path', 'content']);
     // Sent in full from the start
     expect(tool(memDeps(new Set(), '').deps, 'bash').deferred).toBeUndefined();
     expect(NO_FOLDER_NOTE).toContain('write, copy or fetch its first file into /user/<folder>/<path> to make it, naming <folder> after what you are making, not after a file in it');
@@ -730,7 +740,7 @@ describe('what a model may do to a file, through each tool that does it (lib/fil
       await t.execute(i, ctx);
       return asks ? 'ask' : 'allow';
     } catch (e) {
-      return (e as { english?: string }).english ?? String(e);
+      return englishOf(e);
     }
   }
 
@@ -746,7 +756,8 @@ describe('what a model may do to a file, through each tool that does it (lib/fil
         try {
           checkAccess(rel, op, path);
         } catch (e) {
-          refused = (e as TranslatedError).english;
+          if (!(e instanceof TranslatedError)) throw e;
+          refused = e.english;
         }
         for (const [name, input] of calls(path)) {
           const got = await outcome(name, input);
@@ -759,9 +770,9 @@ describe('what a model may do to a file, through each tool that does it (lib/fil
 describe("what a change will do, for its approval card (the tools' plan)", () => {
   const plan = async (deps: FileToolDeps, name: string, raw: unknown) => {
     const t = tool(deps, name, { skillLoaded: true });
-    return (await t.plan!(t.prepare(raw))) as PlannedChange;
+    return t.plan!(t.prepare(raw));
   };
-  const planRefusal = (deps: FileToolDeps, name: string, raw: unknown) => plan(deps, name, raw).then(() => 'not refused', (e) => (e as { english?: string }).english ?? String(e));
+  const planRefusal = (deps: FileToolDeps, name: string, raw: unknown) => plan(deps, name, raw).then(() => 'not refused', (e: unknown) => englishOf(e));
 
   it("gives a text file's text before and after: none before for a new file, which a first write's folder holds", async () => {
     const { deps } = memDeps(new Set(), '');
@@ -859,8 +870,8 @@ describe('file storage and backups', () => {
     expect(await readText('file-1', 'previous')).toBe('one');
     // Records carry no texts
     expect(JSON.stringify(await db().nodes.get('file-1'))).not.toContain('"text"');
-    const dump: ExportFile = JSON.parse(await (await exportBackup()).text());
-    expect((dump.files as { id: string }[] | undefined)?.map((x) => x.id)).toContain('file-1');
+    const dump: unknown = JSON.parse(await (await exportBackup()).text());
+    expect(listOf(fieldsOf(dump).files).map((x) => fieldsOf(x).id)).toContain('file-1');
     await db().nodes.clear();
     await db().fileData.clear();
     resetCatalog();

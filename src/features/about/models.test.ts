@@ -3,16 +3,17 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import './index';
 import { LIST_MODELS, listModels, MAX_MODELS } from './models';
 import { ABOUT_APP } from './tool';
-import { contributedTools } from '../../state/tool-registry';
+import { contributedTools, type ToolProviderContext } from '../../state/tool-registry';
 import { DEFAULT_SETTINGS, settings, textSettings } from '../../state/settings';
 import { keyInfos } from '../../state/keys';
 import { models, modelsStates } from '../../state/models';
 import { EMPTY_KEY_STATUS } from '../../lib/keys/accounts';
 import { LOAD_TOOLS, stepTools } from '../../lib/tools/deferred';
 import * as repo from '../../lib/db/repo';
-import type { Conversation, MessageRecord } from '../../lib/db/schema';
+import type { Conversation } from '../../lib/db/schema';
 import type { ModelInfo } from '../../lib/providers/types';
 import type { ImageModelInfo } from '../media';
+import { fake } from '../../test-fakes';
 
 const chat = (id: string, extra: Partial<ModelInfo> = {}): ModelInfo => ({ providerId: 'venice', id, name: id, capabilities: {}, source: 'fetched', ...extra });
 const image = (id: string, extra: Partial<ImageModelInfo> = {}): ImageModelInfo => ({
@@ -28,7 +29,7 @@ const image = (id: string, extra: Partial<ImageModelInfo> = {}): ImageModelInfo 
 });
 const current = chat('mock-model', { capabilities: { tools: true } });
 textSettings.value.value = { instructions: 'my own instructions' };
-const ctx = { conv: { id: 'c-models' } as Conversation, messageId: 'm', model: current, history: [] as MessageRecord[] };
+const ctx: ToolProviderContext = { conv: fake<Conversation>({ id: 'c-models' }), messageId: 'm', model: current, history: [] };
 const step = (loaded: string[] = []) => stepTools(contributedTools(ctx), new Set(loaded));
 const on = () => (settings.value = { ...DEFAULT_SETTINGS, appInfoTools: true, enabledProviders: ['venice', 'openrouter'] });
 

@@ -23,8 +23,8 @@ function refusal(fn: () => unknown): string {
   try {
     fn();
   } catch (e) {
-    expect(e).toBeInstanceOf(TranslatedError);
-    return (e as TranslatedError).english;
+    if (!(e instanceof TranslatedError)) throw e;
+    return e.english;
   }
   throw new Error('not refused');
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import { inEnglish, TranslatedError } from '../../lib/i18n';
 import { t as tp } from '../../lib/providers/messages';
 import type { Transport } from '../../lib/providers/types';
@@ -10,11 +10,12 @@ describe('web_search', () => {
   it("gives the search service's errors to the model in English, and to the card in the UI language", async () => {
     const answer = () => new Response(JSON.stringify({ detail: { error: 'Invalid API key' } }), { status: 401 });
     const err = await webSearchTool.execute({ query: 'q', max_results: 5 }, ctx(async () => answer())).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(TranslatedError);
-    expect((err as TranslatedError).message).toBe(tp('error.auth'));
-    expect((err as TranslatedError).english).toBe(inEnglish(() => tp('error.auth')));
+    assert(err instanceof TranslatedError);
+    expect(err.message).toBe(tp('error.auth'));
+    expect(err.english).toBe(inEnglish(() => tp('error.auth')));
     const down = await webSearchTool.execute({ query: 'q', max_results: 5 }, ctx(async () => Promise.reject(new TypeError('Failed to fetch')))).catch((e: unknown) => e);
-    expect((down as TranslatedError).english).toBe(inEnglish(() => tp('error.network')));
+    assert(down instanceof TranslatedError);
+    expect(down.english).toBe(inEnglish(() => tp('error.network')));
   });
 });
 

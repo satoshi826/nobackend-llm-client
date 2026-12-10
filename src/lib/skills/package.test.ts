@@ -9,7 +9,7 @@ beforeAll(() => setLang('en'));
 afterAll(() => setLang('ja'));
 
 const md = (name: string, body = 'Do it.') => `---\nname: ${name}\ndescription: Does ${name}.\n---\n${body}\n`;
-const blob = (s: string | Uint8Array) => new Blob([s as BlobPart]);
+const blob = (s: string) => new Blob([s]);
 
 describe('skills brought in', () => {
   it('reads a zip with the skill in a folder, nested paths kept, junk left out', async () => {

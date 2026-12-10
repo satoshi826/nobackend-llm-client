@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { Blob as NodeBlob } from 'node:buffer';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { assert, beforeEach, describe, expect, it } from 'vitest';
+import { isRecord } from '../src/lib/parse';
 // The file as the build puts it into the sandbox page's script: a plain script that declares pageToWrite,
 // inlineScriptsFromBlobs and openSite
 import source from './rewrite.js?raw';
@@ -15,11 +15,17 @@ interface Site {
   named(text: string): string;
   name: string;
 }
-const { pageToWrite, inlineScriptsFromBlobs, openSite } = new Function(`${source}\nreturn { pageToWrite, inlineScriptsFromBlobs, openSite };`)() as {
+interface Script {
   pageToWrite: (html: string) => string;
   inlineScriptsFromBlobs: (html: string, inline: Map<string, number>) => string;
   openSite: (path: string, files: Files, names?: Map<string, string>, root?: string) => Promise<Site>;
-};
+}
+/** The script's declarations: functions, what they take and give the script's own (it has no types) */
+const isScript = (v: unknown): v is Script =>
+  isRecord(v) && typeof v.pageToWrite === 'function' && typeof v.inlineScriptsFromBlobs === 'function' && typeof v.openSite === 'function';
+const script: unknown = Reflect.apply(new Function(`${source}\nreturn { pageToWrite, inlineScriptsFromBlobs, openSite };`), undefined, []);
+assert(isScript(script));
+const { pageToWrite, inlineScriptsFromBlobs, openSite } = script;
 const rewritePage = async (html: string, path: string, files: Files) => (await openSite(path, files)).page(html);
 
 // URL.createObjectURL gives blob:1, blob:2, ... and keeps each Blob to read back
@@ -37,8 +43,12 @@ const content = (html: string, selector: string) => new DOMParser().parseFromStr
 const frameWindow = <T extends object>(own: T) => {
   const frame = document.createElement('iframe');
   document.body.append(frame);
-  return Object.assign(frame.contentWindow!, own);
+  const win = frame.contentWindow;
+  assert(isGlobal(win));
+  return Object.assign(win, own);
 };
+/** A frame's window is a whole global of its own (its Image, Audio, ...), as the page's is */
+const isGlobal = (w: Window | null): w is Window & typeof globalThis => w !== null && 'Image' in w && 'XMLHttpRequest' in w;
 
 describe('rewritePage', () => {
   it('resolves ./, ../, bare relative and root paths from the page folder', async () => {
@@ -244,15 +254,16 @@ describe('rewritePage import maps', () => {
 
 describe('openSite serve', () => {
   // The page's URL is this document's (jsdom: http://localhost:3000/), as the sandbox's is. The bytes are a Blob of
-  // Node's, which the Response here reads (jsdom's it does not)
-  const files = { 'site/index.html': '<p>', 'site/data/levels.json': '{"n":3}', 'site/a.bin': new NodeBlob([new Uint8Array([1, 2, 3])]) as Blob, 'site/lib/m.wasm': new NodeBlob([new Uint8Array([0, 97, 115, 109])]) as Blob };
+  // Node's (its Response makes them), which the Response here reads (jsdom's it does not)
+  const nodeBlob = (bytes: number[]) => new Response(new Uint8Array(bytes)).blob();
+  const files = async () => ({ 'site/index.html': '<p>', 'site/data/levels.json': '{"n":3}', 'site/a.bin': await nodeBlob([1, 2, 3]), 'site/lib/m.wasm': await nodeBlob([0, 97, 115, 109]) });
   /** A window whose fetch records what it was not answered with */
   const served = async () => {
     const passed: unknown[] = [];
     const missing: string[] = [];
     const win = frameWindow({ fetch: (input: unknown) => (passed.push(input), Promise.reject(new TypeError('blocked'))), Request, XMLHttpRequest, Worker: class {}, FontFace: class {} });
-    (await openSite('site/index.html', files)).serve(win, (ref) => missing.push(ref));
-    return { win: win as unknown as typeof window, passed, missing };
+    (await openSite('site/index.html', await files())).serve(win, (ref) => missing.push(ref));
+    return { win, passed, missing };
   };
 
   it('answers a fetch of a site file from the page folder, by relative path or by a URL on its origin', async () => {
@@ -299,7 +310,9 @@ describe('openSite serve', () => {
     const text = await get('data/levels.json');
     expect([text.status, text.responseText, text.getResponseHeader('Content-Type')]).toEqual([200, '{"n":3}', 'application/json']);
     expect((await get('data/levels.json', 'json')).response).toEqual({ n: 3 });
-    expect((await get('a.bin', 'arraybuffer')).response.byteLength).toBe(3);
+    const bin: unknown = (await get('a.bin', 'arraybuffer')).response;
+    assert(bin instanceof ArrayBuffer);
+    expect(bin.byteLength).toBe(3);
     expect((await get('nope.txt')).status).toBe(404);
   });
 });
@@ -320,7 +333,7 @@ describe('openSite workers', () => {
     });
     const missing: string[] = [];
     (await openSite('site/index.html', files)).serve(win, (ref) => missing.push(ref));
-    const W = win.Worker as unknown as new (url: string | URL, options?: object) => object;
+    const W = win.Worker;
     new W(new URL('w.js', location.href), { type: 'module' });
     new W('./c.js');
     new W('blob:null/own');
@@ -366,7 +379,7 @@ describe('openSite fonts', () => {
       }
     });
     (await openSite('site/index.html', { 'site/fonts/A.woff2': font() })).serve(win);
-    const F = win.FontFace as unknown as new (family: string, source: string | ArrayBuffer, d?: object) => object;
+    const F = win.FontFace;
     const bytes = new ArrayBuffer(1);
     new F('A', "url('fonts/A.woff2') format('woff2'), url(https://x.example/b.woff2)", { weight: '400' });
     new F('B', bytes);
@@ -382,7 +395,7 @@ describe('openSite media sources', () => {
   const served = async () => {
     const win = frameWindow({ fetch, XMLHttpRequest, Worker: class {}, FontFace: class {} });
     (await openSite('site/index.html', files)).serve(win);
-    return win as unknown as typeof window;
+    return win;
   };
 
   it('gives the src, srcset and poster the page sets the site files\' blob: URLs, resolved from the page', async () => {
@@ -440,7 +453,7 @@ describe('openSite scripts', () => {
   const served = async () => {
     const win = frameWindow({ fetch, XMLHttpRequest, Worker: class {}, FontFace: class {} });
     (await openSite('site/index.html', files)).serve(win);
-    return win as unknown as typeof window;
+    return win;
   };
 
   it('gives a script the page adds its site file, a module script the rewritten module, whichever is set first', async () => {
@@ -485,7 +498,7 @@ describe('openSite HTML put in as text', () => {
   const served = async () => {
     const win = frameWindow({ fetch, XMLHttpRequest, Worker: class {}, FontFace: class {} });
     (await openSite('site/index.html', files)).serve(win);
-    return win as unknown as typeof window;
+    return win;
   };
   const html =
     '<img src="img/a.png" srcset="img/a.png 1x, img/b.png 2x"><video poster="img/b.png"><source src="img/a.png"></video>' +
@@ -503,7 +516,7 @@ describe('openSite HTML put in as text', () => {
     script: await textOf(root.querySelector('script')!.getAttribute('src')!),
     module: await textOf(root.querySelector('script[type=module]')!.getAttribute('src')!)
   });
-  const resolved = {
+  const resolved: Record<string, unknown> = {
     img: 'a',
     srcset: expect.stringMatching(/^blob:\d+ 1x, blob:\d+ 2x$/),
     poster: 'b',
@@ -537,7 +550,8 @@ describe('openSite HTML put in as text', () => {
     list.innerHTML = '<b></b>';
     const b = list.firstElementChild!;
     b.insertAdjacentHTML('beforebegin', '<img id="1" src="img/a.png">');
-    b.insertAdjacentHTML('AfterBegin' as InsertPosition, '<img id="2" src="img/a.png">');
+    // As a page's script may: a position in another case than the types list
+    Reflect.apply(b.insertAdjacentHTML, b, ['AfterBegin', '<img id="2" src="img/a.png">']);
     b.insertAdjacentHTML('beforeend', '<img id="3" src="img/a.png">');
     b.insertAdjacentHTML('afterend', '<img id="4" src="img/a.png">');
     expect(list.innerHTML.replace(/blob:\d+/g, 'blob')).toBe('<img id="1" src="blob"><b><img id="2" src="blob"><img id="3" src="blob"></b><img id="4" src="blob">');
@@ -570,7 +584,9 @@ describe('openSite HTML put in as text', () => {
     template.innerHTML = '<img src="img/a.png">';
     expect(template.content.querySelector('img')!.getAttribute('src')).toBe('img/a.png');
     expect(() => doc.createElement('i').insertAdjacentHTML('beforebegin', '<b></b>')).toThrow();
-    expect(() => doc.body.insertAdjacentHTML('nowhere' as InsertPosition, '<b></b>')).toThrow();
+    expect(() => {
+      Reflect.apply(doc.body.insertAdjacentHTML, doc.body, ['nowhere', '<b></b>']);
+    }).toThrow();
     expect(blobs).toEqual([]);
   });
 });
@@ -596,7 +612,7 @@ describe('openSite modules', () => {
     expect(site.named(`at ${new URL('../../lib/gone.js', meta).href}:1:1`)).toBe('at /user/x/game/lib/gone.js:1:1');
     const win = frameWindow({ fetch: () => Promise.reject(new TypeError('blocked')), Request, XMLHttpRequest, Worker: class {}, FontFace: class {} });
     site.serve(win);
-    expect(await (await (win as unknown as typeof window).fetch(data)).json()).toEqual({ n: 1 });
+    expect(await (await win.fetch(data)).json()).toEqual({ n: 1 });
   });
 });
 

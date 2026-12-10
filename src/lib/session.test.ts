@@ -102,7 +102,10 @@ describe('a command line’s changes', () => {
   });
 
   it('are refused with the next step in commands: a file attached from elsewhere, the own file changed where it is, a built-in skill, outside the folder', () => {
-    const refused = (changes: ShellChange[]) => (check(changes) as { refused?: string }).refused;
+    const refused = (changes: ShellChange[]) => {
+      const r = check(changes);
+      return 'refused' in r ? r.refused : undefined;
+    };
     expect(refused([{ op: 'move', id: 's', parent: 'w', name: 'spec.pdf', path: '/user/trip/spec.pdf', from: '/attachments/spec.pdf' }])).toMatch(/read-only here: `cp` it into the working folder/);
     expect(refused([{ op: 'remove', id: 's', path: '/attachments/spec.pdf' }])).toMatch(/only the user can delete it, in the Files tab/);
     expect(refused([{ op: 'write', id: 'p', path: '/attachments/photo.png', data }])).toMatch(/`mv` it into the working folder \(mv, not cp/);
@@ -135,8 +138,8 @@ describe('a command line’s changes', () => {
         ctx(''),
         none
       )
-    ).toMatchObject({ refused: expect.stringMatching(/Only one folder can be made under \/user\//) });
-    expect(check([{ op: 'create', id: '+1', parent: ':/user', name: 'a.md', path: '/user/a.md', data }], ctx(''), none)).toMatchObject({ refused: expect.stringMatching(/no working folder yet/) });
+    ).toHaveProperty('refused', expect.stringMatching(/Only one folder can be made under \/user\//));
+    expect(check([{ op: 'create', id: '+1', parent: ':/user', name: 'a.md', path: '/user/a.md', data }], ctx(''), none)).toHaveProperty('refused', expect.stringMatching(/no working folder yet/));
     // The working folder renamed where it is keeps being the conversation's; moved elsewhere it is refused
     expect(check([{ op: 'move', id: 'w', parent: ':/user', name: 'trip-blog', path: '/user/trip-blog', from: '/user/trip' }])).toMatchObject({ verdict: 'allow' });
     expect(check([{ op: 'move', id: 'w', parent: 'img', name: 'trip', path: '/user/trip/img/trip', from: '/user/trip' }])).toHaveProperty('refused');

@@ -1,5 +1,5 @@
 import { runInThisContext } from 'node:vm';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 // The file as the build puts it into the sandbox page's script: a plain script that declares nodeScript
 import source from './node.js?raw';
 
@@ -17,7 +17,12 @@ interface Host {
   load(url: string): Promise<unknown>;
   blocked?(url: string): void;
 }
-const nodeScript = new Function(`${source}\nreturn nodeScript;`)() as (job: unknown, host: Host, onPrint?: (kind: string, text: string) => void) => Promise<Result>;
+type NodeScript = (job: unknown, host: Host, onPrint?: (kind: string, text: string) => void) => Promise<Result>;
+/** The script's nodeScript: a function, what it takes and gives the script's own (it has no types) */
+const isNodeScript = (v: unknown): v is NodeScript => typeof v === 'function';
+const loaded: unknown = Reflect.apply(new Function(`${source}\nreturn nodeScript;`), undefined, []);
+assert(isNodeScript(loaded));
+const nodeScript = loaded;
 
 // As the worker does: each CommonJS module is a script of its own, named by a URL its stack frames carry; an ES module
 // is a data: URL here (Node imports no blob: URL)

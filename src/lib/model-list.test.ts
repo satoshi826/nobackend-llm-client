@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ModelInfo } from './providers/types';
 import { arrangeModels, matchesFilter } from './model-list';
 
-const m = (id: string, o: Partial<ModelInfo> = {}): ModelInfo =>
-  ({ id, name: id, providerId: 'venice', capabilities: {}, ...o }) as ModelInfo;
+const m = (id: string, o: Partial<ModelInfo> = {}): ModelInfo => ({ id, name: id, providerId: 'venice', capabilities: {}, source: 'fetched', ...o });
 
 const list = [
   m('zeta', { privacy: 'anonymized', contextLength: 1_000_000, pricing: { inputPerMTok: 3, outputPerMTok: 15, currency: 'USD' } }),

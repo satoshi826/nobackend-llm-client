@@ -330,13 +330,13 @@ describe('conversation list', () => {
 
 describe('a message being written', () => {
   it('grows in its own signal; the messages change only when it starts and ends', () => {
-    const m = (text: string, status: 'streaming' | 'done') => ({ id: 'w1', conversationId: 'c', parentId: null, role: 'assistant', createdAt: 1, status, parts: [{ type: 'text', text }] }) as never;
+    const m = (text: string, status: 'streaming' | 'done'): MessageRecord => ({ id: 'w1', conversationId: 'c', parentId: null, role: 'assistant', createdAt: 1, status, parts: [{ type: 'text', text }] });
     // It starts: the messages take it, and it gets its own signal
     expect([...takeWriting(new Map([['w1', m('a', 'streaming')]])).keys()]).toEqual(['w1']);
     expect(writingOf('w1')?.value).toMatchObject({ status: 'streaming' });
     // It grows: only its signal changes
     expect(takeWriting(new Map([['w1', m('ab', 'streaming')]])).size).toBe(0);
-    expect((writingOf('w1')!.value as { parts: { text: string }[] }).parts[0]!.text).toBe('ab');
+    expect(writingOf('w1')!.value.parts).toEqual([{ type: 'text', text: 'ab' }]);
     // It ends: the messages take the last copy, and the signal goes
     expect([...takeWriting(new Map([['w1', m('abc', 'done')]])).keys()]).toEqual(['w1']);
     expect(writingOf('w1')).toBeUndefined();
@@ -371,7 +371,7 @@ describe('saving a message', () => {
     expect(writingOf('a1')?.value ?? first).toBe(first);
     await new Promise((r) => requestAnimationFrame(r));
     const shown = writingOf('a1')!.value;
-    expect(shown.parts.map((p) => (p as { text: string }).text)).toEqual(['a', 'bc']);
+    expect(shown.parts).toEqual([{ type: 'text', text: 'a' }, { type: 'text', text: 'bc' }]);
     expect(shown.parts[0]).toBe(first.parts[0]);
     expect(liveMessages.get('a1')).toBe(w);
   });

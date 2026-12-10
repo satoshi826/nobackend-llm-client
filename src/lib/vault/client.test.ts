@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FromVault, ToVault } from './protocol';
-import { VAULT_PROTOCOL } from './protocol';
+import { parseToVault, VAULT_PROTOCOL } from './protocol';
 import { t } from './messages';
 
 // The app side of the key vault, against a stand-in for the vault frame: the client places an iframe, hands it a port
@@ -30,8 +30,10 @@ function fakeDocument() {
               port!.postMessage(x);
             }, sent: [] };
             port!.onmessage = (e) => {
-              v.sent.push(e.data);
-              answer(e.data, v);
+              const m = parseToVault(e.data);
+              if (!m) throw new Error(`Not a message to the vault: ${JSON.stringify(e.data)}`);
+              v.sent.push(m);
+              answer(m, v);
             };
             greeting(v);
           }
@@ -69,6 +71,15 @@ afterEach(() => {
 
 const URL_ = 'https://api.venice.ai/api/v1/chat/completions';
 const enc = (s: string) => new TextEncoder().encode(s);
+/** What a promise fails with; a promise that succeeds fails the test */
+async function failure(p: Promise<unknown>): Promise<unknown> {
+  try {
+    await p;
+  } catch (e) {
+    return e;
+  }
+  throw new Error('Expected a failure');
+}
 
 describe('sending a request through the key vault', () => {
   it('asks the vault to send it with the provider’s key, and reads the answer as it streams in', async () => {
@@ -109,14 +120,14 @@ describe('sending a request through the key vault', () => {
       v.send({ type: 'error', id: m.id, kind: 'network-or-cors', message: 'cut off' });
     };
     const { vault, ProviderFailure } = await load();
-    const err = await vault.fetch('venice', URL_, { method: 'POST', body: '{}' }).catch((e) => e);
+    const err = await failure(vault.fetch('venice', URL_, { method: 'POST', body: '{}' }));
     expect(err).toBeInstanceOf(ProviderFailure);
-    expect(err.error).toMatchObject({ kind: 'auth', message: 'no key' });
+    expect(err).toMatchObject({ error: { kind: 'auth', message: 'no key' } });
 
     const res = await vault.fetch('venice', URL_, { method: 'POST', body: '{}' });
-    const read = await res.text().catch((e) => e);
+    const read = await failure(res.text());
     expect(read).toBeInstanceOf(ProviderFailure);
-    expect(read.error).toMatchObject({ kind: 'network-or-cors', message: 'cut off' });
+    expect(read).toMatchObject({ error: { kind: 'network-or-cors', message: 'cut off' } });
   });
 
   it('tells the vault to stop when the user stops, and ends as a stop rather than an error', async () => {
@@ -129,9 +140,9 @@ describe('sending a request through the key vault', () => {
     await vi.waitFor(() => expect(frames).toHaveLength(1));
     await new Promise((r) => setTimeout(r, 10));
     ctrl.abort();
-    const err = await p.catch((e) => e);
+    const err = await failure(p);
     expect(err).toBeInstanceOf(DOMException);
-    expect(err.name).toBe('AbortError');
+    expect(err).toHaveProperty('name', 'AbortError');
   });
 
   it('drops what the vault still sends after the reader stopped reading, and tells the vault to stop', async () => {
@@ -169,11 +180,9 @@ describe('sending a request through the key vault', () => {
     answer = (m) => void seen.push(m);
     const { vault } = await load();
     const stopped = AbortSignal.abort();
-    expect((await vault.fetch('venice', URL_, { method: 'POST', body: '{}', signal: stopped }).catch((e) => e)).name).toBe('AbortError');
-    const del = await vault.fetch('venice', URL_, { method: 'DELETE' }).catch((e) => e);
-    expect(del.error).toMatchObject({ kind: 'bad-request' });
-    const blob = await vault.fetch('venice', URL_, { method: 'POST', body: new Blob(['x']) }).catch((e) => e);
-    expect(blob.error).toMatchObject({ kind: 'bad-request' });
+    expect(await failure(vault.fetch('venice', URL_, { method: 'POST', body: '{}', signal: stopped }))).toHaveProperty('name', 'AbortError');
+    expect(await failure(vault.fetch('venice', URL_, { method: 'DELETE' }))).toMatchObject({ error: { kind: 'bad-request' } });
+    expect(await failure(vault.fetch('venice', URL_, { method: 'POST', body: new Blob(['x']) }))).toMatchObject({ error: { kind: 'bad-request' } });
     await new Promise((r) => setTimeout(r, 10));
     expect(seen.filter((m) => m.type === 'fetch')).toEqual([]);
   });
@@ -196,7 +205,7 @@ describe('connecting to the key vault', () => {
     vi.useFakeTimers();
     greeting = () => {};
     const { vault } = await load();
-    const p = vault.requestStatus().catch((e) => e);
+    const p = failure(vault.requestStatus());
     await vi.advanceTimersByTimeAsync(15_000);
     expect(await p).toEqual(new Error(t('connectFailed')));
     expect(frames[0]!.removed).toBe(true);
@@ -244,7 +253,7 @@ describe('the vault’s own operations', () => {
 
     confirm = false;
     vi.useFakeTimers();
-    const p = vault.command('lock').catch((e) => e);
+    const p = failure(vault.command('lock'));
     await vi.advanceTimersByTimeAsync(15_000);
     expect(await p).toEqual(new Error(t('vaultFailed')));
   });

@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { standInApi } from './page-api';
-import { standInReply, type Completion, type CompletionChunk, type StandInReply } from '../../../lib/chat/completions';
+import { standInReply, type CompletionChunk } from '../../../lib/chat/completions';
+import { fieldsOf } from '../../../lib/parse';
 import { keyInfos } from '../../../state/keys';
 import { models } from '../../../state/models';
 import { DEFAULT_SETTINGS, settings } from '../../../state/settings';
@@ -21,7 +22,7 @@ beforeEach(() => {
 });
 
 const served = { path: 'index.html', files: { 'data/a.json': '{"a":1}', 'img/x.png': new Blob(['png']) } };
-const stand = (replies: unknown[] = []) => standInApi(served, '<p>page</p>', replies.map((r) => standInReply(r) as StandInReply));
+const stand = (replies: unknown[] = []) => standInApi(served, '<p>page</p>', replies.map((r) => standInReply(r)!));
 const create = async (s: ReturnType<typeof stand>, params: unknown, onChunk: (c: CompletionChunk) => void = () => {}) =>
   s.api.completions!.create(s.api.completions!.parse(params), new AbortController().signal, onChunk);
 const hi = [{ role: 'user', content: 'hi' }];
@@ -56,10 +57,9 @@ describe('the stand-in nbl of a tried page', () => {
 
   it('answers create with the replies in order, as a provider would, and calls no model', async () => {
     const s = stand(['Hello there.', { error: { code: 'bad_request', status: 400, param: 'temperature', providerMessage: 'Unsupported parameter: temperature' } }]);
-    const plain = (await create(s, { messages: hi })) as Completion;
-    expect(plain).toMatchObject({ object: 'chat.completion', model: 'venice/chat', choices: [{ message: { content: 'Hello there.' }, finish_reason: 'stop' }] });
-    const err = await create(s, { model: 'venice/chat', messages: hi, temperature: 0.5 }).catch((e) => e);
-    expect(err.fields).toEqual({ status: 400, code: 'bad_request', param: 'temperature', providerMessage: 'Unsupported parameter: temperature' });
+    expect(await create(s, { messages: hi })).toMatchObject({ object: 'chat.completion', model: 'venice/chat', choices: [{ message: { content: 'Hello there.' }, finish_reason: 'stop' }] });
+    const err = await create(s, { model: 'venice/chat', messages: hi, temperature: 0.5 }).catch((e: unknown) => e);
+    expect(fieldsOf(err).fields).toEqual({ status: 400, code: 'bad_request', param: 'temperature', providerMessage: 'Unsupported parameter: temperature' });
     // None left: an Error the page can show
     await expect(create(s, { messages: hi, stream: true })).rejects.toThrow('preview_page: no reply left in nbl_replies for this call (2 given).');
     expect(s.calls).toEqual([

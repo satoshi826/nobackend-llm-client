@@ -9,7 +9,7 @@ import { onFilesChange } from './changes';
 import { nodeOf } from './nodes';
 import type { OutsideChange } from '../vfs/store';
 
-const watching = vi.hoisted(() => ({ tell: null as ((c: OutsideChange) => void) | null }));
+const watching = vi.hoisted((): { tell: ((c: OutsideChange) => void) | null } => ({ tell: null }));
 vi.mock('./file-store.web', async (load) => {
   const mod = await load<typeof import('./file-store.web')>();
   const { fileStore } = mod;

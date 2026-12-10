@@ -6,19 +6,21 @@ import { resetCatalog } from '../../lib/db/catalog';
 import { db, type MessageRecord } from '../../lib/db/schema';
 import * as repo from '../../lib/db/repo';
 import { cleanMediaFields } from './backup';
+import { containingObject } from '../../test-fakes';
 
 registerMessageCleaner(cleanMediaFields);
 
 const conv = (extra: object = {}) => ({ id: 'c', title: 't', createdAt: 1, updatedAt: 2, ...extra });
 const msg = (extra: object = {}) => ({ id: 'm', conversationId: 'c', role: 'user', parts: [{ type: 'text', text: 'hi' }], ...extra });
 const file = (extra: object = {}) => ({ format: EXPORT_FORMAT, version: 1, conversations: [conv()], messages: [msg()], prompts: [], ...extra });
+/** An object with at least o's fields, as an expectation's field (vitest types its matchers as any) */
 const imported = (m: object) => validate(file({ messages: [msg(m)] })).messages[0]!;
 
 describe('image and video fields of a backup', () => {
   it('keeps the costs and notes of image answers', () => {
     const params = { op: 'generate', providerId: 'v', qualityTags: { text: 'best quality', at: 'start' } };
     const a = imported({ role: 'assistant', image: { params, costUsd: 0.04, costEstimated: true, enhancedPrompt: 'A temple, dusk', suggestion: { prompt: 'x' } } });
-    expect(a.image).toEqual({ params: expect.objectContaining({ qualityTags: { text: 'best quality', at: 'start' } }), costUsd: 0.04, costEstimated: true, enhancedPrompt: 'A temple, dusk' });
+    expect(a.image).toEqual({ params: containingObject({ qualityTags: { text: 'best quality', at: 'start' } }), costUsd: 0.04, costEstimated: true, enhancedPrompt: 'A temple, dusk' });
   });
 
   it('cleans image requests: clamps variants and falls back to safe values', () => {
@@ -54,7 +56,7 @@ describe('image and video fields of a backup', () => {
     expect(imported({ videoRequest: { providerId: 'v', model: 'wan', duration: 0 } }).videoRequest).toBeUndefined();
     const params = { providerId: 'v', model: 'wan', prompt: 'leaves', duration: 5 };
     expect(imported({ role: 'assistant', video: { params, job: { id: 'j' }, costUsd: -1, costEstimated: 1, suggestedModel: 'x' } }).video).toEqual({
-      params: expect.objectContaining(params),
+      params: containingObject(params),
       costUsd: undefined,
       costEstimated: true
     });

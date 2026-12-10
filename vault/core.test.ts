@@ -6,15 +6,15 @@ import { t } from './messages';
 import { ACCOUNTS } from '../src/lib/keys/accounts';
 import { formatList } from '../src/lib/i18n';
 import { LOOPBACK_HOSTS } from '../src/lib/providers/loopback';
-import { parseToVault, type FromVault } from '../src/lib/vault/protocol';
+import { parseToVault, type FromVault, type ToVault } from '../src/lib/vault/protocol';
 
-const req = (over: Partial<{ providerId: string; url: string; method: any; body: any }> = {}) => ({
-  type: 'fetch' as const,
+const req = (over: Partial<{ providerId: string; url: string }> = {}): ToVault & { type: 'fetch' } => ({
+  type: 'fetch',
   id: 'r1',
   providerId: 'venice',
   url: 'https://api.venice.ai/api/v1/chat/completions',
-  method: 'POST' as const,
-  headers: [] as [string, string][],
+  method: 'POST',
+  headers: [],
   body: '{}',
   ...over
 });
@@ -35,8 +35,8 @@ describe('key vault: send request validation', () => {
   });
   it('takes only a well-formed request: GET or POST, header pairs and a string body', () => {
     expect(parseToVault(req())).toEqual(req());
-    expect(parseToVault(req({ method: 'DELETE' }))).toBeUndefined();
-    expect(parseToVault(req({ body: new Blob(['{}']) }))).toBeUndefined();
+    expect(parseToVault({ ...req(), method: 'DELETE' })).toBeUndefined();
+    expect(parseToVault({ ...req(), body: new Blob(['{}']) })).toBeUndefined();
     expect(parseToVault({ ...req(), headers: [['a', 1]] })).toBeUndefined();
   });
   it('returns an error without sending when no key is stored', async () => {
@@ -64,10 +64,10 @@ describe('keyed fetch uses the provider key header', () => {
   it('Anthropic gets x-api-key, others Bearer; app-supplied auth headers are dropped', async () => {
     const calls: Headers[] = [];
     const orig = globalThis.fetch;
-    globalThis.fetch = vi.fn(async (_u: any, init: any) => {
-      calls.push(new Headers(init.headers));
+    globalThis.fetch = vi.fn(async (_u: RequestInfo | URL, init?: RequestInit) => {
+      calls.push(new Headers(init?.headers));
       return new Response('{}');
-    }) as any;
+    });
     try {
       await keyedFetch('anthropic', 'https://api.anthropic.com/v1/models', { headers: { 'x-api-key': 'stolen', Authorization: 'Bearer x' } }, 'sk-ant');
       await keyedFetch('groq', 'https://api.groq.com/openai/v1/models', {}, 'gsk');
@@ -185,7 +185,7 @@ describe('key vault: only the API paths the app uses', () => {
   });
   it('does not fetch a refused path', async () => {
     const orig = globalThis.fetch;
-    globalThis.fetch = vi.fn() as any;
+    globalThis.fetch = vi.fn<typeof fetch>();
     try {
       await expect(keyedFetch('openrouter', 'https://openrouter.ai/api/v1/keys', { method: 'POST' }, 'sk-or')).rejects.toThrow();
       expect(globalThis.fetch).not.toHaveBeenCalled();
@@ -239,7 +239,7 @@ describe('key vault: the local server, whose address the app sets', () => {
   });
   it('does not fetch a refused address', async () => {
     const orig = globalThis.fetch;
-    globalThis.fetch = vi.fn() as any;
+    globalThis.fetch = vi.fn<typeof fetch>();
     try {
       await expect(keyedFetch('local', 'https://evil.example/v1/chat/completions', { method: 'POST' }, 'k')).rejects.toThrow();
       expect(globalThis.fetch).not.toHaveBeenCalled();

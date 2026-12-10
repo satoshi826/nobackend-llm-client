@@ -21,7 +21,8 @@ async function back() {
 }
 const shown = () => {
   const p = preview.value;
-  return p ? (p.items[p.index] as { fileId: string }).fileId : null;
+  const item = p?.items[p.index];
+  return item && 'fileId' in item ? item.fileId : null;
 };
 
 describe('changes not saved in the preview', () => {

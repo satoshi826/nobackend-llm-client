@@ -2,10 +2,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Conversation } from '../lib/db/schema';
 import { composerAddons, newChatEntries, registerComposerAddon, type ComposerMode } from './extensions';
+import { fake } from '../test-fakes';
 
-const conv = (o: Partial<Conversation> = {}) => ({ id: 'c', ...o }) as Conversation;
+const conv = (o: Partial<Conversation> = {}) => fake<Conversation>({ id: 'c', ...o });
 const run = () => {};
-const mode = { id: 'image' } as ComposerMode;
+const mode = fake<ComposerMode>({ id: 'image' });
 
 afterEach(() => void composerAddons.splice(0));
 

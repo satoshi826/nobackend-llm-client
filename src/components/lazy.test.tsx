@@ -64,7 +64,7 @@ describe('lazyComponent', () => {
     // Drawn without act, so its effect waits for the next paint
     render(<Screen />, box);
     expect(box.textContent).toBe('');
-    window.requestIdleCallback = (cb: IdleRequestCallback) => (cb({} as IdleDeadline), 0);
+    window.requestIdleCallback = (cb: IdleRequestCallback) => (cb({ didTimeout: false, timeRemaining: () => 50 }), 0);
     preloadLazyComponents();
     await later();
     expect(box.textContent).toBe('loaded');

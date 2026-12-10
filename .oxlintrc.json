@@ -67,15 +67,11 @@
       "rules": { "typescript/no-non-null-assertion": "off" }
     },
     {
-      "files": ["**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
-      "rules": { "typescript/no-unnecessary-type-assertion": "off" }
-    },
-    {
-      "files": ["src/lib/platform/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "files": ["src/lib/platform/**"],
       "rules": { "typescript/no-explicit-any": "off" }
     },
     {
-      "files": ["scripts/e2e/**", "src/components/**", "src/features/files/state/folder.ts", "src/lib/crypto/**", "src/lib/db/**", "src/lib/platform/**", "src/state/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "files": ["scripts/e2e/**", "src/components/**", "src/features/files/state/folder.ts", "src/lib/crypto/**", "src/lib/db/**", "src/lib/platform/**", "src/state/**"],
       "rules": { "typescript/consistent-type-assertions": "off" }
     },
     {
@@ -83,24 +79,24 @@
       "rules": { "typescript/no-non-null-assertion": "off" }
     },
     {
-      "files": ["src/lib/platform/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "files": ["src/lib/platform/**"],
       "rules": { "typescript/no-unsafe-assignment": "off" }
     },
     {
-      "files": ["src/lib/platform/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "files": ["src/lib/platform/**"],
       "rules": { "typescript/no-unsafe-member-access": "off" }
     },
     {
-      "files": ["src/lib/platform/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "files": ["src/lib/platform/**"],
       "rules": { "typescript/no-unsafe-call": "off" }
     },
     {
-      "files": ["**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
-      "rules": { "typescript/no-unsafe-return": "off" }
+      "files": ["src/lib/platform/**"],
+      "rules": { "typescript/no-unsafe-argument": "off" }
     },
     {
-      "files": ["src/lib/platform/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
-      "rules": { "typescript/no-unsafe-argument": "off" }
+      "files": ["**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/no-unnecessary-type-assertion": "off" }
     },
     {
       "files": ["src/lib/db/**"],

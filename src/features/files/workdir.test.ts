@@ -8,7 +8,8 @@ import { conversations } from '../../state/conversations';
 import { contributedTools } from '../../state/tool-registry';
 import { buildRequestMessages, registerMessageTransform } from '../../lib/chat/request';
 import { attachmentsTransform } from './transform';
-import type { ModelInfo } from '../../lib/providers/types';
+import type { ModelInfo, Transport } from '../../lib/providers/types';
+import { containing, fake } from '../../test-fakes';
 import { moveItems, pageOf, planRemoval, renameFolder, refreshFiles, saveInWorkDir, siteOf, siteSignature, workDirOf, writeAsPage } from './state';
 import { saveSettings } from '../../state/settings';
 import { pageApi } from './state/page-api';
@@ -29,8 +30,9 @@ async function until<T>(check: () => T): Promise<NonNullable<T>> {
   throw new Error('timed out');
 }
 
-const ctx = { signal: new AbortController().signal, toolCallId: 't', transport: {} as never, authFor: () => undefined };
-const model = { capabilities: { tools: true } } as ModelInfo;
+const ctx = { signal: new AbortController().signal, toolCallId: 't', transport: fake<Transport>({}), authFor: () => undefined };
+const model = fake<ModelInfo>({ capabilities: { tools: true } });
+/** A string containing s, as an expectation's field (vitest types its matchers as any) */
 const conv = (id: string, extra: Partial<Conversation> = {}): Conversation =>
   ({ id, title: id, createdAt: new Date(2026, 10, 27).getTime(), updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], ...extra });
 /** A conversation working in folder `dir` (made now) */
@@ -128,7 +130,7 @@ describe('working folder', () => {
     await expect(fetched).rejects.toThrow(`/user/${dir}${name}`);
     // A script's file there is refused on its own, the others saved
     expect(await saveInWorkDir(c, [{ path: name, text: 'x' }, { path: 'ok.txt', text: 'y' }])).toEqual([
-      { path: name, error: expect.stringContaining('Use a shorter name') },
+      { path: name, error: containing('Use a shorter name') },
       { path: 'ok.txt', replaced: false }
     ]);
     expect((await listFiles()).map((f) => f.path)).toEqual([`${dir}ok.txt`]);
@@ -162,7 +164,7 @@ describe('working folder', () => {
     const first = toolsFor(c);
     expect(first.names).toEqual(['write_file', 'fetch_file']);
     // Until then a relative path has nowhere to go: the refusal says how the first file makes the folder
-    await expect(first.run('write_file', { path: 'index.html', content: 'x' })).rejects.toMatchObject({ english: expect.stringContaining('write, copy or fetch its first file into /user/<folder>/<path> to make it') });
+    await expect(first.run('write_file', { path: 'index.html', content: 'x' })).rejects.toMatchObject({ english: containing('write, copy or fetch its first file into /user/<folder>/<path> to make it') });
     await first.run('write_file', { path: '/user/Todo App/index.html', content: '<p>hi</p>' });
     expect(workDirOf('c1')).toBe('Todo App/');
     const next = toolsFor(c);
@@ -178,7 +180,7 @@ describe('working folder', () => {
     expect((await next.run('write_file', { path: 'index.html', content: '<p>2</p>' })).content).toBe('"/user/Todo App/index.html" (8 bytes) has this text already: nothing changed.');
     expect((await next.run('read_file', { path: 'index.html', previous: true })).content).toContain('<p>hi</p>');
     // No path names another folder under /user
-    await expect(next.run('read_file', { path: '/user/other/x.md' })).rejects.toMatchObject({ english: expect.stringContaining('file tools reach only /user/Todo App/') });
+    await expect(next.run('read_file', { path: '/user/other/x.md' })).rejects.toMatchObject({ english: containing('file tools reach only /user/Todo App/') });
   });
 
   it('gets a number when another conversation has a folder of that name, and is named by the model', async () => {
@@ -209,7 +211,7 @@ describe('working folder', () => {
     await expect(plain.run('write_file', { path: '../theirs/secret.md', content: 'overwrite?' })).rejects.toThrow(/\.\./);
     await expect(plain.run('write_file', { path: '/user/theirs/secret.md', content: 'overwrite?' })).rejects.toThrow();
     expect(await readText('out')).toBe('secret');
-    const history = [{ attachments: [{ fileId: 'out', name: 'theirs/secret.md' }], parts: [] } as unknown as MessageRecord];
+    const history = [fake<MessageRecord>({ attachments: [{ fileId: 'out', name: 'theirs/secret.md', mime: 'text/markdown', bytes: 6 }], parts: [] })];
     const attached = toolsFor(c, history);
     const read = await attached.run('read_file', { path: '/attachments/secret.md' });
     expect(read.content).toContain('secret');
@@ -247,7 +249,7 @@ describe('working folder', () => {
     await putImage({ id: 'kept', mime: 'image/png', conversationId: 'c', folder: 'album/', name: 'k.png' }, png());
     // Offered without a folder only once the chat has files outside it (here images made with a tool)
     expect(toolsFor(c).names).toEqual(['write_file', 'fetch_file']);
-    const made = [{ parts: [{ type: 'tool', name: 'generate_image', uiDetails: { fileIds: ['made', 'given', 'kept'] } }] } as unknown as MessageRecord];
+    const made = [fake<MessageRecord>({ parts: [{ type: 'tool', toolCallId: 't', name: 'generate_image', argsText: '', state: 'output-available', uiDetails: { fileIds: ['made', 'given', 'kept'] } }] })];
     const tools = toolsFor(c, made);
     expect(tools.names).toEqual(['read_file', 'write_file', 'fetch_file']);
     // Only its own: one in another chat's folder is theirs now; by an id or its Files tab path none is found
@@ -290,7 +292,7 @@ describe('files in requests', () => {
       attachments: fileIds.map((fileId) => ({ fileId, name: 'a.md', mime: 'text/markdown', text: 'x', totalChars: 1 }))
     });
     const history = [user('u1', 1, ['in', 'x1']), user('u2', 2, ['x2'])];
-    const sent = buildRequestMessages(history, '').messages.map((m) => (m.parts[0] as { text: string }).text);
+    const sent = buildRequestMessages(history, '').messages.map((m) => (m.parts[0]?.type === 'text' ? m.parts[0].text : ''));
     expect(sent[0]).toContain('<file name="/user/mine/a.md">');
     // The file in the folder keeps its name's place, so the others' names never change as files move
     expect(sent[0]).toContain('<file name="/attachments/a (2).md">');

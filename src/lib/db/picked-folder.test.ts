@@ -4,13 +4,15 @@
 // is written by groups, by one database, and comes back whole.
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from './schema';
+import { db, type Conversation, type MessageRecord, type SettingRecord } from './schema';
 import { pickedDisk } from './picked-folder';
 import { StaleWrite } from './folder-store';
 import { readCopy, readCopyInfo, restoreCopy, writeCopy } from './folder-copy';
 import { onTableWrite } from './changes';
 import { seal, setDataKey, unseal } from './sealed';
 import { generateDataKey } from '../crypto/data';
+import { fieldsOf } from '../parse';
+import { fake } from '../../test-fakes';
 
 // A browser that lets the user pick a folder (the page's events are not needed here)
 vi.stubGlobal('showDirectoryPicker', () => undefined);
@@ -31,14 +33,14 @@ class FakeFile {
   }
   async createWritable() {
     const parts: (string | Blob)[] = [];
-    return {
+    return fake<FileSystemWritableFileStream>({
       write: async (d: string | Blob) => void parts.push(d),
       close: async () => {
         this.data = new Blob(parts);
         this.at = clock++;
       },
       abort: async () => {}
-    };
+    });
   }
   async isSameEntry(other: unknown) {
     return other === this;
@@ -47,33 +49,33 @@ class FakeFile {
 
 class FakeDir {
   kind = 'directory' as const;
-  entries = new Map<string, FakeDir | FakeFile>();
+  children = new Map<string, FakeDir | FakeFile>();
   leave: PermissionState = 'granted';
   name: string;
   constructor(name: string) {
     this.name = name;
   }
-  async *values() {
-    yield* this.entries.values();
+  async *values(): AsyncGenerator<FileSystemDirectoryHandle | FileSystemFileHandle> {
+    for (const e of this.children.values()) yield e.kind === 'directory' ? asHandle(e) : fake<FileSystemFileHandle>(e);
   }
   async getDirectoryHandle(name: string, o: { create?: boolean } = {}) {
-    const e = this.entries.get(name);
-    if (e?.kind === 'directory') return e;
+    const e = this.children.get(name);
+    if (e?.kind === 'directory') return asHandle(e);
     if (e || !o.create) throw new DOMException(name, 'NotFoundError');
     const d = new FakeDir(name);
-    this.entries.set(name, d);
-    return d;
+    this.children.set(name, d);
+    return asHandle(d);
   }
   async getFileHandle(name: string, o: { create?: boolean } = {}) {
-    const e = this.entries.get(name);
-    if (e?.kind === 'file') return e;
+    const e = this.children.get(name);
+    if (e?.kind === 'file') return fake<FileSystemFileHandle>(e);
     if (e || !o.create) throw new DOMException(name, 'NotFoundError');
     const f = new FakeFile(name);
-    this.entries.set(name, f);
-    return f;
+    this.children.set(name, f);
+    return fake<FileSystemFileHandle>(f);
   }
   async removeEntry(name: string) {
-    if (!this.entries.delete(name)) throw new DOMException(name, 'NotFoundError');
+    if (!this.children.delete(name)) throw new DOMException(name, 'NotFoundError');
   }
   async isSameEntry(other: unknown) {
     return other === this;
@@ -89,18 +91,18 @@ class FakeDir {
   put(path: string, text: string): void {
     const [first, ...rest] = path.split('/');
     if (rest.length) {
-      let d = this.entries.get(first!);
-      if (!d) this.entries.set(first!, (d = new FakeDir(first!)));
-      return (d as FakeDir).put(rest.join('/'), text);
+      let d = this.children.get(first!);
+      if (!(d instanceof FakeDir)) this.children.set(first!, (d = new FakeDir(first!)));
+      return d.put(rest.join('/'), text);
     }
     const f = new FakeFile(first!);
     f.data = new Blob([text]);
-    this.entries.set(f.name, f);
+    this.children.set(f.name, f);
   }
   /** Every file's path and text */
   async texts(prefix = ''): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
-    for (const e of this.entries.values()) {
+    for (const e of this.children.values()) {
       if (e.kind === 'directory') Object.assign(out, await e.texts(`${prefix}${e.name}/`));
       else out[prefix + e.name] = await e.data.text();
     }
@@ -108,7 +110,10 @@ class FakeDir {
   }
 }
 
-const asHandle = (d: FakeDir) => d as unknown as FileSystemDirectoryHandle;
+/** The handle the code under test sees: the stand-in itself, so a test reads what was written through it */
+function asHandle(d: FakeDir): FileSystemDirectoryHandle {
+  return fake<FileSystemDirectoryHandle>(d);
+}
 
 describe('the disk of a picked folder', () => {
   it('lists files as the app names them: folded, in NFC, without the system files and dot folders', async () => {
@@ -146,7 +151,8 @@ describe('the disk of a picked folder', () => {
     expect(await root.texts()).toEqual({ 'a/.git/HEAD': 'kept', 'c/One.md': '1', 'c/b/two.md': '2' });
     await disk.remove(['c/b/two.md']);
     expect(await root.texts()).toEqual({ 'a/.git/HEAD': 'kept', 'c/One.md': '1' });
-    expect(root.entries.get('c')!.kind === 'directory' && (root.entries.get('c') as FakeDir).entries.has('b')).toBe(false);
+    const c = root.children.get('c');
+    expect(c instanceof FakeDir && c.children.has('b')).toBe(false);
   });
 
   it("waits for the user's leave: no listing, every read refused, until it is given", async () => {
@@ -172,11 +178,7 @@ describe('the disk of a picked folder', () => {
 async function start(root: FakeDir) {
   vi.resetModules();
   const d = (await import('./schema')).db();
-  const get = d.settings.get.bind(d.settings);
-  vi.spyOn(d.settings, 'get').mockImplementation((async (key: string) => {
-    const row = await get(key);
-    return key === 'here:filesFolder' && row ? { ...row, value: root } : row;
-  }) as never);
+  d.settings.hook('reading', (row: SettingRecord | undefined) => (row?.key === 'here:filesFolder' ? { ...row, value: root } : row));
   return { files: await import('./files'), catalog: await import('./catalog'), d };
 }
 
@@ -214,8 +216,8 @@ describe('moving the files into a folder and back', () => {
 });
 
 describe('the copy of the data in the folder', () => {
-  const conv = (id: string, title: string) => ({ id, title, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [] }) as never;
-  const msg = (id: string, conversationId: string, content: string) => ({ id, conversationId, parentId: null, createdAt: 1, status: 'done', role: 'user', content }) as never;
+  const conv = (id: string, title: string): Conversation => ({ id, title, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [] });
+  const msg = (id: string, conversationId: string, text: string): MessageRecord => ({ id, conversationId, parentId: null, createdAt: 1, status: 'done', role: 'user', parts: [{ type: 'text', text }] });
   const copyFiles = async (root: FakeDir) => Object.keys(await root.texts()).filter((p) => p.startsWith('.nobackend-llm-client/')).sort();
 
   beforeEach(async () => {
@@ -226,7 +228,7 @@ describe('the copy of the data in the folder', () => {
   it('a delete tells the rows it removed, so their groups are known', async () => {
     await db().messages.bulkPut([msg('m1', 'c1', 'hi'), msg('m2', 'c2', 'yo')]);
     const heard: [string, unknown][] = [];
-    const off = onTableWrite((table, rows) => heard.push([table, rows && rows.map((r) => (r as { conversationId: string }).conversationId)]));
+    const off = onTableWrite((table, rows) => heard.push([table, rows && rows.map((r) => fieldsOf(r).conversationId)]));
     await db().messages.where('conversationId').equals('c2').delete();
     await db().usage.clear();
     off();
@@ -240,10 +242,14 @@ describe('the copy of the data in the folder', () => {
     const root = new FakeDir('notes');
     await db().conversations.bulkPut([conv('c1', 'one'), conv('c2', 'two')]);
     await db().messages.bulkPut([msg('m1', 'c1', 'hi'), msg('m2', 'c2', 'yo')]);
-    await db().fileData.bulkPut([{ id: 'f:previous', fileId: 'f', text: 'old' }, { id: 'f:thumb', fileId: 'f', data: new Blob(['x']) }] as never);
-    await db().usage.put({ id: 'u', at: Date.UTC(2026, 11, 3), providerId: 'p', model: 'm', kind: 'chat' } as never);
+    await db().fileData.bulkPut([
+      { id: 'f:previous', fileId: 'f', text: 'old' },
+      { id: 'f:thumb', fileId: 'f', data: new Blob(['x']) }
+    ]);
+    await db().usage.put({ id: 'u', at: Date.UTC(2026, 11, 3), providerId: 'p', model: 'm', kind: 'chat', inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 0 });
     await db().settings.bulkPut([{ key: 'settings', value: { lang: 'ja' } }, { key: 'here:filesFolder', value: 'handle' }]);
-    expect(await writeCopy(asHandle(root), 'all')).toMatchObject({ at: expect.any(Number) });
+    const anyNumber: unknown = expect.any(Number);
+    expect(await writeCopy(asHandle(root), 'all')).toMatchObject({ at: anyNumber });
     expect(await copyFiles(root)).toEqual([
       '.nobackend-llm-client/app.json',
       '.nobackend-llm-client/contents/f.previous.json',
@@ -292,8 +298,8 @@ describe('the copy of the data in the folder', () => {
     expect(copy?.wrapped).toBe('the old key, wrapped');
     await restoreCopy(asHandle(root), copy!, before);
 
-    expect((await unseal((await db().conversations.get('c1'))!, now)) as { title: string }).toMatchObject({ title: 'secret title' });
-    expect((await unseal((await db().messages.get('m1'))!, now)) as unknown as { content: string }).toMatchObject({ content: 'hi' });
+    expect(await unseal((await db().conversations.get('c1'))!, now)).toMatchObject({ title: 'secret title' });
+    expect(await unseal((await db().messages.get('m1'))!, now)).toMatchObject({ parts: [{ text: 'hi' }] });
     expect((await db().settings.get('secret:dataKey'))?.value).toEqual({ wrapped: 'the new key, wrapped' });
     expect(await db().settings.get('here:filesFolder')).toBeDefined();
   });

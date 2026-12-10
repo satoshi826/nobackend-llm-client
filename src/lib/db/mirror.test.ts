@@ -24,7 +24,7 @@ function fakeStorage(): Storage {
 
 const ALL = ['settings', 'skills'] as const;
 const skill = (id: string, name = id, body = 'Use reference/a.md.'): Skill => ({ id, name, description: 'Plans trips.', body, modelInvocable: true, createdAt: 1, updatedAt: 1 });
-const file = (path: string, data: string | Uint8Array, mime = 'text/markdown') => ({ path, mime, data: new Blob([data as BlobPart], { type: mime }) });
+const file = (path: string, data: string | Uint8Array<ArrayBuffer>, mime = 'text/markdown') => ({ path, mime, data: new Blob([data], { type: mime }) });
 /** Everything the copy keeps, as one text */
 const stored = () => Object.values(Object.fromEntries([...Array(localStorage.length).keys()].map((i) => [i, localStorage.getItem(localStorage.key(i)!)]))).join('\n');
 const emptyDatabase = () => Promise.all(db().tables.map((t) => t.clear()));

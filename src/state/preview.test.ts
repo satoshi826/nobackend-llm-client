@@ -9,7 +9,8 @@ const popped = () => new Promise<void>((r) => addEventListener('popstate', () =>
 const files = (...ids: string[]) => ids.map((fileId) => ({ fileId }));
 const shown = () => {
   const p = preview.value;
-  return p && 'fileId' in p.items[p.index]! ? (p.items[p.index] as { fileId: string }).fileId : null;
+  const item = p?.items[p.index];
+  return item && 'fileId' in item ? item.fileId : null;
 };
 
 let opened: string[] = [];

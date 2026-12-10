@@ -7,8 +7,9 @@ import type { Part } from '../lib/providers/types';
 import { liveMessages } from './conversations';
 import { checkFetch } from './fetch-check';
 import { textSettings } from './settings';
+import { fake } from '../test-fakes';
 
-const conv = { id: 'c1' } as Conversation;
+const conv = fake<Conversation>({ id: 'c1' });
 let n = 0;
 const msg = (role: 'user' | 'assistant', parts: Part[], extra: Partial<MessageRecord> = {}): MessageRecord =>
   ({ id: `m${++n}`, conversationId: conv.id, parentId: null, createdAt: n, status: 'done', role, parts, ...extra });

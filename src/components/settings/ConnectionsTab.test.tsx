@@ -24,7 +24,7 @@ describe('the Connections and keys tab', () => {
     const box = document.createElement('div');
     document.body.append(box);
     await act(() => render(<ConnectionsTab />, box));
-    const parts = [...(box.firstElementChild as HTMLElement).children];
+    const parts = [...box.firstElementChild!.children];
     const at = (find: (el: Element) => boolean) => parts.findIndex(find);
     const providers = at((el) => el.textContent.startsWith('Providers'));
     const autoLock = at((el) => !!el.querySelector('select[aria-label="Lock automatically when idle"]'));

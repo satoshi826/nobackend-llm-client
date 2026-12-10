@@ -1,14 +1,15 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { pythonCommands } from '../../../sandbox/python-command';
-import { fromCdn, packagesFor } from '../../../sandbox/python-runner';
+import { pythonCommands, type PythonHost } from '../../../sandbox/python-command';
+import { fromCdn, packagesFor, parseLock } from '../../../sandbox/python-runner';
 import { PYODIDE_FILES } from '../../../sandbox/shell-protocol';
 import { PYTHON_PACKAGES, withPythonPackages } from './python-packages';
+import { fake } from '../../test-fakes';
 
 const LOCK_TEXT = readFileSync('node_modules/pyodide/pyodide-lock.json', 'utf8');
-const PYODIDE = JSON.parse(LOCK_TEXT) as { packages: Record<string, { name: string; depends: string[] }> };
-const LOCK = JSON.parse(withPythonPackages(LOCK_TEXT, PYODIDE_FILES));
+const PYODIDE = parseLock(LOCK_TEXT);
+const LOCK = parseLock(withPythonPackages(LOCK_TEXT, PYODIDE_FILES));
 const ours = new Set(PYTHON_PACKAGES.map((p) => p.name));
 
 describe('the Python packages the app ships', () => {
@@ -25,7 +26,7 @@ describe('the Python packages the app ships', () => {
   });
 
   it("are named in python3's summary, but et-xmlfile, which only openpyxl uses", () => {
-    const { summary } = pythonCommands({} as Parameters<typeof pythonCommands>[0])[0]!;
+    const { summary } = pythonCommands(fake<PythonHost>({}))[0]!;
     for (const p of PYTHON_PACKAGES) expect(summary.includes(p.name), p.name).toBe(p.name !== 'et-xmlfile');
   });
 
@@ -38,7 +39,7 @@ describe('the Python packages the app ships', () => {
 
   it("join Pyodide's lock file, their wheels among the files handed over, and are loaded when imported", () => {
     expect(LOCK.packages.openpyxl).toMatchObject({ file_name: `${PYODIDE_FILES}openpyxl-3.1.5-py2.py3-none-any.whl`, depends: ['et-xmlfile'] });
-    expect(LOCK.packages.pandas.depends).toEqual([...PYODIDE.packages.pandas!.depends, 'openpyxl']);
+    expect(LOCK.packages.pandas?.depends).toEqual([...PYODIDE.packages.pandas!.depends!, 'openpyxl']);
     expect(packagesFor(LOCK, ['docx', 'pptx', 'pypdf', 'numpy'])).toEqual(['numpy', 'pypdf', 'python-docx', 'python-pptx']);
   });
 

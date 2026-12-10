@@ -5,22 +5,22 @@ import type { Conversation, MessageRecord } from '../lib/db/schema';
 
 // Conversation encryption follows the key vault's passphrase. The vault is played here: it wraps the data key with its
 // current passphrase and unwraps only what that passphrase wrapped, as the real one does.
-const vaultSide = vi.hoisted(() => ({ pass: null as string | null, wraps: 0 }));
+const vaultSide = vi.hoisted((): { pass: string | null; wraps: number } => ({ pass: null, wraps: 0 }));
 vi.mock('../lib/vault/client', () => ({
   vault: {
-    async dataKey(type: 'wrap-data-key' | 'unwrap-data-key', arg: any) {
+    async dataKey(type: 'wrap-data-key' | 'unwrap-data-key', arg: unknown) {
       if (vaultSide.pass === null) throw new Error('not unlocked');
       if (type === 'wrap-data-key') {
         vaultSide.wraps++;
         return { pass: vaultSide.pass, raw: arg };
       }
-      if (arg.pass !== vaultSide.pass) throw new Error('wrong passphrase');
+      if (typeof arg !== 'object' || arg === null || !('raw' in arg) || !('pass' in arg) || arg.pass !== vaultSide.pass) throw new Error('wrong passphrase');
       return arg.raw;
     },
     command: vi.fn(async () => {})
   }
 }));
-const toasts = vi.hoisted(() => [] as string[]);
+const toasts = vi.hoisted((): string[] => []);
 vi.mock('./ui', () => ({ showToast: (text: string) => void toasts.push(text) }));
 
 const reload = vi.fn();

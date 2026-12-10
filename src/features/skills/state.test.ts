@@ -5,13 +5,15 @@ import { readSkillSources } from '../../lib/skills/package';
 import { zip } from '../../lib/zip';
 import { allSkills, builtinSkills, loadSkills, readSkillFile, reviewImport, saveImported, saveSkill, skillFileList, skills } from './state';
 import { saveSettings } from '../../state/settings';
-import { contributedDynamicTools } from '../../state/tool-registry';
+import { contributedDynamicTools, type ToolProviderContext } from '../../state/tool-registry';
 import type { Conversation, MessageRecord } from '../../lib/db/schema';
 import type { ModelInfo } from '../../lib/providers/types';
+import type { ToolContext } from '../../lib/tools/types';
+import { fake } from '../../test-fakes';
 
 
 const md = (body: string, extra = '') => `---\nname: forms\ndescription: Fills forms.\n${extra}---\n${body}\n`;
-const blob = (s: string | Uint8Array) => new Blob([s as BlobPart]);
+const blob = (s: string | Uint8Array) => new Blob([typeof s === 'string' ? s : new Uint8Array(s)]);
 
 async function pkgOf(entries: Record<string, string | Uint8Array>) {
   const file = await zip(Object.entries(entries).map(([name, data]) => ({ name: `forms/${name}`, data: blob(data) })));
@@ -20,7 +22,7 @@ async function pkgOf(entries: Record<string, string | Uint8Array>) {
   return packages[0]!;
 }
 
-const ctx = { conv: { id: 'c' } as Conversation, messageId: 'm', model: { capabilities: { tools: true } } as ModelInfo, history: [] as MessageRecord[] };
+const ctx: ToolProviderContext = { conv: fake<Conversation>({ id: 'c' }), messageId: 'm', model: fake<ModelInfo>({ capabilities: { tools: true } }), history: [] };
 const msg = (o: Partial<MessageRecord>): MessageRecord => ({ id: 'x', conversationId: 'c', parentId: null, role: 'user', parts: [], createdAt: 1, status: 'done', ...o });
 const call = (name: string, input: unknown) => msg({ role: 'assistant', parts: [{ type: 'tool', toolCallId: 't', name, argsText: '', input, state: 'output-available' }] });
 
@@ -45,8 +47,8 @@ describe('skills brought in, and their files for the tools', () => {
     expect(await readSkillFile(s.id, 'reference/a.md')).toBe('# A');
     expect(await readSkillFile(s.id, './Scripts\\B.js')).toBe('b()');
     const png = await readSkillFile(s.id, 'assets/x.png');
-    expect(png).toBeInstanceOf(Blob);
-    expect((png as Blob).type).toBe('image/png');
+    if (!(png instanceof Blob)) throw new Error('not a Blob');
+    expect(png.type).toBe('image/png');
     expect(await readSkillFile(s.id, 'nope.md')).toBeUndefined();
     await expect(readSkillFile(s.id, '../x')).rejects.toThrow();
     expect(await skillFileList('builtin:skill-creator')).toEqual([]);
@@ -92,7 +94,7 @@ describe("a skill's folder, as file tools reach it", () => {
   const picked = msg({ skills: [{ name: 'forms', body: 'Steps.' }] });
   const run = async (name: string, raw: unknown) => {
     const t = contributedDynamicTools({ ...ctx, history: [picked] }, msg({ role: 'assistant' })).find((x) => x.name === name)!;
-    return t.execute(t.prepare(raw), { signal: new AbortController().signal } as any);
+    return t.execute(t.prepare(raw), fake<ToolContext>({ signal: new AbortController().signal }));
   };
   const forms = () => skills.value.find((s) => s.name === 'forms')!;
 

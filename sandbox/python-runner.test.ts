@@ -7,11 +7,13 @@ import { describe, expect, it } from 'vitest';
 import { loadPyodide } from 'pyodide';
 import { PYTHON_PACKAGES_DIR, pythonWheels } from '../scripts/python-packages';
 import { withPythonPackages } from '../src/lib/sandbox/python-packages';
-import { importAhead, importedFromPackages, packagesFor, runPython, type PyRun } from './python-runner';
+import { fieldsOf } from '../src/lib/parse';
+import { toPyDict } from './pyodide';
+import { importAhead, importedFromPackages, packagesFor, parseLock, runPython, type PyRun } from './python-runner';
 import { PYODIDE_CDN, PYODIDE_VERSION, PYTHON_VERSION } from './shell-protocol';
 
 const LOCK_TEXT = readFileSync('node_modules/pyodide/pyodide-lock.json', 'utf8');
-const LOCK = JSON.parse(LOCK_TEXT);
+const LOCK = parseLock(LOCK_TEXT);
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 
@@ -20,8 +22,9 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
  * ships load (from their wheels on disk) and nothing else does
  */
 async function run(main: PyRun['main'], o: { files?: Record<string, string>; argv?: string[]; stdin?: string; asked?: string[][]; shipped?: boolean } = {}) {
-  const lock = o.shipped ? (await pythonWheels(), JSON.parse(withPythonPackages(LOCK_TEXT, `${resolve(PYTHON_PACKAGES_DIR)}/`))) : LOCK;
-  const py = await loadPyodide(o.shipped ? { lockFileContents: JSON.stringify(lock) } : {});
+  const lockText = o.shipped ? (await pythonWheels(), withPythonPackages(LOCK_TEXT, `${resolve(PYTHON_PACKAGES_DIR)}/`)) : LOCK_TEXT;
+  const lock = parseLock(lockText);
+  const py = await loadPyodide(o.shipped ? { lockFileContents: lockText } : {});
   const files = Object.fromEntries(Object.entries(o.files ?? {}).map(([n, s]) => [`/user/w/${n}`, enc(s)]));
   const r = await runPython(
     py,
@@ -29,7 +32,7 @@ async function run(main: PyRun['main'], o: { files?: Record<string, string>; arg
     lock,
     async (names) => {
       o.asked?.push(names);
-      if (o.shipped && names.every((n) => lock.packages[n]?.file_name.startsWith('/'))) return void (await py.loadPackage(names, { messageCallback: () => {} }));
+      if (o.shipped && names.every((n) => lock.packages[n]?.file_name?.startsWith('/'))) return void (await py.loadPackage(names, { messageCallback: () => {} }));
       return names.length ? `python3: ${names.join(', ')} cannot be loaded in this test` : undefined;
     }
   );
@@ -139,9 +142,9 @@ describe('importing ahead', () => {
   const FAKE = { packages: { fake: { name: 'fake', imports: ['csv', 'difflib'] } } };
   const load = (py: Awaited<ReturnType<typeof loadPyodide>>, asked: string[][]) => async (names: string[]) => {
     asked.push(names);
-    for (const n of names) (py.loadedPackages as Record<string, string>)[n] = 'test';
+    for (const n of names) py.loadedPackages[n] = 'test';
   };
-  const has = (py: Awaited<ReturnType<typeof loadPyodide>>, name: string) => py.runPython(`__import__('sys').modules.get(${JSON.stringify(name)}) is not None`, { globals: py.toPy({}) });
+  const has = (py: Awaited<ReturnType<typeof loadPyodide>>, name: string): unknown => py.runPython(`__import__('sys').modules.get(${JSON.stringify(name)}) is not None`, { globals: toPyDict(py, {}) });
 
   it("loads the packages of the names given and imports those modules, only of the lock file's packages", async () => {
     const py = await loadPyodide();
@@ -149,7 +152,7 @@ describe('importing ahead', () => {
     await importAhead(py, FAKE, ['csv', 'difflib', 'fractions', 'no such', 'csv.nosuch'], load(py, asked));
     expect(asked).toEqual([['fake']]);
     expect([has(py, 'csv'), has(py, 'difflib'), has(py, 'fractions')]).toEqual([true, true, false]);
-    expect(py.runPython('__import__("os").environ["MPLBACKEND"]', { globals: py.toPy({}) })).toBe('Agg');
+    expect(py.runPython('__import__("os").environ["MPLBACKEND"]', { globals: toPyDict(py, {}) })).toBe('Agg');
   });
 
   it('asks for nothing when no name is of a package', async () => {
@@ -162,18 +165,18 @@ describe('importing ahead', () => {
   it("names the modules a run imported from the loaded packages, in the order it imported them", async () => {
     const py = await loadPyodide();
     expect(importedFromPackages(py, FAKE)).toEqual([]);
-    (py.loadedPackages as Record<string, string>).fake = 'test';
-    py.runPython('import difflib, csv', { globals: py.toPy({}) });
+    py.loadedPackages.fake = 'test';
+    py.runPython('import difflib, csv', { globals: toPyDict(py, {}) });
     expect(importedFromPackages(py, FAKE)).toEqual(['difflib', 'csv']);
   });
 });
 
 describe('the versions the app names', () => {
   it("are those of the Pyodide it ships: the package's, and its lock file's Python", () => {
-    const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
-    expect(pkg.dependencies.pyodide).toBe(PYODIDE_VERSION);
-    expect(JSON.parse(readFileSync('node_modules/pyodide/package.json', 'utf8')).version).toBe(PYODIDE_VERSION);
-    expect(LOCK.info.python).toBe(PYTHON_VERSION);
+    const json = (path: string) => fieldsOf(JSON.parse(readFileSync(path, 'utf8')));
+    expect(fieldsOf(json('package.json').dependencies).pyodide).toBe(PYODIDE_VERSION);
+    expect(json('node_modules/pyodide/package.json').version).toBe(PYODIDE_VERSION);
+    expect(fieldsOf(json('node_modules/pyodide/pyodide-lock.json').info).python).toBe(PYTHON_VERSION);
     expect(PYODIDE_CDN).toBe(`https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`);
   });
 });

@@ -10,8 +10,8 @@ function outcome(fn: () => unknown): string {
   try {
     return String(fn());
   } catch (e) {
-    expect(e).toBeInstanceOf(TranslatedError);
-    return (e as TranslatedError).english;
+    if (!(e instanceof TranslatedError)) throw e;
+    return e.english;
   }
 }
 

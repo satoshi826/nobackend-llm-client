@@ -1,21 +1,29 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
+import { isRecord } from '../src/lib/parse';
 // The file as the build puts it into the sandbox page's script: a plain script that declares makeStorage
 import source from './storage.js?raw';
 
 type Items = Record<string, string>;
-const { makeStorage, installStorage } = new Function(`${source}\nreturn { makeStorage, installStorage };`)() as {
-  makeStorage(initial?: Items | null, onChange?: ((items: Items) => void) | null): Storage & Record<string, unknown>;
+interface Script {
+  /** Of `initial`, only the string items are kept */
+  makeStorage(initial?: Record<string, unknown> | null, onChange?: ((items: Items) => void) | null): Storage & Record<string, unknown>;
   installStorage(local: Storage, session: Storage): void;
-};
+}
+/** The script's declarations: functions, what they take and give the script's own (it has no types) */
+const isScript = (v: unknown): v is Script => isRecord(v) && typeof v.makeStorage === 'function' && typeof v.installStorage === 'function';
+const script: unknown = Reflect.apply(new Function(`${source}\nreturn { makeStorage, installStorage };`), undefined, []);
+assert(isScript(script));
+const { makeStorage, installStorage } = script;
 
 describe('sandbox storage', () => {
   it('works like Storage, through its methods and as properties, and tells each change', () => {
     const seen: Items[] = [];
-    const s = makeStorage({ a: '1', bad: 2 as unknown as string }, (items) => seen.push(items));
+    const s = makeStorage({ a: '1', bad: 2 }, (items) => seen.push(items));
     expect(s.getItem('a')).toBe('1');
     expect(s.getItem('bad')).toBeNull();
-    s.setItem('n', 5 as unknown as string);
+    // As a page's script may: a value that is not a string
+    Reflect.apply(s.setItem, s, ['n', 5]);
     expect(s.getItem('n')).toBe('5');
     s.theme = 'dark';
     expect(s.getItem('theme')).toBe('dark');
@@ -33,7 +41,7 @@ describe('sandbox storage', () => {
     expect(s.length).toBe(0);
     expect(seen.at(-1)).toEqual({});
     // As in browsers, an item may have a method's name; the method stays a method
-    s.getItem = 'x' as never;
+    Reflect.set(s, 'getItem', 'x');
     expect(typeof s.getItem).toBe('function');
     expect(s.getItem('getItem')).toBe('x');
   });

@@ -1,11 +1,11 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { buildGenerateBody, mapImageModel, sizeFor, veniceEditCost, veniceImageProvider } from './providers/venice';
 import { fileUsage, filesTable, getFile, makeFolder, listFiles, newFile, createFile, readBytes, storeBytes, type NewBytes } from '../../../lib/db/files';
 import { setDataKey, unseal } from '../../../lib/db/sealed';
 import { resetCatalog } from '../../../lib/db/catalog';
 import { generateDataKey } from '../../../lib/crypto/data';
-import { db, type MessageRecord } from '../../../lib/db/schema';
+import { db, type Conversation, type MessageRecord } from '../../../lib/db/schema';
 import type { ImageParams } from '../records';
 import * as repo from '../../../lib/db/repo';
 import { onFilesChange } from '../../../lib/db/changes';
@@ -21,10 +21,15 @@ import { TranslatedError } from '../../../lib/i18n';
 import { savedPathOf, storeImages } from '../../../state/media';
 import type { Transport } from '../../../lib/providers/types';
 import { t as tp } from '../../../lib/providers/messages';
+import type { ToolContext } from '../../../lib/tools/types';
+import { fieldsOf } from '../../../lib/parse';
+import { fake } from '../../../test-fakes';
 
 
 registerMessageTransform(imageNote);
 registerMessageCleaner(cleanMediaFields);
+
+const toolCtx = () => fake<ToolContext>({ signal: new AbortController().signal });
 
 const widthModel = mapImageModel({ id: 'flux', model_spec: { name: 'Flux', privacy: 'private', traits: ['default'], constraints: { widthHeightDivisor: 16 }, pricing: { generation: { usd: 0.01 } } } })!;
 const aspectModel = mapImageModel({
@@ -82,7 +87,7 @@ describe('Venice image API', () => {
   it('sends content references to /image/multi-edit (one image a request) and style references in the generation', async () => {
     const edit = mapImageModel({ id: 'e', type: 'inpaint', model_spec: { constraints: { aspectRatios: ['auto', '1:1', '16:9'], resolutions: ['1K', '2K'], maxInputImages: 4 } } })!;
     const style = mapImageModel({ id: 'k', type: 'image', model_spec: { supportsStyleReferences: true, constraints: { aspectRatios: ['1:1'], maxStyleReferences: 3, supportsStyleReferenceStrength: true } } })!;
-    const calls: { url: string; body: any }[] = [];
+    const calls: { url: string; body: unknown }[] = [];
     const transport: Transport = {
       async fetch(url, init) {
         calls.push({ url, body: JSON.parse(String(init.body)) });
@@ -97,7 +102,7 @@ describe('Venice image API', () => {
     // Only what the endpoint takes (it refuses anything else); 'auto' sends no aspect ratio
     expect(calls[0]!.body).toEqual({ modelId: 'e', prompt: 'a cat', images: ['YWJj', 'YWJj'], safe_mode: true, output_format: 'webp', resolution: '2K', enhance_prompt: true });
     await veniceImageProvider.generate(params({ model: 'k', styleStrength: 0.8 }), style, ctx, [{ image, role: 'style' }]);
-    expect(calls[2]!.body.style_references).toEqual([{ image: 'YWJj', strength: 0.8 }]);
+    expect(fieldsOf(calls[2]!.body).style_references).toEqual([{ image: 'YWJj', strength: 0.8 }]);
     expect(buildGenerateBody(params(), widthModel)).not.toHaveProperty('style_references');
   });
 
@@ -133,16 +138,16 @@ describe('Venice image API', () => {
     expect(r.images[0]!.type).toBe('image/webp');
     expect(r).toMatchObject({ blurred: true, violations: 1 });
     const bad: Transport = { fetch: async () => new Response(JSON.stringify({ error: 'policy', suggested_prompt: 'a dog', recommended_model: 'chroma' }), { status: 422 }) };
-    const err = await veniceImageProvider.generate(params(), widthModel, { config: cfg, settings: {}, auth: { keyId: 'venice' }, transport: bad }).catch((e) => e);
-    expect(err).toBeInstanceOf(MediaApiError);
+    const err = await veniceImageProvider.generate(params(), widthModel, { config: cfg, settings: {}, auth: { keyId: 'venice' }, transport: bad }).catch((e: unknown) => e);
+    assert(err instanceof MediaApiError);
     expect(err.suggestion).toEqual({ prompt: 'a dog', model: 'chroma' });
   });
 
   it('says to try a rate limit with no wait known later, without another model: an image answer offers none', async () => {
     const limited: Transport = { fetch: async () => new Response(JSON.stringify({ error: 'Daily request limit reached for this model.', code: 'RATE_LIMIT_EXCEEDED' }), { status: 429 }) };
     const cfg = { id: 'venice', baseUrl: 'https://api.venice.ai/api/v1' };
-    const err = await veniceImageProvider.generate(params(), widthModel, { config: cfg, settings: {}, auth: { keyId: 'venice' }, transport: limited }).catch((e) => e);
-    expect(err.error).toMatchObject({ kind: 'rate-limit', message: tp('error.rateLimit') });
+    const err = await veniceImageProvider.generate(params(), widthModel, { config: cfg, settings: {}, auth: { keyId: 'venice' }, transport: limited }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ error: { kind: 'rate-limit', message: tp('error.rateLimit') } });
   });
 });
 
@@ -162,7 +167,9 @@ describe('image storage', () => {
     expect((await fileUsage(false)).count).toBe(1);
     expect((await listImages())[0]).toMatchObject({ id: 'i1', conversationId: 'c1' });
     const ex = await exportImages();
-    expect(await (ex[0]!.current as { data: Blob }).data.text()).toBe('hello');
+    const current = ex[0]!.current;
+    if (!('data' in current)) throw new Error('exported as text');
+    expect(await current.data.text()).toBe('hello');
     await Promise.all([db().nodes.clear(), db().fileData.clear()]);
     resetCatalog();
     expect(await importImages(ex)).toBe(1);
@@ -244,7 +251,7 @@ describe('images in conversations', () => {
     };
     const out = buildRequestMessages([a], '').messages;
     // Named by its path when it is one of the conversation's files, else by its name
-    expect((out[0]!.parts[0] as { text: string }).text).toBe('[Generated an image (image-1.webp): a cat]');
+    expect(out[0]!.parts[0]).toMatchObject({ type: 'text', text: '[Generated an image (image-1.webp): a cat]' });
   });
 
   it('backups keep image parts and requests', () => {
@@ -253,7 +260,7 @@ describe('images in conversations', () => {
       version: 11,
       conversations: [{ id: 'c', title: 't', createdAt: 1, updatedAt: 1 }],
       messages: [
-        { id: 'u', conversationId: 'c', role: 'user', parts: [{ type: 'text', text: 'a cat' }], imageRequest: params({ op: 'bogus' as never }) },
+        { id: 'u', conversationId: 'c', role: 'user', parts: [{ type: 'text', text: 'a cat' }], imageRequest: { ...params(), op: 'bogus' } },
         { id: 'a', conversationId: 'c', role: 'assistant', parts: [{ type: 'file', fileId: 'b', name: 'x', mimeType: 'image/png', width: 8, height: 8 }, { type: 'file', fileId: 'z', mimeType: 'text/html' }], image: { params: params(), seed: 3 } }
       ]
     });
@@ -263,12 +270,12 @@ describe('images in conversations', () => {
   });
 
   it('generate_image tool validates input', async () => {
-    const tool = makeImageTool(async (input) => ({ fileIds: ['b1'], sizes: { b1: { width: 1024, height: 768 } }, paths: ['/user/game/20261127-160816.webp'], inWorkDir: true, model: 'Flux', blurred: false, ...(input as object) }));
+    const tool = makeImageTool(async (input) => ({ fileIds: ['b1'], sizes: { b1: { width: 1024, height: 768 } }, paths: ['/user/game/20261127-160816.webp'], inWorkDir: true, model: 'Flux', blurred: false, ...input }));
     // The chat model reads the app's own errors in English, whatever the UI language
     expect(() => tool.prepare({})).toThrow(TranslatedError);
     expect(() => tool.prepare({ prompt: 'a cat', aspect_ratio: '5:7' })).toThrow(TranslatedError);
     expect(tool.prepare({ prompt: ' a cat ', aspect_ratio: '4:3', negative_prompt: ' ' })).toEqual({ prompt: 'a cat', aspect_ratio: '4:3' });
-    const r = await tool.execute({ prompt: 'a cat' }, { signal: new AbortController().signal } as never);
+    const r = await tool.execute({ prompt: 'a cat' }, toolCtx());
     // Each image's size, so the card shows it in its shape
     expect(r.details).toMatchObject({ fileIds: ['b1'], sizes: { b1: { width: 1024, height: 768 } } });
     // The model learns where it went, to use it from a page in the working folder
@@ -285,7 +292,7 @@ describe('images in conversations', () => {
     expect(tool.prepare({ prompt: 'a', path: ' ' })).toEqual({ prompt: 'a' });
     expect(imageStems('assets/hero.png', 1)).toEqual(['assets/hero']);
     expect(imageStems('assets/hero.png', 2)).toEqual(['assets/hero-1', 'assets/hero-2']);
-    const exec = (paths: string[], path: string, inWorkDir = true) => ran(paths, inWorkDir).execute({ prompt: 'a', path }, { signal: new AbortController().signal } as never);
+    const exec = (paths: string[], path: string, inWorkDir = true) => ran(paths, inWorkDir).execute({ prompt: 'a', path }, toolCtx());
     // As asked: only the paths, as the model names files
     const same = await exec(['/user/game/assets/hero-1.png', '/user/game/assets/hero-2.png'], 'assets/hero.png');
     expect(same.content).toContain('Saved in the working folder as "/user/game/assets/hero-1.png", "/user/game/assets/hero-2.png"');
@@ -295,16 +302,16 @@ describe('images in conversations', () => {
     expect((await exec(['/user/game/assets/hero.webp'], 'assets/hero.png')).content).toContain('not exactly the path you gave');
     expect((await exec(['/user/game/assets/hero (2).png'], 'assets/hero.png')).content).toContain('a path already taken gets a number');
     // No working folder and no path: saved at /attachments/, from where bash's mv brings it into the folder
-    const loose = await ran(['/attachments/20261127-160816.webp'], false).execute({ prompt: 'a' }, { signal: new AbortController().signal } as never);
+    const loose = await ran(['/attachments/20261127-160816.webp'], false).execute({ prompt: 'a' }, toolCtx());
     expect(loose.content).toContain('Saved as "/attachments/20261127-160816.webp", outside any working folder. For a page to load one, move it into the working folder with `mv` (bash).');
     // A path that made the folder says so
-    const made = await makeImageTool(async () => ({ fileIds: ['b1'], sizes: {}, paths: [asked], asked, inWorkDir: true, made: 'game/', model: 'Flux', blurred: false })).execute({ prompt: 'a', path: asked }, { signal: new AbortController().signal } as never);
+    const made = await makeImageTool(async () => ({ fileIds: ['b1'], sizes: {}, paths: [asked], asked, inWorkDir: true, made: 'game/', model: 'Flux', blurred: false })).execute({ prompt: 'a', path: asked }, toolCtx());
     expect(made.content).toContain('a page there loads one by its relative path. This made the working folder /user/game/.');
   });
 
   it('stores images at the paths given in the working folder, with a number when a path is taken', async () => {
     resetCatalog();
-    const conv = { id: 'c', workDirId: await makeFolder('game/') } as never;
+    const conv = fake<Conversation>({ id: 'c', workDirId: await makeFolder('game/') });
     const png = () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
     const [a] = await storeImages(conv, 'm', [png()], ['assets/hero.png']);
     const [b] = await storeImages(conv, 'm', [png()], ['assets/hero.png']);

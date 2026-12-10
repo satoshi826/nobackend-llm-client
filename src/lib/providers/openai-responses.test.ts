@@ -6,6 +6,7 @@ import { PRESETS } from './registry';
 import { estimateCost } from '../usage';
 import type { ChatMessage, ChatRequest, ProviderEvent, Transport } from './types';
 import { providerConfigOf } from '../keys/accounts';
+import { fieldsOf } from '../parse';
 
 const preset = PRESETS.openai!;
 const cfg = providerConfigOf('openai')!;
@@ -19,9 +20,11 @@ async function collect(it: AsyncIterable<ProviderEvent>): Promise<ProviderEvent[
   for await (const e of it) out.push(e);
   return out;
 }
+/** The usage the events carry */
+const usageOf = (evs: ProviderEvent[]) => evs.flatMap((e) => (e.type === 'usage' ? [e.usage] : []))[0]!;
 /** A transport that answers each request in turn, keeping the bodies sent */
-function answering(...answers: (() => Response)[]): Transport & { bodies: any[]; urls: string[] } {
-  const bodies: any[] = [];
+function answering(...answers: (() => Response)[]): Transport & { bodies: unknown[]; urls: string[] } {
+  const bodies: unknown[] = [];
   const urls: string[] = [];
   return {
     bodies,
@@ -200,7 +203,7 @@ describe('Responses stream', () => {
       { type: 'server-tool', id: 'ws_1', name: 'web_search', query: 'weather', state: 'done' },
       { type: 'source', url: 'https://a.example/', title: 'A' }
     ]);
-    expect((evs.find((e) => e.type === 'usage') as any).usage.webSearches).toBe(1);
+    expect(usageOf(evs).webSearches).toBe(1);
   });
 
   it('ends a refusal, an answer cut at its length, a failed response and an error event as the app knows them', async () => {
@@ -214,7 +217,8 @@ describe('Responses stream', () => {
     const cut = await run([message, { type: 'response.output_text.delta', output_index: 0, delta: 'Part' }, { type: 'response.incomplete', response: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } } }]);
     expect(cut.at(-1)).toEqual({ type: 'done', reason: 'length' });
     const failed = await run([message, { type: 'response.output_text.delta', output_index: 0, delta: 'Part' }, { type: 'response.failed', response: { status: 'failed', error: { code: 'rate_limit_exceeded', message: 'Rate limit reached' } } }]);
-    expect(failed.slice(-2)).toEqual([{ type: 'text-end', index: 0 }, expect.objectContaining({ type: 'error', error: expect.objectContaining({ kind: 'rate-limit' }) })]);
+    expect(failed.at(-2)).toEqual({ type: 'text-end', index: 0 });
+    expect(failed.at(-1)).toMatchObject({ type: 'error', error: { kind: 'rate-limit' } });
     const error = await run([{ type: 'error', code: 'context_length_exceeded', message: 'Your input exceeds the context window of this model.' }]);
     expect(error.at(-1)).toMatchObject({ type: 'error', error: { kind: 'context-length' } });
   });
@@ -222,7 +226,8 @@ describe('Responses stream', () => {
   it('maps an error answer, such as a context too long, to the common error', async () => {
     const t = answering(refuse(400, { message: 'Your input exceeds the context window of this model.', type: 'invalid_request_error', param: 'input', code: 'context_length_exceeded' }));
     const evs = await collect(openaiResponsesAdapter.chat(cfg, preset, undefined, req(), t));
-    expect(evs).toEqual([{ type: 'error', error: expect.objectContaining({ kind: 'context-length', status: 400 }) }]);
+    expect(evs).toHaveLength(1);
+    expect(evs[0]).toMatchObject({ type: 'error', error: { kind: 'context-length', status: 400 } });
   });
 
   it('asks again without the summary for an organization not verified for summaries, and from then on without it', async () => {
@@ -237,7 +242,7 @@ describe('Responses stream', () => {
     const t = answering(unverified, ok, ok);
     expect((await collect(openaiResponsesAdapter.chat(conn, preset, undefined, req({ params: { reasoningEffort: 'high' } }), t))).at(-1)).toEqual({ type: 'done', reason: 'stop' });
     await collect(openaiResponsesAdapter.chat(conn, preset, undefined, req(), t));
-    expect(t.bodies.map((b) => b.reasoning)).toEqual([{ effort: 'high', summary: 'auto' }, { effort: 'high' }, undefined]);
+    expect(t.bodies.map((b) => fieldsOf(b).reasoning)).toEqual([{ effort: 'high', summary: 'auto' }, { effort: 'high' }, undefined]);
     // Another error stands
     const other = answering(refuse(400, { message: 'Invalid value for reasoning.effort', type: 'invalid_request_error', param: 'reasoning.effort' }));
     expect((await collect(openaiResponsesAdapter.chat(cfg, preset, undefined, req(), other))).at(-1)).toMatchObject({ type: 'error', error: { kind: 'bad-request' } });
@@ -248,10 +253,10 @@ describe('Responses stream', () => {
     const flex = { providerOptions: { openai: { service_tier: 'flex' } } };
     const t = answering(refuse(429, { message: 'Resource unavailable', type: 'invalid_request_error' }), () => sse([done({ service_tier: 'default' })]), () => sse([done({ service_tier: 'flex' })]));
     const first = await collect(openaiResponsesAdapter.chat(cfg, preset, undefined, req(flex), t));
-    expect(t.bodies.map((b) => b.service_tier)).toEqual(['flex', undefined]);
-    expect((first.find((e) => e.type === 'usage') as any).usage.priceFactor).toBeUndefined();
+    expect(t.bodies.map((b) => fieldsOf(b).service_tier)).toEqual(['flex', undefined]);
+    expect(usageOf(first).priceFactor).toBeUndefined();
     const second = await collect(openaiResponsesAdapter.chat(cfg, preset, undefined, req(flex), t));
-    const usage = (second.find((e) => e.type === 'usage') as Extract<ProviderEvent, { type: 'usage' }>).usage;
+    const usage = usageOf(second);
     expect(usage.priceFactor).toBe(0.5);
     expect(estimateCost(usage, { inputPerMTok: 1, outputPerMTok: 2, currency: 'USD' })).toBeCloseTo((10 * 1 + 5 * 2) / 2 / 1e6);
   });

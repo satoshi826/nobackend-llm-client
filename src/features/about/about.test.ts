@@ -8,11 +8,13 @@ import { LOAD_TOOLS, stepTools } from '../../lib/tools/deferred';
 import { estimateTokens } from '../../lib/chat/context';
 import type { Conversation, MessageRecord } from '../../lib/db/schema';
 import type { ModelInfo } from '../../lib/providers/types';
+import type { ToolContext } from '../../lib/tools/types';
+import { fake } from '../../test-fakes';
 
-const model = { providerId: 'venice', id: 'mock-model', capabilities: { tools: true, vision: true } } as ModelInfo;
-const history = [{ role: 'user', parts: [{ type: 'text', text: 'my private question' }] }] as unknown as MessageRecord[];
+const model = fake<ModelInfo>({ providerId: 'venice', id: 'mock-model', capabilities: { tools: true, vision: true } });
+const history = [fake<MessageRecord>({ role: 'user', parts: [{ type: 'text', text: 'my private question' }] })];
 textSettings.value.value = { instructions: 'my own instructions' };
-const ctx = { conv: { id: 'c-about' } as Conversation, messageId: 'm', model, history };
+const ctx = { conv: fake<Conversation>({ id: 'c-about' }), messageId: 'm', model, history };
 const step = (loaded: string[] = []) => stepTools(contributedTools(ctx), new Set(loaded));
 
 afterEach(() => {
@@ -38,7 +40,7 @@ describe('about_app', () => {
   it('answers with the fixed text and this session’s facts, and nothing of the user’s', async () => {
     settings.value = { ...DEFAULT_SETTINGS, appInfoTools: true };
     const tool = contributedTools(ctx).find((x) => x.name === ABOUT_APP)!;
-    const out = await tool.execute(tool.prepare({}), {} as never);
+    const out = await tool.execute(tool.prepare({}), fake<ToolContext>({}));
     expect(out.content.startsWith(ABOUT_APP_TEXT)).toBe(true);
     expect(out.content).toContain('## This session');
     expect(out.content).toContain('- App: development build');

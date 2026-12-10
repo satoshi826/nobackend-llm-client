@@ -4,14 +4,21 @@ import { applyEvent, buildRequestMessages, runAssistant } from './runner';
 import { deepestLatestLeaf, moveChildren, pathToLeaf, resolveLeaf } from './tree';
 import type { MessageRecord } from '../db/schema';
 import { venicePreset } from '../providers/presets/venice';
-import type { ProviderConfig, Transport } from '../providers/types';
-import { exportBackup, type ExportFile, importAll, validate } from '../db/export';
+import type { Part, ProviderConfig, Transport } from '../providers/types';
+import { exportBackup, importAll, validate } from '../db/export';
 import { putConversation, putMessage, listMessages, listConversations, deleteConversation } from '../db/repo';
 import { providerConfigOf } from '../keys/accounts';
 import { setLang } from '../i18n';
 import { toOpenAIMessages } from '../providers/openai-compatible';
 import { toAnthropic } from '../providers/anthropic';
 import { toGemini } from '../providers/gemini';
+import { fieldsOf, listOf, stringOf } from '../parse';
+
+/** The text of a text part; a part of another kind fails the test */
+function textOf(p: Part | undefined): string {
+  if (p?.type !== 'text') throw new Error(`not a text part: ${JSON.stringify(p)}`);
+  return p.text;
+}
 
 function rec(id: string, parentId: string | null, role: 'user' | 'assistant', text: string, t: number, extra: Partial<MessageRecord> = {}): MessageRecord {
   return { id, conversationId: 'c', parentId, role, parts: [{ type: 'text', text }], createdAt: t, status: 'done', ...extra };
@@ -125,8 +132,8 @@ describe('repo + export', () => {
     await putMessage({ ...rec('m2', null, 'user', 'y', 1), conversationId: 'perm' });
     expect((await listConversations()).map((c) => c.id).sort()).toEqual(['perm', 'temp']);
     expect((await listMessages('temp')).length).toBe(1);
-    const ex: ExportFile = JSON.parse(await (await exportBackup()).text());
-    expect(ex.conversations.map((c) => c.id)).toEqual(['perm']);
+    const ex: unknown = JSON.parse(await (await exportBackup()).text());
+    expect(listOf(fieldsOf(ex).conversations).map((c) => fieldsOf(c).id)).toEqual(['perm']);
     await deleteConversation('perm');
     const r = await importAll(ex);
     expect(r.conversations).toBe(1);
@@ -209,8 +216,8 @@ describe('compaction', () => {
     const after = rec('m10', 'c1', 'user', '続き', 21);
     const out = buildRequestMessages([...p, node, after], 'あなたは助手です').messages;
     expect(out[0]!.role).toBe('system');
-    expect((out[0]!.parts[0] as any).text).toContain('要約本文');
-    expect((out[0]!.parts[0] as any).text).toContain('あなたは助手です');
+    expect(textOf(out[0]!.parts[0])).toContain('要約本文');
+    expect(textOf(out[0]!.parts[0])).toContain('あなたは助手です');
     expect(out.slice(1).map((m) => m.id)).toEqual(['m6', 'm7', 'm8', 'm9', 'm10']);
   });
   it('goes above the last question, so a regenerated answer and an edited question keep the summary', () => {
@@ -234,7 +241,7 @@ describe('compaction', () => {
     const byId = new Map([...tree, regenerated, edited].map((m) => [m.id, m]));
     for (const leaf of ['m9', 'm9b', 'm8b', 'm8c']) expect(pathToLeaf(byId, leaf).map((m) => m.id)).toContain('c1');
     const sent = buildRequestMessages(pathToLeaf(byId, 'm8'), '').messages;
-    expect((sent[0]!.parts[0] as any).text).toContain('要約本文');
+    expect(textOf(sent[0]!.parts[0])).toContain('要約本文');
     expect(sent.slice(1).map((m) => m.id)).toEqual(['m4', 'm5', 'm6', 'm7', 'm8']);
   });
   it('goes above the last question after an answer that did not fail too', () => {
@@ -296,12 +303,30 @@ describe('tool execution loop', () => {
     prepare: echoArgs.parse,
     execute: async (i) => ({ content: `結果:${i.q}`, sources: [{ url: 'https://example.com/' + i.q, title: i.q }] })
   };
+  /** What the tests read of a request body: each tool's name and description, each message's role, content and called tools */
+  interface Sent {
+    tools: { name: string; description: string }[];
+    messages: { role: string; content: unknown; calls: string[] }[];
+  }
+  const functionOf = (v: unknown) => fieldsOf(fieldsOf(v).function);
+  const parseSent = (raw: unknown): Sent => {
+    const b = fieldsOf(raw);
+    return {
+      tools: listOf(b.tools).map((t) => ({ name: stringOf(functionOf(t).name) ?? '', description: stringOf(functionOf(t).description) ?? '' })),
+      messages: listOf(b.messages).map((m) => {
+        const f = fieldsOf(m);
+        return { role: stringOf(f.role) ?? '', content: f.content, calls: listOf(f.tool_calls).map((c) => stringOf(functionOf(c).name) ?? '') };
+      })
+    };
+  };
+  const toolResults = (body: Sent) => body.messages.filter((m) => m.role === 'tool').map((m) => m.content);
+  const sentNames = (body: Sent) => body.tools.map((t) => t.name);
   const run = async (responses: unknown[][], opts: Partial<Parameters<typeof runAssistant>[0]> = {}) => {
-    const bodies: any[] = [];
+    const raw: unknown[] = [];
     let n = 0;
     const t: Transport = {
       async fetch(_u, init) {
-        bodies.push(JSON.parse(String(init.body)));
+        raw.push(JSON.parse(String(init.body)));
         return sseBody(responses[Math.min(n++, responses.length - 1)]!);
       }
     };
@@ -323,20 +348,19 @@ describe('tool execution loop', () => {
       permissionFor: () => 'allow',
       ...opts
     });
-    return { out, bodies };
+    return { out, bodies: raw.map(parseSent), raw };
   };
 
   it('tool call → execute → final answer with the result (2 steps)', async () => {
     const { out, bodies } = await run([toolCall('猫'), answer('猫は可愛い[1]')]);
     expect(bodies).toHaveLength(2);
-    expect(bodies[0].tools[0].function.name).toBe('echo');
+    expect(bodies[0]!.tools[0]!.name).toBe('echo');
     // The second request contains the assistant's tool_calls and the tool result
-    const msgs = bodies[1].messages;
-    expect(msgs.some((m: any) => m.role === 'assistant' && m.tool_calls?.[0]?.function?.name === 'echo')).toBe(true);
-    expect(msgs.find((m: any) => m.role === 'tool').content).toBe('結果:猫');
+    expect(bodies[1]!.messages.some((m) => m.role === 'assistant' && m.calls[0] === 'echo')).toBe(true);
+    expect(toolResults(bodies[1]!)[0]).toBe('結果:猫');
     expect(out.status).toBe('done');
     expect(out.parts.some((p) => p.type === 'source' && p.url === 'https://example.com/猫')).toBe(true);
-    expect(out.parts.filter((p) => p.type === 'text').map((p: any) => p.text).join('')).toBe('猫は可愛い[1]');
+    expect(out.parts.filter((p) => p.type === 'text').map((p) => p.text).join('')).toBe('猫は可愛い[1]');
   });
 
   it('dynamicTools: adds tools from the next step based on the result of the previous step', async () => {
@@ -344,15 +368,14 @@ describe('tool execution loop', () => {
     const { bodies } = await run([toolCall('a'), answer('ok')], {
       dynamicTools: (turn) => (turn.parts.some((p) => p.type === 'tool' && p.state === 'output-available') ? [extra] : [])
     });
-    expect(bodies[0].tools.map((t: any) => t.function.name)).toEqual(['echo']);
-    expect(bodies[1].tools.map((t: any) => t.function.name)).toEqual(['echo', 'extra']);
+    expect(sentNames(bodies[0]!)).toEqual(['echo']);
+    expect(sentNames(bodies[1]!)).toEqual(['echo', 'extra']);
   });
 
   describe('deferred tools', () => {
     const ran: string[] = [];
     const mover: Tool<{ q: string }> = { ...echo, name: 'mover', label: 'mover', deferred: 'Moves things.', execute: async (i) => (ran.push(i.q), { content: 'moved' }) };
     const callOf = (name: string, args: unknown) => [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c-' + name, function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: 'tool_calls' }] }];
-    const sentNames = (body: any) => body.tools.map((t: any) => t.function.name);
 
     it('sends one only once loaded, from the next step on and in later answers', async () => {
       ran.length = 0;
@@ -362,26 +385,26 @@ describe('tool execution loop', () => {
         ['echo', 'load_tools', 'mover'],
         ['echo', 'load_tools', 'mover']
       ]);
-      expect(bodies[0].tools[1].function.description).toContain('- mover: Moves things.');
-      expect(bodies[1].messages.find((m: any) => m.role === 'tool').content).toBe('Loaded for the rest of the conversation, to call from your next step on:\n- mover: Moves things.');
+      expect(bodies[0]!.tools[1]!.description).toContain('- mover: Moves things.');
+      expect(toolResults(bodies[1]!)[0]).toBe('Loaded for the rest of the conversation, to call from your next step on:\n- mover: Moves things.');
       expect(ran).toEqual(['a']);
       // The next answer of the conversation (or a reload) reads it from the messages
       const later = await run([answer('ok')], { tools: [echo, mover], history: [rec('u', null, 'user', 'q', 0), out, rec('u2', 'a', 'user', 'again', 2)] });
-      expect(sentNames(later.bodies[0])).toEqual(['echo', 'load_tools', 'mover']);
+      expect(sentNames(later.bodies[0]!)).toEqual(['echo', 'load_tools', 'mover']);
     });
 
     it('runs one called without loading when its arguments fit, and loads it by that call', async () => {
       ran.length = 0;
       const { bodies } = await run([callOf('mover', { q: 'b' }), answer('ok')], { tools: [echo, mover] });
       expect(ran).toEqual(['b']);
-      expect(bodies[1].messages.find((m: any) => m.role === 'tool').content).toBe('moved');
-      expect(sentNames(bodies[1])).toEqual(['echo', 'load_tools', 'mover']);
+      expect(toolResults(bodies[1]!)[0]).toBe('moved');
+      expect(sentNames(bodies[1]!)).toEqual(['echo', 'load_tools', 'mover']);
     });
 
     it('refuses a name that is not a deferred tool it may use, listing those', async () => {
       const { bodies } = await run([callOf('load_tools', { names: ['delete_all'] }), answer('ok')], { tools: [echo, mover] });
-      expect(bodies[1].messages.find((m: any) => m.role === 'tool').content).toBe('The tool failed: Parameter "names[0]" must be one of: "mover".');
-      expect(sentNames(bodies[1])).toEqual(['echo', 'load_tools']);
+      expect(toolResults(bodies[1]!)[0]).toBe('The tool failed: Parameter "names[0]" must be one of: "mover".');
+      expect(sentNames(bodies[1]!)).toEqual(['echo', 'load_tools']);
     });
   });
 
@@ -391,10 +414,10 @@ describe('tool execution loop', () => {
       permissionFor: (_tool, input) => (asked.push(input), 'ask'),
       requestApproval: async () => ({ approved: false, reason: '不要' })
     });
-    const tool = out.parts.find((p) => p.type === 'tool') as any;
-    expect(tool.state).toBe('output-denied');
+    const tool = out.parts.find((p) => p.type === 'tool');
+    expect(tool?.state).toBe('output-denied');
     expect(asked).toEqual([{ q: '犬' }]);
-    expect(bodies[1].messages.find((m: any) => m.role === 'tool').content).toBe('The user denied running this tool. 不要');
+    expect(toolResults(bodies[1]!)[0]).toBe('The user denied running this tool. 不要');
   });
 
   it("asks with what the tool's plan says the call will do, and refuses without asking a call its plan says can only fail", async () => {
@@ -412,9 +435,9 @@ describe('tool execution loop', () => {
       requestApproval: async (req) => (plans.push(req.plan), { approved: true })
     });
     expect(plans).toEqual([{ change: '犬' }]);
-    const tools = out.parts.filter((p) => p.type === 'tool') as any[];
+    const tools = out.parts.filter((p) => p.type === 'tool');
     expect(tools.map((p) => p.state)).toEqual(['output-available', 'output-error']);
-    expect(bodies[2].messages.filter((m: any) => m.role === 'tool').at(-1).content).toBe('The tool failed: It would break the file.');
+    expect(toolResults(bodies[2]!).at(-1)).toBe('The tool failed: It would break the file.');
   });
 
   it('gives the model tool errors and denials in English whatever the UI language, and the card the UI language', async () => {
@@ -430,14 +453,14 @@ describe('tool execution loop', () => {
     };
     const ja = await inLang('ja');
     const en = await inLang('en');
-    expect(ja.bodies[1]).toEqual(en.bodies[1]);
-    expect(en.bodies[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content)).toEqual([
+    expect(ja.raw[1]).toEqual(en.raw[1]);
+    expect(toolResults(en.bodies[1]!)).toEqual([
       'The tool failed: The tool "nope" is not available.',
       'The user denied running this tool. This tool is blocked in settings.',
       expect.stringMatching(/^The tool failed: The search query \(query\) is empty\./),
       expect.stringMatching(/^The tool failed: Could not parse the arguments: /)
     ]);
-    const cards = ja.out.parts.filter((p) => p.type === 'tool') as any[];
+    const cards = ja.out.parts.filter((p) => p.type === 'tool');
     expect(cards.map((p) => p.error ?? p.approval?.reason)).toEqual([
       'ツール「nope」は使えません。',
       '設定でこのツールは禁止されています。',
@@ -453,7 +476,7 @@ describe('tool execution loop', () => {
     const calls = [{ choices: [{ delta: { tool_calls: args.map((a, index) => ({ index, id: 'c' + index, function: { name: 'echo', arguments: a } })) }, finish_reason: 'tool_calls' }] }];
     const { bodies } = await run([calls, answer('ok')], { tools: [counted] });
     expect(ran).toEqual(['b']);
-    expect(bodies[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content)).toEqual([
+    expect(toolResults(bodies[1]!)).toEqual([
       'The tool failed: Unknown parameter "name". echo takes: q (required).',
       'The tool failed: Missing required parameter "q".',
       'The tool failed: Parameter "q" must be a string.',
@@ -473,20 +496,24 @@ describe('tool execution loop', () => {
   });
 
   it('gives every call of a stopped answer a result in a later turn: it did not run, or did not finish', () => {
-    const call = (id: string, state: string) => ({ type: 'tool', toolCallId: id, name: 'echo', argsText: '{}', input: {}, state });
+    const call = (id: string, state: 'input-available' | 'approval-requested'): Part => ({ type: 'tool', toolCallId: id, name: 'echo', argsText: '{}', input: {}, state });
     const msgs = buildRequestMessages(
       [
         rec('u', null, 'user', 'q', 0),
-        rec('a', 'u', 'assistant', '', 1, { status: 'aborted', parts: [call('c1', 'input-available'), call('c2', 'approval-requested')] as never }),
+        rec('a', 'u', 'assistant', '', 1, { status: 'aborted', parts: [call('c1', 'input-available'), call('c2', 'approval-requested')] }),
         rec('u2', 'a', 'user', 'go on', 2)
       ],
       ''
     ).messages;
     const said = ['The answer was stopped before this call finished, so whether it ran is unknown.', 'The tool did not run: the answer was stopped before it did.'];
     // Each provider refuses a call without a result, so every call gets one
-    expect(toOpenAIMessages(msgs).filter((m: any) => m.role === 'tool').map((m: any) => m.content)).toEqual(said);
-    expect(toAnthropic(msgs).messages[2]!.content.filter((b: any) => b.type === 'tool_result').map((b: any) => [b.tool_use_id, b.content, b.is_error])).toEqual([['c1', said[0], true], ['c2', said[1], true]]);
-    expect(toGemini(msgs).contents[2]!.parts.flatMap((p: any) => (p.functionResponse ? [p.functionResponse.response] : []))).toEqual([{ error: said[0] }, { error: said[1] }]);
+    expect(toOpenAIMessages(msgs).filter((m) => m.role === 'tool').map((m) => m.content)).toEqual(said);
+    expect(toAnthropic(msgs).messages[2]!.content.map(fieldsOf).filter((b) => b.type === 'tool_result').map((b) => [b.tool_use_id, b.content, b.is_error])).toEqual([['c1', said[0], true], ['c2', said[1], true]]);
+    const responses = toGemini(msgs).contents[2]!.parts.flatMap((p) => {
+      const r = fieldsOf(p).functionResponse;
+      return r ? [fieldsOf(r).response] : [];
+    });
+    expect(responses).toEqual([{ error: said[0] }, { error: said[1] }]);
   });
 
   it('tells the model a call the user stopped was stopped by the user, whatever the tool threw then', async () => {
@@ -500,9 +527,9 @@ describe('tool execution loop', () => {
         })
     };
     const { out } = await run([toolCall('a')], { tools: [waits], signal: ctrl.signal });
-    const call = out.parts.find((p) => p.type === 'tool') as any;
+    const call = out.parts.find((p) => p.type === 'tool');
     expect(out.status).toBe('aborted');
-    expect([call.state, call.modelError]).toEqual(['output-error', 'Stopped by the user.']);
+    expect([call?.state, call?.modelError]).toEqual(['output-error', 'Stopped by the user.']);
   });
 
   describe('calls of one step that may run at the same time', () => {
@@ -523,7 +550,6 @@ describe('tool execution loop', () => {
         }),
       ...extra
     });
-    const results = (body: any) => body.messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
     afterEach(() => vi.useRealTimers());
 
     it('takes as long as the slowest of three reads, not their sum, and gives the results in the order called', async () => {
@@ -534,10 +560,10 @@ describe('tool execution loop', () => {
       await vi.advanceTimersByTimeAsync(300);
       const { out, bodies } = await done;
       expect(log).toEqual(['start a:300', 'start b:100', 'start c:200', 'end b:100', 'end c:200', 'end a:300']);
-      expect(results(bodies[1])).toEqual(['read a:300', 'read b:100', 'read c:200']);
-      const tools = out.parts.filter((p) => p.type === 'tool') as any[];
-      expect(tools.map((p) => p.endedAt - p.startedAt)).toEqual([300, 100, 200]);
-      expect(Math.max(...tools.map((p) => p.endedAt)) - Math.min(...tools.map((p) => p.startedAt))).toBe(300);
+      expect(toolResults(bodies[1]!)).toEqual(['read a:300', 'read b:100', 'read c:200']);
+      const tools = out.parts.filter((p) => p.type === 'tool');
+      expect(tools.map((p) => p.endedAt! - p.startedAt!)).toEqual([300, 100, 200]);
+      expect(Math.max(...tools.map((p) => p.endedAt!)) - Math.min(...tools.map((p) => p.startedAt!))).toBe(300);
     });
 
     it('runs any other call after the ones before it end, and the ones after it once it ends', async () => {
@@ -549,13 +575,13 @@ describe('tool execution loop', () => {
       const done = run([callsOf(['read', { q: 'a:100' }], ['read', { q: 'b:100' }], ['save', { q: 's:100' }], ['read', { q: 'c:100' }], ['read', { q: 'd:100' }]), answer('ok')], {
         tools: [read, save],
         permissionFor: (tool) => (tool.name === 'save' ? 'ask' : 'allow'),
-        requestApproval: async (req) => (asked.push(`${(req.input as any).q} after ${log.length} events`), { approved: true })
+        requestApproval: async (req) => (asked.push(`${String(fieldsOf(req.input).q)} after ${log.length} events`), { approved: true })
       });
       await vi.advanceTimersByTimeAsync(300);
       const { bodies } = await done;
       expect(asked).toEqual(['s:100 after 4 events']);
       expect(log).toEqual(['start a:100', 'start b:100', 'end a:100', 'end b:100', 'start s:100', 'end s:100', 'start c:100', 'start d:100', 'end c:100', 'end d:100']);
-      expect(results(bodies[1])).toEqual(['read a:100', 'read b:100', 'read s:100', 'read c:100', 'read d:100']);
+      expect(toolResults(bodies[1]!)).toEqual(['read a:100', 'read b:100', 'read s:100', 'read c:100', 'read d:100']);
     });
 
     it('asks about one call at a time when the settings ask for a tool that may run at the same time', async () => {
@@ -588,21 +614,21 @@ describe('tool execution loop', () => {
       const { out, bodies } = await done;
       expect(bodies).toHaveLength(1);
       expect(out.status).toBe('aborted');
-      expect((out.parts.filter((p) => p.type === 'tool') as any[]).map((p) => [p.state, p.modelError])).toEqual(Array(3).fill(['output-error', 'Stopped by the user.']));
+      expect(out.parts.filter((p) => p.type === 'tool').map((p) => [p.state, p.modelError])).toEqual(Array(3).fill(['output-error', 'Stopped by the user.']));
     });
 
     it('still stops on the third same call, made in one step', async () => {
       const { out, bodies } = await run([callsOf(['read', { q: 'x:0' }], ['read', { q: 'x:0' }], ['read', { q: 'x:0' }])], { tools: [slow('read', [])] });
       expect(bodies).toHaveLength(1);
-      expect((out.parts.filter((p) => p.type === 'tool') as any[]).map((p) => p.state)).toEqual(['output-available', 'output-available', 'output-error']);
+      expect(out.parts.filter((p) => p.type === 'tool').map((p) => p.state)).toEqual(['output-available', 'output-available', 'output-error']);
     });
   });
 
   it('stops when the same call repeats', async () => {
     const { out, bodies } = await run([toolCall('同じ')]);
     expect(bodies.length).toBeLessThanOrEqual(3);
-    const tools = out.parts.filter((p) => p.type === 'tool') as any[];
-    expect(tools[tools.length - 1].error).toContain('繰り返され');
+    const tools = out.parts.filter((p) => p.type === 'tool');
+    expect(tools.at(-1)?.error).toContain('繰り返され');
   });
 
   it('counts the same call again after a change, since reading or trying it again is then progress', async () => {
@@ -610,7 +636,7 @@ describe('tool execution loop', () => {
     const saveCall = [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c-s', function: { name: 'save', arguments: '{"q":"x"}' } }] }, finish_reason: 'tool_calls' }] }];
     // check, save, check, save, check: the third check is not a repeat
     const { out } = await run([toolCall('同じ'), saveCall, toolCall('同じ'), saveCall, toolCall('同じ'), answer('ok')], { tools: [echo, save] });
-    const tools = out.parts.filter((p) => p.type === 'tool') as any[];
+    const tools = out.parts.filter((p) => p.type === 'tool');
     expect(tools).toHaveLength(5);
     expect(tools.every((p) => p.state === 'output-available')).toBe(true);
   });
@@ -625,11 +651,11 @@ describe('tool execution loop', () => {
 
     const next = await run([used(toolCall('c')), used(answer('できた'))], { maxSteps: 2, draft: structuredClone(first.out) });
     // The first request sends the steps so far once each, with their results, and asks for the next
-    expect(next.bodies[0].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content)).toEqual(['結果:a', '結果:b']);
-    expect(next.bodies[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content)).toEqual(['結果:a', '結果:b', '結果:c']);
+    expect(toolResults(next.bodies[0]!)).toEqual(['結果:a', '結果:b']);
+    expect(toolResults(next.bodies[1]!)).toEqual(['結果:a', '結果:b', '結果:c']);
     expect(next.out.parts.slice(0, before.length)).toEqual(before);
     expect(next.out.parts.filter((p) => p.type === 'step-start')).toHaveLength(3);
-    expect((next.out.parts.filter((p) => p.type === 'tool') as any[]).map((p) => p.input.q)).toEqual(['a', 'b', 'c']);
+    expect(next.out.parts.filter((p) => p.type === 'tool').map((p) => fieldsOf(p.input).q)).toEqual(['a', 'b', 'c']);
     expect(next.out.parts.at(-1)).toMatchObject({ type: 'text', text: 'できた' });
     expect(next.out.meta?.finishReason).toBe('stop');
     expect(next.out.meta).toMatchObject({ usage: { inputTokens: 40, outputTokens: 8 } });

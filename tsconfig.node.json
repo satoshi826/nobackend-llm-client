@@ -13,6 +13,7 @@
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
     "src/test-setup.ts",
+    "src/test-fakes.ts",
     "vault/**/*.test.ts",
     "fetch/**/*.test.ts",
     "sandbox/**/*.test.ts",

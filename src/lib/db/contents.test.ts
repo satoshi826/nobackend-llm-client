@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, assert, describe, expect, it } from 'vitest';
 import { generateDataKey } from '../crypto/data';
 import { CHUNK_BYTES, TAG_BYTES } from '../crypto/chunks';
 import { setDataKey } from './sealed';
@@ -17,7 +17,12 @@ const chunkSizes = async (id: string) => {
   const data = await stored(id);
   return data && !(data instanceof Blob) ? data.chunks.map((c) => c.size) : null;
 };
-const read = async (id: string, mime = '') => new Uint8Array(await ((await readContent(id, 'current', mime)) as Blob).arrayBuffer());
+const blobOf = async (id: string, mime = '') => {
+  const content = await readContent(id, 'current', mime);
+  assert(content instanceof Blob);
+  return content;
+};
+const read = async (id: string, mime = '') => new Uint8Array(await (await blobOf(id, mime)).arrayBuffer());
 const nothing = async () => {};
 
 afterEach(async () => {
@@ -34,7 +39,7 @@ describe('file contents in storage', () => {
     expect(await db().fileData.count()).toBe(1);
     expect(await chunkSizes('f')).toEqual([CHUNK_BYTES, CHUNK_BYTES, 5].map((n) => n + TAG_BYTES));
     expect(await read('f')).toEqual(plain);
-    expect(((await readContent('f', 'current', 'video/webm')) as Blob).type).toBe('video/webm');
+    expect((await blobOf('f', 'video/webm')).type).toBe('video/webm');
     // Written again smaller: no chunk of the content before is left
     await writeContents('f', { current: new Blob(['x']) }, key);
     expect(await chunkSizes('f')).toEqual([1 + TAG_BYTES]);

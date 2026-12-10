@@ -1,6 +1,6 @@
-import { once } from 'node:events';
-import { Worker } from 'node:worker_threads';
-import { describe, expect, it } from 'vitest';
+import { MessagePort as NodeMessagePort, Worker } from 'node:worker_threads';
+import { assert, describe, expect, it } from 'vitest';
+import { fieldsOf } from '../parse';
 import { cleanResult, MAX_READ_FILES, serveReads, Tree, type ShellEntry, type ShellJob, type ShellRun } from './shell';
 
 // The worker's script as the app hands it to the sandbox: bundled into one script (vite.config.ts)
@@ -35,11 +35,16 @@ async function run(line: string, files: Record<string, string>): Promise<ShellRu
     const shellTree = new Tree(t.entries);
     const ch = new MessageChannel();
     const served = serveReads(ch.port1, shellTree, async (e) => t.contents.get(e.id)!);
-    // Node has the browser's MessageChannel, typed apart from its own
-    w.postMessage({ job, port: ch.port2 }, [ch.port2 as never]);
-    const [d] = await once(w, 'message');
+    // Node's MessageChannel is the browser's, typed apart from its own: its port is Node's
+    const port = ch.port2;
+    assert(port instanceof NodeMessagePort);
+    w.postMessage({ job, port }, [port]);
+    const d = await new Promise<unknown>((done, fail) => {
+      w.once('message', done);
+      w.once('error', fail);
+    });
     ch.port1.close();
-    return { ...cleanResult({ ...d, type: 'shellResult' }, shellTree), read: [...served], limitMs: 10_000 };
+    return { ...cleanResult({ ...fieldsOf(d), type: 'shellResult' }, shellTree), read: [...served], limitMs: 10_000 };
   } finally {
     await w.terminate();
   }
@@ -68,6 +73,7 @@ describe('the shell in the sandbox', () => {
 
 describe('what the sandbox sends back', () => {
   const t = new Tree(tree({ 'a.md': 'A', 'd/b.md': 'B' }).entries);
+  const unexpected: unknown = expect.stringMatching(/^The sandbox sent an unexpected result/);
   const result = (changes: unknown[], more: Record<string, unknown> = {}) => cleanResult({ code: 0, stdout: new Uint8Array(), stderr: new Uint8Array(), cut: {}, changes, python: [], ...more }, t);
 
   it('works out where a node made in a moved folder ends up', () => {
@@ -97,14 +103,14 @@ describe('what the sandbox sends back', () => {
       ],
       [{ op: 'chmod', id: 'id:/user/w/a.md' }]
     ];
-    for (const changes of bad) expect(result(changes), JSON.stringify(changes)).toMatchObject({ changes: [], error: expect.stringMatching(/^The sandbox sent an unexpected result/) });
+    for (const changes of bad) expect(result(changes), JSON.stringify(changes)).toMatchObject({ changes: [], error: unexpected });
   });
 
   it('takes the Python scripts a line ran in their shape only, and the sites its Python was refused as host names', () => {
     const script = { argv: ['python3', 'a.py'], kind: 'file', path: '/user/w/a.py', text: 'print(1)' };
     expect(result([], { python: [script, { argv: ['python3', '-c', 'x'], kind: 'code', text: 'x' }] }).python).toEqual([script, { argv: ['python3', '-c', 'x'], kind: 'code', text: 'x' }]);
     const bad = [undefined, [{ argv: 'python3', kind: 'code' }], [{ argv: [], kind: 'shell' }], [{ argv: [], kind: 'file', path: 'a.py' }], [{ argv: [], kind: 'code', text: 1 }], Array.from({ length: 101 }, () => ({ argv: [], kind: 'code' }))];
-    for (const python of bad) expect(result([], { python }), JSON.stringify(python)?.slice(0, 80)).toMatchObject({ error: expect.stringMatching(/^The sandbox sent an unexpected result/) });
+    for (const python of bad) expect(result([], { python }), JSON.stringify(python)?.slice(0, 80)).toMatchObject({ error: unexpected });
     expect(result([], { blocked: ['cdn.example.com', 'not a host', 7] }).blocked).toEqual(['cdn.example.com']);
     expect(result([], { blocked: [] })).not.toHaveProperty('blocked');
   });

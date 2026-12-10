@@ -36,7 +36,7 @@ class NoObserver {
   unobserve() {}
 }
 beforeAll(async () => {
-  (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = NoObserver;
+  vi.stubGlobal('IntersectionObserver', NoObserver);
   // The files feature's loader (the catalog): until it has run, a folder is not told from one deleted
   await loadLaterData();
 });

@@ -8,6 +8,7 @@ import { getConversation } from './repo';
 import { t } from './messages';
 import { db } from './schema';
 import { unzip, zip } from '../zip';
+import { fieldsOf, listOf } from '../parse';
 
 const conv = (extra: object = {}) => ({ id: 'c', title: 't', createdAt: 1, updatedAt: 2, ...extra });
 const msg = (extra: object = {}) => ({ id: 'm', conversationId: 'c', role: 'user', parts: [{ type: 'text', text: 'hi' }], ...extra });
@@ -77,7 +78,7 @@ describe('validate (backup files)', () => {
     ).messages;
     expect(m).toMatchObject({ status: 'done', parentId: null });
     expect(m!.meta).toEqual({ model: 'x', providerId: 'p', costUsd: 9, usage: { inputTokens: 10 }, finishReason: 'length', truncated: 2 });
-    expect((m as any).vendorState).toBeUndefined();
+    expect(fieldsOf(m).vendorState).toBeUndefined();
     expect(m!.parts).toEqual([
       { type: 'reasoning', text: 'r', state: 'done' },
       { type: 'file', fileId: 'b1', name: 'image', mimeType: 'image/png', width: 10, height: 20 },
@@ -95,11 +96,15 @@ describe('validate (backup files)', () => {
 
   it('keeps a feature\'s fields only through its registered cleaner, which cannot replace the core\'s', () => {
     const raw = file({ messages: [msg({ note: { text: 'x' }, other: 'dropped' })] });
-    expect((validate(raw).messages[0] as any).note).toBeUndefined();
-    registerMessageCleaner((m) => ({ id: 'replaced', note: typeof (m.note as any)?.text === 'string' ? { text: (m.note as any).text } : undefined }) as object);
-    const [m] = validate(raw).messages as any[];
+    expect(fieldsOf(validate(raw).messages[0]).note).toBeUndefined();
+    registerMessageCleaner((m) => {
+      const { text } = fieldsOf(m.note);
+      const fields = { id: 'replaced', note: typeof text === 'string' ? { text } : undefined };
+      return fields;
+    });
+    const [m] = validate(raw).messages;
     expect(m).toMatchObject({ id: 'm', note: { text: 'x' } });
-    expect(m.other).toBeUndefined();
+    expect(fieldsOf(m).other).toBeUndefined();
   });
 
   it('keeps a conversation\'s working folder, cleaned', () => {
@@ -158,7 +163,7 @@ describe('exportBackup', () => {
     expect(zipped.type).toBe('application/zip');
     const files = await unzip(zipped, BACKUP_ZIP_LIMITS);
     expect([...files.keys()]).toEqual([BACKUP_ENTRY, 'media/1.webp']);
-    expect(JSON.parse(await files.get(BACKUP_ENTRY)!.text()).files).toMatchObject([{ id: 'i1', mime: 'image/webp', current: { data: { file: 'media/1.webp' } } }]);
+    expect(fieldsOf(JSON.parse(await files.get(BACKUP_ENTRY)!.text())).files).toMatchObject([{ id: 'i1', mime: 'image/webp', current: { data: { file: 'media/1.webp' } } }]);
     await Promise.all(db().tables.map((t) => t.clear()));
     resetCatalog();
     expect(await importBackup(zipped)).toMatchObject({ conversations: 1, tables: { files: 1 } });
@@ -194,12 +199,12 @@ describe('folders in a backup', () => {
     await makeFolder('site/css/fonts/');
     await text('f', 'site/index.html');
     await db().conversations.put({ ...conv(), id: 'c1', currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], workDirId: await makeFolder('site/css/') });
-    const before = JSON.parse(await (await exportBackup()).text());
-    expect(before.folders.map((f: { path: string }) => f.path)).toEqual(['drafts/', 'site/', 'site/css/', 'site/css/fonts/']);
-    expect(before.conversations[0].workDir).toBe('site/css/');
+    const before = fieldsOf(JSON.parse(await (await exportBackup()).text()));
+    expect(listOf(before.folders).map((f) => fieldsOf(f).path)).toEqual(['drafts/', 'site/', 'site/css/', 'site/css/fonts/']);
+    expect(fieldsOf(listOf(before.conversations)[0]).workDir).toBe('site/css/');
     await clear();
     expect(await importBackup(new Blob([JSON.stringify(before)]))).toMatchObject({ conversations: 1, tables: { folders: 4, files: 1 } });
-    const after = JSON.parse(await (await exportBackup()).text());
+    const after = fieldsOf(JSON.parse(await (await exportBackup()).text()));
     expect(after.folders).toEqual(before.folders);
     expect(after.conversations).toEqual(before.conversations);
     expect(after.files).toEqual(before.files);
@@ -224,6 +229,10 @@ describe('folders in a backup', () => {
 
   it('keep only well-formed folders, cleaned', () => {
     const v = validate(file({ version: EXPORT_VERSION, folders: [{ path: 'a / ../b', createdAt: 5, updatedAt: 'x' }, { path: '..' }, { path: 3 }, null, { path: 'a/b/c/d/e/f/g/h' }] }));
-    expect(v.tables.find((t) => t.key === 'folders')?.rows).toEqual([{ path: 'a/b/', createdAt: 5, updatedAt: expect.any(Number) }]);
+    const rows = v.tables.find((t) => t.key === 'folders')?.rows ?? [];
+    expect(rows).toHaveLength(1);
+    const { updatedAt, ...row } = fieldsOf(rows[0]);
+    expect(row).toEqual({ path: 'a/b/', createdAt: 5 });
+    expect(typeof updatedAt).toBe('number');
   });
 });

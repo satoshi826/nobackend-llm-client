@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import type { Fetched } from '../lib/fetcher/protocol';
 import { fetchFromWeb, fetchRequest } from './fetch-page';
 import { t as tm } from '../lib/fetcher/messages';
-import type { TranslatedError } from '../lib/i18n';
+import { TranslatedError } from '../lib/i18n';
 
 describe('fetching through the fetch page', () => {
   it('shows one request at a time and resolves with what the page returns', async () => {
@@ -26,12 +26,15 @@ describe('fetching through the fetch page', () => {
   it('tells a failure apart from a refusal, for the card in the UI language and for the model in English', async () => {
     const p = fetchFromWeb('https://a.example/x', 'save');
     fetchRequest.value!.done({ miss: 'failed', failure: { kind: 'status', host: 'a.example', status: 404 } });
-    const e = (await p.catch((x: unknown) => x)) as TranslatedError;
+    const e = await p.catch((x: unknown) => x);
+    assert(e instanceof TranslatedError);
     expect(e.message).toBe(tm('miss.status', { host: 'a.example', status: '404' }));
     expect(e.english).toBe('HTTP 404 from a.example.');
     const q = fetchFromWeb('https://a.example/y', 'save');
     fetchRequest.value!.done({ miss: 'declined' });
-    expect(((await q.catch((x: unknown) => x)) as TranslatedError).english).toBe('Declined by the user.');
+    const declined = await q.catch((x: unknown) => x);
+    assert(declined instanceof TranslatedError);
+    expect(declined.english).toBe('Declined by the user.');
   });
 
   it('closes the page and says it stopped when the reply is stopped', async () => {

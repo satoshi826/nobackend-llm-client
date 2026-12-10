@@ -5,12 +5,13 @@ import { resetCatalog } from '../lib/db/catalog';
 import { db, type Conversation } from '../lib/db/schema';
 import { AGENTS_MD_MAX, folderInstructions, instructionsFor } from './instructions';
 import { textSettings } from './settings';
+import { fake } from '../test-fakes';
 
 let n = 0;
 async function inFolder(files: Record<string, string>): Promise<Conversation> {
   const workDirId = await makeFolder('trip/');
   for (const [p, t] of Object.entries(files)) await createFile(newFile({ id: `f${++n}`, path: `trip/${p}`, origin: { kind: 'made' }, text: t, by: 'user' }), t);
-  return { id: 'c', workDirId } as Conversation;
+  return fake<Conversation>({ id: 'c', workDirId });
 }
 
 beforeEach(async () => {
@@ -32,7 +33,7 @@ describe('the instructions a reply sends', () => {
   });
 
   it('sends none when there is no working folder, no AGENTS.md, one of another case, or an empty one', async () => {
-    expect(await folderInstructions({ id: 'c' } as Conversation)).toBe('');
+    expect(await folderInstructions(fake<Conversation>({ id: 'c' }))).toBe('');
     expect(await folderInstructions(await inFolder({ 'notes.md': 'x' }))).toBe('');
     await Promise.all(db().tables.map((t) => t.clear()));
     resetCatalog();

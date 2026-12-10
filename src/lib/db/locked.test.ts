@@ -10,7 +10,7 @@ import { listConversations, putConversation } from './repo';
 import { createFile, listFiles, newFile, readText, storeBytes } from './files';
 import { resetCatalog } from './catalog';
 
-const conv = { id: 'c', title: 'Plans', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [] } as Conversation;
+const conv: Conversation = { id: 'c', title: 'Plans', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [] };
 
 beforeEach(async () => {
   await Promise.all(db().tables.map((t) => t.clear()));

@@ -38,7 +38,7 @@ function makeMarked(highlight: boolean): Marked {
       html(token: Tokens.HTML | Tokens.Tag) {
         return escapeHtml(token.text);
       },
-      link(this: any, token: Tokens.Link) {
+      link(token: Tokens.Link) {
         // Besides the DOMPurify hook, drop anything but safe schemes here too (defence in depth)
         const inner = this.parser.parseInline(token.tokens);
         const href = token.href ?? '';
@@ -173,10 +173,11 @@ export function renderMarkdownCached(src: string, opts: { highlight: boolean; ci
     rendered.delete(key);
   } else {
     frag = renderMarkdown(src, opts);
-    if (rendered.size >= RENDERED_MAX) rendered.delete(rendered.keys().next().value!);
+    const oldest = rendered.keys().next();
+    if (rendered.size >= RENDERED_MAX && !oldest.done) rendered.delete(oldest.value);
   }
   rendered.set(key, frag);
-  return frag.cloneNode(true) as DocumentFragment;
+  return document.importNode(frag, true);
 }
 
 /**

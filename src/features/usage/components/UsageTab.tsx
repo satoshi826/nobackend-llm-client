@@ -13,6 +13,7 @@ import { modal, showToast } from '../../../state/ui';
 import { askConfirm } from '../../../components/ConfirmDialog';
 import { Bone, Button, Chip, EmptyState, HelpTip, Icon, IconButton, Later, Placeholder, Segmented, cx } from '../../../components/ui';
 import { formatDate, formatList, formatNumber, formatDateTime, formatTime, formatUsd } from '../../../lib/i18n';
+import { isOneOf } from '../../../lib/parse';
 import { t } from '../messages';
 
 type Range = 'today' | '7' | '30' | 'all';
@@ -86,7 +87,7 @@ function useEntries(s: UsageSummary, split: UsageSplit): Entry[] {
         const i = order.indexOf(key);
         return { key, totals, label: providerName(key), color: i >= 0 && i < 8 ? series(i) : OTHER_COLOUR };
       }
-      if (split === 'kind') return { key, totals, label: t(`kind.${key as UsageRecord['kind']}`), color: series(KINDS.indexOf(key as UsageRecord['kind'])) };
+      if (split === 'kind') return isOneOf(KINDS, key) ? { key, totals, label: t(`kind.${key}`), color: series(KINDS.indexOf(key)) } : { key, totals, label: key, color: OTHER_COLOUR };
       const color = rank < COLOURED ? series(rank) : OTHER_COLOUR;
       if (split === 'model') {
         const [pid, model] = key.split('\u0000');

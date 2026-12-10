@@ -126,7 +126,9 @@ export const ToolCallCard = memo(function ToolCallCard({ p, live, owner }: { p: 
       status = p.approval?.auto ? t('tool.forbidden') : t('tool.denied');
       tone = 'text-warn';
       break;
-    default:
+    // approval-responded: a state the app never writes
+    case 'approval-responded':
+    case 'output-error':
       status = t('tool.error');
       tone = 'text-danger';
   }

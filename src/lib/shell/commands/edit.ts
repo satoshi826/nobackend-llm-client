@@ -9,28 +9,29 @@ import { readInput } from './text';
 
 type Addr = { t: 'line'; n: number } | { t: 'last' } | { t: 're'; re: RegExp | null } | { t: 'step'; first: number; step: number } | { t: 'rel'; n: number } | { t: 'mult'; n: number };
 
-interface SedCmd {
+/** Where a command applies, and its range's state while it runs */
+interface Where {
   a1?: Addr;
   a2?: Addr;
   neg: boolean;
-  name: string;
-  /** s: the regex (null: the last one used), the replacement, flags */
-  re?: RegExp | null;
-  rep?: string;
-  global?: boolean;
-  nth?: number;
-  print?: boolean;
-  /** a, i, c: the text; y: from and to; q, Q: the status */
-  text?: string;
-  from?: string[];
-  to?: string[];
-  code?: number;
-  /** {: the index after its } */
-  end?: number;
-  /** A range's state */
-  active?: boolean;
-  until?: number;
+  active: boolean;
+  /** The last line of a range with a +N or ~N end */
+  until: number;
 }
+
+type SedOp =
+  /** end: the index after its } */
+  | { name: '{'; end: number }
+  | { name: '}' }
+  /** re: the regex (null: the last one used) */
+  | { name: 's'; re: RegExp | null; rep: string; global: boolean; nth?: number; print: boolean }
+  | { name: 'y'; from: string[]; to: string[] }
+  | { name: 'a' | 'i' | 'c'; text: string }
+  /** code: the status */
+  | { name: 'q' | 'Q'; code: number }
+  | { name: 'p' | 'P' | 'd' | 'D' | 'n' | 'N' | 'g' | 'G' | 'h' | 'H' | 'x' | '=' | 'z' };
+
+type SedCmd = Where & SedOp;
 
 class SedError extends Error {}
 
@@ -73,8 +74,8 @@ function parseSed(script: string, extended: boolean): SedCmd[] {
   };
   const addr = (): Addr | undefined => {
     const c = script[i];
-    if (/[0-9]/.test(c)) {
-      const m = /^([0-9]+)(?:~([0-9]+))?/.exec(script.slice(i))!;
+    const m = /^([0-9]+)(?:~([0-9]+))?/.exec(script.slice(i));
+    if (m) {
       i += m[0].length;
       return m[2] !== undefined ? { t: 'step', first: Number(m[1]), step: Number(m[2]) } : { t: 'line', n: Number(m[1]) };
     }
@@ -125,58 +126,64 @@ function parseSed(script: string, extended: boolean): SedCmd[] {
       while (i < script.length && script[i] !== '\n') i++;
       continue;
     }
-    const cmd: SedCmd = { neg: false, name: '' };
-    cmd.a1 = addr();
-    if (cmd.a1 && script[i] === ',') {
+    const where: Where = { a1: addr(), neg: false, active: false, until: 0 };
+    if (where.a1 && script[i] === ',') {
       i++;
       blanks();
       if (script[i] === '+' || script[i] === '~') {
         const m = /^[+~]([0-9]+)/.exec(script.slice(i));
         if (!m) return err('expected newer version of sed');
         i += m[0].length;
-        cmd.a2 = script[i - m[0].length] === '+' ? { t: 'rel', n: Number(m[1]) } : { t: 'mult', n: Number(m[1]) };
+        where.a2 = script[i - m[0].length] === '+' ? { t: 'rel', n: Number(m[1]) } : { t: 'mult', n: Number(m[1]) };
       } else {
-        cmd.a2 = addr();
-        if (!cmd.a2) err('unexpected `,\'');
+        where.a2 = addr();
+        if (!where.a2) err('unexpected `,\'');
       }
     }
-    if (cmd.a1?.t === 'line' && cmd.a1.n === 0 && cmd.a2?.t !== 're') err('invalid usage of line address 0');
+    if (where.a1?.t === 'line' && where.a1.n === 0 && where.a2?.t !== 're') err('invalid usage of line address 0');
     blanks();
     while (script[i] === '!') {
-      cmd.neg = true;
+      where.neg = true;
       i++;
       blanks();
     }
     const name = script[i++];
-    if (name === undefined) err('missing command');
-    cmd.name = name;
+    if (name === undefined) return err('missing command');
+    let op: SedOp;
     switch (name) {
       case '{':
         open.push(cmds.length);
-        cmds.push(cmd);
+        cmds.push({ ...where, name, end: 0 });
         continue;
-      case '}':
-        if (cmd.a1) err('} doesn\'t want any addresses');
-        if (!open.length) err("unexpected `}'");
-        cmds[open.pop()!].end = cmds.length + 1;
-        cmds.push(cmd);
+      case '}': {
+        if (where.a1) err('} doesn\'t want any addresses');
+        const at = open.pop();
+        if (at === undefined) return err("unexpected `}'");
+        const block = cmds[at];
+        if (block.name === '{') block.end = cmds.length + 1;
+        cmds.push({ ...where, name });
         end();
         continue;
+      }
       case 's': {
         const d = script[i++];
         if (d === undefined || d === '\n' || d === '\\') err("unterminated `s' command");
         const src = delimited(d, "`s' command", true);
         const rep = delimited(d, "`s' command", false);
         let flags = '';
+        let global = false;
+        let print = false;
+        let nth: number | undefined;
         for (;;) {
           const f = script[i];
-          if (f === 'g') cmd.global = true;
-          else if (f === 'p') cmd.print = true;
+          if (f === 'g') global = true;
+          else if (f === 'p') print = true;
           else if (f === 'i' || f === 'I') flags += 'i';
           else if (f !== undefined && /[0-9]/.test(f)) {
-            const m = /^[0-9]+/.exec(script.slice(i))!;
-            cmd.nth = Number(m[0]);
-            i += m[0].length - 1;
+            // f is a digit, so this always matches at least it
+            const digits = /^[0-9]+/.exec(script.slice(i))?.[0] ?? f;
+            nth = Number(digits);
+            i += digits.length - 1;
           } else if (f === 'm' || f === 'M') flags += 'm';
           else if (f === 'w' || f === 'e') err(`not supported in this shell: s///${f}`);
           else break;
@@ -186,8 +193,7 @@ function parseSed(script: string, extended: boolean): SedCmd[] {
           i++;
           err("unknown option to `s'");
         }
-        cmd.re = compileRe(src, `g${flags}`);
-        cmd.rep = rep;
+        op = { name, re: compileRe(src, `g${flags}`), rep, global, nth, print };
         end();
         break;
       }
@@ -196,22 +202,21 @@ function parseSed(script: string, extended: boolean): SedCmd[] {
         const from = [...delimited(d, "`y' command", false).replace(/\\(.)/g, (_, c: string) => (c === 'n' ? '\n' : c))];
         const to = [...delimited(d, "`y' command", false).replace(/\\(.)/g, (_, c: string) => (c === 'n' ? '\n' : c))];
         if (from.length !== to.length) err("strings for `y' command are different lengths");
-        cmd.from = from;
-        cmd.to = to;
+        op = { name, from, to };
         end();
         break;
       }
       case 'a':
       case 'i':
       case 'c':
-        cmd.text = textArg();
+        op = { name, text: textArg() };
         break;
       case 'q':
       case 'Q': {
         blanks();
         const m = /^[0-9]+/.exec(script.slice(i));
         if (m) i += m[0].length;
-        cmd.code = m ? Number(m[0]) : 0;
+        op = { name, code: m ? Number(m[0]) : 0 };
         end();
         break;
       }
@@ -228,6 +233,7 @@ function parseSed(script: string, extended: boolean): SedCmd[] {
       case 'x':
       case '=':
       case 'z':
+        op = { name };
         end();
         break;
       case ':':
@@ -241,12 +247,11 @@ function parseSed(script: string, extended: boolean): SedCmd[] {
       case 'e':
       case 'l':
       case 'F':
-        err(`not supported in this shell: the ${name} command`);
-        break;
+        return err(`not supported in this shell: the ${name} command`);
       default:
-        err(`unknown command: \`${name}'`);
+        return err(`unknown command: \`${name}'`);
     }
-    cmds.push(cmd);
+    cmds.push({ ...where, ...op });
   }
   if (open.length) {
     i = script.length;
@@ -317,7 +322,9 @@ function runSed(cmds: SedCmd[], lines: string[], lastNewline: boolean, quiet: bo
         return test(a.re, ps);
       case 'step':
         return a.step ? n >= a.first && (n - a.first) % a.step === 0 : n === a.first;
-      default:
+      // Only a range's end has these, and a range never asks of them
+      case 'rel':
+      case 'mult':
         return false;
     }
   };
@@ -326,7 +333,7 @@ function runSed(cmds: SedCmd[], lines: string[], lastNewline: boolean, quiet: bo
     if (!c.a2) return one(c.a1);
     const a2 = c.a2;
     if (c.active) {
-      if (a2.t === 'line' ? n >= a2.n : a2.t === 'rel' || a2.t === 'mult' ? n >= c.until! : one(a2)) c.active = false;
+      if (a2.t === 'line' ? n >= a2.n : a2.t === 'rel' || a2.t === 'mult' ? n >= c.until : one(a2)) c.active = false;
       return true;
     }
     // 0,/re/: the range starts before the first line, so the regex can end it there
@@ -353,10 +360,13 @@ function runSed(cmds: SedCmd[], lines: string[], lastNewline: boolean, quiet: bo
       if (c.name === '}') continue;
       const hit = selected(c) !== c.neg;
       if (!hit) {
-        if (c.name === '{') pc = c.end! - 1;
+        if (c.name === '{') pc = c.end - 1;
         continue;
       }
       switch (c.name) {
+        case '{':
+          // Selected: on into the block
+          break;
         case 'p':
           emit(ps, nl());
           break;
@@ -414,24 +424,24 @@ function runSed(cmds: SedCmd[], lines: string[], lastNewline: boolean, quiet: bo
           emit(String(n));
           break;
         case 'a':
-          append.push(c.text!);
+          append.push(c.text);
           break;
         case 'i':
-          emit(c.text!);
+          emit(c.text);
           break;
         case 'c':
-          if (!c.a2 || !c.active) emit(c.text!);
+          if (!c.a2 || !c.active) emit(c.text);
           deleted = true;
           break;
         case 'y':
           ps = [...ps].map((ch) => {
-            const k = c.from!.indexOf(ch);
-            return k < 0 ? ch : c.to![k];
+            const k = c.from.indexOf(ch);
+            return k < 0 ? ch : c.to[k];
           }).join('');
           break;
         case 'q':
         case 'Q':
-          quit = { code: c.code!, print: c.name === 'q' };
+          quit = { code: c.code, print: c.name === 'q' };
           break;
         case 's': {
           const re = reOf(c.re);
@@ -449,7 +459,7 @@ function runSed(cmds: SedCmd[], lines: string[], lastNewline: boolean, quiet: bo
             }
             count++;
             if (count >= (c.nth ?? 1) && (c.global || count === (c.nth ?? 1))) {
-              res += ps.slice(last, m.index) + replacement(c.rep!, m);
+              res += ps.slice(last, m.index) + replacement(c.rep, m);
               last = m.index + m[0].length;
               done = true;
               if (!c.global) break;
@@ -525,11 +535,12 @@ const sed: Command = {
       files.push(a);
     }
     if (!scripts.length) {
-      if (!files.length) {
+      const script = files.shift();
+      if (script === undefined) {
         await ctx.stderr.write('Usage: sed [OPTION]... {script-only-if-no-other-script} [input-file]...\n');
         return 1;
       }
-      scripts.push(files.shift()!);
+      scripts.push(script);
     }
     let cmds: SedCmd[];
     try {
@@ -751,14 +762,16 @@ const diff: Command = {
       const hunks: Change[][] = [];
       for (const c of ch) {
         const h = hunks.at(-1);
-        if (h && c.a0 - h.at(-1)!.a1 <= 2 * ctxN) h.push(c);
+        const prev = h?.at(-1);
+        if (h && prev && c.a0 - prev.a1 <= 2 * ctxN) h.push(c);
         else hunks.push([c]);
       }
       for (const h of hunks) {
-        const a0 = Math.max(0, h[0].a0 - ctxN);
-        const a1 = Math.min(a.length, h.at(-1)!.a1 + ctxN);
-        const b0 = Math.max(0, h[0].b0 - ctxN);
-        const b1 = Math.min(b.length, h.at(-1)!.b1 + ctxN);
+        const [first, last] = [h[0], h[h.length - 1]];
+        const a0 = Math.max(0, first.a0 - ctxN);
+        const a1 = Math.min(a.length, last.a1 + ctxN);
+        const b0 = Math.max(0, first.b0 - ctxN);
+        const b1 = Math.min(b.length, last.b1 + ctxN);
         const r = (x: number, y: number) => (y - x === 1 ? `${x + 1}` : `${y - x ? x + 1 : x},${y - x}`);
         res += `@@ -${r(a0, a1)} +${r(b0, b1)} @@\n`;
         let i = a0;

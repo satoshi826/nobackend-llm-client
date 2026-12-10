@@ -3,7 +3,8 @@ import { signal } from '@preact/signals';
 import { render as renderInto } from 'preact';
 import { cx } from './ui';
 import { settings } from '../state/settings';
-import { CodeRun } from './CodeRun';
+import { isOneOf } from '../lib/parse';
+import { CodeRun, RUN_KINDS } from './CodeRun';
 import { t } from './messages';
 import { drawStreaming, type Drawn } from './markdown-stream';
 
@@ -24,7 +25,8 @@ import('../lib/markdown/render')
 /** Show or hide the result of a code block's "run" button, right under the block */
 function toggleRun(btn: HTMLElement) {
   const block = btn.closest('.code-block');
-  if (!block) return;
+  const kind = btn.dataset.run;
+  if (!block || !isOneOf(RUN_KINDS, kind)) return;
   const open = block.nextElementSibling?.classList.contains('code-run') ? block.nextElementSibling : null;
   if (open) {
     renderInto(null, open);
@@ -36,7 +38,7 @@ function toggleRun(btn: HTMLElement) {
   box.className = 'code-run';
   block.after(box);
   btn.setAttribute('aria-pressed', 'true');
-  renderInto(<CodeRun kind={btn.dataset.run as 'html' | 'svg' | 'js'} code={block.querySelector('code')?.textContent ?? ''} />, box);
+  renderInto(<CodeRun kind={kind} code={block.querySelector('code')?.textContent ?? ''} />, box);
 }
 
 /**
@@ -106,7 +108,8 @@ export function Code({ text, lang, class: className }: { text: string; lang: str
   }, [md, wanted, hlReady]);
 
   useLayoutEffect(() => {
-    const el = ref.current!;
+    const el = ref.current;
+    if (!el) return;
     const nodes = md && wanted && hlReady ? md.renderCode(text, lang) : null;
     if (nodes) el.replaceChildren(nodes);
     else el.textContent = text;

@@ -14,6 +14,7 @@ import type { BashPlan } from '../tools/bash';
 import type { PythonScript } from '../../../lib/sandbox/shell';
 import { Code } from '../../../components/Markdown';
 import { t } from '../messages';
+import { isOneOf, isRecord } from '../../../lib/parse';
 
 const Files = ({ children }: { children: ComponentChildren }) => <ul class="divide-y divide-line rounded-xl border border-line bg-glass">{children}</ul>;
 
@@ -35,8 +36,7 @@ function SkillFields({ before, after }: { before: SkillDraft | null; after: Skil
 const usesNote = (u: FileUses | undefined) =>
   sentences(u?.here && t('plan.shownHere'), !!u?.others && (u.others === 1 ? t('plan.usedElsewhereOne') : t('plan.usedElsewhere', { n: formatNumber(u.others) })));
 
-export function PlannedFileChange({ plan }: { plan: unknown }) {
-  const c = plan as PlannedChange;
+function FileChange({ c }: { c: PlannedChange }) {
   if (c.kind === 'delete') {
     const note = usesNote(c.uses);
     return (
@@ -70,8 +70,7 @@ export function PlannedFileChange({ plan }: { plan: unknown }) {
 }
 
 /** On run_javascript's approval card, for a file run by its path: the file, its text one press away */
-export function PlannedScriptRun({ plan }: { plan: unknown }) {
-  const s = plan as PlannedScript;
+function ScriptFile({ s }: { s: PlannedScript }) {
   return (
     <Files>
       <FileRow path={s.path} bytes={s.bytes} text={s.text} />
@@ -88,12 +87,11 @@ const scriptName = (s: PythonScript) =>
  * it runs, each in full; then the line itself. They come first: they are what is approved (docs/principles.md §2), and
  * a long line must not push them down
  */
-export function PlannedShellChanges({ plan }: { plan: unknown }) {
-  const { command, changes, python } = plan as BashPlan;
+function ShellChanges({ plan: { command, changes, python } }: { plan: BashPlan }) {
   return (
     <div class="space-y-3">
       {changes.map((c, i) => (
-        <PlannedFileChange key={i} plan={c} />
+        <FileChange key={i} c={c} />
       ))}
       {python.length > 0 && (
         <div class="space-y-2 text-xs">
@@ -113,4 +111,25 @@ export function PlannedShellChanges({ plan }: { plan: unknown }) {
       </div>
     </div>
   );
+}
+
+type FilesPlan = PlannedChange | PlannedScript | BashPlan;
+const PLAN_KINDS: readonly FilesPlan['kind'][] = ['text', 'delete', 'move', 'copy', 'script', 'bash'];
+/** A plan one of this feature's tools made (the core hands it on as it got it) */
+const isFilesPlan = (plan: unknown): plan is FilesPlan => isRecord(plan) && isOneOf(PLAN_KINDS, plan.kind);
+
+/** The approval card's view of a file tool's, run_javascript's or bash's plan */
+export function PlannedFiles({ plan }: { plan: unknown }) {
+  if (!isFilesPlan(plan)) return null;
+  switch (plan.kind) {
+    case 'script':
+      return <ScriptFile s={plan} />;
+    case 'bash':
+      return <ShellChanges plan={plan} />;
+    case 'text':
+    case 'delete':
+    case 'move':
+    case 'copy':
+      return <FileChange c={plan} />;
+  }
 }

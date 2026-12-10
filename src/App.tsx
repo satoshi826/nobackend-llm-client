@@ -62,14 +62,14 @@ function SkyGlow() {
       </div>
     );
   const p = GLOW_PRESETS[bg.preset] ?? GLOW_PRESETS.moonlight;
-  const vars = {
+  const vars: Record<string, string> = {
     '--glow-1': p.colors[0],
     '--glow-2': p.colors[1],
     '--glow-3': p.colors[2],
     '--glow-o1': String(p.opacity[0]),
     '--glow-o2': String(p.opacity[1]),
     '--glow-o3': String(p.opacity[2])
-  } as Record<string, string>;
+  };
   return (
     <div ref={glow} class="sky-glow" aria-hidden="true" style={vars}>
       <span />

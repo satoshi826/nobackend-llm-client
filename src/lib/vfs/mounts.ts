@@ -7,6 +7,7 @@ import type { NodeId } from './types';
 /** The mounts, by name: where each is in the tree */
 export const MOUNTS = { user: '/user/', skills: '/skills/', attachments: '/attachments/', tmp: '/tmp/' } as const;
 export type MountName = keyof typeof MOUNTS;
+const isMountName = (s: string): s is MountName => Object.hasOwn(MOUNTS, s);
 
 /** Names that point to nodes of other mounts (it keeps no node of its own) */
 export interface View {
@@ -28,8 +29,8 @@ export interface Mount {
  */
 export function mountOf(parts: readonly string[]): { mount: MountName; inner: string[] } | undefined {
   const [top = '', ...inner] = parts;
-  const mount = (Object.keys(MOUNTS) as MountName[]).find((m) => m === top.toLowerCase());
-  return mount && { mount, inner };
+  const mount = top.toLowerCase();
+  return isMountName(mount) ? { mount, inner } : undefined;
 }
 
 /** The table: the Files tab's store at /user, the skills' at /skills, a conversation's view at /attachments (read-only), memory at /tmp */

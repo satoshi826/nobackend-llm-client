@@ -29,12 +29,12 @@ const fence = (text: string, lang = '') => {
 const toolTokens = (t: WireTool) => estimateTokens(JSON.stringify(t.function));
 /** A message's text as the model reads it; an image is named, its data left out */
 function contentOf(m: WireMessage): string {
-  const parts = typeof m.content === 'string' ? [m.content] : (m.content ?? []).map((p) => (p.type === 'text' ? p.text! : `[${p.type}: ${p.image_url?.url.split(',')[0] ?? ''}]`));
+  const parts = typeof m.content === 'string' ? [m.content] : (m.content ?? []).map((p) => (p.type === 'text' ? p.text : `[${p.type}: ${p.type === 'image_url' ? p.image_url.url.split(',')[0] : ''}]`));
   const calls = (m.tool_calls ?? []).map((c) => `[call ${c.id}] ${c.function.name} ${c.function.arguments}`);
   return [...parts, ...calls].join('\n\n');
 }
 const textTokens = (m: WireMessage) =>
-  estimateTokens(typeof m.content === 'string' ? m.content : (m.content ?? []).map((p) => p.text ?? '').join('')) + (m.tool_calls ?? []).reduce((n, c) => n + estimateTokens(c.function.arguments), 0);
+  estimateTokens(typeof m.content === 'string' ? m.content : (m.content ?? []).map((p) => (p.type === 'text' ? p.text : '')).join('')) + (m.tool_calls ?? []).reduce((n, c) => n + estimateTokens(c.function.arguments), 0);
 
 interface SceneView {
   name: string;

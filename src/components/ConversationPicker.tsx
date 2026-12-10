@@ -43,7 +43,7 @@ function PickerList({ query, among, onPick }: { query: string; among?: Conversat
   const all = among ?? conversations.value;
   const open = currentId.value;
   const shown = useMemo(() => all.filter((c) => (!c.temporary || c.id === open) && matches(search, c)).sort((a, b) => b.updatedAt - a.updatedAt), [all, open, search]);
-  const area = useContext(ScrollArea)!;
+  const area = useContext(ScrollArea);
   const batches = useBatches(shown.length, BATCH, area, [search.query]);
   return (
     <>

@@ -71,11 +71,12 @@ const grep: Command = {
     const args = [...o.args];
     let patterns = o.all('e');
     if (!patterns.length) {
-      if (!args.length) {
+      const first = args.shift();
+      if (first === undefined) {
         await ctx.stderr.write("Usage: grep [OPTION]... PATTERNS [FILE]...\nTry 'grep --help' for more information.\n");
         return 2;
       }
-      patterns = [args.shift()!];
+      patterns = [first];
     }
     patterns = patterns.flatMap((p) => p.split('\n'));
     let re: RegExp;
@@ -89,7 +90,10 @@ const grep: Command = {
     const after = num('A') ?? num('C') ?? 0;
     const before = num('B') ?? num('C') ?? 0;
     const max = num('m');
-    for (const k of ['A', 'B', 'C', 'm']) if (o.get(k) !== undefined && !/^[0-9]+$/.test(o.get(k)!)) return fail(ctx, `${o.get(k)}: invalid ${k === 'm' ? 'max count' : 'context length argument'}`, 2);
+    for (const k of ['A', 'B', 'C', 'm']) {
+      const v = o.get(k);
+      if (v !== undefined && !/^[0-9]+$/.test(v)) return fail(ctx, `${v}: invalid ${k === 'm' ? 'max count' : 'context length argument'}`, 2);
+    }
     const recursive = o.has('r') || o.has('R');
     const invert = o.has('v');
     const quiet = o.has('q');
@@ -206,7 +210,13 @@ type Expr =
   | { t: 'not'; a: Expr }
   | { t: 'test'; run: (p: Found) => Promise<boolean> }
   | { t: 'print' | 'print0' | 'delete' | 'prune' }
-  | { t: 'exec'; argv: string[]; batch: boolean };
+  /** batch: -exec … {} +, which gathers the paths for one run at the end */
+  | { t: 'exec'; argv: string[]; batch?: Batch };
+
+interface Batch {
+  argv: string[];
+  paths: string[];
+}
 
 interface Found {
   /** As find prints it */
@@ -218,6 +228,9 @@ interface Found {
 }
 
 class FindError extends Error {}
+
+/** -size's units, in bytes (none: blocks of 512) */
+const SIZE_UNITS: Record<string, number> = { b: 512, '': 512, c: 1, k: 1024, w: 2, M: 1048576, G: 1073741824 };
 
 const find: Command = {
   name: 'find',
@@ -233,7 +246,7 @@ const find: Command = {
     let mindepth = 0;
     let depthFirst = false;
     let hasAction = false;
-    const batches: { argv: string[]; paths: string[] }[] = [];
+    const batches: Batch[] = [];
     let code = 0;
     const toks = argv.slice(i);
     let k = 0;
@@ -284,7 +297,7 @@ const find: Command = {
           const v = need(t);
           const m = /^([+-]?)([0-9]+)([bckwMG]?)$/.exec(v);
           if (!m) throw new FindError(`invalid -size type \`${v}'`);
-          const unit = { b: 512, '': 512, c: 1, k: 1024, w: 2, M: 1048576, G: 1073741824 }[m[3]]!;
+          const unit = SIZE_UNITS[m[3]];
           const n = Number(m[2]);
           return {
             t: 'test',
@@ -330,11 +343,11 @@ const find: Command = {
           for (;;) {
             const a = toks[k++];
             if (a === undefined) throw new FindError('missing argument to `-exec\'');
-            if (a === ';') return { t: 'exec', argv: cmd, batch: false };
+            if (a === ';') return { t: 'exec', argv: cmd };
             if (a === '+' && cmd.at(-1) === '{}') {
-              const b = { argv: cmd.slice(0, -1), paths: [] };
-              batches.push(b);
-              return { t: 'exec', argv: cmd.slice(0, -1), batch: true };
+              const batch: Batch = { argv: cmd.slice(0, -1), paths: [] };
+              batches.push(batch);
+              return { t: 'exec', argv: batch.argv, batch };
             }
             cmd.push(a);
           }
@@ -403,7 +416,7 @@ const find: Command = {
           return true;
         case 'exec': {
           if (e.batch) {
-            batches.find((b) => b.argv === e.argv || b.argv.join('\0') === e.argv.join('\0'))!.paths.push(p.shown);
+            e.batch.paths.push(p.shown);
             return true;
           }
           const s = await ctx.exec(e.argv.map((a) => a.replaceAll('{}', p.shown)));
@@ -499,10 +512,10 @@ const xargs: Command = {
     const cmd = o.args.length ? o.args : ['echo'];
     const input = text(await readAll(ctx.stdin, ctx.maxBuffer));
     const repl = o.get('I');
+    const d = o.get('d');
     let items: string[];
     if (o.has('0')) items = input.split('\0').filter((x, i, a) => x || i < a.length - 1);
-    else if (o.get('d') !== undefined) {
-      const d = o.get('d')!;
+    else if (d !== undefined) {
       items = input.split(d === '\\n' ? '\n' : d === '\\t' ? '\t' : d);
       if (items.at(-1) === '' || items.at(-1) === '\n') items.pop();
     } else if (repl !== undefined || o.has('L')) items = splitLines(input).lines.map((l) => l.replace(/^\s+/, '')).filter(Boolean);

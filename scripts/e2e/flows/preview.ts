@@ -3,7 +3,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page } from 'playwright';
-import { addVenice, type Flow, openFilesTab, previewLayer, samplePdf, send, settled, until } from './helpers.ts';
+import { addVenice, type Flow, found, openFilesTab, previewLayer, samplePdf, send, settled, until } from './helpers.ts';
 
 const MD = '# Trip notes\n\nA plan for the **weekend**.\n\n- Train at 9:00\n- Museum\n- Dinner by the river\n';
 const HTML = '<!doctype html><html><head><title>Hello</title></head><body style="font-family:sans-serif"><h1>Hello page</h1><p>A page in the sandbox.</p></body></html>';
@@ -23,8 +23,8 @@ const back = (page: Page) => page.evaluate(() => history.back());
 
 /** Whether a box is as wide as the preview, but for small margins, and reaches down to its bottom */
 async function fillsBody(layer: Locator, box: Locator) {
-  const outer = (await layer.boundingBox())!;
-  const inner = (await box.boundingBox())!;
+  const outer = found(await layer.boundingBox(), "preview's box");
+  const inner = found(await box.boundingBox(), 'box in the preview');
   return inner.width >= outer.width - 40 && outer.y + outer.height - (inner.y + inner.height) <= 24;
 }
 
@@ -69,7 +69,7 @@ export const filePreview: Flow = {
     if ((await switcher.getByRole('tab', { selected: true }).textContent())?.trim() !== 'View') throw new Error('Markdown does not open in its view');
     // Measured once the preview has risen into place
     await layer.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
-    const stripAt = (await switcher.boundingBox())!;
+    const stripAt = found(await switcher.boundingBox(), "View/Code switch's box");
     await a11y('markdown in the preview');
     await shot('markdown-view');
     await switcher.getByRole('tab', { name: 'Code' }).click();
@@ -77,7 +77,7 @@ export const filePreview: Flow = {
     await page.keyboard.press('ControlOrMeta+End');
     await page.keyboard.type('## Added later');
     await save.waitFor();
-    const movedTo = (await switcher.boundingBox())!;
+    const movedTo = found(await switcher.boundingBox(), "View/Code switch's box");
     if (Math.abs(movedTo.x - stripAt.x) > 0.5 || Math.abs(movedTo.y - stripAt.y) > 0.5) throw new Error('The switch moved between View and Code');
     await a11y('markdown edited');
     await focus('markdown edited');
@@ -176,7 +176,7 @@ export const filePreview: Flow = {
     await main.getByText('guide.pdf').click();
     await layer.getByRole('img', { name: 'Page 1' }).waitFor();
     await layer.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
-    const pdfAt = (await switcher.boundingBox())!;
+    const pdfAt = found(await switcher.boundingBox(), "PDF switch's box");
     if (Math.abs(pdfAt.x - stripAt.x) > 1 || Math.abs(pdfAt.y - stripAt.y) > 1) throw new Error('The PDF switch is not where a text file has its');
     await page.waitForTimeout(500);
     await a11y('pdf in the preview');

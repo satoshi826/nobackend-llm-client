@@ -249,7 +249,7 @@ function moveBetweenRows(e: KeyboardEvent) {
   const row = target.closest('li')?.querySelector<HTMLElement>('[data-pick]');
   if (!fromSearch && !row) return;
   const rows = [...box.querySelectorAll<HTMLElement>('[data-pick]')];
-  const at = fromSearch ? -1 : rows.indexOf(row!);
+  const at = fromSearch || !row ? -1 : rows.indexOf(row);
   const next = e.key === 'ArrowDown' ? rows[at + 1] : at === 0 ? box.querySelector('input') : rows[at - 1];
   if (!next) return;
   e.preventDefault();
@@ -338,7 +338,6 @@ export function ModelPicker() {
  */
 const FIRST = 30;
 const BATCH = 60;
-const NO_AREA = { current: null };
 
 /** The bookmarks and each provider's models, drawn in batches as the dialog scrolls */
 function ModelSections({
@@ -367,7 +366,7 @@ function ModelSections({
     ...provs.map((p) => ({ id: p.id, list: arranged.filter((m) => m.providerId === p.id) }))
   ];
   const total = sections.reduce((n, s) => n + (sectionOpen(s.id, searching) ? s.list.length : 0), 0);
-  const batches = useBatches(total, BATCH, useContext(ScrollArea) ?? NO_AREA, restart, FIRST);
+  const batches = useBatches(total, BATCH, useContext(ScrollArea), restart, FIRST);
   let left = batches.limit;
   const rows = (id: string, list: ModelInfo[], showProvider = false) => {
     const shown = sectionOpen(id, searching) ? list.slice(0, Math.max(0, left)) : [];

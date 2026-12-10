@@ -10,6 +10,7 @@ import type { MovedName } from '../../../lib/model-path';
 import type { SyntaxProblem } from '../syntax';
 import type { Cuts, PythonScript, ShellJob } from '../../../lib/sandbox/shell';
 import type { Permission } from '../../../lib/tools/types';
+import { isOneOf, isRecord, isStrings, stringOf } from '../../../lib/parse';
 
 /** A file in the working folder (path: inside the folder) */
 export interface FolderEntry {
@@ -168,4 +169,16 @@ export interface FileToolDetails {
 export interface SitesAsked {
   hosts: string[];
   answer: SiteAnswer | null;
+}
+
+const SITE_ANSWERS: readonly SiteAnswer[] = ['once', 'always', 'all', 'deny'];
+
+/** A card's sites asked, as the message stored it (an answer it does not know reads as none) */
+export const parseSitesAsked = (raw: unknown): SitesAsked | undefined =>
+  isRecord(raw) && isStrings(raw.hosts) ? { hosts: raw.hosts, answer: isOneOf(SITE_ANSWERS, raw.answer) ? raw.answer : null } : undefined;
+
+/** A file tool's card details, as the message stored them */
+export function parseFileToolDetails(raw: unknown): FileToolDetails | undefined {
+  if (!isRecord(raw) || typeof raw.name !== 'string') return undefined;
+  return { fileId: stringOf(raw.fileId), name: raw.name, sites: parseSitesAsked(raw.sites) };
 }

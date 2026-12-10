@@ -34,7 +34,7 @@ function PickerList({ empty, kind, picked, onPick }: { empty: string; kind?: Fil
   }, [version]);
   const ql = q.trim().toLowerCase();
   const shown = (list ?? []).filter((f) => (!kind || f.kind === kind) && (!ql || f.path.toLowerCase().includes(ql)));
-  const area = useContext(ScrollArea)!;
+  const area = useContext(ScrollArea);
   const batches = useBatches(shown.length, BATCH, area, [ql, kind]);
   const any = !!list?.some((f) => !kind || f.kind === kind);
   return (

@@ -62,7 +62,7 @@ function dump(v: J, indent: string, sortKeys = false, level = ''): string {
   const inner = level + indent;
   const [open, close, items] = Array.isArray(v)
     ? ['[', ']', v.map((x) => dump(x, indent, sortKeys, inner))]
-    : ['{', '}', (sortKeys ? [...v.keys()].sort(codeCmp) : [...v.keys()]).map((k) => `${quote(k)}:${indent ? ' ' : ''}${dump(v.get(k)!, indent, sortKeys, inner)}`)];
+    : ['{', '}', (sortKeys ? [...v].sort(([a], [b]) => codeCmp(a, b)) : [...v]).map(([k, x]) => `${quote(k)}:${indent ? ' ' : ''}${dump(x, indent, sortKeys, inner)}`)];
   if (!items.length) return open + close;
   return indent ? `${open}\n${inner}${items.join(`,\n${inner}`)}\n${level}${close}` : open + items.join(',') + close;
 }
@@ -97,12 +97,16 @@ function parseAll(src: string): { values: J[]; error?: string } {
     const at = i;
     const s = sticky(STRING);
     if (s === null) return null;
+    let v: unknown;
     try {
-      return JSON.parse(s) as string;
+      v = JSON.parse(s);
     } catch {
-      i = at;
-      return error('Invalid string: control characters from U+0000 through U+001F must be escaped');
+      v = undefined;
     }
+    // A JSON string literal reads as a string, or not at all
+    if (typeof v === 'string') return v;
+    i = at;
+    return error('Invalid string: control characters from U+0000 through U+001F must be escaped');
   };
   const value = (depth: number): J => {
     if (depth > 10000) error('Exceeds depth limit for parsing');
@@ -162,23 +166,23 @@ const rank = (v: J) => (v === null ? 0 : v === false ? 1 : v === true ? 2 : type
 function compare(a: J, b: J): number {
   const d = rank(a) - rank(b);
   if (d) return d;
-  if (typeof a === 'number') return a < (b as number) ? -1 : a > (b as number) ? 1 : 0;
-  if (typeof a === 'string') return codeCmp(a, b as string);
-  if (Array.isArray(a)) {
-    const bb = b as J[];
-    for (let i = 0; i < a.length && i < bb.length; i++) {
-      const c = compare(a[i], bb[i]);
+  // Of one rank, so of one type
+  if (typeof a === 'number' && typeof b === 'number') return a < b ? -1 : a > b ? 1 : 0;
+  if (typeof a === 'string' && typeof b === 'string') return codeCmp(a, b);
+  if (Array.isArray(a) && Array.isArray(b)) {
+    for (let i = 0; i < a.length && i < b.length; i++) {
+      const c = compare(a[i], b[i]);
       if (c) return c;
     }
-    return a.length - bb.length;
+    return a.length - b.length;
   }
-  if (isObj(a)) {
-    const bo = b as JObj;
-    const [ka, kb] = [[...a.keys()].sort(codeCmp), [...bo.keys()].sort(codeCmp)];
+  if (isObj(a) && isObj(b)) {
+    const [ka, kb] = [[...a.keys()].sort(codeCmp), [...b.keys()].sort(codeCmp)];
     const c = compare(ka, kb);
     if (c) return c;
+    // The same keys
     for (const k of ka) {
-      const c2 = compare(a.get(k)!, bo.get(k)!);
+      const c2 = compare(a.get(k) ?? null, b.get(k) ?? null);
       if (c2) return c2;
     }
   }
@@ -204,6 +208,8 @@ function deepMerge(a: JObj, b: JObj): JObj {
   return out;
 }
 
+const repeat = (s: string, n: number): J => (n > 0 ? s.repeat(Math.max(1, Math.trunc(n))) : null);
+
 function arith(op: string, a: J, b: J): J {
   switch (op) {
     case '+':
@@ -214,10 +220,8 @@ function arith(op: string, a: J, b: J): J {
       return fail(`${desc(a)} and ${desc(b)} cannot be subtracted`);
     case '*':
       if (typeof a === 'number' && typeof b === 'number') return a * b;
-      if ((typeof a === 'string' && typeof b === 'number') || (typeof a === 'number' && typeof b === 'string')) {
-        const [s, n] = typeof a === 'string' ? [a, b as number] : [b as string, a];
-        return n > 0 ? s.repeat(Math.max(1, Math.trunc(n))) : null;
-      }
+      if (typeof a === 'string' && typeof b === 'number') return repeat(a, b);
+      if (typeof a === 'number' && typeof b === 'string') return repeat(b, a);
       if (isObj(a) && isObj(b)) return deepMerge(a, b);
       return fail(`${desc(a)} and ${desc(b)} cannot be multiplied`);
     case '/':
@@ -306,9 +310,13 @@ function has(v: J, k: J): boolean {
 
 function contains(a: J, b: J): boolean {
   if (typeOf(a) !== typeOf(b)) return fail(`${desc(a)} and ${desc(b)} cannot have their containment checked`);
-  if (typeof a === 'string') return a.includes(b as string);
-  if (Array.isArray(a)) return (b as J[]).every((y) => a.some((x) => typeOf(x) === typeOf(y) && contains(x, y)));
-  if (isObj(a)) return [...(b as JObj)].every(([k, y]) => a.has(k) && typeOf(a.get(k)!) === typeOf(y) && contains(a.get(k)!, y));
+  if (typeof a === 'string' && typeof b === 'string') return a.includes(b);
+  if (Array.isArray(a) && Array.isArray(b)) return b.every((y) => a.some((x) => typeOf(x) === typeOf(y) && contains(x, y)));
+  if (isObj(a) && isObj(b))
+    return [...b].every(([k, y]) => {
+      const x = a.get(k);
+      return x !== undefined && typeOf(x) === typeOf(y) && contains(x, y);
+    });
   return !compare(a, b);
 }
 
@@ -322,6 +330,9 @@ const toString = (v: J) => (typeof v === 'string' ? v : dump(v, ''));
 function utf8(s: string) {
   return new TextEncoder().encode(s);
 }
+
+const TSV_ESCAPES: Record<string, string> = { '\\': '\\\\', '\t': '\\t', '\n': '\\n', '\r': '\\r' };
+const HTML_ESCAPES: Record<string, string> = { '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' };
 
 /** @name applied to a value */
 function formatted(name: string, v: J): string {
@@ -339,12 +350,12 @@ function formatted(name: string, v: J): string {
           if (typeof x === 'boolean') return String(x);
           if (typeof x === 'number') return numText(x);
           if (typeof x !== 'string') return fail(`${desc(x)} is not valid in a ${name} row`);
-          return name === 'csv' ? `"${x.replace(/"/g, '""')}"` : x.replace(/[\\\t\n\r]/g, (c) => ({ '\\': '\\\\', '\t': '\\t', '\n': '\\n', '\r': '\\r' })[c]!);
+          return name === 'csv' ? `"${x.replace(/"/g, '""')}"` : x.replace(/[\\\t\n\r]/g, (c) => TSV_ESCAPES[c]);
         })
         .join(name === 'csv' ? ',' : '\t');
     }
     case 'html':
-      return toString(v).replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]!);
+      return toString(v).replace(/[<>&'"]/g, (c) => HTML_ESCAPES[c]);
     case 'uri':
       return Array.from(utf8(toString(v)), (b) => (/[A-Za-z0-9\-_.~]/.test(String.fromCharCode(b)) ? String.fromCharCode(b) : `%${b.toString(16).toUpperCase().padStart(2, '0')}`)).join('');
     case 'sh': {
@@ -489,8 +500,9 @@ class Parser {
   private get p() {
     return this.toks[this.i];
   }
-  private is(v: string, t: 'op' | 'ident' = 'op') {
-    const p = this.p;
+  /** Whether the token here (or `ahead` of here) is this one */
+  private is(v: string, t: 'op' | 'ident' = 'op', ahead = 0) {
+    const p = this.toks[this.i + ahead];
     return p.t === t && p.v === v;
   }
   private eat(v: string, t: 'op' | 'ident' = 'op') {
@@ -587,7 +599,7 @@ class Parser {
       } else if (p.t === 'op' && p.v === '.' && this.toks[this.i + 1].t === 'str') {
         this.i++;
         t = { k: 'index', of: t, key: this.term() };
-      } else if (this.is('[') || (this.is('.') && this.toks[this.i + 1].t === 'op' && (this.toks[this.i + 1] as { v: string }).v === '[')) {
+      } else if (this.is('[') || (this.is('.') && this.is('[', 'op', 1))) {
         if (this.is('.')) this.i++;
         t = this.bracket(t);
       } else if (this.eat('?')) t = { k: 'try', body: t };
@@ -715,6 +727,8 @@ class Parser {
         }
         if (KEYWORDS.has(p.v)) break;
         return this.call(p.v);
+      case 'eof':
+        break;
     }
     this.i--;
     this.error();
@@ -834,6 +848,22 @@ const str1 = (fn: (s: string, a: string) => J, name: string) =>
     for (const v of a(x)) yield typeof x === 'string' && typeof v === 'string' ? fn(x, v) : fail(`${name}() requires string inputs`);
   };
 
+/** An object with each value mapped; a key whose value maps to nothing is left out */
+function entriesMap(o: JObj, f: (v: J) => J | undefined): JObj {
+  const out: JObj = new Map();
+  for (const [k, v] of o) {
+    const y = f(v);
+    if (y !== undefined) out.set(k, y);
+  }
+  return out;
+}
+
+const toEntries = (x: J): JObj[] => (isObj(x) ? [...x].map(([k, v]) => new Map<string, J>([['key', k], ['value', v]])) : fail(`${desc(x)} has no keys`));
+
+/** A number a builtin takes */
+const num = (v: J, what?: string): number => (typeof v === 'number' ? v : fail(what ?? `${desc(v)} number required`));
+const BOUNDS = 'Range bounds must be numeric';
+
 const BUILTINS: Record<string, (x: J, ...a: Arg[]) => Iterable<J>> = {
   'empty/0': () => [],
   'not/0': (x) => [!truthy(x)],
@@ -856,7 +886,7 @@ const BUILTINS: Record<string, (x: J, ...a: Arg[]) => Iterable<J>> = {
   'map/1': (x, f) => [each(x).flatMap((v) => [...f(v)])],
   'map_values/1': (x, f) => {
     if (Array.isArray(x)) return [x.flatMap((v) => [first(f(v))].filter((y) => y !== undefined))];
-    if (isObj(x)) return [new Map([...x].flatMap(([k, v]) => ((y) => (y === undefined ? [] : [[k, y] as [string, J]]))(first(f(v)))))];
+    if (isObj(x)) return [entriesMap(x, (v) => first(f(v)))];
     return fail(`Cannot iterate over ${desc(x)}`);
   },
   'select/1': function* (x, f) {
@@ -871,10 +901,10 @@ const BUILTINS: Record<string, (x: J, ...a: Arg[]) => Iterable<J>> = {
     for (const v of f(x)) yield* r(v, f);
   },
   'walk/1': function* w(x, f): Generator<J> {
-    const inner = Array.isArray(x) ? x.flatMap((v) => [...w(v, f)]) : isObj(x) ? new Map([...x].flatMap(([k, v]) => ((y) => (y === undefined ? [] : [[k, y] as [string, J]]))(first(w(v, f))))) : x;
+    const inner = Array.isArray(x) ? x.flatMap((v) => [...w(v, f)]) : isObj(x) ? entriesMap(x, (v) => first(w(v, f))) : x;
     yield* f(inner);
   },
-  'to_entries/0': (x) => [isObj(x) ? [...x].map(([k, v]) => new Map<string, J>([['key', k], ['value', v]])) : fail(`${desc(x)} has no keys`)],
+  'to_entries/0': (x) => [toEntries(x)],
   'from_entries/0': (x) => {
     const o: JObj = new Map();
     for (const e of each(x)) {
@@ -885,7 +915,7 @@ const BUILTINS: Record<string, (x: J, ...a: Arg[]) => Iterable<J>> = {
     }
     return [o];
   },
-  'with_entries/1': (x, f) => BUILTINS['from_entries/0'](([...BUILTINS['to_entries/0'](x)][0] as J[]).flatMap((e) => [...f(e)])),
+  'with_entries/1': (x, f) => BUILTINS['from_entries/0'](toEntries(x).flatMap((e) => [...f(e)])),
   'add/0': (x) => [each(x).reduce<J>((a, b) => plus(a, b), null)],
   'any/0': (x) => [each(x).some(truthy)],
   'all/0': (x) => [each(x).every(truthy)],
@@ -894,16 +924,16 @@ const BUILTINS: Record<string, (x: J, ...a: Arg[]) => Iterable<J>> = {
   'any/2': (x, g, f) => [[...g(x)].some((v) => [...f(v)].some(truthy))],
   'all/2': (x, g, f) => [[...g(x)].every((v) => [...f(v)].every(truthy))],
   'range/1': function* (x, n) {
-    for (const to of n(x)) for (let i = 0; i < (to as number); i++) yield i;
+    for (const to of n(x)) for (let i = 0, end = num(to, BOUNDS); i < end; i++) yield i;
   },
   'range/2': function* (x, a, b) {
-    for (const from of a(x)) for (const to of b(x)) for (let i = from as number; i < (to as number); i++) yield i;
+    for (const from of a(x)) for (const to of b(x)) for (let i = num(from, BOUNDS), end = num(to, BOUNDS); i < end; i++) yield i;
   },
   'range/3': function* (x, a, b, s) {
     for (const from of a(x))
       for (const to of b(x))
         for (const by of s(x)) {
-          const [f, t, d] = [from as number, to as number, by as number];
+          const [f, t, d] = [num(from, BOUNDS), num(to, BOUNDS), num(by, BOUNDS)];
           if (d > 0) for (let i = f; i < t; i += d) yield i;
           else if (d < 0) for (let i = f; i > t; i += d) yield i;
         }
@@ -919,7 +949,7 @@ const BUILTINS: Record<string, (x: J, ...a: Arg[]) => Iterable<J>> = {
   'exp/0': math(Math.exp),
   'exp10/0': math((n) => 10 ** n),
   'pow/2': function* (x, a, b) {
-    for (const e of b(x)) for (const n of a(x)) yield (n as number) ** (e as number);
+    for (const e of b(x)) for (const n of a(x)) yield num(n) ** num(e);
   },
   'tostring/0': (x) => [toString(x)],
   'tonumber/0': (x) => {
@@ -1020,7 +1050,7 @@ const BUILTINS: Record<string, (x: J, ...a: Arg[]) => Iterable<J>> = {
   },
   'nth/2': function* (x, n, f) {
     for (const i of n(x)) {
-      if ((i as number) < 0) return fail("Out of bounds negative array index");
+      if (num(i) < 0) return fail("Out of bounds negative array index");
       let c = 0;
       for (const v of f(x))
         if (c++ === i) {
@@ -1031,18 +1061,19 @@ const BUILTINS: Record<string, (x: J, ...a: Arg[]) => Iterable<J>> = {
   },
   'limit/2': function* (x, n, f) {
     for (const max of n(x)) {
-      if ((max as number) <= 0) continue;
+      const m = num(max);
+      if (m <= 0) continue;
       let c = 0;
       for (const v of f(x)) {
         yield v;
-        if (++c >= (max as number)) break;
+        if (++c >= m) break;
       }
     }
   },
   'isempty/1': (x, f) => [first(f(x)) === undefined],
   'flatten/0': (x) => [flatten(x, 1e9)],
   'flatten/1': function* (x, d) {
-    for (const n of d(x)) yield flatten(x, n as number);
+    for (const n of d(x)) yield flatten(x, num(n));
   },
   'error/0': (x) => {
     throw new JqError(x);
@@ -1108,9 +1139,15 @@ function* ev(f: F, x: J, env: Env | undefined): Generator<J> {
     case 'str': {
       // From the end, so that the first interpolation varies fastest, as in jq
       const go = function* (i: number, rest: string): Generator<J> {
-        if (i < 0) return yield rest;
+        if (i < 0) {
+          yield rest;
+          return;
+        }
         const p = f.parts[i];
-        if (typeof p === 'string') return yield* go(i - 1, p + rest);
+        if (typeof p === 'string') {
+          yield* go(i - 1, p + rest);
+          return;
+        }
         for (const v of ev(p, x, env)) yield* go(i - 1, (f.fmt ? formatted(f.fmt, v) : toString(v)) + rest);
       };
       yield* go(f.parts.length - 1, '');
@@ -1124,7 +1161,10 @@ function* ev(f: F, x: J, env: Env | undefined): Generator<J> {
       return;
     case 'obj': {
       const go = function* (i: number, acc: JObj): Generator<J> {
-        if (i === f.entries.length) return yield new Map(acc);
+        if (i === f.entries.length) {
+          yield new Map(acc);
+          return;
+        }
         const { key, value } = f.entries[i];
         for (const k of ev(key, x, env)) {
           if (typeof k !== 'string') return fail(`Object keys must be strings`);

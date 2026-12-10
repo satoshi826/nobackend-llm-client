@@ -32,7 +32,11 @@ watchInstall();
 // Uncaught errors are kept in memory for the diagnostics text (Settings → 情報)
 watchPageErrors(window);
 // The first screen is drawn once its language's text has loaded: the browser's language until the settings are read
-void applyLanguage().finally(() => render(<App />, document.getElementById('app')!));
+void applyLanguage().finally(() => {
+  const root = document.getElementById('app');
+  if (!root) throw new Error('index.html has no #app to draw the app in');
+  render(<App />, root);
+});
 // Nothing moves as the page opens: what fades in when the user switches something (styles.css .swap-in) waits for
 // their first press or key
 const touched = () => document.documentElement.setAttribute('data-touched', '');

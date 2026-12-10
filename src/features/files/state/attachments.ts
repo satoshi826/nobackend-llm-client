@@ -7,6 +7,7 @@ import { catalogFile, folderPath, type FileEntry } from '../../../lib/db/catalog
 import { conversationsAttaching } from '../../../lib/db/repo';
 import type { MessageRecord } from '../../../lib/db/schema';
 import { attachmentNames, attachmentPath, userPath } from '../../../lib/model-path';
+import { fieldsOf, stringsOf } from '../../../lib/parse';
 import { baseName, folderOf, isInside } from '../../../lib/paths';
 import { conversations } from '../../../state/conversations';
 import type { View } from '../../../lib/vfs/mounts';
@@ -25,7 +26,7 @@ function messageFiles(history: readonly MessageRecord[]): { id: string; name: st
     for (const p of m.parts) {
       if (p.type === 'file') add(p.fileId, p.name, false);
       // A tool's card that shows the files it made (generate_image)
-      else if (p.type === 'tool') for (const id of (p.uiDetails as { fileIds?: string[] } | undefined)?.fileIds ?? []) add(id, '', false);
+      else if (p.type === 'tool') for (const id of stringsOf(fieldsOf(p.uiDetails).fileIds)) add(id, '', false);
     }
   }
   return [...out.values()];

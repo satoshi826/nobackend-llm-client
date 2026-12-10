@@ -94,7 +94,11 @@ export function shellOf(d: ShellDeps) {
       }
     );
     // What it read of files from outside the conversation makes its output data
-    const outsideRead = r.read.flatMap((id) => (catalogFile(id) && catalogFile(id)!.origin.kind !== 'made' ? [entry.get(id)!.path] : []));
+    const outsideRead = r.read.flatMap((id) => {
+      const e = entry.get(id);
+      const kind = catalogFile(id)?.origin.kind;
+      return e && kind && kind !== 'made' ? [e.path] : [];
+    });
     const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, cut: r.cut, outside: outsideRead, python: r.python, ...(r.blocked ? { blocked: r.blocked } : {}), asks: false, plans: [], apply: async () => '' };
     if (r.stopped || r.error) return { ...base, stopped: r.stopped ? stoppedText(r.stopped, r.limitMs) : r.error };
     const checked = checkChanges(r.changes, st, d.paths());
@@ -103,14 +107,21 @@ export function shellOf(d: ShellDeps) {
     return {
       ...base,
       asks: checked.verdict === 'ask',
-      plans: await plansOf(r.changes, entry, before, d.usesOf),
+      plans: await plansOf(r.changes, entryIn(entry), before, d.usesOf),
       apply: () => apply(checked, st, { served, before, content, store }, d, conv())
     };
   };
 }
 
+/** A lookup of the tree the line ran on, for the ids its changes name, which are all in it */
+const entryIn = (entries: Map<string, ShellEntry>) => (id: string): ShellEntry => {
+  const e = entries.get(id);
+  if (!e) throw new Error(`No ${id} in the tree the line ran on`);
+  return e;
+};
+
 /** The approval card's view of each change (a folder made or removed shows no row: what is in it does) */
-async function plansOf(changes: ShellChange[], entry: Map<string, ShellEntry>, before: (id: string) => Promise<Uint8Array>, usesOf: ShellDeps['usesOf']): Promise<PlannedChange[]> {
+async function plansOf(changes: ShellChange[], entry: (id: string) => ShellEntry, before: (id: string) => Promise<Uint8Array>, usesOf: ShellDeps['usesOf']): Promise<PlannedChange[]> {
   const out: PlannedChange[] = [];
   const deletes: Extract<PlannedChange, { kind: 'delete' }>[] = [];
   const textOf = (id: string) => async () => dec.decode(await before(id));
@@ -123,13 +134,13 @@ async function plansOf(changes: ShellChange[], entry: Map<string, ShellEntry>, b
       const old = was && (asText(was) ?? `[${was.length} bytes]`);
       out.push(planText(c.path, old, after ?? `[${c.data.length} bytes]`));
     } else if (c.op === 'copy') {
-      const of = entry.get(c.of)!;
+      const of = entry(c.of);
       out.push({ kind: 'copy', from: of.path, to: c.path, bytes: of.size, replaces: false, ...(isText(of.path) ? { text: textOf(c.of) } : {}) });
     } else if (c.op === 'move') {
-      const e = entry.get(c.id)!;
+      const e = entry(c.id);
       out.push({ kind: 'move', from: c.from, to: c.path, bytes: e.size, replaces: false, ...(e.kind === 'file' && isText(e.path) ? { text: textOf(c.id) } : {}) });
     } else {
-      const e = entry.get(c.id)!;
+      const e = entry(c.id);
       if (e.kind === 'dir') continue;
       const f = catalogFile(c.id);
       deletes.push({ kind: 'delete', path: c.path, bytes: e.size, ...(isText(e.path) ? { text: textOf(c.id) } : {}), ...(f ? { uses: await usesOf(f) } : {}) });
@@ -155,6 +166,9 @@ interface Got {
   store: ReturnType<typeof skillStore>;
 }
 
+/** Bytes a Blob takes: the same bytes, copied only when they are over shared memory */
+const ownBuffer = (b: Uint8Array): Uint8Array<ArrayBuffer> => (b.buffer instanceof ArrayBuffer ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength) : b.slice());
+
 /**
  * A content as a store keeps it at a name, as on a disk: what its bytes and the name say it is (lib/paths.ts
  * contentMime), a text as text and anything else as bytes of that type
@@ -162,8 +176,10 @@ interface Got {
 async function contentFor(name: string, data: Uint8Array | string | Blob): Promise<{ data: string | Blob; mime: string }> {
   const bytes = await bytesOf(data);
   const mime = contentMime(name, bytes);
-  if (!isTextMime(mime)) return { data: data instanceof Blob ? data.slice(0, data.size, mime) : new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mime }), mime };
-  return { data: typeof data === 'string' ? data : asText(bytes)!, mime };
+  // A text type is given only to bytes that read as text
+  const text = !isTextMime(mime) ? undefined : typeof data === 'string' ? data : asText(bytes);
+  if (text !== undefined) return { data: text, mime };
+  return { data: data instanceof Blob ? data.slice(0, data.size, mime) : new Blob([ownBuffer(bytes)], { type: mime }), mime };
 }
 
 /**
@@ -180,13 +196,15 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
   };
   for (const id of got.served.keys()) expects(id);
   const made = new Map<string, NodeId>();
-  const idOf = (id: string): NodeId | null => {
-    if (id === `:${'/user'}`) return null;
+  /** A node's id in the Files tab: the line's new nodes ('+…') get new ones */
+  const idOf = (id: string): NodeId => {
     if (!id.startsWith('+')) return id;
     let n = made.get(id);
     if (!n) made.set(id, (n = newId()));
     return n;
   };
+  /** A parent's: null for the top of /user */
+  const parentOf = (id: string): NodeId | null => (id === `:${'/user'}` ? null : idOf(id));
   /** A file's content to copy, and where it came from (a copy keeps an upload's or a fetch's origin) */
   const source = async (id: string): Promise<{ data: string | Blob; origin: Origin }> => {
     const c = await got.content(id);
@@ -199,23 +217,23 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
   const counts = { made: 0, written: 0, moved: 0, removed: 0, folders: 0 };
   for (const c of checked.user) {
     if (c.op === 'mkdir') {
-      const parent = idOf(c.parent);
+      const parent = parentOf(c.parent);
       let name = c.name;
       // The conversation's working folder: named as the model named it, numbered when the Files tab has one so named
       if (parent === null) name = (await withTakenPaths(async (space) => freeFolder(`${name}/`, space))).slice(0, -1);
-      const id = idOf(c.id)!;
+      const id = idOf(c.id);
       if (parent === null) workDir = id;
       changes.push({ op: 'mkdir', id, parent, name });
       counts.folders++;
     } else if (c.op === 'create') {
       const { data, mime } = await contentFor(c.name, c.data);
-      changes.push({ op: 'create', id: idOf(c.id)!, parent: idOf(c.parent), name: c.name, data, mime, origin: { kind: 'made' }, conversationId: d.convId });
+      changes.push({ op: 'create', id: idOf(c.id), parent: parentOf(c.parent), name: c.name, data, mime, origin: { kind: 'made' }, conversationId: d.convId });
       counts.made++;
     } else if (c.op === 'copy') {
       expects(c.of);
       const s = await source(c.of);
       const { data, mime } = await contentFor(c.name, s.data);
-      changes.push({ op: 'create', id: idOf(c.id)!, parent: idOf(c.parent), name: c.name, data, mime, origin: s.origin, conversationId: d.convId });
+      changes.push({ op: 'create', id: idOf(c.id), parent: parentOf(c.parent), name: c.name, data, mime, origin: s.origin, conversationId: d.convId });
       counts.made++;
     } else if (c.op === 'write') {
       expects(c.id);
@@ -232,7 +250,7 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
       // text (a text's type is its name's: lib/db/files.ts)
       const f = catalogFile(c.id);
       const as = f && f.kind !== 'text' && extOf(f.path) !== extOf(c.name) ? await contentFor(c.name, await bytesOf(await got.content(c.id))) : undefined;
-      changes.push({ op: 'move', id: c.id, parent: idOf(c.parent), name: c.name, ...(as && typeof as.data !== 'string' ? { mime: as.mime } : {}) });
+      changes.push({ op: 'move', id: c.id, parent: parentOf(c.parent), name: c.name, ...(as && typeof as.data !== 'string' ? { mime: as.mime } : {}) });
       if (typeof as?.data === 'string') changes.push({ op: 'write', id: c.id, data: as.data, mime: as.mime });
       counts.moved++;
     } else {

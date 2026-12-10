@@ -4,6 +4,13 @@
 // edge. What is laid over a control inside its own area on purpose (a card's checkbox) is part of it.
 import type { Page } from 'playwright';
 
+declare global {
+  interface Window {
+    /** Where the focus walk began (focused, run in the page) */
+    __focusStart?: Element;
+  }
+}
+
 const SIZES = [
   { width: 1280, height: 860 },
   { width: 375, height: 812 }
@@ -26,8 +33,7 @@ interface Seen {
 async function focused(start: boolean): Promise<Seen | null> {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const el = document.activeElement;
-  const w = window as unknown as { __focusStart?: Element };
-  if (start) w.__focusStart = el ?? undefined;
+  if (start) window.__focusStart = el ?? undefined;
   // A frame is a document of its own (the key vault, the fetch page): its controls are its own matter
   if (!el || el === document.body || el.tagName === 'IFRAME') return null;
   const describe = (e: Element) => {
@@ -35,7 +41,7 @@ async function focused(start: boolean): Promise<Seen | null> {
     return `<${e.tagName.toLowerCase()}${e.getAttribute('role') ? ` role=${e.getAttribute('role')}` : ''}> "${name}"`;
   };
   const r = el.getBoundingClientRect();
-  const seen: Seen = { again: !start && el === w.__focusStart, name: describe(el), by: [] };
+  const seen: Seen = { again: !start && el === window.__focusStart, name: describe(el), by: [] };
   // Hidden on purpose (a file input behind its button)
   if (r.width <= 2 || r.height <= 2) return seen;
   // Where it can be seen at all: the viewport cut by every element around it that clips

@@ -209,8 +209,13 @@ function locate(raw: string, ctx: PathContext, op: FileOp): ModelPath {
  */
 export function resolveModelPath<O extends FileOp>(raw: string, ctx: PathContext, op: O, o?: { canAsk?: boolean }): PathFor<O> & { verdict: Verdict } {
   const w = locate(raw, ctx, op);
-  return { ...(w as PathFor<O>), verdict: checkAccess(w.relation, op, raw, o) };
+  const verdict = checkAccess(w.relation, op, raw, o);
+  // Never thrown: locate refuses /attachments/ to a write, and the table a page outside the working folder
+  if (!isPathFor(w, op)) throw new Error(`${raw} is not a path for ${op}`);
+  return { ...w, verdict };
 }
+
+const isPathFor = <O extends FileOp>(w: ModelPath, op: O): w is PathFor<O> => (op === 'write' ? w.store !== 'attachment' : op === 'page' ? w.store === 'work' : true);
 
 /**
  * A move of the file at `from` to the path `to`, and whether the user is asked first: what either side asks. Refused

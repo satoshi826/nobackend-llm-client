@@ -20,6 +20,7 @@ type BashInput = { command: string };
 
 /** What the approval card shows: the line, and every change it makes, or the Python scripts it runs */
 export interface BashPlan {
+  kind: 'bash';
   command: string;
   changes: ShellCall['plans'];
   asks: boolean;
@@ -90,12 +91,12 @@ export const bashTool = (c: ToolContext): Tool<BashInput, BashPlan> => {
       const r = await deps.shell(i.command, { missing: missing(), python: python ? 'dry' : 'off' });
       if (!r.python.length) {
         runs.set(i, r);
-        return { command: i.command, changes: r.plans, asks: r.asks, python: [] };
+        return { kind: 'bash', command: i.command, changes: r.plans, asks: r.asks, python: [] };
       }
       const perm = deps.codePermission();
       if (perm === 'deny') throw new TranslatedError(() => t('shell.pythonOff'));
       runs.set(i, 'python');
-      return { command: i.command, changes: [], asks: perm === 'ask', python: r.python };
+      return { kind: 'bash', command: i.command, changes: [], asks: perm === 'ask', python: r.python };
     },
     asksAfterPlan: (plan) => plan.asks,
     allowsAs: (plan) => (plan.python.length ? RUN_JAVASCRIPT : undefined),

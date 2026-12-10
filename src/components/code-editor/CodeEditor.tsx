@@ -5,7 +5,7 @@ import './styles';
 import { createPortal } from 'preact/compat';
 import type { RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { Compartment, EditorState, Transaction, type Text } from '@codemirror/state';
+import { Compartment, EditorState, Text, Transaction } from '@codemirror/state';
 import { EditorView, drawSelection, dropCursor, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, isolateHistory } from '@codemirror/commands';
 import { closeSearchPanel, highlightSelectionMatches, openSearchPanel, searchKeymap, searchPanelOpen } from '@codemirror/search';
@@ -186,7 +186,7 @@ const wrapLines = (on: boolean) => (on ? EditorView.lineWrapping : []);
  * app's own icon buttons do
  */
 const namedPanelButtons = EditorView.updateListener.of((u) => {
-  for (const b of u.view.dom.querySelectorAll(':scope > .cm-panels .cm-dialog button[aria-label]:not([data-tip])')) b.setAttribute('data-tip', b.getAttribute('aria-label')!);
+  for (const b of u.view.dom.querySelectorAll(':scope > .cm-panels .cm-dialog button[aria-label]:not([data-tip])')) b.setAttribute('data-tip', b.getAttribute('aria-label') ?? '');
 });
 
 /** The change that turns one text into another: what lies between the start and the end they share */
@@ -204,8 +204,8 @@ export function CodeEditor({ text, lang, label, onChange, tools, control, class:
   const view = useRef<EditorView | null>(null);
   const report = useRef(onChange);
   report.current = onChange;
-  // The saved text as the editor holds it, which changes are measured against
-  const base = useRef<Text | null>(null);
+  // The saved text as the editor holds it, which changes are measured against (set as the editor is made)
+  const base = useRef(Text.empty);
   const words = phrases();
   // The app's language and the name the words and the text were last given in
   const given = useRef({ ui: getLang(), label });
@@ -215,6 +215,8 @@ export function CodeEditor({ text, lang, label, onChange, tools, control, class:
   // Drawn with the rest of what shows, so nothing moves a frame later. Made once: what changes later reaches it through
   // the effects below
   useLayoutEffect(() => {
+    const parent = host.current;
+    if (!parent) return;
     const state = EditorState.create({
       doc: text,
       extensions: [
@@ -234,16 +236,16 @@ export function CodeEditor({ text, lang, label, onChange, tools, control, class:
         EditorView.updateListener.of((u) => {
           if (!u.docChanged) return;
           setLines(u.state.doc.lines);
-          report.current(!u.state.doc.eq(base.current!), () => u.state.doc.toString());
+          report.current(!u.state.doc.eq(base.current), () => u.state.doc.toString());
         })
       ]
     });
     base.current = state.doc;
-    const v = new EditorView({ state, parent: host.current! });
+    const v = new EditorView({ state, parent });
     view.current = v;
     setLines(state.doc.lines);
     // A step of its own in the undo history, not joined to the typing just before it
-    if (control) control.current = { revert: () => v.dispatch({ changes: changeBetween(v.state.doc.toString(), base.current!.toString()), annotations: isolateHistory.of('full') }) };
+    if (control) control.current = { revert: () => v.dispatch({ changes: changeBetween(v.state.doc.toString(), base.current.toString()), annotations: isolateHistory.of('full') }) };
     // Esc closes the panel that asks for a line, or the search box, before anything around the editor (the preview, whose
     // own Esc runs first, on the way down) closes
     const onKey = (e: KeyboardEvent) => {
@@ -272,7 +274,7 @@ export function CodeEditor({ text, lang, label, onChange, tools, control, class:
     const v = view.current;
     if (!v || shown.current === text) return;
     shown.current = text;
-    const was = base.current!;
+    const was = base.current;
     base.current = v.state.toText(text);
     if (v.state.doc.eq(was)) v.dispatch({ changes: changeBetween(v.state.doc.toString(), base.current.toString()), annotations: Transaction.addToHistory.of(false) });
     else report.current(!v.state.doc.eq(base.current), () => v.state.doc.toString());

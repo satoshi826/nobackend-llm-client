@@ -58,7 +58,8 @@ export function inView(it: FilerItem, view: FilerView): boolean {
       return it.kind === 'image' || it.kind === 'video';
     case 'other':
       return it.kind === 'pdf' || it.kind === 'other';
-    default:
+    case 'document':
+    case 'upload':
       return it.source === view;
   }
 }

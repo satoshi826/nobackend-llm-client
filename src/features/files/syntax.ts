@@ -38,6 +38,16 @@ function lineCol(text: string, at: number): { line: number; col: number } {
   return { line: before.split('\n').length, col: at - nl };
 }
 
+/** Where the scanner found JSON text wrong */
+class JsonError extends Error {
+  constructor(
+    readonly at: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
 /**
  * Where JSON text goes wrong, and how: JSON.parse says so in a different way in every browser, often without a
  * place (V8 then quotes the whole text), so a small scanner finds the first error once JSON.parse has refused it
@@ -45,7 +55,7 @@ function lineCol(text: string, at: number): { line: number; col: number } {
 function jsonErrorAt(text: string): { at: number; message: string } | undefined {
   let i = 0;
   const fail = (message: string): never => {
-    throw { at: i, message };
+    throw new JsonError(i, message);
   };
   const ws = () => {
     while (i < text.length && ' \t\n\r'.includes(text[i])) i++;
@@ -100,7 +110,7 @@ function jsonErrorAt(text: string): { at: number; message: string } | undefined 
     if (i < text.length) fail('Unexpected text after the JSON value');
   } catch (e) {
     // Nesting too deep for the scanner: JSON.parse's own message, without a place
-    return e instanceof Error ? undefined : (e as { at: number; message: string });
+    return e instanceof JsonError ? { at: e.at, message: e.message } : undefined;
   }
   return undefined;
 }
@@ -166,8 +176,8 @@ export async function syntaxProblem(path: string, text: string, parse: ParseScri
 }
 
 function first(scripts: Script[], parsed: Parsed[]): SyntaxProblem | undefined {
-  const i = parsed.findIndex(Boolean);
-  return i < 0 ? undefined : { ...inFile(scripts[i], parsed[i]!), message: parsed[i]!.message };
+  for (const [i, p] of parsed.entries()) if (p) return { ...inFile(scripts[i], p), message: p.message };
+  return undefined;
 }
 
 /**
@@ -207,7 +217,7 @@ return out;`;
 export const parseInSandbox: ParseScripts = async (scripts) => {
   try {
     const r = await runJavaScript(PARSE_CODE, { dom: true, files: { scripts: JSON.stringify(scripts) } });
-    const parsed = JSON.parse(r.result ?? '') as unknown;
+    const parsed: unknown = JSON.parse(r.result ?? '');
     if (Array.isArray(parsed) && parsed.length === scripts.length) return parsed.map(cleanParsed);
   } catch {
     // Told as no problem: the check is a help, and the file is saved either way
@@ -218,5 +228,6 @@ export const parseInSandbox: ParseScripts = async (scripts) => {
 /** A result from the sandbox, in its own shape only */
 function cleanParsed(p: unknown): Parsed {
   if (!isRecord(p)) return null;
-  return typeof p.message === 'string' && Number.isInteger(p.line) ? { message: p.message.slice(0, 300), line: p.line as number, col: Number.isInteger(p.col) ? (p.col as number) : undefined } : null;
+  const { message, line, col } = p;
+  return typeof message === 'string' && typeof line === 'number' && Number.isInteger(line) ? { message: message.slice(0, 300), line, col: typeof col === 'number' && Number.isInteger(col) ? col : undefined } : null;
 }

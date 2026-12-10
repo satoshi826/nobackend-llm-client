@@ -58,7 +58,7 @@ export function holdInert(el: HTMLElement): () => void {
   holds.set(el, (n ?? 0) + 1);
   el.inert = true;
   return () => {
-    const left = holds.get(el)! - 1;
+    const left = (holds.get(el) ?? 1) - 1;
     if (left) holds.set(el, left);
     else {
       holds.delete(el);

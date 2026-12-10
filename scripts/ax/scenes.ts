@@ -29,6 +29,12 @@ import { openrouterImageProvider } from '../../src/features/media/image/provider
 import { loadRuntime } from '../../src/features/media/lazy';
 import { IMAGE_MODELS, imageApi } from './call/fixtures';
 import { accessLog, WEEKS, weeklyNote } from './scenarios';
+import { fieldsOf, isRecord } from '../../src/lib/parse';
+
+/** Stops the scene, where what it was set up with is not there */
+function fail(why: string): never {
+  throw new Error(why);
+}
 
 // ---- A request as the transport gets it ----
 
@@ -36,15 +42,42 @@ export interface WireTool {
   type: 'function';
   function: { name: string; description: string; parameters: unknown };
 }
+export type WirePart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } } | { type: 'file'; file: { filename: string } };
+export interface WireCall {
+  id: string;
+  function: { name: string; arguments: string };
+}
 export interface WireMessage {
   role: string;
-  content?: string | { type: string; text?: string; image_url?: { url: string } }[] | null;
-  tool_calls?: { id: string; function: { name: string; arguments: string } }[];
+  content?: string | WirePart[] | null;
+  tool_calls?: WireCall[];
   tool_call_id?: string;
 }
 export interface WireBody {
   messages: WireMessage[];
   tools?: WireTool[];
+}
+
+// Checked, not copied: what is written out of a request (view/, the prompt-cache table) is the request as it was sent
+const isPart = (p: unknown): p is WirePart =>
+  isRecord(p) &&
+  (p.type === 'text' ? typeof p.text === 'string' : p.type === 'image_url' ? isRecord(p.image_url) && typeof p.image_url.url === 'string' : p.type === 'file' && isRecord(p.file) && typeof p.file.filename === 'string');
+const isCall = (c: unknown): c is WireCall => isRecord(c) && typeof c.id === 'string' && isRecord(c.function) && typeof c.function.name === 'string' && typeof c.function.arguments === 'string';
+const isMessage = (m: unknown): m is WireMessage =>
+  isRecord(m) &&
+  typeof m.role === 'string' &&
+  (m.content === undefined || m.content === null || typeof m.content === 'string' || (Array.isArray(m.content) && m.content.every(isPart))) &&
+  (m.tool_calls === undefined || (Array.isArray(m.tool_calls) && m.tool_calls.every(isCall))) &&
+  (m.tool_call_id === undefined || typeof m.tool_call_id === 'string');
+const isTool = (t: unknown): t is WireTool => isRecord(t) && t.type === 'function' && isRecord(t.function) && typeof t.function.name === 'string' && typeof t.function.description === 'string';
+
+/** A request body as the transport gets it (JSON), as an OpenAI-compatible chat request */
+export function parseWireBody(raw: unknown): WireBody {
+  const { messages, tools } = fieldsOf(raw);
+  if (!Array.isArray(messages) || !messages.every(isMessage)) throw new Error('The request has no messages of the OpenAI-compatible kind');
+  if (tools === undefined) return { messages };
+  if (!Array.isArray(tools) || !tools.every(isTool)) throw new Error('The request has tools not of the OpenAI-compatible kind');
+  return { messages, tools };
 }
 
 const enc = new TextEncoder();
@@ -68,17 +101,17 @@ export const call = (id: string, name: string, args: unknown) => [
 ];
 
 export const MODEL: ModelInfo = { providerId: 'venice', id: 'mock-model', name: 'Mock Model', capabilities: { tools: true, vision: true }, source: 'fetched' };
-const provider = providerConfigOf('venice')!;
+const provider = providerConfigOf('venice') ?? fail('No provider venice');
 /** Stands for the request of the scenario an AX test gives (scripts/ax/scenarios.ts) */
 export const REQUEST = '[REQUEST]';
 
 let ids = 0;
 const id = (p: string) => `${p}-${++ids}`;
-/** A message of the user's, after parentId's */
-export const userMessage = (conv: Conversation, parentId: string | null, text: string, extra: Partial<MessageRecord> = {}): MessageRecord => ({
+/** A message of the user's, after the messages before it */
+export const userMessage = (conv: Conversation, before: MessageRecord[], text: string, extra: Partial<MessageRecord> = {}): MessageRecord => ({
   id: id('u'),
   conversationId: conv.id,
-  parentId,
+  parentId: before.at(-1)?.id ?? null,
   role: 'user',
   parts: [{ type: 'text', text }],
   createdAt: Date.now(),
@@ -111,18 +144,20 @@ export async function reply(conv: Conversation, asked: MessageRecord[], answers:
   const requests: WireBody[] = [];
   const transport: Transport = {
     async fetch(_url, init) {
-      requests.push(JSON.parse(String(init.body)));
-      o.onRequest?.(requests.at(-1)!, requests.length - 1);
+      const body = parseWireBody(JSON.parse(String(init.body)));
+      requests.push(body);
+      o.onRequest?.(body, requests.length - 1);
       return sse(answers[Math.min(requests.length - 1, answers.length - 1)]);
     }
   };
   // A context length known to the app is the model's own: its tools' results are cut to fit it (lib/tools/caps.ts)
   const model = o.contextLength ? { ...MODEL, contextLength: o.contextLength } : MODEL;
-  const history = [...asked.slice(0, -1), withNotes({ conv, messageId: '', model, history: asked })];
+  const asking = withNotes({ conv, messageId: '', model, history: asked });
+  const history = [...asked.slice(0, -1), asking];
   const draft: MessageRecord = {
     id: id('a'),
     conversationId: conv.id,
-    parentId: history.at(-1)!.id,
+    parentId: asking.id,
     role: 'assistant',
     parts: [],
     createdAt: Date.now(),
@@ -227,7 +262,10 @@ async function imageProvider(model: string) {
   PROVIDERS.image.openrouter = {
     ...openrouterImageProvider,
     listModels: (c) => openrouterImageProvider.listModels({ ...c, transport: imageApi }),
-    loadPricing: (m, c) => openrouterImageProvider.loadPricing!(m, { ...c, transport: imageApi }),
+    loadPricing: (m, c) => {
+      if (!openrouterImageProvider.loadPricing) throw new Error('OpenRouter image models have no pricing to load');
+      return openrouterImageProvider.loadPricing(m, { ...c, transport: imageApi });
+    },
     generate: (p, m, c, refs) => openrouterImageProvider.generate(p, m, { ...c, transport: imageApi }, refs)
   };
   // The tool's description names the model once the media chunk is here
@@ -246,9 +284,9 @@ async function gameWithPhoto(conv: Conversation, model: string): Promise<Message
   await text('cat-jump/index.html', GAME_HTML, conv.id);
   await text('cat-jump/game.js', GAME_JS, conv.id);
   const photo = await storeBytes({ id: id('f'), mime: 'image/png', origin: { kind: 'upload' }, folder: 'photos/', name: 'cat.png' }, new Blob([PNG], { type: 'image/png' }), false);
-  const first = userMessage(conv, null, 'My cat Mochi, the hero of the game.', { attachments: [{ fileId: photo.id, name: 'cat.png', mime: 'image/png', bytes: photo.bytes }] });
+  const first = userMessage(conv, [], 'My cat Mochi, the hero of the game.', { attachments: [{ fileId: photo.id, name: 'cat.png', mime: 'image/png', bytes: photo.bytes }] });
   const { history } = await reply(conv, [first], [answer('A lovely cat: Mochi makes a fine hero.')]);
-  return [...history, userMessage(conv, history.at(-1)!.id, REQUEST)];
+  return [...history, userMessage(conv, history, REQUEST)];
 }
 
 /** Run `fn` with the clock stopped at `time`, so what is named by the time (an image saved with no path) is named the same in every run */
@@ -270,9 +308,9 @@ async function stopped<T>(time: number, fn: () => Promise<T>): Promise<T> {
 async function madeImages(conv: Conversation): Promise<MessageRecord[]> {
   await imageProvider(IMAGE_MODELS.references);
   const photo = await storeBytes({ id: id('f'), mime: 'image/png', origin: { kind: 'upload' }, folder: 'photos/', name: 'garden.png' }, new Blob([PNG], { type: 'image/png' }), false);
-  const first = userMessage(conv, null, 'A photo of my garden.', { attachments: [{ fileId: photo.id, name: 'photos/garden.png', mime: 'image/png', bytes: photo.bytes }] });
+  const first = userMessage(conv, [], 'A photo of my garden.', { attachments: [{ fileId: photo.id, name: 'photos/garden.png', mime: 'image/png', bytes: photo.bytes }] });
   const said = (await reply(conv, [first], [answer('A lovely garden.')])).history;
-  const ask = userMessage(conv, said.at(-1)!.id, 'Make two images: a sunset over the sea, and a mountain lake at dawn.');
+  const ask = userMessage(conv, said, 'Make two images: a sunset over the sea, and a mountain lake at dawn.');
   const { history } = await stopped(new Date(2026, 10, 30, 10, 0, 0).getTime(), () =>
     reply(conv, [...said, ask], [
         call('call_1', 'generate_image', { prompt: 'A sunset over the sea, warm orange sky, calm water', aspect_ratio: '16:9' }),
@@ -280,7 +318,7 @@ async function madeImages(conv: Conversation): Promise<MessageRecord[]> {
       answer('Here are the two images: the sunset over the sea, then the mountain lake at dawn.')
     ])
   );
-  return [...history, userMessage(conv, history.at(-1)!.id, REQUEST)];
+  return [...history, userMessage(conv, history, REQUEST)];
 }
 
 /** Another chat and its working folder, there in every scene: no scene's model reaches it */
@@ -299,9 +337,9 @@ export async function salesFolder(conv: Conversation) {
  * upload), saved by 'outside'
  */
 async function changedOutside(path: string, body: string) {
-  const f = atPath(path)!;
-  await setText(f.id, body, 'outside');
-  await putFile({ ...atPath(path)!, origin: { kind: 'upload' } });
+  const file = () => atPath(path) ?? fail(`No file ${path}`);
+  await setText(file().id, body, 'outside');
+  await putFile({ ...file(), origin: { kind: 'upload' } });
 }
 
 // ---- A long editing session ----
@@ -474,7 +512,7 @@ export async function playSession(conv: Conversation, o: { contextLength?: numbe
   let n = 0;
   for (const [i, turn] of SESSION_TURNS.entries()) {
     await turn.before?.();
-    history = [...history, userMessage(conv, history.at(-1)?.id ?? null, turn.request)];
+    history = [...history, userMessage(conv, history, turn.request)];
     const answers = [...turn.calls.map(([name, args]) => call(`call_${++n}`, name, args)), answer(turn.answer)];
     ({ history } = await reply(conv, history, answers, {
       tool: standIn,
@@ -500,7 +538,7 @@ export const SCENES: Scene[] = [
     name: 'no-folder',
     about: 'A new conversation with no working folder, no attachments and no skill of the user’s (the built-in skill only).',
     conv: conversation('c-none'),
-    setup: async (conv) => [userMessage(conv, null, REQUEST)]
+    setup: async (conv) => [userMessage(conv, [], REQUEST)]
   },
   {
     name: 'working-folder',
@@ -508,7 +546,7 @@ export const SCENES: Scene[] = [
     conv: conversation('c-folder', 'sales-report/'),
     async setup(conv) {
       await salesFolder(conv);
-      return [userMessage(conv, null, REQUEST)];
+      return [userMessage(conv, [], REQUEST)];
     }
   },
   {
@@ -518,7 +556,7 @@ export const SCENES: Scene[] = [
     async setup(conv) {
       settings.value = { ...DEFAULT_SETTINGS, sandboxNetwork: 'none' };
       await salesFolder(conv);
-      return [userMessage(conv, null, REQUEST)];
+      return [userMessage(conv, [], REQUEST)];
     }
   },
   {
@@ -530,9 +568,9 @@ export const SCENES: Scene[] = [
         { path: 'scripts/report.js', mime: 'text/javascript', data: new Blob([REPORT_JS]) },
         { path: 'templates/report.html', mime: 'text/html', data: new Blob([REPORT_HTML]) }
       ]);
-      const first = userMessage(conv, null, 'Use the csv-report skill.');
+      const first = userMessage(conv, [], 'Use the csv-report skill.');
       const { history } = await reply(conv, [first], [call('call_1', 'load_skill', { name: REPORT_SKILL.name }), answer('The csv-report skill is loaded.')]);
-      return [...history, userMessage(conv, history.at(-1)!.id, REQUEST)];
+      return [...history, userMessage(conv, history, REQUEST)];
     }
   },
   {
@@ -549,9 +587,9 @@ export const SCENES: Scene[] = [
         { fileId: photo.id, name: 'beach.png', mime: 'image/png', bytes: photo.bytes },
         { fileId: costs.id, name: 'costs.csv', mime: 'text/csv', text: COSTS_CSV, totalChars: COSTS_CSV.length }
       ];
-      const first = userMessage(conv, null, 'A photo from the trip, and what it cost.', { attachments });
+      const first = userMessage(conv, [], 'A photo from the trip, and what it cost.', { attachments });
       const { history } = await reply(conv, [first], [answer('A sunny beach; the trip cost 1040 in all.')]);
-      return [...history, userMessage(conv, history.at(-1)!.id, REQUEST)];
+      return [...history, userMessage(conv, history, REQUEST)];
     }
   },
   {
@@ -583,7 +621,7 @@ export const SCENES: Scene[] = [
     conv: conversation('c-outside', 'sales-report/'),
     async setup(conv) {
       await salesFolder(conv);
-      const first = userMessage(conv, null, 'What do the notes and the page say?');
+      const first = userMessage(conv, [], 'What do the notes and the page say?');
       const { history } = await reply(conv, [first], [
         call('call_1', 'read_file', { path: 'notes.md' }),
         call('call_2', 'read_file', { path: 'index.html' }),
@@ -591,7 +629,7 @@ export const SCENES: Scene[] = [
       ]);
       await changedOutside('sales-report/notes.md', `${NOTES_MD}- West opens in January.\n`);
       await changedOutside('sales-report/index.html', INDEX_HTML.replace(/Sales report/g, 'Sales report 2026').replace('</body>', '<footer>Prepared by the finance team</footer>\n</body>'));
-      return [...history, userMessage(conv, history.at(-1)!.id, REQUEST)];
+      return [...history, userMessage(conv, history, REQUEST)];
     }
   },
   {
@@ -601,7 +639,7 @@ export const SCENES: Scene[] = [
     conv: conversation('c-garden', 'garden-site/'),
     async setup(conv) {
       for (const [path, body] of Object.entries(GARDEN_FILES)) await text(path, body, conv.id);
-      return [userMessage(conv, null, REQUEST)];
+      return [userMessage(conv, [], REQUEST)];
     }
   },
   {
@@ -613,7 +651,7 @@ export const SCENES: Scene[] = [
     async setup(conv) {
       await salesFolder(conv);
       const history = await playSession(conv, { contextLength: 10_000 });
-      return [...history, userMessage(conv, history.at(-1)!.id, REQUEST)];
+      return [...history, userMessage(conv, history, REQUEST)];
     }
   },
   {
@@ -623,7 +661,7 @@ export const SCENES: Scene[] = [
     async setup(conv) {
       for (const day of WEEKS) await text(`team-notes/2026-11-${day} Weekly.md`, weeklyNote(day), conv.id);
       await text('team-notes/README.md', '# Team notes\n\nOne file per weekly meeting.\n', conv.id);
-      return [userMessage(conv, null, REQUEST)];
+      return [userMessage(conv, [], REQUEST)];
     }
   },
   {
@@ -633,7 +671,7 @@ export const SCENES: Scene[] = [
     contextLength: 8_000,
     async setup(conv) {
       await text('server-logs/access.log', accessLog().text, conv.id);
-      return [userMessage(conv, null, REQUEST)];
+      return [userMessage(conv, [], REQUEST)];
     }
   },
   {
@@ -642,7 +680,7 @@ export const SCENES: Scene[] = [
     conv: conversation('c-page-api'),
     async setup(conv) {
       settings.value = { ...DEFAULT_SETTINGS, pageApi: true };
-      return [userMessage(conv, null, REQUEST)];
+      return [userMessage(conv, [], REQUEST)];
     }
   },
   {
@@ -654,7 +692,7 @@ export const SCENES: Scene[] = [
       await webSettings.save({ searchEngine: 'tools' });
       settings.value = { ...DEFAULT_SETTINGS, appInfoTools: true };
       await salesFolder(conv);
-      return [userMessage(conv, null, REQUEST)];
+      return [userMessage(conv, [], REQUEST)];
     }
   }
 ];

@@ -7,7 +7,7 @@ import { messageOf } from '../lib/parse';
 import { effect, signal } from '@preact/signals';
 import * as repo from '../lib/db/repo';
 import { DATA_KEY_SETTING, setDataKey, currentDataKey } from '../lib/db/sealed';
-import { generateDataKey, importDataKey } from '../lib/crypto/data';
+import { generateDataKey, importDataKey, type DataKey } from '../lib/crypto/data';
 import { vault } from '../lib/vault/client';
 import type { VaultState } from '../lib/keys/accounts';
 import { vaultState, vaultStatusKnown } from './keys';
@@ -67,7 +67,7 @@ async function react(vs: VaultState) {
     const raw = await vault.dataKey('unwrap-data-key', stored.wrapped);
     const key = await importDataKey(raw);
     setDataKey(key);
-    if (!stored.complete) await finishSealing();
+    if (!stored.complete) await finishSealing(key, stored);
     if (stored.pid !== vs.passphraseId) await saveStored({ ...stored, wrapped: await vault.dataKey('wrap-data-key', key.raw), pid: vs.passphraseId });
     dataLock.value = 'unlocked';
     await onUnlocked();
@@ -82,9 +82,10 @@ async function react(vs: VaultState) {
   if (!stored && vs.hasPassphrase && !vs.locked) {
     const key = await generateDataKey();
     // Save the wrapped key before encrypting (if closed midway, it can resume on the next unlock)
-    await saveStored({ wrapped: await vault.dataKey('wrap-data-key', key.raw), pid: vs.passphraseId, complete: false });
+    const s = { wrapped: await vault.dataKey('wrap-data-key', key.raw), pid: vs.passphraseId, complete: false };
+    await saveStored(s);
     setDataKey(key);
-    await finishSealing(true);
+    await finishSealing(key, s);
     dataLock.value = 'unlocked';
     showToast(t('lock.sealed'));
     return;
@@ -109,17 +110,15 @@ async function react(vs: VaultState) {
   }
 }
 
-/** Finish encrypting the existing data (if any remains) */
-async function finishSealing(first = false) {
-  const key = currentDataKey()!;
+/** Finish encrypting the existing data (if any remains) with the data key s wraps */
+async function finishSealing(key: DataKey, s: StoredDataKey) {
   dataWork.value = t('lock.sealing');
   try {
     await repo.resealAll(key, key, (d, total) => (dataWork.value = t('lock.sealingProgress', { done: d, total })));
   } finally {
     dataWork.value = '';
   }
-  await saveStored({ ...stored!, complete: true });
-  void first;
+  await saveStored({ ...s, complete: true });
 }
 
 /** Lock now (lock the vault -> the state change triggers a reload) */

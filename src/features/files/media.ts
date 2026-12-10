@@ -24,7 +24,9 @@ async function sendable(blob: Blob): Promise<Blob> {
     const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(bmp.width, bmp.height));
     if (scale === 1 && blob.size <= SMALL_BYTES && SENT_AS_IS.test(blob.type)) return blob;
     const canvas = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * scale)), Math.max(1, Math.round(bmp.height * scale)));
-    canvas.getContext('2d')!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('No 2D context');
+    ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
     return await canvas.convertToBlob({ type: 'image/webp', quality: 0.85 });
   } finally {
     bmp.close();

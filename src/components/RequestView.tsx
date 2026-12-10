@@ -9,7 +9,7 @@ import { t } from './messages';
 
 /** Pretty JSON with very long strings (images as base64) shortened, for reading; copying gives the full body */
 function shortJson(body: unknown): string {
-  return JSON.stringify(body, (_k, v) => (typeof v === 'string' && v.length > 4000 ? `${v.slice(0, 300)}… (${v.length} chars)` : v), 2) ?? String(body);
+  return JSON.stringify(body, (_k, v: unknown) => (typeof v === 'string' && v.length > 4000 ? `${v.slice(0, 300)}… (${v.length} chars)` : v), 2) ?? String(body);
 }
 
 function Step({ r, n }: { r: SentRequest; n: number }) {

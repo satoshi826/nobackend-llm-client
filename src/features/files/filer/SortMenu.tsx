@@ -7,6 +7,7 @@ import { filerPrefs, setFilerPrefs, type FilerPrefs, type FilerSort } from '../s
 import { t } from '../messages';
 
 const SORT_KEYS = { updated: 'sort.updated', name: 'sort.name', type: 'sort.type', size: 'sort.size' } as const;
+const SORTS: readonly FilerSort[] = ['updated', 'name', 'type', 'size'];
 
 /** Choosing a sort key starts it in its natural direction (newest, largest, A first); the same key turns it around */
 function sortBy(k: FilerSort) {
@@ -41,7 +42,7 @@ export function SortMenu({ prefs }: { prefs: FilerPrefs }) {
       {open && (
         <Popover anchor={anchor.current} onClose={() => setOpen(false)} placement="bottom-end" label={t('filer.sort')} class="w-52">
           <MenuLabel>{t('filer.sort')}</MenuLabel>
-          {(Object.keys(SORT_KEYS) as FilerSort[]).map((k) => (
+          {SORTS.map((k) => (
             <Choice key={k} on={prefs.sort === k} onSelect={() => prefs.sort !== k && sortBy(k)}>
               {t(SORT_KEYS[k])}
             </Choice>

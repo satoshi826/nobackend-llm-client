@@ -135,7 +135,13 @@ export function buildRequestMessages(history: MessageRecord[], systemPrompt: str
   const kept = sent.slice(dropped);
   const notes = notesToSend(kept.map((x) => x.m));
   return {
-    messages: [...system, ...kept.map(({ m, c }) => (notes.has(m.id) ? { ...c, parts: [{ type: 'text' as const, text: `${notesBlock(notes.get(m.id)!)}\n\n` }, ...c.parts] } : c))],
+    messages: [
+      ...system,
+      ...kept.map(({ m, c }) => {
+        const note = notes.get(m.id);
+        return note ? { ...c, parts: [{ type: 'text' as const, text: `${notesBlock(note)}\n\n` }, ...c.parts] } : c;
+      })
+    ],
     dropped
   };
 }

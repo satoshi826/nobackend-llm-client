@@ -76,7 +76,7 @@ function flush(): Promise<void> {
   timer = undefined;
   writing = writing.then(async () => {
     const root = folderChoice?.picked();
-    if (stopped || !loaded || !root || folderChoice!.access() !== 'allowed' || tabState.peek() !== 'active') return;
+    if (stopped || !loaded || !root || folderChoice?.access() !== 'allowed' || tabState.peek() !== 'active') return;
     const groups = [...pending];
     const whole = all;
     // Nothing to write, once the copy was found (or written whole) at start
@@ -124,7 +124,7 @@ export async function forgetFolderCopy() {
   pending.clear();
   keepPending();
   const root = folderChoice?.picked();
-  if (root && folderChoice!.access() === 'allowed') await removeCopy(root).catch(() => {});
+  if (root && folderChoice?.access() === 'allowed') await removeCopy(root).catch(() => {});
 }
 
 // ---- Bringing it back ----

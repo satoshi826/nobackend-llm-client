@@ -27,7 +27,7 @@ export class Tree {
 
   /** The nodes right inside a folder (null: the top) */
   children(dir: NodeId | null): Node[] {
-    return [...(this.kids.get(dir) ?? [])].map((id) => this.nodes.get(id)!);
+    return [...(this.kids.get(dir) ?? [])].flatMap((id) => this.nodes.get(id) ?? []);
   }
 
   /** Every node inside a folder, at any depth (not the folder itself) */
@@ -35,7 +35,8 @@ export class Tree {
     const out: Node[] = [];
     const walk = (id: NodeId) => {
       for (const k of this.kids.get(id) ?? []) {
-        out.push(this.nodes.get(k)!);
+        const n = this.nodes.get(k);
+        if (n) out.push(n);
         walk(k);
       }
     };
@@ -121,8 +122,8 @@ export class Tree {
     for (const id of ids) add(id);
     const done = new Set<NodeId>();
     const path = (id: NodeId, seen: number): string => {
-      const n = this.nodes.get(id)!;
-      if (todo.has(id) && !done.has(id)) {
+      const n = this.nodes.get(id);
+      if (n && todo.has(id) && !done.has(id)) {
         // A parent not in the tree (yet), or a loop, puts the node at the top
         const parent = n.parent !== null && this.nodes.has(n.parent) && seen < 64 ? path(n.parent, seen + 1) : '';
         this.unindex(id);
@@ -131,7 +132,7 @@ export class Tree {
         this.byKey.set(pathKey(p), id);
         done.add(id);
       }
-      return this.paths.get(id)!;
+      return this.paths.get(id) ?? '';
     };
     for (const id of todo) path(id, 0);
   }

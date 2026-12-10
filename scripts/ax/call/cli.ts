@@ -18,6 +18,7 @@
 import { readFileSync } from 'node:fs';
 import { loadSession, runInApp, saveSession, type Session, type SessionStep } from './app.ts';
 import { SCENARIOS } from '../scenarios.ts';
+import { fieldsOf } from '../../../src/lib/parse.ts';
 
 const SCENES = ['no-folder', 'working-folder', 'skill-loaded', 'attachment', 'images', 'images-text-only', 'made-image', 'weekly-notes', 'all-tools', 'network-off'];
 
@@ -53,13 +54,14 @@ function args() {
   if (answer !== undefined) return { ...o, answer: stdin(answer).trim(), call: undefined };
   if (a.length > 1) fail('Give one call, as JSON in one argument: {"note": "…", "name": "<tool>", "arguments": {…}}.');
   if (!a.length) return { ...o, answer: undefined, call: undefined };
-  let call: { name?: unknown; arguments?: unknown; note?: unknown };
+  let raw: unknown;
   try {
-    call = JSON.parse(stdin(a[0]));
+    raw = JSON.parse(stdin(a[0]));
   } catch {
     fail('The call is not JSON: give {"note": "…", "name": "<tool>", "arguments": {…}}.');
   }
-  if (typeof call?.name !== 'string' || !call.name) fail('The call has no "name": give {"note": "…", "name": "<tool>", "arguments": {…}}.');
+  const call = fieldsOf(raw);
+  if (typeof call.name !== 'string' || !call.name) fail('The call has no "name": give {"note": "…", "name": "<tool>", "arguments": {…}}.');
   return { ...o, answer: undefined, call: { name: call.name, arguments: call.arguments ?? {}, ...(typeof call.note === 'string' ? { note: call.note } : {}) } };
 }
 
@@ -82,7 +84,7 @@ if (!had) {
 } else if (o.scenario || o.scene || o.request !== undefined) {
   fail(`The session ${o.session} has started already (${had.scenario ?? had.scene}): leave --scenario, --scene and --request out, or start another session.`);
 } else {
-  const turn = had.turns.at(-1)!;
+  const turn = had.turns.at(-1) ?? fail(`The session ${o.session} has no turn.`);
   if (turn.answer !== undefined) fail('The conversation has ended: the user said nothing more.');
   if (o.answer !== undefined) {
     turn.answer = o.answer;

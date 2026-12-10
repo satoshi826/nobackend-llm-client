@@ -66,18 +66,19 @@ export function sessionTree(r: Reach): SessionTree {
     return { id, path, kind: 'file', size: n.bytes, mtime: n.updatedAt, mode: writable(rel) ? 0o644 : 0o444, owner: OWNER[rel], ...(note ? { note } : {}) };
   };
   const { tree: user, workDir } = r.user;
-  const work = workDir !== null && user.get(workDir)?.kind === 'dir' ? workDir : null;
+  const workNode = workDir === null ? undefined : user.get(workDir);
+  const work = workNode?.kind === 'dir' ? workNode : null;
   add(dir(TOP('/'), '/', 0o555, 'root'), { mount: 'top' });
   add(dir(TOP('/user'), top(MOUNTS.user), work ? 0o555 : 0o755, 'root'), { mount: 'top' });
   let cwd = top(MOUNTS.user);
   if (work) {
     // The folders that lead to the working folder show only the way to it
     const chain: Node[] = [];
-    for (let n = user.get(work); n; n = n.parent === null ? undefined : user.get(n.parent)) chain.unshift(n);
+    for (let n: Node | undefined = work; n; n = n.parent === null ? undefined : user.get(n.parent)) chain.unshift(n);
     for (const n of chain.slice(0, -1)) add(dir(n.id, MOUNTS.user + top(user.pathOf(n.id)), 0o555, 'root', n.updatedAt), { mount: 'user' });
-    cwd = MOUNTS.user + top(user.pathOf(work));
-    add(dir(work, cwd, 0o755, 'work', user.get(work)!.updatedAt), { mount: 'user', relation: 'work' });
-    walk(user, work, (n, path) => {
+    cwd = MOUNTS.user + top(user.pathOf(work.id));
+    add(dir(work.id, cwd, 0o755, 'work', work.updatedAt), { mount: 'user', relation: 'work' });
+    walk(user, work.id, (n, path) => {
       const relation = n.kind === 'dir' ? 'work' : workRelation(path);
       add(n.kind === 'dir' ? dir(n.id, MOUNTS.user + top(path), 0o755, 'work', n.updatedAt) : file(n.id, MOUNTS.user + path, relation, n), { mount: 'user', relation });
     });

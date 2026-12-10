@@ -272,9 +272,9 @@ export function searchBox(): Extension {
           dom,
           top: true,
           mount() {
-            const field = dom.querySelector<HTMLInputElement>('[main-field]')!;
-            field.focus();
-            field.select();
+            const field = dom.querySelector<HTMLInputElement>('[main-field]');
+            field?.focus();
+            field?.select();
           },
           update(u) {
             const query = u.transactions.some((tr) => tr.effects.some((e) => e.is(setSearchQuery)));

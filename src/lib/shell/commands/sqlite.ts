@@ -4,12 +4,12 @@
 // engine the host gives (SqlEngine): a database is read from its file whole, kept in memory, and written back whole
 // when it changed. Not here: .dump, .output, .once, .width, .load, .shell, .system, and the modes ascii, html,
 // insert, quote, qbox and tcl.
-import { resolvePath, strerror } from '../args';
+import { isOneOf, resolvePath, strerror } from '../args';
 import { readAll, TooBig } from '../io';
 import { SqlError, type Command, type CommandContext, type SqlDatabase, type SqlEngine, type SqlStatement, type SqlValue } from '../types';
 
-type Mode = 'list' | 'csv' | 'tabs' | 'line' | 'json' | 'column' | 'table' | 'box' | 'markdown';
-const MODES: Mode[] = ['box', 'column', 'csv', 'json', 'line', 'list', 'markdown', 'table', 'tabs'];
+const MODES = ['box', 'column', 'csv', 'json', 'line', 'list', 'markdown', 'table', 'tabs'] as const;
+type Mode = (typeof MODES)[number];
 const COLUMNAR = new Set<Mode>(['column', 'table', 'box', 'markdown']);
 
 const USAGE = 'sqlite3 [OPTIONS] [FILENAME [SQL]...]';
@@ -68,8 +68,10 @@ const DOT_HELP = `.bail on|off             Stop after hitting an error.  Default
 `;
 
 /** .quit and .exit: the input stops (code: the status the program exits with, at once) */
-class Stop {
-  constructor(readonly code: number | null) {}
+class Stop extends Error {
+  constructor(readonly code: number | null) {
+    super('stop');
+  }
 }
 
 /** A statement that failed: in prepare (it did not compile) or stepping (it failed as it ran), as the CLI words it */
@@ -115,12 +117,13 @@ function displayLines(s: string): string[] {
     return out;
   });
 }
+const ESCAPES: Record<string, string | undefined> = { a: '\x07', b: '\b', e: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
 /** Backslash escapes as the CLI resolves them in a separator or a double-quoted argument */
 function unescape(s: string): string {
   return s.replace(/\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|.)/g, (_, e: string) => {
     if (e[0] === 'x' && e.length > 1) return String.fromCharCode(parseInt(e.slice(1), 16));
     if (/^[0-7]/.test(e)) return String.fromCharCode(parseInt(e, 8));
-    return ({ a: '\x07', b: '\b', e: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' } as Record<string, string>)[e] ?? e;
+    return ESCAPES[e] ?? e;
   });
 }
 /** A dot-command's words: quoted with ' (as written) or " (escapes resolved), else up to a space */
@@ -457,8 +460,8 @@ class Cli {
         return 0;
       case 'mode': {
         if (!args.length) return this.print(`current output mode: ${this.mode}\n`).then(() => 0);
-        const m = args[0] as Mode;
-        if (!MODES.includes(m)) return fail(`Error: mode should be one of: ${MODES.join(' ')}`);
+        const m = args[0];
+        if (!isOneOf(MODES, m)) return fail(`Error: mode should be one of: ${MODES.join(' ')}`);
         this.setMode(m);
         return 0;
       }
@@ -591,7 +594,7 @@ class Cli {
       const counts = new Map<string, number>();
       const renamed: string[] = [];
       const final = names.map((n) => {
-        const total = seen.get(n.toLowerCase())!;
+        const total = seen.get(n.toLowerCase()) ?? 0;
         if (total < 2) return n;
         const k = (counts.get(n.toLowerCase()) ?? 0) + 1;
         counts.set(n.toLowerCase(), k);

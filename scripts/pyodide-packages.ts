@@ -5,16 +5,26 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { fieldsOf, isRecord, stringOf } from '../src/lib/parse.ts';
 
 const ROOT = resolve(dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
-const LOCK = JSON.parse(readFileSync(join(ROOT, 'node_modules/pyodide/pyodide-lock.json'), 'utf8')) as { packages: Record<string, { file_name: string; sha256: string }> };
-const VERSION = (JSON.parse(readFileSync(join(ROOT, 'node_modules/pyodide/package.json'), 'utf8')) as { version: string }).version;
+const json = (path: string): unknown => JSON.parse(readFileSync(join(ROOT, path), 'utf8'));
+const VERSION = stringOf(fieldsOf(json('node_modules/pyodide/package.json')).version);
+if (!VERSION) throw new Error('node_modules/pyodide/package.json has no version');
 const DIR = join(ROOT, 'tmp/pyodide-packages');
 
 /** Where the app loads Pyodide's packages from: requests under it are what pyodidePackage answers */
 export const PYODIDE_CDN = `https://cdn.jsdelivr.net/pyodide/v${VERSION}/full/`;
 
-const SHA256 = new Map(Object.values(LOCK.packages).map((p) => [p.file_name, p.sha256]));
+const LOCK = fieldsOf(json('node_modules/pyodide/pyodide-lock.json')).packages;
+if (!isRecord(LOCK)) throw new Error('node_modules/pyodide/pyodide-lock.json lists no packages');
+/** Each package file's sha256, by the file's name */
+const SHA256 = new Map(
+  Object.values(LOCK).flatMap((p) => {
+    const { file_name: name, sha256: hash } = fieldsOf(p);
+    return typeof name === 'string' && typeof hash === 'string' ? [[name, hash] as const] : [];
+  })
+);
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
 /** The file at a URL under PYODIDE_CDN, as its lock file has it; undefined for a file the lock does not list */

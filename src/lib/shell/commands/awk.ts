@@ -169,7 +169,8 @@ function awkRegex(src: string): RegExp {
       else if (n in ESC) out += ESC[n];
       else if ('sSwWB'.includes(n)) out += `\\${n}`;
       else if (/[0-7]/.test(n)) {
-        const o = /^[0-7]{1,3}/.exec(src.slice(i))![0];
+        // n is a digit, so this always matches at least it
+        const o = /^[0-7]{1,3}/.exec(src.slice(i))?.[0] ?? n;
         out += lit(String.fromCharCode(parseInt(o, 8)));
         i += o.length - 1;
       } else out += lit(n);
@@ -368,11 +369,12 @@ function lex(src: string): Tok[] {
       i++;
       push('re', raw);
     } else if (/[0-9.]/.test(c) && /^(\d|\.\d)/.test(src.slice(i, i + 2))) {
-      const m = /^(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/.exec(src.slice(i))![0];
+      // The test above makes sure this matches
+      const m = /^(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/.exec(src.slice(i))?.[0] ?? c;
       push('num', m);
       i += m.length;
     } else if (/[A-Za-z_]/.test(c)) {
-      const name = /^[A-Za-z_]\w*/.exec(src.slice(i))![0];
+      const name = /^[A-Za-z_]\w*/.exec(src.slice(i))?.[0] ?? c;
       i += name.length;
       if (name === 'getline') throw unsupported('getline');
       if (KEYWORDS.has(name)) push('kw', name === 'func' ? 'function' : name);
@@ -611,18 +613,18 @@ class Parser {
             err = t.v === '/dev/stderr';
             this.i += 2;
           }
-          return this.simple({ k: p.v as 'print', args, err });
+          return this.simple({ k: p.v, args, err });
         }
         case 'next':
         case 'nextfile':
         case 'break':
         case 'continue':
           this.i++;
-          return this.simple({ k: p.v as 'next' });
+          return this.simple({ k: p.v });
         case 'exit':
         case 'return':
           this.i++;
-          return this.simple({ k: p.v as 'exit', e: this.ends() ? undefined : this.expr() });
+          return this.simple({ k: p.v, e: this.ends() ? undefined : this.expr() });
         case 'delete': {
           this.i++;
           const name = this.name();
@@ -829,6 +831,11 @@ class Parser {
           if (!es.length) this.error();
           return es.length === 1 ? es[0] : { k: 'tuple', es };
         }
+        break;
+      case 'kw':
+      case 'nl':
+      case 'eof':
+        break;
     }
     this.i--;
     this.error();
@@ -848,8 +855,10 @@ enum Sig {
   Return
 }
 /** next, nextfile or exit from inside a function, to the rule that called it */
-class Jump {
-  constructor(readonly sig: Sig) {}
+class Jump extends Error {
+  constructor(readonly sig: Sig) {
+    super();
+  }
 }
 /** A function's local: a value or an array; `bind` makes an array the caller passed unset into one of the caller's */
 interface Cell {
@@ -928,7 +937,9 @@ class Awk {
   }
 
   private str(v: Val) {
-    return str(v, str(this.globals.get('CONVFMT') as Val, '%.6g'));
+    // CONVFMT is set from the start, so it is never an array
+    const fmt = this.globals.get('CONVFMT');
+    return str(v, fmt instanceof Map ? '%.6g' : str(fmt, '%.6g'));
   }
 
   private key(keys: Expr[]): string {
@@ -975,12 +986,12 @@ class Awk {
     while (f.length < n) f.push('');
     f.length = n;
     this.nf = n;
-    this.rebuild();
+    this.rebuild(f);
   }
 
-  private rebuild() {
+  private rebuild(fields: Val[]) {
     const ofs = this.str(this.getVar('OFS'));
-    this.record = this.fields!.map((v) => this.str(v)).join(ofs);
+    this.record = fields.map((v) => this.str(v)).join(ofs);
   }
 
   private getField(n: number): Val {
@@ -999,7 +1010,7 @@ class Awk {
     while (f.length < i) f.push('');
     f[i - 1] = v;
     this.nf = f.length;
-    this.rebuild();
+    this.rebuild(f);
   }
 
   regex(src: string): RegExp {
@@ -1142,7 +1153,10 @@ class Awk {
         return s(0).indexOf(s(1)) + 1;
       case 'split': {
         const t = s(0);
-        const a = this.getArray((args[1] as { name: string }).name);
+        // The parser takes only a name there
+        const to = args[1];
+        if (to.k !== 'var') throw new AwkError('split: the second argument must be an array name');
+        const a = this.getArray(to.name);
         const parts = args.length < 3 ? this.splitBy(t, this.str(this.getVar('FS'))) : args[2].k === 're' ? (t ? splitRe(t, args[2].re) : []) : this.splitBy(t, s(2));
         a.clear();
         parts.forEach((p, i) => a.set(String(i + 1), new StrNum(p)));
@@ -1206,14 +1220,17 @@ class Awk {
   }
 
   private call(name: string, args: Expr[]): Val {
-    const f = this.prog.funcs.get(name)!;
+    const f = this.prog.funcs.get(name);
+    // The parser checked every name called
+    if (!f) throw new AwkError(`function ${name} never defined`);
     if (this.frames.length > 2000) throw new AwkError(`function call nesting too deep (in ${name})`);
     const caller = this.frames.at(-1);
     const frame = new Map<string, Cell>();
     for (const [i, p] of f.params.entries()) {
       const a = args[i];
       if (a?.k === 'var') {
-        const v = caller?.has(a.name) ? caller.get(a.name)!.v : this.globals.get(a.name);
+        const local = caller?.get(a.name);
+        const v = local ? local.v : this.globals.get(a.name);
         if (v instanceof Map) {
           frame.set(p, { v });
           continue;
@@ -1444,10 +1461,13 @@ const awk: Command = {
     let src: string;
     try {
       if (o.has('f')) src = (await Promise.all(o.all('f').map(async (f) => text(await readInput(ctx, f))))).join('\n');
-      else if (operands.length) src = operands.shift()!;
       else {
-        await ctx.stderr.write("usage: awk [-F SEP] [-v VAR=VALUE]... ['PROGRAM' | -f PROGFILE] [FILE]...\n");
-        return 2;
+        const program = operands.shift();
+        if (program === undefined) {
+          await ctx.stderr.write("usage: awk [-F SEP] [-v VAR=VALUE]... ['PROGRAM' | -f PROGFILE] [FILE]...\n");
+          return 2;
+        }
+        src = program;
       }
     } catch (e) {
       await ctx.stderr.write(`awk: couldn't open file ${o.get('f')}: ${strerror(e)}\n`);

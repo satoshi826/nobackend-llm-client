@@ -10,6 +10,8 @@ import { allFiles, allFolders, ensureCatalog, folderPath } from '../../../src/li
 import { readText } from '../../../src/lib/db/files';
 import type { MessageRecord } from '../../../src/lib/db/schema';
 import type { FetchMiss } from '../../../src/lib/fetcher/miss';
+import type { Fetched } from '../../../src/lib/fetcher/protocol';
+import { fieldsOf, stringOf } from '../../../src/lib/parse';
 import { serializeSkillMd } from '../../../src/lib/skills/skill';
 import type { Tool } from '../../../src/lib/tools/types';
 import { SERVICES } from '../../../src/lib/tools/services';
@@ -106,7 +108,7 @@ async function filesNow(): Promise<Files> {
 /** A message the model reads, as text; an image is named, its data left out */
 function textOf(m: WireMessage): string {
   if (typeof m.content === 'string') return m.content;
-  return (m.content ?? []).map((p) => (p.type === 'text' ? p.text! : `[${p.type}: ${p.image_url?.url.split(',')[0] ?? ''}]`)).join('\n');
+  return (m.content ?? []).map((p) => (p.type === 'text' ? p.text : `[${p.type}: ${p.type === 'image_url' ? p.image_url.url.split(',')[0] : ''}]`)).join('\n');
 }
 
 /** The tokens a request carries, estimated as scripts/ax/view/ estimates them */
@@ -116,7 +118,7 @@ const tokensOf = (b: WireBody) =>
 
 /** A plan for an approval card, short: its strings cut, functions (text loaded when the card opens) left out */
 function brief(plan: unknown): string {
-  const s = JSON.stringify(plan, (_k, v) => (typeof v === 'string' && v.length > 120 ? `${v.slice(0, 120)}… (${v.length} chars)` : v));
+  const s = JSON.stringify(plan, (_k, v: unknown) => (typeof v === 'string' && v.length > 120 ? `${v.slice(0, 120)}… (${v.length} chars)` : v));
   return s === undefined ? 'none' : s.length > 600 ? `${s.slice(0, 600)}…` : s;
 }
 
@@ -134,7 +136,8 @@ function parsed(args: unknown): unknown {
 const services: Transport = {
   async fetch(url, init) {
     if (String(url) === joinUrl(SERVICES.tavily.baseUrl, 'search')) {
-      const { query } = JSON.parse(String(init.body)) as { query: string };
+      const query = stringOf(fieldsOf(JSON.parse(String(init.body))).query);
+      if (query === undefined) throw new Error('The search request has no query');
       return new Response(JSON.stringify({ results: searchFixture(query) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     throw new TypeError('Failed to fetch');
@@ -150,9 +153,13 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
   if (!scene) throw new Error(`No scene ${sceneName}: ${SCENES.map((s) => s.name).join(', ')}`);
   const set = await setUpScene(scene);
   const cid = set.conv.id;
-  const last = set.history.at(-1)!;
   const request = turns[0]?.request;
-  let history: MessageRecord[] = request === undefined ? set.history : [...set.history.slice(0, -1), { ...last, parts: [{ type: 'text', text: request }] }];
+  let history: MessageRecord[] = set.history;
+  if (request !== undefined) {
+    const last = set.history.at(-1);
+    if (!last) throw new Error(`The scene ${sceneName} has no [REQUEST] to put the request in`);
+    history = [...set.history.slice(0, -1), { ...last, parts: [{ type: 'text', text: request }] }];
+  }
   const steps = turns.flatMap((t) => t.steps);
   const out: StepResult[] = steps.map(() => ({ asked: [] }));
   const state: AxState = { before: await filesNow(), turns: [], offered: [], tokens: { requests: 0, sent: 0 } };
@@ -161,7 +168,11 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
   let now = -1;
   const ask = (line: string) => out[now]?.asked.push(line);
   // The conversation as it is now (a call may have given it a working folder)
-  const conv = () => conversations.value.find((c) => c.id === cid)!;
+  const conv = () => {
+    const c = conversations.value.find((x) => x.id === cid);
+    if (!c) throw new Error(`The conversation ${cid} is gone`);
+    return c;
+  };
 
   // The fetch page asks the user before each fetch, and gets the address from the fixtures
   const stopFetch = effect(() => {
@@ -170,7 +181,7 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
     const step = steps[now];
     const warn = req.check ? ` (an address the model put together: the page marks its new parts${req.check.match ? ' and warns that they hold text of the conversation' : ''})` : '';
     ask(`The fetch page asked the user whether to ${req.mode === 'save' ? 'save' : 'read'} ${req.url}${warn}; the user ${step?.decline ? 'declined' : 'allowed it'}.`);
-    const got = step?.decline ? ({ miss: 'declined' } as FetchMiss) : fetchFixture(req.url);
+    const got: Fetched | FetchMiss = step?.decline ? { miss: 'declined' } : fetchFixture(req.url);
     queueMicrotask(() => req.done(got));
   });
   // run_javascript asks which of the files it wrote to save
@@ -214,7 +225,7 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
     currentId.value = shownId.value = cid;
     let offset = 0;
     for (const [n, turn] of turns.entries()) {
-      if (n > 0) history = [...history, userMessage(conv(), history.at(-1)!.id, turn.request ?? '')];
+      if (n > 0) history = [...history, userMessage(conv(), history, turn.request ?? '')];
       messages.value = history;
       const first = offset;
       const answers = [...turn.steps.map((s, i) => call(callId(first + i), s.name, s.arguments)), answer(turn.answer ?? 'Done.')];

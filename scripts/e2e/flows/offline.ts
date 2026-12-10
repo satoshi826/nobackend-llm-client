@@ -11,10 +11,12 @@ const swReady = (page: Page) => until('the Service Worker to control the page', 
  */
 const swUpdate = (page: Page) =>
   page.evaluate(async () => {
-    const reg = (await navigator.serviceWorker.getRegistration())!;
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) throw new Error('No Service Worker is registered');
     const activated = new Promise<void>((ok) =>
       reg.addEventListener('updatefound', () => {
-        const sw = reg.installing!;
+        const sw = reg.installing;
+        if (!sw) throw new Error('A Service Worker update was found with none installing');
         sw.addEventListener('statechange', () => sw.state === 'activated' && ok());
       })
     );

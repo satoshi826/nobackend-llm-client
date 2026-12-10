@@ -1,5 +1,6 @@
 // Lazy-loaded highlight.js chunk (registers only commonly used languages)
 import hljs from 'highlight.js/lib/core';
+import type { LanguageFn } from 'highlight.js';
 import bash from 'highlight.js/lib/languages/bash';
 import c from 'highlight.js/lib/languages/c';
 import cpp from 'highlight.js/lib/languages/cpp';
@@ -25,7 +26,7 @@ import powershell from 'highlight.js/lib/languages/powershell';
 import dockerfile from 'highlight.js/lib/languages/dockerfile';
 import ini from 'highlight.js/lib/languages/ini';
 
-const langs: Record<string, any> = {
+const langs: Record<string, LanguageFn> = {
   bash, c, cpp, csharp, css, diff, go, java, javascript, json, kotlin, markdown, php, python, ruby, rust, sql, swift, typescript, xml, yaml, powershell, dockerfile, ini
 };
 for (const [name, def] of Object.entries(langs)) hljs.registerLanguage(name, def);

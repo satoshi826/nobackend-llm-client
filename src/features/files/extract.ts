@@ -56,12 +56,18 @@ export async function extractText(file: File): Promise<Extracted> {
 let workerPort: Worker | null = null;
 /** The worker's URL as Trusted Types lets it through, made once: a page may create a policy of one name only once */
 let workerScriptUrl: string | undefined;
+/**
+ * What of Trusted Types this module calls, which lib.dom does not declare: where the browser has none, the name is not
+ * defined at all (so it is read after typeof). The URL it makes is a TrustedScriptURL, which Worker takes where its
+ * type says string
+ */
+declare const trustedTypes: { createPolicy(name: string, rules: { createScriptURL(u: string): string }): { createScriptURL(u: string): string } } | undefined;
 
 /** pdf.js worker created through a Trusted Types policy that allows only the bundled worker URL */
 function pdfWorker(url: string): Worker {
   if (workerPort) return workerPort;
-  const tt = (globalThis as any).trustedTypes;
-  const scriptUrl: string = (workerScriptUrl ??= tt?.createPolicy
+  const tt = typeof trustedTypes === 'undefined' ? undefined : trustedTypes;
+  const scriptUrl = (workerScriptUrl ??= tt
     ? tt
         .createPolicy('app-pdf', {
           createScriptURL: (u: string) => {
@@ -135,8 +141,9 @@ function pdfToText(data: ArrayBuffer): Promise<string> {
         const tc = await page.getTextContent();
         let line = '';
         const lines: string[] = [];
-        for (const item of tc.items as { str?: string; hasEOL?: boolean }[]) {
-          if (typeof item.str !== 'string') continue;
+        for (const item of tc.items) {
+          // Marked content (no text) is skipped
+          if (!('str' in item)) continue;
           line += item.str;
           if (item.hasEOL) {
             lines.push(line);
@@ -162,7 +169,9 @@ export async function drawPdfPage(doc: PdfDoc, n: number, canvas: HTMLCanvasElem
   const viewport = page.getViewport({ scale });
   canvas.width = Math.round(viewport.width);
   canvas.height = Math.round(viewport.height);
-  await page.render({ canvas, canvasContext: canvas.getContext('2d')!, viewport }).promise;
+  const canvasContext = canvas.getContext('2d');
+  if (!canvasContext) throw new Error('No 2D context');
+  await page.render({ canvas, canvasContext, viewport }).promise;
   page.cleanup();
 }
 

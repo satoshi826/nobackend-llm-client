@@ -66,9 +66,10 @@ function show(t: { el: Element; text: string; cut: boolean }) {
   const r = t.el.getBoundingClientRect();
   const w = bubble.offsetWidth;
   const h = bubble.offsetHeight;
+  const b = bubble;
   const place = (left: number, top: number) => {
-    bubble!.style.left = `${Math.round(Math.max(EDGE, Math.min(innerWidth - w - EDGE, left)))}px`;
-    bubble!.style.top = `${Math.round(Math.max(EDGE, Math.min(innerHeight - h - EDGE, top)))}px`;
+    b.style.left = `${Math.round(Math.max(EDGE, Math.min(innerWidth - w - EDGE, left)))}px`;
+    b.style.top = `${Math.round(Math.max(EDGE, Math.min(innerHeight - h - EDGE, top)))}px`;
   };
   // A pressable one (help): above its setting's row (below when there is no room), starting where it starts
   if (t.el.hasAttribute('data-tip-press')) {

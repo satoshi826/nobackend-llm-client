@@ -130,7 +130,8 @@ export function Popover({
       return;
     }
     if (e.key === 'Tab' && role === 'dialog') {
-      const list = focusables(ref.current!);
+      if (!ref.current) return;
+      const list = focusables(ref.current);
       const at = list.findIndex((x) => x === document.activeElement);
       if (e.shiftKey ? at <= 0 : at === list.length - 1) {
         e.preventDefault();

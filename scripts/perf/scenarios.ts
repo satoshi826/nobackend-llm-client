@@ -1,6 +1,7 @@
 // What a measurement does: each scenario seeds its data (not measured), then measures its steps in order.
 // `ready` conditions run in the page; they look at what is on screen (data-message-id, data-entry).
 import type { Locator, Page } from 'playwright';
+import { fieldsOf, stringOf } from '../../src/lib/parse.ts';
 import type { Probe, Metrics } from './measure.ts';
 
 /** The data every scenario starts from (src/perf/index.ts seed) */
@@ -18,11 +19,39 @@ export interface Scenario {
 /** Open the app with an empty database, fill it, and slow the CPU for what follows */
 async function prepare(probe: Probe, base: string, cpu: number, seed: object = SEED) {
   await probe.page.goto(`${base}/`);
-  await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
-  await probe.page.evaluate((spec) => (window as unknown as { __perf: { seed(s: unknown): Promise<void> } }).__perf.seed(spec), seed);
+  await toolsLoaded(probe.page);
+  await tool(probe.page, 'seed', seed);
   // Leave the page, so the next step opens the app anew (a change of the hash alone would not reload it)
   await probe.page.goto('about:blank');
   await probe.throttle(cpu);
+}
+
+/**
+ * Runs in the page: one of the app's perf tools (src/perf/index.ts exposePerfTools, window.__perf) called with `args`,
+ * and what it gives back once it settles. optional: nothing when the build has no such tool (an older one); background:
+ * not waited for, but kept as window.__perfRunning
+ */
+function callTool({ name, args, optional, background }: { name: string; args: unknown[]; optional?: boolean; background?: boolean }): unknown {
+  const tools = '__perf' in window ? window.__perf : undefined;
+  const fn: unknown = typeof tools === 'object' && tools !== null ? Reflect.get(tools, name) : undefined;
+  if (typeof fn !== 'function') {
+    if (optional) return undefined;
+    throw new Error(`The app has no perf tool ${name}`);
+  }
+  const result: unknown = Reflect.apply(fn, tools, args);
+  if (!background) return result;
+  Object.assign(window, { __perfRunning: result });
+  return undefined;
+}
+/** A perf tool of the page called, and what it gave back (unparsed) */
+const tool = (page: Page, name: string, ...args: unknown[]) => page.evaluate(callTool, { name, args });
+/** Until the app has put its perf tools on the page */
+const toolsLoaded = (page: Page) => page.waitForFunction(() => '__perf' in window && !!window.__perf, undefined, { timeout: 60_000 });
+/** The width of the page's viewport (each page of a run is given one) */
+function width(page: Page): number {
+  const size = page.viewportSize();
+  if (!size) throw new Error('The page has no viewport size');
+  return size.width;
 }
 
 const shown = (id: string) => `!!document.querySelector('[data-message-id="${id}"]')`;
@@ -31,7 +60,7 @@ const chosen = (title: string) =>
   `!!document.querySelector('button[aria-current="true"]')?.textContent.includes(${JSON.stringify(title)}) && document.querySelector('main h1')?.textContent === ${JSON.stringify(title)}`;
 /** On a phone, the sidebar is a drawer: opened before what is timed */
 async function sidebar(page: Page) {
-  if (page.viewportSize()!.width >= 768 || (await page.locator('[data-dialog-backdrop]').count())) return;
+  if (width(page) >= 768 || (await page.locator('[data-dialog-backdrop]').count())) return;
   await page.getByRole('button', { name: 'Menu', exact: true }).locator('visible=true').first().click();
   // Slid in: a press on it is not held back by its motion
   await page.locator('aside').evaluate(async (el) => {
@@ -41,7 +70,8 @@ async function sidebar(page: Page) {
 }
 /** A long press, as a finger makes it on a touch screen */
 async function longPress(page: Page, target: Locator) {
-  const box = (await target.boundingBox())!;
+  const box = await target.boundingBox();
+  if (!box) throw new Error('The target of the long press is not shown');
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
   await page.waitForTimeout(700);
@@ -57,8 +87,7 @@ async function rowClick(probe: Probe, title: string): Promise<() => Promise<void
   const row = await probe.page.getByRole('button', { name: title, exact: true }).first().elementHandle();
   return () => row.click();
 }
-type Tools = { __perf: { touch(id: string): void; openModels(): void; settingsTab(tab: string): void; addFiles(n: number): Promise<void>; moveFolder(from: string, to: string): Promise<void>; encrypt(): Promise<void>; seed(s: unknown): Promise<void>; search(q: string): Promise<number> } };
-const touch = (probe: Probe, id: string) => probe.page.evaluate((x) => (window as unknown as Tools).__perf.touch(x), id);
+const touch = (probe: Probe, id: string) => tool(probe.page, 'touch', id);
 const entries = () => `document.querySelectorAll('[data-entry]').length`;
 /** The preview every file and image opens in (before it, a file's page took the main area's place: --base runs that) */
 const previewShown = `document.querySelector('[role="dialog"][aria-label="Preview"]')`;
@@ -73,7 +102,12 @@ const PASSPHRASE = 'perf-passphrase';
 const SHELL_FILES = 1000;
 /** Stored files of the working folder the bash scenario runs its lines on */
 const BASH_FILES = 1000;
-type ShellAnswer = { code: number; stderr: string; error?: string; read: number; changes: number; answerBytes: number };
+/** What the perf tool `shell` tells of a line it ran (src/perf/index.ts shell): what the scenario checks */
+type ShellAnswer = { code: number; read: number; changes: number; answerBytes: number };
+function parseShellAnswer(v: unknown): ShellAnswer | undefined {
+  const { code, read, changes, answerBytes } = fieldsOf(v);
+  return typeof code === 'number' && typeof read === 'number' && typeof changes === 'number' && typeof answerBytes === 'number' ? { code, read, changes, answerBytes } : undefined;
+}
 const modelRows = () => `document.querySelectorAll('[role="dialog"] li').length`;
 
 export const SCENARIOS: Scenario[] = [
@@ -87,7 +121,7 @@ export const SCENARIOS: Scenario[] = [
       out.open = await probe.load(`${base}/#/c/perf-long`, shown(LAST_MESSAGE));
       // An answer written again, 1,200 pieces of text, 3 a frame, through the app's own updates
       out.stream = await probe.action(
-        () => probe.page.evaluate(() => (window as unknown as { __perf: { stream(o: unknown): Promise<void> } }).__perf.stream({ tokens: 1200, perFrame: 3 })),
+        () => tool(probe.page, 'stream', { tokens: 1200, perFrame: 3 }),
         'true'
       );
       const text = 'Typing a question of a usual length into the input box, one key at a time.';
@@ -108,7 +142,7 @@ export const SCENARIOS: Scenario[] = [
       const out: Record<string, Metrics> = {};
       // 7,200 pieces of text, 8 a frame, through the app's own updates
       out.stream = await probe.action(
-        () => probe.page.evaluate(() => (window as unknown as { __perf: { stream(o: unknown): Promise<void> } }).__perf.stream({ tokens: 7200, perFrame: 8, code: true })),
+        () => tool(probe.page, 'stream', { tokens: 7200, perFrame: 8, code: true }),
         'true'
       );
       out.heap = { heap: await probe.heap() };
@@ -123,7 +157,7 @@ export const SCENARIOS: Scenario[] = [
       await probe.load(`${base}/#/c/perf-c0`, shown('perf-c0-a'));
       const out: Record<string, Metrics> = {};
       out.stream = await probe.action(
-        () => probe.page.evaluate(() => (window as unknown as { __perf: { stream(o: unknown): Promise<void> } }).__perf.stream({ tokens: 1200, perFrame: 3, tools: 12 })),
+        () => tool(probe.page, 'stream', { tokens: 1200, perFrame: 3, tools: 12 }),
         'true'
       );
       out.heap = { heap: await probe.heap() };
@@ -154,7 +188,7 @@ export const SCENARIOS: Scenario[] = [
       // Pick five entries one by one: with their check boxes, which show on hover; on a phone, which has none, a long
       // press on the first starts picking (not timed) and a tap picks each of the others
       const picked = `document.querySelectorAll('[data-entry] input[type="checkbox"]:checked').length === 5`;
-      if (probe.page.viewportSize()!.width < 768) {
+      if (width(probe.page) < 768) {
         await longPress(probe.page, probe.page.locator('[data-entry]').first());
         await probe.page.waitForFunction(`document.querySelectorAll('[data-entry] input[type="checkbox"]:checked').length === 1`, undefined, { timeout: 60_000 });
         out.select = await probe.action(async () => {
@@ -167,7 +201,7 @@ export const SCENARIOS: Scenario[] = [
         }, picked);
       await probe.page.getByRole('button', { name: 'Clear selection', exact: true }).click();
       // On a phone the field opens from its button first (not timed)
-      if (probe.page.viewportSize()!.width < 640) await probe.page.getByRole('button', { name: 'Search files', exact: true }).click();
+      if (width(probe.page) < 640) await probe.page.getByRole('button', { name: 'Search files', exact: true }).click();
       const field = probe.page.getByRole('textbox').locator('visible=true').first();
       out.search = await probe.action(() => field.fill('notes-17'), `${entries()} < ${SEED.files} && ${entries()} > 0`);
       await field.fill('');
@@ -194,10 +228,7 @@ export const SCENARIOS: Scenario[] = [
       // The same while the Files tab is open: its rows show conversation names
       out.sendInFiles = await probe.action(() => touch(probe, 'perf-c3000'), 'true');
       // 50 files saved one after another (each save announces a change)
-      out.addFiles = await probe.action(
-        () => probe.page.evaluate(() => (window as unknown as Tools).__perf.addFiles(50)),
-        'true'
-      );
+      out.addFiles = await probe.action(() => tool(probe.page, 'addFiles', 50), 'true');
       out.heap = { heap: await probe.heap() };
       return out;
     }
@@ -245,9 +276,7 @@ export const SCENARIOS: Scenario[] = [
       // The stylesheet written anew, as a model edits the page it made: the preview loads the site again and draws it
       await frame.locator('body').evaluate((b) => (b.dataset.drawn = 'before'));
       out.edit = await probe.action(async () => {
-        await page.evaluate(() =>
-          (window as unknown as { __perf: { editSite(path: string, text: string): Promise<void> } }).__perf.editSite('site/style.css', 'body { font: 15px system-ui; margin: 1rem } table { border-collapse: collapse } td { border: 1px solid #999; padding: 2px 6px }')
-        );
+        await tool(page, 'editSite', 'site/style.css', 'body { font: 15px system-ui; margin: 1rem } table { border-collapse: collapse } td { border: 1px solid #999; padding: 2px 6px }');
         await drawn();
       }, 'true');
       out.heap = { heap: await probe.heap() };
@@ -260,7 +289,7 @@ export const SCENARIOS: Scenario[] = [
     async run(probe, base, cpu) {
       const { page } = probe;
       await page.goto(`${base}/`);
-      await page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
+      await toolsLoaded(page);
       // Venice's key saved as on the first start, its passphrase left for later
       await page.getByRole('button', { name: /Venice\.ai/ }).click();
       const keys = page.frameLocator('iframe[title="Key settings"]');
@@ -268,7 +297,7 @@ export const SCENARIOS: Scenario[] = [
       await keys.getByRole('button', { name: /save/i }).click();
       await page.frameLocator('iframe[title="Key protection"]').getByRole('textbox').first().waitFor();
       await page.getByRole('button', { name: 'Later' }).click();
-      await page.evaluate((spec) => (window as unknown as Tools).__perf.seed(spec), { conversations: 3 });
+      await tool(page, 'seed', { conversations: 3 });
       await page.goto('about:blank');
       await page.goto(`${base}/#/c/perf-c0`);
       await page.waitForFunction(shown('perf-c0-a'), undefined, { timeout: 60_000 });
@@ -302,7 +331,7 @@ export const SCENARIOS: Scenario[] = [
       await probe.page.goto(`${base}/#/c/perf-c0`);
       await probe.page.waitForFunction(shown('perf-c0-a'), undefined, { timeout: 60_000 });
       const out: Record<string, Metrics> = {};
-      out.open = await probe.action(() => probe.page.evaluate(() => (window as unknown as Tools).__perf.openModels()), `${modelRows()} >= 20`);
+      out.open = await probe.action(() => tool(probe.page, 'openModels'), `${modelRows()} >= 20`);
       // A search typed one key at a time, as a person types it
       out.search = await probe.action(async () => {
         await probe.page.locator('[role="dialog"] input').first().click();
@@ -335,7 +364,7 @@ export const SCENARIOS: Scenario[] = [
       await probe.page.waitForFunction(shown('perf-c0-a'), undefined, { timeout: 60_000 });
       const out: Record<string, Metrics> = {};
       const table = `document.querySelectorAll('[role="dialog"] [role="img"]').length`;
-      out.open = await probe.action(() => probe.page.evaluate(() => (window as unknown as Tools).__perf.settingsTab('usage')), `${table} > 0`);
+      out.open = await probe.action(() => tool(probe.page, 'settingsTab', 'usage'), `${table} > 0`);
       out.all = await probe.action(() => probe.page.locator('[role="dialog"]').getByText('All', { exact: true }).first().click(), `${table} > 0 && !document.querySelector('[role="dialog"]')?.textContent?.includes('Loading')`);
       out.heap = { heap: await probe.heap() };
       return out;
@@ -354,8 +383,8 @@ export const SCENARIOS: Scenario[] = [
       await probe.page.keyboard.press('Escape');
       // Ready when a screenful shows (a list that draws every skill first is ready only after all of them): 20 skills,
       // on a phone 2
-      const screenful = probe.page.viewportSize()!.width < 768 ? 'skill-001' : 'skill-019';
-      out.tab = await probe.action(() => probe.page.evaluate(() => (window as unknown as Tools).__perf.settingsTab('skills')), `document.body.textContent.includes('${screenful}')`);
+      const screenful = width(probe.page) < 768 ? 'skill-001' : 'skill-019';
+      out.tab = await probe.action(() => tool(probe.page, 'settingsTab', 'skills'), `document.body.textContent.includes('${screenful}')`);
       // Down to the end of the list, a screenful at a time
       out.scroll = await probe.action(async () => {
         for (let i = 0; i < 200; i++) {
@@ -400,8 +429,8 @@ export const SCENARIOS: Scenario[] = [
     label: 'An image among 1,500, and the next ones',
     async run(probe, base, cpu) {
       await probe.page.goto(`${base}/`);
-      await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
-      await probe.page.evaluate(() => (window as unknown as Tools).__perf.seed({ images: 1500 }));
+      await toolsLoaded(probe.page);
+      await tool(probe.page, 'seed', { images: 1500 });
       await probe.page.goto('about:blank');
       await probe.page.goto(`${base}/#/files?type=image`);
       await probe.page.waitForFunction(`${entries()} >= 30`, undefined, { timeout: 60_000 });
@@ -425,12 +454,9 @@ export const SCENARIOS: Scenario[] = [
     label: 'Files of every kind with a passphrase (3,000 texts, 1,500 images, 500 others): switching kinds and scrolling',
     async run(probe, base, cpu) {
       await probe.page.goto(`${base}/`);
-      await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
-      await probe.page.evaluate(async () => {
-        const { __perf } = window as unknown as Tools;
-        await __perf.encrypt();
-        await __perf.seed({ files: 3000, folders: 30, images: 1500, others: 500 });
-      });
+      await toolsLoaded(probe.page);
+      await tool(probe.page, 'encrypt');
+      await tool(probe.page, 'seed', { files: 3000, folders: 30, images: 1500, others: 500 });
       await probe.throttle(cpu);
       const out: Record<string, Metrics> = {};
       const to = (hash: string) => probe.page.evaluate((h) => (location.hash = h), hash);
@@ -460,12 +486,9 @@ export const SCENARIOS: Scenario[] = [
     label: 'Scrolling through 1,500 images with a passphrase',
     async run(probe, base, cpu) {
       await probe.page.goto(`${base}/`);
-      await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
-      await probe.page.evaluate(async () => {
-        const { __perf } = window as unknown as Tools;
-        await __perf.encrypt();
-        await __perf.seed({ images: 1500 });
-      });
+      await toolsLoaded(probe.page);
+      await tool(probe.page, 'encrypt');
+      await tool(probe.page, 'seed', { images: 1500 });
       await probe.throttle(cpu);
       const out: Record<string, Metrics> = {};
       out.open = await probe.action(() => probe.page.evaluate(() => (location.hash = '#/files?type=image')), `${entries()} >= 30`);
@@ -497,7 +520,14 @@ export const SCENARIOS: Scenario[] = [
       // Opened once and left after the app wrote its marker of what is stored (state/mirror.ts), as every start after
       // the first finds it
       await probe.page.goto(`${base}/#/c/perf-long`);
-      await probe.page.waitForFunction(() => (JSON.parse(localStorage.getItem('nobackend-llm-client-perf:marker') ?? 'null')?.conversations ?? 0) > 0, undefined, { timeout: 60_000 });
+      await probe.page.waitForFunction(
+        () => {
+          const marker: unknown = JSON.parse(localStorage.getItem('nobackend-llm-client-perf:marker') ?? 'null');
+          return typeof marker === 'object' && marker !== null && 'conversations' in marker && typeof marker.conversations === 'number' && marker.conversations > 0;
+        },
+        undefined,
+        { timeout: 60_000 }
+      );
       await probe.page.goto('about:blank');
       await probe.throttle(cpu);
       const out: Record<string, Metrics> = {};
@@ -534,7 +564,6 @@ export const SCENARIOS: Scenario[] = [
  * (a reasoning with its panel opened once it shows)
  */
 function writtenScenario(name: string, label: string, stream: { tokens: number; perFrame: number; table?: boolean; list?: boolean; call?: boolean; reasoning?: boolean }): Scenario {
-  type Writing = { __perf: { stream(o: unknown): Promise<void> }; __perfWriting?: Promise<void> };
   return {
     name,
     label,
@@ -543,9 +572,9 @@ function writtenScenario(name: string, label: string, stream: { tokens: number; 
       await probe.load(`${base}/#/c/perf-c0`, shown('perf-c0-a'));
       const out: Record<string, Metrics> = {};
       out.stream = await probe.action(async () => {
-        await probe.page.evaluate((o) => void ((window as unknown as Writing).__perfWriting = (window as unknown as Writing).__perf.stream(o)), stream);
+        await probe.page.evaluate(callTool, { name: 'stream', args: [stream], background: true });
         if (stream.reasoning) await probe.page.locator('[data-message-id="perf-c0-a"] button[aria-expanded]').click();
-        await probe.page.evaluate(() => (window as unknown as Writing).__perfWriting);
+        await probe.page.evaluate(() => ('__perfRunning' in window ? window.__perfRunning : undefined));
       }, 'true');
       out.heap = { heap: await probe.heap() };
       return out;
@@ -585,12 +614,9 @@ function openScenario(n: number, passphrase: boolean): Scenario {
       // lives only in the page, as after unlocking
       await prepare(probe, base, 1, {});
       await probe.page.goto(`${base}/`);
-      await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
-      await probe.page.evaluate(async (o) => {
-        const { __perf } = window as unknown as Tools;
-        if (o.passphrase) await __perf.encrypt();
-        await __perf.seed({ conversations: 3, longMessages: o.n, longMixed: true });
-      }, { n, passphrase });
+      await toolsLoaded(probe.page);
+      if (passphrase) await tool(probe.page, 'encrypt');
+      await tool(probe.page, 'seed', { conversations: 3, longMessages: n, longMixed: true });
       // Each row found (and on a phone the drawer opened) just before its step: on a phone, a press closes the drawer
       const toShort = () => rowClick(probe, 'Conversation 0');
       const toLong = () => rowClick(probe, 'Long conversation');
@@ -606,7 +632,12 @@ function openScenario(n: number, passphrase: boolean): Scenario {
       const count = `document.querySelectorAll('${long}').length`;
       const before = await probe.page.evaluate(count);
       out.older = await probe.action(
-        () => probe.page.evaluate(() => (document.querySelector('.chat-scroll')!.scrollTop = 0)),
+        () =>
+          probe.page.evaluate(() => {
+            const chat = document.querySelector('.chat-scroll');
+            if (!chat) throw new Error('No .chat-scroll');
+            chat.scrollTop = 0;
+          }),
         `${count} > ${before}`
       );
       out.toShort = await probe.action(await toShort(), shown('perf-c0-a'), { selected: chosen('Conversation 0') });
@@ -630,7 +661,7 @@ function viewsScenario(n: number): Scenario {
     label: `Between the chat (a conversation of ${n.toLocaleString('en')} messages), the Files tab (${SEED.files} files), a file and the settings`,
     async run(probe, base, cpu) {
       const { page } = probe;
-      const phone = page.viewportSize()!.width < 768;
+      const phone = width(page) < 768;
       await prepare(probe, base, 1, { conversations: 3, longMessages: n, longMixed: true, files: SEED.files, folders: SEED.folders });
       // The Files tab lists the texts, as it does once a person has chosen so (it opens as it was left)
       await page.goto(`${base}/#/files?type=text`);
@@ -685,7 +716,7 @@ function moveScenario(name: string, files: number, folders: number): Scenario {
       await probe.load(`${base}/#/files`, `${entries()} >= ${folders}`);
       // As renaming it in the Files tab moves it, until the list shows it under its new name
       out.move = await probe.action(
-        () => probe.page.evaluate(() => (window as unknown as Tools).__perf.moveFolder('folder-1/', 'moved/')),
+        () => tool(probe.page, 'moveFolder', 'folder-1/', 'moved/'),
         `[...document.querySelectorAll('[data-entry]')].some((e) => e.textContent.includes('moved'))`
       );
       out.heap = { heap: await probe.heap() };
@@ -701,13 +732,13 @@ function unlockScenario(name: string, files: number): Scenario {
     label: `Unlocking with a passphrase (${files} encrypted files), then the Files tab`,
     async run(probe, base, cpu) {
       await probe.page.goto(`${base}/`);
-      await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
-      await probe.page.evaluate((spec) => (window as unknown as Tools).__perf.seed(spec), { conversations: 150, longMessages: 40, files, folders: 50 });
+      await toolsLoaded(probe.page);
+      await tool(probe.page, 'seed', { conversations: 150, longMessages: 40, files, folders: 50 });
       // A passphrase set as a person sets it: the app then encrypts everything stored
       await probe.page.goto('about:blank');
       await probe.page.goto(`${base}/#/c/perf-long`);
       await probe.page.waitForFunction(shown('perf-long-39'), undefined, { timeout: 60_000 });
-      await probe.page.evaluate(() => (window as unknown as Tools).__perf.settingsTab('connections'));
+      await tool(probe.page, 'settingsTab', 'connections');
       const security = probe.page.frameLocator('iframe[title="Key protection"]');
       await security.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
       await security.getByLabel('Passphrase (confirm)').fill(PASSPHRASE);
@@ -735,15 +766,16 @@ function shellScenario(): Scenario {
     label: `The shell in the sandbox: its first line, a line, grep -r over ${SHELL_FILES} files, mv of ${SHELL_FILES / 2} files`,
     async run(probe, base, cpu) {
       await probe.page.goto(`${base}/`);
-      await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
+      await toolsLoaded(probe.page);
       // Its files made before (where the perf tools have it), so the steps measure the shell alone
-      await probe.page.evaluate((n) => (window as unknown as { __perf: { shellFolder?(files: number, folders: number): void } }).__perf.shellFolder?.(n, 2), SHELL_FILES);
+      await probe.page.evaluate(callTool, { name: 'shellFolder', args: [SHELL_FILES, 2], optional: true });
       await probe.throttle(cpu);
       let answer: ShellAnswer | undefined;
       /** Run a line, checking that it did what is measured */
       const run = (line: string, expect: (a: ShellAnswer) => boolean) => async () => {
-        answer = await probe.page.evaluate((o) => (window as unknown as { __perf: { shell(o: object): Promise<ShellAnswer> } }).__perf.shell(o), { line, files: SHELL_FILES, folders: 2 });
-        if (!expect(answer)) throw new Error(`${line}: ${JSON.stringify(answer)}`);
+        const got = await tool(probe.page, 'shell', { line, files: SHELL_FILES, folders: 2 });
+        answer = parseShellAnswer(got);
+        if (!answer || !expect(answer)) throw new Error(`${line}: ${JSON.stringify(got)}`);
       };
       const out: Record<string, Metrics> = {};
       // The first loads the shell's script and the sandbox; every line starts a worker of its own
@@ -752,7 +784,8 @@ function shellScenario(): Scenario {
       // Every file read over the port, one at a time
       out.grep = await probe.action(run('grep -rl "file 999:" .', (a) => a.code === 0 && a.read === SHELL_FILES), 'true');
       out.mv = await probe.action(run('mkdir moved && mv folder-0/* moved/', (a) => a.code === 0 && a.changes === SHELL_FILES / 2 + 1), 'true');
-      out.mv = { ...out.mv, answerKB: Math.round(answer!.answerBytes / 1024) };
+      if (!answer) throw new Error('The shell gave no answer to mv');
+      out.mv = { ...out.mv, answerKB: Math.round(answer.answerBytes / 1024) };
       out.heap = { heap: await probe.heap() };
       return out;
     }
@@ -771,8 +804,9 @@ function bashScenario(): Scenario {
       await prepare(probe, base, cpu, { conversations: 1, files: BASH_FILES, filesInConversations: true });
       await probe.load(`${base}/#/c/perf-c0`, shown('perf-c0-a'));
       const run = (line: string, expect: string) => async () => {
-        const r = await probe.page.evaluate((o) => (window as unknown as { __perf: { bash(o: object): Promise<{ content: string; isError: boolean }> } }).__perf.bash(o), { conversation: 'perf-c0', line });
-        if (r.isError || !r.content.includes(expect)) throw new Error(`${line}: ${r.content.slice(0, 300)}`);
+        const r = fieldsOf(await tool(probe.page, 'bash', { conversation: 'perf-c0', line }));
+        const content = stringOf(r.content);
+        if (r.isError || content === undefined || !content.includes(expect)) throw new Error(`${line}: ${(content ?? JSON.stringify(r)).slice(0, 300)}`);
       };
       const out: Record<string, Metrics> = {};
       // The first loads the shell's script and the sandbox
@@ -796,14 +830,11 @@ function searchScenario(name: string, passphrase: boolean): Scenario {
     async run(probe, base, cpu) {
       // In one page: the data key lives only in the page, as after unlocking
       await probe.page.goto(`${base}/`);
-      await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
-      await probe.page.evaluate(async (encrypt) => {
-        const { __perf } = window as unknown as Tools;
-        if (encrypt) await __perf.encrypt();
-        await __perf.seed({ conversations: 5000 });
-      }, passphrase);
+      await toolsLoaded(probe.page);
+      if (passphrase) await tool(probe.page, 'encrypt');
+      await tool(probe.page, 'seed', { conversations: 5000 });
       await probe.throttle(cpu);
-      const search = (q: string) => () => probe.page.evaluate((x) => (window as unknown as Tools).__perf.search(x), q);
+      const search = (q: string) => () => tool(probe.page, 'search', q);
       const out: Record<string, Metrics> = {};
       // The first search reads (and with a passphrase decrypts) every message; later ones read what it kept
       out.first = await probe.action(search('step 4321'), 'true');

@@ -298,7 +298,7 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
   const rerunnable = useComputed(() => {
     const request = m.parentId ? messagesById.value.get(m.parentId) : undefined;
     const handler = requestHandlerFor(request);
-    return !handler || handler.ready(request!);
+    return !handler || !request || handler.ready(request);
   }).value;
   const compacted = useComputed(() => compactedSinceFailed.value.has(m.id)).value;
   // The same object while the message is the same, so tool cards are not drawn again for each piece of text
@@ -431,9 +431,8 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
   );
 }
 
-function CompactionDivider({ m }: { m: MessageRecord }) {
+function CompactionDivider({ m, c }: { m: MessageRecord; c: NonNullable<MessageRecord['compaction']> }) {
   const [open, setOpen] = useState(false);
-  const c = m.compaction!;
   return (
     <div class="my-2">
       <div class="flex items-center gap-2 text-xs text-muted">
@@ -459,16 +458,17 @@ function CompactionDivider({ m }: { m: MessageRecord }) {
 /** Reply suggestions shown below the latest answer. Clicking one puts it in the input box (it can be edited before sending) */
 function Suggestions({ m }: { m: MessageRecord }) {
   const loading = suggestingFor.value === m.id;
-  if (!settings.value.replySuggestions || (!loading && !m.suggestions?.length)) return null;
+  const suggestions = m.suggestions ?? [];
+  if (!settings.value.replySuggestions || (!loading && !suggestions.length)) return null;
   return (
     <div class="mt-3 flex flex-wrap gap-1.5" role="group" aria-label={t('msg.suggestions')}>
-      {loading && !m.suggestions?.length ? (
+      {loading && !suggestions.length ? (
         <span class="flex items-center gap-1.5 text-xs text-faint" role="status">
           <Spinner class="size-3" />
           <Shimmer>{t('msg.suggesting')}</Shimmer>
         </span>
       ) : (
-        m.suggestions!.map((s) => (
+        suggestions.map((s) => (
           <button
             key={s}
             type="button"
@@ -491,7 +491,7 @@ function Suggestions({ m }: { m: MessageRecord }) {
 export const MessageItem = memo(function MessageItem({ m: stored, isLast }: { m: MessageRecord; isLast?: boolean }) {
   // While it is written, its latest copy (only this message draws again as it grows)
   const m = writingOf(stored.id)?.value ?? stored;
-  if (m.compaction) return <CompactionDivider m={m} />;
+  if (m.compaction) return <CompactionDivider m={m} c={m.compaction} />;
   return (
     <div class={cx('py-3', Date.now() - m.createdAt < 4000 && 'rise')} data-message-id={m.id}>
       {m.role === 'user' ? <UserMessage m={m} /> : <AssistantMessage m={m} last={isLast} />}

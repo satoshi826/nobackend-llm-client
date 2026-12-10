@@ -3,7 +3,8 @@ import { useRef } from 'preact/hooks';
 import { saveSettings, settings } from '../../state/settings';
 import { showToast } from '../../state/ui';
 import { backgroundImage, backgroundOf, clearBackgroundImage, GLOW_ORDER, GLOW_PRESETS, loadBackgroundImage, MAX_SPEED, saveBackground, setBackgroundImage, type BackgroundSetting } from '../../state/background';
-import { LANGS, LANG_NAMES, type Lang } from '../../lib/i18n';
+import { LANGS, LANG_NAMES } from '../../lib/i18n';
+import { isOneOf } from '../../lib/parse';
 import { Button, Segmented, Select, Slider, cx, Icon } from '../ui';
 import { Group, Row, ToggleRow } from './settings-ui';
 import { t } from './messages';
@@ -155,7 +156,10 @@ export function AppearanceTab() {
         <Row
           label={t('appearance.language')}
           control={
-            <Select aria-label={t('appearance.language')} value={s.language} onChange={(e) => saveSettings({ language: e.currentTarget.value as 'auto' | Lang })}>
+            <Select aria-label={t('appearance.language')} value={s.language} onChange={(e) => {
+              const v = e.currentTarget.value;
+              if (v === 'auto' || isOneOf(LANGS, v)) void saveSettings({ language: v });
+            }}>
               <option value="auto">{t('chat.langAuto')}</option>
               {LANGS.map((l) => (
                 <option key={l} value={l}>

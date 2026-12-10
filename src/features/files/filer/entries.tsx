@@ -13,6 +13,7 @@ import { ActionMenu, formatDate, PathName, type MenuAction } from '../components
 import { SortHead } from './SortMenu';
 import { convTitle, KIND_ICONS, VIEW_ICONS } from './use-items';
 import { t } from '../messages';
+import { stringsOf } from '../../../lib/parse';
 
 /** What an entry dragged inside the file manager carries: the keys of the entries it moves */
 const DRAG_TYPE = 'application/x-filer-entries';
@@ -133,7 +134,8 @@ export function useDropTarget(folder: string, api: EntryApi) {
         if (!raw) return;
         e.preventDefault();
         e.stopPropagation();
-        api.dropInto(folder, JSON.parse(raw) as string[]);
+        const keys: unknown = JSON.parse(raw);
+        api.dropInto(folder, stringsOf(keys));
       }
     }
   };

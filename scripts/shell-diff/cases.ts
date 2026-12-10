@@ -25,7 +25,7 @@ export const SALES: Files = {
 
 /** The weekly-notes scene: names with spaces */
 export const WEEKLY: Files = Object.fromEntries([
-  ...['02', '09', '16', '23', '30'].map((d, i) => [`2026-11-${d} Weekly.md`, `# Weekly 2026-11-${d}\n\n- Status of the sales report.\n- Next steps for week ${i + 1}.\n`]),
+  ...['02', '09', '16', '23', '30'].map((d, i): [string, string] => [`2026-11-${d} Weekly.md`, `# Weekly 2026-11-${d}\n\n- Status of the sales report.\n- Next steps for week ${i + 1}.\n`]),
   ['README.md', '# Team notes\n\nOne file per weekly meeting.\n']
 ]);
 

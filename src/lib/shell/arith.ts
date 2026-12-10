@@ -90,7 +90,11 @@ function parseExpr(src: string): Ast {
       i--;
       fail();
     }
-    if (peek() === '++' || peek() === '--') return { t: 'inc', op: toks[i++] as '++' | '--', prefix: false, name: t };
+    const after = peek();
+    if (after === '++' || after === '--') {
+      i++;
+      return { t: 'inc', op: after, prefix: false, name: t };
+    }
     if (ASSIGN.includes(peek())) {
       const op = toks[i++];
       return { t: 'assign', op, name: t, b: expr(2) };

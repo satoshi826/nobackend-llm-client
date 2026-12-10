@@ -97,18 +97,20 @@ export function locale(l: Lang = current): string {
 }
 
 // Creating an Intl formatter is far slower than using one (tens of µs against under 1 µs), and lists format
-// one value per row: formatters are kept per locale and options
-const formatters = new Map<string, Intl.NumberFormat | Intl.DateTimeFormat | Intl.ListFormat>();
-function formatter<F extends Intl.NumberFormat | Intl.DateTimeFormat | Intl.ListFormat>(kind: string, opts: object | undefined, make: (loc: string) => F): F {
+// one value per row: formatters are kept per kind, locale and options
+const numberFormats = new Map<string, Intl.NumberFormat>();
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+const listFormats = new Map<string, Intl.ListFormat>();
+function formatter<F>(kept: Map<string, F>, opts: object | undefined, make: (loc: string) => F): F {
   const loc = locale();
-  const key = `${kind}|${loc}|${opts ? JSON.stringify(opts) : ''}`;
-  let f = formatters.get(key) as F | undefined;
-  if (!f) formatters.set(key, (f = make(loc)));
+  const key = `${loc}|${opts ? JSON.stringify(opts) : ''}`;
+  let f = kept.get(key);
+  if (!f) kept.set(key, (f = make(loc)));
   return f;
 }
 
 export function formatNumber(n: number, opts?: Intl.NumberFormatOptions): string {
-  return formatter('n', opts, (loc) => new Intl.NumberFormat(loc, opts)).format(n);
+  return formatter(numberFormats, opts, (loc) => new Intl.NumberFormat(loc, opts)).format(n);
 }
 
 /**
@@ -137,7 +139,7 @@ export function formatContextLength(n?: number): string {
 }
 
 export function formatDate(ts: number | Date, opts: Intl.DateTimeFormatOptions = { dateStyle: 'medium' }): string {
-  return formatter('d', opts, (loc) => new Intl.DateTimeFormat(loc, opts)).format(ts);
+  return formatter(dateFormats, opts, (loc) => new Intl.DateTimeFormat(loc, opts)).format(ts);
 }
 
 export function formatDateTime(ts: number | Date, opts: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }): string {
@@ -155,5 +157,5 @@ export function formatChanged(ts: number): string {
 
 /** Join a list the way the language does ("A, B and C" / "A、B、C") */
 export function formatList(items: string[]): string {
-  return formatter('l', undefined, (loc) => new Intl.ListFormat(loc, { style: 'short', type: 'conjunction' })).format(items);
+  return formatter(listFormats, undefined, (loc) => new Intl.ListFormat(loc, { style: 'short', type: 'conjunction' })).format(items);
 }

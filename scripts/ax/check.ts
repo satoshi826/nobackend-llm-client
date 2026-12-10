@@ -10,7 +10,6 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadSession, ROOT, runInApp, type Session } from './call/app.ts';
-import type { CallRecord } from './call/session.ts';
 import { runOf, SCENARIOS } from './scenarios.ts';
 
 const RESULTS = join(ROOT, 'scripts/ax/results');
@@ -37,20 +36,22 @@ const pass = criteria.every(([, met]) => met);
 const notes = session.turns.flatMap((t) => t.steps).map((s) => s.note);
 
 /** Each refused call, and what came next: the next call worked, failed too, or the model answered */
-const firstLine = (c: CallRecord) => c.result!.content.split('\n')[0].slice(0, 140);
+const firstLine = (content: string) => content.split('\n')[0].slice(0, 140);
 const refusals = run.calls.flatMap((c, i) => {
   if (!c.result?.isError) return [];
   const next = run.calls[i + 1];
   const same = next && next.name === c.name && JSON.stringify(next.arguments) === JSON.stringify(c.arguments);
   const recovered = next ? !same && !next.result?.isError : true;
   const then = next ? `call ${i + 2} ${next.name} ${same ? 'repeated it' : next.result?.isError ? 'was refused too' : 'worked'}` : 'it answered the user';
-  return [{ line: `call ${i + 1} ${c.name}: ${firstLine(c)} → ${then}`, recovered }];
+  return [{ line: `call ${i + 1} ${c.name}: ${firstLine(c.result.content)} → ${then}`, recovered }];
 });
 const drift = session.printed.flatMap((p, i) => (p === printed[i] ? [] : [i + 1]));
 /** The commands a bash line named that the shell has not, or did not take (its words for each), by name */
-const missing = run.calls
-  .filter((c) => c.name === 'bash' && c.result)
-  .flatMap((c) => [...c.result!.content.matchAll(/^(?:bash: line \d+: )?(?:([^:\s]+): (?:not in this shell|command not found)|(?:([^:\s]+): )?not supported in this shell: ([^\n]+))/gm)].map((m) => m[1] ?? (m[2] ? `${m[2]} (${m[3]})` : m[3])));
+const missing = run.calls.flatMap((c) =>
+  c.name !== 'bash' || !c.result
+    ? []
+    : [...c.result.content.matchAll(/^(?:bash: line \d+: )?(?:([^:\s]+): (?:not in this shell|command not found)|(?:([^:\s]+): )?not supported in this shell: ([^\n]+))/gm)].map((m) => m[1] ?? (m[2] ? `${m[2]} (${m[3]})` : m[3]))
+);
 
 const report = [
   `${scenario.id} ${scenario.title} (session ${name}): ${pass ? 'PASS' : 'FAIL'}`,

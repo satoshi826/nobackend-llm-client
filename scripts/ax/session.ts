@@ -6,7 +6,8 @@ import { playSession, salesFolder, SCENES, setUpScene, type SessionRequest, type
 
 /** Play the session from an empty store, as the scene long-session has it: every request */
 export async function runEditingSession(): Promise<SessionRequest[]> {
-  const scene = SCENES.find((s) => s.name === 'long-session')!;
+  const scene = SCENES.find((s) => s.name === 'long-session');
+  if (!scene) throw new Error('No scene long-session');
   const requests: SessionRequest[] = [];
   await setUpScene({
     ...scene,

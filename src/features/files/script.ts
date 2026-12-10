@@ -8,10 +8,11 @@ import type { FileEntry } from '../../lib/db/catalog';
 import { asText, cleanFileName, extOf, fileMime, isTextMime, pathKey } from '../../lib/paths';
 import { attachmentPath, READ_ONLY_TOPS, resolveModelPath, skillPath, userPath } from '../../lib/model-path';
 import { MAX_FILE_BYTES, MAX_FILE_CHARS } from '../../lib/db/files';
-import { stoppedText, type SandboxReach, type ScriptJob, type ScriptResult, type SiteAnswer, type Stopped } from '../../lib/sandbox/client';
+import { stoppedOf, stoppedText, type SandboxReach, type ScriptJob, type ScriptResult, type SiteAnswer, type Stopped } from '../../lib/sandbox/client';
 import type { Tool } from '../../lib/tools/types';
 import { formatBytes, formatNumber, TranslatedError } from '../../lib/i18n';
-import type { FolderEntry, OutsideFiles, SitesAsked, SkillFolders } from './tools';
+import { parseSitesAsked, type FolderEntry, type OutsideFiles, type SitesAsked, type SkillFolders } from './tools';
+import { finiteOf, isRecord, stringOf, stringsOf } from '../../lib/parse';
 import { ALLOWED_SITES, blockedText, pathContext, REFETCH_NOTE, skillFile } from './tools/context';
 import { args, array, boolean, optional, string } from '../../lib/tools/args';
 import { t } from './messages';
@@ -67,6 +68,21 @@ export interface ScriptDetails extends Partial<ScriptPrinted> {
   declined?: boolean;
   /** Sites not allowed that it asked for, and what the user answered */
   sites?: SitesAsked;
+}
+
+/** A run's card details, as the message stored them */
+export function parseScriptDetails(raw: unknown): ScriptDetails | undefined {
+  if (!isRecord(raw)) return undefined;
+  return {
+    code: finiteOf(raw.code),
+    stdout: stringOf(raw.stdout),
+    stderr: stringOf(raw.stderr),
+    stopped: stoppedOf(raw),
+    error: stringOf(raw.error),
+    saved: raw.saved === undefined ? undefined : stringsOf(raw.saved),
+    declined: raw.declined === true || undefined,
+    sites: parseSitesAsked(raw.sites)
+  };
 }
 
 export interface ScriptDeps {
@@ -126,6 +142,7 @@ export type RunInput = ({ code: string } | { path: string }) & { args: string[];
 
 /** What a run of a file by its path runs, for its approval card: the file, with its text to read */
 export interface PlannedScript {
+  kind: 'script';
   path: string;
   bytes: number;
   text(): Promise<string>;
@@ -182,7 +199,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
       if (!('path' in i)) return undefined;
       const f = await scriptPath(i.path).file();
       if (!f) throw noScript(i.path);
-      return { path: i.path, bytes: f.bytes, text: async () => (typeof f.data === 'string' ? f.data : f.data.text()) };
+      return { kind: 'script', path: i.path, bytes: f.bytes, text: async () => (typeof f.data === 'string' ? f.data : f.data.text()) };
     },
     summarize: (i) => ('code' in i ? (i.code.split('\n').find((l) => l.trim()) ?? '') : [i.path, ...i.args].join(' ')),
     prepare(raw) {

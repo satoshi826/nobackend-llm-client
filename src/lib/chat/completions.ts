@@ -2,7 +2,7 @@
 // app's messages for any provider's adapter, and the adapter's events turned back into a completion or its chunks.
 // A subset: text messages (no images), tools the page runs itself, JSON answers, streaming. Anything else is refused
 // with a TypeError that names it, never dropped.
-import { isRecord, messageOf } from '../parse';
+import { fieldsOf, isRecord, listOf, messageOf } from '../parse';
 import type { ChatMessage, ChatParams, Part, ProviderError, ProviderErrorKind, ProviderEvent, ResponseFormat, ToolChoice, ToolDefinition, Usage } from '../providers/types';
 
 /** A request as checked: model is an id of nbl.models(), absent for the model of a new chat */
@@ -95,6 +95,7 @@ function contentText(v: unknown, where: string, nullable: boolean): string {
 }
 
 const text = (t: string): Part[] => (t ? [{ type: 'text', text: t }] : []);
+type ToolPart = Extract<Part, { type: 'tool' }>;
 
 /**
  * The page's messages as the app's: an assistant message with tool calls becomes one with tool parts, which the tool
@@ -114,7 +115,7 @@ export function toChatMessages(raw: unknown, recall: (toolCallId: string) => Kep
     } else if (m.role === 'assistant') {
       const o = given(m, at, ['role', 'content', 'tool_calls']);
       const calls = o.tool_calls === undefined ? [] : Array.isArray(o.tool_calls) ? o.tool_calls : fail(`${at}.tool_calls must be an array.`);
-      const tools: Part[] = calls.map((c, j) => {
+      const tools: ToolPart[] = calls.map((c, j) => {
         const cat = `${at}.tool_calls[${j}]`;
         if (!isRecord(c)) return fail(`${cat} must be an object.`);
         const call = given(c, cat, ['id', 'type', 'function']);
@@ -130,13 +131,13 @@ export function toChatMessages(raw: unknown, recall: (toolCallId: string) => Kep
         return { type: 'tool', toolCallId: str(call.id, `${cat}.id`), name: str(fn.name, `${cat}.function.name`), argsText: args, input, state: 'input-available' };
       });
       const said = text(contentText(o.content ?? null, `${at}.content`, calls.length > 0));
-      const kept = tools.length ? recall((tools[0] as { toolCallId: string }).toolCallId) : undefined;
+      const kept = tools.length ? recall(tools[0].toolCallId) : undefined;
       out.push({ id, role: 'assistant', parts: [...(kept?.reasoning ?? []), ...said, ...tools], ...(kept?.vendorState ? { vendorState: kept.vendorState } : {}) });
     } else if (m.role === 'tool') {
       const o = given(m, at, ['role', 'content', 'tool_call_id']);
       const callId = str(o.tool_call_id, `${at}.tool_call_id`);
       const answered = [...out].reverse().find((x) => x.role === 'assistant');
-      const part = answered?.parts.find((p): p is Extract<Part, { type: 'tool' }> => p.type === 'tool' && p.toolCallId === callId);
+      const part = answered?.parts.find((p): p is ToolPart => p.type === 'tool' && p.toolCallId === callId);
       if (!part) return fail(`${at}.tool_call_id ${JSON.stringify(callId)} answers no tool call of the assistant message before it.`);
       part.state = 'output-available';
       part.modelOutput = contentText(o.content, `${at}.content`, false);
@@ -159,12 +160,8 @@ function toolsOf(raw: unknown): ToolDefinition[] {
     const fn = isRecord(o.function) ? given(o.function, `${at}.function`, ['name', 'description', 'parameters']) : fail(`${at}.function must be an object.`);
     const name = str(fn.name, `${at}.function.name`);
     if (!NAME.test(name)) fail(`${at}.function.name must be 1 to 64 letters, digits, _ or -.`);
-    if (fn.parameters !== undefined && !isRecord(fn.parameters)) fail(`${at}.function.parameters must be a JSON Schema object.`);
-    return {
-      name,
-      description: fn.description === undefined ? '' : str(fn.description, `${at}.function.description`),
-      parameters: (fn.parameters as Obj | undefined) ?? { type: 'object', properties: {} }
-    };
+    const parameters = fn.parameters === undefined ? { type: 'object', properties: {} } : isRecord(fn.parameters) ? fn.parameters : fail(`${at}.function.parameters must be a JSON Schema object.`);
+    return { name, description: fn.description === undefined ? '' : str(fn.description, `${at}.function.description`), parameters };
   });
 }
 
@@ -191,9 +188,9 @@ function responseFormatOf(raw: unknown): ResponseFormat | undefined {
   const js = isRecord(o.json_schema) ? given(o.json_schema, 'response_format.json_schema', ['name', 'schema', 'strict']) : fail('response_format.json_schema must be an object.');
   const name = str(js.name, 'response_format.json_schema.name');
   if (!NAME.test(name)) fail('response_format.json_schema.name must be 1 to 64 letters, digits, _ or -.');
-  if (!isRecord(js.schema)) fail('response_format.json_schema.schema must be a JSON Schema object.');
-  if (js.strict !== undefined && typeof js.strict !== 'boolean') fail('response_format.json_schema.strict must be a boolean.');
-  return { type: 'json-schema', name, schema: js.schema as Obj, ...(js.strict !== undefined ? { strict: js.strict as boolean } : {}) };
+  const schema = isRecord(js.schema) ? js.schema : fail('response_format.json_schema.schema must be a JSON Schema object.');
+  const strict = js.strict === undefined || typeof js.strict === 'boolean' ? js.strict : fail('response_format.json_schema.strict must be a boolean.');
+  return { type: 'json-schema', name, schema, ...(strict !== undefined ? { strict } : {}) };
 }
 
 /** A whole number from 1 */
@@ -274,7 +271,7 @@ export const FAILURE_CODES: Record<Exclude<ProviderErrorKind, 'aborted'>, string
  * (its own words) and retryAfterMs, with a message in English whatever the UI language, which holds the provider's words
  */
 export function failedCall(e: ProviderError): PageError {
-  const code = FAILURE_CODES[e.kind as keyof typeof FAILURE_CODES] ?? 'server';
+  const code = e.kind === 'aborted' ? 'server' : FAILURE_CODES[e.kind];
   const wait = e.retryAfterMs !== undefined ? ` Retry after ${Math.ceil(e.retryAfterMs / 1000)} s.` : '';
   return new PageError(`The model call failed (${code}${e.status ? `, HTTP ${e.status}` : ''})${e.detail ? `: ${e.detail}` : '.'}${wait}`, {
     ...(e.status ? { status: e.status } : {}),
@@ -395,7 +392,9 @@ export type StandInReply =
   | { content: string; toolCalls: CompletionToolCall[] }
   | { error: { code: string; status?: number; param?: string; providerMessage?: string; retryAfterMs?: number } };
 
-const KIND_OF_CODE = new Map(Object.entries(FAILURE_CODES).map(([kind, code]) => [code, kind as ProviderErrorKind]));
+const isFailureKind = (kind: string): kind is keyof typeof FAILURE_CODES => Object.hasOwn(FAILURE_CODES, kind);
+/** The kind a page's error code reads back as (of two kinds with one code, the last) */
+const KIND_OF_CODE = new Map(Object.entries(FAILURE_CODES).flatMap(([kind, code]) => (isFailureKind(kind) ? [[code, kind] as const] : [])));
 
 /**
  * A reply as a model gave it: the content as a string, an assistant message ({ content, tool_calls } as a completion
@@ -408,20 +407,21 @@ export function standInReply(raw: unknown): StandInReply | undefined {
   if (raw.error !== undefined) {
     const e = raw.error;
     if (!isRecord(e) || typeof e.code !== 'string' || !KIND_OF_CODE.has(e.code)) return undefined;
-    const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
-    if ((e.status !== undefined && !num(e.status)) || (e.retryAfterMs !== undefined && !num(e.retryAfterMs))) return undefined;
-    if ((e.param !== undefined && typeof e.param !== 'string') || (e.providerMessage !== undefined && typeof e.providerMessage !== 'string')) return undefined;
-    return { error: { code: e.code, ...(e.status !== undefined ? { status: e.status as number } : {}), ...(e.param ? { param: e.param } : {}), ...(e.providerMessage ? { providerMessage: e.providerMessage } : {}), ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs as number } : {}) } };
+    const { status, retryAfterMs, param, providerMessage } = e;
+    const num = (v: unknown) => v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
+    if (!num(status) || !num(retryAfterMs)) return undefined;
+    if ((param !== undefined && typeof param !== 'string') || (providerMessage !== undefined && typeof providerMessage !== 'string')) return undefined;
+    return { error: { code: e.code, ...(typeof status === 'number' ? { status } : {}), ...(param ? { param } : {}), ...(providerMessage ? { providerMessage } : {}), ...(typeof retryAfterMs === 'number' ? { retryAfterMs } : {}) } };
   }
   if ((raw.role !== undefined && raw.role !== 'assistant') || (raw.content != null && typeof raw.content !== 'string')) return undefined;
-  const calls = raw.tool_calls ?? [];
-  if (!Array.isArray(calls)) return undefined;
+  if (raw.tool_calls != null && !Array.isArray(raw.tool_calls)) return undefined;
   const toolCalls: CompletionToolCall[] = [];
-  for (const [i, c] of calls.entries()) {
-    const fn = isRecord(c) && isRecord(c.function) ? c.function : undefined;
+  for (const [i, c] of listOf(raw.tool_calls).entries()) {
+    const call = fieldsOf(c);
+    const fn = isRecord(call.function) ? call.function : undefined;
     if (!fn || typeof fn.name !== 'string' || !NAME.test(fn.name)) return undefined;
     const args = typeof fn.arguments === 'string' ? fn.arguments : fn.arguments === undefined ? '{}' : JSON.stringify(fn.arguments);
-    toolCalls.push({ id: typeof c.id === 'string' && c.id ? c.id : `call_${i + 1}`, type: 'function', function: { name: fn.name, arguments: args } });
+    toolCalls.push({ id: typeof call.id === 'string' && call.id ? call.id : `call_${i + 1}`, type: 'function', function: { name: fn.name, arguments: args } });
   }
   return { content: raw.content ?? '', toolCalls };
 }

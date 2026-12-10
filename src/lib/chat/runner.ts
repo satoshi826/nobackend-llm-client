@@ -233,7 +233,8 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
       call.startedAt = Date.now();
       o.onUpdate(msg);
       try {
-        const r = await tool.execute(input, { ...o.toolContext!, signal: o.signal, toolCallId: call.toolCallId });
+        if (!o.toolContext) throw new Error('Tools were given with no toolContext');
+        const r = await tool.execute(input, { ...o.toolContext, signal: o.signal, toolCallId: call.toolCallId });
         call.modelOutput = r.content;
         if (r.media?.length) call.modelMedia = r.media;
         call.uiDetails = r.details;

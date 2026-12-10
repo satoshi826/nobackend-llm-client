@@ -22,15 +22,16 @@ export function applyEvent(msg: MessageRecord, ev: ProviderEvent, blocks: BlockM
     }
     case 'text-delta':
     case 'reasoning-delta': {
-      const p = msg.parts[blocks[ev.index]] as Extract<Part, { type: 'text' | 'reasoning' }> | undefined;
-      if (p) p.text += ev.delta;
+      const p = msg.parts[blocks[ev.index]];
+      if (p?.type === 'text' || p?.type === 'reasoning') p.text += ev.delta;
       break;
     }
     case 'text-end':
     case 'reasoning-end': {
-      const p = msg.parts[blocks[ev.index]] as Extract<Part, { type: 'text' | 'reasoning' }> | undefined;
-      if (p) p.state = 'done';
-      if (p?.type === 'reasoning' && ev.type === 'reasoning-end' && ev.signature) p.signature = ev.signature;
+      const p = msg.parts[blocks[ev.index]];
+      if (p?.type !== 'text' && p?.type !== 'reasoning') break;
+      p.state = 'done';
+      if (p.type === 'reasoning' && ev.type === 'reasoning-end' && ev.signature) p.signature = ev.signature;
       break;
     }
     case 'tool-call-start': {
@@ -46,9 +47,10 @@ export function applyEvent(msg: MessageRecord, ev: ProviderEvent, blocks: BlockM
       const p = msg.parts[blocks[ev.index]];
       if (p?.type === 'tool') {
         p.input = ev.input;
-        p.state = ev.parseError ? 'output-error' : 'input-available';
-        if (ev.parseError) {
-          const text = () => t('events.parseError', { error: ev.parseError! });
+        const error = ev.parseError;
+        p.state = error ? 'output-error' : 'input-available';
+        if (error) {
+          const text = () => t('events.parseError', { error });
           p.error = text();
           p.modelError = inEnglish(text);
         }

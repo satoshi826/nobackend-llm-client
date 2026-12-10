@@ -10,6 +10,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { fieldsOf, listOf } from '../src/lib/parse.ts';
 
 const OUT = join(resolve(import.meta.dirname, '..'), 'src/features/media/image/tags/danbooru.txt');
 const ARCHIVE = 'DraconicDragon/dbr-e621-lists-archive';
@@ -21,16 +22,24 @@ const ARTIST = '1';
 const MIN_POSTS = 50;
 const MIN_ARTIST_POSTS = 500;
 
+/** The archive's lists in GitHub's listing of the folder (JSON): each one's file name, address and date */
+function parseLists(raw: unknown): { name: string; url: string; date: string }[] {
+  return listOf(raw).flatMap((f) => {
+    const { name, download_url: url } = fieldsOf(f);
+    const date = typeof name === 'string' ? LIST_NAME.exec(name)?.[1] : undefined;
+    return typeof name === 'string' && typeof url === 'string' && date ? [{ name, url, date }] : [];
+  });
+}
+
 /** The newest list's text, and its path in the archive */
 async function newestList(): Promise<{ source: string; text: string }> {
   const res = await fetch(`https://api.github.com/repos/${ARCHIVE}/contents/${FOLDER}`, { headers: { Accept: 'application/vnd.github+json' } });
   if (!res.ok) throw new Error(`Listing ${ARCHIVE}/${FOLDER}: HTTP ${res.status}`);
-  const files = ((await res.json()) as { name: string; download_url: string }[]).filter((f) => LIST_NAME.test(f.name));
-  const newest = files.sort((a, b) => a.name.match(LIST_NAME)![1].localeCompare(b.name.match(LIST_NAME)![1])).at(-1);
+  const newest = parseLists(await res.json()).sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   if (!newest) throw new Error(`No list named like ${LIST_NAME} in ${ARCHIVE}/${FOLDER}`);
   console.error(`Downloading ${newest.name}…`);
-  const csv = await fetch(newest.download_url);
-  if (!csv.ok) throw new Error(`Downloading ${newest.download_url}: HTTP ${csv.status}`);
+  const csv = await fetch(newest.url);
+  if (!csv.ok) throw new Error(`Downloading ${newest.url}: HTTP ${csv.status}`);
   return { source: `${FOLDER}/${newest.name}`, text: await csv.text() };
 }
 

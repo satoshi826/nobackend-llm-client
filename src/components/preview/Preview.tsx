@@ -120,7 +120,7 @@ export function Preview() {
         </div>
         <Slots.Provider value={title && actions && place ? { title, actions, place } : null}>
           {/* Each item drawn afresh: nothing one was doing (an edit, an instruction typed) carries over to the next */}
-          {stored ? Stored && <Stored key={stored.fileId} id={stored.fileId} /> : <Held key={(item as HeldImage).src} image={item as HeldImage} />}
+          {'fileId' in item ? Stored && <Stored key={item.fileId} id={item.fileId} /> : <Held key={item.src} image={item} />}
         </Slots.Provider>
       </div>
     </div>

@@ -17,7 +17,8 @@ function toolSections(md: string): Map<string, string> {
   const out = new Map<string, string>();
   const body = md.split(/^## (?:Tools sent|Deferred tools)\b.*$/m).slice(1).join('\n');
   for (const part of body.split(/^(?=### )/m).filter((p) => p.startsWith('### '))) {
-    const [, name] = /^### (\S+)/.exec(part)!;
+    const name = /^### (\S+)/.exec(part)?.[1];
+    if (!name) throw new Error(`A tool section with no name: ${part.slice(0, 60)}`);
     out.set(name, part.replace(/^### .*$/m, ''));
   }
   return out;

@@ -14,7 +14,7 @@ StyleModule.mount = (root, modules, options) => {
   // given asks for it
   let changed = false;
   let at = 0;
-  for (const m of ([] as StyleModule[]).concat(modules)) {
+  for (const m of [modules].flat()) {
     let i = mounted.indexOf(m);
     if (i >= 0 && i < at) {
       mounted.splice(i, 1);

@@ -10,6 +10,7 @@ import * as repo from '../lib/db/repo';
 import { base64ToBlob } from '../lib/base64';
 import { conversations, currentId, messages, messagesLoaded, openConversation, saveMessage, startNewChat } from './conversations';
 import { dropFromPreview } from './preview';
+import { isRecord, stringsOf } from '../lib/parse';
 
 type FilePart = Extract<Part, { type: 'file' }>;
 
@@ -139,9 +140,8 @@ export async function emptySlots(files: readonly { id: string; conversationId?: 
       const parts = m.parts
         .filter((p) => !(p.type === 'file' && gone.has(p.fileId)))
         .map((p) => {
-          if (p.type !== 'tool' || !p.uiDetails || !Array.isArray((p.uiDetails as { fileIds?: unknown }).fileIds)) return p;
-          const d = p.uiDetails as { fileIds: string[] };
-          return { ...p, uiDetails: { ...d, fileIds: d.fileIds.filter((b) => !gone.has(b)), deleted: true } };
+          if (p.type !== 'tool' || !isRecord(p.uiDetails) || !Array.isArray(p.uiDetails.fileIds)) return p;
+          return { ...p, uiDetails: { ...p.uiDetails, fileIds: stringsOf(p.uiDetails.fileIds).filter((b) => !gone.has(b)), deleted: true } };
         });
       await saveMessage({ ...m, parts });
     }

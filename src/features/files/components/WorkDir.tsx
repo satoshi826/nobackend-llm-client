@@ -122,7 +122,7 @@ function FolderRows({ query, onPick, onMake }: { query: string; onPick(path: str
   const q = pathKey(query.trim());
   const all = workDirChoices.value;
   const shown = q ? all.filter((f) => pathKey(f.path).includes(q)) : all;
-  const area = useContext(ScrollArea)!;
+  const area = useContext(ScrollArea);
   const batches = useBatches(shown.length, BATCH, area, [q]);
   return (
     <>

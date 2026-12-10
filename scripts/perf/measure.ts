@@ -2,6 +2,7 @@
 // until it settled (CPU time by kind, blocking time, Preact's rendering work). Counting in the page is the app's own
 // perf mode (src/perf/counter.ts), switched on by setting window.__PERF__ before it loads.
 import type { CDPSession, Page } from 'playwright';
+import type { PerfCounts } from '../../src/perf/counter.ts';
 
 /** Values of one step: 'time' and the rest, in ms or counts */
 export type Metrics = Record<string, number>;
@@ -12,15 +13,23 @@ const QUIET_MS = 1000;
 /** CDP Performance.getMetrics durations (seconds) taken before and after a step */
 const DURATIONS = { script: 'ScriptDuration', layout: 'LayoutDuration', style: 'RecalcStyleDuration' } as const;
 
-type PageCounts = { renders: number; mounts: number; unmounts: number; commits: number };
+type PageCounts = Pick<PerfCounts, 'renders' | 'mounts' | 'unmounts' | 'commits'>;
 type Activity = { longTasks: [start: number, duration: number][]; lastActivity: number };
+
+// What the probe keeps in the page (the app's own perf globals are src/perf/counter.ts's)
+declare global {
+  interface Window {
+    __perfActivity?: Activity;
+    /** The time each mark of the step in progress first held, from its start */
+    __perfMarks?: Record<string, number>;
+  }
+}
 
 /** Runs in the page before the app: perf mode on, and long tasks recorded */
 function setUp() {
-  const w = window as unknown as { __PERF__: boolean; __perfActivity: Activity };
-  w.__PERF__ = true;
+  window.__PERF__ = true;
   const activity: Activity = { longTasks: [], lastActivity: 0 };
-  w.__perfActivity = activity;
+  window.__perfActivity = activity;
   new PerformanceObserver((list) => {
     for (const e of list.getEntries()) {
       activity.longTasks.push([e.startTime, e.duration]);
@@ -70,12 +79,12 @@ export class Probe {
     const m = await this.measure(
       async () => {
         const start = await this.page.evaluate((conds) => {
-          const w = window as unknown as { __perfMarks: Record<string, number> };
           const start = performance.now();
-          w.__perfMarks = {};
+          const at: Record<string, number> = {};
+          window.__perfMarks = at;
           for (const [name, cond] of Object.entries(conds)) {
-            const holds = new Function(`return (${cond})`) as () => boolean;
-            const check = () => (holds() ? (w.__perfMarks[name] = performance.now() - start) : requestAnimationFrame(check));
+            const holds = new Function(`return !!(${cond})`);
+            const check = () => (Reflect.apply(holds, undefined, []) === true ? (at[name] = performance.now() - start) : requestAnimationFrame(check));
             requestAnimationFrame(check);
           }
           return start;
@@ -86,7 +95,10 @@ export class Probe {
       ready,
       false
     );
-    const at = await this.page.evaluate(() => (window as unknown as { __perfMarks: Record<string, number> }).__perfMarks);
+    const at = await this.page.evaluate(() => {
+      if (!window.__perfMarks) throw new Error('The page has no marks: the step did not start');
+      return window.__perfMarks;
+    });
     for (const name of Object.keys(marks)) m[name] = at[name] ?? NaN;
     return m;
   }
@@ -104,7 +116,7 @@ export class Probe {
 
   private counts(): Promise<PageCounts> {
     return this.page.evaluate(() => {
-      const c = (window as unknown as { __perfCounts?: PageCounts }).__perfCounts;
+      const c = window.__perfCounts;
       return { renders: c?.renders ?? 0, mounts: c?.mounts ?? 0, unmounts: c?.unmounts ?? 0, commits: c?.commits ?? 0 };
     });
   }
@@ -129,7 +141,10 @@ export class Probe {
     const after = await this.cdpMetrics();
     const countsAfter = await this.counts();
     const tbt = await this.page.evaluate(
-      (from) => (window as unknown as { __perfActivity: Activity }).__perfActivity.longTasks.filter(([s]) => s >= from).reduce((sum, [, d]) => sum + Math.max(0, d - 50), 0),
+      (from) => {
+        if (!window.__perfActivity) throw new Error('The page records no long tasks: the probe did not set it up');
+        return window.__perfActivity.longTasks.filter(([s]) => s >= from).reduce((sum, [, d]) => sum + Math.max(0, d - 50), 0);
+      },
       start
     );
     const out: Metrics = { time: readyAt - start, tbt };

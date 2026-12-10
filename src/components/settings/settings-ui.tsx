@@ -1,5 +1,6 @@
 // Building blocks of the settings screen, shared with the settings tabs that features register
 import type { ComponentChildren } from 'preact';
+import { isOneOf } from '../../lib/parse';
 import type { Permission } from '../../lib/tools/types';
 import { keyStatus } from '../../state/keys';
 import { modelKey, providerById, visibleModels } from '../../state/models';
@@ -13,6 +14,8 @@ import { ModelSortSelect } from '../ModelSortSelect';
 
 /** Label of a permission choice (call it at render time: the language can change) */
 const permLabel = (p: Permission): string => t(`perm.${p}`);
+/** The choices of "Confirm before running", in the order shown */
+const PERMISSIONS = ['ask', 'allow', 'deny'] as const satisfies readonly Permission[];
 
 // ---- Grouped lists: each group of settings is one card, its rows divided by lines ----
 // A hint stays in view only when it is short and needed to choose right every time (a warning, a cost, a consequence
@@ -127,8 +130,11 @@ export function PermissionRow({ label, hint, help, tools, fallback = 'ask' }: { 
       hint={hint}
       help={help}
       control={
-        <Select aria-label={label} value={perms[tools[0]] ?? fallback} onChange={(e) => save(e.currentTarget.value as Permission)}>
-          {(['ask', 'allow', 'deny'] as Permission[]).map((v) => (
+        <Select aria-label={label} value={perms[tools[0]] ?? fallback} onChange={(e) => {
+            const v = e.currentTarget.value;
+            if (isOneOf(PERMISSIONS, v)) save(v);
+          }}>
+          {PERMISSIONS.map((v) => (
             <option key={v} value={v}>
               {permLabel(v)}
             </option>

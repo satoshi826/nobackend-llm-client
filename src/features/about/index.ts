@@ -4,7 +4,8 @@ import { registerToolView } from '../../components/extensions';
 import { settings } from '../../state/settings';
 import { registerToolProvider } from '../../state/tool-registry';
 import { ABOUT_APP, makeAboutAppTool } from './tool';
-import { LIST_MODELS, makeListModelsTool, type ListModelsInput } from './models';
+import { LIST_MODELS, makeListModelsTool } from './models';
+import { fieldsOf, stringOf } from '../../lib/parse';
 import { t } from './messages';
 import { registerRepeatable } from '../../lib/chat/prune';
 
@@ -29,7 +30,7 @@ registerToolView({
   label: () => t('listModels'),
   icon: 'list',
   summary: (p) => {
-    const i = (p.input ?? {}) as ListModelsInput;
-    return [i.kind, i.capability, i.provider, i.query].filter(Boolean).join(', ');
+    const i = fieldsOf(p.input);
+    return [i.kind, i.capability, i.provider, i.query].map(stringOf).filter(Boolean).join(', ');
   }
 });

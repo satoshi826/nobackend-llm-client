@@ -8,12 +8,13 @@ import { Icon } from '../../../components/ui';
 import { MediaThumb } from '../../../components/media/Thumb';
 import { openPreview } from '../../../state/preview';
 import { filesVersion } from '../../../state/stored';
-import { PREVIEW_PAGE, type FileToolDetails } from '../tools';
+import { parseFileToolDetails, PREVIEW_PAGE } from '../tools';
 import { INSPECT_VIEWS } from '../../../lib/sandbox/client';
 import { SitesQuestion } from './Sites';
 import { formatBytes } from '../../../lib/i18n';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
+import { fieldsOf } from '../../../lib/parse';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
 
@@ -42,7 +43,7 @@ export function FileToolDetail({ p, live }: { p: ToolPart; live: boolean }) {
 }
 
 function FileCard({ p }: { p: ToolPart }) {
-  const d = p.uiDetails as FileToolDetails | undefined;
+  const d = parseFileToolDetails(p.uiDetails);
   const id = d?.fileId;
   const file = useFile(id ?? '');
   if (!d || !id || p.name === 'read_file') return null;
@@ -80,7 +81,7 @@ function FileCard({ p }: { p: ToolPart }) {
 function PageShot({ p, name }: { p: ToolPart; name: string }) {
   const shot = p.name === PREVIEW_PAGE ? p.modelMedia?.find((m) => m.fileId === undefined && m.data) : undefined;
   if (!shot) return null;
-  const { width, height } = INSPECT_VIEWS[(p.input as { viewport?: unknown } | undefined)?.viewport === 'phone' ? 'phone' : 'desktop'];
+  const { width, height } = INSPECT_VIEWS[fieldsOf(p.input).viewport === 'phone' ? 'phone' : 'desktop'];
   const src = `data:${shot.mimeType};base64,${shot.data}`;
   const alt = t('msg.screenshot', { name });
   return (

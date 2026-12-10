@@ -17,6 +17,13 @@ import { runShell, type ShellEntry } from '../lib/sandbox/shell';
 import { contributedTools } from '../state/tool-registry';
 import { plainTransport } from '../lib/providers/transport';
 
+declare global {
+  interface Window {
+    /** What the perf runner and the console call (exposePerfTools) */
+    __perf?: object;
+  }
+}
+
 /** What to generate. The long conversation is the one scenarios open (its id is LONG_CONVERSATION) */
 export interface SeedSpec {
   /** Short conversations (a question and an answer each) */
@@ -84,7 +91,8 @@ const fileText = (i: number) => `# Notes ${i}\n\n` + Array.from({ length: 20 + (
 
 async function tinyImage(i: number): Promise<Blob> {
   const canvas = new OffscreenCanvas(64, 48);
-  const g = canvas.getContext('2d')!;
+  const g = canvas.getContext('2d');
+  if (!g) throw new Error('No 2D context');
   g.fillStyle = `hsl(${(i * 37) % 360} 60% 50%)`;
   g.fillRect(0, 0, 64, 48);
   return canvas.convertToBlob({ type: 'image/png' });
@@ -352,7 +360,8 @@ async function shell(o: { line: string; files: number; folders: number }) {
 async function bash(o: { conversation: string; line: string }) {
   const conv = conversations.peek().find((c) => c.id === o.conversation);
   if (!conv) throw new Error(`No conversation ${o.conversation}`);
-  const tool = contributedTools({ conv, messageId: '', model: { capabilities: { tools: true } } as ModelInfo, history: [] }).find((t) => t.name === 'bash');
+  const model: ModelInfo = { providerId: conv.providerId, id: conv.modelId, name: conv.modelId, capabilities: { tools: true }, source: 'manual' };
+  const tool = contributedTools({ conv, messageId: '', model, history: [] }).find((t) => t.name === 'bash');
   if (!tool) throw new Error('No bash tool');
   const input = tool.prepare({ command: o.line });
   await tool.plan?.(input);
@@ -430,12 +439,17 @@ const grown = (now: Record<string, number>, was: Record<string, number>) =>
     .map(([k, n]) => [k, n - (was[k] ?? 0)] as const)
     .filter(([, n]) => n > 0)
     .sort((a, b) => b[1] - a[1]);
+function counting(): PerfCounts {
+  const c = window.__perfCounts;
+  if (!c) throw new Error('Not counting: open the page with ?perf');
+  return c;
+}
 function start() {
-  mark = { at: performance.now(), counts: copy(window.__perfCounts!) };
+  mark = { at: performance.now(), counts: copy(counting()) };
 }
 function stop() {
   if (!mark) throw new Error('Call __perf.start() first');
-  const now = window.__perfCounts!;
+  const now = counting();
   const was = mark.counts;
   const byName = grown(now.byName, was.byName);
   const byParent = grown(now.byParent, was.byParent);
@@ -447,5 +461,5 @@ function stop() {
 }
 
 export function exposePerfTools() {
-  (window as unknown as { __perf: unknown }).__perf = { seed, stream, touch, addFiles, moveFolder, encrypt, search, shell, bash, editSite, shellFolder: (files: number, folders: number) => void shellFolder(files, folders), openModels, settingsTab, start, stop, LONG_CONVERSATION, PERF_PROVIDER };
+  window.__perf = { seed, stream, touch, addFiles, moveFolder, encrypt, search, shell, bash, editSite, shellFolder: (files: number, folders: number) => void shellFolder(files, folders), openModels, settingsTab, start, stop, LONG_CONVERSATION, PERF_PROVIDER };
 }

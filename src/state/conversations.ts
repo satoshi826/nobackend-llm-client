@@ -13,6 +13,7 @@ import { t } from './messages';
 import { keepData } from './keep-data';
 import { draftOf, dropDraft, moveDraft } from './drafts';
 import { registerHeldData } from './lifecycle';
+import { isRecord } from '../lib/parse';
 
 export const conversations = signal<Conversation[]>([]);
 /**
@@ -215,11 +216,10 @@ export function showMessage(m: MessageRecord) {
   if (!streaming) endWriting(m.id);
 }
 
-function sameFields(a: object, b: object): boolean {
-  const x = a as Record<string, unknown>;
-  const y = b as Record<string, unknown>;
-  const keys = Object.keys(x);
-  return keys.length === Object.keys(y).length && keys.every((k) => x[k] === y[k]);
+function sameFields(a: unknown, b: unknown): boolean {
+  if (!isRecord(a) || !isRecord(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 }
 
 /** Save a message and show it (a temporary conversation's stays in memory: the storage decides from its conversation) */
@@ -326,7 +326,15 @@ export async function pathTo(convId: string, leafId: string | null): Promise<Mes
   if (opening?.id === convId) await opening.done;
   if (shownId.value === convId && complete.value) return pathToLeaf(messagesById.value, leafId);
   const read = await repo.listMessages(convId);
-  return pathToLeaf(new Map(read.map((m) => [m.id, liveMessages.has(m.id) ? copyOf(liveMessages.get(m.id)!) : m])), leafId);
+  return pathToLeaf(
+    new Map(
+      read.map((m) => {
+        const live = liveMessages.get(m.id);
+        return [m.id, live ? copyOf(live) : m];
+      })
+    ),
+    leafId
+  );
 }
 
 /** Change the conversation's settings (changes the draft if it is a draft) */

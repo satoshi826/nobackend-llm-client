@@ -25,7 +25,7 @@ import { createServer } from 'node:net';
 import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium, firefox, webkit, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Page, type Request } from 'playwright';
-import { messageOf } from '../../src/lib/parse.ts';
+import { isOneOf, messageOf } from '../../src/lib/parse.ts';
 import { check, describe, failing, report, type Finding } from './a11y.ts';
 import { checkFocus } from './focus.ts';
 import { FLOWS, type Flow } from './flows/index.ts';
@@ -54,8 +54,8 @@ function args() {
   if (!Number.isInteger(workers) || workers < 1) throw new Error('--workers takes a whole number from 1');
   const engines = { chromium, firefox, webkit };
   const browser = value('--browser') ?? 'chromium';
-  if (!Object.hasOwn(engines, browser)) throw new Error('--browser takes chromium, firefox or webkit');
-  return { flows: value('--flows')?.split(',') ?? FLOWS.map((f) => f.name), workers, headed: a.includes('--headed'), browser: engines[browser as keyof typeof engines] };
+  if (!isOneOf(['chromium', 'firefox', 'webkit'], browser)) throw new Error('--browser takes chromium, firefox or webkit');
+  return { flows: value('--flows')?.split(',') ?? FLOWS.map((f) => f.name), workers, headed: a.includes('--headed'), browser: engines[browser] };
 }
 
 const o = args();
@@ -70,7 +70,8 @@ const shooting = new WeakMap<Page, { taking: number; ended: number }>();
  */
 const webkitNoise = (m: ConsoleMessage) => {
   if (/^Refused to apply a stylesheet because its hash|^CSP violation: style-src-attr blocked inline on #document /.test(m.text())) return true;
-  const s = shooting.get(m.page()!);
+  const page = m.page();
+  const s = page && shooting.get(page);
   return !!s && m.text().startsWith('CSP violation: style-src-elem blocked inline ') && (s.taking > 0 || Date.now() - s.ended < 1000);
 };
 function markScreenshots(page: Page) {
@@ -99,8 +100,9 @@ async function up(url: string) {
 function freePort(): Promise<number> {
   return new Promise((ok, fail) => {
     const s = createServer().listen(0, () => {
-      const { port } = s.address() as { port: number };
-      s.close(() => ok(port));
+      const address = s.address();
+      if (!address || typeof address === 'string') return fail(new Error(`The server listens at ${address}, not at a port`));
+      s.close(() => ok(address.port));
     });
     s.on('error', fail);
   });
@@ -240,16 +242,16 @@ async function main() {
     const built = new Map<string, Promise<string>>();
     const builtWith = (env: Record<string, string>) => {
       const key = JSON.stringify(env);
-      if (!built.has(key))
-        built.set(
-          key,
-          (async () => {
-            const dir = join(TMP, 'builds', String(built.size));
-            await build(mock, dir, [], env);
-            return serve(dir, children);
-          })()
-        );
-      return built.get(key)!;
+      let site = built.get(key);
+      if (!site) {
+        const dir = join(TMP, 'builds', String(built.size));
+        site = (async () => {
+          await build(mock, dir, [], env);
+          return serve(dir, children);
+        })();
+        built.set(key, site);
+      }
+      return site;
     };
     /** The build and its server for a flow: its own copy for a flow that deploys, on which deploy() puts a new release */
     const site = async (flow: Flow) => {
@@ -287,8 +289,9 @@ async function main() {
         // In WebKit, Playwright routes no request of a page a Service Worker controls: none for a flow that serves sites
         const options = o.browser === webkit && (flow.reach || flow.sandboxReach) ? { serviceWorkers: 'block' as const } : {};
         const reach = { fetch: { origins: flow.reach ?? [], page: `${url}fetch/` }, sandbox: { origins: flow.sandboxReach ?? [], page: `${url}sandbox/` } };
-        contexts.push(await newContext(() => fresh(options), problems, allowed, flow.expected ?? [], reach));
-        return contexts.at(-1)!;
+        const context = await newContext(() => fresh(options), problems, allowed, flow.expected ?? [], reach);
+        contexts.push(context);
+        return context;
       };
       const page = await (await open()).newPage();
       if (o.browser === webkit) markScreenshots(page);
@@ -307,7 +310,8 @@ async function main() {
         const file = (width: number) => join(screens, flow.name, `${n}-${name.replace(/ /g, '-')}-${width}.png`);
         // Off any tooltip
         await page.mouse.move(0, 0);
-        const size = page.viewportSize()!;
+        const size = page.viewportSize();
+        if (!size) throw new Error('The page has no viewport size');
         await page.screenshot({ path: file(size.width), animations: 'disabled' });
         if (!phone || size.width === PHONE.width) return;
         await page.setViewportSize(PHONE);

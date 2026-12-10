@@ -1,6 +1,6 @@
 // A store in memory: nothing is written anywhere, and everything is gone when the page closes (temporary chats; later
 // /tmp for one command of the shell).
-import type { Content, Slot, Store } from './store';
+import { SLOTS, type Content, type Slot, type Store } from './store';
 import type { Node, NodeId } from './types';
 
 export function memoryStore(): Store {
@@ -25,12 +25,15 @@ export function memoryStore(): Store {
       for (const o of ops) {
         if (o.op === 'put') {
           nodes.set(o.node.id, o.node);
-          for (const [slot, c] of Object.entries(o.contents ?? {})) contents.set(at(o.node.id, slot as Slot), c);
+          for (const slot of SLOTS) {
+            const c = o.contents?.[slot];
+            if (c !== undefined) contents.set(at(o.node.id, slot), c);
+          }
           continue;
         }
         for (const id of o.ids) {
           nodes.delete(id);
-          for (const slot of ['current', 'previous', 'thumb'] as const) contents.delete(at(id, slot));
+          for (const slot of SLOTS) contents.delete(at(id, slot));
         }
       }
     },

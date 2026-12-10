@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { AxeBuilder } from '@axe-core/playwright';
 import type axe from 'axe-core';
 import type { Page } from 'playwright';
+import { fieldsOf } from '../../src/lib/parse.ts';
 
 export interface Finding {
   screen: string;
@@ -40,7 +41,16 @@ const SIZES = [
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 const FAILING = new Set(['serious', 'critical']);
 const ALLOWED_FILE = join(import.meta.dirname, 'a11y-allowed.json');
-const allowedList: Allowed[] = JSON.parse(readFileSync(ALLOWED_FILE, 'utf8'));
+/** a11y-allowed.json's entries; a malformed one stops the run, naming the file */
+function parseAllowed(raw: unknown): Allowed[] {
+  if (!Array.isArray(raw)) throw new Error(`${ALLOWED_FILE}: not a list`);
+  return raw.map((a: unknown) => {
+    const { rule, element, reason } = fieldsOf(a);
+    if (typeof rule !== 'string' || typeof element !== 'string' || typeof reason !== 'string') throw new Error(`${ALLOWED_FILE}: an entry that is not { rule, element, reason } as strings: ${JSON.stringify(a)}`);
+    return { rule, element, reason };
+  });
+}
+const allowedList = parseAllowed(JSON.parse(readFileSync(ALLOWED_FILE, 'utf8')));
 const SANDBOX = 'iframe[src*="/sandbox/"]';
 
 /** Once nothing moves: a check during a transition reads half-faded colours. Endless animations (spinners) are left */
@@ -61,7 +71,8 @@ async function commonColour(page: Page, png: Buffer): Promise<string> {
     return await blank.evaluate(async (b64) => {
       const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
       const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-      const g = canvas.getContext('2d')!;
+      const g = canvas.getContext('2d');
+      if (!g) throw new Error('No 2d context on an OffscreenCanvas');
       g.drawImage(bitmap, 0, 0);
       const { data } = g.getImageData(0, 0, bitmap.width, bitmap.height);
       const median = (c: number) => {
@@ -83,7 +94,8 @@ async function commonColour(page: Page, png: Buffer): Promise<string> {
  */
 async function backFrames(page: Page): Promise<() => Promise<unknown>> {
   const undo: (() => Promise<unknown>)[] = [];
-  const viewport = page.viewportSize()!;
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error('The page has no viewport size');
   for (const frame of page.mainFrame().childFrames()) {
     const element = await frame.frameElement();
     if (await element.evaluate((e: Element, sandbox) => e.matches(sandbox), SANDBOX)) continue;

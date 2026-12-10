@@ -1,7 +1,7 @@
 // Flows of the sandbox's network (Settings → Running code): what pages and code reach, and the question about a site
 // not on the list
 import type { Page } from 'playwright';
-import { addVenice, type Flow, openFilesTab, openSettings, previewLayer, send, settled } from './helpers.ts';
+import { addVenice, type Flow, found, openFilesTab, openSettings, previewLayer, send, sentMessages, settled } from './helpers.ts';
 
 /** run_javascript with this code, approved on its card; the mock then answers with the start of its result */
 async function runCode(page: Page, code: string) {
@@ -171,7 +171,7 @@ export const sandboxEscape: Flow = {
         const said = page.context().waitForEvent('console', (m) => m.text().includes(refused));
         await page.getByRole('main').getByText(name, { exact: true }).click();
         await said;
-        const frame = (await (await previewLayer(page).locator('iframe').elementHandle()).contentFrame())!;
+        const frame = found(await (await previewLayer(page).locator('iframe').elementHandle()).contentFrame(), "preview's frame");
         if (/^(https:\/\/api\.example|blob:)/.test(frame.url())) throw new Error(`${mode}, ${name}: the frame went to ${frame.url()}`);
         await page.keyboard.press('Escape');
         await previewLayer(page).waitFor({ state: 'detached' });
@@ -330,7 +330,7 @@ export const pageApi: Flow = {
     // What the page would send the provider, were it reached
     let reached = false;
     page.on('request', (r) => {
-      const messages = r.method() === 'POST' && /chat\/completions/.test(r.url()) ? ((r.postDataJSON() as { messages?: { content?: unknown }[] } | null)?.messages ?? []) : [];
+      const messages = r.method() === 'POST' && /chat\/completions/.test(r.url()) ? sentMessages(r) : [];
       if (messages.some((m) => m.content === 'hello from the page' || m.content === '#notemp warm')) reached = true;
     });
     const refused = "Unsupported parameter: 'temperature' is not supported with this model.";
@@ -346,7 +346,7 @@ export const pageApi: Flow = {
     await send(page, `#call preview_page ${JSON.stringify({ path: '/user/tool/index.html', nbl_replies: replies })}`);
     const sent = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('What the page did with its stand-in nbl'), { timeout: 30_000 });
     await page.getByRole('button', { name: 'Run', exact: true }).click();
-    const messages = ((await sent).postDataJSON() as { messages?: { role: string; content?: unknown }[] }).messages ?? [];
+    const messages = sentMessages(await sent);
     const result = String(messages.filter((m) => m.role === 'tool').at(-1)?.content ?? '');
     await settled(page);
     for (const line of [

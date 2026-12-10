@@ -45,8 +45,9 @@ const BUILTINS = BUILTIN_SKILLS.map((b): Skill & { needs?: 'pageApi' } => ({
 }));
 /** Built-in skills offered (including ones turned off): those whose setting is on */
 export const builtinSkills = computed((): Skill[] => BUILTINS.filter((b) => !b.needs || settings.value[b.needs]));
+const skillDefaults: { disabledBuiltinSkills: string[] } = { disabledBuiltinSkills: [] };
 /** Built-in skills that are turned off */
-export const skillSettings = defineFeatureSettings('skills', { disabledBuiltinSkills: [] as string[] });
+export const skillSettings = defineFeatureSettings('skills', skillDefaults);
 /** Usable skills (enabled built-ins + user skills) */
 export const allSkills = computed(() => [...builtinSkills.value.filter((s) => !skillSettings.value.value.disabledBuiltinSkills.includes(s.name)), ...skills.value]);
 /** Skills the model can choose from the list */
@@ -76,7 +77,7 @@ const byName = (a: Skill, b: Skill) => a.name.localeCompare(b.name);
  */
 export async function saveSkill(draft: SkillDraft, id?: string, by?: 'model', files?: SkillFileWrite[]): Promise<Skill> {
   const d: SkillDraft = { name: draft.name.trim(), description: draft.description.trim(), body: draft.body, modelInvocable: draft.modelInvocable };
-  if (validateSkill(d)) throw new TranslatedError(() => validateSkill(d)!);
+  if (validateSkill(d)) throw new TranslatedError(() => validateSkill(d) ?? '');
   if (BUILTIN_NAMES.has(d.name)) throw new TranslatedError(() => t('state.builtinName', { name: d.name }));
   if (skills.value.some((s) => s.name === d.name && s.id !== id)) throw new TranslatedError(() => t('state.duplicate', { name: d.name }));
   const prev = id ? skills.value.find((s) => s.id === id) : undefined;
@@ -165,12 +166,18 @@ export async function saveImported(pkg: SkillPackage): Promise<Skill> {
   return saveSkill({ ...pkg.draft, frontmatter: pkg.draft.frontmatter ?? '' }, existing?.id, undefined, pkg.files.map(({ path, mime, data }) => ({ path, mime, data })));
 }
 
+async function skillFileData(f: { id: string; path: string }): Promise<Blob> {
+  const data = await readSkillFileData(f.id);
+  if (!data) throw new Error(`The data of ${f.path} is missing`);
+  return data;
+}
+
 /** Download a skill: its SKILL.md alone, or with files a zip of its folder (named after it, as Claude's skills are) */
 export async function downloadSkill(s: Skill) {
   const files = await listSkillFiles(s.id);
   const md = new Blob([serializeSkillMd(s)], { type: 'application/octet-stream' });
   const blob = files.length
-    ? await (await import('../../lib/zip')).zip([{ name: `${s.name}/${SKILL_MD}`, data: md }, ...(await Promise.all(files.map(async (f) => ({ name: `${s.name}/${f.path}`, data: (await readSkillFileData(f.id))! }))))])
+    ? await (await import('../../lib/zip')).zip([{ name: `${s.name}/${SKILL_MD}`, data: md }, ...(await Promise.all(files.map(async (f) => ({ name: `${s.name}/${f.path}`, data: await skillFileData(f) }))))])
     : md;
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

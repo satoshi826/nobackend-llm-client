@@ -373,7 +373,8 @@ function Fill({ open, onClose, onReload, children }: { open: boolean; onClose():
   const ref = useRef<HTMLDivElement>(null);
   useDialog(ref, { onClose, active: open });
   useLayoutEffect(() => {
-    const el = ref.current!;
+    const el = ref.current;
+    if (!el) return;
     if (open) el.showPopover();
     else if (el.matches(':popover-open')) el.hidePopover();
   }, [open]);

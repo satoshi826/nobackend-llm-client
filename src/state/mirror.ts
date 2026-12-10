@@ -126,7 +126,8 @@ registerDataLoader(writeAll, { later: true });
  */
 export async function restoreCopy() {
   const restored = await restoreMirror(async (wrapped) => importDataKey(await vault.dataKey('unwrap-data-key', wrapped)));
-  writeStored('lost', { ...loss.value!, restored } satisfies Loss);
+  const lost = loss.value;
+  if (lost) writeStored('lost', { ...lost, restored } satisfies Loss);
   location.reload();
 }
 

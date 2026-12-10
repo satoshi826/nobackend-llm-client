@@ -36,7 +36,7 @@ export function moveChildren<T extends TreeNode>(all: T[], parentId: string | nu
  * The leaf reached from a node by following, under each node, the child `shown` names for it (the one last seen there)
  * when it is still a child, else the newest
  */
-export function deepestLatestLeaf<T extends TreeNode>(all: T[], startId: string, shown?: ReadonlyMap<string, string>): string {
+export function deepestLatestLeaf(all: readonly TreeNode[], startId: string, shown?: ReadonlyMap<string, string>): string {
   let cur = startId;
   const seen = new Set<string>();
   while (!seen.has(cur)) {
@@ -54,7 +54,7 @@ export function deepestLatestLeaf<T extends TreeNode>(all: T[], startId: string,
  * after the leaf was switched to a new reply but before that reply was written), fall back to the
  * newest message and follow its newest children.
  */
-export function resolveLeaf<T extends TreeNode>(all: T[], leafId: string | null): string | null {
+export function resolveLeaf(all: readonly TreeNode[], leafId: string | null): string | null {
   if (leafId && all.some((m) => m.id === leafId)) return leafId;
   if (all.length === 0) return null;
   const newest = all.reduce((a, b) => (b.createdAt > a.createdAt ? b : a));

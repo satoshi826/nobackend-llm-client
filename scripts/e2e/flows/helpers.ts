@@ -2,7 +2,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32, deflateRawSync, deflateSync } from 'node:zlib';
-import type { BrowserContext, FileChooser, Page } from 'playwright';
+import type { BrowserContext, FileChooser, Page, Request } from 'playwright';
+import { fieldsOf, listOf } from '../../../src/lib/parse.ts';
 
 export interface FlowContext {
   page: Page;
@@ -41,7 +42,7 @@ export interface Flow {
 }
 
 /** Waits until check() returns a truthy value; fails with what it waited for */
-export async function until<T>(what: string, check: () => Promise<T> | T, timeout = 10_000): Promise<T> {
+export async function until<T>(what: string, check: () => Promise<T> | T, timeout = 10_000): Promise<NonNullable<T>> {
   const end = Date.now() + timeout;
   for (;;) {
     const v = await check();
@@ -50,6 +51,19 @@ export async function until<T>(what: string, check: () => Promise<T> | T, timeou
     await new Promise((r) => setTimeout(r, 25));
   }
 }
+
+/** v, which the flow needs; fails naming what is missing when it is not there */
+export function found<T>(v: T | null | undefined, what: string): T {
+  if (v === null || v === undefined) throw new Error(`No ${what}`);
+  return v;
+}
+
+/** The messages of a chat request, as the app sent them: each one's role and content */
+export const sentMessages = (r: Request) =>
+  listOf(fieldsOf(r.postDataJSON()).messages).map((m) => {
+    const { role, content } = fieldsOf(m);
+    return { role, content };
+  });
 
 export const vault = (page: Page, title: string) => page.frameLocator(`iframe[title="${title}"]`);
 
@@ -131,8 +145,9 @@ export const stored = (page: Page, text: string) =>
         r.onerror = () => fail(r.error);
       });
     for (const { name } of await indexedDB.databases()) {
+      if (!name) continue;
       const db = await new Promise<IDBDatabase>((ok, fail) => {
-        const r = indexedDB.open(name!);
+        const r = indexedDB.open(name);
         r.onsuccess = () => ok(r.result);
         r.onerror = () => fail(r.error);
       });
@@ -143,7 +158,7 @@ export const stored = (page: Page, text: string) =>
   }, text);
 
 /** Below sm, Settings open on a list of the tabs, each a button that opens its page */
-const onPhone = (page: Page) => page.viewportSize()!.width < 640;
+const onPhone = (page: Page) => found(page.viewportSize(), 'viewport size').width < 640;
 
 /** A tab of the open Settings: a tab beside the page, or on a phone a row of the list (named by its label and what it shows) */
 const settingsTab = (page: Page, tab: string) =>

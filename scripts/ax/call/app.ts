@@ -3,7 +3,8 @@
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type { AxState, Step, Turn } from './session.ts';
+import { fieldsOf, isRecord, isStrings } from '../../../src/lib/parse.ts';
+import type { AxState, CallRecord, FileState, Step, Turn } from './session.ts';
 
 export const ROOT = resolve(import.meta.dirname, '../../..');
 const TMP = join(ROOT, 'tmp/ax');
@@ -33,8 +34,62 @@ export interface Session {
   printed: string[];
 }
 
+// ---- What crosses from a file or from server.ts: checked, not copied, so a session is saved again as it was read ----
+
+const isString = (v: unknown) => typeof v === 'string';
+const isNumber = (v: unknown) => typeof v === 'number';
+/** v is absent or passes `is` */
+const maybe = (v: unknown, is: (x: unknown) => boolean) => v === undefined || is(v);
+const all = (v: unknown, is: (x: unknown) => boolean) => Array.isArray(v) && v.every(is);
+
+const isStep = (v: unknown): v is SessionStep =>
+  isRecord(v) && isString(v.name) && maybe(v.decline, (x) => typeof x === 'boolean') && maybe(v.noSave, (x) => typeof x === 'boolean') && maybe(v.note, isString);
+const isTurn = (v: unknown): v is Turn => isRecord(v) && all(v.steps, isStep) && maybe(v.request, isString) && maybe(v.answer, isString);
+const isSession = (v: unknown): v is Session =>
+  isRecord(v) &&
+  isString(v.scene) &&
+  maybe(v.scenario, isString) &&
+  isStrings(v.requests) &&
+  isStrings(v.decline) &&
+  isStrings(v.noSave) &&
+  all(v.turns, (t) => isRecord(t) && all(t.steps, isStep) && maybe(t.answer, isString)) &&
+  isStrings(v.printed);
+const isFiles = (v: unknown) => isRecord(v) && Object.values(v).every((f): f is FileState => isRecord(f) && isString(f.mime) && isNumber(f.bytes) && maybe(f.text, isString));
+const isCall = (v: unknown): v is CallRecord =>
+  isRecord(v) && isString(v.name) && maybe(v.result, (r) => isRecord(r) && isString(r.content) && typeof r.isError === 'boolean') && isStrings(v.asked);
+const isState = (v: unknown): v is AxState =>
+  isRecord(v) &&
+  isFiles(v.before) &&
+  all(v.turns, (t) => isRecord(t) && all(t.calls, isCall) && isFiles(t.files) && isStrings(t.folders) && maybe(t.answer, isString)) &&
+  isStrings(v.offered) &&
+  maybe(v.workDir, isString) &&
+  isRecord(v.tokens) &&
+  isNumber(v.tokens.requests) &&
+  isNumber(v.tokens.sent);
+
+/** The running app as APP_FILE has it; none when the file holds something else */
+export const parseAppInfo = (raw: unknown): AppInfo | undefined => (isRecord(raw) && isString(raw.url) && isNumber(raw.pid) && isNumber(raw.stamp) ? { url: raw.url, pid: raw.pid, stamp: raw.stamp } : undefined);
+
+/** What runInApp asks server.ts to run */
+export function parseRun(raw: unknown): { scene: string; turns: Turn[] } {
+  const { scene, turns } = fieldsOf(raw);
+  if (!isString(scene) || !Array.isArray(turns) || !turns.every(isTurn)) throw new Error('A run is {scene, turns}');
+  return { scene, turns };
+}
+
+/** What server.ts gives back for a run */
+function parseRunResult(raw: unknown): { printed: string[]; state: AxState } {
+  if (!isRecord(raw) || !isStrings(raw.printed) || !isState(raw.state)) throw new Error('The app gave back something other than {printed, state}');
+  return { printed: raw.printed, state: raw.state };
+}
+
 const sessionFile = (name: string) => join(TMP, 'sessions', `${name}.json`);
-export const loadSession = (name: string): Session | undefined => (existsSync(sessionFile(name)) ? JSON.parse(readFileSync(sessionFile(name), 'utf8')) : undefined);
+export function loadSession(name: string): Session | undefined {
+  if (!existsSync(sessionFile(name))) return undefined;
+  const s: unknown = JSON.parse(readFileSync(sessionFile(name), 'utf8'));
+  if (!isSession(s)) throw new Error(`${sessionFile(name)} is not a session: start another`);
+  return s;
+}
 export function saveSession(name: string, s: Session) {
   mkdirSync(join(TMP, 'sessions'), { recursive: true });
   writeFileSync(sessionFile(name), JSON.stringify(s, null, 2));
@@ -61,7 +116,7 @@ async function app(): Promise<string> {
   const stamp = statSync(SERVER).mtimeMs;
   let exited: number | null | undefined;
   for (const end = Date.now() + 90_000; Date.now() < end; await sleep(150)) {
-    const info: AppInfo | undefined = existsSync(APP_FILE) ? JSON.parse(readFileSync(APP_FILE, 'utf8')) : undefined;
+    const info = existsSync(APP_FILE) ? parseAppInfo(JSON.parse(readFileSync(APP_FILE, 'utf8'))) : undefined;
     if (info?.stamp === stamp && (await alive(info.url))) return info.url;
     if (info) {
       // An older one, or one that is gone
@@ -94,5 +149,5 @@ async function app(): Promise<string> {
 export async function runInApp(s: Session): Promise<{ printed: string[]; state: AxState }> {
   const res = await fetch(`${await app()}/run`, { method: 'POST', body: JSON.stringify({ scene: s.scene, turns: turnsOf(s) }) });
   if (!res.ok) throw new Error(await res.text());
-  return res.json();
+  return parseRunResult(await res.json());
 }

@@ -4,7 +4,8 @@ import type { DataKey } from '../crypto/data';
 import type { Node, NodeId } from './types';
 
 /** A file's contents: the current one, the one before its last change (for undo), an image's or a video's thumbnail */
-export type Slot = 'current' | 'previous' | 'thumb';
+export const SLOTS = ['current', 'previous', 'thumb'] as const;
+export type Slot = (typeof SLOTS)[number];
 /** A content: a text, or bytes */
 export type Content = string | Blob;
 export type Contents = Partial<Record<Slot, Content>>;

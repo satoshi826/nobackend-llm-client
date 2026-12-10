@@ -9,13 +9,18 @@ export type Part =
   | { k: 'q'; v: string }
   /** "…": its parts are expanded but not split or globbed */
   | { k: 'dq'; parts: Part[] }
-  /** $name, ${name}, ${name<op><word>} */
-  | { k: 'param'; name: string; op?: string; word?: Word; word2?: Word }
+  /** $name, ${name}, ${#name} (op 'length') */
+  | { k: 'param'; name: string; op?: 'length' }
+  /** ${name<op><word>}; word2: the replacement of ${name/pat/rep}, the length of ${name:off:len} */
+  | { k: 'param'; name: string; op: ParamOp; word: Word; word2?: Word }
   /** $(…) or `…` */
   | { k: 'cmd'; body: Node }
   /** $((…)) */
   | { k: 'arith'; expr: Word };
 export type Word = Part[];
+/** The operators of ${name<op><word>}, longest first, so the first that matches is the operator */
+const PARAM_OPS = [':-', ':=', ':+', ':?', '##', '%%', '//', '/#', '/%', '^^', ',,', '-', '=', '+', '?', '#', '%', '/', '^', ',', ':'] as const;
+export type ParamOp = (typeof PARAM_OPS)[number];
 
 export interface Redir {
   /** The file descriptor it sets: 0, 1 or 2; -1 for &> and &>> (both 1 and 2) */
@@ -66,6 +71,8 @@ export class ParseError extends Error {
 const META = ' \t\n;&|<>()';
 const UNSUPPORTED_KEYWORDS = new Set(['function', 'select', 'coproc', 'time']);
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*/;
+/** Longest first, so the first that matches is the operator */
+const REDIR_OPS = ['&>>', '<<<', '<<-', '&>', '>>', '<<', '>&', '<&', '>|', '<>', '>', '<'] as const;
 const ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', f: '\f', v: '\v', e: '\x1b', E: '\x1b', '\\': '\\', "'": "'", '"': '"', '?': '?' };
 
 /** Text with backslash escapes as $'…' and echo -e read them */
@@ -93,9 +100,10 @@ export function cEscapes(s: string, echo = false): { text: string; stop: boolean
         i += m[0].length;
       } else out += `\\${n}`;
     } else if (/[0-7]/.test(n) && (!echo || n === '0')) {
-      const m = (echo ? /^0[0-7]{0,3}/ : /^[0-7]{1,3}/).exec(s.slice(i))!;
-      out += String.fromCharCode(parseInt(m[0], 8) & 255);
-      i += m[0].length - 1;
+      // n is a digit, so this always matches at least it
+      const digits = (echo ? /^0[0-7]{0,3}/ : /^[0-7]{1,3}/).exec(s.slice(i))?.[0] ?? n;
+      out += String.fromCharCode(parseInt(digits, 8) & 255);
+      i += digits.length - 1;
     } else out += `\\${n}`;
   }
   return { text: out, stop: false };
@@ -106,8 +114,12 @@ export function literal(w: Word): string | null {
   let s = '';
   for (const p of w) {
     if (p.k === 'lit' || p.k === 'q') s += p.v;
-    else if (p.k === 'dq' && p.parts.every((x) => x.k === 'q')) s += p.parts.map((x) => (x as { v: string }).v).join('');
-    else return null;
+    else if (p.k === 'dq') {
+      for (const x of p.parts) {
+        if (x.k !== 'q') return null;
+        s += x.v;
+      }
+    } else return null;
   }
   return s;
 }
@@ -248,13 +260,14 @@ class Parser {
 
   pipeline(): Node {
     const bang = this.keyword('!');
-    const cmds = [this.command()];
+    let last = this.command();
+    const cmds = [last];
     for (let op = this.op(); op === '|' || op === '|&'; op = this.op()) {
       this.take(op);
       // |& sends stderr into the pipe too
-      if (op === '|&') redirsOf(cmds.at(-1)!).push({ fd: 2, op: '>&', target: [{ k: 'lit', v: '1' }] });
+      if (op === '|&') redirsOf(last).push({ fd: 2, op: '>&', target: [{ k: 'lit', v: '1' }] });
       this.skipNewlines();
-      cmds.push(this.command());
+      cmds.push((last = this.command()));
     }
     return cmds.length === 1 && !bang ? cmds[0] : { t: 'pipeline', cmds, bang };
   }
@@ -274,7 +287,8 @@ class Parser {
       return this.redirs({ t: 'group', body, subshell: true, redirs: [] });
     }
     const w = this.peekWord();
-    if (w && UNSUPPORTED_KEYWORDS.has(w)) this.unsupported(w === 'function' ? 'functions' : w);
+    if (w === null) return this.simple();
+    if (UNSUPPORTED_KEYWORDS.has(w)) this.unsupported(w === 'function' ? 'functions' : w);
     switch (w) {
       case '{': {
         this.keyword('{');
@@ -463,18 +477,15 @@ class Parser {
       fd = Number(m[0]);
       this.i += m[0].length;
     }
-    const r = this.s.slice(this.i, this.i + 3);
-    let op: string;
-    if (r.startsWith('&>>')) op = '&>>';
-    else if (r.startsWith('<<<')) op = '<<<';
-    else if (r.startsWith('<<-')) op = '<<-';
-    else op = ['&>', '>>', '<<', '>&', '<&', '>|', '<>', '>', '<'].find((o) => r.startsWith(o))!;
+    const op = REDIR_OPS.find((o) => this.s.startsWith(o, this.i));
+    if (!op) this.near();
     this.i += op.length;
     if (op === '>|' || op === '<>') this.unsupported(op);
     if ((op === '<' || op === '>') && this.s[this.i] === '(') this.unsupported('process substitution');
     if (fd !== undefined && fd > 2) this.unsupported(`file descriptor ${fd}`);
+    if (fd === 0 && op.startsWith('>')) this.unsupported('writing to file descriptor 0');
     const both = op === '&>' || op === '&>>';
-    const kind = (both ? (op === '&>' ? '>' : '>>') : op === '<<-' ? '<<' : op) as Redir['op'];
+    const kind: Redir['op'] = op === '&>' ? '>' : op === '&>>' ? '>>' : op === '<<-' ? '<<' : op;
     const redir: Redir = { fd: both ? -1 : (fd ?? (op.startsWith('<') ? 0 : 1)), op: kind, target: [] };
     this.blanks();
     if (op === '<<' || op === '<<-') {
@@ -742,7 +753,7 @@ class Parser {
       return { k: 'param', name };
     }
     const rest = s.slice(this.i, this.i + 2);
-    const op = [':-', ':=', ':+', ':?', '##', '%%', '//', '/#', '/%', '^^', ',,', '-', '=', '+', '?', '#', '%', '/', '^', ',', ':'].find((o) => rest.startsWith(o));
+    const op = PARAM_OPS.find((o) => rest.startsWith(o));
     if (!op) this.fail('bad substitution');
     this.i += op.length;
     let word: Word;
@@ -798,22 +809,24 @@ class Parser {
 
 function redirsOf(n: Node): Redir[] {
   if ('redirs' in n) return n.redirs;
-  if (n.t === 'pipeline') return redirsOf(n.cmds.at(-1)!);
+  const last = n.t === 'pipeline' ? n.cmds.at(-1) : undefined;
+  if (last) return redirsOf(last);
   throw new Error('no redirections here');
 }
 
 /** The three parts of for ((init; cond; step)) */
 function splitArith(w: Word): Word[] {
-  const out: Word[] = [[]];
+  let part: Word = [];
+  const out = [part];
   for (const p of w) {
     if (p.k !== 'lit') {
-      out.at(-1)!.push(p);
+      part.push(p);
       continue;
     }
     const bits = p.v.split(';');
     bits.forEach((b, i) => {
-      if (i) out.push([]);
-      if (b) out.at(-1)!.push({ k: 'lit', v: b });
+      if (i) out.push((part = []));
+      if (b) part.push({ k: 'lit', v: b });
     });
   }
   return out;

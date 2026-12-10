@@ -19,11 +19,13 @@ const EMPTY_MODELS_STATE: ModelsState = { loading: false, error: null, fetchedAt
 
 /** Providers are determined by presets (not stored); one on the user's machine goes to the address set for it */
 export const providers = computed<ProviderConfig[]>(() =>
-  PRESET_ORDER.map((id) => {
-    const cfg = providerConfigOf(id)!;
+  // Every preset is of an endpoint, so each has a connection
+  PRESET_ORDER.flatMap((id) => {
+    const cfg = providerConfigOf(id);
+    if (!cfg) return [];
     // A fresh object: set in place, so its name stays the one that follows the language
     if (ENDPOINTS[id].loopback) cfg.baseUrl = addressOf(id);
-    return cfg;
+    return [cfg];
   })
 );
 export const models = signal<ModelInfo[]>([]);

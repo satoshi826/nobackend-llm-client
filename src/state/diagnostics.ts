@@ -5,7 +5,7 @@
 // settings that are switches or numbers, row counts, recent errors.
 // What it never includes: keys (not even the last digits), conversation text, titles, prompts, skills, file
 // names, system prompts, URLs of this deployment or of custom endpoints.
-import { messageOf } from '../lib/parse';
+import { fieldsOf, finiteOf, messageOf } from '../lib/parse';
 import { recentErrors } from '../lib/error-log';
 import { tableCounts } from '../lib/db/repo';
 import { vaultIsolated } from '../lib/vault/client';
@@ -20,18 +20,19 @@ const yes = (b: unknown) => (b ? 'yes' : 'no');
 const mb = (n?: number) => (n == null ? '?' : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
 async function features(): Promise<string[]> {
-  const w = globalThis as any;
+  // Each may be missing in some browser (or outside a secure context), whatever lib.dom says
+  const passkeys = 'PublicKeyCredential' in globalThis;
   let prf = '?';
   try {
-    const caps = await w.PublicKeyCredential?.getClientCapabilities?.();
-    prf = caps ? yes(caps['extension:prf']) : w.PublicKeyCredential ? 'unknown' : 'no';
+    const caps = passkeys && 'getClientCapabilities' in PublicKeyCredential ? await PublicKeyCredential.getClientCapabilities() : undefined;
+    prf = caps ? yes(caps['extension:prf']) : passkeys ? 'unknown' : 'no';
   } catch {
     /* not supported */
   }
   return [
-    `crypto.subtle: ${yes(w.crypto?.subtle)}`,
-    `Trusted Types: ${yes(w.trustedTypes)}`,
-    `BroadcastChannel: ${yes(w.BroadcastChannel)}`,
+    `crypto.subtle: ${yes('crypto' in globalThis && 'subtle' in crypto && crypto.subtle)}`,
+    `Trusted Types: ${yes('trustedTypes' in globalThis)}`,
+    `BroadcastChannel: ${yes('BroadcastChannel' in globalThis)}`,
     `Service Worker: ${navigator.serviceWorker?.controller ? 'active' : 'serviceWorker' in navigator ? 'not controlling' : 'no'}`,
     `Installed (standalone): ${yes(matchMedia?.('(display-mode: standalone)').matches)}`,
     `Passkey PRF: ${prf}`
@@ -54,8 +55,8 @@ export async function diagnosticsText(): Promise<string> {
     const persisted = await navigator.storage?.persisted?.();
     lines.push(`Used / quota: ${mb(est?.usage)} / ${mb(est?.quota)}`, `Persistent: ${yes(persisted)}`, `Asked to keep: ${s.keepDataAskedAt ? new Date(s.keepDataAskedAt).toISOString() : 'never'}`);
     // Chrome splits the use by kind: tells data still in IndexedDB from the app's own cached files
-    const details = (est as { usageDetails?: Record<string, number> } | undefined)?.usageDetails;
-    if (details) lines.push(`Used by kind: ${Object.entries(details).map(([k, n]) => `${k} ${mb(n)}`).join(', ') || '(none)'}`);
+    const details = est && 'usageDetails' in est ? fieldsOf(est.usageDetails) : undefined;
+    if (details) lines.push(`Used by kind: ${Object.entries(details).map(([k, n]) => `${k} ${mb(finiteOf(n))}`).join(', ') || '(none)'}`);
   } catch {
     lines.push('Estimate: unavailable');
   }

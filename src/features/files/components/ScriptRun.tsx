@@ -7,10 +7,11 @@ import { Button, Checkbox, Disclosure, Icon } from '../../../components/ui';
 import { formatBytes } from '../../../lib/i18n';
 import { RUN_TIMEOUT_MS } from '../../../lib/sandbox/client';
 import { saveQuestions, type SaveQuestion } from '../state';
-import type { ScriptDetails } from '../script';
+import { parseScriptDetails } from '../script';
 import { Code } from '../../../components/Markdown';
 import { SitesQuestion } from './Sites';
 import { t } from '../messages';
+import { fieldsOf, stringOf } from '../../../lib/parse';
 
 function SaveFiles({ q }: { q: SaveQuestion }) {
   const [chosen, setChosen] = useState(() => new Set(q.files.map((f) => f.path)));
@@ -52,9 +53,9 @@ function SaveFiles({ q }: { q: SaveQuestion }) {
 
 export function ScriptRun({ p, live }: { p: ToolPart; live: boolean }) {
   const q = live ? saveQuestions.value[p.toolCallId] : undefined;
-  const d = p.uiDetails as ScriptDetails | undefined;
+  const d = parseScriptDetails(p.uiDetails);
   const printed = q?.printed ?? d;
-  const code = (p.input as { code?: string } | undefined)?.code;
+  const code = stringOf(fieldsOf(p.input).code);
   return (
     <>
       {printed && (code || printed.stdout || printed.stderr) && (

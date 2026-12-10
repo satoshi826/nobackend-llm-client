@@ -5,6 +5,7 @@
 // so a reload gets the new build).
 import { signal } from '@preact/signals';
 import { platform } from '#platform';
+import { isRecord, stringOf } from '../lib/parse';
 
 export interface BuildInfo {
   version: string;
@@ -14,6 +15,12 @@ export interface BuildInfo {
 }
 
 declare const __APP_BUILD__: BuildInfo | undefined;
+
+/** The server's /version.json: what it lacks of the version and date reads as '' */
+function parseBuildInfo(raw: unknown): BuildInfo | undefined {
+  if (!isRecord(raw) || typeof raw.commit !== 'string') return undefined;
+  return { version: stringOf(raw.version) ?? '', commit: raw.commit, builtAt: stringOf(raw.builtAt) ?? '' };
+}
 
 export const APP_BUILD: BuildInfo = typeof __APP_BUILD__ !== 'undefined' && __APP_BUILD__ ? __APP_BUILD__ : { version: 'dev', commit: 'dev', builtAt: '' };
 export const isDevBuild = APP_BUILD.commit === 'dev';
@@ -31,8 +38,8 @@ export async function checkForUpdate(): Promise<BuildInfo | null> {
   try {
     const res = await fetch(`${import.meta.env.BASE_URL}version.json`, { cache: 'no-store', credentials: 'omit' });
     if (!res.ok) throw new Error(String(res.status));
-    const info = (await res.json()) as BuildInfo;
-    if (typeof info?.commit !== 'string') throw new Error('bad version file');
+    const info = parseBuildInfo(await res.json());
+    if (!info) throw new Error('bad version file');
     newerBuild.value = info.commit !== APP_BUILD.commit ? info : null;
     updateCheck.value = { at: Date.now(), ok: true };
     return info;

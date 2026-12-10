@@ -193,7 +193,7 @@ async function openEntry(file: Blob, offset: number, packed: number, size: numbe
   if (start + packed > file.size) throw new ZipError('cut off');
   const raw = file.slice(start, start + packed);
   if (!deflated) return raw;
-  const parts: Uint8Array[] = [];
+  const parts: Uint8Array<ArrayBuffer>[] = [];
   let got = 0;
   try {
     const reader = raw.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
@@ -212,7 +212,7 @@ async function openEntry(file: Blob, offset: number, packed: number, size: numbe
     throw e instanceof ZipError ? e : new ZipError('damaged entry');
   }
   if (got !== size) throw new ZipError('damaged entry');
-  return new Blob(parts as BlobPart[]);
+  return new Blob(parts);
 }
 
 /**

@@ -43,6 +43,11 @@ function newlines(s: string): number {
   return n;
 }
 
+/** Remove the child nodes of `parent` after its first `keep`, from the last (runs on every update: no copy of the list) */
+function removeFrom(parent: Node, keep: number) {
+  for (let n = parent.lastChild; n && parent.childNodes.length > keep; n = parent.lastChild) n.remove();
+}
+
 /** Move the complete lines of the open code block's last text node into an element of their own, once there are enough */
 function settleLines(o: OpenCode) {
   if (o.lines < SETTLED_LINES) return;
@@ -82,9 +87,10 @@ function rowNodes(frag: DocumentFragment, list: ListMark | null): ChildNode[] | 
   const el = frag.firstElementChild;
   if (!el || frag.childElementCount !== 1) return null;
   const body = list ? (el.localName === (list.ordered ? 'ol' : 'ul') ? el : null) : el instanceof HTMLTableElement && el.tBodies.length === 1 ? el.tBodies[0] : null;
-  if (body?.childElementCount !== 1) return null;
+  const row = body?.childElementCount === 1 ? body.firstElementChild : null;
+  if (!body || !row) return null;
   const nodes = [...body.childNodes];
-  return nodes.slice(nodes.indexOf(body.firstElementChild!));
+  return nodes.slice(nodes.indexOf(row));
 }
 
 /**
@@ -94,7 +100,7 @@ function rowNodes(frag: DocumentFragment, list: ListMark | null): ChildNode[] | 
  */
 function openRows(src: string, at: number, nodes: ChildNode[], render: (src: string) => DocumentFragment): OpenRows | null {
   let last = nodes.length - 1;
-  while (last >= 0 && nodes[last].nodeType === Node.TEXT_NODE && !nodes[last].textContent!.trim()) last--;
+  while (last >= 0 && nodes[last].nodeType === Node.TEXT_NODE && !nodes[last].textContent?.trim()) last--;
   const el = nodes[last];
   const table = el instanceof HTMLTableElement;
   if (!(table || el instanceof HTMLUListElement || el instanceof HTMLOListElement) || /[\r\0]/.test(src) || DEFINITION.test(src)) return null;
@@ -139,7 +145,7 @@ function growRows(o: OpenRows, text: string, render: (src: string) => DocumentFr
   if (!starts || (o.list && starts[0] !== 0)) return false;
   const live = o.list || !rest.endsWith('\n') ? starts.length - 1 : starts.length;
   const row = (i: number) => rowNodes(render(o.head + rest.slice(starts[i], starts[i + 1])), o.list);
-  while (o.body.childNodes.length > o.kept) o.body.lastChild!.remove();
+  removeFrom(o.body, o.kept);
   for (let i = 0; i < live; i++) {
     const nodes = row(i);
     if (!nodes) return false;
@@ -171,17 +177,17 @@ export function drawStreaming(md: typeof Renderer, el: HTMLElement, text: string
   // The code of a block still being written: the new code is added to what is drawn, not the block parsed again
   const o = s.code;
   const added = o && o.at === code && end === s.src.length ? text.slice(code + o.len, codeEnd) : null;
-  if (added !== null && !/[\r\0]/.test(added)) {
-    o!.tail.appendData(added);
-    o!.len += added.length;
-    o!.lines += newlines(added);
-    settleLines(o!);
+  if (o && added !== null && !/[\r\0]/.test(added)) {
+    o.tail.appendData(added);
+    o.len += added.length;
+    o.lines += newlines(added);
+    settleLines(o);
     return s;
   }
   const render = (src: string) => md.renderMarkdown(src, { highlight: false, citations });
   // The rows of a table or the items of a list still being written: added to what is drawn
   if (s.rows && end === s.src.length && growRows(s.rows, text, render)) return s;
-  while (el.childNodes.length > s.nodes) el.lastChild!.remove();
+  removeFrom(el, s.nodes);
   if (end > s.src.length) {
     el.append(render(text.slice(s.src.length, end)));
     s.src = text.slice(0, end);
@@ -192,9 +198,9 @@ export function drawStreaming(md: typeof Renderer, el: HTMLElement, text: string
   s.code = s.rows = null;
   if (citations?.length) return s;
   const shown = code >= 0 && el.lastElementChild?.matches('.code-block') ? el.lastElementChild.querySelector('code') : null;
-  if (shown && shown.textContent === text.slice(code, codeEnd) && shown.childNodes.length <= 1) {
-    if (!shown.firstChild) shown.append('');
-    const tail = shown.firstChild as Text;
+  // Its code as one text node (none yet when it is empty)
+  const tail = shown && shown.textContent === text.slice(code, codeEnd) && shown.childNodes.length <= 1 ? (shown.firstChild ?? shown.appendChild(new Text())) : null;
+  if (tail instanceof Text) {
     s.code = { at: code, len: tail.length, tail, lines: newlines(tail.data) };
     settleLines(s.code);
   } else if (code < 0) s.rows = openRows(text.slice(end), end, [...el.childNodes].slice(s.nodes), render);

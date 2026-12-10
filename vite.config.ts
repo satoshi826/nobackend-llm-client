@@ -1,4 +1,4 @@
-import { build, defineConfig, loadEnv, parseSync, type Plugin } from 'vite';
+import { build, defineConfig, loadEnv, parseSync, Visitor, type ESTree, type Plugin } from 'vite';
 import preact from '@preact/preset-vite';
 import tailwindcss from '@tailwindcss/vite';
 import { relative, resolve, sep } from 'node:path';
@@ -7,6 +7,7 @@ import { execSync } from 'node:child_process';
 import { appHeadersFile, appPagePolicies, cspMetaTag, SANDBOX_NETWORKS, sandboxPage, sandboxPageCsp, separateOrigins, type SandboxNetwork } from './csp.config';
 import { PYTHON_PACKAGES_DIR, pythonLicenses, pythonWheels } from './scripts/python-packages';
 import PAGE_CODE from './scripts/lint/page-code.json' with { type: 'json' };
+import { isOneOf, isRecord } from './src/lib/parse';
 
 /** Where the app is served from: '/' at a domain root, '/repo/' under a subpath (VITE_BASE_PATH, e.g. GitHub Pages project sites) */
 function basePath(env: Record<string, string | undefined>): string {
@@ -213,33 +214,37 @@ function languageChunksPlugin(): Plugin {
   const kept = new Set([...PAGE_CODE.vault, ...PAGE_CODE.fetch]);
   const name = (file: string) => relative(__dirname, file).split(sep).join('/');
   const moved = (file: string) => /^src\/(.+\/)?messages\.ts$/.test(name(file)) && !kept.has(name(file));
-  type Node = { type: string; start: number; end: number; [k: string]: any };
   /** A messages.ts's Japanese and Chinese tables: where each is written, and its texts */
   const tablesOf = (file: string, code: string) => {
-    const calls: Node[] = [];
-    const walk = (n: unknown): void => {
-      if (Array.isArray(n)) n.forEach(walk);
-      else if (n && typeof n === 'object') {
-        if ((n as Node).type === 'CallExpression' && (n as Node).callee.name === 'defineMessages') calls.push(n as Node);
-        Object.values(n).forEach(walk);
+    const calls: ESTree.CallExpression[] = [];
+    new Visitor({
+      CallExpression: (n) => {
+        if (n.callee.type === 'Identifier' && n.callee.name === 'defineMessages') calls.push(n);
       }
-    };
-    walk(parseSync(file, code, { lang: 'ts' }).program);
+    }).visit(parseSync(file, code, { lang: 'ts' }).program);
     const fail = (why: string) => new Error(`${name(file)}: ${why} (vite.config.ts languageChunksPlugin)`);
     if (calls.length !== 1) throw fail(`${calls.length} calls of defineMessages, not one`);
-    const [ja, others] = calls[0].arguments as Node[];
-    const zh = others?.properties?.find((p: Node) => p.key?.name === 'zh')?.value as Node | undefined;
-    const texts = (table: Node | undefined) => {
-      if (table?.type !== 'ObjectExpression') throw fail('a table that is not written out as an object');
-      return Object.fromEntries(
-        table.properties.map((p: Node) => {
-          const text = p.value.type === 'Literal' ? p.value.value : p.value.type === 'TemplateLiteral' && !p.value.expressions.length ? p.value.quasis[0].value.cooked : undefined;
-          if (p.type !== 'Property' || p.computed || typeof text !== 'string') throw fail(`a text that is not a string as it is written (${code.slice(p.start, p.end).slice(0, 60)})`);
-          return [p.key.name ?? p.key.value, text];
+    const [ja, others] = calls[0].arguments;
+    /** A property's name as it is written (`a:`, `'a':`); none for a spread or a computed name */
+    const keyOf = (p: ESTree.ObjectPropertyKind) =>
+      p.type !== 'Property' || p.computed ? undefined : p.key.type === 'Identifier' ? p.key.name : p.key.type === 'Literal' && typeof p.key.value === 'string' ? p.key.value : undefined;
+    /** A text as it is written: a string, or a template with nothing put in */
+    const textOf = (v: ESTree.Expression) =>
+      v.type === 'Literal' && typeof v.value === 'string' ? v.value : v.type === 'TemplateLiteral' && !v.expressions.length ? (v.quasis[0].value.cooked ?? undefined) : undefined;
+    const table = (at: ESTree.Node | undefined) => {
+      if (at?.type !== 'ObjectExpression') throw fail('a table that is not written out as an object');
+      const texts = Object.fromEntries(
+        at.properties.map((p) => {
+          const key = keyOf(p);
+          const text = p.type === 'Property' ? textOf(p.value) : undefined;
+          if (key === undefined || text === undefined) throw fail(`a text that is not a string as it is written (${code.slice(p.start, p.end).slice(0, 60)})`);
+          return [key, text];
         })
       );
+      return { at, texts };
     };
-    return { ja: { at: ja, texts: texts(ja) }, zh: { at: zh as Node, texts: texts(zh) } };
+    const zh = others?.type === 'ObjectExpression' ? others.properties.find((p) => keyOf(p) === 'zh') : undefined;
+    return { ja: table(ja), zh: table(zh?.type === 'Property' ? zh.value : undefined) };
   };
   let building = false;
   return {
@@ -252,7 +257,8 @@ function languageChunksPlugin(): Plugin {
     resolveId: (id) => (id.startsWith(ID) ? `\0language-${id.slice(ID.length)}` : undefined),
     load(id) {
       if (!id.startsWith('\0language-')) return;
-      const lang = id.slice('\0language-'.length) as 'ja' | 'zh';
+      const lang = id.slice('\0language-'.length);
+      if (!isOneOf(['ja', 'zh'], lang)) throw new Error(`${id}: no such language (vite.config.ts languageChunksPlugin)`);
       const all: Record<string, Record<string, string>> = {};
       if (building)
         for (const f of readdirSync(resolve(__dirname, 'src'), { recursive: true, encoding: 'utf8' }).sort()) {
@@ -305,7 +311,9 @@ function buildInfo(env: Record<string, string | undefined>) {
   };
   const commit = env.WORKERS_CI_COMMIT_SHA || env.CF_PAGES_COMMIT_SHA || env.GITHUB_SHA || git('rev-parse HEAD') || 'unknown';
   const date = env.SOURCE_DATE_EPOCH ? new Date(Number(env.SOURCE_DATE_EPOCH) * 1000) : new Date(git('log -1 --format=%cI'));
-  const version = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8')).version as string;
+  const pkg: unknown = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8'));
+  const version = isRecord(pkg) && typeof pkg.version === 'string' ? pkg.version : undefined;
+  if (!version) throw new Error('package.json: no version');
   return { version, commit, builtAt: Number.isNaN(date.getTime()) ? '' : date.toISOString() };
 }
 

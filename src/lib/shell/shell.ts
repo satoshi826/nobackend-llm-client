@@ -49,16 +49,20 @@ interface State {
 const copy = (s: State): State => ({ ...s, vars: new Map([...s.vars].map(([k, v]) => [k, { ...v }])), args: [...s.args] });
 
 /** break, continue and exit, through the commands they leave */
-class Jump {
+class Jump extends Error {
   constructor(
     readonly kind: 'break' | 'continue' | 'exit',
     readonly n: number
-  ) {}
+  ) {
+    super(kind);
+  }
 }
 
 /** An error that stops the shell (a bad substitution, an unbound variable): already printed */
-class Fatal {
-  constructor(readonly code: number) {}
+class Fatal extends Error {
+  constructor(readonly code: number) {
+    super(`status ${code}`);
+  }
 }
 
 /** A piece of an expanded word: `q` quoted (no glob), `x` the result of an unquoted expansion (split); `brk` ends a field ("$@") */
@@ -347,7 +351,7 @@ class Run {
         }
       })
     );
-    const s = st.pipefail ? (statuses.findLast((x) => x !== 0) ?? 0) : statuses.at(-1)!;
+    const s = st.pipefail ? (statuses.findLast((x) => x !== 0) ?? 0) : (statuses.at(-1) ?? 0);
     return n.bang ? Number(!s) : s;
   }
 
@@ -470,7 +474,8 @@ class Run {
           const from = Number(target);
           if (r.op === '<&') continue;
           if (from === 0) continue;
-          fds[r.fd as 1 | 2] = fds[from as 1 | 2];
+          // The parser takes no descriptor past 2, nor 0 to write to
+          fds[r.fd === 2 ? 2 : 1] = fds[from === 2 ? 2 : 1];
           if (r.fd === 1) tty = tty && from === 1;
           continue;
         }
@@ -518,7 +523,7 @@ class Run {
         fds[2] = sink;
         tty = false;
       } else {
-        fds[r.fd as 1 | 2] = sink;
+        fds[r.fd === 2 ? 2 : 1] = sink;
         if (r.fd === 1) tty = false;
       }
     }
@@ -762,9 +767,9 @@ class Run {
     skipWs();
     for (let n = 0; n < names.length; n++) {
       if (n === names.length - 1) {
-        let rest = line.slice(i);
-        while (rest && isWs(rest.at(-1)!)) rest = rest.slice(0, -1);
-        this.setVar(st, names[n], rest);
+        let end = line.length;
+        while (end > i && isWs(line[end - 1])) end--;
+        this.setVar(st, names[n], line.slice(i, end));
         break;
       }
       const start = i;
@@ -817,10 +822,8 @@ class Run {
       }
       return code;
     }
-    const names = [...entries.keys()].sort(cmp);
     await io.stdout.write(`The commands of this shell (bash syntax; no others are installed). 'help NAME' or 'NAME --help' for one:\n`);
-    for (const n of names) {
-      const e = entries.get(n)!;
+    for (const [n, e] of [...entries].sort(([a], [b]) => cmp(a, b))) {
       await io.stdout.write(`  ${n.padEnd(10)} ${e.slice(e.indexOf(' - ') + 3)}\n`);
     }
     return 0;
@@ -1013,7 +1016,7 @@ class Run {
   }
 
   private async param(p: Part & { k: 'param' }, st: State, io: Io): Promise<string> {
-    const { name, op } = p;
+    const { name } = p;
     let value: string | undefined;
     if (name === '?') value = String(st.status);
     else if (name === '#') value = String(st.args.length);
@@ -1023,46 +1026,45 @@ class Run {
     else if (name === '0') value = st.name;
     else if (/^[0-9]+$/.test(name)) value = st.args[Number(name) - 1];
     else value = this.getVar(st, name);
-    const word = async () => (p.word ? this.string(p.word, st, io) : '');
-    const unset = value === undefined;
-    const nul = unset || value === '';
-    if (!op) {
-      if (unset && st.nounset && !'@*'.includes(name)) {
+    if (!('word' in p)) {
+      if (p.op === 'length') return String([...(value ?? '')].length);
+      if (value === undefined && st.nounset && !'@*'.includes(name)) {
         await this.say(io, st, `${name}: unbound variable`);
         throw new Fatal(127);
       }
       return value ?? '';
     }
+    const { op, word } = p;
+    // The ops with a ':' take an empty value as unset
+    const colon = op.startsWith(':');
     switch (op) {
-      case 'length':
-        return String([...(value ?? '')].length);
       case ':-':
       case '-':
-        return (op === ':-' ? nul : unset) ? word() : value!;
+        return value === undefined || (colon && value === '') ? this.string(word, st, io) : value;
       case ':=':
       case '=':
-        if (op === ':=' ? nul : unset) {
-          const v = await word();
+        if (value === undefined || (colon && value === '')) {
+          const v = await this.string(word, st, io);
           this.setVar(st, name, v);
           return v;
         }
-        return value!;
+        return value;
       case ':+':
       case '+':
-        return (op === ':+' ? nul : unset) ? '' : word();
+        return value === undefined || (colon && value === '') ? '' : this.string(word, st, io);
       case ':?':
       case '?':
-        if (op === ':?' ? nul : unset) {
-          await this.say(io, st, `${name}: ${(await word()) || 'parameter null or not set'}`);
+        if (value === undefined || (colon && value === '')) {
+          await this.say(io, st, `${name}: ${(await this.string(word, st, io)) || 'parameter null or not set'}`);
           throw new Fatal(127);
         }
-        return value!;
+        return value;
       case '#':
       case '##':
       case '%':
       case '%%': {
         const v = value ?? '';
-        const re = patternRe(await this.pattern(p.word!, st, io));
+        const re = patternRe(await this.pattern(word, st, io));
         const long = op.length === 2;
         if (op[0] === '#') {
           for (let i = long ? v.length : 0; long ? i >= 0 : i <= v.length; i += long ? -1 : 1) if (re.test(v.slice(0, i))) return v.slice(i);
@@ -1076,7 +1078,7 @@ class Run {
       case '/#':
       case '/%': {
         const v = value ?? '';
-        const pat = await this.pattern(p.word!, st, io);
+        const pat = await this.pattern(word, st, io);
         if (!pat) return v;
         const rep = p.word2 ? await this.string(p.word2, st, io) : '';
         const src = patternSource(pat);
@@ -1093,7 +1095,7 @@ class Run {
         return (value ?? '').charAt(0).toLowerCase() + (value ?? '').slice(1);
       case ':': {
         const v = [...(value ?? '')];
-        let off = await this.arith(p.word!, st, io);
+        let off = await this.arith(word, st, io);
         if (off < 0) off = Math.max(0, v.length + off);
         if (!p.word2) return v.slice(off).join('');
         let len = await this.arith(p.word2, st, io);
@@ -1101,7 +1103,6 @@ class Run {
         return v.slice(off, off + len).join('');
       }
     }
-    return value ?? '';
   }
 
   /** Fields from segments: the unquoted results of expansions split at $IFS; empty unquoted fields dropped */
@@ -1248,8 +1249,9 @@ function braces(w: Word): Word[] {
   return expand(atoms).map((a) => {
     const out: Word = [];
     for (const x of a) {
+      const last = out.at(-1);
       if (typeof x !== 'string') out.push(x);
-      else if (out.at(-1)?.k === 'lit') (out.at(-1) as { v: string }).v += x;
+      else if (last?.k === 'lit') last.v += x;
       else out.push({ k: 'lit', v: x });
     }
     return out;

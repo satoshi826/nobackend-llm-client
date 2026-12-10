@@ -105,7 +105,8 @@ export class Vfs {
     const stored: StoreOp[] = [];
     const inMemory: StoreOp[] = [];
     const holds: NodeId[] = [];
-    const promoted: NodeId[] = [];
+    const promoted: Node[] = [];
+    const parentOf = (n: Node) => (n.parent === null ? undefined : this.nodes.get(n.parent));
     for (const op of ops) {
       if (op.op === 'remove') {
         const [h, s] = [op.ids.filter((id) => this.held.has(id)), op.ids.filter((id) => !this.held.has(id))];
@@ -120,19 +121,18 @@ export class Vfs {
         continue;
       }
       // A stored node never lies in a folder held in memory: such folders are stored first
-      for (let p = op.node.parent; p !== null && this.held.has(p) && !promoted.includes(p); p = this.nodes.get(p)?.parent ?? null) {
-        const dir = this.nodes.get(p)!;
-        promoted.push(p);
+      for (let dir = parentOf(op.node); dir && this.held.has(dir.id) && !promoted.includes(dir); dir = parentOf(dir)) {
+        promoted.push(dir);
         stored.unshift({ op: 'put', node: dir });
       }
       stored.push(op);
     }
     if (stored.length) await this.store.commit(stored);
     if (inMemory.length) await this.memory.commit(inMemory);
-    if (promoted.length) await this.memory.commit([{ op: 'remove', ids: promoted }]);
+    if (promoted.length) await this.memory.commit([{ op: 'remove', ids: promoted.map((d) => d.id) }]);
     for (const id of holds) this.held.add(id);
-    for (const id of promoted) this.held.delete(id);
-    const put = [...promoted.map((id) => this.nodes.get(id)!), ...ops.flatMap((op) => (op.op === 'put' ? [op.node] : []))];
+    for (const d of promoted) this.held.delete(d.id);
+    const put = [...promoted, ...ops.flatMap((op) => (op.op === 'put' ? [op.node] : []))];
     const removed = ops.flatMap((op) => (op.op === 'remove' ? op.ids : []));
     this.drop(removed);
     for (const id of removed) this.held.delete(id);
@@ -173,7 +173,7 @@ export class Vfs {
           return !!o && o.parent === n.parent && pathKey(o.name) === key;
         });
       let names = taken.get(n.parent);
-      if (!names) taken.set(n.parent, (names = new Map()));
+      if (!names) taken.set(n.parent, (names = new Map<string, NodeId>()));
       if (there || (names.has(key) && names.get(key) !== n.id)) throw new VfsError('EEXIST', where);
       names.set(key, n.id);
     }

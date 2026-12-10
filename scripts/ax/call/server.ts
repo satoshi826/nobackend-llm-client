@@ -7,7 +7,7 @@ import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'vite';
 import { chromium, type Route } from 'playwright';
-import { APP_FILE, LOCK_FILE, ROOT, type AppInfo } from './app.ts';
+import { APP_FILE, LOCK_FILE, parseAppInfo, parseRun, ROOT, type AppInfo } from './app.ts';
 import type { Turn } from './session.ts';
 import { pyodidePackage, PYODIDE_CDN } from '../../pyodide-packages.ts';
 
@@ -16,8 +16,14 @@ const IDLE_MS = 10 * 60_000;
 const vite = await createServer({ root: ROOT, logLevel: 'error', server: { port: 0, host: '127.0.0.1' }, optimizeDeps: { entries: ['scripts/ax/call/harness.html'] } });
 await vite.listen();
 const browser = await chromium.launch();
-const harness = `${vite.resolvedUrls!.local[0]}scripts/ax/call/harness.html`;
-const { fetchFixture } = (await vite.ssrLoadModule('/scripts/ax/call/fixtures.ts')) as typeof import('./fixtures.ts');
+const local = vite.resolvedUrls?.local[0];
+if (!local) throw new Error('The dev server gave no local address');
+const harness = `${local}scripts/ax/call/harness.html`;
+// Loaded by the dev server, as it imports the app's code; what it exports is checked as far as it can be, as a function
+const isFixtures = (m: Record<string, unknown>): m is typeof import('./fixtures.ts') => typeof m.fetchFixture === 'function';
+const fixtures = await vite.ssrLoadModule('/scripts/ax/call/fixtures.ts');
+if (!isFixtures(fixtures)) throw new Error('scripts/ax/call/fixtures.ts exports no fetchFixture');
+const { fetchFixture } = fixtures;
 
 /**
  * The web as pages and code in the sandbox reach it (its network is on by default): what fetch_file would get from
@@ -48,7 +54,10 @@ async function run(scene: string, turns: Turn[]) {
       await page.goto(harness);
       try {
         await page.waitForFunction(() => !!window.axRun, null, { timeout: 30_000 });
-        return await page.evaluate(([s, t]) => window.axRun!(s, t), [scene, turns] as const);
+        return await page.evaluate(([s, t]) => {
+          if (!window.axRun) throw new Error('The harness has no axRun');
+          return window.axRun(s, t);
+        }, [scene, turns] as const);
       } catch (e) {
         if (tries >= 2) throw new Error(`${String(e)}${errors.length ? `\n${errors.join('\n')}` : ''}`);
       }
@@ -66,7 +75,7 @@ const idle = () => {
 };
 async function stop() {
   try {
-    if ((JSON.parse(readFileSync(APP_FILE, 'utf8')) as AppInfo).pid === process.pid) rmSync(APP_FILE);
+    if (parseAppInfo(JSON.parse(readFileSync(APP_FILE, 'utf8')))?.pid === process.pid) rmSync(APP_FILE);
   } catch {
     // another one's, or none
   }
@@ -89,7 +98,7 @@ const http = createHttpServer(async (req, res) => {
   try {
     let body = '';
     for await (const chunk of req) body += chunk;
-    const { scene, turns } = JSON.parse(body) as { scene: string; turns: Turn[] };
+    const { scene, turns } = parseRun(JSON.parse(body));
     const out = JSON.stringify(await run(scene, turns));
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(out);
   } catch (e) {
@@ -100,7 +109,9 @@ const http = createHttpServer(async (req, res) => {
   }
 });
 http.listen(0, '127.0.0.1', () => {
-  const { port } = http.address() as { port: number };
+  const address = http.address();
+  if (!address || typeof address === 'string') throw new Error('The server listens on no port');
+  const { port } = address;
   const info: AppInfo = { url: `http://127.0.0.1:${port}`, pid: process.pid, stamp: statSync(import.meta.filename).mtimeMs };
   writeFileSync(APP_FILE, JSON.stringify(info));
   rmSync(LOCK_FILE, { force: true });

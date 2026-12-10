@@ -132,7 +132,7 @@ export function MediaViewer({ item, video, title, place, use }: { item: MediaIte
               ))}
             </div>
           )}
-          {asking && (
+          {asking?.instruction && (
             <form
               class="flex gap-2"
               onSubmit={(e) => {
@@ -142,7 +142,7 @@ export function MediaViewer({ item, video, title, place, use }: { item: MediaIte
             >
               <TextField
                 class="min-w-0 flex-1"
-                placeholder={textOf(asking.instruction!)}
+                placeholder={textOf(asking.instruction)}
                 aria-label={textOf(asking.label)}
                 value={text}
                 // Opened by the user to type in it

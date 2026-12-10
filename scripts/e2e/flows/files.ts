@@ -3,7 +3,18 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import type { Page } from 'playwright';
-import { addVenice, answer, ask, type Flow, openFilesTab, pickFiles, pickModel, previewLayer, samplePdf, samplePng, send, settled, until } from './helpers.ts';
+import { addVenice, answer, ask, type Flow, found, openFilesTab, pickFiles, pickModel, previewLayer, samplePdf, samplePng, send, settled, until } from './helpers.ts';
+
+declare global {
+  interface Window {
+    /** Set in the page shown in the preview: gone if the page is loaded again (files) */
+    kept?: boolean;
+    /** The long animation frames seen, in ms (code-editor) */
+    frames_?: number[];
+    /** What window.print would have printed (code-editor) */
+    printed?: string | null;
+  }
+}
 
 export const files: Flow = {
   name: 'files',
@@ -30,19 +41,19 @@ export const files: Flow = {
     await preview.getByRole('button', { name: '+1' }).click();
     await preview.getByText('2', { exact: true }).waitFor();
     const frame = await page.locator('iframe[src*="/sandbox/"]').elementHandle();
-    const mode = await (await frame.contentFrame())!.evaluate(() => document.compatMode);
+    const content = found(await frame.contentFrame(), "preview's frame");
+    const mode = await content.evaluate(() => document.compatMode);
     if (mode !== 'CSS1Compat') throw new Error(`The page is shown in ${mode}, not in the standards mode its doctype asks for`);
     await layer.getByRole('button', { name: 'Log: 1' }).waitFor();
     await a11y('file view');
     // Filling the window, the page goes on where it was: the same frame, not loaded again; Esc gives back its place
-    const content = (await frame.contentFrame())!;
-    const kept = () => content.evaluate(() => (window as unknown as { kept?: boolean }).kept === true);
-    await content.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
+    const kept = () => content.evaluate(() => window.kept === true);
+    await content.evaluate(() => (window.kept = true));
     await layer.getByRole('button', { name: 'Fill the window' }).click();
     const back = page.getByRole('button', { name: 'Back to normal size' });
     await back.waitFor();
-    const box = (await frame.boundingBox())!;
-    const view = page.viewportSize()!;
+    const box = found(await frame.boundingBox(), "preview frame's box");
+    const view = found(page.viewportSize(), 'viewport size');
     if (box.width < view.width - 1 || box.height < view.height - 1) throw new Error(`The page fills ${box.width}×${box.height} of a ${view.width}×${view.height} window`);
     if (!(await kept())) throw new Error('Filling the window loaded the page again');
     await a11y('page filling the window');
@@ -94,7 +105,7 @@ export const files: Flow = {
     await saved.waitFor();
     await settled(page);
     // Its delete's approval card says that deleting it empties its place in this chat's answer
-    const made = /Saved as "(\/attachments\/[^"]+)"/.exec(await saved.innerText())![1];
+    const made = found(/Saved as "(\/attachments\/[^"]+)"/.exec(await saved.innerText())?.[1], 'path the image was saved at');
     await send(page, `#call bash ${JSON.stringify({ command: `rm "${made}"` })}`);
     const approval = page.getByRole('group', { name: 'Confirm tool run' });
     await approval.getByText('This file is shown in an answer in this conversation. Deleting it leaves an empty space in that answer.').waitFor();
@@ -349,7 +360,9 @@ export const siteFiles: Flow = {
       js: ['application/javascript', Buffer.from("import { sum } from './js/sum.js';\nexport const total = sum([4, 5]);\n")]
     };
     await page.context().route('https://files.example/**', (route) => {
-      const [type, body] = served[route.request().url().split('.').pop()!];
+      const ext = route.request().url().split('.').pop() ?? '';
+      if (!Object.hasOwn(served, ext)) throw new Error(`No file is served for ${route.request().url()}`);
+      const [type, body] = served[ext];
       return route.fulfill({ status: 200, headers: { 'Content-Type': type, 'Access-Control-Allow-Origin': '*' }, body });
     });
     await page.goto(url);
@@ -415,7 +428,8 @@ export const vision: Flow = {
       const c = document.createElement('canvas');
       c.width = img.naturalWidth;
       c.height = img.naturalHeight;
-      const g = c.getContext('2d')!;
+      const g = c.getContext('2d');
+      if (!g) throw new Error('No 2d context on a canvas');
       g.drawImage(img, 0, 0);
       return [...g.getImageData(100, 100, 1, 1).data];
     });
@@ -503,7 +517,9 @@ export const binaryFiles: Flow = {
     await until('the first page to be drawn', () =>
       first.evaluate((c) => {
         if (!(c instanceof HTMLCanvasElement) || !c.width) return false;
-        const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+        const g = c.getContext('2d');
+        if (!g) throw new Error("No 2d context on the page's canvas");
+        const px = g.getImageData(0, 0, c.width, c.height).data;
         // Something darker than the white page: the text
         for (let i = 0; i < px.length; i += 4) if (px[i] < 128 && px[i + 3] > 0) return true;
         return false;
@@ -547,11 +563,13 @@ console.log('count', total(items));
 function longText(): { text: string; last: string } {
   const lines: string[] = [];
   let length = 0;
+  let last = '';
   for (let i = 1; length < 1_990_000; i++) {
-    lines.push(`Line ${i} of a long text: the quick brown fox jumps over the lazy dog, again and again.`);
-    length += lines.at(-1)!.length + 1;
+    last = `Line ${i} of a long text: the quick brown fox jumps over the lazy dog, again and again.`;
+    lines.push(last);
+    length += last.length + 1;
   }
-  return { text: lines.join('\n'), last: lines.at(-1)! };
+  return { text: lines.join('\n'), last };
 }
 
 export const codeEditor: Flow = {
@@ -612,7 +630,7 @@ export const codeEditor: Flow = {
     await page.keyboard.type('count');
     await countIs(/^[1-4] \/ 4$/);
     await code.locator('.cm-searchMatch-selected').waitFor();
-    const at = Number((await count())!.split(' / ')[0]);
+    const at = Number(found(await count(), 'search count').split(' / ')[0]);
     await page.keyboard.press('Enter');
     await countIs(`${(at % 4) + 1} / 4`);
     await page.keyboard.press('Shift+Enter');
@@ -692,21 +710,26 @@ export const codeEditor: Flow = {
     const cdp = chromium ? await page.context().newCDPSession(page) : null;
     await cdp?.send('Emulation.setCPUThrottlingRate', { rate: 4 });
     await page.evaluate((measure) => {
-      const w = window as unknown as { frames_: number[]; printed: string | null };
-      w.frames_ = [];
-      if (measure) new PerformanceObserver((l) => w.frames_.push(...l.getEntries().map((e) => e.duration))).observe({ type: 'long-animation-frame' });
+      const frames: number[] = [];
+      window.frames_ = frames;
+      if (measure) new PerformanceObserver((l) => frames.push(...l.getEntries().map((e) => e.duration))).observe({ type: 'long-animation-frame' });
       // What would be printed, and not the browser's print dialog
-      w.printed = null;
+      window.printed = null;
       window.print = () => {
-        const root = document.getElementById('print-root')!;
-        w.printed = root.textContent;
+        const root = document.getElementById('print-root');
+        if (!root) throw new Error('No #print-root to print');
+        window.printed = root.textContent;
         root.remove();
       };
     }, chromium);
     await main.getByText('long.txt', { exact: true }).click();
     await code.getByText('Line 1 of a long text', { exact: false }).waitFor();
     await page.waitForTimeout(1000);
-    const longest = () => page.evaluate(() => Math.max(0, ...(window as unknown as { frames_: number[] }).frames_.splice(0)));
+    const longest = () =>
+      page.evaluate(() => {
+        if (!window.frames_) throw new Error('The page was loaded again: its long frames are not watched');
+        return Math.max(0, ...window.frames_.splice(0));
+      });
     const opening = await longest();
     if (opening > 400) throw new Error(`Opening a long text held the page for a frame of ${Math.round(opening)} ms`);
     // Typing a word found nowhere in it: the whole text is searched, a part at a time
@@ -731,13 +754,13 @@ export const codeEditor: Flow = {
     const printed = async () => {
       await layer.getByRole('button', { name: 'More actions' }).click();
       await page.getByRole('menuitem', { name: 'Print or save as PDF' }).click();
-      return (await until('the print', () => page.evaluate(() => (window as unknown as { printed: string | null }).printed)))!;
+      return await until('the print', () => page.evaluate(() => window.printed));
     };
     if (!(await printed()).includes(long.last)) throw new Error('The print of the long text leaves out its last line');
     await page.keyboard.press('Escape');
     await layer.waitFor({ state: 'detached' });
     // Markdown prints as it is shown
-    await page.evaluate(() => ((window as unknown as { printed: string | null }).printed = null));
+    await page.evaluate(() => (window.printed = null));
     await main.getByText('notes.md', { exact: true }).click();
     await layer.getByRole('heading', { name: 'Notes' }).waitFor();
     const md = await printed();
@@ -753,10 +776,10 @@ const pickedTexts = (page: Page) =>
   page.evaluate(async () => {
     const out: Record<string, string> = {};
     const walk = async (dir: FileSystemDirectoryHandle, prefix: string) => {
-      for await (const h of (dir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
-        if (h.kind === 'directory') await walk(h as FileSystemDirectoryHandle, `${prefix}${h.name}/`).catch(() => {});
-        else {
-          const text = await (h as FileSystemFileHandle)
+      for await (const h of dir.values()) {
+        if (h instanceof FileSystemDirectoryHandle) await walk(h, `${prefix}${h.name}/`).catch(() => {});
+        else if (h instanceof FileSystemFileHandle) {
+          const text = await h
             .getFile()
             .then((f) => f.text())
             .catch(() => null);
@@ -780,7 +803,7 @@ export const pickedFolder: Flow = {
   async run({ page, url, a11y, shot }) {
     if (page.context().browser()?.browserType().name() !== 'chromium') return;
     await page.addInitScript(() => {
-      (window as unknown as { showDirectoryPicker: () => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('picked', { create: true });
+      globalThis.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('picked', { create: true });
     });
     await page.goto(url);
     await addVenice(page);

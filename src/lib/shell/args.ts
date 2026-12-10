@@ -14,6 +14,9 @@ const STRERROR: Record<string, string> = {
   EINVAL: 'Invalid argument'
 };
 
+/** Whether a text is one of a list's, and so of its type */
+export const isOneOf = <T extends string>(list: readonly T[], v: string): v is T => list.some((x) => x === v);
+
 /** The code of an error a ShellFs threw */
 export const errno = (e: unknown): string | undefined => (e && typeof e === 'object' && 'code' in e && typeof e.code === 'string' ? e.code : undefined);
 
@@ -102,7 +105,10 @@ export async function opts(ctx: CommandContext, spec: OptSpec): Promise<Opts | n
       continue;
     }
     if (a.startsWith('--') && spec.long) {
-      const [name, eq] = a.slice(2).split(/=(.*)/s, 2) as [string, string | undefined];
+      const body = a.slice(2);
+      const at = body.indexOf('=');
+      const name = at < 0 ? body : body.slice(0, at);
+      const eq = at < 0 ? undefined : body.slice(at + 1);
       const keys = Object.keys(spec.long).filter((k) => k.replace(/=$/, '').startsWith(name));
       const key = keys.find((k) => k.replace(/=$/, '') === name) ?? (keys.length === 1 ? keys[0] : undefined);
       if (!key) return usageError(ctx, `unrecognized option '${a}'`, code);
@@ -139,7 +145,7 @@ export async function opts(ctx: CommandContext, spec: OptSpec): Promise<Opts | n
     order,
     has: (k) => order.some((o) => o.k === k),
     get: (k) => order.findLast((o) => o.k === k)?.v,
-    all: (k) => order.filter((o) => o.k === k && o.v !== undefined).map((o) => o.v!)
+    all: (k) => order.flatMap((o) => (o.k === k && o.v !== undefined ? [o.v] : []))
   };
 }
 

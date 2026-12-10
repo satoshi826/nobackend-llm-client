@@ -68,13 +68,14 @@ const cat: Command = {
   }
 };
 
+const COUNT_UNITS: Record<string, number> = { '': 1, k: 1024, K: 1024, m: 1048576, M: 1048576 };
+
 /** head's and tail's -n and -c: a count; +N (tail: from line N); -N (head: all but the last N) */
 function count(v: string | undefined): { n: number; from: boolean; allBut: boolean } | null {
   if (v === undefined) return { n: 10, from: false, allBut: false };
   const m = /^([+-]?)([0-9]+)([kKmM]?)$/.exec(v);
   if (!m) return null;
-  const mult = { '': 1, k: 1024, K: 1024, m: 1048576, M: 1048576 }[m[3]]!;
-  return { n: Number(m[2]) * mult, from: m[1] === '+', allBut: m[1] === '-' };
+  return { n: Number(m[2]) * COUNT_UNITS[m[3]], from: m[1] === '+', allBut: m[1] === '-' };
 }
 
 const head: Command = {
@@ -445,9 +446,10 @@ const cut: Command = {
   async run(ctx) {
     const o = await opts(ctx, { flags: 's', values: 'fdcb', long: { 'fields=': 'f', 'delimiter=': 'd', 'characters=': 'c', 'bytes=': 'b', 'only-delimited': 's', complement: 'complement', 'output-delimiter=': 'od' } });
     if (typeof o === 'number') return o;
-    const mode = o.has('f') ? 'f' : o.has('c') ? 'c' : o.has('b') ? 'c' : null;
-    if (!mode) return usageError(ctx, 'you must specify a list of bytes, characters, or fields');
-    const list = ranges(o.get(mode === 'f' ? 'f' : o.has('c') ? 'c' : 'b')!);
+    const mode = o.has('f') ? 'f' : o.has('c') || o.has('b') ? 'c' : null;
+    const spec = mode === 'f' ? o.get('f') : (o.get('c') ?? o.get('b'));
+    if (!mode || spec === undefined) return usageError(ctx, 'you must specify a list of bytes, characters, or fields');
+    const list = ranges(spec);
     if (!list) return usageError(ctx, `invalid field range`);
     const delim = o.get('d') ?? '\t';
     if (mode === 'f' && [...delim].length !== 1) return usageError(ctx, 'the delimiter must be a single character');
@@ -498,8 +500,8 @@ function trSet(s: string): string[] | null {
       continue;
     }
     if (all[i + 1] === '-' && i + 2 < all.length) {
-      const a = all[i].codePointAt(0)!;
-      const b = all[i + 2].codePointAt(0)!;
+      const a = all[i].codePointAt(0) ?? 0;
+      const b = all[i + 2].codePointAt(0) ?? 0;
       if (b < a) return null;
       for (let c = a; c <= b; c++) chars.push(String.fromCodePoint(c));
       i += 2;
@@ -526,6 +528,12 @@ const tr: Command = {
     const set1 = trSet(a);
     const set2 = b === undefined ? [] : trSet(b);
     if (!set1 || !set2) return fail(ctx, 'invalid set');
+    // What translating puts for a character past SET2's end
+    let pad: string | undefined;
+    if (!del && b !== undefined) {
+      pad = set2.at(-1);
+      if (pad === undefined) return fail(ctx, 'when not truncating set1, string2 must be non-empty');
+    }
     const complement = o.has('c') || o.has('C');
     const in1 = (c: string) => set1.includes(c) !== complement;
     const s = text(await readAll(ctx.stdin, ctx.maxBuffer));
@@ -534,7 +542,7 @@ const tr: Command = {
     for (const c of s) {
       let ch: string | null = c;
       if (del && in1(c)) ch = null;
-      else if (!del && b !== undefined && in1(c)) ch = complement ? set2.at(-1)! : (set2[set1.indexOf(c)] ?? set2.at(-1)!);
+      else if (pad !== undefined && in1(c)) ch = complement ? pad : (set2[set1.indexOf(c)] ?? pad);
       if (ch === null) continue;
       if (squeeze && squeezeSet.includes(ch) && res.endsWith(ch)) continue;
       res += ch;
@@ -575,13 +583,14 @@ const echo: Command = {
     const args = ctx.argv.slice(1);
     let newline = true;
     let escapes = false;
-    while (args.length && /^-[neE]+$/.test(args[0])) {
-      const a = args.shift()!;
+    let first = 0;
+    while (first < args.length && /^-[neE]+$/.test(args[first])) {
+      const a = args[first++];
       if (a.includes('n')) newline = false;
       if (a.includes('e')) escapes = true;
       if (a.includes('E')) escapes = false;
     }
-    let s = args.join(' ');
+    let s = args.slice(first).join(' ');
     if (escapes) {
       const r = cEscapes(s, true);
       s = r.text;
@@ -615,11 +624,12 @@ async function format(ctx: CommandContext, fmt: string, args: string[]): Promise
     for (let j = 0; j < fmt.length; j++) {
       const c = fmt[j];
       if (c === '\\') {
-        const m = /^\\(?:[0-7]{1,3}|x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|.)/.exec(fmt.slice(j))!;
-        const e = cEscapes(m[0], true);
+        // A backslash at the end stays as it is
+        const seq = /^\\(?:[0-7]{1,3}|x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|.)/s.exec(fmt.slice(j))?.[0] ?? c;
+        const e = cEscapes(seq, true);
         res += e.text;
         if (e.stop) return { text: res, code };
-        j += m[0].length - 1;
+        j += seq.length - 1;
         continue;
       }
       if (c !== '%') {
@@ -833,6 +843,8 @@ interface OdType {
   z: boolean;
 }
 
+/** The types -b, -c, -d, -o, -s and -x stand for */
+const OD_FLAGS: Record<string, string> = { b: 'o1', c: 'c', d: 'u2', o: 'o2', s: 'd2', x: 'x2' };
 const OD_SIZES: Record<string, number> = { '': 4, C: 1, S: 2, I: 4, L: 8, 1: 1, 2: 2, 4: 4, 8: 8 };
 const OD_ESCAPES: Record<number, string> = { 0: '\\0', 7: '\\a', 8: '\\b', 9: '\\t', 10: '\\n', 11: '\\v', 12: '\\f', 13: '\\r' };
 
@@ -845,8 +857,9 @@ function odTypes(t: string): OdType[] | string {
     const size = m[1] ? OD_SIZES[m[2]] : 1;
     if (!size) return `invalid type string '${t}';\nthis system doesn't provide a ${m[2]}-byte integral type`;
     const bits = 8 * size;
-    const width = { c: 3, o: Math.ceil(bits / 3), x: 2 * size, u: String(2n ** BigInt(bits) - 1n).length, d: String(-(2n ** BigInt(bits - 1))).length }[m[1] ?? 'c']!;
-    types.push({ kind: m[1] ?? 'c', size, width, z: !!m[3] });
+    const kind = m[1] ?? 'c';
+    const width = kind === 'c' ? 3 : kind === 'o' ? Math.ceil(bits / 3) : kind === 'x' ? 2 * size : kind === 'u' ? String(2n ** BigInt(bits) - 1n).length : String(-(2n ** BigInt(bits - 1))).length;
+    types.push({ kind, size, width, z: !!m[3] });
     rest = rest.slice(m[0].length);
   }
   return types;
@@ -865,15 +878,16 @@ const od: Command = {
   async run(ctx) {
     const o = await opts(ctx, { flags: 'bcdosvx', values: 'AtjNw' });
     if (typeof o === 'number') return o;
+    const specs = o.order.flatMap(({ k, v }) => {
+      const t = k === 't' ? v : OD_FLAGS[k];
+      return t ? [t] : [];
+    });
     const types: OdType[] = [];
-    for (const { k, v } of o.order) {
-      const t = k === 't' ? v! : { b: 'o1', c: 'c', d: 'u2', o: 'o2', s: 'd2', x: 'x2' }[k];
-      if (!t) continue;
+    for (const t of specs.length ? specs : ['o2']) {
       const got = odTypes(t);
       if (typeof got === 'string') return fail(ctx, got);
       types.push(...got);
     }
-    if (!types.length) types.push(...(odTypes('o2') as OdType[]));
     const radix = o.get('A') ?? 'o';
     if (!/^[doxn]$/.test(radix)) return fail(ctx, `invalid output address radix '${radix[0]}'; it must be one character from [doxn]`);
     const counts: number[] = [];

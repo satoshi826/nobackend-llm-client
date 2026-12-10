@@ -15,16 +15,19 @@ export function droppedSources(dt: DataTransfer): Promise<ImportSource[]> {
   return walk(entries);
 }
 
+// An entry says which kind it is
+const isFile = (e: FileSystemEntry): e is FileSystemFileEntry => e.isFile;
+const isDirectory = (e: FileSystemEntry): e is FileSystemDirectoryEntry => e.isDirectory;
+const fileOf = (e: FileSystemFileEntry) => new Promise<File>((resolve, reject) => e.file(resolve, reject));
+
 async function walk(entries: FileSystemEntry[]): Promise<ImportSource[]> {
   const out: ImportSource[] = [];
   const queue = [...entries];
-  while (queue.length && out.length < MAX_WALK) {
-    const e = queue.shift()!;
-    if (e.isFile) {
-      const file = await new Promise<File>((resolve, reject) => (e as FileSystemFileEntry).file(resolve, reject));
-      out.push({ path: e.fullPath.replace(/^\//, ''), file });
-    } else if (e.isDirectory) {
-      const reader = (e as FileSystemDirectoryEntry).createReader();
+  for (let e = queue.shift(); e && out.length < MAX_WALK; e = queue.shift()) {
+    if (isFile(e)) {
+      out.push({ path: e.fullPath.replace(/^\//, ''), file: await fileOf(e) });
+    } else if (isDirectory(e)) {
+      const reader = e.createReader();
       // A folder's entries come a batch at a time, until an empty one
       for (;;) {
         const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));

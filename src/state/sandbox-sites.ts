@@ -4,7 +4,8 @@ import { isSiteHost, LIBRARY_HOSTS, type SandboxNetwork, type SandboxReach, type
 import { defineFeatureSettings } from './feature-settings';
 import { saveSettings, settings } from './settings';
 
-export const sandboxSites = defineFeatureSettings('sandboxSites', { hosts: [...LIBRARY_HOSTS] as string[] }, { sealed: true });
+const DEFAULT_SITES: { hosts: string[] } = { hosts: [...LIBRARY_HOSTS] };
+export const sandboxSites = defineFeatureSettings('sandboxSites', DEFAULT_SITES, { sealed: true });
 
 /** What the sandbox reaches with `network` (the one chosen, by default), with the sites given allowed this once too */
 export function sandboxReach(network: SandboxNetwork = settings.value.sandboxNetwork, once: readonly string[] = []): SandboxReach {

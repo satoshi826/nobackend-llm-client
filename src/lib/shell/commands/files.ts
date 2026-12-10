@@ -378,6 +378,8 @@ const mkdir: Command = {
     let code = 0;
     for (const d of o.args) {
       const path = resolvePath(ctx.cwd, d);
+      // The folder an error names: the one in the way, for -p
+      let where = d;
       try {
         if (o.has('p')) {
           // Each folder on the way, as the path names it ('a', 'a/b', …) and where it is
@@ -387,7 +389,10 @@ const mkdir: Command = {
             const p = resolvePath(ctx.cwd, shown);
             const s = await ctx.fs.stat(p);
             if (s?.kind === 'dir') continue;
-            if (s) throw Object.assign(errOf(i === names.length ? 'EEXIST' : 'ENOTDIR'), { shown });
+            if (s) {
+              where = shown;
+              throw errOf(i === names.length ? 'EEXIST' : 'ENOTDIR');
+            }
             await ctx.fs.mkdir(p);
             if (o.has('v')) await out(ctx, `mkdir: created directory '${shown}'\n`);
           }
@@ -396,8 +401,7 @@ const mkdir: Command = {
           if (o.has('v')) await out(ctx, `mkdir: created directory '${d}'\n`);
         }
       } catch (e) {
-        const shown = (e as { shown?: string }).shown ?? d;
-        code = await fail(ctx, `cannot create directory '${shown}': ${strerror(e)}`);
+        code = await fail(ctx, `cannot create directory '${where}': ${strerror(e)}`);
       }
     }
     return code;
@@ -408,7 +412,7 @@ const mkdir: Command = {
 async function targets(ctx: CommandContext, args: string[]): Promise<{ pairs: [string, string][] } | number> {
   if (!args.length) return usageError(ctx, 'missing file operand');
   if (args.length === 1) return usageError(ctx, `missing destination file operand after '${args[0]}'`);
-  const dest = args.at(-1)!;
+  const dest = args[args.length - 1];
   const srcs = args.slice(0, -1);
   let st: ShellStat | null = null;
   try {

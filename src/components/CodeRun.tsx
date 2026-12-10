@@ -9,7 +9,10 @@ import { SiteAsk } from './SiteAsk';
 import { Spinner } from './ui';
 import { t } from './messages';
 
-export function CodeRun({ kind, code }: { kind: 'html' | 'svg' | 'js'; code: string }) {
+/** What a code block can be run as (the renderer marks its "run" button with one: data-run) */
+export const RUN_KINDS = ['html', 'svg', 'js'] as const;
+
+export function CodeRun({ kind, code }: { kind: (typeof RUN_KINDS)[number]; code: string }) {
   const [out, setOut] = useState<RunResult | null>(null);
   // Sites allowed for this run only
   const [once, setOnce] = useState<string[]>([]);

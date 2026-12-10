@@ -2,6 +2,15 @@
 import type { Page } from 'playwright';
 import { addFirstProvider, addVenice, answer, ask, composer, type Flow, modelButton, openSettings, pickFiles, pickModel, previewLayer, send, settled, stored, until } from './helpers.ts';
 
+declare global {
+  interface Window {
+    /** The lengths the streamed answer was drawn at (chat) */
+    replyLengths?: Set<number>;
+    /** Whether the conversation open before the Files tab showed on the way to another (switching) */
+    leftShown?: boolean;
+  }
+}
+
 export const chat: Flow = {
   name: 'chat',
   label: 'first run → Venice key in the vault → a streamed answer → still there after a reload',
@@ -16,7 +25,7 @@ export const chat: Flow = {
     // asked for from here, each one takes a round trip, and on a busy runner a few of them outlast the whole answer
     await page.evaluate(() => {
       const lengths = new Set<number>();
-      (window as unknown as { replyLengths: Set<number> }).replyLengths = lengths;
+      window.replyLengths = lengths;
       new MutationObserver(() => {
         const reply = [...document.querySelectorAll('[data-message-id]')].find((m) => m.textContent.includes('モック応答'));
         if (reply) lengths.add(reply.textContent.length);
@@ -24,7 +33,10 @@ export const chat: Flow = {
     });
     await send(page, message);
     await answer(page, message).waitFor();
-    const lengths = await page.evaluate(() => (window as unknown as { replyLengths: Set<number> }).replyLengths.size);
+    const lengths = await page.evaluate(() => {
+      if (!window.replyLengths) throw new Error('The page was loaded again: the answer\'s lengths are not watched');
+      return window.replyLengths.size;
+    });
     if (lengths < 3) throw new Error(`The answer did not stream (seen at ${lengths} lengths)`);
     await settled(page);
     await a11y('chat with an answer');
@@ -269,7 +281,9 @@ export const switching: Flow = {
     await addVenice(page);
     await ask(page, 'A short one');
     // How many messages the mock is sent in a conversation of one question (the instructions with it)
-    const alone = Number((await page.locator('[data-message-id]').last().getByText(/履歴の件数: \d+/).textContent())!.match(/\d+/)![0]) - 1;
+    const count = (await page.locator('[data-message-id]').last().getByText(/履歴の件数: \d+/).textContent())?.match(/\d+/)?.[0];
+    if (!count) throw new Error('The answer gives no 履歴の件数');
+    const alone = Number(count) - 1;
     // The long conversation, written in the database as the app writes one, beside the short one
     await page.evaluate(async (n) => {
       const db = await new Promise<IDBDatabase>((ok, fail) => {
@@ -277,12 +291,13 @@ export const switching: Flow = {
         r.onsuccess = () => ok(r.result);
         r.onerror = () => fail(r.error);
       });
-      const read = <T,>(store: string) =>
-        new Promise<T[]>((ok) => {
+      const read = (store: string) =>
+        new Promise<unknown[]>((ok) => {
           const r = db.transaction(store).objectStore(store).getAll();
-          r.onsuccess = () => ok(r.result as T[]);
+          r.onsuccess = () => ok(r.result);
         });
-      const [short] = await read<{ updatedAt: number }>('conversations');
+      const [short] = await read('conversations');
+      if (typeof short !== 'object' || short === null || !('updatedAt' in short) || typeof short.updatedAt !== 'number') throw new Error('No conversation with an updatedAt is stored');
       const at = short.updatedAt - n - 10;
       const tx = db.transaction(['conversations', 'messages'], 'readwrite');
       tx.objectStore('conversations').put({ ...short, id: 'long', title: 'Long conversation', createdAt: at, updatedAt: at, currentLeafId: `long-${n - 1}`, workDirId: undefined });
@@ -330,14 +345,13 @@ export const switching: Flow = {
     await page.getByRole('tab', { name: 'Files' }).click();
     await page.getByRole('main').getByText('No files yet.', { exact: true }).waitFor();
     await page.evaluate(() => {
-      const w = window as unknown as { leftShown: boolean };
-      w.leftShown = false;
-      new MutationObserver(() => (w.leftShown ||= !!document.querySelector('[data-message-id^="long-"]'))).observe(document.body, { subtree: true, childList: true });
+      window.leftShown = false;
+      new MutationObserver(() => (window.leftShown ||= !!document.querySelector('[data-message-id^="long-"]'))).observe(document.body, { subtree: true, childList: true });
     });
     await page.evaluate((hash) => (location.hash = hash), short);
     await page.getByRole('heading', { name: 'A short one' }).waitFor();
     await page.locator('[data-message-id]').filter({ hasText: 'A short one' }).first().waitFor();
-    if (await page.evaluate(() => (window as unknown as { leftShown: boolean }).leftShown)) throw new Error('The conversation open before the Files tab showed on the way to another');
+    if (await page.evaluate(() => window.leftShown)) throw new Error('The conversation open before the Files tab showed on the way to another');
     // Sent at once after opening: the question goes with every message before it
     await row('Long conversation').click();
     await ask(page, 'After the long history');

@@ -95,9 +95,12 @@ export function Composer() {
   const takeFiles = (files: File[]) => {
     if (!files.length) return false;
     if (active) return !!active.mode.takeFiles?.(files);
-    const target = addons.find((a) => a.onFiles);
-    target?.onFiles!(files, conv);
-    return !!target;
+    for (const a of addons) {
+      if (!a.onFiles) continue;
+      a.onFiles(files, conv);
+      return true;
+    }
+    return false;
   };
   const dropsFiles = active ? !!active.mode.takeFiles : addons.some((a) => a.onFiles);
   const placeholder = active ? (touchDevice ? active.mode.touchPlaceholder : active.mode.placeholder) : t('composer.placeholder');

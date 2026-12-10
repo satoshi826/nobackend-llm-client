@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { crc32 } from 'node:zlib';
 import type { Page } from 'playwright';
+import { fieldsOf, listOf, stringOf } from '../../../src/lib/parse.ts';
 import { addVenice, composer, type Flow, type FlowContext, pickFiles, previewLayer, samplePng, send, settled, until } from './helpers.ts';
 
 export const images: Flow = {
@@ -11,7 +12,7 @@ export const images: Flow = {
   async run({ page, url, a11y, shot }) {
     const sent: Record<string, unknown>[] = [];
     page.on('request', (r) => {
-      if (r.url().endsWith('/image/generate')) sent.push(r.postDataJSON());
+      if (r.url().endsWith('/image/generate')) sent.push(fieldsOf(r.postDataJSON()));
     });
     await page.goto(url);
     await addVenice(page);
@@ -180,7 +181,9 @@ export const video: Flow = {
   async run({ page, url, a11y, shot }) {
     const queued: { image_url?: string; end_image_url?: string }[] = [];
     page.on('request', (r) => {
-      if (r.url().endsWith('/video/queue')) queued.push(r.postDataJSON());
+      if (!r.url().endsWith('/video/queue')) return;
+      const { image_url, end_image_url } = fieldsOf(r.postDataJSON());
+      queued.push({ image_url: stringOf(image_url), end_image_url: stringOf(end_image_url) });
     });
     await page.goto(url);
     await addVenice(page);
@@ -236,7 +239,7 @@ export const imageReferences: Flow = {
   async run({ page, url, a11y, shot }) {
     const sent: number[] = [];
     page.on('request', (r) => {
-      if (r.url().endsWith('/image/multi-edit')) sent.push((r.postDataJSON() as { images: string[] }).images.length);
+      if (r.url().endsWith('/image/multi-edit')) sent.push(listOf(fieldsOf(r.postDataJSON()).images).length);
     });
     await page.goto(url);
     await addVenice(page);

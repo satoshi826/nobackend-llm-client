@@ -228,7 +228,8 @@ function writeInWorkDir(conv: Conversation, path: string, text: string, folder =
     if (at?.kind === 'text' && (await fdb.readText(at.id)) === text) return marked({ file: at, replaced: true, unchanged: true }, origin);
     if (at) {
       checkReadByModel(at);
-      const file = at.kind === 'text' ? await fdb.setText(at.id, text, 'model') : ((await fdb.setContent(at.id, text, textMimeFromName(full), 'model')) as TextEntry);
+      const file = at.kind === 'text' ? await fdb.setText(at.id, text, 'model') : await fdb.setContent(at.id, text, textMimeFromName(full), 'model');
+      if (file.kind !== 'text') throw new Error(`${full} was not kept as a text`);
       return marked({ file, replaced: true }, origin);
     }
     if (!pathFree(full, space)) throw new TranslatedError(() => t('tool.pathTaken', { name: path }));

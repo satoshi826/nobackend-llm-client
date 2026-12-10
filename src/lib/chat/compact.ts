@@ -51,7 +51,8 @@ export function planCompaction(path: MessageRecord[], keepRecent = KEEP_RECENT):
   if (cut <= 0) return null;
   const toSummarize = candidates.slice(0, cut);
   // The kept part starts with a user message, so the last question is after the summarized range
-  const lastQuestion = path.findLast((m) => m.role === 'user')!;
+  const lastQuestion = path.findLast((m) => m.role === 'user');
+  if (!lastQuestion) return null;
   return { previousSummary, toSummarize, kept: candidates.length - cut, coversUntilId: toSummarize[toSummarize.length - 1].id, parentId: lastQuestion.parentId };
 }
 
@@ -77,10 +78,7 @@ Write in the language of the conversation (if unclear, in ${LANG_ENGLISH_NAMES[g
 export function buildTranscript(plan: CompactionPlan, maxTokens?: number | null): string {
   const lines: string[] = [];
   for (const m of plan.toSummarize) {
-    const text = m.parts
-      .filter((p) => p.type === 'text')
-      .map((p) => (p as { text: string }).text)
-      .join('');
+    const text = m.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
     lines.push(`${m.role === 'user' ? '[User]' : '[Assistant]'}\n${text}`);
   }
   let body = lines.join('\n\n');
@@ -148,7 +146,8 @@ type MessageEstimate = { role: MessageRecord['role']; messages: number; attachme
 const perMessage = new WeakMap<MessageRecord, MessageEstimate>();
 
 function estimateMessage(m: MessageRecord): MessageEstimate {
-  if (perMessage.has(m)) return perMessage.get(m)!;
+  const known = perMessage.get(m);
+  if (known !== undefined) return known;
   const sent = requestMessage(m);
   let e: MessageEstimate = null;
   if (sent) {

@@ -41,7 +41,8 @@ function areaFor(from: EventTarget | null, dy: number): Element | null {
     if (max <= 0) continue;
     const page = el === document.scrollingElement;
     if (!page && !/auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) continue;
-    const at = eases.get(el)?.frame ? eases.get(el)!.target : el.scrollTop;
+    const ease = eases.get(el);
+    const at = ease?.frame ? ease.target : el.scrollTop;
     if (dy < 0 ? at > 0 : at < max - 0.5) return el;
   }
   return null;

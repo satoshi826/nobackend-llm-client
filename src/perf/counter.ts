@@ -32,25 +32,29 @@ export const PERF_BUILD = import.meta.env.DEV || import.meta.env.VITE_PERF === '
 
 export const perfMode = PERF_BUILD && typeof window !== 'undefined' && (window.__PERF__ === true || new URLSearchParams(location.search).has('perf'));
 
-/** Preact's hooks for its own tools (minified names: before render, commit) */
-type VNode = { type: unknown; __c?: object; __?: VNode | null };
-type Hooks = {
-  __r?: (vnode: VNode) => void;
-  __c?: (vnode: unknown, queue: unknown) => void;
-  unmount?: (vnode: { type: unknown }) => void;
-};
+/** A vnode as Preact's own hooks get it (minified names: its component, its parent) */
+type InnerVNode = { type: unknown; __c?: object; __?: InnerVNode | null };
+// Preact's hooks for its own tools, which its types leave out (minified names: before render, commit)
+declare module 'preact' {
+  interface Options {
+    __r?: (vnode: InnerVNode) => void;
+    __c?: (vnode: unknown, queue: unknown) => void;
+  }
+}
 
-const nameOf = (type: unknown): string => (typeof type === 'function' ? (type as { displayName?: string }).displayName || type.name || 'anonymous' : String(type));
+const nameOf = (type: unknown): string => {
+  if (typeof type !== 'function') return String(type);
+  return ('displayName' in type && typeof type.displayName === 'string' && type.displayName) || type.name || 'anonymous';
+};
 
 /** Start counting (once, before the app renders) */
 export function startPerfCounting() {
   if (window.__perfCounts) return;
   const counts: PerfCounts = { renders: 0, mounts: 0, unmounts: 0, commits: 0, byName: {}, byParent: {} };
   window.__perfCounts = counts;
-  const o = options as unknown as Hooks;
   const seen = new WeakSet<object>();
-  const render = o.__r;
-  o.__r = (vnode) => {
+  const render = options.__r;
+  options.__r = (vnode) => {
     counts.renders++;
     const instance = vnode.__c;
     if (instance && !seen.has(instance)) {
@@ -66,13 +70,13 @@ export function startPerfCounting() {
     counts.byParent[pair] = (counts.byParent[pair] ?? 0) + 1;
     render?.(vnode);
   };
-  const commit = o.__c;
-  o.__c = (vnode, queue) => {
+  const commit = options.__c;
+  options.__c = (vnode, queue) => {
     counts.commits++;
     commit?.(vnode, queue);
   };
-  const unmount = o.unmount;
-  o.unmount = (vnode) => {
+  const unmount = options.unmount?.bind(options);
+  options.unmount = (vnode) => {
     if (typeof vnode.type === 'function') counts.unmounts++;
     unmount?.(vnode);
   };

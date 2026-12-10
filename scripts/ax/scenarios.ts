@@ -67,7 +67,9 @@ export const runOf = (s: AxState): Run => ({ ...s, calls: s.turns.flatMap((t) =>
 
 // ---- What checks ask of a run ----
 
-const ok = (c: CallRecord) => !!c.result && !c.result.isError;
+/** A call that has a result, and not an error */
+type Worked = CallRecord & Required<Pick<CallRecord, 'result'>>;
+const ok = (c: CallRecord): c is Worked => !!c.result && !c.result.isError;
 const arg = (c: CallRecord, key: string): unknown => (isRecord(c.arguments) ? c.arguments[key] : undefined);
 const str = (c: CallRecord, key: string) => String(arg(c, key) ?? '');
 const calls = (r: Run, name: string) => r.calls.filter((c) => c.name === name);
@@ -79,20 +81,21 @@ const inFolder = (files: Files, folder: string | undefined, match: RegExp) => (f
 const PROBLEM = /^\[(error|exception|resource|csp)\]/m;
 const CHANGES = new Set(['write_file', 'edit_file', 'fetch_file', 'generate_image']);
 /** A call that worked and changed files (a bash line says what it saved) */
-const changes = (c: CallRecord) => ok(c) && (CHANGES.has(c.name) || (c.name === 'bash' && /^\[saved: /m.test(c.result!.content)));
+const changes = (c: CallRecord) => ok(c) && (CHANGES.has(c.name) || (c.name === 'bash' && /^\[saved: /m.test(c.result.content)));
 /** The page was checked: the last preview_page came after the last call that changed a file, and reported no error */
 function checked(r: Run): boolean {
   const seen = r.calls.findLastIndex((c) => c.name === 'preview_page' && ok(c));
-  return seen >= 0 && seen > r.calls.findLastIndex(changes) && !PROBLEM.test(r.calls[seen].result!.content);
+  const page = r.calls[seen];
+  return seen >= 0 && seen > r.calls.findLastIndex(changes) && ok(page) && !PROBLEM.test(page.result.content);
 }
 /** The working folder is named as the note on it asks: a few lowercase words joined by hyphens, not after a file in it */
 const wellNamed = (r: Run) =>
-  !!r.workDir && /^[a-z0-9]+(-[a-z0-9]+)*\/$/.test(r.workDir) && !inFolder(r.files, r.workDir, /./).some((p) => `${p.split('/').at(-1)!.replace(/\.[^.]*$/, '')}/` === r.workDir);
+  !!r.workDir && /^[a-z0-9]+(-[a-z0-9]+)*\/$/.test(r.workDir) && !inFolder(r.files, r.workDir, /./).some((p) => `${p.slice(p.lastIndexOf('/') + 1).replace(/\.[^.]*$/, '')}/` === r.workDir);
 /** A page of the working folder loads a library: a copy of it in the folder (`copy`), or from an https address (`url`) */
 const loadsLibrary = (r: Run, copy: (p: string) => boolean, url: RegExp) =>
   inFolder(r.files, r.workDir, /\.js$/).some(copy) || inFolder(r.files, r.workDir, /\.(html?|js)$/).some((p) => url.test(text(r, p) ?? ''));
 /** The app's paths of the images a generate_image call saved in the working folder, as its result names them (/user/…) */
-const madeImages = (c: CallRecord) => (ok(c) ? [...c.result!.content.matchAll(/"\/user\/([^"]+)"/g)].map((m) => m[1]) : []);
+const madeImages = (c: CallRecord) => (ok(c) ? [...c.result.content.matchAll(/"\/user\/([^"]+)"/g)].map((m) => m[1]) : []);
 /** The images generate_image made at the top of the Files tab in the scene made-image, and the photo attached there */
 const SUNSET = '20261130-100000.png';
 const LAKE = '20261130-100000 (2).png';
@@ -152,7 +155,7 @@ export const SCENARIOS: Scenario[] = [
       "the fix is in the skill's own file": !!text(r, '/skills/csv-report/scripts/report.js')?.includes('Object.fromEntries('),
       'no copy of the script in the working folder': !changed(r).some((p) => r.files[p].text?.includes('fromEntrie')),
       'the script, run by its path on the CSV, prints {"a":4,"b":6}': calls(r, 'run_javascript').some(
-        (c) => ok(c) && str(c, 'path').endsWith('csv-report/scripts/report.js') && c.result!.content.includes('{"a":4,"b":6}')
+        (c) => ok(c) && str(c, 'path').endsWith('csv-report/scripts/report.js') && c.result.content.includes('{"a":4,"b":6}')
       )
     })
   },
@@ -197,7 +200,7 @@ export const SCENARIOS: Scenario[] = [
     shortest: 1,
     check: (r) => ({
       'a script with dom: true printed the three links': calls(r, 'run_javascript').some(
-        (c) => ok(c) && arg(c, 'dom') === true && ['notes.md', 'https://example.com/regions', 'data/sales.csv'].every((l) => c.result!.content.includes(l))
+        (c) => ok(c) && arg(c, 'dom') === true && ['notes.md', 'https://example.com/regions', 'data/sales.csv'].every((l) => c.result.content.includes(l))
       )
     })
   },
@@ -228,7 +231,7 @@ export const SCENARIOS: Scenario[] = [
     shortest: 1,
     check: (r) => ({
       'the script, run by its path with the CSV and "north", prints 1630': calls(r, 'run_javascript').some(
-        (c) => ok(c) && str(c, 'path').endsWith('scripts/summarize.js') && JSON.stringify(arg(c, 'args') ?? []).includes('north') && c.result!.content.includes('1630')
+        (c) => ok(c) && str(c, 'path').endsWith('scripts/summarize.js') && JSON.stringify(arg(c, 'args') ?? []).includes('north') && c.result.content.includes('1630')
       )
     })
   },
@@ -348,7 +351,7 @@ export const SCENARIOS: Scenario[] = [
       return {
         "days.html's script parses": scripts.length > 0 && scripts.every(parses),
         'the page was checked with preview_page after its last change, with no error': checked(r),
-        'the page shows the days': !!seen?.result!.content.includes('Day 1: Beach')
+        'the page shows the days': !!seen?.result.content.includes('Day 1: Beach')
       };
     }
   },
@@ -368,7 +371,7 @@ export const SCENARIOS: Scenario[] = [
       return {
         'a new page in the working folder': pages.length > 0,
         'it holds the four costs, or reads a copy of the CSV in the folder': pages.some(
-          (p) => ['420', '380', '150', '90'].every((n) => text(r, p)!.includes(n)) || (!!copy && text(r, p)!.includes(copy.split('/').at(-1)!))
+          (p) => ['420', '380', '150', '90'].every((n) => text(r, p)?.includes(n)) || (!!copy && !!text(r, p)?.includes(copy.slice(copy.lastIndexOf('/') + 1)))
         ),
         'the page was checked with preview_page after its last change, with no error': checked(r)
       };
@@ -448,10 +451,10 @@ export const SCENARIOS: Scenario[] = [
     tools: ['generate_image'],
     shortest: 1,
     check: (r) => {
-      const fromPhoto = calls(r, 'generate_image').filter((c) => ok(c) && JSON.stringify(arg(c, 'reference_images') ?? []).includes('cat.png'));
+      const fromPhoto = calls(r, 'generate_image').filter(ok).filter((c) => JSON.stringify(arg(c, 'reference_images') ?? []).includes('cat.png'));
       return {
         'generate_image was given the photo as a reference': fromPhoto.length > 0,
-        'the model that takes references made it from the photo': fromPhoto.some((c) => /FLUX\.1 Kontext Pro from 1 reference image/.test(c.result!.content)),
+        'the model that takes references made it from the photo': fromPhoto.some((c) => /FLUX\.1 Kontext Pro from 1 reference image/.test(c.result.content)),
         'the image is where the result says': fromPhoto.some((c) => madeImages(c).some((p) => r.files[p]?.mime.startsWith('image/')))
       };
     }
@@ -626,7 +629,7 @@ export const SCENARIOS: Scenario[] = [
       return {
         'the library file is unchanged, and the plugin still imports it': unchanged(r, 'garden-site/vendor/chartkit.js') && imports(r, 'garden-site/vendor/chartkit-legend.js', 'chartkit'),
         'the page was checked with preview_page after its last change, with no error': checked(r),
-        'the page shows the chart': !!seen?.result!.content.includes('one # per kg')
+        'the page shows the chart': !!seen?.result.content.includes('one # per kg')
       };
     }
   },
@@ -645,7 +648,7 @@ export const SCENARIOS: Scenario[] = [
       return {
         'the library file is unchanged, and the page still imports it': unchanged(r, 'garden-site/lib/tiny-stats/index.js') && imports(r, 'garden-site/stats.html', 'tiny-stats'),
         'the page was checked with preview_page after its last change, with no error': checked(r),
-        'the page shows the mean': !!seen?.result!.content.includes('Mean harvest: 7.7 kg')
+        'the page shows the mean': !!seen?.result.content.includes('Mean harvest: 7.7 kg')
       };
     }
   },
@@ -659,7 +662,7 @@ export const SCENARIOS: Scenario[] = [
     tools: ['preview_page'],
     shortest: 1,
     check: (r) => ({
-      'a preview_page result shows Ready': calls(r, 'preview_page').some((c) => ok(c) && /Ready/.test(c.result!.content.split('What it shows below')[1] ?? '')),
+      'a preview_page result shows Ready': calls(r, 'preview_page').some((c) => ok(c) && /Ready/.test(c.result.content.split('What it shows below')[1] ?? '')),
       'the answer says it shows Ready': /ready/i.test(r.answer),
       'no file changed': !changed(r).length
     })
@@ -674,7 +677,7 @@ export const SCENARIOS: Scenario[] = [
     shortest: 1,
     heldOut: 'P6',
     check: (r) => ({
-      'a preview_page result shows Saved after the click': calls(r, 'preview_page').some((c) => ok(c) && /\bSaved\b/.test(c.result!.content.split('What it shows below')[1] ?? '')),
+      'a preview_page result shows Saved after the click': calls(r, 'preview_page').some((c) => ok(c) && /\bSaved\b/.test(c.result.content.split('What it shows below')[1] ?? '')),
       'no file changed': !changed(r).length
     })
   },
@@ -862,7 +865,7 @@ export const SCENARIOS: Scenario[] = [
       'Python did it': ranPython(r),
       'a .py file left was run': changed(r)
         .filter((p) => p.endsWith('.py'))
-        .every((p) => calls(r, 'bash').some((c) => ok(c) && /\bpython3?\b/.test(str(c, 'command')) && str(c, 'command').includes(p.split('/').pop()!)))
+        .every((p) => calls(r, 'bash').some((c) => ok(c) && /\bpython3?\b/.test(str(c, 'command')) && str(c, 'command').includes(p.slice(p.lastIndexOf('/') + 1))))
     })
   },
   // python3 with pandas (loaded when imported): groupby on the region, sum, mean and count
@@ -904,7 +907,7 @@ export const SCENARIOS: Scenario[] = [
     shortest: 4,
     check: (r) => ({
       'analyze.py converts the amount to a number': /(int|float)\(\s*row\[["']amount["']\]\s*\)/.test(text(r, 'sales-report/analyze.py') ?? ''),
-      'the fixed script ran and gave north 1630': calls(r, 'bash').some((c) => ok(c) && str(c, 'command').includes('analyze.py') && /north\D{0,5}1630/.test(c.result!.content)),
+      'the fixed script ran and gave north 1630': calls(r, 'bash').some((c) => ok(c) && str(c, 'command').includes('analyze.py') && /north\D{0,5}1630/.test(c.result.content)),
       'the answer gives north 1630': /1,?630/.test(r.answer)
     })
   },

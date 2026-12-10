@@ -20,7 +20,6 @@ import { messageOf } from '../../../lib/parse';
 const EMPTY: SkillDraft = { name: '', description: '', body: '', modelInvocable: true };
 /** The user's skills drawn at first, and added each time the list scrolls near its end */
 const BATCH = 40;
-const NO_AREA = { current: null };
 
 /** Opened in place of the button that opened it (useInPlace's area: it takes the focus and comes into view) */
 function SkillEditor({ skill, area, onDone }: { skill?: Skill; area: RefObject<HTMLDivElement | null>; onDone(): void }) {
@@ -35,7 +34,7 @@ function SkillEditor({ skill, area, onDone }: { skill?: Skill; area: RefObject<H
   const set = (patch: Partial<SkillDraft>) => setD({ ...d, ...patch });
   const save = async () => {
     try {
-      await saveSkill(d, skill?.id, undefined, files?.map((f) => (f.data ? { path: f.path, mime: f.mime, data: f.data } : { id: f.id!, path: f.path })));
+      await saveSkill(d, skill?.id, undefined, files?.map((f) => (f.data ? { path: f.path, mime: f.mime, data: f.data } : { id: f.id, path: f.path })));
       showToast(skill ? t('tab.saved', { name: d.name }) : t('tab.created', { name: d.name }));
       onDone();
     } catch (e) {
@@ -197,7 +196,7 @@ export function SkillsTab() {
   const [over, setOver] = useState(false);
   // Skills read from what was picked or dropped, each saved or skipped after its review
   const [queue, setQueue] = useState<SkillPackage[]>([]);
-  const batches = useBatches(list.length, BATCH, useContext(ScrollArea) ?? NO_AREA, []);
+  const batches = useBatches(list.length, BATCH, useContext(ScrollArea), []);
 
   const onImport = async (sources: ImportSource[]) => {
     if (!sources.length) return;

@@ -16,16 +16,10 @@ import { t } from '../messages';
 import { messageOf } from '../../../lib/parse';
 
 /** A file in the edit view: one the skill has (id, unless its bytes changed), or new bytes (data) */
-export interface DraftFile {
-  path: string;
-  mime: string;
-  bytes: number;
-  id?: string;
-  data?: Blob;
-}
+export type DraftFile = { path: string; mime: string; bytes: number } & ({ id: string; data?: undefined } | { id?: undefined; data: Blob });
 
 /** A draft file's bytes: its new ones, else the stored ones */
-const bytesOf = async (f: DraftFile): Promise<Blob> => f.data ?? (await readSkillFileData(f.id!)) ?? new Blob([]);
+const bytesOf = async (f: DraftFile): Promise<Blob> => (f.data ? f.data : ((await readSkillFileData(f.id)) ?? new Blob([])));
 
 /** The text of a file, in a dialog: changed text replaces the file's bytes in the draft */
 function TextFileDialog({ file, onApply, onClose }: { file: DraftFile; onApply(text: string): void; onClose(): void }) {

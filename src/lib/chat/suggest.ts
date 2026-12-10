@@ -11,8 +11,7 @@ export const SUGGESTION_MAX_LEN = 200;
 
 function textOf(m: MessageRecord): string {
   return m.parts
-    .filter((p) => p.type === 'text')
-    .map((p) => (p as { text: string }).text)
+    .map((p) => (p.type === 'text' ? p.text : ''))
     .join('')
     .trim();
 }
@@ -66,7 +65,7 @@ export function parseSuggestions(text: string, count: number): string[] {
   const b = text.lastIndexOf(']');
   if (a >= 0 && b > a) {
     try {
-      const v = JSON.parse(text.slice(a, b + 1));
+      const v: unknown = JSON.parse(text.slice(a, b + 1));
       if (Array.isArray(v)) list = v;
     } catch {
       /* read it as a list instead */

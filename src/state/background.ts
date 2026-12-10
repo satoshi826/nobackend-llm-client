@@ -61,7 +61,9 @@ export async function setBackgroundImage(file: File): Promise<void> {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(bmp.width * scale);
   canvas.height = Math.round(bmp.height * scale);
-  canvas.getContext('2d')!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('No 2D context');
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
   bmp.close();
   const url = canvas.toDataURL('image/jpeg', 0.85);
   await repo.setSetting(IMAGE_KEY, url);

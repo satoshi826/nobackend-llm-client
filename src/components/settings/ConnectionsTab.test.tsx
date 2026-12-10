@@ -26,7 +26,7 @@ describe('the Connections and keys tab', () => {
     await act(() => render(<ConnectionsTab />, box));
     const parts = [...(box.firstElementChild as HTMLElement).children];
     const at = (find: (el: Element) => boolean) => parts.findIndex(find);
-    const providers = at((el) => el.textContent!.startsWith('Providers'));
+    const providers = at((el) => el.textContent.startsWith('Providers'));
     const autoLock = at((el) => !!el.querySelector('select[aria-label="Lock automatically when idle"]'));
     const vault = at((el) => el.matches('iframe[title="Key protection"]') || !!el.querySelector('iframe[title="Key protection"]'));
     expect(providers).toBe(1);

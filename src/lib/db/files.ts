@@ -525,7 +525,7 @@ export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): Ex
   if (!Array.isArray(raw)) return [];
   const isStr = (x: unknown): x is string => typeof x === 'string';
   const out: ExportedFile[] = [];
-  for (const f of raw as any[]) {
+  for (const f of raw) {
     if (!f || !isStr(f.id) || !isStr(f.path) || !isStr(f.mime) || !MIME.test(f.mime)) continue;
     const text = isTextMime(f.mime);
     const version = (v: any): ExportedVersion | undefined => {

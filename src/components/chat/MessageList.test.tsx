@@ -4,7 +4,7 @@ import 'fake-indexeddb/auto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
-import type { Conversation, MessageRecord } from '../../lib/db/schema';
+import type { MessageRecord } from '../../lib/db/schema';
 import { conversations, currentId, messages, shownId } from '../../state/conversations';
 import { MessageList } from './MessageList';
 
@@ -27,7 +27,7 @@ const msg = (i: number): MessageRecord => ({ id: `m${i}`, conversationId: 'c', p
 describe('the message list', () => {
   it('keeps the messages it shows when the older ones are read', async () => {
     const all = Array.from({ length: 40 }, (_, i) => msg(i));
-    conversations.value = [{ id: 'c', title: 'c', createdAt: 1, updatedAt: 1, currentLeafId: 'm39', providerId: 'venice', modelId: 'm', pinned: 0, tags: [] } as Conversation];
+    conversations.value = [{ id: 'c', title: 'c', createdAt: 1, updatedAt: 1, currentLeafId: 'm39', providerId: 'venice', modelId: 'm', pinned: 0, tags: [] }];
     currentId.value = shownId.value = 'c';
     messages.value = all.slice(24);
     const box = document.createElement('div');

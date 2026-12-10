@@ -73,7 +73,7 @@ export function ImageSettings() {
         <Row
           label={t('settings.format')}
           control={
-            <Select aria-label={t('settings.format')} value={s.imageFormat} onChange={(e) => void saveImage({ imageFormat: (e.target as HTMLSelectElement).value as 'webp' | 'png' | 'jpeg' })}>
+            <Select aria-label={t('settings.format')} value={s.imageFormat} onChange={(e) => void saveImage({ imageFormat: e.currentTarget.value as 'webp' | 'png' | 'jpeg' })}>
               <option value="webp">{t('settings.webp')}</option>
               <option value="png">{t('settings.png')}</option>
               <option value="jpeg">JPEG</option>

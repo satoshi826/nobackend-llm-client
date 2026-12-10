@@ -40,7 +40,7 @@ vi.mock('../../lib/sandbox/shell', async (original) => {
       const served = m.serveReads(ch.port1, tree, o.read, { pyodide: async () => ({}) as never, sqlite: async () => ({}) as never });
       const d = await runJob(job, ch.port2, pythonPage());
       ch.port1.close();
-      return { ...m.cleanResult(d as Record<string, unknown>, tree), read: [...served], limitMs: 10_000 };
+      return { ...m.cleanResult(d, tree), read: [...served], limitMs: 10_000 };
     }
   };
 });
@@ -66,7 +66,7 @@ const LOCK = JSON.parse(readFileSync('node_modules/pyodide/pyodide-lock.json', '
 const ctx = { signal: new AbortController().signal, toolCallId: 't', transport: {} as never, authFor: () => undefined };
 const model = { capabilities: { tools: true } } as ModelInfo;
 const conv = (id: string, extra: Partial<Conversation> = {}): Conversation =>
-  ({ id, title: id, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], ...extra }) as Conversation;
+  ({ id, title: id, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], ...extra });
 
 /** The conversation's bash: its plan (does it ask?) and its result */
 async function bash(c: Conversation, command: string, history: MessageRecord[] = [], m = model) {

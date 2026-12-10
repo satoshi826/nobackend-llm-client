@@ -747,7 +747,7 @@ async function evaluate(ctx: CommandContext, args: string[]): Promise<boolean | 
     if (i < args.length) return args.length - i === 1 ? `${args[i]}: unary operator expected` : 'too many arguments';
     return v;
   } catch (e) {
-    return (e as Error).message;
+    return e instanceof Error ? e.message : String(e);
   }
 }
 

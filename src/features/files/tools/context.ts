@@ -8,14 +8,15 @@ import { allows, type FileOp, type Relation } from '../../../lib/file-access';
 import { SKILL_MD, type SkillFile } from '../../../lib/skills/files';
 import { parseSkillMd, skillMdFor } from '../../../lib/skills/skill';
 import { TranslatedError } from '../../../lib/i18n';
+import { isRecord } from '../../../lib/parse';
 import type { SiteAnswer } from '../../../lib/sandbox/client';
 import type { Tool } from '../../../lib/tools/types';
 import { t } from '../messages';
 import type { FileToolDeps, FileToolDetails, OutsideFiles, PlannedChange, SkillFolders } from './types';
 
 export const details = (f: FileEntry): FileToolDetails => ({ fileId: f.id, name: f.path });
-export const str = (r: Record<string, unknown>, k: string) => (typeof r[k] === 'string' ? (r[k] as string) : '');
-export const obj = (raw: unknown) => (raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {});
+export const str = (r: Record<string, unknown>, k: string) => (typeof r[k] === 'string' ? r[k] : '');
+export const obj = (raw: unknown) => (isRecord(raw) ? raw : {});
 export const int = (v: unknown, min: number) => (Number.isFinite(Number(v)) ? Math.max(min, Math.floor(Number(v))) : undefined);
 /** A path from the top (/user/…, /skills/…, /attachments/…) */
 export const isAbsolute = (raw: string) => /^\s*[\\/]/.test(raw);

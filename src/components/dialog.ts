@@ -74,8 +74,8 @@ function inertOutside(el: HTMLElement): () => void {
   while (node && node !== document.body) {
     const parent: HTMLElement | null = node.parentElement;
     if (!parent) break;
-    for (const sib of Array.from(parent.children) as HTMLElement[]) {
-      if (sib === node || sib.hasAttribute('data-live') || sib.hasAttribute('data-dialog-backdrop') || sib.tagName === 'SCRIPT') continue;
+    for (const sib of Array.from(parent.children)) {
+      if (!(sib instanceof HTMLElement) || sib === node || sib.hasAttribute('data-live') || sib.hasAttribute('data-dialog-backdrop') || sib.tagName === 'SCRIPT') continue;
       releases.push(holdInert(sib));
     }
     node = parent;
@@ -113,8 +113,8 @@ export function useDialog(ref: RefObject<HTMLElement | null>, opts: { onClose():
     if (!active || !el) return;
     // A field inside may have focused itself already (autoFocus): then the opener is what had focus before it. With
     // nothing focused, the control that was pressed to open it
-    const focused = (el.contains(document.activeElement) ? lastBlurred : document.activeElement) as HTMLElement | null;
-    const previous = focused && focused !== document.body ? focused : lastPressed;
+    const focused = el.contains(document.activeElement) ? lastBlurred : document.activeElement;
+    const previous = focused instanceof HTMLElement && focused !== document.body ? focused : lastPressed;
     stack.push(el);
     const undoInert = inertOutside(el);
     // Focus after the content has rendered
@@ -137,7 +137,7 @@ export function useDialog(ref: RefObject<HTMLElement | null>, opts: { onClose():
       }
       const first = list[0];
       const last = list[list.length - 1];
-      const cur = document.activeElement as HTMLElement | null;
+      const cur = document.activeElement;
       if (e.shiftKey && (cur === first || !el.contains(cur))) {
         e.preventDefault();
         last.focus();

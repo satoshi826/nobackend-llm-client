@@ -90,7 +90,7 @@ function Background() {
                 />
               ))}
               <label class="flex items-center gap-2 text-sm text-muted">
-                <input type="color" value={bg.color} class="size-9 cursor-pointer rounded-full border border-line bg-transparent" onInput={(e) => void saveBackground({ color: (e.target as HTMLInputElement).value })} />
+                <input type="color" value={bg.color} class="size-9 cursor-pointer rounded-full border border-line bg-transparent" onInput={(e) => void saveBackground({ color: e.currentTarget.value })} />
                 {t('bg.custom')}
               </label>
             </div>
@@ -128,7 +128,7 @@ function Background() {
         accept="image/*"
         class="hidden"
         onChange={async (e) => {
-          const el = e.target as HTMLInputElement;
+          const el = e.currentTarget;
           const file = el.files?.[0];
           el.value = '';
           if (!file) return;
@@ -155,7 +155,7 @@ export function AppearanceTab() {
         <Row
           label={t('appearance.language')}
           control={
-            <Select aria-label={t('appearance.language')} value={s.language} onChange={(e) => saveSettings({ language: (e.target as HTMLSelectElement).value as 'auto' | Lang })}>
+            <Select aria-label={t('appearance.language')} value={s.language} onChange={(e) => saveSettings({ language: e.currentTarget.value as 'auto' | Lang })}>
               <option value="auto">{t('chat.langAuto')}</option>
               {LANGS.map((l) => (
                 <option key={l} value={l}>

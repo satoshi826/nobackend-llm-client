@@ -10,7 +10,7 @@ export interface VideoDefaults {
   aspectRatio: string;
   audio: boolean;
 }
-export const videoSettings = defineFeatureSettings('video', { videoDefaults: { providerId: '', model: '', duration: 5, resolution: '720p', aspectRatio: '16:9', audio: true } as VideoDefaults });
+export const videoSettings = defineFeatureSettings('video', { videoDefaults: { providerId: '', model: '', duration: 5, resolution: '720p', aspectRatio: '16:9', audio: true } });
 
 export async function setVideoDefaults(patch: Partial<VideoDefaults>) {
   await videoSettings.save({ videoDefaults: { ...videoSettings.value.value.videoDefaults, ...patch } });

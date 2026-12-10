@@ -74,7 +74,8 @@ export function Preview() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.defaultPrevented) return;
-      const target = e.target as HTMLElement;
+      const target = e.target;
+      if (!(target instanceof Element)) return;
       if (target.closest(OWN_ARROWS) || (target !== document.body && target.closest('[role="dialog"]') !== root.current)) return;
       void stepFromPreview(e.key === 'ArrowRight' ? 1 : -1);
     };

@@ -27,7 +27,7 @@ import { estimateCost } from '../../lib/usage';
 import { LOAD_TOOLS } from '../../lib/tools/deferred';
 
 function textOf(m: MessageRecord): string {
-  return m.parts.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('');
+  return m.parts.filter((p) => p.type === 'text').map((p) => p.text).join('');
 }
 
 /** Each message's place among its versions (the messages with the same parent and role), as "index count"; only for messages with versions */
@@ -197,7 +197,7 @@ function UserMessage({ m }: { m: MessageRecord }) {
           aria-label={t('msg.editLabel')}
           rows={Math.min(12, draft.split('\n').length + 1)}
           value={draft}
-          onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)}
+          onInput={(e) => setDraft(e.currentTarget.value)}
         />
         <div class="mt-2 flex justify-end gap-2">
           <Button variant="outline" onClick={() => edit.close(true)}>
@@ -283,7 +283,7 @@ function UserText({ text }: { text: string }) {
 function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
   const streaming = m.status === 'streaming';
   const model = modelOf(m.meta?.providerId, m.meta?.model);
-  const sources = m.parts.filter((p) => p.type === 'source') as Extract<Part, { type: 'source' }>[];
+  const sources = m.parts.filter((p) => p.type === 'source');
   // The same array while the addresses are the same, so the text is not drawn again when nothing in it changed
   const citeKey = sources.map((s) => s.url).join('\n');
   const citations = useMemo(() => (citeKey ? citeKey.split('\n') : undefined), [citeKey]);

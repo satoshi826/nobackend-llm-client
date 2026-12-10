@@ -54,7 +54,7 @@ export function AddressField({ id, connect, onSaved }: { id: string; connect?: b
             value={text}
             aria-invalid={!!problem || undefined}
             aria-describedby={problem ? `${field}-problem` : undefined}
-            onInput={(e) => (setText((e.target as HTMLInputElement).value), setProblem(null))}
+            onInput={(e) => (setText(e.currentTarget.value), setProblem(null))}
           />
           <Button type="submit" variant="outline" disabled={!text.trim() || (!connect && text.trim() === addressOf(id))}>
             {connect ? t('address.connect') : t('address.save')}

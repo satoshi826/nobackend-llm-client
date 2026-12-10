@@ -29,7 +29,7 @@ export const files: Flow = {
     await preview.getByRole('button', { name: '+1' }).click();
     await preview.getByRole('button', { name: '+1' }).click();
     await preview.getByText('2', { exact: true }).waitFor();
-    const frame = (await page.locator('iframe[src*="/sandbox/"]').elementHandle())!;
+    const frame = await page.locator('iframe[src*="/sandbox/"]').elementHandle();
     const mode = await (await frame.contentFrame())!.evaluate(() => document.compatMode);
     if (mode !== 'CSS1Compat') throw new Error(`The page is shown in ${mode}, not in the standards mode its doctype asks for`);
     await layer.getByRole('button', { name: 'Log: 1' }).waitFor();
@@ -502,9 +502,8 @@ export const binaryFiles: Flow = {
     await first.waitFor();
     await until('the first page to be drawn', () =>
       first.evaluate((c) => {
-        const canvas = c as HTMLCanvasElement;
-        if (!canvas.width) return false;
-        const px = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+        if (!(c instanceof HTMLCanvasElement) || !c.width) return false;
+        const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
         // Something darker than the white page: the text
         for (let i = 0; i < px.length; i += 4) if (px[i] < 128 && px[i + 3] > 0) return true;
         return false;

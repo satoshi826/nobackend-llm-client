@@ -277,7 +277,7 @@ type Result = Extract<FromFetcher, { type: 'fetch-result' }>;
  */
 async function fetchFor(r: Req, onProgress: (bytes: number) => void): Promise<Result | { ask: Req }> {
   const asText = (j: { title: string; text: string }, at: URL): Result => {
-    const data = new TextEncoder().encode(j.title ? `# ${j.title}\n\n${j.text}` : j.text).buffer as ArrayBuffer;
+    const data = new TextEncoder().encode(j.title ? `# ${j.title}\n\n${j.text}` : j.text).buffer;
     return { type: 'fetch-result', name: nameFor(at, null, 'text/markdown'), mime: 'text/markdown', data, url: at.href, via: 'jina' };
   };
   let got: Awaited<ReturnType<typeof download>>;
@@ -561,7 +561,7 @@ function question(r: Req) {
       cancel.textContent = t('close');
       status.setAttribute('role', 'alert');
       status.className = 'err';
-      status.textContent = (e as Error).message;
+      status.textContent = e instanceof Error ? e.message : String(e);
     }
   };
   go.addEventListener('click', () => void run());

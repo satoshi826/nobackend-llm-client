@@ -85,7 +85,7 @@ export async function deleteSkill(id: string): Promise<void> {
 
 /** Encrypt (to: a key) or decrypt (to: null) every skill file; safe to re-run after an interruption */
 async function resealSkillFiles(from: DataKey | null, to: DataKey | null, onProgress?: (done: number, total: number) => void): Promise<void> {
-  const ids = (await db().skillFiles.toCollection().primaryKeys()) as string[];
+  const ids = await db().skillFiles.toCollection().primaryKeys();
   let done = 0;
   for (const id of ids) {
     const row = await db().skillFiles.get(id);

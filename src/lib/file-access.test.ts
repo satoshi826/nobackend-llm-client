@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { setLang, TranslatedError } from './i18n';
 import { accessNote, allows, cellOf, checkAccess, FILE_OPS, moveOp, RELATIONS } from './file-access';
+import { messageOf } from './parse';
 
 afterAll(() => setLang('ja'));
 
@@ -58,7 +59,7 @@ describe('the table of what a model may do to a file', () => {
           try {
             checkAccess(r, op, '/x/y.md');
           } catch (e) {
-            message = (e as Error).message;
+            message = messageOf(e);
           }
           expect(message, `${lang} ${r} ${op}`).not.toMatch(/^access\./);
           // The skill's own refusal names no file: only the user renames or deletes a skill

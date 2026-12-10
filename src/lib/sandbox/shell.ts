@@ -6,6 +6,7 @@ import { MAX_READ_BYTES, MAX_READ_FILES, WRITE_MAX, type Gap, type PyodideAnswer
 import { cleanHosts, dropSparesBut, RUN_TIMEOUT_MS, sandboxJob, stoppedOf, type SandboxReach, type Stopped } from './client';
 import { pyodideFiles } from './python';
 import { sqliteFiles } from './sqlite';
+import { isRecord, messageOf } from '../parse';
 
 export type { Gap, PythonScript, ShellEntry, ShellJob } from '../../../sandbox/shell-protocol';
 export { MAX_READ_BYTES, MAX_READ_FILES, PYODIDE_CDN, PYTHON_VERSION } from '../../../sandbox/shell-protocol';
@@ -94,7 +95,7 @@ export function serveReads(port: MessagePort, tree: Tree, read: (entry: ShellEnt
     const d = e.data as { n?: unknown; id?: unknown; pyodide?: unknown; sqlite?: unknown };
     if (typeof d?.n !== 'number') return;
     const n = d.n;
-    const failed = (err: unknown) => ({ n, error: String((err as Error)?.message ?? err) });
+    const failed = (err: unknown) => ({ n, error: messageOf(err) });
     if (d.pyodide === true) {
       const a: PyodideAnswer = files.pyodide ? await files.pyodide().then((p) => ({ n, pyodide: p }), failed) : { n, error: 'Python does not run in this line' };
       port.postMessage(a);
@@ -119,7 +120,7 @@ export function serveReads(port: MessagePort, tree: Tree, read: (entry: ShellEnt
       served.add(d.id);
       answer({ n: d.n, data });
     } catch (err) {
-      const code = (err as { code?: unknown })?.code;
+      const code = isRecord(err) ? err.code : undefined;
       answer({ n: d.n, code: typeof code === 'string' && /^E[A-Z0-9]+$/.test(code) ? code : 'ENOENT' });
     }
   };
@@ -186,9 +187,9 @@ function cleanScripts(raw: unknown): PythonScript[] | undefined {
   const out: PythonScript[] = [];
   for (const s of raw as Partial<Record<string, unknown>>[]) {
     if (!Array.isArray(s?.argv) || !s.argv.every((a) => typeof a === 'string') || !KINDS.has(s.kind as string) || (s.path !== undefined && !(typeof s.path === 'string' && s.path.startsWith('/'))) || (s.text !== undefined && typeof s.text !== 'string')) return undefined;
-    chars += (s.text as string | undefined)?.length ?? 0;
+    chars += s.text?.length ?? 0;
     if (chars > MAX_SCRIPT_CHARS) return undefined;
-    out.push({ argv: s.argv as string[], kind: s.kind as PythonScript['kind'], ...(s.path !== undefined ? { path: s.path as string } : {}), ...(s.text !== undefined ? { text: s.text as string } : {}) });
+    out.push({ argv: s.argv, kind: s.kind as PythonScript['kind'], ...(s.path !== undefined ? { path: s.path } : {}), ...(s.text !== undefined ? { text: s.text } : {}) });
   }
   return out;
 }

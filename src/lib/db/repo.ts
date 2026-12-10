@@ -1,6 +1,6 @@
 // Repository layer. Temporary chat conversations are kept in memory only and never written to IndexedDB.
 // With a passphrase, the content of conversations, messages and skills is stored encrypted (sealed.ts).
-import { db, type Conversation, type MessageRecord, type ModelRecord, type SettingRecord } from './schema';
+import { db, type Conversation, type MessageRecord, type ModelRecord } from './schema';
 import type { UsageRecord } from '../usage';
 import { openValue, seal, sealValue, unseal, type SealedTable } from './sealed';
 import type { Sealed } from '../crypto/data';
@@ -271,14 +271,14 @@ export async function getSealedSetting<T>(key: string, fallback: T): Promise<T> 
   return r ? openValue<T>(r) : fallback;
 }
 export async function setSealedSetting(key: string, value: unknown) {
-  await db().settings.put({ key, ...(await sealValue(value)) } as SettingRecord);
+  await db().settings.put({ key, ...(await sealValue(value)) });
 }
 /** Stores a setting as its key is stored: encrypted with a passphrase when it holds the user's text, else plain */
 export const putSetting = (key: string, value: unknown) => (sealedSettingKeys.has(key) ? setSealedSetting(key, value) : setSetting(key, value));
 async function resealSettings(from: DataKey | null, to: DataKey | null) {
   for (const key of sealedSettingKeys) {
     const r = (await db().settings.get(key)) as { value?: unknown; enc?: Sealed } | undefined;
-    if (r) await db().settings.put({ key, ...(await sealValue(await openValue(r, from), to)) } as SettingRecord);
+    if (r) await db().settings.put({ key, ...(await sealValue(await openValue(r, from), to)) });
   }
 }
 

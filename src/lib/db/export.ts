@@ -14,6 +14,7 @@ import { isZip, unzip, zip, ZipError, ZipTooLargeError, type ZipEntry } from '..
 import { ensureCatalog, folderPath } from './catalog';
 import { importWorkDir } from './files';
 import { featureFields } from './message-cleaners';
+import { isRecord } from '../parse';
 
 const openAll = <T extends object>(rows: T[]) => Promise.all(rows.map((r) => unseal(r)));
 
@@ -211,9 +212,8 @@ function cleanWorkDir(x: unknown): { workDir?: string } {
 }
 
 /** A chat's options, cleaned: the fields of the right type (none when nothing is left) */
-function cleanOptions(x: unknown): { options?: SavedChatOptions } {
-  if (!x || typeof x !== 'object') return {};
-  const o = x as Record<string, unknown>;
+function cleanOptions(o: unknown): { options?: SavedChatOptions } {
+  if (!isRecord(o)) return {};
   const off = Array.isArray(o.off) ? o.off.filter(isStr).map((s) => s.slice(0, 200)) : [];
   const maxTokens = num(o.maxTokens);
   const s: SavedChatOptions = {
@@ -285,7 +285,7 @@ export function validate(raw: unknown, files: ReadonlyMap<string, Blob> = new Ma
   if (!Array.isArray(f.conversations) || !Array.isArray(f.messages)) throw new Error(t('export.badFormat'));
   const conversations = f.conversations.filter(
     (c) => c && isStr(c.id) && isStr(c.title) && typeof c.createdAt === 'number' && typeof c.updatedAt === 'number'
-  ).map((c) => ({
+  ).map((c): ExportedConversation => ({
     id: c.id,
     title: c.title.slice(0, 500),
     createdAt: c.createdAt,
@@ -297,7 +297,7 @@ export function validate(raw: unknown, files: ReadonlyMap<string, Blob> = new Ma
     tags: Array.isArray(c.tags) ? c.tags.filter(isStr) : [],
     ...cleanWorkDir(c.workDir),
     ...cleanOptions(c.options)
-  } as ExportedConversation));
+  }));
   const convIds = new Set(conversations.map((c) => c.id));
   const messages = f.messages
     .filter((m) => m && isStr(m.id) && convIds.has(m.conversationId) && (m.role === 'user' || m.role === 'assistant' || m.role === 'system') && Array.isArray(m.parts))
@@ -327,7 +327,7 @@ export function validate(raw: unknown, files: ReadonlyMap<string, Blob> = new Ma
         ? m.skills.filter((s: any) => s && isStr(s.name) && isStr(s.body)).map((s: any) => ({ name: s.name, body: s.body }))
         : undefined,
       attachments: cleanAttachments(m.attachments)
-    } as MessageRecord))
+    }))
     // Reject system messages other than compaction nodes (so instructions cannot be slipped into a conversation)
     .filter((m) => m.role !== 'system' || !!m.compaction);
   const skills = (Array.isArray(f.skills) ? f.skills : [])

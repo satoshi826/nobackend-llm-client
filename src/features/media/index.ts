@@ -30,6 +30,7 @@ import { imageCount, t as ti } from './image/messages';
 import { t as tv } from './video/messages';
 import { IMAGE_PROVIDERS, imageProviderReady, VIDEO_PROVIDERS, videoProviderReady } from './state';
 import { lazyPart, loadRuntime, runtime } from './lazy';
+import { isOneOf } from '../../lib/parse';
 
 // What other features read: the image and video models as loaded (list_models)
 export const loadedImageModels = async () => (await loadRuntime()).loadedImageModels();
@@ -62,8 +63,8 @@ registerToolView({
   Detail: ImageToolDetail
 });
 registerSettingsTab({ id: 'images', label: () => ti('settings.title'), icon: 'image', Component: lazyPart((m) => m.ImageSettings, SettingsPanelPlaceholder) });
-registerConnectionFeature({ id: 'images', label: () => ti('settings.title'), icon: 'image', offeredBy: (id) => (IMAGE_PROVIDERS as readonly string[]).includes(id) });
-registerConnectionFeature({ id: 'video', label: () => tv('mode.button'), icon: 'video', offeredBy: (id) => (VIDEO_PROVIDERS as readonly string[]).includes(id) });
+registerConnectionFeature({ id: 'images', label: () => ti('settings.title'), icon: 'image', offeredBy: (id) => isOneOf(IMAGE_PROVIDERS, id) });
+registerConnectionFeature({ id: 'video', label: () => tv('mode.button'), icon: 'video', offeredBy: (id) => isOneOf(VIDEO_PROVIDERS, id) });
 registerMediaActions();
 // Regenerating or editing a request runs its job again: an image one with a new seed (upscaling and background removal
 // take no prompt, so their text is not edited), a video one as it was

@@ -24,7 +24,7 @@ function fakeTransport(answers: ((url: string, init?: RequestInit) => Response)[
 }
 const json = (body: unknown, status = 200) => () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const mp4 = () => () => new Response(new Blob([new Uint8Array([0, 0, 0, 24])]), { status: 200, headers: { 'Content-Type': 'video/mp4' } });
-const ctx = (transport: Transport, baseUrl: string): CallContext => ({ config: { id: 'x', baseUrl } as never, settings: {}, auth: { provider: 'x' } as never, transport });
+const ctx = (transport: Transport, baseUrl: string): CallContext => ({ config: { id: 'x', baseUrl }, settings: {}, auth: { provider: 'x' } as never, transport });
 
 afterEach(() => vi.unstubAllGlobals());
 

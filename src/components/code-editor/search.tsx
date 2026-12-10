@@ -200,7 +200,7 @@ function SearchBox({ view, changed }: { view: EditorView; changed: Signal<Change
       role="search"
       aria-label={t('editor.search')}
       class="panel rounded-xl p-1 font-sans"
-      onMouseDown={(e) => (e.target as Element).closest('button') && e.preventDefault()}
+      onMouseDown={(e) => e.target instanceof Element && e.target.closest('button') && e.preventDefault()}
     >
       <div class="flex items-center gap-0.5">
         <div class={cx(FIELD, invalid && 'border-danger/60')}>
@@ -211,7 +211,7 @@ function SearchBox({ view, changed }: { view: EditorView; changed: Signal<Change
             placeholder={t('editor.find')}
             aria-label={t('editor.find')}
             aria-invalid={invalid || undefined}
-            onInput={(e) => set({ search: (e.target as HTMLInputElement).value })}
+            onInput={(e) => set({ search: e.currentTarget.value })}
             onKeyDown={(e) => keys(e, e.shiftKey ? findPrevious : findNext)}
           />
           <Toggle on={q.caseSensitive} label={t('editor.matchCase')} mark="Aa" onToggle={() => set({ caseSensitive: !q.caseSensitive })} />
@@ -242,7 +242,7 @@ function SearchBox({ view, changed }: { view: EditorView; changed: Signal<Change
               value={q.replace}
               placeholder={t('editor.replaceWith')}
               aria-label={t('editor.replaceWith')}
-              onInput={(e) => set({ replace: (e.target as HTMLInputElement).value })}
+              onInput={(e) => set({ replace: e.currentTarget.value })}
               onKeyDown={(e) => keys(e, replaceNext)}
             />
           </div>

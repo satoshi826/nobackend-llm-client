@@ -79,7 +79,7 @@ export function ConfirmDialog() {
             <TextField
               data-autofocus
               value={typed.value}
-              onInput={(e) => (typed.value = (e.target as HTMLInputElement).value)}
+              onInput={(e) => (typed.value = e.currentTarget.value)}
               onKeyDown={(e) => e.key === 'Enter' && canConfirm && close({ checked: checked.value })}
               class="mt-1 block w-full"
             />

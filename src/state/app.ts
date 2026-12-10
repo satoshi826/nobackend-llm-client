@@ -1,5 +1,6 @@
 // App startup: settings, models, keys, data lock, then the stored data (conversations and features' data).
 // UI code imports from the specific state module (or a feature's index.ts), not from here.
+import { messageOf } from '../lib/parse';
 import { effect, signal } from '@preact/signals';
 import { db, onDatabaseStopped, type DatabaseStop } from '../lib/db/schema';
 import { setDataKey } from '../lib/db/sealed';
@@ -55,7 +56,7 @@ export async function init() {
     await start();
   } catch (e) {
     console.error('Initialization failed', e);
-    startFailed.value = String((e as Error)?.message ?? e);
+    startFailed.value = messageOf(e);
   }
 }
 

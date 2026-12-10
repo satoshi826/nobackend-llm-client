@@ -52,7 +52,7 @@ function Sites() {
               spellcheck={false}
               value={text}
               aria-invalid={invalid || undefined}
-              onInput={(e) => (setText((e.target as HTMLInputElement).value), setInvalid(false))}
+              onInput={(e) => (setText(e.currentTarget.value), setInvalid(false))}
             />
             <Button type="submit" variant="outline" disabled={!text.trim()}>
               <Icon name="plus" />

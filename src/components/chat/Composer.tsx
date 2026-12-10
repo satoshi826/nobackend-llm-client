@@ -151,7 +151,7 @@ export function Composer() {
             if (files.length && takeFiles(files)) e.preventDefault();
           }}
           onInput={(e) => {
-            const v = (e.target as HTMLTextAreaElement).value;
+            const v = e.currentTarget.value;
             // Once the user starts typing, in-progress reply suggestions are no longer needed
             if (v && !text) cancelSuggestions();
             setText(v);

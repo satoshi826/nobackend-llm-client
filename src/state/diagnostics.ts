@@ -5,6 +5,7 @@
 // settings that are switches or numbers, row counts, recent errors.
 // What it never includes: keys (not even the last digits), conversation text, titles, prompts, skills, file
 // names, system prompts, URLs of this deployment or of custom endpoints.
+import { messageOf } from '../lib/parse';
 import { recentErrors } from '../lib/error-log';
 import { tableCounts } from '../lib/db/repo';
 import { vaultIsolated } from '../lib/vault/client';
@@ -69,7 +70,7 @@ export async function diagnosticsText(): Promise<string> {
     const counts = await tableCounts();
     lines.push(`Rows: ${Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(', ')}`);
   } catch (e) {
-    lines.push(`Rows: unavailable (${String((e as Error)?.message ?? e).slice(0, 120)})`);
+    lines.push(`Rows: unavailable (${messageOf(e).slice(0, 120)})`);
   }
   // The copy kept apart from the database, and what tells whether the browser emptied it (state/mirror.ts)
   const kept = storedDataInfo();

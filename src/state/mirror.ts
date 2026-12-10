@@ -3,6 +3,7 @@
 // localStorage write holds the page up), and when the page is hidden. At start, an empty database that the marker
 // says held data is a loss: it is told to the user, with the copy to restore, until restored or declined, and the
 // copy is not written over meanwhile.
+import { messageOf } from '../lib/parse';
 import { signal } from '@preact/signals';
 import { onTableWrite } from '../lib/db/changes';
 import { clearMirror, countsTotal, MIRRORED_TABLES, mirrorSummary, openedAnew, readStored, restoreMirror, storedCounts, writeMarker, writeMirror, writeStored, type Counts, type Marker, type MirrorPart, type MirrorSummary, type RestoreResult } from '../lib/db/mirror';
@@ -67,7 +68,7 @@ export async function checkStoredData() {
     }
     loss.value = found;
   } catch (e) {
-    noteError({ source: 'mirror', message: (e as Error)?.message ?? e });
+    noteError({ source: 'mirror', message: messageOf(e) });
   }
 }
 
@@ -100,12 +101,12 @@ function flush(): Promise<void> {
     } catch (e) {
       // Locked: written once unlocked (the data loader below)
       if (e instanceof DataLockedError) for (const p of parts) dirty.add(p);
-      else noteError({ source: 'mirror', message: (e as Error)?.message ?? e });
+      else noteError({ source: 'mirror', message: messageOf(e) });
     }
     try {
       if (marker) await writeMarker();
     } catch (e) {
-      noteError({ source: 'mirror', message: (e as Error)?.message ?? e });
+      noteError({ source: 'mirror', message: messageOf(e) });
     }
   });
   return writing;

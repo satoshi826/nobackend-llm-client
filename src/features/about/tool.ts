@@ -45,7 +45,7 @@ function sessionFacts(model: ModelInfo | undefined): string {
     '## This session',
     `- App: ${isDevBuild ? 'development build' : `version ${APP_BUILD.version}, commit ${shortCommit(APP_BUILD.commit)}${APP_BUILD.builtAt ? `, built ${APP_BUILD.builtAt.slice(0, 10)}` : ''}`}`,
     `- Setup: ${setup()}`,
-    `- Browser: ${typeof navigator !== 'undefined' ? browserName(navigator as Parameters<typeof browserName>[0]) : 'unknown'}`,
+    `- Browser: ${typeof navigator !== 'undefined' ? browserName(navigator) : 'unknown'}`,
     `- Model: ${model ? `${model.id} (${model.providerId}); images: ${caps?.vision ? 'yes' : 'no'}; tools: ${caps?.tools ? 'yes' : 'no'}` : 'unknown'}`
   ].join('\n');
 }

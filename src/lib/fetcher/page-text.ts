@@ -41,8 +41,8 @@ const squash = (s: string) => s.replace(/\s+/g, ' ');
 /** Inline text with links as [text](url) (http(s) only, made absolute) */
 function inline(node: Node, base: string): string {
   if (node.nodeType === Node.TEXT_NODE) return squash(node.textContent ?? '');
-  if (node.nodeType !== Node.ELEMENT_NODE) return '';
-  const el = node as Element;
+  if (!(node instanceof Element)) return '';
+  const el = node;
   const tag = el.tagName.toLowerCase();
   if (DROP.has(tag)) return '';
   if (tag === 'br') return '\n';
@@ -72,8 +72,8 @@ function blocks(el: Element, base: string, out: string[], depth = 0) {
       if (t) out.push(t);
       continue;
     }
-    if (c.nodeType !== Node.ELEMENT_NODE) continue;
-    const e = c as Element;
+    if (!(c instanceof Element)) continue;
+    const e = c;
     const tag = e.tagName.toLowerCase();
     if (DROP.has(tag)) continue;
     const h = /^h([1-6])$/.exec(tag);
@@ -104,7 +104,7 @@ function list(e: Element, base: string, out: string[], depth: number) {
   [...e.children].forEach((li, i) => {
     if (li.tagName.toLowerCase() !== 'li') return;
     const nested = [...li.children].filter((x) => /^(ul|ol)$/i.test(x.tagName));
-    const own = [...li.childNodes].filter((x) => !nested.includes(x as Element)).map((x) => inline(x, base)).join('').trim();
+    const own = [...li.childNodes].filter((x) => !(x instanceof Element && nested.includes(x))).map((x) => inline(x, base)).join('').trim();
     out.push(`${'  '.repeat(depth)}${ordered ? `${i + 1}.` : '-'} ${own}`);
     for (const n of nested) list(n, base, out, depth + 1);
   });

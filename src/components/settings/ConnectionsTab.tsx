@@ -115,7 +115,7 @@ export function ConnectionsTab() {
             label={t('conn.autoLock')}
             help={t('conn.autoLockHelp')}
             control={
-              <Select aria-label={t('conn.autoLock')} value={String(settings.value.autoLockMinutes)} onChange={(e) => saveSettings({ autoLockMinutes: Number((e.target as HTMLSelectElement).value) })}>
+              <Select aria-label={t('conn.autoLock')} value={String(settings.value.autoLockMinutes)} onChange={(e) => saveSettings({ autoLockMinutes: Number(e.currentTarget.value) })}>
                 {[0, 5, 15, 30, 60].map((m) => (
                   <option key={m} value={m}>
                     {m ? t('conn.autoLockMinutes', { n: m }) : t('conn.autoLockNever')}

@@ -95,7 +95,7 @@ export function Popover({
   // typed there would go to the anchor
   useLayoutEffect(() => {
     const onDown = (e: PointerEvent) => {
-      const t = e.target as Node;
+      const t = e.target instanceof Node ? e.target : null;
       if (!ref.current?.contains(t) && !anchor?.contains(t) && !opener?.contains(t)) close.current();
     };
     const onKey = (e: KeyboardEvent) => {
@@ -131,7 +131,7 @@ export function Popover({
     }
     if (e.key === 'Tab' && role === 'dialog') {
       const list = focusables(ref.current!);
-      const at = list.indexOf(document.activeElement as HTMLElement);
+      const at = list.findIndex((x) => x === document.activeElement);
       if (e.shiftKey ? at <= 0 : at === list.length - 1) {
         e.preventDefault();
         list.at(e.shiftKey ? -1 : 0)?.focus();
@@ -142,7 +142,7 @@ export function Popover({
     const items = [...(ref.current?.querySelectorAll<HTMLElement>(ITEM) ?? [])];
     if (!items.length) return;
     e.preventDefault();
-    const i = items.indexOf(document.activeElement as HTMLElement);
+    const i = items.findIndex((x) => x === document.activeElement);
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : e.key === 'ArrowDown' ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
     items[next].focus();
   };
@@ -155,7 +155,7 @@ export function Popover({
       onKeyDown={onKeyDown}
       onFocusIn={() => (focused.current = true)}
       // Not when focus goes nowhere: that is the popover going
-      onFocusOut={(e) => e.relatedTarget && (focused.current = !!ref.current?.contains(e.relatedTarget as Node))}
+      onFocusOut={(e) => e.relatedTarget && (focused.current = e.relatedTarget instanceof Node && !!ref.current?.contains(e.relatedTarget))}
       class={cx('panel pop scroll-thin fixed z-50 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl p-1.5 text-sm', !pos && 'invisible', className)}
       style={pos ? { left: `${pos.left}px`, top: pos.top !== undefined ? `${pos.top}px` : undefined, bottom: pos.bottom !== undefined ? `${pos.bottom}px` : undefined, maxHeight: `${pos.maxHeight}px`, transformOrigin: pos.origin } : undefined}
     >

@@ -12,7 +12,7 @@ import { stoppedText, type SandboxReach, type ScriptJob, type ScriptResult, type
 import type { Tool } from '../../lib/tools/types';
 import { formatBytes, formatNumber, TranslatedError } from '../../lib/i18n';
 import type { FolderEntry, OutsideFiles, SitesAsked, SkillFolders } from './tools';
-import { ALLOWED_SITES, blockedText, pathContext, REFETCH_NOTE, skillFile } from './tools/context';
+import { ALLOWED_SITES, blockedText, obj, pathContext, REFETCH_NOTE, skillFile } from './tools/context';
 import { t } from './messages';
 import { scaled } from '../../lib/tools/caps';
 import { RUN_JAVASCRIPT } from './tools/names';
@@ -186,7 +186,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
     },
     summarize: (i) => ('code' in i ? (i.code.split('\n').find((l) => l.trim()) ?? '') : [i.path, ...i.args].join(' ')),
     prepare(raw) {
-      const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+      const r = obj(raw);
       const code = typeof r.code === 'string' && r.code.trim() ? r.code : '';
       const path = typeof r.path === 'string' ? r.path.trim() : '';
       if (!code === !path) throw new TranslatedError(() => t('script.codeOrPath'));
@@ -277,7 +277,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
       if (!dir && wrote.length) out.push(`Not offered for saving: ${noFolder}`);
       else if (!dir && r.code !== 0) out.push(`If it failed because a file is missing: ${noFolder}`);
       else if (wrote.length) {
-        const fits = (f: (typeof wrote)[number]) => ('text' in f ? f.text!.length <= MAX_FILE_CHARS : f.bytes <= MAX_FILE_BYTES);
+        const fits = (f: (typeof wrote)[number]) => ('text' in f ? f.text.length <= MAX_FILE_CHARS : f.bytes <= MAX_FILE_BYTES);
         const offered = wrote.filter(fits).slice(0, MAX_SAVED);
         const why = (f: (typeof wrote)[number]) => (fits(f) ? `more than ${MAX_SAVED} files` : 'too large for a file');
         const left = wrote.filter((f) => !offered.some((o) => o.path === f.path));
@@ -289,7 +289,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
             details.declined = true;
             out.push('The user chose not to save them in the working folder.');
           } else {
-            const saved = await deps.save(offered.filter((f) => chosen.includes(f.path)).map((f) => ('text' in f ? { path: f.path, text: f.text! } : { path: f.path, data: f.data!, mime: f.mime! })));
+            const saved = await deps.save(offered.filter((f) => chosen.includes(f.path)).map((f) => ('text' in f ? { path: f.path, text: f.text } : { path: f.path, data: f.data, mime: f.mime })));
             details.saved = saved.flatMap((x) => ('error' in x ? [] : [x.path]));
             const ok = saved.flatMap((x) => ('error' in x ? [] : [`${shown(x.path)} (${x.replaced ? 'replaced it' : 'new'})`]));
             const failed = saved.flatMap((x) => ('error' in x ? [`${shown(x.path)}: ${x.error}`] : []));

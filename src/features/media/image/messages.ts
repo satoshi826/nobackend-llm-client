@@ -1,6 +1,7 @@
 // Image feature messages (Japanese is the reference; see docs/writing.md)
 import { defineMessages, formatNumber } from '../../../lib/i18n';
 import type { ImageExtras } from '../records';
+import { isOneOf } from '../../../lib/parse';
 
 export const t = defineMessages(
   {
@@ -603,7 +604,7 @@ export const t = defineMessages(
 
 const VALUES = ['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'opaque', 'transparent'] as const;
 /** A value of a model's own setting as the app says it (a word it does not know as the provider gives it) */
-export const extraValueText = (v: string) => ((VALUES as readonly string[]).includes(v) ? t(`value.${v as (typeof VALUES)[number]}`) : v);
+export const extraValueText = (v: string) => (isOneOf(VALUES, v) ? t(`value.${v}`) : v);
 
 /** A request's own settings in short, in the order they are offered ("30 steps · CFG 7.5 · Background Transparent") */
 export function extrasText(x: ImageExtras | undefined): string {

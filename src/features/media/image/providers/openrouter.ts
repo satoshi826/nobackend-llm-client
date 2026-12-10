@@ -123,7 +123,7 @@ export const openrouterImageProvider: ImageProvider = {
     const images = results.flatMap((r) => r.images);
     if (!images.length) throw new ProviderFailure({ kind: 'server', message: t('err.noImage') });
     const costs = results.map((r) => r.cost);
-    return { images, costUsd: costs.every((x) => x !== undefined) ? costs.reduce((a, b) => a! + b!, 0) : undefined };
+    return { images, costUsd: costs.every((x) => x !== undefined) ? costs.reduce((a, b) => a + b, 0) : undefined };
   },
   // No limit is documented; a request too large is refused (413)
   referenceLimit: { bytes: 4_000_000, pixels: 16_777_216 },

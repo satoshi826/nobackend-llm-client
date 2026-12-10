@@ -71,6 +71,7 @@ interface Seg {
 
 /** The shell's own commands: they read or change its state */
 const BUILTINS = ['cd', 'export', 'unset', 'set', 'read', 'exit', 'break', 'continue', 'shift', 'let', 'local', 'return', ':', 'type', 'which', 'command', 'help', 'env', 'sh', 'bash'] as const;
+const isOwnBuiltin = (name: string): name is (typeof BUILTINS)[number] => BUILTINS.some((b) => b === name);
 /** Commands bash has built in (type says so) */
 const BASH_BUILTINS = new Set(['echo', 'printf', 'test', '[', 'true', 'false', 'pwd', 'cd', 'export', 'unset', 'set', 'read', 'exit', 'break', 'continue', 'shift', 'let', 'local', 'return', ':', 'type', 'command', 'help']);
 /** Builtins here that are programs of their own in bash's world (which finds them) */
@@ -372,12 +373,12 @@ class Run {
   private async command(argv: string[], st: State, io: Io, assigns: [string, string][] = []): Promise<number> {
     await this.tick();
     const name = argv[0];
-    if ((BUILTINS as readonly string[]).includes(name)) {
+    if (isOwnBuiltin(name)) {
       // VAR=x builtin: the variables hold for that builtin only
       const saved = assigns.map(([k]) => [k, st.vars.get(k)] as const);
       for (const [k, v] of assigns) this.setVar(st, k, v, true);
       try {
-        return await this.builtin(name as (typeof BUILTINS)[number], argv, st, io);
+        return await this.builtin(name, argv, st, io);
       } finally {
         for (const [k, v] of saved) {
           if (v) st.vars.set(k, v);
@@ -787,7 +788,7 @@ class Run {
     for (const a of args) {
       if (a.startsWith('-')) continue;
       const isCommand = this.table.has(a) || EXTERNAL.has(a);
-      const isBuiltin = BASH_BUILTINS.has(a) && ((BUILTINS as readonly string[]).includes(a) || this.table.has(a));
+      const isBuiltin = BASH_BUILTINS.has(a) && (isOwnBuiltin(a) || this.table.has(a));
       let line: string | undefined;
       if (name === 'which') line = isCommand ? `/bin/${a}` : undefined;
       else if (name === 'command') line = isBuiltin || KEYWORDS.has(a) ? a : isCommand ? `/bin/${a}` : undefined;

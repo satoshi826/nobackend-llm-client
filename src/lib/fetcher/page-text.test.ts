@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { fileLinks, htmlToText, MAX_PAGE_CHARS, pageText } from './page-text';
 
-const bytes = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
+const bytes = (s: string) => new TextEncoder().encode(s).buffer;
 
 describe('page text', () => {
   it('reads the main part of a page as Markdown-like text, without scripts or navigation', () => {

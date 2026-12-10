@@ -98,7 +98,7 @@ export function MessageList({ inert, class: cls }: { inert?: boolean; class?: st
       inert={inert}
       class={cx('chat-scroll scroll-thin flex-1 overflow-y-auto [overflow-anchor:none]', cls)}
       onScroll={(e) => {
-        const el = e.currentTarget as HTMLDivElement;
+        const el = e.currentTarget;
         // Following the end stops only when the list moved up, away from it: content that grew a lot at once (an
         // error with its buttons) before this event came is no reason to stop
         const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 80;

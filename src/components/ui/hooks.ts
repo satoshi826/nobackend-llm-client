@@ -94,7 +94,7 @@ export function useSwipeStep(step: ((d: 1 | -1) => void) | undefined) {
   const handled = useRef(false);
   if (!step) return {};
   const slideMs = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
-  const shown = (area: HTMLElement) => area.firstElementChild as HTMLElement | null;
+  const shown = (area: HTMLElement) => (area.firstElementChild instanceof HTMLElement ? area.firstElementChild : null);
   const place = (item: HTMLElement | null, x: number, ms = 0) => {
     if (!item) return;
     item.style.transition = ms ? `translate ${ms}ms ease-out` : '';
@@ -104,8 +104,9 @@ export function useSwipeStep(step: ((d: 1 | -1) => void) | undefined) {
     class: 'touch-pan-y touch-pinch-zoom overflow-hidden',
     onPointerDown: (e: PointerEvent) => {
       handled.current = false;
-      const touch = e.pointerType === 'touch' && !(e.target as Element).closest('video');
-      drag.current = touch ? { x: e.clientX, y: e.clientY, at: e.timeStamp, area: e.currentTarget as HTMLElement, sideways: null } : null;
+      const area = e.currentTarget;
+      const touch = area instanceof HTMLElement && e.pointerType === 'touch' && !(e.target instanceof Element && e.target.closest('video'));
+      drag.current = touch ? { x: e.clientX, y: e.clientY, at: e.timeStamp, area, sideways: null } : null;
     },
     onPointerMove: (e: PointerEvent) => {
       const d = drag.current;

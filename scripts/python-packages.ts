@@ -66,7 +66,9 @@ function zipTexts(zip: Buffer, wanted: (name: string) => boolean): [string, stri
 /** The licenses of the packages, as served next to the app: each package's own license files, from its wheel */
 export function pythonLicenses(wheels: Map<string, Buffer>): string {
   const parts = PYTHON_PACKAGES.map((p) => {
-    const files = zipTexts(wheels.get(p.file)!, (name) => /\.dist-info\/(licenses\/)?(LICEN[CS]E|COPYING|NOTICE|AUTHORS)[^/]*$/i.test(name));
+    const wheel = wheels.get(p.file);
+    if (!wheel) throw new Error(`${p.file} was not fetched`);
+    const files = zipTexts(wheel, (name) => /\.dist-info\/(licenses\/)?(LICEN[CS]E|COPYING|NOTICE|AUTHORS)[^/]*$/i.test(name));
     if (!files.length) throw new Error(`${p.file} holds no license file`);
     return [`== ${p.name} ${p.version} (${p.license}) ==`, ...files.map(([name, text]) => `--- ${name.slice(name.indexOf('/') + 1)} ---\n\n${text.trim()}\n`)].join('\n\n');
   });

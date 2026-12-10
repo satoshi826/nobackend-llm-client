@@ -12,6 +12,7 @@ import { changeDrafts } from '../../../state/drafts';
 import { fileList } from './lists';
 import { filerFolder, openFolder } from './navigation';
 import { TranslatedError } from '../../../lib/i18n';
+import { messageOf } from '../../../lib/parse';
 
 /**
  * The path `make` gives, when its names are ones every disk takes and it fits (pathFits); else undefined, after a
@@ -210,7 +211,7 @@ export const filesFolder = fdb.filesFolder;
 export function showInFinder(path?: string) {
   filesFolder()
     ?.show?.(path)
-    .catch((e: unknown) => showToast((e as Error).message, 'error'));
+    .catch((e: unknown) => showToast(messageOf(e), 'error'));
 }
 
 /** What a confirmation of deleting files says happens to them: they go to the Trash, or they are gone for good */

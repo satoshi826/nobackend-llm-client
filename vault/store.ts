@@ -353,11 +353,11 @@ export async function listPasskeys(): Promise<PasskeyInfo[]> {
 }
 
 function webauthnFailure(e: unknown): Result {
-  const name = (e as DOMException)?.name;
+  const name = e instanceof DOMException ? e.name : undefined;
   if (name === 'NotAllowedError' || name === 'AbortError') return { ok: false, message: t('passkey.cancelled') };
   if (name === 'InvalidStateError') return { ok: false, message: t('passkey.exists') };
   if (name === 'SecurityError' || name === 'NotSupportedError') return { ok: false, message: t('passkey.unsupported') };
-  return { ok: false, message: t('passkey.failed', { reason: String((e as Error)?.message ?? e) }) };
+  return { ok: false, message: t('passkey.failed', { reason: e instanceof Error ? e.message : String(e) }) };
 }
 
 type PrfResult = { ok: true; credentialId: string; output: ArrayBuffer } | { ok: false; message: string };
@@ -376,7 +376,7 @@ async function prfOf(list: { credentialId: string; salt: string }[]): Promise<Pr
         allowCredentials: list.map((c) => ({ type: 'public-key' as const, id: unb64url(c.credentialId) })),
         userVerification: 'required',
         timeout: 120_000,
-        extensions: { prf } as AuthenticationExtensionsClientInputs
+        extensions: { prf }
       }
     })) as PublicKeyCredential | null;
   } catch (e) {
@@ -410,7 +410,7 @@ export async function addPasskey(): Promise<Result> {
         excludeCredentials: existing.map((p) => ({ type: 'public-key' as const, id: unb64url(p.credentialId) })),
         authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
         timeout: 120_000,
-        extensions: { prf: { eval: { first: salt } } } as AuthenticationExtensionsClientInputs
+        extensions: { prf: { eval: { first: salt } } }
       }
     })) as PublicKeyCredential | null;
   } catch (e) {

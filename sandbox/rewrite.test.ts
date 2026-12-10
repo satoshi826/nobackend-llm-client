@@ -32,7 +32,7 @@ const blob = (url: string) => blobs[Number(url.slice('blob:'.length)) - 1];
 const textOf = (url: string) => blob(url).text();
 const attr = (html: string, selector: string, name: string) =>
   new DOMParser().parseFromString(html, 'text/html').querySelector(selector)!.getAttribute(name)!;
-const content = (html: string, selector: string) => new DOMParser().parseFromString(html, 'text/html').querySelector(selector)!.textContent!;
+const content = (html: string, selector: string) => new DOMParser().parseFromString(html, 'text/html').querySelector(selector)!.textContent;
 /** A window of its own (a frame's), whose prototypes serve may change, with what the test gives it in place of its own */
 const frameWindow = <T extends object>(own: T) => {
   const frame = document.createElement('iframe');
@@ -128,7 +128,7 @@ describe('rewritePage', () => {
     const page = '<script type="module">import "./lib/x.js";\nimport d from \'/data.json\' with { type: \'json\' };</script><script>import("./lib/x.js")</script>';
     const html = await rewritePage(page, 'index.html', files);
     const doc = new DOMParser().parseFromString(html, 'text/html');
-    const [inline, classic] = [...doc.querySelectorAll('script')].map((s) => s.textContent!);
+    const [inline, classic] = [...doc.querySelectorAll('script')].map((s) => s.textContent);
     const [, xUrl] = /import "(blob:\d)"/.exec(inline)!;
     const [, dUrl] = /import d from '(blob:\d)'/.exec(inline)!;
     expect(blob(dUrl).type).toBe('application/json');
@@ -258,7 +258,7 @@ describe('openSite serve', () => {
   it('answers a fetch of a site file from the page folder, by relative path or by a URL on its origin', async () => {
     const { win, passed } = await served();
     for (const ref of ['data/levels.json', './Data/levels.json?v=1', 'http://localhost:3000/data/levels.json#x', new URL('data/levels.json', location.href)]) {
-      const res = await win.fetch(ref as string);
+      const res = await win.fetch(ref);
       expect([res.status, res.headers.get('content-type'), await res.json()]).toEqual([200, 'application/json', { n: 3 }]);
       expect(res.url).toBe('http://localhost:3000//site/data/levels.json');
     }

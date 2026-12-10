@@ -1,6 +1,7 @@
 // Sending, generating / regenerating / editing / stopping answers, tool approval, compaction, balance monitoring.
 // Feature-specific behavior (tools, system prompt notes, built-in search, image requests) comes from tool-registry.ts.
 
+import { isRecord, messageOf } from '../lib/parse';
 import { effect } from '@preact/signals';
 import type { Attachment, Conversation, MessageRecord } from '../lib/db/schema';
 import * as repo from '../lib/db/repo';
@@ -79,7 +80,7 @@ export async function sendMessage(text: string, extras: SendExtras = {}): Promis
     };
     await saveMessage(user);
   } catch (e) {
-    showToast(storageFull(e) ? t('gen.storageFull') : t('gen.notSaved', { message: (e as Error)?.message ?? String(e) }), 'error');
+    showToast(storageFull(e) ? t('gen.storageFull') : t('gen.notSaved', { message: messageOf(e) }), 'error');
     return false;
   }
   void generateReply(conv.id, user.id);
@@ -87,10 +88,7 @@ export async function sendMessage(text: string, extras: SendExtras = {}): Promis
 }
 
 /** The browser refused to store more (Dexie passes the browser's error on, or wraps it) */
-const storageFull = (e: unknown): boolean => {
-  const err = e as { name?: string; inner?: { name?: string } } | null;
-  return err?.name === 'QuotaExceededError' || err?.inner?.name === 'QuotaExceededError';
-};
+const storageFull = (e: unknown): boolean => isRecord(e) && (e.name === 'QuotaExceededError' || (isRecord(e.inner) && e.inner.name === 'QuotaExceededError'));
 
 /**
  * The request's parameters: the temperature from settings, and this chat's answer length and reasoning effort; an
@@ -284,6 +282,6 @@ export async function switchSibling(msgId: string, dir: -1 | 1) {
 
 /** Change the conversation's model (also becomes the default for new chats) */
 export async function chooseModel(providerId: string, modelId: string) {
-  await updateConversation({ providerId, modelId } as Partial<Conversation>);
+  await updateConversation({ providerId, modelId });
   await saveSettings({ lastProviderId: providerId, lastModelId: modelId });
 }

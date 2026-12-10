@@ -12,6 +12,7 @@ import { reviewImport, type ImportReview as Review } from '../state';
 import { Diff, FieldChange } from '../../../components/Diff';
 import { FileRow } from '../../../components/FileRow';
 import { t } from '../messages';
+import { messageOf } from '../../../lib/parse';
 
 export function ImportReview({ pkg, left, onSave, onSkip }: { pkg: SkillPackage; left: number; onSave(): Promise<void>; onSkip(): void }) {
   const [review, setReview] = useState<Review | null>(null);
@@ -33,7 +34,7 @@ export function ImportReview({ pkg, left, onSave, onSkip }: { pkg: SkillPackage;
     try {
       await onSave();
     } catch (e) {
-      setError((e as Error).message);
+      setError(messageOf(e));
       setBusy(false);
     }
   };

@@ -55,7 +55,7 @@ async function longPress(page: Page, target: Locator) {
 async function rowClick(probe: Probe, title: string): Promise<() => Promise<void>> {
   await sidebar(probe.page);
   const row = await probe.page.getByRole('button', { name: title, exact: true }).first().elementHandle();
-  return () => row!.click();
+  return () => row.click();
 }
 type Tools = { __perf: { touch(id: string): void; openModels(): void; settingsTab(tab: string): void; addFiles(n: number): Promise<void>; moveFolder(from: string, to: string): Promise<void>; encrypt(): Promise<void>; seed(s: unknown): Promise<void>; search(q: string): Promise<number> } };
 const touch = (probe: Probe, id: string) => probe.page.evaluate((x) => (window as unknown as Tools).__perf.touch(x), id);
@@ -230,7 +230,7 @@ export const SCENARIOS: Scenario[] = [
       const entry = await page.locator('[data-entry] button').filter({ hasText: 'index.html' }).first().elementHandle();
       out.open = await probe.action(
         async () => {
-          await entry!.click();
+          await entry.click();
           await drawn();
         },
         'true',
@@ -313,7 +313,7 @@ export const SCENARIOS: Scenario[] = [
       out.scroll = await probe.action(async () => {
         for (let i = 0; i < 200; i++) {
           const done = await probe.page.evaluate(() => {
-            const area = document.querySelector('[role="dialog"] li')?.closest('.overflow-y-auto') as HTMLElement | null;
+            const area = document.querySelector('[role="dialog"] li')?.closest('.overflow-y-auto');
             if (!area) return false;
             area.scrollBy(0, area.clientHeight);
             return area.scrollTop + area.clientHeight >= area.scrollHeight - 2;
@@ -361,7 +361,7 @@ export const SCENARIOS: Scenario[] = [
         for (let i = 0; i < 200; i++) {
           const done = await probe.page.evaluate(() => {
             // The area that scrolls the list: the tab's page, or on a phone the page the tab opens
-            let area = [...document.querySelectorAll('[role="dialog"] *')].find((e) => e.textContent === 'skill-000') as HTMLElement | null;
+            let area: Element | null | undefined = [...document.querySelectorAll('[role="dialog"] *')].find((e) => e.textContent === 'skill-000');
             while (area && !(area.scrollHeight > area.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(area).overflowY))) area = area.parentElement;
             if (!area) return false;
             area.scrollBy(0, area.clientHeight);
@@ -414,7 +414,7 @@ export const SCENARIOS: Scenario[] = [
       // behind the preview took most of the step
       const next = await probe.page.getByRole('button', { name: /^Next( image)?$/ }).elementHandle();
       out.next = await probe.action(async () => {
-        for (let i = 0; i < 10; i++) await next!.click();
+        for (let i = 0; i < 10; i++) await next.click();
       }, img);
       out.heap = { heap: await probe.heap() };
       return out;
@@ -442,7 +442,7 @@ export const SCENARIOS: Scenario[] = [
       out.scroll = await probe.action(async () => {
         for (let i = 0; i < 400; i++) {
           const done = await probe.page.evaluate(() => {
-            const area = document.querySelector('[data-entry]')?.closest('.overflow-y-auto') as HTMLElement | null;
+            const area = document.querySelector('[data-entry]')?.closest('.overflow-y-auto');
             if (!area) return false;
             area.scrollBy(0, area.clientHeight);
             return area.scrollTop + area.clientHeight >= area.scrollHeight - 2 && document.querySelectorAll('[data-entry]').length >= 2030;
@@ -473,7 +473,7 @@ export const SCENARIOS: Scenario[] = [
       out.scroll = await probe.action(async () => {
         for (let i = 0; i < 400; i++) {
           const done = await probe.page.evaluate(() => {
-            const area = document.querySelector('[data-entry]')?.closest('.overflow-y-auto') as HTMLElement | null;
+            const area = document.querySelector('[data-entry]')?.closest('.overflow-y-auto');
             if (!area) return false;
             area.scrollBy(0, area.clientHeight);
             return area.scrollTop + area.clientHeight >= area.scrollHeight - 2 && document.querySelectorAll('[data-entry]').length >= 1500;
@@ -484,7 +484,7 @@ export const SCENARIOS: Scenario[] = [
       }, `${entries()} >= 1500`);
       // What stays loaded at the end: images shown in the page, and the JS heap
       await probe.page.waitForTimeout(1000);
-      out.kept = { images: await probe.page.evaluate(() => [...document.querySelectorAll('[data-entry] img')].filter((i) => (i as HTMLImageElement).src).length) };
+      out.kept = { images: await probe.page.evaluate(() => [...document.querySelectorAll('[data-entry] img')].filter((i) => i instanceof HTMLImageElement && i.src).length) };
       out.heap = { heap: await probe.heap() };
       return out;
     }
@@ -642,7 +642,7 @@ function viewsScenario(n: number): Scenario {
       const tabClick = async (name: string) => {
         await sidebar(page);
         const el = await page.getByRole('tab', { name, exact: true }).elementHandle();
-        return () => el!.click();
+        return () => el.click();
       };
       await probe.throttle(cpu);
       const out: Record<string, Metrics> = {};
@@ -660,13 +660,13 @@ function viewsScenario(n: number): Scenario {
       // In the preview, over the Files tab: its name shows first, then its text
       const fileShown = `(${previewShown} ?? ${filePage})`;
       const named = `!!${fileShown}?.textContent.includes('notes-')`;
-      out.file = await probe.action(() => entry!.click(), `${named} && ${fileShown}.textContent.includes('Line 1 of file')`, { selected: named });
+      out.file = await probe.action(() => entry.click(), `${named} && ${fileShown}.textContent.includes('Line 1 of file')`, { selected: named });
       await page.keyboard.press('Escape');
       await page.waitForFunction(`!${previewShown}`, undefined, { timeout: 60_000 });
       await sidebar(page);
       const settings = await page.getByRole('button', { name: 'Settings', exact: true }).elementHandle();
       // Ready with its tabs: beside a tab's page, or on a phone in a list
-      out.settings = await probe.action(() => settings!.click(), `!!document.querySelector('[role="dialog"] [role="tabpanel"], [role="dialog"] [data-tab]')`, {
+      out.settings = await probe.action(() => settings.click(), `!!document.querySelector('[role="dialog"] [role="tabpanel"], [role="dialog"] [data-tab]')`, {
         selected: `!!document.querySelector('[role="dialog"][aria-modal="true"]')`
       });
       return out;

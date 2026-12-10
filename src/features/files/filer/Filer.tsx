@@ -256,7 +256,7 @@ export function Filer() {
         setDragging(true);
       }}
       onDragLeave={(e) => {
-        if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDragging(false);
+        if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDragging(false);
       }}
       onDrop={(e) => {
         setDragging(false);
@@ -285,7 +285,7 @@ export function Filer() {
           multiple
           class="hidden"
           onChange={(e) => {
-            const el = e.target as HTMLInputElement;
+            const el = e.currentTarget;
             const files = [...(el.files ?? [])];
             el.value = '';
             if (files.length && inFolder !== null) void importFromDevice(files, inFolder);

@@ -147,7 +147,7 @@ export function MediaViewer({ item, video, title, place, use }: { item: MediaIte
                 value={text}
                 // Opened by the user to type in it
                 autoFocus
-                onInput={(e) => setText((e.target as HTMLInputElement).value)}
+                onInput={(e) => setText(e.currentTarget.value)}
               />
               <Button variant="primary" type="submit" disabled={!text.trim() || busy}>
                 <Icon name={asking.icon} />

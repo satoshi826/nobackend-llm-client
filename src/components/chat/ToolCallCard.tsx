@@ -2,6 +2,7 @@
 // What is shown for each tool (label, icon, summary, details, approval note) comes from the tool views features register.
 import { memo } from 'preact/compat';
 import { useState } from 'preact/hooks';
+import { isRecord } from '../../lib/parse';
 import { pendingApprovals, resolveApproval } from '../../state/approvals';
 import { Button, Chevron, Collapse, Disclosure, Icon, Shimmer, Spinner, TextArea, TextField, cx } from '../ui';
 import { textOf, toolViewFor, type ToolPart } from '../extensions';
@@ -14,7 +15,7 @@ function summary(p: ToolPart): string {
   const custom = view?.summary?.(p);
   if (custom !== undefined) return custom;
   const key = view?.editableField?.key;
-  const v = key ? (p.input as Record<string, unknown> | undefined)?.[key] : undefined;
+  const v = key && isRecord(p.input) ? p.input[key] : undefined;
   return typeof v === 'string' ? v : p.argsText;
 }
 
@@ -25,7 +26,7 @@ function ApprovalCard({ p }: { p: ToolPart }) {
   const [value, setValue] = useState(summary(p));
   const [reason, setReason] = useState('');
   if (!pending) return null;
-  const edited = field && value !== summary(p) ? { ...((p.input ?? {}) as object), [field.key]: value } : undefined;
+  const edited = field && value !== summary(p) ? { ...(isRecord(p.input) && p.input), [field.key]: value } : undefined;
   const note = view?.approvalNote?.(p) ?? '';
   // Wrapped in full: what the tool is given is read whole before it runs
   const args = <pre class="rounded bg-glass p-2 text-xs break-all whitespace-pre-wrap">{p.argsText}</pre>;
@@ -52,7 +53,7 @@ function ApprovalCard({ p }: { p: ToolPart }) {
           rows={1}
           class="block w-full resize-none font-mono break-all [field-sizing:content]"
           value={value}
-          onInput={(e) => setValue((e.target as HTMLTextAreaElement).value)}
+          onInput={(e) => setValue(e.currentTarget.value)}
           onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()}
           aria-label={t('tool.editableLabel', { label: textOf(field.label) })}
         />
@@ -87,7 +88,7 @@ function ApprovalCard({ p }: { p: ToolPart }) {
           class="min-w-0 flex-1"
           placeholder={t('tool.reasonPlaceholder')}
           value={reason}
-          onInput={(e) => setReason((e.target as HTMLInputElement).value)}
+          onInput={(e) => setReason(e.currentTarget.value)}
         />
       </div>
     </div>

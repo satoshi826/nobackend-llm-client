@@ -1,3 +1,4 @@
+import { messageOf } from './lib/parse';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { dataStopped, ready, restoreHeldData, startFailed } from './state/app';
@@ -147,7 +148,7 @@ function Cleared() {
     setBusy(true);
     restore().catch((e) => {
       setBusy(false);
-      setFailed(t('app.restoreHeldFailed', { message: String((e as Error)?.message ?? e) }));
+      setFailed(t('app.restoreHeldFailed', { message: messageOf(e) }));
     });
   };
   return (

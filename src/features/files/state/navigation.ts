@@ -6,6 +6,7 @@ import { getSetting, setSetting } from '../../../lib/db/repo';
 import { mainView, sidebarOpen, sidebarTab } from '../../../state/ui';
 import { openPreview } from '../../../state/preview';
 import { pushHash, registerRoute, setHash } from '../../../state/router';
+import { isOneOf } from '../../../lib/parse';
 
 export type FilerView = 'all' | 'text' | 'image' | 'other' | 'document' | 'upload';
 export type FilerSort = 'updated' | 'name' | 'type' | 'size';
@@ -89,7 +90,7 @@ function restoreFiler(view: FilerView, conversationId: string | null, folder: st
 registerRoute({
   pattern: /^#\/files\/?(?:\?(type|chat)=([^&]*))?$/,
   open: (m) => {
-    if (m[1] === 'type' && FILER_VIEWS.includes(m[2] as FilerView)) restoreFiler(m[2] as FilerView, null, null);
+    if (m[1] === 'type' && isOneOf(FILER_VIEWS, m[2])) restoreFiler(m[2], null, null);
     else if (m[1] === 'chat') restoreFiler('all', decodeURIComponent(m[2]), null);
     else restoreFiler('all', null, null);
   }

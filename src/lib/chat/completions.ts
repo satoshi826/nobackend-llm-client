@@ -2,6 +2,7 @@
 // app's messages for any provider's adapter, and the adapter's events turned back into a completion or its chunks.
 // A subset: text messages (no images), tools the page runs itself, JSON answers, streaming. Anything else is refused
 // with a TypeError that names it, never dropped.
+import { isRecord, messageOf } from '../parse';
 import type { ChatMessage, ChatParams, Part, ProviderError, ProviderErrorKind, ProviderEvent, ResponseFormat, ToolChoice, ToolDefinition, Usage } from '../providers/types';
 
 /** A request as checked: model is an id of nbl.models(), absent for the model of a new chat */
@@ -65,7 +66,6 @@ const fail = (what: string): never => {
   throw new TypeError(`${CALL}: ${what}`);
 };
 type Obj = Record<string, unknown>;
-const isObj = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);
 /** Its keys that have a value (a key set to undefined counts as not given), refusing any not in `known` */
 function given(o: Obj, where: string, known: string[]): Obj {
   const out: Obj = {};
@@ -86,7 +86,7 @@ function contentText(v: unknown, where: string, nullable: boolean): string {
   return v
     .map((p, i) => {
       const at = `${where}[${i}]`;
-      if (!isObj(p)) return fail(`${at} must be a text part.`);
+      if (!isRecord(p)) return fail(`${at} must be a text part.`);
       if (p.type === 'image_url') return fail(`${at} is an image: image input is not supported.`);
       if (p.type !== 'text') return fail(`${at} has type ${JSON.stringify(p.type)}: only text parts are supported.`);
       return str(given(p, at, ['type', 'text']).text, `${at}.text`);
@@ -106,7 +106,7 @@ export function toChatMessages(raw: unknown, recall: (toolCallId: string) => Kep
   const out: ChatMessage[] = [];
   raw.forEach((m, i) => {
     const at = `messages[${i}]`;
-    if (!isObj(m)) return fail(`${at} must be an object.`);
+    if (!isRecord(m)) return fail(`${at} must be an object.`);
     const id = `m${i}`;
     if (m.role === 'system' || m.role === 'developer' || m.role === 'user') {
       const o = given(m, at, ['role', 'content']);
@@ -116,10 +116,10 @@ export function toChatMessages(raw: unknown, recall: (toolCallId: string) => Kep
       const calls = o.tool_calls === undefined ? [] : Array.isArray(o.tool_calls) ? o.tool_calls : fail(`${at}.tool_calls must be an array.`);
       const tools: Part[] = calls.map((c, j) => {
         const cat = `${at}.tool_calls[${j}]`;
-        if (!isObj(c)) return fail(`${cat} must be an object.`);
+        if (!isRecord(c)) return fail(`${cat} must be an object.`);
         const call = given(c, cat, ['id', 'type', 'function']);
         if (call.type !== 'function') fail(`${cat}.type must be "function".`);
-        const fn = isObj(call.function) ? given(call.function, `${cat}.function`, ['name', 'arguments']) : fail(`${cat}.function must be an object.`);
+        const fn = isRecord(call.function) ? given(call.function, `${cat}.function`, ['name', 'arguments']) : fail(`${cat}.function must be an object.`);
         const args = str(fn.arguments, `${cat}.function.arguments`);
         let input: unknown;
         try {
@@ -154,12 +154,12 @@ function toolsOf(raw: unknown): ToolDefinition[] {
   if (!Array.isArray(raw)) return fail('tools must be an array.');
   return raw.map((t, i) => {
     const at = `tools[${i}]`;
-    const o = isObj(t) ? given(t, at, ['type', 'function']) : fail(`${at} must be an object.`);
+    const o = isRecord(t) ? given(t, at, ['type', 'function']) : fail(`${at} must be an object.`);
     if (o.type !== 'function') fail(`${at}.type must be "function".`);
-    const fn = isObj(o.function) ? given(o.function, `${at}.function`, ['name', 'description', 'parameters']) : fail(`${at}.function must be an object.`);
+    const fn = isRecord(o.function) ? given(o.function, `${at}.function`, ['name', 'description', 'parameters']) : fail(`${at}.function must be an object.`);
     const name = str(fn.name, `${at}.function.name`);
     if (!NAME.test(name)) fail(`${at}.function.name must be 1 to 64 letters, digits, _ or -.`);
-    if (fn.parameters !== undefined && !isObj(fn.parameters)) fail(`${at}.function.parameters must be a JSON Schema object.`);
+    if (fn.parameters !== undefined && !isRecord(fn.parameters)) fail(`${at}.function.parameters must be a JSON Schema object.`);
     return {
       name,
       description: fn.description === undefined ? '' : str(fn.description, `${at}.function.description`),
@@ -171,10 +171,10 @@ function toolsOf(raw: unknown): ToolDefinition[] {
 function toolChoiceOf(raw: unknown, tools: ToolDefinition[] | undefined): ToolChoice {
   if (!tools?.length) return fail('tool_choice needs tools.');
   if (raw === 'auto' || raw === 'none' || raw === 'required') return raw;
-  if (!isObj(raw)) return fail('tool_choice must be "auto", "none", "required" or { type: "function", function: { name } }.');
+  if (!isRecord(raw)) return fail('tool_choice must be "auto", "none", "required" or { type: "function", function: { name } }.');
   const o = given(raw, 'tool_choice', ['type', 'function']);
   if (o.type !== 'function') fail('tool_choice.type must be "function".');
-  const fn = isObj(o.function) ? given(o.function, 'tool_choice.function', ['name']) : fail('tool_choice.function must be an object.');
+  const fn = isRecord(o.function) ? given(o.function, 'tool_choice.function', ['name']) : fail('tool_choice.function must be an object.');
   const name = str(fn.name, 'tool_choice.function.name');
   if (!tools.some((t) => t.name === name)) fail(`tool_choice names ${JSON.stringify(name)}, which is not one of tools.`);
   return { name };
@@ -182,16 +182,16 @@ function toolChoiceOf(raw: unknown, tools: ToolDefinition[] | undefined): ToolCh
 
 /** undefined for { type: 'text' }, the default */
 function responseFormatOf(raw: unknown): ResponseFormat | undefined {
-  const o = isObj(raw) ? given(raw, 'response_format', ['type', 'json_schema']) : fail('response_format must be an object.');
+  const o = isRecord(raw) ? given(raw, 'response_format', ['type', 'json_schema']) : fail('response_format must be an object.');
   if (o.type === 'text' || o.type === 'json_object') {
     if (o.json_schema !== undefined) fail(`response_format.json_schema goes with type "json_schema".`);
     return o.type === 'text' ? undefined : { type: 'json' };
   }
   if (o.type !== 'json_schema') return fail('response_format.type must be "text", "json_object" or "json_schema".');
-  const js = isObj(o.json_schema) ? given(o.json_schema, 'response_format.json_schema', ['name', 'schema', 'strict']) : fail('response_format.json_schema must be an object.');
+  const js = isRecord(o.json_schema) ? given(o.json_schema, 'response_format.json_schema', ['name', 'schema', 'strict']) : fail('response_format.json_schema must be an object.');
   const name = str(js.name, 'response_format.json_schema.name');
   if (!NAME.test(name)) fail('response_format.json_schema.name must be 1 to 64 letters, digits, _ or -.');
-  if (!isObj(js.schema)) fail('response_format.json_schema.schema must be a JSON Schema object.');
+  if (!isRecord(js.schema)) fail('response_format.json_schema.schema must be a JSON Schema object.');
   if (js.strict !== undefined && typeof js.strict !== 'boolean') fail('response_format.json_schema.strict must be a boolean.');
   return { type: 'json-schema', name, schema: js.schema as Obj, ...(js.strict !== undefined ? { strict: js.strict as boolean } : {}) };
 }
@@ -201,7 +201,7 @@ const count = (v: unknown, where: string) => (typeof v === 'number' && Number.is
 
 /** What a page sent to create, checked: a TypeError names what is not supported or not in its shape */
 export function parseCompletionRequest(raw: unknown, recall?: (toolCallId: string) => KeptAnswer | undefined): CompletionRequest {
-  if (!isObj(raw)) return fail('its first argument must be an object of parameters.');
+  if (!isRecord(raw)) return fail('its first argument must be an object of parameters.');
   const o = given(raw, '', ['model', 'messages', 'temperature', 'max_tokens', 'max_completion_tokens', 'tools', 'tool_choice', 'response_format', 'stream', 'stream_options']);
   const params: ChatParams = {};
   if (o.temperature !== undefined) params.temperature = typeof o.temperature === 'number' && o.temperature >= 0 && o.temperature <= 2 ? o.temperature : fail('temperature must be a number from 0 to 2.');
@@ -213,7 +213,7 @@ export function parseCompletionRequest(raw: unknown, recall?: (toolCallId: strin
   let streamUsage = false;
   if (o.stream_options !== undefined) {
     if (!stream) fail('stream_options goes with stream: true.');
-    const so = isObj(o.stream_options) ? given(o.stream_options, 'stream_options', ['include_usage']) : fail('stream_options must be an object.');
+    const so = isRecord(o.stream_options) ? given(o.stream_options, 'stream_options', ['include_usage']) : fail('stream_options must be an object.');
     if (so.include_usage !== undefined && typeof so.include_usage !== 'boolean') fail('stream_options.include_usage must be a boolean.');
     streamUsage = so.include_usage === true;
   }
@@ -363,7 +363,7 @@ export async function runCompletion(
     try {
       JSON.parse(content);
     } catch (e) {
-      throw new NotJsonError((e as Error).message, content);
+      throw new NotJsonError(messageOf(e), content);
     }
   }
   const prompt = usage.inputTokens ?? 0;
@@ -404,26 +404,26 @@ const KIND_OF_CODE = new Map(Object.entries(FAILURE_CODES).map(([kind, code]) =>
  */
 export function standInReply(raw: unknown): StandInReply | undefined {
   if (typeof raw === 'string') return { content: raw, toolCalls: [] };
-  if (!isObj(raw)) return undefined;
+  if (!isRecord(raw)) return undefined;
   if (raw.error !== undefined) {
     const e = raw.error;
-    if (!isObj(e) || typeof e.code !== 'string' || !KIND_OF_CODE.has(e.code)) return undefined;
+    if (!isRecord(e) || typeof e.code !== 'string' || !KIND_OF_CODE.has(e.code)) return undefined;
     const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
     if ((e.status !== undefined && !num(e.status)) || (e.retryAfterMs !== undefined && !num(e.retryAfterMs))) return undefined;
     if ((e.param !== undefined && typeof e.param !== 'string') || (e.providerMessage !== undefined && typeof e.providerMessage !== 'string')) return undefined;
-    return { error: { code: e.code, ...(e.status !== undefined ? { status: e.status as number } : {}), ...(e.param ? { param: e.param as string } : {}), ...(e.providerMessage ? { providerMessage: e.providerMessage as string } : {}), ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs as number } : {}) } };
+    return { error: { code: e.code, ...(e.status !== undefined ? { status: e.status as number } : {}), ...(e.param ? { param: e.param } : {}), ...(e.providerMessage ? { providerMessage: e.providerMessage } : {}), ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs as number } : {}) } };
   }
   if ((raw.role !== undefined && raw.role !== 'assistant') || (raw.content != null && typeof raw.content !== 'string')) return undefined;
   const calls = raw.tool_calls ?? [];
   if (!Array.isArray(calls)) return undefined;
   const toolCalls: CompletionToolCall[] = [];
   for (const [i, c] of calls.entries()) {
-    const fn = isObj(c) && isObj(c.function) ? c.function : undefined;
+    const fn = isRecord(c) && isRecord(c.function) ? c.function : undefined;
     if (!fn || typeof fn.name !== 'string' || !NAME.test(fn.name)) return undefined;
     const args = typeof fn.arguments === 'string' ? fn.arguments : fn.arguments === undefined ? '{}' : JSON.stringify(fn.arguments);
     toolCalls.push({ id: typeof c.id === 'string' && c.id ? c.id : `call_${i + 1}`, type: 'function', function: { name: fn.name, arguments: args } });
   }
-  return { content: (raw.content as string | null | undefined) ?? '', toolCalls };
+  return { content: raw.content ?? '', toolCalls };
 }
 
 /** A reply as an adapter's events, its text in a few pieces as a stream brings it */

@@ -101,9 +101,12 @@ export type FetchFailure =
   | { kind: 'redirects'; host: string }
   | { kind: 'broken'; host: string };
 
+// Not parse.ts's isRecord: this file runs in the fetch page, which runs only the app code listed for it
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+
 /** A failure as the app takes it from the fetch page: null when it is not in its shape */
-export function parseFailure(v: unknown): FetchFailure | null {
-  const f = (v ?? {}) as Record<string, unknown>;
+export function parseFailure(f: unknown): FetchFailure | null {
+  if (!isObject(f)) return null;
   if (f.kind === 'too-big') return { kind: 'too-big' };
   const host = typeof f.host === 'string' && f.host ? f.host.slice(0, 253) : null;
   if (!host) return null;

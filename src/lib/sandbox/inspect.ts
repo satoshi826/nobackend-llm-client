@@ -27,6 +27,7 @@ import {
   type SandboxPage,
   type SandboxReach
 } from './client';
+import { messageOf } from '../parse';
 
 /** A tried page's picture is at most this long on its longer side (the views are within it) */
 const SHOT_SIDE = 1024;
@@ -253,6 +254,6 @@ async function takeShot(
     if (typeof d.error === 'string') return why(d.error);
     return { image: await shotImage(d.image) };
   } catch (e) {
-    return why((e as Error)?.message || String(e));
+    return why(messageOf(e) || String(e));
   }
 }

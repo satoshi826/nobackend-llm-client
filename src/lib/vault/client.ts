@@ -208,7 +208,7 @@ class VaultConnection {
     return new Promise<Response>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       signal?.addEventListener('abort', () => this.send({ type: 'abort', id }), { once: true });
-      this.send({ type: 'fetch', id, providerId, url, method: method as 'GET' | 'POST', headers, body: (init.body as string | undefined) ?? undefined });
+      this.send({ type: 'fetch', id, providerId, url, method, headers, body: (init.body as string | undefined) ?? undefined });
     });
   }
 }

@@ -369,7 +369,7 @@ describe('images in replies', () => {
       model: 'gemini-2.5-flash-image',
       history: [{ id: 'u', conversationId: 'c', parentId: null, role: 'user', parts: [{ type: 'text', text: '猫の絵' }], createdAt: 0, status: 'done' }],
       systemPrompt: '',
-      draft: { id: 'a', conversationId: 'c', parentId: 'u', role: 'assistant', parts: [], createdAt: 0, status: 'streaming' } as MessageRecord,
+      draft: { id: 'a', conversationId: 'c', parentId: 'u', role: 'assistant', parts: [], createdAt: 0, status: 'streaming' },
       imageOutput: true,
       saveImage: async (data, mimeType) => {
         saved.push(data);

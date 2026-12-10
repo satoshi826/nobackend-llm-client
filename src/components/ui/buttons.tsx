@@ -1,7 +1,9 @@
 import type { ButtonHTMLAttributes } from 'preact';
 import { cx } from './cx';
 
-type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'ghost' | 'outline' | 'danger' | 'remove' };
+/** The button's attributes with a plain string class (not a signal), so cx can take it */
+type ButtonAttrs = ButtonHTMLAttributes<HTMLButtonElement> & { class?: string };
+type ButtonProps = ButtonAttrs & { variant?: 'primary' | 'ghost' | 'outline' | 'danger' | 'remove' };
 
 /** title on the shared controls (Button, Chip, Select) becomes the app's tooltip (components/tooltip.ts), not the browser's */
 export function Button({ variant = 'ghost', class: className, children, title, ...rest }: ButtonProps) {
@@ -17,7 +19,7 @@ export function Button({ variant = 'ghost', class: className, children, title, .
     remove: 'text-ink hover:bg-danger-soft hover:text-danger px-2 py-1.5'
   }[variant];
   return (
-    <button type="button" class={cx(base, v, className as string)} data-tip={title} {...rest}>
+    <button type="button" class={cx(base, v, className)} data-tip={title} {...rest}>
       {children}
     </button>
   );
@@ -32,7 +34,7 @@ export function IconButton({ label, ...rest }: Omit<ButtonProps, 'aria-label'> &
 }
 
 /** Toggle chip / menu chip (pill). `on` marks a selected or active state */
-export function Chip({ on, class: className, children, title, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { on?: boolean }) {
+export function Chip({ on, class: className, children, title, ...rest }: ButtonAttrs & { on?: boolean }) {
   return (
     <button
       type="button"
@@ -40,7 +42,7 @@ export function Chip({ on, class: className, children, title, ...rest }: ButtonH
       class={cx(
         'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium transition duration-200 active:scale-[.97] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100',
         on ? 'border-transparent bg-accent-soft text-ink-strong' : 'border-line bg-glass text-muted hover:border-line-strong hover:text-ink',
-        className as string
+        className
       )}
       {...rest}
     >

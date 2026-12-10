@@ -33,7 +33,7 @@ async function until<T>(check: () => T): Promise<NonNullable<T>> {
 const ctx = { signal: new AbortController().signal, toolCallId: 't', transport: {} as never, authFor: () => undefined };
 const model = { capabilities: { tools: true } } as ModelInfo;
 const conv = (id: string, extra: Partial<Conversation> = {}): Conversation =>
-  ({ id, title: id, createdAt: new Date(2026, 10, 27).getTime(), updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], ...extra }) as Conversation;
+  ({ id, title: id, createdAt: new Date(2026, 10, 27).getTime(), updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], ...extra });
 /** A conversation working in folder `dir` (made now) */
 const working = async (id: string, dir: string) => conv(id, { workDirId: await makeFolder(dir) });
 
@@ -83,7 +83,7 @@ describe('working folder', () => {
     expect(workDirOf('cf')).toBe('');
     expect(await listFiles()).toEqual([]);
     const saved = toolsFor(c).run('fetch_file', { url: 'https://files.example/a.txt', path: '/user/a/a.txt' });
-    await answer({ name: 'a.txt', mime: 'text/plain', data: new TextEncoder().encode('hi').buffer as ArrayBuffer, url: 'https://files.example/a.txt', via: 'direct' });
+    await answer({ name: 'a.txt', mime: 'text/plain', data: new TextEncoder().encode('hi').buffer, url: 'https://files.example/a.txt', via: 'direct' });
     expect((await saved).content).toMatch(/^Saved "\/user\/a\/a.txt"/);
     expect(workDirOf('cf')).not.toBe('');
   });
@@ -95,7 +95,7 @@ describe('working folder', () => {
     const fetchAt = async (path: string) => {
       const saved = toolsFor(c).run('fetch_file', { url: 'https://files.example/data.csv', path });
       await until(() => fetchRequest.value);
-      fetchRequest.value!.done({ name: 'data.csv', mime: 'text/csv', data: new TextEncoder().encode('a,b\n1,2\n').buffer as ArrayBuffer, url: 'https://files.example/data.csv', via: 'direct' });
+      fetchRequest.value!.done({ name: 'data.csv', mime: 'text/csv', data: new TextEncoder().encode('a,b\n1,2\n').buffer, url: 'https://files.example/data.csv', via: 'direct' });
       return (await saved).content;
     };
     const first = await fetchAt('/user/prices/list.csv');
@@ -110,7 +110,7 @@ describe('working folder', () => {
     conversations.value = [c];
     const saved = toolsFor(c).run('fetch_file', { url: 'https://cdn.example/three.min.js', path: '/user/scene/vendor/three.min.js' });
     await until(() => fetchRequest.value);
-    fetchRequest.value!.done({ name: 'three.min.js', mime: 'application/javascript', data: new TextEncoder().encode('var THREE = {};\n').buffer as ArrayBuffer, url: 'https://cdn.example/three.min.js', via: 'direct' });
+    fetchRequest.value!.done({ name: 'three.min.js', mime: 'application/javascript', data: new TextEncoder().encode('var THREE = {};\n').buffer, url: 'https://cdn.example/three.min.js', via: 'direct' });
     expect((await saved).content).toBe('Saved "/user/scene/vendor/three.min.js" from https://cdn.example/three.min.js (application/javascript, 16 bytes). Read it with read_file.\nThis made the working folder /user/scene/; from your next step on you also have read_file, edit_file and preview_page.');
     const f = (await listFiles()).find((x) => x.path === 'scene/vendor/three.min.js')!;
     expect(f.kind).toBe('text');
@@ -125,7 +125,7 @@ describe('working folder', () => {
     const name = `${'n'.repeat(60)}.txt`;
     const fetched = toolsFor(c).run('fetch_file', { url: `https://files.example/${name}` });
     await until(() => fetchRequest.value);
-    fetchRequest.value!.done({ name, mime: 'text/plain', data: new TextEncoder().encode('hi').buffer as ArrayBuffer, url: `https://files.example/${name}`, via: 'direct' });
+    fetchRequest.value!.done({ name, mime: 'text/plain', data: new TextEncoder().encode('hi').buffer, url: `https://files.example/${name}`, via: 'direct' });
     await expect(fetched).rejects.toThrow(`/user/${dir}${name}`);
     // A script's file there is refused on its own, the others saved
     expect(await saveInWorkDir(c, [{ path: name, text: 'x' }, { path: 'ok.txt', text: 'y' }])).toEqual([
@@ -146,7 +146,7 @@ describe('working folder', () => {
     try {
       const fetched = toolsFor(c).run('fetch_file', { url: 'https://files.example/a.txt', path: '/user/notes/a.txt' });
       await until(() => fetchRequest.value);
-      fetchRequest.value!.done({ name: 'a.txt', mime: 'text/plain', data: new TextEncoder().encode('hi').buffer as ArrayBuffer, url: 'https://files.example/a.txt', via: 'direct' });
+      fetchRequest.value!.done({ name: 'a.txt', mime: 'text/plain', data: new TextEncoder().encode('hi').buffer, url: 'https://files.example/a.txt', via: 'direct' });
       await expect(fetched).rejects.toThrow(/quota/);
       await expect(toolsFor(c).run('write_file', { path: '/user/notes/a.md', content: 'x' })).rejects.toThrow(/quota/);
     } finally {

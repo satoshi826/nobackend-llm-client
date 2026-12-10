@@ -1,4 +1,5 @@
 // Key state. The keys themselves live only in the key vault (a separate page); the main app only knows whether each is set and whether it is locked.
+import { messageOf } from '../lib/parse';
 import { signal } from '@preact/signals';
 import { vault, vaultIsolated } from '../lib/vault/client';
 import { EMPTY_KEY_STATUS, EMPTY_VAULT_STATE, type KeyStatus, type VaultState } from '../lib/keys/accounts';
@@ -39,7 +40,7 @@ export async function connectKeys() {
   try {
     await vault.requestStatus();
   } catch (e) {
-    showToast((e as Error).message, 'error');
+    showToast(messageOf(e), 'error');
   }
 }
 

@@ -18,8 +18,8 @@ export const chat: Flow = {
       const lengths = new Set<number>();
       (window as unknown as { replyLengths: Set<number> }).replyLengths = lengths;
       new MutationObserver(() => {
-        const reply = [...document.querySelectorAll('[data-message-id]')].find((m) => m.textContent!.includes('モック応答'));
-        if (reply) lengths.add(reply.textContent!.length);
+        const reply = [...document.querySelectorAll('[data-message-id]')].find((m) => m.textContent.includes('モック応答'));
+        if (reply) lengths.add(reply.textContent.length);
       }).observe(document.body, { subtree: true, childList: true, characterData: true });
     });
     await send(page, message);

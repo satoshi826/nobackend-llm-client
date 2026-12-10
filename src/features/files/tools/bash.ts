@@ -13,6 +13,7 @@ import { FETCH_FILE, PREVIEW_PAGE, BASH, RUN_JAVASCRIPT } from './names';
 import type { ShellCall } from './types';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
+import { messageOf } from '../../../lib/parse';
 
 type BashInput = { command: string };
 
@@ -118,7 +119,7 @@ export const bashTool = (c: ToolContext): Tool<BashInput> => {
       try {
         done = await r.apply();
       } catch (e) {
-        return { content: [...out, ...code, `[Nothing was changed: ${e instanceof Error && 'english' in e ? (e as { english: string }).english : String((e as Error)?.message ?? e)}]`].join('\n'), isError: true, details };
+        return { content: [...out, ...code, `[Nothing was changed: ${e instanceof Error && 'english' in e && typeof e.english === 'string' ? e.english : messageOf(e)}]`].join('\n'), isError: true, details };
       }
       return { content: [...out, ...code, ...(done ? [done] : [])].join('\n') || '(no output)', details };
     }

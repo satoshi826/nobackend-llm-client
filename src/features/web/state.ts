@@ -20,12 +20,16 @@ import { extractText } from '../files';
 import { makeFetchUrlTool, webSearchTool } from './tools';
 import { resultScale } from '../../lib/tools/caps';
 
-/**
- * enabled: web search on (the default; off only in settings).
- * searchEngine: on connections with their own search, 'builtin' (native, the default) or 'tools' (Tavily, when usable)
- * readerModel: the model that reads fetched pages ("provider|model"; '' = the conversation's)
- */
-export const webSettings = defineFeatureSettings('web', { enabled: true, searchEngine: 'builtin' as 'builtin' | 'tools', readerModel: '' });
+interface WebSettings {
+  /** Web search on (the default; off only in settings) */
+  enabled: boolean;
+  /** On connections with their own search: 'builtin' (native, the default) or 'tools' (Tavily, when usable) */
+  searchEngine: 'builtin' | 'tools';
+  /** The model that reads fetched pages ("provider|model"; '' = the conversation's) */
+  readerModel: string;
+}
+
+export const webSettings = defineFeatureSettings<WebSettings>('web', { enabled: true, searchEngine: 'builtin', readerModel: '' });
 
 export type SearchRoute = 'native' | 'tools' | null;
 

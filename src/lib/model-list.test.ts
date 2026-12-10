@@ -7,8 +7,8 @@ const m = (id: string, o: Partial<ModelInfo> = {}): ModelInfo =>
 
 const list = [
   m('zeta', { privacy: 'anonymized', contextLength: 1_000_000, pricing: { inputPerMTok: 3, outputPerMTok: 15, currency: 'USD' } }),
-  m('alpha', { privacy: 'private', contextLength: 32_000, pricing: { inputPerMTok: 0.5, outputPerMTok: 1, currency: 'USD' }, capabilities: { reasoning: true } as any }),
-  m('beta', { privacy: 'private', tags: ['default'], contextLength: 128_000, capabilities: { vision: true } as any }),
+  m('alpha', { privacy: 'private', contextLength: 32_000, pricing: { inputPerMTok: 0.5, outputPerMTok: 1, currency: 'USD' }, capabilities: { reasoning: true } }),
+  m('beta', { privacy: 'private', tags: ['default'], contextLength: 128_000, capabilities: { vision: true } }),
   m('gamma', { privacy: 'unknown', pricing: { inputPerMTok: 0, outputPerMTok: 0, currency: 'USD' } })
 ];
 const ids = (xs: ModelInfo[]) => xs.map((x) => x.id);

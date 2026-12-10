@@ -473,7 +473,7 @@ describe('running code in the sandbox', () => {
 });
 
 describe('fetching again through the app what a site refused the sandbox', () => {
-  const bytes = () => new TextEncoder().encode('[1, 2]').buffer as ArrayBuffer;
+  const bytes = () => new TextEncoder().encode('[1, 2]').buffer;
 
   it('is offered to the sandbox only in a build that set it', async () => {
     const { renderInFrame, refetchThrough } = await load();

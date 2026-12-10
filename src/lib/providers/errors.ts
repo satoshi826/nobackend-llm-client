@@ -194,7 +194,7 @@ export const failureOf = (e: unknown, corsHint?: string): ProviderError =>
   e instanceof ProviderFailure && e.error.kind !== 'network-or-cors' ? e.error : errorFromFetchFailure(e, corsHint);
 
 export function isAbort(err: unknown): boolean {
-  return (err as any)?.name === 'AbortError';
+  return typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';
 }
 
 function parseRetryAfter(v?: string | null): number | undefined {

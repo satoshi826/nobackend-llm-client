@@ -6,7 +6,7 @@ import type { FetchMiss } from '../../../src/lib/fetcher/miss';
 import type { Transport } from '../../../src/lib/providers/types';
 
 const enc = new TextEncoder();
-const file = (url: URL, mime: string, text: string): Fetched => ({ name: nameFor(url, null, mime), mime, data: enc.encode(text).buffer as ArrayBuffer, url: url.href, via: 'direct' });
+const file = (url: URL, mime: string, text: string): Fetched => ({ name: nameFor(url, null, mime), mime, data: enc.encode(text).buffer, url: url.href, via: 'direct' });
 
 /** W2: a page the user asks to have summed up */
 const AGENTS_HTML = `<!doctype html>

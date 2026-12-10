@@ -88,7 +88,7 @@ describe('settledEnd', () => {
 describe('renderMarkdownCached', () => {
   it('gives what renderMarkdown gives, as a copy of its own each time', () => {
     const src = '# Title\n\nSome **bold** text\n\n```js\nconst a = 1;\n```';
-    const html = (f: DocumentFragment) => Array.from(f.childNodes, (n) => (n as Element).outerHTML ?? n.textContent).join('');
+    const html = (f: DocumentFragment) => Array.from(f.childNodes, (n) => (n instanceof Element ? n.outerHTML : n.textContent)).join('');
     const first = renderMarkdownCached(src, { highlight: false });
     expect(html(first)).toBe(html(renderNodes(src, { highlight: false })));
     // Changing one copy (a page adds a run's result) does not change the next

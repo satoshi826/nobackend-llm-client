@@ -30,7 +30,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink):
   };
   const ask = <T>(m: Omit<ReadRequest, 'n'> | { pyodide: true } | { sqlite: true }) =>
     new Promise<T>((resolve, reject) => {
-      waiting.set(++last, { resolve: resolve as (d: unknown) => void, reject });
+      waiting.set(++last, { resolve, reject });
       port.postMessage({ n: last, ...m });
     });
   try {
@@ -44,7 +44,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink):
     const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal: new AbortController().signal });
     return { ...r, changes: fs.changes(), python };
   } catch (e) {
-    return { error: String((e as Error)?.stack ?? e) };
+    return { error: String(e instanceof Error ? (e.stack ?? e) : e) };
   } finally {
     port.close();
   }

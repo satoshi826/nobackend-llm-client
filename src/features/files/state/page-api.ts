@@ -16,6 +16,7 @@ import { vaultTransport as transport } from '../../../lib/vault/client';
 import { authFor } from '../../../state/keys';
 import { accountInUse, defaultModel, modelOf, providerById, visibleModels } from '../../../state/models';
 import { providerOptionsFor, recordUsage } from '../../../state/request-helpers';
+import { messageOf } from '../../../lib/parse';
 
 /** A page's model calls in a minute at most: a loop in a page must not run up a bill */
 const CHAT_PER_MINUTE = 20;
@@ -165,7 +166,7 @@ export function standInApi(served: SandboxPage, html: string, replies: StandInRe
           try {
             return parseCompletionRequest(params);
           } catch (e) {
-            calls.push(`chat.completions.create ${++asked}: ${(e as Error).message}`);
+            calls.push(`chat.completions.create ${++asked}: ${messageOf(e)}`);
             throw e;
           }
         },
@@ -177,7 +178,7 @@ export function standInApi(served: SandboxPage, html: string, replies: StandInRe
             const { cfg, modelId } = chosenModel(req);
             model = pageModelId(cfg.id, modelId);
           } catch (e) {
-            said((e as Error).message);
+            said(messageOf(e));
             throw e;
           }
           const at = replied++;

@@ -378,7 +378,7 @@ function regex(re: J, flags: J): { re: RegExp; global: boolean } {
     try {
       return { re: new RegExp(re, js + u), global: f.includes('g') };
     } catch (e) {
-      if (!u) return fail(`${re} (at offset 0) is not a valid regex: ${(e as Error).message}`);
+      if (!u) return fail(`${re} (at offset 0) is not a valid regex: ${e instanceof Error ? e.message : String(e)}`);
     }
   return fail(`${re} is not a valid regex`);
 }
@@ -855,7 +855,7 @@ const BUILTINS: Record<string, (x: J, ...a: Arg[]) => Iterable<J>> = {
   },
   'map/1': (x, f) => [each(x).flatMap((v) => [...f(v)])],
   'map_values/1': (x, f) => {
-    if (Array.isArray(x)) return [x.flatMap((v) => [first(f(v))].filter((y) => y !== undefined) as J[])];
+    if (Array.isArray(x)) return [x.flatMap((v) => [first(f(v))].filter((y) => y !== undefined))];
     if (isObj(x)) return [new Map([...x].flatMap(([k, v]) => ((y) => (y === undefined ? [] : [[k, y] as [string, J]]))(first(f(v)))))];
     return fail(`Cannot iterate over ${desc(x)}`);
   },

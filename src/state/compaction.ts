@@ -1,4 +1,5 @@
 // Context usage and compaction (summarizing the older part of a conversation)
+import { messageOf } from '../lib/parse';
 import { computed, signal } from '@preact/signals';
 import type { MessageRecord } from '../lib/db/schema';
 import * as repo from '../lib/db/repo';
@@ -124,7 +125,7 @@ export async function compactConversation(auto = false): Promise<boolean> {
     showToast(t(auto ? 'compact.autoDone' : 'compact.done', { n: formatNumber(plan.toSummarize.length) }));
     return true;
   } catch (e) {
-    if (!ctrl.signal.aborted) showToast(t('compact.failed', { message: (e as Error).message }), 'error');
+    if (!ctrl.signal.aborted) showToast(t('compact.failed', { message: messageOf(e) }), 'error');
     return false;
   } finally {
     endRun(conv.id);

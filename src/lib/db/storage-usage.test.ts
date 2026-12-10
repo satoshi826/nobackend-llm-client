@@ -16,7 +16,7 @@ describe('storage breakdown', () => {
     await db().conversations.put({ id: 'c', title: 'c', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [] });
     await db().messages.put({ id: 'm', conversationId: 'c', parentId: null, role: 'user', parts: [{ type: 'text', text: 'x'.repeat(1000) }], createdAt: 1, status: 'done' });
     // A file's text lives in fileData (the record itself holds only a preview)
-    await db().fileData.put({ id: 'f:current', fileId: 'f', text: 'y'.repeat(500) } as never);
+    await db().fileData.put({ id: 'f:current', fileId: 'f', text: 'y'.repeat(500) });
     const b = await storageBreakdown();
     expect(b.conversations.count).toBe(1);
     expect(b.conversations.bytes).toBeGreaterThan(1000);

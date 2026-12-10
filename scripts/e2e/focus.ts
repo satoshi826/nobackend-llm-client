@@ -25,7 +25,7 @@ interface Seen {
  */
 async function focused(start: boolean): Promise<Seen | null> {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  const el = document.activeElement as HTMLElement | null;
+  const el = document.activeElement;
   const w = window as unknown as { __focusStart?: Element };
   if (start) w.__focusStart = el ?? undefined;
   // A frame is a document of its own (the key vault, the fetch page): its controls are its own matter

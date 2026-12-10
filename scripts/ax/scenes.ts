@@ -159,7 +159,7 @@ export async function reply(conv: Conversation, asked: MessageRecord[], answers:
 /** A scene's conversation, and the path of its working folder (made as the scene is set up: folders are kept by id) */
 export type SceneConversation = Conversation & { workIn?: string };
 export const conversation = (cid: string, workIn?: string): SceneConversation =>
-  ({ id: cid, title: cid, createdAt: Date.now(), updatedAt: Date.now(), currentLeafId: null, providerId: provider.id, modelId: MODEL.id, pinned: 0, tags: [], ...(workIn ? { workIn } : {}) }) as SceneConversation;
+  ({ id: cid, title: cid, createdAt: Date.now(), updatedAt: Date.now(), currentLeafId: null, providerId: provider.id, modelId: MODEL.id, pinned: 0, tags: [], ...(workIn ? { workIn } : {}) });
 
 /** A scene's conversation as stored: its working folder made, named by its id */
 async function stored({ workIn, ...c }: SceneConversation): Promise<Conversation> {

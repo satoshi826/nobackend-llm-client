@@ -348,10 +348,10 @@ class Cli {
     for (let row = st.step(); row; row = st.step(), n++) {
       const m = this.mode;
       if (m === 'json') {
-        await this.print(`${n ? ',\n{' : '[{'}${cols.map((c, i) => `${jsonString(c)}:${jsonValue(row![i])}`).join(',')}}`);
+        await this.print(`${n ? ',\n{' : '[{'}${cols.map((c, i) => `${jsonString(c)}:${jsonValue(row[i])}`).join(',')}}`);
       } else if (m === 'line') {
         const w = Math.max(5, ...cols.map((c) => new TextEncoder().encode(c).length));
-        await this.print(`${n ? this.rowSep : ''}${cols.map((c, i) => `${' '.repeat(w - new TextEncoder().encode(c).length)}${c} = ${textOf(row![i], this.nullValue)}${this.rowSep}`).join('')}`);
+        await this.print(`${n ? this.rowSep : ''}${cols.map((c, i) => `${' '.repeat(w - new TextEncoder().encode(c).length)}${c} = ${textOf(row[i], this.nullValue)}${this.rowSep}`).join('')}`);
       } else {
         const csv = m === 'csv';
         const field = (v: SqlValue) => (csv && v.type !== 'null' ? csvField(textOf(v, ''), this.colSep) : textOf(v, this.nullValue));

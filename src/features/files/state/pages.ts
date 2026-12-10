@@ -12,6 +12,7 @@ import { settings } from '../../../state/settings';
 import { filesVersion } from '../../../state/stored';
 import { pageApi } from './page-api';
 import { catalogLoads } from './lists';
+import { messageOf } from '../../../lib/parse';
 
 /** Text a page's preview receives from its site at most (characters) */
 const PAGE_TEXT_LIMIT = 5_000_000;
@@ -152,7 +153,7 @@ async function saveStorage(path: string, items: Record<string, string>, page: Fi
   try {
     await writeAsPage(path, text, page);
   } catch (e) {
-    showToast(t('storage.failed', { message: (e as Error).message }), 'error');
+    showToast(t('storage.failed', { message: messageOf(e) }), 'error');
   }
 }
 

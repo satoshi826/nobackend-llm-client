@@ -183,7 +183,7 @@ export function makeListModelsTool(): Tool<ListModelsInput> {
     defaultPermission: 'allow',
     parallel: true,
     summarize: (i) => [i.kind, i.capability, i.provider, i.query].filter(Boolean).join(', '),
-    prepare: (raw) => (raw ?? {}) as ListModelsInput,
+    prepare: (raw) => raw ?? {},
     execute: async (i) => ({ content: await listModels(i) })
   };
 }

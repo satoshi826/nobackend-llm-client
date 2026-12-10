@@ -8,6 +8,7 @@ import type { ShellChange, ShellEntry } from './sandbox/shell';
 import { accessNote, cellOf, type Relation } from './file-access';
 import { resolveModelMove, resolveModelPath, skillMdOf, workRelation, type PathContext, type Verdict } from './model-path';
 import { TranslatedError } from './i18n';
+import { messageOf } from './parse';
 import { t } from './messages';
 import { MOUNTS } from './vfs/mounts';
 import type { Tree } from './vfs/tree';
@@ -222,7 +223,7 @@ export function checkChanges(changes: readonly ShellChange[], tree: SessionTree,
       }
     }
   } catch (e) {
-    return { refused: e instanceof TranslatedError ? e.english : String((e as Error)?.message ?? e) };
+    return { refused: e instanceof TranslatedError ? e.english : messageOf(e) };
   }
   return out;
 }

@@ -14,7 +14,8 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
-import { Probe, type Metrics } from './measure.ts';
+import { messageOf } from '../../src/lib/parse.ts';
+import { Probe } from './measure.ts';
 import { SCENARIOS } from './scenarios.ts';
 import { report, type Runs } from './report.ts';
 import { sizeReport, startupSize } from './size.ts';
@@ -151,12 +152,12 @@ async function main() {
             try {
               const probe = await Probe.attach(page);
               const steps = await scenario.run(probe, side.url, o.cpu);
-              for (const [step, m] of Object.entries(steps)) ((results[side.name][scenario.name] ??= {})[step] ??= []).push(m as Metrics);
+              for (const [step, m] of Object.entries(steps)) ((results[side.name][scenario.name] ??= {})[step] ??= []).push(m);
               console.error(`  ${scenario.name} ${side.name} ${run + 1}/${o.runs}`);
             } catch (e) {
               const shot = join(TMP, `failed-${scenario.name}-${side.name}.png`);
               await page.screenshot({ path: shot }).catch(() => {});
-              throw new Error(`${scenario.name} on ${side.name}, run ${run + 1} (screenshot: ${shot}): ${(e as Error).message.split('\n')[0]}`);
+              throw new Error(`${scenario.name} on ${side.name}, run ${run + 1} (screenshot: ${shot}): ${messageOf(e).split('\n')[0]}`);
             } finally {
               await context.close();
             }
@@ -166,8 +167,8 @@ async function main() {
         // Its runs so far are dropped, so both sides keep the same number; the next scenario runs
         delete results.base[scenario.name];
         delete results.head[scenario.name];
-        failed.push((e as Error).message);
-        console.error(`  failed: ${(e as Error).message}`);
+        failed.push(messageOf(e));
+        console.error(`  failed: ${messageOf(e)}`);
       }
       save();
     }

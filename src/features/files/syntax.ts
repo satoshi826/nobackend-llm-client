@@ -5,6 +5,7 @@
 // but in WebKit).
 import { runJavaScript } from '../../lib/sandbox/client';
 import { extOf } from '../../lib/paths';
+import { isRecord, messageOf } from '../../lib/parse';
 
 export interface SyntaxProblem {
   /** 1-based, in the file; absent when the place is not known (JSON nested too deep for the scanner) */
@@ -111,7 +112,7 @@ export function jsonProblem(text: string): SyntaxProblem | undefined {
     return undefined;
   } catch (e) {
     const found = jsonErrorAt(text);
-    return found ? { ...lineCol(text, found.at), message: found.message } : { message: String((e as Error).message).slice(0, 200) };
+    return found ? { ...lineCol(text, found.at), message: found.message } : { message: messageOf(e).slice(0, 200) };
   }
 }
 
@@ -215,8 +216,7 @@ export const parseInSandbox: ParseScripts = async (scripts) => {
 };
 
 /** A result from the sandbox, in its own shape only */
-function cleanParsed(v: unknown): Parsed {
-  if (!v || typeof v !== 'object') return null;
-  const p = v as Record<string, unknown>;
+function cleanParsed(p: unknown): Parsed {
+  if (!isRecord(p)) return null;
   return typeof p.message === 'string' && Number.isInteger(p.line) ? { message: p.message.slice(0, 300), line: p.line as number, col: Number.isInteger(p.col) ? (p.col as number) : undefined } : null;
 }

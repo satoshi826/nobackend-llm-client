@@ -94,7 +94,7 @@ if (!had) {
     fail('Give the call, as JSON: {"note": "…", "name": "<tool>", "arguments": {…}}; or --answer.');
   } else {
     // A flag on a call holds for it (a list: when the call is of one of them); the session's lists hold for every call
-    const holds = (f: false | true | string[], session: string[]) => f === true || (Array.isArray(f) ? f : session).includes(o.call!.name);
+    const holds = (f: false | true | string[], session: string[]) => f === true || (Array.isArray(f) ? f : session).includes(o.call.name);
     const step: SessionStep = { ...o.call, ...(holds(o.decline, had.decline) ? { decline: true } : {}), ...(holds(o.noSave, had.noSave) ? { noSave: true } : {}) };
     turn.steps.push(step);
     const { printed } = await runInApp(had);

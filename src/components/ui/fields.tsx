@@ -14,19 +14,21 @@ const FIELD =
   'rounded-xl border border-line bg-sunken text-ink placeholder:text-faint transition hover:border-line-strong focus:border-line-strong focus:outline-none disabled:cursor-not-allowed disabled:opacity-50';
 const SELECT = 'rounded-[10px] border border-line bg-sunken text-ink transition hover:border-line-strong disabled:cursor-not-allowed disabled:opacity-50';
 const fieldSize = (compact?: boolean) => (compact ? 'px-2.5 py-1 text-xs' : 'px-3 py-2 text-sm');
+/** A control's attributes with a plain string class (not a signal), so cx can take it */
+type FieldProps<T> = T & { class?: string; compact?: boolean };
 
 /** Text input. `compact` for dense rows (toolbars, cards) */
-export function TextField({ compact, class: className, autoFocus, ...rest }: InputHTMLAttributes<HTMLInputElement> & { compact?: boolean }) {
-  return <input ref={useFocusWhen(autoFocus)} class={cx(FIELD, fieldSize(compact), className as string)} {...rest} />;
+export function TextField({ compact, class: className, autoFocus, ...rest }: FieldProps<InputHTMLAttributes<HTMLInputElement>>) {
+  return <input ref={useFocusWhen(autoFocus)} class={cx(FIELD, fieldSize(compact), className)} {...rest} />;
 }
 
-export function TextArea({ compact, class: className, autoFocus, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement> & { compact?: boolean }) {
-  return <textarea ref={useFocusWhen(autoFocus)} class={cx(FIELD, fieldSize(compact), className as string)} {...rest} />;
+export function TextArea({ compact, class: className, autoFocus, ...rest }: FieldProps<TextareaHTMLAttributes<HTMLTextAreaElement>>) {
+  return <textarea ref={useFocusWhen(autoFocus)} class={cx(FIELD, fieldSize(compact), className)} {...rest} />;
 }
 
-export function Select({ compact, class: className, children, title, ...rest }: SelectHTMLAttributes<HTMLSelectElement> & { compact?: boolean }) {
+export function Select({ compact, class: className, children, title, ...rest }: FieldProps<SelectHTMLAttributes<HTMLSelectElement>>) {
   return (
-    <select class={cx(SELECT, compact ? 'px-2 py-1 text-xs' : 'px-2.5 py-1.5 text-sm', className as string)} data-tip={title} {...rest}>
+    <select class={cx(SELECT, compact ? 'px-2 py-1 text-xs' : 'px-2.5 py-1.5 text-sm', className)} data-tip={title} {...rest}>
       {children}
     </select>
   );
@@ -40,7 +42,7 @@ export function SearchField({ value, onInput, placeholder, label, autoFocus, cla
   return (
     <label class={cx(FIELD, 'flex items-center gap-2 px-2.5 py-1.5 text-sm focus-within:border-line-strong', className)}>
       <Icon name="search" class="size-3.5 shrink-0 text-faint" />
-      <input ref={useFocusWhen(autoFocus)} class="w-full min-w-0 bg-transparent outline-none placeholder:text-faint" placeholder={placeholder} value={value} onInput={(e) => onInput((e.target as HTMLInputElement).value)} aria-label={label} />
+      <input ref={useFocusWhen(autoFocus)} class="w-full min-w-0 bg-transparent outline-none placeholder:text-faint" placeholder={placeholder} value={value} onInput={(e) => onInput(e.currentTarget.value)} aria-label={label} />
     </label>
   );
 }
@@ -239,8 +241,8 @@ export function Slider({
         value={value}
         disabled={disabled}
         aria-valuetext={shown}
-        style={{ '--fill': `${fill}%` } as Record<string, string>}
-        onInput={(e) => onChange(Number((e.target as HTMLInputElement).value))}
+        style={{ '--fill': `${fill}%` }}
+        onInput={(e) => onChange(Number(e.currentTarget.value))}
       />
       {desc && (
         <span id={`${id}-desc`} class="mt-1 block text-xs text-muted">

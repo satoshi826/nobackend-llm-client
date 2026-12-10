@@ -8,6 +8,7 @@ import { accountInUse } from '../../state/models';
 import { dataLock } from '../../state/lock';
 import { conversations, updateConversation } from '../../state/conversations';
 import { loadRuntime } from './lazy';
+import { isOneOf } from '../../lib/parse';
 
 /**
  * The providers that make images (in menu order) and videos, by id: each id is also its connection and the account
@@ -31,8 +32,8 @@ export const readyVideoProviders = computed(() => VIDEO_PROVIDERS.filter((id) =>
 export const imageReady = computed(() => readyImageProviders.value.length > 0);
 export const videoReady = computed(() => readyVideoProviders.value.length > 0);
 /** Whether a provider can be used now (its key is set and unlocked) */
-export const imageProviderReady = (id: string) => (readyImageProviders.value as readonly string[]).includes(id);
-export const videoProviderReady = (id: string) => (readyVideoProviders.value as readonly string[]).includes(id);
+export const imageProviderReady = (id: string) => isOneOf(readyImageProviders.value, id);
+export const videoProviderReady = (id: string) => isOneOf(readyVideoProviders.value, id);
 
 /** Turn image mode on or off for the current conversation (or the new chat); it takes the input box over from video mode */
 export const setImageMode = (on: boolean) => updateConversation(on ? { imageMode: true, videoMode: false } : { imageMode: false });

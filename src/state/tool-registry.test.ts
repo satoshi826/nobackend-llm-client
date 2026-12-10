@@ -55,7 +55,7 @@ describe('a chat’s tool options', () => {
   });
   /** Chat c1 has the tools in `off` turned off */
   let off: string[] = [];
-  const ctx = (id: string) => ({ conv: { ...conv, id, ...(id === 'c1' ? { options: { off } } : {}) } as Conversation, messageId: 'm', model: model({ tools: true }), history: [] });
+  const ctx = (id: string) => ({ conv: { ...conv, id, ...(id === 'c1' ? { options: { off } } : {}) }, messageId: 'm', model: model({ tools: true }), history: [] });
   const names = (id: string) => contributedTools(ctx(id)).map((x) => x.name);
   /** The groups' notes (not the date) */
   const notes = (id: string) => {
@@ -112,7 +112,7 @@ describe('a chat’s tool options', () => {
 describe('deferred tools in a chat', () => {
   const tool = (name: string, deferred?: string) => ({ name, label: name, description: `does ${name} `.repeat(40), parameters: { type: 'object' }, risk: 'read', deferred }) as unknown as Tool;
   beforeAll(() => registerToolProvider({ id: 'test-d', label: () => 'D', tools: () => [tool('d0'), tool('d1', 'Does d1.'), tool('d2', 'Does d2.')] }));
-  const ctx = { conv: { ...conv, id: 'cd' } as Conversation, messageId: 'm', model: model({ tools: true }), history: [] };
+  const ctx = { conv: { ...conv, id: 'cd' }, messageId: 'm', model: model({ tools: true }), history: [] };
 
   it('costs its line until loaded, and one set to “Don’t use” is neither listed nor loadable', () => {
     const [d0, d1] = toolGroups(ctx).find((g) => g.id === 'test-d')!.tools;

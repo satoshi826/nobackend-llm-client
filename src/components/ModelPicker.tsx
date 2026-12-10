@@ -242,11 +242,12 @@ function Section(props: {
  */
 function moveBetweenRows(e: KeyboardEvent) {
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-  const target = e.target as HTMLElement;
+  const target = e.target;
+  const box = e.currentTarget;
+  if (!(target instanceof Element) || !(box instanceof Element)) return;
   const fromSearch = target instanceof HTMLInputElement;
   const row = target.closest('li')?.querySelector<HTMLElement>('[data-pick]');
   if (!fromSearch && !row) return;
-  const box = e.currentTarget as HTMLElement;
   const rows = [...box.querySelectorAll<HTMLElement>('[data-pick]')];
   const at = fromSearch ? -1 : rows.indexOf(row!);
   const next = e.key === 'ArrowDown' ? rows[at + 1] : at === 0 ? box.querySelector('input') : rows[at - 1];

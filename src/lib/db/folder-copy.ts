@@ -10,6 +10,7 @@ import { FOLDER_SETTING } from './file-store';
 import * as repo from './repo';
 import { pack, unpack } from './row-json';
 import { db } from './schema';
+import { isOneOf } from '../parse';
 import { currentDataKey, DATA_KEY_SETTING } from './sealed';
 
 /** The folder of the copy, in the picked folder (a dot folder: the Files tab does not list it, a model cannot reach it) */
@@ -103,7 +104,7 @@ async function dirAt(root: FileSystemDirectoryHandle, parts: string[], create: b
     try {
       dir = await dir.getDirectoryHandle(p, { create });
     } catch (e) {
-      if ((e as DOMException).name === 'NotFoundError') return null;
+      if (e instanceof DOMException && e.name === 'NotFoundError') return null;
       throw e;
     }
   }
@@ -116,7 +117,7 @@ async function readText(root: FileSystemDirectoryHandle, path: string): Promise<
   try {
     return dir && (await (await dir.getFileHandle(parts[parts.length - 1])).getFile()).text();
   } catch (e) {
-    if ((e as DOMException).name === 'NotFoundError') return null;
+    if (e instanceof DOMException && e.name === 'NotFoundError') return null;
     throw e;
   }
 }
@@ -149,7 +150,7 @@ async function listCopy(root: FileSystemDirectoryHandle): Promise<string[]> {
   const out: string[] = [];
   const walk = async (dir: FileSystemDirectoryHandle, at: string) => {
     for await (const h of dir.values()) {
-      if (h.kind === 'directory') await walk(h as FileSystemDirectoryHandle, `${at}${h.name}/`);
+      if (h.kind === 'directory') await walk(h, `${at}${h.name}/`);
       else if (h.name.endsWith('.json') && `${at}${h.name}` !== 'app.json') out.push(`${at}${h.name}`);
     }
   };
@@ -217,7 +218,7 @@ export async function readCopy(root: FileSystemDirectoryHandle, onProgress?: (do
   let done = 0;
   for (const path of paths) {
     const part = unpack(JSON.parse((await readText(root, `${COPY_DIR}/${path}`)) ?? '{}').rows ?? {}) as Record<string, object[]>;
-    for (const [t, list] of Object.entries(part)) if ((TABLES as readonly string[]).includes(t)) (rows[t] ??= []).push(...list);
+    for (const [t, list] of Object.entries(part)) if (isOneOf(TABLES, t)) (rows[t] ??= []).push(...list);
     onProgress?.(++done, paths.length);
   }
   const key = (rows.settings as { key: string; value?: { wrapped?: unknown } }[] | undefined)?.find((r) => r.key === DATA_KEY_SETTING);

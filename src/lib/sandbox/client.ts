@@ -7,6 +7,7 @@
 import { isSiteHost, sandboxCsp, sandboxPage, type SandboxNetwork } from '../../../csp.config';
 import { fetchableUrl } from '../fetcher/protocol';
 import { PageError, type Completion, type CompletionChunk, type CompletionRequest } from '../chat/completions';
+import { isRecord, messageOf } from '../parse';
 
 export { isSiteHost, LIBRARY_HOSTS, SANDBOX_NETWORKS, type SandboxNetwork } from '../../../csp.config';
 /** What the sandbox reaches: any https address, nothing, or the sites listed (hosts) */
@@ -132,10 +133,9 @@ export const apiNames = (api: PageApi) => [
 
 /** An error as the page gets it: a TypeError, an AbortError or an Error, with a PageError's fields */
 function errorAnswer(e: unknown) {
-  const err = e as Error | undefined;
   return {
-    error: err?.message || String(e),
-    ...(e instanceof TypeError ? { errorName: 'TypeError' } : err?.name === 'AbortError' ? { errorName: 'AbortError' } : {}),
+    error: messageOf(e) || String(e),
+    ...(e instanceof TypeError ? { errorName: 'TypeError' } : isRecord(e) && e.name === 'AbortError' ? { errorName: 'AbortError' } : {}),
     ...(e instanceof PageError ? { errorFields: e.fields } : {})
   };
 }
@@ -145,10 +145,10 @@ function errorAnswer(e: unknown) {
  * shown again); a streamed answer's chunks come before its result, as { type: 'callChunk', id, value }
  */
 async function answerCall(port: MessagePort, api: PageApi, d: { id: number; name?: unknown; args?: unknown }, signal: AbortSignal) {
-  const args = (d.args && typeof d.args === 'object' ? d.args : {}) as Record<string, unknown>;
+  const args = isRecord(d.args) ? d.args : {};
   const str = (k: string) => {
     if (typeof args[k] !== 'string') throw new Error(`${k} must be a string`);
-    return args[k] as string;
+    return args[k];
   };
   try {
     let value: unknown;
@@ -263,7 +263,7 @@ function answerPythonFile(port: MessagePort, id: number, name: string) {
       port.postMessage({ type: 'callResult', id, value });
     },
     (err) => {
-      port.postMessage({ type: 'callResult', id, error: String((err as Error)?.message ?? err) });
+      port.postMessage({ type: 'callResult', id, error: messageOf(err) });
     }
   );
 }
@@ -523,7 +523,7 @@ function hiddenFrame(reach: SandboxReach): Hidden {
   f.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden';
   const port = connect(f, reach).then((port) => {
     port.onmessage = (e) => {
-      const d = e.data as Record<string, unknown> | null;
+      const d = isRecord(e.data) ? e.data : null;
       if (d?.type === 'refetch') {
         const job = typeof d.job === 'string' ? pending.get(d.job) : undefined;
         void answerRefetch(port, reach, d, job?.signal, job?.clock);
@@ -684,8 +684,8 @@ export interface ScriptResult {
 
 /** A script's result as the sandbox sent it, in its own shape only */
 function cleanScriptResult(d: Record<string, unknown>): ScriptResult {
-  const str = (k: string) => (typeof d[k] === 'string' ? (d[k] as string) : '');
-  const num = (k: string, or: number) => (typeof d[k] === 'number' && Number.isFinite(d[k]) ? Math.round(d[k] as number) : or);
+  const str = (k: string) => (typeof d[k] === 'string' ? d[k] : '');
+  const num = (k: string, or: number) => (typeof d[k] === 'number' && Number.isFinite(d[k]) ? Math.round(d[k]) : or);
   const printed = { stdout: str('stdout'), stderr: str('stderr'), stdoutChars: num('stdoutChars', str('stdout').length), stderrChars: num('stderrChars', str('stderr').length) };
   const stopped = stoppedOf(d);
   const blocked = cleanHosts(d.blocked);

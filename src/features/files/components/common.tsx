@@ -226,7 +226,7 @@ export function FileName({ f }: { f: FileEntry }) {
             value={name}
             autoFocus
             aria-label={t('file.name')}
-            onInput={(e) => setName((e.target as HTMLInputElement).value)}
+            onInput={(e) => setName(e.currentTarget.value)}
             onBlur={() => rename.close()}
             onKeyDown={(e) => e.key === 'Escape' && rename.close(true)}
           />

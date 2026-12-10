@@ -7,13 +7,14 @@ import { chatOptionsOf, DEFAULT_CHAT_OPTIONS, earlierReasoningOf, EFFORT_NAMES, 
 import { modelOf, providerById } from '../../state/models';
 import { toolGroups, type ToolGroup } from '../../state/tool-registry';
 import { formatNumber } from '../../lib/i18n';
+import { isOneOf } from '../../lib/parse';
 import { Popover } from '../menu';
 import { Switch } from '../settings/settings-ui';
 import { Button, Chevron, HelpTip, Icon, Select, cx } from '../ui';
 import { t } from './messages';
 
 const MAX_TOKENS = [1000, 2000, 4000, 8000, 16000, 32000, 64000, 128000];
-const effortLabel = (e: string) => ((EFFORT_NAMES as readonly string[]).includes(e) ? t(`opts.effort.${e as (typeof EFFORT_NAMES)[number]}`) : e);
+const effortLabel = (e: string) => (isOneOf(EFFORT_NAMES, e) ? t(`opts.effort.${e}`) : e);
 
 const changed = (o: ChatOptions) => o.off.size > 0 || o.maxTokens !== null || o.reasoningEffort !== null || o.resendReasoning !== null;
 const tokens = (n: number) => t('opts.tokens', { n: formatNumber(n) });
@@ -134,7 +135,7 @@ function ChatOptionsPanel() {
 
       <label class="flex items-center justify-between gap-3">
         {t('opts.maxTokens')}
-        <Select compact value={String(o.maxTokens ?? '')} onChange={(e) => set({ maxTokens: Number((e.target as HTMLSelectElement).value) || null })}>
+        <Select compact value={String(o.maxTokens ?? '')} onChange={(e) => set({ maxTokens: Number(e.currentTarget.value) || null })}>
           <option value="">{t('opts.maxDefault')}</option>
           {maxes.map((n) => (
             <option key={n} value={n}>
@@ -149,7 +150,7 @@ function ChatOptionsPanel() {
       {thinking.levels.length > 0 && (
         <label class="flex items-center justify-between gap-3">
           {t('opts.effort')}
-          <Select compact value={o.reasoningEffort === thinking.default ? '' : (o.reasoningEffort ?? '')} onChange={(e) => set({ reasoningEffort: (e.target as HTMLSelectElement).value || null })}>
+          <Select compact value={o.reasoningEffort === thinking.default ? '' : (o.reasoningEffort ?? '')} onChange={(e) => set({ reasoningEffort: e.currentTarget.value || null })}>
             {!thinking.default && <option value="">{t('opts.effortDefault')}</option>}
             {thinking.levels.map((x) => (
               <option key={x} value={x === thinking.default ? '' : x}>

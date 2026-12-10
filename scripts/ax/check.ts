@@ -95,7 +95,7 @@ function record(model: string) {
     `### ${scenario.id} × ${model} (${name}): ${pass ? 'pass' : 'fail'}`,
     '',
     ...criteria.filter(([, met]) => !met).map(([c]) => `- Not met: ${c}`),
-    ...run.calls.map((c, i) => `- ${i + 1}. ${c.name}${c.result?.isError ? ' (refused)' : ''}${notes[i] ? `: ${cell(notes[i]!)}` : ''}`),
+    ...run.calls.map((c, i) => `- ${i + 1}. ${c.name}${c.result?.isError ? ' (refused)' : ''}${notes[i] ? `: ${cell(notes[i])}` : ''}`),
     ...(missing.length ? [`- Not in the shell: ${missing.join(', ')}`] : []),
     `- Answer: ${run.answer ? cell(run.answer).slice(0, 300) : '(none)'}`,
     ''

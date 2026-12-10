@@ -171,7 +171,7 @@ export const sandboxEscape: Flow = {
         const said = page.context().waitForEvent('console', (m) => m.text().includes(refused));
         await page.getByRole('main').getByText(name, { exact: true }).click();
         await said;
-        const frame = (await (await previewLayer(page).locator('iframe').elementHandle())!.contentFrame())!;
+        const frame = (await (await previewLayer(page).locator('iframe').elementHandle()).contentFrame())!;
         if (/^(https:\/\/api\.example|blob:)/.test(frame.url())) throw new Error(`${mode}, ${name}: the frame went to ${frame.url()}`);
         await page.keyboard.press('Escape');
         await previewLayer(page).waitFor({ state: 'detached' });

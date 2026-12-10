@@ -75,7 +75,7 @@ export function AttachButton({ conv }: { conv: Conversation }) {
         multiple
         class="hidden"
         onChange={(e) => {
-          const el = e.target as HTMLInputElement;
+          const el = e.currentTarget;
           const files = [...(el.files ?? [])];
           el.value = '';
           if (files.length) void uploadFiles(files, conv);

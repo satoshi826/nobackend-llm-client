@@ -114,7 +114,7 @@ export function ToggleRow({ checked, onChange, label, hint, help, children }: { 
 
 /** An on/off switch on its own; label names it where no visible text does (a switch at the end of a row) */
 export function Switch({ id, checked, onChange, label, disabled, class: className }: { id?: string; checked: boolean; onChange(v: boolean): void; label?: string; disabled?: boolean; class?: string }) {
-  return <input id={id} type="checkbox" role="switch" class={cx('switch shrink-0', className)} checked={checked} disabled={disabled} aria-label={label} onChange={(e) => onChange((e.target as HTMLInputElement).checked)} />;
+  return <input id={id} type="checkbox" role="switch" class={cx('switch shrink-0', className)} checked={checked} disabled={disabled} aria-label={label} onChange={(e) => onChange(e.currentTarget.checked)} />;
 }
 
 /** "Confirm before running" as a row of a group; saved for every tool in tools, read from the first */
@@ -127,7 +127,7 @@ export function PermissionRow({ label, hint, help, tools, fallback = 'ask' }: { 
       hint={hint}
       help={help}
       control={
-        <Select aria-label={label} value={perms[tools[0]] ?? fallback} onChange={(e) => save((e.target as HTMLSelectElement).value as Permission)}>
+        <Select aria-label={label} value={perms[tools[0]] ?? fallback} onChange={(e) => save(e.currentTarget.value as Permission)}>
           {(['ask', 'allow', 'deny'] as Permission[]).map((v) => (
             <option key={v} value={v}>
               {permLabel(v)}

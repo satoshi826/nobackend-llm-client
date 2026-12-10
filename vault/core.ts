@@ -36,7 +36,7 @@ export async function handle(msg: ToVault, send: (m: FromVault, transfer?: Trans
       const value = msg.type === 'wrap-data-key' ? await wrapDataKey(String(msg.raw)) : await unwrapDataKey(msg.blob as never);
       send({ type: 'result', id: msg.id, ok: true, value });
     } catch (e) {
-      send({ type: 'result', id: msg.id, ok: false, message: (e as Error).message });
+      send({ type: 'result', id: msg.id, ok: false, message: e instanceof Error ? e.message : String(e) });
     }
     return;
   }
@@ -69,7 +69,7 @@ export async function handle(msg: ToVault, send: (m: FromVault, transfer?: Trans
   } catch (e) {
     if (e instanceof KeyError) send({ type: 'error', id: msg.id, kind: e.kind, message: e.message });
     else {
-      const aborted = (e as Error)?.name === 'AbortError';
+      const aborted = e instanceof Error && e.name === 'AbortError';
       send({ type: 'error', id: msg.id, kind: aborted ? 'aborted' : 'network-or-cors', message: aborted ? t('common.stopped') : t('common.connectFailed') });
     }
   } finally {

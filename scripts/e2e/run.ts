@@ -25,6 +25,7 @@ import { createServer } from 'node:net';
 import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium, firefox, webkit, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Page, type Request } from 'playwright';
+import { messageOf } from '../../src/lib/parse.ts';
 import { check, describe, failing, report, type Finding } from './a11y.ts';
 import { checkFocus } from './focus.ts';
 import { FLOWS, type Flow } from './flows/index.ts';
@@ -201,7 +202,7 @@ async function watch(context: BrowserContext, problems: Set<string>, allowed: Se
   });
   await context.addInitScript(() =>
     document.addEventListener('securitypolicyviolation', (e) =>
-      console.error(`CSP violation: ${e.effectiveDirective} blocked ${e.blockedURI || 'inline'} on ${(e.target as Node).nodeName} in ${location.href.split(/[?#]/)[0]}`)
+      console.error(`CSP violation: ${e.effectiveDirective} blocked ${e.blockedURI || 'inline'} on ${e.target instanceof Node ? e.target.nodeName : String(e.target)} in ${location.href.split(/[?#]/)[0]}`)
     )
   );
 }
@@ -327,7 +328,7 @@ async function main() {
         lines.push(`  ✓ ${flow.name}: ${flow.label} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
         return true;
       } catch (e) {
-        lines.push(`  ✗ ${flow.name}: ${flow.label} (${((Date.now() - t0) / 1000).toFixed(1)} s)`, `    ${(e as Error).message.trim().replace(/\n+/g, '\n    ')}`);
+        lines.push(`  ✗ ${flow.name}: ${flow.label} (${((Date.now() - t0) / 1000).toFixed(1)} s)`, `    ${messageOf(e).trim().replace(/\n+/g, '\n    ')}`);
         for (const p of problems) lines.push(`    ${p}`);
         const pages = contexts.flatMap((c) => c.pages());
         for (const [i, p] of pages.entries()) {

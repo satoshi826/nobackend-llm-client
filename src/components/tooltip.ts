@@ -29,8 +29,7 @@ let hiddenAt = 0;
 let tapHides: Element | null = null;
 
 /** Whether the element's own text is cut off (an ellipsis on one line, or lines clamped) */
-function cutOff(el: Element): boolean {
-  if (!(el instanceof HTMLElement)) return false;
+function cutOff(el: HTMLElement): boolean {
   const style = getComputedStyle(el);
   if (style.textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1) return true;
   return style.webkitLineClamp !== 'none' && style.webkitLineClamp !== '' && el.scrollHeight > el.clientHeight + 1;
@@ -41,7 +40,7 @@ function tipFor(from: EventTarget | null): { el: Element; text: string; cut: boo
   for (let el = from instanceof Element ? from : null; el && el !== document.body; el = el.parentElement) {
     const explicit = el.getAttribute('data-tip');
     if (explicit) return { el, text: explicit, cut: false };
-    if (cutOff(el)) return { el, text: (el as HTMLElement).innerText.trim(), cut: true };
+    if (el instanceof HTMLElement && cutOff(el)) return { el, text: el.innerText.trim(), cut: true };
     if (el.matches(CONTROL)) {
       const label = el.getAttribute('aria-label');
       // A control with words on it says them itself, a text field its placeholder

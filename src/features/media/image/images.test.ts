@@ -263,7 +263,7 @@ describe('images in conversations', () => {
   });
 
   it('generate_image tool validates input', async () => {
-    const tool = makeImageTool(async (input) => ({ fileIds: ['b1'], sizes: { b1: { width: 1024, height: 768 } }, paths: ['/user/game/20261127-160816.webp'], inWorkDir: true, model: 'Flux', blurred: false, ...(input as object) }) as never);
+    const tool = makeImageTool(async (input) => ({ fileIds: ['b1'], sizes: { b1: { width: 1024, height: 768 } }, paths: ['/user/game/20261127-160816.webp'], inWorkDir: true, model: 'Flux', blurred: false, ...(input as object) }));
     // The chat model reads the app's own errors in English, whatever the UI language
     expect(() => tool.prepare({})).toThrow(TranslatedError);
     expect(tool.prepare({ prompt: ' a cat ', aspect_ratio: '5:7' })).toEqual({ prompt: 'a cat' });

@@ -71,11 +71,11 @@
       "rules": { "typescript/no-explicit-any": "off" }
     },
     {
-      "files": ["fetch/**", "sandbox/**", "scripts/ax/**", "scripts/e2e/**", "scripts/perf/**", "scripts/pyodide-packages.ts", "scripts/update-tags.ts", "src/App.tsx", "src/components/**", "src/features/about/**", "src/features/files/**", "src/features/media/**", "src/features/sandbox/**", "src/features/skills/**", "src/features/usage/**", "src/features/web/**", "src/lib/chat/**", "src/lib/crypto/**", "src/lib/db/**", "src/lib/error-log.ts", "src/lib/fetcher/**", "src/lib/i18n/**", "src/lib/markdown/**", "src/lib/model-path.ts", "src/lib/platform/**", "src/lib/providers/**", "src/lib/sandbox/**", "src/lib/session.ts", "src/lib/shell/**", "src/lib/skills/**", "src/lib/tools/**", "src/lib/vault/**", "src/lib/vfs/**", "src/lib/zip.ts", "src/perf/**", "src/state/**", "vault/**", "vite.config.ts", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "files": ["fetch/**", "sandbox/**", "scripts/ax/**", "scripts/e2e/**", "scripts/perf/**", "scripts/pyodide-packages.ts", "scripts/update-tags.ts", "src/App.tsx", "src/components/**", "src/features/about/**", "src/features/files/**", "src/features/media/**", "src/features/skills/**", "src/features/usage/**", "src/features/web/**", "src/lib/chat/**", "src/lib/crypto/**", "src/lib/db/**", "src/lib/fetcher/**", "src/lib/i18n/**", "src/lib/markdown/**", "src/lib/model-path.ts", "src/lib/platform/**", "src/lib/providers/**", "src/lib/sandbox/**", "src/lib/shell/**", "src/lib/skills/**", "src/lib/tools/**", "src/lib/vault/**", "src/lib/vfs/**", "src/lib/zip.ts", "src/perf/**", "src/state/**", "vault/**", "vite.config.ts", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
       "rules": { "typescript/consistent-type-assertions": "off" }
     },
     {
-      "files": ["fetch/**", "sandbox/**", "scripts/ax/**", "scripts/e2e/**", "scripts/perf/**", "scripts/python-packages.ts", "scripts/update-tags.ts", "src/components/**", "src/features/files/**", "src/features/media/**", "src/features/skills/**", "src/features/web/**", "src/lib/chat/**", "src/lib/db/**", "src/lib/fetcher/**", "src/lib/markdown/**", "src/lib/sandbox/**", "src/lib/session.ts", "src/lib/shell/**", "src/lib/skills/**", "src/lib/tools/**", "src/lib/vault/**", "src/lib/vfs/**", "src/main.tsx", "src/perf/**", "src/state/**", "vault/**"],
+      "files": ["fetch/**", "sandbox/**", "scripts/ax/**", "scripts/e2e/**", "scripts/perf/**", "scripts/update-tags.ts", "src/components/**", "src/features/files/**", "src/features/media/**", "src/features/skills/**", "src/features/web/**", "src/lib/chat/**", "src/lib/db/**", "src/lib/fetcher/**", "src/lib/markdown/**", "src/lib/sandbox/**", "src/lib/session.ts", "src/lib/shell/**", "src/lib/skills/**", "src/lib/tools/**", "src/lib/vault/**", "src/lib/vfs/**", "src/main.tsx", "src/perf/**", "src/state/**", "vault/**"],
       "rules": { "typescript/no-non-null-assertion": "off" }
     },
     {
@@ -97,10 +97,6 @@
     {
       "files": ["fetch/**", "scripts/ax/**", "scripts/e2e/**", "scripts/pyodide-packages.ts", "scripts/python-packages.ts", "src/components/**", "src/features/media/**", "src/features/web/**", "src/lib/db/**", "src/lib/fetcher/**", "src/lib/markdown/**", "src/lib/platform/**", "src/lib/providers/**", "src/lib/sandbox/**", "src/lib/vfs/**", "vite.config.ts", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
       "rules": { "typescript/no-unsafe-argument": "off" }
-    },
-    {
-      "files": ["fetch/**", "sandbox/**", "scripts/ax/**", "scripts/e2e/**", "scripts/perf/**", "scripts/python-packages.ts", "src/components/**", "src/features/about/**", "src/features/files/**", "src/features/media/**", "src/features/web/**", "src/lib/chat/**", "src/lib/db/**", "src/lib/error-log.ts", "src/lib/markdown/**", "src/lib/providers/**", "src/lib/sandbox/**", "src/lib/shell/**", "src/lib/vault/**", "src/perf/**", "src/state/**", "vault/**", "vite.config.ts", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
-      "rules": { "typescript/no-unnecessary-type-assertion": "off" }
     },
     {
       "files": ["src/lib/chat/**", "src/lib/db/**"],

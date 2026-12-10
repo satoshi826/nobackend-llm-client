@@ -1,5 +1,6 @@
 // Settings > Usage: what was spent in a period at a glance (the cost, against the period before), how it went over
 // time by provider, and what it went to (models, providers, uses, conversations)
+import type { TargetedPointerEvent } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { balances, fetchBalances } from '../../../state/balance';
 import { clearUsage, listUsage } from '../state';
@@ -228,8 +229,8 @@ function Chart({ s, split, entries }: { s: UsageSummary; split: UsageSplit; entr
   const stepName = t(`step.${s.bucket}`);
   const metricName = metric === 'cost' ? t('chart.cost') : t('chart.tokens');
   // One handler for the whole plot: the step under the pointer (wide hit areas, no listener per bar)
-  const pick = (e: PointerEvent) => {
-    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const pick = (e: TargetedPointerEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
     const i = Math.floor(((e.clientX - box.left) / box.width) * s.series.length);
     setActive(Math.min(s.series.length - 1, Math.max(0, i)));
   };

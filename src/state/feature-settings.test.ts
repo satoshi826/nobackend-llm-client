@@ -5,7 +5,7 @@ import { defineFeatureSettings, loadFeatureSettings } from './feature-settings';
 
 describe('feature settings', () => {
   it('read their own record over the defaults, and save there', async () => {
-    const s = defineFeatureSettings('test-images', { imageTool: false, imageFormat: 'webp' as 'webp' | 'png' });
+    const s = defineFeatureSettings('test-images', { imageTool: false, imageFormat: 'webp' });
     await repo.setSetting('settings:test-images', { imageFormat: 'png' });
     await loadFeatureSettings();
     expect(s.value.value).toEqual({ imageTool: false, imageFormat: 'png' });

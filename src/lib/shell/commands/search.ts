@@ -82,7 +82,7 @@ const grep: Command = {
     try {
       re = compile(patterns, { fixed: o.has('F'), extended: o.has('E'), perl: o.has('P'), word: o.has('w'), line: o.has('x'), ignoreCase: o.has('i') || o.has('y') });
     } catch (e) {
-      return fail(ctx, (e as Error).message.replace(/^Invalid regular expression: /, ''), 2);
+      return fail(ctx, (e instanceof Error ? e.message : String(e)).replace(/^Invalid regular expression: /, ''), 2);
     }
     const reG = new RegExp(re.source, `${re.flags}g`);
     const num = (k: string) => (o.get(k) === undefined ? undefined : Number(o.get(k)));

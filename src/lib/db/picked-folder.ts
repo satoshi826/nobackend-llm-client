@@ -45,7 +45,7 @@ export async function pickFolder(): Promise<Dir | null> {
   try {
     return await (globalThis as unknown as { showDirectoryPicker(o: { mode: 'readwrite'; id: string }): Promise<Dir> }).showDirectoryPicker({ mode: 'readwrite', id: 'files' });
   } catch (e) {
-    if ((e as Error)?.name === 'AbortError') return null;
+    if (e instanceof Error && e.name === 'AbortError') return null;
     throw e;
   }
 }

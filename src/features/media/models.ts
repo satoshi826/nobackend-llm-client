@@ -25,6 +25,7 @@ import { deepinfraImageProvider, nanogptImageProvider, togetherImageProvider } f
 import { veniceVideoProvider } from './video/providers/venice';
 import { openrouterVideoProvider } from './video/providers/openrouter';
 import { geminiVideoProvider } from './video/providers/gemini';
+import { messageOf } from '../../lib/parse';
 
 /** Each provider's adapter, by its id (state.ts lists them in menu order) */
 export const PROVIDERS: { image: Record<ImageProviderId, ImageProvider>; video: Record<VideoProviderId, VideoProvider> } = {
@@ -50,7 +51,7 @@ export const listContext = (id: string): CallContext => (ENDPOINTS[id]?.publicMo
 
 /** What an answer keeps of an error: a provider's as it is, anything else as the provider's trouble */
 export function messageErrorOf(e: unknown): MessageError {
-  const err: ProviderError = e instanceof ProviderFailure ? e.error : { kind: 'server', message: String((e as Error)?.message ?? e) };
+  const err: ProviderError = e instanceof ProviderFailure ? e.error : { kind: 'server', message: messageOf(e) };
   return { kind: err.kind, message: err.message, hint: err.hint, detail: err.detail, status: err.status };
 }
 
@@ -90,7 +91,7 @@ export function mediaModels<M extends { providerId: string; id: string }, P exte
             await repo.setSetting(o.cacheKey(id), { at: Date.now(), list });
             return list;
           } catch (e) {
-            errors.push(`${providerName(id)}: ${(e as Error).message}`);
+            errors.push(`${providerName(id)}: ${messageOf(e)}`);
             return cached?.list ?? [];
           }
         })

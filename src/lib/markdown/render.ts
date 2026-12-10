@@ -141,7 +141,7 @@ export function renderMarkdown(src: string, opts: { highlight: boolean; citation
   try {
     setupPurify();
     const linked = opts.citations?.length ? linkCitations(src, opts.citations) : src;
-    const html = (opts.highlight ? markedHl : markedPlain).parse(linked, { async: false }) as string;
+    const html = (opts.highlight ? markedHl : markedPlain).parse(linked, { async: false });
     const nodes = DOMPurify.sanitize(html, { ...PURIFY_CONFIG, RETURN_DOM_FRAGMENT: true });
     // Code blocks and tables scroll sideways: a keyboard reaches them to scroll (set here, after sanitizing, so the
     // model's own HTML can't set tab stops)

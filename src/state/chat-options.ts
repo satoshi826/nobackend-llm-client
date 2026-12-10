@@ -62,7 +62,7 @@ export function sendsReasoningBack(conv: Pick<Conversation, 'options'>, provider
 /** Levels from least to most, thinking turned off first: providers list theirs in any order */
 export const EFFORT_NAMES = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 const effortRank = (e: string) => {
-  const i = (EFFORT_NAMES as readonly string[]).indexOf(e);
+  const i = EFFORT_NAMES.findIndex((x) => x === e);
   return i < 0 ? EFFORT_NAMES.length : i;
 };
 

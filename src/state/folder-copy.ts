@@ -3,6 +3,7 @@
 // groups not yet written are kept in localStorage, so neither a reload nor a folder waiting for the user's leave loses
 // one. Brought back from the screen shown when the browser deleted the data while the app was open, the notice of a
 // database found empty, Settings → Privacy and data, and when the user picks a folder holding a copy for the files.
+import { messageOf } from '../lib/parse';
 import { signal } from '@preact/signals';
 import { onTableWrite } from '../lib/db/changes';
 import { folderChoice } from '../lib/db/files';
@@ -89,7 +90,7 @@ function flush(): Promise<void> {
     } catch (e) {
       for (const g of groups) pending.add(g);
       all ||= whole;
-      noteError({ source: 'folder-copy', message: (e as Error)?.message ?? e });
+      noteError({ source: 'folder-copy', message: messageOf(e) });
     }
   });
   return writing;

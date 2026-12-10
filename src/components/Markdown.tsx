@@ -73,9 +73,10 @@ export function Markdown({ text, streaming, citations, class: className }: { tex
   }, [md, text, streaming, hlReady, citations]);
 
   const onClick = async (e: MouseEvent) => {
-    const runBtn = (e.target as HTMLElement).closest('[data-run]') as HTMLElement | null;
+    if (!(e.target instanceof Element)) return;
+    const runBtn = e.target.closest<HTMLElement>('[data-run]');
     if (runBtn) return toggleRun(runBtn);
-    const btn = (e.target as HTMLElement).closest('[data-copy]') as HTMLElement | null;
+    const btn = e.target.closest<HTMLElement>('[data-copy]');
     if (!btn) return;
     const code = btn.closest('.code-block')?.querySelector('code')?.textContent ?? '';
     try {

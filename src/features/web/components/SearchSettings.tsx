@@ -51,7 +51,7 @@ export function SearchSettings() {
             <Row
               label={t('settings.engine')}
               control={
-                <Select aria-label={t('settings.engine')} value={w.searchEngine} onChange={(e) => void webSettings.save({ searchEngine: (e.target as HTMLSelectElement).value as 'builtin' | 'tools' })}>
+                <Select aria-label={t('settings.engine')} value={w.searchEngine} onChange={(e) => void webSettings.save({ searchEngine: e.currentTarget.value as 'builtin' | 'tools' })}>
                   <option value="builtin">{t('settings.engineNative')}</option>
                   <option value="tools">Tavily</option>
                 </Select>

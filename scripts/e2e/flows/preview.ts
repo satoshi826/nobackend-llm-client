@@ -166,7 +166,7 @@ export const filePreview: Flow = {
     await main.getByText('trip.csv', { exact: true }).click();
     const table = layer.getByRole('table');
     await table.getByRole('cell', { name: 'Kyoto' }).waitFor();
-    if (!(await table.evaluate((t) => t.getBoundingClientRect().width >= (t.closest('[role="dialog"]') as HTMLElement).getBoundingClientRect().width - 40)))
+    if (!(await table.evaluate((t) => t.getBoundingClientRect().width >= (t.closest('[role="dialog"]')?.getBoundingClientRect().width ?? Infinity) - 40)))
       throw new Error('The table does not take the width of the preview');
     await page.keyboard.press('Escape');
     await layer.waitFor({ state: 'detached' });

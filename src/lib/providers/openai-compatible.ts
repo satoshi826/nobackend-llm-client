@@ -109,7 +109,7 @@ export function toOpenAIMessages(messages: ChatMessage[]): any[] {
     }
     const steps = stepsOf(m.parts);
     steps.forEach((step) => {
-      const toolParts = step.filter((p) => p.type === 'tool') as Extract<ChatMessage['parts'][number], { type: 'tool' }>[];
+      const toolParts = step.filter((p) => p.type === 'tool');
       const msg: any = { role: 'assistant', content: textOf(step) };
       // The step's own reasoning (reasoning another provider signed is not this one's to read)
       const reasoning = step.map((p) => (p.type === 'reasoning' && !p.signature ? p.text : '')).join('');

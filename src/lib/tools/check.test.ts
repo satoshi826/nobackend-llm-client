@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { checkArguments } from './check';
 import { TranslatedError } from '../i18n';
+import { messageOf } from '../parse';
 
 const readFile = {
   name: 'read_file',
@@ -75,7 +76,7 @@ describe('checking a call against its parameters', () => {
     try {
       checkArguments(readFile, {});
     } catch (e) {
-      expect((e as Error).message).toBe('必須の引数「file_id」がありません。');
+      expect(messageOf(e)).toBe('必須の引数「file_id」がありません。');
     }
     expect.assertions(1);
   });

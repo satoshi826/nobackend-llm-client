@@ -1,5 +1,5 @@
 // Settings > Skills: list, create, edit (with the skill's files), import (zip, folder, SKILL.md) after a review, export
-import type { RefObject } from 'preact';
+import type { RefObject, TargetedEvent } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { memo } from 'preact/compat';
 import { showToast } from '../../../state/ui';
@@ -15,6 +15,7 @@ import { droppedSources, pickedSources } from '../sources';
 import { SkillFiles, type DraftFile } from './SkillFiles';
 import { ImportReview } from './ImportReview';
 import { t } from '../messages';
+import { messageOf } from '../../../lib/parse';
 
 const EMPTY: SkillDraft = { name: '', description: '', body: '', modelInvocable: true };
 /** The user's skills drawn at first, and added each time the list scrolls near its end */
@@ -38,7 +39,7 @@ function SkillEditor({ skill, area, onDone }: { skill?: Skill; area: RefObject<H
       showToast(skill ? t('tab.saved', { name: d.name }) : t('tab.created', { name: d.name }));
       onDone();
     } catch (e) {
-      setError((e as Error).message);
+      setError(messageOf(e));
     }
   };
   return (
@@ -50,7 +51,7 @@ function SkillEditor({ skill, area, onDone }: { skill?: Skill; area: RefObject<H
           value={d.name}
           maxLength={NAME_MAX}
           placeholder="code-review"
-          onInput={(e) => set({ name: (e.target as HTMLInputElement).value.toLowerCase().replace(/[\s_]+/g, '-') })}
+          onInput={(e) => set({ name: e.currentTarget.value.toLowerCase().replace(/[\s_]+/g, '-') })}
         />
         <span class="mt-0.5 block text-xs text-muted">{t('tab.nameHelp')}</span>
       </label>
@@ -62,7 +63,7 @@ function SkillEditor({ skill, area, onDone }: { skill?: Skill; area: RefObject<H
           maxLength={DESCRIPTION_MAX}
           value={d.description}
           placeholder={t('tab.descPlaceholder')}
-          onInput={(e) => set({ description: (e.target as HTMLTextAreaElement).value })}
+          onInput={(e) => set({ description: e.currentTarget.value })}
         />
         <span class="mt-0.5 block text-xs text-muted">{t('tab.descHelp')}</span>
       </label>
@@ -73,7 +74,7 @@ function SkillEditor({ skill, area, onDone }: { skill?: Skill; area: RefObject<H
           rows={12}
           value={d.body}
           placeholder={t('tab.bodyPlaceholder')}
-          onInput={(e) => set({ body: (e.target as HTMLTextAreaElement).value })}
+          onInput={(e) => set({ body: e.currentTarget.value })}
         />
       </label>
       <Checkbox class="text-sm" checked={d.modelInvocable} onChange={(v) => set({ modelInvocable: v })}>
@@ -204,8 +205,8 @@ export function SkillsTab() {
     if (r.errors.length) showToast(t('tab.importFailed', { list: r.errors.join(' / ') }), 'error');
     setQueue((q) => [...q, ...r.packages]);
   };
-  const picked = (e: Event) => {
-    const input = e.target as HTMLInputElement;
+  const picked = (e: TargetedEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
     if (input.files?.length) void onImport(pickedSources(input.files));
     input.value = '';
   };

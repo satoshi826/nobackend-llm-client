@@ -9,7 +9,7 @@ const SORTS: ModelSort[] = ['recommended', 'newest', 'name', 'price', 'context']
 
 export function ModelSortSelect() {
   return (
-    <Select aria-label={t('picker.sortLabel')} value={settings.value.modelSort} onChange={(e) => saveSettings({ modelSort: (e.target as HTMLSelectElement).value as ModelSort })}>
+    <Select aria-label={t('picker.sortLabel')} value={settings.value.modelSort} onChange={(e) => saveSettings({ modelSort: e.currentTarget.value as ModelSort })}>
       {SORTS.map((k) => (
         <option key={k} value={k}>
           {t(`picker.sort.${k}`)}

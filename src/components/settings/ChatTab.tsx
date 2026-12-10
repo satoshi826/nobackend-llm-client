@@ -20,7 +20,7 @@ export function ChatTab() {
               aria-label={t('chat.instructions')}
               placeholder={t('chat.instructionsPlaceholder')}
               value={textSettings.value.value.instructions}
-              onInput={(e) => void textSettings.save({ instructions: (e.target as HTMLTextAreaElement).value })}
+              onInput={(e) => void textSettings.save({ instructions: e.currentTarget.value })}
             />
           }
         />
@@ -40,7 +40,7 @@ export function ChatTab() {
               placeholder={t('chat.temperatureDefault')}
               value={s.temperature ?? ''}
               onChange={(e) => {
-                const v = (e.target as HTMLInputElement).value;
+                const v = e.currentTarget.value;
                 void saveSettings({ temperature: v === '' ? null : Math.max(0, Math.min(2, Number(v))) });
               }}
             />
@@ -50,7 +50,7 @@ export function ChatTab() {
           label={t('chat.toolSteps')}
           help={t('chat.toolStepsHelp')}
           control={
-            <Select aria-label={t('chat.toolSteps')} value={String(s.maxToolSteps)} onChange={(e) => saveSettings({ maxToolSteps: Number((e.target as HTMLSelectElement).value) })}>
+            <Select aria-label={t('chat.toolSteps')} value={String(s.maxToolSteps)} onChange={(e) => saveSettings({ maxToolSteps: Number(e.currentTarget.value) })}>
               {[10, 25, 50, 100].map((n) => (
                 <option key={n} value={n}>
                   {t('chat.toolStepsOption', { n: formatNumber(n) })}
@@ -72,7 +72,7 @@ export function ChatTab() {
           <Row
             label={t('chat.suggestionCount')}
             control={
-              <Select aria-label={t('chat.suggestionCount')} value={String(s.suggestionCount)} onChange={(e) => saveSettings({ suggestionCount: Number((e.target as HTMLSelectElement).value) })}>
+              <Select aria-label={t('chat.suggestionCount')} value={String(s.suggestionCount)} onChange={(e) => saveSettings({ suggestionCount: Number(e.currentTarget.value) })}>
                 {[1, 2, 3, 4, 5].map((n) => (
                   <option key={n} value={n}>
                     {t('chat.suggestionCountOption', { n })}
@@ -84,7 +84,7 @@ export function ChatTab() {
           <Row
             label={t('chat.suggestionTurns')}
             control={
-              <Select aria-label={t('chat.suggestionTurns')} value={String(s.suggestionTurns)} onChange={(e) => saveSettings({ suggestionTurns: Number((e.target as HTMLSelectElement).value) })}>
+              <Select aria-label={t('chat.suggestionTurns')} value={String(s.suggestionTurns)} onChange={(e) => saveSettings({ suggestionTurns: Number(e.currentTarget.value) })}>
                 {[1, 2, 3, 4, 5].map((n) => (
                   <option key={n} value={n}>
                     {t('chat.suggestionTurnsOption', { n })}
@@ -102,7 +102,7 @@ export function ChatTab() {
           <Row
             label={t('chat.compactThreshold')}
             control={
-              <Select aria-label={t('chat.compactThreshold')} value={String(Math.round(s.compactThreshold * 100))} onChange={(e) => saveSettings({ compactThreshold: Number((e.target as HTMLSelectElement).value) / 100 })}>
+              <Select aria-label={t('chat.compactThreshold')} value={String(Math.round(s.compactThreshold * 100))} onChange={(e) => saveSettings({ compactThreshold: Number(e.currentTarget.value) / 100 })}>
                 {[50, 60, 70, 80, 90].map((v) => (
                   <option key={v} value={v}>
                     {t('chat.compactThresholdOption', { n: formatNumber(v) })}

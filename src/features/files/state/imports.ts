@@ -13,6 +13,7 @@ import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
 import { leaveComposerMode } from '../../../components/extensions';
 import { textOf } from './lists';
+import { messageOf } from '../../../lib/parse';
 
 /** Characters of an attached file put directly into the message; the rest is read with read_file */
 export const ATTACH_INLINE_CHARS = 60_000;
@@ -63,7 +64,7 @@ export async function importFile(file: File, id: string, into: Into): Promise<Fi
     if (text.length < whole.length) showToast(t('import.truncated', { name: file.name, n: formatNumber(fdb.MAX_FILE_CHARS) }), 'error');
     return rec;
   } catch (e) {
-    showToast((e as Error).message, 'error');
+    showToast(messageOf(e), 'error');
     return null;
   }
 }
@@ -95,7 +96,7 @@ async function sizeOf(f: FileEntry): Promise<Pick<PendingAttachment, 'mime' | 'b
   try {
     return { mime: f.mime, bytes: f.bytes, long: (await textOf(f)).length > ATTACH_INLINE_CHARS };
   } catch (e) {
-    showToast((e as Error).message, 'error');
+    showToast(messageOf(e), 'error');
     return null;
   }
 }

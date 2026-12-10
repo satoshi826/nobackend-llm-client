@@ -12,6 +12,7 @@ import { classifyError } from './errors';
 import { openaiEfforts } from './apis';
 import { asksFlex, mediaOf, openAICompatibleAdapter, postStream, standardTier, stepsOf, textOf, toolResultText, type Fallback } from './openai-compatible';
 import { parseArgs, streamAnswer } from './stream';
+import { isRecord } from '../parse';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
 /** Web searches per answer at most (each one is billed) */
@@ -76,10 +77,9 @@ export function toResponsesInput(messages: ChatMessage[]): { instructions: strin
  * Whether a JSON Schema is strict-ready as it is (every object closed, with all its properties required): such a tool
  * is sent strict; any other is sent not strict, as the API would otherwise reshape it to fit
  */
-export function strictReady(s: unknown): boolean {
-  if (!s || typeof s !== 'object') return true;
-  const o = s as Record<string, any>;
-  const props: Record<string, unknown> = o.properties && typeof o.properties === 'object' ? o.properties : {};
+export function strictReady(o: unknown): boolean {
+  if (!isRecord(o)) return true;
+  const props = typeof o.properties === 'object' && o.properties !== null ? o.properties : {};
   if (o.type === 'object' || o.properties) {
     const required: unknown[] = Array.isArray(o.required) ? o.required : [];
     if (o.additionalProperties !== false || Object.keys(props).some((k) => !required.includes(k))) return false;

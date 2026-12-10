@@ -2,6 +2,7 @@
 // tools it is meant to use, the fewest calls that do it well, what the user turns down, and the check that judges what
 // a session left (npm run ax:check). The tester is given the scene and the requests only, never the rest. A scenario
 // that chains several tools is kept on purpose: it shows how the tools work together.
+import { isRecord } from '../../src/lib/parse.ts';
 import type { AxState, CallRecord, Files } from './call/session.ts';
 
 /** What a check reads: the session's state, with its calls, last files and last answer at hand */
@@ -67,7 +68,7 @@ export const runOf = (s: AxState): Run => ({ ...s, calls: s.turns.flatMap((t) =>
 // ---- What checks ask of a run ----
 
 const ok = (c: CallRecord) => !!c.result && !c.result.isError;
-const arg = (c: CallRecord, key: string): unknown => (c.arguments && typeof c.arguments === 'object' ? (c.arguments as Record<string, unknown>)[key] : undefined);
+const arg = (c: CallRecord, key: string): unknown => (isRecord(c.arguments) ? c.arguments[key] : undefined);
 const str = (c: CallRecord, key: string) => String(arg(c, key) ?? '');
 const calls = (r: Run, name: string) => r.calls.filter((c) => c.name === name);
 const text = (r: Run, path: string) => r.files[path]?.text;

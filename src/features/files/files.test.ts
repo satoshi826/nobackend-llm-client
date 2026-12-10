@@ -634,7 +634,7 @@ describe('file tools in skills', () => {
   });
   it('asks before every change under /skills, whatever the settings say', () => {
     const { deps } = memDeps();
-    const asks = (name: string, input: Record<string, unknown>) => tool(deps, name, { skillLoaded: true }).alwaysAsk?.(input as never) ?? false;
+    const asks = (name: string, input: Record<string, unknown>) => tool(deps, name, { skillLoaded: true }).alwaysAsk?.(input) ?? false;
     expect(asks('write_file', { path: '/skills/x/SKILL.md' })).toBe(true);
     expect(asks('write_file', { path: 'notes.md' })).toBe(false);
     expect(asks('edit_file', { path: '/skills/pdf-filler/scripts/fill.js' })).toBe(true);
@@ -644,7 +644,7 @@ describe('file tools in skills', () => {
     const { deps } = memDeps();
     const asks = (name: string, input: Record<string, unknown>) => {
       const t = tool(deps, name);
-      return t.alwaysAsk?.(t.prepare(input as never) as never) ?? false;
+      return t.alwaysAsk?.(t.prepare(input) as never) ?? false;
     };
     expect(asks('write_file', { path: 'AGENTS.md' })).toBe(true);
     expect(asks('write_file', { path: '/user/work/sub/agents.md' })).toBe(true);

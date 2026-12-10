@@ -71,7 +71,7 @@ export function VideoOptions() {
             placeholder={tv('bar.negativePlaceholder')}
             value={videoExtras.value.negativePrompt}
             aria-label={tv('bar.negative')}
-            onInput={(e) => (videoExtras.value = { ...videoExtras.value, negativePrompt: (e.target as HTMLTextAreaElement).value })}
+            onInput={(e) => (videoExtras.value = { ...videoExtras.value, negativePrompt: e.currentTarget.value })}
           />
         </OptionRow>
       )}
@@ -84,7 +84,7 @@ export function VideoOptions() {
             placeholder={tv('bar.seedPlaceholder')}
             value={videoExtras.value.seed}
             aria-label={tv('bar.seed')}
-            onInput={(e) => (videoExtras.value = { ...videoExtras.value, seed: (e.target as HTMLInputElement).value.replace(/[^\d-]/g, '') })}
+            onInput={(e) => (videoExtras.value = { ...videoExtras.value, seed: e.currentTarget.value.replace(/[^\d-]/g, '') })}
           />
         </OptionRow>
       )}
@@ -119,7 +119,16 @@ function LastFrame() {
           {tv('bar.lastFramePick')}
         </Button>
       )}
-      <input ref={input} type="file" accept="image/*" class="hidden" onChange={(e) => void pick((e.target as HTMLInputElement).files?.[0]).then(() => ((e.target as HTMLInputElement).value = ''))} />
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        class="hidden"
+        onChange={(e) => {
+          const el = e.currentTarget;
+          void pick(el.files?.[0]).then(() => (el.value = ''));
+        }}
+      />
     </span>
   );
 }
@@ -187,7 +196,16 @@ export function VideoStart() {
           <Icon name="image" class="size-4" />
         </IconButton>
       )}
-      <input ref={input} type="file" accept="image/*" class="hidden" onChange={(e) => void pick((e.target as HTMLInputElement).files?.[0]).then(() => ((e.target as HTMLInputElement).value = ''))} />
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        class="hidden"
+        onChange={(e) => {
+          const el = e.currentTarget;
+          void pick(el.files?.[0]).then(() => (el.value = ''));
+        }}
+      />
     </span>
   );
 }

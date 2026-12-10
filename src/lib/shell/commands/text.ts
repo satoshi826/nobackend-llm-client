@@ -650,7 +650,7 @@ async function format(ctx: CommandContext, fmt: string, args: string[]): Promise
           s = cEscapes(arg ?? '', true).text;
           break;
         case 'q':
-          s = /^[\w@%+=:,./-]+$/.test(arg ?? '') ? arg! : `'${(arg ?? '').replace(/'/g, "'\\''")}'`;
+          s = /^[\w@%+=:,./-]+$/.test(arg ?? '') ? arg : `'${(arg ?? '').replace(/'/g, "'\\''")}'`;
           break;
         case 'c':
           s = (arg ?? '').charAt(0);
@@ -890,7 +890,7 @@ const od: Command = {
     const all = concat(parts);
     if (skip > all.length) return fail(ctx, 'cannot skip past end of combined input');
     const data = all.subarray(skip, skip + limit);
-    const address = (n: number) => (radix === 'n' ? '' : n.toString({ d: 10, o: 8, x: 16 }[radix]!).padStart(radix === 'x' ? 6 : 7, '0'));
+    const address = (n: number) => (radix === 'n' ? '' : n.toString({ d: 10, o: 8, x: 16 }[radix]).padStart(radix === 'x' ? 6 : 7, '0'));
     const pad = ' '.repeat(address(0).length);
     // GNU lines the types' columns up: each takes the widest type's line, and its fields share the spaces left over
     const lineWidth = Math.max(...types.map((t) => (t.width + 1) * (perLine / t.size)));

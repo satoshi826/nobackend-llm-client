@@ -88,7 +88,7 @@ describe('new chats (drafts)', () => {
 
   it('change only the draft until it is saved', async () => {
     const id = draft.value.id;
-    await updateConversation({ title: 'Other', id: 'sneaky' } as Partial<Conversation>);
+    await updateConversation({ title: 'Other', id: 'sneaky' });
     expect(draft.value).toMatchObject({ id, title: 'Other' });
     expect(await repo.listConversations()).toEqual([]);
   });

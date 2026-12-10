@@ -4,6 +4,7 @@
 import { formatBytes, formatNumber, TranslatedError } from '../i18n';
 import { baseName, extOf, folderOf } from '../paths';
 import { listZip, ZipError } from '../zip';
+import { messageOf } from '../parse';
 import { parseSkillMd, validateSkill, type SkillDraft } from './skill';
 import { cleanSkillPath, MAX_SKILL_BYTES, MAX_SKILL_FILES, MAX_SKILL_FILE_BYTES, skillFilesProblem, type SkillFile } from './files';
 import { fileMime } from '../paths';
@@ -55,7 +56,7 @@ const isJunk = (path: string) => path.split('/').includes('__MACOSX') || ['.DS_S
  */
 export async function readSkillSources(sources: ImportSource[]): Promise<ReadResult> {
   const out: ReadResult = { packages: [], errors: [] };
-  const fail = (name: string, e: unknown) => out.errors.push(t('package.error', { name, error: e instanceof ZipError ? t('package.badZip') : (e as Error).message }));
+  const fail = (name: string, e: unknown) => out.errors.push(t('package.error', { name, error: e instanceof ZipError ? t('package.badZip') : messageOf(e) }));
   const folder: Entry[] = [];
   for (const s of sources) {
     const path = s.path.replace(/\\/g, '/');
@@ -101,7 +102,7 @@ async function readEntries(all: Entry[], source: string, out: ReadResult) {
       const files = rest.map((e) => ({ path: cleanSkillPath(e.path.slice(root.length)), entry: e }));
       out.packages.push(await packageOf(await md.open(), files));
     } catch (e) {
-      out.errors.push(t('package.error', { name, error: e instanceof ZipError ? t('package.badZip') : (e as Error).message }));
+      out.errors.push(t('package.error', { name, error: e instanceof ZipError ? t('package.badZip') : messageOf(e) }));
     }
   }
 }

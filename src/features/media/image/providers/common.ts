@@ -81,7 +81,7 @@ export function extrasFor(m: ImageModelInfo | undefined, chosen: ImageExtras | u
     const v = chosen?.[s.key];
     if (takes(s, v) && v !== s.default && extraApplies(s, p)) out[s.key] = v;
   }
-  return Object.keys(out).length ? (out as ImageExtras) : undefined;
+  return Object.keys(out).length ? out : undefined;
 }
 
 /**

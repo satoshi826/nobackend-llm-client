@@ -8,6 +8,7 @@ import { joinUrl } from '../../../../lib/providers/send';
 import { OPENROUTER_ROUTING_PARAMS, openrouterRouting } from '../../../../lib/providers/presets/openrouter';
 import { detailOf, ProviderFailure } from '../../../../lib/providers/errors';
 import { blobToDataUrl } from '../../../../lib/base64';
+import { isRecord } from '../../../../lib/parse';
 import type { VideoParams } from '../../records';
 import { fetchModelList, getJson, jsonPost, send } from '../../api';
 import { perSecondFor, type VideoModelInfo, type VideoProvider } from './types';
@@ -22,9 +23,9 @@ const VEO_ENDPOINT = 'google-vertex';
  * token, per image) cannot be priced from the request
  */
 export function perSecondFromSkus(skus: unknown): Record<string, number> | undefined {
-  if (!skus || typeof skus !== 'object') return undefined;
+  if (!isRecord(skus)) return undefined;
   const out: Record<string, number> = {};
-  for (const [k, v] of Object.entries(skus as Record<string, unknown>)) {
+  for (const [k, v] of Object.entries(skus)) {
     const n = Number(v);
     if (!Number.isFinite(n)) continue;
     const usd = /^duration_seconds(?:_(with|without)_audio)?(?:_(\w+))?$/.exec(k);

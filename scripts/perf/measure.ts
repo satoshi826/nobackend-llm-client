@@ -98,7 +98,7 @@ export class Probe {
   }
 
   private async cdpMetrics(): Promise<Record<string, number>> {
-    const { metrics } = (await this.cdp.send('Performance.getMetrics')) as { metrics: { name: string; value: number }[] };
+    const { metrics } = await this.cdp.send('Performance.getMetrics');
     return Object.fromEntries(metrics.map((m) => [m.name, m.value]));
   }
 

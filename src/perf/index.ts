@@ -63,10 +63,10 @@ const SITE = {
 export const PERF_PROVIDER = 'perf';
 
 const conversation = (id: string, title: string, at: number, leaf: string | null): Conversation =>
-  ({ id, title, createdAt: at, updatedAt: at, currentLeafId: leaf, providerId: PERF_PROVIDER, modelId: 'mock-private-fast', pinned: 0, tags: [] }) as Conversation;
+  ({ id, title, createdAt: at, updatedAt: at, currentLeafId: leaf, providerId: PERF_PROVIDER, modelId: 'mock-private-fast', pinned: 0, tags: [] });
 
 const message = (id: string, conversationId: string, parentId: string | null, role: 'user' | 'assistant', text: string, at: number): MessageRecord =>
-  ({ id, conversationId, parentId, role, parts: [{ type: 'text', text, state: 'done' }], createdAt: at, status: 'done' }) as MessageRecord;
+  ({ id, conversationId, parentId, role, parts: [{ type: 'text', text, state: 'done' }], createdAt: at, status: 'done' });
 
 /** An answer of the usual kind: paragraphs, a list, a code block and a table */
 function answer(n: number): string {
@@ -150,11 +150,11 @@ function mixedConversation(n: number, now: number): MessageRecord[] {
   const out: MessageRecord[] = [];
   const add = (parentId: string | null, role: 'user' | 'assistant', turn: number): MessageRecord => {
     const i = out.length;
-    const m = {
+    const m: MessageRecord = {
       ...message(`${LONG_CONVERSATION}-${i}`, LONG_CONVERSATION, parentId, role, '', now - (n - i) * 60_000),
       parts: role === 'user' ? [{ type: 'text', text: question(turn), state: 'done' }] : answerParts(turn),
       ...(role === 'assistant' ? { meta: { providerId: PERF_PROVIDER, model: 'mock-private-fast', usage: { inputTokens: 2000 + turn * 40, outputTokens: 300 + (turn % 700) }, costUsd: 0.001 } } : {})
-    } as MessageRecord;
+    };
     out.push(m);
     return m;
   };

@@ -36,7 +36,7 @@ function QualityTags({ family }: { family: TagFamily }) {
             class="block w-full resize-none"
             value={text}
             aria-label={ti('bar.qualityField', { family: preset.name })}
-            onInput={(e) => void setText((e.target as HTMLTextAreaElement).value)}
+            onInput={(e) => void setText(e.currentTarget.value)}
           />
           <div class="flex items-center justify-between gap-2">
             <span class="min-w-0 text-xs leading-5 text-muted">{ti(preset.at === 'start' ? 'bar.qualityStart' : 'bar.qualityEnd', { family: preset.name })}</span>
@@ -174,7 +174,7 @@ export function ImageOptions() {
       )}
       {styles.length > 0 && (
         <OptionRow label={ti('bar.style')}>
-          <Select compact aria-label={ti('bar.style')} class="max-w-[10rem]" value={d.style} onChange={(e) => void setImageDefaults({ style: (e.target as HTMLSelectElement).value })}>
+          <Select compact aria-label={ti('bar.style')} class="max-w-[10rem]" value={d.style} onChange={(e) => void setImageDefaults({ style: e.currentTarget.value })}>
             <option value="">{ti('bar.noStyle')}</option>
             {styles.map((s) => (
               <option key={s} value={s}>
@@ -203,7 +203,7 @@ export function ImageOptions() {
             placeholder={ti('bar.negativePlaceholder')}
             value={d.negativePrompt}
             aria-label={ti('bar.negative')}
-            onInput={(e) => void setImageDefaults({ negativePrompt: (e.target as HTMLTextAreaElement).value })}
+            onInput={(e) => void setImageDefaults({ negativePrompt: e.currentTarget.value })}
           />
         </OptionRow>
       )}
@@ -216,7 +216,7 @@ export function ImageOptions() {
             placeholder={ti('bar.seedPlaceholder')}
             value={d.seed}
             aria-label={ti('bar.seed')}
-            onInput={(e) => void setImageDefaults({ seed: (e.target as HTMLInputElement).value.replace(/[^\d-]/g, '') })}
+            onInput={(e) => void setImageDefaults({ seed: e.currentTarget.value.replace(/[^\d-]/g, '') })}
           />
         </OptionRow>
       )}

@@ -11,7 +11,7 @@ import { textSettings } from './settings';
 const conv = { id: 'c1' } as Conversation;
 let n = 0;
 const msg = (role: 'user' | 'assistant', parts: Part[], extra: Partial<MessageRecord> = {}): MessageRecord =>
-  ({ id: `m${++n}`, conversationId: conv.id, parentId: null, createdAt: n, status: 'done', role, parts, ...extra }) as MessageRecord;
+  ({ id: `m${++n}`, conversationId: conv.id, parentId: null, createdAt: n, status: 'done', role, parts, ...extra });
 const text = (t: string): Part => ({ type: 'text', text: t });
 const tool = (name: string, o: Partial<Extract<Part, { type: 'tool' }>>): Part => ({ type: 'tool', toolCallId: `t${++n}`, name, argsText: '', state: 'output-available', ...o });
 

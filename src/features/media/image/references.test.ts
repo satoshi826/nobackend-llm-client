@@ -101,7 +101,7 @@ describe('reference images a chat model names for generate_image', () => {
       expect.objectContaining({ english: expect.stringMatching(/^This conversation's image model takes no reference images\..*Settings → Images/) })
     );
     expect(params(makeImageTool(run, { promptStyle: 'natural', references: { max: 3, role: 'content' } })).reference_images.maxItems).toBe(3);
-    const input = makeImageTool(run).prepare!({ prompt: 'a cat', reference_images: [' a ', 'a', '', 4, 'b'] });
+    const input = makeImageTool(run).prepare({ prompt: 'a cat', reference_images: [' a ', 'a', '', 4, 'b'] });
     expect(input).toMatchObject({ reference_images: ['a', 'b'] });
   });
 });

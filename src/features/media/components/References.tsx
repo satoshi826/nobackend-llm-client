@@ -63,7 +63,7 @@ export function ReferenceButton() {
         multiple
         class="hidden"
         onChange={(e) => {
-          const el = e.target as HTMLInputElement;
+          const el = e.currentTarget;
           const files = [...(el.files ?? [])].filter((f) => f.type.startsWith('image/'));
           el.value = '';
           if (files.length) void addReferenceFiles(files);

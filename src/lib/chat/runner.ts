@@ -12,6 +12,7 @@ import { applyEvent, type BlockMap } from './events';
 import { buildRequestMessages, resolveMedia, turnMessages, type MediaCaps } from './request';
 import { t } from './messages';
 import { inEnglish, TranslatedError } from '../i18n';
+import { messageOf } from '../parse';
 
 export { applyEvent } from './events';
 export { buildRequestMessages, turnMessages } from './request';
@@ -198,7 +199,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
         }
       }
     } catch (e) {
-      applyEvent(msg, { type: 'error', error: { kind: o.signal.aborted ? 'aborted' : 'server', message: String((e as Error)?.message ?? e) } }, blocks);
+      applyEvent(msg, { type: 'error', error: { kind: o.signal.aborted ? 'aborted' : 'server', message: messageOf(e) } }, blocks);
       sawTerminal = true;
       failed = true;
     }

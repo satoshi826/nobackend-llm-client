@@ -137,9 +137,9 @@ export function sqlEngine(sqlite3: Sqlite3Static): SqlEngine {
       const stack = wasm.pstack.pointer;
       let db: number;
       try {
-        const pDb = wasm.pstack.allocPtr() as number;
+        const pDb = wasm.pstack.allocPtr();
         const rc = capi.sqlite3_open_v2(':memory:', pDb, capi.SQLITE_OPEN_READWRITE | capi.SQLITE_OPEN_CREATE, null as unknown as string);
-        db = wasm.peekPtr(pDb) as number;
+        db = wasm.peekPtr(pDb);
         if (rc) {
           capi.sqlite3_close_v2(db);
           throw new SqlError('unable to open database file', rc);
@@ -165,7 +165,7 @@ export function sqlEngine(sqlite3: Sqlite3Static): SqlEngine {
       capi.sqlite3_db_config(db, capi.SQLITE_DBCONFIG_DQS_DML, 1, 0);
       capi.sqlite3_db_config(db, capi.SQLITE_DBCONFIG_DQS_DDL, 1, 0);
       // After the bytes are in: sqlite3_deserialize attaches them itself
-      capi.sqlite3_set_authorizer(db, authorize as never, 0);
+      capi.sqlite3_set_authorizer(db, authorize, 0);
       return database(db, wal);
     }
   };

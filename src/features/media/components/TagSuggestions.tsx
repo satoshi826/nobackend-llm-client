@@ -34,9 +34,9 @@ function pick(api: ComposerApi, m: TagMatch) {
 /** Keys in the input box while suggestions show; true when handled */
 export function tagKeys(e: KeyboardEvent, api: ComposerApi): boolean {
   const list = suggestionsFor(api.text);
-  const box = e.target as HTMLTextAreaElement;
+  const box = e.target;
   // Only for the tag at the end, where the caret is
-  if (!list.length || e.isComposing || box.selectionStart !== api.text.length) return false;
+  if (!list.length || e.isComposing || !(box instanceof HTMLTextAreaElement) || box.selectionStart !== api.text.length) return false;
   const i = activeIndex(api.text, list.length);
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     active.value = { text: api.text, index: (i + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length };

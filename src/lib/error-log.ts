@@ -27,9 +27,9 @@ export function recentErrors(): ErrorEntry[] {
 
 /** Uncaught errors and rejections of the page */
 export function watchPageErrors(target: Pick<Window, 'addEventListener'>) {
-  target.addEventListener('error', (ev) => noteError({ source: 'window', message: (ev as ErrorEvent).message || 'error' }));
+  target.addEventListener('error', (ev) => noteError({ source: 'window', message: ev.message || 'error' }));
   target.addEventListener('unhandledrejection', (ev) => {
-    const r = (ev as PromiseRejectionEvent).reason;
+    const r = ev.reason;
     noteError({ source: 'promise', message: r instanceof Error ? `${r.name}: ${r.message}` : r });
   });
 }

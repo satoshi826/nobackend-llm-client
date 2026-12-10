@@ -115,7 +115,7 @@ function serve(port: MessagePort, { files, network, started }: NonNullable<typeo
     try {
       py = await started;
     } catch (err) {
-      return say({ failed: `python3: Python did not start: ${(err as Error)?.message ?? err}` });
+      return say({ failed: `python3: Python did not start: ${err instanceof Error ? err.message : String(err)}` });
     }
     say({ started: true });
     let r: PyResult;
@@ -136,7 +136,7 @@ function serve(port: MessagePort, { files, network, started }: NonNullable<typeo
           try {
             await py.loadPackage(names, { messageCallback: () => {}, errorCallback: (msg) => errors.push(msg) });
           } catch (err) {
-            errors.push(String((err as Error)?.message ?? err));
+            errors.push(err instanceof Error ? err.message : String(err));
           }
           const missing = names.filter((n) => !(n in py.loadedPackages));
           if (missing.length) return `python3: could not load ${inWords(missing)} from ${fromCdn(lock, missing).length ? PYODIDE_CDN : 'the app'}${errors.length ? `: ${errors.join('; ')}` : ''}`;
@@ -145,7 +145,7 @@ function serve(port: MessagePort, { files, network, started }: NonNullable<typeo
         return undefined;
       });
     } catch (err) {
-      return say({ failed: `python3: ${(err as Error)?.message ?? err}` });
+      return say({ failed: `python3: ${err instanceof Error ? err.message : String(err)}` });
     }
     try {
       postMessage({ imported: importedFromPackages(py, lock) });

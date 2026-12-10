@@ -81,7 +81,7 @@ async function python(ctx: CommandContext, host: PythonHost): Promise<number> {
       return 2;
     }
   }
-  return runIt(ctx, host, a as Extract<PythonArgs, { args: string[] }>, script, stdin);
+  return runIt(ctx, host, a, script, stdin);
 }
 
 /** A module's file in the folder python3 starts in (-m NAME runs it), when it has one */
@@ -195,7 +195,7 @@ async function inWorker(host: PythonHost, run: PyRun): Promise<PyResult | string
           void worker.failed.then((why) => end(`python3: ${why}`));
           ch.port1.postMessage({ run });
         },
-        (err) => end(`python3: Pyodide's files could not be loaded: ${(err as Error)?.message ?? err}`)
+        (err) => end(`python3: Pyodide's files could not be loaded: ${err instanceof Error ? err.message : String(err)}`)
       );
     });
   } finally {

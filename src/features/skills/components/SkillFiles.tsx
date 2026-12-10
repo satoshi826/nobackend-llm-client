@@ -13,6 +13,7 @@ import { formatBytes } from '../../../lib/i18n';
 import { droppedSources, pickedSources } from '../sources';
 import { readSkillFileData } from '../../../lib/db/skills';
 import { t } from '../messages';
+import { messageOf } from '../../../lib/parse';
 
 /** A file in the edit view: one the skill has (id, unless its bytes changed), or new bytes (data) */
 export interface DraftFile {
@@ -50,7 +51,7 @@ function TextFileDialog({ file, onApply, onClose }: { file: DraftFile; onApply(t
             rows={18}
             aria-label={t('files.text')}
             value={text.now}
-            onInput={(e) => setText({ ...text, now: (e.target as HTMLTextAreaElement).value })}
+            onInput={(e) => setText({ ...text, now: e.currentTarget.value })}
           />
           <p class="text-xs text-muted">{t('files.textHelp')}</p>
           <div class="flex justify-end gap-2">
@@ -90,7 +91,7 @@ const FileRow = memo(function FileRow({ f, onOpen, onRename, onDelete }: { f: Dr
             aria-label={t('files.pathLabel')}
             value={path}
             onInput={(e) => {
-              setPath((e.target as HTMLInputElement).value);
+              setPath(e.currentTarget.value);
               setError('');
             }}
             onKeyDown={(e) => e.key === 'Enter' && commit()}
@@ -147,7 +148,7 @@ export function SkillFiles({ files, onChange }: { files: DraftFile[]; onChange(f
     try {
       into = folder.trim() ? `${cleanSkillPath(folder)}/` : '';
     } catch (e) {
-      showToast((e as Error).message, 'error');
+      showToast(messageOf(e), 'error');
       return;
     }
     const next = [...latest.current];
@@ -160,7 +161,7 @@ export function SkillFiles({ files, onChange }: { files: DraftFile[]; onChange(f
         taken.add(pathKey(path));
         next.push({ path, mime: await fileMime(path, s.file, s.file.type), bytes: s.file.size, data: s.file });
       } catch (e) {
-        errors.push(t('files.addError', { name: s.path, error: (e as Error).message }));
+        errors.push(t('files.addError', { name: s.path, error: messageOf(e) }));
       }
     }
     onChange(next.sort((a, b) => a.path.localeCompare(b.path)));
@@ -172,7 +173,7 @@ export function SkillFiles({ files, onChange }: { files: DraftFile[]; onChange(f
     try {
       path = cleanSkillPath(raw);
     } catch (e) {
-      return (e as Error).message;
+      return messageOf(e);
     }
     const next = latest.current.map((x) => (x === f ? { ...x, path } : x)).sort((a, b) => a.path.localeCompare(b.path));
     const problem = skillFilesProblem(next);
@@ -226,7 +227,7 @@ export function SkillFiles({ files, onChange }: { files: DraftFile[]; onChange(f
           if (e.dataTransfer) void droppedSources(e.dataTransfer).then(add);
         }}
       >
-        <TextField compact class="w-40 min-w-0 flex-1 font-mono sm:flex-none" aria-label={t('files.folderLabel')} placeholder={t('files.folderPlaceholder')} value={folder} onInput={(e) => setFolder((e.target as HTMLInputElement).value)} />
+        <TextField compact class="w-40 min-w-0 flex-1 font-mono sm:flex-none" aria-label={t('files.folderLabel')} placeholder={t('files.folderPlaceholder')} value={folder} onInput={(e) => setFolder(e.currentTarget.value)} />
         <Button variant="outline" onClick={() => picker.current?.click()}>
           <Icon name="upload" class="size-4" />
           {t('files.add')}
@@ -238,7 +239,7 @@ export function SkillFiles({ files, onChange }: { files: DraftFile[]; onChange(f
           multiple
           class="hidden"
           onChange={(e) => {
-            const input = e.target as HTMLInputElement;
+            const input = e.currentTarget;
             if (input.files?.length) void add(pickedSources(input.files));
             input.value = '';
           }}

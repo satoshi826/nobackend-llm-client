@@ -36,6 +36,7 @@ async function parameters(blob: Blob): Promise<string | undefined> {
     if (type === 'tEXt') return new TextDecoder('latin1').decode(data).replace(/^parameters\0/, '');
     if (type === 'iTXt') return new TextDecoder().decode(data.subarray(15));
   }
+  return undefined;
 }
 
 const png = () => new Blob([PNG], { type: 'image/png' });

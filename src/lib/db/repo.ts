@@ -157,6 +157,7 @@ function hitIn(m: Searchable, q: string): SearchHit | undefined {
     const raw = text.slice(start, i + q.length + 40).replace(/\|?-{3,}\|?|[|#*`>]+/g, ' ');
     return { conversationId: m.conversationId, messageId: m.id, snippet: (start > 0 ? '…' : '') + raw.replace(/\s+/g, ' ').trim() };
   }
+  return undefined;
 }
 
 /**

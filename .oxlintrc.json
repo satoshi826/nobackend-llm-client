@@ -1,18 +1,8 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": [
-    "typescript",
-    "unicorn",
-    "oxc",
-    "react",
-    "import"
-  ],
-  "jsPlugins": [
-    "./scripts/lint/rules.js"
-  ],
-  "categories": {
-    "correctness": "error"
-  },
+  "plugins": ["typescript", "unicorn", "oxc", "react", "import"],
+  "jsPlugins": ["./scripts/lint/rules.js"],
+  "categories": { "correctness": "error" },
   "rules": {
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "warn",
@@ -20,20 +10,146 @@
     "react/immutability": "off",
     "react/refs": "off",
     "react/purity": "off",
-    "repo/post-message-statement": "error"
+    "repo/post-message-statement": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/consistent-type-assertions": [
+      "error",
+      { "assertionStyle": "never" }
+    ],
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unnecessary-type-assertion": "error",
+    "typescript/no-unnecessary-type-parameters": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/switch-exhaustiveness-check": "error"
   },
-  "ignorePatterns": [
-    "dist/**",
-    "node_modules/**"
-  ],
+  "ignorePatterns": ["dist/**", "node_modules/**"],
   "overrides": [
     {
-      "files": [
-        "sandbox/*.js"
-      ],
+      "files": ["sandbox/*.js"],
+      "rules": { "no-unused-vars": "off" }
+    },
+    {
+      "files": ["**/*.js", "**/*.mjs", "**/*.cjs"],
       "rules": {
-        "no-unused-vars": "off"
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unnecessary-type-assertion": "off",
+        "typescript/no-unnecessary-type-parameters": "off",
+        "typescript/only-throw-error": "off",
+        "typescript/switch-exhaustiveness-check": "off",
+        "typescript/await-thenable": "off",
+        "typescript/no-array-delete": "off",
+        "typescript/no-base-to-string": "off",
+        "typescript/no-duplicate-type-constituents": "off",
+        "typescript/no-floating-promises": "off",
+        "typescript/no-for-in-array": "off",
+        "typescript/no-implied-eval": "off",
+        "typescript/no-meaningless-void-operator": "off",
+        "typescript/no-misused-spread": "off",
+        "typescript/no-redundant-type-constituents": "off",
+        "typescript/require-array-sort-compare": "off",
+        "typescript/restrict-template-expressions": "off",
+        "typescript/unbound-method": "off"
       }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/no-non-null-assertion": "off" }
+    },
+    {
+      "files": ["fetch/**", "scripts/e2e/**", "src/features/files/**", "src/features/media/**", "src/features/web/**", "src/lib/db/**", "src/lib/fetcher/**", "src/lib/markdown/**", "src/lib/platform/**", "src/lib/providers/**", "src/lib/sandbox/**", "src/lib/tools/**", "src/lib/vault/**", "src/state/**", "vault/**", "vite.config.ts", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/no-explicit-any": "off" }
+    },
+    {
+      "files": ["fetch/**", "sandbox/**", "scripts/ax/**", "scripts/e2e/**", "scripts/perf/**", "scripts/pyodide-packages.ts", "scripts/update-tags.ts", "src/App.tsx", "src/components/**", "src/features/about/**", "src/features/files/**", "src/features/media/**", "src/features/sandbox/**", "src/features/skills/**", "src/features/usage/**", "src/features/web/**", "src/lib/chat/**", "src/lib/crypto/**", "src/lib/db/**", "src/lib/error-log.ts", "src/lib/fetcher/**", "src/lib/i18n/**", "src/lib/markdown/**", "src/lib/model-path.ts", "src/lib/platform/**", "src/lib/providers/**", "src/lib/sandbox/**", "src/lib/session.ts", "src/lib/shell/**", "src/lib/skills/**", "src/lib/tools/**", "src/lib/vault/**", "src/lib/vfs/**", "src/lib/zip.ts", "src/perf/**", "src/state/**", "vault/**", "vite.config.ts", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/consistent-type-assertions": "off" }
+    },
+    {
+      "files": ["fetch/**", "sandbox/**", "scripts/ax/**", "scripts/e2e/**", "scripts/perf/**", "scripts/python-packages.ts", "scripts/update-tags.ts", "src/components/**", "src/features/files/**", "src/features/media/**", "src/features/skills/**", "src/features/web/**", "src/lib/chat/**", "src/lib/db/**", "src/lib/fetcher/**", "src/lib/markdown/**", "src/lib/sandbox/**", "src/lib/session.ts", "src/lib/shell/**", "src/lib/skills/**", "src/lib/tools/**", "src/lib/vault/**", "src/lib/vfs/**", "src/main.tsx", "src/perf/**", "src/state/**", "vault/**"],
+      "rules": { "typescript/no-non-null-assertion": "off" }
+    },
+    {
+      "files": ["fetch/**", "sandbox/**", "scripts/ax/**", "scripts/e2e/**", "scripts/pyodide-packages.ts", "scripts/python-packages.ts", "scripts/shell-diff/**", "src/features/files/**", "src/features/media/**", "src/features/web/**", "src/lib/chat/**", "src/lib/crypto/**", "src/lib/db/**", "src/lib/error-log.ts", "src/lib/fetcher/**", "src/lib/markdown/**", "src/lib/platform/**", "src/lib/providers/**", "src/lib/sandbox/**", "src/lib/vault/**", "src/perf/**", "src/state/**", "vault/**", "vite.config.ts", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/no-unsafe-assignment": "off" }
+    },
+    {
+      "files": ["fetch/**", "sandbox/**", "scripts/e2e/**", "scripts/perf/**", "scripts/pyodide-packages.ts", "scripts/python-packages.ts", "src/components/**", "src/features/files/**", "src/features/media/**", "src/features/web/**", "src/lib/chat/**", "src/lib/crypto/**", "src/lib/db/**", "src/lib/fetcher/**", "src/lib/markdown/**", "src/lib/platform/**", "src/lib/providers/**", "src/lib/sandbox/**", "src/lib/tools/**", "src/lib/vault/**", "src/state/**", "vault/**", "vite.config.ts", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/no-unsafe-member-access": "off" }
+    },
+    {
+      "files": ["fetch/**", "sandbox/**", "scripts/e2e/**", "scripts/pyodide-packages.ts", "scripts/python-packages.ts", "src/features/files/**", "src/features/media/**", "src/features/web/**", "src/lib/db/**", "src/lib/fetcher/**", "src/lib/markdown/**", "src/lib/platform/**", "src/lib/providers/**", "src/lib/sandbox/**", "src/state/**", "vault/**", "vite.config.ts", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/no-unsafe-call": "off" }
+    },
+    {
+      "files": ["scripts/ax/**", "scripts/e2e/**", "scripts/pyodide-packages.ts", "scripts/python-packages.ts", "src/components/**", "src/features/media/**", "src/lib/db/**", "src/lib/providers/**", "src/lib/shell/**", "vite.config.ts", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/no-unsafe-return": "off" }
+    },
+    {
+      "files": ["fetch/**", "scripts/ax/**", "scripts/e2e/**", "scripts/pyodide-packages.ts", "scripts/python-packages.ts", "src/components/**", "src/features/media/**", "src/features/web/**", "src/lib/db/**", "src/lib/fetcher/**", "src/lib/markdown/**", "src/lib/platform/**", "src/lib/providers/**", "src/lib/sandbox/**", "src/lib/vfs/**", "vite.config.ts", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/no-unsafe-argument": "off" }
+    },
+    {
+      "files": ["fetch/**", "sandbox/**", "scripts/ax/**", "scripts/e2e/**", "scripts/perf/**", "scripts/python-packages.ts", "src/components/**", "src/features/about/**", "src/features/files/**", "src/features/media/**", "src/features/web/**", "src/lib/chat/**", "src/lib/db/**", "src/lib/error-log.ts", "src/lib/markdown/**", "src/lib/providers/**", "src/lib/sandbox/**", "src/lib/shell/**", "src/lib/vault/**", "src/perf/**", "src/state/**", "vault/**", "vite.config.ts", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/no-unnecessary-type-assertion": "off" }
+    },
+    {
+      "files": ["src/lib/chat/**", "src/lib/db/**"],
+      "rules": { "typescript/no-unnecessary-type-parameters": "off" }
+    },
+    {
+      "files": ["src/features/files/**", "src/lib/shell/**"],
+      "rules": { "typescript/only-throw-error": "off" }
+    },
+    {
+      "files": ["fetch/**", "src/components/**", "src/features/files/**", "src/lib/providers/**", "src/lib/shell/**"],
+      "rules": { "typescript/switch-exhaustiveness-check": "off" }
+    },
+    {
+      "files": ["src/lib/db/**"],
+      "rules": { "typescript/await-thenable": "off" }
+    },
+    {
+      "files": ["scripts/ax/**", "scripts/e2e/**", "src/lib/db/**", "src/lib/error-log.ts", "src/lib/shell/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/no-base-to-string": "off" }
+    },
+    {
+      "files": ["src/components/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/no-floating-promises": "off" }
+    },
+    {
+      "files": ["scripts/ax/**", "scripts/perf/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/no-implied-eval": "off" }
+    },
+    {
+      "files": ["scripts/e2e/**", "src/App.tsx", "src/features/files/**", "src/features/media/**", "src/state/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/no-meaningless-void-operator": "off" }
+    },
+    {
+      "files": ["fetch/**", "src/features/media/**", "src/lib/db/**", "src/lib/media/**", "src/lib/providers/**", "src/lib/shell/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/no-misused-spread": "off" }
+    },
+    {
+      "files": ["scripts/pyodide-packages.ts"],
+      "rules": { "typescript/no-redundant-type-constituents": "off" }
+    },
+    {
+      "files": ["scripts/e2e/**", "scripts/perf/**", "src/lib/db/**"],
+      "rules": { "typescript/restrict-template-expressions": "off" }
+    },
+    {
+      "files": ["scripts/ax/**", "scripts/e2e/**", "src/components/**", "src/features/files/**", "src/features/media/**", "src/features/skills/**", "src/features/usage/**", "src/lib/db/**", "src/lib/providers/**", "src/lib/sandbox/**", "src/state/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/unbound-method": "off" }
     }
-  ]
+  ],
+  "options": { "typeAware": true }
 }

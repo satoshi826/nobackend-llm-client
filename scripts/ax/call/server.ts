@@ -77,8 +77,14 @@ async function stop() {
 process.on('SIGTERM', () => void stop());
 
 const http = createHttpServer(async (req, res) => {
-  if (req.url === '/ping') return res.end('ok');
-  if (req.method !== 'POST' || req.url !== '/run') return res.writeHead(404).end();
+  if (req.url === '/ping') {
+    res.end('ok');
+    return;
+  }
+  if (req.method !== 'POST' || req.url !== '/run') {
+    res.writeHead(404).end();
+    return;
+  }
   running++;
   try {
     let body = '';

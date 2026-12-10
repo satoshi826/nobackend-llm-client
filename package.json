@@ -60,6 +60,7 @@
     "fake-indexeddb": "^6.2.8",
     "jsdom": "^31.0.1",
     "oxlint": "^1.95.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "playwright": "^1.65.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",

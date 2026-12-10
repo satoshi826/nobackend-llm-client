@@ -64,12 +64,15 @@ export function sqlEngine(sqlite3: Sqlite3Static): SqlEngine {
         },
         bind(values) {
           capi.sqlite3_reset(st);
-          values.forEach((v, i) => {
-            if (v === null) return capi.sqlite3_bind_null(st, i + 1);
+          for (const [i, v] of values.entries()) {
+            if (v === null) {
+              capi.sqlite3_bind_null(st, i + 1);
+              continue;
+            }
             // Copied into the module's memory here, which SQLite frees: the wrapper fails on a string or bytes (3.54.1)
             const [p, n] = wasm.allocCString(v, true);
             capi.sqlite3_bind_text(st, i + 1, p, n, capi.SQLITE_WASM_DEALLOC);
-          });
+          }
         }
       };
     }

@@ -1210,15 +1210,21 @@ class Awk {
     if (this.frames.length > 2000) throw new AwkError(`function call nesting too deep (in ${name})`);
     const caller = this.frames.at(-1);
     const frame = new Map<string, Cell>();
-    f.params.forEach((p, i) => {
+    for (const [i, p] of f.params.entries()) {
       const a = args[i];
       if (a?.k === 'var') {
         const v = caller?.has(a.name) ? caller.get(a.name)!.v : this.globals.get(a.name);
-        if (v instanceof Map) return frame.set(p, { v });
-        if (v === undefined) return frame.set(p, { v, bind: () => this.getArray(a.name, caller) });
+        if (v instanceof Map) {
+          frame.set(p, { v });
+          continue;
+        }
+        if (v === undefined) {
+          frame.set(p, { v, bind: () => this.getArray(a.name, caller) });
+          continue;
+        }
       }
       frame.set(p, { v: a ? this.ev(a) : undefined });
-    });
+    }
     this.frames.push(frame);
     let sig: Sig;
     try {

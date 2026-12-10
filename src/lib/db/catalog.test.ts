@@ -11,8 +11,10 @@ import type { OutsideChange } from '../vfs/store';
 
 const watching = vi.hoisted(() => ({ tell: null as ((c: OutsideChange) => void) | null }));
 vi.mock('./file-store.web', async (load) => {
-  const { fileStore } = await load<typeof import('./file-store.web')>();
+  const mod = await load<typeof import('./file-store.web')>();
+  const { fileStore } = mod;
   return {
+    ...mod,
     fileStore: {
       ...fileStore,
       watch(changed: (c: OutsideChange) => void) {

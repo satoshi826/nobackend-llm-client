@@ -100,8 +100,9 @@ export async function exportBackup(includeBinary = false): Promise<Blob> {
   for (const table of DATA_TABLES) {
     list(table.key, await table.exportRows({ includeBinary }));
   }
-  // Connection settings and keys are excluded (avoids attacks that swap baseUrl via import); encrypted ones opened
-  list('settings', await Promise.all((await d.settings.toArray()).filter((s) => !String(s.key).startsWith('secret')).map(async (s) => ({ key: s.key, value: s.enc ? await openValue(s) : s.value }))));
+  // Connection settings and keys are excluded (avoids attacks that swap baseUrl via import), and what holds for this
+  // browser only (here:, a picked folder); encrypted ones opened
+  list('settings', await Promise.all((await d.settings.toArray()).filter((s) => !/^(secret|here:)/.test(String(s.key))).map(async (s) => ({ key: s.key, value: s.enc ? await openValue(s) : s.value }))));
   json.write('}');
   const doc = json.blob('application/json');
   return media.length ? zip([{ name: BACKUP_ENTRY, data: doc }, ...media]) : doc;

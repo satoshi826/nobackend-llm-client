@@ -102,6 +102,8 @@ const mimeFromName = (name: string): string | undefined => TEXT_MIME[extOf(name)
 
 /** Bytes looked at to tell text from other data */
 export const SNIFF_BYTES = 1 << 20;
+/** Upper bound for one file's bytes, as it comes in (from the device, a folder, or written by a script) */
+export const MAX_FILE_BYTES = 30 * 1024 * 1024;
 
 /**
  * Bytes as text, when they are UTF-8 with no NUL; else undefined. cut: they are the start of more bytes, so a character

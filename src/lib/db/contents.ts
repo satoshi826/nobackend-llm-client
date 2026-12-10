@@ -1,5 +1,5 @@
 // Files' contents, by file id and slot: the current content, the one before its last change, an image's or a video's
-// thumbnail, in the browser's database (the web's file store: file-store.web.ts). The only module that knows where
+// thumbnail, in the browser's database (the store of the browser's database: file-store.db.ts). The only module that knows where
 // they are kept (the fileData table) and in what form (with a passphrase, a text sealed in its row, bytes encrypted apart in chunks of 4 MiB: bytes.ts); callers
 // give and get texts and Blobs.
 //
@@ -8,7 +8,7 @@
 // holds every chunk; rows per chunk would avoid that only in transactions of their own, which leave pieces of a write
 // that stopped to clear up.
 //
-// A file is written as its contents and its node (file-store.web.ts): contents first, then the node; it is removed node
+// A file is written as its contents and its node (file-store.db.ts): contents first, then the node; it is removed node
 // first, then contents. There each commit is one transaction. A store that cannot share a transaction with the nodes
 // keeps that order, so a stop between leaves contents no node names, never a node without its contents.
 //

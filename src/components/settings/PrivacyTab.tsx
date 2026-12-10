@@ -48,11 +48,13 @@ export function PrivacyTab() {
     }
   };
   const [binUsage, setBinUsage] = useState<{ count: number; bytes: number } | null>(null);
-  // The desktop app's Files folder: on disk, apart from what the browser's storage holds
+  // The folder the files are kept in (the desktop app's Files folder, or one picked in the browser): on disk, apart
+  // from what the browser's storage holds
   const [folder, setFolder] = useState<{ location: string; count: number; bytes: number } | null>(null);
   useEffect(() => {
     void binaryUsage().then(setBinUsage);
-    if (filesFolder) void Promise.all([filesFolder.location(), fileUsage()]).then(([location, use]) => setFolder({ location, ...use }));
+    const f = filesFolder();
+    if (f) void Promise.all([f.location(), fileUsage()]).then(([location, use]) => setFolder({ location, ...use }));
   }, []);
   const s = settings.value;
   useEffect(() => {
@@ -228,7 +230,7 @@ export function PrivacyTab() {
                 void askConfirm({
                   title: t('privacy.wipeTitle'),
                   // The files the user keeps in a folder on disk are theirs: deleting the app's data leaves them
-                  message: filesFolder ? t('privacy.wipeConfirmFolder', { folder: await filesFolder.location() }) : t('privacy.wipeConfirm'),
+                  message: filesFolder() ? t('privacy.wipeConfirmFolder', { folder: await filesFolder()!.location() }) : t('privacy.wipeConfirm'),
                   confirmLabel: t('privacy.wipeButton'),
                   danger: true,
                   requireText: t('privacy.deleteWord')

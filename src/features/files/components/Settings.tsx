@@ -3,16 +3,17 @@ import { useEffect, useState } from 'preact/hooks';
 import { Group, PermissionRow, Row, ToggleRow } from '../../../components/settings/settings-ui';
 import { Button, Icon } from '../../../components/ui';
 import { FILE_TOOLS, FILE_TOOLS_DEFAULT, PREVIEW_PAGE } from '../tools';
-import { fileSettings, filesFolder, showInFinder } from '../state';
+import { allowFolder, fileSettings, filesFolder, folderAccess, folderChoice, moveToBrowser, moveToFolder, moving, showInFinder } from '../state';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
 import { sentences } from '../../../components/messages';
 
 export function FilesSettings() {
+  const f = filesFolder();
   const [folder, setFolder] = useState('');
   useEffect(() => {
-    void filesFolder?.location().then(setFolder);
-  }, []);
+    void f?.location().then(setFolder);
+  }, [f]);
   return (
     <div class="space-y-8">
       <Group footer={t('settings.attachNote')}>
@@ -22,26 +23,62 @@ export function FilesSettings() {
           label={t('settings.toggle')}
           hint={t('settings.toggleDesc', { before: formatNumber(700), after: formatNumber(2000) })}
           // What files are for, and where they are kept: this browser, or the folder below
-          help={sentences(t('settings.desc'), !filesFolder && t('settings.stored'), t('settings.toggleHelp'))}
+          help={sentences(t('settings.desc'), !f && t('settings.stored'), t('settings.toggleHelp'))}
         >
           <PermissionRow label={t('settings.permission')} tools={FILE_TOOLS} fallback={FILE_TOOLS_DEFAULT} />
           {/* Trying a page runs the model's scripts (in the sandbox): asked like running code, until the user chooses */}
           <PermissionRow label={t('settings.previewPermission')} tools={[PREVIEW_PAGE]} />
         </ToggleRow>
       </Group>
-      {filesFolder && (
-        <Group title={t('settings.folder')} help={t('settings.folderHelp')}>
-          <Row
-            label={folder}
-            control={
-              <Button variant="outline" class="text-xs" onClick={() => showInFinder()}>
-                <Icon name="folder" class="size-3.5" />
-                {t('showInFinder')}
-              </Button>
-            }
-          />
+      {folderChoice ? (
+        <Group title={t('settings.folder')} help={t('where.help')}>
+          {f ? <PickedFolder name={folder} /> : <Row label={t('where.browser')} hint={moving.value ?? t('where.browserHint')} control={<MoveButton onClick={() => void moveToFolder()} label={t('where.toFolder')} />} />}
         </Group>
+      ) : (
+        f && (
+          <Group title={t('settings.folder')} help={t('settings.folderHelp')}>
+            <Row
+              label={folder}
+              control={
+                <Button variant="outline" class="text-xs" onClick={() => showInFinder()}>
+                  <Icon name="folder" class="size-3.5" />
+                  {t('showInFinder')}
+                </Button>
+              }
+            />
+          </Group>
+        )
       )}
     </div>
+  );
+}
+
+function MoveButton({ onClick, label }: { onClick: () => void; label: string }) {
+  return (
+    <Button variant="outline" class="text-xs" disabled={!!moving.value} onClick={onClick}>
+      <Icon name="folder" class="size-3.5" />
+      {label}
+    </Button>
+  );
+}
+
+/** The folder the user picked: its name, the leave to use it when the browser asks again, and the way back */
+function PickedFolder({ name }: { name: string }) {
+  const needed = folderAccess.value === 'needed';
+  return (
+    <Row
+      label={name}
+      hint={moving.value ?? (needed ? t('where.needsAccess') : t('where.pickedHint'))}
+      control={
+        <div class="flex flex-wrap justify-end gap-2">
+          {needed && (
+            <Button variant="primary" class="text-xs" disabled={!!moving.value} onClick={() => void allowFolder()}>
+              {t('where.allow')}
+            </Button>
+          )}
+          <MoveButton onClick={() => void moveToBrowser(name)} label={t('where.toBrowser')} />
+        </div>
+      }
+    />
   );
 }

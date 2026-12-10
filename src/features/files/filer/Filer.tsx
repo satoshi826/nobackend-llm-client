@@ -26,6 +26,8 @@ import {
   filerQuery,
   filerView,
   filesFolder,
+  allowFolder,
+  folderAccess,
   importFromDevice,
   importing,
   loadFilerPrefs,
@@ -318,6 +320,7 @@ export function Filer() {
           </div>
         )}
       </FilesHeader>
+      {folderAccess.value === 'needed' && <FolderAccessNote />}
       <SubBar
         start={<span class="px-1 text-xs text-muted tabular-nums">{count === null ? '' : count === 1 ? t('filer.countOne') : t('filer.count', { n: formatNumber(count) })}</span>}
         // An open folder's chats: from memory, so with the folder at once, before its entries
@@ -524,4 +527,21 @@ function FilerEmpty({ view, filtered, onUpload }: { view: FilerView; filtered: b
 }
 
 /** Showing a file or a folder in the Finder, where the files are a folder on disk (the desktop app) */
-const finderAction = (path: string): MenuAction[] => (filesFolder ? [{ icon: 'folder', label: t('showInFinder'), run: () => showInFinder(path) }] : []);
+const finderAction = (path: string): MenuAction[] => (filesFolder()?.show ? [{ icon: 'folder', label: t('showInFinder'), run: () => showInFinder(path) }] : []);
+
+/** The files are in a folder the browser asks leave for again (once per visit, unless the app is installed) */
+function FolderAccessNote() {
+  const [name, setName] = useState('');
+  useEffect(() => {
+    void filesFolder()?.location().then(setName);
+  }, []);
+  return (
+    <div role="status" class="panel mx-3 mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-4 py-3 text-xs leading-5 text-muted">
+      <Icon name="folder" class="size-4 shrink-0" />
+      <p class="min-w-0 flex-[1_1_12rem]">{t('where.banner', { folder: name })}</p>
+      <Button variant="primary" class="ml-auto text-xs" onClick={() => void allowFolder()}>
+        {t('where.allow')}
+      </Button>
+    </div>
+  );
+}

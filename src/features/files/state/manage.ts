@@ -206,10 +206,12 @@ export async function downloadFile(f: FileEntry, text?: string) {
 /** Where the files are, when they are a folder the user opens outside the app (the desktop app's Files folder) */
 export const filesFolder = fdb.filesFolder;
 
-/** Show a file or a folder ('a/'), or the whole folder, in the Finder */
+/** Show a file or a folder ('a/'), or the whole folder, in the Finder (where the app can: the desktop app) */
 export function showInFinder(path?: string) {
-  filesFolder?.show(path).catch((e) => showToast((e as Error).message, 'error'));
+  filesFolder()
+    ?.show?.(path)
+    .catch((e: unknown) => showToast((e as Error).message, 'error'));
 }
 
 /** What a confirmation of deleting files says happens to them: they go to the Trash, or they are gone for good */
-export const deletedHow = () => (filesFolder ? t('filer.toTrash') : t('filer.noUndo'));
+export const deletedHow = () => (filesFolder()?.trash ? t('filer.toTrash') : t('filer.noUndo'));

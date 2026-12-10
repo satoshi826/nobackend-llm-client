@@ -745,3 +745,77 @@ export const codeEditor: Flow = {
     if (!md.includes('Printed as shown.') || md.includes('# Notes')) throw new Error(`The Markdown file prints as "${md}", not as it is shown`);
   }
 };
+
+/** The files of the folder that stands in for the one the user picks (in the site's private file system), with their texts */
+const pickedTexts = (page: Page) =>
+  page.evaluate(async () => {
+    const out: Record<string, string> = {};
+    const walk = async (dir: FileSystemDirectoryHandle, prefix: string) => {
+      for await (const h of (dir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
+        if (h.kind === 'directory') await walk(h as FileSystemDirectoryHandle, `${prefix}${h.name}/`);
+        else out[prefix + h.name] = await (await (h as FileSystemFileHandle).getFile()).text();
+      }
+    };
+    await walk(await (await navigator.storage.getDirectory()).getDirectoryHandle('picked', { create: true }), '');
+    return out;
+  });
+
+/** Settings → Files (its tab's name is also one of the sidebar's lists) */
+async function filesSettings(page: Page) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tablist', { name: 'Settings' }).getByRole('tab', { name: 'Files' }).click();
+}
+
+export const pickedFolder: Flow = {
+  name: 'picked-folder',
+  label: "a model writes a page → the files are moved to a folder the user picks (Chromium; a folder of the site's private file system stands in for the picker) → after the reload the Files tab shows them from the folder, which holds them as they are → a file another program puts in the folder shows up → moved back to the browser, the files stay in the app, and in the folder",
+  async run({ page, url, a11y, shot }) {
+    if (page.context().browser()?.browserType().name() !== 'chromium') return;
+    await page.addInitScript(() => {
+      (window as unknown as { showDirectoryPicker: () => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('picked', { create: true });
+    });
+    await page.goto(url);
+    await addVenice(page);
+    // The mock answers this with write_file twice: a counter's script, then the page that loads it
+    await send(page, 'ページを作って');
+    await page.getByText('counter-page/counter.html').first().waitFor();
+    await settled(page);
+
+    await filesSettings(page);
+    await a11y('where files are kept');
+    await page.getByRole('button', { name: 'Move to a folder' }).click();
+    const confirm = page.getByRole('alertdialog');
+    await confirm.getByText("Files in the folder aren't encrypted").waitFor();
+    await shot('move to a folder');
+    const reloaded = page.waitForEvent('load');
+    await confirm.getByRole('button', { name: 'Move to a folder' }).click();
+    await reloaded;
+    const kept = await pickedTexts(page);
+    if (!kept['counter-page/counter.html']?.includes('Counter')) throw new Error(`The folder holds ${JSON.stringify(Object.keys(kept))}`);
+
+    await page.keyboard.press('Escape');
+    await openFilesTab(page);
+    await page.getByRole('main').getByText('counter-page').waitFor();
+    // Another program puts a file in the folder: it shows up when the app hears of it
+    await page.evaluate(async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('picked');
+      const w = await (await dir.getFileHandle('from-outside.md', { create: true })).createWritable();
+      await w.write('# Made elsewhere');
+      await w.close();
+      dispatchEvent(new Event('focus'));
+    });
+    await page.getByRole('main').getByText('from-outside.md').waitFor();
+
+    await filesSettings(page);
+    await page.getByText('picked', { exact: true }).waitFor();
+    await shot('files in a folder');
+    await page.getByRole('button', { name: 'Move back to the browser' }).click();
+    const back = page.waitForEvent('load');
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Move back to the browser' }).click();
+    await back;
+    await openFilesTab(page);
+    await page.getByRole('main').getByText('from-outside.md').waitFor();
+    await page.getByRole('main').getByText('counter-page').waitFor();
+    if (!(await pickedTexts(page))['from-outside.md']) throw new Error('Moving the files back took them out of the folder');
+  }
+};

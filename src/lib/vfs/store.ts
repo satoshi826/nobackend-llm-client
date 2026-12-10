@@ -1,5 +1,5 @@
 // Where a tree's nodes and their contents are kept: one store per mount (mounts.ts). The browser's database, a folder
-// on disk (the desktop app's Files folder) and memory are stores; the filesystem above them is the same for each.
+// on disk (the desktop app's Files folder, or one the user picked in the browser) and memory are stores; the filesystem above them is the same for each.
 import type { DataKey } from '../crypto/data';
 import type { Node, NodeId } from './types';
 
@@ -18,12 +18,14 @@ export interface OutsideChange {
   removed: NodeId[];
 }
 
-/** A folder the user opens outside the app, where a store keeps the files (the desktop app's Files folder) */
+/** A folder the user opens outside the app, where a store keeps the files (the desktop app's Files folder, or one picked in the browser) */
 export interface FilesFolder {
-  /** Where it is, as the user knows it ('~/Documents/nobackend-llm-client') */
+  /** Where it is, as the user knows it ('~/Documents/nobackend-llm-client'; in the browser, its name) */
   location(): Promise<string>;
-  /** Show a file, or a folder ('a/b/'), in the system's file manager; the folder itself when no path is given */
-  show(path?: string): Promise<void>;
+  /** Removed files go to the system's Trash (else they are gone for good) */
+  readonly trash: boolean;
+  /** Show a file, or a folder ('a/b/'), in the system's file manager; the folder itself when no path is given. Where the app can (the desktop app) */
+  show?(path?: string): Promise<void>;
 }
 
 /**

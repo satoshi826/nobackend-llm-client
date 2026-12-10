@@ -10,3 +10,4 @@ export * from './workdir';
 export * from './attachments';
 export * from './saving';
 export * from './sites';
+export * from './folder';

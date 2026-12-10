@@ -8,7 +8,9 @@ export const t = defineMessages(
     'export.badFormat': 'ファイルの形式が正しくないため読み込めません。ファイルが壊れていないか確認してください。',
     'export.tooLarge': 'ファイルを展開すると大きすぎるため読み込めません。このアプリで書き出したままのファイルを選んでください。',
     'files.changedOutside': '{path} はアプリの外で変更されています。読み直してから変更してください。',
-    'files.badName': '{path} は Files フォルダに保存できない名前です。「.」で始まるフォルダとシステムが使う名前は使えません。名前を変えてください。',
+    'files.badName': '{path} はフォルダに保存できない名前です。「.」で始まるフォルダとシステムが使う名前は使えません。名前を変えてください。',
+    'files.folderNotAllowed': 'フォルダ「{folder}」を使う許可がありません。「ファイル」タブで許可してください。',
+    'files.folderTaken': 'フォルダに同じ名前のファイルがすでにあるため、移せませんでした（{paths} など {count} 件）。空のフォルダを選んでください。',
     'files.tooLarge': '{path} は 30 MB を超えるため、アプリでは開けません。',
     'images.noData': '画像のデータが見つかりませんでした。',
     'sealed.locked': 'データがロックされています。パスフレーズで解錠してください。'
@@ -20,7 +22,9 @@ export const t = defineMessages(
       'export.badFormat': 'The file format is invalid, so it cannot be imported. Check that the file is not damaged.',
       'export.tooLarge': 'The file is too large once unpacked, so it cannot be imported. Choose the file as this app exported it.',
       'files.changedOutside': '{path} changed outside the app. Read it again, then change it.',
-      'files.badName': "{path} can't be saved in the Files folder: folders whose names start with \".\" and names the system uses aren't allowed. Choose another name.",
+      'files.badName': "{path} can't be saved in the folder: folders whose names start with \".\" and names the system uses aren't allowed. Choose another name.",
+      'files.folderNotAllowed': 'The app isn\'t allowed to use the folder "{folder}". Allow it in the Files tab.',
+      'files.folderTaken': "The folder already has files with the same names ({paths}; {count} in all), so the files weren't moved. Choose an empty folder.",
       'files.tooLarge': "{path} is larger than 30 MB, so the app can't open it.",
       'images.noData': 'The image data was not found.',
       'sealed.locked': 'Your data is locked. Unlock it with your passphrase.'
@@ -31,7 +35,9 @@ export const t = defineMessages(
       'export.badFormat': '文件格式不正确，无法导入。请检查文件是否已损坏。',
       'export.tooLarge': '此文件解压后过大，无法导入。请选择本应用导出的原始文件。',
       'files.changedOutside': '{path} 已在应用外被更改。请重新读取后再更改。',
-      'files.badName': '{path} 无法保存到 Files 文件夹：不能使用以“.”开头的文件夹名和系统使用的名称。请更换名称。',
+      'files.badName': '{path} 无法保存到文件夹：不能使用以“.”开头的文件夹名和系统使用的名称。请更换名称。',
+      'files.folderNotAllowed': '应用没有使用文件夹“{folder}”的权限。请在“文件”标签页中允许。',
+      'files.folderTaken': '文件夹中已有同名文件（{paths} 等，共 {count} 个），因此未能移动。请选择一个空文件夹。',
       'files.tooLarge': '{path} 超过 30 MB，应用无法打开。',
       'images.noData': '找不到图像数据。',
       'sealed.locked': '数据已锁定。请用口令解锁。'

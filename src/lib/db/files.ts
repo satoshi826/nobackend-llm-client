@@ -18,8 +18,7 @@ import { VfsError, type DirNode, type FileNode, type Node, type NodeId } from '.
 
 /** Upper bound for one file's text */
 export const MAX_FILE_CHARS = 2_000_000;
-/** Upper bound for one file's bytes, as it comes in (from the device, or written by a script) */
-export const MAX_FILE_BYTES = 30 * 1024 * 1024;
+export { MAX_FILE_BYTES } from '../paths';
 
 /** The thumbnail's type when it is encrypted (made as WebP; a browser that cannot write it gives PNG, which shows as well) */
 const THUMB_MIME = 'image/webp';
@@ -362,8 +361,10 @@ export async function changeFiles(changes: readonly NodeChange[], o: { by: Saved
 }
 
 
-/** The folder of the user's the files are kept in, where they are kept in one (the desktop app's Files folder) */
-export const filesFolder = fileStore.folder;
+/** The folder of the user's the files are kept in, where they are kept in one (the desktop app's Files folder, or one picked in the browser) */
+export const filesFolder = () => fileStore.folder;
+/** Choosing where the files are kept, where the user can */
+export { folderChoice } from '#file-store';
 
 /** Files of a temporary chat disappear with it, and the folders held for them that are left empty */
 async function forgetTemporaryFiles(conversationId: string) {

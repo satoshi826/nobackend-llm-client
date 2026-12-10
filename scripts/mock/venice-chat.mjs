@@ -7,6 +7,7 @@
 //   wait given), model, context, policy, overloaded, server, timeout, network (the connection is dropped), stream (an
 //   error after the answer started)
 //   "#slow" → streams at its usual pace even when MOCK_MAX_WAIT_MS caps the mock's waits (npm run e2e sets it)
+//   "#notemp" → a request with temperature is refused as OpenAI refuses it for its reasoning models (error.param names it)
 import { fail, failureAsked } from './failures.mjs';
 import { chunk, chunked, json, readBody, sleep, wait } from './http.mjs';
 import { answerWithTools } from './venice-chat-tools.mjs';
@@ -44,6 +45,8 @@ export async function veniceChat(req, res) {
   const sys = (body.messages ?? []).find((m) => m.role === 'system')?.content;
   const vp = body.venice_parameters ?? {};
   if (last.includes('残高')) return json(res, 402, { error: 'Insufficient USD or Diem balance to complete request' });
+  if (last.includes('#notemp') && body.temperature !== undefined)
+    return json(res, 400, { error: { message: "Unsupported parameter: 'temperature' is not supported with this model.", type: 'invalid_request_error', param: 'temperature', code: 'unsupported_parameter' } });
   const failure = failureAsked([...(body.messages ?? [])].reverse().find((m) => m.role === 'user'), body);
   if (fail(res, req, 'venice', failure)) return;
   if (last.includes('盗用')) balance.usd -= 2;

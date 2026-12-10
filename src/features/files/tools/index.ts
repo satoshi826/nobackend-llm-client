@@ -45,7 +45,7 @@ export function makeFileTools(
     ...(c.offers('read') ? [readTool(c, sees)] : []),
     writeTool(c, reach, refetch, pageApi),
     ...(c.offers('write') ? [editTool(c)] : []),
-    ...(c.offers('page') ? [previewTool(c, sees)] : []),
+    ...(c.offers('page') ? [previewTool(c, sees, pageApi)] : []),
     fetchTool(c, reach)
   ];
   if (c.hasFolder) return tools;

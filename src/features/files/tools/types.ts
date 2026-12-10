@@ -5,6 +5,7 @@ import type { Origin } from '../../../lib/db/schema';
 import type { SkillFile } from '../../../lib/skills/files';
 import type { SkillDraft } from '../../../lib/skills/skill';
 import type { InspectView, PageInspection, SiteAnswer } from '../../../lib/sandbox/client';
+import type { StandInReply } from '../../../lib/chat/completions';
 import type { MovedName } from '../../../lib/model-path';
 import type { SyntaxProblem } from '../syntax';
 import type { Cuts, PythonScript, ShellJob } from '../../../lib/sandbox/shell';
@@ -74,8 +75,15 @@ export interface FileToolDeps {
   update(id: string, text: string): Promise<FileEntry>;
   /** The files in the working folder */
   list(): Promise<FolderEntry[]>;
-  /** Open a page of the working folder out of sight and read back what happened on it (nothing it stores is kept) */
-  inspect(f: FileEntry, o: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view: InspectView; freshStorage?: boolean }, signal: AbortSignal): Promise<PageInspection>;
+  /**
+   * Open a page of the working folder out of sight and read back what happened on it (nothing it stores is kept). With
+   * the page API on, it gets a stand-in nbl whose create answers with `replies` in order, and nblCalls tells what it did
+   */
+  inspect(
+    f: FileEntry,
+    o: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view: InspectView; freshStorage?: boolean; replies?: StandInReply[] },
+    signal: AbortSignal
+  ): Promise<PageInspection & { nblCalls?: string[] }>;
   /**
    * Ask the user, on the call's card, about sites not allowed that a tried page asked for, and do as they answer (for
    * the next run, or added to the list): their answer, or null when stopped

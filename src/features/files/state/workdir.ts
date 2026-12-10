@@ -35,6 +35,7 @@ import { runScript, type SandboxReach } from '../../../lib/sandbox/client';
 import { catalogLoads, fileList, refreshFiles, textOf } from './lists';
 import { deletedFiles } from './manage';
 import { pageOf } from './pages';
+import { standInApi } from './page-api';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
 import { showToast } from '../../../state/ui';
 import { noFile, noSkillFile, notText } from '../tools/context';
@@ -386,13 +387,17 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         return fdb.setText(id, text, 'model');
       },
       list: async () => (dir() ? listInWorkDir(dir()) : []),
-      async inspect(f, o, signal) {
+      async inspect(f, { replies = [], ...o }, signal) {
         // Only what lies in the working folder, even when the page's site reaches above it
         const page = await pageOf(f, dir());
         const items = page.storage?.items() ?? {};
+        const html = await fdb.readText(f.id);
+        // With the setting on, as a page the user shows has nbl: a stand-in that calls no model
+        const standIn = settings.value.pageApi ? standInApi(page, html, replies) : undefined;
         const { inspectPage } = await import('../../../lib/sandbox/inspect');
         // Its data as the user's preview has it (empty with o.freshStorage), but what it stores while being tried is not kept
-        return inspectPage(await fdb.readText(f.id), { ...page, storage: { items: () => items, save: () => {} } }, { ...o, reach: runReach(conv.id), signal });
+        const r = await inspectPage(html, { ...page, storage: { items: () => items, save: () => {} }, ...(standIn ? { api: standIn.api } : {}) }, { ...o, reach: runReach(conv.id), signal });
+        return standIn ? { ...r, nblCalls: standIn.calls } : r;
       },
       askSites: (id, hosts, signal) => askSites(conv.id, id, hosts, signal),
       pathOf: (f) => (dir() && isInside(f.path, dir()) ? userPath(f.path) : undefined),

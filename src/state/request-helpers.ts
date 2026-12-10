@@ -49,7 +49,7 @@ export async function loadConversationCost(conversationId: string) {
 
 /**
  * Record usage. It also counts toward the conversation's total (header); temporary chats are counted
- * in memory only and never written to the log.
+ * in memory only and never written to the log. Gives its cost in USD (reported or estimated), when known
  */
 export function recordUsage(o: {
   id: string;
@@ -61,12 +61,13 @@ export function recordUsage(o: {
   costUsd?: number;
   costEstimated?: boolean;
   temporary?: boolean;
-}) {
+}): number | undefined {
   const r = makeUsageRecord({ ...o, at: Date.now() }, modelOf(o.providerId, o.model)?.pricing);
-  if (!r) return;
+  if (!r) return undefined;
   const cid = o.conversationId;
   if (cid) conversationCosts.value = { ...conversationCosts.value, [cid]: addCost(conversationCosts.value[cid], r) };
   if (!o.temporary) void repo.addUsage(r).catch(() => {});
+  return r.costUsd;
 }
 
 export function parseModelRef(ref: string): { providerId: string; modelId: string } | null {

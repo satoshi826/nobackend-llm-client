@@ -6,7 +6,7 @@
 // frame to another sandbox page (one that reaches more) gets nothing.
 import { isSiteHost, sandboxCsp, sandboxPage, type SandboxNetwork } from '../../../csp.config';
 import { fetchableUrl } from '../fetcher/protocol';
-import { NotJsonError, type Completion, type CompletionChunk, type CompletionRequest } from '../chat/completions';
+import { PageError, type Completion, type CompletionChunk, type CompletionRequest } from '../chat/completions';
 
 export { isSiteHost, LIBRARY_HOSTS, SANDBOX_NETWORKS, type SandboxNetwork } from '../../../csp.config';
 /** What the sandbox reaches: any https address, nothing, or the sites listed (hosts) */
@@ -110,28 +110,33 @@ export interface PageApi {
   models?(): Promise<PageModel[]>;
 }
 
-/** A model a page may name: id as create takes it, and its price in USD per million tokens */
+/**
+ * A model a page may name: id as create takes it, its price in USD per million tokens, what it can do as the app's
+ * list says (each left out where the list does not say), and default on the model of a new chat
+ */
 export interface PageModel {
   id: string;
   name: string;
   context_length?: number;
   pricing?: { input?: number; output?: number };
+  capabilities: { tools?: boolean; json_schema?: boolean; reasoning?: boolean };
+  default?: true;
 }
 
 /** The calls a page with this api gets (sandbox/sandbox.html builds nbl from them) */
-const apiNames = (api: PageApi) => [
+export const apiNames = (api: PageApi) => [
   ...(api.files ? ['files.list', 'files.read', 'files.write'] : []),
   ...(api.completions ? ['chat.completions.create'] : []),
   ...(api.models ? ['models'] : [])
 ];
 
-/** An error as the page gets it: a TypeError, an AbortError or an Error, with the text of an answer that is not JSON */
+/** An error as the page gets it: a TypeError, an AbortError or an Error, with a PageError's fields */
 function errorAnswer(e: unknown) {
   const err = e as Error | undefined;
   return {
     error: err?.message || String(e),
     ...(e instanceof TypeError ? { errorName: 'TypeError' } : err?.name === 'AbortError' ? { errorName: 'AbortError' } : {}),
-    ...(e instanceof NotJsonError ? { errorText: e.text } : {})
+    ...(e instanceof PageError ? { errorFields: e.fields } : {})
   };
 }
 
@@ -160,6 +165,27 @@ async function answerCall(port: MessagePort, api: PageApi, d: { id: number; name
   } catch (e) {
     port.postMessage({ type: 'callResult', id: d.id, ...errorAnswer(e) });
   }
+}
+
+/**
+ * What answers a shown or tried page's calls of its api over port: given each message from the page, true when it was
+ * a call or the stopping of one, which it answers or stops. Each call stops when the page stops it, or with `signal`
+ */
+export function callAnswerer(port: MessagePort, api: PageApi, signal: AbortSignal): (d: { type?: string; id?: unknown }) => boolean {
+  const calls = new Map<number, AbortController>();
+  return (d) => {
+    if (d?.type === 'callAbort' && typeof d.id === 'number') calls.get(d.id)?.abort();
+    else if (d?.type !== 'call' || typeof d.id !== 'number') return false;
+    else if (!calls.has(d.id)) {
+      const id = d.id;
+      const stop = new AbortController();
+      const end = () => stop.abort();
+      calls.set(id, stop);
+      signal.addEventListener('abort', end, { once: true });
+      void answerCall(port, api, d as { id: number }, stop.signal).finally(() => (calls.delete(id), signal.removeEventListener('abort', end)));
+    }
+    return true;
+  };
 }
 
 /**
@@ -299,15 +325,7 @@ export function renderInFrame(
     if (ctrl.signal.aborted) return port.close();
     let last = Date.now();
     let n = 0;
-    // The page's calls not answered yet, by id: each stops when the page stops it, or with the page
-    const calls = new Map<number, AbortController>();
-    const answer = (api: PageApi, d: { id: number }) => {
-      const stop = new AbortController();
-      const end = () => stop.abort();
-      calls.set(d.id, stop);
-      ctrl.signal.addEventListener('abort', end, { once: true });
-      void answerCall(port, api, d, stop.signal).finally(() => (calls.delete(d.id), ctrl.signal.removeEventListener('abort', end)));
-    };
+    const calls = page?.api && callAnswerer(port, page.api, ctrl.signal);
     const picture = page?.picture?.();
     port.onmessage = (e) => {
       const d = e.data as { type?: string; items?: unknown; entries?: unknown; id?: unknown; host?: unknown };
@@ -315,8 +333,7 @@ export function renderInFrame(
       else if (d?.type === 'started' && picture) void pictureForFile(port, picture, ctrl.signal);
       else if (d?.type === 'blocked') cleanHosts([d.host]).forEach((h) => onBlocked?.(h));
       else if (d?.type === 'refetch') void answerRefetch(port, reach, d, ctrl.signal);
-      else if (d?.type === 'call' && typeof d.id === 'number' && page?.api && !calls.has(d.id)) answer(page.api, d as { id: number });
-      else if (d?.type === 'callAbort' && typeof d.id === 'number') calls.get(d.id)?.abort();
+      else if (calls && calls(d)) return;
       else if (d?.type === 'log') onLog?.(cleanLogs(d.entries));
       else if (d?.type === 'storage' && page?.storage) {
         // What the shown page sent: kept only in the shape storage has

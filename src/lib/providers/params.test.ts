@@ -12,6 +12,7 @@ import { buildAnthropicBody, filtersSearch } from './anthropic';
 import { buildGeminiBody } from './gemini';
 import { buildResponsesBody } from './openai-responses';
 import { checkParams } from './param-check';
+import { temperatureMax } from './apis';
 
 const yes = { supported: true };
 /** A model-list entry of each provider's shape, saying what a model like `id` can do (as the real lists do) */
@@ -202,6 +203,28 @@ describe("Anthropic's web search version, which a request decides by the model's
       const tools = buildAnthropicBody({ model: id, messages: MESSAGES, webSearch: 'auto', signal: new AbortController().signal }).tools;
       expect(tools, id).toEqual([{ type: takes ? 'web_search_20260209' : 'web_search_20250305', name: 'web_search', max_uses: 5 }]);
       expect(filtersSearch(id), id).toBe(takes);
+    }
+  });
+});
+
+describe('the temperature a request carries, which a page is told of up front (temperatureMax)', () => {
+  it('is what each body builder sends for every preset’s models: none, or at most the highest it says', () => {
+    for (const preset of presets) {
+      const kind = ENDPOINTS[preset.id]?.kind ?? 'openai-compatible';
+      for (const id of [...(preset.defaultModels ?? ['m']), ...(MORE_MODELS[preset.id] ?? [])]) {
+        const req = (temperature: number): ChatRequest => ({ model: id, messages: MESSAGES, params: { temperature }, signal: new AbortController().signal });
+        const sent = (t: number) => {
+          const r = req(t);
+          const b: any = kind === 'anthropic' ? buildAnthropicBody(r) : kind === 'gemini' ? buildGeminiBody(r) : kind === 'openai-responses' ? buildResponsesBody(preset, r) : buildChatBody(preset, r);
+          return kind === 'gemini' ? b.generationConfig?.temperature : b.temperature;
+        };
+        const max = temperatureMax(kind, id);
+        if (max === undefined) expect(sent(0.5), `${preset.id}: ${id}`).toBeUndefined();
+        else {
+          expect(sent(max), `${preset.id}: ${id}`).toBe(max);
+          if (max < 2) expect(sent(2), `${preset.id}: ${id}`).toBe(max);
+        }
+      }
     }
   });
 });

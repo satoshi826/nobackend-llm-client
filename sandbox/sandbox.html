@@ -29,10 +29,12 @@
     { type: 'started' }                    (sent) the page given by render starts: its document is about to be
                                            written, so its scripts and files are what runs from now on
     { type: 'call', id, name, args }       (sent) a call of the shown page's api, answered with
-                                           { type: 'callResult', id, value?, error?, errorName?, errorText? }
-                                           (errorName: 'TypeError' or 'AbortError'; errorText: the text of an answer
-                                           asked for as JSON that is not), a streamed answer's chunks coming before it
-                                           as { type: 'callChunk', id, value }
+                                           { type: 'callResult', id, value?, error?, errorName?, errorFields? }
+                                           (errorName: 'TypeError' or 'AbortError'; errorFields: { name: string or
+                                           number } put on the error: a provider's failure's status, code, param,
+                                           providerMessage and retryAfterMs, the text of an answer asked for as JSON
+                                           that is not), a streamed answer's chunks coming before it as
+                                           { type: 'callChunk', id, value }
     { type: 'callAbort', id }              (sent) the page stopped that call
     { type: 'refetch', id, url, job? }     (sent) fetch again through the app a GET of an https address this page
                                            reaches that the site refused (job: the run's id, for a run), answered
@@ -295,7 +297,8 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           c.done();
           if (typeof d.error !== 'string') return c.resolve(d.type === 'refetched' ? d : d.value);
           const err = d.errorName === 'TypeError' ? new TypeError(d.error) : d.errorName === 'AbortError' ? new DOMException(d.error, 'AbortError') : new Error(d.error);
-          if (typeof d.errorText === 'string') err.text = d.errorText;
+          if (d.errorFields && typeof d.errorFields === 'object')
+            for (const [k, v] of Object.entries(d.errorFields)) if (typeof v === 'string' || typeof v === 'number') err[k] = v;
           c.reject(err);
         }
         // A streamed completion: once its first chunk comes (an error before it rejects), an async iterable of its
@@ -336,8 +339,9 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
             return Object.freeze({ controller, [Symbol.asyncIterator]: () => iterator });
           });
         }
-        // The shown page's api (only when the app gives one: a page the user shows, with the setting on in Settings →
-        // Running code). nbl.files.list() / read(path) / write(path, text): the files of the page's site;
+        // The shown page's api (only when the app gives one, with the setting on in Settings → Running code: to a page
+        // the user shows, and a stand-in that calls no model to a page a model tries). nbl.files.list() / read(path) /
+        // write(path, text): the files of the page's site;
         // nbl.chat.completions.create(params, { signal }): OpenAI's Chat Completions (the app checks params);
         // nbl.models(): the models create may name. Every call goes to the app over the port
         function installApi(names) {

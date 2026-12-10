@@ -249,6 +249,8 @@ export interface ProviderError {
   hint?: string;
   /** The provider's own words, shown only on request (keys taken out) */
   detail?: string;
+  /** The parameter of the request the provider names as the cause (OpenAI-style error.param) */
+  param?: string;
 }
 
 /**

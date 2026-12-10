@@ -2,8 +2,7 @@
 // app's messages for any provider's adapter, and the adapter's events turned back into a completion or its chunks.
 // A subset: text messages (no images), tools the page runs itself, JSON answers, streaming. Anything else is refused
 // with a TypeError that names it, never dropped.
-import type { ChatMessage, ChatParams, Part, ProviderEvent, ResponseFormat, ToolChoice, ToolDefinition, Usage } from '../providers/types';
-import { ProviderFailure } from '../providers/errors';
+import type { ChatMessage, ChatParams, Part, ProviderError, ProviderErrorKind, ProviderEvent, ResponseFormat, ToolChoice, ToolDefinition, Usage } from '../providers/types';
 
 /** A request as checked: model is an id of nbl.models(), absent for the model of a new chat */
 export interface CompletionRequest {
@@ -28,6 +27,8 @@ export interface CompletionUsage {
   prompt_tokens: number;
   completion_tokens: number;
   total_tokens: number;
+  /** What the answer cost, reported by the provider or worked out from the model's prices; absent when not known */
+  cost_usd?: number;
 }
 export interface Completion {
   id: string;
@@ -232,14 +233,56 @@ export function parseCompletionRequest(raw: unknown, recall?: (toolCallId: strin
 
 const FINISH: Record<string, FinishReason> = { stop: 'stop', length: 'length', 'tool-calls': 'tool_calls', 'content-filter': 'content_filter', pause: 'stop' };
 
+/** An error the page gets with fields of its own besides its message (the sandbox puts each on the page's Error) */
+export class PageError extends Error {
+  constructor(
+    message: string,
+    readonly fields: Record<string, string | number>
+  ) {
+    super(message);
+  }
+}
+
 /** An answer asked for as JSON that is not JSON: its text goes with the error */
-export class NotJsonError extends Error {
+export class NotJsonError extends PageError {
   constructor(
     reason: string,
     readonly text: string
   ) {
-    super(`The answer is not valid JSON (${reason}). Its text is in this error's text.`);
+    super(`The answer is not valid JSON (${reason}). Its text is in this error's text.`, { text });
   }
+}
+
+/** A provider's failure as a page reads it (its error's code), by kind */
+export const FAILURE_CODES: Record<Exclude<ProviderErrorKind, 'aborted'>, string> = {
+  'bad-request': 'bad_request',
+  'rate-limit': 'rate_limit',
+  auth: 'auth',
+  'insufficient-balance': 'insufficient_balance',
+  'model-unavailable': 'model_unavailable',
+  'context-length': 'context_length',
+  'content-policy': 'content_policy',
+  overloaded: 'overloaded',
+  timeout: 'timeout',
+  server: 'server',
+  'network-or-cors': 'network',
+  'host-mismatch': 'network'
+};
+
+/**
+ * A provider's failure as the page gets it: status, code, param (only where the provider names one), providerMessage
+ * (its own words) and retryAfterMs, with a message in English whatever the UI language, which holds the provider's words
+ */
+export function failedCall(e: ProviderError): PageError {
+  const code = FAILURE_CODES[e.kind as keyof typeof FAILURE_CODES] ?? 'server';
+  const wait = e.retryAfterMs !== undefined ? ` Retry after ${Math.ceil(e.retryAfterMs / 1000)} s.` : '';
+  return new PageError(`The model call failed (${code}${e.status ? `, HTTP ${e.status}` : ''})${e.detail ? `: ${e.detail}` : '.'}${wait}`, {
+    ...(e.status ? { status: e.status } : {}),
+    code,
+    ...(e.param ? { param: e.param } : {}),
+    ...(e.detail ? { providerMessage: e.detail } : {}),
+    ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs } : {})
+  });
 }
 
 export interface CompletionRun {
@@ -256,10 +299,15 @@ export interface CompletionRun {
 
 /**
  * Read an adapter's events into a completion, sending the chunks of it as they come with onChunk. A provider's error
- * throws (an AbortError when it was stopped); an answer asked for as JSON that does not parse throws NotJsonError.
- * kept: what the app keeps of an answer that called tools (KeptAnswer)
+ * throws as failedCall gives it (an AbortError when it was stopped); an answer asked for as JSON that does not parse
+ * throws NotJsonError. onUsage gets the usage as it comes and gives the answer's cost when it knows it. kept: what the
+ * app keeps of an answer that called tools (KeptAnswer)
  */
-export async function runCompletion(events: AsyncIterable<ProviderEvent>, run: CompletionRun, onUsage?: (usage: Usage, costUsd?: number) => void): Promise<{ completion: Completion; kept?: KeptAnswer }> {
+export async function runCompletion(
+  events: AsyncIterable<ProviderEvent>,
+  run: CompletionRun,
+  onUsage?: (usage: Usage, costUsd?: number) => number | undefined
+): Promise<{ completion: Completion; kept?: KeptAnswer }> {
   const head = { id: run.id, object: 'chat.completion.chunk' as const, created: run.created, model: run.model };
   let started = false;
   const send = (delta: CompletionChunk['choices'][number]['delta']) => {
@@ -275,6 +323,7 @@ export async function runCompletion(events: AsyncIterable<ProviderEvent>, run: C
   const thinking = new Map<number, Extract<Part, { type: 'reasoning' }>>();
   let vendorState: Record<string, unknown> | undefined;
   let usage: Usage = {};
+  let cost: number | undefined;
   let finish: FinishReason = 'stop';
   for await (const ev of events) {
     if (ev.type === 'text-delta') {
@@ -302,11 +351,11 @@ export async function runCompletion(events: AsyncIterable<ProviderEvent>, run: C
     } else if (ev.type === 'provider-content') vendorState = { providerContent: ev };
     else if (ev.type === 'usage') {
       usage = ev.usage;
-      onUsage?.(ev.usage, ev.costUsd);
+      cost = onUsage?.(ev.usage, ev.costUsd);
     } else if (ev.type === 'done') finish = FINISH[ev.reason];
     else if (ev.type === 'error') {
       if (ev.error.kind === 'aborted') throw new DOMException(ev.error.message, 'AbortError');
-      throw new ProviderFailure(ev.error);
+      throw failedCall(ev.error);
     }
   }
   if (calls.length) finish = 'tool_calls';
@@ -319,7 +368,7 @@ export async function runCompletion(events: AsyncIterable<ProviderEvent>, run: C
   }
   const prompt = usage.inputTokens ?? 0;
   const completionTokens = usage.outputTokens ?? 0;
-  const tokens: CompletionUsage = { prompt_tokens: prompt, completion_tokens: completionTokens, total_tokens: prompt + completionTokens };
+  const tokens: CompletionUsage = { prompt_tokens: prompt, completion_tokens: completionTokens, total_tokens: prompt + completionTokens, ...(cost !== undefined ? { cost_usd: cost } : {}) };
   if (run.onChunk) {
     run.onChunk({ ...head, choices: [{ index: 0, delta: started ? {} : { role: 'assistant', content: '' }, finish_reason: finish }] });
     if (run.usage) run.onChunk({ ...head, choices: [], usage: tokens });
@@ -335,4 +384,59 @@ export async function runCompletion(events: AsyncIterable<ProviderEvent>, run: C
     },
     ...(calls.length ? { kept: { reasoning, ...(vendorState ? { vendorState } : {}) } } : {})
   };
+}
+
+// ---- the stand-in of a page a model tries (preview_page's nbl_replies) ----
+/**
+ * What a tried page's create answers with in place of a model: an assistant message, or a provider's failure with the
+ * fields the page's error gets
+ */
+export type StandInReply =
+  | { content: string; toolCalls: CompletionToolCall[] }
+  | { error: { code: string; status?: number; param?: string; providerMessage?: string; retryAfterMs?: number } };
+
+const KIND_OF_CODE = new Map(Object.entries(FAILURE_CODES).map(([kind, code]) => [code, kind as ProviderErrorKind]));
+
+/**
+ * A reply as a model gave it: the content as a string, an assistant message ({ content, tool_calls } as a completion
+ * has it; arguments as a string or an object), or { error: { code, status?, param?, providerMessage?, retryAfterMs? } }
+ * (code: one of FAILURE_CODES). undefined when it is none of these
+ */
+export function standInReply(raw: unknown): StandInReply | undefined {
+  if (typeof raw === 'string') return { content: raw, toolCalls: [] };
+  if (!isObj(raw)) return undefined;
+  if (raw.error !== undefined) {
+    const e = raw.error;
+    if (!isObj(e) || typeof e.code !== 'string' || !KIND_OF_CODE.has(e.code)) return undefined;
+    const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+    if ((e.status !== undefined && !num(e.status)) || (e.retryAfterMs !== undefined && !num(e.retryAfterMs))) return undefined;
+    if ((e.param !== undefined && typeof e.param !== 'string') || (e.providerMessage !== undefined && typeof e.providerMessage !== 'string')) return undefined;
+    return { error: { code: e.code, ...(e.status !== undefined ? { status: e.status as number } : {}), ...(e.param ? { param: e.param as string } : {}), ...(e.providerMessage ? { providerMessage: e.providerMessage as string } : {}), ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs as number } : {}) } };
+  }
+  if ((raw.role !== undefined && raw.role !== 'assistant') || (raw.content != null && typeof raw.content !== 'string')) return undefined;
+  const calls = raw.tool_calls ?? [];
+  if (!Array.isArray(calls)) return undefined;
+  const toolCalls: CompletionToolCall[] = [];
+  for (const [i, c] of calls.entries()) {
+    const fn = isObj(c) && isObj(c.function) ? c.function : undefined;
+    if (!fn || typeof fn.name !== 'string' || !NAME.test(fn.name)) return undefined;
+    const args = typeof fn.arguments === 'string' ? fn.arguments : fn.arguments === undefined ? '{}' : JSON.stringify(fn.arguments);
+    toolCalls.push({ id: typeof c.id === 'string' && c.id ? c.id : `call_${i + 1}`, type: 'function', function: { name: fn.name, arguments: args } });
+  }
+  return { content: (raw.content as string | null | undefined) ?? '', toolCalls };
+}
+
+/** A reply as an adapter's events, its text in a few pieces as a stream brings it */
+export async function* standInEvents(r: StandInReply): AsyncIterable<ProviderEvent> {
+  if ('error' in r) {
+    const { code, providerMessage, ...e } = r.error;
+    yield { type: 'error', error: { kind: KIND_OF_CODE.get(code) ?? 'server', message: '', ...e, ...(providerMessage ? { detail: providerMessage } : {}) } };
+    return;
+  }
+  for (const delta of r.content.match(/\S+\s*|^\s+/g) ?? []) yield { type: 'text-delta', index: 0, delta };
+  for (const [index, c] of r.toolCalls.entries()) {
+    yield { type: 'tool-call-start', index, toolCallId: c.id, name: c.function.name };
+    yield { type: 'tool-call-delta', index, argsDelta: c.function.arguments };
+  }
+  yield { type: 'done', reason: r.toolCalls.length ? 'tool-calls' : 'stop' };
 }

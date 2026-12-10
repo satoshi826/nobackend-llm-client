@@ -237,7 +237,8 @@ export const sandboxRefetch: Flow = {
 /**
  * A page that uses the page API when it has it, each result on a line of its own: writes a file of its site, then lists
  * and reads them; lists the models; asks the model without and with streaming, for a tool call and with the tool's
- * result; and sends a parameter that is not supported
+ * result; sends a parameter that is not supported; and, refused a temperature by the provider, reads why from the error
+ * and asks again without it
  */
 const API_PAGE = `<!doctype html><meta charset="utf-8"><title>API</title><div id="out">waiting</div><script>
 const out = document.getElementById('out');
@@ -268,12 +269,22 @@ const say = (text) => { const p = document.createElement('p'); p.textContent = t
   const after = await nbl.chat.completions.create({ messages: [...ask, called.choices[0].message, { role: 'tool', tool_call_id: call.id, content: 'given' }], tools });
   say('after: ' + after.choices[0].message.content);
   await nbl.chat.completions.create({ messages: hi, top_p: 0.5 }).catch((e) => say('refused: ' + e.name + ' ' + e.message));
+  say('cost: ' + typeof plain.usage.cost_usd + ' / default: ' + models.filter((m) => m.default).length + ' ' + typeof models[0].capabilities);
+  const warm = [{ role: 'user', content: '#notemp warm' }];
+  const answer = await nbl.chat.completions.create({ messages: warm, temperature: 0.7 }).catch((e) => {
+    say('provider: ' + [e.name, e.status, e.code, e.param, e.providerMessage.includes('temperature'), e.message.startsWith('The model call failed (bad_request, HTTP 400): ')].join(' '));
+    return e.param === 'temperature' ? nbl.chat.completions.create({ messages: warm }) : Promise.reject(e);
+  });
+  say('fallback: ' + answer.choices[0].finish_reason);
 })().catch((e) => say('failed: ' + e.message));
 </script>`;
 
 export const pageApi: Flow = {
   name: 'page-api',
-  label: 'a page shown from the Files tab has no window.nbl → Settings → Running code, for developers: the page API is turned on → shown again, the page writes, lists and reads the files of its site, lists the models, gets answers without and with streaming, a tool call and the answer to its result, and a TypeError for a parameter not supported',
+  label:
+    "a page shown from the Files tab has no window.nbl → Settings → Running code, for developers: the page API is turned on → shown again, the page writes, lists and reads the files of its site, lists the models (one the default, with what each can do), gets answers without and with streaming (with their cost), a tool call and the answer to its result, a TypeError for a parameter not supported, and the provider's refusal of temperature with its status, code and param, after which it asks again without it → a model tries the page with preview_page and replies for its stand-in nbl: the page runs the same, with no model called and no cost, and the result tells each call and the reply it got",
+  // The provider's refusal of temperature
+  expected: ['status of 400 (Bad Request)'],
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -305,9 +316,53 @@ export const pageApi: Flow = {
       'streamed: true stop true true',
       'tool: tool_calls give_item {"item":"apple"}',
       'after: 結果: given',
-      'refused: TypeError nbl.chat.completions.create: top_p is not supported.'
+      'refused: TypeError nbl.chat.completions.create: top_p is not supported.',
+      'cost: number / default: 1 object',
+      'provider: Error 400 bad_request temperature true true',
+      'fallback: stop'
     ])
       await preview.getByText(line, { exact: true }).waitFor();
     if (await preview.getByText(/^failed: /).count()) throw new Error(`The page failed: ${await preview.getByText(/^failed: /).textContent()}`);
+    await page.keyboard.press('Escape');
+    await previewLayer(page).waitFor({ state: 'detached' });
+
+    // Tried by a model: a stand-in nbl answers with the replies it gives, in order (top_p is refused before any reply)
+    // What the page would send the provider, were it reached
+    let reached = false;
+    page.on('request', (r) => {
+      const messages = r.method() === 'POST' && /chat\/completions/.test(r.url()) ? ((r.postDataJSON() as { messages?: { content?: unknown }[] } | null)?.messages ?? []) : [];
+      if (messages.some((m) => m.content === 'hello from the page' || m.content === '#notemp warm')) reached = true;
+    });
+    const refused = "Unsupported parameter: 'temperature' is not supported with this model.";
+    const replies = [
+      'Hi, hello from the page.',
+      'Streamed: hello from the page.',
+      { content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'give_item', arguments: '{"item":"apple"}' } }] },
+      '結果: given',
+      { error: { code: 'bad_request', status: 400, param: 'temperature', providerMessage: refused } },
+      'Warm.'
+    ];
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await send(page, `#call preview_page ${JSON.stringify({ path: '/user/tool/index.html', nbl_replies: replies })}`);
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('What the page did with its stand-in nbl'), { timeout: 30_000 });
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const messages = ((await sent).postDataJSON() as { messages?: { role: string; content?: unknown }[] }).messages ?? [];
+    const result = String(messages.filter((m) => m.role === 'tool').at(-1)?.content ?? '');
+    await settled(page);
+    for (const line of [
+      'data/note.txt, index.html / written by the page',
+      'plain: chat.completion stop true',
+      'streamed: true stop true false',
+      'tool: tool_calls give_item {"item":"apple"}',
+      'after: 結果: given',
+      'refused: TypeError nbl.chat.completions.create: top_p is not supported.',
+      'cost: undefined / default: 1 object',
+      'provider: Error 400 bad_request temperature true true',
+      'fallback: stop',
+      'What the page did with its stand-in nbl (no model was called):\nfiles.write data/note.txt (19 characters, kept for this preview only)\nchat.completions.create 1 (2 messages): answered with nbl_replies[0]',
+      'chat.completions.create 5: nbl.chat.completions.create: top_p is not supported.\nchat.completions.create 6 (1 message, temperature 0.7): threw nbl_replies[4] (bad_request)\nchat.completions.create 7 (1 message): answered with nbl_replies[5]'
+    ])
+      if (!result.includes(line)) throw new Error(`The tried page's result did not say ${JSON.stringify(line)}: ${result}`);
+    if (reached) throw new Error('The tried page reached the provider');
   }
 };

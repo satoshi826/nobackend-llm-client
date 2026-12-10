@@ -184,6 +184,12 @@ describe('classifyError', () => {
     expect(classifyError(401, null).detail).toBeUndefined();
   });
 
+  it('keeps the parameter the provider names (OpenAI-style error.param), and guesses none from its words', () => {
+    const refused = { error: { message: "Unsupported parameter: 'temperature' is not supported with this model.", type: 'invalid_request_error', param: 'temperature', code: 'unsupported_parameter' } };
+    expect(classifyError(400, refused)).toMatchObject({ kind: 'bad-request', status: 400, param: 'temperature' });
+    expect(classifyError(400, { error: { message: 'temperature is not supported', param: null } })).not.toHaveProperty('param');
+  });
+
   it('reads how long to wait from retry-after (seconds or an HTTP date), a retry_after field or Gemini’s RetryInfo', () => {
     const secs = classifyError(429, null, '12');
     expect(secs.retryAfterMs).toBe(12_000);

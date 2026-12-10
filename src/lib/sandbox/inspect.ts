@@ -2,7 +2,9 @@
 // from client.ts so that the first screen does not load it: its caller imports it when a page is first tried.
 import {
   answerRefetch,
+  apiNames,
   arrivedShot,
+  callAnswerer,
   cleanHosts,
   cleanLogs,
   connect,
@@ -88,7 +90,8 @@ async function shotImage(raw: unknown): Promise<Blob> {
 
 /**
  * Show a page in a hidden sandbox frame of the size of `view`, on the sandbox page of `reach` (none by default; its
- * localStorage only in memory, nothing saved; with freshStorage it starts empty instead of with the page's items), wait
+ * localStorage only in memory, nothing saved; with freshStorage it starts empty instead of with the page's items; with
+ * page.api, the page's calls of it answered until the inspection ends), wait
  * `waitMs` from its start (the sandbox says when its document is written: its own scripts and files have all of that
  * time), run `script` on it if given (for at most
  * SCRIPT_MS), and read back its log, the text it shows, with layout where its key elements are, and with screenshot a
@@ -152,9 +155,11 @@ export async function inspectPage(
     let heard: { stage: Stage; at: number } = { stage, at: Date.now() };
     let started: (at: number) => void = () => {};
     const start = new Promise<number>((resolve) => (started = resolve));
+    const calls = page?.api && callAnswerer(port, page.api, done.signal);
     port.onmessage = (e) => {
       heard = { stage, at: Date.now() };
       const d = e.data as { type?: string; id?: string; entries?: unknown; result?: unknown; error?: unknown; image?: unknown; host?: unknown };
+      if (calls && calls(d)) return;
       if (d?.type === 'started') {
         started(heard.at);
         if (forFile) picturing = pictureForFile(port, forFile, done.signal);
@@ -166,7 +171,7 @@ export async function inspectPage(
     port.postMessage({
       type: 'render',
       html,
-      ...(page ? { path: page.path, files: page.files, root: page.root, storage: freshStorage ? undefined : page.storage?.items() } : {}),
+      ...(page ? { path: page.path, files: page.files, root: page.root, storage: freshStorage ? undefined : page.storage?.items(), api: page.api && apiNames(page.api) } : {}),
       ...(screenshot || forFile ? { keepDrawings: true } : {}),
       tried: true
     });

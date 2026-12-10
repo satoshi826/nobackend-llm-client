@@ -54,19 +54,22 @@ export const t = defineMessages(
     'pageApi.description': 'モデルを使うページ（会話するキャラクター、文章を作るツールなど）や、自分のファイルを読み書きするページを作るときに使う。ページから window.nbl でモデルとサイトのファイルを使える。',
     'pageApi.body': `# モデルを使うページ: window.nbl
 
-設定 → コードの実行 で「ページにファイルとモデルを使わせる」がオンのとき、ユーザーがファイルタブで開いたページには window.nbl がある。preview_page で試すページにはない。nbl を使わない部分は preview_page で試し、残りはファイルタブで開くようユーザーに伝える。ページは window.nbl がないときにそう表示するように書く。
+設定 → コードの実行 で「ページにファイルとモデルを使わせる」がオンのとき、ユーザーがファイルタブで開いたページには window.nbl がある。preview_page で試すページには、モデルを呼ばず料金もかからない代わりの nbl がある: サイトのファイル（書いた内容はその試しの間だけ残る）、そのままの nbl.models()、nbl_replies に渡した返事を順に返す create。これでページの処理とエラーへの対応を試す。ページは window.nbl がないときにそう表示するように書く。
 
 ## モデルを呼ぶ: OpenAI の Chat Completions
 nbl.chat.completions.create(params, { signal }) は、openai パッケージの client.chat.completions.create と同じものを受け取り、同じ形で返す。違いは次のとおり。
 - API キーもクライアントの作成も要らない。nbl を直接呼ぶ。ページにキーを書かない。
-- model: await nbl.models() の各項目の id（「<接続先>/<モデル>」。例: openrouter/openai/gpt-4o）。項目には name、分かるときは context_length と pricing（100 万トークンあたりの USD: input、output）もある。省くと新しいチャットと同じモデルになる。
+- model: await nbl.models() の各項目の id（「<接続先>/<モデル>」。例: openrouter/openai/gpt-4o）。項目には name、capabilities（{ tools, json_schema, reasoning }。分かるものだけ）、分かるときは context_length と pricing（100 万トークンあたりの USD: input、output）もある。省くと新しいチャットと同じモデル（default: true の項目）になる。
 - 使えるもの: messages（role は system、developer、user、assistant、tool。content は文字列かテキストのパーツの配列。assistant の tool_calls、tool の tool_call_id）、model、temperature、max_tokens か max_completion_tokens、tools（type は function: name、description、parameters）、tool_choice、response_format、stream、stream_options.include_usage。2 つ目の引数は signal だけ。
-- それ以外（画像、top_p、seed、n、ツールの strict など）は、その名前を挙げた TypeError で断られる。
+- それ以外（画像、top_p、seed、n、ツールの strict など）は、その名前を挙げた TypeError で断られる。モデルが受け付けないとアプリが知っているもの（推論モデルの temperature）も同じ。
+- max_tokens を省くとアプリは送らず、接続先の既定になる（必須の Anthropic にはモデルの最大を送る）。
+- アプリは時間制限を設けない。必要なら { signal: AbortSignal.timeout(ms) } を渡す。
 - 1 つのページで 1 分に 20 回まで（create 1 回で 1 回）。呼ぶたびにユーザーの料金がかかるので、ユーザーの操作で呼ぶ。
 - ツールはアプリが実行しない。finish_reason が tool_calls なら、ページで実行し、assistant のメッセージと、呼び出しごとに { role: 'tool', tool_call_id, content } を足して、もう一度呼ぶ。
 - tool_choice の required や関数の指定は、断るモデルがある（新しい Claude など）。auto にして、どのツールを呼ぶかをプロンプトに書く。
 - stream: true のとき、await の結果はチャンクの async iterable（choices[0].delta.content、index 付きの delta.tool_calls）。最後のチャンクに finish_reason がある。break か signal で止まる。
-- エラー: ページが渡したものの誤りは TypeError、止めたときは AbortError、ほかは接続先のメッセージの Error。
+- アプリが料金を知っているとき、usage に cost_usd がある（stream では stream_options.include_usage の usage のチャンクに）。
+- エラー: アプリが断るものは TypeError、止めたときは AbortError。接続先の失敗は Error で、英語の message に接続先の言葉が入り、status（HTTP）、code（bad_request、rate_limit、auth、insufficient_balance、model_unavailable、context_length、content_policy、overloaded、timeout、server、network）、providerMessage、分かるときは param（接続先が挙げたパラメーター）と retryAfterMs がある。例: catch (e) { if (e.param !== 'temperature') throw e; return nbl.chat.completions.create({ ...params, temperature: undefined }); }
 
 ## JSON の答え
 response_format: { type: 'json_object' } か { type: 'json_schema', json_schema: { name, schema, strict } }。
@@ -80,7 +83,7 @@ response_format: { type: 'json_object' } か { type: 'json_schema', json_schema:
 - nbl.files.list(): サイトのファイルのパス（サイトの一番上、つまり index.html のあるフォルダから）。
 - nbl.files.read(path): 文字列、画像なら Blob、なければ null。
 - nbl.files.write(path, text): サイトのテキストファイルを書く（AGENTS.md と localStorage.json は不可）。
-- 会話や状態は、再読み込みで消えないように、ファイル（例: save.json）か localStorage に残す。
+- 会話や状態は、再読み込みで消えないように、ファイル（例: save.json）か localStorage に残す。localStorage はサイトの localStorage.json に保存されるので、サイトのファイルと一緒に移る。
 
 ## 例: キャラクターと話すページ
 魔女と話す 1 枚の index.html。返事を流しながら表示し、ツール give_item で持ち物を渡し、戻ってきたときのあいさつと機嫌を response_format の JSON で受け取り、会話と状態を save.json に残す。`
@@ -133,19 +136,22 @@ A skill is a set of instructions for doing a particular task. The model decides 
       'pageApi.description': 'Use when making a page that uses the model (a character to talk with, a writing tool) or reads and writes its own files. Through window.nbl a page uses the model and its site\'s files.',
       'pageApi.body': `# Pages that use the model: window.nbl
 
-With "Let pages use their files and the model" on in Settings → Running code, a page the user opens from the Files tab has window.nbl. A page preview_page tries does not. Try what does not need nbl with preview_page, and tell the user to open the page from the Files tab for the rest. Write the page so it says so when window.nbl is missing.
+With "Let pages use their files and the model" on in Settings → Running code, a page the user opens from the Files tab has window.nbl. A page preview_page tries gets a stand-in that calls no model and costs nothing: the site's files (writes are kept for that preview only), nbl.models() as it is, and create answering with the replies you pass in nbl_replies, in order. Test the page's logic and error handling that way. Write the page so it says so when window.nbl is missing.
 
 ## Calling the model: OpenAI's Chat Completions
 nbl.chat.completions.create(params, { signal }) takes and returns what the openai package's client.chat.completions.create does. The differences:
 - No API key and no client: call nbl directly. Never put a key in a page.
-- model: an id from await nbl.models() ("<provider>/<model>", e.g. openrouter/openai/gpt-4o). Each item also has name and, when known, context_length and pricing (USD per million tokens: input, output). Leave model out for the model a new chat would use.
+- model: an id from await nbl.models() ("<provider>/<model>", e.g. openrouter/openai/gpt-4o). Each item also has name, capabilities ({ tools, json_schema, reasoning }, each only when known) and, when known, context_length and pricing (USD per million tokens: input, output). Leave model out for the model a new chat would use, the item with default: true.
 - Supported: messages (roles system, developer, user, assistant, tool; content as a string or an array of text parts; assistant tool_calls, tool tool_call_id), model, temperature, max_tokens or max_completion_tokens, tools (type function: name, description, parameters), tool_choice, response_format, stream, stream_options.include_usage. The second argument takes only signal.
-- Anything else (images, top_p, seed, n, a tool's strict, ...) is refused with a TypeError that names it.
+- Anything else (images, top_p, seed, n, a tool's strict, ...) is refused with a TypeError that names it, and so is what the app knows the model does not take (temperature on a reasoning model).
+- Without max_tokens the app sends none, so the provider's default applies (Anthropic, which needs one, gets the model's longest).
+- The app sets no time limit: pass { signal: AbortSignal.timeout(ms) } for one.
 - At most 20 calls a minute per page (each create counts). Every call costs the user money: call on the user's action.
 - The app does not run tools. When finish_reason is tool_calls, run them in the page, add the assistant message and one { role: 'tool', tool_call_id, content } per call, and call again.
 - tool_choice required or a named function is refused by some models (newer Claude models). Use auto and say in the prompt which tool to call.
 - With stream: true, await gives an async iterable of chunks (choices[0].delta.content, delta.tool_calls with index); the last has finish_reason. break or signal stops it.
-- Errors: a TypeError for what the page sent, an AbortError when stopped, otherwise an Error with the provider's message.
+- usage has cost_usd when the app knows the cost (with stream, in the usage chunk of stream_options.include_usage).
+- Errors: a TypeError for what the app refuses, an AbortError when stopped. A provider's failure is an Error whose English message holds the provider's words, with status (HTTP), code (bad_request, rate_limit, auth, insufficient_balance, model_unavailable, context_length, content_policy, overloaded, timeout, server, network), providerMessage, and param (the parameter the provider names) and retryAfterMs when known. E.g. catch (e) { if (e.param !== 'temperature') throw e; return nbl.chat.completions.create({ ...params, temperature: undefined }); }
 
 ## JSON answers
 response_format: { type: 'json_object' } or { type: 'json_schema', json_schema: { name, schema, strict } }.
@@ -159,7 +165,7 @@ response_format: { type: 'json_object' } or { type: 'json_schema', json_schema: 
 - nbl.files.list(): the paths of the site's files, from the site's top (the folder of its index.html).
 - nbl.files.read(path): text, a Blob for an image, or null.
 - nbl.files.write(path, text): writes a text file of the site (not AGENTS.md or localStorage.json).
-- Keep a conversation and state in a file (e.g. save.json) or localStorage, so a reload keeps them.
+- Keep a conversation and state in a file (e.g. save.json) or localStorage, so a reload keeps them. localStorage is kept in the site's localStorage.json, so it goes with the site's files.
 
 ## Example: talking with a character
 One index.html where the player talks with a witch. It streams her replies, lets her give items with the give_item tool, gets her greeting and mood as JSON with response_format when the player comes back, and keeps the conversation and state in save.json.`
@@ -211,19 +217,22 @@ One index.html where the player talks with a witch. It streams her replies, lets
       'pageApi.description': '在制作使用模型的页面（可以对话的角色、写作工具等）或读写自身文件的页面时使用。页面通过 window.nbl 使用模型和站点的文件。',
       'pageApi.body': `# 使用模型的页面：window.nbl
 
-在设置 → 运行代码中打开“允许页面使用其文件和模型”后，用户从“文件”标签页打开的页面有 window.nbl。preview_page 试用的页面没有。不需要 nbl 的部分用 preview_page 试用，其余部分请用户从“文件”标签页打开。页面在没有 window.nbl 时要显示这一点。
+在设置 → 运行代码中打开“允许页面使用其文件和模型”后，用户从“文件”标签页打开的页面有 window.nbl。preview_page 试用的页面有一个不调用模型、不产生费用的替身 nbl：站点的文件（写入的内容只在该次试用中保留）、原样的 nbl.models()，以及按顺序返回你在 nbl_replies 中传入的回复的 create。用它来测试页面的逻辑和错误处理。页面在没有 window.nbl 时要显示这一点。
 
 ## 调用模型：OpenAI 的 Chat Completions
 nbl.chat.completions.create(params, { signal }) 接受并返回与 openai 包的 client.chat.completions.create 相同的内容。不同之处：
 - 不需要 API 密钥，也不需要创建客户端：直接调用 nbl。不要在页面中写入密钥。
-- model：await nbl.models() 中各项的 id（“<服务商>/<模型>”，例如 openrouter/openai/gpt-4o）。各项还有 name，已知时还有 context_length 和 pricing（每百万 token 的美元价格：input、output）。省略时使用新对话会用的模型。
+- model：await nbl.models() 中各项的 id（“<服务商>/<模型>”，例如 openrouter/openai/gpt-4o）。各项还有 name、capabilities（{ tools, json_schema, reasoning }，只含已知的项），已知时还有 context_length 和 pricing（每百万 token 的美元价格：input、output）。省略时使用新对话会用的模型（default: true 的项）。
 - 支持：messages（role 为 system、developer、user、assistant、tool；content 为字符串或文本部分的数组；assistant 的 tool_calls，tool 的 tool_call_id）、model、temperature、max_tokens 或 max_completion_tokens、tools（type 为 function：name、description、parameters）、tool_choice、response_format、stream、stream_options.include_usage。第二个参数只接受 signal。
-- 其他内容（图像、top_p、seed、n、工具的 strict 等）会被拒绝，并抛出写明其名称的 TypeError。
+- 其他内容（图像、top_p、seed、n、工具的 strict 等）会被拒绝，并抛出写明其名称的 TypeError；应用知道模型不接受的参数（推理模型的 temperature）也一样。
+- 省略 max_tokens 时应用不发送，使用服务商的默认值（必须提供的 Anthropic 会收到模型的最大值）。
+- 应用不设时间限制：需要时传入 { signal: AbortSignal.timeout(ms) }。
 - 每个页面每分钟最多 20 次（每次 create 计一次）。每次调用都会产生用户的费用：在用户操作时调用。
 - 应用不运行工具。finish_reason 为 tool_calls 时，在页面中运行，加上 assistant 消息以及每个调用一条 { role: 'tool', tool_call_id, content }，再调用一次。
 - 有些模型（较新的 Claude 等）会拒绝 tool_choice 的 required 或指定函数。请用 auto，并在提示词中写明要调用哪个工具。
 - stream: true 时，await 得到 chunk 的 async iterable（choices[0].delta.content、带 index 的 delta.tool_calls）；最后一个 chunk 带有 finish_reason。break 或 signal 会停止它。
-- 错误：页面传入的内容有误时为 TypeError，被停止时为 AbortError，其他情况为带有服务商消息的 Error。
+- 应用知道费用时，usage 中有 cost_usd（stream 时在 stream_options.include_usage 的 usage chunk 中）。
+- 错误：应用拒绝的内容为 TypeError，被停止时为 AbortError。服务商的失败为 Error，其英文 message 包含服务商的原话，并带有 status（HTTP）、code（bad_request、rate_limit、auth、insufficient_balance、model_unavailable、context_length、content_policy、overloaded、timeout、server、network）、providerMessage，已知时还有 param（服务商指出的参数）和 retryAfterMs。例如：catch (e) { if (e.param !== 'temperature') throw e; return nbl.chat.completions.create({ ...params, temperature: undefined }); }
 
 ## JSON 回答
 response_format：{ type: 'json_object' } 或 { type: 'json_schema', json_schema: { name, schema, strict } }。
@@ -237,7 +246,7 @@ response_format：{ type: 'json_object' } 或 { type: 'json_schema', json_schema
 - nbl.files.list()：站点文件的路径，从站点顶层（index.html 所在的文件夹）算起。
 - nbl.files.read(path)：文本，图像为 Blob，不存在时为 null。
 - nbl.files.write(path, text)：写入站点的文本文件（不能写 AGENTS.md 和 localStorage.json）。
-- 对话和状态要保存在文件（例如 save.json）或 localStorage 中，这样重新加载后仍然保留。
+- 对话和状态要保存在文件（例如 save.json）或 localStorage 中，这样重新加载后仍然保留。localStorage 保存在站点的 localStorage.json 中，因此会随站点的文件一起移动。
 
 ## 示例：与角色对话
 一个 index.html，玩家与女巫对话。它流式显示她的回复，让她用 give_item 工具给出物品，玩家回来时用 response_format 以 JSON 获取她的问候和心情，并把对话和状态保存在 save.json 中。`

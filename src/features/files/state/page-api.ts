@@ -1,15 +1,17 @@
 // What a page the user shows from the sandbox may ask the app for, with the setting on (Settings → Running code, for
 // developers): its site's files (nbl.files), and the models of the providers in use (nbl.models) and their answers in
-// OpenAI's Chat Completions shape (nbl.chat.completions.create). Pages a model tries (preview_page) get none of it.
+// OpenAI's Chat Completions shape (nbl.chat.completions.create). A page a model tries (preview_page) gets a stand-in
+// that calls no model (standInApi).
 import * as fdb from '../../../lib/db/files';
 import { newId } from '../../../lib/db/repo';
 import { atPath, ensureCatalog, filesIn, isTemporary, type FileEntry } from '../../../lib/db/catalog';
 import { pathKey } from '../../../lib/paths';
 import { AGENTS_MD, workRelation } from '../../../lib/model-path';
 import { getAdapter, getPreset } from '../../../lib/providers/registry';
-import type { ChatRequest, ModelInfo } from '../../../lib/providers/types';
-import { parseCompletionRequest, runCompletion, type KeptAnswer } from '../../../lib/chat/completions';
-import type { PageApi } from '../../../lib/sandbox/client';
+import { temperatureMax } from '../../../lib/providers/apis';
+import type { ChatRequest, ModelInfo, ProviderConfig } from '../../../lib/providers/types';
+import { parseCompletionRequest, runCompletion, standInEvents, type CompletionRequest, type KeptAnswer, type StandInReply } from '../../../lib/chat/completions';
+import type { PageApi, PageModel, SandboxPage } from '../../../lib/sandbox/client';
 import { vaultTransport as transport } from '../../../lib/vault/client';
 import { authFor } from '../../../state/keys';
 import { accountInUse, defaultModel, modelOf, providerById, visibleModels } from '../../../state/models';
@@ -19,6 +21,7 @@ import { providerOptionsFor, recordUsage } from '../../../state/request-helpers'
 const CHAT_PER_MINUTE = 20;
 /** Answers with tool calls whose reasoning the app keeps for when the page sends them back, by call, at most */
 const KEPT_CALLS = 100;
+const CREATE = 'nbl.chat.completions.create';
 
 /**
  * A path the page names, as a path of its site: relative to the site's top ('/' at the start is the top too), with
@@ -32,33 +35,62 @@ function sitePath(site: string, raw: string): string {
   return path;
 }
 
+/**
+ * nbl.files over a site's files, each path the page names checked as sitePath does. store.write: false when the path
+ * is taken by a file that is not text, or a folder
+ */
+function siteFiles(
+  site: string,
+  store: { list(): Promise<string[]>; read(path: string): Promise<string | Blob | null>; write(path: string, text: string): Promise<boolean> }
+): NonNullable<PageApi['files']> {
+  return {
+    list: () => store.list(),
+    read: async (raw) => store.read(sitePath(site, raw)),
+    write: async (raw, text) => {
+      const path = sitePath(site, raw);
+      // Every chat in its folder is sent with it, and a page is code a model may have written
+      if (workRelation(path) === 'agentsMd') throw new Error(`A page cannot write ${AGENTS_MD}: only the user changes it.`);
+      if (text.length > fdb.MAX_FILE_CHARS) throw new Error(`Too long for a file (${fdb.MAX_FILE_CHARS} characters at most).`);
+      if (!(await store.write(path, text))) throw new Error(`A file that is not text, or a folder, is already at ${raw}.`);
+    }
+  };
+}
+
+/**
+ * The model a request asks for (the model of a new chat when it names none), refusing up front, with a TypeError
+ * that names them, a parameter the app knows the model does not take as asked
+ */
+function chosenModel(req: CompletionRequest): { cfg: ProviderConfig; modelId: string } {
+  const { providerId, modelId } = req.model ? namedModel(req.model) : defaultModel();
+  const cfg = providerById(providerId);
+  if (!cfg || !modelId || !accountInUse(cfg.id)) throw new Error('No model is available (none is set up, or the app is locked).');
+  const t = req.params.temperature;
+  const max = temperatureMax(cfg.kind, modelId);
+  if (t !== undefined && (max === undefined || t > max))
+    throw new TypeError(`${CREATE}: ${pageModelId(cfg.id, modelId)} ${max === undefined ? 'takes no temperature: leave it out' : `takes a temperature of ${max} at most`}.`);
+  return { cfg, modelId };
+}
+
 /** write: a text file of the site written as its pages do (false: the path is taken by a file that is not text, or a folder) */
 export function pageApi(page: FileEntry, site: string, write: (path: string, text: string) => Promise<boolean>): PageApi {
   const chats: number[] = [];
   const kept = new Map<string, KeptAnswer>();
   return {
-    files: {
+    files: siteFiles(site, {
       list: async () => {
         await ensureCatalog();
         return filesIn(site)
           .map((f) => f.path.slice(site.length))
           .sort();
       },
-      read: async (raw) => {
-        const path = sitePath(site, raw);
+      read: async (path) => {
         await ensureCatalog();
         const file = atPath(path);
         if (!file) return null;
         return file.kind === 'text' ? fdb.readText(file.id) : fdb.readBytes(file.id);
       },
-      write: async (raw, text) => {
-        const path = sitePath(site, raw);
-        // Every chat in its folder is sent with it, and a page is code a model may have written
-        if (workRelation(path) === 'agentsMd') throw new Error(`A page cannot write ${AGENTS_MD}: only the user changes it.`);
-        if (text.length > fdb.MAX_FILE_CHARS) throw new Error(`Too long for a file (${fdb.MAX_FILE_CHARS} characters at most).`);
-        if (!(await write(path, text))) throw new Error(`A file that is not text, or a folder, is already at ${raw}.`);
-      }
-    },
+      write
+    }),
     completions: {
       parse: (params) => parseCompletionRequest(params, (id) => kept.get(id)),
       create: async (req, signal, onChunk) => {
@@ -66,9 +98,7 @@ export function pageApi(page: FileEntry, site: string, write: (path: string, tex
         while (chats.length && now - chats[0] > 60_000) chats.shift();
         if (chats.length >= CHAT_PER_MINUTE) throw new Error(`A page may ask the model ${CHAT_PER_MINUTE} times a minute at most.`);
         chats.push(now);
-        const { providerId, modelId } = req.model ? namedModel(req.model) : defaultModel();
-        const cfg = providerById(providerId);
-        if (!cfg || !modelId || !accountInUse(cfg.id)) throw new Error('No model is available (none is set up, or the app is locked).');
+        const { cfg, modelId } = chosenModel(req);
         const request: ChatRequest = {
           model: modelId,
           messages: req.messages,
@@ -99,8 +129,92 @@ export function pageApi(page: FileEntry, site: string, write: (path: string, tex
         return req.stream ? undefined : run.completion;
       }
     },
-    models: async () => pageModels().map(({ id, model: m }) => ({ id, name: m.name, ...(m.contextLength ? { context_length: m.contextLength } : {}), ...pricingOf(m) }))
+    models: async () => pageModelList()
   };
+}
+
+/**
+ * The stand-in of a tried page (preview_page), with the setting on: nbl.files over the site's files as the preview
+ * serves them (`served`, with the page's own `html`; what it writes is kept for the preview only, as its
+ * localStorage is), nbl.models() as a shown page gets it, and create checking the request as for a shown page and
+ * answering with `replies` in order, with no model called. calls: a line for each call that changed a file or asked
+ * for an answer, for the tool's result
+ */
+export function standInApi(served: SandboxPage, html: string, replies: StandInReply[]): { api: PageApi; calls: string[] } {
+  const calls: string[] = [];
+  const files = new Map<string, { path: string; data: string | Blob }>();
+  for (const [path, data] of [...Object.entries(served.files), [served.path, html] as const]) files.set(pathKey(path), { path, data });
+  /** create's calls (refused ones too), and the replies given */
+  let asked = 0;
+  let replied = 0;
+  return {
+    calls,
+    api: {
+      files: siteFiles('', {
+        list: async () => [...files.values()].map((f) => f.path).sort(),
+        read: async (path) => files.get(pathKey(path))?.data ?? null,
+        write: async (path, text) => {
+          if (files.get(pathKey(path))?.data instanceof Blob) return false;
+          files.set(pathKey(path), { path, data: text });
+          calls.push(`files.write ${path} (${text.length} characters, kept for this preview only)`);
+          return true;
+        }
+      }),
+      completions: {
+        parse: (params) => {
+          try {
+            return parseCompletionRequest(params);
+          } catch (e) {
+            calls.push(`chat.completions.create ${++asked}: ${(e as Error).message}`);
+            throw e;
+          }
+        },
+        create: async (req, _signal, onChunk) => {
+          const n = ++asked;
+          const said = (what: string) => calls.push(`chat.completions.create ${n} (${sentOf(req)}): ${what}`);
+          let model: string;
+          try {
+            const { cfg, modelId } = chosenModel(req);
+            model = pageModelId(cfg.id, modelId);
+          } catch (e) {
+            said((e as Error).message);
+            throw e;
+          }
+          const at = replied++;
+          const reply = replies[at];
+          if (!reply) {
+            said(`no reply left in nbl_replies (${replies.length} given), so it threw`);
+            throw new Error(`preview_page: no reply left in nbl_replies for this call (${replies.length} given).`);
+          }
+          said('error' in reply ? `threw nbl_replies[${at}] (${reply.error.code})` : `answered with nbl_replies[${at}]${req.stream ? ', streamed' : ''}`);
+          const run = await runCompletion(standInEvents(reply), {
+            id: `chatcmpl-preview-${n}`,
+            created: Math.floor(Date.now() / 1000),
+            model,
+            responseFormat: req.responseFormat,
+            ...(req.stream ? { onChunk, usage: req.streamUsage } : {})
+          });
+          return req.stream ? undefined : run.completion;
+        }
+      },
+      models: async () => pageModelList()
+    }
+  };
+}
+
+/** What a page sent to create, in short: the model it named, its messages, and the other parameters it gave */
+function sentOf(req: CompletionRequest): string {
+  const p = req.params;
+  return [
+    ...(req.model ? [req.model] : []),
+    `${req.messages.length} message${req.messages.length === 1 ? '' : 's'}`,
+    ...(p.temperature !== undefined ? [`temperature ${p.temperature}`] : []),
+    ...(p.maxTokens !== undefined ? [`max_tokens ${p.maxTokens}`] : []),
+    ...(req.tools ? [`tools ${req.tools.map((t) => t.name).join(', ')}`] : []),
+    ...(req.toolChoice ? [`tool_choice ${typeof req.toolChoice === 'string' ? req.toolChoice : req.toolChoice.name}`] : []),
+    ...(req.responseFormat ? [`response_format ${req.responseFormat.type === 'json' ? 'json_object' : 'json_schema'}`] : []),
+    ...(req.stream ? ['stream'] : [])
+  ].join(', ');
 }
 
 /** A model as a page names it: its provider's id, a slash, then the model's own id (which may hold slashes itself) */
@@ -112,11 +226,30 @@ const pageModels = () => visibleModels.value.filter((m) => accountInUse(m.provid
 /** The model a page named (a TypeError when it is not one of nbl.models()) */
 function namedModel(id: string): { providerId: string; modelId: string } {
   const m = pageModels().find((x) => x.id === id)?.model;
-  if (!m) throw new TypeError(`nbl.chat.completions.create: model ${JSON.stringify(id)} is not one of nbl.models() (ids are "<provider>/<model>").`);
+  if (!m) throw new TypeError(`${CREATE}: model ${JSON.stringify(id)} is not one of nbl.models() (ids are "<provider>/<model>").`);
   return { providerId: m.providerId, modelId: m.id };
+}
+
+/** nbl.models(): what the app's lists say of each model (what they do not say is left out), the model of a new chat marked default */
+function pageModelList(): PageModel[] {
+  const first = defaultModel();
+  return pageModels().map(({ id, model: m }) => ({
+    id,
+    name: m.name,
+    ...(m.contextLength ? { context_length: m.contextLength } : {}),
+    ...pricingOf(m),
+    capabilities: capabilitiesOf(m),
+    ...(m.providerId === first.providerId && m.id === first.modelId ? { default: true as const } : {})
+  }));
 }
 
 const pricingOf = (m: ModelInfo) => {
   const p = m.pricing;
   return p && (p.inputPerMTok !== undefined || p.outputPerMTok !== undefined) ? { pricing: { input: p.inputPerMTok, output: p.outputPerMTok } } : {};
 };
+
+const capabilitiesOf = ({ capabilities: c }: ModelInfo): PageModel['capabilities'] => ({
+  ...(c.tools !== undefined ? { tools: c.tools } : {}),
+  ...(c.jsonSchema !== undefined ? { json_schema: c.jsonSchema } : {}),
+  ...(c.reasoning !== undefined ? { reasoning: c.reasoning } : {})
+});

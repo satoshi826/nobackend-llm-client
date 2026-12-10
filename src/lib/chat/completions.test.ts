@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NotJsonError, parseCompletionRequest, runCompletion, toChatMessages, type CompletionChunk } from './completions';
+import { failedCall, NotJsonError, parseCompletionRequest, runCompletion, standInEvents, standInReply, toChatMessages, type CompletionChunk } from './completions';
 import type { ChatRequest, ProviderEvent } from '../providers/types';
 import { buildChatBody, toOpenAIMessages } from '../providers/openai-compatible';
 import { buildAnthropicBody } from '../providers/anthropic';
@@ -146,12 +146,12 @@ describe('a completion from the adapter\'s events', () => {
 
   it('gives the whole completion, and keeps the reasoning of an answer that called tools', async () => {
     const usages: unknown[] = [];
-    const r = await runCompletion(events(answer), run, (u, cost) => usages.push([u, cost]));
+    const r = await runCompletion(events(answer), run, (u, cost) => (usages.push([u, cost]), cost));
     expect(r.completion).toEqual({
       ...run,
       object: 'chat.completion',
       choices: [{ index: 0, message: { role: 'assistant', content: 'Take this.', tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'give_item', arguments: '{"item":"apple"}' } }] }, finish_reason: 'tool_calls' }],
-      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost_usd: 0.01 }
     });
     expect(r.kept).toEqual({ reasoning: [{ type: 'reasoning', text: 'hmm', signature: { provider: 'anthropic', value: 'sig' } }] });
     expect(usages).toEqual([[{ inputTokens: 10, outputTokens: 5 }, 0.01]]);
@@ -184,8 +184,50 @@ describe('a completion from the adapter\'s events', () => {
     expect(err.text).toBe('Sure! {"mood"');
   });
 
-  it('throws the provider\'s error, an AbortError when it was stopped', async () => {
-    await expect(runCompletion(events([{ type: 'error', error: { kind: 'rate-limit', message: 'Too many requests.' } }]), run)).rejects.toThrow('Too many requests.');
+  it('gives the cost the app knows with the usage, also in the last chunk; none when it is not known', async () => {
+    const chunks: CompletionChunk[] = [];
+    const r = await runCompletion(events(answer), { ...run, onChunk: (c) => chunks.push(c), usage: true }, () => 0.02);
+    expect(r.completion.usage.cost_usd).toBe(0.02);
+    expect(chunks.at(-1)!.usage).toEqual({ prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost_usd: 0.02 });
+    expect((await runCompletion(events(answer), run, () => undefined)).completion.usage).not.toHaveProperty('cost_usd');
+  });
+
+  it('throws the provider\'s error with its status, code, param and words, in English, and an AbortError when it was stopped', async () => {
+    const refused = { kind: 'bad-request' as const, status: 400, message: '(the UI language)', detail: "Unsupported parameter: 'temperature'.", param: 'temperature' };
+    const err = await runCompletion(events([{ type: 'error', error: refused }]), run).catch((e) => e);
+    expect(err.message).toBe("The model call failed (bad_request, HTTP 400): Unsupported parameter: 'temperature'.");
+    expect(err.fields).toEqual({ status: 400, code: 'bad_request', param: 'temperature', providerMessage: "Unsupported parameter: 'temperature'." });
+    // Only what is known: no param the provider did not name, a wait it asked for
+    const limited = failedCall({ kind: 'rate-limit', status: 429, message: 'x', retryAfterMs: 20_000 });
+    expect(limited.message).toBe('The model call failed (rate_limit, HTTP 429). Retry after 20 s.');
+    expect(limited.fields).toEqual({ status: 429, code: 'rate_limit', retryAfterMs: 20_000 });
+    expect(failedCall({ kind: 'network-or-cors', message: 'x' }).fields).toEqual({ code: 'network' });
     await expect(runCompletion(events([{ type: 'error', error: { kind: 'aborted', message: 'Stopped.' } }]), run)).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('the stand-in of a tried page: replies the model gives', () => {
+  const run = { id: 'chatcmpl-preview-1', created: 1, model: 'venice/m' };
+  it('reads a string, an assistant message or an error as the page reads it, and nothing else', () => {
+    expect(standInReply('Hi.')).toEqual({ content: 'Hi.', toolCalls: [] });
+    expect(standInReply({ role: 'assistant', content: null, tool_calls: [{ id: 'c', type: 'function', function: { name: 'go', arguments: '{}' } }] })).toEqual({
+      content: '',
+      toolCalls: [{ id: 'c', type: 'function', function: { name: 'go', arguments: '{}' } }]
+    });
+    expect(standInReply({ error: { code: 'rate_limit', status: 429, retryAfterMs: 1000 } })).toEqual({ error: { code: 'rate_limit', status: 429, retryAfterMs: 1000 } });
+    for (const bad of [1, null, { role: 'user', content: 'x' }, { content: 3 }, { error: { code: 'nope' } }, { error: { code: 'auth', status: '401' } }, { tool_calls: [{ function: {} }] }])
+      expect(standInReply(bad), JSON.stringify(bad)).toBeUndefined();
+  });
+
+  it('answers as a provider would: the text in pieces, tool calls, or its failure as failedCall gives it', async () => {
+    const chunks: CompletionChunk[] = [];
+    const r = await runCompletion(standInEvents(standInReply('Take this apple.')!), { ...run, onChunk: (c) => chunks.push(c) });
+    expect(r.completion.choices[0]).toMatchObject({ message: { content: 'Take this apple.' }, finish_reason: 'stop' });
+    expect(chunks.map((c) => c.choices[0].delta.content ?? '')).toEqual(['Take ', 'this ', 'apple.', '']);
+    const called = await runCompletion(standInEvents(standInReply({ tool_calls: [{ function: { name: 'give_item', arguments: { item: 'apple' } } }] })!), run);
+    expect(called.completion.choices[0]).toMatchObject({ message: { content: null, tool_calls: [{ id: 'call_1', function: { name: 'give_item', arguments: '{"item":"apple"}' } }] }, finish_reason: 'tool_calls' });
+    const err = await runCompletion(standInEvents(standInReply({ error: { code: 'bad_request', status: 400, param: 'temperature', providerMessage: 'no' } })!), run).catch((e) => e);
+    expect(err.message).toBe('The model call failed (bad_request, HTTP 400): no');
+    expect(err.fields).toEqual({ status: 400, code: 'bad_request', param: 'temperature', providerMessage: 'no' });
   });
 });

@@ -2,7 +2,7 @@
 // (checked against the bodies in params.test.ts), and what a model does by its name where its model list does not say.
 // Apart from the adapters (the request code), which load when a request first needs them: the presets are on the
 // first screen
-import type { ParamList } from './types';
+import type { AdapterKind, ParamList } from './types';
 
 // ---- Chat Completions (openai-compatible.ts) ----
 /** The Chat Completions parameters buildChatBody sends or leaves out; each preset adds its own and overrides these */
@@ -36,6 +36,16 @@ export function openaiEfforts(id: string): { levels: string[]; default?: string 
     return { levels: [...(/^gpt-6-(sol|luna)|^gpt-6\.1-terra/.test(id) ? ['none'] : []), 'low', 'medium', 'high', 'xhigh', 'max'], ...(/^gpt-6(\.1)?-(sol|luna|terra)/.test(id) ? { default: 'medium' } : {}) };
   if (/^o\d|^gpt-5/.test(id)) return { levels: ['low', 'medium', 'high'], default: 'medium' };
   return undefined;
+}
+
+/**
+ * The highest temperature the body builders send for a model as it was asked, by its API and the model's name:
+ * undefined where they send none (OpenAI's reasoning models refuse it), 1 where they lower a higher one to 1
+ * (Anthropic's highest), else 2
+ */
+export function temperatureMax(kind: AdapterKind, model: string): number | undefined {
+  if (kind === 'openai-responses') return openaiEfforts(model) ? undefined : 2;
+  return kind === 'anthropic' ? 1 : 2;
 }
 
 /** The Responses parameters buildResponsesBody sends or leaves out (the preset adds the flex tier's) */

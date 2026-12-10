@@ -126,7 +126,7 @@ export async function pageOf(page: FileEntry, within?: string): Promise<SandboxP
       items: () => storageItems.get(storageKey) ?? first,
       save: (items) => void saveStorage(storagePath, items, page)
     },
-    // Only for a page the user shows, never one a model tries, with the setting on as it is shown
+    // Only for a page the user shows, with the setting on as it is shown (one a model tries gets a stand-in: standInApi)
     ...(settings.value.pageApi && within === undefined ? { api: pageApi(page, site, (path, text) => writeAsPage(path, text, page)) } : {}),
     picture
   };

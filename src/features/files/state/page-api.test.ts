@@ -1,0 +1,94 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { standInApi } from './page-api';
+import { standInReply, type Completion, type CompletionChunk, type StandInReply } from '../../../lib/chat/completions';
+import { keyInfos } from '../../../state/keys';
+import { models } from '../../../state/models';
+import { DEFAULT_SETTINGS, settings } from '../../../state/settings';
+import { EMPTY_KEY_STATUS } from '../../../lib/keys/accounts';
+import type { ModelInfo } from '../../../lib/providers/types';
+
+const model = (providerId: string, id: string, extra: Partial<ModelInfo> = {}): ModelInfo => ({ providerId, id, name: id, capabilities: {}, source: 'fetched', ...extra });
+
+beforeEach(() => {
+  keyInfos.value = { venice: { ...EMPTY_KEY_STATUS, present: true }, openai: { ...EMPTY_KEY_STATUS, present: true } };
+  settings.value = { ...DEFAULT_SETTINGS, enabledProviders: ['venice', 'openai'], lastProviderId: 'venice', lastModelId: 'chat' };
+  models.value = [
+    model('venice', 'chat', { capabilities: { tools: true, jsonSchema: false }, contextLength: 32_768 }),
+    model('openai', 'gpt-6-sol', { capabilities: { tools: true, reasoning: true } }),
+    model('openai', 'gpt-4.1')
+  ];
+});
+
+const served = { path: 'index.html', files: { 'data/a.json': '{"a":1}', 'img/x.png': new Blob(['png']) } };
+const stand = (replies: unknown[] = []) => standInApi(served, '<p>page</p>', replies.map((r) => standInReply(r) as StandInReply));
+const create = async (s: ReturnType<typeof stand>, params: unknown, onChunk: (c: CompletionChunk) => void = () => {}) =>
+  s.api.completions!.create(s.api.completions!.parse(params), new AbortController().signal, onChunk);
+const hi = [{ role: 'user', content: 'hi' }];
+
+describe('nbl.models()', () => {
+  it('gives what the app knows a model can do, and nothing it does not, with the model of a new chat marked default', async () => {
+    expect(await stand().api.models!()).toEqual([
+      { id: 'venice/chat', name: 'chat', context_length: 32_768, capabilities: { tools: true, json_schema: false }, default: true },
+      { id: 'openai/gpt-6-sol', name: 'gpt-6-sol', capabilities: { tools: true, reasoning: true } },
+      { id: 'openai/gpt-4.1', name: 'gpt-4.1', capabilities: {} }
+    ]);
+  });
+});
+
+describe('the stand-in nbl of a tried page', () => {
+  it('reads and lists the files the preview serves, and keeps what the page writes for the preview only', async () => {
+    const s = stand();
+    const files = s.api.files!;
+    expect(await files.list()).toEqual(['data/a.json', 'img/x.png', 'index.html']);
+    expect(await files.read('/data/a.json')).toBe('{"a":1}');
+    expect(await files.read('index.html')).toBe('<p>page</p>');
+    expect(await files.read('nothing.txt')).toBeNull();
+    await files.write('save.json', '{}');
+    expect(await files.read('save.json')).toBe('{}');
+    expect(await files.list()).toContain('save.json');
+    // The same refusals as a shown page's
+    await expect(files.write('img/x.png', 'x')).rejects.toThrow(/not text/);
+    await expect(files.write('AGENTS.md', 'x')).rejects.toThrow(/AGENTS\.md/);
+    await expect(files.read('../secret.txt')).rejects.toThrow(/Not a path/);
+    expect(s.calls).toEqual(['files.write save.json (2 characters, kept for this preview only)']);
+  });
+
+  it('answers create with the replies in order, as a provider would, and calls no model', async () => {
+    const s = stand(['Hello there.', { error: { code: 'bad_request', status: 400, param: 'temperature', providerMessage: 'Unsupported parameter: temperature' } }]);
+    const plain = (await create(s, { messages: hi })) as Completion;
+    expect(plain).toMatchObject({ object: 'chat.completion', model: 'venice/chat', choices: [{ message: { content: 'Hello there.' }, finish_reason: 'stop' }] });
+    const err = await create(s, { model: 'venice/chat', messages: hi, temperature: 0.5 }).catch((e) => e);
+    expect(err.fields).toEqual({ status: 400, code: 'bad_request', param: 'temperature', providerMessage: 'Unsupported parameter: temperature' });
+    // None left: an Error the page can show
+    await expect(create(s, { messages: hi, stream: true })).rejects.toThrow('preview_page: no reply left in nbl_replies for this call (2 given).');
+    expect(s.calls).toEqual([
+      'chat.completions.create 1 (1 message): answered with nbl_replies[0]',
+      'chat.completions.create 2 (venice/chat, 1 message, temperature 0.5): threw nbl_replies[1] (bad_request)',
+      'chat.completions.create 3 (1 message, stream): no reply left in nbl_replies (2 given), so it threw'
+    ]);
+  });
+
+  it('streams a reply in chunks', async () => {
+    const chunks: CompletionChunk[] = [];
+    expect(await create(stand(['One two.']), { messages: hi, stream: true, stream_options: { include_usage: true } }, (c) => chunks.push(c))).toBeUndefined();
+    expect(chunks.map((c) => c.choices[0]?.delta.content ?? '').join('')).toBe('One two.');
+    expect(chunks.at(-1)!.usage).toEqual({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 });
+  });
+
+  it('refuses up front, as a shown page’s create does, what the app knows a model does not take, and a model not listed', async () => {
+    const s = stand(['unused']);
+    await expect(create(s, { model: 'openai/gpt-6-sol', messages: hi, temperature: 0.2 })).rejects.toThrow(
+      new TypeError('nbl.chat.completions.create: openai/gpt-6-sol takes no temperature: leave it out.')
+    );
+    await expect(create(s, { model: 'openai/nothing', messages: hi })).rejects.toThrow(TypeError);
+    await expect(create(s, { messages: hi, top_p: 1 })).rejects.toThrow('nbl.chat.completions.create: top_p is not supported.');
+    expect(s.calls).toEqual([
+      'chat.completions.create 1 (openai/gpt-6-sol, 1 message, temperature 0.2): nbl.chat.completions.create: openai/gpt-6-sol takes no temperature: leave it out.',
+      expect.stringMatching(/^chat\.completions\.create 2 \(openai\/nothing, 1 message\): nbl\.chat\.completions\.create: model "openai\/nothing" is not one of nbl\.models\(\)/),
+      'chat.completions.create 3: nbl.chat.completions.create: top_p is not supported.'
+    ]);
+    // A model that does not reason takes it
+    expect(await create(s, { model: 'openai/gpt-4.1', messages: hi, temperature: 0.2 })).toMatchObject({ choices: [{ message: { content: 'unused' } }] });
+  });
+});

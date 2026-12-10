@@ -70,7 +70,7 @@ function kindOfStatus(status: number | undefined, body: any): ProviderErrorKind 
 
 /**
  * The common error of a provider's error answer: the HTTP status (absent for one sent inside a stream), its body
- * ({ error: { message, code, type, ... } }, { error: "..." }, { message }, { detail } or Gemini's google.rpc shape) and
+ * ({ error: { message, code, type, param, ... } }, { error: "..." }, { message }, { detail } or Gemini's google.rpc shape) and
  * its retry-after header
  */
 export function classifyError(status: number | undefined, body: any, retryAfter?: string | null): ProviderError {
@@ -89,7 +89,8 @@ export function classifyError(status: number | undefined, body: any, retryAfter?
     ? 'content-policy'
     : (SIGNS.find(([, c, m]) => c.test(codes) || (!!m && !!said && m.test(said)))?.[0] ?? kindOfStatus(httpStatus, body));
   const retryAfterMs = kind === 'rate-limit' || kind === 'overloaded' ? waitOf(retryAfter, err, body, details) : undefined;
-  return { kind, status: httpStatus, message: messageOf(kind, retryAfterMs), ...(retryAfterMs !== undefined ? { retryAfterMs } : {}), detail: detailOf(said) };
+  const param = typeof err.param === 'string' && err.param ? { param: err.param } : {};
+  return { kind, status: httpStatus, message: messageOf(kind, retryAfterMs), ...(retryAfterMs !== undefined ? { retryAfterMs } : {}), detail: detailOf(said), ...param };
 }
 
 /**

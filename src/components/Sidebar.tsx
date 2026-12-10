@@ -37,7 +37,8 @@ function grouper(): (ts: number) => string {
   };
 }
 
-/** Rows drawn at once in the conversation list (more as it scrolls) */
+/** Rows drawn first in the conversation list (about a tall screen of them), and added each time its end comes near */
+const FIRST = 60;
 const BATCH = 100;
 
 /** A row's text: as the settings tabs, muted until hovered, strong while selected */
@@ -52,10 +53,17 @@ function newChat() {
   if (!touchDevice) composerFocus.value++;
 }
 
-/** A conversation in the list; drawn again only when it, its being open, or its being answered changes */
-const Row = memo(function Row({ c, active, snippet }: { c: Conversation; active: boolean; snippet?: string }) {
+/**
+ * A conversation in the list; drawn again only when it, its being open, or its being answered changes. noHover: a
+ * screen without hover (touch), where the row's own buttons always show
+ */
+const Row = memo(function Row({ c, active, snippet, noHover }: { c: Conversation; active: boolean; snippet?: string; noHover: boolean }) {
   // Renamed in place of the row; the keyboard comes back to the row's button
   const rename = useInPlace<HTMLButtonElement>();
+  // The row's own buttons show only while it is hovered or holds the focus (or on a touch screen): they are made the
+  // first time one of those happens, so a list of rows does not make them all as it is drawn
+  const [made, setMade] = useState(false);
+  const make = made ? undefined : () => setMade(true);
   const [title, setTitle] = useState(c.title);
   // Whether this one is being answered (not the whole set: another conversation's answer does not draw this row)
   const live = useComputed(() => runs.value.has(c.id)).value;
@@ -82,7 +90,7 @@ const Row = memo(function Row({ c, active, snippet }: { c: Conversation; active:
     );
   }
   return (
-    <div class="group flex items-center">
+    <div class="group flex items-center" onPointerEnter={make} onFocusIn={make}>
       <button ref={rename.control} type="button" class={cx('flex min-w-0 flex-1 items-center gap-1.5 px-2.5 py-2 text-left text-sm', rowText(active))} onClick={() => openConversation(c.id)} aria-current={active}>
         {c.temporary && <Icon name="ghost" class="size-3.5 shrink-0 text-accent-text" />}
         {c.pinned ? <Icon name="pin" class="size-3.5 shrink-0 text-faint" /> : null}
@@ -93,40 +101,42 @@ const Row = memo(function Row({ c, active, snippet }: { c: Conversation; active:
         {live && <span class="ml-auto size-1.5 shrink-0 motion-safe:animate-pulse rounded-full bg-accent" aria-label={t('side.generating')} />}
       </button>
       {/* Always shown on touch devices (no hover) */}
-      <div class="hidden shrink-0 items-center pr-1 group-focus-within:flex group-hover:flex [@media(hover:none)]:flex">
-        <IconButton label={c.pinned ? t('side.unpin') : t('side.pin')} onClick={() => updateConversation({ pinned: c.pinned ? 0 : 1 }, c.id)} class="px-1.5! text-muted! hover:text-ink!">
-          <Icon name="pin" class="size-3.5" />
-        </IconButton>
-        <IconButton
-          label={t('side.rename')}
-          onClick={() => {
-            setTitle(c.title);
-            rename.show();
-          }}
-          class="px-1.5! text-muted! hover:text-ink!"
-        >
-          <Icon name="edit" class="size-3.5" />
-        </IconButton>
-        <IconButton
-          label={t('side.delete')}
-          variant="remove"
-          class="px-1.5! text-muted! hover:text-danger!"
-          onClick={async () => {
-            // Its images and files outlive it unless the user ticks the box
-            const n = await countMadeIn(c.id);
-            const a = await askConfirmWithCheck({
-              title: t('side.deleteTitle'),
-              message: t('side.deleteMessage', { title: c.title }),
-              confirmLabel: t('side.delete'),
-              danger: true,
-              check: n ? { label: t('side.deleteItems', { n: formatNumber(n) }), desc: t('side.deleteItemsDesc') } : undefined
-            });
-            if (a) void removeConversation(c.id, { beforeRemove: stopGeneration, withItems: a.checked });
-          }}
-        >
-          <Icon name="trash" class="size-3.5" />
-        </IconButton>
-      </div>
+      {(made || noHover) && (
+        <div class="hidden shrink-0 items-center pr-1 group-focus-within:flex group-hover:flex [@media(hover:none)]:flex">
+          <IconButton label={c.pinned ? t('side.unpin') : t('side.pin')} onClick={() => updateConversation({ pinned: c.pinned ? 0 : 1 }, c.id)} class="px-1.5! text-muted! hover:text-ink!">
+            <Icon name="pin" class="size-3.5" />
+          </IconButton>
+          <IconButton
+            label={t('side.rename')}
+            onClick={() => {
+              setTitle(c.title);
+              rename.show();
+            }}
+            class="px-1.5! text-muted! hover:text-ink!"
+          >
+            <Icon name="edit" class="size-3.5" />
+          </IconButton>
+          <IconButton
+            label={t('side.delete')}
+            variant="remove"
+            class="px-1.5! text-muted! hover:text-danger!"
+            onClick={async () => {
+              // Its images and files outlive it unless the user ticks the box
+              const n = await countMadeIn(c.id);
+              const a = await askConfirmWithCheck({
+                title: t('side.deleteTitle'),
+                message: t('side.deleteMessage', { title: c.title }),
+                confirmLabel: t('side.delete'),
+                danger: true,
+                check: n ? { label: t('side.deleteItems', { n: formatNumber(n) }), desc: t('side.deleteItemsDesc') } : undefined
+              });
+              if (a) void removeConversation(c.id, { beforeRemove: stopGeneration, withItems: a.checked });
+            }}
+          >
+            <Icon name="trash" class="size-3.5" />
+          </IconButton>
+        </div>
+      )}
     </div>
   );
 });
@@ -198,7 +208,8 @@ function Chats() {
     }
     return out;
   }, [all, search]);
-  const batches = useBatches(lines.length, BATCH, navRef, [ql]);
+  const batches = useBatches(lines.length, BATCH, navRef, [ql], FIRST);
+  const noHover = useMediaQuery('(hover: none)');
   return (
     <>
       <div class={cx('px-2 pb-2', !sidebarTabs.length && 'pt-2')}>
@@ -217,7 +228,7 @@ function Chats() {
               {x.heading}
             </h3>
           ) : (
-            <Row key={x.id} c={x} active={x.id === openId} snippet={ql ? search.hits.get(x.id)?.snippet : undefined} />
+            <Row key={x.id} c={x} active={x.id === openId} snippet={ql ? search.hits.get(x.id)?.snippet : undefined} noHover={noHover} />
           )
         )}
         <MoreMark batches={batches} />

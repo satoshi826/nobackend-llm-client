@@ -151,9 +151,13 @@ export function summarizeUsage(records: UsageRecord[], since: number | null, now
   const total = zero();
   const steps = new Map<number, { totals: UsageTotals; by: Split<Record<string, UsageTotals>> }>();
   const groups = splits(() => new Map<string, UsageTotals>());
+  // The step the last record fell in, from its start to the next one's: records come in order of time, so most fall
+  // in it and need no date worked out
+  let at = 0;
+  let next = -Infinity;
   for (const r of list) {
     add(total, r);
-    const at = bucketStart(r.at, bucket);
+    if (r.at < at || r.at >= next) next = nextBucket((at = bucketStart(r.at, bucket)), bucket);
     let step = steps.get(at);
     if (!step) steps.set(at, (step = { totals: zero(), by: splits(() => ({})) }));
     add(step.totals, r);

@@ -8,6 +8,7 @@ import { Button, Chevron, Collapse, Icon, Spinner } from '../ui';
 import { Group, Row, ToggleRow } from './settings-ui';
 import { saveSettings, settings } from '../../state/settings';
 import { t } from './messages';
+import { t as tc } from '../messages';
 
 /** A fact about the build, as a row: its value on the right, in the code font */
 const fact = (value: preact.ComponentChildren) => <span class="font-mono text-xs text-ink">{value}</span>;
@@ -89,7 +90,7 @@ function Diagnostics() {
               setBusy(true);
               try {
                 await navigator.clipboard.writeText(await build());
-                showToast(t('about.diagCopied'));
+                showToast(tc('diag.copied'));
               } catch {
                 setOpen(true);
                 showToast(t('about.diagCopyFailed'), 'error');
@@ -99,7 +100,7 @@ function Diagnostics() {
             }}
           >
             {busy ? <Spinner /> : <Icon name="copy" class="size-3.5" />}
-            {t('about.diagCopy')}
+            {tc('diag.copy')}
           </Button>
           <Button
             aria-expanded={open}

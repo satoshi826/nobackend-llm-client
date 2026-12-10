@@ -1,7 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ready, replacedByAnotherTab, startFailed } from './state/app';
-import { diagnosticsText } from './state/diagnostics';
 import { tabState, takeOver } from './state/tab';
 import { backgroundImage, backgroundOf, GLOW_PRESETS, loadBackgroundImage } from './state/background';
 import { uiLang } from './state/settings';
@@ -21,7 +20,6 @@ import { mainView } from './state/ui';
 import { Preview } from './components/preview/Preview';
 import { markdownSettled } from './components/Markdown';
 import { t } from './components/messages';
-import { t as ts } from './components/settings/messages';
 
 // Screens that are not on the first screen load their code when first opened (components/lazy.tsx)
 const closeModal = () => (modal.value = null);
@@ -153,7 +151,8 @@ function StartFailed({ message }: { message: string }) {
   const [copied, setCopied] = useState(false);
   const [text, setText] = useState<string | null>(null);
   const copy = async () => {
-    const s = await diagnosticsText();
+    // Loaded only here: the first screen never shows it
+    const s = await (await import('./state/diagnostics')).diagnosticsText();
     try {
       await navigator.clipboard.writeText(s);
       setCopied(true);
@@ -169,12 +168,12 @@ function StartFailed({ message }: { message: string }) {
         {reloadButton()}
         <Button variant="outline" class="mt-4" onClick={() => void copy()}>
           <Icon name="copy" />
-          {ts('about.diagCopy')}
+          {t('diag.copy')}
         </Button>
       </div>
       {copied && (
         <p role="status" class="mt-3 text-xs text-muted">
-          {ts('about.diagCopied')}
+          {t('diag.copied')}
         </p>
       )}
       {text !== null && <textarea readOnly class="mt-3 h-48 w-full rounded-lg bg-sunken p-3 font-mono text-xs text-ink" value={text} />}

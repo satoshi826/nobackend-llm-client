@@ -331,7 +331,11 @@ export function ModelPicker() {
   );
 }
 
-/** Rows drawn at once, and added each time the end of the list comes near (hundreds of models open quickly) */
+/**
+ * Rows drawn when the dialog opens (about what it shows), and added each time the end of the list comes near: hundreds
+ * of models open quickly
+ */
+const FIRST = 30;
 const BATCH = 60;
 const NO_AREA = { current: null };
 
@@ -362,7 +366,7 @@ function ModelSections({
     ...provs.map((p) => ({ id: p.id, list: arranged.filter((m) => m.providerId === p.id) }))
   ];
   const total = sections.reduce((n, s) => n + (sectionOpen(s.id, searching) ? s.list.length : 0), 0);
-  const batches = useBatches(total, BATCH, useContext(ScrollArea) ?? NO_AREA, restart);
+  const batches = useBatches(total, BATCH, useContext(ScrollArea) ?? NO_AREA, restart, FIRST);
   let left = batches.limit;
   const rows = (id: string, list: ModelInfo[], showProvider = false) => {
     const shown = sectionOpen(id, searching) ? list.slice(0, Math.max(0, left)) : [];

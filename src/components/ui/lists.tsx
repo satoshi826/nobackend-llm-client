@@ -3,15 +3,15 @@ import { createContext } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 
 /**
- * A long list drawn in batches as it scrolls: the first `batch` items at once, then `batch` more each time `mark`
- * (an element put after the list, see MoreMark) comes within 1200px of the bottom of `root`. Starts again from the
- * first batch when anything in `restart` changes
+ * A long list drawn in batches as it scrolls: the first `first` items at once (`batch` unless given), then `batch` more
+ * each time `mark` (an element put after the list, see MoreMark) comes within 1200px of the bottom of `root`. Starts
+ * again from the first batch when anything in `restart` changes
  */
-export function useBatches(total: number, batch: number, root: RefObject<HTMLElement | null>, restart: readonly unknown[]) {
+export function useBatches(total: number, batch: number, root: RefObject<HTMLElement | null>, restart: readonly unknown[], first = batch) {
   const mark = useRef<HTMLDivElement>(null);
-  const [limit, setLimit] = useState(batch);
+  const [limit, setLimit] = useState(first);
   // oxlint-disable-next-line react/exhaustive-deps -- `restart` is the caller's list of what starts it again
-  useEffect(() => setLimit(batch), restart);
+  useEffect(() => setLimit(first), restart);
   useEffect(() => {
     const el = mark.current;
     if (!root.current || !el) return;

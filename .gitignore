@@ -10,3 +10,6 @@ dist-fetch/
 
 # Performance measurements (scripts/perf): builds and results
 tmp/
+
+# tsc build state (tsc -b), not used: npm run typecheck emits nothing
+*.tsbuildinfo

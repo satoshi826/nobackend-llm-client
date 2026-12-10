@@ -4,9 +4,8 @@
 // Reasoning comes as `reasoning` / `reasoning_content` or inline <think> (all handled by the adapter); it is never sent back.
 import type { ModelInfo, ProviderPreset } from '../types';
 import { CHAT_COMPLETIONS_PARAMS } from '../apis';
-import { ENDPOINTS } from '../endpoints';
 import { fieldsOf, isRecord, listOf, numberOf, stringsOf } from '../../parse';
-import { definePreset, FLEX_PARAMS, flexTier, ownText } from './define';
+import { builtin, definePreset, FLEX_PARAMS, flexTier, ownText } from './define';
 
 const str = (x: unknown): string | undefined => (typeof x === 'string' && x ? x : undefined);
 
@@ -41,7 +40,7 @@ function host(
     params?: ProviderPreset['params'];
   }
 ): ProviderPreset {
-  return definePreset(ENDPOINTS[id], {
+  return definePreset(builtin(id), {
     reasoningResend: 'never',
     params: { ...CHAT_COMPLETIONS_PARAMS, ...(o.flexPriceFactor !== undefined ? FLEX_PARAMS : {}), ...o.params },
     modelsPath: o.modelsPath,

@@ -96,7 +96,7 @@ export function pageApi(page: FileEntry, site: string, write: (path: string, tex
       parse: (params) => parseCompletionRequest(params, (id) => kept.get(id)),
       create: async (req, signal, onChunk) => {
         const now = Date.now();
-        while (chats.length && now - chats[0] > 60_000) chats.shift();
+        while (chats[0] !== undefined && now - chats[0] > 60_000) chats.shift();
         if (chats.length >= CHAT_PER_MINUTE) throw new Error(`A page may ask the model ${CHAT_PER_MINUTE} times a minute at most.`);
         chats.push(now);
         const { cfg, modelId } = chosenModel(req);
@@ -123,7 +123,7 @@ export function pageApi(page: FileEntry, site: string, write: (path: string, tex
           (usage, costUsd) => recordUsage({ id: newId(), conversationId: page.conversationId, providerId: cfg.id, model: modelId, kind: 'chat', usage, costUsd, temporary: isTemporary(page.id) })
         );
         if (run.kept) {
-          for (const call of run.completion.choices[0].message.tool_calls ?? []) kept.set(call.id, run.kept);
+          for (const call of run.completion.choices[0]?.message.tool_calls ?? []) kept.set(call.id, run.kept);
           // The oldest go first: a page sends back its latest answers
           for (const id of [...kept.keys()].slice(0, Math.max(0, kept.size - KEPT_CALLS))) kept.delete(id);
         }

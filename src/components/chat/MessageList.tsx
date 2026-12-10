@@ -78,7 +78,8 @@ export function MessageList({ inert, class: cls }: { inert?: boolean; class?: st
         if (!entries.some((e) => e.isIntersecting)) return;
         anchor.current = el.scrollHeight - el.scrollTop;
         const at = Math.max(0, from - PAGE);
-        setOldest({ id: path[at].id, at });
+        const oldest = path[at];
+        if (oldest) setOldest({ id: oldest.id, at });
       },
       { root: el, rootMargin: '800px 0px 0px 0px' }
     );
@@ -119,7 +120,7 @@ export function MessageList({ inert, class: cls }: { inert?: boolean; class?: st
 }
 
 /** Widths of the text lines of the placeholder's answers, as answers' lines run */
-const ANSWER_LINES = [
+const ANSWER_LINES: [string[], string[]] = [
   ['96%', '88%', '100%', '62%'],
   ['92%', '100%', '84%', '97%', '45%']
 ];

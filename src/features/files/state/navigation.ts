@@ -89,18 +89,19 @@ function restoreFiler(view: FilerView, conversationId: string | null, folder: st
 
 registerRoute({
   pattern: /^#\/files\/?(?:\?(type|chat)=([^&]*))?$/,
-  open: (m) => {
-    if (m[1] === 'type' && isOneOf(FILER_VIEWS, m[2])) restoreFiler(m[2], null, null);
-    else if (m[1] === 'chat') restoreFiler('all', decodeURIComponent(m[2]), null);
+  // The value is there whenever the key is
+  open: ([, key, value = '']) => {
+    if (key === 'type' && isOneOf(FILER_VIEWS, value)) restoreFiler(value, null, null);
+    else if (key === 'chat') restoreFiler('all', decodeURIComponent(value), null);
     else restoreFiler('all', null, null);
   }
 });
 registerRoute({
   pattern: /^#\/files\/(.+\/)$/,
-  open: (m) => {
+  open: ([, path = '']) => {
     let folder: string;
     try {
-      folder = m[1].split('/').map(decodeURIComponent).join('/');
+      folder = path.split('/').map(decodeURIComponent).join('/');
     } catch {
       return restoreFiler('all', null, null);
     }
@@ -110,9 +111,9 @@ registerRoute({
 // A file's address, loaded or reached by Forward: its folder in the Files tab, with the file in the preview over it
 registerRoute({
   pattern: /^#\/f\/([\w-]+)$/,
-  open: async (m) => {
+  open: async ([, id = '']) => {
     await ensureCatalog();
-    const f = catalogFile(m[1]);
+    const f = catalogFile(id);
     if (!f) return;
     restoreFiler('all', null, folderOf(f.path) || null);
     openPreview([{ fileId: f.id }]);

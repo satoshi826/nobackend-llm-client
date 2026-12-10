@@ -144,7 +144,7 @@ export function Filer() {
       const next = new Set(prev);
       if (range && lastIndex.current !== null) {
         const [a, b] = [Math.min(lastIndex.current, i), Math.max(lastIndex.current, i)];
-        for (let k = a; k <= b; k++) next.add(keys[k]);
+        for (const k of keys.slice(a, b + 1)) next.add(k);
       } else if (next.has(key)) next.delete(key);
       else next.add(key);
       return next;
@@ -494,7 +494,7 @@ function FolderPath({ folder, api, add }: { folder: string; api: EntryApi; add: 
           )}
         </span>
       ))}
-      <ActionMenu compact start label={t('filer.itemActions', { name: parts[parts.length - 1] })} actions={actions} />
+      <ActionMenu compact start label={t('filer.itemActions', { name: parts.at(-1) ?? '' })} actions={actions} />
       <ActionMenu compact start icon="plus" label={t('folder.addHere')} actions={add} />
     </nav>
   );

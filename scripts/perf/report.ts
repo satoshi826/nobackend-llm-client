@@ -17,8 +17,10 @@ const sorted = (xs: number[]) => [...xs].sort((a, b) => a - b);
 function quantile(xs: number[], q: number) {
   const s = sorted(xs);
   const i = (s.length - 1) * q;
-  const lo = Math.floor(i);
-  return s[lo] + (s[Math.ceil(i)] - s[lo]) * (i - lo);
+  // No values: NaN
+  const lo = s[Math.floor(i)] ?? NaN;
+  const hi = s[Math.ceil(i)] ?? NaN;
+  return lo + (hi - lo) * (i - Math.floor(i));
 }
 export const median = (xs: number[]) => quantile(xs, 0.5);
 const spread = (xs: number[]) => (quantile(xs, 0.75) - quantile(xs, 0.25)) / 2;
@@ -29,8 +31,9 @@ export function mannWhitney(a: number[], b: number[]): number {
   const ranks: number[] = Array.from({ length: all.length }, () => 0);
   let tie = 0;
   for (let i = 0; i < all.length; ) {
+    const v = all[i]?.v;
     let j = i;
-    while (j + 1 < all.length && all[j + 1].v === all[i].v) j++;
+    while (j + 1 < all.length && all[j + 1]?.v === v) j++;
     const t = j - i + 1;
     tie += t ** 3 - t;
     for (let k = i; k <= j; k++) ranks[k] = (i + j) / 2 + 1;
@@ -38,7 +41,7 @@ export function mannWhitney(a: number[], b: number[]): number {
   }
   const n1 = a.length;
   const n2 = b.length;
-  const r1 = all.reduce((sum, x, i) => sum + (x.g === 0 ? ranks[i] : 0), 0);
+  const r1 = ranks.reduce((sum, r, i) => sum + (all[i]?.g === 0 ? r : 0), 0);
   const u = r1 - (n1 * (n1 + 1)) / 2;
   const mu = (n1 * n2) / 2;
   const n = n1 + n2;
@@ -54,7 +57,7 @@ export function mannWhitney(a: number[], b: number[]): number {
 
 const fmt = (v: number) => (Math.abs(v) >= 100 ? Math.round(v).toLocaleString('en') : v.toFixed(1));
 const show = (xs: number[]) => `${fmt(median(xs))} ±${fmt(spread(xs))}`;
-const showCount = (xs: number[]) => (Math.min(...xs) === Math.max(...xs) ? Math.round(xs[0]).toLocaleString('en') : `${Math.round(Math.min(...xs)).toLocaleString('en')}–${Math.round(Math.max(...xs)).toLocaleString('en')}`);
+const showCount = (xs: number[]) => (Math.min(...xs) === Math.max(...xs) ? Math.round(Math.min(...xs)).toLocaleString('en') : `${Math.round(Math.min(...xs)).toLocaleString('en')}–${Math.round(Math.max(...xs)).toLocaleString('en')}`);
 
 /** One value compared: the mark and the change, when it is beyond noise */
 function compare(a: number[], b: number[], isCount: boolean): { mark: string; diff: string } {

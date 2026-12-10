@@ -90,7 +90,8 @@ function useEntries(s: UsageSummary, split: UsageSplit): Entry[] {
       if (split === 'kind') return isOneOf(KINDS, key) ? { key, totals, label: t(`kind.${key}`), color: series(KINDS.indexOf(key)) } : { key, totals, label: key, color: OTHER_COLOUR };
       const color = rank < COLOURED ? series(rank) : OTHER_COLOUR;
       if (split === 'model') {
-        const [pid, model] = key.split('\u0000');
+        // A model's key is its provider and its id
+        const [pid = '', model = ''] = key.split('\u0000');
         return { key, totals, color, label: modelOf(pid, model)?.name ?? model, sub: providerName(pid) };
       }
       const title = key ? titles.get(key) : undefined;
@@ -227,6 +228,9 @@ function Chart({ s, split, entries }: { s: UsageSummary; split: UsageSplit; entr
   const nameOf = (key: string) => (key === OTHER ? t('otherEntries') : (names.get(key) ?? key));
   const max = Math.max(...s.series.map((x) => valueOf(x.totals, metric)), 0);
   const step = active !== null ? s.series[active] : null;
+  const [first] = s.series;
+  const middle = s.series.length > 2 ? s.series[Math.floor(s.series.length / 2)] : undefined;
+  const last = s.series.at(-1);
   const stepName = t(`step.${s.bucket}`);
   const metricName = metric === 'cost' ? t('chart.cost') : t('chart.tokens');
   // One handler for the whole plot: the step under the pointer (wide hit areas, no listener per bar)
@@ -316,9 +320,9 @@ function Chart({ s, split, entries }: { s: UsageSummary; split: UsageSplit; entr
               })}
             </div>
             <div class="mt-1 flex justify-between text-[11px] text-faint tabular-nums">
-              <span>{stepLabel(s.series[0].at, s.bucket)}</span>
-              {s.series.length > 2 && <span>{stepLabel(s.series[Math.floor(s.series.length / 2)].at, s.bucket)}</span>}
-              <span>{stepLabel(s.series[s.series.length - 1].at, s.bucket)}</span>
+              <span>{first && stepLabel(first.at, s.bucket)}</span>
+              {middle && <span>{stepLabel(middle.at, s.bucket)}</span>}
+              <span>{last && stepLabel(last.at, s.bucket)}</span>
             </div>
           </div>
         </>
@@ -402,7 +406,10 @@ function BalanceSection() {
     <section class="space-y-2">
       <h3 class="text-sm font-semibold">{t('balance.title')}</h3>
       {list.length === 0 ? (
-        <p class="text-xs text-muted">{t('balance.none', { providers: formatList(Object.values(PRESETS).flatMap((p) => (p.balanceApi ? [ENDPOINTS[p.id].name] : [])).sort((a, b) => a.localeCompare(b))) })}</p>
+        <p class="text-xs text-muted">{t('balance.none', { providers: formatList(Object.values(PRESETS).flatMap((p) => {
+                const name = p.balanceApi && ENDPOINTS[p.id]?.name;
+                return name ? [name] : [];
+              }).sort((a, b) => a.localeCompare(b))) })}</p>
       ) : (
         <ul class="grid gap-2 sm:grid-cols-2">
           {list.map(([pid, b]) => (

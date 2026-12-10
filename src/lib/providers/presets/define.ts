@@ -1,12 +1,19 @@
 // Every provider's preset is made here: from its connection (endpoints.ts) and what the provider does differently
 import type { ProviderPreset } from '../types';
-import type { Endpoint } from '../endpoints';
+import { ENDPOINTS, type Endpoint } from '../endpoints';
 import { hasText, t as tp } from './messages';
 
 /** The connection's own text of this kind (`<id>.<kind>`), when it has one */
 export function ownText(id: string, kind: string): string | undefined {
   const key = `${id}.${kind}`;
   return hasText(key) ? tp(key) : undefined;
+}
+
+/** A built-in connection (endpoints.ts), by its id */
+export function builtin(id: string): Endpoint {
+  const e = ENDPOINTS[id];
+  if (!e) throw new Error(`No built-in connection named ${id}`);
+  return e;
 }
 
 /**

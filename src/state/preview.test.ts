@@ -9,11 +9,11 @@ const popped = () => new Promise<void>((r) => addEventListener('popstate', () =>
 const files = (...ids: string[]) => ids.map((fileId) => ({ fileId }));
 const shown = () => {
   const p = preview.value;
-  return p && 'fileId' in p.items[p.index] ? (p.items[p.index] as { fileId: string }).fileId : null;
+  return p && 'fileId' in p.items[p.index]! ? (p.items[p.index] as { fileId: string }).fileId : null;
 };
 
 let opened: string[] = [];
-registerRoute({ pattern: /^#\/files\/(.*)$/, open: (m) => void opened.push(m[1]) });
+registerRoute({ pattern: /^#\/files\/(.*)$/, open: (m) => void opened.push(m[1]!) });
 
 describe('the preview', () => {
   beforeEach(async () => {

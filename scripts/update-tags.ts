@@ -68,14 +68,16 @@ function* csvRows(text: string): Generator<string[]> {
   if (field || row.length) yield [...row, field];
 }
 
+const isFour = (row: string[]): row is [string, string, string, string] => row.length === 4;
+
 /** The list's lines (name, category, post count, aliases; tab-separated), in the source's order (most posts first) */
 function trim(csv: string): string[] {
   const lines: string[] = [];
   for (const [i, row] of [...csvRows(csv)].entries()) {
-    const [name, category, posts, aliases] = row;
     // A change in the source's format stops the update instead of writing a broken list
-    if (row.length !== 4 || !name || !Object.hasOwn(CATEGORIES, category) || !/^\d+$/.test(posts) || row.some((f) => /[\t\n]/.test(f)))
+    if (!isFour(row) || !row[0] || !Object.hasOwn(CATEGORIES, row[1]) || !/^\d+$/.test(row[2]) || row.some((f) => /[\t\n]/.test(f)))
       throw new Error(`Row ${i + 1} is not name,category,post count,aliases: ${JSON.stringify(row)}`);
+    const [name, category, posts, aliases] = row;
     if (Number(posts) >= (category === ARTIST ? MIN_ARTIST_POSTS : MIN_POSTS)) lines.push([name, category, posts, aliases].join('\t'));
   }
   return lines;

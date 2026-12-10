@@ -36,7 +36,7 @@ const pass = criteria.every(([, met]) => met);
 const notes = session.turns.flatMap((t) => t.steps).map((s) => s.note);
 
 /** Each refused call, and what came next: the next call worked, failed too, or the model answered */
-const firstLine = (content: string) => content.split('\n')[0].slice(0, 140);
+const firstLine = (content: string) => (content.split('\n')[0] ?? '').slice(0, 140);
 const refusals = run.calls.flatMap((c, i) => {
   if (!c.result?.isError) return [];
   const next = run.calls[i + 1];
@@ -87,7 +87,7 @@ function record(model: string) {
         '## Notes\n'
       ].join('\n\n');
   const lastRows = last ? rows(readFileSync(join(RESULTS, last), 'utf8')).filter((r) => r[0] === scenario.id && r[1] === model) : [];
-  const lastRun = lastRows.length ? `${lastRows.filter((r) => r[3] === 'pass').length}/${lastRows.length} pass, calls ${lastRows.map((r) => r[4].split(' ')[0]).join(', ')}` : '–';
+  const lastRun = lastRows.length ? `${lastRows.filter((r) => r[3] === 'pass').length}/${lastRows.length} pass, calls ${lastRows.map((r) => r[4]?.split(' ')[0]).join(', ')}` : '–';
   const row = `| ${scenario.id} | ${model} | ${name} | ${pass ? 'pass' : 'fail'} | ${run.calls.length} / ${scenario.shortest} | ${refusals.length} (${refusals.filter((r) => r.recovered).length}) | ${state.tokens.sent} | ${lastRun} |`;
   const lines = doc.split('\n');
   lines.splice(lines.findLastIndex((l) => l.startsWith('|')) + 1, 0, row);

@@ -42,7 +42,7 @@ describe('Danbooru tags', () => {
     // The tag or alias typed in full comes first
     expect(searchTags(list, 'kaban')[0]).toMatchObject({ name: 'kaban_(kemono_friends)', alias: 'kaban' });
     // Header lines (no tab) are skipped; a tag that starts with # is kept
-    expect(list.names).not.toContain('# comment');
+    expect(list.map((x) => x.name)).not.toContain('# comment');
     expect(searchTags(list, '#comp')[0]).toMatchObject({ name: '#compass', category: 'copyright' });
   });
   it('write tags with spaces and escaped parentheses, keeping emoticons', () => {

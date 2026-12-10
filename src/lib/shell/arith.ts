@@ -32,7 +32,7 @@ const BINARY: [string[], number][] = [
 ];
 const PREC = new Map(BINARY.flatMap(([ops, p]) => ops.map((o) => [o, p] as const)));
 const ASSIGN = ['=', '+=', '-=', '*=', '/=', '%=', '<<=', '>>=', '&=', '^=', '|='];
-const TOKEN = /\s*(0[xX][0-9a-fA-F]+|[0-9]+#[0-9a-zA-Z@_]+|[0-9]+|[A-Za-z_][A-Za-z0-9_]*|\*\*|<<=|>>=|\+\+|--|[-+*/%&^|<>!=]=|&&|\|\||<<|>>|[-+*/%&^|<>!=~?:(),])/y;
+const TOKEN = /\s*(?:0[xX][0-9a-fA-F]+|[0-9]+#[0-9a-zA-Z@_]+|[0-9]+|[A-Za-z_][A-Za-z0-9_]*|\*\*|<<=|>>=|\+\+|--|[-+*/%&^|<>!=]=|&&|\|\||<<|>>|[-+*/%&^|<>!=~?:(),])/y;
 
 function tokens(s: string): string[] {
   const out: string[] = [];
@@ -44,15 +44,15 @@ function tokens(s: string): string[] {
       if (!s.slice(at).trim()) break;
       throw new ArithError(`syntax error: invalid arithmetic operator (error token is "${s.slice(at).trim()}")`);
     }
-    out.push(m[1]);
+    out.push(m[0].trimStart());
   }
   return out;
 }
 
 function number(t: string): number {
   if (/^0[xX]/.test(t)) return parseInt(t, 16);
-  const based = /^([0-9]+)#(.+)$/.exec(t);
-  if (based) return parseInt(based[2], Number(based[1]));
+  const hash = t.indexOf('#');
+  if (hash > 0) return parseInt(t.slice(hash + 1), Number(t.slice(0, hash)));
   if (/^0[0-7]+$/.test(t)) return parseInt(t, 8);
   if (/^0[0-9]+$/.test(t)) throw new ArithError(`${t}: value too great for base (error token is "${t}")`);
   return Number(t);
@@ -62,7 +62,7 @@ function parseExpr(src: string): Ast {
   const toks = tokens(src);
   let i = 0;
   const peek = () => toks[i];
-  const fail = (): never => {
+  const fail: () => never = () => {
     throw new ArithError(`syntax error: operand expected (error token is "${toks.slice(i).join(' ') || src.trim()}")`);
   };
   const unary = (): Ast => {
@@ -71,7 +71,7 @@ function parseExpr(src: string): Ast {
     if (t === '++' || t === '--') {
       i++;
       const name = toks[i++];
-      if (!/^[A-Za-z_]/.test(name ?? '')) fail();
+      if (name === undefined || !/^[A-Za-z_]/.test(name)) fail();
       return { t: 'inc', op: t, prefix: true, name };
     }
     if (['-', '+', '!', '~'].includes(t)) {
@@ -95,9 +95,9 @@ function parseExpr(src: string): Ast {
       i++;
       return { t: 'inc', op: after, prefix: false, name: t };
     }
-    if (ASSIGN.includes(peek())) {
-      const op = toks[i++];
-      return { t: 'assign', op, name: t, b: expr(2) };
+    if (after !== undefined && ASSIGN.includes(after)) {
+      i++;
+      return { t: 'assign', op: after, name: t, b: expr(2) };
     }
     return { t: 'var', name: t };
   };
@@ -112,7 +112,8 @@ function parseExpr(src: string): Ast {
         a = { t: 'cond', c: a, a: x, b: expr(3) };
         continue;
       }
-      const p = op === undefined ? undefined : PREC.get(op);
+      if (op === undefined) return a;
+      const p = PREC.get(op);
       if (p === undefined || p < min) return a;
       i++;
       a = { t: 'bin', op, a, b: expr(op === '**' ? p : p + 1) };

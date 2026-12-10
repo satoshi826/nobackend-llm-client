@@ -17,7 +17,7 @@ async function pkgOf(entries: Record<string, string | Uint8Array>) {
   const file = await zip(Object.entries(entries).map(([name, data]) => ({ name: `forms/${name}`, data: blob(data) })));
   const { packages, errors } = await readSkillSources([{ path: 'forms.zip', file }]);
   expect(errors).toEqual([]);
-  return packages[0];
+  return packages[0]!;
 }
 
 const ctx = { conv: { id: 'c' } as Conversation, messageId: 'm', model: { capabilities: { tools: true } } as ModelInfo, history: [] as MessageRecord[] };

@@ -34,7 +34,7 @@ describe('file manager items', () => {
   });
   it('sorts by date, name, type and size', () => {
     expect(sortItems(items, 'updated').map((i) => i.id)).toEqual(['a', 'c', 'i1', 'b', 'i2']);
-    expect(sortItems(items, 'name')[0].id).toBe('i1');
+    expect(sortItems(items, 'name')[0]!.id).toBe('i1');
     expect(sortItems(items, 'type').map((i) => i.ext)).toEqual(['csv', 'md', 'png', 'png', 'txt']);
     // Files and images by one measure, bytes, largest first
     expect(sortItems(items, 'size').map((i) => i.id)).toEqual(['i1', 'a', 'b', 'i2', 'c']);

@@ -81,10 +81,8 @@ function blocks(el: Element, base: string, out: string[], depth = 0) {
     else if (tag === 'pre') out.push('```\n' + (e.textContent ?? '').replace(/\n+$/, '') + '\n```');
     else if (tag === 'ul' || tag === 'ol') list(e, base, out, depth);
     else if (tag === 'table') {
-      const rows = [...e.querySelectorAll('tr')].map((tr) => [...tr.children].map((cell) => inline(cell, base).trim().replace(/\|/g, '\\|')));
-      if (rows.length) {
-        out.push(`| ${rows[0].join(' | ')} |\n| ${rows[0].map(() => '---').join(' | ')} |${rows.slice(1).map((r) => `\n| ${r.join(' | ')} |`).join('')}`);
-      }
+      const [head, ...body] = [...e.querySelectorAll('tr')].map((tr) => [...tr.children].map((cell) => inline(cell, base).trim().replace(/\|/g, '\\|')));
+      if (head) out.push(`| ${head.join(' | ')} |\n| ${head.map(() => '---').join(' | ')} |${body.map((r) => `\n| ${r.join(' | ')} |`).join('')}`);
     } else if (tag === 'blockquote') {
       const inner: string[] = [];
       blocks(e, base, inner, depth);
@@ -168,7 +166,7 @@ export async function pageText(f: Fetched, pdfText: (file: File) => Promise<stri
   else if (isTextMime(mime)) {
     const text = decode(f.data, false);
     // Markdown (Jina Reader's answer too) names itself in its first heading
-    page = plain(mime === 'text/markdown' ? (/^# (.+)$/m.exec(text)?.[1].trim() ?? '') : '', text);
+    page = plain(mime === 'text/markdown' ? (/^# (.+)$/m.exec(text)?.[1]?.trim() ?? '') : '', text);
   } else throw new Error(`This is ${mime || 'binary data'}, not text: save it with fetch_file instead of reading it.`);
   const text = page.text.length > MAX_PAGE_CHARS ? `${page.text.slice(0, MAX_PAGE_CHARS)}\n\n[Cut: the first ${MAX_PAGE_CHARS} of ${page.text.length} characters.]` : page.text;
   return { ...page, text };

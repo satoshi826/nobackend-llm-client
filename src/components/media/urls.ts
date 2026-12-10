@@ -38,7 +38,8 @@ function releaseUrl(key: string) {
 export function releaseMediaUrls(ids: string[]) {
   const gone = new Set(ids);
   for (const [key, e] of urls) {
-    if (!gone.has(key.split(':')[1])) continue;
+    const [, fileId] = key.split(':');
+    if (fileId === undefined || !gone.has(fileId)) continue;
     urls.delete(key);
     void e.url.then((u) => u && URL.revokeObjectURL(u));
   }

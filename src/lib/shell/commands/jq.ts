@@ -39,9 +39,10 @@ function numText(n: number): string {
   if (Number.isNaN(n)) return 'null';
   if (!Number.isFinite(n)) return n < 0 ? '-1.7976931348623157e+308' : '1.7976931348623157e+308';
   if (Object.is(n, -0)) return '-0';
-  const [m, e] = Math.abs(n).toExponential().split('e');
-  const digits = m.replace('.', '');
-  const point = Number(e) + 1;
+  const exp = Math.abs(n).toExponential();
+  const at = exp.indexOf('e');
+  const digits = exp.slice(0, at).replace('.', '');
+  const point = Number(exp.slice(at + 1)) + 1;
   const sign = n < 0 ? '-' : '';
   if (point <= -4 || point > digits.length + 15) {
     const x = point - 1;
@@ -170,8 +171,10 @@ function compare(a: J, b: J): number {
   if (typeof a === 'number' && typeof b === 'number') return a < b ? -1 : a > b ? 1 : 0;
   if (typeof a === 'string' && typeof b === 'string') return codeCmp(a, b);
   if (Array.isArray(a) && Array.isArray(b)) {
-    for (let i = 0; i < a.length && i < b.length; i++) {
-      const c = compare(a[i], b[i]);
+    for (const [i, x] of a.entries()) {
+      const y = b[i];
+      if (y === undefined) break;
+      const c = compare(x, y);
       if (c) return c;
     }
     return a.length - b.length;
@@ -350,12 +353,12 @@ function formatted(name: string, v: J): string {
           if (typeof x === 'boolean') return String(x);
           if (typeof x === 'number') return numText(x);
           if (typeof x !== 'string') return fail(`${desc(x)} is not valid in a ${name} row`);
-          return name === 'csv' ? `"${x.replace(/"/g, '""')}"` : x.replace(/[\\\t\n\r]/g, (c) => TSV_ESCAPES[c]);
+          return name === 'csv' ? `"${x.replace(/"/g, '""')}"` : x.replace(/[\\\t\n\r]/g, (c) => TSV_ESCAPES[c] ?? c);
         })
         .join(name === 'csv' ? ',' : '\t');
     }
     case 'html':
-      return toString(v).replace(/[<>&'"]/g, (c) => HTML_ESCAPES[c]);
+      return toString(v).replace(/[<>&'"]/g, (c) => HTML_ESCAPES[c] ?? c);
     case 'uri':
       return Array.from(utf8(toString(v)), (b) => (/[A-Za-z0-9\-_.~]/.test(String.fromCharCode(b)) ? String.fromCharCode(b) : `%${b.toString(16).toUpperCase().padStart(2, '0')}`)).join('');
     case 'sh': {
@@ -413,43 +416,49 @@ function lex(src: string, i = 0, nested = false): { toks: Tok[]; end: number } {
     throw new CompileError(`syntax error: ${m}`);
   };
   while (i < src.length) {
-    const c = src[i];
+    const c = src.charAt(i);
     const rest = src.slice(i);
     let m: RegExpExecArray | null;
     if (/\s/.test(c)) i++;
     else if (c === '#') while (i < src.length && src[i] !== '\n') i++;
     else if (c === '"') {
-      const parts: (string | Tok[])[] = [''];
+      // The literal text read since the last interpolation
+      const parts: (string | Tok[])[] = [];
+      let lit = '';
       for (i++; src[i] !== '"'; ) {
         if (i >= src.length) error('unterminated string');
         if (src[i] !== '\\') {
-          parts[parts.length - 1] += src[i++];
+          lit += src.charAt(i++);
           continue;
         }
-        const e = src[i + 1];
+        const e = src.charAt(i + 1);
         if (e === '(') {
           const inner = lex(src, i + 2, true);
-          parts.push(inner.toks, '');
+          parts.push(lit, inner.toks);
+          lit = '';
           i = inner.end + 1;
         } else if (e === 'u' && /^[0-9a-fA-F]{4}$/.test(src.slice(i + 2, i + 6))) {
-          parts[parts.length - 1] += String.fromCharCode(parseInt(src.slice(i + 2, i + 6), 16));
+          lit += String.fromCharCode(parseInt(src.slice(i + 2, i + 6), 16));
           i += 6;
-        } else if (e in ESC) {
-          parts[parts.length - 1] += ESC[e];
+        } else {
+          lit += ESC[e] ?? error(`invalid escape \\${e}`);
           i += 2;
-        } else error(`invalid escape \\${e ?? ''}`);
+        }
       }
       i++;
+      parts.push(lit);
       toks.push({ t: 'str', parts });
     } else if ((m = /^\.([A-Za-z_]\w*)/.exec(rest))) {
-      toks.push({ t: 'field', v: m[1] });
+      toks.push({ t: 'field', v: m[0].slice(1) });
       i += m[0].length;
     } else if ((m = /^(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/.exec(rest))) {
       toks.push({ t: 'num', v: Number(m[0]) });
       i += m[0].length;
     } else if ((m = /^([$@]?)([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)/.exec(rest))) {
-      if (m[2].includes('::')) throw unsupported('modules');
-      toks.push({ t: m[1] === '$' ? 'var' : m[1] === '@' ? 'fmt' : 'ident', v: m[2] });
+      // The name always takes part in a match
+      const [, sigil, name = ''] = m;
+      if (name.includes('::')) throw unsupported('modules');
+      toks.push({ t: sigil === '$' ? 'var' : sigil === '@' ? 'fmt' : 'ident', v: name });
       i += m[0].length;
     } else {
       const op = OPS.find((o) => src.startsWith(o, i)) ?? error(`unexpected ${c}`);
@@ -484,9 +493,10 @@ type F =
   | { k: 'reduce'; src: F; v: string; init: F; up: F }
   | { k: 'as'; src: F; v: string; body: F }
   | { k: 'var'; name: string }
-  | { k: 'call'; name: string; args: F[] };
+  | { k: 'call'; fn: Builtin; args: F[] };
 
 const ID: F = { k: 'id' };
+const EOF: Tok = { t: 'eof' };
 const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'end', 'as', 'reduce', 'foreach', 'try', 'catch', 'label', 'def', 'import', 'include', 'and', 'or', '__loc__']);
 
 class Parser {
@@ -497,12 +507,16 @@ class Parser {
     private vars: string[]
   ) {}
 
+  /** The token `ahead` of here; past the last one, the end */
+  private at(ahead = 0): Tok {
+    return this.toks[this.i + ahead] ?? EOF;
+  }
   private get p() {
-    return this.toks[this.i];
+    return this.at();
   }
   /** Whether the token here (or `ahead` of here) is this one */
   private is(v: string, t: 'op' | 'ident' = 'op', ahead = 0) {
-    const p = this.toks[this.i + ahead];
+    const p = this.at(ahead);
     return p.t === t && p.v === v;
   }
   private eat(v: string, t: 'op' | 'ident' = 'op') {
@@ -596,7 +610,7 @@ class Parser {
       if (p.t === 'field') {
         this.i++;
         t = { k: 'index', of: t, key: { k: 'lit', v: p.v } };
-      } else if (p.t === 'op' && p.v === '.' && this.toks[this.i + 1].t === 'str') {
+      } else if (p.t === 'op' && p.v === '.' && this.at(1).t === 'str') {
         this.i++;
         t = { k: 'index', of: t, key: this.term() };
       } else if (this.is('[') || (this.is('.') && this.is('[', 'op', 1))) {
@@ -754,8 +768,9 @@ class Parser {
     }
     const key = `${name}/${args.length}`;
     if (key === 'env/0') return { k: 'var', name: 'ENV' };
-    if (!(key in BUILTINS)) throw LEFT_OUT.has(name) ? unsupported(name) : new CompileError(`${key} is not defined`);
-    return { k: 'call', name: key, args };
+    const fn = BUILTINS[key];
+    if (!fn) throw LEFT_OUT.has(name) ? unsupported(name) : new CompileError(`${key} is not defined`);
+    return { k: 'call', fn, args };
   }
 
   private object(): F {
@@ -807,6 +822,8 @@ interface Env {
 
 /** A builtin's argument: the filter, run on an input where the builtin was called */
 type Arg = (x: J) => Iterable<J>;
+/** A builtin: its input and its arguments' filters */
+type Builtin = (x: J, ...a: Arg[]) => Iterable<J>;
 
 const first = (it: Iterable<J>): J | undefined => {
   for (const v of it) return v;
@@ -864,7 +881,41 @@ const toEntries = (x: J): JObj[] => (isObj(x) ? [...x].map(([k, v]) => new Map<s
 const num = (v: J, what?: string): number => (typeof v === 'number' ? v : fail(what ?? `${desc(v)} number required`));
 const BOUNDS = 'Range bounds must be numeric';
 
-const BUILTINS: Record<string, (x: J, ...a: Arg[]) => Iterable<J>> = {
+// The builtins that others are made of
+function* recurse(x: J): Generator<J> {
+  yield x;
+  if (Array.isArray(x) || isObj(x)) for (const v of each(x)) yield* recurse(v);
+}
+function fromEntries(x: J): J[] {
+  const o: JObj = new Map();
+  for (const e of each(x)) {
+    if (!isObj(e)) return fail(`Cannot index ${typeOf(e)} with "key"`);
+    const k = ['key', 'k', 'name', 'Name', 'K', 'Key'].map((n) => e.get(n) ?? null).find(truthy) ?? null;
+    const v = ['value', 'v', 'Value'].map((n) => e.get(n)).find((y) => y !== undefined) ?? null;
+    o.set(typeof k === 'string' ? k : typeof k === 'number' || typeof k === 'boolean' ? dump(k, '') : fail(`Cannot use ${desc(k)} as object key`), v);
+  }
+  return [o];
+}
+function* test(x: J, re: Arg, flags: Arg): Generator<J> {
+  for (const f of flags(x))
+    for (const r of re(x)) {
+      if (typeof x !== 'string') return fail(`${desc(x)} cannot be matched, as it is not a string`);
+      yield regex(r, f).re.test(x);
+    }
+}
+const uniqueBy = (x: J, f: Arg): J[] => [
+  sortedBy(x, f)
+    .filter((e, i, all) => {
+      const before = all[i - 1];
+      return !before || compare(before.key, e.key);
+    })
+    .map((e) => e.v)
+];
+const minBy = (x: J, f: Arg): J[] => [sortedBy(x, f)[0]?.v ?? null];
+// The last of equal keys, as jq gives
+const maxBy = (x: J, f: Arg): J[] => [sortedBy(x, f).at(-1)?.v ?? null];
+
+const BUILTINS: Record<string, Builtin> = {
   'empty/0': () => [],
   'not/0': (x) => [!truthy(x)],
   'length/0': (x) => [length(x)],
@@ -892,10 +943,7 @@ const BUILTINS: Record<string, (x: J, ...a: Arg[]) => Iterable<J>> = {
   'select/1': function* (x, f) {
     for (const c of f(x)) if (truthy(c)) yield x;
   },
-  'recurse/0': function* r(x): Generator<J> {
-    yield x;
-    if (Array.isArray(x) || isObj(x)) for (const v of each(x)) yield* r(v);
-  },
+  'recurse/0': recurse,
   'recurse/1': function* r(x, f): Generator<J> {
     yield x;
     for (const v of f(x)) yield* r(v, f);
@@ -905,17 +953,8 @@ const BUILTINS: Record<string, (x: J, ...a: Arg[]) => Iterable<J>> = {
     yield* f(inner);
   },
   'to_entries/0': (x) => [toEntries(x)],
-  'from_entries/0': (x) => {
-    const o: JObj = new Map();
-    for (const e of each(x)) {
-      if (!isObj(e)) return fail(`Cannot index ${typeOf(e)} with "key"`);
-      const k = ['key', 'k', 'name', 'Name', 'K', 'Key'].map((n) => e.get(n) ?? null).find(truthy) ?? null;
-      const v = ['value', 'v', 'Value'].map((n) => e.get(n)).find((y) => y !== undefined) ?? null;
-      o.set(typeof k === 'string' ? k : typeof k === 'number' || typeof k === 'boolean' ? dump(k, '') : fail(`Cannot use ${desc(k)} as object key`), v);
-    }
-    return [o];
-  },
-  'with_entries/1': (x, f) => BUILTINS['from_entries/0'](toEntries(x).flatMap((e) => [...f(e)])),
+  'from_entries/0': fromEntries,
+  'with_entries/1': (x, f) => fromEntries(toEntries(x).flatMap((e) => [...f(e)])),
   'add/0': (x) => [each(x).reduce<J>((a, b) => plus(a, b), null)],
   'any/0': (x) => [each(x).some(truthy)],
   'all/0': (x) => [each(x).every(truthy)],
@@ -994,14 +1033,8 @@ const BUILTINS: Record<string, (x: J, ...a: Arg[]) => Iterable<J>> = {
         .join(s);
     }
   },
-  'test/1': (x, re) => BUILTINS['test/2'](x, re, () => [null]),
-  'test/2': function* (x, re, flags) {
-    for (const f of flags(x))
-      for (const r of re(x)) {
-        if (typeof x !== 'string') return fail(`${desc(x)} cannot be matched, as it is not a string`);
-        yield regex(r, f).re.test(x);
-      }
-  },
+  'test/1': (x, re) => test(x, re, () => [null]),
+  'test/2': test,
   'capture/1': function* (x, re) {
     for (const r of re(x)) {
       if (typeof x !== 'string') return fail(`${desc(x)} cannot be matched, as it is not a string`);
@@ -1024,15 +1057,12 @@ const BUILTINS: Record<string, (x: J, ...a: Arg[]) => Iterable<J>> = {
     }
     return [groups.map((g) => g.vs)];
   },
-  'unique/0': (x) => BUILTINS['unique_by/1'](x, (v) => [v]),
-  'unique_by/1': (x, f) => [sortedBy(x, f).filter((e, i, all) => !i || compare(all[i - 1].key, e.key)).map((e) => e.v)],
-  'min/0': (x) => BUILTINS['min_by/1'](x, (v) => [v]),
-  'max/0': (x) => BUILTINS['max_by/1'](x, (v) => [v]),
-  'min_by/1': (x, f) => [sortedBy(x, f)[0]?.v ?? null],
-  'max_by/1': (x, f) => {
-    // The last of equal keys, as jq gives
-    return [sortedBy(x, f).at(-1)?.v ?? null];
-  },
+  'unique/0': (x) => uniqueBy(x, (v) => [v]),
+  'unique_by/1': uniqueBy,
+  'min/0': (x) => minBy(x, (v) => [v]),
+  'max/0': (x) => maxBy(x, (v) => [v]),
+  'min_by/1': minBy,
+  'max_by/1': maxBy,
   'reverse/0': (x) => [x === null ? [] : typeof x === 'string' ? [...x].reverse().join('') : Array.isArray(x) ? [...x].reverse() : fail(`Cannot reverse ${desc(x)}`)],
   'first/0': (x) => [index(x, 0)],
   'last/0': (x) => [index(x, -1)],
@@ -1107,7 +1137,7 @@ function* ev(f: F, x: J, env: Env | undefined): Generator<J> {
       yield x;
       return;
     case 'recurse':
-      yield* BUILTINS['recurse/0'](x);
+      yield* recurse(x);
       return;
     case 'index':
       for (const k of ev(f.key, x, env)) for (const v of ev(f.of, x, env)) yield index(v, k);
@@ -1139,11 +1169,11 @@ function* ev(f: F, x: J, env: Env | undefined): Generator<J> {
     case 'str': {
       // From the end, so that the first interpolation varies fastest, as in jq
       const go = function* (i: number, rest: string): Generator<J> {
-        if (i < 0) {
+        const p = f.parts[i];
+        if (p === undefined) {
           yield rest;
           return;
         }
-        const p = f.parts[i];
         if (typeof p === 'string') {
           yield* go(i - 1, p + rest);
           return;
@@ -1161,11 +1191,12 @@ function* ev(f: F, x: J, env: Env | undefined): Generator<J> {
       return;
     case 'obj': {
       const go = function* (i: number, acc: JObj): Generator<J> {
-        if (i === f.entries.length) {
+        const entry = f.entries[i];
+        if (!entry) {
           yield new Map(acc);
           return;
         }
-        const { key, value } = f.entries[i];
+        const { key, value } = entry;
         for (const k of ev(key, x, env)) {
           if (typeof k !== 'string') return fail(`Object keys must be strings`);
           for (const v of ev(value, x, env)) {
@@ -1233,7 +1264,7 @@ function* ev(f: F, x: J, env: Env | undefined): Generator<J> {
       yield lookup(env, f.name);
       return;
     case 'call':
-      yield* BUILTINS[f.name](x, ...f.args.map((a) => (y: J) => ev(a, y, env)));
+      yield* f.fn(x, ...f.args.map((a) => (y: J) => ev(a, y, env)));
   }
 }
 
@@ -1252,35 +1283,37 @@ const jq: Command = {
     const names: string[] = [];
     const operands: string[] = [];
     let indent = '  ';
-    const argv = ctx.argv.slice(1);
-    const LONG: Record<string, string> = { 'compact-output': 'c', 'null-input': 'n', 'raw-output': 'r', slurp: 's', 'join-output': 'j', 'sort-keys': 'S', 'exit-status': 'e', 'raw-input': 'R', tab: 'T' };
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i];
+    // Options take their parameters from the words after them
+    const argv = ctx.argv.values();
+    argv.next();
+    const LONG = new Map([['compact-output', 'c'], ['null-input', 'n'], ['raw-output', 'r'], ['slurp', 's'], ['join-output', 'j'], ['sort-keys', 'S'], ['exit-status', 'e'], ['raw-input', 'R'], ['tab', 'T']]);
+    for (const a of argv) {
       if (a === '--') {
-        operands.push(...argv.slice(i + 1));
+        operands.push(...argv);
         break;
       }
       if (a === '--arg' || a === '--argjson') {
-        const [name, value] = [argv[i + 1], argv[i + 2]];
-        if (value === undefined) return usageError(ctx, `${a} takes two parameters (e.g. ${a} varname value)`, 2);
+        const name = argv.next().value;
+        const value = argv.next().value;
+        if (name === undefined || value === undefined) return usageError(ctx, `${a} takes two parameters (e.g. ${a} varname value)`, 2);
         let v: J = value;
         if (a === '--argjson') {
           const vs = parseAll(value);
-          if (vs.error || vs.values.length !== 1) {
+          const [one, ...more] = vs.values;
+          if (vs.error || one === undefined || more.length) {
             await ctx.stderr.write(`jq: Invalid JSON text passed to --argjson\n`);
             return 2;
           }
-          v = vs.values[0];
+          v = one;
         }
         env = { name, value: v, up: env };
         names.push(name);
-        i += 2;
       } else if (a === '--indent') {
-        const n = Number(argv[++i]);
+        const n = Number(argv.next().value);
         if (!(n >= 0 && n <= 7)) return usageError(ctx, 'Cannot indent more than 7 characters', 2);
         indent = ' '.repeat(n);
       } else if (a.startsWith('--')) {
-        const k = LONG[a.slice(2)];
+        const k = LONG.get(a.slice(2));
         if (!k) {
           await ctx.stderr.write(['--from-file', '--args', '--jsonargs', '--rawfile', '--slurpfile', '--stream', '--seq', '--ascii-output', '--color-output'].includes(a) ? `jq: not supported in this shell: ${a}\n` : `jq: Unknown option: ${a}\nUse jq --help for help with command-line options,\nor see the jq manpage, or online docs  at https://jqlang.github.io/jq\n`);
           return 2;

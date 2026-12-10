@@ -271,7 +271,7 @@ function parseEvent(raw: unknown): AnthropicEvent | undefined {
     }
     case 'error': {
       const type = stringOf(fieldsOf(d.error).type) ?? '';
-      return { type: 'error', status: Object.hasOwn(STATUS_OF_ERROR, type) ? STATUS_OF_ERROR[type] : 500, body: d };
+      return { type: 'error', status: STATUS_OF_ERROR.get(type) ?? 500, body: d };
     }
   }
   return undefined;
@@ -368,18 +368,18 @@ function* blockEnd(index: number, b: Block, whole = false): Generator<ProviderEv
 }
 
 /** The HTTP status each error type of the API goes with, for an error sent inside the stream (docs: API errors) */
-const STATUS_OF_ERROR: Record<string, number> = {
-  invalid_request_error: 400,
-  authentication_error: 401,
-  billing_error: 402,
-  permission_error: 403,
-  not_found_error: 404,
-  request_too_large: 413,
-  rate_limit_error: 429,
-  api_error: 500,
-  timeout_error: 504,
-  overloaded_error: 529
-};
+const STATUS_OF_ERROR = new Map([
+  ['invalid_request_error', 400],
+  ['authentication_error', 401],
+  ['billing_error', 402],
+  ['permission_error', 403],
+  ['not_found_error', 404],
+  ['request_too_large', 413],
+  ['rate_limit_error', 429],
+  ['api_error', 500],
+  ['timeout_error', 504],
+  ['overloaded_error', 529]
+]);
 
 export const anthropicAdapter: ProviderAdapter = {
   async listModels(cfg, preset, transport, auth): Promise<ModelInfo[]> {

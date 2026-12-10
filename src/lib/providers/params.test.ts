@@ -153,7 +153,7 @@ const modelOf = (preset: ProviderPreset, id: string): ModelInfo => {
   return m;
 };
 
-const presets: ProviderPreset[] = [...Object.values(PRESETS), customPreset({ ...ENDPOINTS.groq, id: 'local', label: 'Local', baseUrl: 'http://localhost:11434/v1' })];
+const presets: ProviderPreset[] = [...Object.values(PRESETS), customPreset({ ...ENDPOINTS.groq!, id: 'local', label: 'Local', baseUrl: 'http://localhost:11434/v1' })];
 
 describe("each connection's parameter list", () => {
   for (const preset of presets) {
@@ -178,7 +178,7 @@ describe("each preset's default models", () => {
     it(`${preset.id}: ${preset.defaultModels!.join(', ')} get their capabilities from the mapping`, () => {
       for (const id of preset.defaultModels!) {
         const c = modelOf(preset, id).capabilities;
-        const expected = EXPECTED[preset.id];
+        const expected = EXPECTED[preset.id]!;
         for (const [k, want] of Object.entries(typeof expected === 'function' ? expected(id) : expected) as [keyof Expected, boolean][]) expect(has(c, k), `${id}: ${k}`).toBe(want);
       }
     });
@@ -188,7 +188,7 @@ describe("each preset's default models", () => {
 describe("Anthropic's thinking, which a request decides by the model's name", () => {
   it('turns it off and on as the model list says each default model takes it', () => {
     for (const id of [...anthropicPreset.defaultModels!, 'claude-sonnet-4-6']) {
-      const types = (ENTRY.anthropic(id) as any).capabilities.thinking.types;
+      const types = (ENTRY.anthropic!(id) as any).capabilities.thinking.types;
       const thinkingAt = (reasoningEffort?: string) => buildAnthropicBody({ model: id, messages: MESSAGES, params: { reasoningEffort }, signal: new AbortController().signal }).thinking;
       expect(types[thinkingAt('none')!.type]?.supported, `${id}: off`).toBe(true);
       expect(types[thinkingAt('high')!.type]?.supported, `${id}: at a level`).toBe(true);
@@ -199,7 +199,7 @@ describe("Anthropic's thinking, which a request decides by the model's name", ()
 describe("Anthropic's web search version, which a request decides by the model's name", () => {
   it('filters results in code (20260209) exactly where the model list says code can call tools, else the basic version', () => {
     for (const id of [...anthropicPreset.defaultModels!, 'claude-sonnet-4-6', 'claude-haiku-4-5-20251001']) {
-      const takes = (ENTRY.anthropic(id) as any).capabilities.code_execution.supported;
+      const takes = (ENTRY.anthropic!(id) as any).capabilities.code_execution.supported;
       const tools = buildAnthropicBody({ model: id, messages: MESSAGES, webSearch: 'auto', signal: new AbortController().signal }).tools;
       expect(tools, id).toEqual([{ type: takes ? 'web_search_20260209' : 'web_search_20250305', name: 'web_search', max_uses: 5 }]);
       expect(filtersSearch(id), id).toBe(takes);

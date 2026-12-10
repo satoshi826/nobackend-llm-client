@@ -123,9 +123,9 @@ async function moveFile(from: { dir: Dir; h: FileHandle }, to: Dir, name: string
 
 /** A folder left with nothing but the system's files goes too, up to the picked folder (the app has no empty folders on disk) */
 async function dropEmptyFolders(root: Dir, names: string[]) {
-  for (let i = names.length; i > 0; i--) {
-    const up = await folderAt(root, names.slice(0, i - 1), false);
-    const dir = up && (await find(up, names[i - 1]));
+  for (const [i, name] of [...names.entries()].reverse()) {
+    const up = await folderAt(root, names.slice(0, i), false);
+    const dir = up && (await find(up, name));
     if (!up || !dir || !isDir(dir)) return;
     for await (const h of dir.values()) if (!isSystemName(h.name)) return;
     await up.removeEntry(dir.name, { recursive: true });
@@ -235,9 +235,9 @@ export function pickedDisk(root: Dir, onAccess?: (allowed: boolean) => void) {
       // Free, or the same entry under another spelling (a change of case only)
       if (dst?.found && !(await dst.found.isSameEntry(src.found))) throw new StaleWrite(to);
       const toNames = namesOf(to);
-      const toName = toNames[toNames.length - 1].normalize('NFC');
+      const toName = toNames.at(-1)?.normalize('NFC');
       const into = await folderAt(root, toNames.slice(0, -1), true);
-      if (!into) throw new StaleWrite(to);
+      if (!into || toName === undefined) throw new StaleWrite(to);
       const found = src.found;
       if (isFile(found)) {
         // A change of case only, where the browser cannot move: by another name between
@@ -252,9 +252,10 @@ export function pickedDisk(root: Dir, onAccess?: (allowed: boolean) => void) {
         await walk(found, '', 0, files);
         for (const f of files) {
           const names = f.path.split('/');
-          const dir = await folderAt(root, [...toNames, ...names.slice(0, -1)], true);
-          if (!dir) throw new StaleWrite(to);
-          await moveFile(f, dir, names[names.length - 1]);
+          const name = names.pop();
+          const dir = await folderAt(root, [...toNames, ...names], true);
+          if (!dir || name === undefined) throw new StaleWrite(to);
+          await moveFile(f, dir, name);
         }
       }
       await dropEmptyFolders(root, namesOf(from));

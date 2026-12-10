@@ -31,12 +31,12 @@ function frame() {
     contentWindow: {
       postMessage(m: { type: string; allow?: Sandbox['allow']; refetch?: boolean }, _origin: string, [port]: MessagePort[]) {
         expect(m.type).toBe('connect');
-        ports.push(port);
+        ports.push(port!);
         const s: Sandbox = { got: [], send: (x) => {
-          port.postMessage(x);
+          port!.postMessage(x);
         }, onMessage: respond, allow: m.allow, refetch: m.refetch };
         const starts = startsAfter;
-        port.onmessage = (e) => {
+        port!.onmessage = (e) => {
           s.got.push(e.data);
           if (e.data.type === 'render' && starts !== null) setTimeout(() => s.send({ type: 'started' }), starts);
           s.onMessage?.(e.data, s);
@@ -111,7 +111,7 @@ describe('showing a page in the sandbox', () => {
     announce(f);
     await vi.waitFor(() => expect(sandboxes[0]?.got[0]).toMatchObject({ type: 'render', path: 'index.html', api: ['files.list', 'files.read', 'files.write'] }));
 
-    const s = sandboxes[0];
+    const s = sandboxes[0]!;
     s.send({ type: 'call', id: 1, name: 'files.read', args: { path: 'a.txt' } });
     s.send({ type: 'call', id: 2, name: 'files.read', args: { path: 5 } });
     s.send({ type: 'call', id: 3, name: 'chat', args: { prompt: 'hi' } });
@@ -136,9 +136,9 @@ describe('showing a page in the sandbox', () => {
     const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { page: { path: 'index.html', files: {} } });
     announce(f);
     await vi.waitFor(() => expect(sandboxes[0]?.got).toHaveLength(1));
-    sandboxes[0].send({ type: 'call', id: 1, name: 'files.list' });
+    sandboxes[0]!.send({ type: 'call', id: 1, name: 'files.list' });
     await flush();
-    expect(sandboxes[0].got.filter((m) => m.type === 'callResult')).toEqual([]);
+    expect(sandboxes[0]!.got.filter((m) => m.type === 'callResult')).toEqual([]);
     stop();
   });
 
@@ -150,7 +150,7 @@ describe('showing a page in the sandbox', () => {
     const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { page: { path: 'index.html', files: {}, storage: { items: () => ({ theme: 'dark' }), save } }, onLog: (l) => logs.push(l) });
     announce(f);
     await vi.waitFor(() => expect(sandboxes[0]?.got[0]).toMatchObject({ storage: { theme: 'dark' } }));
-    const s = sandboxes[0];
+    const s = sandboxes[0]!;
     s.send({ type: 'log', entries: [{ level: 'log', text: 'x'.repeat(2000) }, { level: 'alert', text: 'odd level' }, { level: 'error', text: 5 }, null, { level: 'csp', text: 'blocked' }] });
     s.send({ type: 'storage', items: { a: '1' } });
     s.send({ type: 'storage', items: { a: 1 } });
@@ -184,14 +184,14 @@ describe('showing a page in the sandbox', () => {
     announce(f);
     await vi.waitFor(() => expect(sandboxes).toHaveLength(1));
     // Answering each check keeps it shown
-    sandboxes[0].onMessage = (m, s) => m.type === 'ping' && s.send({ type: 'pong', n: m.n });
+    sandboxes[0]!.onMessage = (m, s) => m.type === 'ping' && s.send({ type: 'pong', n: m.n });
     for (let i = 0; i < 10; i++) {
       await vi.advanceTimersByTimeAsync(1000);
       await flush();
     }
     expect(stuck).not.toHaveBeenCalled();
     // An endless loop: no more answers
-    sandboxes[0].onMessage = undefined;
+    sandboxes[0]!.onMessage = undefined;
     await vi.advanceTimersByTimeAsync(7000);
     expect(stuck).toHaveBeenCalledOnce();
     stop();
@@ -216,9 +216,9 @@ describe('trying a page in the sandbox', () => {
     const kept = await inspectPage('<p>hi</p>', page, { waitMs: 0 });
     const fresh = await inspectPage('<p>hi</p>', page, { waitMs: 0, freshStorage: true });
     expect(kept.text).toBe('shown text');
-    expect(sandboxes[0].got[0]).toMatchObject({ type: 'render', root: '/user/game/', storage: { best: '9' } });
-    expect(sandboxes[1].got[0].type).toBe('render');
-    expect(sandboxes[1].got[0].storage).toBeUndefined();
+    expect(sandboxes[0]!.got[0]).toMatchObject({ type: 'render', root: '/user/game/', storage: { best: '9' } });
+    expect(sandboxes[1]!.got[0].type).toBe('render');
+    expect(sandboxes[1]!.got[0].storage).toBeUndefined();
     expect(fresh.text).toBe('shown text');
     expect(frames.every((f) => f.removed)).toBe(true);
   });
@@ -296,7 +296,7 @@ describe('trying a page in the sandbox', () => {
     const unstarted = inspectPage('<p>hi</p>', undefined, { waitMs: 0 });
     await vi.advanceTimersByTimeAsync(RUN_TIMEOUT_MS);
     expect(await unstarted).toMatchObject({ closed: { notStarted: true }, text: '' });
-    expect(sandboxes[0].got.map((m) => m.type)).toEqual(['render']);
+    expect(sandboxes[0]!.got.map((m) => m.type)).toEqual(['render']);
     vi.stubGlobal('document', { createElement: () => frame(), body: { append() {} } });
     const unloaded = inspectPage('<p>hi</p>', undefined, { waitMs: 0 });
     await vi.advanceTimersByTimeAsync(RUN_TIMEOUT_MS);
@@ -313,9 +313,9 @@ describe('picturing a tried page', () => {
       if (m.type === 'shot') s.send({ type: 'shotResult', id: m.id, image: 'not a picture' });
     };
     const r = await inspectPage('<p>hi</p>', undefined, { waitMs: 0, screenshot: true, view: 'phone' });
-    expect(frames[0].style).toMatchObject({ cssText: expect.stringContaining('width:375px;height:812px') });
-    expect(sandboxes[0].got[0]).toMatchObject({ type: 'render', keepDrawings: true });
-    const shot = sandboxes[0].got.find((m) => m.type === 'shot');
+    expect(frames[0]!.style).toMatchObject({ cssText: expect.stringContaining('width:375px;height:812px') });
+    expect(sandboxes[0]!.got[0]).toMatchObject({ type: 'render', keepDrawings: true });
+    const shot = sandboxes[0]!.got.find((m) => m.type === 'shot');
     expect(shot.code).toContain('domToCanvas');
     expect(r.screenshot).toEqual({ error: expect.any(String) });
     expect(r.text).toBe('text');
@@ -333,9 +333,9 @@ describe('picturing a tried page', () => {
     expect((await inspectPage('<p>hi</p>', undefined, { waitMs: 0, screenshot: true })).screenshot).toEqual({ error: 'Failed to draw the canvas' });
     const plain = await inspectPage('<p>hi</p>', undefined, { waitMs: 0 });
     expect(plain.screenshot).toBeUndefined();
-    expect(sandboxes[2].got.some((m) => m.type === 'shot')).toBe(false);
-    expect(sandboxes[2].got[0].keepDrawings).toBeUndefined();
-    expect(frames[2].style).toMatchObject({ cssText: expect.stringContaining('width:1024px;height:768px') });
+    expect(sandboxes[2]!.got.some((m) => m.type === 'shot')).toBe(false);
+    expect(sandboxes[2]!.got[0].keepDrawings).toBeUndefined();
+    expect(frames[2]!.style).toMatchObject({ cssText: expect.stringContaining('width:1024px;height:768px') });
   });
 });
 
@@ -355,7 +355,7 @@ describe('running code in the sandbox', () => {
     expect(runText(r)).toBe('1\nline\nError: boom');
     // Worker runs share one frame
     expect(frames).toHaveLength(1);
-    expect(frames[0].removed).toBe(false);
+    expect(frames[0]!.removed).toBe(false);
   });
 
   it('runs code on the sandbox page of what it reaches, in one shared frame for each, and of the allowed sites one for the latest list', async () => {
@@ -369,11 +369,11 @@ describe('running code in the sandbox', () => {
     expect(frames.map((f) => f.src)).toEqual(['/sandbox/', '/sandbox/web/', '/sandbox/allowlist/']);
     // The page of the allowed sites is told them, and their CSP, as it connects; the others are told nothing
     expect(sandboxes.map((s) => s.allow?.hosts)).toEqual([undefined, undefined, ['esm.sh']]);
-    expect(sandboxes[2].allow?.csp).toContain('connect-src wss://esm.sh https://esm.sh;');
+    expect(sandboxes[2]!.allow?.csp).toContain('connect-src wss://esm.sh https://esm.sh;');
     // Another list: a frame of its own, the last one's removed
     await runJavaScript('1', { reach: ['esm.sh', 'unpkg.com', '*'] });
-    expect(frames[2].removed).toBe(true);
-    expect(sandboxes[3].allow?.hosts).toEqual(['esm.sh', 'unpkg.com']);
+    expect(frames[2]!.removed).toBe(true);
+    expect(sandboxes[3]!.allow?.hosts).toEqual(['esm.sh', 'unpkg.com']);
   });
 
   it('gives the sites not allowed that a run or a shown page asked for, as hosts only', async () => {
@@ -385,7 +385,7 @@ describe('running code in the sandbox', () => {
     const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { reach: [], onBlocked: (h) => hosts.push(h) });
     announce(f);
     await vi.waitFor(() => expect(sandboxes).toHaveLength(2));
-    for (const host of ['cdn.example.com', 'not a host', 7]) sandboxes[1].send({ type: 'blocked', host });
+    for (const host of ['cdn.example.com', 'not a host', 7]) sandboxes[1]!.send({ type: 'blocked', host });
     await vi.waitFor(() => expect(hosts).toEqual(['cdn.example.com']));
     stop();
   });
@@ -395,7 +395,7 @@ describe('running code in the sandbox', () => {
     respond = (m, s) => m.type === 'run' && s.send({ type: 'result', id: m.id, logs: [] });
     await runJavaScript('1');
     // The shared frame, now on a page that reaches more, announces itself again
-    announce(frames[0]);
+    announce(frames[0]!);
     await flush();
     expect(sandboxes).toHaveLength(1);
 
@@ -413,7 +413,7 @@ describe('running code in the sandbox', () => {
     const { runJavaScript } = await load();
     respond = (m, s) => s.send({ type: 'result', id: m.id, logs: [], result: 't' });
     expect(await runJavaScript('return document.title', { dom: true })).toEqual({ logs: [], result: 't', error: undefined });
-    expect(frames[0].removed).toBe(true);
+    expect(frames[0]!.removed).toBe(true);
   });
 
   it('stops a run with no answer after its time limit, and gives the next run a fresh sandbox', async () => {
@@ -422,7 +422,7 @@ describe('running code in the sandbox', () => {
     const p = runJavaScript('while (true) {}');
     await vi.advanceTimersByTimeAsync(RUN_TIMEOUT_MS + 2000);
     expect((await p).error).toBe(`Stopped: no answer within ${RUN_TIMEOUT_MS + 2000} ms.`);
-    expect(frames[0].removed).toBe(true);
+    expect(frames[0]!.removed).toBe(true);
 
     void runJavaScript('return 1');
     await vi.waitFor(() => expect(frames).toHaveLength(2));
@@ -436,9 +436,9 @@ describe('running code in the sandbox', () => {
     await vi.waitFor(() => expect(sandboxes[0]?.got[0]?.type).toBe('run'));
     ctrl.abort();
     expect(await p).toEqual({ logs: ['so far'], result: undefined, error: 'Stopped by the user.' });
-    expect(sandboxes[0].got[1]).toEqual({ type: 'stop', id: sandboxes[0].got[0].id });
+    expect(sandboxes[0]!.got[1]).toEqual({ type: 'stop', id: sandboxes[0]!.got[0].id });
     // The shared frame stays for the next run
-    expect(frames[0].removed).toBe(false);
+    expect(frames[0]!.removed).toBe(false);
   });
 
   it('gives the time limit as the error of a run stopped by it, with what it logged', async () => {
@@ -464,7 +464,7 @@ describe('running code in the sandbox', () => {
     const p = runJavaScript('while (true) {}', { dom: true });
     await vi.advanceTimersByTimeAsync(RUN_TIMEOUT_MS);
     expect(await p).toEqual({ logs: [], result: undefined, error: 'Stopped after 10 s.' });
-    expect(frames[0].removed).toBe(true);
+    expect(frames[0]!.removed).toBe(true);
     const ctrl = new AbortController();
     ctrl.abort();
     expect(await runJavaScript('return 1', { signal: ctrl.signal })).toEqual({ logs: [], result: undefined, error: 'Stopped by the user.' });
@@ -481,9 +481,9 @@ describe('fetching again through the app what a site refused the sandbox', () =>
     const stop = renderInFrame(without as unknown as HTMLIFrameElement, '', () => {}, { reach: 'web' });
     announce(without);
     await vi.waitFor(() => expect(sandboxes).toHaveLength(1));
-    expect(sandboxes[0].refetch).toBeUndefined();
-    sandboxes[0].send({ type: 'refetch', id: 1, url: 'https://a.example/x.json' });
-    await vi.waitFor(() => expect(sandboxes[0].got.find((m) => m.type === 'refetched')).toEqual({ type: 'refetched', id: 1, error: 'The app does not fetch it again.' }));
+    expect(sandboxes[0]!.refetch).toBeUndefined();
+    sandboxes[0]!.send({ type: 'refetch', id: 1, url: 'https://a.example/x.json' });
+    await vi.waitFor(() => expect(sandboxes[0]!.got.find((m) => m.type === 'refetched')).toEqual({ type: 'refetched', id: 1, error: 'The app does not fetch it again.' }));
     stop();
 
     refetchThrough(async () => ({ url: 'https://a.example/x.json', mime: 'application/json', data: bytes() }));
@@ -491,7 +491,7 @@ describe('fetching again through the app what a site refused the sandbox', () =>
     const stop2 = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { reach: 'web' });
     announce(f);
     await vi.waitFor(() => expect(sandboxes).toHaveLength(2));
-    expect(sandboxes[1].refetch).toBe(true);
+    expect(sandboxes[1]!.refetch).toBe(true);
     stop2();
   });
 
@@ -507,7 +507,7 @@ describe('fetching again through the app what a site refused the sandbox', () =>
     const stop = renderInFrame(f as unknown as HTMLIFrameElement, '', () => {}, { reach: ['a.example'] });
     announce(f);
     await vi.waitFor(() => expect(sandboxes).toHaveLength(1));
-    const s = sandboxes[0];
+    const s = sandboxes[0]!;
     s.send({ type: 'refetch', id: 1, url: 'https://a.example/data.json' });
     s.send({ type: 'refetch', id: 2, url: 'https://b.example/data.json' });
     s.send({ type: 'refetch', id: 3, url: 'http://a.example/data.json' });
@@ -569,17 +569,17 @@ describe('running a skill\'s script in the sandbox', () => {
     };
     expect(await runScript(job)).toEqual({ code: 1, stdout: 'so far', stderr: 'warned', stdoutChars: 6, stderrChars: 6, written: {}, stopped: 'time' });
     // Worker runs share the frame: it answers from now on like this
-    sandboxes[0].onMessage = (m, s) => {
+    sandboxes[0]!.onMessage = (m, s) => {
       if (m.type === 'stop') s.send({ type: 'scriptResult', id: m.id, stdout: 'until the stop', stopped: 'user' });
     };
     const ctrl = new AbortController();
     const p = runScript(job, { signal: ctrl.signal });
-    await vi.waitFor(() => expect(sandboxes[0].got.length).toBe(2));
+    await vi.waitFor(() => expect(sandboxes[0]!.got.length).toBe(2));
     ctrl.abort();
     expect(await p).toMatchObject({ stdout: 'until the stop', stopped: 'user' });
-    expect(sandboxes[0].got.at(-1)).toEqual({ type: 'stop', id: sandboxes[0].got[1].id });
+    expect(sandboxes[0]!.got.at(-1)).toEqual({ type: 'stop', id: sandboxes[0]!.got[1].id });
     // The sandbox failed: told as an error, with what it printed
-    sandboxes[0].onMessage = (m, s) => s.send({ type: 'scriptResult', id: m.id, stdout: 'x', error: 'Out of memory' });
+    sandboxes[0]!.onMessage = (m, s) => s.send({ type: 'scriptResult', id: m.id, stdout: 'x', error: 'Out of memory' });
     expect(await runScript(job)).toEqual({ code: 1, stdout: 'x', stderr: '', stdoutChars: 1, stderrChars: 0, written: {}, error: 'Out of memory' });
   });
 });

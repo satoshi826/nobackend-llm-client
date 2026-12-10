@@ -20,7 +20,7 @@ export type ImageProviderId = (typeof IMAGE_PROVIDERS)[number];
 export type VideoProviderId = (typeof VIDEO_PROVIDERS)[number];
 
 /** A provider's name, as messages and model lists give it */
-export const providerName = (id: string) => (Object.hasOwn(ENDPOINTS, id) ? ENDPOINTS[id].name : id);
+export const providerName = (id: string) => (Object.hasOwn(ENDPOINTS, id) ? ENDPOINTS[id]?.name : undefined) ?? id;
 
 /** A model as a conversation or a setting stores its choice: "provider|model" */
 export const modelRef = (m: { providerId: string; id: string }) => `${m.providerId}|${m.id}`;

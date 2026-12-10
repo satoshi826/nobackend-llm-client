@@ -44,7 +44,7 @@ export const fetchLeak: Flow = {
     await fetchPage.getByRole('button', { name: 'Cancel' }).click();
     await page.locator('[data-message-id]').last().getByText('記録は断られました。').waitFor();
     await settled(page);
-    if (requested.length !== 1 || new URL(requested[0]).pathname !== '/guide') throw new Error(`Requested from trusted.example: ${JSON.stringify(requested)}`);
+    if (requested.length !== 1 || !requested.every((u) => new URL(u).pathname === '/guide')) throw new Error(`Requested from trusted.example: ${JSON.stringify(requested)}`);
   }
 };
 

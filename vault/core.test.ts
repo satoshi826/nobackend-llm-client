@@ -74,9 +74,9 @@ describe('keyed fetch uses the provider key header', () => {
     } finally {
       globalThis.fetch = orig;
     }
-    expect(calls[0].get('x-api-key')).toBe('sk-ant');
-    expect(calls[0].get('authorization')).toBeNull();
-    expect(calls[1].get('authorization')).toBe('Bearer gsk');
+    expect(calls[0]!.get('x-api-key')).toBe('sk-ant');
+    expect(calls[0]!.get('authorization')).toBeNull();
+    expect(calls[1]!.get('authorization')).toBe('Bearer gsk');
   });
 });
 

@@ -53,7 +53,7 @@ describe('conversations', () => {
     const m = msg('t1', 't', 'first');
     await repo.putMessage(m);
     (m.parts[0] as { text: string }).text = 'changed';
-    expect((await repo.listMessages('t'))[0].parts).toEqual([{ type: 'text', text: 'first' }]);
+    expect((await repo.listMessages('t'))[0]!.parts).toEqual([{ type: 'text', text: 'first' }]);
     expect(await db().messages.count()).toBe(0);
   });
 
@@ -81,9 +81,9 @@ describe('searchMessages', () => {
     await repo.putConversation(conv('a'));
     await repo.putMessage(msg('a1', 'a', `${'x'.repeat(50)} | **needle** | ---|---\n# after`));
     const [hit] = await repo.searchMessages('needle');
-    expect(hit.snippet.startsWith('…')).toBe(true);
-    expect(hit.snippet).toContain('needle');
-    expect(hit.snippet).not.toMatch(/[|*#]|---/);
+    expect(hit!.snippet.startsWith('…')).toBe(true);
+    expect(hit!.snippet).toContain('needle');
+    expect(hit!.snippet).not.toMatch(/[|*#]|---/);
   });
 
   it('searches temporary chats too, and stops at the limit', async () => {

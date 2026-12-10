@@ -17,7 +17,7 @@ describe('built-in endpoints', () => {
     const all = Object.fromEntries(endpointsOf({}).map((e) => [e.id, e]));
     expect(all.venice).toMatchObject({ publicModels: true, keyCheck: 'api_keys/rate_limits' });
     expect(all.anthropic).toMatchObject({ publicModels: false, kind: 'anthropic', keyHeader: { name: 'x-api-key' }, keyCheck: 'models?limit=1' });
-    for (const id of ['nanogpt', 'deepinfra', 'novita', 'chutes']) expect(all[id].keyCheck).toBeUndefined();
+    for (const id of ['nanogpt', 'deepinfra', 'novita', 'chutes']) expect(all[id]!.keyCheck).toBeUndefined();
   });
 });
 
@@ -30,7 +30,7 @@ describe('parseCustomProviders', () => {
   it('normalizes the label and the base URL', () => {
     const [p] = parseCustomProviders(one({ id: 'my-llm', label: `  ${'L'.repeat(60)}  `, baseUrl: 'https://llm.example.com/v1///' }));
     expect(p).toMatchObject({ id: 'my-llm', label: 'L'.repeat(40), name: 'L'.repeat(40), baseUrl: 'https://llm.example.com/v1', keyOptional: false, publicModels: false, keyCheck: 'models' });
-    expect(parseCustomProviders(one({ id: 'x', label: '   ', baseUrl: 'https://x.example.com' }))[0].label).toBe('x');
+    expect(parseCustomProviders(one({ id: 'x', label: '   ', baseUrl: 'https://x.example.com' }))[0]!.label).toBe('x');
   });
 
   it('lets a key-optional provider fetch its model list without a key', () => {

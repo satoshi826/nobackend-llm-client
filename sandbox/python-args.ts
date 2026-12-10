@@ -22,20 +22,21 @@ const NO_OPS = new Set(['u', 'B']);
 /** argv without its name (python3's arguments) */
 export function parsePythonArgs(argv: readonly string[]): PythonArgs {
   let isolated = false;
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
+  for (const [i, a] of argv.entries()) {
     if (a === '--version') return { kind: 'version' };
     if (a === '--help') return { kind: 'help' };
-    if (a === '--') return i + 1 < argv.length ? runs(argv[i + 1], argv.slice(i + 2), isolated) : { kind: 'stdin', args: [], isolated };
+    if (a === '--') {
+      const [what, ...args] = argv.slice(i + 1);
+      return what === undefined ? { kind: 'stdin', args: [], isolated } : runs(what, args, isolated);
+    }
     if (a === '-' || !a.startsWith('-')) return runs(a, argv.slice(i + 1), isolated);
     if (a.startsWith('--')) return refuse(a);
     // A cluster of one-letter options; -c and -m take the rest of it, or the next argument, as their value
     for (let j = 1; j < a.length; j++) {
-      const c = a[j];
+      const c = a.charAt(j);
       if (c === 'c' || c === 'm') {
-        const value = j + 1 < a.length ? a.slice(j + 1) : argv[++i];
+        const [value, ...args] = j + 1 < a.length ? [a.slice(j + 1), ...argv.slice(i + 1)] : argv.slice(i + 1);
         if (value === undefined) return { kind: 'error', message: `Argument expected for the -${c} option\nusage: ${PYTHON_USAGE}` };
-        const args = argv.slice(i + 1);
         return c === 'c' ? { kind: 'code', code: value, args, isolated } : { kind: 'module', module: value, args, isolated };
       }
       if (c === 'V') return { kind: 'version' };

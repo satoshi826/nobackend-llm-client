@@ -94,11 +94,11 @@ describe('defaultModel', () => {
 
   it("otherwise starts with the first of the preset's default models that the provider lists", () => {
     const [first, second] = getPreset('openrouter').defaultModels!;
-    models.value = [model('openrouter', 'a-first'), model('openrouter', second), model('openrouter', first)];
+    models.value = [model('openrouter', 'a-first'), model('openrouter', second!), model('openrouter', first!)];
     use({ enabledProviders: ['openrouter'] });
     withKeys('openrouter');
     expect(defaultModel()).toEqual({ providerId: 'openrouter', modelId: first });
-    models.value = [model('openrouter', 'a-first'), model('openrouter', second)];
+    models.value = [model('openrouter', 'a-first'), model('openrouter', second!)];
     expect(defaultModel().modelId).toBe(second);
   });
 

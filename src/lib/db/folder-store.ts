@@ -67,9 +67,10 @@ type Kept = DirNode | (FileNode & { disk?: string });
 const READS_AT_ONCE = 8;
 
 async function each<T>(items: T[], fn: (item: T) => Promise<void>) {
-  let next = 0;
+  // One iterator shared by the workers: each takes the next item when it is free
+  const queue = items.values();
   const worker = async () => {
-    while (next < items.length) await fn(items[next++]);
+    for (const item of queue) await fn(item);
   };
   await Promise.all(Array.from({ length: Math.min(READS_AT_ONCE, items.length) }, worker));
 }

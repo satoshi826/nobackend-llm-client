@@ -82,7 +82,8 @@ function format(fmt: string, args: Val[]): string {
       continue;
     }
     i += m[0].length - 1;
-    const [, flags, w, p, conv] = m;
+    // Both groups always take part: flags may be empty
+    const [, flags = '', w, p, conv = ''] = m;
     if (conv === '%') {
       out += '%';
       continue;
@@ -180,15 +181,16 @@ function awkRegex(src: string): RegExp {
       const neg = src[j] === '^';
       if (neg) j++;
       for (let first = true; j < src.length && (src[j] !== ']' || first); j++, first = false) {
-        const d = src[j];
+        const d = src.charAt(j);
         if (d === '[' && src[j + 1] === ':') {
           const close = src.indexOf(':]', j + 2);
           const name = close > 0 ? src.slice(j + 2, close) : '';
-          if (!(name in CLASSES)) throw new AwkError(`regular expression /${src}/: invalid character class`);
-          body += CLASSES[name];
+          const cls = CLASSES.get(name);
+          if (cls === undefined) throw new AwkError(`regular expression /${src}/: invalid character class`);
+          body += cls;
           j = close + 1;
         } else if (d === '\\' && j + 1 < src.length) {
-          const n = src[++j];
+          const n = src.charAt(++j);
           body += 'ntrfvab'.includes(n) ? ESC[n] : '\\]^[-'.includes(n) ? `\\${n}` : n;
         } else body += /[\\\]^[]/.test(d) ? `\\${d}` : d;
       }
@@ -230,7 +232,7 @@ function splitRe(s: string, re: RegExp): string[] {
 /** sub's and gsub's replacement of the first or every match: & is the match, \& a plain & */
 function substitute(s: string, re: RegExp, rep: string, global: boolean): { text: string; n: number } {
   const g = new RegExp(re.source, 'gs');
-  const put = (m: string) => rep.replace(/\\\\|\\&|&/g, (t) => (t === '&' ? m : t[1]));
+  const put = (m: string) => rep.replace(/\\\\|\\&|&/g, (t) => (t === '&' ? m : t.charAt(1)));
   let res = '';
   let pos = 0;
   let n = 0;
@@ -272,28 +274,28 @@ interface Tok {
 
 const KEYWORDS = new Set(['BEGIN', 'END', 'function', 'func', 'if', 'else', 'while', 'for', 'do', 'break', 'continue', 'next', 'nextfile', 'exit', 'return', 'delete', 'in', 'print', 'printf']);
 /** Built-in functions: the fewest and most arguments each takes */
-const BUILTINS: Record<string, [number, number]> = {
-  length: [0, 1],
-  substr: [2, 3],
-  index: [2, 2],
-  split: [2, 3],
-  sub: [2, 3],
-  gsub: [2, 3],
-  match: [2, 2],
-  tolower: [1, 1],
-  toupper: [1, 1],
-  sprintf: [1, Infinity],
-  int: [1, 1],
-  sin: [1, 1],
-  cos: [1, 1],
-  atan2: [2, 2],
-  exp: [1, 1],
-  log: [1, 1],
-  sqrt: [1, 1],
-  rand: [0, 0],
-  srand: [0, 1],
-  fflush: [0, 1]
-};
+const BUILTINS = new Map<string, readonly [number, number]>([
+  ['length', [0, 1]],
+  ['substr', [2, 3]],
+  ['index', [2, 2]],
+  ['split', [2, 3]],
+  ['sub', [2, 3]],
+  ['gsub', [2, 3]],
+  ['match', [2, 2]],
+  ['tolower', [1, 1]],
+  ['toupper', [1, 1]],
+  ['sprintf', [1, Infinity]],
+  ['int', [1, 1]],
+  ['sin', [1, 1]],
+  ['cos', [1, 1]],
+  ['atan2', [2, 2]],
+  ['exp', [1, 1]],
+  ['log', [1, 1]],
+  ['sqrt', [1, 1]],
+  ['rand', [0, 0]],
+  ['srand', [0, 1]],
+  ['fflush', [0, 1]]
+]);
 /** Functions of awk (and gawk) this one leaves out */
 const LEFT_OUT = new Set(['system', 'close', 'gensub', 'strftime', 'systime', 'mktime', 'asort', 'asorti', 'patsplit', 'isarray', 'typeof', 'strtonum', 'and', 'or', 'xor', 'lshift', 'rshift', 'compl']);
 const OPS = ['**=', '&&', '||', '==', '<=', '>=', '!=', '++', '--', '+=', '-=', '*=', '/=', '%=', '^=', '>>', '!~', '**', '{', '}', '(', ')', '[', ']', ';', ',', '+', '-', '*', '/', '%', '^', '!', '>', '<', '|', '?', ':', '~', '$', '='];
@@ -318,7 +320,7 @@ function lex(src: string): Tok[] {
     return !!p && (p.t === 'num' || p.t === 'str' || p.t === 'name' || (p.t === 'builtin' && p.v === 'length') || (p.t === 'op' && [')', ']', '++', '--'].includes(p.v)));
   };
   while (i < src.length) {
-    const c = src[i];
+    const c = src.charAt(i);
     if (c === '\n') {
       const p = toks.at(-1);
       if (p && p.t !== 'nl' && !JOINS.has(p.v)) push('nl', '\n');
@@ -378,7 +380,7 @@ function lex(src: string): Tok[] {
       i += name.length;
       if (name === 'getline') throw unsupported('getline');
       if (KEYWORDS.has(name)) push('kw', name === 'func' ? 'function' : name);
-      else if (name in BUILTINS) push('builtin', name);
+      else if (BUILTINS.has(name)) push('builtin', name);
       else push(src[i] === '(' ? 'call' : 'name', name);
     } else {
       const op = OPS.find((o) => src.startsWith(o, i)) ?? error(c);
@@ -447,10 +449,24 @@ class Parser {
   private noGt = false;
   private called = new Map<string, number>();
   readonly prog: Program = { begins: [], rules: [], ends: [], funcs: new Map() };
-  constructor(private toks: Tok[]) {}
+  /** What a read past the last token sees: lex ends the tokens with an eof, where the parser stops */
+  private readonly eof: Tok;
+  constructor(private toks: Tok[]) {
+    this.eof = toks.at(-1) ?? { t: 'eof', v: '', line: 1 };
+  }
 
   private get p() {
-    return this.toks[this.i];
+    return this.at(0);
+  }
+  /** The token k after the current one */
+  private at(k: number): Tok {
+    return this.toks[this.i + k] ?? this.eof;
+  }
+  /** The current token, moving past it */
+  private take(): Tok {
+    const t = this.p;
+    this.i++;
+    return t;
   }
   private is(v: string, t: TokType = 'op') {
     return this.p.t === t && this.p.v === v;
@@ -478,7 +494,7 @@ class Parser {
   }
   private name(): string {
     if (this.p.t !== 'name') this.error();
-    return this.toks[this.i++].v;
+    return this.take().v;
   }
 
   parse(): Program {
@@ -513,7 +529,7 @@ class Parser {
 
   private func() {
     if (this.p.t !== 'name' && this.p.t !== 'call') this.error();
-    const name = this.toks[this.i++].v;
+    const name = this.take().v;
     this.expect('(');
     const params: string[] = [];
     if (!this.is(')'))
@@ -582,12 +598,12 @@ class Parser {
         case 'for': {
           this.i++;
           this.expect('(');
-          const t = this.toks;
-          const i = this.i;
-          if (t[i].t === 'name' && t[i + 1].t === 'kw' && t[i + 1].v === 'in' && t[i + 2].t === 'name' && t[i + 3].t === 'op' && t[i + 3].v === ')') {
+          const v = this.p;
+          const arr = this.at(2);
+          if (v.t === 'name' && this.at(1).t === 'kw' && this.at(1).v === 'in' && arr.t === 'name' && this.at(3).t === 'op' && this.at(3).v === ')') {
             this.i += 4;
             this.nls();
-            return { k: 'forin', v: t[i].v, arr: t[i + 2].v, body: this.body() };
+            return { k: 'forin', v: v.v, arr: arr.v, body: this.body() };
           }
           const init = this.is(';') ? undefined : this.expr();
           this.expect(';');
@@ -608,7 +624,7 @@ class Parser {
           if (p.v === 'printf' && !args.length) this.error();
           let err = false;
           if (this.is('>') || this.is('>>') || this.is('|')) {
-            const t = this.toks[this.i + 1];
+            const t = this.at(1);
             if (this.p.v === '|' || t.t !== 'str' || (t.v !== '/dev/stderr' && t.v !== '/dev/stdout')) throw unsupported("output to a file or command from inside awk (use the shell's > or | on awk's output)");
             err = t.v === '/dev/stderr';
             this.i += 2;
@@ -692,7 +708,7 @@ class Parser {
       return { k: 'cond', c, a, b: this.expr() };
     }
     if (this.p.t === 'op' && ASSIGN.has(this.p.v) && isLValue(c)) {
-      const op = this.toks[this.i++].v;
+      const op = this.take().v;
       this.nls();
       return { k: 'assign', op, to: c, e: this.expr() };
     }
@@ -721,7 +737,7 @@ class Parser {
   private match(): Expr {
     let a = this.rel();
     while (this.is('~') || this.is('!~')) {
-      const neg = this.toks[this.i++].v === '!~';
+      const neg = this.take().v === '!~';
       a = { k: 'match', neg, a, re: this.rel() };
     }
     return a;
@@ -750,7 +766,7 @@ class Parser {
   private additive(): Expr {
     let a = this.mul();
     while (this.is('+') || this.is('-')) {
-      const op = this.toks[this.i++].v;
+      const op = this.take().v;
       a = { k: 'bin', op, a, b: this.mul() };
     }
     return a;
@@ -759,7 +775,7 @@ class Parser {
   private mul(): Expr {
     let a = this.unary();
     while (this.is('*') || this.is('/') || this.is('%')) {
-      const op = this.toks[this.i++].v;
+      const op = this.take().v;
       a = { k: 'bin', op, a, b: this.unary() };
     }
     return a;
@@ -775,13 +791,13 @@ class Parser {
 
   private postfix(): Expr {
     if (this.is('++') || this.is('--')) {
-      const d = this.toks[this.i++].v === '++' ? 1 : -1;
+      const d = this.take().v === '++' ? 1 : -1;
       const to = this.primary();
       if (!isLValue(to)) this.error();
       return { k: 'incr', d, pre: true, to };
     }
     const e = this.primary();
-    if (isLValue(e) && (this.is('++') || this.is('--'))) return { k: 'incr', d: this.toks[this.i++].v === '++' ? 1 : -1, pre: false, to: e };
+    if (isLValue(e) && (this.is('++') || this.is('--'))) return { k: 'incr', d: this.take().v === '++' ? 1 : -1, pre: false, to: e };
     return e;
   }
 
@@ -815,9 +831,12 @@ class Parser {
           args = this.list(')');
           this.expect(')');
         } else if (p.v !== 'length') this.error();
-        const [min, max] = BUILTINS[p.v];
+        const arity = BUILTINS.get(p.v);
+        // lex makes a builtin token only of a name BUILTINS has
+        if (!arity) throw new AwkError(`function ${p.v} never defined`);
+        const [min, max] = arity;
         if (args.length < min || args.length > max) throw new AwkError(`line ${p.line}: wrong number of arguments to ${p.v}`);
-        if (p.v === 'split' && args[1].k !== 'var') throw new AwkError(`line ${p.line}: split: the second argument must be an array name`);
+        if (p.v === 'split' && args[1]?.k !== 'var') throw new AwkError(`line ${p.line}: split: the second argument must be an array name`);
         return { k: 'call', name: p.v, args };
       }
       case 'op':
@@ -828,8 +847,9 @@ class Parser {
         if (p.v === '(') {
           const es = this.list(')');
           this.expect(')');
-          if (!es.length) this.error();
-          return es.length === 1 ? es[0] : { k: 'tuple', es };
+          const [first] = es;
+          if (!first) this.error();
+          return es.length === 1 ? first : { k: 'tuple', es };
         }
         break;
       case 'kw':
@@ -943,7 +963,8 @@ class Awk {
   }
 
   private key(keys: Expr[]): string {
-    return keys.length === 1 ? this.str(this.ev(keys[0])) : keys.map((k) => this.str(this.ev(k))).join(this.str(this.getVar('SUBSEP')));
+    const [first] = keys;
+    return first && keys.length === 1 ? this.str(this.ev(first)) : keys.map((k) => this.str(this.ev(k))).join(this.str(this.getVar('SUBSEP')));
   }
 
   /** Text split into fields by a separator as FS takes it: " " runs of blanks, one other character itself, else a regex */
@@ -1057,7 +1078,7 @@ class Awk {
       case 'assign': {
         const r = this.ref(e.to);
         let v = this.ev(e.e);
-        if (e.op !== '=') v = this.arith(e.op[0], toNum(r.get()), toNum(v));
+        if (e.op !== '=') v = this.arith(e.op.charAt(0), toNum(r.get()), toNum(v));
         r.set(v);
         return v;
       }
@@ -1128,13 +1149,19 @@ class Awk {
   }
 
   private builtin(name: string, args: Expr[]): Val {
-    const arg = (i: number) => this.ev(args[i]);
+    /** Argument i, which the parser checked the call has */
+    const at = (i: number): Expr => {
+      const a = args[i];
+      if (!a) throw new AwkError(`${name}: argument ${i + 1} missing`);
+      return a;
+    };
+    const arg = (i: number) => this.ev(at(i));
     const s = (i: number) => this.str(arg(i));
     const n = (i: number) => toNum(arg(i));
     switch (name) {
       case 'length': {
-        if (!args.length) return this.record.length;
-        const a = args[0];
+        const [a] = args;
+        if (!a) return this.record.length;
         if (a.k === 'var') {
           const v = this.cell(a.name)?.v ?? this.globals.get(a.name);
           if (v instanceof Map) return v.size;
@@ -1153,27 +1180,27 @@ class Awk {
         return s(0).indexOf(s(1)) + 1;
       case 'split': {
         const t = s(0);
+        const [, to, sep] = args;
         // The parser takes only a name there
-        const to = args[1];
-        if (to.k !== 'var') throw new AwkError('split: the second argument must be an array name');
+        if (to?.k !== 'var') throw new AwkError('split: the second argument must be an array name');
         const a = this.getArray(to.name);
-        const parts = args.length < 3 ? this.splitBy(t, this.str(this.getVar('FS'))) : args[2].k === 're' ? (t ? splitRe(t, args[2].re) : []) : this.splitBy(t, s(2));
+        const parts = !sep ? this.splitBy(t, this.str(this.getVar('FS'))) : sep.k === 're' ? (t ? splitRe(t, sep.re) : []) : this.splitBy(t, s(2));
         a.clear();
         parts.forEach((p, i) => a.set(String(i + 1), new StrNum(p)));
         return parts.length;
       }
       case 'sub':
       case 'gsub': {
-        const re = this.regexOf(args[0]);
+        const re = this.regexOf(at(0));
         const rep = s(1);
-        const target: LValue = args.length > 2 && isLValue(args[2]) ? args[2] : { k: 'field', e: { k: 'num', v: 0 } };
-        const r = args.length > 2 && !isLValue(args[2]) ? { get: () => this.ev(args[2]), set: () => {} } : this.ref(target);
+        const [, , t] = args;
+        const r = !t ? this.ref({ k: 'field', e: { k: 'num', v: 0 } }) : isLValue(t) ? this.ref(t) : { get: () => this.ev(t), set: () => {} };
         const res = substitute(this.str(r.get()), re, rep, name === 'gsub');
         if (res.n) r.set(res.text);
         return res.n;
       }
       case 'match': {
-        const m = this.regexOf(args[1]).exec(s(0));
+        const m = this.regexOf(at(1)).exec(s(0));
         this.globals.set('RSTART', m ? m.index + 1 : 0);
         this.globals.set('RLENGTH', m ? m[0].length : -1);
         return m ? m.index + 1 : 0;
@@ -1420,9 +1447,9 @@ class Awk {
       for (let i = 1; i < toNum(this.getVar('ARGC')); i++) {
         const a = this.str(argv.get(String(i)));
         if (!a) continue;
-        const assign = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(a);
-        if (assign) {
-          this.setVar(assign[1], new StrNum(escapes(assign[2])));
+        const [, name, value] = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(a) ?? [];
+        if (name !== undefined && value !== undefined) {
+          this.setVar(name, new StrNum(escapes(value)));
           continue;
         }
         read = true;
@@ -1441,9 +1468,9 @@ class Awk {
   /** -v and the operands: ARGV, ARGC */
   init(assigns: string[], operands: string[]) {
     for (const a of assigns) {
-      const m = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(a);
-      if (!m) throw new AwkError(`improper assignment: -v ${a}`);
-      this.setVar(m[1], new StrNum(escapes(m[2])));
+      const [, name, value] = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(a) ?? [];
+      if (name === undefined || value === undefined) throw new AwkError(`improper assignment: -v ${a}`);
+      this.setVar(name, new StrNum(escapes(value)));
     }
     this.globals.set('ARGV', new Map(['awk', ...operands].map((a, i) => [String(i), new StrNum(a)])));
     this.globals.set('ARGC', operands.length + 1);

@@ -49,10 +49,11 @@ export function attachmentsOf(convId: string, history: readonly MessageRecord[],
   const out: OutsideFiles = { files: [], moved: [] };
   listed.forEach((x, i) => {
     const file = catalogFile(x.id);
-    if (!file) return;
-    if (dir && isInside(file.path, dir)) out.moved.push({ name: names[i], path: userPath(file.path) });
+    const name = names[i];
+    if (!file || name === undefined) return;
+    if (dir && isInside(file.path, dir)) out.moved.push({ name, path: userPath(file.path) });
     else if (x.attached || !theirs.some((d) => isInside(file.path, d)))
-      out.files.push({ file, name: names[i], own: file.conversationId === convId && !folderOf(file.path) });
+      out.files.push({ file, name, own: file.conversationId === convId && !folderOf(file.path) });
   });
   return out;
 }

@@ -405,8 +405,8 @@ export function showChat() {
 
 registerRoute({
   pattern: /^#\/c\/([\w-]+)$/,
-  open: async (m) => {
-    if (conversations.value.some((c) => c.id === m[1])) await openConversation(m[1]);
+  open: async ([, id = '']) => {
+    if (conversations.value.some((c) => c.id === id)) await openConversation(id);
   }
 });
 

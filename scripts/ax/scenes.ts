@@ -147,7 +147,9 @@ export async function reply(conv: Conversation, asked: MessageRecord[], answers:
       const body = parseWireBody(JSON.parse(String(init.body)));
       requests.push(body);
       o.onRequest?.(body, requests.length - 1);
-      return sse(answers[Math.min(requests.length - 1, answers.length - 1)]);
+      const answer = answers[Math.min(requests.length - 1, answers.length - 1)];
+      if (!answer) throw new Error('No answer to give the request');
+      return sse(answer);
     }
   };
   // A context length known to the app is the model's own: its tools' results are cut to fit it (lib/tools/caps.ts)
@@ -491,10 +493,11 @@ export const SESSION_TURNS: SessionTurn[] = [
 ];
 
 /** Results of the tools that need a browser's sandbox */
-const FIXED: Record<string, string> = {
-  run_javascript: '1630'
+const FIXED = new Map([['run_javascript', '1630']]);
+const standIn = (t: Tool): Tool => {
+  const content = FIXED.get(t.name);
+  return content === undefined ? t : { ...t, plan: undefined, execute: async () => ({ content }) };
 };
-const standIn = (t: Tool): Tool => (t.name in FIXED ? { ...t, plan: undefined, execute: async () => ({ content: FIXED[t.name] }) } : t);
 
 /** A request of the session: its turn (from 1), its step in the turn (from 1), and what it sent */
 export interface SessionRequest {

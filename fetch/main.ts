@@ -301,7 +301,10 @@ async function fetchFor(r: Req, onProgress: (bytes: number) => void): Promise<Re
   return { type: 'fetch-result', name: nameFor(finalUrl, res.headers.get('content-disposition'), mime), mime, data: body, url: finalUrl.href, via: relayed ? 'relay' : 'direct' };
 }
 
-const mimeOf = (res: Response) => (res.headers.get('content-type') ?? 'application/octet-stream').split(';')[0].trim().toLowerCase();
+function mimeOf(res: Response) {
+  const [type = ''] = (res.headers.get('content-type') ?? 'application/octet-stream').split(';');
+  return type.trim().toLowerCase();
+}
 
 const root = pageRoot();
 /** Cancelled, or the settings closed */
@@ -441,7 +444,10 @@ function answer(yes: boolean, remember: 'site' | 'all' | null) {
   if (yes && remember) {
     const sites = [...allowedSites().page, remember === 'all' ? ALL_SITES : job.url.host];
     setAllowed('page', sites);
-    for (let i = toAsk.length - 1; i >= 0; i--) if (remembers(sites, toAsk[i].url.host) && !toAsk[i].blind) allow(toAsk.splice(i, 1)[0]);
+    for (const waiting of toAsk.splice(0)) {
+      if (remembers(sites, waiting.url.host) && !waiting.blind) allow(waiting);
+      else toAsk.push(waiting);
+    }
   }
   if (yes) allow(job);
   else fail(job.id, t('declined'));

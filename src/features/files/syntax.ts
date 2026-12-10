@@ -58,16 +58,16 @@ function jsonErrorAt(text: string): { at: number; message: string } | undefined 
     throw new JsonError(i, message);
   };
   const ws = () => {
-    while (i < text.length && ' \t\n\r'.includes(text[i])) i++;
+    while (i < text.length && ' \t\n\r'.includes(text.charAt(i))) i++;
   };
   const literal = /true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
   const string = () => {
     for (i++; i < text.length; i++) {
-      const c = text[i];
+      const c = text.charAt(i);
       if (c === '"') return void i++;
       if (c === '\\') {
         if (!/^(["\\/bfnrt]|u[0-9a-fA-F]{4})/.test(text.slice(i + 1, i + 6))) fail('Bad escape in a string');
-        i += text[i + 1] === 'u' ? 5 : 1;
+        i += text.charAt(i + 1) === 'u' ? 5 : 1;
       } else if (c < ' ') fail('Line break or control character in a string');
     }
     fail('Unterminated string');
@@ -75,25 +75,25 @@ function jsonErrorAt(text: string): { at: number; message: string } | undefined 
   const items = (close: string, item: () => void) => {
     i++;
     ws();
-    if (text[i] === close) return void i++;
+    if (text.charAt(i) === close) return void i++;
     for (;;) {
       item();
       ws();
-      if (text[i] === close) return void i++;
-      if (text[i] !== ',') fail(`Expected ',' or '${close}'`);
+      if (text.charAt(i) === close) return void i++;
+      if (text.charAt(i) !== ',') fail(`Expected ',' or '${close}'`);
       i++;
     }
   };
   const value = (): void => {
     ws();
-    const c = text[i];
+    const c = text.charAt(i);
     if (c === '{')
       return items('}', () => {
         ws();
-        if (text[i] !== '"') fail('Expected a property name in double quotes');
+        if (text.charAt(i) !== '"') fail('Expected a property name in double quotes');
         string();
         ws();
-        if (text[i] !== ':') fail("Expected ':' after a property name");
+        if (text.charAt(i) !== ':') fail("Expected ':' after a property name");
         i++;
         value();
       });
@@ -133,12 +133,12 @@ const JS_TYPES = /^((text|application)\/(x-)?(java|ecma)script|text\/jscript|tex
 export function inlineScripts(html: string): Script[] {
   const out: Script[] = [];
   for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
-    const attrs = m[1];
-    if (/\bsrc\s*=/i.test(attrs) || !m[2].trim()) continue;
+    const [tag, attrs = '', code = ''] = m;
+    if (/\bsrc\s*=/i.test(attrs) || !code.trim()) continue;
     const type = /\btype\s*=\s*["']?([^"'\s>]*)/i.exec(attrs)?.[1] ?? '';
     const module = type.toLowerCase() === 'module';
     if (!module && type && !JS_TYPES.test(type)) continue;
-    out.push({ code: m[2], module, ...lineCol(html, m.index + m[0].indexOf('>') + 1) });
+    out.push({ code, module, ...lineCol(html, m.index + tag.indexOf('>') + 1) });
   }
   return out;
 }
@@ -176,7 +176,10 @@ export async function syntaxProblem(path: string, text: string, parse: ParseScri
 }
 
 function first(scripts: Script[], parsed: Parsed[]): SyntaxProblem | undefined {
-  for (const [i, p] of parsed.entries()) if (p) return { ...inFile(scripts[i], p), message: p.message };
+  for (const [i, p] of parsed.entries()) {
+    const s = scripts[i];
+    if (p && s) return { ...inFile(s, p), message: p.message };
+  }
   return undefined;
 }
 

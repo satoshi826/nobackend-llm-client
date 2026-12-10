@@ -24,7 +24,8 @@ describe('bytes encrypted a chunk at a time', () => {
 
   it('refuses chunks reordered, dropped, cut off or from elsewhere, and a wrong key', async () => {
     const [key, iv] = [await newKey(), newIv()];
-    const [a, b, c] = await encryptChunks(key, iv, new Blob([bytes(2 * CHUNK_BYTES + 5)]));
+    const chunks = await encryptChunks(key, iv, new Blob([bytes(2 * CHUNK_BYTES + 5)]));
+    const [a, b, c] = [chunks[0]!, chunks[1]!, chunks[2]!];
     const refused = (chunks: Blob[], k = key, i = iv) => expect(decryptChunks(k, i, chunks)).rejects.toBeInstanceOf(ChunksError);
     await refused([b, a, c]);
     // Without its last chunk, it ends on one that was not the last
@@ -36,6 +37,6 @@ describe('bytes encrypted a chunk at a time', () => {
     await refused([a, b, c], await newKey());
     // A chunk of another content encrypted with the same key
     const [other] = await encryptChunks(key, newIv(), new Blob([bytes(5)]));
-    await refused([a, b, other]);
+    await refused([a, b, other!]);
   });
 });

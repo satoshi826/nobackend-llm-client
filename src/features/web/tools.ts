@@ -83,7 +83,8 @@ export const webSearchTool: Tool<SearchInput> = {
     return { query: q.slice(0, 400), max_results };
   },
   async execute(input, ctx): Promise<ToolResult> {
-    const res = await call(ctx, 'tavily', joinUrl(SERVICES.tavily.baseUrl, 'search'), {
+    const tavily = SERVICES.tavily;
+    const res = await call(ctx, 'tavily', joinUrl(tavily.baseUrl, 'search'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ query: input.query, max_results: input.max_results, search_depth: 'basic', include_answer: false })

@@ -25,7 +25,8 @@ type SedOp =
   | { name: '}' }
   /** re: the regex (null: the last one used) */
   | { name: 's'; re: RegExp | null; rep: string; global: boolean; nth?: number; print: boolean }
-  | { name: 'y'; from: string[]; to: string[] }
+  /** map: each character to its replacement */
+  | { name: 'y'; map: Map<string, string> }
   | { name: 'a' | 'i' | 'c'; text: string }
   /** code: the status */
   | { name: 'q' | 'Q'; code: number }
@@ -37,9 +38,9 @@ class SedError extends Error {}
 
 function parseSed(script: string, extended: boolean): SedCmd[] {
   const cmds: SedCmd[] = [];
-  const open: number[] = [];
+  const open: (Where & { name: '{'; end: number })[] = [];
   let i = 0;
-  const err = (m: string): never => {
+  const err: (m: string) => never = (m) => {
     throw new SedError(`-e expression #1, char ${Math.min(i, script.length)}: ${m}`);
   };
   const compileRe = (src: string, flags: string): RegExp | null => {
@@ -85,6 +86,7 @@ function parseSed(script: string, extended: boolean): SedCmd[] {
     }
     if (c === '/' || c === '\\') {
       const d = c === '\\' ? script[++i] : '/';
+      if (d === undefined) return err('unterminated address regex');
       i++;
       const src = delimited(d, 'address regex', true);
       let flags = '';
@@ -93,8 +95,13 @@ function parseSed(script: string, extended: boolean): SedCmd[] {
     }
     return undefined;
   };
+  /** Whether the character at i is one re matches (none past the end) */
+  const at = (re: RegExp): boolean => {
+    const c = script[i];
+    return c !== undefined && re.test(c);
+  };
   const blanks = () => {
-    while (i < script.length && /[ \t]/.test(script[i])) i++;
+    while (at(/[ \t]/)) i++;
   };
   /** a, i, c text: "a text", "a\" then the text on the next lines */
   const textArg = (): string => {
@@ -116,11 +123,11 @@ function parseSed(script: string, extended: boolean): SedCmd[] {
   };
   const end = () => {
     blanks();
-    if (i < script.length && !/[;\n}#]/.test(script[i])) err(`extra characters after command`);
+    if (i < script.length && !at(/[;\n}#]/)) err(`extra characters after command`);
     if (script[i] === ';' || script[i] === '\n') i++;
   };
   while (i < script.length) {
-    while (i < script.length && /[\s;]/.test(script[i])) i++;
+    while (at(/[\s;]/)) i++;
     if (i >= script.length) break;
     if (script[i] === '#') {
       while (i < script.length && script[i] !== '\n') i++;
@@ -151,16 +158,17 @@ function parseSed(script: string, extended: boolean): SedCmd[] {
     if (name === undefined) return err('missing command');
     let op: SedOp;
     switch (name) {
-      case '{':
-        open.push(cmds.length);
-        cmds.push({ ...where, name, end: 0 });
+      case '{': {
+        const block = { ...where, name, end: 0 };
+        open.push(block);
+        cmds.push(block);
         continue;
+      }
       case '}': {
         if (where.a1) err('} doesn\'t want any addresses');
-        const at = open.pop();
-        if (at === undefined) return err("unexpected `}'");
-        const block = cmds[at];
-        if (block.name === '{') block.end = cmds.length + 1;
+        const block = open.pop();
+        if (!block) return err("unexpected `}'");
+        block.end = cmds.length + 1;
         cmds.push({ ...where, name });
         end();
         continue;
@@ -189,7 +197,7 @@ function parseSed(script: string, extended: boolean): SedCmd[] {
           else break;
           i++;
         }
-        if (script[i] !== undefined && !/[\s;}#]/.test(script[i])) {
+        if (i < script.length && !at(/[\s;}#]/)) {
           i++;
           err("unknown option to `s'");
         }
@@ -199,10 +207,17 @@ function parseSed(script: string, extended: boolean): SedCmd[] {
       }
       case 'y': {
         const d = script[i++];
+        if (d === undefined) return err("unterminated `y' command");
         const from = [...delimited(d, "`y' command", false).replace(/\\(.)/g, (_, c: string) => (c === 'n' ? '\n' : c))];
         const to = [...delimited(d, "`y' command", false).replace(/\\(.)/g, (_, c: string) => (c === 'n' ? '\n' : c))];
         if (from.length !== to.length) err("strings for `y' command are different lengths");
-        op = { name, from, to };
+        // A character listed twice maps as its first listing says
+        const map = new Map<string, string>();
+        for (const [k, f] of from.entries()) {
+          const t = to[k];
+          if (t !== undefined && !map.has(f)) map.set(f, t);
+        }
+        op = { name, map };
         end();
         break;
       }
@@ -265,9 +280,10 @@ function replacement(rep: string, m: RegExpExecArray): string {
   let s = '';
   for (let i = 0; i < rep.length; i++) {
     const c = rep[i];
+    const n = rep[i + 1];
     if (c === '&') s += m[0];
-    else if (c === '\\' && i + 1 < rep.length) {
-      const n = rep[++i];
+    else if (c === '\\' && n !== undefined) {
+      i++;
       if (/[0-9]/.test(n)) s += m[Number(n)] ?? '';
       else if (n === 'n') s += '\n';
       else if (n === 't') s += '\t';
@@ -297,6 +313,12 @@ function runSed(cmds: SedCmd[], lines: string[], lastNewline: boolean, quiet: bo
   let lastRe: RegExp | null = null;
   let n = 0;
   const atLast = () => n === lines.length;
+  /** The next line; callers check atLast() first */
+  const next = (): string => {
+    const l = lines[n++];
+    if (l === undefined) throw new Error('sed: read past the last line');
+    return l;
+  };
   const nl = () => !atLast() || lastNewline;
   let ps = '';
   for (const c of cmds) c.active = false;
@@ -351,12 +373,13 @@ function runSed(cmds: SedCmd[], lines: string[], lastNewline: boolean, quiet: bo
     return true;
   };
   while (n < lines.length) {
-    ps = lines[n++];
+    ps = next();
     let append: string[] = [];
     let deleted = false;
     let quit: { code: number; print: boolean } | undefined;
-    for (let pc = 0; pc < cmds.length && !deleted && !quit; pc++) {
+    for (let pc = 0; !deleted && !quit; pc++) {
       const c = cmds[pc];
+      if (!c) break;
       if (c.name === '}') continue;
       const hit = selected(c) !== c.neg;
       if (!hit) {
@@ -370,9 +393,11 @@ function runSed(cmds: SedCmd[], lines: string[], lastNewline: boolean, quiet: bo
         case 'p':
           emit(ps, nl());
           break;
-        case 'P':
-          emit(ps.split('\n')[0]);
+        case 'P': {
+          const at = ps.indexOf('\n');
+          emit(at < 0 ? ps : ps.slice(0, at));
           break;
+        }
         case 'd':
           deleted = true;
           break;
@@ -393,14 +418,14 @@ function runSed(cmds: SedCmd[], lines: string[], lastNewline: boolean, quiet: bo
             deleted = true;
             break;
           }
-          ps = lines[n++];
+          ps = next();
           break;
         case 'N':
           if (atLast()) {
             quit = { code: 0, print: true };
             break;
           }
-          ps += `\n${lines[n++]}`;
+          ps += `\n${next()}`;
           break;
         case 'g':
           ps = hold;
@@ -434,10 +459,7 @@ function runSed(cmds: SedCmd[], lines: string[], lastNewline: boolean, quiet: bo
           deleted = true;
           break;
         case 'y':
-          ps = [...ps].map((ch) => {
-            const k = c.from.indexOf(ch);
-            return k < 0 ? ch : c.to[k];
-          }).join('');
+          ps = [...ps].map((ch) => c.map.get(ch) ?? ch).join('');
           break;
         case 'q':
         case 'Q':
@@ -489,16 +511,16 @@ const sed: Command = {
   summary: 'edit lines with a script: s/RE/TEXT/[gpiN], p, d, q, a, i, c, y, =, addresses N, $, /RE/, ranges, ! (-n print only p, -E extended regex, -i in place)',
   usage: "sed [-nEr] [-i[SUFFIX]] [-e SCRIPT]... [SCRIPT] [FILE]...",
   async run(ctx) {
-    const argv = ctx.argv.slice(1);
+    // An option's argument is taken from the same iterator
+    const args = ctx.argv.slice(1).values();
     const scripts: string[] = [];
     const files: string[] = [];
     let quiet = false;
     let extended = false;
     let inPlace: string | undefined;
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i];
+    for (const a of args) {
       if (a === '--') {
-        files.push(...argv.slice(i + 1));
+        files.push(...args);
         break;
       }
       if (a.startsWith('--')) {
@@ -506,7 +528,7 @@ const sed: Command = {
         if (name === 'quiet' || name === 'silent') quiet = true;
         else if (name === 'regexp-extended') extended = true;
         else if (name === 'in-place') inPlace = v ?? '';
-        else if (name === 'expression') scripts.push(v ?? argv[++i] ?? '');
+        else if (name === 'expression') scripts.push(v ?? args.next().value ?? '');
         else if (name === 'posix' || name === 'debug' || name === 'sandbox') continue;
         else return usageError(ctx, `unrecognized option '${a}'`);
         continue;
@@ -521,7 +543,7 @@ const sed: Command = {
             inPlace = a.slice(j + 1);
             break;
           } else if (c === 'e') {
-            const v = j + 1 < a.length ? a.slice(j + 1) : argv[++i];
+            const v = j + 1 < a.length ? a.slice(j + 1) : args.next().value;
             if (v === undefined) return usageError(ctx, `option requires an argument -- 'e'`);
             scripts.push(v);
             break;
@@ -634,8 +656,9 @@ function edits(a: string[], b: string[]): Op[] {
   const ops: Op[] = [];
   let x = n;
   let y = m;
-  for (let d = trace.length - 1; d >= 0; d--) {
-    const vd = trace[d];
+  // Popping leaves trace's length at the popped step's d
+  for (let vd = trace.pop(); vd; vd = trace.pop()) {
+    const d = trace.length;
     const k = x - y;
     const prevK = k === -d || (k !== d && (vd.get(k - 1) ?? -1) < (vd.get(k + 1) ?? -1)) ? k + 1 : k - 1;
     const prevX = vd.get(prevK) ?? 0;
@@ -691,14 +714,14 @@ const diff: Command = {
   summary: 'show how two files differ, line by line (-u unified, -q only whether they differ)',
   usage: 'diff [-qu] [-U NUM] FILE1 FILE2',
   async run(ctx) {
-    const argv = ctx.argv.slice(1);
+    // An option's argument is taken from the same iterator
+    const args = ctx.argv.slice(1).values();
     let unified: number | undefined;
     let brief = false;
     const files: string[] = [];
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i];
+    for (const a of args) {
       if (a === '-u' || a === '--unified') unified = 3;
-      else if (a === '-U') unified = Number(argv[++i]);
+      else if (a === '-U') unified = Number(args.next().value);
       else if (/^-U[0-9]+$/.test(a)) unified = Number(a.slice(2));
       else if (/^--unified=[0-9]+$/.test(a)) unified = Number(a.split('=')[1]);
       else if (a === '-q' || a === '--brief') brief = true;
@@ -707,41 +730,47 @@ const diff: Command = {
         return 2;
       } else files.push(a);
     }
-    if (files.length !== 2) {
-      await ctx.stderr.write(`diff: ${files.length < 2 ? `missing operand after '${files.at(-1) ?? 'diff'}'` : `extra operand '${files[2]}'`}\ndiff: Try 'diff --help' for more information.\n`);
+    const [f1, f2, extra] = files;
+    if (f1 === undefined || f2 === undefined || extra !== undefined) {
+      await ctx.stderr.write(`diff: ${extra === undefined ? `missing operand after '${files.at(-1) ?? 'diff'}'` : `extra operand '${extra}'`}\ndiff: Try 'diff --help' for more information.\n`);
       return 2;
     }
-    const texts: string[] = [];
-    const times: number[] = [];
-    for (const f of files) {
+    /** A file's text and time; undefined once its error is written */
+    const load = async (f: string): Promise<{ text: string; time: number } | undefined> => {
       try {
+        let time = Date.now();
         if (f !== '-') {
           const st = await statOf(ctx, f);
           if (st?.kind === 'dir') {
             await ctx.stderr.write('diff: not supported in this shell: comparing folders\n');
-            return 2;
+            return undefined;
           }
-          times.push(st?.mtime ?? 0);
-        } else times.push(Date.now());
-        texts.push(text(await readInput(ctx, f)));
+          time = st?.mtime ?? 0;
+        }
+        return { text: text(await readInput(ctx, f)), time };
       } catch (e) {
         await ctx.stderr.write(`diff: ${f}: ${strerror(e)}\n`);
-        return 2;
+        return undefined;
       }
-    }
-    if (texts[0] === texts[1]) return 0;
+    };
+    const left = await load(f1);
+    if (!left) return 2;
+    const right = await load(f2);
+    if (!right) return 2;
+    if (left.text === right.text) return 0;
     if (brief) {
-      await ctx.stdout.write(`Files ${files[0]} and ${files[1]} differ\n`);
+      await ctx.stdout.write(`Files ${f1} and ${f2} differ\n`);
       return 1;
     }
     // Each side's lines; a last line without its newline is a different line from the same text with one
     const NONL = '\u0000';
-    const [a, b] = texts.map((t) => {
+    const linesOf = (t: string): string[] => {
       if (!t) return [];
-      const lines = (t.endsWith('\n') ? t.slice(0, -1) : t).split('\n');
-      if (!t.endsWith('\n')) lines[lines.length - 1] += NONL;
-      return lines;
-    });
+      if (t.endsWith('\n')) return t.slice(0, -1).split('\n');
+      return `${t}${NONL}`.split('\n');
+    };
+    const a = linesOf(left.text);
+    const b = linesOf(right.text);
     const show = (prefix: string, l: string) => (l.endsWith(NONL) ? `${prefix}${l.slice(0, -1)}\n\\ No newline at end of file\n` : `${prefix}${l}\n`);
     const ch = changes(edits(a, b));
     let res = '';
@@ -751,23 +780,23 @@ const diff: Command = {
         if (c.b0 === c.b1) res += `${range(c.a0, c.a1)}d${c.b0}\n`;
         else if (c.a0 === c.a1) res += `${c.a0}a${range(c.b0, c.b1)}\n`;
         else res += `${range(c.a0, c.a1)}c${range(c.b0, c.b1)}\n`;
-        for (let i = c.a0; i < c.a1; i++) res += show('< ', a[i]);
+        for (const l of a.slice(c.a0, c.a1)) res += show('< ', l);
         if (c.a0 !== c.a1 && c.b0 !== c.b1) res += '---\n';
-        for (let j = c.b0; j < c.b1; j++) res += show('> ', b[j]);
+        for (const l of b.slice(c.b0, c.b1)) res += show('> ', l);
       }
     } else {
       const ctxN = unified;
-      res += `--- ${files[0]}\t${stamp(times[0])}\n+++ ${files[1]}\t${stamp(times[1])}\n`;
+      res += `--- ${f1}\t${stamp(left.time)}\n+++ ${f2}\t${stamp(right.time)}\n`;
       // Changes close enough to share their context make one hunk
-      const hunks: Change[][] = [];
+      const hunks: { first: Change; last: Change; changes: Change[] }[] = [];
       for (const c of ch) {
         const h = hunks.at(-1);
-        const prev = h?.at(-1);
-        if (h && prev && c.a0 - prev.a1 <= 2 * ctxN) h.push(c);
-        else hunks.push([c]);
+        if (h && c.a0 - h.last.a1 <= 2 * ctxN) {
+          h.changes.push(c);
+          h.last = c;
+        } else hunks.push({ first: c, last: c, changes: [c] });
       }
-      for (const h of hunks) {
-        const [first, last] = [h[0], h[h.length - 1]];
+      for (const { first, last, changes: hc } of hunks) {
         const a0 = Math.max(0, first.a0 - ctxN);
         const a1 = Math.min(a.length, last.a1 + ctxN);
         const b0 = Math.max(0, first.b0 - ctxN);
@@ -775,13 +804,13 @@ const diff: Command = {
         const r = (x: number, y: number) => (y - x === 1 ? `${x + 1}` : `${y - x ? x + 1 : x},${y - x}`);
         res += `@@ -${r(a0, a1)} +${r(b0, b1)} @@\n`;
         let i = a0;
-        for (const c of h) {
-          for (; i < c.a0; i++) res += show(' ', a[i]);
-          for (let k = c.a0; k < c.a1; k++) res += show('-', a[k]);
-          for (let k = c.b0; k < c.b1; k++) res += show('+', b[k]);
+        for (const c of hc) {
+          for (const l of a.slice(i, c.a0)) res += show(' ', l);
+          for (const l of a.slice(c.a0, c.a1)) res += show('-', l);
+          for (const l of b.slice(c.b0, c.b1)) res += show('+', l);
           i = c.a1;
         }
-        for (; i < a1; i++) res += show(' ', a[i]);
+        for (const l of a.slice(i, a1)) res += show(' ', l);
       }
     }
     await ctx.stdout.write(res);

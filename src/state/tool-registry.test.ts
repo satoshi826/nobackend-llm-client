@@ -67,7 +67,7 @@ describe('a chat’s tool options', () => {
     expect(names('c0')).toEqual(['a1', 'a2', 'b1']);
     const groups = toolGroups(ctx('c0'));
     expect(groups.map((g) => [g.id, g.label, g.tools.map((x) => x.name)])).toEqual([['test-a', 'A', ['a1', 'a2']], ['test-b', 'B', ['b1']]]);
-    expect(groups[0].tools.every((x) => x.tokens > 0)).toBe(true);
+    expect(groups[0]!.tools.every((x) => x.tokens > 0)).toBe(true);
   });
 
   it('leaves out a tool or a whole group, and a group’s note and built-in search once all of it is off', () => {
@@ -116,8 +116,8 @@ describe('deferred tools in a chat', () => {
 
   it('costs its line until loaded, and one set to “Don’t use” is neither listed nor loadable', () => {
     const [d0, d1] = toolGroups(ctx).find((g) => g.id === 'test-d')!.tools;
-    expect(d1.tokens).toBe(estimateTokens('- d1: Does d1.'));
-    expect(d0.tokens).toBeGreaterThan(d1.tokens * 10);
+    expect(d1!.tokens).toBe(estimateTokens('- d1: Does d1.'));
+    expect(d0!.tokens).toBeGreaterThan(d1!.tokens * 10);
     settings.value = { ...settings.value, toolPermissions: { ...settings.value.toolPermissions, d2: 'deny' } };
     try {
       const { sent, callable } = stepTools(contributedTools(ctx), new Set());

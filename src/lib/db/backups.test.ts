@@ -59,8 +59,8 @@ describe('backups of every released version', () => {
     expect(await db().skills.get('s-1')).toMatchObject({ name: 'planner', createdBy: 'model' });
     const files = await listFiles();
     const [file] = files.filter((f) => f.kind === 'text');
-    expect(file.path).toBe('trip/notes.md');
-    expect(await readText(file.id)).toBe('# Notes\nTemples');
+    expect(file!.path).toBe('trip/notes.md');
+    expect(await readText(file!.id)).toBe('# Notes\nTemples');
     expect(files.filter((f) => f.kind === 'image' || f.kind === 'video').map((im) => im.path).sort()).toEqual(['trip/leaves.mp4', 'trip/map.png', 'trip/temple.png']);
     expect((await readBytes('img-1'))?.size).toBeGreaterThan(0);
     expect(await readBytes('vid-1')).toMatchObject({ size: 8, type: 'video/mp4' });
@@ -74,7 +74,7 @@ describe('backups of every released version', () => {
     expect([...new Uint8Array(await (await readBytes('map-1', 'previous'))!.arrayBuffer())].at(-1)).toBe(1);
     const skillFiles = await listSkillFiles('s-1');
     expect(skillFiles.map((f) => [f.path, f.mime])).toEqual([['reference/places.md', 'text/markdown'], ['scripts/route.js', 'text/javascript']]);
-    expect(await (await readSkillFileData(skillFiles[0].id))!.text()).toBe('# Places\nKyoto, Nara');
+    expect(await (await readSkillFileData(skillFiles[0]!.id))!.text()).toBe('# Places\nKyoto, Nara');
     expect(await db().skills.get('s-1')).toMatchObject({ frontmatter: 'license: MIT' });
   });
 });

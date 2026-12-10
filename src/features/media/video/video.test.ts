@@ -52,7 +52,7 @@ describe('Venice video', () => {
     const c = ctx(tr, 'https://api.venice.ai/api/v1');
     const job = await veniceVideoProvider.start(params(), undefined, { first: new Blob(['png'], { type: 'image/png' }) }, c);
     expect(job).toEqual({ id: 'q1' });
-    expect(tr.calls[0].body.image_url).toMatch(/^data:image\/png;base64,/);
+    expect(tr.calls[0]!.body.image_url).toMatch(/^data:image\/png;base64,/);
     expect(await veniceVideoProvider.check!({ id: 'q1' }, c)).toEqual({ progress: 0.5 });
     const done = await veniceVideoProvider.check!({ id: 'q1' }, c);
     expect(isDone(done) && done.video.size).toBe(4);
@@ -92,7 +92,7 @@ describe('Venice video: a last frame', () => {
     expect(model('wan-3-0-image-to-video')).not.toHaveProperty('lastFrame');
     const tr = fakeTransport([json({ queue_id: 'q' })]);
     await veniceVideoProvider.start(params(), model('pixverse-c1-transition'), { first: new Blob(['a'], { type: 'image/png' }), last: new Blob(['b'], { type: 'image/png' }) }, ctx(tr, 'https://api.venice.ai/api/v1'));
-    expect(tr.calls[0].body.end_image_url).toMatch(/^data:image\/png;base64,/);
+    expect(tr.calls[0]!.body.end_image_url).toMatch(/^data:image\/png;base64,/);
   });
 });
 
@@ -100,11 +100,11 @@ describe("OpenRouter videos follow the connection's routing", () => {
   it('deny data collection always; the routing settings video endpoints do not take are left out', async () => {
     const tr = fakeTransport([json({ id: 'j1' })]);
     await openrouterVideoProvider.start(params({ providerId: 'openrouter' }), undefined, { first: null }, { ...ctx(tr, 'https://openrouter.ai/api/v1'), settings: { noLowBits: true, cheapest: true } });
-    expect(tr.calls[0].body.provider).toEqual({ data_collection: 'deny' });
+    expect(tr.calls[0]!.body.provider).toEqual({ data_collection: 'deny' });
     // No video endpoint keeps no data: OpenRouter refuses the video rather than the setting being dropped
     const zdr = fakeTransport([json({ id: 'j2' })]);
     await openrouterVideoProvider.start(params({ providerId: 'openrouter' }), undefined, { first: null }, { ...ctx(zdr, 'https://openrouter.ai/api/v1'), settings: { zdr: true } });
-    expect(zdr.calls[0].body.provider).toEqual({ data_collection: 'deny', zdr: true });
+    expect(zdr.calls[0]!.body.provider).toEqual({ data_collection: 'deny', zdr: true });
   });
 });
 
@@ -151,7 +151,7 @@ describe('OpenRouter video', () => {
     const send = async (m: typeof veo) => {
       const tr = fakeTransport([json({ id: 'j1' })]);
       await openrouterVideoProvider.start(p, m, { first: new Blob(['a'], { type: 'image/png' }), last: new Blob(['b'], { type: 'image/png' }) }, ctx(tr, 'https://openrouter.ai/api/v1'));
-      return tr.calls[0].body;
+      return tr.calls[0]!.body;
     };
     const body = await send(veo);
     expect(body.frame_images.map((f: any) => f.frame_type)).toEqual(['first_frame', 'last_frame']);

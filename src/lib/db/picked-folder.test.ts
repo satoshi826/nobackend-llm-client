@@ -83,11 +83,11 @@ class FakeDir {
   put(path: string, text: string): void {
     const [first, ...rest] = path.split('/');
     if (rest.length) {
-      let d = this.entries.get(first);
-      if (!d) this.entries.set(first, (d = new FakeDir(first)));
+      let d = this.entries.get(first!);
+      if (!d) this.entries.set(first!, (d = new FakeDir(first!)));
       return (d as FakeDir).put(rest.join('/'), text);
     }
-    const f = new FakeFile(first);
+    const f = new FakeFile(first!);
     f.data = new Blob([text]);
     this.entries.set(f.name, f);
   }

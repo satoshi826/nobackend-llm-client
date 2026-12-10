@@ -145,7 +145,7 @@ describe('moves', () => {
       ['/skills/pdf-filler/a.js', 'a.js'],
       ['a.md', '/skills/pdf-filler/a.md'],
       ['/attachments/made.png', '/skills/pdf-filler/made.png']
-    ])
+    ] satisfies [string, string][])
       expect(refusal(() => move(from, to))).toMatch(/^`mv` moves a file within the working folder or within one skill/);
     expect(refusal(() => move('/attachments/photo.png', 'photo.png'))).toMatch(/was attached from elsewhere, so it is read-only here: `cp` it/);
     expect(refusal(() => move('/skills/pdf-filler/SKILL.md', '/skills/pdf-filler/x.md'))).toMatch(/^Only the user renames or deletes a skill/);

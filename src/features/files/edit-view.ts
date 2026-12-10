@@ -23,7 +23,8 @@ function lineAt(starts: number[], pos: number): number {
   let hi = starts.length - 1;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
-    if (starts[mid] <= pos) lo = mid;
+    const start = starts[mid];
+    if (start !== undefined && start <= pos) lo = mid;
     else hi = mid - 1;
   }
   return lo;
@@ -94,7 +95,8 @@ export function editView(before: string, after: string, reps: Replacement[]): st
   }
   // Only the first change can be longer than the view: cut, without the context after it
   const long = out.length > VIEW_LINES;
-  if (!long) out.push(...ctx(real[shown - 1].n1, real[shown - 1].n1 + CONTEXT));
+  const lastShown = real[shown - 1];
+  if (!long && lastShown) out.push(...ctx(lastShown.n1, lastShown.n1 + CONTEXT));
   const rest = real.length - shown;
   const notes = [...(long ? ['the rest of this change'] : []), ...(rest ? [`${rest} more change${rest === 1 ? '' : 's'}`] : [])];
   return out.slice(0, long ? VIEW_LINES : undefined).join('\n') + (notes.length ? `\n[… ${notes.join(' and ')} not shown; check with read_file]` : '');
@@ -111,17 +113,21 @@ export function nearMatch(text: string, old: string): { from: number; to: number
   let bare = '';
   const where: number[] = [];
   for (let i = 0; i < text.length; i++) {
-    if (/\s/.test(text[i])) continue;
-    bare += text[i];
+    const ch = text.charAt(i);
+    if (/\s/.test(ch)) continue;
+    bare += ch;
     where.push(i);
   }
   const at = bare.indexOf(want);
   if (at < 0) return null;
   let count = 0;
   for (let i = at; i >= 0; i = bare.indexOf(want, i + want.length)) count++;
+  const first = where[at];
+  const last = where[at + want.length - 1];
+  if (first === undefined || last === undefined) throw new Error('A match past the end of the text');
   const starts = lineStarts(text);
-  const from = lineAt(starts, where[at]);
-  const to = lineAt(starts, where[at + want.length - 1]);
+  const from = lineAt(starts, first);
+  const to = lineAt(starts, last);
   const lines = text
     .split('\n')
     .slice(from, Math.min(to + 1, from + NEAR_LINES))

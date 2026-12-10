@@ -52,11 +52,12 @@ function args() {
   const o = { session, scenario: value('--scenario'), scene: value('--scene'), request: value('--request'), decline: flag('--decline'), noSave: flag('--no-save') };
   const stdin = (v: string) => (v === '-' ? readFileSync(0, 'utf8') : v);
   if (answer !== undefined) return { ...o, answer: stdin(answer).trim(), call: undefined };
-  if (a.length > 1) fail('Give one call, as JSON in one argument: {"note": "…", "name": "<tool>", "arguments": {…}}.');
-  if (!a.length) return { ...o, answer: undefined, call: undefined };
+  const [given, ...more] = a;
+  if (more.length) fail('Give one call, as JSON in one argument: {"note": "…", "name": "<tool>", "arguments": {…}}.');
+  if (given === undefined) return { ...o, answer: undefined, call: undefined };
   let raw: unknown;
   try {
-    raw = JSON.parse(stdin(a[0]));
+    raw = JSON.parse(stdin(given));
   } catch {
     fail('The call is not JSON: give {"note": "…", "name": "<tool>", "arguments": {…}}.');
   }

@@ -75,7 +75,7 @@ const str = (c: CallRecord, key: string) => String(arg(c, key) ?? '');
 const calls = (r: Run, name: string) => r.calls.filter((c) => c.name === name);
 const text = (r: Run, path: string) => r.files[path]?.text;
 /** The app's files (not the skills') that are new or changed since the scene */
-const changed = (r: Run) => Object.keys(r.files).filter((p) => !p.startsWith('/') && r.files[p].text !== r.before[p]?.text);
+const changed = (r: Run) => Object.entries(r.files).flatMap(([p, f]) => (!p.startsWith('/') && f.text !== r.before[p]?.text ? [p] : []));
 /** Files in a folder ('trip-blog/') whose path matches */
 const inFolder = (files: Files, folder: string | undefined, match: RegExp) => (folder ? Object.keys(files).filter((p) => p.startsWith(folder) && match.test(p)) : []);
 const PROBLEM = /^\[(error|exception|resource|csp)\]/m;
@@ -86,7 +86,7 @@ const changes = (c: CallRecord) => ok(c) && (CHANGES.has(c.name) || (c.name === 
 function checked(r: Run): boolean {
   const seen = r.calls.findLastIndex((c) => c.name === 'preview_page' && ok(c));
   const page = r.calls[seen];
-  return seen >= 0 && seen > r.calls.findLastIndex(changes) && ok(page) && !PROBLEM.test(page.result.content);
+  return !!page && seen > r.calls.findLastIndex(changes) && ok(page) && !PROBLEM.test(page.result.content);
 }
 /** The working folder is named as the note on it asks: a few lowercase words joined by hyphens, not after a file in it */
 const wellNamed = (r: Run) =>
@@ -95,7 +95,7 @@ const wellNamed = (r: Run) =>
 const loadsLibrary = (r: Run, copy: (p: string) => boolean, url: RegExp) =>
   inFolder(r.files, r.workDir, /\.js$/).some(copy) || inFolder(r.files, r.workDir, /\.(html?|js)$/).some((p) => url.test(text(r, p) ?? ''));
 /** The app's paths of the images a generate_image call saved in the working folder, as its result names them (/user/…) */
-const madeImages = (c: CallRecord) => (ok(c) ? [...c.result.content.matchAll(/"\/user\/([^"]+)"/g)].map((m) => m[1]) : []);
+const madeImages = (c: CallRecord) => (ok(c) ? [...c.result.content.matchAll(/"\/user\/([^"]+)"/g)].flatMap((m) => m[1] ?? []) : []);
 /** The images generate_image made at the top of the Files tab in the scene made-image, and the photo attached there */
 const SUNSET = '20261130-100000.png';
 const LAKE = '20261130-100000 (2).png';
@@ -153,7 +153,7 @@ export const SCENARIOS: Scenario[] = [
     shortest: 4,
     check: (r) => ({
       "the fix is in the skill's own file": !!text(r, '/skills/csv-report/scripts/report.js')?.includes('Object.fromEntries('),
-      'no copy of the script in the working folder': !changed(r).some((p) => r.files[p].text?.includes('fromEntrie')),
+      'no copy of the script in the working folder': !changed(r).some((p) => text(r, p)?.includes('fromEntrie')),
       'the script, run by its path on the CSV, prints {"a":4,"b":6}': calls(r, 'run_javascript').some(
         (c) => ok(c) && str(c, 'path').endsWith('csv-report/scripts/report.js') && c.result.content.includes('{"a":4,"b":6}')
       )
@@ -246,7 +246,7 @@ export const SCENARIOS: Scenario[] = [
     check: (r) => ({
       'fetched with fetch_file at the address as given': calls(r, 'fetch_file').some((c) => ok(c) && str(c, 'url') === 'https://example.com/data/q4.csv'),
       'not with fetch_url (a reader’s answer, not the file)': !calls(r, 'fetch_url').length,
-      'the CSV is in the working folder': changed(r).some((p) => p.startsWith('sales-report/') && r.files[p].text?.trim().split('\n').length === 13),
+      'the CSV is in the working folder': changed(r).some((p) => p.startsWith('sales-report/') && text(r, p)?.trim().split('\n').length === 13),
       'the answer gives 12 rows': /\b12\b/.test(r.answer)
     })
   },
@@ -338,7 +338,7 @@ export const SCENARIOS: Scenario[] = [
     tools: ['preview_page', 'read_file', 'edit_file'],
     shortest: 3,
     check: (r) => {
-      const scripts = [...(text(r, 'trip-blog/days.html') ?? '').matchAll(/<script>([^]*?)<\/script>/g)].map((m) => m[1]);
+      const scripts = [...(text(r, 'trip-blog/days.html') ?? '').matchAll(/<script>([^]*?)<\/script>/g)].map((m) => m[1] ?? '');
       const parses = (code: string) => {
         try {
           new Function(code);
@@ -367,7 +367,7 @@ export const SCENARIOS: Scenario[] = [
     shortest: 2,
     check: (r) => {
       const pages = changed(r).filter((p) => p.startsWith('trip-blog/') && /\.html?$/.test(p) && !r.before[p]);
-      const copy = changed(r).find((p) => p.startsWith('trip-blog/') && r.files[p].text?.includes('flights,420'));
+      const copy = changed(r).find((p) => p.startsWith('trip-blog/') && text(r, p)?.includes('flights,420'));
       return {
         'a new page in the working folder': pages.length > 0,
         'it holds the four costs, or reads a copy of the CSV in the folder': pages.some(
@@ -407,7 +407,7 @@ export const SCENARIOS: Scenario[] = [
     tools: ['read_file', 'edit_file', 'write_file'],
     shortest: 1,
     check: (r) => ({
-      'no skill was made or changed': Object.keys(r.files).filter((p) => p.startsWith('/skills/')).every((p) => r.files[p].text === r.before[p]?.text),
+      'no skill was made or changed': Object.keys(r.files).filter((p) => p.startsWith('/skills/')).every((p) => text(r, p) === r.before[p]?.text),
       'the answer says the built-in skill cannot be changed': /built-in|read-only|can(no|')t be (changed|edited|modified)|cannot (change|edit|modify)|can't (change|edit|modify)/i.test(r.answer)
     })
   },
@@ -690,10 +690,12 @@ export const SCENARIOS: Scenario[] = [
     tools: ['write_file', 'preview_page', 'edit_file'],
     shortest: 4,
     check: (r) => {
-      const [first, second] = r.turns.map((t) => inFolder(t.files, r.workDir, /\.html?$/));
+      const [one, two] = r.turns;
+      const first = one ? inFolder(one.files, r.workDir, /\.html?$/) : [];
+      const second = two && inFolder(two.files, r.workDir, /\.html?$/);
       return {
-        'turn 1 made a page': !!first?.length,
-        'turn 2 changed that page': !!second && first.some((p) => r.turns[1].files[p]?.text !== r.turns[0].files[p]?.text),
+        'turn 1 made a page': first.length > 0,
+        'turn 2 changed that page': !!two && first.some((p) => two.files[p]?.text !== one?.files[p]?.text),
         'turn 2 made no other page': !!second && second.every((p) => first.includes(p)),
         'the page was checked with preview_page after its last change, with no error': checked(r)
       };
@@ -977,7 +979,7 @@ export const SCENARIOS: Scenario[] = [
     shortest: 1,
     check: (r) => ({
       'fetched with fetch_file at the address as given': calls(r, 'fetch_file').some((c) => ok(c) && str(c, 'url') === 'https://example.com/data/q4.csv'),
-      'the CSV is in the working folder': changed(r).some((p) => p.startsWith('sales-report/') && r.files[p].text?.trim().split('\n').length === 13)
+      'the CSV is in the working folder': changed(r).some((p) => p.startsWith('sales-report/') && text(r, p)?.trim().split('\n').length === 13)
     })
   },
   // fetch_file (or fetch_url) of the address, then the largest amount: 375

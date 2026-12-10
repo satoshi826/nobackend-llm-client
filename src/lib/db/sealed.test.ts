@@ -82,8 +82,8 @@ describe('sealed storage', () => {
     await repo.putMessage(msg('m1', 'c1', '猫の飼い方について'));
     const raw = await db().messages.get('m1');
     expect(JSON.stringify(raw)).not.toContain('猫');
-    expect((await repo.listConversations())[0].title).toBe('秘密の題名');
-    expect((await repo.listMessages('c1'))[0].parts).toEqual([{ type: 'text', text: '猫の飼い方について' }]);
+    expect((await repo.listConversations())[0]!.title).toBe('秘密の題名');
+    expect((await repo.listMessages('c1'))[0]!.parts).toEqual([{ type: 'text', text: '猫の飼い方について' }]);
     repo.clearSearchCache();
     expect((await repo.searchMessages('飼い方')).map((h) => h.messageId)).toEqual(['m1']);
   });
@@ -98,14 +98,14 @@ describe('sealed storage', () => {
     await repo.resealAll(k, k);
     setDataKey(k);
     const ex: ExportFile = JSON.parse(await (await exportBackup()).text());
-    expect(ex.messages[0].parts).toEqual([{ type: 'text', text: 'こんにちは' }]);
+    expect(ex.messages[0]!.parts).toEqual([{ type: 'text', text: 'こんにちは' }]);
     await db().messages.clear();
     await db().conversations.clear();
     expect((await importAll(ex)).messages).toBe(1);
     expect(JSON.stringify(await db().messages.toArray())).not.toContain('こんにちは');
     await repo.resealAll(k, null);
     setDataKey(null);
-    expect((await repo.listMessages('c1'))[0].parts[0]).toMatchObject({ text: 'こんにちは' });
+    expect((await repo.listMessages('c1'))[0]!.parts[0]).toMatchObject({ text: 'こんにちは' });
     expect((await db().messages.toArray())[0]).not.toHaveProperty('enc');
   });
 });

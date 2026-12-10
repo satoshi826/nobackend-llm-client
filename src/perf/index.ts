@@ -204,7 +204,7 @@ async function seed(spec: SeedSpec) {
     const rows = mixedConversation(n, now);
     const sealed = key ? await Promise.all(rows.map((m) => seal('messages', m))) : rows;
     await db().messages.bulkPut(sealed);
-    await repo.putConversation(conversation(LONG_CONVERSATION, 'Long conversation', now, rows[rows.length - 1].id));
+    await repo.putConversation(conversation(LONG_CONVERSATION, 'Long conversation', now, rows.at(-1)?.id ?? null));
   } else if (n) {
     let parent: string | null = null;
     for (let i = 0; i < n; i++) {
@@ -256,13 +256,15 @@ async function seed(spec: SeedSpec) {
     );
   if (spec.models) await repo.replaceModels(PERF_PROVIDER, Array.from({ length: spec.models }, (_, i) => model(i)));
   for (let i = 0; i < (spec.images ?? 0); i++) await storeBytes({ id: `perf-i${i}`, mime: 'image/png', origin: { kind: 'upload' }, name: `image-${i}.png` }, await tinyImage(i), false);
-  const others = [
+  const others: [string, string][] = [
     ['pdf', 'application/pdf'],
     ['zip', 'application/zip'],
     ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']
   ];
   for (let i = 0; i < (spec.others ?? 0); i++) {
-    const [ext, mime] = others[i % others.length];
+    const other = others[i % others.length];
+    if (!other) break;
+    const [ext, mime] = other;
     await storeBytes({ id: `perf-o${i}`, mime, origin: { kind: 'upload' }, name: `other-${i}.${ext}` }, new Blob([`bytes of file ${i}`], { type: mime }), false);
   }
   // The sidebar lists what was seeded without a reload (a data key set by encrypt() lives only in this page)

@@ -49,10 +49,10 @@ const ls: Command = {
     const print = async (items: Item[]) => {
       for (const i of items) if (i.stat.note) notes.set(i.stat.owner, i.stat.note);
       if (long) {
-        const sizes = items.map((i) => (i.stat.kind === 'dir' ? '-' : o.has('h') ? human(i.stat.size) : String(i.stat.size)));
+        const rows = items.map((i) => ({ i, size: i.stat.kind === 'dir' ? '-' : o.has('h') ? human(i.stat.size) : String(i.stat.size) }));
         const ow = Math.max(0, ...items.map((i) => i.stat.owner.length));
-        const sw = Math.max(0, ...sizes.map((s) => s.length));
-        await out(ctx, items.map((i, k) => `${modeString(i.stat)} ${i.stat.owner.padEnd(ow)} ${sizes[k].padStart(sw)} ${date(i.stat.mtime)} ${i.name}${mark(i)}\n`).join(''));
+        const sw = Math.max(0, ...rows.map((r) => r.size.length));
+        await out(ctx, rows.map(({ i, size }) => `${modeString(i.stat)} ${i.stat.owner.padEnd(ow)} ${size.padStart(sw)} ${date(i.stat.mtime)} ${i.name}${mark(i)}\n`).join(''));
         return;
       }
       const names = items.map((i) => i.name + mark(i));
@@ -315,11 +315,12 @@ const basename: Command = {
   async run(ctx) {
     const o = await opts(ctx, { flags: 'az', values: 's', long: { multiple: 'a', 'suffix=': 's' } });
     if (typeof o === 'number') return o;
-    if (!o.args.length) return usageError(ctx, 'missing operand');
+    const [name, suffixArg, extra] = o.args;
+    if (name === undefined) return usageError(ctx, 'missing operand');
     const multi = o.has('a') || o.has('s');
-    if (!multi && o.args.length > 2) return usageError(ctx, `extra operand '${o.args[2]}'`);
-    const suffix = o.get('s') ?? (multi ? undefined : o.args[1]);
-    for (const a of multi ? o.args : [o.args[0]]) {
+    if (!multi && extra !== undefined) return usageError(ctx, `extra operand '${extra}'`);
+    const suffix = o.get('s') ?? (multi ? undefined : suffixArg);
+    for (const a of multi ? o.args : [name]) {
       let b = baseName(a);
       if (suffix && b !== suffix && b.endsWith(suffix)) b = b.slice(0, -suffix.length);
       await out(ctx, `${b}\n`);
@@ -410,10 +411,10 @@ const mkdir: Command = {
 
 /** cp's and mv's target for each source: into DEST when it is a folder (or several sources), else DEST */
 async function targets(ctx: CommandContext, args: string[]): Promise<{ pairs: [string, string][] } | number> {
-  if (!args.length) return usageError(ctx, 'missing file operand');
-  if (args.length === 1) return usageError(ctx, `missing destination file operand after '${args[0]}'`);
-  const dest = args[args.length - 1];
+  const dest = args.at(-1);
+  if (dest === undefined) return usageError(ctx, 'missing file operand');
   const srcs = args.slice(0, -1);
+  if (!srcs.length) return usageError(ctx, `missing destination file operand after '${dest}'`);
   let st: ShellStat | null = null;
   try {
     st = await ctx.fs.stat(resolvePath(ctx.cwd, dest));
@@ -520,8 +521,8 @@ const mv: Command = {
     const t = await targets(ctx, o.args);
     if (typeof t === 'number') return t;
     // `mv dir Dir` where names compare with case folded: Dir is dir itself, so it is renamed, not moved into itself
-    const [a0, b0] = o.args;
-    if (o.args.length === 2 && (await otherSpelling(ctx, a0, b0))) {
+    const [a0, b0, ...more] = o.args;
+    if (a0 !== undefined && b0 !== undefined && !more.length && (await otherSpelling(ctx, a0, b0))) {
       try {
         await ctx.fs.rename(resolvePath(ctx.cwd, a0), resolvePath(ctx.cwd, b0));
       } catch (e) {
@@ -693,8 +694,8 @@ async function evaluate(ctx: CommandContext, args: string[]): Promise<boolean | 
       if (args[i++] !== ')') throw new Error("missing `)'");
       return v;
     }
-    if (BINARY.includes(args[i + 1] ?? '') && i + 2 < args.length) {
-      const [l, op, r] = [args[i], args[i + 1], args[i + 2]];
+    const [l, op, r] = args.slice(i, i + 3);
+    if (l !== undefined && op !== undefined && r !== undefined && BINARY.includes(op)) {
       i += 3;
       if (op === '=' || op === '==') return l === r;
       if (op === '!=') return l !== r;
@@ -708,12 +709,12 @@ async function evaluate(ctx: CommandContext, args: string[]): Promise<boolean | 
       }
       return intTest(op, int(l), int(r));
     }
-    if (UNARY.test(a ?? '') && i + 1 < args.length) {
-      const v = args[i + 1];
+    const operand = args[i + 1];
+    if (a !== undefined && operand !== undefined && UNARY.test(a)) {
       i += 2;
-      if (a === '-n') return v !== '';
-      if (a === '-z') return v === '';
-      return fileTest(a, await statAt(v));
+      if (a === '-n') return operand !== '';
+      if (a === '-z') return operand === '';
+      return fileTest(a, await statAt(operand));
     }
     i++;
     if (a === undefined) throw new Error('argument expected');
@@ -745,8 +746,9 @@ async function evaluate(ctx: CommandContext, args: string[]): Promise<boolean | 
   try {
     if (!args.length) return false;
     // POSIX decides by the number of arguments up to 3: then a lone word is a text, and an operator in the middle binary
-    if (args.length === 2 && args[0] !== '!' && !UNARY.test(args[0])) return `${args[0]}: unary operator expected`;
-    if (args.length === 3 && !BINARY.includes(args[1]) && args[0] !== '!' && args[0] !== '(' && args[1] !== '-a' && args[1] !== '-o') return `${args[1]}: binary operator expected`;
+    const [a0 = '', a1 = ''] = args; // read only when args.length says they are there
+    if (args.length === 2 && a0 !== '!' && !UNARY.test(a0)) return `${a0}: unary operator expected`;
+    if (args.length === 3 && !BINARY.includes(a1) && a0 !== '!' && a0 !== '(' && a1 !== '-a' && a1 !== '-o') return `${a1}: binary operator expected`;
     const v = await or();
     if (i < args.length) return args.length - i === 1 ? `${args[i]}: unary operator expected` : 'too many arguments';
     return v;

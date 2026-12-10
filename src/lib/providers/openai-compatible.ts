@@ -137,10 +137,11 @@ const openAIMedia = (m: MediaPart): ContentPart =>
  * its steps were sent while it was written, so a request starts as the one before it did (prompt cache)
  */
 export function stepsOf(parts: Part[]): Part[][] {
-  const out: Part[][] = [[]];
+  let step: Part[] = [];
+  const out = [step];
   for (const p of parts) {
-    if (p.type === 'step-start') out.push([]);
-    else out[out.length - 1].push(p);
+    if (p.type === 'step-start') out.push((step = []));
+    else step.push(p);
   }
   return out.filter((s) => s.length);
 }

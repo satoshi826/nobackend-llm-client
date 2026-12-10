@@ -32,28 +32,20 @@ export interface CompactionPlan {
 
 /** Decide the compaction range from path (root → tail). null if the conversation is not long enough to compact */
 export function planCompaction(path: MessageRecord[], keepRecent = KEEP_RECENT): CompactionPlan | null {
-  let start = 0;
-  let previousSummary: string | null = null;
-  for (let i = path.length - 1; i >= 0; i--) {
-    const c = path[i].compaction;
-    if (c) {
-      previousSummary = c.summary;
-      const covered = path.findIndex((m) => m.id === c.coversUntilId);
-      start = covered + 1;
-      break;
-    }
-  }
+  const last = path.findLast((m) => m.compaction)?.compaction;
+  const previousSummary = last?.summary ?? null;
+  const start = last ? path.findIndex((m) => m.id === last.coversUntilId) + 1 : 0;
   const candidates = path.slice(start).filter((m) => !m.compaction && m.parts.some((p) => p.type === 'text' && p.text.trim()));
   if (candidates.length <= keepRecent) return null;
-  let cut = candidates.length - keepRecent;
-  // Shift the boundary so the kept part starts with a user message
-  while (cut > 0 && candidates[cut].role !== 'user') cut--;
+  // The boundary, moved back so the kept part starts with a user message
+  const cut = candidates.findLastIndex((m, i) => i <= candidates.length - keepRecent && m.role === 'user');
   if (cut <= 0) return null;
   const toSummarize = candidates.slice(0, cut);
+  const covered = toSummarize.at(-1);
   // The kept part starts with a user message, so the last question is after the summarized range
   const lastQuestion = path.findLast((m) => m.role === 'user');
-  if (!lastQuestion) return null;
-  return { previousSummary, toSummarize, kept: candidates.length - cut, coversUntilId: toSummarize[toSummarize.length - 1].id, parentId: lastQuestion.parentId };
+  if (!covered || !lastQuestion) return null;
+  return { previousSummary, toSummarize, kept: candidates.length - cut, coversUntilId: covered.id, parentId: lastQuestion.parentId };
 }
 
 /**

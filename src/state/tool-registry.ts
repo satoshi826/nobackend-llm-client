@@ -101,7 +101,9 @@ export function contributedNotes(ctx: ToolProviderContext): Record<string, strin
  * with it from now on (MessageRecord.notes)
  */
 export function withNotes(ctx: ToolProviderContext): MessageRecord {
-  const { notes: _was, ...user } = ctx.history[ctx.history.length - 1];
+  const last = ctx.history.at(-1);
+  if (!last) throw new Error('The history has no user message');
+  const { notes: _was, ...user } = last;
   const notes = contributedNotes(ctx);
   return Object.keys(notes).length ? { ...user, notes } : user;
 }

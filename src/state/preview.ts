@@ -21,13 +21,15 @@ export const preview = signal<{ items: readonly PreviewItem[]; index: number } |
 const addressOf = (item: PreviewItem): string | null => ('fileId' in item && !isTemporary(item.fileId) ? `#/f/${item.fileId}` : null);
 
 function show(items: readonly PreviewItem[], index: number) {
+  const item = items[index];
+  if (!item) return;
   preview.value = { items, index };
-  showLayer(addressOf(items[index]), () => (preview.value = null));
+  showLayer(addressOf(item), () => (preview.value = null));
 }
 
 /** Open the preview on items[index], stepping through all of them */
 export function openPreview(items: readonly PreviewItem[], index = 0) {
-  if (items[index]) show(items, index);
+  show(items, index);
 }
 
 export function stepPreview(d: 1 | -1) {

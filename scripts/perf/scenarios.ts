@@ -585,7 +585,7 @@ function writtenScenario(name: string, label: string, stream: { tokens: number; 
 /** The app's first start (an empty database) in a browser set to `lang`, until its first screen shows */
 function bootScenario(lang: 'en' | 'ja' | 'zh'): Scenario {
   return {
-    name: lang === 'en' ? 'boot' : `boot${lang[0].toUpperCase()}${lang[1]}`,
+    name: { en: 'boot', ja: 'bootJa', zh: 'bootZh' }[lang],
     label: `The first start (an empty database), in ${{ en: 'English', ja: 'Japanese', zh: 'Chinese' }[lang]}`,
     async run(probe, base, cpu) {
       await probe.page.addInitScript((l) => Object.defineProperty(navigator, 'languages', { get: () => [l] }), lang);

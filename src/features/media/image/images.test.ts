@@ -95,9 +95,9 @@ describe('Venice image API', () => {
     expect(made.images).toHaveLength(2);
     expect(calls.map((c) => c.url)).toEqual(['https://v/api/v1/image/multi-edit', 'https://v/api/v1/image/multi-edit']);
     // Only what the endpoint takes (it refuses anything else); 'auto' sends no aspect ratio
-    expect(calls[0].body).toEqual({ modelId: 'e', prompt: 'a cat', images: ['YWJj', 'YWJj'], safe_mode: true, output_format: 'webp', resolution: '2K', enhance_prompt: true });
+    expect(calls[0]!.body).toEqual({ modelId: 'e', prompt: 'a cat', images: ['YWJj', 'YWJj'], safe_mode: true, output_format: 'webp', resolution: '2K', enhance_prompt: true });
     await veniceImageProvider.generate(params({ model: 'k', styleStrength: 0.8 }), style, ctx, [{ image, role: 'style' }]);
-    expect(calls[2].body.style_references).toEqual([{ image: 'YWJj', strength: 0.8 }]);
+    expect(calls[2]!.body.style_references).toEqual([{ image: 'YWJj', strength: 0.8 }]);
     expect(buildGenerateBody(params(), widthModel)).not.toHaveProperty('style_references');
   });
 
@@ -130,7 +130,7 @@ describe('Venice image API', () => {
     const cfg = { id: 'venice', baseUrl: 'https://api.venice.ai/api/v1' };
     const r = await veniceImageProvider.generate(params(), widthModel, { config: cfg, settings: {}, auth: { keyId: 'venice' }, transport: ok });
     expect(r.images).toHaveLength(1);
-    expect(r.images[0].type).toBe('image/webp');
+    expect(r.images[0]!.type).toBe('image/webp');
     expect(r).toMatchObject({ blurred: true, violations: 1 });
     const bad: Transport = { fetch: async () => new Response(JSON.stringify({ error: 'policy', suggested_prompt: 'a dog', recommended_model: 'chroma' }), { status: 422 }) };
     const err = await veniceImageProvider.generate(params(), widthModel, { config: cfg, settings: {}, auth: { keyId: 'venice' }, transport: bad }).catch((e) => e);
@@ -162,7 +162,7 @@ describe('image storage', () => {
     expect((await fileUsage(false)).count).toBe(1);
     expect((await listImages())[0]).toMatchObject({ id: 'i1', conversationId: 'c1' });
     const ex = await exportImages();
-    expect(await (ex[0].current as { data: Blob }).data.text()).toBe('hello');
+    expect(await (ex[0]!.current as { data: Blob }).data.text()).toBe('hello');
     await Promise.all([db().nodes.clear(), db().fileData.clear()]);
     resetCatalog();
     expect(await importImages(ex)).toBe(1);
@@ -244,7 +244,7 @@ describe('images in conversations', () => {
     };
     const out = buildRequestMessages([a], '').messages;
     // Named by its path when it is one of the conversation's files, else by its name
-    expect((out[0].parts[0] as { text: string }).text).toBe('[Generated an image (image-1.webp): a cat]');
+    expect((out[0]!.parts[0] as { text: string }).text).toBe('[Generated an image (image-1.webp): a cat]');
   });
 
   it('backups keep image parts and requests', () => {
@@ -257,9 +257,9 @@ describe('images in conversations', () => {
         { id: 'a', conversationId: 'c', role: 'assistant', parts: [{ type: 'file', fileId: 'b', name: 'x', mimeType: 'image/png', width: 8, height: 8 }, { type: 'file', fileId: 'z', mimeType: 'text/html' }], image: { params: params(), seed: 3 } }
       ]
     });
-    expect(v.messages[0].imageRequest).toBeUndefined();
-    expect(v.messages[1].parts).toEqual([{ type: 'file', fileId: 'b', name: 'x', mimeType: 'image/png', width: 8, height: 8 }]);
-    expect(v.messages[1].image).toMatchObject({ params: { op: 'generate', prompt: 'a cat' }, seed: 3 });
+    expect(v.messages[0]!.imageRequest).toBeUndefined();
+    expect(v.messages[1]!.parts).toEqual([{ type: 'file', fileId: 'b', name: 'x', mimeType: 'image/png', width: 8, height: 8 }]);
+    expect(v.messages[1]!.image).toMatchObject({ params: { op: 'generate', prompt: 'a cat' }, seed: 3 });
   });
 
   it('generate_image tool validates input', async () => {
@@ -308,10 +308,10 @@ describe('images in conversations', () => {
     const png = () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
     const [a] = await storeImages(conv, 'm', [png()], ['assets/hero.png']);
     const [b] = await storeImages(conv, 'm', [png()], ['assets/hero.png']);
-    expect(savedPathOf(a.fileId)).toBe('game/assets/hero.png');
-    expect(savedPathOf(b.fileId)).toBe('game/assets/hero (2).png');
+    expect(savedPathOf(a!.fileId)).toBe('game/assets/hero.png');
+    expect(savedPathOf(b!.fileId)).toBe('game/assets/hero (2).png');
     // Without paths: named by the time, at the top of the working folder
     const [c] = await storeImages(conv, 'm', [png()]);
-    expect(savedPathOf(c.fileId)).toMatch(/^game\/\d{8}-\d{6}( \(\d+\))?\.png$/);
+    expect(savedPathOf(c!.fileId)).toMatch(/^game\/\d{8}-\d{6}( \(\d+\))?\.png$/);
   });
 });

@@ -73,19 +73,21 @@ const UNSUPPORTED_KEYWORDS = new Set(['function', 'select', 'coproc', 'time']);
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*/;
 /** Longest first, so the first that matches is the operator */
 const REDIR_OPS = ['&>>', '<<<', '<<-', '&>', '>>', '<<', '>&', '<&', '>|', '<>', '>', '<'] as const;
-const ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', f: '\f', v: '\v', e: '\x1b', E: '\x1b', '\\': '\\', "'": "'", '"': '"', '?': '?' };
+const ESCAPES = new Map(Object.entries({ n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', f: '\f', v: '\v', e: '\x1b', E: '\x1b', '\\': '\\', "'": "'", '"': '"', '?': '?' }));
 
 /** Text with backslash escapes as $'…' and echo -e read them */
 export function cEscapes(s: string, echo = false): { text: string; stop: boolean } {
   let out = '';
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
-    if (c !== '\\' || i === s.length - 1) {
+    const n = s[i + 1];
+    if (c !== '\\' || n === undefined) {
       out += c;
       continue;
     }
-    const n = s[++i];
-    if (n in ESCAPES && !(echo && (n === "'" || n === '"' || n === '?'))) out += ESCAPES[n];
+    i++;
+    const esc = ESCAPES.get(n);
+    if (esc !== undefined && !(echo && (n === "'" || n === '"' || n === '?'))) out += esc;
     else if (echo && n === 'c') return { text: out, stop: true };
     else if (n === 'x') {
       const m = /^[0-9a-fA-F]{1,2}/.exec(s.slice(i + 1));
@@ -212,9 +214,10 @@ class Parser {
   peekWord(): string | null {
     this.blanks();
     let j = this.i;
-    while (j < this.s.length && !META.includes(this.s[j]) && !`'"\\$\``.includes(this.s[j])) j++;
+    let c = this.s[j];
+    while (c !== undefined && !META.includes(c) && !`'"\\$\``.includes(c)) c = this.s[++j];
     if (j === this.i) return null;
-    if (j < this.s.length && !META.includes(this.s[j])) return null;
+    if (c !== undefined && !META.includes(c)) return null;
     return this.s.slice(this.i, j);
   }
 
@@ -243,8 +246,9 @@ class Parser {
       else if (sep === '&') this.unsupported('& (running in the background)');
       else break;
     }
-    if (!items.length) this.near();
-    return items.length === 1 ? items[0] : { t: 'list', items };
+    const [first] = items;
+    if (!first) this.near();
+    return items.length === 1 ? first : { t: 'list', items };
   }
 
   andOr(): Node {
@@ -260,8 +264,9 @@ class Parser {
 
   pipeline(): Node {
     const bang = this.keyword('!');
-    let last = this.command();
-    const cmds = [last];
+    const first = this.command();
+    let last = first;
+    const cmds = [first];
     for (let op = this.op(); op === '|' || op === '|&'; op = this.op()) {
       this.take(op);
       // |& sends stderr into the pipe too
@@ -269,7 +274,7 @@ class Parser {
       this.skipNewlines();
       cmds.push((last = this.command()));
     }
-    return cmds.length === 1 && !bang ? cmds[0] : { t: 'pipeline', cmds, bang };
+    return cmds.length === 1 && !bang ? first : { t: 'pipeline', cmds, bang };
   }
 
   command(): Node {
@@ -359,11 +364,10 @@ class Parser {
     if (this.op() === '((') {
       this.i += 2;
       const body = this.arithBody();
-      const parts = splitArith(body);
-      if (parts.length !== 3) this.fail('syntax error: arithmetic expression required');
+      const [init, cond, step, ...extra] = splitArith(body);
+      if (!init || !cond || !step || extra.length) this.fail('syntax error: arithmetic expression required');
       this.doGroup();
-      const n = { t: 'cfor' as const, init: parts[0], cond: parts[1], step: parts[2], body: this.doBody(), redirs: [], line };
-      return this.redirs(n);
+      return this.redirs({ t: 'cfor', init, cond, step, body: this.doBody(), redirs: [], line });
     }
     this.blanks();
     const m = NAME.exec(this.s.slice(this.i));
@@ -452,12 +456,12 @@ class Parser {
       const rest = this.s.slice(this.i);
       if (!n.words.length) {
         if (/^[A-Za-z_][A-Za-z0-9_]*\[[^\]]*\]\+?=/.test(rest)) this.unsupported('arrays');
-        const m = /^([A-Za-z_][A-Za-z0-9_]*)(\+?)=/.exec(rest);
-        if (m) {
-          this.i += m[0].length;
+        const [assign, name, plus] = /^([A-Za-z_][A-Za-z0-9_]*)(\+?)=/.exec(rest) ?? [];
+        if (assign !== undefined && name !== undefined) {
+          this.i += assign.length;
           if (this.s[this.i] === '(') this.unsupported('arrays');
           const value = META.includes(this.s[this.i] ?? ' ') ? [] : this.word();
-          n.assigns.push({ name: m[1], value, append: !!m[2] });
+          n.assigns.push({ name, value, append: !!plus });
           continue;
         }
       }
@@ -616,12 +620,12 @@ class Parser {
       text = '';
     };
     for (;;) {
-      if (this.i >= this.s.length) {
+      const c = this.s[this.i];
+      if (c === undefined) {
         if (mode === 'dq') this.fail("unexpected EOF while looking for matching `\"'");
         if (mode === 'brace' || mode === 'pattern' || mode === 'offset') this.fail("unexpected EOF while looking for matching `}'");
         break;
       }
-      const c = this.s[this.i];
       if (mode === 'word' && META.includes(c)) break;
       if (mode === 'dq' && c === '"') break;
       if ((mode === 'brace' || mode === 'pattern' || mode === 'offset') && c === '}') break;
@@ -779,9 +783,12 @@ class Parser {
   backquote(): Part {
     let j = this.i + 1;
     let body = '';
-    for (; j < this.s.length && this.s[j] !== '`'; j++) {
-      if (this.s[j] === '\\' && '$`\\'.includes(this.s[j + 1])) body += this.s[++j];
-      else body += this.s[j];
+    for (let c = this.s[j]; c !== undefined && c !== '`'; c = this.s[++j]) {
+      const n = this.s[j + 1];
+      if (c === '\\' && n !== undefined && '$`\\'.includes(n)) {
+        body += n;
+        j++;
+      } else body += c;
     }
     if (j >= this.s.length) this.fail('unexpected EOF while looking for matching ``\'');
     this.i = j + 1;

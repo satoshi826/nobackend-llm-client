@@ -34,10 +34,9 @@ interface Allowed {
   reason: string;
 }
 
-const SIZES = [
-  { width: 1280, height: 860 },
-  { width: 375, height: 812 }
-];
+/** The size the page is left at after the check */
+const WIDE = { width: 1280, height: 860 };
+const SIZES = [WIDE, { width: 375, height: 812 }];
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 const FAILING = new Set(['serious', 'critical']);
 const ALLOWED_FILE = join(import.meta.dirname, 'a11y-allowed.json');
@@ -76,9 +75,8 @@ async function commonColour(page: Page, png: Buffer): Promise<string> {
       g.drawImage(bitmap, 0, 0);
       const { data } = g.getImageData(0, 0, bitmap.width, bitmap.height);
       const median = (c: number) => {
-        const v: number[] = [];
-        for (let i = c; i < data.length; i += 4) v.push(data[i]);
-        return v.sort((a, b) => a - b)[v.length >> 1];
+        const v = data.filter((_, i) => i % 4 === c).sort();
+        return v[v.length >> 1] ?? 0;
       };
       return `rgb(${median(0)}, ${median(1)}, ${median(2)})`;
     }, png.toString('base64'));
@@ -136,7 +134,7 @@ export async function check(page: Page, screen: string): Promise<Finding[]> {
           impact: n.impact ?? r.impact ?? 'unknown',
           target: n.target.map((t) => (Array.isArray(t) ? t.join(' ') : t)).join(' >> '),
           html: n.html.slice(0, 200),
-          summary: (n.failureSummary ?? r.help).replace(/^Fix (any|all) of the following:\s*/, '').split('\n')[0].trim(),
+          summary: (n.failureSummary ?? r.help).replace(/^Fix (any|all) of the following:\s*/, '').replace(/\n[^]*/, '').trim(),
           undecided
         });
   };
@@ -151,7 +149,7 @@ export async function check(page: Page, screen: string): Promise<Finding[]> {
     add(size.width, violations, false);
     add(size.width, incomplete, true);
   }
-  await page.setViewportSize(SIZES[0]);
+  await page.setViewportSize(WIDE);
   return found;
 }
 

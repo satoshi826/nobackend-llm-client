@@ -15,7 +15,7 @@ export interface ToolService {
 /** A test build's own address of the service (e.g. the mock), else undefined */
 const baseUrlOf = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
 
-export const SERVICES: Record<string, ToolService> = {
+export const SERVICES = {
   // label and keyGuide are getters so they follow the current language
   tavily: {
     id: 'tavily',
@@ -29,6 +29,9 @@ export const SERVICES: Record<string, ToolService> = {
       return t('tavily.keyGuide');
     }
   }
-};
+} satisfies Record<string, ToolService>;
+
+/** The service of this id, if there is one */
+export const serviceById = (id: string): ToolService | undefined => Object.values(SERVICES).find((s) => s.id === id);
 
 export const SERVICE_ORDER = ['tavily'] as const;

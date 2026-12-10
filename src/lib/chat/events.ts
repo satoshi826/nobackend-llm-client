@@ -11,6 +11,12 @@ export interface BlockMap {
   [index: number]: number;
 }
 
+/** The part a block's events go to; none for a block that never started */
+function blockPart(msg: MessageRecord, blocks: BlockMap, index: number): Part | undefined {
+  const at = blocks[index];
+  return at === undefined ? undefined : msg.parts[at];
+}
+
 /** Apply one event to the draft message (mutates the message; otherwise written like a pure function) */
 export function applyEvent(msg: MessageRecord, ev: ProviderEvent, blocks: BlockMap): void {
   switch (ev.type) {
@@ -22,13 +28,13 @@ export function applyEvent(msg: MessageRecord, ev: ProviderEvent, blocks: BlockM
     }
     case 'text-delta':
     case 'reasoning-delta': {
-      const p = msg.parts[blocks[ev.index]];
+      const p = blockPart(msg, blocks, ev.index);
       if (p?.type === 'text' || p?.type === 'reasoning') p.text += ev.delta;
       break;
     }
     case 'text-end':
     case 'reasoning-end': {
-      const p = msg.parts[blocks[ev.index]];
+      const p = blockPart(msg, blocks, ev.index);
       if (p?.type !== 'text' && p?.type !== 'reasoning') break;
       p.state = 'done';
       if (p.type === 'reasoning' && ev.type === 'reasoning-end' && ev.signature) p.signature = ev.signature;
@@ -39,12 +45,12 @@ export function applyEvent(msg: MessageRecord, ev: ProviderEvent, blocks: BlockM
       break;
     }
     case 'tool-call-delta': {
-      const p = msg.parts[blocks[ev.index]];
+      const p = blockPart(msg, blocks, ev.index);
       if (p?.type === 'tool') p.argsText += ev.argsDelta;
       break;
     }
     case 'tool-call-end': {
-      const p = msg.parts[blocks[ev.index]];
+      const p = blockPart(msg, blocks, ev.index);
       if (p?.type === 'tool') {
         p.input = ev.input;
         const error = ev.parseError;

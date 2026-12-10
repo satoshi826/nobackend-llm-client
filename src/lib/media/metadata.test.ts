@@ -59,7 +59,7 @@ function jpegSegments(b: Uint8Array) {
   while (b[at + 1] !== 0xda) {
     expect(b[at]).toBe(0xff);
     const end = at + 2 + v.getUint16(at + 2);
-    segments.push({ marker: b[at + 1], data: b.subarray(at + 4, end) });
+    segments.push({ marker: b[at + 1]!, data: b.subarray(at + 4, end) });
     at = end;
   }
   return { segments, scan: b.subarray(at) };
@@ -99,14 +99,14 @@ describe('withParameters', () => {
     const out = withParameters(src, PARAMS)!;
     const chunks = pngChunks(out);
     expect(chunks.map((c) => c.type)).toEqual(['IHDR', 'tEXt', ...pngChunks(src).slice(1).map((c) => c.type)]);
-    expect(text(chunks[1].data, 0, chunks[1].data.length)).toBe(`parameters\0${PARAMS}`);
+    expect(text(chunks[1]!.data, 0, chunks[1]!.data.length)).toBe(`parameters\0${PARAMS}`);
     expect(chunks.filter((c) => c.type !== 'tEXt')).toEqual(pngChunks(src));
   });
   it('PNG: text beyond Latin-1 goes in iTXt as UTF-8, and writing again replaces it', () => {
     const out = withParameters(withParameters(bytes(SAMPLES.png), PARAMS)!, JA)!;
     const texts = pngChunks(out).filter((c) => /^(tEXt|iTXt)$/.test(c.type));
     expect(texts.map((c) => c.type)).toEqual(['iTXt']);
-    const d = texts[0].data;
+    const d = texts[0]!.data;
     expect(text(d, 0, 15)).toBe('parameters\0\0\0\0\0');
     expect(new TextDecoder().decode(d.subarray(15))).toBe(JA);
   });
@@ -116,7 +116,7 @@ describe('withParameters', () => {
     const { segments, scan } = jpegSegments(out);
     const before = jpegSegments(src);
     expect(segments.map((s) => s.marker)).toEqual([0xe0, 0xe1, ...before.segments.slice(1).map((s) => s.marker)]);
-    const app1 = segments[1].data;
+    const app1 = segments[1]!.data;
     expect(text(app1, 0, 6)).toBe('Exif\0\0');
     expect(userComment(app1.subarray(6))).toBe(PARAMS);
     expect(scan).toEqual(before.scan);
@@ -125,22 +125,22 @@ describe('withParameters', () => {
     for (const [sample, alpha] of [[SAMPLES.lossy, false], [SAMPLES.lossless, true]] as const) {
       const src = bytes(sample);
       const chunks = webpChunks(withParameters(src, JA)!);
-      expect(chunks.map((c) => c.type)).toEqual(['VP8X', webpChunks(src)[0].type, 'EXIF']);
-      const x = chunks[0].data;
+      expect(chunks.map((c) => c.type)).toEqual(['VP8X', webpChunks(src)[0]!.type, 'EXIF']);
+      const x = chunks[0]!.data;
       expect(x[0]).toBe(0x08 | (alpha ? 0x10 : 0));
       // Canvas width - 1 and height - 1, 24 bits each
-      expect([x[4] | (x[5] << 8) | (x[6] << 16), x[7] | (x[8] << 8) | (x[9] << 16)]).toEqual([2, 1]);
-      expect(chunks[1].data).toEqual(webpChunks(src)[0].data);
-      expect(userComment(chunks[2].data)).toBe(JA);
+      expect([x[4]! | (x[5]! << 8) | (x[6]! << 16), x[7]! | (x[8]! << 8) | (x[9]! << 16)]).toEqual([2, 1]);
+      expect(chunks[1]!.data).toEqual(webpChunks(src)[0]!.data);
+      expect(userComment(chunks[2]!.data)).toBe(JA);
     }
   });
   it('WebP: an extended file gets the EXIF flag and one EXIF chunk, its other chunks unchanged', () => {
     const src = bytes(SAMPLES.extended);
     const chunks = webpChunks(withParameters(withParameters(src, JA)!, PARAMS)!);
     expect(chunks.map((c) => c.type)).toEqual(['VP8X', 'ALPH', 'VP8 ', 'EXIF']);
-    expect(chunks[0].data[0]).toBe(webpChunks(src)[0].data[0] | 0x08);
+    expect(chunks[0]!.data[0]).toBe(webpChunks(src)[0]!.data[0]! | 0x08);
     expect(chunks.slice(1, 3)).toEqual(webpChunks(src).slice(1));
-    expect(userComment(chunks[3].data)).toBe(PARAMS);
+    expect(userComment(chunks[3]!.data)).toBe(PARAMS);
   });
   it('leaves other formats and broken files alone', () => {
     expect(withParameters(new TextEncoder().encode('GIF89a...'), PARAMS)).toBeNull();

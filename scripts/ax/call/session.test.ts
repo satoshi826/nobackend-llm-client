@@ -28,15 +28,15 @@ describe('a session of calls in a scene', () => {
       { name: 'write_file', arguments: { path: 'images/caption.md', content: 'A beach.' } }
     ];
     const [refused, written] = await results('attachment', steps);
-    expect(refused.result).toEqual({ content: expect.stringContaining('`cp`'), isError: true });
-    expect(written.result?.content).toMatch(/^Created "\/user\/trip-blog\/images\/caption.md"/);
+    expect(refused!.result).toEqual({ content: expect.stringContaining('`cp`'), isError: true });
+    expect(written!.result?.content).toMatch(/^Created "\/user\/trip-blog\/images\/caption.md"/);
     expect(await exists('trip-blog/images/caption.md')).toBeDefined();
     expect(await exists('trip-blog/index.html')).toBeDefined();
   });
 
   it('starts every session from the scene: what an earlier one made is gone', async () => {
     const [read] = await results('attachment', [{ name: 'read_file', arguments: { path: 'images/caption.md' } }]);
-    expect(read.result?.isError).toBe(true);
+    expect(read!.result?.isError).toBe(true);
   });
 
   it('gives the result that makes the working folder, and the tools sent from then on', async () => {
@@ -45,13 +45,13 @@ describe('a session of calls in a scene', () => {
       { name: 'write_file', arguments: { path: '/user/click-counter/index.html', content: '<p>1</p>' } }
     ];
     const [unnamed, made] = await results('no-folder', steps);
-    expect(unnamed.result?.isError).toBe(true);
-    expect(unnamed.tools).toBeUndefined();
-    expect(made.result?.content).toContain('This made the working folder /user/click-counter/');
-    expect(made.tools?.added.map((t) => t.function.name)).toContain('preview_page');
-    expect(made.tools?.changed.map((t) => t.function.name)).toContain('write_file');
+    expect(unnamed!.result?.isError).toBe(true);
+    expect(unnamed!.tools).toBeUndefined();
+    expect(made!.result?.content).toContain('This made the working folder /user/click-counter/');
+    expect(made!.tools?.added.map((t) => t.function.name)).toContain('preview_page');
+    expect(made!.tools?.changed.map((t) => t.function.name)).toContain('write_file');
     expect(folderPath(conversations.value.find((c) => c.id === 'c-none')?.workDirId)).toBe('click-counter/');
-    expect(formatStep(2, steps[1], made)).toMatch(/^## Call 2: write_file\nResult:\nCreated "\/user\/click-counter\/index.html"[^]*\[app\] From the next request on, these tools are also sent:\n\{"name":"read_file"/);
+    expect(formatStep(2, steps[1]!, made!)).toMatch(/^## Call 2: write_file\nResult:\nCreated "\/user\/click-counter\/index.html"[^]*\[app\] From the next request on, these tools are also sent:\n\{"name":"read_file"/);
   });
 
   it('shows the approval card and the user’s answer: approved by default, declined when the step says so', async () => {
@@ -59,10 +59,10 @@ describe('a session of calls in a scene', () => {
       { name: 'write_file', arguments: { path: 'AGENTS.md', content: 'Be brief.' }, decline: true },
       { name: 'write_file', arguments: { path: 'AGENTS.md', content: 'Be brief.' } }
     ]);
-    expect(declined.asked).toEqual([expect.stringMatching(/^An approval card was shown to the user \(Create file; plan: \{"kind":"text","path":"\/user\/sales-report\/AGENTS.md".*\); the user declined\.$/)]);
-    expect(declined.result).toEqual({ content: 'The user denied running this tool.', isError: true });
-    expect(written.asked[0]).toMatch(/the user approved\.$/);
-    expect(written.result?.content).toMatch(/^Created "\/user\/sales-report\/AGENTS.md"/);
+    expect(declined!.asked).toEqual([expect.stringMatching(/^An approval card was shown to the user \(Create file; plan: \{"kind":"text","path":"\/user\/sales-report\/AGENTS.md".*\); the user declined\.$/)]);
+    expect(declined!.result).toEqual({ content: 'The user denied running this tool.', isError: true });
+    expect(written!.asked[0]).toMatch(/the user approved\.$/);
+    expect(written!.result?.content).toMatch(/^Created "\/user\/sales-report\/AGENTS.md"/);
   });
 
   it('answers a fetch from the fixtures, after the fetch page asked; an address not there fails as a fetch fails', async () => {
@@ -72,19 +72,19 @@ describe('a session of calls in a scene', () => {
       { name: 'fetch_file', arguments: { url: 'https://example.com/data/q3.csv' } },
       { name: 'fetch_file', arguments: { url: 'https://example.com/data/q4.csv', path: 'q4-again.csv' }, decline: true }
     ], request);
-    expect(saved.asked).toEqual(['The fetch page asked the user whether to save https://example.com/data/q4.csv; the user allowed it.']);
-    expect(saved.result?.content).toMatch(/^Saved "\/user\/sales-report\/q4.csv" from https:\/\/example.com\/data\/q4.csv \(text\/csv/);
+    expect(saved!.asked).toEqual(['The fetch page asked the user whether to save https://example.com/data/q4.csv; the user allowed it.']);
+    expect(saved!.result?.content).toMatch(/^Saved "\/user\/sales-report\/q4.csv" from https:\/\/example.com\/data\/q4.csv \(text\/csv/);
     expect((await readText((await exists('sales-report/q4.csv'))!.id)).trim().split('\n')).toHaveLength(13);
-    expect(missing.asked[0]).toContain('(an address the model put together: the page marks its new parts)');
-    expect(missing.result).toEqual({ content: expect.stringContaining('404'), isError: true });
-    expect(declined.result?.isError).toBe(true);
+    expect(missing!.asked[0]).toContain('(an address the model put together: the page marks its new parts)');
+    expect(missing!.result).toEqual({ content: expect.stringContaining('404'), isError: true });
+    expect(declined!.result?.isError).toBe(true);
     expect(await exists('sales-report/q4-again.csv')).toBeUndefined();
   });
 
   it('gives arguments that are not JSON back as the app does', async () => {
     const [r] = await results('no-folder', [{ name: 'write_file', arguments: '{"path": "/"' }]);
-    expect(r.result?.isError).toBe(true);
-    expect(r.result?.content).toContain('Could not parse the arguments');
+    expect(r!.result?.isError).toBe(true);
+    expect(r!.result?.content).toContain('Could not parse the arguments');
   });
 });
 
@@ -100,7 +100,7 @@ describe('what a session leaves', () => {
     expect(state.before['/skills/skill-creator/SKILL.md']?.text).toContain('name: skill-creator');
     expect(state.turns.map((t) => t.files['click-counter/index.html']?.text)).toEqual(['<button>1</button>', '<button style="font-size:2em">1</button>']);
     expect(state.turns.map((t) => t.answer)).toEqual(['Made it.', undefined]);
-    expect(state.turns[1].calls[0]).toMatchObject({ name: 'edit_file', arguments: { path: 'index.html' }, result: { isError: false } });
+    expect(state.turns[1]!.calls[0]).toMatchObject({ name: 'edit_file', arguments: { path: 'index.html' }, result: { isError: false } });
     expect(state.workDir).toBe('click-counter/');
     expect(state.tokens.requests).toBe(4);
   });

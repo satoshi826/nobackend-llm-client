@@ -39,10 +39,11 @@ export function droppedToFit(messages: { role: ChatMessage['role']; tokens: numb
   const rest = messages[0]?.role === 'system' ? messages.slice(1) : messages;
   let total = messages.reduce((n, m) => n + m.tokens, 0);
   let dropped = 0;
-  const drop = () => (total -= rest[dropped++].tokens);
-  while (rest.length - dropped > 1 && total > budget) {
-    drop();
-    while (rest.length - dropped > 1 && rest[dropped].role !== 'user') drop();
+  // Once dropping, it goes on to the next user message even within the budget
+  for (const m of rest.slice(0, -1)) {
+    if (total <= budget && (dropped === 0 || m.role === 'user')) break;
+    total -= m.tokens;
+    dropped++;
   }
   return dropped;
 }

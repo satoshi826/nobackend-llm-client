@@ -127,8 +127,8 @@ describe('bash', () => {
     // An eighth of 8,000 tokens: a fifth of the full 8,000 bytes, two thirds of it for the start and a third for the end
     const [head, marker, tail] = small.content.split('\n').reduce<string[][]>((parts, l) => (l.startsWith('[…') ? [...parts, [l], []] : (parts.at(-1)!.push(l), parts)), [[]]);
     expect(marker).toEqual(['[… 12299 bytes left out of stdout, in lines 294-2894; narrow it, e.g. with grep, tail or sed -n]']);
-    expect(head.join('\n')).toBe(full.split('\n').slice(0, 293).join('\n'));
-    expect(tail.join('\n')).toBe(full.split('\n').slice(2894).join('\n'));
+    expect(head!.join('\n')).toBe(full.split('\n').slice(0, 293).join('\n'));
+    expect(tail!.join('\n')).toBe(full.split('\n').slice(2894).join('\n'));
     expect(small.content).toMatch(/\n3000$/);
   });
 
@@ -204,7 +204,7 @@ describe('bash', () => {
     conversations.value = [c];
     const r = await (await bash(c, 'mkdir -p /user/trip-plan/days && echo hi > /user/trip-plan/days/one.md')).run();
     expect(r.content).toMatch(/^\[saved: 2 folders made, 1 file made\]\nThis made the working folder \/user\/trip-plan\//);
-    expect(folderPath(conversations.value[0].workDirId)).toBe('trip-plan/');
+    expect(folderPath(conversations.value[0]!.workDirId)).toBe('trip-plan/');
     expect(await text('trip-plan/days/one.md')).toBe('hi\n');
   });
 

@@ -106,12 +106,18 @@ export class Probe {
   /** The JS heap after a garbage collection, in MB */
   async heap(): Promise<number> {
     await this.cdp.send('HeapProfiler.collectGarbage');
-    return (await this.cdpMetrics()).JSHeapUsedSize / 1024 / 1024;
+    return (await this.cdpMetrics())('JSHeapUsedSize') / 1024 / 1024;
   }
 
-  private async cdpMetrics(): Promise<Record<string, number>> {
+  /** CDP Performance.getMetrics, read by name */
+  private async cdpMetrics(): Promise<(name: string) => number> {
     const { metrics } = await this.cdp.send('Performance.getMetrics');
-    return Object.fromEntries(metrics.map((m) => [m.name, m.value]));
+    const values = new Map(metrics.map((m) => [m.name, m.value]));
+    return (name) => {
+      const v = values.get(name);
+      if (v === undefined) throw new Error(`CDP Performance.getMetrics gave no ${name}`);
+      return v;
+    };
   }
 
   private counts(): Promise<PageCounts> {
@@ -148,7 +154,7 @@ export class Probe {
       start
     );
     const out: Metrics = { time: readyAt - start, tbt };
-    for (const [key, name] of Object.entries(DURATIONS)) out[key] = (after[name] - before[name]) * 1000;
+    for (const [key, name] of Object.entries(DURATIONS)) out[key] = (after(name) - before(name)) * 1000;
     for (const key of ['renders', 'mounts', 'unmounts', 'commits'] as const) out[key] = countsAfter[key] - countsBefore[key];
     return out;
   }

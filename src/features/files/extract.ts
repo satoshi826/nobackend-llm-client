@@ -16,7 +16,7 @@ export const MAX_UPLOAD_CHARS = 2_000_000;
 
 export class UnsupportedFileError extends Error {}
 
-const ext = (name: string) => /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase() ?? '';
+const ext = (name: string) => /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? '';
 
 export function isPdf(f: { name: string; type: string }) {
   return f.type === 'application/pdf' || ext(f.name) === 'pdf';

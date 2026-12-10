@@ -54,7 +54,8 @@ function makeMarked(highlight: boolean): Marked {
         return `<a href="${escapeHtml(href)}" class="md-img-link" data-tip="${escapeHtml(t('image.externalTitle'))}">🖼 ${label}</a>`;
       },
       code(token: Tokens.Code) {
-        const lang = (token.lang ?? '').trim().split(/\s+/)[0].toLowerCase();
+        const [first = ''] = (token.lang ?? '').trim().split(/\s+/);
+        const lang = first.toLowerCase();
         const raw = token.text;
         let body: string | null = null;
         if (highlight && highlighter) body = highlighter.highlight(raw, lang);
@@ -203,9 +204,9 @@ export function settledEnd(src: string, from = 0): { end: number; code: number }
     } else {
       if (blank >= 0 && !LIST_OR_INDENT.test(line)) end = blank;
       blank = -1;
-      const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-      if (f) {
-        fence = new RegExp(`^ {0,3}${f[1][0] === '`' ? '`' : '~'}{${f[1].length},}\\s*$`);
+      const [, opening] = /^ {0,3}(`{3,}|~{3,})/.exec(line) ?? [];
+      if (opening) {
+        fence = new RegExp(`^ {0,3}${opening.startsWith('`') ? '`' : '~'}{${opening.length},}\\s*$`);
         code = line[0] !== ' ' && nl >= 0 ? nl + 1 : -1;
       }
     }

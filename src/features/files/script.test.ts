@@ -155,7 +155,7 @@ describe('run_javascript', () => {
     // Bytes go as they are, typed by their name and bytes
     await run(deps(['logo.bin']), { path: HELLO, args: ['a'] });
     const [bin] = saved[0] as { path: string; data: Blob; mime: string }[];
-    expect([bin.path, bin.mime, [...new Uint8Array(await bin.data.arrayBuffer())]]).toEqual(['logo.bin', 'application/octet-stream', [0, 159, 146]]);
+    expect([bin!.path, bin!.mime, [...new Uint8Array(await bin!.data.arrayBuffer())]]).toEqual(['logo.bin', 'application/octet-stream', [0, 159, 146]]);
   });
 
   it("offers nothing written outside the working folder, and the skill's folder cannot be written", async () => {

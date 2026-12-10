@@ -55,7 +55,7 @@ describe('the copy in localStorage', () => {
     expect((await listSkills()).map((s) => s.name)).toEqual(['trip-planner']);
     const files = await listSkillFiles('s1');
     expect(files.map((f) => f.path)).toEqual(['reference/a.md']);
-    expect(await (await readSkillFileData(files[0].id))!.text()).toBe('# Kyoto');
+    expect(await (await readSkillFileData(files[0]!.id))!.text()).toBe('# Kyoto');
     expect(await repo.getSetting('settings', {})).toEqual({ language: 'ja', toolPermissions: { fetch_url: 'allow' } });
     expect(await repo.getSetting('ui:filer', {})).toEqual({ view: 'grid' });
     expect(await repo.getSetting('appearance:backgroundImage', null)).toBeNull();
@@ -101,9 +101,9 @@ describe('the copy in localStorage', () => {
     expect(r).toMatchObject({ skills: 1, settings: 1 });
     expect(await db().settings.get(DATA_KEY_SETTING)).toBeUndefined();
     expect((await db().skills.toArray())[0]).toHaveProperty('enc');
-    expect((await listSkills())[0].body).toBe('Secret skill body');
+    expect((await listSkills())[0]!.body).toBe('Secret skill body');
     const [f] = await listSkillFiles('s1');
-    expect(await (await readSkillFileData(f.id))!.text()).toBe('Secret file text');
+    expect(await (await readSkillFileData(f!.id))!.text()).toBe('Secret file text');
     expect(await repo.getSealedSetting('settings:chat', {})).toEqual({ instructions: 'Secret instructions' });
   });
 

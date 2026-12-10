@@ -39,9 +39,10 @@ export function SearchSettings() {
   const anyNative = provs.some((p) => getPreset(p.id).nativeWebSearch);
   const reads = s.toolPermissions.fetch_url !== 'deny';
   const relay = FETCH_ROUTES.relay && new URL(FETCH_ROUTES.relay).host;
-  const ways = [
+  const viaRelay: [string, string][] = relay ? [[t('settings.viaRelay'), t('settings.viaRelayDesc', { host: relay })]] : [];
+  const ways: [string, string][] = [
     [t('settings.viaDirect'), t('settings.viaDirectDesc')],
-    ...(relay ? [[t('settings.viaRelay'), t('settings.viaRelayDesc', { host: relay })]] : []),
+    ...viaRelay,
     [t('settings.viaJina'), t('settings.viaJinaDesc', { host: new URL(FETCH_ROUTES.jina).host })]
   ];
   return (

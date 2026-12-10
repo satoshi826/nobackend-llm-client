@@ -18,5 +18,10 @@ declare global {
 window.axRun = async (scene, turns) => {
   const steps = turns.flatMap((t) => t.steps);
   const { results, state } = await runSession(scene, turns);
-  return { printed: results.map((r, i) => formatStep(i + 1, steps[i], r)), state };
+  const printed = results.map((r, i) => {
+    const step = steps[i];
+    if (!step) throw new Error(`No call for result ${i + 1}`);
+    return formatStep(i + 1, step, r);
+  });
+  return { printed, state };
 };

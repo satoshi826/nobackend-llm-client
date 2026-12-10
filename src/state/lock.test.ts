@@ -78,7 +78,7 @@ describe('conversation encryption follows the passphrase', () => {
     expect(stored).not.toContain('京都');
     expect(stored).not.toContain('旅行');
     expect(toasts).toHaveLength(1);
-    expect((await page.repo.listMessages('c1'))[0].parts).toEqual(msg.parts);
+    expect((await page.repo.listMessages('c1'))[0]!.parts).toEqual(msg.parts);
   });
 
   it('opens a new page locked, and shows the conversations only once the vault is unlocked', async () => {
@@ -95,7 +95,7 @@ describe('conversation encryption follows the passphrase', () => {
     page.vaultSays(unlocked('p1'));
     await vi.waitFor(() => expect(page.lock.dataLock.value).toBe('unlocked'));
     expect(page.onUnlocked).toHaveBeenCalledOnce();
-    expect((await page.repo.listConversations())[0].title).toBe('旅行の計画');
+    expect((await page.repo.listConversations())[0]!.title).toBe('旅行の計画');
   });
 
   it('finishes encrypting on the next unlock when the page closed halfway', async () => {
@@ -111,7 +111,7 @@ describe('conversation encryption follows the passphrase', () => {
     page.vaultSays(unlocked('p1'));
     await vi.waitFor(() => expect(page.lock.dataLock.value).toBe('unlocked'));
     expect(await storedText(page)).not.toContain('京都');
-    expect((await page.repo.listMessages('c1'))[0].parts).toEqual(msg.parts);
+    expect((await page.repo.listMessages('c1'))[0]!.parts).toEqual(msg.parts);
   });
 
   it('keeps the data openable after the passphrase changes', async () => {
@@ -125,7 +125,7 @@ describe('conversation encryption follows the passphrase', () => {
     const next = await openPage();
     next.vaultSays(unlocked('p2'));
     await vi.waitFor(() => expect(next.lock.dataLock.value).toBe('unlocked'));
-    expect((await next.repo.listMessages('c1'))[0].parts).toEqual(msg.parts);
+    expect((await next.repo.listMessages('c1'))[0]!.parts).toEqual(msg.parts);
   });
 
   it('stores everything unencrypted again when the passphrase is removed, and forgets the key', async () => {
@@ -139,7 +139,7 @@ describe('conversation encryption follows the passphrase', () => {
     // A new page opens without asking for a passphrase
     const next = await openPage();
     expect(next.lock.dataLock.value).toBe('none');
-    expect((await next.repo.listMessages('c1'))[0].parts).toEqual(msg.parts);
+    expect((await next.repo.listMessages('c1'))[0]!.parts).toEqual(msg.parts);
   });
 
   it('says the conversations are lost when the passphrase was deleted while they were locked', async () => {

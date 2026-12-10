@@ -100,7 +100,7 @@ describe('new chats (drafts)', () => {
     expect(c.title).toBe(`Hello world ${'x'.repeat(28)}…`);
     expect(c.id).toBe(id);
     expect(currentId.value).toBe(c.id);
-    expect(conversations.value[0].id).toBe(c.id);
+    expect(conversations.value[0]!.id).toBe(c.id);
     expect(await repo.getConversation(c.id)).toMatchObject({ id });
     expect(location.hash).toBe(`#/c/${c.id}`);
     // What was chosen for it stays with it, and the next new chat starts from the defaults
@@ -114,7 +114,7 @@ describe('new chats (drafts)', () => {
     // A change along the way is saved with it; back at the defaults, nothing is stored
     await setChatOptions({ off: new Set(['web']), maxTokens: null });
     expect((await repo.getConversation(c.id))?.options).toEqual({ off: ['web'] });
-    expect(chatOptionsOf(conversations.value[0]).off).toEqual(new Set(['web']));
+    expect(chatOptionsOf(conversations.value[0]!).off).toEqual(new Set(['web']));
     await setChatOptions(DEFAULT_CHAT_OPTIONS);
     expect((await repo.getConversation(c.id))?.options).toBeUndefined();
   });
@@ -175,9 +175,9 @@ describe('opening a conversation', () => {
     liveMessages.set('a3', msg('a3', 'u1', 4, { status: 'streaming' }));
     await openConversation('c');
     const byId = Object.fromEntries(messages.value.map((m) => [m.id, m]));
-    expect(byId.a1.status).toBe('aborted');
-    expect(byId.a2.parts).toEqual([{ type: 'text', text: 'live' }]);
-    expect(byId.a3.status).toBe('streaming');
+    expect(byId.a1!.status).toBe('aborted');
+    expect(byId.a2!.parts).toEqual([{ type: 'text', text: 'live' }]);
+    expect(byId.a3!.status).toBe('streaming');
     expect(location.hash).toBe('#/c/c');
     expect(mainView.value).toEqual({ kind: 'chat' });
   });
@@ -239,14 +239,14 @@ describe('opening a long conversation', () => {
     stop();
     expect(seen).toHaveLength(2);
     // First the latest 16 of the path and the other version of the last one; the whole path waits for the rest
-    expect(seen[0].shown).toBe('c');
-    expect(seen[0].loaded).toBe(false);
-    expect(seen[0].ids.sort()).toEqual([...Array.from({ length: 16 }, (_, i) => `c-${24 + i}`), 'c-v'].sort());
+    expect(seen[0]!.shown).toBe('c');
+    expect(seen[0]!.loaded).toBe(false);
+    expect(seen[0]!.ids.sort()).toEqual([...Array.from({ length: 16 }, (_, i) => `c-${24 + i}`), 'c-v'].sort());
     // Then every message, with the objects already shown kept (what shows them is not drawn again)
-    expect(seen[1].ids).toHaveLength(41);
-    expect(seen[1].loaded).toBe(true);
+    expect(seen[1]!.ids).toHaveLength(41);
+    expect(seen[1]!.loaded).toBe(true);
     const last = (s: (typeof seen)[number]) => s.list.find((m) => m.id === 'c-39');
-    expect(last(seen[1])).toBe(last(seen[0]));
+    expect(last(seen[1]!)).toBe(last(seen[0]!));
     expect(currentPath.value.map((m) => m.id)).toEqual(Array.from({ length: 40 }, (_, i) => `c-${i}`));
   });
 
@@ -336,7 +336,7 @@ describe('a message being written', () => {
     expect(writingOf('w1')?.value).toMatchObject({ status: 'streaming' });
     // It grows: only its signal changes
     expect(takeWriting(new Map([['w1', m('ab', 'streaming')]])).size).toBe(0);
-    expect((writingOf('w1')!.value as { parts: { text: string }[] }).parts[0].text).toBe('ab');
+    expect((writingOf('w1')!.value as { parts: { text: string }[] }).parts[0]!.text).toBe('ab');
     // It ends: the messages take the last copy, and the signal goes
     expect([...takeWriting(new Map([['w1', m('abc', 'done')]])).keys()]).toEqual(['w1']);
     expect(writingOf('w1')).toBeUndefined();
@@ -361,7 +361,7 @@ describe('saving a message', () => {
     await openConversation('c');
     const w: MessageRecord = msg('a1', 'u1', 2, { status: 'streaming', parts: [{ type: 'text', text: 'a' }] });
     await saveMessage(w);
-    const first = messages.value[1];
+    const first = messages.value[1]!;
     expect(first).not.toBe(w);
     // The writer goes on changing its own object: the screen takes a copy of it at the next frame
     w.parts.push({ type: 'text', text: 'b' });

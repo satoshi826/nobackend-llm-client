@@ -122,7 +122,8 @@ export const workDirChoices = computed((): WorkDirChoice[] => {
   const used = new Map<string, number>();
   for (const [id, chats] of chatsByFolder.value) {
     const path = folderPath(id);
-    if (path) used.set(path, chats[0].updatedAt);
+    const [latest] = chats;
+    if (path && latest) used.set(path, latest.updatedAt);
   }
   return allFolders()
     .map((f) => ({ path: f.path, used: Math.max(f.updatedAt, used.get(f.path) ?? 0) }))

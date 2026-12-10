@@ -45,8 +45,9 @@ export function pythonWheel(name: string): Promise<Blob> {
   let wheel = wheels.get(name);
   if (!wheel) {
     wheel = import('virtual:python-packages').then(({ default: urls }) => {
-      if (!Object.hasOwn(urls, name)) throw new Error(`${name} is not among the Python packages the app ships`);
-      return fetchBlob(urls[name], 'application/zip');
+      const url = Object.hasOwn(urls, name) ? urls[name] : undefined;
+      if (url === undefined) throw new Error(`${name} is not among the Python packages the app ships`);
+      return fetchBlob(url, 'application/zip');
     });
     wheels.set(name, wheel);
     // A failed load is tried again next time

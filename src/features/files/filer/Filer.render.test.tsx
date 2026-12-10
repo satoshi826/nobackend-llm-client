@@ -39,7 +39,7 @@ describe('the file manager draws only what changed', () => {
     const checks = () => box.querySelectorAll<HTMLInputElement>('[data-entry] input[type="checkbox"]');
     for (const i of [0, 1, 2]) {
       const before = drawn('Card');
-      await act(() => checks()[i].click());
+      await act(() => checks()[i]!.click());
       await settle();
       expect(drawn('Card') - before).toBe(1);
     }

@@ -20,13 +20,13 @@ export function readLines(text: string, offset: number, limit: number, name: str
   let n = offset;
   // Only a line longer than a whole read is cut (it is then the only line of the read)
   let cut = '';
-  for (; n <= all.length && n < offset + limit; n++) {
-    const line = all[n - 1];
+  for (const line of all.slice(offset - 1, offset - 1 + limit)) {
     const numbered = `${String(n).padStart(6)}\t${line.length > chunk ? `${line.slice(0, chunk)}…` : line}`;
     if (out.length && chars + numbered.length > chunk) break;
     if (line.length > chunk) cut = `\n[line ${n} is cut at ${chunk} of its ${line.length} characters]`;
     out.push(numbered);
     chars += numbered.length + 1;
+    n++;
   }
   const note = cut + (n <= all.length ? `\n[lines ${offset}-${n - 1} of ${all.length}; continue with offset=${n}]` : `\n[end of file; ${count(all.length)}]`);
   return { lines: out.join('\n'), note };

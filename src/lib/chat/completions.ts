@@ -131,7 +131,8 @@ export function toChatMessages(raw: unknown, recall: (toolCallId: string) => Kep
         return { type: 'tool', toolCallId: str(call.id, `${cat}.id`), name: str(fn.name, `${cat}.function.name`), argsText: args, input, state: 'input-available' };
       });
       const said = text(contentText(o.content ?? null, `${at}.content`, calls.length > 0));
-      const kept = tools.length ? recall(tools[0].toolCallId) : undefined;
+      const [first] = tools;
+      const kept = first ? recall(first.toolCallId) : undefined;
       out.push({ id, role: 'assistant', parts: [...(kept?.reasoning ?? []), ...said, ...tools], ...(kept?.vendorState ? { vendorState: kept.vendorState } : {}) });
     } else if (m.role === 'tool') {
       const o = given(m, at, ['role', 'content', 'tool_call_id']);
@@ -228,7 +229,7 @@ export function parseCompletionRequest(raw: unknown, recall?: (toolCallId: strin
   };
 }
 
-const FINISH: Record<string, FinishReason> = { stop: 'stop', length: 'length', 'tool-calls': 'tool_calls', 'content-filter': 'content_filter', pause: 'stop' };
+const FINISH: Record<Extract<ProviderEvent, { type: 'done' }>['reason'], FinishReason> = { stop: 'stop', length: 'length', 'tool-calls': 'tool_calls', 'content-filter': 'content_filter', pause: 'stop' };
 
 /** An error the page gets with fields of its own besides its message (the sandbox puts each on the page's Error) */
 export class PageError extends Error {
@@ -314,8 +315,8 @@ export async function runCompletion(
   };
   let content = '';
   const calls: CompletionToolCall[] = [];
-  /** The adapter's index of a call → its index in calls */
-  const callAt = new Map<number, number>();
+  /** The adapter's index of a call → the call and its index in calls */
+  const callAt = new Map<number, { call: CompletionToolCall; at: number }>();
   const reasoning: Part[] = [];
   const thinking = new Map<number, Extract<Part, { type: 'reasoning' }>>();
   let vendorState: Record<string, unknown> | undefined;
@@ -327,14 +328,15 @@ export async function runCompletion(
       content += ev.delta;
       send({ content: ev.delta });
     } else if (ev.type === 'tool-call-start') {
-      callAt.set(ev.index, calls.length);
-      calls.push({ id: ev.toolCallId, type: 'function', function: { name: ev.name, arguments: '' } });
+      const call: CompletionToolCall = { id: ev.toolCallId, type: 'function', function: { name: ev.name, arguments: '' } };
+      callAt.set(ev.index, { call, at: calls.length });
+      calls.push(call);
       send({ tool_calls: [{ index: calls.length - 1, id: ev.toolCallId, type: 'function', function: { name: ev.name, arguments: '' } }] });
     } else if (ev.type === 'tool-call-delta') {
-      const i = callAt.get(ev.index);
-      if (i === undefined) continue;
-      calls[i].function.arguments += ev.argsDelta;
-      send({ tool_calls: [{ index: i, function: { arguments: ev.argsDelta } }] });
+      const open = callAt.get(ev.index);
+      if (!open) continue;
+      open.call.function.arguments += ev.argsDelta;
+      send({ tool_calls: [{ index: open.at, function: { arguments: ev.argsDelta } }] });
     } else if (ev.type === 'reasoning-start') {
       const part = { type: 'reasoning' as const, text: '' };
       thinking.set(ev.index, part);

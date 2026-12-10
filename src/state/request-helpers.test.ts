@@ -29,7 +29,7 @@ describe('providerOptionsFor', () => {
   it('puts the preset’s own options under its id, and gives nothing for unknown providers', () => {
     const opts = providerOptionsFor('venice', 'chat');
     expect(Object.keys(opts ?? {})).toEqual(['venice']);
-    expect(opts!.venice).toEqual(PRESETS.venice.requestOptions!({ purpose: 'chat', webSearch: 'off', settings: Object.fromEntries((PRESETS.venice.settings ?? []).map((s) => [s.key, s.default])) }));
+    expect(opts!.venice).toEqual(PRESETS.venice!.requestOptions!({ purpose: 'chat', webSearch: 'off', settings: Object.fromEntries((PRESETS.venice!.settings ?? []).map((s) => [s.key, s.default])) }));
     expect(providerOptionsFor('nope', 'chat')).toBeUndefined();
   });
 });

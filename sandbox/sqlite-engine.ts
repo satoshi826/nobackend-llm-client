@@ -36,7 +36,8 @@ async function importInit(url: string): Promise<(o: object) => Promise<Sqlite3St
   return (await import(/* @vite-ignore */ url)).default;
 }
 
-const isSpace = (b: number) => b === 32 || (b >= 9 && b <= 13);
+/** A byte of ASCII whitespace; none past the heap's end */
+const isSpace = (b: number | undefined) => b !== undefined && (b === 32 || (b >= 9 && b <= 13));
 
 export function sqlEngine(sqlite3: Sqlite3Static): SqlEngine {
   const { capi, wasm } = sqlite3;
@@ -89,7 +90,9 @@ export function sqlEngine(sqlite3: Sqlite3Static): SqlEngine {
     return {
       *statements(sql) {
         const [p, n] = wasm.allocCString(sql, true);
-        const [pStmt, pTail] = wasm.allocPtr(2);
+        // Two chunks, each freed on its own (pointers allocated together share one chunk, freed through the first only)
+        const pStmt = wasm.allocPtr(1);
+        const pTail = wasm.allocPtr(1);
         let pos = 0;
         let chars = 0;
         try {

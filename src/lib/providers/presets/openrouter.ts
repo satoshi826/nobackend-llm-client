@@ -1,8 +1,7 @@
 import type { ModelInfo, ParamList, ProviderEvent } from '../types';
 import { CHAT_COMPLETIONS_PARAMS } from '../apis';
-import { ENDPOINTS } from '../endpoints';
 import type { ChatBody } from '../openai-compatible';
-import { definePreset, openWeightReasoning } from './define';
+import { builtin, definePreset, openWeightReasoning } from './define';
 import { timeOf } from './hosts';
 import { t as tp } from './messages';
 import { fieldsOf, isRecord, listOf, numberOf, stringOf, stringsOf } from '../../parse';
@@ -125,7 +124,7 @@ function perMTok(v: unknown): number | undefined {
   return Number.isFinite(n) && n >= 0 ? n * 1_000_000 : undefined;
 }
 
-export const openrouterPreset = definePreset(ENDPOINTS.openrouter, {
+export const openrouterPreset = definePreset(builtin('openrouter'), {
   pdfInput: true,
   keyUrl: 'https://openrouter.ai/keys',
   creditUrl: 'https://openrouter.ai/credits',

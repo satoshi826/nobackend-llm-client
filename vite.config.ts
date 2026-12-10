@@ -33,7 +33,10 @@ function cspMetaPlugin(policies: Record<string, string>): Plugin {
     apply: 'build',
     transformIndexHtml: {
       order: 'post',
-      handler: (html, ctx) => (policies[ctx.path] ? html.replace('<head>', `<head>\n    ${cspMetaTag(policies[ctx.path])}`) : html)
+      handler: (html, ctx) => {
+        const policy = policies[ctx.path];
+        return policy ? html.replace('<head>', `<head>\n    ${cspMetaTag(policy)}`) : html;
+      }
     }
   };
 }
@@ -93,9 +96,10 @@ function sandboxWorkerPlugin(minify: boolean): Plugin {
         build: { write: false, minify, target: 'es2022', copyPublicDir: false, modulePreload: false, rollupOptions: { input: entry, output: { format: 'iife' } } }
       });
       const chunks = (Array.isArray(out) ? out : [out]).flatMap((o) => ('output' in o ? o.output : [])).filter((c) => c.type === 'chunk');
-      if (chunks.length !== 1) throw new Error(`${entry}: bundled into ${chunks.length} scripts, not one`);
-      for (const m of chunks[0].moduleIds) this.addWatchFile(m);
-      return `export default ${JSON.stringify(chunks[0].code)};`;
+      const [chunk, ...more] = chunks;
+      if (!chunk || more.length) throw new Error(`${entry}: bundled into ${chunks.length} scripts, not one`);
+      for (const m of chunk.moduleIds) this.addWatchFile(m);
+      return `export default ${JSON.stringify(chunk.code)};`;
     }
   };
 }
@@ -110,7 +114,7 @@ function pdfCmapsPlugin(base: string): Plugin {
     name: 'pdfjs-cmaps',
     configureServer(server) {
       server.middlewares.use(`${base}pdfjs/cmaps/`, (req, res, next) => {
-        const name = decodeURIComponent((req.url ?? '').split('?')[0].replace(/^\//, ''));
+        const name = decodeURIComponent((req.url ?? '').replace(/\?.*/, '').replace(/^\//, ''));
         if (!/^[\w.-]+$/.test(name)) return next();
         try {
           res.setHeader('Content-Type', 'application/octet-stream');
@@ -223,14 +227,15 @@ function languageChunksPlugin(): Plugin {
       }
     }).visit(parseSync(file, code, { lang: 'ts' }).program);
     const fail = (why: string) => new Error(`${name(file)}: ${why} (vite.config.ts languageChunksPlugin)`);
-    if (calls.length !== 1) throw fail(`${calls.length} calls of defineMessages, not one`);
-    const [ja, others] = calls[0].arguments;
+    const [call, ...more] = calls;
+    if (!call || more.length) throw fail(`${calls.length} calls of defineMessages, not one`);
+    const [ja, others] = call.arguments;
     /** A property's name as it is written (`a:`, `'a':`); none for a spread or a computed name */
     const keyOf = (p: ESTree.ObjectPropertyKind) =>
       p.type !== 'Property' || p.computed ? undefined : p.key.type === 'Identifier' ? p.key.name : p.key.type === 'Literal' && typeof p.key.value === 'string' ? p.key.value : undefined;
     /** A text as it is written: a string, or a template with nothing put in */
     const textOf = (v: ESTree.Expression) =>
-      v.type === 'Literal' && typeof v.value === 'string' ? v.value : v.type === 'TemplateLiteral' && !v.expressions.length ? (v.quasis[0].value.cooked ?? undefined) : undefined;
+      v.type === 'Literal' && typeof v.value === 'string' ? v.value : v.type === 'TemplateLiteral' && !v.expressions.length ? (v.quasis[0]?.value.cooked ?? undefined) : undefined;
     const table = (at: ESTree.Node | undefined) => {
       if (at?.type !== 'ObjectExpression') throw fail('a table that is not written out as an object');
       const texts = Object.fromEntries(

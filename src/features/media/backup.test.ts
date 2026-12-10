@@ -12,7 +12,7 @@ registerMessageCleaner(cleanMediaFields);
 const conv = (extra: object = {}) => ({ id: 'c', title: 't', createdAt: 1, updatedAt: 2, ...extra });
 const msg = (extra: object = {}) => ({ id: 'm', conversationId: 'c', role: 'user', parts: [{ type: 'text', text: 'hi' }], ...extra });
 const file = (extra: object = {}) => ({ format: EXPORT_FORMAT, version: 1, conversations: [conv()], messages: [msg()], prompts: [], ...extra });
-const imported = (m: object) => validate(file({ messages: [msg(m)] })).messages[0];
+const imported = (m: object) => validate(file({ messages: [msg(m)] })).messages[0]!;
 
 describe('image and video fields of a backup', () => {
   it('keeps the costs and notes of image answers', () => {

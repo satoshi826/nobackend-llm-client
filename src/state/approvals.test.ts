@@ -44,9 +44,9 @@ describe('tool approvals', () => {
     const p1 = ask('c1', write, undefined, { path: '/skills/a/SKILL.md' });
     const p2 = ask('c2', tool('fetch_url', { allowOnlyInSettings: true }));
     const p3 = ask('c3', write, undefined, { path: 'a.txt' });
-    expect(pendingApprovals.value.c1.canAlwaysAllow).toBe(false);
-    expect(pendingApprovals.value.c2.canAlwaysAllow).toBe(false);
-    expect(pendingApprovals.value.c3.canAlwaysAllow).toBe(true);
+    expect(pendingApprovals.value.c1!.canAlwaysAllow).toBe(false);
+    expect(pendingApprovals.value.c2!.canAlwaysAllow).toBe(false);
+    expect(pendingApprovals.value.c3!.canAlwaysAllow).toBe(true);
     await resolveApproval('c1', { approved: true, always: true });
     await resolveApproval('c2', { approved: true, always: true });
     await Promise.all([p1, p2]);

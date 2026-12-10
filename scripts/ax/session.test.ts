@@ -26,11 +26,11 @@ describe('a long editing session', () => {
     const prunes: number[][] = [];
     for (const [i, r] of requests.entries()) {
       if (i === 0) continue;
-      if (leftOut(r) > leftOut(requests[i - 1])) {
+      if (leftOut(r) > leftOut(requests[i - 1]!)) {
         prunes.push([r.turn, r.step]);
         continue;
       }
-      const before = requests[i - 1].body.messages;
+      const before = requests[i - 1]!.body.messages;
       expect(r.body.messages.slice(0, before.length), `turn ${r.turn}, step ${r.step}`).toEqual(before);
     }
     // The model's context (10,000 tokens) is passed at the start of turn 7: every result of turns 1 to 5 that can be
@@ -39,7 +39,7 @@ describe('a long editing session', () => {
   });
 
   it('sends the same tools on every request: none is loaded on the way', () => {
-    const loads = requests.filter((r, i) => i > 0 && JSON.stringify(r.body.tools) !== JSON.stringify(requests[i - 1].body.tools));
+    const loads = requests.filter((r, i) => i > 0 && JSON.stringify(r.body.tools) !== JSON.stringify(requests[i - 1]!.body.tools));
     expect(loads.map((r) => [r.turn, r.step])).toEqual([]);
   });
 });

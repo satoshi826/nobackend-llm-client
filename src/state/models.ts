@@ -24,14 +24,14 @@ export const providers = computed<ProviderConfig[]>(() =>
     const cfg = providerConfigOf(id);
     if (!cfg) return [];
     // A fresh object: set in place, so its name stays the one that follows the language
-    if (ENDPOINTS[id].loopback) cfg.baseUrl = addressOf(id);
+    if (ENDPOINTS[id]?.loopback) cfg.baseUrl = addressOf(id);
     return [cfg];
   })
 );
 export const models = signal<ModelInfo[]>([]);
 export const modelsStates = signal<Record<string, ModelsState>>({});
 
-const needsNoKey = (p: ProviderConfig) => ENDPOINTS[p.id].keyOptional;
+const needsNoKey = (p: ProviderConfig) => ENDPOINTS[p.id]?.keyOptional === true;
 
 /**
  * Connections the user added (on or off), in on-screen order: a provider is one while its key is stored (locked or

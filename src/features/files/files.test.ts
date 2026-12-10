@@ -97,8 +97,8 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
       const names = attachmentNames(listed.map((f) => baseName(f.path)));
       const inDir = (f: FileEntry) => !!dir && f.path.startsWith(dir);
       return {
-        files: listed.flatMap((file, i) => (inDir(file) ? [] : [{ file, name: names[i], own: own.has(file.id) }])),
-        moved: listed.flatMap((file, i) => (inDir(file) ? [{ name: names[i], path: userPath(file.path) }] : []))
+        files: listed.flatMap((file, i) => (inDir(file) ? [] : [{ file, name: names[i]!, own: own.has(file.id) }])),
+        moved: listed.flatMap((file, i) => (inDir(file) ? [{ name: names[i]!, path: userPath(file.path) }] : []))
       };
     },
     at: async (path) => inFolder().find((f) => f.path === dir + path),
@@ -222,8 +222,8 @@ describe('file tools', () => {
     // Paths compare as paths do; a file's id is no path
     expect((await run(deps, 'read_file', { path: '/user/Work/site/css/style.css' })).content).toContain('b{}');
     await run(deps, 'edit_file', { path: 'site/css/style.css', old_string: 'b{}', new_string: 'c{}' });
-    expect(texts.get([...files.values()][0].id)).toBe('c{}');
-    expect(await refusal(deps, 'read_file', { path: [...files.values()][0].id })).toMatch(/^There is no file "f1" in the working folder/);
+    expect(texts.get([...files.values()][0]!.id)).toBe('c{}');
+    expect(await refusal(deps, 'read_file', { path: [...files.values()][0]!.id })).toMatch(/^There is no file "f1" in the working folder/);
     // The old parameters are refused, naming the one there is
     expect(await refusal(deps, 'read_file', { file_id: 'f1' })).toMatch(/file_id.*path/);
   });
@@ -337,7 +337,7 @@ describe('file tools', () => {
     const { deps, files, texts } = memDeps();
     const w = await run(deps, 'write_file', { path: 'js/game.js', content: 'let oops' });
     expect(w.content).toContain("\nSyntax error at /user/work/js/game.js:1:5: Unexpected identifier 'oops'. The file is saved as written");
-    expect(texts.get([...files.values()][0].id)).toBe('let oops');
+    expect(texts.get([...files.values()][0]!.id)).toBe('let oops');
     expect((await run(deps, 'edit_file', { path: 'js/game.js', old_string: 'oops', new_string: 'ok' })).content).not.toContain('Syntax error');
   });
   it('cannot touch files outside the conversation', async () => {
@@ -695,7 +695,7 @@ describe('what a model may do to a file, through each tool that does it (lib/fil
   function withPages() {
     const m = memDeps();
     const { files, texts, scope, own, skills } = m;
-    for (const [id, path] of [['w', 'work/w.html'], ['i', 'work/sub/AGENTS.md'], ['o', 'o.html'], ['a', 'elsewhere/a.html']]) {
+    for (const [id, path] of [['w', 'work/w.html'], ['i', 'work/sub/AGENTS.md'], ['o', 'o.html'], ['a', 'elsewhere/a.html']] satisfies [string, string][]) {
       files.set(id, textEntry({ id, path, origin: { kind: 'made' }, text: PAGE, by: 'model' }));
       texts.set(id, PAGE);
       scope.add(id);
@@ -828,7 +828,7 @@ describe('attachments in requests', () => {
       attachments: [{ fileId: 'f1', name: 'a.txt', mime: 'text/plain', text: 'file body', totalChars: 9 }]
     };
     const out = buildRequestMessages([m], '').messages;
-    const text = out[0].parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
+    const text = out[0]!.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
     expect(text).toContain('file body');
     expect(text).toContain('what is this?');
   });

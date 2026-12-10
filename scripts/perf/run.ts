@@ -32,7 +32,10 @@ function args() {
   const a = process.argv.slice(2);
   const get = (name: string, fallback: string) => {
     const i = a.indexOf(`--${name}`);
-    return i >= 0 ? a[i + 1] : fallback;
+    if (i < 0) return fallback;
+    const v = a[i + 1];
+    if (v === undefined) throw new Error(`--${name} needs a value`);
+    return v;
   };
   return {
     base: get('base', 'HEAD'),

@@ -74,7 +74,7 @@ describe('Anthropic web search', () => {
     expect(evs.at(-1)).toEqual({ type: 'done', reason: 'pause' });
     const raw = (evs.find((e) => e.type === 'provider-content') as any).content;
     const r = toAnthropic([msg('user', [{ type: 'text', text: 'q' }]), { ...msg('assistant', [{ type: 'text', text: '晴れ' }]), vendorState: { providerContent: { provider: 'anthropic', content: raw } } }]);
-    expect(r.messages[1].content).toEqual(raw);
+    expect(r.messages[1]!.content).toEqual(raw);
   });
   it('the runner continues a paused turn and drops the raw blocks at the end', async () => {
     const bodies: any[] = [];
@@ -88,7 +88,7 @@ describe('Anthropic web search', () => {
     const t: Transport = {
       async fetch(_u, init) {
         bodies.push(JSON.parse(String(init.body)));
-        return sse(responses[n++]);
+        return sse(responses[n++]!);
       }
     };
     const draft = { id: 'a', conversationId: 'c', parentId: 'u', role: 'assistant', parts: [], createdAt: 0, status: 'streaming' } as MessageRecord;
@@ -168,10 +168,10 @@ describe('Anthropic web search filtered in code (20260209)', () => {
     );
     expect(body.container).toBe('container_1');
     // As received, but for the prompt cache's mark on the last block
-    expect(body.messages[1].content.map(({ cache_control: _c, ...b }: any) => b)).toEqual(raw.content);
+    expect(body.messages[1]!.content.map(({ cache_control: _c, ...b }: any) => b)).toEqual(raw.content);
     // Another provider's raw step is not sent as Anthropic's
     const other = buildAnthropicBody(req({ messages: [msg('user', [{ type: 'text', text: 'q' }]), { ...msg('assistant', [{ type: 'text', text: '晴れ' }]), vendorState: { providerContent: { provider: 'gemini', content: [{ text: 'x' }] } } }] }));
-    expect(other.messages[1].content).toMatchObject([{ type: 'text', text: '晴れ' }]);
+    expect(other.messages[1]!.content).toMatchObject([{ type: 'text', text: '晴れ' }]);
     expect(other.container).toBeUndefined();
   });
   it('the runner continues a paused turn in the same container', async () => {
@@ -182,7 +182,7 @@ describe('Anthropic web search filtered in code (20260209)', () => {
     const t: Transport = {
       async fetch(_u, init) {
         bodies.push(JSON.parse(String(init.body)));
-        return sse(responses[n++]);
+        return sse(responses[n++]!);
       }
     };
     const draft = { id: 'a', conversationId: 'c', parentId: 'u', role: 'assistant', parts: [], createdAt: 0, status: 'streaming' } as MessageRecord;

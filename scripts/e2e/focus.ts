@@ -11,10 +11,9 @@ declare global {
   }
 }
 
-const SIZES = [
-  { width: 1280, height: 860 },
-  { width: 375, height: 812 }
-];
+/** The size the page is left at after the check */
+const WIDE = { width: 1280, height: 860 };
+const SIZES = [WIDE, { width: 375, height: 812 }];
 /** Presses a walk takes at most; it ends sooner when the focus comes back to where it started */
 const MAX = 300;
 
@@ -147,6 +146,6 @@ export async function checkFocus(page: Page, screen: string): Promise<string[]> 
     await steady(page);
     for (const back of [false, true]) for (const p of await walk(page, back)) problems.push(`${p} (${screen}, ${size.width} px)`);
   }
-  await page.setViewportSize(SIZES[0]);
+  await page.setViewportSize(WIDE);
   return problems;
 }

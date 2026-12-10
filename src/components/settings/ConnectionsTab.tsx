@@ -35,7 +35,7 @@ function ConnectionDetails({ id }: { id: string }) {
       {!!preset.settings?.length && (
         <div class="divide-y divide-line rounded-xl bg-sunken [&>div]:px-3">
           {preset.settings.map((d) => (
-            <ToggleRow key={d.key} checked={values[d.key]} onChange={(v) => setProviderSetting(id, d.key, v)} label={d.label} hint={d.desc} />
+            <ToggleRow key={d.key} checked={values[d.key] ?? d.default} onChange={(v) => setProviderSetting(id, d.key, v)} label={d.label} hint={d.desc} />
           ))}
         </div>
       )}

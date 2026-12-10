@@ -35,7 +35,7 @@ function bench(name: string, n: number, fn: () => unknown) {
     }
     times.sort((a, b) => a - b);
     if (!results.has(name)) results.set(name, new Map());
-    results.get(name)!.set(n, times[RUNS >> 1]);
+    results.get(name)!.set(n, times[RUNS >> 1]!);
   });
 }
 

@@ -31,11 +31,11 @@ describe('Anthropic adapter', () => {
     ]);
     expect(r.system).toBe('be brief');
     expect(r.messages[0]).toEqual({ role: 'user', content: [{ type: 'text', text: 'weather?' }] });
-    expect(r.messages[1].content[1]).toEqual({ type: 'tool_use', id: 't1', name: 'web_search', input: { query: 'x' } });
-    expect(r.messages[2].content[0]).toEqual({ type: 'tool_result', tool_use_id: 't1', content: 'sunny' });
+    expect(r.messages[1]!.content[1]).toEqual({ type: 'tool_use', id: 't1', name: 'web_search', input: { query: 'x' } });
+    expect(r.messages[2]!.content[0]).toEqual({ type: 'tool_result', tool_use_id: 't1', content: 'sunny' });
     // Consecutive assistant / user messages are each merged into one
     expect(r.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user']);
-    expect(r.messages[4].content[0]).toMatchObject({ tool_use_id: 't2', is_error: true });
+    expect(r.messages[4]!.content[0]).toMatchObject({ tool_use_id: 't2', is_error: true });
   });
 
   it('builds a request with max_tokens, cache breakpoints and tools', () => {
@@ -48,8 +48,8 @@ describe('Anthropic adapter', () => {
     });
     expect(b.max_tokens).toBeGreaterThan(0);
     expect(b.temperature).toBe(1);
-    expect(b.system?.[0].cache_control).toEqual({ type: 'ephemeral' });
-    expect(b.messages[0].content[0]).toMatchObject({ cache_control: { type: 'ephemeral' } });
+    expect(b.system?.[0]!.cache_control).toEqual({ type: 'ephemeral' });
+    expect(b.messages[0]!.content[0]).toMatchObject({ cache_control: { type: 'ephemeral' } });
     expect(b.tools?.[0]).toEqual({ name: 'echo', description: 'd', input_schema: { type: 'object' } });
   });
 
@@ -116,7 +116,7 @@ describe('Anthropic adapter', () => {
     const raw = (evs.find((e) => e.type === 'provider-content') as Extract<ProviderEvent, { type: 'provider-content' }>).content;
     expect(raw[0]).toEqual({ type: 'thinking', thinking: 'Weighing it.', signature: 'SIG' });
     const sent = toAnthropic([msg('user', [{ type: 'text', text: 'x' }]), { ...msg('assistant', []), vendorState: { providerContent: { provider: 'anthropic', content: raw } } }]);
-    expect(sent.messages[1].content).toEqual(raw);
+    expect(sent.messages[1]!.content).toEqual(raw);
   });
 
   it('keeps each whole thinking block with its signature, and sends it back unchanged before the step\'s tool call, in later turns and to another model too', async () => {
@@ -162,10 +162,10 @@ describe('Anthropic adapter', () => {
     // An older model is sent the same blocks (its API drops what it cannot read) and asked for no thinking
     const older = buildAnthropicBody({ model: 'claude-opus-4-8', messages: [msg('user', [{ type: 'text', text: 'x' }]), answer], signal: new AbortController().signal });
     expect(older.thinking).toBeUndefined();
-    expect(older.messages[1].content[0]).toEqual({ type: 'thinking', thinking: 'Check the file.', signature: 'SIG1' });
+    expect(older.messages[1]!.content[0]).toEqual({ type: 'thinking', thinking: 'Check the file.', signature: 'SIG1' });
     // Reasoning without a signature, or signed by another provider, is not sent
     const others = toAnthropic([msg('user', [{ type: 'text', text: 'x' }]), msg('assistant', [{ type: 'reasoning', text: 'plain' }, { type: 'reasoning', text: 'g', signature: { provider: 'gemini', value: 'G' } }, { type: 'text', text: 'ok' }])]);
-    expect(others.messages[1].content).toEqual([{ type: 'text', text: 'ok' }]);
+    expect(others.messages[1]!.content).toEqual([{ type: 'text', text: 'ok' }]);
   });
 
   it('gives no signature for a thinking block the stream cut off', async () => {
@@ -298,16 +298,16 @@ describe('build-time custom providers', () => {
   });
   it('makes a key-optional preset, whose key is not checked', () => {
     const [ollama, lab] = parseCustomProviders(json);
-    expect(customPreset(ollama).modelsNeedKey).toBe(false);
-    expect(customPreset(lab).modelsNeedKey).toBe(true);
-    expect(ollama.keyCheck).toBeUndefined();
+    expect(customPreset(ollama!).modelsNeedKey).toBe(false);
+    expect(customPreset(lab!).modelsNeedKey).toBe(true);
+    expect(ollama!.keyCheck).toBeUndefined();
   });
 });
 
 describe('provider order', () => {
   it('lists providers alphabetically by label', async () => {
     const { PRESET_ORDER, PRESETS } = await import('./registry');
-    const labels = PRESET_ORDER.map((id) => PRESETS[id].label);
+    const labels = PRESET_ORDER.map((id) => PRESETS[id]!.label);
     expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })));
     expect(PRESET_ORDER[0]).toBe('anthropic');
   });

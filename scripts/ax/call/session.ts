@@ -135,7 +135,8 @@ function parsed(args: unknown): unknown {
 /** The tools' services: Tavily's search answers from the fixtures; nothing else is reached */
 const services: Transport = {
   async fetch(url, init) {
-    if (String(url) === joinUrl(SERVICES.tavily.baseUrl, 'search')) {
+    const tavily = SERVICES.tavily;
+    if (String(url) === joinUrl(tavily.baseUrl, 'search')) {
       const query = stringOf(fieldsOf(JSON.parse(String(init.body))).query);
       if (query === undefined) throw new Error('The search request has no query');
       return new Response(JSON.stringify({ results: searchFixture(query) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -160,8 +161,10 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
     if (!last) throw new Error(`The scene ${sceneName} has no [REQUEST] to put the request in`);
     history = [...set.history.slice(0, -1), { ...last, parts: [{ type: 'text', text: request }] }];
   }
-  const steps = turns.flatMap((t) => t.steps);
-  const out: StepResult[] = steps.map(() => ({ asked: [] }));
+  // Each turn's calls, each with the result it fills in
+  const made = turns.map((turn) => ({ turn, calls: turn.steps.map((step): { step: Step; r: StepResult } => ({ step, r: { asked: [] } })) }));
+  const steps = made.flatMap((t) => t.calls.map((c) => c.step));
+  const out = made.flatMap((t) => t.calls.map((c) => c.r));
   const state: AxState = { before: await filesNow(), turns: [], offered: [], tokens: { requests: 0, sent: 0 } };
   const callId = (i: number) => `ax_${i + 1}`;
   // The call running now (counted over all turns): the one the last request was answered with
@@ -224,7 +227,7 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
     // Open, as the user has it while the reply is written (what the tools read of the reply so far comes from there)
     currentId.value = shownId.value = cid;
     let offset = 0;
-    for (const [n, turn] of turns.entries()) {
+    for (const [n, { turn, calls: turnCalls }] of made.entries()) {
       if (n > 0) history = [...history, userMessage(conv(), history, turn.request ?? '')];
       messages.value = history;
       const first = offset;
@@ -243,15 +246,14 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
       });
       state.tokens.requests += requests.length;
       state.tokens.sent += requests.reduce((k, b) => k + tokensOf(b), 0);
-      for (const i of turn.steps.keys()) {
-        const r = out[first + i];
+      for (const [i, { r }] of turnCalls.entries()) {
         // The results come after the model's message with the call, at the end of the next request
-        const next = requests[i + 1];
+        const [sent, next] = [requests[i], requests[i + 1]];
         const part = message.parts.find((p) => p.type === 'tool' && p.toolCallId === callId(first + i));
-        if (!next || !part || part.type !== 'tool') continue;
+        if (!sent || !next || !part || part.type !== 'tool') continue;
         const results = next.messages.slice(next.messages.findLastIndex((m) => m.role === 'assistant') + 1);
         r.result = { content: results.map(textOf).join('\n\n'), isError: part.state === 'output-error' || part.state === 'output-denied' };
-        const before = new Map((requests[i].tools ?? []).map((t) => [t.function.name, JSON.stringify(t)]));
+        const before = new Map((sent.tools ?? []).map((t) => [t.function.name, JSON.stringify(t)]));
         const after = next.tools ?? [];
         const tools = {
           added: after.filter((t) => !before.has(t.function.name)),
@@ -260,10 +262,7 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
         };
         if (tools.added.length || tools.changed.length || tools.removed.length) r.tools = tools;
       }
-      const calls = turn.steps.map((s, i): CallRecord => {
-        const r = out[first + i];
-        return { name: s.name, arguments: parsed(s.arguments), ...(r.result ? { result: r.result } : {}), asked: r.asked };
-      });
+      const calls = turnCalls.map(({ step: s, r }): CallRecord => ({ name: s.name, arguments: parsed(s.arguments), ...(r.result ? { result: r.result } : {}), asked: r.asked }));
       state.turns.push({ calls, files: await filesNow(), folders: allFolders().map((f) => f.path).sort(), ...(turn.answer !== undefined ? { answer: turn.answer } : {}) });
       history = answered;
       offset += turn.steps.length;

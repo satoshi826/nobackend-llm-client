@@ -7,7 +7,7 @@ describe('error log', () => {
     noteError({ source: 'window', message: 'x'.repeat(1000) });
     const list = recentErrors();
     expect(list).toHaveLength(20);
-    expect(list[0].message).toBe('error 6 second line');
+    expect(list[0]!.message).toBe('error 6 second line');
     expect(list.at(-1)!.message).toHaveLength(300);
   });
 });

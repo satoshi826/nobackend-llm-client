@@ -15,7 +15,8 @@ export function compile(patterns: string[], o: { fixed?: boolean; extended?: boo
     if (o.line) s = `^(?:${s})$`;
     return s;
   });
-  return new RegExp(sources.length === 1 ? sources[0] : sources.map((s) => `(?:${s})`).join('|'), (o.ignoreCase ? 'i' : '') + (o.global ? 'g' : ''));
+  const [only, ...more] = sources;
+  return new RegExp(only !== undefined && !more.length ? only : sources.map((s) => `(?:${s})`).join('|'), (o.ignoreCase ? 'i' : '') + (o.global ? 'g' : ''));
 }
 
 const grep: Command = {
@@ -131,11 +132,11 @@ const grep: Command = {
         }
         return;
       }
-      for (let i = 0; i < lines.length; i++) {
-        const hit = (max === undefined || count < max) && re.test(lines[i]) !== invert;
+      for (const [i, line] of lines.entries()) {
+        const hit = (max === undefined || count < max) && re.test(line) !== invert;
         if (!hit) {
           if (afterLeft > 0 && !listing) {
-            push(i, '-', lines[i]);
+            push(i, '-', line);
             afterLeft--;
           } else if (max !== undefined && count >= max) break;
           continue;
@@ -146,9 +147,9 @@ const grep: Command = {
         const from = Math.max(lastPrinted + 1, i - before);
         // Groups of context are separated by --, also from one file to the next
         if (context && printedAny && (lastPrinted < 0 || from > lastPrinted + 1)) out.push('--');
-        for (let k = from; k < i; k++) push(k, '-', lines[k]);
-        if (!o.has('o')) push(i, ':', lines[i]);
-        else if (!invert) for (const m of lines[i].matchAll(reG)) if (m[0]) push(i, ':', m[0]);
+        for (const [k, l] of lines.slice(from, i).entries()) push(from + k, '-', l);
+        if (!o.has('o')) push(i, ':', line);
+        else if (!invert) for (const [m] of line.matchAll(reG)) if (m) push(i, ':', m);
         afterLeft = after;
       }
       if (out.length) await ctx.stdout.write(`${out.join('\n')}\n`);
@@ -229,8 +230,8 @@ interface Found {
 
 class FindError extends Error {}
 
-/** -size's units, in bytes (none: blocks of 512) */
-const SIZE_UNITS: Record<string, number> = { b: 512, '': 512, c: 1, k: 1024, w: 2, M: 1048576, G: 1073741824 };
+/** -size's units, in bytes (none: blocks of 512, as b) */
+const SIZE_UNITS: Partial<Record<string, number>> = { b: 512, c: 1, k: 1024, w: 2, M: 1048576, G: 1073741824 };
 
 const find: Command = {
   name: 'find',
@@ -238,9 +239,10 @@ const find: Command = {
   usage: 'find [PATH]... [-maxdepth N] [-mindepth N] [EXPRESSION: -name GLOB -iname GLOB -path GLOB -type f|d -size [+-]N[ckMG] -newer FILE -empty ! -not -a -o ( ) -print -print0 -prune -delete -exec CMD {} ; -exec CMD {} +]',
   async run(ctx) {
     const argv = ctx.argv.slice(1);
-    const starts: string[] = [];
-    let i = 0;
-    while (i < argv.length && !/^[-!(]/.test(argv[i])) starts.push(argv[i++]);
+    // The paths come before the first word that starts an expression
+    const end = argv.findIndex((a) => /^[-!(]/.test(a));
+    const starts = end < 0 ? argv : argv.slice(0, end);
+    const toks = end < 0 ? [] : argv.slice(end);
     if (!starts.length) starts.push('.');
     let maxdepth = Infinity;
     let mindepth = 0;
@@ -248,7 +250,6 @@ const find: Command = {
     let hasAction = false;
     const batches: Batch[] = [];
     let code = 0;
-    const toks = argv.slice(i);
     let k = 0;
     const need = (name: string) => {
       const v = toks[k++];
@@ -297,13 +298,14 @@ const find: Command = {
           const v = need(t);
           const m = /^([+-]?)([0-9]+)([bckwMG]?)$/.exec(v);
           if (!m) throw new FindError(`invalid -size type \`${v}'`);
-          const unit = SIZE_UNITS[m[3]];
-          const n = Number(m[2]);
+          const [, sign, digits, suffix = ''] = m;
+          const unit = SIZE_UNITS[suffix] ?? 512;
+          const n = Number(digits);
           return {
             t: 'test',
             run: async (p) => {
               const size = Math.ceil(p.stat.size / unit);
-              return m[1] === '+' ? size > n : m[1] === '-' ? size < n : size === n;
+              return sign === '+' ? size > n : sign === '-' ? size < n : size === n;
             }
           };
         }
@@ -342,7 +344,7 @@ const find: Command = {
           const cmd: string[] = [];
           for (;;) {
             const a = toks[k++];
-            if (a === undefined) throw new FindError('missing argument to `-exec\'');
+            if (a === undefined || (a === ';' && !cmd.length)) throw new FindError('missing argument to `-exec\'');
             if (a === ';') return { t: 'exec', argv: cmd };
             if (a === '+' && cmd.at(-1) === '{}') {
               const batch: Batch = { argv: cmd.slice(0, -1), paths: [] };
@@ -479,9 +481,9 @@ function splitArgs(s: string): string[] | string {
   let cur = '';
   let has = false;
   for (let i = 0; i < s.length; i++) {
-    const c = s[i];
+    const c = s.charAt(i);
     if (c === '\\' && i + 1 < s.length) {
-      cur += s[++i];
+      cur += s.charAt(++i);
       has = true;
     } else if (c === '"' || c === "'") {
       const end = s.indexOf(c, i + 1);

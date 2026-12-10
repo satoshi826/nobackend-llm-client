@@ -38,13 +38,15 @@ export function tagKeys(e: KeyboardEvent, api: ComposerApi): boolean {
   // Only for the tag at the end, where the caret is
   if (!list.length || e.isComposing || !(box instanceof HTMLTextAreaElement) || box.selectionStart !== api.text.length) return false;
   const i = activeIndex(api.text, list.length);
+  const shown = list[i];
+  if (!shown) return false;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     active.value = { text: api.text, index: (i + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length };
   } else if (e.key === 'Tab' && !e.shiftKey) {
-    pick(api, list[i]);
-  } else if (e.key === 'Enter' && !e.shiftKey && !touchDevice && tagText(list[i].name).toLowerCase() !== tagQuery(api.text).trim().toLowerCase()) {
+    pick(api, shown);
+  } else if (e.key === 'Enter' && !e.shiftKey && !touchDevice && tagText(shown.name).toLowerCase() !== tagQuery(api.text).trim().toLowerCase()) {
     // Enter sends as usual once the tag is typed out in full
-    pick(api, list[i]);
+    pick(api, shown);
   } else return false;
   e.preventDefault();
   return true;

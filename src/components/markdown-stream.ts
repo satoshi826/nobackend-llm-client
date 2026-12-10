@@ -37,6 +37,11 @@ const ITEM = /^(?:([-*+])|\d{1,9}([.)])) (?! )/;
 /** A link reference definition, which links text anywhere in the answer: a table or list with one is drawn whole */
 const DEFINITION = /\[[^\]\n]*\]:/;
 
+/** The mark of an item ITEM matched: its bullet, else the delimiter after its number (one of the two is always there) */
+function markOf([, bullet, delimiter = '']: RegExpExecArray): ListMark {
+  return { ordered: bullet === undefined, mark: bullet ?? delimiter };
+}
+
 function newlines(s: string): number {
   let n = 0;
   for (let i = s.indexOf('\n'); i >= 0; i = s.indexOf('\n', i + 1)) n++;
@@ -72,7 +77,8 @@ function rowStarts(src: string, list: ListMark | null): number[] | null {
     const nl = src.indexOf('\n', pos);
     const line = src.slice(pos, nl < 0 ? src.length : nl);
     const item = list && ITEM.exec(line);
-    if (!list ? line[0] === '|' : item && (item[1] ?? item[2]) === list.mark && !item[1] === list.ordered) {
+    const mark = item && markOf(item);
+    if (!list ? line[0] === '|' : mark && mark.mark === list.mark && mark.ordered === list.ordered) {
       starts.push(pos);
       indent = ' '.repeat(item ? item[0].length : 0);
     } else if (!list || !starts.length || !line.startsWith(indent) || (nl >= 0 && !line.trim())) return null;
@@ -99,8 +105,7 @@ function rowNodes(frag: DocumentFragment, list: ListMark | null): ChildNode[] | 
  * alone, which must draw the nodes before it
  */
 function openRows(src: string, at: number, nodes: ChildNode[], render: (src: string) => DocumentFragment): OpenRows | null {
-  let last = nodes.length - 1;
-  while (last >= 0 && nodes[last].nodeType === Node.TEXT_NODE && !nodes[last].textContent?.trim()) last--;
+  const last = nodes.findLastIndex((n) => n.nodeType !== Node.TEXT_NODE || !!n.textContent?.trim());
   const el = nodes[last];
   const table = el instanceof HTMLTableElement;
   if (!(table || el instanceof HTMLUListElement || el instanceof HTMLOListElement) || /[\r\0]/.test(src) || DEFINITION.test(src)) return null;
@@ -119,7 +124,7 @@ function openRows(src: string, at: number, nodes: ChildNode[], render: (src: str
     }
     const item = !table && ITEM.exec(src.slice(from));
     if (!table && !item) continue;
-    const list = item ? { ordered: !item[1], mark: item[1] ?? item[2] } : null;
+    const list = item ? markOf(item) : null;
     const starts = rowStarts(src.slice(rows), list);
     // Too many: what is before it taken as rows; too few: from a later line there are fewer still
     if (!starts || starts.length > body.childElementCount) continue;
@@ -127,8 +132,9 @@ function openRows(src: string, at: number, nodes: ChildNode[], render: (src: str
     // The last row may still change: a list's last item, a table's last line until its line end
     const live = list || !src.endsWith('\n') ? starts.length - 1 : starts.length;
     const before = render(src.slice(0, from)).childNodes;
-    if (before.length !== last || ![...before].every((n, i) => n.isEqualNode(nodes[i]))) return null;
-    const kept = live < starts.length ? [...body.childNodes].indexOf(body.children[live]) : body.childNodes.length;
+    if (before.length !== last || !nodes.slice(0, last).every((n, i) => n.isEqualNode(before.item(i)))) return null;
+    const liveRow = live < starts.length ? body.children[live] : undefined;
+    const kept = liveRow ? [...body.childNodes].indexOf(liveRow) : body.childNodes.length;
     return { at: at + from, done: rows - from + (starts[live] ?? src.length - rows), head, list, body, kept };
   }
   return null;

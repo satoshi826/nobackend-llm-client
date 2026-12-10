@@ -199,8 +199,7 @@ class Run {
         } finally {
           st.cond--;
         }
-        for (let i = 0; i < n.rest.length; i++) {
-          const { op, node } = n.rest[i];
+        for (const [i, { op, node }] of n.rest.entries()) {
           if ((op === '&&') !== (s === 0)) continue;
           const last = i === n.rest.length - 1;
           if (!last) st.cond++;
@@ -327,8 +326,9 @@ class Run {
   }
 
   private async pipeline(n: Node & { t: 'pipeline' }, st: State, io: Io): Promise<number> {
-    if (n.cmds.length === 1) {
-      const s = await this.condition(n.cmds[0], st, io);
+    const [only] = n.cmds;
+    if (n.cmds.length === 1 && only) {
+      const s = await this.condition(only, st, io);
       return n.bang ? Number(!s) : s;
     }
     const pipes = n.cmds.slice(1).map(() => new Pipe());
@@ -376,7 +376,8 @@ class Run {
   /** Runs a command by name: a builtin, a command, or says it is not there */
   private async command(argv: string[], st: State, io: Io, assigns: [string, string][] = []): Promise<number> {
     await this.tick();
-    const name = argv[0];
+    const [name] = argv;
+    if (name === undefined) throw new Error('A command to run needs a name');
     if (isOwnBuiltin(name)) {
       // VAR=x builtin: the variables hold for that builtin only
       const saved = assigns.map(([k]) => [k, st.vars.get(k)] as const);
@@ -547,11 +548,12 @@ class Run {
   /** A redirection's file: one word after expansion, else "ambiguous redirect" (null, printed) */
   private async redirTarget(w: Word, st: State, io: Io): Promise<string | null> {
     const fields = await this.words([w], st, io);
-    if (fields.length !== 1) {
+    const [field, ...more] = fields;
+    if (field === undefined || more.length) {
       await this.say(io, st, `${this.source(w)}: ambiguous redirect`);
       return null;
     }
-    return fields[0];
+    return field;
   }
 
   /** The word as it was written, for messages */
@@ -601,13 +603,13 @@ class Run {
         }
         let code = 0;
         for (const a of args) {
-          const m = /^([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$/s.exec(a);
-          if (!m) {
+          const [, k, v] = /^([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$/s.exec(a) ?? [];
+          if (k === undefined) {
             code = await err(`\`${a}': not a valid identifier`);
             continue;
           }
-          this.setVar(st, m[1], m[2] ?? this.getVar(st, m[1]) ?? '', true);
-          if (m[2] === undefined && !st.vars.has(m[1])) st.vars.set(m[1], { value: '', exported: true });
+          this.setVar(st, k, v ?? this.getVar(st, k) ?? '', true);
+          if (v === undefined && !st.vars.has(k)) st.vars.set(k, { value: '', exported: true });
         }
         return code;
       }
@@ -658,30 +660,32 @@ class Run {
       case 'help':
         return this.help(args, io);
       case 'env': {
-        let i = 0;
         const assigns: [string, string][] = [];
-        for (; i < args.length; i++) {
-          const m = /^([^=]+)=(.*)$/s.exec(args[i]);
-          if (!m) break;
-          assigns.push([m[1], m[2]]);
+        for (const a of args) {
+          const eq = a.indexOf('=');
+          if (eq <= 0) break;
+          assigns.push([a.slice(0, eq), a.slice(eq + 1)]);
         }
-        if (args[i]?.startsWith('-')) return err(`invalid option -- '${args[i].slice(1)}'`, 125);
-        if (i < args.length) return this.command(args.slice(i), copy(st), io, assigns);
+        const cmd = args.slice(assigns.length);
+        const [first] = cmd;
+        if (first?.startsWith('-')) return err(`invalid option -- '${first.slice(1)}'`, 125);
+        if (first !== undefined) return this.command(cmd, copy(st), io, assigns);
         for (const [k, v] of this.env(st, assigns)) await io.stdout.write(`${k}=${v}\n`);
         return 0;
       }
       case 'sh':
       case 'bash': {
-        if (args[0] !== '-c' || args.length < 2) {
-          await this.say(io, st, `${name}: not supported in this shell: ${args[0]?.startsWith('-') ? `${name} ${args[0]}` : 'running a script file (use -c)'}`);
+        const [flag, script, arg0 = name] = args;
+        if (flag !== '-c' || script === undefined) {
+          await this.say(io, st, `${name}: not supported in this shell: ${flag?.startsWith('-') ? `${name} ${flag}` : 'running a script file (use -c)'}`);
           return 2;
         }
         const sub = copy(st);
-        sub.name = args[2] ?? name;
+        sub.name = arg0;
         sub.args = args.slice(3);
         sub.cond = 0;
         sub.loops = 0;
-        return this.script(args[1], sub, io, args[2] ?? name);
+        return this.script(script, sub, io, arg0);
       }
     }
   }
@@ -691,13 +695,13 @@ class Run {
       for (const [k, v] of [...st.vars].sort(([a], [b]) => cmp(a, b))) await io.stdout.write(`${k}=${/^[\w./:-]*$/.test(v.value) ? v.value : `'${v.value.replace(/'/g, "'\\''")}'`}\n`);
       return 0;
     }
-    for (let i = 0; i < args.length; i++) {
-      const a = args[i];
+    const rest = args.values();
+    for (const a of rest) {
       if (a === '--') {
-        st.args = args.slice(i + 1);
+        st.args = [...rest];
         return 0;
       }
-      const on = a[0] === '-';
+      const on = a.charAt(0) === '-';
       if (!/^[-+][a-zA-Z]+$/.test(a)) {
         await this.say(io, st, `set: ${a}: invalid option`);
         return 2;
@@ -706,7 +710,7 @@ class Run {
         if (c === 'e') st.errexit = on;
         else if (c === 'u') st.nounset = on;
         else if (c === 'o') {
-          const opt = args[++i];
+          const opt = rest.next().value;
           if (opt === 'pipefail') st.pipefail = on;
           else if (opt === 'errexit') st.errexit = on;
           else if (opt === 'nounset') st.nounset = on;
@@ -715,7 +719,7 @@ class Run {
             return 2;
           }
         } else {
-          await this.say(io, st, `set: not supported in this shell: ${a[0]}${c}`);
+          await this.say(io, st, `set: not supported in this shell: ${a.charAt(0)}${c}`);
           return 2;
         }
       }
@@ -727,11 +731,11 @@ class Run {
     let raw = false;
     let delim = '\n';
     const names: string[] = [];
-    for (let i = 0; i < args.length; i++) {
-      const a = args[i];
+    const rest = args.values();
+    for (const a of rest) {
       if (a === '-r') raw = true;
-      else if (a === '-d') delim = args[++i] ?? '';
-      else if (a === '-p') i++;
+      else if (a === '-d') delim = rest.next().value ?? '';
+      else if (a === '-p') rest.next();
       else if (a === '-s' || a === '-e') continue;
       else if (a.startsWith('-')) {
         await this.say(io, st, `read: not supported in this shell: ${a}`);
@@ -762,21 +766,21 @@ class Run {
     const isIfs = (c: string) => ifs.includes(c);
     let i = 0;
     const skipWs = () => {
-      while (i < line.length && isWs(line[i])) i++;
+      while (i < line.length && isWs(line.charAt(i))) i++;
     };
     skipWs();
-    for (let n = 0; n < names.length; n++) {
+    for (const [n, name] of names.entries()) {
       if (n === names.length - 1) {
         let end = line.length;
-        while (end > i && isWs(line[end - 1])) end--;
-        this.setVar(st, names[n], line.slice(i, end));
+        while (end > i && isWs(line.charAt(end - 1))) end--;
+        this.setVar(st, name, line.slice(i, end));
         break;
       }
       const start = i;
-      while (i < line.length && !isIfs(line[i])) i++;
-      this.setVar(st, names[n], line.slice(start, i));
+      while (i < line.length && !isIfs(line.charAt(i))) i++;
+      this.setVar(st, name, line.slice(start, i));
       skipWs();
-      if (i < line.length && isIfs(line[i]) && !isWs(line[i])) {
+      if (i < line.length && isIfs(line.charAt(i)) && !isWs(line.charAt(i))) {
         i++;
         skipWs();
       }
@@ -970,7 +974,8 @@ class Run {
           out.push({ s: p.v, q: true, x: false });
           break;
         case 'dq': {
-          if (p.parts.length === 1 && p.parts[0].k === 'param' && p.parts[0].name === '@' && !p.parts[0].op) {
+          const [only] = p.parts;
+          if (p.parts.length === 1 && only?.k === 'param' && only.name === '@' && !only.op) {
             if (!st.args.length) out.push({ s: '', q: false, x: true });
             st.args.forEach((a, i) => out.push(...(i ? [{ s: '', q: true, x: false, brk: true }] : []), { s: a, q: true, x: false }));
             break;
@@ -995,7 +1000,7 @@ class Run {
 
   /** $(…): its output without the newlines at its end; $(< file) is the file's text */
   private async substitute(body: Node, st: State, io: Io): Promise<string> {
-    if (body.t === 'simple' && !body.words.length && !body.assigns.length && body.redirs.length === 1 && body.redirs[0].op === '<') body = { ...body, words: [[{ k: 'lit', v: 'cat' }]] };
+    if (body.t === 'simple' && !body.words.length && !body.assigns.length && body.redirs.length === 1 && body.redirs[0]?.op === '<') body = { ...body, words: [[{ k: 'lit', v: 'cat' }]] };
     const sub = copy(st);
     sub.cond = 0;
     sub.loops = 0;
@@ -1129,7 +1134,7 @@ class Run {
       }
       let piece = '';
       for (let i = 0; i < s.s.length; i++) {
-        const c = s.s[i];
+        const c = s.s.charAt(i);
         if (!ifs.includes(c)) {
           piece += c;
           continue;
@@ -1153,11 +1158,12 @@ class Run {
 
   /** The paths a pattern matches (sorted), as it names them; none: [] */
   private async glob(pattern: string, st: State): Promise<string[]> {
-    const parts = pattern.split('/');
-    let found: string[] = [pattern.startsWith('/') ? '/' : ''];
+    const absolute = pattern.startsWith('/');
+    // An absolute pattern's first part is the '' before its leading '/'
+    const parts = pattern.split('/').slice(absolute ? 1 : 0);
+    let found: string[] = [absolute ? '/' : ''];
     const join = (p: string, n: string) => (p === '' ? n : p.endsWith('/') ? p + n : `${p}/${n}`);
-    for (let i = pattern.startsWith('/') ? 1 : 0; i < parts.length; i++) {
-      const part = parts[i];
+    for (const [i, part] of parts.entries()) {
       if (part === '') {
         if (i === parts.length - 1) {
           const dirs: string[] = [];
@@ -1260,19 +1266,19 @@ function braces(w: Word): Word[] {
 
 /** {1..10}, {01..10}, {1..10..2}, {a..e} */
 function sequence(s: string): string[] | null {
-  const num = /^(-?[0-9]+)\.\.(-?[0-9]+)(?:\.\.(-?[0-9]+))?$/.exec(s);
-  if (num) {
-    const [a, b] = [Number(num[1]), Number(num[2])];
-    const step = Math.abs(Number(num[3] ?? 1)) || 1;
-    const width = /^-?0[0-9]/.test(num[1]) || /^-?0[0-9]/.test(num[2]) ? Math.max(num[1].length, num[2].length) : 0;
+  const [, from, to, by] = /^(-?[0-9]+)\.\.(-?[0-9]+)(?:\.\.(-?[0-9]+))?$/.exec(s) ?? [];
+  if (from !== undefined && to !== undefined) {
+    const [a, b] = [Number(from), Number(to)];
+    const step = Math.abs(Number(by ?? 1)) || 1;
+    const width = /^-?0[0-9]/.test(from) || /^-?0[0-9]/.test(to) ? Math.max(from.length, to.length) : 0;
     const out: string[] = [];
     for (let v = a; a <= b ? v <= b : v >= b; v += a <= b ? step : -step) out.push(width ? (v < 0 ? `-${String(-v).padStart(width - 1, '0')}` : String(v).padStart(width, '0')) : String(v));
     return out;
   }
-  const ch = /^([A-Za-z])\.\.([A-Za-z])(?:\.\.(-?[0-9]+))?$/.exec(s);
-  if (ch) {
-    const [a, b] = [ch[1].charCodeAt(0), ch[2].charCodeAt(0)];
-    const step = Math.abs(Number(ch[3] ?? 1)) || 1;
+  const [, first, last, chBy] = /^([A-Za-z])\.\.([A-Za-z])(?:\.\.(-?[0-9]+))?$/.exec(s) ?? [];
+  if (first !== undefined && last !== undefined) {
+    const [a, b] = [first.charCodeAt(0), last.charCodeAt(0)];
+    const step = Math.abs(Number(chBy ?? 1)) || 1;
     const out: string[] = [];
     for (let v = a; a <= b ? v <= b : v >= b; v += a <= b ? step : -step) out.push(String.fromCharCode(v));
     return out;

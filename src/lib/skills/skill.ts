@@ -8,7 +8,7 @@ import { formatNumber, TranslatedError } from '../i18n';
 import { t } from './messages';
 import { skillNameProblem, SKILL_MD } from './files';
 import { skillMdOf } from '../model-path';
-import { isRecord } from '../parse';
+import { isOneOf, isRecord } from '../parse';
 
 export type { Skill } from '../db/schema';
 
@@ -55,25 +55,28 @@ function unquote(v: string): string {
 }
 
 /** The keys the app reads from front matter; every other key is kept as written (SkillDraft.frontmatter) */
-const KNOWN_KEYS = new Set(['name', 'description', 'disable-model-invocation']);
+const KNOWN_KEYS = ['name', 'description', 'disable-model-invocation'] as const;
+type KnownKey = (typeof KNOWN_KEYS)[number];
 
 /**
  * Front matter: the values of the keys the app reads (single line, quoted, | and > blocks), and the lines of every other
  * key as they are (with what is nested under it), so nothing in them can break reading or be lost
  */
-function parseFrontmatter(src: string): { values: Record<string, string>; rest: string } {
-  const values: Record<string, string> = {};
+function parseFrontmatter(src: string): { values: Partial<Record<KnownKey, string>>; rest: string } {
+  const values: Partial<Record<KnownKey, string>> = {};
   const rest: string[] = [];
-  const lines = src.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const m = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(lines[i]);
-    // Lines under a key: indented, blank, or a list at the key's own indent
-    const nested: string[] = [];
-    while (i + 1 < lines.length && (/^\s+\S/.test(lines[i + 1]) || lines[i + 1].trim() === '' || lines[i + 1].startsWith('- '))) nested.push(lines[++i]);
-    if (!m) continue;
-    const [, key, raw] = m;
-    if (!KNOWN_KEYS.has(key)) {
-      rest.push(lines[i - nested.length], ...nested);
+  // Each line with the lines under it: indented, blank, or a list at the key's own indent
+  const entries: { line: string; nested: string[] }[] = [];
+  for (const line of src.split(/\r?\n/)) {
+    const last = entries.at(-1);
+    if (last && (/^\s+\S/.test(line) || line.trim() === '' || line.startsWith('- '))) last.nested.push(line);
+    else entries.push({ line, nested: [] });
+  }
+  for (const { line, nested } of entries) {
+    const [, key, raw] = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line) ?? [];
+    if (key === undefined || raw === undefined) continue;
+    if (!isOneOf(KNOWN_KEYS, key)) {
+      rest.push(line, ...nested);
       continue;
     }
     const block = /^([|>])[-+]?\s*$/.exec(raw);
@@ -85,20 +88,20 @@ function parseFrontmatter(src: string): { values: Record<string, string>; rest: 
       values[key] = unquote(raw);
     }
   }
-  while (rest.length && !rest[rest.length - 1].trim()) rest.pop();
+  while (rest.at(-1)?.trim() === '') rest.pop();
   return { values, rest: rest.join('\n') };
 }
 
 /** Parse a SKILL.md. Throws if there is no front matter */
 export function parseSkillMd(text: string): SkillDraft {
   const src = text.replace(/^\uFEFF/, '');
-  const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)([\s\S]*)$/.exec(src);
-  if (!m) throw new Error(t('parse.noFrontmatter'));
-  const { values: fm, rest } = parseFrontmatter(m[1]);
+  const [, head, body] = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)([\s\S]*)$/.exec(src) ?? [];
+  if (head === undefined || body === undefined) throw new Error(t('parse.noFrontmatter'));
+  const { values: fm, rest } = parseFrontmatter(head);
   return {
     name: (fm.name ?? '').trim(),
     description: (fm.description ?? '').trim(),
-    body: m[2].replace(/^\s*\n/, '').trimEnd(),
+    body: body.replace(/^\s*\n/, '').trimEnd(),
     modelInvocable: !/^(true|yes)$/i.test(fm['disable-model-invocation'] ?? ''),
     // Longer than any real one: left out whole (cut, it would no longer be YAML)
     ...(rest && rest.length <= FRONTMATTER_MAX ? { frontmatter: rest } : {})

@@ -2,8 +2,8 @@
 // at build time.
 import type { ModelInfo, ProviderEvent, ProviderPreset } from '../types';
 import { ANTHROPIC_PARAMS, CHAT_COMPLETIONS_PARAMS, claudeThinking, GEMINI_PARAMS, geminiLevels, openaiEfforts, RESPONSES_PARAMS } from '../apis';
-import { ENDPOINTS, type Endpoint } from '../endpoints';
-import { definePreset, FLEX_PARAMS, flexTier } from './define';
+import type { Endpoint } from '../endpoints';
+import { builtin, definePreset, FLEX_PARAMS, flexTier } from './define';
 import { t as tp } from './messages';
 import { timeOf } from './hosts';
 import { fieldsOf, isRecord, listOf, numberOf, stringOf, stringsOf } from '../../parse';
@@ -13,7 +13,7 @@ function model(providerId: string, id: string, name: string, extra: Partial<Mode
 }
 
 // ---- Anthropic (native Messages API) ----
-export const anthropicPreset = definePreset(ENDPOINTS.anthropic, {
+export const anthropicPreset = definePreset(builtin('anthropic'), {
   pdfInput: true,
   keyUrl: 'https://console.anthropic.com/settings/keys',
   creditUrl: 'https://console.anthropic.com/settings/billing',
@@ -70,7 +70,7 @@ const GEMINI_SKIP = /embedding|tts|imagen|veo|live|native-audio|aqa|learnlm|robo
 const geminiImageOut = (id: string) => /-image(-|$)|nano-banana/.test(id);
 /** Google Search together with function calling: Gemini 3 and later (text models) */
 const geminiSearches = (id: string) => /^gemini-([3-9]|\d{2})/.test(id) && !geminiImageOut(id);
-export const geminiPreset = definePreset(ENDPOINTS.gemini, {
+export const geminiPreset = definePreset(builtin('gemini'), {
   pdfInput: true,
   keyUrl: 'https://aistudio.google.com/apikey',
   creditUrl: 'https://aistudio.google.com/billing',
@@ -124,7 +124,7 @@ const OPENAI_TEXT_ONLY = /^gpt-3\.5|^gpt-4(-\d{4})?$|^o1-mini|^o3-mini/;
 const OPENAI_SKIP = /image|audio|realtime|tts|transcribe|embedding|moderation|search|instruct|dall-e|whisper|babbage|davinci|computer-use|deep-research/;
 /** Models that take the web_search tool (the web search guide: GPT-4o and 4.1 but 4.1-nano, GPT-5 and later, o3 and later) */
 const openaiSearches = (id: string) => /^gpt-(4o|4\.1|[5-9]|\d{2})|^o[3-9]/.test(id) && !id.startsWith('gpt-4.1-nano');
-export const openaiPreset = definePreset(ENDPOINTS.openai, {
+export const openaiPreset = definePreset(builtin('openai'), {
   pdfInput: true,
   keyUrl: 'https://platform.openai.com/api-keys',
   creditUrl: 'https://platform.openai.com/settings/organization/billing',
@@ -162,7 +162,7 @@ export const openaiPreset = definePreset(ENDPOINTS.openai, {
 });
 
 // ---- DeepSeek ----
-export const deepseekPreset = definePreset(ENDPOINTS.deepseek, {
+export const deepseekPreset = definePreset(builtin('deepseek'), {
   keyUrl: 'https://platform.deepseek.com/api_keys',
   creditUrl: 'https://platform.deepseek.com/top_up',
   defaultModels: ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-chat'],
@@ -282,7 +282,7 @@ function queryOf(args: unknown): string | undefined {
     return undefined;
   }
 }
-export const groqPreset = definePreset(ENDPOINTS.groq, {
+export const groqPreset = definePreset(builtin('groq'), {
   keyUrl: 'https://console.groq.com/keys',
   creditUrl: 'https://console.groq.com/settings/billing',
   get freeTier() {

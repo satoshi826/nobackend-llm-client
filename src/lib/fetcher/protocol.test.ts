@@ -86,7 +86,7 @@ describe('fetch page', () => {
         .map((r) => r.split('\n').filter(Boolean))
         .filter((r) => r.length);
       // Every rule that matches a path applies, as on Cloudflare
-      const headers = (path: string) => rules.filter(([p]) => (p.endsWith('*') ? path.startsWith(p.slice(0, -1)) : path === p)).flatMap(([, ...h]) => h.map((x) => x.trim()));
+      const headers = (path: string) => rules.filter(([p]) => (p!.endsWith('*') ? path.startsWith(p!.slice(0, -1)) : path === p)).flatMap(([, ...h]) => h.map((x) => x.trim()));
       for (const n of SANDBOX_NETWORKS)
         for (const path of [`${base}${sandboxPage(n)}`, `${base}${sandboxPage(n)}index.html`]) {
           expect(headers(path).filter((h) => h.startsWith('Content-Security-Policy:'))).toEqual([`Content-Security-Policy: ${sandboxPageCsp(n)}`]);

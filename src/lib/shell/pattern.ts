@@ -2,21 +2,21 @@
 // regular expressions.
 
 /** POSIX character classes ([:alpha:] …) as the inside of a JavaScript class */
-export const CLASSES: Record<string, string> = {
-  alpha: 'a-zA-Z',
-  digit: '0-9',
-  alnum: 'a-zA-Z0-9',
-  upper: 'A-Z',
-  lower: 'a-z',
-  space: ' \\t\\n\\r\\f\\v',
-  blank: ' \\t',
-  punct: '!-\\/:-@\\[-`{-~',
-  xdigit: '0-9A-Fa-f',
-  word: '\\w',
-  cntrl: '\\x00-\\x1f\\x7f',
-  print: '\\x20-\\x7e',
-  graph: '\\x21-\\x7e'
-};
+export const CLASSES = new Map([
+  ['alpha', 'a-zA-Z'],
+  ['digit', '0-9'],
+  ['alnum', 'a-zA-Z0-9'],
+  ['upper', 'A-Z'],
+  ['lower', 'a-z'],
+  ['space', ' \\t\\n\\r\\f\\v'],
+  ['blank', ' \\t'],
+  ['punct', '!-\\/:-@\\[-`{-~'],
+  ['xdigit', '0-9A-Fa-f'],
+  ['word', '\\w'],
+  ['cntrl', '\\x00-\\x1f\\x7f'],
+  ['print', '\\x20-\\x7e'],
+  ['graph', '\\x21-\\x7e']
+]);
 
 const escapeRe = (c: string) => c.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&');
 
@@ -27,31 +27,31 @@ const escapeRe = (c: string) => c.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&');
 function bracket(s: string, i: number, pattern: boolean): { re: string; end: number } | null {
   let j = i + 1;
   let neg = false;
-  if (s[j] === '^' || (pattern && s[j] === '!')) {
+  if (s.charAt(j) === '^' || (pattern && s.charAt(j) === '!')) {
     neg = true;
     j++;
   }
   let body = '';
   let first = true;
   for (; j < s.length; j++) {
-    const c = s[j];
+    const c = s.charAt(j);
     if (c === ']' && !first) return { re: `[${neg ? '^' : ''}${body}]`, end: j + 1 };
     first = false;
-    if (c === '[' && s[j + 1] === ':') {
+    if (c === '[' && s.charAt(j + 1) === ':') {
       const close = s.indexOf(':]', j + 2);
       if (close > 0) {
-        const name = s.slice(j + 2, close);
-        if (!(name in CLASSES)) return null;
-        body += CLASSES[name];
+        const cls = CLASSES.get(s.slice(j + 2, close));
+        if (cls === undefined) return null;
+        body += cls;
         j = close + 1;
         continue;
       }
     }
     if (c === '\\' && pattern && j + 1 < s.length) {
-      body += escapeRe(s[++j]);
+      body += escapeRe(s.charAt(++j));
       continue;
     }
-    if (c === '-' && body && s[j + 1] !== ']') {
+    if (c === '-' && body && s.charAt(j + 1) !== ']') {
       body += '-';
       continue;
     }
@@ -64,10 +64,10 @@ function bracket(s: string, i: number, pattern: boolean): { re: string; end: num
 export function patternSource(p: string): string {
   let out = '';
   for (let i = 0; i < p.length; i++) {
-    const c = p[i];
+    const c = p.charAt(i);
     if (c === '*') out += '[\\s\\S]*';
     else if (c === '?') out += '[\\s\\S]';
-    else if (c === '\\' && i + 1 < p.length) out += escapeRe(p[++i]);
+    else if (c === '\\' && i + 1 < p.length) out += escapeRe(p.charAt(++i));
     else if (c === '[') {
       const b = bracket(p, i, true);
       if (b) {
@@ -97,11 +97,11 @@ export function regexSource(src: string, extended: boolean): string {
   // Where a `*` is a plain character and `^` an anchor in a basic expression: at the start, after \( or \|
   let atStart = true;
   for (let i = 0; i < src.length; i++) {
-    const c = src[i];
+    const c = src.charAt(i);
     const start = atStart;
     atStart = false;
     if (c === '\\' && i + 1 < src.length) {
-      const n = src[++i];
+      const n = src.charAt(++i);
       if (!extended && '(){}|+?'.includes(n)) {
         out += n;
         atStart = n === '(' || n === '|';

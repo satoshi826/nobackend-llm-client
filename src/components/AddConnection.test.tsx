@@ -20,11 +20,11 @@ describe('choosing a provider to add', () => {
     await act(() => render(<AddConnection onAdded={() => {}} />, box));
     const sections = [...box.querySelectorAll('section')];
     expect(sections.map((s) => s.querySelector('h4')?.textContent)).toEqual(['Free tier', 'Others']);
-    const free = [...sections[0].querySelectorAll('button')];
+    const free = [...sections[0]!.querySelectorAll('button')];
     expect(free.map((b) => b.querySelector('span')?.textContent)).toEqual([getPreset('gemini').label, getPreset('groq').label]);
     for (const [i, id] of ['gemini', 'groq'].entries()) {
-      expect(free[i].textContent).toContain(getPreset(id).freeTier);
-      expect(free[i].textContent).not.toContain('Free tier');
+      expect(free[i]!.textContent).toContain(getPreset(id).freeTier);
+      expect(free[i]!.textContent).not.toContain('Free tier');
     }
     render(null, box);
   });

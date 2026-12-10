@@ -92,7 +92,9 @@ export function array<T>(items: Param<T>, o: { maxItems?: number; description?: 
 }
 
 const objectSchema = (shape: Shape): JsonSchema => {
-  const required = Object.keys(shape).filter((k) => !shape[k].optional);
+  const required = Object.entries(shape)
+    .filter(([, p]) => !p.optional)
+    .map(([k]) => k);
   return { type: 'object', properties: Object.fromEntries(Object.entries(shape).map(([k, p]) => [k, p.schema])), ...(required.length ? { required } : {}) };
 };
 
@@ -107,10 +109,10 @@ function fields<S extends Shape>(shape: S, v: Record<string, unknown>, prefix: s
     if (!p) unknown(k);
     else if (x !== null || !p.optional) out[k] = p.read(x, prefix + k);
   }
-  const missing = Object.keys(shape).find((k) => !shape[k].optional && !(k in out));
-  if (missing !== undefined) {
-    const why = shape[missing].missing;
-    const name = prefix + missing;
+  const missing = Object.entries(shape).find(([k, p]) => !p.optional && !(k in out));
+  if (missing) {
+    const [k, { missing: why }] = missing;
+    const name = prefix + k;
     throw new TranslatedError(() => (why ? t('check.missingWhy', { name, why: why() }) : t('check.missing', { name })));
   }
   // The one assertion: each field was read by its own parameter above, which the types cannot follow through the loop
@@ -134,8 +136,8 @@ export const optional = <T>(p: Param<T>): Param<T, true> => ({ ...p, optional: t
  * step (e.g. reference images with an image model that takes none)
  */
 export function args<S extends Shape>(tool: string, shape: S, withheld: Record<string, () => string> = {}): Args<Fields<S>> {
-  const names = Object.keys(shape);
-  const takes = () => (names.length ? names.map((n) => (shape[n].optional ? n : t('check.requiredName', { name: n }))).join(', ') : t('check.none'));
+  const params = Object.entries(shape);
+  const takes = () => (params.length ? params.map(([n, p]) => (p.optional ? n : t('check.requiredName', { name: n }))).join(', ') : t('check.none'));
   return {
     schema: objectSchema(shape),
     parse(raw) {

@@ -17,7 +17,7 @@ function useNearScreen(ref: { current: Element | null }): boolean {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const io = new IntersectionObserver((entries) => setNear(entries[entries.length - 1].isIntersecting), { root: area?.current ?? null, rootMargin: '1500px 0px' });
+    const io = new IntersectionObserver((entries) => setNear(!!entries.at(-1)?.isIntersecting), { root: area?.current ?? null, rootMargin: '1500px 0px' });
     io.observe(el);
     return () => io.disconnect();
   }, [ref, area]);
@@ -72,9 +72,10 @@ export function singleBox(width: number | undefined, height: number | undefined)
 
 /** A message's images: one in its own shape, several as a grid of squares. Each opens the preview, stepping through them */
 export function MediaGrid({ files }: { files: { fileId: string; width?: number; height?: number }[] }) {
-  if (!files.length) return null;
+  const [first] = files;
+  if (!first) return null;
   const open = (i: number) => openPreview(files.map((f) => ({ fileId: f.fileId })), i);
-  if (files.length === 1) return <MediaThumb fileId={files[0].fileId} alt={t('thumb.alt', { n: 1 })} full class="block" style={singleBox(files[0].width, files[0].height)} onOpen={() => open(0)} />;
+  if (files.length === 1) return <MediaThumb fileId={first.fileId} alt={t('thumb.alt', { n: 1 })} full class="block" style={singleBox(first.width, first.height)} onOpen={() => open(0)} />;
   return (
     <div class="grid max-w-xl grid-cols-2 gap-2">
       {files.map((f, i) => (

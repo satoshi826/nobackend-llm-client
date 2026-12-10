@@ -118,7 +118,8 @@ export function skillOfPath(raw: string): string | undefined {
 /** The skill whose SKILL.md a path names ('/skills/x/SKILL.md' → 'x'), as resolveModelPath reads it; else undefined */
 export function skillMdOf(raw: string): string | undefined {
   const { absolute, parts } = partsOf(raw);
-  return absolute && parts.length === 3 && parts[0].toLowerCase() === 'skills' && pathKey(parts[2]) === pathKey(SKILL_MD) ? parts[1] : undefined;
+  const [top, skill, file, ...more] = parts;
+  return absolute && top?.toLowerCase() === 'skills' && file !== undefined && !more.length && pathKey(file) === pathKey(SKILL_MD) ? skill : undefined;
 }
 
 const escapes = (parts: string[]) => parts.some((p) => p === '..' || /^[a-z]:$/i.test(p));
@@ -150,7 +151,7 @@ function inUser(rest: string[], dir: string, op: FileOp, raw: string): ModelPath
   }
   // The folder's own parts, compared as paths are: no other folder under /user is reached, whether it exists or not
   const own = dir.slice(0, -1).split('/');
-  if (rest.length < own.length || own.some((p, i) => pathKey(p) !== pathKey(rest[i]))) throw otherFolder(raw, dir);
+  if (own.some((p, i) => rest[i] === undefined || pathKey(p) !== pathKey(rest[i]))) throw otherFolder(raw, dir);
   return inWorkDir(dir, rest.slice(own.length));
 }
 

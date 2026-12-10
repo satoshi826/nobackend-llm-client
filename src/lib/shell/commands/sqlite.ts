@@ -107,6 +107,14 @@ function jsonValue(v: SqlValue): string {
   if (v.type === 'real' && /^-?inf/i.test(v.text)) return v.text.startsWith('-') ? '-9.0e+999' : '9.0e+999';
   return v.text;
 }
+/** Each column's name with the row's value for it (a row has one for each column) */
+function fields(cols: readonly string[], row: readonly SqlValue[]): [string, SqlValue][] {
+  return cols.map((c, i) => {
+    const v = row[i];
+    if (!v) throw new Error(`no value for column ${c}`);
+    return [c, v];
+  });
+}
 const width = (s: string) => [...s].length;
 /** A value's lines in a columnar mode: tabs expanded to every 8th column; other control characters end a line */
 function displayLines(s: string): string[] {
@@ -141,7 +149,7 @@ function words(line: string): string[] {
       i = j + 1;
     } else {
       let j = i;
-      while (j < line.length && !/\s/.test(line[j])) j++;
+      while (j < line.length && !/\s/.test(line[j] ?? '')) j++;
       out.push(line.slice(i, j));
       i = j;
     }
@@ -351,10 +359,10 @@ class Cli {
     for (let row = st.step(); row; row = st.step(), n++) {
       const m = this.mode;
       if (m === 'json') {
-        await this.print(`${n ? ',\n{' : '[{'}${cols.map((c, i) => `${jsonString(c)}:${jsonValue(row[i])}`).join(',')}}`);
+        await this.print(`${n ? ',\n{' : '[{'}${fields(cols, row).map(([c, v]) => `${jsonString(c)}:${jsonValue(v)}`).join(',')}}`);
       } else if (m === 'line') {
         const w = Math.max(5, ...cols.map((c) => new TextEncoder().encode(c).length));
-        await this.print(`${n ? this.rowSep : ''}${cols.map((c, i) => `${' '.repeat(w - new TextEncoder().encode(c).length)}${c} = ${textOf(row[i], this.nullValue)}${this.rowSep}`).join('')}`);
+        await this.print(`${n ? this.rowSep : ''}${fields(cols, row).map(([c, v]) => `${' '.repeat(w - new TextEncoder().encode(c).length)}${c} = ${textOf(v, this.nullValue)}${this.rowSep}`).join('')}`);
       } else {
         const csv = m === 'csv';
         const field = (v: SqlValue) => (csv && v.type !== 'null' ? csvField(textOf(v, ''), this.colSep) : textOf(v, this.nullValue));
@@ -370,26 +378,29 @@ class Cli {
     const rows: string[][][] = [];
     for (let row = st.step(); row; row = st.step()) rows.push(row.map((v) => displayLines(textOf(v, this.nullValue))));
     if (!rows.length) return;
-    const names = st.columns.map((c) => displayLines(c)[0]);
-    const w = names.map((name, i) => Math.max(this.mode === 'column' && !this.headers ? 0 : width(name), ...rows.flatMap((r) => r[i].map(width))));
+    // A column's name shows its first line; a row's cells are read by column (a missing one is empty)
+    const cols = st.columns.map((c, i) => {
+      const name = displayLines(c)[0] ?? '';
+      return { name, w: Math.max(this.mode === 'column' && !this.headers ? 0 : width(name), ...rows.flatMap((r) => (r[i] ?? []).map(width))) };
+    });
     const pad = (s: string, n: number) => s + ' '.repeat(Math.max(0, n - width(s)));
     const centre = (s: string, n: number) => ' '.repeat(Math.floor((n - width(s)) / 2)) + s + ' '.repeat(Math.ceil((n - width(s)) / 2));
-    const rule = (l: string, m: string, r: string, h = '-') => `${l}${w.map((n) => h.repeat(n + 2)).join(m)}${r}\n`;
+    const rule = (l: string, m: string, r: string, h = '-') => `${l}${cols.map(({ w }) => h.repeat(w + 2)).join(m)}${r}\n`;
     const m = this.mode;
     const [left, sep, right] = m === 'column' ? ['', '  ', ''] : m === 'box' ? ['│ ', ' │ ', ' │'] : ['| ', ' | ', ' |'];
     let s = '';
     if (m === 'column') {
-      if (this.headers) s += `${names.map((c, i) => pad(c, w[i])).join(sep)}\n${w.map((n) => '-'.repeat(n)).join(sep)}\n`;
+      if (this.headers) s += `${cols.map(({ name, w }) => pad(name, w)).join(sep)}\n${cols.map(({ w }) => '-'.repeat(w)).join(sep)}\n`;
     } else {
       if (m === 'table') s += rule('+', '+', '+');
       if (m === 'box') s += rule('┌', '┬', '┐', '─');
-      s += `${left}${names.map((c, i) => centre(c, w[i])).join(sep)}${right}\n`;
+      s += `${left}${cols.map(({ name, w }) => centre(name, w)).join(sep)}${right}\n`;
       s += m === 'table' ? rule('+', '+', '+') : m === 'box' ? rule('├', '┼', '┤', '─') : rule('|', '|', '|');
     }
     const multi = rows.some((r) => r.some((c) => c.length > 1));
     rows.forEach((r, k) => {
       const height = Math.max(...r.map((c) => c.length));
-      for (let j = 0; j < height; j++) s += `${left}${r.map((c, i) => pad(c[j] ?? '', w[i])).join(sep)}${right}\n`;
+      for (let j = 0; j < height; j++) s += `${left}${cols.map(({ w }, i) => pad(r[i]?.[j] ?? '', w)).join(sep)}${right}\n`;
       if (multi && k < rows.length - 1) s += m === 'table' ? rule('+', '+', '+') : m === 'box' ? rule('├', '┼', '┤', '─') : m === 'column' ? '\n' : '';
     });
     if (m === 'table') s += rule('+', '+', '+');
@@ -400,7 +411,9 @@ class Cli {
   /** EXPLAIN QUERY PLAN, drawn as a tree */
   private async queryPlan(st: SqlStatement) {
     const nodes: { id: string; parent: string; detail: string }[] = [];
-    for (let r = st.step(); r; r = st.step()) nodes.push({ id: textOf(r[0], ''), parent: textOf(r[1], ''), detail: textOf(r[3], '') });
+    // Its rows are id, parent, notused, detail
+    const text = (v: SqlValue | undefined) => (v ? textOf(v, '') : '');
+    for (let r = st.step(); r; r = st.step()) nodes.push({ id: text(r[0]), parent: text(r[1]), detail: text(r[3]) });
     if (!nodes.length) return;
     let s = 'QUERY PLAN\n';
     const walk = (parent: string, prefix: string) => {
@@ -415,7 +428,7 @@ class Cli {
     await this.print(s);
   }
 
-  /** Rows of a query of the database's own tables, as text; or what to say when it fails */
+  /** Rows of a query of the database's own tables, as text (NULL as ''); or what to say when it fails */
   private async query(sql: string, values: (string | null)[] = []): Promise<string[][] | { error: string }> {
     const db = await this.database();
     if (typeof db === 'string') return { error: `Error: ${db}` };
@@ -435,15 +448,17 @@ class Cli {
   /** Runs a dot-command: 0, or 1 when it failed (said on stderr) */
   async meta(line: string): Promise<number> {
     const [cmd = '', ...args] = words(line);
+    const [arg, arg2] = args;
+    const single = args.length === 1 ? arg : undefined;
     const fail = async (message: string) => (await this.error(message), 1);
     const unknown = () => fail(`Error: unknown command or invalid arguments:  "${cmd}". Enter ".help" for help`);
     switch (cmd) {
       case 'bail':
       case 'headers':
       case 'header': {
-        if (args.length !== 1) return unknown();
-        const on = bool(args[0]);
-        if (on === undefined) await this.error(`ERROR: Not a boolean value: "${args[0]}". Assuming "no".`);
+        if (single === undefined) return unknown();
+        const on = bool(single);
+        if (on === undefined) await this.error(`ERROR: Not a boolean value: "${single}". Assuming "no".`);
         if (cmd === 'bail') this.bail = !!on;
         else {
           this.headers = !!on;
@@ -452,36 +467,35 @@ class Cli {
         return 0;
       }
       case 'exit':
-        throw new Stop(args.length ? Number.parseInt(args[0], 10) || 0 : 0);
+        throw new Stop(arg === undefined ? 0 : Number.parseInt(arg, 10) || 0);
       case 'quit':
         throw new Stop(null);
       case 'help':
-        await this.print(args[0] === 'import' ? IMPORT_USAGE : DOT_HELP);
+        await this.print(arg === 'import' ? IMPORT_USAGE : DOT_HELP);
         return 0;
       case 'mode': {
-        if (!args.length) return this.print(`current output mode: ${this.mode}\n`).then(() => 0);
-        const m = args[0];
-        if (!isOneOf(MODES, m)) return fail(`Error: mode should be one of: ${MODES.join(' ')}`);
-        this.setMode(m);
+        if (arg === undefined) return this.print(`current output mode: ${this.mode}\n`).then(() => 0);
+        if (!isOneOf(MODES, arg)) return fail(`Error: mode should be one of: ${MODES.join(' ')}`);
+        this.setMode(arg);
         return 0;
       }
       case 'nullvalue':
-        if (args.length !== 1) return unknown();
-        this.nullValue = unescape(args[0]);
+        if (single === undefined) return unknown();
+        this.nullValue = unescape(single);
         return 0;
       case 'separator':
-        if (!args.length || args.length > 2) return unknown();
-        this.colSep = unescape(args[0]);
-        if (args[1] !== undefined) this.rowSep = unescape(args[1]);
+        if (arg === undefined || args.length > 2) return unknown();
+        this.colSep = unescape(arg);
+        if (arg2 !== undefined) this.rowSep = unescape(arg2);
         return 0;
       case 'print':
         await this.print(`${args.join(' ')}\n`);
         return 0;
       case 'read': {
-        if (args.length !== 1) return unknown();
-        const path = resolvePath(this.ctx.cwd, args[0]);
+        if (single === undefined) return unknown();
+        const path = resolvePath(this.ctx.cwd, single);
         const data = await this.ctx.fs.read(path).catch(() => null);
-        if (!data) return fail(`Error: cannot open "${args[0]}"`);
+        if (!data) return fail(`Error: cannot open "${single}"`);
         return (await this.input(dec.decode(data))) ? 1 : 0;
       }
       case 'open': {
@@ -503,19 +517,16 @@ class Cli {
       }
       case 'tables': {
         if (args.length > 1) return unknown();
-        const rows = await this.query("SELECT name FROM sqlite_schema WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name LIKE ?1 ORDER BY 1", [args[0] ?? '%']);
+        const rows = await this.query("SELECT name FROM sqlite_schema WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name LIKE ?1 ORDER BY 1", [arg ?? '%']);
         if (!Array.isArray(rows)) return fail(rows.error);
-        const names = rows.map((r) => r[0]);
+        const names = rows.map(([n = '']) => n);
         if (!names.length) return 0;
         const max = Math.max(...names.map((n) => n.length));
         const cols = Math.max(1, Math.floor(80 / (max + 2)));
         const height = Math.ceil(names.length / cols);
-        let s = '';
-        for (let i = 0; i < height; i++) {
-          for (let j = i; j < names.length; j += height) s += `${j < height ? '' : '  '}${names[j].padEnd(max)}`;
-          s += '\n';
-        }
-        await this.print(s);
+        // Down the columns first: line i holds every height-th name from the i-th
+        const lines = Array.from({ length: height }, (_, i) => names.filter((_, j) => j % height === i));
+        await this.print(lines.map((l) => `${l.map((n) => n.padEnd(max)).join('  ')}\n`).join(''));
         return 0;
       }
       case 'schema':
@@ -534,11 +545,11 @@ class Cli {
     if (!Array.isArray(rows)) return this.error(rows.error).then(() => 1);
     const engine = await this.sql();
     const quoted = (n: string) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(n) && !engine.keyword(n) ? n : quoteId(n));
-    for (const [sql, type, name] of rows) {
+    for (const [sql = '', type, name = ''] of rows) {
       let z = sql;
       if (type === 'view') {
         const cols = await this.query('SELECT name FROM pragma_table_info(?1)', [name]);
-        if (Array.isArray(cols)) z += `\n/* ${quoted(name)}(${cols.map((c) => quoted(c[0])).join(',')}) */`;
+        if (Array.isArray(cols)) z += `\n/* ${quoted(name)}(${cols.map(([c = '']) => quoted(c)).join(',')}) */`;
       } else if (z.includes('/*') || z.includes('--')) z = ['', '*/', '\n'].map((t) => z + t).find((t) => engine.complete(`${t};`)) ?? z;
       await this.print(/^CREATE TABLE ['"]/.test(z) ? `CREATE TABLE IF NOT EXISTS ${z.slice(13)};\n` : `${z};\n`);
     }
@@ -553,18 +564,22 @@ class Cli {
     let verbose = false;
     let kind: 'csv' | 'ascii' | undefined;
     const usage = async (why: string) => (await this.print(`ERROR: ${why} Usage:\n${IMPORT_USAGE}`), 1);
-    for (let i = 0; i < args.length; i++) {
-      const a = args[i].replace(/^--/, '-');
+    const rest = args.values();
+    for (const arg of rest) {
+      const a = arg.replace(/^--/, '-');
       if (!a.startsWith('-')) {
-        if (file === undefined) file = args[i];
-        else if (table === undefined) table = args[i];
-        else return usage(`extra argument: "${args[i]}".`);
+        if (file === undefined) file = arg;
+        else if (table === undefined) table = arg;
+        else return usage(`extra argument: "${arg}".`);
       } else if (a === '-csv') kind = 'csv';
       else if (a === '-ascii') kind = 'ascii';
       else if (a === '-v') verbose = true;
-      else if (a === '-skip' && i + 1 < args.length) skip = Number.parseInt(args[++i], 10) || 0;
-      else if (a === '-schema' && i + 1 < args.length) schema = args[++i];
-      else return usage(`unknown option: "${args[i]}".`);
+      else {
+        const value = a === '-skip' || a === '-schema' ? rest.next() : undefined;
+        if (!value || value.done) return usage(`unknown option: "${arg}".`);
+        if (a === '-skip') skip = Number.parseInt(value.value, 10) || 0;
+        else schema = value.value;
+      }
     }
     if (file === undefined) return usage('missing FILE argument.');
     if (table === undefined) return usage('missing TABLE argument.');
@@ -587,8 +602,9 @@ class Cli {
     }
     let first = 0;
     if (columns === undefined) {
-      if (!rows.length) return this.error(`${file}: empty file`).then(() => 1);
-      const names = rows[0].fields.map((f) => f || '?');
+      const [head] = rows;
+      if (!head) return this.error(`${file}: empty file`).then(() => 1);
+      const names = head.fields.map((f) => f || '?');
       const seen = new Map<string, number>();
       for (const n of names) seen.set(n.toLowerCase(), (seen.get(n.toLowerCase()) ?? 0) + 1);
       const counts = new Map<string, number>();
@@ -657,8 +673,7 @@ class Cli {
       await this.error(typeof failed === 'string' ? `Error: ${failed}` : `${failed.phase === 'in prepare' ? 'Parse error' : 'Runtime error'} near line ${start}: ${failed.message}`);
       return !this.bail;
     };
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
+    for (const [i, line] of lines.entries()) {
       if (!sql) {
         if (!line.trim()) continue;
         if (line.startsWith('.')) {
@@ -686,8 +701,8 @@ async function sqlite3(ctx: CommandContext, load: () => Promise<SqlEngine>): Pro
   const set: ((c: Cli) => void)[] = [];
   let readonly = false;
   let options = true;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
+  const rest = args.values();
+  for (const a of rest) {
     if (!options || !a.startsWith('-')) {
       if (name === undefined) name = a;
       else sql.push(a);
@@ -699,12 +714,14 @@ async function sqlite3(ctx: CommandContext, load: () => Promise<SqlEngine>): Pro
     }
     const o = a.replace(/^--/, '-');
     const value = async () => {
-      if (i + 1 < args.length) return args[++i];
+      const next = rest.next();
+      if (!next.done) return next.value;
       await ctx.stderr.write(`${ctx.argv[0]}: Error: missing argument to ${a}\n`);
       return undefined;
     };
-    const modes: Record<string, Mode> = { '-box': 'box', '-column': 'column', '-json': 'json', '-line': 'line', '-list': 'list', '-markdown': 'markdown', '-table': 'table' };
-    if (modes[o]) set.push((c) => (c.mode = modes[o]));
+    const modes: Partial<Record<string, Mode>> = { '-box': 'box', '-column': 'column', '-json': 'json', '-line': 'line', '-list': 'list', '-markdown': 'markdown', '-table': 'table' };
+    const mode = modes[o];
+    if (mode) set.push((c) => (c.mode = mode));
     else if (o === '-csv') set.push((c) => ((c.mode = 'csv'), (c.colSep = ',')));
     else if (o === '-tabs') set.push((c) => ((c.mode = 'tabs'), (c.colSep = '\t'), (c.rowSep = '\n')));
     else if (o === '-header' || o === '-noheader') set.push((c) => ((c.headers = o === '-header'), (c.headerSet = true)));

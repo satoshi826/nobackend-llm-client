@@ -42,9 +42,10 @@ export function deepestLatestLeaf(all: readonly TreeNode[], startId: string, sho
   while (!seen.has(cur)) {
     seen.add(cur);
     const kids = childrenOf(all, cur);
-    if (kids.length === 0) return cur;
-    const last = shown?.get(cur);
-    cur = kids.find((k) => k.id === last)?.id ?? kids[kids.length - 1].id;
+    const shownKid = shown?.get(cur);
+    const next = kids.find((k) => k.id === shownKid) ?? kids.at(-1);
+    if (!next) return cur;
+    cur = next.id;
   }
   return cur;
 }

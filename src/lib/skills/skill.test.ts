@@ -76,7 +76,7 @@ describe('skills sent to the model', () => {
     };
     const out = buildRequestMessages([u], '').messages;
     expect(out).toHaveLength(1);
-    const text = (out[0].parts[0] as { text: string }).text;
+    const text = (out[0]!.parts[0] as { text: string }).text;
     expect(text).toContain('Reply in haiku');
     expect(text.endsWith('hello')).toBe(true);
     expect((u.parts[0] as { text: string }).text).toBe('hello');
@@ -116,7 +116,7 @@ describe('skills in backups', () => {
       skills: [skill('ok', 'fine'), { ...skill('bad', 'Bad Name') }, { id: 'x' }]
     });
     expect(v.skills?.map((s) => s.id)).toEqual(['ok']);
-    expect(v.messages[0].skills).toEqual([{ name: 'a', body: 'B' }]);
+    expect(v.messages[0]!.skills).toEqual([{ name: 'a', body: 'B' }]);
   });
 });
 

@@ -28,7 +28,7 @@ beforeEach(() => {
   blobs = [];
   URL.createObjectURL = (b: Blob) => `blob:${blobs.push(b)}`;
 });
-const blob = (url: string) => blobs[Number(url.slice('blob:'.length)) - 1];
+const blob = (url: string) => blobs[Number(url.slice('blob:'.length)) - 1]!;
 const textOf = (url: string) => blob(url).text();
 const attr = (html: string, selector: string, name: string) =>
   new DOMParser().parseFromString(html, 'text/html').querySelector(selector)!.getAttribute(name)!;
@@ -117,8 +117,8 @@ describe('rewritePage', () => {
     const [, bUrl] = /from '(blob:\d)'/.exec(a)!;
     const [, cUrl] = /from "(blob:\d)"/.exec(a)!;
     expect(a).toContain("from 'react'");
-    expect(await textOf(bUrl)).toBe(`import {\n  c\n} from '${cUrl}';\nexport const b = () => c;`);
-    expect(await textOf(cUrl)).toBe('export const c = 1;');
+    expect(await textOf(bUrl!)).toBe(`import {\n  c\n} from '${cUrl}';\nexport const b = () => c;`);
+    expect(await textOf(cUrl!)).toBe('export const c = 1;');
     expect(blobs).toHaveLength(3);
     expect(blobs.every((b) => b.type === 'text/javascript')).toBe(true);
   });
@@ -129,10 +129,10 @@ describe('rewritePage', () => {
     const html = await rewritePage(page, 'index.html', files);
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const [inline, classic] = [...doc.querySelectorAll('script')].map((s) => s.textContent);
-    const [, xUrl] = /import "(blob:\d)"/.exec(inline)!;
-    const [, dUrl] = /import d from '(blob:\d)'/.exec(inline)!;
-    expect(blob(dUrl).type).toBe('application/json');
-    expect(await textOf(xUrl)).toMatch(/^import\('blob:\d'\)\.then/);
+    const [, xUrl] = /import "(blob:\d)"/.exec(inline!)!;
+    const [, dUrl] = /import d from '(blob:\d)'/.exec(inline!)!;
+    expect(blob(dUrl!).type).toBe('application/json');
+    expect(await textOf(xUrl!)).toMatch(/^import\('blob:\d'\)\.then/);
     // A classic inline script is left as it is
     expect(classic).toBe('import("./lib/x.js")');
   });
@@ -144,7 +144,7 @@ describe('rewritePage', () => {
     const html = site.page('<script type="module">import "./vendor/three.module.js";\nimport "./app.js";</script>');
     const [, three] = /import "(blob:\d)"/.exec(content(html, 'script'))!;
     expect(content(html, 'script')).toContain('import "http://localhost:3000//site/app.js";');
-    expect(await textOf(three)).toBe('export * from \'http://localhost:3000//site/vendor/three.core.js\';');
+    expect(await textOf(three!)).toBe('export * from \'http://localhost:3000//site/vendor/three.core.js\';');
     expect(site.missingImport('http://localhost:3000//site/vendor/three.core.js')).toEqual({ path: 'vendor/three.core.js', by: 'vendor/three.module.js', byPage: false });
     expect(site.missingImport('http://localhost:3000//site/app.js')).toEqual({ path: 'app.js', by: 'index.html', byPage: true });
     expect(site.missingImport('http://localhost:3000/vendor/three.module.js')).toBeUndefined();
@@ -181,7 +181,7 @@ describe('rewritePage', () => {
     const html = await rewritePage('<script type="module" src="a.js"></script>', 'index.html', files);
     const a = await textOf(attr(html, 'script', 'src'));
     const [, bUrl] = /import '(blob:\d)'/.exec(a)!;
-    expect(await textOf(bUrl)).toBe("import './a.js';");
+    expect(await textOf(bUrl!)).toBe("import './a.js';");
   });
 });
 
@@ -200,9 +200,9 @@ describe('rewritePage import maps', () => {
     const page = map({ imports: { three: './vendor/three.module.js', 'three/addons/': './vendor/addons/' } }) + '<script type="module" src="main.js"></script>';
     const html = await rewritePage(page, 'site/index.html', files);
     const [three, orbit, unmapped] = specifiers(await entry(html));
-    expect(await textOf(three)).toBe('export const v = 1;');
+    expect(await textOf(three!)).toBe('export const v = 1;');
     // The addon gets the same module for 'three', as in a browser
-    expect(await textOf(orbit)).toBe(`import { v } from '${three}';\nexport const Orbit = v;`);
+    expect(await textOf(orbit!)).toBe(`import { v } from '${three}';\nexport const Orbit = v;`);
     expect(unmapped).toBe('unmapped');
     expect(blobs).toHaveLength(3);
     // The browser fails on it, in its own words: the error tells which, and who imports it first
@@ -223,9 +223,9 @@ describe('rewritePage import maps', () => {
     const html = await rewritePage(page, 'index.html', files);
     const [a, b, user] = specifiers(content(html, 'script[type="module"]'));
     // The first map's 'a' is kept; the second adds 'b'
-    expect(await textOf(a)).toBe('export default "a"');
-    expect(await textOf(b)).toBe('export default "b"');
-    expect(await textOf(specifiers(await textOf(user))[0])).toBe('export default "old"');
+    expect(await textOf(a!)).toBe('export default "a"');
+    expect(await textOf(b!)).toBe('export default "b"');
+    expect(await textOf(specifiers(await textOf(user!))[0]!)).toBe('export default "old"');
   });
 
   it('gives a specifier mapped to an absolute URL that URL, and one mapped to a missing file its URL on the page origin', async () => {
@@ -238,7 +238,7 @@ describe('rewritePage import maps', () => {
     const files = { 'a.js': "import 'b';", 'b.js': "import 'a';" };
     const html = await rewritePage(map({ imports: { a: './a.js', b: './b.js' } }) + '<script type="module" src="a.js"></script>', 'index.html', files);
     const [, bUrl] = /import '(blob:\d)'/.exec(await entry(html))!;
-    expect(await textOf(bUrl)).toBe("import 'a';");
+    expect(await textOf(bUrl!)).toBe("import 'a';");
   });
 });
 
@@ -326,16 +326,18 @@ describe('openSite workers', () => {
     new W('blob:null/own');
     new W('gone.js');
     new W('blob:null/own', { type: 'module' });
-    const [[start, options], [classic], ...rest] = started;
+    const [first, second, ...rest] = started;
+    const [start, options] = first!;
+    const [classic] = second!;
     // The module worker is a classic one that imports the rewritten module
     expect(options).toEqual({ type: 'classic' });
     const [, mod] = /import\("(blob:\d)"\)/.exec(await textOf(start))!;
-    expect(await textOf(mod)).toMatch(/^import \{ x \} from 'blob:\d';\npostMessage\(x\);$/);
+    expect(await textOf(mod!)).toMatch(/^import \{ x \} from 'blob:\d';\npostMessage\(x\);$/);
     expect(await textOf(classic)).toBe('postMessage(2)');
     // Not site files, or missing ones (which the log tells), start as they did; a module worker imports what it names
     expect(rest.slice(0, 2).map(([url]) => url)).toEqual(['blob:null/own', 'gone.js']);
     expect(missing).toEqual(['gone.js']);
-    expect(await textOf(rest[2][0])).toContain('import("blob:null/own")');
+    expect(await textOf(rest[2]![0])).toContain('import("blob:null/own")');
   });
 });
 
@@ -588,7 +590,7 @@ describe('openSite modules', () => {
     const html = site.page('<img src="../../img/gone.png"><script type="module" src="m.js"></script>');
     expect(site.nameOf(attr(html, 'img', 'src'))).toBe('/user/x/game/img/gone.png');
     const [, meta] = /^import\.meta\.url = "([^"]+)";/.exec(await textOf(attr(html, 'script', 'src')))!;
-    expect(site.nameOf(meta)).toBe('/user/x/game/levels/deep/m.js');
+    expect(site.nameOf(meta!)).toBe('/user/x/game/levels/deep/m.js');
     const data = new URL('../../lib/data.json', meta).href;
     expect(site.nameOf(data)).toBe('/user/x/game/lib/data.json');
     expect(site.named(`at ${new URL('../../lib/gone.js', meta).href}:1:1`)).toBe('at /user/x/game/lib/gone.js:1:1');
@@ -668,7 +670,8 @@ describe('inlineScriptsFromBlobs', () => {
       inline
     );
     const doc = new DOMParser().parseFromString(html, 'text/html');
-    const [a, b] = ['#a', '#b'].map((id) => doc.querySelector(id)!);
+    const a = doc.querySelector('#a')!;
+    const b = doc.querySelector('#b')!;
     expect([...inline.values()]).toEqual([2, 5]);
     expect([...inline.keys()]).toEqual([a.getAttribute('src'), b.getAttribute('src')]);
     expect(await textOf(a.getAttribute('src')!)).toBe('a()\n');

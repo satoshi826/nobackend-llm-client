@@ -27,7 +27,7 @@ describe('what a page sends to nbl.chat.completions.create', () => {
     });
     expect(r.model).toBe('venice/m');
     expect(r.params).toEqual({ temperature: 0.7, maxTokens: 100 });
-    expect(r.tools).toEqual([{ name: 'give_item', description: 'Give an item', parameters: tools[0].function.parameters }]);
+    expect(r.tools).toEqual([{ name: 'give_item', description: 'Give an item', parameters: tools[0]!.function.parameters }]);
     expect(r.toolChoice).toEqual({ name: 'give_item' });
     expect(r.responseFormat).toEqual({ type: 'json-schema', name: 'reply', schema: { type: 'object' }, strict: true });
     expect(r).toMatchObject({ stream: true, streamUsage: true });
@@ -66,7 +66,7 @@ describe('what a page sends to nbl.chat.completions.create', () => {
       { role: 'assistant', content: 'Here you are.' }
     ]);
     expect(messages.map((m) => m.role)).toEqual(['system', 'system', 'user', 'assistant', 'assistant']);
-    expect(messages[3].parts).toEqual([{ type: 'tool', toolCallId: 'call_1', name: 'give_item', argsText: '{"item":"apple"}', input: { item: 'apple' }, state: 'output-available', modelOutput: 'given' }]);
+    expect(messages[3]!.parts).toEqual([{ type: 'tool', toolCallId: 'call_1', name: 'give_item', argsText: '{"item":"apple"}', input: { item: 'apple' }, state: 'output-available', modelOutput: 'given' }]);
     // And back out as Chat Completions messages, the same as the page sent them
     expect(toOpenAIMessages(messages)).toEqual([
       { role: 'system', content: 'You are a witch.' },
@@ -85,8 +85,8 @@ describe('what a page sends to nbl.chat.completions.create', () => {
     const reasoning = [{ type: 'reasoning' as const, text: 'think', signature: { provider: 'anthropic', value: 'sig' } }];
     const call = { id: 'call_1', type: 'function', function: { name: 'f', arguments: '{}' } };
     const [, answer] = toChatMessages([user, { role: 'assistant', content: 'ok', tool_calls: [call] }, { role: 'tool', tool_call_id: 'call_1', content: 'done' }], (id) => (id === 'call_1' ? { reasoning, vendorState: { providerContent: { provider: 'gemini', content: [] } } } : undefined));
-    expect(answer.parts.map((p) => p.type)).toEqual(['reasoning', 'text', 'tool']);
-    expect(answer.vendorState).toEqual({ providerContent: { provider: 'gemini', content: [] } });
+    expect(answer!.parts.map((p) => p.type)).toEqual(['reasoning', 'text', 'tool']);
+    expect(answer!.vendorState).toEqual({ providerContent: { provider: 'gemini', content: [] } });
   });
 });
 
@@ -108,7 +108,7 @@ describe('the adapters\' requests for tool_choice and response_format', () => {
     const json = buildAnthropicBody(req({ toolChoice: 'none', responseFormat: { type: 'json' } }));
     expect(json.tool_choice).toEqual({ type: 'none' });
     expect(json.output_config).toBeUndefined();
-    expect(json.system?.[0].text).toMatch(/one JSON object only/);
+    expect(json.system?.[0]!.text).toMatch(/one JSON object only/);
   });
 
   it('sends them to Gemini as its JSON output and function calling mode', () => {
@@ -172,13 +172,13 @@ describe('a completion from the adapter\'s events', () => {
     ]);
     const plain: CompletionChunk[] = [];
     await runCompletion(events([{ type: 'text-delta', index: 0, delta: 'hi' }, { type: 'done', reason: 'length' }]), { ...run, onChunk: (c) => plain.push(c) });
-    expect(plain.map((c) => c.choices[0].finish_reason)).toEqual([null, 'length']);
+    expect(plain.map((c) => c.choices[0]!.finish_reason)).toEqual([null, 'length']);
   });
 
   it('checks an answer asked for as JSON, and gives its text with the error', async () => {
     const said = (text: string): ProviderEvent[] => [{ type: 'text-delta', index: 0, delta: text }, { type: 'done', reason: 'stop' }];
     const json = { ...run, responseFormat: { type: 'json' as const } };
-    expect((await runCompletion(events(said('{"mood":"calm"}')), json)).completion.choices[0].message.content).toBe('{"mood":"calm"}');
+    expect((await runCompletion(events(said('{"mood":"calm"}')), json)).completion.choices[0]!.message.content).toBe('{"mood":"calm"}');
     const err = await runCompletion(events(said('Sure! {"mood"')), json).catch((e) => e);
     expect(err).toBeInstanceOf(NotJsonError);
     expect(err.text).toBe('Sure! {"mood"');
@@ -223,7 +223,7 @@ describe('the stand-in of a tried page: replies the model gives', () => {
     const chunks: CompletionChunk[] = [];
     const r = await runCompletion(standInEvents(standInReply('Take this apple.')!), { ...run, onChunk: (c) => chunks.push(c) });
     expect(r.completion.choices[0]).toMatchObject({ message: { content: 'Take this apple.' }, finish_reason: 'stop' });
-    expect(chunks.map((c) => c.choices[0].delta.content ?? '')).toEqual(['Take ', 'this ', 'apple.', '']);
+    expect(chunks.map((c) => c.choices[0]!.delta.content ?? '')).toEqual(['Take ', 'this ', 'apple.', '']);
     const called = await runCompletion(standInEvents(standInReply({ tool_calls: [{ function: { name: 'give_item', arguments: { item: 'apple' } } }] })!), run);
     expect(called.completion.choices[0]).toMatchObject({ message: { content: null, tool_calls: [{ id: 'call_1', function: { name: 'give_item', arguments: '{"item":"apple"}' } }] }, finish_reason: 'tool_calls' });
     const err = await runCompletion(standInEvents(standInReply({ error: { code: 'bad_request', status: 400, param: 'temperature', providerMessage: 'no' } })!), run).catch((e) => e);

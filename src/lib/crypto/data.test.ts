@@ -28,7 +28,7 @@ describe('data key', () => {
     const s = await sealJSON(k, { a: 1 });
     await expect(openJSON(other, s)).rejects.toThrow();
     const tampered = s.slice();
-    tampered[12] ^= 1;
+    tampered[12]! ^= 1;
     await expect(openJSON(k, tampered)).rejects.toThrow();
   });
 });

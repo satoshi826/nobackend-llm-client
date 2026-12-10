@@ -48,7 +48,8 @@ export async function saveReplyImage(conv: Conversation, messageId: string, data
   const mime = /^image\/(png|jpeg|webp|gif)$/.test(mimeType) ? mimeType : 'image/png';
   const blob = base64ToBlob(data.replace(/^data:[^,]*,/, ''), mime);
   if (!blob.size) return null;
-  return (await storeImages(conv, messageId, [blob]))[0];
+  const [part] = await storeImages(conv, messageId, [blob]);
+  return part ?? null;
 }
 
 /** A stored image or video, as features act on it (the chat it was made in, the answer that made it) */

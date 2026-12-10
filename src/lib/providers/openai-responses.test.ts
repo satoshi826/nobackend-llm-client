@@ -7,7 +7,7 @@ import { estimateCost } from '../usage';
 import type { ChatMessage, ChatRequest, ProviderEvent, Transport } from './types';
 import { providerConfigOf } from '../keys/accounts';
 
-const preset = PRESETS.openai;
+const preset = PRESETS.openai!;
 const cfg = providerConfigOf('openai')!;
 const enc = new TextEncoder();
 const sse = (events: unknown[]) =>
@@ -29,7 +29,7 @@ function answering(...answers: (() => Response)[]): Transport & { bodies: any[];
     async fetch(url, init) {
       urls.push(url);
       bodies.push(JSON.parse(String(init.body)));
-      return answers[bodies.length - 1]();
+      return answers[bodies.length - 1]!();
     }
   };
 }

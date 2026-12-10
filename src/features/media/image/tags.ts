@@ -13,13 +13,16 @@ export type TagSuggestions = 'auto' | 'always' | 'off';
 
 export const suggestsTags = (when: TagSuggestions, promptStyle: 'tags' | 'natural' | undefined) => when === 'always' || (when === 'auto' && promptStyle === 'tags');
 
-/** Tags in Danbooru's form (underscores), most posts first */
-export interface TagList {
-  names: string[];
-  categories: TagCategory[];
-  counts: number[];
-  aliases: string[][];
+/** A tag in Danbooru's form (underscores), with its post count and aliases */
+interface Tag {
+  name: string;
+  category: TagCategory;
+  count: number;
+  aliases: string[];
 }
+
+/** The tags, most posts first */
+export type TagList = Tag[];
 
 /** A suggestion; alias: the alias that was typed, when the tag was found by it */
 export interface TagMatch {
@@ -34,14 +37,12 @@ export interface TagMatch {
  * tab are its header (a tag may start with #, as #compass does)
  */
 export function parseTags(text: string): TagList {
-  const list: TagList = { names: [], categories: [], counts: [], aliases: [] };
+  const list: TagList = [];
   for (const line of text.split('\n')) {
     if (!line.includes('\t')) continue;
-    const [name, category, count, aliases] = line.split('\t');
-    list.names.push(name);
-    list.categories.push(CATEGORIES[category] ?? 'general');
-    list.counts.push(Number(count) || 0);
-    list.aliases.push(aliases ? aliases.split(',') : []);
+    // A line with a tab has a name and a category
+    const [name = '', category = '', count, aliases] = line.split('\t');
+    list.push({ name, category: CATEGORIES[category] ?? 'general', count: Number(count) || 0, aliases: aliases ? aliases.split(',') : [] });
   }
   return list;
 }
@@ -73,15 +74,16 @@ export function searchTags(list: TagList, query: string, limit = 8): TagMatch[] 
   const starts: TagMatch[] = [];
   const byAlias: TagMatch[] = [];
   const words: TagMatch[] = [];
-  const match = (i: number, alias?: string): TagMatch => ({ name: list.names[i], category: list.categories[i], count: list.counts[i], ...(alias ? { alias } : {}) });
-  for (let i = 0; i < list.names.length && starts.length < limit; i++) {
-    const name = list.names[i];
-    if (!exact && (name === key || list.aliases[i].includes(key))) exact = match(i, name === key ? undefined : key);
-    if (name.startsWith(key)) starts.push(match(i));
-    else if (words.length < limit && (name.includes('_' + key) || name.includes('(' + key))) words.push(match(i));
+  const match = ({ name, category, count }: Tag, alias?: string): TagMatch => ({ name, category, count, ...(alias ? { alias } : {}) });
+  for (const tag of list) {
+    if (starts.length >= limit) break;
+    const { name, aliases } = tag;
+    if (!exact && (name === key || aliases.includes(key))) exact = match(tag, name === key ? undefined : key);
+    if (name.startsWith(key)) starts.push(match(tag));
+    else if (words.length < limit && (name.includes('_' + key) || name.includes('(' + key))) words.push(match(tag));
     else if (byAlias.length < limit) {
-      const alias = list.aliases[i].find((a) => a.startsWith(key));
-      if (alias) byAlias.push(match(i, alias));
+      const alias = aliases.find((a) => a.startsWith(key));
+      if (alias) byAlias.push(match(tag, alias));
     }
   }
   const found = [...starts, ...byAlias, ...words].sort((a, b) => b.count - a.count).filter((m) => m.name !== exact?.name);

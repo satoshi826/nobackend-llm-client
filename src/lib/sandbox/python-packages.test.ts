@@ -25,7 +25,7 @@ describe('the Python packages the app ships', () => {
   });
 
   it("are named in python3's summary, but et-xmlfile, which only openpyxl uses", () => {
-    const { summary } = pythonCommands({} as Parameters<typeof pythonCommands>[0])[0];
+    const { summary } = pythonCommands({} as Parameters<typeof pythonCommands>[0])[0]!;
     for (const p of PYTHON_PACKAGES) expect(summary.includes(p.name), p.name).toBe(p.name !== 'et-xmlfile');
   });
 
@@ -38,7 +38,7 @@ describe('the Python packages the app ships', () => {
 
   it("join Pyodide's lock file, their wheels among the files handed over, and are loaded when imported", () => {
     expect(LOCK.packages.openpyxl).toMatchObject({ file_name: `${PYODIDE_FILES}openpyxl-3.1.5-py2.py3-none-any.whl`, depends: ['et-xmlfile'] });
-    expect(LOCK.packages.pandas.depends).toEqual([...PYODIDE.packages.pandas.depends, 'openpyxl']);
+    expect(LOCK.packages.pandas.depends).toEqual([...PYODIDE.packages.pandas!.depends, 'openpyxl']);
     expect(packagesFor(LOCK, ['docx', 'pptx', 'pypdf', 'numpy'])).toEqual(['numpy', 'pypdf', 'python-docx', 'python-pptx']);
   });
 

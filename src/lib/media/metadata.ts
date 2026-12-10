@@ -40,7 +40,7 @@ const KEYWORD = 'parameters';
 const ascii = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 const utf8 = (s: string) => new TextEncoder().encode(s);
 const startsWith = (b: Uint8Array, sig: number[], at = 0) => sig.every((x, i) => b[at + i] === x);
-const fourcc = (b: Uint8Array, at: number) => String.fromCharCode(b[at], b[at + 1], b[at + 2], b[at + 3]);
+const fourcc = (b: Uint8Array, at: number) => String.fromCharCode(...b.subarray(at, at + 4));
 
 function concat(parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -215,7 +215,8 @@ function webpWith(b: Uint8Array, text: string): Uint8Array<ArrayBuffer> | null {
   if (!vp8x) return null;
   // The EXIF flag, on a copy of the VP8X chunk
   vp8x.bytes = vp8x.bytes.slice();
-  vp8x.bytes[8] |= 0x08;
+  // (A chunk too short to hold the flags is left as it is, as a write past a typed array's end does nothing)
+  vp8x.bytes[8] = (vp8x.bytes[8] ?? 0) | 0x08;
   // EXIF comes after the image data and before XMP
   const xmp = chunks.findIndex((c) => c.type === 'XMP ');
   chunks.splice(xmp < 0 ? chunks.length : xmp, 0, { type: 'EXIF', bytes: riffChunk('EXIF', exifTiff(text)) });

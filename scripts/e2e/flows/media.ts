@@ -47,7 +47,9 @@ export const images: Flow = {
     await until('the request with the settings', () => sent.length === 1);
     const asked = (body: Record<string, unknown>) => ({ steps: body.steps, quality: body.quality, transparent: body.transparent_background, noRewrite: body.disable_prompt_optimization_thinking });
     const expected = JSON.stringify({ steps: 20, quality: 'high', transparent: true, noRewrite: true });
-    if (JSON.stringify(asked(sent[0])) !== expected) throw new Error(`The request asked for ${JSON.stringify(asked(sent[0]))}`);
+    const [first] = sent;
+    if (!first) throw new Error('No image request was sent');
+    if (JSON.stringify(asked(first)) !== expected) throw new Error(`The request asked for ${JSON.stringify(asked(first))}`);
     await answer.getByText(changed).waitFor();
     await a11y('image answer');
     await shot('an answer with its settings');
@@ -66,13 +68,14 @@ export const images: Flow = {
       return pngParameters(readFileSync(await (await download).path()));
     };
     const written = await downloaded();
-    const settingsLine = new RegExp(`^Steps: 20, Seed: ${sent[0].seed}, Size: \\d+x\\d+, Model: .+, Provider: Venice$`, 'm');
+    const settingsLine = new RegExp(`^Steps: 20, Seed: ${first.seed}, Size: \\d+x\\d+, Model: .+, Provider: Venice$`, 'm');
     if (!written?.startsWith(`${prompt}\n`) || !settingsLine.test(written)) throw new Error(`The downloaded PNG's parameters are ${JSON.stringify(written)}`);
     await page.keyboard.press('Escape');
     // The same picture again: the same seed, and the same settings
     await answer.getByRole('button', { name: 'Again with the same seed' }).click();
     await until('the second request', () => sent.length === 2, 20_000);
-    if (JSON.stringify(asked(sent[1])) !== expected || sent[1].seed !== sent[0].seed) throw new Error(`Again with the same seed asked for ${JSON.stringify(sent[1])}`);
+    const [, again] = sent;
+    if (!again || JSON.stringify(asked(again)) !== expected || again.seed !== first.seed) throw new Error(`Again with the same seed asked for ${JSON.stringify(again)}`);
     await settled(page);
     // Changed again and the box emptied, then the answer's settings put back, with nothing sent
     await page.getByRole('button', { name: /^Image settings/ }).click();
@@ -86,7 +89,7 @@ export const images: Flow = {
       await page.getByRole('button', { name: /^Image settings/ }).click();
       await advanced.getByText(changed).waitFor();
       const seed = await options.getByRole('textbox', { name: 'Seed' }).inputValue();
-      if (seed !== String(sent[0].seed)) throw new Error(`The seed put back is ${seed}, not ${sent[0].seed}`);
+      if (seed !== String(first.seed)) throw new Error(`The seed put back is ${seed}, not ${first.seed}`);
     };
     await answer.getByRole('button', { name: 'Use these settings' }).click();
     await putBack();

@@ -151,7 +151,7 @@ helper.fail();`,
     const syntax = await run({ '/skill/scripts/main.js': 'const x = ;' });
     expect(syntax.code).toBe(1);
     expect(syntax.stderr).toMatch(/^SyntaxError: .+ \(in \/skill\/scripts\/main\.js\)\n$/);
-    for (const [file, text] of [['/skill/scripts/lib.mjs', 'export {};'], ['/skill/scripts/lib.js', 'export const x = 1;']]) {
+    for (const [file, text] of [['/skill/scripts/lib.mjs', 'export {};'], ['/skill/scripts/lib.js', 'export const x = 1;']] satisfies [string, string][]) {
       const esm = await run({ '/skill/scripts/main.js': `require('./${file.split('/').pop()}');`, [file]: text });
       expect(esm.stderr).toContain(`require() of ES module ${file}: it can only be imported here`);
     }

@@ -12,7 +12,7 @@ export type StartupSize = { js: Record<(typeof LANGS)[number], number>; css: num
 export function startupSize(dir: string): StartupSize {
   const gz = (file: string) => gzipSync(readFileSync(join(dir, file)), { level: 9 }).length;
   const html = readFileSync(join(dir, 'index.html'), 'utf8');
-  const named = (re: RegExp) => [...html.matchAll(re)].map((m) => m[1].slice(m[1].indexOf('assets/')));
+  const named = (re: RegExp) => [...html.matchAll(re)].flatMap(([, src]) => (src ? [src.slice(src.indexOf('assets/'))] : []));
   const sum = (files: string[]) => files.reduce((n, f) => n + gz(f), 0);
   const scripts = sum(named(/<script type="module"[^>]*\ssrc="([^"]+)"/g)) + sum(named(/<link rel="modulepreload"[^>]*\shref="([^"]+)"/g));
   const assets = readdirSync(join(dir, 'assets'));

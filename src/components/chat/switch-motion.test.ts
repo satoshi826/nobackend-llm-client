@@ -5,9 +5,10 @@ import { firstMotion, nextMotion, type MotionState } from './switch-motion';
 
 /** Steps of [stale, shown] from a screen first drawn with the first; the motion after each */
 function run(...steps: [stale: boolean, shown: string | null][]) {
-  let state: MotionState = firstMotion(...steps[0]);
+  const [first, ...rest] = steps;
+  let state: MotionState = firstMotion(...first!);
   const out = [state.motion];
-  for (const [stale, shown] of steps.slice(1)) {
+  for (const [stale, shown] of rest) {
     state = nextMotion(state, stale, shown);
     out.push(state.motion);
   }

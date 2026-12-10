@@ -100,7 +100,7 @@ describe('reference images a chat model names for generate_image', () => {
       expect.objectContaining({ english: expect.stringMatching(/^This conversation's image model takes no reference images\..*Settings → Images/) })
     );
     const takes = makeImageTool(run, { promptStyle: 'natural', references: { max: 3, role: 'content' } });
-    expect(params(takes).reference_images.maxItems).toBe(3);
+    expect(params(takes).reference_images!.maxItems).toBe(3);
     expect(() => takes.prepare({ prompt: 'a cat', reference_images: ['a', 4] })).toThrow(expect.objectContaining({ english: 'Parameter "reference_images[1]" must be a string.' }));
     const input = takes.prepare({ prompt: 'a cat', reference_images: [' a ', 'a', '', 'b'] });
     expect(input).toMatchObject({ reference_images: ['a', 'b'] });

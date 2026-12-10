@@ -44,7 +44,7 @@ describe('validate (backup files)', () => {
       })
     );
     expect(v.messages.map((m) => m.id)).toEqual(['k', 'ok']);
-    expect(v.messages[0].compaction).toEqual({ summary: 'S', coversUntilId: 'm', count: 3 });
+    expect(v.messages[0]!.compaction).toEqual({ summary: 'S', coversUntilId: 'm', count: 3 });
   });
 
   it('marks every message done, keeps what the answer shows, and drops tool parts and other files', () => {
@@ -76,9 +76,9 @@ describe('validate (backup files)', () => {
       })
     ).messages;
     expect(m).toMatchObject({ status: 'done', parentId: null });
-    expect(m.meta).toEqual({ model: 'x', providerId: 'p', costUsd: 9, usage: { inputTokens: 10 }, finishReason: 'length', truncated: 2 });
+    expect(m!.meta).toEqual({ model: 'x', providerId: 'p', costUsd: 9, usage: { inputTokens: 10 }, finishReason: 'length', truncated: 2 });
     expect((m as any).vendorState).toBeUndefined();
-    expect(m.parts).toEqual([
+    expect(m!.parts).toEqual([
       { type: 'reasoning', text: 'r', state: 'done' },
       { type: 'file', fileId: 'b1', name: 'image', mimeType: 'image/png', width: 10, height: 20 },
       { type: 'server-tool', id: 's', name: 'web_search', query: 'kyoto', state: 'done', resultCount: 3 },
@@ -90,7 +90,7 @@ describe('validate (backup files)', () => {
 
   it('keeps the model and kind of a compaction node', () => {
     const [k] = validate(file({ messages: [msg({ id: 'k', role: 'system', compaction: { summary: 'S', coversUntilId: 'a', count: 1, model: 'm', auto: true } })] })).messages;
-    expect(k.compaction).toEqual({ summary: 'S', coversUntilId: 'a', count: 1, model: 'm', auto: true });
+    expect(k!.compaction).toEqual({ summary: 'S', coversUntilId: 'a', count: 1, model: 'm', auto: true });
   });
 
   it('keeps a feature\'s fields only through its registered cleaner, which cannot replace the core\'s', () => {
@@ -103,7 +103,7 @@ describe('validate (backup files)', () => {
   });
 
   it('keeps a conversation\'s working folder, cleaned', () => {
-    const kept = (workDir: unknown) => validate(file({ conversations: [{ ...conv(), workDir }] })).conversations[0].workDir;
+    const kept = (workDir: unknown) => validate(file({ conversations: [{ ...conv(), workDir }] })).conversations[0]!.workDir;
     expect(kept('todo / ../app')).toBe('todo/app/');
     expect(kept('..')).toBeUndefined();
     expect(kept(3)).toBeUndefined();
@@ -112,7 +112,7 @@ describe('validate (backup files)', () => {
   });
 
   it("keeps a chat's options, only the fields of the right type", () => {
-    const kept = (options: unknown) => validate(file({ conversations: [{ ...conv(), options }] })).conversations[0].options;
+    const kept = (options: unknown) => validate(file({ conversations: [{ ...conv(), options }] })).conversations[0]!.options;
     expect(kept({ off: ['web', 3], maxTokens: 2000, reasoningEffort: 'high', resendReasoning: true, other: 1 })).toEqual({ off: ['web'], maxTokens: 2000, reasoningEffort: 'high', resendReasoning: true });
     expect(kept({ off: [], maxTokens: -1, reasoningEffort: '', resendReasoning: 'yes' })).toBeUndefined();
     expect(kept('x')).toBeUndefined();
@@ -122,8 +122,8 @@ describe('validate (backup files)', () => {
     const [m] = validate(
       file({ messages: [msg({ attachments: [{ fileId: 'f', name: 'n'.repeat(300), version: 2, text: 'abc' }, { fileId: 'g', name: 'x' }, null] })] })
     ).messages;
-    expect(m.attachments).toEqual([{ fileId: 'f', name: 'n'.repeat(200), mime: 'text/plain', text: 'abc', totalChars: 3 }]);
-    expect(validate(file({ messages: [msg({ attachments: [{ fileId: 'g' }] })] })).messages[0].attachments).toBeUndefined();
+    expect(m!.attachments).toEqual([{ fileId: 'f', name: 'n'.repeat(200), mime: 'text/plain', text: 'abc', totalChars: 3 }]);
+    expect(validate(file({ messages: [msg({ attachments: [{ fileId: 'g' }] })] })).messages[0]!.attachments).toBeUndefined();
   });
 
   it('keeps valid skills, and never imports settings or saved prompts', () => {
@@ -140,8 +140,8 @@ describe('validate (backup files)', () => {
     );
     expect(v).not.toHaveProperty('prompts');
     expect(v.skills.map((s) => s.id)).toEqual(['s1', 's3']);
-    expect(v.skills[0].modelInvocable).toBe(true);
-    expect(v.skills[0].createdBy).toBeUndefined();
+    expect(v.skills[0]!.modelInvocable).toBe(true);
+    expect(v.skills[0]!.createdBy).toBeUndefined();
     expect(v.skills[1]).toMatchObject({ modelInvocable: false, createdBy: 'model' });
     expect(v).not.toHaveProperty('settings');
   });

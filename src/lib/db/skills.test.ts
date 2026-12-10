@@ -24,19 +24,19 @@ describe('skill files', () => {
       ['reference/forms.md', 'text/markdown', 7],
       ['scripts/fill.js', 'text/javascript', 6]
     ]);
-    expect(await (await readSkillFileData(files[1].id))!.text()).toBe('fill()');
+    expect(await (await readSkillFileData(files[1]!.id))!.text()).toBe('fill()');
     expect(await listSkills()).toMatchObject([{ id: 's1' }]);
   });
 
   it('keeps, moves and replaces files by the list it is saved with; without one, leaves them', async () => {
     await putSkill(skill('s1'), [text('a.md', 'A'), text('b.md', 'B'), text('c.md', 'C')]);
     const [a, b] = await listSkillFiles('s1');
-    await putSkill(skill('s1'), [{ id: a.id, path: 'docs/a.md' }, text('b.md', 'B2'), { id: 'gone', path: 'x.md' }]);
+    await putSkill(skill('s1'), [{ id: a!.id, path: 'docs/a.md' }, text('b.md', 'B2'), { id: 'gone', path: 'x.md' }]);
     const after = await listSkillFiles('s1');
     expect(after.map((f) => f.path)).toEqual(['b.md', 'docs/a.md']);
-    expect(after.find((f) => f.path === 'docs/a.md')!.id).toBe(a.id);
-    expect(after.find((f) => f.path === 'b.md')!.id).not.toBe(b.id);
-    expect(await (await readSkillFileData(after[0].id))!.text()).toBe('B2');
+    expect(after.find((f) => f.path === 'docs/a.md')!.id).toBe(a!.id);
+    expect(after.find((f) => f.path === 'b.md')!.id).not.toBe(b!.id);
+    expect(await (await readSkillFileData(after[0]!.id))!.text()).toBe('B2');
     await putSkill({ ...skill('s1'), body: 'Changed.' });
     expect(await listSkillFiles('s1')).toHaveLength(2);
   });
@@ -61,23 +61,23 @@ describe('skill files', () => {
     setDataKey(key);
     await putSkill(skill('s1'), [text('secret/plan.md', '秘密の計画')]);
     const [row] = await db().skillFiles.toArray();
-    expect(Object.keys(row).sort()).toEqual(['data', 'enc', 'id', 'skillId']);
-    expect(row.data).not.toBeInstanceOf(Blob);
+    expect(Object.keys(row!).sort()).toEqual(['data', 'enc', 'id', 'skillId']);
+    expect(row!.data).not.toBeInstanceOf(Blob);
     expect(JSON.stringify(row)).not.toContain('plan.md');
     const [f] = await listSkillFiles('s1');
     expect(f).toMatchObject({ path: 'secret/plan.md', mime: 'text/markdown', bytes: 15 });
-    expect(await (await readSkillFileData(f.id))!.text()).toBe('秘密の計画');
+    expect(await (await readSkillFileData(f!.id))!.text()).toBe('秘密の計画');
     // Locked: nothing can be read
     setDataKey(null);
     await expect(listSkillFiles('s1')).rejects.toThrow();
     // Removing the passphrase decrypts it, setting one again encrypts it
     await repo.resealAll(key, null);
-    const plain = (await db().skillFiles.toArray())[0];
+    const plain = (await db().skillFiles.toArray())[0]!;
     expect(plain).toMatchObject({ path: 'secret/plan.md', bytes: 15 });
     expect(plain.data).toBeInstanceOf(Blob);
     await repo.resealAll(null, key);
     setDataKey(key);
-    expect(await (await readSkillFileData(f.id))!.text()).toBe('秘密の計画');
+    expect(await (await readSkillFileData(f!.id))!.text()).toBe('秘密の計画');
   });
 
   it('goes into a backup as zip entries and comes back, also encrypted at rest; never onto another skill', async () => {
@@ -97,7 +97,7 @@ describe('skill files', () => {
     expect(r).toMatchObject({ skills: 1, tables: { skillFiles: 2 } });
     const files = await listSkillFiles('s1');
     expect(files.map((f) => f.path)).toEqual(['assets/x.png', 'reference/a.md']);
-    expect(await (await readSkillFileData(files[1].id))!.text()).toBe('# A');
+    expect(await (await readSkillFileData(files[1]!.id))!.text()).toBe('# A');
     // Imported again: nothing is added twice
     expect(await importBackup(backup)).toMatchObject({ skills: 0, tables: { skillFiles: 0 } });
     // A local skill of the same name (another id) keeps its own files

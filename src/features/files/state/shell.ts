@@ -182,6 +182,9 @@ async function contentFor(name: string, data: Uint8Array | string | Blob): Promi
   return { data: data instanceof Blob ? data.slice(0, data.size, mime) : new Blob([ownBuffer(bytes)], { type: mime }), mime };
 }
 
+/** What a line made, counted for the line said to the model */
+type Counts = Record<'made' | 'written' | 'moved' | 'removed' | 'folders', number>;
+
 /**
  * Make a line's changes: refused, with nothing made, when a file it read or changes changed since (the line runs
  * again), or when a file another program changed is written over unread
@@ -214,7 +217,7 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
   const changes: fdb.NodeChange[] = [];
   const deleted: FileEntry[] = [];
   let workDir: NodeId | undefined;
-  const counts = { made: 0, written: 0, moved: 0, removed: 0, folders: 0 };
+  const counts: Counts = { made: 0, written: 0, moved: 0, removed: 0, folders: 0 };
   for (const c of checked.user) {
     if (c.op === 'mkdir') {
       const parent = parentOf(c.parent);
@@ -284,7 +287,7 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
 const changed = (path: string) => new TranslatedError(() => tm('shell.changedMeanwhile', { path }));
 
 /** The skills' changes as the skills' store takes them, by the ids it gives (skill-store.ts) */
-async function skillOpsOf(checked: Checked, source: (id: string) => Promise<{ data: string | Blob }>, counts: Record<string, number>): Promise<StoreOp[]> {
+async function skillOpsOf(checked: Checked, source: (id: string) => Promise<{ data: string | Blob }>, counts: Counts): Promise<StoreOp[]> {
   const ops: StoreOp[] = [];
   const at = (skill: string, inner: string, id = skillNodeId(skill, inner)): FileNode => ({
     id,
@@ -316,7 +319,7 @@ async function skillOpsOf(checked: Checked, source: (id: string) => Promise<{ da
 }
 
 /** What a line made, in a line for the model; a move says once what it means for pages */
-function said(n: Record<'made' | 'written' | 'moved' | 'removed' | 'folders', number>): string {
+function said(n: Counts): string {
   const parts = [
     n.folders && `${n.folders} folder${n.folders > 1 ? 's' : ''} made`,
     n.made && `${n.made} file${n.made > 1 ? 's' : ''} made`,

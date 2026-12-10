@@ -17,8 +17,9 @@ import { ASPECTS } from '../settings';
 import { t } from '../messages';
 
 /** width x height for the shared aspect ratios (multiples of 64, about one megapixel) */
-const SIZES: Record<string, [number, number]> = { '1:1': [1024, 1024], '4:3': [1152, 896], '3:4': [896, 1152], '16:9': [1344, 768], '9:16': [768, 1344] };
-export const sizeFor = (aspect: string | undefined): [number, number] => SIZES[aspect ?? '1:1'] ?? SIZES['1:1'];
+const SQUARE: [number, number] = [1024, 1024];
+const SIZES: Record<string, [number, number]> = { '1:1': SQUARE, '4:3': [1152, 896], '3:4': [896, 1152], '16:9': [1344, 768], '9:16': [768, 1344] };
+export const sizeFor = (aspect: string | undefined): [number, number] => (aspect === undefined ? undefined : SIZES[aspect]) ?? SQUARE;
 
 /** POST {base}/images/generations and read the base64 images out of data[] */
 async function generateImages(c: CallContext, body: Record<string, unknown>) {

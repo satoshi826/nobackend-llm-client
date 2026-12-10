@@ -52,7 +52,7 @@ function SiblingNav({ m }: { m: MessageRecord }) {
   // A string, so this re-renders only when the place changes (not when another message starts or ends)
   const pos = useComputed(() => versions.value.get(m.id)).value;
   if (!pos) return null;
-  const [i, n] = pos.split(' ').map(Number);
+  const [i = 0, n = 0] = pos.split(' ').map(Number);
   return (
     <div class="flex items-center text-xs text-muted">
       <IdleIconButton label={t('msg.prevVersion')} disabled={i <= 0} onClick={() => switchSibling(m.id, -1)}>

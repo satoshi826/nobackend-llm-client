@@ -41,7 +41,7 @@ describe('the message list', () => {
     expect(shown()).toEqual(latest);
     // A new message at the end joins them
     await act(() => {
-      conversations.value = [{ ...conversations.value[0], currentLeafId: 'm40' }];
+      conversations.value = [{ ...conversations.value[0]!, currentLeafId: 'm40' }];
       messages.value = [...messages.value, msg(40)];
     });
     expect(shown()).toEqual([...latest, 'm40']);

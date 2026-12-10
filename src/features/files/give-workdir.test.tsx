@@ -140,7 +140,7 @@ describe('the folder chooser', () => {
     await type(dialog()!.querySelector('input')!, 'DEEP');
     expect(rows()).toEqual(['新しいフォルダ', 'archive/deep']);
     // A folder picked is the chat's, and the chooser closes
-    await act(() => [...dialog()!.querySelectorAll<HTMLButtonElement>('li button')][1].click());
+    await act(() => [...dialog()!.querySelectorAll<HTMLButtonElement>('li button')][1]!.click());
     await settle();
     expect(onClose).toHaveBeenCalled();
     expect(shownWorkDir(live('c'))).toEqual({ kind: 'folder', path: 'archive/deep/' });

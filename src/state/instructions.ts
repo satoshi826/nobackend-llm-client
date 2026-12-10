@@ -39,7 +39,7 @@ export async function folderInstructions(conv: Conversation): Promise<string> {
   const head = `## ${AGENTS_MD}\nFrom ${userPath(f.path)}: the user's instructions for chats in this working folder.\n\n`;
   if (text.length <= AGENTS_MD_MAX) return head + text;
   // Not between the two halves of a character outside the BMP
-  const end = /[\uD800-\uDBFF]/.test(text[AGENTS_MD_MAX - 1]) ? AGENTS_MD_MAX - 1 : AGENTS_MD_MAX;
+  const end = /[\uD800-\uDBFF]/.test(text.charAt(AGENTS_MD_MAX - 1)) ? AGENTS_MD_MAX - 1 : AGENTS_MD_MAX;
   return `${head}${text.slice(0, end)}\n\n[${AGENTS_MD} is cut here: only its first ${end} of ${text.length} characters are sent.]`;
 }
 

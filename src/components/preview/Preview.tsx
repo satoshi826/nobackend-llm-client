@@ -82,8 +82,8 @@ export function Preview() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  if (!p) return null;
-  const item = p.items[p.index];
+  const item = p?.items[p.index];
+  if (!p || !item) return null;
   const stored = 'fileId' in item ? item : undefined;
   const many = p.items.length > 1;
   const Stored = filePreview.Component;

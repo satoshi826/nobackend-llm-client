@@ -25,11 +25,11 @@ function fakeDocument() {
         contentWindow: {
           postMessage(m: { type: string; protocol: string }, _origin: string, [port]: MessagePort[]) {
             expect(m).toEqual({ type: 'connect', protocol: VAULT_PROTOCOL });
-            ports.push(port);
+            ports.push(port!);
             const v: Vault = { send: (x) => {
-              port.postMessage(x);
+              port!.postMessage(x);
             }, sent: [] };
-            port.onmessage = (e) => {
+            port!.onmessage = (e) => {
               v.sent.push(e.data);
               answer(e.data, v);
             };
@@ -184,12 +184,12 @@ describe('connecting to the key vault', () => {
     greeting = (v) => v.send({ type: 'mismatch', protocol: 'nbl-vault/0' });
     const { vault } = await load();
     await expect(vault.requestStatus()).rejects.toThrow(t('versionMismatch'));
-    expect(frames[0].removed).toBe(true);
+    expect(frames[0]!.removed).toBe(true);
 
     greeting = (v) => v.send(READY);
     await expect(vault.requestStatus()).resolves.toBeUndefined();
     expect(frames).toHaveLength(2);
-    expect(frames[1].removed).toBe(false);
+    expect(frames[1]!.removed).toBe(false);
   });
 
   it('fails after 15 seconds when the vault page never answers (an error page loads too)', async () => {
@@ -199,7 +199,7 @@ describe('connecting to the key vault', () => {
     const p = vault.requestStatus().catch((e) => e);
     await vi.advanceTimersByTimeAsync(15_000);
     expect(await p).toEqual(new Error(t('connectFailed')));
-    expect(frames[0].removed).toBe(true);
+    expect(frames[0]!.removed).toBe(true);
   });
 
   it('passes each status the vault sends to the listeners, until they stop listening', async () => {

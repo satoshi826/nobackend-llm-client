@@ -35,7 +35,10 @@ export function prefixTable(requests: SessionRequest[]): { turn: number; step: n
   return requests.map(({ turn, step, body }) => {
     const now = pieces(body);
     let repeated = 0;
-    for (let i = 0; i < now.length && now[i] === before[i]; i++) repeated += estimateTokens(now[i]);
+    for (const [i, p] of now.entries()) {
+      if (p !== before[i]) break;
+      repeated += estimateTokens(p);
+    }
     before = now;
     return { turn, step, tokens: now.reduce((k, p) => k + estimateTokens(p), 0), repeated };
   });

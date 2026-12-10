@@ -42,9 +42,9 @@ describe('reply suggestions', () => {
 
   it('asks for the requested count as a system instruction', () => {
     const msgs = suggestionMessages(path, 2, 4);
-    expect(msgs[0].role).toBe('system');
-    expect((msgs[0].parts[0] as { text: string }).text).toContain('write 4 messages');
-    expect(msgs[1].role).toBe('user');
+    expect(msgs[0]!.role).toBe('system');
+    expect((msgs[0]!.parts[0] as { text: string }).text).toContain('write 4 messages');
+    expect(msgs[1]!.role).toBe('user');
   });
 
   it('asks in English in every UI language, for replies in the user’s language (the UI language when unclear)', () => {
@@ -54,7 +54,7 @@ describe('reply suggestions', () => {
     expect(ja[1]).toBe('Conversation:\n\nUser: third question\n\nAssistant: third answer');
     setLang('zh');
     try {
-      expect(sent()).toEqual([ja[0].replace('Japanese', 'Simplified Chinese'), ja[1]]);
+      expect(sent()).toEqual([ja[0]!.replace('Japanese', 'Simplified Chinese'), ja[1]]);
     } finally {
       setLang('ja');
     }

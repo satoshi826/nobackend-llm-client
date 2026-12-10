@@ -65,8 +65,7 @@ const BINARY_MIME: Record<string, string> = {
 };
 
 export function extOf(name: string): string {
-  const m = /\.([a-z0-9]{1,10})$/i.exec(name);
-  return m ? m[1].toLowerCase() : '';
+  return /\.([a-z0-9]{1,10})$/i.exec(name)?.[1]?.toLowerCase() ?? '';
 }
 
 /** A text file's type from its name: its extension's, text/plain for any other */
@@ -128,7 +127,8 @@ const looksLikeText = async (data: Blob): Promise<boolean> =>
  * application/octet-stream for anything else). A text type is kept only for bytes that read as text
  */
 export async function fileMime(path: string, data: Blob, given = ''): Promise<string> {
-  const said = given.split(';')[0].trim().toLowerCase();
+  const [type = ''] = given.split(';');
+  const said = type.trim().toLowerCase();
   const named = said && said !== 'application/octet-stream' ? said : mimeFromName(path);
   if (named && !isTextMime(named)) return named;
   if (await looksLikeText(data)) return named ?? 'text/plain';

@@ -25,13 +25,13 @@ describe('skills brought in', () => {
     expect(r.errors).toEqual([]);
     expect(r.packages).toHaveLength(1);
     const [p] = r.packages;
-    expect(p.draft).toMatchObject({ name: 'pdf', description: 'Does pdf.', body: 'Do it.' });
-    expect(p.skillMd).toBe(md('pdf'));
-    expect(p.files.map((f) => [f.path, f.mime, f.bytes])).toEqual([
+    expect(p!.draft).toMatchObject({ name: 'pdf', description: 'Does pdf.', body: 'Do it.' });
+    expect(p!.skillMd).toBe(md('pdf'));
+    expect(p!.files.map((f) => [f.path, f.mime, f.bytes])).toEqual([
       ['reference/forms.md', 'text/markdown', 7],
       ['scripts/fill.js', 'text/javascript', 6]
     ]);
-    expect(await p.files[1].data.text()).toBe('fill()');
+    expect(await p!.files[1]!.data.text()).toBe('fill()');
   });
 
   it('reads a zip with SKILL.md at the top, and one holding several skills', async () => {

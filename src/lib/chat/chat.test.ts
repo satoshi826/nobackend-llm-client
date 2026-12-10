@@ -71,9 +71,9 @@ describe('buildRequestMessages', () => {
       { ...rec('a1', 'u1', 'assistant', 'ans', 2), parts: [{ type: 'reasoning' as const, text: 'think' }, { type: 'text' as const, text: 'ans' }], vendorState: { reasoning_content: 'think' }, meta: { providerId: 'p', model: 'other' } }
     ];
     const out = buildRequestMessages(h, 'sys').messages;
-    expect(out[0].role).toBe('system');
-    expect(out[2].parts).toEqual([{ type: 'text', text: 'ans' }]);
-    expect(out[2].vendorState).toBeUndefined();
+    expect(out[0]!.role).toBe('system');
+    expect(out[2]!.parts).toEqual([{ type: 'text', text: 'ans' }]);
+    expect(out[2]!.vendorState).toBeUndefined();
   });
 });
 
@@ -141,7 +141,7 @@ describe('repo + export', () => {
       messages: [{ id: 'm', conversationId: 'c', role: 'user', parts: [{ type: 'text', text: 'ok' }, { type: 'file', fileId: 'x' }] }],
       prompts: []
     });
-    expect(v.messages[0].parts).toEqual([{ type: 'text', text: 'ok', state: 'done' }]);
+    expect(v.messages[0]!.parts).toEqual([{ type: 'text', text: 'ok', state: 'done' }]);
   });
 });
 
@@ -208,15 +208,15 @@ describe('compaction', () => {
     const node: MessageRecord = { ...rec('c1', 'm9', 'assistant', 'S', 20), role: 'system', compaction: { summary: '要約本文', coversUntilId: 'm5', count: 6 } };
     const after = rec('m10', 'c1', 'user', '続き', 21);
     const out = buildRequestMessages([...p, node, after], 'あなたは助手です').messages;
-    expect(out[0].role).toBe('system');
-    expect((out[0].parts[0] as any).text).toContain('要約本文');
-    expect((out[0].parts[0] as any).text).toContain('あなたは助手です');
+    expect(out[0]!.role).toBe('system');
+    expect((out[0]!.parts[0] as any).text).toContain('要約本文');
+    expect((out[0]!.parts[0] as any).text).toContain('あなたは助手です');
     expect(out.slice(1).map((m) => m.id)).toEqual(['m6', 'm7', 'm8', 'm9', 'm10']);
   });
   it('goes above the last question, so a regenerated answer and an edited question keep the summary', () => {
     // m0..m8, then m9 failed (too long: no text)
     const p = path();
-    p[9] = { ...p[9], parts: [], status: 'error', error: { kind: 'context-length', message: 'too long' } };
+    p[9] = { ...p[9]!, parts: [], status: 'error', error: { kind: 'context-length', message: 'too long' } };
     const other = rec('m8b', 'm7', 'user', '別の版', 9.5);
     const all = [...p, other];
     const plan = planCompaction(p)!;
@@ -234,7 +234,7 @@ describe('compaction', () => {
     const byId = new Map([...tree, regenerated, edited].map((m) => [m.id, m]));
     for (const leaf of ['m9', 'm9b', 'm8b', 'm8c']) expect(pathToLeaf(byId, leaf).map((m) => m.id)).toContain('c1');
     const sent = buildRequestMessages(pathToLeaf(byId, 'm8'), '').messages;
-    expect((sent[0].parts[0] as any).text).toContain('要約本文');
+    expect((sent[0]!.parts[0] as any).text).toContain('要約本文');
     expect(sent.slice(1).map((m) => m.id)).toEqual(['m4', 'm5', 'm6', 'm7', 'm8']);
   });
   it('goes above the last question after an answer that did not fail too', () => {
@@ -247,7 +247,7 @@ describe('compaction', () => {
     const more = [rec('m10', 'c1', 'user', 'a', 21), rec('m11', 'm10', 'assistant', 'b', 22), rec('m12', 'm11', 'user', 'c', 23), rec('m13', 'm12', 'assistant', 'd', 24)];
     const plan = planCompaction([...p, node, ...more])!;
     expect(plan.previousSummary).toBe('前回の要約');
-    expect(plan.toSummarize[0].id).toBe('m6');
+    expect(plan.toSummarize[0]!.id).toBe('m6');
     expect(buildTranscript(plan)).toContain('前回の要約');
   });
 });
@@ -257,7 +257,7 @@ describe('resending reasoning', () => {
     rec('u1', null, 'user', 'q', 1),
     { ...rec('a1', 'u1', 'assistant', '', 2), parts: [{ type: 'reasoning' as const, text: 'think' }, { type: 'text' as const, text: 'ans' }], meta: { providerId: 'p', model: 'm' } }
   ];
-  const reasoningOf = (o: Parameters<typeof buildRequestMessages>[2]) => buildRequestMessages(h, '', o).messages[1].parts.filter((p) => p.type === 'reasoning');
+  const reasoningOf = (o: Parameters<typeof buildRequestMessages>[2]) => buildRequestMessages(h, '', o).messages[1]!.parts.filter((p) => p.type === 'reasoning');
   it('does not send by default (off)', () => {
     expect(reasoningOf({ providerId: 'p', model: 'm' })).toEqual([]);
   });
@@ -302,7 +302,7 @@ describe('tool execution loop', () => {
     const t: Transport = {
       async fetch(_u, init) {
         bodies.push(JSON.parse(String(init.body)));
-        return sseBody(responses[Math.min(n++, responses.length - 1)]);
+        return sseBody(responses[Math.min(n++, responses.length - 1)]!);
       }
     };
     const draft = rec('a', 'u', 'assistant', '', 0, { parts: [], status: 'streaming' });
@@ -485,8 +485,8 @@ describe('tool execution loop', () => {
     const said = ['The answer was stopped before this call finished, so whether it ran is unknown.', 'The tool did not run: the answer was stopped before it did.'];
     // Each provider refuses a call without a result, so every call gets one
     expect(toOpenAIMessages(msgs).filter((m: any) => m.role === 'tool').map((m: any) => m.content)).toEqual(said);
-    expect(toAnthropic(msgs).messages[2].content.filter((b: any) => b.type === 'tool_result').map((b: any) => [b.tool_use_id, b.content, b.is_error])).toEqual([['c1', said[0], true], ['c2', said[1], true]]);
-    expect(toGemini(msgs).contents[2].parts.flatMap((p: any) => (p.functionResponse ? [p.functionResponse.response] : []))).toEqual([{ error: said[0] }, { error: said[1] }]);
+    expect(toAnthropic(msgs).messages[2]!.content.filter((b: any) => b.type === 'tool_result').map((b: any) => [b.tool_use_id, b.content, b.is_error])).toEqual([['c1', said[0], true], ['c2', said[1], true]]);
+    expect(toGemini(msgs).contents[2]!.parts.flatMap((p: any) => (p.functionResponse ? [p.functionResponse.response] : []))).toEqual([{ error: said[0] }, { error: said[1] }]);
   });
 
   it('tells the model a call the user stopped was stopped by the user, whatever the tool threw then', async () => {

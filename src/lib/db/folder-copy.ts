@@ -65,7 +65,7 @@ export function groupOf(table: string, row: object): string | null {
 /** A group's rows by table, as the database stores them now */
 async function rowsOf(group: string): Promise<Record<string, object[]>> {
   const d = db();
-  const [kind, id] = group.split(/\/(.*)/s);
+  const [kind, id = ''] = group.split(/\/(.*)/s);
   const one = <T>(row: T | undefined) => (row ? [row] : []);
   switch (kind) {
     case 'conversations':
@@ -79,8 +79,11 @@ async function rowsOf(group: string): Promise<Record<string, object[]>> {
     case 'contents':
       return { fileData: one(await d.fileData.get(id)) };
     case 'usage': {
-      const [y, m] = id.split('-').map(Number);
-      return { usage: await d.usage.where('at').between(Date.UTC(y, m - 1, 1), Date.UTC(y, m, 1)).toArray() };
+      // A month as YYYY-MM, which Date reads as its first moment in UTC
+      const from = new Date(id);
+      const to = new Date(from);
+      to.setUTCMonth(from.getUTCMonth() + 1);
+      return { usage: await d.usage.where('at').between(from.getTime(), to.getTime()).toArray() };
     }
     default:
       return {};
@@ -117,9 +120,11 @@ async function dirAt(root: FileSystemDirectoryHandle, parts: string[], create: b
 
 async function readText(root: FileSystemDirectoryHandle, path: string): Promise<string | null> {
   const parts = path.split('/');
-  const dir = await dirAt(root, parts.slice(0, -1), false);
+  const name = parts.pop();
+  const dir = await dirAt(root, parts, false);
+  if (!dir || !name) return null;
   try {
-    return dir && (await (await dir.getFileHandle(parts[parts.length - 1])).getFile()).text();
+    return await (await (await dir.getFileHandle(name)).getFile()).text();
   } catch (e) {
     if (e instanceof DOMException && e.name === 'NotFoundError') return null;
     throw e;

@@ -96,14 +96,14 @@ describe('zip (deflated, made by other tools)', () => {
     const text = 'Fill the form.\n'.repeat(100);
     const items = await listZip(deflatedZip([{ name: 'my-skill/SKILL.md', text }, { name: 'my-skill/reference/a.md', text: '# A' }]));
     expect(items.map((i) => [i.name, i.size])).toEqual([['my-skill/SKILL.md', text.length], ['my-skill/reference/a.md', 3]]);
-    expect(await (await items[0].open()).text()).toBe(text);
+    expect(await (await items[0]!.open()).text()).toBe(text);
     expect(await (await unzip(deflatedZip([{ name: 'a', text: 'abc' }]), ANY)).get('a')!.text()).toBe('abc');
   });
 
   it('stops an entry that inflates past the size it gives', async () => {
     const [item] = await listZip(deflatedZip([{ name: 'bomb', text: 'x'.repeat(100_000), size: 10 }]));
-    expect(item.size).toBe(10);
-    await expect(item.open()).rejects.toThrow(/larger than it says/);
+    expect(item!.size).toBe(10);
+    await expect(item!.open()).rejects.toThrow(/larger than it says/);
   });
 
   it('refuses, before reading any entry, more entries or more bytes to inflate than the reader takes', async () => {

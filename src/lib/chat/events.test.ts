@@ -37,7 +37,7 @@ describe('applyEvent', () => {
       { type: 'tool-call-start', index: 0, toolCallId: 't1', name: 'x' },
       { type: 'tool-call-end', index: 0, input: undefined, parseError: 'Unexpected end' }
     ]);
-    const p = m.parts[0];
+    const p = m.parts[0]!;
     expect(p.type === 'tool' && p.state).toBe('output-error');
     expect(p.type === 'tool' && p.error).toContain('Unexpected end');
   });

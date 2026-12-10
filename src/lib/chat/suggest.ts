@@ -28,8 +28,7 @@ export function recentExchanges(path: MessageRecord[], turns: number): string {
   const msgs = path.filter((m) => (m.role === 'user' || m.role === 'assistant') && !m.compaction && textOf(m));
   const out: string[] = [];
   let users = 0;
-  for (let i = msgs.length - 1; i >= 0; i--) {
-    const m = msgs[i];
+  for (const m of msgs.toReversed()) {
     out.unshift(`${m.role === 'user' ? 'User' : 'Assistant'}: ${clip(textOf(m))}`);
     if (m.role === 'user' && ++users >= turns) break;
   }

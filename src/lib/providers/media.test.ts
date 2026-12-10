@@ -36,12 +36,12 @@ describe('media in requests', () => {
 
   it('Anthropic: image and document blocks, in the user message and inside the tool result', () => {
     const { messages } = toAnthropic([user(png, pdf, { type: 'text', text: 'what is this?' }), call([pdf])]);
-    expect(messages[0].content).toEqual([
+    expect(messages[0]!.content).toEqual([
       { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'UE5H' } },
       { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERg==' } },
       { type: 'text', text: 'what is this?' }
     ]);
-    expect(messages[2].content[0]).toMatchObject({
+    expect(messages[2]!.content[0]).toMatchObject({
       type: 'tool_result',
       tool_use_id: 'c1',
       content: [{ type: 'text', text: '"cat.png" (id: i1, image/png, 3 bytes):' }, { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERg==' } }]
@@ -50,25 +50,25 @@ describe('media in requests', () => {
 
   it('Gemini: inline data, in the user message and after the function response', () => {
     const { contents } = toGemini([user(png, { type: 'text', text: 'what is this?' }), call([png])]);
-    expect(contents[0].parts).toEqual([{ inlineData: { mimeType: 'image/png', data: 'UE5H' } }, { text: 'what is this?' }]);
-    expect(contents[2].parts[0]).toMatchObject({ functionResponse: { name: 'read_file' } });
-    expect(contents[2].parts[1]).toEqual({ inlineData: { mimeType: 'image/png', data: 'UE5H' } });
+    expect(contents[0]!.parts).toEqual([{ inlineData: { mimeType: 'image/png', data: 'UE5H' } }, { text: 'what is this?' }]);
+    expect(contents[2]!.parts[0]).toMatchObject({ functionResponse: { name: 'read_file' } });
+    expect(contents[2]!.parts[1]).toEqual({ inlineData: { mimeType: 'image/png', data: 'UE5H' } });
   });
 
   it('fills media for the model, or sends what goes in its place, without changing what is stored', async () => {
     registerMediaResolver(async (m, caps) => (caps.vision ? { media: [{ ...m, data: 'X' }] } : { media: [], text: m.text ?? `[${m.name}: not seen]` }));
     const stored = [user({ type: 'media', fileId: 'i1', name: 'cat.png', mimeType: 'image/png' }, { type: 'text', text: 'hi' }), call([{ type: 'media', fileId: 'i1', name: 'cat.png', mimeType: 'image/png' }])];
     const seen = await resolveMedia(stored, { vision: true, pdf: false });
-    expect(seen[0].parts[0]).toMatchObject({ type: 'media', data: 'X' });
-    expect((seen[1].parts[0] as { modelMedia: MediaPart[] }).modelMedia[0].data).toBe('X');
+    expect(seen[0]!.parts[0]).toMatchObject({ type: 'media', data: 'X' });
+    expect((seen[1]!.parts[0] as { modelMedia: MediaPart[] }).modelMedia[0]!.data).toBe('X');
     const blind = await resolveMedia(stored, { vision: false, pdf: false });
     // What goes in a file's place, or with it, stands apart from the message's text in every adapter
-    expect(blind[0].parts).toEqual([{ type: 'text', text: '[cat.png: not seen]' }, { type: 'text', text: '\n\nhi' }]);
-    expect(toOpenAIMessages(blind.slice(0, 1))[0].content).toBe('[cat.png: not seen]\n\nhi');
+    expect(blind[0]!.parts).toEqual([{ type: 'text', text: '[cat.png: not seen]' }, { type: 'text', text: '\n\nhi' }]);
+    expect(toOpenAIMessages(blind.slice(0, 1))[0]!.content).toBe('[cat.png: not seen]\n\nhi');
     expect(JSON.stringify(toAnthropic(blind.slice(0, 1)))).toContain('[cat.png: not seen]\\n\\nhi');
     expect(JSON.stringify(toGemini(blind.slice(0, 1)))).toContain('[cat.png: not seen]\\n\\nhi');
-    expect(blind[1].parts[0]).toMatchObject({ modelOutput: '"cat.png" (id: i1, image/png, 3 bytes):\n\n[cat.png: not seen]', modelMedia: [] });
-    expect((stored[0].parts[0] as MediaPart).data).toBeUndefined();
+    expect(blind[1]!.parts[0]).toMatchObject({ modelOutput: '"cat.png" (id: i1, image/png, 3 bytes):\n\n[cat.png: not seen]', modelMedia: [] });
+    expect((stored[0]!.parts[0] as MediaPart).data).toBeUndefined();
   });
 
   it('sends a picture with no file (a page\'s screenshot) as it is to a model that sees, else its text', async () => {
@@ -77,7 +77,7 @@ describe('media in requests', () => {
     });
     const shot: MediaPart = { type: 'media', name: 'index.html (screenshot)', mimeType: 'image/webp', data: 'UklG', text: '[not shown]' };
     const stored = [call([shot])];
-    expect((await resolveMedia(stored, { vision: true, pdf: false }))[0].parts[0]).toMatchObject({ modelMedia: [shot] });
-    expect((await resolveMedia(stored, { vision: false, pdf: true }))[0].parts[0]).toMatchObject({ modelOutput: '"cat.png" (id: i1, image/png, 3 bytes):\n\n[not shown]', modelMedia: [] });
+    expect((await resolveMedia(stored, { vision: true, pdf: false }))[0]!.parts[0]).toMatchObject({ modelMedia: [shot] });
+    expect((await resolveMedia(stored, { vision: false, pdf: true }))[0]!.parts[0]).toMatchObject({ modelOutput: '"cat.png" (id: i1, image/png, 3 bytes):\n\n[not shown]', modelMedia: [] });
   });
 });

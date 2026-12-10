@@ -107,7 +107,9 @@ export function mediaMode(conv: Conversation): ComposerMode | null {
       send: async (text) => (await loadRuntime()).sendVideoPrompt(text),
       leave: () => setVideoMode(false),
       // An image dropped or pasted into the box becomes the first frame
-      takeFiles: (files) => takeImages(files, (images) => void loadRuntime().then((m) => m.pickFirstFrame(images[0]))),
+      takeFiles: (files) => takeImages(files, ([first]) => {
+          if (first) void loadRuntime().then((m) => m.pickFirstFrame(first));
+        }),
       Start: VideoStart,
       Options: VideoOptions,
       Model: VideoModel

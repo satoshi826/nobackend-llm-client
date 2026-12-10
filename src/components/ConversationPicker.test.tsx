@@ -54,10 +54,10 @@ describe('choosing a conversation', () => {
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(rows()).toEqual(['新しいチャット', 'Travel checklist']);
-    await act(() => document.querySelectorAll<HTMLButtonElement>('[role="dialog"] li button')[1].click());
+    await act(() => document.querySelectorAll<HTMLButtonElement>('[role="dialog"] li button')[1]!.click());
     expect(onClose).toHaveBeenCalled();
     expect(onPick).toHaveBeenCalledWith('Travel checklist');
-    await act(() => document.querySelectorAll<HTMLButtonElement>('[role="dialog"] li button')[0].click());
+    await act(() => document.querySelectorAll<HTMLButtonElement>('[role="dialog"] li button')[0]!.click());
     expect(onPick).toHaveBeenLastCalledWith(null);
   });
 });

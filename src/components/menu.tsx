@@ -145,7 +145,7 @@ export function Popover({
     e.preventDefault();
     const i = items.findIndex((x) => x === document.activeElement);
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : e.key === 'ArrowDown' ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
-    items[next].focus();
+    items[next]?.focus();
   };
 
   return createPortal(

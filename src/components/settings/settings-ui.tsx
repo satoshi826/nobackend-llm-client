@@ -124,13 +124,15 @@ export function Switch({ id, checked, onChange, label, disabled, class: classNam
 export function PermissionRow({ label, hint, help, tools, fallback = 'ask' }: { label: string; hint?: string; help?: string; tools: string[]; fallback?: Permission }) {
   const perms = settings.value.toolPermissions;
   const save = (v: Permission) => void saveSettings({ toolPermissions: { ...perms, ...Object.fromEntries(tools.map((n) => [n, v])) } });
+  const [first] = tools;
+  const current = (first === undefined ? undefined : perms[first]) ?? fallback;
   return (
     <Row
       label={label}
       hint={hint}
       help={help}
       control={
-        <Select aria-label={label} value={perms[tools[0]] ?? fallback} onChange={(e) => {
+        <Select aria-label={label} value={current} onChange={(e) => {
             const v = e.currentTarget.value;
             if (isOneOf(PERMISSIONS, v)) save(v);
           }}>

@@ -11,8 +11,8 @@ import { t } from '../messages';
 
 /** Skills offered while typing "/name" at the start of the input */
 export function slashSuggestions(text: string): Skill[] {
-  const slash = /^\/([a-z0-9-]*)$/.exec(text);
-  return slash ? allSkills.value.filter((s) => s.name.startsWith(slash[1]) && !attachedSkillIds.value.includes(s.id)).slice(0, 6) : [];
+  const [, typed] = /^\/([a-z0-9-]*)$/.exec(text) ?? [];
+  return typed === undefined ? [] : allSkills.value.filter((s) => s.name.startsWith(typed) && !attachedSkillIds.value.includes(s.id)).slice(0, 6);
 }
 
 export function pickSkill(id: string, api: ComposerApi) {
@@ -23,15 +23,15 @@ export function pickSkill(id: string, api: ComposerApi) {
 
 /** Tab / Enter picks the first suggestion; Backspace in an empty input removes the last attached skill */
 export function skillKeys(e: KeyboardEvent, api: ComposerApi): boolean {
-  const list = slashSuggestions(api.text);
-  if (list.length && (e.key === 'Tab' || (e.key === 'Enter' && !e.isComposing))) {
+  const [first] = slashSuggestions(api.text);
+  if (first && (e.key === 'Tab' || (e.key === 'Enter' && !e.isComposing))) {
     e.preventDefault();
-    pickSkill(list[0].id, api);
+    pickSkill(first.id, api);
     return true;
   }
-  const attached = attachedSkills.value;
-  if (e.key === 'Backspace' && !api.text && attached.length) {
-    toggleAttachedSkill(attached[attached.length - 1].id);
+  const last = attachedSkills.value.at(-1);
+  if (e.key === 'Backspace' && !api.text && last) {
+    toggleAttachedSkill(last.id);
     return true;
   }
   return false;

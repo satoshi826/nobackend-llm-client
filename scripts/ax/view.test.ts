@@ -46,14 +46,14 @@ interface SceneView {
 function view(name: string, about: string, body: WireBody, deferred: WireTool[]): SceneView {
   const [system, ...rest] = body.messages;
   const tools = body.tools ?? [];
-  const tokens = { tools: tools.reduce((n, t) => n + toolTokens(t), 0), system: estimateTokens(String(system.content)), messages: rest.reduce((n, m) => n + textTokens(m), 0) };
+  const tokens = { tools: tools.reduce((n, t) => n + toolTokens(t), 0), system: estimateTokens(String(system!.content)), messages: rest.reduce((n, m) => n + textTokens(m), 0) };
   const tool = (t: WireTool) => `### ${t.function.name} (${toolTokens(t)} tokens)\n\n${fence(t.function.description)}\n\n${fence(JSON.stringify(t.function.parameters, null, 2), 'json')}`;
   const markdown = [
     `# Scene: ${name}`,
     about,
     'Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).',
     `| Sent with every request | Tokens |\n| --- | --- |\n| Tool definitions (${tools.length}) | ${tokens.tools} |\n| System prompt | ${tokens.system} |\n| Messages (text) | ${tokens.messages} |\n| Total | ${tokens.tools + tokens.system + tokens.messages} |`,
-    `## System prompt\n\n${fence(String(system.content))}`,
+    `## System prompt\n\n${fence(String(system!.content))}`,
     `## Messages\n\n${rest.map((m) => `### ${m.role}${m.tool_call_id ? ` (result of ${m.tool_call_id})` : ''}\n\n${fence(contentOf(m))}`).join('\n\n')}`,
     `## Tools sent (${tools.length})\n\n${tools.map(tool).join('\n\n')}`,
     deferred.length
@@ -74,7 +74,7 @@ const deferredOf = (conv: Conversation, history: MessageRecord[]): WireTool[] =>
 /** A scene's request, from a store and settings of its own */
 async function sceneView(scene: Scene): Promise<SceneView> {
   const { conv, history } = await setUpScene(scene);
-  return view(scene.name, scene.about, (await reply(conv, history, [answer('ok')], { contextLength: scene.contextLength })).requests[0], deferredOf(conv, history));
+  return view(scene.name, scene.about, (await reply(conv, history, [answer('ok')], { contextLength: scene.contextLength })).requests[0]!, deferredOf(conv, history));
 }
 
 /** The editing session (session.ts): each request's tokens, and how many of them start as the request before it did */

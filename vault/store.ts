@@ -427,9 +427,10 @@ type PrfResult = { ok: true; credentialId: string; output: ArrayBuffer } | { ok:
 
 /** Ask the authenticator for PRF(salt) of one of these passkeys (user verification required) */
 async function prfOf(list: { credentialId: string; salt: string }[]): Promise<PrfResult> {
+  const [only, ...others] = list;
   const prf =
-    list.length === 1
-      ? { eval: { first: fromBase64(list[0].salt) } }
+    only && !others.length
+      ? { eval: { first: fromBase64(only.salt) } }
       : { evalByCredential: Object.fromEntries(list.map((c) => [c.credentialId, { first: fromBase64(c.salt) }])) };
   let cred: Credential | null;
   try {
@@ -556,7 +557,7 @@ const DOTS = /^\.+$/;
 /** Whether one path segment fits a pattern segment, where `*` stands for one parameter (without `:`, not only dots) */
 function segmentFits(pattern: string, seg: string): boolean {
   const [head, tail] = pattern.split('*');
-  if (tail === undefined) return seg === pattern;
+  if (head === undefined || tail === undefined) return seg === pattern;
   const param = seg.slice(head.length, seg.length - tail.length);
   return seg.length > head.length + tail.length && seg.startsWith(head) && seg.endsWith(tail) && !param.includes(':') && !DOTS.test(param);
 }
@@ -571,7 +572,7 @@ function pathFits(patterns: string[], pathname: string, anyPrefix = false): bool
   return patterns.some((p) => {
     const ps = p.slice(1).split('/');
     const end = segs.slice(-ps.length);
-    return (anyPrefix ? segs.length >= ps.length : segs.length === ps.length) && ps.every((x, i) => segmentFits(x, end[i]));
+    return (anyPrefix ? segs.length >= ps.length : segs.length === ps.length) && ps.every((x, i) => end[i] !== undefined && segmentFits(x, end[i]));
   });
 }
 

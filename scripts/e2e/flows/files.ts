@@ -350,19 +350,20 @@ export const siteFiles: Flow = {
   reach: ['https://files.example'],
   async run({ page, url }) {
     const font = sampleFont();
-    const served: Record<string, [string, Buffer]> = {
-      woff2: ['font/woff2', font],
+    const served = new Map<string, [string, Buffer]>([
+      ['woff2', ['font/woff2', font]],
       // An empty WebAssembly module: its magic number and version
-      wasm: ['application/wasm', Buffer.from([0, 97, 115, 109, 1, 0, 0, 0])],
-      wav: ['audio/wav', sampleWav()],
-      png: ['image/png', samplePng()],
+      ['wasm', ['application/wasm', Buffer.from([0, 97, 115, 109, 1, 0, 0, 0])]],
+      ['wav', ['audio/wav', sampleWav()]],
+      ['png', ['image/png', samplePng()]],
       // A module as a CDN sends it (cdnjs: application/javascript), importing a site file
-      js: ['application/javascript', Buffer.from("import { sum } from './js/sum.js';\nexport const total = sum([4, 5]);\n")]
-    };
+      ['js', ['application/javascript', Buffer.from("import { sum } from './js/sum.js';\nexport const total = sum([4, 5]);\n")]]
+    ]);
     await page.context().route('https://files.example/**', (route) => {
       const ext = route.request().url().split('.').pop() ?? '';
-      if (!Object.hasOwn(served, ext)) throw new Error(`No file is served for ${route.request().url()}`);
-      const [type, body] = served[ext];
+      const file = served.get(ext);
+      if (!file) throw new Error(`No file is served for ${route.request().url()}`);
+      const [type, body] = file;
       return route.fulfill({ status: 200, headers: { 'Content-Type': type, 'Access-Control-Allow-Origin': '*' }, body });
     });
     await page.goto(url);
@@ -433,6 +434,7 @@ export const vision: Flow = {
       g.drawImage(img, 0, 0);
       return [...g.getImageData(100, 100, 1, 1).data];
     });
+    if (red === undefined || green === undefined || blue === undefined) throw new Error('No pixel was read from the screenshot');
     if (red < 200 || green > 60 || blue > 60) throw new Error(`The screenshot shows rgb(${red}, ${green}, ${blue}) where the canvas drew red`);
     await a11y('screenshot on the card');
     await shot('preview_page screenshot');
@@ -521,8 +523,7 @@ export const binaryFiles: Flow = {
         if (!g) throw new Error("No 2d context on the page's canvas");
         const px = g.getImageData(0, 0, c.width, c.height).data;
         // Something darker than the white page: the text
-        for (let i = 0; i < px.length; i += 4) if (px[i] < 128 && px[i + 3] > 0) return true;
-        return false;
+        return px.some((v, i) => i % 4 === 0 && v < 128 && (px[i + 3] ?? 0) > 0);
       })
     );
     await shot('pdf page');

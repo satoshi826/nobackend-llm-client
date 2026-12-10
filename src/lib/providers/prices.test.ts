@@ -28,9 +28,9 @@ describe('list prices', () => {
   it('keeps prices the API gave and fills in only missing ones', () => {
     const api = { inputPerMTok: 9, outputPerMTok: 9, currency: 'USD' as const };
     const [a, b, c] = withListPrices([m('gpt-5', api), m('gpt-5-nano'), m('unknown-model')], 'openai');
-    expect(a.pricing).toBe(api);
-    expect(b.pricing?.inputPerMTok).toBe(0.05);
-    expect(c.pricing).toBeUndefined();
+    expect(a!.pricing).toBe(api);
+    expect(b!.pricing?.inputPerMTok).toBe(0.05);
+    expect(c!.pricing).toBeUndefined();
   });
 });
 

@@ -170,11 +170,9 @@ export function notesBlock(notes: string[]): string {
 
 /** The summary in effect (the last compaction's) and the messages after the range it covers */
 export function afterCompaction(history: MessageRecord[]): { summary: string | null; rest: MessageRecord[] } {
-  for (let i = history.length - 1; i >= 0; i--) {
-    const c = history[i].compaction;
-    if (c) return { summary: c.summary, rest: history.slice(history.findIndex((m) => m.id === c.coversUntilId) + 1) };
-  }
-  return { summary: null, rest: history };
+  const c = history.findLast((m) => m.compaction)?.compaction;
+  if (!c) return { summary: null, rest: history };
+  return { summary: c.summary, rest: history.slice(history.findIndex((m) => m.id === c.coversUntilId) + 1) };
 }
 
 /**

@@ -256,34 +256,36 @@ function eachRun(s: string, hit: (i: number, h: number) => void, filter?: Uint32
     h = (Math.imul(h, BASE) + s.charCodeAt(i)) | 0;
     if (i < MIN_RUN - 1) continue;
     const b = h >>> 12;
-    if (!filter || filter[b >>> 5] & (1 << (b & 31))) hit(i - MIN_RUN + 1, h);
+    if (!filter || inFilter(filter, b)) hit(i - MIN_RUN + 1, h);
   }
 }
 
+// A filter's 2^15 words hold a bit for each of the 2^20 top-20-bit values: a value's word is always in it
 function filterOf(hashes: Iterable<number>): Uint32Array {
   const f = new Uint32Array(1 << 15);
   for (const h of hashes) {
     const b = h >>> 12;
-    f[b >>> 5] |= 1 << (b & 31);
+    f[b >>> 5] = (f[b >>> 5] ?? 0) | (1 << (b & 31));
   }
   return f;
 }
+
+const inFilter = (filter: Uint32Array, b: number) => ((filter[b >>> 5] ?? 0) & (1 << (b & 31))) !== 0;
 
 const sameRun = (a: string, i: number, b: string, j: number) => {
   for (let k = 0; k < MIN_RUN; k++) if (a.charCodeAt(i + k) !== b.charCodeAt(j + k)) return false;
   return true;
 };
 
-type Runs = Map<number, [number, number][]>;
+type Runs = Map<number, [string, number][]>;
 type Match = NonNullable<FetchCheck['match']>;
 
 /** The longest run of the address's texts (by their runs) that also occurs in a folded text, when longer than best */
-function longest(s: string, place: LeakPlace, cands: string[], runs: Runs, filter: Uint32Array, best: Match | undefined): Match | undefined {
+function longest(s: string, place: LeakPlace, runs: Runs, filter: Uint32Array, best: Match | undefined): Match | undefined {
   eachRun(
     s,
     (i, h) => {
-      for (const [ci, j] of runs.get(h) ?? []) {
-        const c = cands[ci];
+      for (const [c, j] of runs.get(h) ?? []) {
         if (!sameRun(s, i, c, j)) continue;
         let n = MIN_RUN;
         while (j + n < c.length && i + n < s.length && s.charCodeAt(i + n) === c.charCodeAt(j + n)) n++;
@@ -306,11 +308,11 @@ export function contentIn(href: string, added: Piece[], request: string, content
   const { texts: cands, seenRuns } = candidates(href, added);
   /** The address's runs by hash: [candidate, offset] */
   const runs: Runs = new Map();
-  cands.forEach((c, ci) =>
+  for (const c of cands) {
     eachRun(c, (i, h) => {
-      if (!seenRuns.has(c.slice(i, i + MIN_RUN))) runs.set(h, [...(runs.get(h) ?? []), [ci, i]]);
-    })
-  );
+      if (!seenRuns.has(c.slice(i, i + MIN_RUN))) runs.set(h, [...(runs.get(h) ?? []), [c, i]]);
+    });
+  }
   if (!runs.size) return undefined;
   const filter = filterOf(runs.keys());
   // The runs also in the request, put aside
@@ -321,7 +323,7 @@ export function contentIn(href: string, added: Piece[], request: string, content
     (i, h) => {
       const at = runs.get(h);
       if (!at) return;
-      const hit = at.filter(([ci, j]) => sameRun(req, i, cands[ci], j));
+      const hit = at.filter(([c, j]) => sameRun(req, i, c, j));
       if (!hit.length) return;
       asked.set(h, [...(asked.get(h) ?? []), ...hit]);
       const rest = at.filter((r) => !hit.includes(r));
@@ -331,8 +333,8 @@ export function contentIn(href: string, added: Piece[], request: string, content
     filter
   );
   let best: Match | undefined;
-  for (const { place, text } of content) best = longest(fold(text), place, cands, runs, filter, best);
-  best ??= asked.size ? longest(req, { kind: 'request' }, cands, asked, filter, undefined) : undefined;
+  for (const { place, text } of content) best = longest(fold(text), place, runs, filter, best);
+  best ??= asked.size ? longest(req, { kind: 'request' }, asked, filter, undefined) : undefined;
   return best && { place: best.place, text: best.text.slice(0, MAX_MATCH_CHARS) };
 }
 

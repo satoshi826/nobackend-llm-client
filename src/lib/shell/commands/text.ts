@@ -75,7 +75,9 @@ function count(v: string | undefined): { n: number; from: boolean; allBut: boole
   if (v === undefined) return { n: 10, from: false, allBut: false };
   const m = /^([+-]?)([0-9]+)([kKmM]?)$/.exec(v);
   if (!m) return null;
-  return { n: Number(m[2]) * COUNT_UNITS[m[3]], from: m[1] === '+', allBut: m[1] === '-' };
+  // The regex lets only COUNT_UNITS' keys through
+  const [, sign, digits, unit = ''] = m;
+  return { n: Number(digits) * (COUNT_UNITS[unit] ?? 1), from: sign === '+', allBut: sign === '-' };
 }
 
 const head: Command = {
@@ -203,6 +205,9 @@ const tac: Command = {
   }
 };
 
+/** wc's counts: lines, words, characters, bytes */
+type WcCount = 'l' | 'w' | 'm' | 'c';
+
 const wc: Command = {
   name: 'wc',
   summary: 'count lines, words and bytes (or characters) of files',
@@ -210,10 +215,11 @@ const wc: Command = {
   async run(ctx) {
     const o = await opts(ctx, { flags: 'lwcm', long: { lines: 'l', words: 'w', bytes: 'c', chars: 'm' } });
     if (typeof o === 'number') return o;
-    let which = ['l', 'w', 'm', 'c'].filter((k) => o.has(k));
+    const kinds: WcCount[] = ['l', 'w', 'm', 'c'];
+    let which = kinds.filter((k) => o.has(k));
     if (!which.length) which = ['l', 'w', 'c'];
     const rows: { counts: number[]; name?: string }[] = [];
-    const total = which.map(() => 0);
+    const total: Record<WcCount, number> = { l: 0, w: 0, m: 0, c: 0 };
     let code = 0;
     const files = o.args.length ? o.args : ['-'];
     let size = 0;
@@ -235,11 +241,14 @@ const wc: Command = {
       if (f === '-') irregular = true;
       else size += data.length;
       const s = text(data);
-      const counts = which.map((k) => (k === 'l' ? data.filter((b) => b === 10).length : k === 'c' ? data.length : k === 'm' ? [...s].length : s.split(/\s+/).filter(Boolean).length));
-      counts.forEach((v, i) => (total[i] += v));
+      const counts = which.map((k) => {
+        const v = k === 'l' ? data.filter((b) => b === 10).length : k === 'c' ? data.length : k === 'm' ? [...s].length : s.split(/\s+/).filter(Boolean).length;
+        total[k] += v;
+        return v;
+      });
       rows.push({ counts, name: o.args.length ? f : undefined });
     }
-    if (files.length > 1) rows.push({ counts: total, name: 'total' });
+    if (files.length > 1) rows.push({ counts: which.map((k) => total[k]), name: 'total' });
     // GNU's width: the digits of the bytes of all regular files, at least 7 with stdin or a folder; one count of one
     // file is not padded
     let width = Math.max(1, String(size).length, ...rows.map((r) => Math.max(...r.counts.map((c) => String(c).length))));
@@ -301,7 +310,8 @@ const num = (s: string) => {
 const humanNum = (s: string) => {
   const m = /^\s*(-?[0-9]*\.?[0-9]+)([KMGTPE]?)/i.exec(s);
   if (!m) return 0;
-  return Number(m[1]) * 1024 ** ' KMGTPE'.indexOf(m[2].toUpperCase() || ' ');
+  const [, n, unit = ''] = m;
+  return Number(n) * 1024 ** ' KMGTPE'.indexOf(unit.toUpperCase() || ' ');
 };
 const codeCmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -365,15 +375,23 @@ const sort: Command = {
     // GNU sort compares whole lines last (byte order), unless -s or -u
     const last = o.has('s') || o.has('u') ? () => 0 : (a: string, b: string) => (o.has('r') ? -1 : 1) * codeCmp(a, b);
     if (o.has('c')) {
-      for (let i = 1; i < lines.length; i++)
-        if (byKeys(lines[i - 1], lines[i]) > 0 || (byKeys(lines[i - 1], lines[i]) === 0 && last(lines[i - 1], lines[i]) > 0)) {
-          await fail(ctx, `-:${i + 1}: disorder: ${lines[i]}`);
+      let prev: string | undefined;
+      for (const [i, l] of lines.entries()) {
+        if (prev !== undefined && (byKeys(prev, l) > 0 || (byKeys(prev, l) === 0 && last(prev, l) > 0))) {
+          await fail(ctx, `-:${i + 1}: disorder: ${l}`);
           return 1;
         }
+        prev = l;
+      }
       return 0;
     }
     lines.sort((a, b) => byKeys(a, b) || last(a, b));
-    const kept = o.has('u') ? lines.filter((l, i) => i === 0 || byKeys(lines[i - 1], l) !== 0) : lines;
+    const kept = o.has('u')
+      ? lines.filter((l, i) => {
+          const prev = lines[i - 1];
+          return prev === undefined || byKeys(prev, l) !== 0;
+        })
+      : lines;
     const result = joinLines(kept);
     const file = o.get('o');
     if (file !== undefined) {
@@ -396,12 +414,13 @@ const uniq: Command = {
   async run(ctx) {
     const o = await opts(ctx, { flags: 'cdiu', long: { count: 'c', repeated: 'd', unique: 'u', 'ignore-case': 'i' } });
     if (typeof o === 'number') return o;
-    if (o.args.length > 2) return usageError(ctx, `extra operand '${o.args[2]}'`);
+    const [input = '-', output, extra] = o.args;
+    if (extra !== undefined) return usageError(ctx, `extra operand '${extra}'`);
     let data: Uint8Array;
     try {
-      data = await readInput(ctx, o.args[0] ?? '-');
+      data = await readInput(ctx, input);
     } catch (e) {
-      return fail(ctx, `${quoteName(o.args[0])}: ${strerror(e)}`);
+      return fail(ctx, `${quoteName(input)}: ${strerror(e)}`);
     }
     const { lines } = splitLines(text(data));
     const same = (a: string, b: string) => (o.has('i') ? a.toLowerCase() === b.toLowerCase() : a === b);
@@ -412,11 +431,11 @@ const uniq: Command = {
       else groups.push({ line: l, n: 1 });
     }
     const result = joinLines(groups.filter((g) => (!o.has('d') || g.n > 1) && (!o.has('u') || g.n === 1)).map((g) => (o.has('c') ? `${String(g.n).padStart(7)} ${g.line}` : g.line)));
-    if (o.args[1] !== undefined) {
+    if (output !== undefined) {
       try {
-        await ctx.fs.write(resolvePath(ctx.cwd, o.args[1]), bytes(result));
+        await ctx.fs.write(resolvePath(ctx.cwd, output), bytes(result));
       } catch (e) {
-        return fail(ctx, `${o.args[1]}: ${strerror(e)}`);
+        return fail(ctx, `${output}: ${strerror(e)}`);
       }
       return 0;
     }
@@ -474,40 +493,50 @@ const cut: Command = {
   }
 };
 
+const UPPER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const LOWER = 'abcdefghijklmnopqrstuvwxyz';
+const DIGIT = '0123456789';
+/** tr's [:classes:] */
+const TR_CLASSES = new Map([
+  ['upper', UPPER],
+  ['lower', LOWER],
+  ['digit', DIGIT],
+  ['alpha', UPPER + LOWER],
+  ['alnum', UPPER + LOWER + DIGIT],
+  ['space', ' \t\n\r\f\v'],
+  ['blank', ' \t'],
+  ['punct', '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~'],
+  ['xdigit', '0123456789ABCDEFabcdef']
+]);
+
 /** tr's sets: ranges, [:classes:], escapes, as a list of characters */
 function trSet(s: string): string[] | null {
   const chars: string[] = [];
   const src = cEscapes(s).text;
-  const classes: Record<string, string> = {
-    upper: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
-    lower: 'abcdefghijklmnopqrstuvwxyz',
-    digit: '0123456789',
-    space: ' \t\n\r\f\v',
-    blank: ' \t',
-    punct: '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~',
-    xdigit: '0123456789ABCDEFabcdef'
-  };
-  classes.alpha = classes.upper + classes.lower;
-  classes.alnum = classes.alpha + classes.digit;
   const all = [...src];
-  for (let i = 0; i < all.length; i++) {
+  for (let i = 0; ; i++) {
+    const c = all[i];
+    if (c === undefined) break;
     const rest = all.slice(i).join('');
     const cls = /^\[:([a-z]+):\]/.exec(rest);
     if (cls) {
-      if (!(cls[1] in classes)) return null;
-      chars.push(...classes[cls[1]]);
-      i += cls[0].length - 1;
+      const [whole, name = ''] = cls;
+      const members = TR_CLASSES.get(name);
+      if (members === undefined) return null;
+      chars.push(...members);
+      i += whole.length - 1;
       continue;
     }
-    if (all[i + 1] === '-' && i + 2 < all.length) {
-      const a = all[i].codePointAt(0) ?? 0;
-      const b = all[i + 2].codePointAt(0) ?? 0;
+    const end = all[i + 2];
+    if (all[i + 1] === '-' && end !== undefined) {
+      const a = c.codePointAt(0) ?? 0;
+      const b = end.codePointAt(0) ?? 0;
       if (b < a) return null;
-      for (let c = a; c <= b; c++) chars.push(String.fromCodePoint(c));
+      for (let p = a; p <= b; p++) chars.push(String.fromCodePoint(p));
       i += 2;
       continue;
     }
-    chars.push(all[i]);
+    chars.push(c);
   }
   return chars;
 }
@@ -584,8 +613,9 @@ const echo: Command = {
     let newline = true;
     let escapes = false;
     let first = 0;
-    while (first < args.length && /^-[neE]+$/.test(args[first])) {
-      const a = args[first++];
+    for (const a of args) {
+      if (!/^-[neE]+$/.test(a)) break;
+      first++;
       if (a.includes('n')) newline = false;
       if (a.includes('e')) escapes = true;
       if (a.includes('E')) escapes = false;
@@ -642,7 +672,8 @@ async function format(ctx: CommandContext, fmt: string, args: string[]): Promise
         continue;
       }
       j += m[0].length - 1;
-      const [, flags, w, p, conv] = m;
+      // flags and the conversion always take part in a match
+      const [, flags = '', w, p, conv = ''] = m;
       if (conv === '%') {
         res += '%';
         continue;
@@ -660,7 +691,8 @@ async function format(ctx: CommandContext, fmt: string, args: string[]): Promise
           s = cEscapes(arg ?? '', true).text;
           break;
         case 'q':
-          s = /^[\w@%+=:,./-]+$/.test(arg ?? '') ? arg : `'${(arg ?? '').replace(/'/g, "'\\''")}'`;
+          s = arg ?? '';
+          if (!/^[\w@%+=:,./-]+$/.test(s)) s = `'${s.replace(/'/g, "'\\''")}'`;
           break;
         case 'c':
           s = (arg ?? '').charAt(0);
@@ -696,7 +728,7 @@ async function format(ctx: CommandContext, fmt: string, args: string[]): Promise
       if (s.length < width) {
         if (flags.includes('-')) s = s.padEnd(width);
         else if (flags.includes('0') && /[diouxXfFeEgG]/.test(conv) && prec === undefined) {
-          const sign = /^[-+ ]/.test(s) ? s[0] : '';
+          const sign = /^[-+ ]/.exec(s)?.[0] ?? '';
           s = sign + s.slice(sign.length).padStart(width - sign.length, '0');
         } else s = s.padStart(width);
       }
@@ -714,15 +746,16 @@ const printf: Command = {
   async run(ctx) {
     const args = ctx.argv.slice(1);
     if (args[0] === '--') args.shift();
-    if (!args.length) {
+    const [fmt, ...rest] = args;
+    if (fmt === undefined) {
       await ctx.stderr.write('printf: usage: printf [-v var] format [arguments]\n');
       return 2;
     }
-    if (args[0] === '-v') {
+    if (fmt === '-v') {
       await ctx.stderr.write('printf: not supported in this shell: -v\n');
       return 2;
     }
-    const r = await format(ctx, args[0], args.slice(1));
+    const r = await format(ctx, fmt, rest);
     await out(ctx, r.text);
     return r.code;
   }
@@ -736,21 +769,29 @@ const seq: Command = {
     const args: string[] = [];
     let sep = '\n';
     let wide = false;
-    const argv = ctx.argv.slice(1);
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i];
-      if (a === '-s') sep = argv[++i] ?? '';
+    // An option's argument is taken from the same iterator
+    const argv = ctx.argv.slice(1).values();
+    for (const a of argv) {
+      if (a === '-s') sep = argv.next().value ?? '';
       else if (a.startsWith('-s')) sep = a.slice(2);
       else if (a === '-w') wide = true;
       else if (/^-[^0-9.]/.test(a)) return usageError(ctx, `invalid option -- '${a[1]}'`);
       else args.push(a);
     }
-    if (!args.length) return usageError(ctx, 'missing operand');
-    if (args.length > 3) return usageError(ctx, `extra operand '${args[3]}'`);
+    const [x, y, z, extra] = args;
+    if (x === undefined) return usageError(ctx, 'missing operand');
+    if (extra !== undefined) return usageError(ctx, `extra operand '${extra}'`);
     for (const a of args) if (!/^[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)$/.test(a)) return usageError(ctx, `invalid floating point argument: '${a}'`);
-    const [first, step, last] = args.length === 1 ? ['1', '1', args[0]] : args.length === 2 ? [args[0], '1', args[1]] : args;
-    const decimals = Math.max(...[first, step].map((a) => (a.includes('.') ? a.split('.')[1].length : 0)));
-    const [a, s, b] = [first, step, last].map(Number);
+    const [first, step, last] = y === undefined ? ['1', '1', x] : z === undefined ? [x, '1', y] : [x, y, z];
+    const decimals = Math.max(
+      ...[first, step].map((a) => {
+        const dot = a.indexOf('.');
+        return dot < 0 ? 0 : a.length - dot - 1;
+      })
+    );
+    const a = Number(first);
+    const s = Number(step);
+    const b = Number(last);
     if (s === 0) return usageError(ctx, `invalid Zero increment value: '${step}'`);
     const items: string[] = [];
     for (let k = 0; ; k++) {
@@ -763,7 +804,7 @@ const seq: Command = {
     }
     if (wide) {
       const width = Math.max(...items.map((x) => x.length), (b.toFixed(decimals)).length);
-      for (let i = 0; i < items.length; i++) items[i] = items[i].startsWith('-') ? `-${items[i].slice(1).padStart(width - 1, '0')}` : items[i].padStart(width, '0');
+      for (const [i, x] of items.entries()) items[i] = x.startsWith('-') ? `-${x.slice(1).padStart(width - 1, '0')}` : x.padStart(width, '0');
     }
     if (items.length) await out(ctx, `${items.join(sep)}\n`);
     return 0;
@@ -854,13 +895,15 @@ function odTypes(t: string): OdType[] | string {
   for (let rest = t; rest; ) {
     const m = /^(?:c|([doux])([CSIL]|\d*))(z?)/.exec(rest);
     if (!m) return `invalid character '${rest[0]}' in type string '${t}'`;
-    const size = m[1] ? OD_SIZES[m[2]] : 1;
-    if (!size) return `invalid type string '${t}';\nthis system doesn't provide a ${m[2]}-byte integral type`;
+    // The size takes part whenever the kind does
+    const [whole, conv, sizeName = '', z] = m;
+    const size = conv ? OD_SIZES[sizeName] : 1;
+    if (!size) return `invalid type string '${t}';\nthis system doesn't provide a ${sizeName}-byte integral type`;
     const bits = 8 * size;
-    const kind = m[1] ?? 'c';
+    const kind = conv ?? 'c';
     const width = kind === 'c' ? 3 : kind === 'o' ? Math.ceil(bits / 3) : kind === 'x' ? 2 * size : kind === 'u' ? String(2n ** BigInt(bits) - 1n).length : String(-(2n ** BigInt(bits - 1))).length;
-    types.push({ kind, size, width, z: !!m[3] });
-    rest = rest.slice(m[0].length);
+    types.push({ kind, size, width, z: !!z });
+    rest = rest.slice(whole.length);
   }
   return types;
 }
@@ -868,7 +911,9 @@ function odTypes(t: string): OdType[] | string {
 /** -j's and -N's counts: decimal, 0x hex or 0 octal, with b (512), k (1024) or m */
 function odCount(v: string): number | undefined {
   const m = /^(0x[\da-f]+|0[0-7]*|[1-9]\d*)([bkm]?)$/i.exec(v);
-  return m ? Number(m[1].length > 1 && m[1][0] === '0' && !/x/i.test(m[1]) ? parseInt(m[1], 8) : m[1]) * ({ b: 512, k: 1024, m: 1048576 }[m[2].toLowerCase()] ?? 1) : undefined;
+  if (!m) return undefined;
+  const [, n = '', unit = ''] = m;
+  return Number(n.length > 1 && n.startsWith('0') && !/x/i.test(n) ? parseInt(n, 8) : n) * ({ b: 512, k: 1024, m: 1048576 }[unit.toLowerCase()] ?? 1);
 }
 
 const od: Command = {
@@ -890,15 +935,17 @@ const od: Command = {
     }
     const radix = o.get('A') ?? 'o';
     if (!/^[doxn]$/.test(radix)) return fail(ctx, `invalid output address radix '${radix[0]}'; it must be one character from [doxn]`);
-    const counts: number[] = [];
-    for (const [k, def] of [['j', 0], ['N', Infinity], ['w', 16]] as const) {
+    const countOf = (k: string, def: number) => {
       const v = o.get(k);
-      const n = v === undefined ? def : odCount(v);
-      if (n === undefined) return fail(ctx, `invalid -${k} argument '${v}'`);
-      counts.push(n);
-    }
-    const [skip, limit, perLine] = counts;
-    if (!perLine || types.some((t) => perLine % t.size)) return fail(ctx, `invalid -w argument '${o.get('w')}'`);
+      return v === undefined ? def : odCount(v);
+    };
+    const invalid = (k: string) => fail(ctx, `invalid -${k} argument '${o.get(k)}'`);
+    const skip = countOf('j', 0);
+    if (skip === undefined) return invalid('j');
+    const limit = countOf('N', Infinity);
+    if (limit === undefined) return invalid('N');
+    const perLine = countOf('w', 16);
+    if (!perLine || types.some((t) => perLine % t.size)) return invalid('w');
     const parts: Uint8Array[] = [];
     const code = await inputs(ctx, o.args, async (data) => void parts.push(data));
     const all = concat(parts);
@@ -934,10 +981,10 @@ const od: Command = {
           const off = (fields - i) * t.size;
           let field: string;
           if (t.kind === 'c') {
-            const c = block[off];
+            const c = view.getUint8(off);
             field = OD_ESCAPES[c] ?? (c > 31 && c < 127 ? String.fromCharCode(c) : c.toString(8).padStart(3, '0'));
           } else {
-            const big = t.size === 8 ? view.getBigUint64(off, true) : BigInt(t.size === 4 ? view.getUint32(off, true) : t.size === 2 ? view.getUint16(off, true) : block[off]);
+            const big = t.size === 8 ? view.getBigUint64(off, true) : BigInt(t.size === 4 ? view.getUint32(off, true) : t.size === 2 ? view.getUint16(off, true) : view.getUint8(off));
             const bits = BigInt(8 * t.size);
             const n = t.kind === 'd' ? BigInt.asIntN(Number(bits), big) : big;
             field = t.kind === 'o' || t.kind === 'x' ? n.toString(t.kind === 'o' ? 8 : 16).padStart(t.width, '0') : String(n);

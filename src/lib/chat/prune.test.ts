@@ -42,13 +42,13 @@ describe('leaving old tool results out', () => {
   it('once past it, leaves out every repeatable result of all turns but the last two, at once, and keeps the rest', () => {
     const history = [...turns(3, 2000), rec('u4', 'user', [text('question 4')])];
     const sent = outputs(buildRequestMessages(history, '', { budget }).messages);
-    expect(['r1', 'r2'].map((id) => left(sent[id]))).toEqual([true, true]);
+    expect(['r1', 'r2'].map((id) => left(sent[id]!))).toEqual([true, true]);
     // The answer to the question before the last is kept whole, and what changed files is never left out
-    expect(left(sent.r3)).toBe(false);
-    expect(['w1', 'w2', 'w3'].some((id) => left(sent[id]))).toBe(false);
+    expect(left(sent.r3!)).toBe(false);
+    expect(['w1', 'w2', 'w3'].some((id) => left(sent[id]!))).toBe(false);
     expect(sent.r1).toBe('[Left out to keep the conversation short: this result (2000 characters). Call read_file again if you need it; what it reads may have changed since.]');
     // The stored messages keep the results
-    expect(history[1].parts[0]).toMatchObject({ modelOutput: 'x'.repeat(2000) });
+    expect(history[1]!.parts[0]).toMatchObject({ modelOutput: 'x'.repeat(2000) });
   });
 
   it('builds every later request with what it left out the same, until the threshold is passed again', () => {
@@ -82,8 +82,8 @@ describe('leaving old tool results out', () => {
       rec('u9', 'user', [text('q')])
     ];
     const [first] = buildRequestMessages(history, '', { budget: 20_000 }).messages.filter((m) => m.role === 'assistant');
-    expect(first.parts[0]).toMatchObject({ modelOutput: expect.stringContaining('5 characters and an image'), modelMedia: undefined });
-    expect(first.parts[1]).toMatchObject({ state: 'output-error' });
+    expect(first!.parts[0]).toMatchObject({ modelOutput: expect.stringContaining('5 characters and an image'), modelMedia: undefined });
+    expect(first!.parts[1]).toMatchObject({ state: 'output-error' });
   });
 
   it('starts at half the input budget, at most 100,000 tokens, with no budget known too', () => {

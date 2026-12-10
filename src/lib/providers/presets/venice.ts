@@ -1,8 +1,7 @@
 import type { ModelInfo, ProviderEvent } from '../types';
 import { CHAT_COMPLETIONS_PARAMS } from '../apis';
-import { ENDPOINTS } from '../endpoints';
 import type { ChatBody } from '../openai-compatible';
-import { definePreset, openWeightReasoning } from './define';
+import { builtin, definePreset, openWeightReasoning } from './define';
 import { timeOf } from './hosts';
 import { t as tp } from './messages';
 import { fieldsOf, isRecord, listOf, numberOf, stringOf } from '../../parse';
@@ -21,7 +20,7 @@ function citationsOf(chunk: unknown): { url: string; title?: string; snippet?: s
 }
 
 // Texts are getters so they follow the current language
-export const venicePreset = definePreset(ENDPOINTS.venice, {
+export const venicePreset = definePreset(builtin('venice'), {
   keyUrl: 'https://venice.ai/settings/api',
   creditUrl: 'https://venice.ai/settings/api',
   // Also sent in response headers; this reads it before the first message

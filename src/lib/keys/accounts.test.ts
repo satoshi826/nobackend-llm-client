@@ -10,8 +10,8 @@ afterEach(() => setLang('ja'));
 describe('accounts', () => {
   it('has one LLM account per preset, bound to the host of its base URL, and one for each tool service', () => {
     for (const [id, p] of Object.entries(PRESETS)) {
-      if (ENDPOINTS[id].loopback) continue;
-      expect(ACCOUNTS[id]).toMatchObject({ id, kind: 'llm', label: p.label, host: new URL(ENDPOINTS[id].baseUrl).host, keyOptional: ENDPOINTS[id].keyOptional });
+      if (ENDPOINTS[id]!.loopback) continue;
+      expect(ACCOUNTS[id]).toMatchObject({ id, kind: 'llm', label: p.label, host: new URL(ENDPOINTS[id]!.baseUrl).host, keyOptional: ENDPOINTS[id]!.keyOptional });
     }
     expect(accountById('tavily')).toMatchObject({ kind: 'tool', host: 'api.tavily.com', keyOptional: false });
     expect(ACCOUNT_IDS.sort()).toEqual([...Object.keys(PRESETS), 'tavily'].sort());
@@ -44,7 +44,7 @@ describe('accounts', () => {
   });
 
   it('checks a new key with a request on the provider’s own host, with the headers it needs', () => {
-    expect(accountById('anthropic')!.keyCheck).toEqual({ url: 'https://api.anthropic.com/v1/models?limit=1', headers: ENDPOINTS.anthropic.headers });
+    expect(accountById('anthropic')!.keyCheck).toEqual({ url: 'https://api.anthropic.com/v1/models?limit=1', headers: ENDPOINTS.anthropic!.headers });
     expect(accountById('venice')!.keyCheck?.url).toBe('https://api.venice.ai/api/v1/api_keys/rate_limits');
     expect(accountById('nanogpt')!.keyCheck).toBeUndefined();
     expect(accountById('tavily')!.keyCheck).toBeUndefined();
@@ -53,7 +53,7 @@ describe('accounts', () => {
 
 describe('providerConfigOf', () => {
   it('builds a provider from its connection, and nothing for tool services', () => {
-    expect(providerConfigOf('anthropic')).toEqual({ id: 'anthropic', name: 'Anthropic', kind: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', headers: ENDPOINTS.anthropic.headers });
+    expect(providerConfigOf('anthropic')).toEqual({ id: 'anthropic', name: 'Anthropic', kind: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', headers: ENDPOINTS.anthropic!.headers });
     expect(providerConfigOf('tavily')).toBeUndefined();
   });
 });
@@ -68,8 +68,8 @@ describe('looking accounts up', () => {
 describe('the Local connection’s name', () => {
   it('is a word, not a proper noun: it follows the language wherever it is shown', () => {
     setLang('ja');
-    expect([accountById('local')!.label, PRESETS.local.label, providerConfigOf('local')!.name]).toEqual(['ローカル', 'ローカル', 'ローカル']);
+    expect([accountById('local')!.label, PRESETS.local!.label, providerConfigOf('local')!.name]).toEqual(['ローカル', 'ローカル', 'ローカル']);
     setLang('en');
-    expect([accountById('local')!.label, PRESETS.local.label, providerConfigOf('local')!.name]).toEqual(['Local', 'Local', 'Local']);
+    expect([accountById('local')!.label, PRESETS.local!.label, providerConfigOf('local')!.name]).toEqual(['Local', 'Local', 'Local']);
   });
 });

@@ -30,7 +30,7 @@ const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 /** The file at a URL under PYODIDE_CDN, as its lock file has it; undefined for a file the lock does not list */
 export async function pyodidePackage(url: string): Promise<Buffer | undefined> {
   if (!url.startsWith(PYODIDE_CDN)) return undefined;
-  const name = url.slice(PYODIDE_CDN.length).split(/[?#]/)[0];
+  const name = url.slice(PYODIDE_CDN.length).replace(/[?#].*/, '');
   const want = SHA256.get(name);
   if (!want) return undefined;
   const file = join(DIR, name);

@@ -332,7 +332,8 @@ export const switching: Flow = {
     if (await page.locator('[data-message-id^="long-"]').count()) throw new Error('Messages of the conversation left behind show in the one chosen after it');
     // What the switch showed came in, as a switch's does
     if (!(await page.locator('.chat-scroll.switch-in').count())) throw new Error('The messages of the conversation chosen did not come in');
-    const short = page.url().split('#')[1];
+    const short = new URL(page.url()).hash;
+    if (!short) throw new Error('The address names no conversation');
     // To the Files tab and back: the same conversation shows again, at once and without coming in
     await row('Long conversation').click();
     await message(LONG - 1).waitFor();
@@ -405,7 +406,8 @@ export const drafts: Flow = {
     const choice = (name: string) => chooser.getByRole('button', { name: new RegExp(`^${name}`) });
     await choice('Second conversation').waitFor();
     const names = await chooser.getByRole('listitem').allInnerTexts();
-    if (!names[0].startsWith('New chat') || !names[1].startsWith('Second conversation') || !names[2].startsWith('First conversation'))
+    const [fresh, second, first] = names;
+    if (!fresh?.startsWith('New chat') || !second?.startsWith('Second conversation') || !first?.startsWith('First conversation'))
       throw new Error(`The chooser lists ${names.join(' | ')}, not a new chat and then the conversations, the most recent first`);
     await shot('attach-chooser');
     await a11y('attach chooser');

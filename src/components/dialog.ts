@@ -131,12 +131,12 @@ export function useDialog(ref: RefObject<HTMLElement | null>, opts: { onClose():
       }
       if (e.key !== 'Tab') return;
       const list = focusables(el);
-      if (!list.length) {
+      const first = list[0];
+      const last = list.at(-1);
+      if (!first || !last) {
         e.preventDefault();
         return;
       }
-      const first = list[0];
-      const last = list[list.length - 1];
       const cur = document.activeElement;
       if (e.shiftKey && (cur === first || !el.contains(cur))) {
         e.preventDefault();

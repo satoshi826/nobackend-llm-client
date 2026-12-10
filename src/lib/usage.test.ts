@@ -62,10 +62,10 @@ describe('usage', () => {
       [since + DAY, 0],
       [bucketStart(now, 'day'), 2]
     ]);
-    expect(Object.keys(s.series[2].by.provider).sort()).toEqual(['anthropic', 'venice']);
-    expect(Object.keys(s.series[2].by.kind).sort()).toEqual(['chat', 'summary']);
+    expect(Object.keys(s.series[2]!.by.provider).sort()).toEqual(['anthropic', 'venice']);
+    expect(Object.keys(s.series[2]!.by.kind).sort()).toEqual(['chat', 'summary']);
     expect(s.by.provider.map((p) => p.key)).toEqual(['venice', 'anthropic']);
-    expect(s.by.model[0].key).toBe('venice\u0000a');
+    expect(s.by.model[0]!.key).toBe('venice\u0000a');
     expect(s.by.kind.map((k) => [k.key, k.totals.requests])).toEqual([['summary', 1], ['chat', 2]]);
     expect(s.by.conversation.map((c) => c.key)).toEqual(['c2', 'c1']);
   });

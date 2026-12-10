@@ -158,6 +158,11 @@ function capture(max: number) {
 }
 
 const parentOf = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/';
+/** A module's top-level package: the name up to its first dot */
+function topOf(module: string): string {
+  const dot = module.indexOf('.');
+  return dot < 0 ? module : module.slice(0, dot);
+}
 const dec = new TextDecoder();
 
 /**
@@ -168,9 +173,9 @@ function importsOf(py: PyodideAPI, run: PyRun): string[] {
   const imports = findImports(py);
   const home = run.main.kind === 'file' ? parentOf(run.main.path) : run.cwd;
   const local = (name: string) => [`${home}/${name}.py`, `${home}/${name}/__init__.py`].find((p) => p in run.files);
-  const mainPath = run.main.kind === 'file' ? run.main.path : run.main.kind === 'module' ? local(run.main.module.split('.')[0]) : undefined;
+  const mainPath = run.main.kind === 'file' ? run.main.path : run.main.kind === 'module' ? local(topOf(run.main.module)) : undefined;
   const sources = [run.main.kind === 'code' ? run.main.code : mainPath && run.files[mainPath] ? dec.decode(run.files[mainPath]) : ''];
-  const names = new Set<string>(run.main.kind === 'module' ? [run.main.module.split('.')[0]] : []);
+  const names = new Set<string>(run.main.kind === 'module' ? [topOf(run.main.module)] : []);
   const seen = new Set<string>(mainPath ? [mainPath] : []);
   for (let source = sources.pop(); source !== undefined; source = sources.pop()) {
     let found: string[] = [];
@@ -182,7 +187,7 @@ function importsOf(py: PyodideAPI, run: PyRun): string[] {
       // Code that does not parse imports nothing it can be asked for: running it says what is wrong
     }
     for (const full of found) {
-      const name = full.split('.')[0];
+      const name = topOf(full);
       names.add(name);
       const path = local(name);
       if (path && !seen.has(path)) {
@@ -253,7 +258,7 @@ export function importedFromPackages(py: PyodideAPI, lock: Lock): string[] {
   const names = list.toJs();
   list.destroy();
   g.destroy();
-  return names.filter((n) => MODULE_NAME.test(n) && tops.has(n.split('.')[0])).slice(0, AHEAD_MAX);
+  return names.filter((n) => MODULE_NAME.test(n) && tops.has(topOf(n))).slice(0, AHEAD_MAX);
 }
 
 /** Imports each module not imported yet, with what a run's environment says to its packages; one that fails is skipped */
@@ -276,11 +281,11 @@ for name in names:
  */
 export async function importAhead(py: PyodideAPI, lock: Lock, names: string[], load: (packages: string[]) => Promise<void>): Promise<void> {
   const wanted = names.filter((n) => MODULE_NAME.test(n)).slice(0, AHEAD_MAX);
-  const packages = packagesFor(lock, [...new Set(wanted.map((n) => n.split('.')[0]))]);
+  const packages = packagesFor(lock, [...new Set(wanted.map((n) => topOf(n)))]);
   if (!packages.length) return;
   await load(packages);
   const tops = loadedImports(py, lock);
-  const g = toPyDict(py, { names: wanted.filter((n) => tops.has(n.split('.')[0])), env: PY_ENV });
+  const g = toPyDict(py, { names: wanted.filter((n) => tops.has(topOf(n))), env: PY_ENV });
   try {
     py.runPython(IMPORT_AHEAD, { globals: g });
   } finally {

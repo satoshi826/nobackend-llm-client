@@ -63,19 +63,19 @@ export const pruned = (m: ChatMessage): ChatMessage => (m.parts.some(prunable) ?
  * results of every turn but the last KEEP_TURNS are left out, if that saves enough
  */
 export function pruneUntil(messages: { role: ChatMessage['role']; tokens: number; saving: number }[], threshold: number): number {
-  let until = 0;
   let tokens = 0;
-  // Savings of the messages before each index
-  const saved = [0];
-  for (const m of messages) saved.push(saved[saved.length - 1] + m.saving);
-  const questions: number[] = [];
-  messages.forEach((m, i) => {
+  // Each question's index with the savings of the messages before it; the same for where leaving out stops
+  let saved = 0;
+  const questions: { at: number; saved: number }[] = [];
+  let until = { at: 0, saved: 0 };
+  for (const [i, m] of messages.entries()) {
     tokens += m.tokens;
-    if (m.role !== 'user') return;
-    questions.push(i);
-    if (tokens - saved[until] <= threshold || questions.length < KEEP_TURNS) return;
-    const to = questions[questions.length - KEEP_TURNS];
-    if (saved[to] - saved[until] >= threshold * MIN_SAVING) until = to;
-  });
-  return until;
+    if (m.role === 'user') {
+      questions.push({ at: i, saved });
+      const to = questions.at(-KEEP_TURNS);
+      if (to && tokens - until.saved > threshold && to.saved - until.saved >= threshold * MIN_SAVING) until = to;
+    }
+    saved += m.saving;
+  }
+  return until.at;
 }

@@ -67,6 +67,10 @@
       "rules": { "typescript/no-non-null-assertion": "off" }
     },
     {
+      "files": ["**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "rules": { "typescript/no-unnecessary-type-assertion": "off" }
+    },
+    {
       "files": ["src/lib/platform/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
       "rules": { "typescript/no-explicit-any": "off" }
     },

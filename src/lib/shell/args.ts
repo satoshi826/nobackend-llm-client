@@ -2,17 +2,17 @@
 import type { CommandContext, ShellStat } from './types';
 import { usageError } from './io';
 
-const STRERROR: Record<string, string> = {
-  ENOENT: 'No such file or directory',
-  EEXIST: 'File exists',
-  EISDIR: 'Is a directory',
-  ENOTDIR: 'Not a directory',
-  ENOTEMPTY: 'Directory not empty',
-  EROFS: 'Read-only file system',
-  EACCES: 'Permission denied',
-  ENOSPC: 'No space left on device',
-  EINVAL: 'Invalid argument'
-};
+const STRERROR = new Map([
+  ['ENOENT', 'No such file or directory'],
+  ['EEXIST', 'File exists'],
+  ['EISDIR', 'Is a directory'],
+  ['ENOTDIR', 'Not a directory'],
+  ['ENOTEMPTY', 'Directory not empty'],
+  ['EROFS', 'Read-only file system'],
+  ['EACCES', 'Permission denied'],
+  ['ENOSPC', 'No space left on device'],
+  ['EINVAL', 'Invalid argument']
+]);
 
 /** Whether a text is one of a list's, and so of its type */
 export const isOneOf = <T extends string>(list: readonly T[], v: string): v is T => list.some((x) => x === v);
@@ -23,9 +23,8 @@ export const errno = (e: unknown): string | undefined => (e && typeof e === 'obj
 /** The text coreutils print for a filesystem error; a code it does not know prints the client's message */
 export function strerror(e: unknown): string {
   const code = errno(e);
-  if (code && code in STRERROR) return STRERROR[code];
-  if (code) return e instanceof Error ? e.message : code;
-  throw e;
+  if (!code) throw e;
+  return STRERROR.get(code) ?? (e instanceof Error ? e.message : code);
 }
 
 /** A path made absolute and normal: '.' and '..' resolved, no trailing '/' */
@@ -90,14 +89,13 @@ export interface Opts {
 export async function opts(ctx: CommandContext, spec: OptSpec): Promise<Opts | number> {
   const order: { k: string; v?: string }[] = [];
   const args: string[] = [];
-  const argv = ctx.argv.slice(1);
+  const argv = ctx.argv.slice(1).values();
   const code = spec.code ?? 1;
   const flags = spec.flags ?? '';
   const values = spec.values ?? '';
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
+  for (const a of argv) {
     if (a === '--') {
-      args.push(...argv.slice(i + 1));
+      args.push(...argv);
       break;
     }
     if (spec.numeric && /^-[0-9]+$/.test(a)) {
@@ -109,12 +107,12 @@ export async function opts(ctx: CommandContext, spec: OptSpec): Promise<Opts | n
       const at = body.indexOf('=');
       const name = at < 0 ? body : body.slice(0, at);
       const eq = at < 0 ? undefined : body.slice(at + 1);
-      const keys = Object.keys(spec.long).filter((k) => k.replace(/=$/, '').startsWith(name));
-      const key = keys.find((k) => k.replace(/=$/, '') === name) ?? (keys.length === 1 ? keys[0] : undefined);
-      if (!key) return usageError(ctx, `unrecognized option '${a}'`, code);
-      const k = spec.long[key];
+      const hits = Object.entries(spec.long).filter(([key]) => key.replace(/=$/, '').startsWith(name));
+      const hit = hits.find(([key]) => key.replace(/=$/, '') === name) ?? (hits.length === 1 ? hits[0] : undefined);
+      if (!hit) return usageError(ctx, `unrecognized option '${a}'`, code);
+      const [key, k] = hit;
       if (key.endsWith('=')) {
-        const v = eq ?? argv[++i];
+        const v = eq ?? argv.next().value;
         if (v === undefined) return usageError(ctx, `option '--${key.slice(0, -1)}' requires an argument`, code);
         order.push({ k, v });
       } else order.push({ k });
@@ -122,9 +120,9 @@ export async function opts(ctx: CommandContext, spec: OptSpec): Promise<Opts | n
     }
     if (a.startsWith('-') && a.length > 1 && a !== '-') {
       for (let j = 1; j < a.length; j++) {
-        const c = a[j];
+        const c = a.charAt(j);
         if (values.includes(c)) {
-          const v = j + 1 < a.length ? a.slice(j + 1) : argv[++i];
+          const v = j + 1 < a.length ? a.slice(j + 1) : argv.next().value;
           if (v === undefined) return usageError(ctx, `option requires an argument -- '${c}'`, code);
           order.push({ k: c, v });
           break;
@@ -136,7 +134,7 @@ export async function opts(ctx: CommandContext, spec: OptSpec): Promise<Opts | n
     }
     args.push(a);
     if (spec.inOrder) {
-      args.push(...argv.slice(i + 1));
+      args.push(...argv);
       break;
     }
   }
@@ -157,15 +155,15 @@ export async function fail(ctx: CommandContext, message: string, code = 1): Prom
 
 /** Sizes as -h prints them (1K, 2.5M) */
 export function human(n: number): string {
-  const units = ['', 'K', 'M', 'G', 'T'];
-  let i = 0;
   let v = n;
-  while (v >= 1024 && i < units.length - 1) {
+  let unit = '';
+  for (const u of ['K', 'M', 'G', 'T']) {
+    if (v < 1024) break;
     v /= 1024;
-    i++;
+    unit = u;
   }
-  if (!i) return String(n);
-  return v < 10 ? `${(Math.ceil(v * 10) / 10).toFixed(1)}${units[i]}` : `${Math.ceil(v)}${units[i]}`;
+  if (!unit) return String(n);
+  return v < 10 ? `${(Math.ceil(v * 10) / 10).toFixed(1)}${unit}` : `${Math.ceil(v)}${unit}`;
 }
 
 /** test's and [[ ]]'s checks of a file */

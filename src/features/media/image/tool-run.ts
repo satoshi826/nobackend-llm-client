@@ -86,7 +86,7 @@ export async function runImageTool(conv: Conversation, history: MessageRecord[],
   const had = folderPath(now.workDirId);
   const dir = had || (save?.makes ? await claimWorkDir(conv.id, save.makes) : '');
   const stems = save ? imageStems(save.path, r.images.length) : undefined;
-  const parts = await storeImages(now, messageId, r.images, stems?.map((s, i) => `${s}.${extOfMime(r.images[i].type || 'image/png')}`), dir);
+  const parts = await storeImages(now, messageId, r.images, stems?.map((s, i) => `${s}.${extOfMime(r.images[i]?.type || 'image/png')}`), dir);
   const cost = recordImageUsage(now, p, r.images.length, r.costUsd);
   return {
     fileIds: parts.map((x) => x.fileId),

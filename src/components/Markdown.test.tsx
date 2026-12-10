@@ -62,14 +62,14 @@ describe('Markdown while streaming', () => {
     let text = 'Intro.\n\n| a | b |\n| - | - |\n| 1 | 2 |\n| 3';
     show(text);
     const table = box.querySelector('table')!;
-    const row = table.tBodies[0].rows[0];
+    const row = table.tBodies[0]!.rows[0];
     for (let i = 0; i < 20; i++) {
       text += ` | ${i} |\n| ${i}`;
       show(text);
       expect(box.innerHTML).toBe(whole(text));
     }
     expect(box.querySelector('table')).toBe(table);
-    expect(table.tBodies[0].rows[0]).toBe(row);
+    expect(table.tBodies[0]!.rows[0]).toBe(row);
   });
   it('adds the items of a list being written, without drawing the list again', async () => {
     await settled();

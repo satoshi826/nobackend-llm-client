@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && npm run lint && npm run lint:deps && vitest run && vite build",
+    "build": "npm run typecheck && npm run lint && npm run lint:deps && vitest run && vite build",
     "build:verify": "vite build --logLevel error && node scripts/hashes.mjs dist",
     "build:vault": "vite build --config vite.vault.config.ts",
     "build:fetch": "vite build --config vite.fetch.config.ts",
@@ -18,7 +18,7 @@
     "ax:call": "node --no-warnings=ExperimentalWarning scripts/ax/call/cli.ts",
     "ax:list": "node --no-warnings=ExperimentalWarning scripts/ax/list.ts",
     "ax:check": "node --no-warnings=ExperimentalWarning scripts/ax/check.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.node.json",
     "lint": "oxlint",
     "lint:deps": "node scripts/lint/deps.mjs",
     "perf": "node --no-warnings=ExperimentalWarning scripts/perf/run.ts",

@@ -14,4 +14,8 @@ export function registerMessageCleaner(c: MessageCleaner) {
 }
 
 /** Every feature's fields kept from a backup's message, the cleaners run in registration order */
-export const featureFields = (raw: Readonly<Record<string, unknown>>): Partial<MessageRecord> => Object.assign({}, ...cleaners.map((c) => c(raw)));
+export function featureFields(raw: Readonly<Record<string, unknown>>): Partial<MessageRecord> {
+  const out: Partial<MessageRecord> = {};
+  for (const c of cleaners) Object.assign(out, c(raw));
+  return out;
+}

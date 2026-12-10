@@ -6,7 +6,8 @@
 //   ?view=unlock             … only the unlock form (used on the app's lock screen)
 // Every view is opened with ?session=<app page ID>; unlock state is shared only among vault pages with that ID
 // No dependencies. The DOM is built with createElement and textContent only (no innerHTML).
-import { VAULT_PROTOCOL, type ToVault } from '../src/lib/vault/protocol';
+import { parseToVault, VAULT_PROTOCOL, type FromVaultView } from '../src/lib/vault/protocol';
+import { isRecord } from '../src/lib/parse';
 import { detectLang, formatList, getLang, setLang } from '../src/lib/i18n';
 import { MIN_PASSPHRASE_LENGTH } from '../src/lib/crypto/passphrase';
 import { handle } from './core';
@@ -35,12 +36,13 @@ import {
 import { formatDateTime } from '../src/lib/i18n';
 import { ACCOUNT_IDS as PROVIDER_IDS, accountById } from '../src/lib/keys/accounts';
 import './style.css';
-import { h, trashIcon, type Child } from './dom';
+import { h, pageRoot, trashIcon, type Child } from './dom';
 import { t } from './messages';
 
 // App origins allowed to embed us: the one given at build time (separate-origin hosting) and our own (same-origin hosting)
+const appOrigin: unknown = import.meta.env.VITE_APP_ORIGIN;
 const APP_ORIGINS: string[] = [
-  ...String((import.meta as any).env?.VITE_APP_ORIGIN || '')
+  ...(typeof appOrigin === 'string' ? appOrigin : '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),
@@ -80,17 +82,20 @@ const ports = new Set<MessagePort>();
 
 window.addEventListener('message', (e) => {
   if (!APP_ORIGINS.includes(e.origin)) return; // ignore anything but the allowed app origins
-  if (e.data?.type !== 'connect' || !e.ports[0]) return;
-  const port = e.ports[0];
+  const d: unknown = e.data;
+  const port = e.ports.at(0);
+  if (!isRecord(d) || d.type !== 'connect' || !port) return;
   // An app of another version (the vault deployed apart from it): say so instead of keeping silent
-  if (e.data?.protocol !== VAULT_PROTOCOL) {
+  if (d.protocol !== VAULT_PROTOCOL) {
     port.postMessage({ type: 'mismatch', protocol: VAULT_PROTOCOL });
     return;
   }
   ports.add(port);
   port.onmessage = (ev) => {
-    void handle(ev.data as ToVault, (m, transfer) => {
-      port.postMessage(m, transfer ?? []);
+    const m = parseToVault(ev.data);
+    if (!m) return;
+    void handle(m, (out, transfer) => {
+      port.postMessage(out, transfer ?? []);
     });
   };
   void allStatus().then((s) => {
@@ -112,7 +117,7 @@ function deleteButton(label: string, onclick?: () => void): HTMLButtonElement {
   return h('button', { type: 'button', class: 'btn danger', ...(onclick && { onclick }) }, trashIcon(), label);
 }
 
-const root = document.getElementById('root')!;
+const root = pageRoot();
 let message: { ok: boolean; text: string } | null = null;
 /** Action awaiting the second confirmation step (no confirm()) */
 let confirming: 'clear-all' | 'delete-key' | null = null;
@@ -123,10 +128,14 @@ let passMode: 'idle' | 'change' | 'remove' = 'idle';
 /** Showing the saved key: asking for the passphrase, or the key shown in full */
 let reveal: 'asking' | { key: string } | null = null;
 
+function toApp(m: FromVaultView) {
+  for (const o of APP_ORIGINS) window.parent.postMessage(m, o);
+}
+
 function postHeight() {
   // The document height never drops below the iframe height, so measure the content (root) instead (follows shrinking too)
   const height = Math.ceil(root.getBoundingClientRect().height);
-  for (const o of APP_ORIGINS) window.parent.postMessage({ type: 'vault-resize', height }, o);
+  toApp({ type: 'vault-resize', height });
 }
 
 function show(m: { ok: boolean; text: string }) {
@@ -544,7 +553,7 @@ async function render() {
 if (view === 'keys' || view === 'security' || view === 'unlock') {
   // Forward Esc to the parent (app) so it closes the open view
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') for (const o of APP_ORIGINS) window.parent.postMessage({ type: 'vault-escape' }, o);
+    if (e.key === 'Escape') toApp({ type: 'vault-escape' });
   });
   if (window.parent === window) {
     // When opened directly (not embedded), storage is partitioned differently, so do not allow any actions

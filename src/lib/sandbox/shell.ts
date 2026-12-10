@@ -2,11 +2,11 @@
 // (sandbox/shell-host.ts), gives it a file's content when a command reads it, and gives back what the line printed and
 // what it changed, checked: every change names a node of the tree or one made before it, and its paths are worked out
 // here from the tree, not taken from the sandbox. Nothing is changed here: the caller checks and makes the changes.
-import { MAX_READ_BYTES, MAX_READ_FILES, WRITE_MAX, type Gap, type PyodideAnswer, type PythonScript, type ReadAnswer, type SqliteAnswer, type ShellEntry, type ShellJob, type WireChange } from '../../../sandbox/shell-protocol';
+import { isErrno, isStrings, MAX_READ_BYTES, MAX_READ_FILES, parseWireChange, parseWorkerAsk, WRITE_MAX, type Gap, type PyodideAnswer, type PythonScript, type ReadAnswer, type SqliteAnswer, type ShellEntry, type ShellJob, type WireChange } from '../../../sandbox/shell-protocol';
 import { cleanHosts, dropSparesBut, RUN_TIMEOUT_MS, sandboxJob, stoppedOf, type SandboxReach, type Stopped } from './client';
 import { pyodideFiles } from './python';
 import { sqliteFiles } from './sqlite';
-import { isRecord, messageOf } from '../parse';
+import { assertNever, isOneOf, isRecord, messageOf } from '../parse';
 
 export type { Gap, PythonScript, ShellEntry, ShellJob } from '../../../sandbox/shell-protocol';
 export { MAX_READ_BYTES, MAX_READ_FILES, PYODIDE_CDN, PYTHON_VERSION } from '../../../sandbox/shell-protocol';
@@ -92,21 +92,20 @@ export function serveReads(port: MessagePort, tree: Tree, read: (entry: ShellEnt
   let bytes = 0;
   const tooMuch = `more than ${MAX_READ_FILES} files or ${MAX_READ_BYTES / 1024 / 1024} MB read by one command line`;
   port.onmessage = async (e) => {
-    const d = e.data as { n?: unknown; id?: unknown; pyodide?: unknown; sqlite?: unknown };
-    if (typeof d?.n !== 'number') return;
+    const d = parseWorkerAsk(e.data);
+    if (!d) return;
     const n = d.n;
     const failed = (err: unknown) => ({ n, error: messageOf(err) });
-    if (d.pyodide === true) {
+    if ('pyodide' in d) {
       const a: PyodideAnswer = files.pyodide ? await files.pyodide().then((p) => ({ n, pyodide: p }), failed) : { n, error: 'Python does not run in this line' };
       port.postMessage(a);
       return;
     }
-    if (d.sqlite === true) {
+    if ('sqlite' in d) {
       const a: SqliteAnswer = files.sqlite ? await files.sqlite().then((s) => ({ n, sqlite: s }), failed) : { n, error: 'SQLite is not here' };
       port.postMessage(a);
       return;
     }
-    if (typeof d.id !== 'string') return;
     const answer = (a: ReadAnswer) => {
       port.postMessage(a);
     };
@@ -121,7 +120,7 @@ export function serveReads(port: MessagePort, tree: Tree, read: (entry: ShellEnt
       answer({ n: d.n, data });
     } catch (err) {
       const code = isRecord(err) ? err.code : undefined;
-      answer({ n: d.n, code: typeof code === 'string' && /^E[A-Z0-9]+$/.test(code) ? code : 'ENOENT' });
+      answer({ n: d.n, code: isErrno(code) ? code : 'ENOENT' });
     }
   };
   return served;
@@ -155,41 +154,44 @@ export function cleanResult(d: Record<string, unknown>, tree: Tree): Cleaned {
   const sites = blocked.length ? { blocked } : {};
   if (stopped) return { ...nothing, stopped, ...sites };
   if (typeof d.error === 'string') return { ...nothing, error: d.error, ...sites };
-  if (!Number.isInteger(d.code) || !(d.stdout instanceof Uint8Array) || !(d.stderr instanceof Uint8Array)) return unexpected('its output');
-  const cut = d.cut as Partial<Record<string, unknown>> | undefined;
-  const stdout = textAndGap(d.stdout, cut?.stdout);
-  const stderr = textAndGap(d.stderr, cut?.stderr);
-  if (!cut || typeof cut !== 'object' || !stdout || !stderr) return unexpected('its output');
+  const { code, cut } = d;
+  if (typeof code !== 'number' || !Number.isInteger(code) || !(d.stdout instanceof Uint8Array) || !(d.stderr instanceof Uint8Array) || !isRecord(cut)) return unexpected('its output');
+  const stdout = textAndGap(d.stdout, cut.stdout);
+  const stderr = textAndGap(d.stderr, cut.stderr);
+  if (!stdout || !stderr) return unexpected('its output');
   const changes = cleanChanges(d.changes, tree);
   if (typeof changes === 'string') return unexpected(changes);
   const python = cleanScripts(d.python);
   if (!python) return unexpected('its Python scripts');
   const cuts: Cuts = { ...(stdout.gap ? { stdout: stdout.gap } : {}), ...(stderr.gap ? { stderr: stderr.gap } : {}) };
-  return { code: d.code as number, stdout: stdout.text, stderr: stderr.text, cut: cuts, changes, python, ...sites };
+  return { code, stdout: stdout.text, stderr: stderr.text, cut: cuts, changes, python, ...sites };
 }
 
-const count = (n: unknown, least: number) => Number.isInteger(n) && (n as number) >= least;
+const isCount = (n: unknown, least: number): n is number => typeof n === 'number' && Number.isInteger(n) && n >= least;
 /** An output's text, and where it was cut with `at` in characters; undefined when the gap does not fit the output */
 function textAndGap(bytes: Uint8Array, raw: unknown): { text: string; gap?: Gap } | undefined {
   const dec = new TextDecoder();
   if (raw === undefined) return { text: dec.decode(bytes) };
-  const g = raw as Partial<Record<string, unknown>>;
-  if (!count(g?.at, 0) || (g.at as number) > bytes.length || !count(g.bytes, 1) || !count(g.from, 1) || !count(g.to, g.from as number)) return undefined;
-  const head = dec.decode(bytes.subarray(0, g.at as number));
-  return { text: head + dec.decode(bytes.subarray(g.at as number)), gap: { at: head.length, bytes: g.bytes as number, from: g.from as number, to: g.to as number } };
+  if (!isRecord(raw)) return undefined;
+  const { at, bytes: cut, from, to } = raw;
+  if (!isCount(at, 0) || at > bytes.length || !isCount(cut, 1) || !isCount(from, 1) || !isCount(to, from)) return undefined;
+  const head = dec.decode(bytes.subarray(0, at));
+  return { text: head + dec.decode(bytes.subarray(at)), gap: { at: head.length, bytes: cut, from, to } };
 }
 
-const KINDS = new Set(['code', 'stdin', 'file', 'module']);
+const KINDS = ['code', 'stdin', 'file', 'module'] as const;
 /** The Python scripts a run recorded, in their own shape only, within MAX_SCRIPTS and MAX_SCRIPT_CHARS; else undefined */
 function cleanScripts(raw: unknown): PythonScript[] | undefined {
   if (!Array.isArray(raw) || raw.length > MAX_SCRIPTS) return undefined;
   let chars = 0;
   const out: PythonScript[] = [];
-  for (const s of raw as Partial<Record<string, unknown>>[]) {
-    if (!Array.isArray(s?.argv) || !s.argv.every((a) => typeof a === 'string') || !KINDS.has(s.kind as string) || (s.path !== undefined && !(typeof s.path === 'string' && s.path.startsWith('/'))) || (s.text !== undefined && typeof s.text !== 'string')) return undefined;
-    chars += s.text?.length ?? 0;
+  for (const s of raw) {
+    if (!isRecord(s)) return undefined;
+    const { argv, kind, path, text } = s;
+    if (!isStrings(argv) || !isOneOf(KINDS, kind) || (path !== undefined && !(typeof path === 'string' && path.startsWith('/'))) || (text !== undefined && typeof text !== 'string')) return undefined;
+    chars += text?.length ?? 0;
     if (chars > MAX_SCRIPT_CHARS) return undefined;
-    out.push({ argv: s.argv, kind: s.kind as PythonScript['kind'], ...(s.path !== undefined ? { path: s.path } : {}), ...(s.text !== undefined ? { text: s.text } : {}) });
+    out.push({ argv, kind, ...(path !== undefined ? { path } : {}), ...(text !== undefined ? { text } : {}) });
   }
   return out;
 }
@@ -198,37 +200,47 @@ function cleanScripts(raw: unknown): PythonScript[] | undefined {
  * Changes as the sandbox sent them, with their paths worked out from the tree: each names a node of the tree or one an
  * earlier change made, a folder as a parent, and each node at most once per kind of change; else what is wrong
  */
-function cleanChanges(raw: unknown, tree: Tree): ShellChange[] | string {
-  if (!Array.isArray(raw)) return 'no changes';
+function cleanChanges(list: unknown, tree: Tree): ShellChange[] | string {
+  if (!Array.isArray(list)) return 'no changes';
   /** Where nodes are after the run, where that differs from the tree */
   const now = new Map<string, { parent: string; name: string }>();
   const made = new Map<string, 'file' | 'dir'>();
   const seen = new Set<string>();
   let bytes = 0;
-  const isDir = (id: unknown) => typeof id === 'string' && (made.get(id) ?? tree.byId.get(id)?.kind) === 'dir';
-  const isName = (name: unknown) => typeof name === 'string' && name !== '' && name !== '.' && name !== '..' && !name.includes('/');
-  const ofTree = (id: unknown, kind?: 'file') => typeof id === 'string' && tree.place.get(id)?.parent != null && (!kind || tree.byId.get(id)!.kind === kind);
+  const isDir = (id: string) => (made.get(id) ?? tree.byId.get(id)?.kind) === 'dir';
+  const isName = (name: string) => name !== '' && name !== '.' && name !== '..' && !name.includes('/');
+  const ofTree = (id: string, kind?: 'file') => tree.place.get(id)?.parent != null && (!kind || tree.byId.get(id)?.kind === kind);
   const valid: WireChange[] = [];
-  for (const c of raw as Partial<Record<string, unknown>>[]) {
-    const key = `${String(c?.op)} ${String(c?.id)}`;
+  for (const raw of list) {
+    const key = isRecord(raw) ? `${String(raw.op)} ${String(raw.id)}` : 'undefined undefined';
     if (seen.has(key)) return `${key} twice`;
     seen.add(key);
-    if (c?.op === 'mkdir' || c?.op === 'create' || c?.op === 'copy') {
-      if (typeof c.id !== 'string' || !/^\+\d+$/.test(c.id) || made.has(c.id) || !isDir(c.parent) || !isName(c.name)) return key;
-      if (c.op === 'create' && !(c.data instanceof Uint8Array)) return key;
-      if (c.op === 'copy' && !ofTree(c.of, 'file')) return key;
-      made.set(c.id, c.op === 'mkdir' ? 'dir' : 'file');
-      now.set(c.id, { parent: c.parent as string, name: c.name as string });
-    } else if (c?.op === 'move') {
-      if (!ofTree(c.id) || !isDir(c.parent) || !isName(c.name)) return key;
-      now.set(c.id as string, { parent: c.parent as string, name: c.name as string });
-    } else if (c?.op === 'write') {
-      if (!ofTree(c.id, 'file') || !(c.data instanceof Uint8Array)) return key;
-    } else if (c?.op === 'remove') {
-      if (!ofTree(c.id)) return key;
-    } else return key;
-    if (c.data instanceof Uint8Array && (bytes += c.data.length) > WRITE_MAX) return `more than ${WRITE_MAX} bytes written`;
-    valid.push(c as WireChange);
+    const c = parseWireChange(raw);
+    if (!c) return key;
+    switch (c.op) {
+      case 'mkdir':
+      case 'create':
+      case 'copy':
+        if (!/^\+\d+$/.test(c.id) || made.has(c.id) || !isDir(c.parent) || !isName(c.name)) return key;
+        if (c.op === 'copy' && !ofTree(c.of, 'file')) return key;
+        made.set(c.id, c.op === 'mkdir' ? 'dir' : 'file');
+        now.set(c.id, { parent: c.parent, name: c.name });
+        break;
+      case 'move':
+        if (!ofTree(c.id) || !isDir(c.parent) || !isName(c.name)) return key;
+        now.set(c.id, { parent: c.parent, name: c.name });
+        break;
+      case 'write':
+        if (!ofTree(c.id, 'file')) return key;
+        break;
+      case 'remove':
+        if (!ofTree(c.id)) return key;
+        break;
+      default:
+        assertNever(c);
+    }
+    if ('data' in c && (bytes += c.data.length) > WRITE_MAX) return `more than ${WRITE_MAX} bytes written`;
+    valid.push(c);
   }
   const paths = new Map<string, string>(tree.root === undefined ? [] : [[tree.root, '/']]);
   /** Where a node is after the run (null: in a loop of folders, which no tree has) */
@@ -245,13 +257,18 @@ function cleanChanges(raw: unknown, tree: Tree): ShellChange[] | string {
   };
   const out: ShellChange[] = [];
   for (const c of valid) {
+    // Where a node of the tree was (one removed or moved is one: checked above)
+    const was = tree.byId.get(c.id)?.path;
     if (c.op === 'remove') {
-      out.push({ ...c, path: tree.byId.get(c.id)!.path });
+      if (was === undefined) return `${c.op} ${c.id}`;
+      out.push({ ...c, path: was });
       continue;
     }
     const path = pathOf(c.id);
     if (path === null) return `${c.op} ${c.id} in a loop of folders`;
-    out.push(c.op === 'move' ? { ...c, path, from: tree.byId.get(c.id)!.path } : { ...c, path });
+    if (c.op !== 'move') out.push({ ...c, path });
+    else if (was === undefined) return `${c.op} ${c.id}`;
+    else out.push({ ...c, path, from: was });
   }
   return out;
 }

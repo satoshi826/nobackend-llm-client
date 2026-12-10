@@ -35,7 +35,10 @@ async function rowOf(fileId: string, slot: Slot, content: Content, key: DataKey 
 
 /** A file's contents as their stored rows (the slots given), encrypted with `key`: made before a transaction, which ends as soon as it waits on anything but the database */
 export const contentRows = (fileId: string, contents: Contents, key: DataKey | null): Promise<FileData[]> =>
-  Promise.all(Object.entries(contents).map(([slot, c]) => rowOf(fileId, slot as Slot, c, key)));
+  Promise.all((['current', 'previous', 'thumb'] as const).flatMap((slot) => {
+    const c = contents[slot];
+    return c === undefined ? [] : [rowOf(fileId, slot, c, key)];
+  }));
 
 /** The tables a content's row is written with: its node's */
 const withRecords = () => [db().nodes, db().fileData];
@@ -111,4 +114,4 @@ export async function eachContentSize(fn: (fileId: string, bytes: number) => voi
 export const contentCount = (): Promise<number> => db().fileData.count();
 
 /** The ids of the files that have stored contents (keys only) */
-export const storedFileIds = async (): Promise<string[]> => (await db().fileData.orderBy('fileId').uniqueKeys()) as string[];
+export const storedFileIds = async (): Promise<string[]> => (await db().fileData.orderBy('fileId').uniqueKeys()).filter((k) => typeof k === 'string');

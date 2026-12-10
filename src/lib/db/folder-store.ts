@@ -57,8 +57,11 @@ export interface Disk {
   reveal?(path?: string): Promise<void>;
 }
 
-/** A node as this store keeps it: a file's with the version of the content on disk it describes */
-type Kept = DirNode | (FileNode & { disk: string });
+/**
+ * A node as this store keeps it: a file's with the version of the content on disk it describes (a stored node is read
+ * back as a Node, whose type does not say it has one)
+ */
+type Kept = DirNode | (FileNode & { disk?: string });
 
 /** Reads of the disk made at once (the first listing of a folder another program filled reads each new file's start) */
 const READS_AT_ONCE = 8;
@@ -179,8 +182,8 @@ export function folderStore(disk: Disk): Store {
     const kept = new Set<NodeId>();
     const fitting = listed.filter((l) => pathFits(l.path));
     // Folders first, in one go: reading the files' starts goes on at once
-    const parents = new Map(fitting.map((l) => [l.path, folderFor(l.path, made, l.mtime)]));
-    await each(fitting, async (l) => {
+    const withParents = fitting.map((l) => ({ l, parent: folderFor(l.path, made, l.mtime) }));
+    await each(withParents, async ({ l, parent }) => {
       const had = byKey.get(pathKey(l.path));
       if (had?.disk === l.version) {
         kept.add(had.id);
@@ -188,7 +191,7 @@ export function folderStore(disk: Disk): Store {
         if (had.name !== baseName(l.path)) put.push({ ...had, name: baseName(l.path) });
         return;
       }
-      const node = await fromDisk(l, had, parents.get(l.path)!);
+      const node = await fromDisk(l, had, parent);
       if (!node) return;
       kept.add(node.id);
       put.push(node);
@@ -248,7 +251,7 @@ export function folderStore(disk: Disk): Store {
         const [listing, stored] = await Promise.all([disk.list(), records.list()]);
         known.clear();
         tree.clear();
-        keep(stored as Kept[]);
+        keep(stored);
         if (listing) {
           listedAt = listing.at;
           await reconcile(listing.files);
@@ -303,11 +306,11 @@ export function folderStore(disk: Disk): Store {
           if (version === undefined) throw new Error(`${to} has no content to save`);
           const kept: Kept = { ...node, disk: version };
           staged.put([kept]);
-          saved.push({ op: 'put', node: kept as Node, contents: rest });
+          saved.push({ op: 'put', node: kept, contents: rest });
         }
         await records.commit(saved);
         forget(ops.flatMap((op) => (op.op === 'remove' ? op.ids : [])));
-        keep(saved.flatMap((op) => (op.op === 'put' ? [op.node as Kept] : [])));
+        keep(saved.flatMap((op) => (op.op === 'put' ? [op.node] : [])));
       }),
     caps: { atomic: false, emptyDirs: true },
     watch(changed) {

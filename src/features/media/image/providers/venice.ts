@@ -7,29 +7,47 @@ import { base64ToBlob, blobToBase64 } from '../../../../lib/base64';
 import type { ImageParams } from '../../records';
 import { ProviderFailure } from '../../../../lib/providers/errors';
 import { fetchModelList, getJson, MediaApiError, send as sendTo, type CallContext } from '../../api';
+import { fieldsOf, finiteOf, listOf, stringOf, stringsOf } from '../../../../lib/parse';
 import type { ImageProvider, SentReference } from './types';
 import { perImage, promptStyleOf, sizeGrid, sizeOf, type ExtraParam, type ImageModelInfo } from './common';
 import { ASPECTS } from '../settings';
 import { t } from '../messages';
 
-const usd = (x: any): number | undefined => (typeof x?.usd === 'number' ? x.usd : undefined);
+const usd = (x: unknown): number | undefined => finiteOf(fieldsOf(x).usd);
+
+/** USD by key, out of an object of { usd } entries (those without a price left out) */
+function prices(x: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(fieldsOf(x))) {
+    const n = usd(v);
+    if (n !== undefined) out[k] = n;
+  }
+  return out;
+}
 
 /**
  * The settings of its own a Venice model publishes: its steps (image models; /image/multi-edit takes none), its
  * quality levels with their prices by resolution, a transparent background, and its prompt optimization step
  */
-function veniceExtras(raw: any, edit: boolean): ExtraParam[] {
-  const spec = raw.model_spec ?? {};
-  const c = spec.constraints ?? {};
+function veniceExtras(spec: Record<string, unknown>, edit: boolean): ExtraParam[] {
+  const c = fieldsOf(spec.constraints);
   const out: ExtraParam[] = [];
-  const steps = c.steps ?? {};
-  if (!edit && typeof steps.max === 'number' && steps.max > 1 && typeof steps.default === 'number') out.push({ key: 'steps', kind: 'range', min: 1, max: steps.max, step: 1, default: steps.default });
-  const qualities: string[] = Array.isArray(c.qualities) ? c.qualities.map(String) : [];
+  const steps = fieldsOf(c.steps);
+  const [max, def] = [finiteOf(steps.max), finiteOf(steps.default)];
+  if (!edit && max !== undefined && max > 1 && def !== undefined) out.push({ key: 'steps', kind: 'range', min: 1, max, step: 1, default: def });
+  const qualities = stringsOf(c.qualities);
   if (qualities.length > 1) {
-    const prices: Record<string, Record<string, number>> = {};
-    for (const [tier, byQuality] of Object.entries(spec.pricing?.quality ?? {}))
-      for (const [q, v] of Object.entries(byQuality ?? {})) if (usd(v) !== undefined) (prices[q] ??= {})[tier] = usd(v)!;
-    out.push({ key: 'quality', kind: 'choice', values: qualities, ...(qualities.includes(c.defaultQuality) ? { default: String(c.defaultQuality) } : {}), ...(Object.keys(prices).length ? { prices } : {}) });
+    const byQuality: Record<string, Record<string, number>> = {};
+    for (const [tier, tierPrices] of Object.entries(fieldsOf(fieldsOf(spec.pricing).quality)))
+      for (const [q, n] of Object.entries(prices(tierPrices))) (byQuality[q] ??= {})[tier] = n;
+    const defaultQuality = stringOf(c.defaultQuality);
+    out.push({
+      key: 'quality',
+      kind: 'choice',
+      values: qualities,
+      ...(defaultQuality !== undefined && qualities.includes(defaultQuality) ? { default: defaultQuality } : {}),
+      ...(Object.keys(byQuality).length ? { prices: byQuality } : {})
+    });
   }
   if (c.supportsTransparentBackground) out.push({ key: 'background', kind: 'choice', values: ['transparent'] });
   if (spec.supportsOptimizePromptThinking) out.push({ key: 'promptRewrite', kind: 'switch', default: true });
@@ -51,36 +69,39 @@ function extrasBody(p: ImageParams, steps: boolean): Record<string, unknown> {
  * A model of either list: image models (type image) make images from text, some with style references; edit models
  * (type inpaint) make one from the images given, the first as the base (/image/multi-edit)
  */
-export function mapImageModel(raw: any, providerId = 'venice'): ImageModelInfo | null {
-  if (!raw?.id) return null;
-  const spec = raw.model_spec ?? {};
-  const c = spec.constraints ?? {};
-  const p = spec.pricing ?? {};
-  const edit = raw.type === 'inpaint';
-  const resolutionPrices: Record<string, number> = {};
-  if (p.resolutions && typeof p.resolutions === 'object') {
-    for (const [k, v] of Object.entries(p.resolutions)) if (usd(v) !== undefined) resolutionPrices[k] = usd(v)!;
-  }
+export function mapImageModel(raw: unknown, providerId = 'venice'): ImageModelInfo | null {
+  const r = fieldsOf(raw);
+  const id = stringOf(r.id);
+  if (!id) return null;
+  const spec = fieldsOf(r.model_spec);
+  const c = fieldsOf(spec.constraints);
+  const p = fieldsOf(spec.pricing);
+  const edit = r.type === 'inpaint';
+  const resolutionPrices = prices(p.resolutions);
   // Models with aspect ratios take aspect_ratio (and a resolution); the others take width / height
-  const aspects: string[] | undefined = Array.isArray(c.aspectRatios) && c.aspectRatios.length ? c.aspectRatios.map(String) : undefined;
-  const tiers: string[] = aspects && Array.isArray(c.resolutions) ? c.resolutions.map(String) : [];
+  const listed = stringsOf(c.aspectRatios);
+  const aspects = listed.length ? listed : undefined;
+  const tiers = aspects ? stringsOf(c.resolutions) : [];
   // An edit model that can take its shape from the first image does so by default
-  const defaultAspect = (typeof c.defaultAspectRatio === 'string' && c.defaultAspectRatio) || (edit && aspects?.includes('auto') ? 'auto' : (aspects ?? ASPECTS)[0]);
-  const defaultTier = typeof c.defaultResolution === 'string' && tiers.includes(c.defaultResolution) ? c.defaultResolution : tiers[0];
-  const name = String(spec.name ?? raw.id);
-  const extra = p.inputImages && usd(p.inputImages.additional) !== undefined ? { usd: usd(p.inputImages.additional)!, included: Number(p.inputImages.included) || 0 } : undefined;
+  const defaultAspect = stringOf(c.defaultAspectRatio) || (edit && aspects?.includes('auto') ? 'auto' : (aspects ?? ASPECTS)[0]);
+  const defaultResolution = stringOf(c.defaultResolution);
+  const defaultTier = defaultResolution !== undefined && tiers.includes(defaultResolution) ? defaultResolution : tiers[0];
+  const name = stringOf(spec.name) ?? id;
+  const inputImages = fieldsOf(p.inputImages);
+  const additional = usd(inputImages.additional);
+  const extra = additional !== undefined ? { usd: additional, included: finiteOf(inputImages.included) ?? 0 } : undefined;
   const count = (n: unknown, fallback: number) => (typeof n === 'number' && n > 0 ? n : fallback);
-  const extras = veniceExtras(raw, edit);
+  const extras = veniceExtras(spec, edit);
   return {
     providerId,
-    id: String(raw.id),
+    id,
     name,
     privacy: spec.privacy === 'private' ? 'private' : spec.privacy === 'anonymized' ? 'anonymized' : 'unknown',
-    traits: Array.isArray(spec.traits) ? spec.traits.map(String) : [],
-    ...promptStyleOf(name, typeof spec.description === 'string' ? spec.description : ''),
+    traits: stringsOf(spec.traits),
+    ...promptStyleOf(name, stringOf(spec.description)),
     ...(typeof c.promptCharacterLimit === 'number' && c.promptCharacterLimit > 0 ? { promptLimit: c.promptCharacterLimit } : {}),
     constraints: {
-      widthHeightDivisor: aspects ? undefined : typeof c.widthHeightDivisor === 'number' ? c.widthHeightDivisor : 8,
+      widthHeightDivisor: aspects ? undefined : (finiteOf(c.widthHeightDivisor) ?? 8),
       sizes: sizeGrid(aspects ?? ASPECTS, tiers, (_a, tier) => (tier ? resolutionPrices[tier] : undefined)),
       defaultSize: defaultTier ? `${defaultAspect} ${defaultTier}` : defaultAspect,
       tierLabel: 'resolution'
@@ -156,12 +177,12 @@ export function buildMultiEditBody(p: ImageParams, m: ImageModelInfo | undefined
 }
 
 /** A 422 is a content-policy rejection, with the prompt and model Venice may suggest instead */
-function policyError(status: number, body: any): MediaApiError | undefined {
+function policyError(status: number, body: unknown): MediaApiError | undefined {
   if (status !== 422) return undefined;
-  return new MediaApiError(
-    { kind: 'content-policy', status: 422, message: t('err.policy'), detail: detailOf(typeof body?.error === 'string' ? body.error : undefined) },
-    body && (body.suggested_prompt || body.recommended_model) ? { prompt: body.suggested_prompt || undefined, model: body.recommended_model || undefined } : undefined
-  );
+  const b = fieldsOf(body);
+  const prompt = stringOf(b.suggested_prompt) || undefined;
+  const model = stringOf(b.recommended_model) || undefined;
+  return new MediaApiError({ kind: 'content-policy', status: 422, message: t('err.policy'), detail: detailOf(stringOf(b.error)) }, prompt || model ? { prompt, model } : undefined);
 }
 
 const send = (c: CallContext, path: string, init: RequestInit) => sendTo(c, joinUrl(c.config.baseUrl, path), init, policyError);
@@ -176,8 +197,8 @@ async function imageToImage(c: CallContext, path: string, body: Record<string, u
   const type = res.headers.get('content-type') ?? '';
   if (type.includes('application/json')) {
     // Some endpoints may answer JSON with base64 images
-    const data = await res.json();
-    const b64 = Array.isArray(data?.images) ? data.images[0] : data?.image;
+    const data = fieldsOf(await res.json());
+    const b64 = Array.isArray(data.images) ? listOf(data.images)[0] : data.image;
     if (typeof b64 !== 'string') throw new ProviderFailure({ kind: 'server', message: t('err.noImage') });
     return base64ToBlob(b64, 'image/png');
   }
@@ -218,12 +239,11 @@ export const veniceImageProvider: ImageProvider = {
     enable_web_search: { out: 'not yet offered' }
   },
   async listModels(c) {
-    const lists = await Promise.all(['image', 'inpaint'].map((type) => fetchModelList(c, joinUrl(c.config.baseUrl, `models?type=${type}`), (r) => (r?.type === type ? mapImageModel(r, c.config.id) : null))));
+    const lists = await Promise.all(['image', 'inpaint'].map((type) => fetchModelList(c, joinUrl(c.config.baseUrl, `models?type=${type}`), (r) => (fieldsOf(r).type === type ? mapImageModel(r, c.config.id) : null))));
     return lists.flat().filter((m) => !m.offline);
   },
   async listStyles(c) {
-    const data = await getJson(c, joinUrl(c.config.baseUrl, 'image/styles'));
-    return Array.isArray(data?.data) ? data.data.map(String) : [];
+    return stringsOf(fieldsOf(await getJson(c, joinUrl(c.config.baseUrl, 'image/styles'))).data);
   },
   async generate(p, m, c, refs = []) {
     const of = (role: SentReference['role']) => Promise.all(refs.filter((r) => r.role === role).map((r) => blobToBase64(r.image)));
@@ -234,8 +254,8 @@ export const veniceImageProvider: ImageProvider = {
       return { images };
     }
     const res = await send(c, 'image/generate', post(buildGenerateBody(p, m, await of('style')), c.signal));
-    const data = await res.json();
-    const list: string[] = Array.isArray(data?.images) ? data.images.filter((s: unknown) => typeof s === 'string') : [];
+    const data = fieldsOf(await res.json());
+    const list = stringsOf(data.images);
     const enhanced = res.headers.get('x-venice-enhanced-prompt');
     let enhancedPrompt: string | undefined;
     try {
@@ -246,7 +266,7 @@ export const veniceImageProvider: ImageProvider = {
     return {
       images: list.map((b64) => base64ToBlob(b64, MIME[p.format])),
       blurred: res.headers.get('x-venice-is-blurred') === 'true',
-      violations: Number(res.headers.get('x-venice-content-violation-count') ?? data?.content_policy_violation_count ?? 0) || 0,
+      violations: Number(res.headers.get('x-venice-content-violation-count') ?? data.content_policy_violation_count ?? 0) || 0,
       enhancedPrompt
     };
   },

@@ -41,9 +41,11 @@ describe('media in requests', () => {
       { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERg==' } },
       { type: 'text', text: 'what is this?' }
     ]);
-    const result = messages[2].content[0];
-    expect(result).toMatchObject({ type: 'tool_result', tool_use_id: 'c1' });
-    expect(result.content).toEqual([{ type: 'text', text: '"cat.png" (id: i1, image/png, 3 bytes):' }, { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERg==' } }]);
+    expect(messages[2].content[0]).toMatchObject({
+      type: 'tool_result',
+      tool_use_id: 'c1',
+      content: [{ type: 'text', text: '"cat.png" (id: i1, image/png, 3 bytes):' }, { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERg==' } }]
+    });
   });
 
   it('Gemini: inline data, in the user message and after the function response', () => {

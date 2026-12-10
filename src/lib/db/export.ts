@@ -5,7 +5,7 @@
 import { db, type Conversation, type MessageRecord, type Skill } from './schema';
 import { FRONTMATTER_MAX, validateSkill } from '../skills/skill';
 import { openValue, seal, unseal } from './sealed';
-import { DATA_TABLES } from './data-tables';
+import { DATA_TABLES, type CleanedRows } from './data-tables';
 import type { Attachment, SavedChatOptions } from './schema';
 import type { Part } from '../providers/types';
 import { t } from './messages';
@@ -14,7 +14,7 @@ import { isZip, unzip, zip, ZipError, ZipTooLargeError, type ZipEntry } from '..
 import { ensureCatalog, folderPath } from './catalog';
 import { importWorkDir } from './files';
 import { featureFields } from './message-cleaners';
-import { isRecord } from '../parse';
+import { finiteOf, isOneOf, isRecord } from '../parse';
 
 const openAll = <T extends object>(rows: T[]) => Promise.all(rows.map((r) => unseal(r)));
 
@@ -141,6 +141,16 @@ export interface ImportResult {
   tables: Record<string, number>;
 }
 
+/** A backup as it is brought in: its rows cleaned (its settings never are) */
+export interface Backup {
+  version: number;
+  conversations: ExportedConversation[];
+  messages: MessageRecord[];
+  skills: Skill[];
+  /** Rows of the registered data tables, in their order */
+  tables: CleanedRows[];
+}
+
 /** Validate the format, then merge (existing IDs are not overwritten, i.e. skipped). files: the zip's entries by name */
 export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> = new Map()): Promise<ImportResult> {
   const f = validate(raw, files);
@@ -151,7 +161,7 @@ export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> =
   const conversations = await Promise.all(f.conversations.map((c) => seal('conversations', stored(c))));
   const added = new Set<string>();
   const messages = await Promise.all(f.messages.map((m) => seal('messages', m)));
-  const skills = await Promise.all((f.skills ?? []).map((s) => seal('skills', s)));
+  const skills = await Promise.all(f.skills.map((s) => seal('skills', s)));
   await d.transaction('rw', [d.conversations, d.messages, d.skills], async () => {
     for (const c of conversations) {
       if (await d.conversations.get(c.id)) {
@@ -180,10 +190,7 @@ export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> =
       res.skills++;
     }
   });
-  for (const t of DATA_TABLES) {
-    const rows = f[t.key] as unknown[] | undefined;
-    if (rows?.length) res.tables[t.key] = await t.importRows(rows);
-  }
+  for (const t of f.tables) if (t.rows.length) res.tables[t.key] = await t.add();
   // Working folders by the paths the backup names them by, once its folders and files are in (made when none is there)
   for (const c of f.conversations) {
     if (!c.workDir || !added.has(c.id)) continue;
@@ -195,14 +202,15 @@ export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> =
 
 function cleanAttachments(x: unknown): Attachment[] | undefined {
   if (!Array.isArray(x)) return undefined;
-  const out = x
-    .filter((a: any) => a && isStr(a.fileId) && isStr(a.name) && (isStr(a.text) || (isStr(a.mime) && Number(a.bytes) >= 0)))
-    .map((a: any): Attachment => {
-      const base = { fileId: a.fileId, name: a.name.slice(0, 200) };
-      if (!isStr(a.text)) return { ...base, mime: a.mime.slice(0, 120), bytes: Number(a.bytes) };
-      return { ...base, mime: isStr(a.mime) ? a.mime.slice(0, 120) : 'text/plain', text: a.text, totalChars: Number(a.totalChars) || a.text.length };
-    });
+  const out = x.flatMap((a: unknown) => cleanAttachment(a) ?? []);
   return out.length ? out : undefined;
+}
+
+function cleanAttachment(a: unknown): Attachment | undefined {
+  if (!isRecord(a) || !isStr(a.fileId) || !isStr(a.name)) return undefined;
+  const base = { fileId: a.fileId, name: a.name.slice(0, 200) };
+  if (isStr(a.text)) return { ...base, mime: isStr(a.mime) ? a.mime.slice(0, 120) : 'text/plain', text: a.text, totalChars: Number(a.totalChars) || a.text.length };
+  return isStr(a.mime) && Number(a.bytes) >= 0 ? { ...base, mime: a.mime.slice(0, 120), bytes: Number(a.bytes) } : undefined;
 }
 
 /** A conversation's working folder, cleaned: none when nothing is left of it or it is too deep or too long */
@@ -247,20 +255,24 @@ function webUrl(v: unknown): v is string {
  * be in the file), its sources and the provider's own searches. Tool calls and their results are not kept: they carry
  * what a model or a page wrote for a model to read, and the app would send them back
  */
-function cleanPart(p: any): Part | undefined {
-  if ((p?.type === 'text' || p?.type === 'reasoning') && isStr(p.text)) return { type: p.type, text: p.text, state: 'done' };
-  if (p?.type === 'file' && isStr(p.fileId) && isStr(p.mimeType) && /^(image|video)\//.test(p.mimeType))
-    return { type: 'file', fileId: p.fileId, name: isStr(p.name) ? p.name : 'image', mimeType: p.mimeType, ...(Number.isFinite(p.width) ? { width: p.width, height: p.height } : {}) };
-  if (p?.type === 'source' && webUrl(p.url)) return { type: 'source', url: p.url, title: str(p.title)?.slice(0, 500), snippet: str(p.snippet)?.slice(0, 1000) };
-  if (p?.type === 'server-tool' && isStr(p.id) && isStr(p.name))
+function cleanPart(p: unknown): Part | undefined {
+  if (!isRecord(p)) return undefined;
+  if ((p.type === 'text' || p.type === 'reasoning') && isStr(p.text)) return { type: p.type, text: p.text, state: 'done' };
+  if (p.type === 'file' && isStr(p.fileId) && isStr(p.mimeType) && /^(image|video)\//.test(p.mimeType)) {
+    const width = finiteOf(p.width);
+    const height = finiteOf(p.height);
+    return { type: 'file', fileId: p.fileId, name: isStr(p.name) ? p.name : 'image', mimeType: p.mimeType, ...(width !== undefined && height !== undefined ? { width, height } : {}) };
+  }
+  if (p.type === 'source' && webUrl(p.url)) return { type: 'source', url: p.url, title: str(p.title)?.slice(0, 500), snippet: str(p.snippet)?.slice(0, 1000) };
+  if (p.type === 'server-tool' && isStr(p.id) && isStr(p.name))
     return { type: 'server-tool', id: p.id, name: p.name, query: str(p.query)?.slice(0, 500), state: p.state === 'error' ? 'error' : 'done', resultCount: num(p.resultCount), error: str(p.error)?.slice(0, 500) };
   return undefined;
 }
 
 /** The line under an answer: the model, its tokens and cost, and why it ended early */
-function cleanMeta(x: any): MessageRecord['meta'] {
-  if (!x || typeof x !== 'object') return undefined;
-  const u = x.usage && typeof x.usage === 'object' ? x.usage : undefined;
+function cleanMeta(x: unknown): MessageRecord['meta'] {
+  if (!isRecord(x)) return undefined;
+  const u = isRecord(x.usage) ? x.usage : undefined;
   return {
     providerId: str(x.providerId),
     model: str(x.model),
@@ -278,73 +290,79 @@ function cleanMeta(x: any): MessageRecord['meta'] {
   };
 }
 
-export function validate(raw: unknown, files: ReadonlyMap<string, Blob> = new Map()): ExportFile {
-  const f = raw as ExportFile;
-  if (!f || typeof f !== 'object' || f.format !== EXPORT_FORMAT) throw new Error(t('export.notBackup'));
-  if (typeof f.version !== 'number' || f.version > EXPORT_VERSION) throw new Error(t('export.tooNew'));
-  if (!Array.isArray(f.conversations) || !Array.isArray(f.messages)) throw new Error(t('export.badFormat'));
-  const conversations = f.conversations.filter(
-    (c) => c && isStr(c.id) && isStr(c.title) && typeof c.createdAt === 'number' && typeof c.updatedAt === 'number'
-  ).map((c): ExportedConversation => ({
+function cleanConversation(c: unknown): ExportedConversation | undefined {
+  if (!isRecord(c) || !isStr(c.id) || !isStr(c.title) || typeof c.createdAt !== 'number' || typeof c.updatedAt !== 'number') return undefined;
+  return {
     id: c.id,
     title: c.title.slice(0, 500),
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
-    currentLeafId: isStr(c.currentLeafId) ? c.currentLeafId : null,
-    providerId: isStr(c.providerId) ? c.providerId : '',
-    modelId: isStr(c.modelId) ? c.modelId : '',
+    currentLeafId: str(c.currentLeafId) ?? null,
+    providerId: str(c.providerId) ?? '',
+    modelId: str(c.modelId) ?? '',
     pinned: c.pinned ? 1 : 0,
     tags: Array.isArray(c.tags) ? c.tags.filter(isStr) : [],
     ...cleanWorkDir(c.workDir),
     ...cleanOptions(c.options)
-  }));
-  const convIds = new Set(conversations.map((c) => c.id));
-  const messages = f.messages
-    .filter((m) => m && isStr(m.id) && convIds.has(m.conversationId) && (m.role === 'user' || m.role === 'assistant' || m.role === 'system') && Array.isArray(m.parts))
-    .map((m) => ({
-      // Features' fields first: a feature cannot replace the core's
-      ...featureFields(m as object as Readonly<Record<string, unknown>>),
-      id: m.id,
-      conversationId: m.conversationId,
-      parentId: isStr(m.parentId) ? m.parentId : null,
-      groupId: isStr(m.groupId) ? m.groupId : undefined,
-      createdAt: typeof m.createdAt === 'number' ? m.createdAt : Date.now(),
-      role: m.role,
-      parts: m.parts.map(cleanPart).filter((p) => !!p),
-      status: 'done' as const,
-      meta: cleanMeta(m.meta),
-      compaction:
-        m.compaction && isStr(m.compaction.summary) && isStr(m.compaction.coversUntilId)
-          ? {
-              summary: m.compaction.summary,
-              coversUntilId: m.compaction.coversUntilId,
-              count: Number(m.compaction.count) || 0,
-              model: str(m.compaction.model),
-              auto: m.compaction.auto === true || undefined
-            }
-          : undefined,
-      skills: Array.isArray(m.skills)
-        ? m.skills.filter((s: any) => s && isStr(s.name) && isStr(s.body)).map((s: any) => ({ name: s.name, body: s.body }))
-        : undefined,
-      attachments: cleanAttachments(m.attachments)
-    }))
-    // Reject system messages other than compaction nodes (so instructions cannot be slipped into a conversation)
-    .filter((m) => m.role !== 'system' || !!m.compaction);
-  const skills = (Array.isArray(f.skills) ? f.skills : [])
-    .filter((s) => s && isStr(s.id) && isStr(s.name) && isStr(s.description) && isStr(s.body))
-    .map((s) => ({
-      id: s.id,
-      name: s.name,
-      description: s.description,
-      body: s.body,
-      modelInvocable: s.modelInvocable !== false,
-      ...(s.createdBy === 'model' ? { createdBy: 'model' as const } : {}),
-      ...(isStr(s.frontmatter) && s.frontmatter.length <= FRONTMATTER_MAX ? { frontmatter: s.frontmatter } : {}),
-      createdAt: typeof s.createdAt === 'number' ? s.createdAt : Date.now(),
-      updatedAt: typeof s.updatedAt === 'number' ? s.updatedAt : Date.now()
-    }))
-    .filter((s) => !validateSkill(s));
+  };
+}
+
+/** A compaction node's summary and what it stands for */
+function cleanCompaction(x: unknown): MessageRecord['compaction'] {
+  if (!isRecord(x) || !isStr(x.summary) || !isStr(x.coversUntilId)) return undefined;
+  return { summary: x.summary, coversUntilId: x.coversUntilId, count: Number(x.count) || 0, model: str(x.model), auto: x.auto === true || undefined };
+}
+
+const ROLES = ['user', 'assistant', 'system'] as const;
+
+/** A message of one of the conversations brought in */
+function cleanMessage(m: unknown, conversationIds: ReadonlySet<string>): MessageRecord | undefined {
+  if (!isRecord(m) || !isStr(m.id) || !isStr(m.conversationId) || !conversationIds.has(m.conversationId) || !isOneOf(ROLES, m.role) || !Array.isArray(m.parts)) return undefined;
+  const compaction = cleanCompaction(m.compaction);
+  // Reject system messages other than compaction nodes (so instructions cannot be slipped into a conversation)
+  if (m.role === 'system' && !compaction) return undefined;
+  return {
+    // Features' fields first: a feature cannot replace the core's
+    ...featureFields(m),
+    id: m.id,
+    conversationId: m.conversationId,
+    parentId: str(m.parentId) ?? null,
+    groupId: str(m.groupId),
+    createdAt: typeof m.createdAt === 'number' ? m.createdAt : Date.now(),
+    role: m.role,
+    parts: m.parts.flatMap((p: unknown) => cleanPart(p) ?? []),
+    status: 'done',
+    meta: cleanMeta(m.meta),
+    compaction,
+    skills: Array.isArray(m.skills) ? m.skills.flatMap((s: unknown) => (isRecord(s) && isStr(s.name) && isStr(s.body) ? [{ name: s.name, body: s.body }] : [])) : undefined,
+    attachments: cleanAttachments(m.attachments)
+  };
+}
+
+function cleanSkill(s: unknown): Skill | undefined {
+  if (!isRecord(s) || !isStr(s.id) || !isStr(s.name) || !isStr(s.description) || !isStr(s.body)) return undefined;
+  const skill: Skill = {
+    id: s.id,
+    name: s.name,
+    description: s.description,
+    body: s.body,
+    modelInvocable: s.modelInvocable !== false,
+    ...(s.createdBy === 'model' ? { createdBy: 'model' as const } : {}),
+    ...(isStr(s.frontmatter) && s.frontmatter.length <= FRONTMATTER_MAX ? { frontmatter: s.frontmatter } : {}),
+    createdAt: typeof s.createdAt === 'number' ? s.createdAt : Date.now(),
+    updatedAt: typeof s.updatedAt === 'number' ? s.updatedAt : Date.now()
+  };
+  return validateSkill(skill) ? undefined : skill;
+}
+
+export function validate(raw: unknown, files: ReadonlyMap<string, Blob> = new Map()): Backup {
+  if (!isRecord(raw) || raw.format !== EXPORT_FORMAT) throw new Error(t('export.notBackup'));
+  if (typeof raw.version !== 'number' || raw.version > EXPORT_VERSION) throw new Error(t('export.tooNew'));
+  if (!Array.isArray(raw.conversations) || !Array.isArray(raw.messages)) throw new Error(t('export.badFormat'));
+  const conversations = raw.conversations.flatMap((c: unknown) => cleanConversation(c) ?? []);
   const conversationIds = new Set(conversations.map((c) => c.id));
-  const tables = Object.fromEntries(DATA_TABLES.map((t) => [t.key, t.clean(f[t.key], { conversationIds, files })]));
-  return { format: EXPORT_FORMAT, version: f.version, exportedAt: String(f.exportedAt ?? ''), conversations, messages, skills, ...tables, settings: [] };
+  const messages = raw.messages.flatMap((m: unknown) => cleanMessage(m, conversationIds) ?? []);
+  const skills = (Array.isArray(raw.skills) ? raw.skills : []).flatMap((s: unknown) => cleanSkill(s) ?? []);
+  const tables = DATA_TABLES.map((table) => table.cleanRows(raw[table.key], { conversationIds, files }));
+  return { version: raw.version, conversations, messages, skills, tables };
 }

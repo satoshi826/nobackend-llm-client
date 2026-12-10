@@ -4,6 +4,7 @@
 // module but the dependency-free loopback rule (its messages use only the dependency-free i18n).
 import { t as tp } from './messages';
 import { LOOPBACK_ORIGINS } from './loopback';
+import { isRecord } from '../parse';
 
 export type Env = Record<string, string | undefined>;
 export type AdapterKind = 'openai-compatible' | 'openai-responses' | 'anthropic' | 'gemini';
@@ -133,23 +134,24 @@ export function parseCustomProviders(json: string | undefined): Endpoint[] {
   }
   if (!Array.isArray(raw)) throw new Error(tp('custom.notArray'));
   const seen = new Set<string>();
-  return raw.map((r: any, i) => {
+  return raw.map((r: unknown, i): Endpoint => {
     const where = `VITE_CUSTOM_PROVIDERS[${i}]`;
-    if (typeof r?.id !== 'string' || !ID_RE.test(r.id)) throw new Error(tp('custom.badId', { where }));
-    if (BUILTIN[r.id] || r.id === 'tavily' || seen.has(r.id)) throw new Error(tp('custom.duplicateId', { where, id: r.id }));
-    seen.add(r.id);
+    if (!isRecord(r) || typeof r.id !== 'string' || !ID_RE.test(r.id)) throw new Error(tp('custom.badId', { where }));
+    const id = r.id;
+    if (BUILTIN[id] || id === 'tavily' || seen.has(id)) throw new Error(tp('custom.duplicateId', { where, id }));
+    seen.add(id);
     let u: URL;
     try {
-      u = new URL(String(r.baseUrl));
+      u = new URL(typeof r.baseUrl === 'string' ? r.baseUrl : '');
     } catch {
       throw new Error(tp('custom.badUrl', { where }));
     }
     if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLocal(u.hostname))) throw new Error(tp('custom.insecureUrl', { where }));
     if (u.username || u.password || u.search || u.hash) throw new Error(tp('custom.urlExtras', { where }));
-    const label = typeof r.label === 'string' && r.label.trim() ? r.label.trim().slice(0, 40) : r.id;
+    const label = typeof r.label === 'string' && r.label.trim() ? r.label.trim().slice(0, 40) : id;
     const keyOptional = !!r.keyOptional;
     return {
-      id: r.id,
+      id,
       label,
       name: label,
       kind: 'openai-compatible',
@@ -183,8 +185,16 @@ export function endpointsOf(env: Env): Endpoint[] {
   return [...builtins, ...parseCustomProviders(env.VITE_CUSTOM_PROVIDERS)];
 }
 
+/** The build's environment variables that are strings (in Node, with no build environment, none) */
+function buildEnv(): Env {
+  const env: unknown = import.meta.env;
+  const out: Env = {};
+  for (const [k, v] of Object.entries(isRecord(env) ? env : {})) if (typeof v === 'string') out[k] = v;
+  return out;
+}
+
 /** The connections of this build (in Node, with no build environment, the defaults) */
-export const ENDPOINTS: Record<string, Endpoint> = Object.fromEntries(endpointsOf((import.meta as any).env ?? {}).map((e) => [e.id, e]));
+export const ENDPOINTS: Record<string, Endpoint> = Object.fromEntries(endpointsOf(buildEnv()).map((e) => [e.id, e]));
 
 /** Where a connection's requests go, as CSP sources: its base URL's origin, or every loopback origin */
 const originsOf = (e: Endpoint) => (e.loopback ? LOOPBACK_ORIGINS : [new URL(e.baseUrl).origin]);

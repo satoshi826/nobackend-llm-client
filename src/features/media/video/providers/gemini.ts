@@ -6,6 +6,7 @@ import { base64ToBlob, blobToBase64 } from '../../../../lib/base64';
 import type { VideoParams } from '../../records';
 import { ProviderFailure } from '../../../../lib/providers/errors';
 import { jsonPost, send } from '../../api';
+import { fieldsOf, listOf, stringOf } from '../../../../lib/parse';
 import { perSecondFor, type VideoModelInfo, type VideoProvider } from './types';
 import { t } from '../messages';
 
@@ -35,10 +36,12 @@ export function geminiVideoBody(p: VideoParams, firstFrame?: { mime: string; dat
 }
 
 /** The video in an interaction: steps[].content[] of type video, inline (data) or as a files/ address (uri) */
-export function videoOf(interaction: any): { data?: string; uri?: string; mime: string } | undefined {
-  for (const step of Array.isArray(interaction?.steps) ? interaction.steps : []) {
-    for (const c of Array.isArray(step?.content) ? step.content : []) {
-      if (c?.type === 'video' && (typeof c.data === 'string' || typeof c.uri === 'string')) return { data: c.data, uri: c.uri, mime: String(c.mime_type ?? 'video/mp4') };
+export function videoOf(interaction: unknown): { data?: string; uri?: string; mime: string } | undefined {
+  for (const step of listOf(fieldsOf(interaction).steps)) {
+    for (const item of listOf(fieldsOf(step).content)) {
+      const c = fieldsOf(item);
+      const [data, uri] = [stringOf(c.data), stringOf(c.uri)];
+      if (c.type === 'video' && (data !== undefined || uri !== undefined)) return { data, uri, mime: stringOf(c.mime_type) ?? 'video/mp4' };
     }
   }
   return undefined;
@@ -62,7 +65,8 @@ export const geminiVideoProvider: VideoProvider = {
   async start(p, _m, { first }, c) {
     const frame = first ? { mime: first.type || 'image/png', data: await blobToBase64(first) } : undefined;
     const res = await send(c, joinUrl(c.config.baseUrl, 'interactions'), jsonPost(geminiVideoBody(p, frame), c.signal));
-    const v = videoOf(await res.json());
+    const data: unknown = await res.json();
+    const v = videoOf(data);
     if (v?.data) return { video: base64ToBlob(v.data, v.mime) };
     // A files/ address on the same host (with the key)
     if (v?.uri && new URL(v.uri).origin === new URL(c.config.baseUrl).origin) {

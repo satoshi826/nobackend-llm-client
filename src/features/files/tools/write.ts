@@ -4,7 +4,8 @@ import { skillMdFor } from '../../../lib/skills/skill';
 import type { Tool } from '../../../lib/tools/types';
 import type { SandboxReach } from '../../../lib/sandbox/client';
 import { t } from '../messages';
-import { ALLOWED_SITES, details, isAbsolute, isSkillMd, pathTool, REFETCH_NOTE, skillFile, str, type ToolContext } from './context';
+import { ALLOWED_SITES, details, isAbsolute, isSkillMd, pathTool, REFETCH_NOTE, skillFile, skillText, type ToolContext } from './context';
+import { args, string } from '../../../lib/tools/args';
 import { FILE_TOOLS_DEFAULT, WRITE_FILE } from './names';
 
 /** With the page API on (Settings → Running code, for developers), where the model writing a page learns of it */
@@ -40,21 +41,13 @@ export const writeTool = (c: ToolContext, reach: SandboxReach, refetch: boolean,
   name: WRITE_FILE,
   label: t('tool.create'),
   description: `Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat.${c.offers('write') ? ' To change part of a file, use edit_file.' : ''} Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox${pageReach(reach, refetch)} Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.${pageApi ? PAGE_API_NOTE : ''}`,
-  parameters: {
-    type: 'object',
-    properties: {
-      path: {
-        type: 'string',
-        description: c.pathParam("The file's path, with an extension", true)
-      },
-      content: { type: 'string', description: 'The text of the file.' }
-    },
-    required: ['path', 'content']
-  },
+  args: args(WRITE_FILE, {
+    path: string({ description: c.pathParam("The file's path, with an extension", true) }),
+    content: string({ description: 'The text of the file.' })
+  }),
   risk: 'write',
   defaultPermission: FILE_TOOLS_DEFAULT,
-  args(path, r, w) {
-    const content = str(r, 'content');
+  prepare({ path, content }, w) {
     // Refused before the user is asked: a SKILL.md that would not make its skill
     if (w.store === 'skill' && isSkillMd(w.inner)) skillMdFor(w.skill, content);
     return { path, content };
@@ -64,7 +57,7 @@ export const writeTool = (c: ToolContext, reach: SandboxReach, refetch: boolean,
     if (w.store === 'skill') {
       // A file of bytes there becomes this text, as on a disk
       const had = skillFile(c.deps.skills, w.skill, w.inner);
-      const before = had ? (isTextMime(had.mime) ? (((await c.deps.skills.read(w.skill, had.path)) as string | undefined) ?? '') : `[${had.bytes} bytes]`) : null;
+      const before = had ? (isTextMime(had.mime) ? await skillText(c.deps.skills, w.skill, had.path) : `[${had.bytes} bytes]`) : null;
       return c.textPlan(skillPath(w.skill, w.inner), before, i.content, isSkillMd(w.inner) ? w.skill : undefined);
     }
     const asked = cleanFileName(w.inner);

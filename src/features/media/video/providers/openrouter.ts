@@ -8,9 +8,9 @@ import { joinUrl } from '../../../../lib/providers/send';
 import { OPENROUTER_ROUTING_PARAMS, openrouterRouting } from '../../../../lib/providers/presets/openrouter';
 import { detailOf, ProviderFailure } from '../../../../lib/providers/errors';
 import { blobToDataUrl } from '../../../../lib/base64';
-import { isRecord } from '../../../../lib/parse';
 import type { VideoParams } from '../../records';
 import { fetchModelList, getJson, jsonPost, send } from '../../api';
+import { fieldsOf, finiteOf, listOf, stringOf, stringsOf } from '../../../../lib/parse';
 import { perSecondFor, type VideoModelInfo, type VideoProvider } from './types';
 import { t } from '../messages';
 
@@ -23,9 +23,8 @@ const VEO_ENDPOINT = 'google-vertex';
  * token, per image) cannot be priced from the request
  */
 export function perSecondFromSkus(skus: unknown): Record<string, number> | undefined {
-  if (!isRecord(skus)) return undefined;
   const out: Record<string, number> = {};
-  for (const [k, v] of Object.entries(skus)) {
+  for (const [k, v] of Object.entries(fieldsOf(skus))) {
     const n = Number(v);
     if (!Number.isFinite(n)) continue;
     const usd = /^duration_seconds(?:_(with|without)_audio)?(?:_(\w+))?$/.exec(k);
@@ -36,28 +35,29 @@ export function perSecondFromSkus(skus: unknown): Record<string, number> | undef
   return Object.keys(out).length ? out : undefined;
 }
 
-export function mapOpenRouterVideoModel(raw: any, providerId = 'openrouter'): VideoModelInfo | null {
-  if (!raw?.id) return null;
-  const list = (x: unknown) => (Array.isArray(x) ? x.map(String) : []);
-  const perSecond = perSecondFromSkus(raw.pricing_skus);
+export function mapOpenRouterVideoModel(raw: unknown, providerId = 'openrouter'): VideoModelInfo | null {
+  const r = fieldsOf(raw);
+  const id = stringOf(r.id);
+  if (!id) return null;
+  const perSecond = perSecondFromSkus(r.pricing_skus);
   const priced = Object.keys(perSecond ?? {});
-  const frames = list(raw.supported_frame_images);
+  const frames = stringsOf(r.supported_frame_images);
   return {
     providerId,
-    id: String(raw.id),
-    name: String(raw.name ?? raw.id),
+    id,
+    name: stringOf(r.name) ?? id,
     privacy: 'unknown',
     input: frames.includes('first_frame') ? 'either' : 'text',
-    durations: (Array.isArray(raw.supported_durations) ? raw.supported_durations : []).map(Number).filter((n: number) => n > 0),
-    resolutions: list(raw.supported_resolutions),
-    aspects: list(raw.supported_aspect_ratios),
+    durations: listOf(r.supported_durations).map(Number).filter((n) => n > 0),
+    resolutions: stringsOf(r.supported_resolutions),
+    aspects: stringsOf(r.supported_aspect_ratios),
     // Priced with and without sound: sound is a choice; declared on: always made
-    audio: priced.some((k) => k.endsWith('|audio')) && priced.some((k) => k.endsWith('|silent')) ? 'optional' : raw.generate_audio === true ? 'always' : 'none',
+    audio: priced.some((k) => k.endsWith('|audio')) && priced.some((k) => k.endsWith('|silent')) ? 'optional' : r.generate_audio === true ? 'always' : 'none',
     ...(perSecond ? { perSecond } : {}),
     ...(frames.includes('first_frame') && frames.includes('last_frame') ? { lastFrame: true } : {}),
     // null: not declared, so not offered
-    ...(raw.seed === true ? { seed: true } : {}),
-    ...(list(raw.allowed_passthrough_parameters).includes('negativePrompt') ? { negativePrompt: true } : {})
+    ...(r.seed === true ? { seed: true } : {}),
+    ...(stringsOf(r.allowed_passthrough_parameters).includes('negativePrompt') ? { negativePrompt: true } : {})
   };
 }
 
@@ -110,22 +110,23 @@ export const openrouterVideoProvider: VideoProvider = {
     const url = (b: Blob | null | undefined) => (b ? blobToDataUrl(b) : undefined);
     const body = { ...openRouterVideoBody(p, m, await url(frames.first), await url(frames.last)), provider: openRouterVideoRouting(p, m, c.settings) };
     const res = await send(c, joinUrl(c.config.baseUrl, 'videos'), jsonPost(body, c.signal));
-    const data = await res.json();
-    if (typeof data?.id !== 'string') throw new ProviderFailure({ kind: 'server', message: t('err.noJob') });
-    return { id: data.id };
+    const id = stringOf(fieldsOf(await res.json()).id);
+    if (id === undefined) throw new ProviderFailure({ kind: 'server', message: t('err.noJob') });
+    return { id };
   },
   pollSeconds: 10,
   async check(job, c) {
-    const data = await getJson(c, joinUrl(c.config.baseUrl, `videos/${encodeURIComponent(job.id)}`));
-    if (data?.status === 'completed') {
+    const data = fieldsOf(await getJson(c, joinUrl(c.config.baseUrl, `videos/${encodeURIComponent(job.id)}`)));
+    if (data.status === 'completed') {
       const content = await c.transport.fetch(joinUrl(c.config.baseUrl, `videos/${encodeURIComponent(job.id)}/content?index=0`), { method: 'GET', signal: c.signal }, c.auth);
       // Stored a moment after it reports completed: asked again next time
       if (content.status === 404 || content.status === 409) return {};
       if (!content.ok) throw new ProviderFailure({ kind: 'server', status: content.status, message: t('err.noVideo') });
-      return { video: await content.blob(), costUsd: typeof data.usage?.cost === 'number' ? data.usage.cost : undefined };
+      return { video: await content.blob(), costUsd: finiteOf(fieldsOf(data.usage).cost) };
     }
-    if (['failed', 'cancelled', 'expired'].includes(data?.status)) throw new ProviderFailure({ kind: 'server', message: t('err.failed'), detail: detailOf(typeof data.error === 'string' ? data.error : undefined) });
-    return typeof data?.progress === 'number' ? { progress: Math.min(0.95, data.progress / 100) } : {};
+    if (data.status === 'failed' || data.status === 'cancelled' || data.status === 'expired') throw new ProviderFailure({ kind: 'server', message: t('err.failed'), detail: detailOf(stringOf(data.error)) });
+    const progress = finiteOf(data.progress);
+    return progress !== undefined ? { progress: Math.min(0.95, progress / 100) } : {};
   },
   privacyLabel: () => ({ tone: 'zinc', label: 'OpenRouter', title: t('privacy.openrouterTitle') })
 };

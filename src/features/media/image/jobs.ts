@@ -14,7 +14,7 @@ import { callContext, messageErrorOf } from '../models';
 import { providerName } from '../state';
 import { fitReference } from './fit';
 import { sentPrompt } from './presets';
-import { EDIT_METHOD, ensureImageKey, imageModelOf, promptTooLong, providerFor } from './models';
+import { ensureImageKey, imageModelOf, promptTooLong, providerFor } from './models';
 import { recordImageUsage } from './cost';
 import { t } from './messages';
 
@@ -29,13 +29,14 @@ export async function sentReferences(provider: ImageProvider, m: ImageModelInfo 
   const trouble = m && referenceTrouble(m, refs.length);
   if (trouble) throw badRequest(trouble.message);
   if (!refs.length) return [];
-  if (!provider.referenceLimit) throw badRequest(t('ref.none'));
+  const limit = provider.referenceLimit;
+  if (!limit) throw badRequest(t('ref.none'));
   return Promise.all(
     refs.map(async (r) => {
       const blob = await readBytes(r.fileId);
       if (!blob) throw badRequest(t('err.noReference'));
       // A file that is no picture the browser can draw
-      const image = await fitReference(blob, provider.referenceLimit!, refs.length).catch(() => {
+      const image = await fitReference(blob, limit, refs.length).catch(() => {
         throw badRequest(t('err.badReference'));
       });
       return { role: r.role, image };
@@ -66,8 +67,8 @@ async function call(p: ImageParams, signal: AbortSignal): Promise<{ blobs: Blob[
   const ctx = callContext(p.providerId, signal);
   const source = p.sourceFileId ? await readBytes(p.sourceFileId) : null;
   if (!source) throw badRequest(t('err.noSource'));
-  if (!provider[EDIT_METHOD[p.op]]) throw badRequest(t('err.opUnsupported', { provider: providerName(p.providerId) }));
-  const blob = p.op === 'upscale' ? await provider.upscale!(source, p.scale ?? 2, ctx) : await provider.removeBackground!(source, ctx);
+  const blob = p.op === 'upscale' ? await provider.upscale?.(source, p.scale ?? 2, ctx) : await provider.removeBackground?.(source, ctx);
+  if (!blob) throw badRequest(t('err.opUnsupported', { provider: providerName(p.providerId) }));
   return { blobs: [blob], result: {} };
 }
 

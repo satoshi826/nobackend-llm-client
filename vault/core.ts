@@ -6,14 +6,6 @@ import { messageOf } from '../src/lib/parse';
 
 export { allowedHosts };
 
-export function validateRequest(req: ToVault & { type: 'fetch' }): string | null {
-  const refused = refusal(req.providerId, req.url);
-  if (refused) return refused;
-  if (req.method !== 'GET' && req.method !== 'POST') return t('common.methodNotAllowed');
-  if (req.body !== undefined && typeof req.body !== 'string') return t('common.badBody');
-  return null;
-}
-
 const inflight = new Map<string, AbortController>();
 
 export async function handle(msg: ToVault, send: (m: FromVault, transfer?: Transferable[]) => void) {
@@ -34,7 +26,7 @@ export async function handle(msg: ToVault, send: (m: FromVault, transfer?: Trans
   }
   if (msg.type === 'wrap-data-key' || msg.type === 'unwrap-data-key') {
     try {
-      const value = msg.type === 'wrap-data-key' ? await wrapDataKey(String(msg.raw)) : await unwrapDataKey(msg.blob as never);
+      const value = msg.type === 'wrap-data-key' ? await wrapDataKey(msg.raw) : await unwrapDataKey(msg.blob);
       send({ type: 'result', id: msg.id, ok: true, value });
     } catch (e) {
       send({ type: 'result', id: msg.id, ok: false, message: messageOf(e) });
@@ -45,8 +37,7 @@ export async function handle(msg: ToVault, send: (m: FromVault, transfer?: Trans
     inflight.get(msg.id)?.abort();
     return;
   }
-  if (msg.type !== 'fetch') return;
-  const err = validateRequest(msg);
+  const err = refusal(msg.providerId, msg.url);
   if (err) return send({ type: 'error', id: msg.id, kind: 'host-mismatch', message: err });
   const ctrl = new AbortController();
   inflight.set(msg.id, ctrl);

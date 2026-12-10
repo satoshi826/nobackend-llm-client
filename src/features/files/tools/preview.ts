@@ -3,7 +3,8 @@ import { INSPECT_VIEWS, isProblem, RUN_TIMEOUT_MS, SCRIPT_MS, STUCK_MS, type Ins
 import { blobToBase64 } from '../../../lib/base64';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
-import { blockedText, details, int, pathTool, str, type ToolContext } from './context';
+import { blockedText, details, int, pathTool, type ToolContext } from './context';
+import { args, array, boolean, number, oneOf, optional, string, untyped } from '../../../lib/tools/args';
 import { PREVIEW_PAGE } from './names';
 import { scaled } from '../../../lib/tools/caps';
 import { FAILURE_CODES, standInReply, type StandInReply } from '../../../lib/chat/completions';
@@ -67,9 +68,9 @@ function closedText(c: NonNullable<PageInspection['closed']>, script: boolean): 
 /** The codes a stand-in's error reply may give, as the page reads them */
 const CODES = [...new Set(Object.values(FAILURE_CODES))].join(', ');
 
-/** nbl_replies as the model gave them (an array, as the arguments' check makes sure), each checked */
-const repliesOf = (raw: unknown): StandInReply[] =>
-  (Array.isArray(raw) ? raw : []).map((r, i) => {
+/** nbl_replies as the model gave them, each read as a stand-in's reply */
+const repliesOf = (raw: unknown[]): StandInReply[] =>
+  raw.map((r, i) => {
     const reply = standInReply(r);
     if (!reply) throw new TranslatedError(() => t('tool.badNblReply', { i, codes: CODES }));
     return reply;
@@ -91,57 +92,60 @@ export function previewTool(
     label: t('tool.preview'),
     description:
       "Open an .html page of the working folder as the user would see it, in the sandbox (nothing it stores is saved), and get back its console output, its errors (exceptions, files that did not load, anything the sandbox blocked) and the text it shows. Use it after writing or changing a page, and fix what it reports before telling the user the page works.",
-    parameters: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'The page\'s path, e.g. "index.html".' },
-        wait_ms: { type: 'number', description: 'Optional. Ms to let the page run before reading it; default 1500, at most 10000.' },
-        script: { type: 'string', description: `Optional. JavaScript run on the page after the wait, as the body of an async function (at most ${SCRIPT_MS / 1000} s); you get what it returns. E.g. "document.querySelector('#add').click(); return document.querySelectorAll('li').length;"` },
-        include_text: { type: 'boolean', description: "Optional. false to leave out the page's text (errors still come)." },
-        fresh_storage: { type: 'boolean', description: 'Optional. true to start with an empty localStorage.' },
-        layout: {
-          type: 'boolean',
-          description: 'Optional. true to also get the position and size of key elements (headings, buttons, fields, images, canvases, elements with an id) and which are hidden or off view.'
-        },
+    args: args(
+      PREVIEW_PAGE,
+      {
+        path: string({ description: 'The page\'s path, e.g. "index.html".' }),
+        wait_ms: optional(number({ description: 'Optional. Ms to let the page run before reading it; default 1500, at most 10000.' })),
+        script: optional(
+          string({
+            description: `Optional. JavaScript run on the page after the wait, as the body of an async function (at most ${SCRIPT_MS / 1000} s); you get what it returns. E.g. "document.querySelector('#add').click(); return document.querySelectorAll('li').length;"`
+          })
+        ),
+        include_text: optional(boolean({ description: "Optional. false to leave out the page's text (errors still come)." })),
+        fresh_storage: optional(boolean({ description: 'Optional. true to start with an empty localStorage.' })),
+        layout: optional(
+          boolean({
+            description: 'Optional. true to also get the position and size of key elements (headings, buttons, fields, images, canvases, elements with an id) and which are hidden or off view.'
+          })
+        ),
         ...(sees
           ? {
-              screenshot: {
-                type: 'boolean',
-                description:
-                  'Optional. true to also see a picture of the view, to check how it looks (layout, colours, a canvas). It costs many tokens: use it when the look matters.'
-              }
+              screenshot: optional(
+                boolean({
+                  description:
+                    'Optional. true to also see a picture of the view, to check how it looks (layout, colours, a canvas). It costs many tokens: use it when the look matters.'
+                })
+              )
             }
           : {}),
-        viewport: { type: 'string', enum: ['desktop', 'phone'], description: `Optional. "phone" for a ${viewSize('phone')} view; default "desktop" (${viewSize('desktop')}).` },
+        viewport: optional(oneOf(['desktop', 'phone'], { description: `Optional. "phone" for a ${viewSize('phone')} view; default "desktop" (${viewSize('desktop')}).` })),
         ...(pageApi
           ? {
-              nbl_replies: {
-                type: 'array',
-                items: {},
-                description:
-                  'Optional. The page\'s window.nbl here is a stand-in that calls no model: its chat.completions.create calls get these in order, each a string, { content, tool_calls } or an error { error: { code, status, param, providerMessage } }.'
-              }
+              nbl_replies: optional(
+                array(untyped(), {
+                  description:
+                    'Optional. The page\'s window.nbl here is a stand-in that calls no model: its chat.completions.create calls get these in order, each a string, { content, tool_calls } or an error { error: { code, status, param, providerMessage } }.'
+                })
+              )
             }
           : {})
       },
-      required: ['path']
-    },
-    ...(sees && pageApi
-      ? {}
-      : { withheld: { ...(sees ? {} : { screenshot: () => t('tool.noScreenshot') }), ...(pageApi ? {} : { nbl_replies: () => t('tool.noPageApi') }) } }),
+      { ...(sees ? {} : { screenshot: () => t('tool.noScreenshot') }), ...(pageApi ? {} : { nbl_replies: () => t('tool.noPageApi') }) }
+    ),
     risk: 'exec',
-    args(path, r) {
-      const script = str(r, 'script').trim();
+    prepare(r) {
+      const script = r.script?.trim();
       return {
-        path,
+        path: r.path,
         wait_ms: Math.min(10_000, int(r.wait_ms, 0) ?? 1500),
         ...(script ? { script } : {}),
-        include_text: r.include_text !== false,
-        layout: r.layout === true,
-        screenshot: r.screenshot === true,
-        viewport: r.viewport === 'phone' ? 'phone' : 'desktop',
-        fresh_storage: r.fresh_storage === true,
-        nbl_replies: repliesOf(r.nbl_replies)
+        include_text: r.include_text ?? true,
+        layout: r.layout ?? false,
+        screenshot: r.screenshot ?? false,
+        viewport: r.viewport ?? 'desktop',
+        fresh_storage: r.fresh_storage ?? false,
+        nbl_replies: repliesOf(r.nbl_replies ?? [])
       };
     },
     async execute(i, ctx) {

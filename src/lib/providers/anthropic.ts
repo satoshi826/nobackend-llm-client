@@ -26,10 +26,11 @@
 //   the turn runs, naming the container (required after pause_turn); later turns send only the answer text.
 import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, ProviderAdapter, ProviderEvent, Part } from './types';
 import { classifyError } from './errors';
-import { mediaOf, textOf, toolResultText } from './openai-compatible';
+import { keptStepOf, mediaOf, textOf, toolResultText } from './openai-compatible';
 import { send } from './send';
 import { claudeThinking } from './apis';
 import { parseArgs, streamAnswer } from './stream';
+import { assertNever, fieldsOf, isRecord, listOf, numberOf, stringOf } from '../parse';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
 /** The answer length sent when neither the chat nor the model list gives one (the API requires a length) */
@@ -50,25 +51,43 @@ const THINKING_BINDING_BETA = 'thinking-binding-controls-2026-08-01';
 /** The instruction for an answer asked for as any JSON object */
 const JSON_ONLY = 'Answer with one JSON object only, with no text before or after it.';
 
+/** A message as the app sends it: its content blocks, the app's own or those of a step kept as received */
+type AnthropicMessage = { role: 'user' | 'assistant'; content: unknown[] };
+
+/** A Messages request body as the app sends it */
+export interface AnthropicBody {
+  model: string;
+  max_tokens: number;
+  messages: AnthropicMessage[];
+  stream: true;
+  container?: string;
+  output_config?: { format?: { type: 'json_schema'; schema: Record<string, unknown> }; effort?: string };
+  system?: { type: 'text'; text: string; cache_control: { type: 'ephemeral' } }[];
+  thinking?: { type: 'disabled' | 'between_tools' } | { type: 'adaptive'; display: 'summarized'; block_binding?: { prefix_mismatch_behavior: 'drop_block' } };
+  temperature?: number;
+  tools?: ({ name: string; description: string; input_schema: Record<string, unknown> } | { type: string; name: 'web_search'; max_uses: number })[];
+  tool_choice?: { type: 'any' | 'auto' | 'none' } | { type: 'tool'; name: string };
+}
+
 /** A media part as a content block: an image, or a PDF as a document */
 const anthropicMedia = (m: MediaPart) => ({ type: m.mimeType === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: m.mimeType, data: m.data } });
 
 /** A tool's result: its text, and the files it shows (a tool_result holds images and documents too) */
-function toolResultContent(t: ToolPart): string | any[] {
+function toolResultContent(t: ToolPart): string | unknown[] {
   const text = toolResultText(t);
   const media = mediaOf(t.modelMedia ?? []);
   return media.length ? [{ type: 'text', text }, ...media.map(anthropicMedia)] : text;
 }
 
 /** Normalized messages → Anthropic system and messages */
-export function toAnthropic(messages: ChatMessage[]): { system: string; messages: any[]; container?: string } {
+export function toAnthropic(messages: ChatMessage[]): { system: string; messages: AnthropicMessage[]; container?: string } {
   const system: string[] = [];
-  const out: any[] = [];
+  const out: AnthropicMessage[] = [];
   /** The container the turn's code ran in (the latest step's that names one) */
   let container: string | undefined;
-  const push = (role: 'user' | 'assistant', blocks: any[]) => {
+  const push = (role: 'user' | 'assistant', blocks: unknown[]) => {
     if (!blocks.length) return;
-    const last = out[out.length - 1];
+    const last = out.at(-1);
     // Merge consecutive messages with the same role
     if (last?.role === role) last.content.push(...blocks);
     else out.push({ role, content: blocks });
@@ -92,18 +111,18 @@ export function toAnthropic(messages: ChatMessage[]): { system: string; messages
       continue;
     }
     // A step that used server tools goes back exactly as received, in the container its code ran in
-    const pc = m.vendorState?.providerContent as { provider?: string; content?: unknown[]; container?: string } | undefined;
-    if (pc?.provider === 'anthropic' && Array.isArray(pc.content) && pc.content.length) {
-      push('assistant', structuredClone(pc.content));
+    const kept = keptStepOf(m, 'anthropic');
+    if (kept) {
+      push('assistant', structuredClone(kept.content));
       pushResults(m.parts);
-      container = pc.container ?? container;
+      container = kept.container ?? container;
       continue;
     }
     // Step by step, as the model answered: its thinking (signed by Anthropic), text and calls in their order, then the
     // calls' results
     let step: Part[] = [];
     const flush = () => {
-      const blocks: any[] = [];
+      const blocks: unknown[] = [];
       for (const p of step) {
         if (p.type === 'reasoning') {
           if (p.signature?.provider === 'anthropic') blocks.push({ type: 'thinking', thinking: p.text, signature: p.signature.value });
@@ -129,14 +148,14 @@ export function toAnthropic(messages: ChatMessage[]): { system: string; messages
 /** Block types a cache breakpoint may be put on */
 const CACHEABLE = new Set(['text', 'tool_use', 'tool_result', 'image', 'document']);
 
-export function buildAnthropicBody(req: ChatRequest): Record<string, any> {
+export function buildAnthropicBody(req: ChatRequest): AnthropicBody {
   const { system, messages, container } = toAnthropic(req.messages);
   const p = req.params ?? {};
-  // Prompt cache: put breakpoints after the system prompt and at the end of the last message
-  const last = messages[messages.length - 1];
-  const lastBlock = last?.content?.[last.content.length - 1];
-  if (lastBlock && CACHEABLE.has(lastBlock.type)) last.content[last.content.length - 1] = { ...lastBlock, cache_control: { type: 'ephemeral' } };
-  const body: Record<string, any> = {
+  // Prompt cache: put breakpoints after the system prompt and at the end of the last message (a block of a kept step too)
+  const last = messages.at(-1);
+  const lastBlock = last?.content.at(-1);
+  if (last && isRecord(lastBlock) && typeof lastBlock.type === 'string' && CACHEABLE.has(lastBlock.type)) last.content[last.content.length - 1] = { ...lastBlock, cache_control: { type: 'ephemeral' } };
+  const body: AnthropicBody = {
     model: req.model,
     // The model's longest answer by default: thinking comes out of the same length, and a short one cuts long work off
     max_tokens: p.maxTokens ?? req.maxOutputTokens ?? ANTHROPIC_DEFAULT_MAX_TOKENS,
@@ -147,7 +166,7 @@ export function buildAnthropicBody(req: ChatRequest): Record<string, any> {
   if (container) body.container = container;
   // A JSON Schema goes as structured output; any JSON object, which the API has no setting for, as an instruction
   const format = req.responseFormat;
-  const output: Record<string, unknown> = {};
+  const output: NonNullable<AnthropicBody['output_config']> = {};
   if (format?.type === 'json-schema') output.format = { type: 'json_schema', schema: format.schema };
   const how = claudeThinking(req.model);
   const off = p.reasoningEffort === 'none';
@@ -164,7 +183,7 @@ export function buildAnthropicBody(req: ChatRequest): Record<string, any> {
   else if (how.byDefault || (p.reasoningEffort && how.adaptive))
     body.thinking = { type: 'adaptive', display: 'summarized', ...(how.byDefault ? { block_binding: { prefix_mismatch_behavior: 'drop_block' } } : {}) };
   if (p.temperature !== undefined) body.temperature = Math.min(1, p.temperature);
-  const tools: any[] = (req.tools ?? []).map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
+  const tools: NonNullable<AnthropicBody['tools']> = (req.tools ?? []).map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
   if (req.webSearch) tools.push({ type: filtersSearch(req.model) ? 'web_search_20260209' : 'web_search_20250305', name: 'web_search', max_uses: MAX_SEARCHES });
   if (tools.length) body.tools = tools;
   const choice = req.toolChoice;
@@ -181,30 +200,171 @@ function mapStop(r: string | undefined): 'stop' | 'length' | 'tool-calls' | 'con
 }
 
 /** The search query out of a server_tool_use input */
-function queryOf(input: unknown): string | undefined {
-  const q = (input as { query?: unknown } | null)?.query;
-  return typeof q === 'string' ? q : undefined;
+const queryOf = (input: unknown): string | undefined => stringOf(fieldsOf(input).query);
+
+/** A content block as it starts, with what the reader takes from it */
+type StartBlock =
+  | { type: 'text'; text: string }
+  | { type: 'thinking'; thinking: string; signature: string }
+  | { type: 'tool_use'; id: string; name: string }
+  | { type: 'server_tool_use'; id: string; name: string; query?: string }
+  | { type: 'web_search_tool_result'; id: string; results: { sources: { url: string; title?: string }[]; count: number } | { error: string } }
+  /** A code run's result (code_execution_, bash_code_execution_, text_editor_code_execution_tool_result) */
+  | { type: 'code_result' }
+  | { type: 'other' };
+
+/** A piece of a content block */
+type Delta =
+  | { type: 'text'; text: string }
+  | { type: 'thinking'; thinking: string }
+  | { type: 'signature'; signature: string }
+  /** citation: as received, kept in its block */
+  | { type: 'citation'; citation: unknown; source?: { url: string; title?: string; snippet?: string } }
+  | { type: 'input_json'; json: string };
+
+/** What the reader takes from a stream's event (index: Anthropic's block number) */
+type AnthropicEvent =
+  | { type: 'message_start'; usage: { input: number; cached: number; written: number; output: number }; container?: string }
+  /** raw: the block as received, kept for provider-content */
+  | { type: 'block_start'; index: number; block: StartBlock; raw: Record<string, unknown> }
+  | { type: 'block_delta'; index: number; delta: Delta }
+  | { type: 'block_stop'; index: number }
+  | { type: 'message_delta'; stop?: string; outputTokens?: number; webSearches?: number; container?: string }
+  /** An error sent inside the stream: the status its type goes with, and the event as its body */
+  | { type: 'error'; status: number; body: unknown };
+
+function parseEvent(raw: unknown): AnthropicEvent | undefined {
+  const d = fieldsOf(raw);
+  const index = numberOf(d.index);
+  switch (d.type) {
+    case 'message_start': {
+      const message = fieldsOf(d.message);
+      const u = fieldsOf(message.usage);
+      const count = (x: unknown) => numberOf(x) ?? 0;
+      return {
+        type: 'message_start',
+        usage: { input: count(u.input_tokens), cached: count(u.cache_read_input_tokens), written: count(u.cache_creation_input_tokens), output: count(u.output_tokens) },
+        container: stringOf(fieldsOf(message.container).id)
+      };
+    }
+    case 'content_block_start': {
+      const block = fieldsOf(d.content_block);
+      return index === undefined ? undefined : { type: 'block_start', index, block: parseStartBlock(block), raw: block };
+    }
+    case 'content_block_delta': {
+      const delta = parseDelta(fieldsOf(d.delta));
+      return index === undefined || !delta ? undefined : { type: 'block_delta', index, delta };
+    }
+    case 'content_block_stop':
+      return index === undefined ? undefined : { type: 'block_stop', index };
+    case 'message_delta': {
+      const delta = fieldsOf(d.delta);
+      const u = fieldsOf(d.usage);
+      return {
+        type: 'message_delta',
+        stop: stringOf(delta.stop_reason),
+        outputTokens: numberOf(u.output_tokens),
+        // Searches from code count as searches; its code_execution_requests are free next to 20260209
+        webSearches: numberOf(fieldsOf(u.server_tool_use).web_search_requests),
+        container: stringOf(fieldsOf(delta.container).id)
+      };
+    }
+    case 'error': {
+      const type = stringOf(fieldsOf(d.error).type) ?? '';
+      return { type: 'error', status: Object.hasOwn(STATUS_OF_ERROR, type) ? STATUS_OF_ERROR[type] : 500, body: d };
+    }
+  }
+  return undefined;
 }
 
-type Block =
-  | { kind: 'text' | 'reasoning'; raw: any }
-  | { kind: 'tool'; args: string; raw: any }
-  | { kind: 'server-tool'; args: string; raw: any }
-  | { kind: 'other'; raw: any };
+function parseStartBlock(cb: Record<string, unknown>): StartBlock {
+  switch (cb.type) {
+    case 'text':
+      return { type: 'text', text: stringOf(cb.text) ?? '' };
+    case 'thinking':
+      return { type: 'thinking', thinking: stringOf(cb.thinking) ?? '', signature: stringOf(cb.signature) ?? '' };
+    case 'tool_use':
+      return { type: 'tool_use', id: stringOf(cb.id) ?? '', name: stringOf(cb.name) ?? '' };
+    case 'server_tool_use':
+      return { type: 'server_tool_use', id: stringOf(cb.id) ?? '', name: stringOf(cb.name) ?? '', query: queryOf(cb.input) };
+    case 'web_search_tool_result': {
+      const id = stringOf(cb.tool_use_id) ?? '';
+      if (!Array.isArray(cb.content)) return { type: 'web_search_tool_result', id, results: { error: stringOf(fieldsOf(cb.content).error_code) ?? 'error' } };
+      const results = listOf(cb.content);
+      const sources = results.map(fieldsOf).flatMap((r) => (r.type === 'web_search_result' && typeof r.url === 'string' ? [{ url: r.url, title: stringOf(r.title) }] : []));
+      return { type: 'web_search_tool_result', id, results: { sources, count: results.length } };
+    }
+  }
+  // A code run's result: it may come in the response after its call, which then goes back verbatim too
+  return typeof cb.type === 'string' && cb.type.endsWith('_tool_result') ? { type: 'code_result' } : { type: 'other' };
+}
+
+function parseDelta(d: Record<string, unknown>): Delta | undefined {
+  switch (d.type) {
+    case 'text_delta': {
+      const text = stringOf(d.text);
+      return text ? { type: 'text', text } : undefined;
+    }
+    case 'thinking_delta': {
+      const thinking = stringOf(d.thinking);
+      return thinking ? { type: 'thinking', thinking } : undefined;
+    }
+    case 'signature_delta': {
+      const signature = stringOf(d.signature);
+      return signature ? { type: 'signature', signature } : undefined;
+    }
+    case 'citations_delta': {
+      if (!d.citation) return undefined;
+      const c = fieldsOf(d.citation);
+      return { type: 'citation', citation: d.citation, ...(typeof c.url === 'string' ? { source: { url: c.url, title: stringOf(c.title), snippet: stringOf(c.cited_text) } } : {}) };
+    }
+    case 'input_json_delta': {
+      const json = stringOf(d.partial_json);
+      return json === undefined ? undefined : { type: 'input_json', json };
+    }
+  }
+  return undefined;
+}
+
+/** A block while it streams: raw is the block as received, its pieces added as they come (for provider-content) */
+type Block = { raw: Record<string, unknown> } & (
+  | { kind: 'text'; text: string; citations: unknown[] }
+  | { kind: 'reasoning'; thinking: string; signature: string }
+  | { kind: 'tool'; args: string }
+  | { kind: 'server-tool'; id: string; name: string; query?: string; args: string }
+  | { kind: 'other' }
+);
 
 /** A block's end; whole: its stop arrived (a thinking block's signature is complete only then) */
 function* blockEnd(index: number, b: Block, whole = false): Generator<ProviderEvent> {
-  if (b.kind === 'tool') {
-    const { input, parseError } = parseArgs(b.args);
-    b.raw.input = input;
-    yield { type: 'tool-call-end', index, input, parseError };
-  } else if (b.kind === 'server-tool') {
-    // A call Claude makes streams its input; a search its code makes arrives whole
-    if (b.args) b.raw.input = parseArgs(b.args).input;
-    if (b.raw.name === 'web_search') yield { type: 'server-tool', id: String(b.raw.id), name: 'web_search', query: queryOf(b.raw.input), state: 'running' };
-  } else if (b.kind === 'text') yield { type: 'text-end', index };
-  else if (b.kind === 'reasoning')
-    yield { type: 'reasoning-end', index, ...(whole && typeof b.raw.signature === 'string' && b.raw.signature ? { signature: { provider: 'anthropic', value: b.raw.signature } } : {}) };
+  switch (b.kind) {
+    case 'tool': {
+      const { input, parseError } = parseArgs(b.args);
+      b.raw.input = input;
+      yield { type: 'tool-call-end', index, input, parseError };
+      break;
+    }
+    case 'server-tool': {
+      // A call Claude makes streams its input; a search its code makes arrives whole
+      let query = b.query;
+      if (b.args) {
+        b.raw.input = parseArgs(b.args).input;
+        query = queryOf(b.raw.input);
+      }
+      if (b.name === 'web_search') yield { type: 'server-tool', id: b.id, name: 'web_search', query, state: 'running' };
+      break;
+    }
+    case 'text':
+      yield { type: 'text-end', index };
+      break;
+    case 'reasoning':
+      yield { type: 'reasoning-end', index, ...(whole && b.signature ? { signature: { provider: 'anthropic', value: b.signature } } : {}) };
+      break;
+    case 'other':
+      break;
+    default:
+      assertNever(b);
+  }
 }
 
 /** The HTTP status each error type of the API goes with, for an error sent inside the stream (docs: API errors) */
@@ -224,9 +384,10 @@ const STATUS_OF_ERROR: Record<string, number> = {
 export const anthropicAdapter: ProviderAdapter = {
   async listModels(cfg, preset, transport, auth): Promise<ModelInfo[]> {
     const res = await send(cfg, preset, transport, auth, preset.modelsPath ?? 'models?limit=100', { method: 'GET', headers: { Accept: 'application/json' } });
-    const json = await res.json();
-    const list: any[] = Array.isArray(json?.data) ? json.data : [];
-    return list.map((raw) => preset.mapModel?.(raw, cfg.id)).filter((m): m is ModelInfo => !!m);
+    const json: unknown = await res.json();
+    return listOf(fieldsOf(json).data)
+      .map((raw) => preset.mapModel?.(raw, cfg.id))
+      .filter((m): m is ModelInfo => !!m);
   },
 
   chat(cfg, preset, auth, req, transport) {
@@ -241,110 +402,118 @@ export const anthropicAdapter: ProviderAdapter = {
       return send(cfg, preset, transport, auth, 'messages', {
         method: 'POST',
         // block_binding is taken only with its beta
-        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...(body.thinking?.block_binding ? { 'anthropic-beta': THINKING_BINDING_BETA } : {}) },
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...(body.thinking?.type === 'adaptive' && body.thinking.block_binding ? { 'anthropic-beta': THINKING_BINDING_BETA } : {}) },
         body: JSON.stringify(body),
         signal: req.signal
       });
     };
     return streamAnswer(req.signal, preset.corsHint, request, read, closeAll);
 
-    async function* read(data: AsyncIterable<any>): AsyncGenerator<ProviderEvent> {
+    async function* read(data: AsyncIterable<unknown>): AsyncGenerator<ProviderEvent> {
       // Every block as received (for provider-content)
-      const content: any[] = [];
+      const content: Record<string, unknown>[] = [];
       let usedServerTools = false;
       let container: string | undefined;
       let usage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, webSearches: 0 };
       let stop: string | undefined;
-      for await (const d of data) {
-        switch (d?.type) {
+      for await (const raw of data) {
+        const e = parseEvent(raw);
+        if (!e) continue;
+        switch (e.type) {
           case 'message_start': {
-            const u = d.message?.usage ?? {};
-            const cached = (u.cache_read_input_tokens ?? 0) as number;
-            const written = (u.cache_creation_input_tokens ?? 0) as number;
-            usage = { ...usage, inputTokens: (u.input_tokens ?? 0) + written + cached, cachedInputTokens: cached, cacheWriteTokens: written, outputTokens: u.output_tokens ?? 0 };
-            if (typeof d.message?.container?.id === 'string') container = d.message.container.id;
+            const u = e.usage;
+            usage = { ...usage, inputTokens: u.input + u.written + u.cached, cachedInputTokens: u.cached, cacheWriteTokens: u.written, outputTokens: u.output };
+            container = e.container ?? container;
             break;
           }
-          case 'content_block_start': {
-            const cb = structuredClone(d.content_block ?? {});
-            const index = Number(d.index);
-            content[index] = cb;
-            if (cb.type === 'tool_use') {
-              blocks.set(index, { kind: 'tool', args: '', raw: cb });
-              yield { type: 'tool-call-start', index, toolCallId: String(cb.id), name: String(cb.name) };
-            } else if (cb.type === 'server_tool_use') {
-              usedServerTools = true;
-              blocks.set(index, { kind: 'server-tool', args: '', raw: cb });
-              // Searches are shown; the code runs that filter their results are not
-              if (cb.name === 'web_search') yield { type: 'server-tool', id: String(cb.id), name: 'web_search', query: queryOf(cb.input), state: 'running' };
-            } else if (cb.type === 'web_search_tool_result') {
-              usedServerTools = true;
-              blocks.set(index, { kind: 'other', raw: cb });
-              const id = String(cb.tool_use_id);
-              if (Array.isArray(cb.content)) {
-                for (const r of cb.content) if (r?.type === 'web_search_result' && typeof r.url === 'string') yield { type: 'source', url: r.url, title: r.title };
-                yield { type: 'server-tool', id, name: 'web_search', state: 'done', resultCount: cb.content.length };
-              } else yield { type: 'server-tool', id, name: 'web_search', state: 'error', error: String(cb.content?.error_code ?? 'error') };
-            } else if (typeof cb.type === 'string' && cb.type.endsWith('_tool_result')) {
-              // A code run's result (code_execution_, bash_code_execution_, text_editor_code_execution_): it may come
-              // in the response after its call, which then goes back verbatim too
-              usedServerTools = true;
-              blocks.set(index, { kind: 'other', raw: cb });
-            } else if (cb.type === 'thinking') {
-              blocks.set(index, { kind: 'reasoning', raw: cb });
-              yield { type: 'reasoning-start', index };
-              if (cb.thinking) yield { type: 'reasoning-delta', index, delta: cb.thinking };
-            } else if (cb.type === 'text') {
-              blocks.set(index, { kind: 'text', raw: cb });
-              yield { type: 'text-start', index };
-              if (cb.text) yield { type: 'text-delta', index, delta: cb.text };
-            } else blocks.set(index, { kind: 'other', raw: cb });
-            break;
-          }
-          case 'content_block_delta': {
-            const index = Number(d.index);
-            const delta = d.delta ?? {};
-            const b = blocks.get(index);
-            if (!b) break;
-            if (delta.type === 'text_delta' && delta.text) {
-              b.raw.text = (b.raw.text ?? '') + delta.text;
-              yield { type: 'text-delta', index, delta: delta.text };
-            } else if (delta.type === 'thinking_delta' && delta.thinking) {
-              b.raw.thinking = (b.raw.thinking ?? '') + delta.thinking;
-              yield { type: 'reasoning-delta', index, delta: delta.thinking };
-            } else if (delta.type === 'signature_delta' && delta.signature) b.raw.signature = (b.raw.signature ?? '') + delta.signature;
-            else if (delta.type === 'citations_delta' && delta.citation) {
-              const c = delta.citation;
-              (b.raw.citations ??= []).push(c);
-              if (typeof c.url === 'string') yield { type: 'source', url: c.url, title: c.title, snippet: c.cited_text };
-            } else if (delta.type === 'input_json_delta' && typeof delta.partial_json === 'string' && (b.kind === 'tool' || b.kind === 'server-tool')) {
-              b.args += delta.partial_json;
-              if (b.kind === 'tool') yield { type: 'tool-call-delta', index, argsDelta: delta.partial_json };
+          case 'block_start': {
+            const { index, block } = e;
+            const raw = structuredClone(e.raw);
+            content[index] = raw;
+            switch (block.type) {
+              case 'tool_use':
+                blocks.set(index, { kind: 'tool', raw, args: '' });
+                yield { type: 'tool-call-start', index, toolCallId: block.id, name: block.name };
+                break;
+              case 'server_tool_use':
+                usedServerTools = true;
+                blocks.set(index, { kind: 'server-tool', raw, id: block.id, name: block.name, query: block.query, args: '' });
+                // Searches are shown; the code runs that filter their results are not
+                if (block.name === 'web_search') yield { type: 'server-tool', id: block.id, name: 'web_search', query: block.query, state: 'running' };
+                break;
+              case 'web_search_tool_result': {
+                usedServerTools = true;
+                blocks.set(index, { kind: 'other', raw });
+                const r = block.results;
+                if ('error' in r) yield { type: 'server-tool', id: block.id, name: 'web_search', state: 'error', error: r.error };
+                else {
+                  for (const s of r.sources) yield { type: 'source', ...s };
+                  yield { type: 'server-tool', id: block.id, name: 'web_search', state: 'done', resultCount: r.count };
+                }
+                break;
+              }
+              case 'code_result':
+                usedServerTools = true;
+                blocks.set(index, { kind: 'other', raw });
+                break;
+              case 'thinking':
+                blocks.set(index, { kind: 'reasoning', raw, thinking: block.thinking, signature: block.signature });
+                yield { type: 'reasoning-start', index };
+                if (block.thinking) yield { type: 'reasoning-delta', index, delta: block.thinking };
+                break;
+              case 'text':
+                blocks.set(index, { kind: 'text', raw, text: block.text, citations: [...listOf(raw.citations)] });
+                yield { type: 'text-start', index };
+                if (block.text) yield { type: 'text-delta', index, delta: block.text };
+                break;
+              case 'other':
+                blocks.set(index, { kind: 'other', raw });
+                break;
+              default:
+                assertNever(block);
             }
             break;
           }
-          case 'content_block_stop': {
-            const index = Number(d.index);
+          case 'block_delta': {
+            const { index, delta } = e;
             const b = blocks.get(index);
             if (!b) break;
-            blocks.delete(index);
-            yield* blockEnd(index, b, true);
+            if (delta.type === 'text' && b.kind === 'text') {
+              b.raw.text = b.text += delta.text;
+              yield { type: 'text-delta', index, delta: delta.text };
+            } else if (delta.type === 'thinking' && b.kind === 'reasoning') {
+              b.raw.thinking = b.thinking += delta.thinking;
+              yield { type: 'reasoning-delta', index, delta: delta.thinking };
+            } else if (delta.type === 'signature' && b.kind === 'reasoning') b.raw.signature = b.signature += delta.signature;
+            else if (delta.type === 'citation' && b.kind === 'text') {
+              b.citations.push(delta.citation);
+              b.raw.citations = b.citations;
+              if (delta.source) yield { type: 'source', ...delta.source };
+            } else if (delta.type === 'input_json' && (b.kind === 'tool' || b.kind === 'server-tool')) {
+              b.args += delta.json;
+              if (b.kind === 'tool') yield { type: 'tool-call-delta', index, argsDelta: delta.json };
+            }
             break;
           }
-          case 'message_delta': {
-            stop = d.delta?.stop_reason ?? stop;
-            const u = d.usage ?? {};
-            if (typeof u.output_tokens === 'number') usage.outputTokens = u.output_tokens;
-            // Searches from code count as searches; its code_execution_requests are free next to 20260209
-            if (typeof u.server_tool_use?.web_search_requests === 'number') usage.webSearches = u.server_tool_use.web_search_requests;
-            if (typeof d.delta?.container?.id === 'string') container = d.delta.container.id;
+          case 'block_stop': {
+            const b = blocks.get(e.index);
+            if (!b) break;
+            blocks.delete(e.index);
+            yield* blockEnd(e.index, b, true);
             break;
           }
-          case 'error': {
+          case 'message_delta':
+            stop = e.stop ?? stop;
+            if (e.outputTokens !== undefined) usage.outputTokens = e.outputTokens;
+            if (e.webSearches !== undefined) usage.webSearches = e.webSearches;
+            container = e.container ?? container;
+            break;
+          case 'error':
             yield* closeAll();
-            yield { type: 'error', error: classifyError(STATUS_OF_ERROR[d.error?.type] ?? 500, d) };
+            yield { type: 'error', error: classifyError(e.status, e.body) };
             return;
-          }
+          default:
+            assertNever(e);
         }
       }
       yield* closeAll();

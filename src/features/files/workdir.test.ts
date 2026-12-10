@@ -6,7 +6,6 @@ import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 import { putConversation } from '../../lib/db/repo';
 import { conversations } from '../../state/conversations';
 import { contributedTools } from '../../state/tool-registry';
-import { checkArguments } from '../../lib/tools/check';
 import { buildRequestMessages, registerMessageTransform } from '../../lib/chat/request';
 import { attachmentsTransform } from './transform';
 import type { ModelInfo } from '../../lib/providers/types';
@@ -43,7 +42,7 @@ function toolsFor(c: Conversation, history: MessageRecord[] = []) {
   const run = async (name: string, raw: unknown) => {
     const t = tools.find((x) => x.name === name);
     if (!t) throw new Error(`no ${name}`);
-    return t.execute(t.prepare(checkArguments(t, raw)), ctx);
+    return t.execute(t.prepare(raw), ctx);
   };
   return { names: tools.map((t) => t.name), run };
 }

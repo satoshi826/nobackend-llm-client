@@ -17,8 +17,9 @@ export const svgPage = (svg: string) =>
 const pageIds = new WeakMap<SandboxPage, number>();
 let lastPageId = 0;
 function pageId(page: SandboxPage): number {
-  if (!pageIds.has(page)) pageIds.set(page, ++lastPageId);
-  return pageIds.get(page)!;
+  const id = pageIds.get(page) ?? ++lastPageId;
+  pageIds.set(page, id);
+  return id;
 }
 
 /**

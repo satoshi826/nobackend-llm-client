@@ -45,12 +45,10 @@ describe('OpenRouter preset', () => {
         signal: new AbortController().signal
       });
     const byDefault = request({ noLowBits: true, cheapest: false });
-    expect(byDefault.provider.data_collection).toBe('deny');
-    expect(byDefault.provider.quantizations).toContain('fp8');
-    expect(byDefault.provider.quantizations).toContain('unknown');
-    expect(byDefault.provider.quantizations).not.toContain('fp4');
-    expect(byDefault.provider.quantizations).not.toContain('int4');
-    expect(byDefault.provider.sort).toBeUndefined();
+    expect(byDefault.provider).toMatchObject({ data_collection: 'deny', quantizations: expect.arrayContaining(['fp8', 'unknown']) });
+    expect(byDefault.provider).not.toMatchObject({ quantizations: expect.arrayContaining(['fp4']) });
+    expect(byDefault.provider).not.toMatchObject({ quantizations: expect.arrayContaining(['int4']) });
+    expect(byDefault.provider).not.toHaveProperty('sort');
     expect(request({ noLowBits: false, cheapest: true }).provider).toEqual({ data_collection: 'deny', sort: 'price' });
     expect(request({ noLowBits: false, zdr: true }).provider).toEqual({ data_collection: 'deny', zdr: true });
   });

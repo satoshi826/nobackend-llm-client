@@ -7,6 +7,7 @@ import { skillPath } from '../../lib/model-path';
 import { t as tm } from '../../lib/messages';
 import { isTextMime } from '../../lib/paths';
 import type { Tool } from '../../lib/tools/types';
+import { args, string } from '../../lib/tools/args';
 import { t } from './messages';
 import { TranslatedError } from '../../lib/i18n';
 
@@ -22,23 +23,20 @@ const unknownSkill = (name: string, names: string[]) =>
 /** files: a skill's files (none for a built-in one) */
 export function makeSkillTool(list: Pick<Skill, 'id' | 'name' | 'body'>[], files: (skillId: string) => Promise<SkillFile[]>): Tool<{ name: string }> {
   const names = list.map((s) => s.name);
+  // No enum of the names: the definition stays the same when a skill is added (prompt cache); a name there is not is
+  // refused with the names there are
+  const a = args(LOAD_SKILL, { name: string({ description: 'The skill name exactly as listed.' }) });
   return {
     name: LOAD_SKILL,
     label: t('tool.load'),
     description: 'Load the full instructions of a skill listed under "Skills".',
-    // No enum of the names: the definition stays the same when a skill is added (prompt cache); a name there is not is
-    // refused with the names there are
-    parameters: {
-      type: 'object',
-      properties: { name: { type: 'string', description: 'The skill name exactly as listed.' } },
-      required: ['name']
-    },
+    parameters: a.schema,
     risk: 'read',
     parallel: true,
     summarize: (i) => i.name,
     prepare(raw) {
-      const name = (raw as { name?: unknown })?.name;
-      if (typeof name !== 'string' || !name) throw new TranslatedError(() => t('tool.missingName'));
+      const { name } = a.parse(raw);
+      if (!name) throw new TranslatedError(() => t('tool.missingName'));
       return { name };
     },
     async execute({ name }) {

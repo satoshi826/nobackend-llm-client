@@ -10,21 +10,30 @@ import type { SqliteFiles } from './shell-protocol';
 export async function loadSqlite({ mjs, wasm }: SqliteFiles): Promise<SqlEngine> {
   // Before it starts: no storage of the browser's (OPFS, localStorage) as a place for databases, and no console output
   const quiet = () => {};
-  (globalThis as { sqlite3ApiConfig?: unknown }).sqlite3ApiConfig = {
+  Reflect.set(globalThis, 'sqlite3ApiConfig', {
     disable: { vfs: { opfs: true, 'opfs-vfs': true, 'opfs-sahpool': true, 'opfs-wl': true, kvvfs: true } },
     warn: quiet,
     error: quiet,
     log: quiet,
     debug: quiet
-  };
+  });
   const url = URL.createObjectURL(mjs);
   try {
-    const init = (await import(/* @vite-ignore */ url)).default as (o: object) => Promise<Sqlite3Static>;
+    const init = await importInit(url);
     // Given its bytes it fetches nothing, but still names its file, which it cannot do from a Blob's address
     return sqlEngine(await init({ wasmBinary: new Uint8Array(await wasm.arrayBuffer()), locateFile: (name: string) => name, print: quiet, printErr: quiet }));
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+/**
+ * The module's init, imported from its file's address. It takes Emscripten's module options, which its declaration
+ * leaves out: the one place the module is taken on trust
+ */
+async function importInit(url: string): Promise<(o: object) => Promise<Sqlite3Static>> {
+  // oxlint-disable-next-line typescript/no-unsafe-return, typescript/no-unsafe-member-access -- a module imported by address is any
+  return (await import(/* @vite-ignore */ url)).default;
 }
 
 const isSpace = (b: number) => b === 32 || (b >= 9 && b <= 13);
@@ -90,8 +99,8 @@ export function sqlEngine(sqlite3: Sqlite3Static): SqlEngine {
               const offset = capi.sqlite3_error_offset(db);
               throw failure(rc, chars, offset < 0 ? -1 : textAt(p + pos, offset).length);
             }
-            const st = wasm.peekPtr(pStmt) as number;
-            const tail = (wasm.peekPtr(pTail) as number) - p;
+            const st: number = wasm.peekPtr(pStmt);
+            const tail = wasm.peekPtr(pTail) - p;
             const at = chars;
             chars += textAt(p + pos, tail - pos).length;
             pos = tail;
@@ -116,7 +125,10 @@ export function sqlEngine(sqlite3: Sqlite3Static): SqlEngine {
       bytes() {
         // A database nothing was written to has no pages, as a new file holds none
         let pages = 0;
-        for (const { statement: st } of this.statements('PRAGMA page_count')) pages = Number((st.step()?.[0] as { text?: string })?.text ?? 0);
+        for (const { statement: st } of this.statements('PRAGMA page_count')) {
+          const v = st.step()?.[0];
+          pages = v && 'text' in v ? Number(v.text) : 0;
+        }
         if (!pages) return new Uint8Array();
         const bytes = capi.sqlite3_js_db_export(db);
         // In WAL mode as the file was, unless its journal mode was changed
@@ -138,7 +150,7 @@ export function sqlEngine(sqlite3: Sqlite3Static): SqlEngine {
       let db: number;
       try {
         const pDb = wasm.pstack.allocPtr();
-        const rc = capi.sqlite3_open_v2(':memory:', pDb, capi.SQLITE_OPEN_READWRITE | capi.SQLITE_OPEN_CREATE, null as unknown as string);
+        const rc = capi.sqlite3_open_v2(':memory:', pDb, capi.SQLITE_OPEN_READWRITE | capi.SQLITE_OPEN_CREATE, 0);
         db = wasm.peekPtr(pDb);
         if (rc) {
           capi.sqlite3_close_v2(db);

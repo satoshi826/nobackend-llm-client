@@ -495,13 +495,12 @@ describe('fetching again through the app what a site refused the sandbox', () =>
     stop2();
   });
 
-  it('fetches only an https address the sandbox reaches, and passes on only an answer in its shape', async () => {
+  it('fetches only an https address the sandbox reaches, and takes only a request in its shape', async () => {
     const { renderInFrame, refetchThrough } = await load();
     const asked: string[] = [];
     refetchThrough(async (url) => {
       asked.push(url);
       if (url.endsWith('/declined')) return { error: 'The fetch was declined.' };
-      if (url.endsWith('/odd')) return { url, mime: 'text/plain', data: 'not bytes' as unknown as ArrayBuffer };
       return { url: `${url}?final`, mime: 'application/json', data: bytes() };
     });
     const f = frame();
@@ -513,10 +512,9 @@ describe('fetching again through the app what a site refused the sandbox', () =>
     s.send({ type: 'refetch', id: 2, url: 'https://b.example/data.json' });
     s.send({ type: 'refetch', id: 3, url: 'http://a.example/data.json' });
     s.send({ type: 'refetch', id: 4, url: 'https://a.example/declined' });
-    s.send({ type: 'refetch', id: 5, url: 'https://a.example/odd' });
     s.send({ type: 'refetch', id: '6', url: 'https://a.example/data.json' });
     s.send({ type: 'refetch', id: 7, url: 5 });
-    await vi.waitFor(() => expect(s.got.filter((m) => m.type === 'refetched')).toHaveLength(6));
+    await vi.waitFor(() => expect(s.got.filter((m) => m.type === 'refetched')).toHaveLength(4));
     const answers = Object.fromEntries(s.got.filter((m) => m.type === 'refetched').map(({ id, type: _type, ...r }) => [id, r]));
     expect(answers[1]).toMatchObject({ url: 'https://a.example/data.json?final', mime: 'application/json' });
     expect(new TextDecoder().decode(answers[1].data)).toBe('[1, 2]');
@@ -524,9 +522,8 @@ describe('fetching again through the app what a site refused the sandbox', () =>
     expect(answers[2]).toEqual(refused);
     expect(answers[3]).toEqual(refused);
     expect(answers[4]).toEqual({ error: 'The fetch was declined.' });
-    expect(answers[5]).toEqual({ error: 'The fetch page sent no file.' });
-    expect(answers[7]).toEqual(refused);
-    expect(asked).toEqual(['https://a.example/data.json', 'https://a.example/declined', 'https://a.example/odd']);
+    expect(answers[7]).toBeUndefined();
+    expect(asked).toEqual(['https://a.example/data.json', 'https://a.example/declined']);
     stop();
   });
 

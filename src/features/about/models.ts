@@ -3,6 +3,7 @@
 // user's: no key, no setting, no conversation
 import type { ModelCapabilities, ModelInfo } from '../../lib/providers/types';
 import type { Tool } from '../../lib/tools/types';
+import { args, oneOf, optional, string } from '../../lib/tools/args';
 import { enabledProviders, modelsStates, visibleModels } from '../../state/models';
 import { loadedImageModels, loadedVideoModels, type ImageModelInfo, type VideoModelInfo } from '../media';
 import { t } from './messages';
@@ -164,26 +165,24 @@ export async function listModels(i: ListModelsInput): Promise<string> {
 
 export function makeListModelsTool(): Tool<ListModelsInput> {
   const providers = enabledProviders.value.map((p) => p.id);
+  const a = args(LIST_MODELS, {
+    query: optional(string({ description: 'Words that must all appear in the id, name, description or family' })),
+    kind: optional(oneOf(KINDS)),
+    capability: optional(oneOf(CAPABILITIES, { description: 'image_references: images to draw from; style_references: images of a style; first_frame: a video from an image' })),
+    provider: optional(providers.length ? oneOf(providers) : string())
+  });
   return {
     name: LIST_MODELS,
     get label() {
       return t('listModels');
     },
     description: `Lists the models this app can use now, one line each with its prices, context length, capabilities, release date and privacy, at most ${MAX_MODELS}; narrow with the arguments, all optional. Call it when the user asks which model to use, or about models' prices or features.`,
-    parameters: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Words that must all appear in the id, name, description or family' },
-        kind: { type: 'string', enum: [...KINDS] },
-        capability: { type: 'string', enum: CAPABILITIES, description: 'image_references: images to draw from; style_references: images of a style; first_frame: a video from an image' },
-        provider: providers.length ? { type: 'string', enum: providers } : { type: 'string' }
-      }
-    },
+    parameters: a.schema,
     risk: 'read',
     defaultPermission: 'allow',
     parallel: true,
     summarize: (i) => [i.kind, i.capability, i.provider, i.query].filter(Boolean).join(', '),
-    prepare: (raw) => raw ?? {},
+    prepare: a.parse,
     execute: async (i) => ({ content: await listModels(i) })
   };
 }

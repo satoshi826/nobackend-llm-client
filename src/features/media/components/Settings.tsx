@@ -4,6 +4,8 @@ import { useEffect } from 'preact/hooks';
 import { SearchChoice, Select } from '../../../components/ui';
 import { Group, PermissionRow, Row, ToggleRow } from '../../../components/settings/settings-ui';
 import { formatList, formatUsd } from '../../../lib/i18n';
+import { isOneOf } from '../../../lib/parse';
+import { IMAGE_FORMATS } from '../records';
 import { imageSettings } from '../image/settings';
 import { defaultImageModel, generationModels, loadImageModels, privacyLabelOf, setDefaultImageModel } from '../image/models';
 import { IMAGE_PROVIDERS, imageReady, modelRef, providerName } from '../state';
@@ -73,7 +75,10 @@ export function ImageSettings() {
         <Row
           label={t('settings.format')}
           control={
-            <Select aria-label={t('settings.format')} value={s.imageFormat} onChange={(e) => void saveImage({ imageFormat: e.currentTarget.value as 'webp' | 'png' | 'jpeg' })}>
+            <Select aria-label={t('settings.format')} value={s.imageFormat} onChange={(e) => {
+                const v = e.currentTarget.value;
+                if (isOneOf(IMAGE_FORMATS, v)) void saveImage({ imageFormat: v });
+              }}>
               <option value="webp">{t('settings.webp')}</option>
               <option value="png">{t('settings.png')}</option>
               <option value="jpeg">JPEG</option>

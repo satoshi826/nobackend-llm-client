@@ -25,6 +25,7 @@ import { registerMediaActions } from './actions';
 import { cleanMediaFields } from './backup';
 import { imageNote } from './image/transform';
 import { GENERATE_IMAGE } from './image/tool';
+import { parseImageToolDetails } from './image/tool-details';
 import { imageSettings } from './image/settings';
 import { imageCount, t as ti } from './image/messages';
 import { t as tv } from './video/messages';
@@ -59,7 +60,7 @@ registerToolView({
   editableField: { key: 'prompt', label: () => ti('tool.promptField') },
   // The tool's provider loads the chunk as the request is made, so it is here by the time the call asks
   approvalNote: (p) => runtime.value?.imageToolNote(p) ?? '',
-  doneStatus: (p) => imageCount((p.uiDetails as { fileIds?: string[] } | undefined)?.fileIds?.length ?? 0),
+  doneStatus: (p) => imageCount(parseImageToolDetails(p.uiDetails).fileIds?.length ?? 0),
   Detail: ImageToolDetail
 });
 registerSettingsTab({ id: 'images', label: () => ti('settings.title'), icon: 'image', Component: lazyPart((m) => m.ImageSettings, SettingsPanelPlaceholder) });

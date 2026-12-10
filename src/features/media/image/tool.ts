@@ -2,6 +2,7 @@
 // Here: the tool's definition and its registration (on the first screen: it is sent with every request); what a call
 // does is in tool-run.ts.
 import type { Tool } from '../../../lib/tools/types';
+import { args, array, oneOf, optional, string } from '../../../lib/tools/args';
 import type { ImageExtras, ImageReference } from '../records';
 import { extOf } from '../../../lib/paths';
 import { userPath } from '../../../lib/model-path';
@@ -110,55 +111,53 @@ export type ImageToolModel = Pick<ImageModelInfo, 'promptStyle' | 'promptLimit'>
 /** The reference_images parameter, for an image model that takes them (for the model only: English) */
 function referencesParam(r: NonNullable<ImageToolModel['references']>) {
   const which = 'by path: images in the working folder or /attachments/ (attached to this conversation, or made in it)';
-  return {
-    type: 'array',
-    items: { type: 'string' },
+  return array(string(), {
     maxItems: r.max,
     description:
       r.role === 'content'
         ? `Optional. Up to ${r.max} images to make it from, ${which}. Sent in this order; the prompt can name them "image 1", "image 2". Only when the user wants an image made from these (change this photo, put this person in that scene).`
         : `Optional. Up to ${r.max} images whose style it takes (not their content), ${which}.`
-  };
+  });
 }
 
 export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<ImageToolInput> {
   const advice = promptAdvice(model);
+  const a = args(
+    GENERATE_IMAGE,
+    {
+      prompt: string({ description: advice.param }),
+      aspect_ratio: optional(oneOf(ASPECTS, { description: 'Optional. Width:height; default 1:1.' })),
+      negative_prompt: optional(string({ description: 'Optional. Things the image should not contain.' })),
+      path: optional(
+        string({
+          description:
+            'Optional. Where to save it in the working folder, e.g. "assets/hero.png", when a page there will load it; default a name from the time. Without a working folder it is saved at /attachments/, unless the path makes one (/user/<folder>/…).'
+        })
+      ),
+      ...(model?.references ? { reference_images: optional(referencesParam(model.references)) } : {})
+    },
+    model && !model.references ? { reference_images: () => t('tool.noReferences') } : {}
+  );
   return {
     name: GENERATE_IMAGE,
     get label() {
       return t('tool.label');
     },
     description: `Create an image from a text description with the user's image model and show it to the user. Use it only when the user asks for an image (a picture, an illustration, a photo, a diagram drawn as an image). ${advice.how} You cannot see the result, so do not describe it as if you could.`,
-    parameters: {
-      type: 'object',
-      properties: {
-        prompt: { type: 'string', description: advice.param },
-        aspect_ratio: { type: 'string', enum: ASPECTS, description: 'Optional. Width:height; default 1:1.' },
-        negative_prompt: { type: 'string', description: 'Optional. Things the image should not contain.' },
-        path: {
-          type: 'string',
-          description:
-            'Optional. Where to save it in the working folder, e.g. "assets/hero.png", when a page there will load it; default a name from the time. Without a working folder it is saved at /attachments/, unless the path makes one (/user/<folder>/…).'
-        },
-        ...(model?.references ? { reference_images: referencesParam(model.references) } : {})
-      },
-      required: ['prompt']
-    },
-    ...(model && !model.references ? { withheld: { reference_images: () => t('tool.noReferences') } } : {}),
+    parameters: a.schema,
     risk: 'network',
     summarize: (i) => i.prompt,
     prepare(raw) {
-      const r = (raw ?? {}) as Record<string, unknown>;
-      const prompt = typeof r.prompt === 'string' ? r.prompt.trim() : '';
+      const r = a.parse(raw);
+      const prompt = r.prompt.trim();
       if (!prompt) throw new TranslatedError(() => t('tool.noPrompt'));
-      const aspect = typeof r.aspect_ratio === 'string' && ASPECTS.includes(r.aspect_ratio) ? r.aspect_ratio : undefined;
-      const negative = typeof r.negative_prompt === 'string' && r.negative_prompt.trim() ? r.negative_prompt.trim() : undefined;
+      const negative = r.negative_prompt?.trim();
       // Resolved when it runs: a file written before it may make the working folder
-      const path = typeof r.path === 'string' && r.path.trim() ? r.path.trim() : undefined;
-      const refs = Array.isArray(r.reference_images) ? [...new Set(r.reference_images.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim()))].slice(0, 16) : [];
+      const path = r.path?.trim();
+      const refs = [...new Set((r.reference_images ?? []).map((x) => x.trim()).filter(Boolean))].slice(0, 16);
       return {
         prompt: prompt.slice(0, 7000),
-        ...(aspect ? { aspect_ratio: aspect } : {}),
+        ...(r.aspect_ratio ? { aspect_ratio: r.aspect_ratio } : {}),
         ...(negative ? { negative_prompt: negative } : {}),
         ...(path ? { path } : {}),
         ...(refs.length ? { reference_images: refs } : {})

@@ -4,8 +4,9 @@
 // files given back as edits (python-diff.ts). Shared by the sandbox's Python worker and the tests, which run it on
 // Node's Pyodide.
 import type { PyodideAPI } from 'pyodide';
-import { pyDiff, type PyEdit } from './python-diff';
-import { PY_ENV, PYODIDE_FILES } from './shell-protocol';
+import { parsePyEdit, pyDiff, type PyEdit } from './python-diff';
+import { findImports, fsOf, globalFunction, runForStrings, toPyDict, type PyFs } from './pyodide';
+import { isRecord, isStringMap, isStrings, PY_ENV, PYODIDE_FILES } from './shell-protocol';
 
 /** What a python3 command runs, with what */
 export interface PyRun {
@@ -35,6 +36,43 @@ export interface PyResult {
   stderr: Uint8Array;
   /** What it changed in the files it was given (and made beside them) */
   edits: PyEdit[];
+}
+
+function parseMain(v: unknown): PyRun['main'] | undefined {
+  if (!isRecord(v)) return undefined;
+  const { kind, code, filename, path, module } = v;
+  if (kind === 'code') return typeof code === 'string' && (filename === '<string>' || filename === '<stdin>') ? { kind, code, filename } : undefined;
+  if (kind === 'file') return typeof path === 'string' ? { kind, path } : undefined;
+  return kind === 'module' && typeof module === 'string' ? { kind, module } : undefined;
+}
+
+/** A run as the Python worker takes it from the shell's python3, or undefined when it is not exactly one */
+export function parsePyRun(v: unknown): PyRun | undefined {
+  if (!isRecord(v)) return undefined;
+  const main = parseMain(v.main);
+  const { argv, cwd, env, isolated, stdin, files, dirs, roots, max } = v;
+  if (!main || !isStrings(argv) || typeof cwd !== 'string' || !isStringMap(env) || typeof isolated !== 'boolean' || !(stdin instanceof Uint8Array)) return undefined;
+  if (!isRecord(files) || !isStrings(dirs) || !isStrings(roots) || typeof max !== 'number') return undefined;
+  const given: Record<string, Uint8Array> = {};
+  for (const [path, d] of Object.entries(files)) {
+    if (!(d instanceof Uint8Array)) return undefined;
+    given[path] = d;
+  }
+  return { main, argv, cwd, env, isolated, stdin, files: given, dirs, roots, max };
+}
+
+/** A result as the shell's python3 takes it from the Python worker, or undefined when it is not exactly one */
+export function parsePyResult(v: unknown): PyResult | undefined {
+  if (!isRecord(v)) return undefined;
+  const { code, stdout, stderr } = v;
+  if (typeof code !== 'number' || !(stdout instanceof Uint8Array) || !(stderr instanceof Uint8Array) || !Array.isArray(v.edits)) return undefined;
+  const edits: PyEdit[] = [];
+  for (const e of v.edits) {
+    const edit = parsePyEdit(e);
+    if (!edit) return undefined;
+    edits.push(edit);
+  }
+  return { code, stdout, stderr, edits };
 }
 
 /**
@@ -126,17 +164,17 @@ const dec = new TextDecoder();
  * find_imports reads them: the top-level names they import
  */
 function importsOf(py: PyodideAPI, run: PyRun): string[] {
-  const findImports = py.pyimport('pyodide.code').find_imports as (code: string) => { toJs(): string[]; destroy(): void };
+  const imports = findImports(py);
   const home = run.main.kind === 'file' ? parentOf(run.main.path) : run.cwd;
   const local = (name: string) => [`${home}/${name}.py`, `${home}/${name}/__init__.py`].find((p) => p in run.files);
   const mainPath = run.main.kind === 'file' ? run.main.path : run.main.kind === 'module' ? local(run.main.module.split('.')[0]) : undefined;
   const sources = [run.main.kind === 'code' ? run.main.code : mainPath && run.files[mainPath] ? dec.decode(run.files[mainPath]) : ''];
   const names = new Set<string>(run.main.kind === 'module' ? [run.main.module.split('.')[0]] : []);
   const seen = new Set<string>(mainPath ? [mainPath] : []);
-  while (sources.length) {
+  for (let source = sources.pop(); source !== undefined; source = sources.pop()) {
     let found: string[] = [];
     try {
-      const list = findImports(sources.pop()!);
+      const list = imports(source);
       found = list.toJs();
       list.destroy();
     } catch {
@@ -158,6 +196,19 @@ function importsOf(py: PyodideAPI, run: PyRun): string[] {
 /** Pyodide's lock file, as far as the runner reads it: each package by its normalized name */
 export interface Lock {
   packages: Record<string, { name: string; imports?: string[]; depends?: string[]; file_name?: string }>;
+}
+
+/** Pyodide's lock file (its text, which the app ships) as the runner reads it; a package not in that shape is left out */
+export function parseLock(text: string): Lock {
+  const v: unknown = JSON.parse(text);
+  const packages: Lock['packages'] = {};
+  if (isRecord(v) && isRecord(v.packages))
+    for (const [key, p] of Object.entries(v.packages)) {
+      if (!isRecord(p) || typeof p.name !== 'string') continue;
+      const { name, imports, depends, file_name } = p;
+      packages[key] = { name, ...(isStrings(imports) && { imports }), ...(isStrings(depends) && { depends }), ...(typeof file_name === 'string' && { file_name }) };
+    }
+  return { packages };
 }
 
 /** Pyodide's packages these imports need (by its package names), from its lock file */
@@ -196,8 +247,8 @@ function loadedImports(py: PyodideAPI, lock: Lock): Set<string> {
 export function importedFromPackages(py: PyodideAPI, lock: Lock): string[] {
   const tops = loadedImports(py, lock);
   if (!tops.size) return [];
-  const g = py.toPy({});
-  const list = py.runPython('list(__import__("sys").modules)', { globals: g }) as { toJs(): string[]; destroy(): void };
+  const g = toPyDict(py, {});
+  const list = runForStrings(py, 'list(__import__("sys").modules)', g);
   const names = list.toJs();
   list.destroy();
   g.destroy();
@@ -228,7 +279,7 @@ export async function importAhead(py: PyodideAPI, lock: Lock, names: string[], l
   if (!packages.length) return;
   await load(packages);
   const tops = loadedImports(py, lock);
-  const g = py.toPy({ names: wanted.filter((n) => tops.has(n.split('.')[0])), env: PY_ENV });
+  const g = toPyDict(py, { names: wanted.filter((n) => tops.has(n.split('.')[0])), env: PY_ENV });
   try {
     py.runPython(IMPORT_AHEAD, { globals: g });
   } finally {
@@ -238,7 +289,7 @@ export async function importAhead(py: PyodideAPI, lock: Lock, names: string[], l
 
 /** Run a python3 command in a Pyodide started for it alone */
 export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages: LoadPackages): Promise<PyResult> {
-  const FS = py.FS;
+  const FS = fsOf(py);
   for (const d of [...run.dirs].sort()) FS.mkdirTree(d);
   for (const [path, data] of Object.entries(run.files)) {
     FS.mkdirTree(parentOf(path));
@@ -263,7 +314,7 @@ export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages
   const fail = await packages(packagesFor(lock, importsOf(py, run)).filter((n) => !(n in py.loadedPackages)));
   if (fail !== undefined) return { code: 1, stdout: new Uint8Array(), stderr: new TextEncoder().encode(`${fail}\n`), edits: [] };
   py.runPython(RUNNER);
-  const runner = py.globals.get('_nbl_run') as ((spec: string) => number) & { destroy(): void };
+  const runner = globalFunction(py, '_nbl_run');
   const filename = run.main.kind === 'file' ? run.main.path : run.main.kind === 'code' ? run.main.filename : '';
   const path0 = run.main.kind === 'file' ? parentOf(run.main.path) : run.main.kind === 'module' ? run.cwd : '';
   const code = runner(JSON.stringify({ ...run.main, filename, argv: run.argv, env: run.env, isolated: run.isolated, path0 }));
@@ -272,17 +323,17 @@ export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages
 }
 
 /** The files and folders under these folders of Pyodide's filesystem (links not followed) */
-function walk(FS: PyodideAPI['FS'], roots: string[]) {
+function walk(FS: PyFs, roots: string[]) {
   const files = new Map<string, Uint8Array>();
   const dirs = new Set<string>();
   const visit = (dir: string) => {
     dirs.add(dir);
-    for (const name of FS.readdir(dir) as string[]) {
+    for (const name of FS.readdir(dir)) {
       if (name === '.' || name === '..') continue;
       const path = dir === '/' ? `/${name}` : `${dir}/${name}`;
       const st = FS.lstat(path);
       if (FS.isDir(st.mode)) visit(path);
-      else if (FS.isFile(st.mode)) files.set(path, FS.readFile(path) as Uint8Array);
+      else if (FS.isFile(st.mode)) files.set(path, FS.readFile(path));
     }
   };
   for (const r of roots) if (FS.analyzePath(r).exists) visit(r);

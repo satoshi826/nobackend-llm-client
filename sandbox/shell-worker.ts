@@ -2,14 +2,16 @@
 // text to the sandbox page, which starts it for one run with { job, port } and stops it after the run's time limit.
 // Later messages from the page are about the Python workers it started for the run's python3 ({ pythonEnded, why }).
 import { runJob } from './shell-host';
-import type { ShellJob } from './shell-protocol';
+import { parseToShellWorker } from './shell-protocol';
 
 let onEnded: (n: number, why: string) => void = () => {};
-onmessage = async (e: MessageEvent<{ job: ShellJob; port: MessagePort } | { pythonEnded: number; why: string }>) => {
-  if ('pythonEnded' in e.data) return onEnded(e.data.pythonEnded, String(e.data.why));
+onmessage = async (e: MessageEvent) => {
+  const m = parseToShellWorker(e.data);
+  if (!m) return;
+  if ('pythonEnded' in m) return onEnded(m.pythonEnded, m.why);
   postMessage(
-    await runJob(e.data.job, e.data.port, {
-      post: (m, transfer = []) => postMessage(m, { transfer }),
+    await runJob(m.job, m.port, {
+      post: (msg, transfer = []) => postMessage(msg, { transfer }),
       onEnded: (f) => (onEnded = f)
     })
   );

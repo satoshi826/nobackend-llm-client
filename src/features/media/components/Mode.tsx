@@ -12,7 +12,11 @@ import { t } from '../messages';
 export function Choose<T extends string>({ label, value, items, onChange }: { label: string; value: T; items: { id: T; label: string }[]; onChange(v: T): void }) {
   if (items.length <= 4) return <Segmented size="sm" label={label} value={value} items={items} onChange={onChange} />;
   return (
-    <Select compact aria-label={label} class="max-w-[10rem]" value={value} onChange={(e) => onChange(e.currentTarget.value as T)}>
+    <Select compact aria-label={label} class="max-w-[10rem]" value={value} onChange={(e) => {
+        const v = e.currentTarget.value;
+        const item = items.find((x) => x.id === v);
+        if (item) onChange(item.id);
+      }}>
       {items.map((x) => (
         <option key={x.id} value={x.id}>
           {x.label}

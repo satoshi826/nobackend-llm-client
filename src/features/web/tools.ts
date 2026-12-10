@@ -9,6 +9,8 @@ import { fetchableUrl } from '../../lib/fetcher/protocol';
 import { t } from './messages';
 import { TranslatedError } from '../../lib/i18n';
 import { scaled } from '../../lib/tools/caps';
+import { args, integer, optional, string } from '../../lib/tools/args';
+import { isRecord } from '../../lib/parse';
 
 // What the model reads is English whatever the UI language (tool descriptions, notes, result headers): models follow
 // English descriptions most reliably, and the request stays the same when the language changes (prompt cache).
@@ -41,32 +43,44 @@ export interface SearchInput {
   max_results: number;
 }
 
+const SEARCH_ARGS = args('web_search', {
+  query: string({ description: 'What to search for: specific words, in the language most likely to find good sources (e.g. "EU AI Act enforcement date").' }),
+  max_results: optional(integer({ minimum: 1, maximum: 10, description: 'Optional. Number of results, 1-10; default 5.' }))
+});
+
+/** A search result as the tool gives it */
+interface SearchResult {
+  title: string;
+  url: string;
+  content: string;
+}
+
+/** Tavily's answer: its results with a web address, titled by the address when they have no title */
+function parseSearchResults(json: unknown): SearchResult[] {
+  const results: unknown[] = isRecord(json) && Array.isArray(json.results) ? json.results : [];
+  return results.flatMap((r) =>
+    isRecord(r) && typeof r.url === 'string' && /^https?:\/\//i.test(r.url)
+      ? [{ title: typeof r.title === 'string' ? r.title : r.url, url: r.url, content: typeof r.content === 'string' ? r.content : '' }]
+      : []
+  );
+}
+
 export const webSearchTool: Tool<SearchInput> = {
   name: 'web_search',
-  // Getters: the texts follow the UI language at the time of use
+  // A getter: the text follows the UI language at the time of use
   get label() {
     return t('webSearch');
   },
   description: SEARCH_DESC,
-  get parameters() {
-    return {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'What to search for: specific words, in the language most likely to find good sources (e.g. "EU AI Act enforcement date").' },
-        max_results: { type: 'integer', minimum: 1, maximum: 10, description: 'Optional. Number of results, 1-10; default 5.' }
-      },
-      required: ['query']
-    };
-  },
+  parameters: SEARCH_ARGS.schema,
   risk: 'network',
   parallel: true,
   summarize: (i) => i.query,
   prepare(raw) {
-    const r = (raw ?? {}) as Record<string, unknown>;
-    const query = typeof r.query === 'string' ? r.query.trim() : '';
-    if (!query) throw new TranslatedError(() => t('search.emptyQuery'));
-    const n = Number(r.max_results ?? 5);
-    return { query: query.slice(0, 400), max_results: Number.isFinite(n) ? Math.min(10, Math.max(1, Math.round(n))) : 5 };
+    const { query, max_results = 5 } = SEARCH_ARGS.parse(raw);
+    const q = query.trim();
+    if (!q) throw new TranslatedError(() => t('search.emptyQuery'));
+    return { query: q.slice(0, 400), max_results };
   },
   async execute(input, ctx): Promise<ToolResult> {
     const res = await call(ctx, 'tavily', joinUrl(SERVICES.tavily.baseUrl, 'search'), {
@@ -74,10 +88,7 @@ export const webSearchTool: Tool<SearchInput> = {
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ query: input.query, max_results: input.max_results, search_depth: 'basic', include_answer: false })
     });
-    const json = await res.json();
-    const results: { title: string; url: string; content: string }[] = (Array.isArray(json?.results) ? json.results : [])
-      .filter((r: any) => typeof r?.url === 'string' && /^https?:\/\//i.test(r.url))
-      .map((r: any) => ({ title: String(r.title ?? r.url), url: String(r.url), content: String(r.content ?? '') }));
+    const results = parseSearchResults(await res.json());
     if (results.length === 0) return { content: `No results for "${input.query}". Try other or fewer words.`, details: { query: input.query, results: [] } };
     const lines = results.map((r, i) => `[${i + 1}] ${oneLine(r.title, 200)}\nURL: ${r.url}\n${oneLine(r.content, 600)}`);
     const sources: ToolSource[] = results.map((r) => ({ url: r.url, title: r.title, snippet: oneLine(r.content, 200) }));
@@ -97,6 +108,11 @@ export interface FetchInput {
 /** Reads one page for a request (the web feature's state: fetch page, page text, a separate reader model) */
 export type PageReader = (url: string, prompt: string, signal: AbortSignal) => Promise<ToolResult>;
 
+const FETCH_ARGS = args('fetch_url', {
+  url: string({ description: "The page's full https:// URL, copied exactly." }),
+  prompt: string({ description: 'What you want from the page, as a specific request (e.g. "the opening hours and the address", "the main argument and its evidence").' })
+});
+
 /** Characters of a reader's answer given back, for a large context (lib/tools/caps.ts) */
 const ANSWER_CHARS = 20_000;
 
@@ -112,23 +128,16 @@ export function makeFetchUrlTool(read: PageReader, scale = 1): Tool<FetchInput> 
       return t('fetchPage');
     },
     description: FETCH_DESC,
-    parameters: {
-      type: 'object',
-      properties: {
-        url: { type: 'string', description: "The page's full https:// URL, copied exactly." },
-        prompt: { type: 'string', description: 'What you want from the page, as a specific request (e.g. "the opening hours and the address", "the main argument and its evidence").' }
-      },
-      required: ['url', 'prompt']
-    },
+    parameters: FETCH_ARGS.schema,
     risk: 'network',
     // The fetch page asks the user before each fetch (or remembers a site they allowed), out of the app's reach
     confirmsItself: true,
     summarize: (i) => i.url,
     prepare(raw) {
-      const r = (raw ?? {}) as Record<string, unknown>;
-      const url = fetchableUrl(typeof r.url === 'string' ? r.url : '');
+      const r = FETCH_ARGS.parse(raw);
+      const url = fetchableUrl(r.url);
       if (!url) throw new TranslatedError(() => t('fetch.badUrl'));
-      const prompt = typeof r.prompt === 'string' ? r.prompt.trim() : '';
+      const prompt = r.prompt.trim();
       if (!prompt) throw new TranslatedError(() => t('fetch.noPrompt'));
       return { url: url.href, prompt };
     },

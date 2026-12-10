@@ -1,6 +1,7 @@
 import type { ProviderError, ProviderErrorKind } from './types';
 import { t as tp } from './messages';
 import { inEnglish, TranslatedError } from '../i18n';
+import { fieldsOf, isRecord } from '../parse';
 
 export class ProviderFailure extends Error {
   constructor(public readonly error: ProviderError) {
@@ -14,13 +15,60 @@ export async function errorFromResponse(res: Response): Promise<ProviderError> {
 }
 
 /** An error response's body as JSON (null when it is not) */
-async function bodyOf(res: Response): Promise<any> {
+async function bodyOf(res: Response): Promise<unknown> {
   try {
     const text = await res.text();
-    return text ? JSON.parse(text) : null;
+    const json: unknown = text ? JSON.parse(text) : null;
+    return json;
   } catch {
     return null;
   }
+}
+
+/** What an error body says, in the fieldsOf classifyError reads */
+interface ErrorBody {
+  /** The provider's own words */
+  said?: string;
+  /** Its codes (code, type, status names, reasons), lowercased and joined */
+  codes: string;
+  /** The HTTP status it names, for an error sent inside a stream */
+  status?: number;
+  /** Moderation's reasons are given (OpenRouter's 403 for flagged input) */
+  flagged: boolean;
+  /** It asks for a payment protocol (x402) */
+  asksPayment: boolean;
+  /** How long to wait, in seconds (retry_after) */
+  retryAfter?: number;
+  /** How long to wait, as Gemini's RetryInfo says it ("17s") */
+  retryDelay?: string;
+  /** The parameter it names as the cause */
+  param?: string;
+}
+
+/**
+ * The fieldsOf of an error body ({ error: { message, code, type, param, ... } }, { error: "..." }, { message }, { detail }
+ * or Gemini's google.rpc shape)
+ */
+function parseErrorBody(raw: unknown): ErrorBody {
+  const text = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+  const body = fieldsOf(raw);
+  const err = isRecord(body.error) ? body.error : body;
+  const meta = fieldsOf(err.metadata);
+  const details = Array.isArray(err.details) ? err.details.map(fieldsOf) : [];
+  const codes = [err.code, err.type, err.status, body.code, meta.error_type, fieldsOf(err.details).error_code, ...details.map((d) => d.reason)];
+  return {
+    said: text(body.error) ?? text(err.message) ?? text(body.message) ?? text(body.detail) ?? text(fieldsOf(body.details).message),
+    codes: codes
+      .filter((x) => typeof x === 'string')
+      .join(' ')
+      .toLowerCase(),
+    status: [err.code, err.status, body.status].find((x) => typeof x === 'number'),
+    flagged: Array.isArray(meta.reasons),
+    asksPayment: body.x402Version !== undefined || Array.isArray(body.accepts),
+    retryAfter: [err.retry_after, body.retry_after].find((x) => typeof x === 'number'),
+    retryDelay: details.map((d) => d.retryDelay).find((x) => typeof x === 'string'),
+    param: text(err.param)
+  };
 }
 
 /**
@@ -55,11 +103,11 @@ const SIGNS: [ProviderErrorKind, RegExp, RegExp | null][] = [
 ];
 
 /** The kind an HTTP status says on its own, when nothing in the body says more */
-function kindOfStatus(status: number | undefined, body: any): ProviderErrorKind {
+function kindOfStatus(status: number | undefined, body: ErrorBody): ProviderErrorKind {
   if (status === undefined) return 'server';
   if (status === 401 || status === 403) return 'auth';
   // A 402 that asks for a payment protocol (x402) means no key was sent
-  if (status === 402) return body?.x402Version !== undefined || Array.isArray(body?.accepts) ? 'auth' : 'insufficient-balance';
+  if (status === 402) return body.asksPayment ? 'auth' : 'insufficient-balance';
   if (status === 404) return 'model-unavailable';
   if (status === 413) return 'context-length';
   if (status === 429) return 'rate-limit';
@@ -69,28 +117,26 @@ function kindOfStatus(status: number | undefined, body: any): ProviderErrorKind 
 }
 
 /**
- * The common error of a provider's error answer: the HTTP status (absent for one sent inside a stream), its body
- * ({ error: { message, code, type, param, ... } }, { error: "..." }, { message }, { detail } or Gemini's google.rpc shape) and
- * its retry-after header
+ * The common error of a provider's error answer: the HTTP status (absent for one sent inside a stream), its body (as
+ * received) and its retry-after header
  */
-export function classifyError(status: number | undefined, body: any, retryAfter?: string | null): ProviderError {
-  const err = body?.error && typeof body.error === 'object' ? body.error : (body ?? {});
-  const said = [typeof body?.error === 'string' ? body.error : undefined, err.message, body?.message, body?.detail, body?.details?.message].find(
-    (x): x is string => typeof x === 'string' && !!x
-  );
-  const details: any[] = Array.isArray(err.details) ? err.details : [];
-  const codes = [err.code, err.type, err.status, body?.code, err.metadata?.error_type, err.details?.error_code, ...details.map((d) => d?.reason)]
-    .filter((x): x is string => typeof x === 'string')
-    .join(' ')
-    .toLowerCase();
-  const httpStatus = status ?? [err.code, err.status, body?.status].find((x): x is number => typeof x === 'number');
-  const moderated = httpStatus === 403 && Array.isArray(err.metadata?.reasons);
-  const kind: ProviderErrorKind = moderated
-    ? 'content-policy'
-    : (SIGNS.find(([, c, m]) => c.test(codes) || (!!m && !!said && m.test(said)))?.[0] ?? kindOfStatus(httpStatus, body));
-  const retryAfterMs = kind === 'rate-limit' || kind === 'overloaded' ? waitOf(retryAfter, err, body, details) : undefined;
-  const param = typeof err.param === 'string' && err.param ? { param: err.param } : {};
-  return { kind, status: httpStatus, message: messageOf(kind, retryAfterMs), ...(retryAfterMs !== undefined ? { retryAfterMs } : {}), detail: detailOf(said), ...param };
+export function classifyError(status: number | undefined, raw: unknown, retryAfter?: string | null): ProviderError {
+  const body = parseErrorBody(raw);
+  const { said, codes } = body;
+  const httpStatus = status ?? body.status;
+  const kind: ProviderErrorKind =
+    httpStatus === 403 && body.flagged
+      ? 'content-policy'
+      : (SIGNS.find(([, c, m]) => c.test(codes) || (!!m && !!said && m.test(said)))?.[0] ?? kindOfStatus(httpStatus, body));
+  const retryAfterMs = kind === 'rate-limit' || kind === 'overloaded' ? waitOf(retryAfter, body) : undefined;
+  return {
+    kind,
+    status: httpStatus,
+    message: messageOf(kind, retryAfterMs),
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+    detail: detailOf(said),
+    ...(body.param ? { param: body.param } : {})
+  };
 }
 
 /**
@@ -135,19 +181,18 @@ function messageOf(kind: ProviderErrorKind, retryAfterMs?: number): string {
       return tp('error.badRequest');
     case 'network-or-cors':
       return tp('error.network');
-    default:
+    case 'server':
+    case 'host-mismatch':
       return tp('error.server');
   }
 }
 
 /** How long the provider asks to wait: the retry-after header, a retry_after field (seconds) or Gemini's RetryInfo ("17s") */
-function waitOf(header: string | null | undefined, err: any, body: any, details: any[]): number | undefined {
+function waitOf(header: string | null | undefined, body: ErrorBody): number | undefined {
   const fromHeader = parseRetryAfter(header);
   if (fromHeader !== undefined) return fromHeader;
-  const secs = [err.retry_after, body?.retry_after].find((x): x is number => typeof x === 'number');
-  if (secs !== undefined) return secs * 1000;
-  const delay = details.find((d) => typeof d?.retryDelay === 'string')?.retryDelay;
-  const n = typeof delay === 'string' ? parseFloat(delay) : NaN;
+  if (body.retryAfter !== undefined) return body.retryAfter * 1000;
+  const n = body.retryDelay !== undefined ? parseFloat(body.retryDelay) : NaN;
   return Number.isFinite(n) ? n * 1000 : undefined;
 }
 
@@ -172,7 +217,7 @@ export function errorFromFetchFailure(err: unknown, corsHint?: string): Provider
  * Send a request: not reaching the provider, or an error answer, throws a ProviderFailure (the common error).
  * rejected: the caller's own reading of an error answer (its status and JSON body), tried first
  */
-export async function sendOrFail(send: () => Promise<Response>, corsHint?: string, rejected?: (status: number, body: any) => ProviderFailure | undefined): Promise<Response> {
+export async function sendOrFail(send: () => Promise<Response>, corsHint?: string, rejected?: (status: number, body: unknown) => ProviderFailure | undefined): Promise<Response> {
   let res: Response;
   try {
     res = await send();

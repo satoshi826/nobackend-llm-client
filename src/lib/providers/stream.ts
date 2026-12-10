@@ -13,7 +13,7 @@ export async function* streamAnswer(
   signal: AbortSignal,
   corsHint: string | undefined,
   send: () => Promise<Response>,
-  read: (data: AsyncIterable<any>, res: Response) => AsyncIterable<ProviderEvent>,
+  read: (data: AsyncIterable<unknown>, res: Response) => AsyncIterable<ProviderEvent>,
   close: () => Iterable<ProviderEvent>
 ): AsyncGenerator<ProviderEvent> {
   let res: Response;

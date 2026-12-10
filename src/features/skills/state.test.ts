@@ -6,7 +6,6 @@ import { zip } from '../../lib/zip';
 import { allSkills, builtinSkills, loadSkills, readSkillFile, reviewImport, saveImported, saveSkill, skillFileList, skills } from './state';
 import { saveSettings } from '../../state/settings';
 import { contributedDynamicTools } from '../../state/tool-registry';
-import { checkArguments } from '../../lib/tools/check';
 import type { Conversation, MessageRecord } from '../../lib/db/schema';
 import type { ModelInfo } from '../../lib/providers/types';
 
@@ -93,7 +92,7 @@ describe("a skill's folder, as file tools reach it", () => {
   const picked = msg({ skills: [{ name: 'forms', body: 'Steps.' }] });
   const run = async (name: string, raw: unknown) => {
     const t = contributedDynamicTools({ ...ctx, history: [picked] }, msg({ role: 'assistant' })).find((x) => x.name === name)!;
-    return t.execute(t.prepare(checkArguments(t, raw)), { signal: new AbortController().signal } as any);
+    return t.execute(t.prepare(raw), { signal: new AbortController().signal } as any);
   };
   const forms = () => skills.value.find((s) => s.name === 'forms')!;
 

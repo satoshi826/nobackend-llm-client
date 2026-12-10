@@ -1,4 +1,4 @@
-// What the file tools share: reading the model's arguments, and (toolContext) finding, reading and saving the files a
+// What the file tools share: the path argument, and (toolContext) finding, reading and saving the files a
 // path names, bound to one conversation's deps
 import type { FileEntry } from '../../../lib/db/catalog';
 import { MAX_FILE_CHARS } from '../../../lib/db/files';
@@ -8,25 +8,18 @@ import { allows, type FileOp, type Relation } from '../../../lib/file-access';
 import { SKILL_MD, type SkillFile } from '../../../lib/skills/files';
 import { parseSkillMd, skillMdFor } from '../../../lib/skills/skill';
 import { TranslatedError } from '../../../lib/i18n';
-import { isRecord } from '../../../lib/parse';
 import type { SiteAnswer } from '../../../lib/sandbox/client';
 import type { Tool } from '../../../lib/tools/types';
+import { string, type Args } from '../../../lib/tools/args';
 import { t } from '../messages';
 import type { FileToolDeps, FileToolDetails, OutsideFiles, PlannedChange, SkillFolders } from './types';
 
 export const details = (f: FileEntry): FileToolDetails => ({ fileId: f.id, name: f.path });
-export const str = (r: Record<string, unknown>, k: string) => (typeof r[k] === 'string' ? r[k] : '');
-export const obj = (raw: unknown) => (isRecord(raw) ? raw : {});
-export const int = (v: unknown, min: number) => (Number.isFinite(Number(v)) ? Math.max(min, Math.floor(Number(v))) : undefined);
+/** A number given as a whole one, at least `min` (undefined: none given) */
+export const int = (v: number | undefined, min: number) => (v === undefined ? undefined : Math.max(min, Math.floor(v)));
 /** A path from the top (/user/…, /skills/…, /attachments/…) */
 export const isAbsolute = (raw: string) => /^\s*[\\/]/.test(raw);
 export const isSkillMd = (path: string) => pathKey(path) === pathKey(SKILL_MD);
-
-export function requirePath(r: Record<string, unknown>): string {
-  const path = str(r, 'path').trim();
-  if (!path) throw new TranslatedError(() => t('tool.missingPath'));
-  return path;
-}
 
 // Refusals that name the next step, in the shell's commands
 export const noFile = (path: string) => new TranslatedError(() => t('shell.noFile', { path }));
@@ -69,6 +62,12 @@ export const pathContext = (workDir: string, skills: Pick<SkillFolders, 'list'>,
 /** A skill's file by its path in the skill's folder, as paths compare */
 export const skillFile = (skills: Pick<SkillFolders, 'files'>, skill: string, inner: string): SkillFile | undefined =>
   skills.files(skill).find((f) => pathKey(f.path) === pathKey(inner));
+
+/** A text file of a skill's folder: its text ('' when it has none) */
+export async function skillText(skills: Pick<SkillFolders, 'read'>, skill: string, path: string): Promise<string> {
+  const data = await skills.read(skill, path);
+  return typeof data === 'string' ? data : data ? data.text() : '';
+}
 
 /**
  * A text file's planned new text (path: as the model sees it). skillMd: the skill whose SKILL.md it is, shown by its
@@ -128,7 +127,7 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean, scale = 1)
    */
   const pathParam = (what: string, written: boolean) =>
     hasFolder ? `${what}.` : `${what}: ${inWords([userPlace, '/skills/<name>/…', ...(hasOutside && !written ? ['/attachments/<name>'] : [])], 'or')}.`;
-  const PATH = { type: 'string', description: pathParam("The file's path", false) };
+  const PATH = string({ description: pathParam("The file's path", false) });
 
   /**
    * A relative path the model gave with the working folder's own name in front ("game/index.html" in "game/"), which
@@ -154,7 +153,8 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean, scale = 1)
   async function found(w: ModelPath, raw: string): Promise<Found>;
   async function found(w: ModelPath, raw: string): Promise<Found> {
     if (w.store === 'attachment') {
-      const a = deps.attachments().files.find((x) => x.file.id === w.id)!;
+      const a = deps.attachments().files.find((x) => x.file.id === w.id);
+      if (!a) throw noFile(raw);
       return { store: 'work', file: a.file, path: attachmentPath(a.name) };
     }
     if (w.store === 'skill') {
@@ -171,7 +171,7 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean, scale = 1)
 
   /** A text file's text */
   const textOf = async (found: Found): Promise<string> =>
-    found.store === 'work' ? deps.text(found.file) : (((await deps.skills.read(found.skill, found.file.path)) as string | undefined) ?? '');
+    found.store === 'work' ? deps.text(found.file) : skillText(deps.skills, found.skill, found.file.path);
 
   /** A text file the model may change, with its text, else why not: it is not text, or there is no such file within reach */
   async function findText(raw: string): Promise<{ found: Found; text: string }> {
@@ -234,24 +234,30 @@ export function toolContext(deps: FileToolDeps, skillLoaded: boolean, scale = 1)
 }
 
 /**
- * A tool on the file a model names by its `path` argument for an operation: the path is required (a missing one is the
+ * A tool on the file a model names by its `path` argument for an operation: the path is required (an empty one is the
  * model's slip, told so it writes the call again, not saved as untitled.md) and checked against the table before the
- * user is asked (args reads the other arguments, with where the path resolved), a write asks every time where the
- * table says so, and the tool's card names the path unless the tool says otherwise
+ * user is asked (prepare takes the arguments with the path trimmed, and where it resolved), a write asks every time
+ * where the table says so, and the tool's card names the path unless the tool says otherwise
  */
-export function pathTool<I extends { path: string }, O extends FileOp>(
+export function pathTool<A extends { path: string }, I extends { path: string }, P, O extends FileOp>(
   c: ToolContext,
   op: O,
-  { args, ...tool }: Omit<Tool<I>, 'prepare' | 'summarize'> & Partial<Pick<Tool<I>, 'summarize'>> & { args(path: string, r: Record<string, unknown>, w: PathFor<O>): I }
-): Tool<I> {
+  {
+    args,
+    prepare,
+    ...tool
+  }: Omit<Tool<I, P>, 'parameters' | 'prepare' | 'summarize'> & Partial<Pick<Tool<I, P>, 'summarize'>> & { args: Args<A>; prepare(a: A, w: PathFor<O>): I }
+): Tool<I, P> {
   return {
     summarize: (i) => i.path,
     ...(op === 'write' ? { alwaysAsk: (i: I) => c.asks(() => c.where(i.path, 'write').verdict) } : {}),
     ...tool,
+    parameters: args.schema,
     prepare(raw) {
-      const r = obj(raw);
-      const path = requirePath(r);
-      return args(path, r, c.where(path, op));
+      const a = args.parse(raw);
+      const path = a.path.trim();
+      if (!path) throw new TranslatedError(() => t('tool.missingPath'));
+      return prepare({ ...a, path }, c.where(path, op));
     }
   };
 }

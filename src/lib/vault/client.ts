@@ -4,7 +4,7 @@
 import { ProviderFailure } from '../providers/errors';
 import type { Transport } from '../providers/types';
 import { plainTransport } from '../providers/transport';
-import { VAULT_PROTOCOL, type FromVault, type ToVault } from './protocol';
+import { parseFromVault, VAULT_PROTOCOL, type FromVault, type ToVault } from './protocol';
 import type { KeyStatus, VaultState } from '../keys/accounts';
 import { getLang } from '../i18n';
 import { t } from './messages';
@@ -15,8 +15,9 @@ import { t } from './messages';
  * - VITE_VAULT_URL set: a vault on a separate origin (e.g. https://vault.example.com/index.html). Keys stay unreadable even if the app suffers XSS
  */
 // /vault/index.html gets redirected to /vault/ by Cloudflare and others, so open /vault/ directly
-const SAME_ORIGIN_PATH = `${(import.meta as any).env?.BASE_URL ?? '/'}vault/`;
-export const VAULT_URL: string = (import.meta as any).env?.VITE_VAULT_URL || (typeof location !== 'undefined' ? new URL(SAME_ORIGIN_PATH, location.origin).toString() : SAME_ORIGIN_PATH);
+const SAME_ORIGIN_PATH = `${import.meta.env.BASE_URL}vault/`;
+const configured: unknown = import.meta.env.VITE_VAULT_URL;
+export const VAULT_URL: string = typeof configured === 'string' && configured ? configured : typeof location !== 'undefined' ? new URL(SAME_ORIGIN_PATH, location.origin).toString() : SAME_ORIGIN_PATH;
 export const VAULT_ORIGIN = typeof location !== 'undefined' ? new URL(VAULT_URL, location.origin).origin : '';
 /** Whether the key vault is on a different origin from the app (i.e. keys are isolated from XSS) */
 export const vaultIsolated = typeof location !== 'undefined' && VAULT_ORIGIN !== location.origin;
@@ -77,7 +78,8 @@ class VaultConnection {
         const ch = new MessageChannel();
         this.port = ch.port1;
         ch.port1.onmessage = (e) => {
-          const m = e.data as FromVault;
+          const m = parseFromVault(e.data);
+          if (!m) return;
           if (m.type === 'mismatch') return fail(t('versionMismatch'));
           if (m.type === 'status' && !connected) {
             connected = true;
@@ -86,7 +88,7 @@ class VaultConnection {
           }
           this.onMessage(m);
         };
-        iframe.contentWindow!.postMessage({ type: 'connect', protocol: VAULT_PROTOCOL }, VAULT_ORIGIN, [ch.port2]);
+        iframe.contentWindow?.postMessage({ type: 'connect', protocol: VAULT_PROTOCOL }, VAULT_ORIGIN, [ch.port2]);
       });
       document.body.appendChild(iframe);
     });
@@ -99,7 +101,7 @@ class VaultConnection {
   }
 
   private send(m: ToVault) {
-    this.port!.postMessage(m);
+    this.port?.postMessage(m);
   }
 
   /** Send an operation and wait for its answer (in `waiting` under `id`) */
@@ -130,6 +132,8 @@ class VaultConnection {
     const id = `d${++this.seq}`;
     const r = await this.ask(this.results, id, type === 'wrap-data-key' ? { type, id, raw: String(arg) } : { type, id, blob: arg });
     if (!r.ok) throw new Error(r.message ?? t('vaultFailed'));
+    // The wrapped key is the app's to store as it is; the unwrapped one is the raw key, a string
+    if (type === 'unwrap-data-key' && typeof r.value !== 'string') throw new Error(t('vaultFailed'));
     return r.value;
   }
 
@@ -186,7 +190,7 @@ class VaultConnection {
         const err =
           m.kind === 'aborted'
             ? new DOMException('aborted', 'AbortError')
-            : new ProviderFailure({ kind: (m.kind as any) ?? 'server', message: m.message });
+            : new ProviderFailure({ kind: m.kind, message: m.message });
         if (p.controller) p.controller.error(err);
         else p.reject(err);
         this.pending.delete(m.id);
@@ -208,7 +212,7 @@ class VaultConnection {
     return new Promise<Response>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       signal?.addEventListener('abort', () => this.send({ type: 'abort', id }), { once: true });
-      this.send({ type: 'fetch', id, providerId, url, method, headers, body: (init.body as string | undefined) ?? undefined });
+      this.send({ type: 'fetch', id, providerId, url, method, headers, ...(typeof init.body === 'string' && { body: init.body }) });
     });
   }
 }

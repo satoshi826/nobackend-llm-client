@@ -3,6 +3,8 @@
 // once, checks it and serves it among the app's own files (vite.config.ts pythonPackagesPlugin); the app hands one to
 // the sandbox only when a Python loads it. To Pyodide they are packages of its lock file like its own (withPythonPackages),
 // loaded when the code imports them; what they need beyond these is Pyodide's (`depends`).
+// With .ts: scripts run this file on Node as it is
+import { isRecord } from '../parse.ts';
 
 export interface PythonPackage {
   /** Its name in the lock file: PyPI's, normalized (lower case, words joined by '-') */
@@ -126,11 +128,19 @@ interface LockEntry {
  * Python worker answers it from the app's files), and each one among what the packages it is loaded with depend on
  */
 export function withPythonPackages(lockText: string, base: string): string {
-  const lock = JSON.parse(lockText) as { packages: Record<string, { depends: string[] }> };
+  // Only packages is read; the rest of the lock file is passed on as it is
+  const lock: unknown = JSON.parse(lockText);
+  if (!isRecord(lock) || !isRecord(lock.packages)) throw new Error('Pyodide’s lock file lists no packages');
+  const packages = lock.packages;
   for (const p of PYTHON_PACKAGES) {
     const entry: LockEntry = { name: p.name, version: p.version, file_name: `${base}${p.file}`, install_dir: 'site', sha256: p.sha256, package_type: 'package', imports: p.imports, depends: p.depends, unvendored_tests: false };
-    lock.packages[p.name] = entry;
-    for (const by of p.loadedWith ?? []) lock.packages[by].depends = [...lock.packages[by].depends, p.name];
+    packages[p.name] = entry;
+    for (const by of p.loadedWith ?? []) {
+      const loader = packages[by];
+      const depends: unknown = isRecord(loader) ? loader.depends : undefined;
+      if (!isRecord(loader) || !Array.isArray(depends)) throw new Error(`${by} is not in Pyodide’s lock file`);
+      loader.depends = depends.concat(p.name);
+    }
   }
   return JSON.stringify(lock);
 }

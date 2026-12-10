@@ -15,7 +15,7 @@ export async function pack(v: unknown): Promise<unknown> {
   return v;
 }
 
-export function unpack(v: unknown): any {
+export function unpack(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(unpack);
   if (isRecord(v)) {
     if (typeof v.$bytes === 'string') return fromBase64(v.$bytes);

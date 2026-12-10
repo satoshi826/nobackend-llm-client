@@ -30,10 +30,12 @@ export interface ToolContext {
   authFor(serviceId: string): AuthRef | undefined;
 }
 
-export interface Tool<I = any> {
+/** A tool. I: what a call's arguments are prepared into; P: its plan */
+export interface Tool<I = unknown, P = unknown> {
   name: string;
   label: string;
   description: string;
+  /** The JSON Schema of its arguments (an Args' schema, args.ts) */
   parameters: Record<string, unknown>;
   risk: ToolRisk;
   /** What happens until the user chooses in settings ('ask' when not given); the settings page shows the same */
@@ -58,30 +60,28 @@ export interface Tool<I = any> {
    * loads it with load_tools or calls it (deferred.ts)
    */
   deferred?: string;
-  /**
-   * Parameters the tool takes in another setup but not in this one (left out of parameters): what a call that gives one
-   * is told instead of "unknown parameter", why and the next step (e.g. reference images with an image model that takes none)
-   */
-  withheld?: Record<string, () => string>;
   /** Summary shown on the approval card (e.g. the search query) */
   summarize(input: I): string;
-  /** Repair and validate broken arguments. Throws if there is a problem */
+  /**
+   * A call's input from the model's arguments: read by the parse of the same Args as parameters, then repaired (trimmed,
+   * defaults, rules across fields). Throws what does not fit, which the model is told
+   */
   prepare(raw: unknown): I;
   /**
    * Before the user is asked: what the call will do, for its approval card (a file's new text beside its current one),
    * from what prepare cannot read; throws why it can only fail, and then the user is not asked
    */
-  plan?(input: I): Promise<unknown>;
+  plan?(input: I): Promise<P>;
   /**
    * For a tool whose changes are known only once it has run where it changes nothing (bash): its plan is made for every
    * call, also one it may make without asking, and the user is asked, every time, when this says so of the plan
    */
-  asksAfterPlan?(plan: unknown): boolean;
+  asksAfterPlan?(plan: P): boolean;
   /**
    * For a call that asks as another tool does (a bash line that runs Python, as run_javascript): that tool, whose
    * setting "Always allow" on the call's card sets
    */
-  allowsAs?(plan: unknown): string | undefined;
+  allowsAs?(plan: P): string | undefined;
   execute(input: I, ctx: ToolContext): Promise<ToolResult>;
 }
 

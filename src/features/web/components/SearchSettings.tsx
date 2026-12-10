@@ -13,7 +13,8 @@ import { KeyPanel } from '../../../components/KeyPanel';
 import { AccountRow } from '../../../components/settings/AccountRow';
 import { Button, Icon, Select, cx } from '../../../components/ui';
 import { Group, ModelChoice, PermissionRow, Row, ToggleRow } from '../../../components/settings/settings-ui';
-import { providerSearchRoute, webSettings } from '../state';
+import { providerSearchRoute, SEARCH_ENGINES, webSettings } from '../state';
+import { isOneOf } from '../../../lib/parse';
 import { t } from '../messages';
 import { sentences } from '../../../components/messages';
 
@@ -51,7 +52,10 @@ export function SearchSettings() {
             <Row
               label={t('settings.engine')}
               control={
-                <Select aria-label={t('settings.engine')} value={w.searchEngine} onChange={(e) => void webSettings.save({ searchEngine: e.currentTarget.value as 'builtin' | 'tools' })}>
+                <Select aria-label={t('settings.engine')} value={w.searchEngine} onChange={(e) => {
+                    const v = e.currentTarget.value;
+                    if (isOneOf(SEARCH_ENGINES, v)) void webSettings.save({ searchEngine: v });
+                  }}>
                   <option value="builtin">{t('settings.engineNative')}</option>
                   <option value="tools">Tavily</option>
                 </Select>
@@ -73,7 +77,8 @@ export function SearchSettings() {
           <PermissionRow label={t('settings.tavilyPermission')} tools={['web_search']} />
         </ToggleRow>
         {SERVICE_ORDER.map((id) => {
-          const a = accountById(id)!;
+          const a = accountById(id);
+          if (!a) return null;
           return (
             <AccountRow key={id} id={id} title={a.label} host={a.host} open={open === id} onToggle={() => setOpen(open === id ? '' : id)}>
               <KeyPanel accountId={id} compact />

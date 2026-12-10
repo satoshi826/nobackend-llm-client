@@ -14,7 +14,9 @@ export async function posterOf(video: Blob): Promise<{ poster: Blob | null; widt
     const canvas = document.createElement('canvas');
     canvas.width = v.videoWidth;
     canvas.height = v.videoHeight;
-    canvas.getContext('2d')!.drawImage(v, 0, 0);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return { poster: null };
+    ctx.drawImage(v, 0, 0);
     const poster = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.8));
     return { poster, width: v.videoWidth || undefined, height: v.videoHeight || undefined };
   } catch {

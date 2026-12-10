@@ -27,3 +27,10 @@ export function trashIcon(): SVGSVGElement {
   svg.append(path);
   return svg;
 }
+
+/** The page's #root, which its index.html always has */
+export function pageRoot(): HTMLElement {
+  const el = document.getElementById('root');
+  if (!el) throw new Error('#root is missing');
+  return el;
+}

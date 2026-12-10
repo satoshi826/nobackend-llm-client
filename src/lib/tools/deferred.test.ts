@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { LOAD_TOOLS, loadedTools, stepTools } from './deferred';
-import { checkArguments } from './check';
 import type { Tool } from './types';
 import type { MessageRecord } from '../db/schema';
 import { setLang } from '../i18n';
@@ -32,8 +31,8 @@ describe('deferred tools', () => {
     setLang('en');
     try {
       const load = stepTools(all, new Set()).sent[2];
-      expect(() => checkArguments(load, { names: ['delete'] })).toThrow('Parameter "names[0]" must be one of: "move", "remove".');
-      expect(() => load.prepare(checkArguments(load, { names: [] }))).toThrow('Name the tools to load: move, remove.');
+      expect(() => load.prepare({ names: ['delete'] })).toThrow('Parameter "names[0]" must be one of: "move", "remove".');
+      expect(() => load.prepare({ names: [] })).toThrow('Name the tools to load: move, remove.');
     } finally {
       setLang('ja');
     }
@@ -41,7 +40,7 @@ describe('deferred tools', () => {
 
   it('says which it loaded and what each does', async () => {
     const load = stepTools(all, new Set(['move'])).sent[2];
-    const input = load.prepare(checkArguments(load, { names: ['remove', 'move', 'remove'] }));
+    const input = load.prepare({ names: ['remove', 'move', 'remove'] });
     expect(input).toEqual({ names: ['remove', 'move'] });
     const r = await load.execute(input, {} as never);
     expect(r.content).toBe('Loaded for the rest of the conversation, to call from your next step on:\n- remove: Removes a file.\n- move: Moves a file. (loaded already)');

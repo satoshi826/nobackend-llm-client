@@ -20,11 +20,14 @@ import { extractText } from '../files';
 import { makeFetchUrlTool, webSearchTool } from './tools';
 import { resultScale } from '../../lib/tools/caps';
 
+/** Where search runs on connections with their own: 'builtin' (native) or 'tools' (Tavily) */
+export const SEARCH_ENGINES = ['builtin', 'tools'] as const;
+
 interface WebSettings {
   /** Web search on (the default; off only in settings) */
   enabled: boolean;
   /** On connections with their own search: 'builtin' (native, the default) or 'tools' (Tavily, when usable) */
-  searchEngine: 'builtin' | 'tools';
+  searchEngine: (typeof SEARCH_ENGINES)[number];
   /** The model that reads fetched pages ("provider|model"; '' = the conversation's) */
   readerModel: string;
 }

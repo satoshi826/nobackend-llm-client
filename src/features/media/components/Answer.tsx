@@ -4,7 +4,7 @@
 // screen: model names show as stored until the media chunk is here, and a press waits for it
 import { useEffect, useState } from 'preact/hooks';
 import type { MessageRecord } from '../../../lib/db/schema';
-import type { ImageReference } from '../records';
+import type { ImageReference, VideoResult } from '../records';
 import type { Part } from '../../../lib/providers/types';
 import { formatNumber, formatUsd } from '../../../lib/i18n';
 import { IdleButton, IdleIconButton } from '../../../components/IdleButton';
@@ -106,7 +106,8 @@ export function ImageAnswer({ m }: { m: MessageRecord }) {
 
 /** The line under an image answer: the same picture again (its seed), the model or what was done, the size, the cost */
 export function ImageFooter({ m }: { m: MessageRecord }) {
-  const img = m.image!;
+  const img = m.image;
+  if (!img) return null;
   const p = img.params;
   const first = filesOf(m)[0];
   const cost = costText(img.costUsd, img.costEstimated);
@@ -141,11 +142,10 @@ export function ImageFooter({ m }: { m: MessageRecord }) {
 // ---- videos ----
 /** A video answer (renders nothing for other messages) */
 export function VideoAnswer({ m }: { m: MessageRecord }) {
-  return m.video ? <VideoAnswerBody m={m} /> : null;
+  return m.video ? <VideoAnswerBody m={m} v={m.video} /> : null;
 }
 
-function VideoAnswerBody({ m }: { m: MessageRecord }) {
-  const v = m.video!;
+function VideoAnswerBody({ m, v }: { m: MessageRecord; v: VideoResult }) {
   const p = v.params;
   const file = filesOf(m)[0];
   // The poster first; the video itself (megabytes) only once it is played
@@ -156,6 +156,7 @@ function VideoAnswerBody({ m }: { m: MessageRecord }) {
   if (m.status === 'streaming') return <Working label={tv('answer.making')} since={m.createdAt} progress={videoProgress.value[m.id]} note={resumable ? tv('answer.waitNote') : tv('answer.waitNoteOnce')} />;
   // Waiting again and making again need the provider's key
   const rerun = videoProviderReady(p.providerId);
+  const parentId = m.parentId;
   // The box keeps the video's shape (stored with it), so nothing moves when it starts
   const box = singleBox(file?.width ?? 16, file?.height ?? 9);
   return (
@@ -177,7 +178,7 @@ function VideoAnswerBody({ m }: { m: MessageRecord }) {
             </span>
           </button>
         ))}
-      {rerun && (((m.status === 'aborted' || m.status === 'error') && v.job) || (m.status === 'error' && v.suggestedModel && m.parentId)) && (
+      {rerun && (((m.status === 'aborted' || m.status === 'error') && v.job) || (m.status === 'error' && v.suggestedModel && parentId)) && (
         <div class="flex flex-wrap gap-1.5">
           {(m.status === 'aborted' || m.status === 'error') && v.job && (
             <IdleButton class="text-xs" variant="outline" onClick={async () => (await loadRuntime()).resumeVideoJob(m.id)}>
@@ -185,8 +186,8 @@ function VideoAnswerBody({ m }: { m: MessageRecord }) {
               {tv('answer.waitAgain')}
             </IdleButton>
           )}
-          {m.status === 'error' && v.suggestedModel && m.parentId && (
-            <IdleButton class="text-xs" variant="outline" onClick={async () => (await loadRuntime()).runVideoJob(m.conversationId, m.parentId!, { model: v.suggestedModel })}>
+          {m.status === 'error' && v.suggestedModel && parentId && (
+            <IdleButton class="text-xs" variant="outline" onClick={async () => (await loadRuntime()).runVideoJob(m.conversationId, parentId, { model: v.suggestedModel })}>
               <Icon name="swap" class="size-3.5" />
               {tv('answer.tryModel', { model: v.suggestedModel })}
             </IdleButton>
@@ -199,7 +200,8 @@ function VideoAnswerBody({ m }: { m: MessageRecord }) {
 
 /** The line under a video answer: the model, its length and shape, the cost */
 export function VideoFooter({ m }: { m: MessageRecord }) {
-  const v = m.video!;
+  const v = m.video;
+  if (!v) return null;
   const p = v.params;
   const cost = costText(v.costUsd, v.costEstimated);
   return (
@@ -256,7 +258,6 @@ export function RequestReferences({ refs, max = refs.length, align = 'end' }: { 
 export function UserMediaRequest({ m }: { m: MessageRecord }) {
   const r = m.imageRequest;
   const v = m.videoRequest;
-  if (!r && !v) return null;
   const text = r
     ? r.op === 'generate'
       ? [ti('request.image'), r.aspectRatio ?? r.size, r.variants > 1 && ti('countMany', { n: formatNumber(r.variants) }), r.qualityTags && ti('request.qualityTags'), !!r.references?.length && ti('bar.refs', { n: formatNumber(r.references.length) })]
@@ -265,7 +266,10 @@ export function UserMediaRequest({ m }: { m: MessageRecord }) {
       : r.op === 'upscale'
         ? ti('request.upscale')
         : ti('request.removeBg')
-    : [tv('request.video'), seconds(v!.duration), v!.resolution, v!.aspectRatio, v!.startFileId && tv('request.fromImage')].filter(Boolean).join(' · ');
+    : v
+      ? [tv('request.video'), seconds(v.duration), v.resolution, v.aspectRatio, v.startFileId && tv('request.fromImage')].filter(Boolean).join(' · ')
+      : undefined;
+  if (text === undefined) return null;
   return (
     <>
       <div class="mb-1 flex items-center gap-1 text-xs text-accent-text" data-tip={r ? (r.qualityTags ? `${ti('request.title')}\n${r.qualityTags.text}` : ti('request.title')) : tv('request.title')}>

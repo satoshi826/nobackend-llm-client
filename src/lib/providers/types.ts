@@ -1,6 +1,7 @@
 // Type definitions for the provider layer
 // This layer does not depend on UI or DB.
 import type { Endpoint } from './endpoints';
+import type { ChatBody } from './openai-compatible';
 
 export type { AdapterKind } from './endpoints';
 
@@ -367,9 +368,11 @@ export interface ProviderPreset {
   };
   /** The model list's path, where it is not the adapter's own */
   modelsPath?: string;
-  mapModel?(raw: any, providerId: string): ModelInfo | null;
-  transformRequest?(body: Record<string, any>, req: ChatRequest): Record<string, any>;
-  parseExtra?(chunk: any, seen: Set<string>): ProviderEvent[];
+  /** A model of the provider's model list, as received; null for one the app does not list */
+  mapModel?(raw: unknown, providerId: string): ModelInfo | null;
+  transformRequest?(body: ChatBody, req: ChatRequest): ChatBody;
+  /** What else a stream's event (as received) says, in the provider's own fields */
+  parseExtra?(chunk: unknown, seen: Set<string>): ProviderEvent[];
   /** Read the balance etc. from response headers (the vault passes back the connection's responseHeaders) */
   readHeaders?(headers: Headers): ProviderEvent[];
   /** Balance API that takes the normal key (called through the key vault, on the provider's own host) */
@@ -383,7 +386,7 @@ export interface BalanceApi {
   /** 'key': what is left of this key's spending limit, not the account balance */
   scope?: 'account' | 'key';
   /** The balance in USD; undefined when the answer has none (no limit, another currency) */
-  read(json: any): number | undefined;
+  read(json: unknown): number | undefined;
 }
 
 export interface ProviderAdapter {

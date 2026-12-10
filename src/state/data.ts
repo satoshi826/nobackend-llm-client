@@ -7,7 +7,8 @@ import { loadConversations } from './conversations';
 import { loadFeatureData, loadLaterData } from './lifecycle';
 import { stopAll } from './runs';
 import { clearAllKeys } from './keys';
-import { decryptFile, decryptSecret, encryptFile, readFileHeader, UnsupportedBlobError, type EncryptedBlob } from '../lib/crypto/passphrase';
+import { decryptFile, decryptSecret, encryptFile, parseEncryptedBlob, readFileHeader, UnsupportedBlobError } from '../lib/crypto/passphrase';
+import { isRecord } from '../lib/parse';
 import { t } from './messages';
 import { keepData } from './keep-data';
 import { forgetStoredData } from './mirror';
@@ -83,8 +84,10 @@ async function opened(file: Blob, password?: string): Promise<Blob> {
   try {
     const chunked = await readFileHeader(file);
     if (chunked) return await decryptFile(file, chunked, password);
-    const wrapped = JSON.parse(await file.text()) as { enc?: EncryptedBlob };
-    return new Blob([await decryptSecret(wrapped.enc as EncryptedBlob, password)]);
+    const wrapped: unknown = JSON.parse(await file.text());
+    const blob = parseEncryptedBlob(isRecord(wrapped) ? wrapped.enc : undefined);
+    if (!blob) throw new UnsupportedBlobError();
+    return new Blob([await decryptSecret(blob, password)]);
   } catch (e) {
     // A file this app cannot open says so; anything else is a wrong password or a damaged file
     if (e instanceof UnsupportedBlobError || outOfMemory(e)) throw e;

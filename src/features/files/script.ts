@@ -12,7 +12,8 @@ import { stoppedText, type SandboxReach, type ScriptJob, type ScriptResult, type
 import type { Tool } from '../../lib/tools/types';
 import { formatBytes, formatNumber, TranslatedError } from '../../lib/i18n';
 import type { FolderEntry, OutsideFiles, SitesAsked, SkillFolders } from './tools';
-import { ALLOWED_SITES, blockedText, obj, pathContext, REFETCH_NOTE, skillFile } from './tools/context';
+import { ALLOWED_SITES, blockedText, pathContext, REFETCH_NOTE, skillFile } from './tools/context';
+import { args, array, boolean, optional, string } from '../../lib/tools/args';
 import { t } from './messages';
 import { scaled } from '../../lib/tools/caps';
 import { RUN_JAVASCRIPT } from './tools/names';
@@ -145,6 +146,12 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
         ? " Its fetch reaches any https address, and an ES module can import a package from a CDN (import x from 'https://esm.sh/<package>')."
         : ` Its fetch and imports reach ${ALLOWED_SITES}, and an ES module can import a package from a CDN among them by its https address; a request to another site fails, and the user is asked whether to allow it.`;
   const refetched = deps.refetch && deps.reach !== 'none' ? REFETCH_NOTE : '';
+  const a = args(RUN_JAVASCRIPT, {
+    code: optional(string({ description: 'The JavaScript to run. Give code or path.' })),
+    path: optional(string({ description: 'A .js file to run instead.' })),
+    args: optional(array(string(), { description: 'Optional, with path: its command-line arguments (process.argv.slice(2)).' })),
+    dom: optional(boolean({ description: 'Optional. true for document and DOMParser.' }))
+  });
   /**
    * A file to run, by the path the model gave: its path as the model sees it, the skill it is in, and its size and
    * text (undefined: there is no such file); else why it cannot run: not a .js, .cjs or .mjs file
@@ -152,8 +159,9 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
   const scriptPath = (raw: string) => {
     const outside = deps.attachments();
     const w = resolveModelPath(raw, pathContext(deps.workDir(), deps.skills, outside), 'read');
-    const a = w.store === 'attachment' ? outside.files.find((x) => x.file.id === w.id)! : undefined;
-    const path = w.store === 'work' ? userPath(deps.workDir() + w.inner) : w.store === 'skill' ? skillPath(w.skill, w.inner) : attachmentPath(a!.name);
+    const a = w.store === 'attachment' ? outside.files.find((x) => x.file.id === w.id) : undefined;
+    if (w.store === 'attachment' && !a) throw noScript(raw);
+    const path = w.store === 'work' ? userPath(deps.workDir() + w.inner) : w.store === 'skill' ? skillPath(w.skill, w.inner) : attachmentPath(a?.name ?? '');
     if (!isScript(path)) throw new TranslatedError(() => t('script.notJs', { path }));
     const file = async (): Promise<{ bytes: number; data: string | Blob } | undefined> => {
       if (a) return { bytes: a.file.bytes, data: await deps.data(a.file) };
@@ -167,15 +175,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
     name: RUN_JAVASCRIPT,
     label: t('script.label'),
     description: `Run JavaScript as Node runs it, in an isolated sandbox${deps.reach === 'none' ? ' with no network' : ''}: code inline as \`node -e\` runs it, or a .js file by its path as \`node <path> <args>\` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. It has Node's process, console, timers, fs, path, util and url by require or import, and .js and .json files by relative path; with dom: true, also document and DOMParser; no other packages or child processes.${network}${refetched} It starts in the working folder, with its files; /skills/<name>/ and /attachments/ are there too. What it writes in the working folder is offered to the user to save.`,
-    parameters: {
-      type: 'object',
-      properties: {
-        code: { type: 'string', description: 'The JavaScript to run. Give code or path.' },
-        path: { type: 'string', description: 'A .js file to run instead.' },
-        args: { type: 'array', items: { type: 'string' }, description: 'Optional, with path: its command-line arguments (process.argv.slice(2)).' },
-        dom: { type: 'boolean', description: 'Optional. true for document and DOMParser.' }
-      }
-    },
+    parameters: a.schema,
     risk: 'exec',
     // A file run by its path is shown as the file, its text one press away: code given inline is on the card itself
     async plan(i): Promise<PlannedScript | undefined> {
@@ -186,11 +186,11 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
     },
     summarize: (i) => ('code' in i ? (i.code.split('\n').find((l) => l.trim()) ?? '') : [i.path, ...i.args].join(' ')),
     prepare(raw) {
-      const r = obj(raw);
-      const code = typeof r.code === 'string' && r.code.trim() ? r.code : '';
-      const path = typeof r.path === 'string' ? r.path.trim() : '';
+      const r = a.parse(raw);
+      const code = r.code?.trim() ? r.code : '';
+      const path = r.path?.trim() ?? '';
       if (!code === !path) throw new TranslatedError(() => t('script.codeOrPath'));
-      const rest = { args: Array.isArray(r.args) ? r.args.filter((x): x is string => typeof x === 'string') : [], dom: r.dom === true };
+      const rest = { args: r.args ?? [], dom: r.dom ?? false };
       return code ? { code, ...rest } : { path: scriptPath(path).path, ...rest };
     },
     async execute(i, ctx) {
@@ -227,7 +227,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
         files[m.path] = await sandboxData(data);
       }
       const run = { args: i.args, cwd, files, readOnly: [...READ_ONLY_TOPS] };
-      const r = await deps.run('code' in i ? { code: i.code, ...run } : { main: main!, ...run }, { dom: i.dom, signal: ctx.signal });
+      const r = await deps.run(main ? { main, ...run } : { code: 'code' in i ? i.code : '', ...run }, { dom: i.dom, signal: ctx.signal });
       const what = main ?? 'The code';
       const sites = r.blocked && { hosts: r.blocked, answer: await deps.askSites(ctx.toolCallId, r.blocked, ctx.signal) };
       const blocked = sites ? [blockedText(sites.hosts, sites.answer, 'run it again')] : [];
@@ -261,7 +261,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
             const path = cleanFileName(p.slice(cwd.length + 1), 'txt');
             const bytes = typeof v === 'string' ? new TextEncoder().encode(v) : v;
             const text = typeof v === 'string' ? v : asText(v);
-            const blob = new Blob([bytes as Uint8Array<ArrayBuffer>]);
+            const blob = new Blob([typeof v === 'string' ? v : v.slice()]);
             const mime = await fileMime(path, blob);
             return { path, bytes: bytes.length, ...(text !== undefined && isTextMime(mime) ? { text } : { data: blob.slice(0, blob.size, mime), mime }) };
           })

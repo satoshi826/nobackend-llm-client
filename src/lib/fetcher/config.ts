@@ -4,10 +4,11 @@
 import { getLang } from '../i18n';
 import { fetchRoutes, type FetchCheck } from './protocol';
 
-const SAME_ORIGIN_PATH = `${(import.meta as any).env?.BASE_URL ?? '/'}fetch/`;
-export const FETCH_URL: string = (import.meta as any).env?.VITE_FETCH_URL || (typeof location !== 'undefined' ? new URL(SAME_ORIGIN_PATH, location.origin).toString() : SAME_ORIGIN_PATH);
+const SAME_ORIGIN_PATH = `${import.meta.env.BASE_URL}fetch/`;
+const configured: unknown = import.meta.env.VITE_FETCH_URL;
+export const FETCH_URL: string = typeof configured === 'string' && configured ? configured : typeof location !== 'undefined' ? new URL(SAME_ORIGIN_PATH, location.origin).toString() : SAME_ORIGIN_PATH;
 /** The fetch page's relay and Jina Reader, for settings to show (a fetch page built on its own gets the same VITE_FETCH_RELAY_URL) */
-export const FETCH_ROUTES = fetchRoutes((import.meta as any).env ?? {});
+export const FETCH_ROUTES = fetchRoutes(import.meta.env);
 /**
  * A GET that a page or code in the sandbox made and the site refused (CORS) is fetched again through the fetch page,
  * only with a relay: the fetch page's own request is refused the same way
@@ -24,7 +25,8 @@ export function fetchPageUrl(params: { url: string; mode: 'read' | 'save'; check
   // In the fragment: the address the model asked for must not reach the host's request logs
   const u = new URL(FETCH_URL);
   const theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
-  const { check, ...rest } = params as typeof params & { check?: FetchCheck };
-  u.hash = new URLSearchParams({ ...rest, ...(check ? { check: JSON.stringify(check) } : {}), app: location.origin, lang: getLang(), theme }).toString();
+  const what: Record<string, string> =
+    'view' in params ? { view: params.view } : 'url' in params ? { url: params.url, mode: params.mode, ...(params.check && { check: JSON.stringify(params.check) }) } : { mode: params.mode };
+  u.hash = new URLSearchParams({ ...what, app: location.origin, lang: getLang(), theme }).toString();
   return u.toString();
 }

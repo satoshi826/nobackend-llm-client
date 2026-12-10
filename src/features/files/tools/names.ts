@@ -27,4 +27,7 @@ const LABEL_KEYS = {
   [PREVIEW_PAGE]: 'tool.preview'
 } as const;
 /** Tool card title for a file tool (undefined for other tools) */
-export const fileToolLabel = (name: string): string | undefined => (name in LABEL_KEYS ? t(LABEL_KEYS[name as keyof typeof LABEL_KEYS]) : undefined);
+export function fileToolLabel(name: string): string | undefined {
+  const key = Object.entries(LABEL_KEYS).find(([n]) => n === name)?.[1];
+  return key && t(key);
+}

@@ -33,7 +33,9 @@ export async function fitReference(blob: Blob, limit: ReferenceLimit, count = 1)
     for (let i = 0; ; i++) {
       const size = fitSize(bmp.width, bmp.height, limit, shrink);
       const canvas = new OffscreenCanvas(size.width, size.height);
-      canvas.getContext('2d')!.drawImage(bmp, 0, 0, size.width, size.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('No 2D canvas');
+      ctx.drawImage(bmp, 0, 0, size.width, size.height);
       const out = await canvas.convertToBlob({ type, quality: 0.9 });
       if (out.size <= budget || i === 6) return out;
       // WebP first (it keeps transparency), then fewer pixels in proportion to what is over

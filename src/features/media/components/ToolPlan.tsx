@@ -4,6 +4,8 @@ import { conversations, currentConv, messages } from '../../../state/conversatio
 import { formatUsd } from '../../../lib/i18n';
 import { useEffect, useState } from 'preact/hooks';
 import type { ImageReference } from '../records';
+import type { ImageToolInput } from '../image/tool';
+import { isRecord, stringOf } from '../../../lib/parse';
 import { currentImageModel, imageModelFor, privacyLabelOf } from '../image/models';
 import { estimateCost } from '../image/cost';
 import { toolParams, toolReferenceIds } from '../image/tool-run';
@@ -13,12 +15,23 @@ import { sentPrompt } from '../image/presets';
 import { RequestDetails } from './ToolDetail';
 import { t } from '../image/messages';
 
+/** What a call asks for, as far as it can be read before it runs (it is checked when it runs) */
+function plannedInput(raw: unknown): Partial<ImageToolInput> {
+  if (!isRecord(raw)) return {};
+  return {
+    prompt: stringOf(raw.prompt),
+    negative_prompt: stringOf(raw.negative_prompt),
+    aspect_ratio: stringOf(raw.aspect_ratio),
+    reference_images: Array.isArray(raw.reference_images) ? raw.reference_images.filter((x): x is string => typeof x === 'string') : undefined
+  };
+}
+
 /** Approval card note for generate_image: model, who sees the prompt, and the estimated price with the images it names */
 export function imageToolNote(p: ToolPart): string {
   const m = currentImageModel.value;
   if (!m) return t('tool.noteNoModel');
   const role = referenceRole(m) ?? 'content';
-  const refs = ((p.input ?? {}) as { reference_images?: string[] }).reference_images?.map((fileId): ImageReference => ({ fileId, role })) ?? [];
+  const refs = plannedInput(p.input).reference_images?.map((fileId): ImageReference => ({ fileId, role })) ?? [];
   const req = { ...toolParams(currentConv.value, {}), ...(refs.length ? { references: refs } : {}) };
   // Unknown when what the references add is
   const cost = referencesUnpriced(req, m) ? undefined : estimateCost(req);
@@ -48,7 +61,7 @@ function usePlannedReferences(refs: string[] | undefined): ImageReference[] | un
 /** What a generate_image call will send, before it runs */
 export function PlannedRequest({ p }: { p: ToolPart }) {
   const conv = conversations.value.find((c) => c.id === currentConv.value.id) ?? currentConv.value;
-  const input = (p.input ?? {}) as { prompt?: string; negative_prompt?: string; aspect_ratio?: string; reference_images?: string[] };
+  const input = plannedInput(p.input);
   const references = usePlannedReferences(input.reference_images);
   const params = toolParams(conv, input);
   const m = imageModelFor(conv);

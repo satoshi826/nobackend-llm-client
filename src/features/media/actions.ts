@@ -32,7 +32,7 @@ const costText = (cost: number | undefined) => (cost === undefined ? ti('lb.cost
 function editCost(op: EditOp, item: MediaItem, scale?: 2 | 4) {
   const rt = runtime.value;
   const providerId = rt?.editProviderFor(op, madeBy(item));
-  return providerId && costText(rt!.estimateCost({ op, providerId, model: '', prompt: '', variants: 1, safeMode: false, format: 'png', ...(scale ? { scale } : {}) }));
+  return rt && providerId && costText(rt.estimateCost({ op, providerId, model: '', prompt: '', variants: 1, safeMode: false, format: 'png', ...(scale ? { scale } : {}) }));
 }
 
 export function registerMediaActions() {
@@ -44,7 +44,7 @@ export function registerMediaActions() {
     offer: (item) => {
       const rt = runtime.value;
       const m = rt?.editModelFor(madeBy(item));
-      return m && { title: ti('lb.editTitle', { model: m.name, cost: costText(rt!.estimateCost(rt!.editParams(m, item.fileId, ''))) }) };
+      return rt && m && { title: ti('lb.editTitle', { model: m.name, cost: costText(rt.estimateCost(rt.editParams(m, item.fileId, ''))) }) };
     },
     run: async (item, text) => (await loadRuntime()).editImage(item.fileId, text ?? '', madeBy(item))
   });

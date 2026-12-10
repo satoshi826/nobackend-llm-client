@@ -7,6 +7,7 @@ import { base64ToBlob, blobToBase64 } from '../../../../lib/base64';
 import type { ImageParams } from '../../records';
 import { ProviderFailure } from '../../../../lib/providers/errors';
 import { fetchModelList, jsonPost, send, type Connection } from '../../api';
+import { fieldsOf, listOf, stringOf, stringsOf } from '../../../../lib/parse';
 import type { ImageProvider } from './types';
 import { aspectAndTier, perImage, sizeGrid, type ImageModelInfo } from './common';
 import { t } from '../messages';
@@ -21,16 +22,17 @@ const PRICES: { match: RegExp; generation?: number; resolutions?: Record<string,
 const sized = (id: string) => /^gemini-([3-9]|\d{2})/.test(id);
 export const isGeminiImageModel = (id: string) => /-image(-|$)|nano-banana/.test(id);
 
-export function mapGeminiImageModel(raw: any, providerId = 'gemini'): ImageModelInfo | null {
-  const id = String(raw?.name ?? raw?.id ?? '').replace(/^models\//, '');
+export function mapGeminiImageModel(raw: unknown, providerId = 'gemini'): ImageModelInfo | null {
+  const r = fieldsOf(raw);
+  const id = (stringOf(r.name) ?? stringOf(r.id) ?? '').replace(/^models\//, '');
   if (!id || !isGeminiImageModel(id)) return null;
-  const methods: string[] = Array.isArray(raw.supportedGenerationMethods) ? raw.supportedGenerationMethods : ['generateContent'];
+  const methods = Array.isArray(r.supportedGenerationMethods) ? stringsOf(r.supportedGenerationMethods) : ['generateContent'];
   if (!methods.includes('generateContent')) return null;
   const price = PRICES.find((p) => p.match.test(id));
   return {
     providerId,
     id,
-    name: String(raw.displayName ?? id),
+    name: stringOf(r.displayName) ?? id,
     privacy: 'unknown',
     traits: [],
     promptStyle: 'natural',
@@ -60,9 +62,13 @@ export function buildGeminiImageBody(p: ImageParams, seed?: number, m?: ImageMod
 
 /** The images of a generateContent answer; thought images (interim drafts) are skipped */
 async function imagesOf(res: Response): Promise<Blob[]> {
-  const data = await res.json();
-  const parts: any[] = data?.candidates?.[0]?.content?.parts ?? [];
-  return parts.filter((x) => x?.inlineData?.data && !x.thought).map((x) => base64ToBlob(String(x.inlineData.data), String(x.inlineData.mimeType ?? 'image/png')));
+  const data: unknown = await res.json();
+  const parts = listOf(fieldsOf(fieldsOf(listOf(fieldsOf(data).candidates)[0]).content).parts);
+  return parts.flatMap((x) => {
+    const part = fieldsOf(x);
+    const inline = fieldsOf(part.inlineData);
+    return typeof inline.data === 'string' && inline.data && !part.thought ? [base64ToBlob(inline.data, stringOf(inline.mimeType) ?? 'image/png')] : [];
+  });
 }
 
 const contentUrl = (cfg: Connection, model: string) => joinUrl(cfg.baseUrl, `models/${encodeURIComponent(model)}:generateContent`);
@@ -76,7 +82,7 @@ export const geminiImageProvider: ImageProvider = {
     'generationConfig.seed': { offered: 'every image model' },
     safetySettings: { out: 'not yet offered' }
   },
-  listModels: (c) => fetchModelList(c, joinUrl(c.config.baseUrl, 'models?pageSize=200'), (r) => mapGeminiImageModel(r, c.config.id), (data) => data?.models),
+  listModels: (c) => fetchModelList(c, joinUrl(c.config.baseUrl, 'models?pageSize=200'), (r) => mapGeminiImageModel(r, c.config.id), (data) => fieldsOf(data).models),
   async generate(p, m, c, refs = []) {
     const inline = await Promise.all(refs.map(async (r) => ({ mimeType: r.image.type || 'image/png', data: await blobToBase64(r.image) })));
     const results = await perImage(p.variants, async (i) =>

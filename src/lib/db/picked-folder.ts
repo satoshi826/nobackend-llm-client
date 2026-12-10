@@ -16,34 +16,28 @@ import { TranslatedError } from '../i18n';
 import { t } from './messages';
 import { MAX_FILE_BYTES, MAX_FOLDERS, pathKey } from '../paths';
 import { StaleWrite, type Disk, type Listed } from './folder-store';
+import { isRecord } from '../parse';
 
 type Dir = FileSystemDirectoryHandle;
 type FileHandle = FileSystemFileHandle;
 
-/** What the browser offers beyond the DOM typings: leave to use a handle, and moving an entry */
-interface WithLeave {
-  queryPermission(o: { mode: 'readwrite' }): Promise<PermissionState>;
-  requestPermission(o: { mode: 'readwrite' }): Promise<PermissionState>;
-}
+const isDir = (h: FileSystemHandle): h is Dir => h.kind === 'directory';
+const isFile = (h: FileSystemHandle): h is FileHandle => h.kind === 'file';
+
+/** A folder's handle as the settings keep it (the database clones it as it is) */
+export const isFolderHandle = (v: unknown): v is Dir => isRecord(v) && v.kind === 'directory';
 
 /** Asks the user for leave to use a folder (from a click), when the browser does not give it already; true once given */
-export const askLeave = async (root: Dir) => (await (root as Dir & WithLeave).requestPermission({ mode: 'readwrite' })) === 'granted';
-
-interface Movable {
-  move?(to: Dir, name: string): Promise<void>;
-}
-interface ObserverRecord {
-  relativePathComponents: string[];
-}
-type ObserverConstructor = new (fn: (records: ObserverRecord[]) => void) => { observe(h: Dir, o: { recursive: boolean }): Promise<void>; disconnect(): void };
+export const askLeave = async (root: Dir) => (await root.requestPermission?.({ mode: 'readwrite' })) === 'granted';
 
 /** Whether this browser lets the user pick a folder for the app to read and write */
-export const canPickFolder = (): boolean => typeof (globalThis as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function';
+export const canPickFolder = (): boolean => typeof globalThis.showDirectoryPicker === 'function';
 
 /** Asks the user for a folder (null when they cancel) */
 export async function pickFolder(): Promise<Dir | null> {
+  if (!globalThis.showDirectoryPicker) throw new Error('This browser cannot pick a folder');
   try {
-    return await (globalThis as unknown as { showDirectoryPicker(o: { mode: 'readwrite'; id: string }): Promise<Dir> }).showDirectoryPicker({ mode: 'readwrite', id: 'files' });
+    return await globalThis.showDirectoryPicker({ mode: 'readwrite', id: 'files' });
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') return null;
     throw e;
@@ -89,7 +83,7 @@ async function folderAt(root: Dir, names: string[], make: boolean): Promise<Dir 
   let dir = root;
   for (const name of names) {
     const h = await find(dir, name);
-    if (h?.kind === 'directory') dir = h as Dir;
+    if (h && isDir(h)) dir = h;
     else if (h) throw new StaleWrite(name);
     else if (make) dir = await dir.getDirectoryHandle(name.normalize('NFC'), { create: true });
     else return undefined;
@@ -100,7 +94,8 @@ async function folderAt(root: Dir, names: string[], make: boolean): Promise<Dir 
 /** Where a path is: its folder, and its entry there (when there is one) */
 async function place(root: Dir, path: string, make = false): Promise<{ dir: Dir; name: string; found?: FileSystemHandle } | undefined> {
   const names = namesOf(path);
-  const last = names.pop()!;
+  const last = names.pop();
+  if (last === undefined) return undefined;
   const dir = await folderAt(root, names, make);
   if (!dir) return undefined;
   const found = await find(dir, last);
@@ -120,8 +115,7 @@ async function writeFile(h: FileHandle, data: string | Blob) {
 
 /** Moves a file to a folder and name (copied, then removed, where the browser cannot move it) */
 async function moveFile(from: { dir: Dir; h: FileHandle }, to: Dir, name: string) {
-  const m = from.h as FileHandle & Movable;
-  if (m.move) return m.move(to, name);
+  if (from.h.move) return from.h.move(to, name);
   const copy = await to.getFileHandle(name, { create: true });
   await writeFile(copy, await from.h.getFile());
   await from.dir.removeEntry(from.h.name);
@@ -132,8 +126,8 @@ async function dropEmptyFolders(root: Dir, names: string[]) {
   for (let i = names.length; i > 0; i--) {
     const up = await folderAt(root, names.slice(0, i - 1), false);
     const dir = up && (await find(up, names[i - 1]));
-    if (!up || dir?.kind !== 'directory') return;
-    for await (const h of (dir as Dir).values()) if (!isSystemName(h.name)) return;
+    if (!up || !dir || !isDir(dir)) return;
+    for await (const h of dir.values()) if (!isSystemName(h.name)) return;
     await up.removeEntry(dir.name, { recursive: true });
   }
 }
@@ -142,9 +136,9 @@ async function dropEmptyFolders(root: Dir, names: string[]) {
 async function walk(dir: Dir, prefix: string, depth: number, out: { path: string; dir: Dir; h: FileHandle }[]) {
   for (const [, h] of await entriesOf(dir)) {
     const path = prefix + h.name.normalize('NFC');
-    if (h.kind === 'directory') {
-      if (!isDotFolder(h.name) && depth < MAX_FOLDERS) await walk(h as Dir, `${path}/`, depth + 1, out);
-    } else out.push({ path, dir, h: h as FileHandle });
+    if (isDir(h)) {
+      if (!isDotFolder(h.name) && depth < MAX_FOLDERS) await walk(h, `${path}/`, depth + 1, out);
+    } else if (isFile(h)) out.push({ path, dir, h });
   }
 }
 
@@ -164,7 +158,7 @@ export function pickedDisk(root: Dir, onAccess?: (allowed: boolean) => void) {
   };
   /** Whether the app may use the folder now (asked of the browser each time: the user can take the leave back) */
   async function mayUse(): Promise<boolean> {
-    const now = (await (root as Dir & WithLeave).queryPermission({ mode: 'readwrite' })) === 'granted';
+    const now = (await root.queryPermission?.({ mode: 'readwrite' })) === 'granted';
     tell(now);
     return now;
   }
@@ -175,7 +169,7 @@ export function pickedDisk(root: Dir, onAccess?: (allowed: boolean) => void) {
   // Told by the browser where it can; else read again when the page comes back to the front
   let observing = false;
   async function observe() {
-    const Observer = (globalThis as { FileSystemObserver?: ObserverConstructor }).FileSystemObserver;
+    const Observer = globalThis.FileSystemObserver;
     if (observing || !Observer) return;
     observing = true;
     try {
@@ -214,8 +208,8 @@ export function pickedDisk(root: Dir, onAccess?: (allowed: boolean) => void) {
     async read(path, limit) {
       await needLeave();
       const p = await place(root, path).catch((e) => (e instanceof StaleWrite ? undefined : Promise.reject(e)));
-      if (p?.found?.kind !== 'file') return undefined;
-      const f = await (p.found as FileHandle).getFile();
+      if (!p?.found || !isFile(p.found)) return undefined;
+      const f = await p.found.getFile();
       if (limit === undefined && f.size > MAX_FILE_BYTES) throw new TranslatedError(() => t('files.tooLarge', { path }));
       // Read now: the browser's File fails to read once the file changes
       return { data: new Blob([await f.slice(0, limit ?? f.size).arrayBuffer()]), version: versionOf(f) };
@@ -224,9 +218,11 @@ export function pickedDisk(root: Dir, onAccess?: (allowed: boolean) => void) {
       await needLeave();
       const p = await place(root, path);
       const found = p?.found;
-      const holds = over === undefined ? !found : found?.kind === 'file' && versionOf(await (found as FileHandle).getFile()) === over;
+      const holds = over === undefined ? !found : !!found && isFile(found) && versionOf(await found.getFile()) === over;
       if (!holds) throw new StaleWrite(path);
-      const target = p ?? (await place(root, path, true))!;
+      // Made where missing: only a file in the way stops it, as StaleWrite
+      const target = p ?? (await place(root, path, true));
+      if (!target) throw new StaleWrite(path);
       const h = await target.dir.getFileHandle(target.name, { create: true });
       await writeFile(h, data);
       return versionOf(await h.getFile());
@@ -240,21 +236,24 @@ export function pickedDisk(root: Dir, onAccess?: (allowed: boolean) => void) {
       if (dst?.found && !(await dst.found.isSameEntry(src.found))) throw new StaleWrite(to);
       const toNames = namesOf(to);
       const toName = toNames[toNames.length - 1].normalize('NFC');
-      const into = (await folderAt(root, toNames.slice(0, -1), true))!;
-      if (src.found.kind === 'file') {
+      const into = await folderAt(root, toNames.slice(0, -1), true);
+      if (!into) throw new StaleWrite(to);
+      const found = src.found;
+      if (isFile(found)) {
         // A change of case only, where the browser cannot move: by another name between
-        if (dst?.found && !(src.found as FileHandle & Movable).move) {
+        if (dst?.found && !found.move) {
           const between = `${src.name}.nbl-move`;
-          await moveFile({ dir: src.dir, h: src.found as FileHandle }, src.dir, between);
+          await moveFile({ dir: src.dir, h: found }, src.dir, between);
           await moveFile({ dir: src.dir, h: await src.dir.getFileHandle(between) }, into, toName);
-        } else await moveFile({ dir: src.dir, h: src.found as FileHandle }, into, toName);
-      } else {
+        } else await moveFile({ dir: src.dir, h: found }, into, toName);
+      } else if (isDir(found)) {
         // A folder: its files one by one; what the app does not list (.git) stays where it was
         const files: { path: string; dir: Dir; h: FileHandle }[] = [];
-        await walk(src.found as Dir, '', 0, files);
+        await walk(found, '', 0, files);
         for (const f of files) {
           const names = f.path.split('/');
-          const dir = (await folderAt(root, [...toNames, ...names.slice(0, -1)], true))!;
+          const dir = await folderAt(root, [...toNames, ...names.slice(0, -1)], true);
+          if (!dir) throw new StaleWrite(to);
           await moveFile(f, dir, names[names.length - 1]);
         }
       }

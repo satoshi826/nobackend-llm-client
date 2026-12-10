@@ -12,7 +12,9 @@ export function mayRetry(f: FetchFailure): boolean {
     case 'unreachable':
     case 'broken':
       return true;
-    default:
+    case 'too-big':
+    case 'bad-redirect':
+    case 'redirects':
       return false;
   }
 }

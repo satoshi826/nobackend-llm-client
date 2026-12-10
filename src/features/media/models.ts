@@ -43,7 +43,9 @@ export const PROVIDERS: { image: Record<ImageProviderId, ImageProvider>; video: 
 
 /** What a call to a provider takes: its connection and that connection's settings, its key (through the vault), the signal that stops it */
 export function callContext(id: string, signal?: AbortSignal): CallContext {
-  return { config: providerConfigOf(id)!, settings: connectionSettingsOf(id), auth: authFor(id), transport: vaultTransport, signal };
+  const config = providerConfigOf(id);
+  if (!config) throw new Error(`Unknown provider: ${id}`);
+  return { config, settings: connectionSettingsOf(id), auth: authFor(id), transport: vaultTransport, signal };
 }
 
 /** A model list (or a model's prices) that needs no key is fetched by the app itself; one that does goes through the vault with the key */

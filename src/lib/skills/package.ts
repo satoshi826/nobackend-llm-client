@@ -91,7 +91,8 @@ async function readEntries(all: Entry[], source: string, out: ReadResult) {
     const name = root ? `${source}/${root.slice(0, -1)}` : source;
     try {
       const inside = entries.filter((e) => e.path.startsWith(root));
-      const md = inside.find((e) => e.path.slice(root.length).toLowerCase() === 'skill.md')!;
+      const md = inside.find((e) => e.path.slice(root.length).toLowerCase() === 'skill.md');
+      if (!md) continue;
       const rest = inside.filter((e) => e !== md);
       // Sizes the zip gives, checked before anything is read or inflated
       if (rest.length > MAX_SKILL_FILES) throw new TranslatedError(() => t('files.tooMany', { max: formatNumber(MAX_SKILL_FILES) }));

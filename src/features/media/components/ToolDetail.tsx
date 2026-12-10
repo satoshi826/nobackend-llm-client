@@ -6,7 +6,8 @@ import { MediaGrid } from '../../../components/media/Thumb';
 import { formatUsd } from '../../../lib/i18n';
 import { RequestReferences } from './Answer';
 import { lazyPart } from '../lazy';
-import type { ImageToolDetails, ImageToolRequest } from '../image/tool';
+import type { ImageToolRequest } from '../image/tool';
+import { parseImageToolDetails } from '../image/tool-details';
 import { extrasText, t } from '../image/messages';
 
 const PlannedRequest = lazyPart(
@@ -57,7 +58,7 @@ export function RequestDetails({ req, planned, open, maxReferences }: { req: Ima
 /** Under a generate_image tool card: the full request (prompt, model, cost), then the images (or the "deleted" note) */
 export function ImageToolDetail({ p, owner }: { p: ToolPart; owner?: { conversationId: string; messageId: string } }) {
   // Images without sizes show as squares
-  const d = (p.uiDetails ?? {}) as ImageToolDetails;
+  const d = parseImageToolDetails(p.uiDetails);
   const ran = d.request && d.model ? { ...d.request, model: d.model } : undefined;
   return (
     <>

@@ -108,7 +108,7 @@ describe('the adapters\' requests for tool_choice and response_format', () => {
     const json = buildAnthropicBody(req({ toolChoice: 'none', responseFormat: { type: 'json' } }));
     expect(json.tool_choice).toEqual({ type: 'none' });
     expect(json.output_config).toBeUndefined();
-    expect(json.system[0].text).toMatch(/one JSON object only/);
+    expect(json.system?.[0].text).toMatch(/one JSON object only/);
   });
 
   it('sends them to Gemini as its JSON output and function calling mode', () => {

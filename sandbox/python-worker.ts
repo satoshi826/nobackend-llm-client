@@ -9,33 +9,52 @@
 // not. It runs the code, and answers on the port: { started },
 // { packages } as it loads them, { running }, then { result } or { failed }; and tells the page { imported }, the
 // modules the run imported from packages, for the Python after it. The page stops it afterwards.
-import type { loadPyodide as LoadPyodide, PyodideAPI } from 'pyodide';
-import { fromCdn, importAhead, importedFromPackages, runPython, type Lock, type PyResult, type PyRun } from './python-runner';
-import { PYODIDE_CDN, PYODIDE_FILES as INDEX, type PyodideFiles } from './shell-protocol';
+import type { PyodideAPI } from 'pyodide';
+import { importPyodide } from './pyodide';
+import { fromCdn, importAhead, importedFromPackages, parseLock, parsePyRun, runPython, type PyResult } from './python-runner';
+import { isOneOf, isRecord, isStrings, parsePyodideFiles, PYODIDE_CDN, PYODIDE_FILES as INDEX, type PyodideFiles } from './shell-protocol';
 
 const CDN_HOST = new URL(PYODIDE_CDN).host;
 
 /** What the page gives it first: Pyodide's files, what its network reaches, and the modules to import ahead */
 interface Start {
   files: Omit<PyodideFiles, 'worker'>;
-  network: { network: 'web' | 'allowlist' | 'none' };
+  network: { network: (typeof NETWORKS)[number] };
   ahead: string[];
 }
 /** Then, when a command takes it: the port to the command */
 interface Take {
   port: MessagePort;
 }
-/** The page's answer to a file asked of it */
+/** The page's answer to a file asked of it: the file, or why there is none */
 interface FileAnswer {
-  file: { n: number; blob?: Blob; error?: string };
+  file: { n: number; blob: Blob } | { n: number; error: string };
+}
+
+const NETWORKS = ['web', 'allowlist', 'none'] as const;
+
+/** A message from the page, or undefined when it is not exactly one */
+function parseFromPage(v: unknown): Start | Take | FileAnswer | undefined {
+  if (!isRecord(v)) return undefined;
+  const { file, files, network, ahead, port } = v;
+  if (isRecord(file)) {
+    const { n, blob, error } = file;
+    if (typeof n !== 'number') return undefined;
+    if (blob instanceof Blob) return { file: { n, blob } };
+    return typeof error === 'string' ? { file: { n, error } } : undefined;
+  }
+  if (port instanceof MessagePort) return { port };
+  const given = parsePyodideFiles(files);
+  const net = isRecord(network) ? network.network : undefined;
+  return given && isOneOf(NETWORKS, net) && isStrings(ahead) ? { files: given, network: { network: net }, ahead } : undefined;
 }
 
 // What the CSP blocks here is told to the page, which asks the app about a site the user may allow
 addEventListener('securitypolicyviolation', (e) => postMessage({ blocked: e.blockedURI }));
 // Pyodide refuses a classic worker that has importScripts (it probes with a data: URL, which the CSP blocks and reports)
-(self as unknown as { importScripts: unknown }).importScripts = () => {
+Reflect.set(self, 'importScripts', () => {
   throw new TypeError('importScripts is not available');
-};
+});
 
 let given: Start['files'] | undefined;
 /** Files asked of the page, by number */
@@ -65,8 +84,7 @@ async function start(files: Start['files']): Promise<PyodideAPI> {
   const mjs = URL.createObjectURL(files.mjs);
   const asm = URL.createObjectURL(files.asm);
   try {
-    const { loadPyodide } = (await import(/* @vite-ignore */ mjs)) as { loadPyodide: typeof LoadPyodide };
-    const createPyodideModule = (await import(/* @vite-ignore */ asm)).default;
+    const { loadPyodide, createPyodideModule } = await importPyodide(mjs, asm);
     return await loadPyodide({ indexURL: INDEX, stdLibURL: `${INDEX}python_stdlib.zip`, lockFileContents: files.lock, packageBaseUrl: PYODIDE_CDN, createPyodideModule, env: { HOME: '/home/pyodide' } });
   } finally {
     URL.revokeObjectURL(mjs);
@@ -82,7 +100,7 @@ const inWords = (names: string[]) => (names.length === 1 ? names[0] : `${names.s
  */
 async function startAhead({ files, network, ahead }: Start): Promise<PyodideAPI> {
   const py = await start(files);
-  const lock: Lock = JSON.parse(files.lock);
+  const lock = parseLock(files.lock);
   if (ahead.length)
     await importAhead(py, lock, ahead, async (names) => {
       if (network.network === 'none' && fromCdn(lock, names).length) throw new Error('the network is off');
@@ -92,25 +110,28 @@ async function startAhead({ files, network, ahead }: Start): Promise<PyodideAPI>
 }
 
 let begun: (Start & { started: Promise<PyodideAPI> }) | undefined;
-onmessage = (e: MessageEvent<Start | Take | FileAnswer>) => {
-  if ('file' in e.data) {
-    const { n, blob, error } = e.data.file;
-    const w = asked.get(n);
-    asked.delete(n);
-    if (blob instanceof Blob) w?.resolve(blob);
-    else w?.reject(new TypeError(String(error)));
-  } else if ('files' in e.data) {
-    begun = { ...e.data, started: startAhead(e.data) };
+onmessage = (e: MessageEvent) => {
+  const m = parseFromPage(e.data);
+  if (!m) return;
+  if ('file' in m) {
+    const w = asked.get(m.file.n);
+    asked.delete(m.file.n);
+    if ('blob' in m.file) w?.resolve(m.file.blob);
+    else w?.reject(new TypeError(m.file.error));
+  } else if ('files' in m) {
+    begun = { ...m, started: startAhead(m) };
     // A Python that did not start says so to the command that takes it
     begun.started.catch(() => {});
-  } else if (begun) serve(e.data.port, begun);
+  } else if (begun) serve(m.port, begun);
 };
 
 function serve(port: MessagePort, { files, network, started }: NonNullable<typeof begun>) {
   const say = (m: object, transfer: Transferable[] = []) => {
     port.postMessage(m, transfer);
   };
-  port.onmessage = async (m: MessageEvent<{ run: PyRun }>) => {
+  port.onmessage = async (m: MessageEvent) => {
+    const run = isRecord(m.data) ? parsePyRun(m.data.run) : undefined;
+    if (!run) return;
     let py: PyodideAPI;
     try {
       py = await started;
@@ -119,9 +140,9 @@ function serve(port: MessagePort, { files, network, started }: NonNullable<typeo
     }
     say({ started: true });
     let r: PyResult;
-    const lock: Lock = JSON.parse(files.lock);
+    const lock = parseLock(files.lock);
     try {
-      r = await runPython(py, m.data.run, lock, async (names) => {
+      r = await runPython(py, run, lock, async (names) => {
         if (names.length) {
           // With the network off nothing is fetched from Pyodide's CDN: a request would only be refused (the app's
           // own wheels still load). On the allowed sites, one not on the list is blocked and the user asked about it

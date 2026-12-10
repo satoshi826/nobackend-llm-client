@@ -5,8 +5,8 @@
 import type { ModelInfo, ProviderPreset } from '../types';
 import { CHAT_COMPLETIONS_PARAMS } from '../apis';
 import { ENDPOINTS } from '../endpoints';
-import { definePreset, FLEX_PARAMS, flexTier, numberOf as num } from './define';
-import { t as tp } from './messages';
+import { fieldsOf, isRecord, listOf, numberOf, stringsOf } from '../../parse';
+import { definePreset, FLEX_PARAMS, flexTier, ownText } from './define';
 
 const str = (x: unknown): string | undefined => (typeof x === 'string' && x ? x : undefined);
 
@@ -54,7 +54,7 @@ function host(
       ? {
           copy: {
             get private() {
-              return tp(`${id}.private` as Parameters<typeof tp>[0]);
+              return ownText(id, 'private');
             }
           }
         }
@@ -71,28 +71,27 @@ export const nanogptPreset = host('nanogpt', {
   modelsPath: 'models?detailed=true',
   hasPrivateModels: true,
   params: { reasoning_effort: { offered: 'the levels the model list gives (reasoning_efforts)' } },
-  balanceApi: { path: '../check-balance', method: 'POST', read: (j) => num(j?.usd_balance) },
+  balanceApi: { path: '../check-balance', method: 'POST', read: (j) => numberOf(fieldsOf(j).usd_balance) },
   mapModel(raw, providerId) {
-    const id = str(raw?.id);
-    const out: string[] = raw?.architecture?.output_modalities ?? ['text'];
-    if (!id || raw.available === false || !out.includes('text')) return null;
-    const c = raw.capabilities ?? {};
+    const m = fieldsOf(raw);
+    const id = str(m.id);
+    const outputs = fieldsOf(m.architecture).output_modalities;
+    if (!id || m.available === false || (Array.isArray(outputs) && !stringsOf(outputs).includes('text'))) return null;
+    const c = fieldsOf(m.capabilities);
     // zero_data_retention is "unknown" on every model; whether data is kept is told per route it relays to
-    const routes: any[] = Array.isArray(raw.privacy?.providers) ? raw.privacy.providers : [];
-    const zdr = raw.privacy?.zero_data_retention === true || (routes.length > 0 && routes.every((r) => r?.zdr_policy_eligible === true));
-    const cachePer1k = num(raw.pricing?.cacheReadInputPer1kTokens);
-    return model(providerId, id, str(raw.name), {
-      description: str(raw.description),
-      releasedAt: timeOf(raw.created),
-      contextLength: num(raw.context_length),
-      maxOutputTokens: num(raw.max_output_tokens),
-      capabilities: {
-        tools: !!c.tool_calling,
-        vision: !!c.vision,
-        reasoning: !!c.reasoning,
-        reasoningEffort: Array.isArray(raw.reasoning_efforts) && raw.reasoning_efforts.length ? raw.reasoning_efforts.map(String) : undefined
-      },
-      pricing: pricing(num(raw.pricing?.prompt), num(raw.pricing?.completion), cachePer1k === undefined ? undefined : cachePer1k * 1000),
+    const privacy = fieldsOf(m.privacy);
+    const routes = listOf(privacy.providers);
+    const zdr = privacy.zero_data_retention === true || (routes.length > 0 && routes.every((r) => fieldsOf(r).zdr_policy_eligible === true));
+    const p = fieldsOf(m.pricing);
+    const cachePer1k = numberOf(p.cacheReadInputPer1kTokens);
+    const efforts = listOf(m.reasoning_efforts).map(String);
+    return model(providerId, id, str(m.name), {
+      description: str(m.description),
+      releasedAt: timeOf(m.created),
+      contextLength: numberOf(m.context_length),
+      maxOutputTokens: numberOf(m.max_output_tokens),
+      capabilities: { tools: !!c.tool_calling, vision: !!c.vision, reasoning: !!c.reasoning, reasoningEffort: efforts.length ? efforts : undefined },
+      pricing: pricing(numberOf(p.prompt), numberOf(p.completion), cachePer1k === undefined ? undefined : cachePer1k * 1000),
       privacy: zdr ? 'private' : 'unknown'
     });
   }
@@ -113,22 +112,23 @@ export const deepinfraPreset = host('deepinfra', {
     chat_template_kwargs: { out: "a model's own template options; reasoning_effort turns thinking off" }
   },
   mapModel(raw, providerId) {
-    const id = str(raw?.id);
-    const m = raw?.metadata ?? {};
-    const tags: string[] = Array.isArray(m.tags) ? m.tags : [];
+    const id = str(fieldsOf(raw).id);
+    const m = fieldsOf(fieldsOf(raw).metadata);
+    const tags = stringsOf(m.tags);
     if (!id || !tags.includes('chat')) return null;
+    const p = fieldsOf(m.pricing);
     // Its `created` is always 0
     return model(providerId, id, undefined, {
       description: str(m.description),
-      contextLength: num(m.context_length),
-      maxOutputTokens: num(m.max_tokens),
+      contextLength: numberOf(m.context_length),
+      maxOutputTokens: numberOf(m.max_tokens),
       capabilities: {
         tools: true,
         vision: tags.includes('vision') || tags.includes('vlm'),
         reasoning: tags.includes('reasoning'),
         ...(tags.includes('reasoning_effort') ? { reasoningEffort: [...(/gpt-oss/.test(id) ? [] : ['none']), 'low', 'medium', 'high'], defaultEffort: 'high' } : {})
       },
-      pricing: pricing(num(m.pricing?.input_tokens), num(m.pricing?.output_tokens), num(m.pricing?.cache_read_tokens))
+      pricing: pricing(numberOf(p.input_tokens), numberOf(p.output_tokens), numberOf(p.cache_read_tokens))
     });
   }
 });
@@ -154,22 +154,25 @@ export const cerebrasPreset = host('cerebras', {
     clear_thinking: { out: 'reasoning is never sent back to these models' }
   },
   mapModel(raw, providerId) {
-    const id = str(raw?.id);
+    const m = fieldsOf(raw);
+    const id = str(m.id);
     if (!id) return null;
-    const c = raw.capabilities ?? {};
+    const c = fieldsOf(m.capabilities);
+    const limits = fieldsOf(m.limits);
+    const p = fieldsOf(m.pricing);
     // Prices are per token, as strings
     const perM = (x: unknown) => {
-      const n = num(x);
+      const n = numberOf(x);
       return n === undefined ? undefined : n * 1_000_000;
     };
-    return model(providerId, id, str(raw.name), {
-      description: str(raw.description),
-      releasedAt: timeOf(raw.created),
-      contextLength: num(raw.limits?.max_context_length),
-      maxOutputTokens: num(raw.limits?.max_completion_tokens),
+    return model(providerId, id, str(m.name), {
+      description: str(m.description),
+      releasedAt: timeOf(m.created),
+      contextLength: numberOf(limits.max_context_length),
+      maxOutputTokens: numberOf(limits.max_completion_tokens),
       capabilities: { tools: !!(c.tools ?? c.function_calling), vision: !!c.vision, reasoning: !!c.reasoning, ...effortsOf(CEREBRAS_EFFORTS, id) },
-      pricing: pricing(perM(raw.pricing?.prompt), perM(raw.pricing?.completion)),
-      deprecated: raw.deprecated ? {} : undefined
+      pricing: pricing(perM(p.prompt), perM(p.completion)),
+      deprecated: m.deprecated ? {} : undefined
     });
   }
 });
@@ -184,17 +187,19 @@ export const novitaPreset = host('novita', {
     enable_thinking: { out: "not offered: the model list cannot tell the models that turn thinking off (its 'reasoning' feature is on always-on models too)" }
   },
   mapModel(raw, providerId) {
-    const id = str(raw?.id);
-    if (!id || raw.model_type !== 'chat' || (raw.status !== undefined && raw.status !== 1)) return null;
-    const features: string[] = Array.isArray(raw.features) ? raw.features : [];
-    const p = raw.pricing ?? {};
-    return model(providerId, id, str(raw.display_name) ?? str(raw.title), {
-      description: str(raw.description),
-      releasedAt: timeOf(raw.created),
-      contextLength: num(raw.context_size),
-      maxOutputTokens: num(raw.max_output_tokens),
-      capabilities: { tools: features.includes('function-calling'), vision: (raw.input_modalities ?? []).includes('image'), reasoning: features.includes('reasoning') },
-      pricing: pricing(num(p.prompt?.price_per_m_decimal), num(p.completion?.price_per_m_decimal), num(p.input_cache_read?.price_per_m_decimal))
+    const m = fieldsOf(raw);
+    const id = str(m.id);
+    if (!id || m.model_type !== 'chat' || (m.status !== undefined && m.status !== 1)) return null;
+    const features = stringsOf(m.features);
+    const p = fieldsOf(m.pricing);
+    const perM = (x: unknown) => numberOf(fieldsOf(x).price_per_m_decimal);
+    return model(providerId, id, str(m.display_name) ?? str(m.title), {
+      description: str(m.description),
+      releasedAt: timeOf(m.created),
+      contextLength: numberOf(m.context_size),
+      maxOutputTokens: numberOf(m.max_output_tokens),
+      capabilities: { tools: features.includes('function-calling'), vision: stringsOf(m.input_modalities).includes('image'), reasoning: features.includes('reasoning') },
+      pricing: pricing(perM(p.prompt), perM(p.completion), perM(p.input_cache_read))
     });
   }
 });
@@ -208,24 +213,27 @@ export const chutesPreset = host('chutes', {
     chat_template_kwargs: { out: 'thinking turned off is documented for one model only (Kimi K2.6)' }
   },
   mapModel(raw, providerId) {
-    const id = str(raw?.id);
-    if (!id || !(raw.output_modalities ?? ['text']).includes('text')) return null;
-    const features: string[] = Array.isArray(raw.supported_features) ? raw.supported_features : [];
+    const m = fieldsOf(raw);
+    const id = str(m.id);
+    if (!id || (Array.isArray(m.output_modalities) && !stringsOf(m.output_modalities).includes('text'))) return null;
+    const features = stringsOf(m.supported_features);
     // `pricing` may be a time-limited price: then `regular_price` applies from `regular_price_from`
-    let p = pricing(num(raw.pricing?.prompt), num(raw.pricing?.completion), num(raw.pricing?.input_cache_read));
-    const regular = raw.regular_price;
-    const regularFrom = timeOf(raw.regular_price_from);
-    if (regular && regularFrom !== undefined) {
-      if (Date.now() >= regularFrom) p = pricing(num(regular.input?.usd), num(regular.output?.usd), num(regular.input_cache_read?.usd));
+    const now = fieldsOf(m.pricing);
+    let p = pricing(numberOf(now.prompt), numberOf(now.completion), numberOf(now.input_cache_read));
+    const regular = m.regular_price;
+    const regularFrom = timeOf(m.regular_price_from);
+    if (isRecord(regular) && regularFrom !== undefined) {
+      const usd = (x: unknown) => numberOf(fieldsOf(x).usd);
+      if (Date.now() >= regularFrom) p = pricing(usd(regular.input), usd(regular.output), usd(regular.input_cache_read));
       else if (p) p.saleEndsAt = regularFrom;
     }
     return model(providerId, id, undefined, {
-      releasedAt: timeOf(raw.created),
-      contextLength: num(raw.context_length) ?? num(raw.max_model_len),
-      maxOutputTokens: num(raw.max_output_length),
-      capabilities: { tools: features.includes('tools'), vision: (raw.input_modalities ?? []).includes('image'), reasoning: features.includes('reasoning') },
+      releasedAt: timeOf(m.created),
+      contextLength: numberOf(m.context_length) ?? numberOf(m.max_model_len),
+      maxOutputTokens: numberOf(m.max_output_length),
+      capabilities: { tools: features.includes('tools'), vision: stringsOf(m.input_modalities).includes('image'), reasoning: features.includes('reasoning') },
       pricing: p,
-      privacy: raw.confidential_compute === true ? 'private' : 'unknown'
+      privacy: m.confidential_compute === true ? 'private' : 'unknown'
     });
   }
 });
@@ -257,13 +265,15 @@ export const togetherPreset = host('together', {
     return { ...rest, reasoning: { enabled: false } };
   },
   mapModel(raw, providerId) {
-    const id = str(raw?.id);
-    if (!id || (raw.type !== undefined && raw.type !== 'chat')) return null;
+    const m = fieldsOf(raw);
+    const id = str(m.id);
+    if (!id || (m.type !== undefined && m.type !== 'chat')) return null;
     const efforts = effortsOf(TOGETHER_EFFORTS, id);
-    return model(providerId, id, str(raw.display_name), {
-      contextLength: num(raw.context_length),
+    const p = fieldsOf(m.pricing);
+    return model(providerId, id, str(m.display_name), {
+      contextLength: numberOf(m.context_length),
       capabilities: { tools: true, ...(efforts.reasoningEffort ? { reasoning: true, ...efforts } : {}) },
-      pricing: pricing(num(raw.pricing?.input), num(raw.pricing?.output), num(raw.pricing?.cached_input))
+      pricing: pricing(numberOf(p.input), numberOf(p.output), numberOf(p.cached_input))
     });
   }
 });

@@ -266,7 +266,8 @@ describe('images in conversations', () => {
     const tool = makeImageTool(async (input) => ({ fileIds: ['b1'], sizes: { b1: { width: 1024, height: 768 } }, paths: ['/user/game/20261127-160816.webp'], inWorkDir: true, model: 'Flux', blurred: false, ...(input as object) }));
     // The chat model reads the app's own errors in English, whatever the UI language
     expect(() => tool.prepare({})).toThrow(TranslatedError);
-    expect(tool.prepare({ prompt: ' a cat ', aspect_ratio: '5:7' })).toEqual({ prompt: 'a cat' });
+    expect(() => tool.prepare({ prompt: 'a cat', aspect_ratio: '5:7' })).toThrow(TranslatedError);
+    expect(tool.prepare({ prompt: ' a cat ', aspect_ratio: '4:3', negative_prompt: ' ' })).toEqual({ prompt: 'a cat', aspect_ratio: '4:3' });
     const r = await tool.execute({ prompt: 'a cat' }, { signal: new AbortController().signal } as never);
     // Each image's size, so the card shows it in its shape
     expect(r.details).toMatchObject({ fileIds: ['b1'], sizes: { b1: { width: 1024, height: 768 } } });

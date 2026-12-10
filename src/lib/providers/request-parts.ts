@@ -1,25 +1,33 @@
 // What a provider request body holds, read back for the developer view: each provider puts the system prompt and
 // the tools in its own place (OpenAI-style messages / tools, Anthropic system / tools, Gemini systemInstruction /
 // functionDeclarations)
+import { fieldsOf, listOf, stringOf } from '../parse';
 
-/** The system prompt of an OpenAI-style, Anthropic or Gemini body */
-export function systemOf(body: any): string | undefined {
-  const textOf = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p: any) => p?.text ?? '').join('\n') : '');
-  if (body?.system !== undefined) return textOf(body.system);
-  const m = Array.isArray(body?.messages) ? body.messages.find((x: any) => x?.role === 'system' || x?.role === 'developer') : undefined;
+/** A system prompt's text: a string, or its parts' texts */
+const textOf = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? listOf(c).map((p) => stringOf(fieldsOf(p).text) ?? '').join('\n') : '');
+
+/** The system prompt of an OpenAI-style, Anthropic or Gemini body (as sent) */
+export function systemOf(raw: unknown): string | undefined {
+  const body = fieldsOf(raw);
+  if (body.system !== undefined) return textOf(body.system);
+  const m = listOf(body.messages)
+    .map(fieldsOf)
+    .find((x) => x.role === 'system' || x.role === 'developer');
   if (m) return textOf(m.content);
-  if (body?.systemInstruction) return textOf(body.systemInstruction.parts);
+  if (body.systemInstruction) return textOf(fieldsOf(body.systemInstruction).parts);
   return undefined;
 }
 
-/** The tools of an OpenAI-style, Anthropic or Gemini body (provider tools such as web search by their type) */
-export function toolsOf(body: any): { name: string; description: string }[] {
-  const list: any[] = Array.isArray(body?.tools) ? body.tools : [];
-  return list.flatMap((x: any) => {
-    if (x?.function?.name) return [{ name: String(x.function.name), description: String(x.function.description ?? '') }];
-    if (Array.isArray(x?.functionDeclarations)) return x.functionDeclarations.map((f: any) => ({ name: String(f.name), description: String(f.description ?? '') }));
-    if (x?.name) return [{ name: String(x.name), description: String(x.description ?? '') }];
-    const kind = Object.keys(x ?? {})[0] ?? x?.type;
-    return kind ? [{ name: String(x?.type ?? kind), description: '' }] : [];
+/** The tools of an OpenAI-style, Anthropic or Gemini body, as sent (provider tools such as web search by their type) */
+export function toolsOf(raw: unknown): { name: string; description: string }[] {
+  const tool = (t: Record<string, unknown>) => ({ name: stringOf(t.name) ?? '', description: stringOf(t.description) ?? '' });
+  return listOf(fieldsOf(raw).tools).flatMap((t) => {
+    const x = fieldsOf(t);
+    const f = fieldsOf(x.function);
+    if (f.name) return [tool(f)];
+    if (Array.isArray(x.functionDeclarations)) return listOf(x.functionDeclarations).map(fieldsOf).map(tool);
+    if (x.name) return [tool(x)];
+    const kind = stringOf(x.type) ?? Object.keys(x)[0];
+    return kind ? [{ name: kind, description: '' }] : [];
   });
 }

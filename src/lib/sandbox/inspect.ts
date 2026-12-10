@@ -6,11 +6,11 @@ import {
   arrivedShot,
   callAnswerer,
   cleanHosts,
-  cleanLogs,
   connect,
   holdableClock,
   INSPECT_VIEWS,
   loadShotLibrary,
+  parseFromSandbox,
   pictureForFile,
   RUN_TIMEOUT_MS,
   SANDBOX_FLAGS,
@@ -20,6 +20,7 @@ import {
   sleepOn,
   STUCK_MS,
   type InspectView,
+  type FromSandbox,
   type LayoutBox,
   type PageInspection,
   type PageLayout,
@@ -27,7 +28,10 @@ import {
   type SandboxPage,
   type SandboxReach
 } from './client';
-import { messageOf } from '../parse';
+import { isRecord, messageOf } from '../parse';
+
+/** A page's answer to code run on it or to its picturing */
+type Answer = Extract<FromSandbox, { type: 'evalResult' | 'shotResult' }>;
 
 /** A tried page's picture is at most this long on its longer side (the views are within it) */
 const SHOT_SIDE = 1024;
@@ -56,24 +60,30 @@ return { page: { width: root.scrollWidth, height: root.scrollHeight }, boxes, mo
 
 /** A layout as the page sent it, in its own shape only (the page may have changed anything it runs with) */
 function cleanLayout(raw: string | undefined): PageLayout | undefined {
+  let v: unknown;
   try {
-    const v = JSON.parse(raw ?? '') as { page?: { width?: unknown; height?: unknown }; boxes?: unknown; more?: unknown };
-    const num = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : 0);
-    const str = (x: unknown, max = 60) => (typeof x === 'string' ? x.slice(0, max) : '');
-    const boxes = (Array.isArray(v.boxes) ? v.boxes.slice(0, LAYOUT_BOXES) : []).map((b: Record<string, unknown>): LayoutBox => ({
-      name: str(b?.name),
-      // An image's file: a whole path
-      label: str(b?.label, 300),
-      x: num(b?.x),
-      y: num(b?.y),
-      width: num(b?.width),
-      height: num(b?.height),
-      ...(b?.hidden === 'hidden' || b?.hidden === 'outside' ? { hidden: b.hidden } : {})
-    }));
-    return { page: { width: num(v.page?.width), height: num(v.page?.height) }, boxes, more: num(v.more) };
+    v = JSON.parse(raw ?? '');
   } catch {
     return undefined;
   }
+  if (!isRecord(v)) return undefined;
+  const num = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : 0);
+  const str = (x: unknown, max = 60) => (typeof x === 'string' ? x.slice(0, max) : '');
+  const boxes = (Array.isArray(v.boxes) ? v.boxes.slice(0, LAYOUT_BOXES) : []).map((raw: unknown): LayoutBox => {
+    const b = isRecord(raw) ? raw : {};
+    return {
+      name: str(b.name),
+      // An image's file: a whole path
+      label: str(b.label, 300),
+      x: num(b.x),
+      y: num(b.y),
+      width: num(b.width),
+      height: num(b.height),
+      ...(b.hidden === 'hidden' || b.hidden === 'outside' ? { hidden: b.hidden } : {})
+    };
+  });
+  const page = isRecord(v.page) ? v.page : {};
+  return { page: { width: num(page.width), height: num(page.height) }, boxes, more: num(v.more) };
 }
 
 /** A tried page's picture as the sandbox sent it, drawn again at most SHOT_SIDE long as WebP (PNG where the browser writes no WebP) */
@@ -82,7 +92,9 @@ async function shotImage(raw: unknown): Promise<Blob> {
   try {
     const scale = Math.min(1, SHOT_SIDE / Math.max(shot.width, shot.height));
     const canvas = new OffscreenCanvas(Math.max(1, Math.round(shot.width * scale)), Math.max(1, Math.round(shot.height * scale)));
-    canvas.getContext('2d')!.drawImage(shot, 0, 0, canvas.width, canvas.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('the browser cannot draw the picture');
+    ctx.drawImage(shot, 0, 0, canvas.width, canvas.height);
     return await canvas.convertToBlob({ type: 'image/webp', quality: 0.8 });
   } finally {
     shot.close();
@@ -133,7 +145,7 @@ export async function inspectPage(
   const done = new AbortController();
   const logs: PageLog[] = [];
   const blocked = new Set<string>();
-  const answers = new Map<string, (d: { result?: unknown; error?: unknown; image?: unknown }) => void>();
+  const answers = new Map<string, (d: Answer) => void>();
   let watch: ReturnType<typeof setInterval> | undefined;
   const blockedOf = () => (blocked.size ? { blocked: [...blocked] } : {});
   const forFile = page?.picture?.();
@@ -159,15 +171,15 @@ export async function inspectPage(
     const calls = page?.api && callAnswerer(port, page.api, done.signal);
     port.onmessage = (e) => {
       heard = { stage, at: Date.now() };
-      const d = e.data as { type?: string; id?: string; entries?: unknown; result?: unknown; error?: unknown; image?: unknown; host?: unknown };
-      if (calls && calls(d)) return;
-      if (d?.type === 'started') {
+      const d = parseFromSandbox(e.data);
+      if (!d || (calls && calls(d))) return;
+      if (d.type === 'started') {
         started(heard.at);
         if (forFile) picturing = pictureForFile(port, forFile, done.signal);
-      } else if (d?.type === 'blocked') cleanHosts([d.host]).forEach((h) => blocked.add(h));
-      else if (d?.type === 'refetch') void answerRefetch(port, reach, d, done.signal, clock);
-      else if (d?.type === 'log') logs.push(...cleanLogs(d.entries));
-      else if ((d?.type === 'evalResult' || d?.type === 'shotResult') && typeof d.id === 'string') answers.get(d.id)?.(d);
+      } else if (d.type === 'blocked') cleanHosts([d.host]).forEach((h) => blocked.add(h));
+      else if (d.type === 'refetch') void answerRefetch(port, reach, d, done.signal, clock);
+      else if (d.type === 'log') logs.push(...d.entries);
+      else if (d.type === 'evalResult' || d.type === 'shotResult') answers.get(d.id)?.(d);
     };
     port.postMessage({
       type: 'render',
@@ -194,7 +206,7 @@ export async function inspectPage(
     /** Send the page a job and wait for its answer: null when there is none within `ms`, 'stuck' when the page stops answering first */
     const ask = (job: { type: string; code: string }, ms: number) =>
       Promise.race([
-        new Promise<{ result?: unknown; error?: unknown; image?: unknown }>((resolve) => {
+        new Promise<Answer>((resolve) => {
           const id = crypto.randomUUID();
           answers.set(id, resolve);
           port.postMessage({ ...job, id });
@@ -204,7 +216,7 @@ export async function inspectPage(
       ]);
     /** Run code on the page: what it returned or threw, as text */
     const evalIn = (code: string, ms: number) =>
-      ask({ type: 'eval', code }, ms).then((d) => (d && d !== 'stuck' ? { result: typeof d.result === 'string' ? d.result : undefined, error: typeof d.error === 'string' ? d.error : undefined } : d));
+      ask({ type: 'eval', code }, ms).then((d) => (d && d !== 'stuck' ? { result: d.type === 'evalResult' ? d.result : undefined, error: d.error } : d));
     if ((await Promise.race([sleepOn(clock, waitMs, signal), stuck])) === 'stuck') return closed();
     enter('script');
     const ran = script ? await evalIn(script, SCRIPT_MS) : undefined;
@@ -244,15 +256,15 @@ export async function inspectPage(
  */
 async function takeShot(
   library: Promise<string>,
-  ask: (job: { type: string; code: string }, ms: number) => Promise<{ error?: unknown; image?: unknown } | null | 'stuck'>
+  ask: (job: { type: string; code: string }, ms: number) => Promise<Answer | null | 'stuck'>
 ): Promise<{ image: Blob } | { error: string }> {
   const why = (text: string) => ({ error: text.replace(/\s+/g, ' ').trim().slice(0, 300).replace(/[\s.]+$/, '') || 'no reason was given' });
   try {
     const d = await ask({ type: 'shot', code: await library }, 10_000);
     if (d === 'stuck') return why(`the page stopped answering for ${STUCK_MS / 1000} s while it was pictured`);
     if (!d) return why('the page did not finish its picture within 10 s');
-    if (typeof d.error === 'string') return why(d.error);
-    return { image: await shotImage(d.image) };
+    if (d.error !== undefined) return why(d.error);
+    return { image: await shotImage(d.type === 'shotResult' ? d.image : undefined) };
   } catch (e) {
     return why(messageOf(e) || String(e));
   }

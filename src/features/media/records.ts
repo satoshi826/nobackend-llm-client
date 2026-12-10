@@ -1,5 +1,6 @@
 // What image and video work stores on the core's conversations and messages. The fields are declared on the core's
 // records from here (module augmentation), so the core names none of them; a backup brings them in through backup.ts.
+import { finiteOf, isOneOf, isRecord, stringOf } from '../../lib/parse';
 
 /** An image a request was made from, and what it was used as */
 export interface ImageReference {
@@ -7,6 +8,10 @@ export interface ImageReference {
   /** content: what to draw from (sent in this order; a prompt names them by number); style: how to draw it */
   role: 'content' | 'style';
 }
+
+/** The formats images are saved in */
+export const IMAGE_FORMATS = ['webp', 'png', 'jpeg'] as const;
+export type ImageFormat = (typeof IMAGE_FORMATS)[number];
 
 /**
  * Settings some models take beyond the shared ones, by what they do (each provider sends them in its own words); a
@@ -27,6 +32,32 @@ export interface ImageExtras {
   promptRewrite?: boolean;
   /** How strictly the provider filters what it makes (OpenAI: auto, low) */
   moderation?: string;
+}
+
+
+/** A request's own settings as stored: the known ones, each of its type (undefined when none is) */
+export function parseImageExtras(x: unknown): ImageExtras | undefined {
+  if (!isRecord(x)) return undefined;
+  const out: ImageExtras = {};
+  const set = <K extends keyof ImageExtras>(k: K, v: ImageExtras[K]) => {
+    if (v !== undefined) out[k] = v;
+  };
+  set('steps', finiteOf(x.steps));
+  set('guidance', finiteOf(x.guidance));
+  set('quality', stringOf(x.quality));
+  set('background', stringOf(x.background));
+  const compression = finiteOf(x.compression);
+  set('compression', compression === undefined ? undefined : Math.min(100, Math.max(0, compression)));
+  set('promptRewrite', typeof x.promptRewrite === 'boolean' ? x.promptRewrite : undefined);
+  set('moderation', stringOf(x.moderation));
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** A request's reference images as stored: file ids with their role, at most 16 (undefined when none is) */
+export function parseImageReferences(x: unknown): ImageReference[] | undefined {
+  if (!Array.isArray(x)) return undefined;
+  const out = x.flatMap((r: unknown): ImageReference[] => (isRecord(r) && typeof r.fileId === 'string' && isOneOf(['content', 'style'], r.role) ? [{ fileId: r.fileId, role: r.role }] : [])).slice(0, 16);
+  return out.length ? out : undefined;
 }
 
 /** What an image request asks for (saved on the user message so it can be regenerated) */
@@ -50,7 +81,7 @@ export interface ImageParams {
   seed?: number;
   enhancePrompt?: boolean;
   safeMode: boolean;
-  format: 'webp' | 'png' | 'jpeg';
+  format: ImageFormat;
   /** Source image (upscale / remove-bg): a stored file */
   sourceFileId?: string;
   scale?: 2 | 4;

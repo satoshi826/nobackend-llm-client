@@ -2,11 +2,11 @@
 // files over the job's port as commands ask for them, and answers with what it printed and what it changed. The
 // sandbox's own python3 (python-command.ts) joins the shell's commands here; it asks the app for Pyodide's files over
 // the same port, and the sandbox page (`page`) to start its Python worker. So does sqlite3, for SQLite's files.
-import { COMMANDS, FsError, makeShell, sqliteCommand, type Errno, type SqlEngine } from '../src/lib/shell';
+import { COMMANDS, FsError, makeShell, sqliteCommand, type SqlEngine } from '../src/lib/shell';
 import { OverlayFs } from './overlay';
 import { pythonCommands, type PythonHost } from './python-command';
 import { loadSqlite } from './sqlite-engine';
-import type { PageRequest, PyodideAnswer, PyodideFiles, PythonScript, ReadAnswer, ReadRequest, ShellJob, SqliteAnswer, SqliteFiles, WireResult } from './shell-protocol';
+import { parseHostAnswer, type PageRequest, type PyodideFiles, type PythonScript, type ReadRequest, type ShellJob, type SqliteFiles, type WireResult } from './shell-protocol';
 
 /** The sandbox page, as the shell's worker reaches it: what it asks of it, and what the page tells it */
 export interface PageLink {
@@ -16,30 +16,35 @@ export interface PageLink {
 }
 
 export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink): Promise<WireResult> {
-  const waiting = new Map<number, { resolve(data: unknown): void; reject(e: Error): void }>();
+  /** What was asked, by number: each answer goes to the asking of its kind */
+  type Waiting = { data?(d: Uint8Array): void; pyodide?(f: PyodideFiles): void; sqlite?(f: SqliteFiles): void; reject(e: Error): void };
+  const waiting = new Map<number, Waiting>();
   let last = 0;
-  port.onmessage = (e: MessageEvent<ReadAnswer | PyodideAnswer | SqliteAnswer>) => {
-    const d = e.data;
-    const w = waiting.get(d.n);
+  port.onmessage = (e: MessageEvent) => {
+    const d = parseHostAnswer(e.data);
+    const w = d && waiting.get(d.n);
+    if (!d || !w) return;
     waiting.delete(d.n);
-    if ('data' in d) w?.resolve(d.data);
-    else if ('pyodide' in d) w?.resolve(d.pyodide);
-    else if ('sqlite' in d) w?.resolve(d.sqlite);
-    else if ('error' in d) w?.reject(new Error(d.error));
-    else w?.reject(new FsError(d.code as Errno, d.message));
+    if ('data' in d) w.data?.(d.data);
+    else if ('pyodide' in d) w.pyodide?.(d.pyodide);
+    else if ('sqlite' in d) w.sqlite?.(d.sqlite);
+    else if ('error' in d) w.reject(new Error(d.error));
+    else w.reject(new FsError(d.code, d.message));
   };
-  const ask = <T>(m: Omit<ReadRequest, 'n'> | { pyodide: true } | { sqlite: true }) =>
-    new Promise<T>((resolve, reject) => {
-      waiting.set(++last, { resolve, reject });
-      port.postMessage({ n: last, ...m });
-    });
+  const ask = (m: Omit<ReadRequest, 'n'> | { pyodide: true } | { sqlite: true }, w: Waiting) => {
+    waiting.set(++last, w);
+    port.postMessage({ n: last, ...m });
+  };
+  const read = (id: string) => new Promise<Uint8Array>((data, reject) => ask({ id }, { data, reject }));
+  const pyodide = () => new Promise<PyodideFiles>((pyodide, reject) => ask({ pyodide: true }, { pyodide, reject }));
+  const sqliteFiles = () => new Promise<SqliteFiles>((sqlite, reject) => ask({ sqlite: true }, { sqlite, reject }));
   try {
-    const fs = new OverlayFs(job.tree, job.scratch, (id) => ask<Uint8Array>({ id }));
+    const fs = new OverlayFs(job.tree, job.scratch, read);
     const missing = new Map(Object.entries(job.missing));
     const python: PythonScript[] = [];
     let sql: Promise<SqlEngine> | undefined;
-    const sqlite = sqliteCommand(() => (sql ??= ask<SqliteFiles>({ sqlite: true }).then(loadSqlite)));
-    const commands = job.python === 'off' ? [...COMMANDS, sqlite] : [...COMMANDS, sqlite, ...pythonCommands(pythonHost(job.python, job.scratch, page, () => ask<PyodideFiles>({ pyodide: true }), python))];
+    const sqlite = sqliteCommand(() => (sql ??= sqliteFiles().then(loadSqlite)));
+    const commands = job.python === 'off' ? [...COMMANDS, sqlite] : [...COMMANDS, sqlite, ...pythonCommands(pythonHost(job.python, job.scratch, page, pyodide, python))];
     const shell = makeShell({ commands, missing: (name) => missing.get(name), limits: job.limits });
     const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal: new AbortController().signal });
     return { ...r, changes: fs.changes(), python };

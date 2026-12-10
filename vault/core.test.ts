@@ -1,12 +1,12 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it, vi } from 'vitest';
-import { allowedHosts, handle, validateRequest } from './core';
-import { keyedFetch, label } from './store';
+import { allowedHosts, handle } from './core';
+import { keyedFetch, label, refusal } from './store';
 import { t } from './messages';
 import { ACCOUNTS } from '../src/lib/keys/accounts';
 import { formatList } from '../src/lib/i18n';
 import { LOOPBACK_HOSTS } from '../src/lib/providers/loopback';
-import type { FromVault } from '../src/lib/vault/protocol';
+import { parseToVault, type FromVault } from '../src/lib/vault/protocol';
 
 const req = (over: Partial<{ providerId: string; url: string; method: any; body: any }> = {}) => ({
   type: 'fetch' as const,
@@ -18,20 +18,26 @@ const req = (over: Partial<{ providerId: string; url: string; method: any; body:
   body: '{}',
   ...over
 });
+const validateRequest = (r: ReturnType<typeof req>) => refusal(r.providerId, r.url);
 
 describe('key vault: send request validation', () => {
   it('allows permitted hosts', () => {
     expect(allowedHosts('venice')).toEqual(['api.venice.ai']);
     expect(validateRequest(req())).toBeNull();
   });
-  it('rejects other hosts, http, URLs with credentials, unknown providers and invalid methods', () => {
+  it('rejects other hosts, http, URLs with credentials and unknown providers', () => {
     expect(validateRequest(req({ url: 'https://evil.example/steal' }))).not.toBeNull();
     expect(validateRequest(req({ url: 'http://api.venice.ai/api/v1/chat/completions' }))).not.toBeNull();
     expect(validateRequest(req({ url: 'https://user:pass@api.venice.ai/x' }))).not.toBeNull();
     expect(validateRequest(req({ providerId: 'unknown' }))).not.toBeNull();
-    expect(validateRequest(req({ method: 'DELETE' }))).not.toBeNull();
     // An OpenRouter key cannot be sent to the Venice host either
     expect(validateRequest(req({ providerId: 'openrouter' }))).not.toBeNull();
+  });
+  it('takes only a well-formed request: GET or POST, header pairs and a string body', () => {
+    expect(parseToVault(req())).toEqual(req());
+    expect(parseToVault(req({ method: 'DELETE' }))).toBeUndefined();
+    expect(parseToVault(req({ body: new Blob(['{}']) }))).toBeUndefined();
+    expect(parseToVault({ ...req(), headers: [['a', 1]] })).toBeUndefined();
   });
   it('returns an error without sending when no key is stored', async () => {
     const out: FromVault[] = [];

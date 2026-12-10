@@ -10,12 +10,11 @@ import { blobToDataUrl } from '../../../../lib/base64';
 import { joinUrl } from '../../../../lib/providers/send';
 import { ProviderFailure } from '../../../../lib/providers/errors';
 import { b64Images, fetchModelList, jsonPost, send, type CallContext } from '../../api';
+import { fieldsOf, finiteOf, listOf, stringOf, stringsOf } from '../../../../lib/parse';
 import type { ImageProvider } from './types';
 import { aspectAndTier, hasOption, imageCount, promptStyleOf, sizeGrid, sizeOf, type ExtraParam, type ImageModelInfo, type ReferenceCapability } from './common';
 import { ASPECTS } from '../settings';
 import { t } from '../messages';
-
-const num = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
 
 /** width x height for the shared aspect ratios (multiples of 64, about one megapixel) */
 const SIZES: Record<string, [number, number]> = { '1:1': [1024, 1024], '4:3': [1152, 896], '3:4': [896, 1152], '16:9': [1344, 768], '9:16': [768, 1344] };
@@ -23,10 +22,10 @@ export const sizeFor = (aspect: string | undefined): [number, number] => SIZES[a
 
 /** POST {base}/images/generations and read the base64 images out of data[] */
 async function generateImages(c: CallContext, body: Record<string, unknown>) {
-  const data = await (await send(c, joinUrl(c.config.baseUrl, 'images/generations'), jsonPost(body, c.signal))).json();
+  const data: unknown = await (await send(c, joinUrl(c.config.baseUrl, 'images/generations'), jsonPost(body, c.signal))).json();
   const images = b64Images(data);
   if (!images.length) throw new ProviderFailure({ kind: 'bad-request', message: t('err.noImage') });
-  const cost = num(data?.cost) ?? num(data?.usage?.cost);
+  const cost = finiteOf(fieldsOf(data).cost) ?? finiteOf(fieldsOf(fieldsOf(data).usage).cost);
   return { images, ...(cost !== undefined ? { costUsd: cost } : {}) };
 }
 
@@ -35,11 +34,11 @@ async function generateImages(c: CallContext, body: Record<string, unknown>) {
  * The images a NanoGPT model takes in: all as style references for the models tagged so, else as content (a model
  * that takes only an image, or is named as an edit, needs one); strength where the model lists it
  */
-function nanoReferences(raw: any): ReferenceCapability {
-  const sp = raw?.supported_parameters ?? {};
-  const max = num(sp.max_input_images) ?? 1;
-  if (Array.isArray(raw?.tags) && raw.tags.includes('style-reference')) return { style: { max } };
-  const required = raw?.architecture?.modality === 'image->image' || /(^|[/-])(edit|image-to-image)\b/i.test(String(raw?.id));
+function nanoReferences(raw: Record<string, unknown>, id: string): ReferenceCapability {
+  const sp = fieldsOf(raw.supported_parameters);
+  const max = finiteOf(sp.max_input_images) ?? 1;
+  if (listOf(raw.tags).includes('style-reference')) return { style: { max } };
+  const required = fieldsOf(raw.architecture).modality === 'image->image' || /(^|[/-])(edit|image-to-image)\b/i.test(id);
   return { content: { max, ...(required ? { required: true as const } : {}), ...('strength' in sp ? { strength: true as const } : {}) } };
 }
 
@@ -47,62 +46,68 @@ function nanoReferences(raw: any): ReferenceCapability {
  * What images put in cost: a price per image made with them, and a price for each beyond those included; unknown
  * when the list gives neither (a size's price may not be the price with images)
  */
-function nanoReferencePricing(p: any): ImageModelInfo['pricing'] {
-  const withRefs = num(p.per_image_with_references);
-  const extra = num(p.extra_reference_image_per_output);
+function nanoReferencePricing(p: Record<string, unknown>): ImageModelInfo['pricing'] {
+  const withRefs = finiteOf(p.per_image_with_references);
+  const extra = finiteOf(p.extra_reference_image_per_output);
   if (withRefs === undefined && extra === undefined) return { referencesUnpriced: true };
-  return { ...(withRefs !== undefined ? { withReferences: withRefs } : {}), ...(extra !== undefined ? { perReference: { usd: extra, included: num(p.included_reference_images) ?? 0 } } : {}) };
+  return { ...(withRefs !== undefined ? { withReferences: withRefs } : {}), ...(extra !== undefined ? { perReference: { usd: extra, included: finiteOf(p.included_reference_images) ?? 0 } } : {}) };
 }
 
 /**
  * The settings of its own a NanoGPT model lists (steps, guidance, quality, background, prompt expansion). 'auto' is
  * no value of its own: a choice with it, or with no default, leaves it to the provider
  */
-function nanoExtras(sp: any): ExtraParam[] {
+function nanoExtras(sp: Record<string, unknown>): ExtraParam[] {
   const out: ExtraParam[] = [];
-  const range = (key: 'steps' | 'guidance', x: any, step: number) => {
-    const [min, max, def] = [num(x?.min), num(x?.max), num(x?.default)];
+  const range = (key: 'steps' | 'guidance', x: unknown, step: number) => {
+    const r = fieldsOf(x);
+    const [min, max, def] = [finiteOf(r.min), finiteOf(r.max), finiteOf(r.default)];
     if (min !== undefined && max !== undefined && def !== undefined && max > min) out.push({ key, kind: 'range', min, max, step, default: def });
   };
-  const choice = (key: 'quality' | 'background', x: any) => {
-    const values: string[] = (Array.isArray(x) ? x : Array.isArray(x?.values) ? x.values : []).filter((v: unknown): v is string => typeof v === 'string' && v !== 'auto');
-    if (values.length) out.push({ key, kind: 'choice', values, ...(values.includes(x?.default) ? { default: x.default as string } : {}) });
+  const choice = (key: 'quality' | 'background', x: unknown) => {
+    const values = stringsOf(Array.isArray(x) ? x : fieldsOf(x).values).filter((v) => v !== 'auto');
+    const def = stringOf(fieldsOf(x).default);
+    if (values.length) out.push({ key, kind: 'choice', values, ...(def !== undefined && values.includes(def) ? { default: def } : {}) });
   };
   range('steps', sp.num_inference_steps, 1);
   range('guidance', sp.guidance_scale, 0.5);
   choice('quality', sp.quality);
   choice('background', sp.background);
-  if (typeof sp.enable_prompt_expansion?.default === 'boolean') out.push({ key: 'promptRewrite', kind: 'switch', default: sp.enable_prompt_expansion.default });
+  const expansion = fieldsOf(sp.enable_prompt_expansion).default;
+  if (typeof expansion === 'boolean') out.push({ key: 'promptRewrite', kind: 'switch', default: expansion });
   return out;
 }
 
-export function mapNanoImageModel(raw: any, providerId = 'nanogpt'): ImageModelInfo | null {
-  const id = typeof raw?.id === 'string' ? raw.id : '';
-  const inputs: string[] = raw?.architecture?.input_modalities ?? [];
+export function mapNanoImageModel(raw: unknown, providerId = 'nanogpt'): ImageModelInfo | null {
+  const r = fieldsOf(raw);
+  const id = stringOf(r.id) ?? '';
+  const capabilities = fieldsOf(r.capabilities);
   // Text-to-image only (not background removal or other image-in tools)
-  if (!id || !inputs.includes('text') || raw?.capabilities?.image_generation === false) return null;
-  const names: string[] = Array.isArray(raw?.supported_parameters?.resolutions) ? raw.supported_parameters.resolutions.filter((s: unknown) => typeof s === 'string') : [];
-  const prices = raw?.pricing?.per_image ?? {};
+  if (!id || !stringsOf(fieldsOf(r.architecture).input_modalities).includes('text') || capabilities.image_generation === false) return null;
+  const sp = fieldsOf(r.supported_parameters);
+  const names = stringsOf(sp.resolutions);
+  const pricing = fieldsOf(r.pricing);
+  const prices = fieldsOf(pricing.per_image);
   // Ids do not always match the model (animagine-xl-31 is "Crystal Clear XL"), so the style comes from the name
-  const name = typeof raw.name === 'string' ? raw.name : id;
-  const limit = num(raw?.supported_parameters?.max_prompt_characters);
-  const takesImages = !!raw?.capabilities?.image_to_image;
-  const extras = nanoExtras(raw?.supported_parameters ?? {});
+  const name = stringOf(r.name) ?? id;
+  const limit = finiteOf(sp.max_prompt_characters);
+  const takesImages = !!capabilities.image_to_image;
+  const extras = nanoExtras(sp);
   return {
     providerId,
     id,
     name,
     privacy: 'unknown',
     traits: [],
-    ...promptStyleOf(name, typeof raw.description === 'string' ? raw.description : ''),
+    ...promptStyleOf(name, stringOf(r.description)),
     ...(limit ? { promptLimit: limit } : {}),
     // The provider's own size names (e.g. square_hd, landscape_16_9, 2048x2048), each with its price
-    constraints: { sizes: names.map((n) => ({ id: n, price: num(prices[n]) })), defaultSize: names[0] },
-    maxImages: num(raw?.supported_parameters?.max_images),
-    pricing: takesImages ? nanoReferencePricing(raw?.pricing ?? {}) : {},
-    ...(takesImages ? { references: nanoReferences(raw) } : {}),
+    constraints: { sizes: names.map((n) => ({ id: n, price: finiteOf(prices[n]) })), defaultSize: names[0] },
+    maxImages: finiteOf(sp.max_images),
+    pricing: takesImages ? nanoReferencePricing(pricing) : {},
+    ...(takesImages ? { references: nanoReferences(r, id) } : {}),
     // A seed where the model lists one (negative_prompt is listed too, but the API reference does not document it)
-    ...(raw?.supported_parameters?.seed ? { options: ['seed' as const] } : {}),
+    ...(sp.seed ? { options: ['seed' as const] } : {}),
     ...(extras.length ? { extras } : {})
   };
 }
@@ -154,18 +159,19 @@ export const nanogptImageProvider: ImageProvider = {
 /** Image models that need an image in (editing, expanding, background removal, vectors) are left out */
 const DEEPINFRA_SKIP = /edit|expand|rmbg|remov|upscal|inpaint|vector/i;
 
-export function mapDeepInfraImageModel(raw: any, providerId = 'deepinfra'): ImageModelInfo | null {
-  const id = typeof raw?.id === 'string' ? raw.id : '';
-  const m = raw?.metadata ?? {};
-  if (!id || !(m.tags ?? []).includes('image-gen') || DEEPINFRA_SKIP.test(id)) return null;
-  const each = num(m.pricing?.per_image_unit);
+export function mapDeepInfraImageModel(raw: unknown, providerId = 'deepinfra'): ImageModelInfo | null {
+  const r = fieldsOf(raw);
+  const id = stringOf(r.id) ?? '';
+  const m = fieldsOf(r.metadata);
+  if (!id || !listOf(m.tags).includes('image-gen') || DEEPINFRA_SKIP.test(id)) return null;
+  const each = finiteOf(fieldsOf(m.pricing).per_image_unit);
   return {
     providerId,
     id,
     name: id,
     privacy: 'unknown',
     traits: [],
-    ...promptStyleOf(id, typeof m.description === 'string' ? m.description : ''),
+    ...promptStyleOf(id, stringOf(m.description)),
     constraints: { sizes: sizeGrid(ASPECTS), defaultSize: '1:1' },
     pricing: each !== undefined ? { generation: each } : {}
   };
@@ -202,10 +208,11 @@ const TOGETHER_OPTIONS: [RegExp, { negativePrompt?: true; steps?: [max: number, 
   [/FLUX/i, {}]
 ];
 
-export function mapTogetherImageModel(raw: any, providerId = 'together'): ImageModelInfo | null {
-  const id = typeof raw?.id === 'string' ? raw.id : '';
-  if (!id || raw?.type !== 'image') return null;
-  const name = typeof raw.display_name === 'string' ? raw.display_name : id;
+export function mapTogetherImageModel(raw: unknown, providerId = 'together'): ImageModelInfo | null {
+  const r = fieldsOf(raw);
+  const id = stringOf(r.id) ?? '';
+  if (!id || r.type !== 'image') return null;
+  const name = stringOf(r.display_name) ?? id;
   const o = TOGETHER_OPTIONS.find(([match]) => match.test(id))?.[1];
   const extras: ExtraParam[] = [
     ...(o?.steps ? [{ key: 'steps' as const, kind: 'range' as const, min: 1, max: o.steps[0], step: 1, default: o.steps[1] }] : []),
@@ -243,7 +250,7 @@ export const togetherImageProvider: ImageProvider = {
     disable_safety_checker: { out: 'not offered' },
     prompt_upsampling: { out: 'not yet offered: FLUX.2 Pro reworks the prompt (on by default)' }
   },
-  listModels: (c) => fetchModelList(c, joinUrl(c.config.baseUrl, 'models'), (r) => mapTogetherImageModel(r, c.config.id), (data) => (Array.isArray(data) ? data : data?.data)),
+  listModels: (c) => fetchModelList(c, joinUrl(c.config.baseUrl, 'models'), (r) => mapTogetherImageModel(r, c.config.id), (data) => (Array.isArray(data) ? data : fieldsOf(data).data)),
   generate(p, m, c) {
     const [width, height] = sizeFor(aspectAndTier(m, p).aspect);
     return generateImages(c, {

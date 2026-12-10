@@ -8,7 +8,8 @@
 import type { Tool } from '../../../lib/tools/types';
 import type { Gap, PythonScript } from '../../../lib/sandbox/shell';
 import { PYTHON_VERSION } from '../../../../sandbox/shell-protocol';
-import { blockedText, inWords, obj, str, type ToolContext } from './context';
+import { blockedText, inWords, type ToolContext } from './context';
+import { args, string } from '../../../lib/tools/args';
 import { FETCH_FILE, PREVIEW_PAGE, BASH, RUN_JAVASCRIPT } from './names';
 import type { ShellCall } from './types';
 import { TranslatedError } from '../../../lib/i18n';
@@ -36,7 +37,7 @@ export function missingCommands(has: (name: string) => boolean, python: boolean)
   const others = 'Do it with the commands there are (sed, cut, sort, uniq, grep …).';
   const code = python ? `For code, use python3${js ? ', or run_javascript: JavaScript as Node runs it, with fs over these same files' : ''}.` : js ? 'For code, use run_javascript: JavaScript as Node runs it, with fs over these same files.' : others;
   const packages = `Nothing can be installed here.${python ? " python3 has Python's standard library, and loads Pyodide's packages (numpy, pandas, matplotlib and more) and openpyxl, xlsxwriter, python-docx, python-pptx, pypdf, seaborn and tabulate when the code imports them (import xlsxwriter before pandas writes with it)." : ''}${js ? " run_javascript has Node's built-in modules." : ''} Or do it with the commands there are (sed, cut, sort, uniq …).`;
-  const web = [has(FETCH_FILE) && 'fetch_file saves a file from the web into the working folder', has('fetch_url') && 'fetch_url reads a page'].filter(Boolean) as string[];
+  const web = [...(has(FETCH_FILE) ? ['fetch_file saves a file from the web into the working folder'] : []), ...(has('fetch_url') ? ['fetch_url reads a page'] : [])];
   const groups: [string[], string][] = [
     [['ruby', 'perl', 'php', 'deno', 'bun', 'java', 'go', 'gcc', 'make'], code],
     [['node'], js ? 'To run JavaScript, or a .js file with its path and args, use run_javascript.' : code],
@@ -64,23 +65,24 @@ function withGap(text: string, gap: Gap | undefined, what: 'stdout' | 'stderr'):
 const PYTHON_ASKS =
   'a line that runs Python cannot delete files, change anything under /skills or make or change an AGENTS.md, which the user approves change by change. Run the Python so that it does not, then make those changes in a bash line of their own, without python3; the user is asked about them there.';
 
-export const bashTool = (c: ToolContext): Tool<BashInput> => {
+export const bashTool = (c: ToolContext): Tool<BashInput, BashPlan> => {
   const { deps } = c;
   // python3 is the sandbox's: it follows run_javascript's setting, and with "Don't use" there it is not here
   const python = deps.codePermission() !== 'deny';
   const missing = () => missingCommands((n) => deps.toolNames().includes(n), python);
   /** Each call's run, made by its plan and taken by its execute; 'python': the plan found Python, which execute runs */
   const runs = new WeakMap<BashInput, ShellCall | 'python'>();
+  const a = args(BASH, { command: string({ description: 'The command line.' }) });
   return {
     name: BASH,
     label: BASH,
     description: `Run a bash command line on the files you reach: the working folder (where it starts${c.hasFolder ? '' : '; none yet, so it starts in /user'}), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; \`help\` lists them) and sqlite3, with pipes, redirection and loops; no network, no package managers, no other programs${python ? ` but python3 (Pyodide, Python ${PYTHON_VERSION.replace(/\.\d+$/, '')}): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig` : ''}. Each call is a new shell. Changes the user must approve (rm, anything under /skills) are shown to them first; then all are made, or none.`,
-    parameters: { type: 'object', properties: { command: { type: 'string', description: 'The command line.' } }, required: ['command'] },
+    parameters: a.schema,
     risk: 'write',
     defaultPermission: 'allow',
     summarize: (i) => i.command,
     prepare(raw) {
-      const command = str(obj(raw), 'command');
+      const { command } = a.parse(raw);
       if (!command.trim()) throw new Error('Give the command line as "command".');
       return { command };
     },
@@ -95,8 +97,8 @@ export const bashTool = (c: ToolContext): Tool<BashInput> => {
       runs.set(i, 'python');
       return { command: i.command, changes: [], asks: perm === 'ask', python: r.python };
     },
-    asksAfterPlan: (plan) => (plan as BashPlan).asks,
-    allowsAs: (plan) => ((plan as BashPlan).python.length ? RUN_JAVASCRIPT : undefined),
+    asksAfterPlan: (plan) => plan.asks,
+    allowsAs: (plan) => (plan.python.length ? RUN_JAVASCRIPT : undefined),
     async execute(i, ctx) {
       const planned = runs.get(i);
       runs.delete(i);

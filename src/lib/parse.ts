@@ -14,3 +14,24 @@ export const messageOf = (e: unknown): string => (e instanceof Error ? e.message
 export function assertNever(x: never): never {
   throw new Error(`Unexpected value: ${JSON.stringify(x)}`);
 }
+
+// Parts for reading JSON from outside into the app's own types: a field missing and a field of another shape read
+// alike, as absent
+
+/** v's fields; none when v is not a plain object */
+export const fieldsOf = (v: unknown): Record<string, unknown> => (isRecord(v) ? v : {});
+
+/** v's items; none when v is not a list */
+export const listOf = (v: unknown): readonly unknown[] => (Array.isArray(v) ? v : []);
+
+/** v when it is a string */
+export const stringOf = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+
+/** v's items that are strings */
+export const stringsOf = (v: unknown): string[] => listOf(v).filter((x) => typeof x === 'string');
+
+/** v when it is a finite number */
+export const finiteOf = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+
+/** A finite number from a JSON number or numeric string (model lists, balances, errors) */
+export const numberOf = (v: unknown): number | undefined => finiteOf(typeof v === 'string' ? parseFloat(v) : v);

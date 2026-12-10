@@ -8,13 +8,13 @@ import { currentDataKey, seal } from './sealed';
 import { contentRows } from './contents';
 import { dbStore } from './file-store.db';
 import { folderStore } from './folder-store';
-import { canPickFolder, pickedDisk, pickFolder } from './picked-folder';
+import { canPickFolder, isFolderHandle, pickedDisk, pickFolder } from './picked-folder';
 import { FOLDER_SETTING, type FolderAccess, type FolderChoice } from './file-store';
 import { formatNumber, TranslatedError } from '../i18n';
 import { t } from './messages';
 import { Tree } from '../vfs/tree';
 import type { Store } from '../vfs/store';
-import type { FileNode, Node } from '../vfs/types';
+import type { FileNode } from '../vfs/types';
 
 
 let active: Store = dbStore;
@@ -24,7 +24,10 @@ let access: FolderAccess = 'none';
 const accessListeners = new Set<(a: FolderAccess) => void>();
 let chosen: Promise<void> | null = null;
 
-const readHandle = async () => ((await db().settings.get(FOLDER_SETTING))?.value as FileSystemDirectoryHandle | undefined) ?? null;
+const readHandle = async () => {
+  const v = (await db().settings.get(FOLDER_SETTING))?.value;
+  return isFolderHandle(v) ? v : null;
+};
 
 function setAccess(a: FolderAccess) {
   access = a;
@@ -53,7 +56,9 @@ export const fileStore: Store = {
   get folder() {
     return active.folder;
   },
-  reseal: (from, to, onProgress) => active.reseal!(from, to, onProgress)
+  reseal: async (from, to, onProgress) => {
+    await active.reseal?.(from, to, onProgress);
+  }
 };
 
 /** The files with their paths, as the database keeps them */
@@ -87,7 +92,7 @@ async function useFolder(handle: FileSystemDirectoryHandle, onProgress?: (done: 
   for (const f of files) {
     const content = await dbStore.read(f.node.id, 'current', f.node.mime);
     const version = await target.write(f.path, content ?? '', undefined);
-    nodes.push(await seal('nodes', { ...f.node, disk: version } as Node, key));
+    nodes.push(await seal('nodes', { ...f.node, disk: version }, key));
     onProgress?.(++done, files.length);
   }
   await db().transaction('rw', db().nodes, db().fileData, db().settings, async () => {

@@ -6,7 +6,7 @@
 import { computed, effect, signal } from '@preact/signals';
 import * as repo from '../../../lib/db/repo';
 import type { Conversation, MessageRecord } from '../../../lib/db/schema';
-import type { VideoParams } from '../records';
+import type { VideoParams, VideoResult } from '../records';
 import { readBytes, storeBytes } from '../../../lib/db/files';
 import { folderPath } from '../../../lib/db/catalog';
 import { baseName } from '../../../lib/paths';
@@ -185,6 +185,9 @@ export async function sendVideoPrompt(prompt: string) {
   await runVideoJob(conv.id, user.id);
 }
 
+/** An answer that makes a video */
+type VideoMessage = MessageRecord & { video: VideoResult };
+
 /** Make a video for a user message (sending, regenerating) */
 export async function runVideoJob(convId: string, userMsgId: string, override: Partial<VideoParams> = {}) {
   const conv = conversations.value.find((c) => c.id === convId);
@@ -192,7 +195,7 @@ export async function runVideoJob(convId: string, userMsgId: string, override: P
   if (!conv || !user?.videoRequest) return;
   const p: VideoParams = { ...user.videoRequest, ...override };
   if (!ensureVideoKey(p.providerId)) return;
-  const draft: MessageRecord = {
+  const draft: VideoMessage = {
     id: repo.newId(),
     conversationId: conv.id,
     parentId: user.id,
@@ -213,7 +216,7 @@ export async function resumeVideoJob(messageId: string) {
   const m = messages.value.find((x) => x.id === messageId);
   const conv = m && conversations.value.find((c) => c.id === m.conversationId);
   if (!m?.video?.job || !conv || !ensureVideoKey(m.video.params.providerId)) return;
-  await follow(conv, { ...m, status: 'streaming', error: undefined });
+  await follow(conv, { ...m, video: m.video, status: 'streaming', error: undefined });
 }
 
 /**
@@ -233,12 +236,12 @@ const sleep = (ms: number, signal: AbortSignal) =>
   });
 
 /** Run (or go on with) an answer's job until the video is stored, the job fails, or the user stops waiting */
-async function follow(conv: Conversation, msg: MessageRecord) {
-  const p = msg.video!.params;
+async function follow(conv: Conversation, msg: VideoMessage) {
+  const p = msg.video.params;
   const provider = videos.providerFor(p.providerId);
   const ctrl = beginRun(conv.id);
   let cur = msg;
-  const show = (m: MessageRecord) => {
+  const show = (m: VideoMessage) => {
     cur = m;
     showMessage(m);
   };
@@ -247,14 +250,14 @@ async function follow(conv: Conversation, msg: MessageRecord) {
     const ctx = callContext(p.providerId, ctrl.signal);
     const model = videoModelOf(p.providerId, p.model);
     let done: VideoDone | undefined;
-    if (!cur.video?.job) {
+    if (!cur.video.job) {
       // The price shown before sending, recorded unless the provider reports what it charged
       const quote = await provider.quote(p, model, ctx).catch(() => undefined);
       const frame = p.startFileId ? await readBytes(p.startFileId) : null;
       const last = p.endFileId ? await readBytes(p.endFileId) : null;
       if ((p.startFileId && !frame) || (p.endFileId && !last)) throw new ProviderFailure({ kind: 'bad-request', message: t('err.noFrame') });
       const started = await provider.start(p, model, { first: frame, last }, ctx);
-      const video = { ...cur.video!, costUsd: quote, costEstimated: !provider.quoteIsPrice };
+      const video = { ...cur.video, costUsd: quote, costEstimated: !provider.quoteIsPrice };
       if (isDone(started)) {
         done = started;
         cur = { ...cur, video };
@@ -267,8 +270,11 @@ async function follow(conv: Conversation, msg: MessageRecord) {
     }
     let failures = 0;
     while (!done) {
+      const job = cur.video.job;
+      // A provider that answers in one request has no job to ask about
+      if (!job || !provider.check) throw new ProviderFailure({ kind: 'server', message: t('err.noVideo') });
       try {
-        const r = await provider.check!(cur.video!.job!, ctx);
+        const r = await provider.check(job, ctx);
         failures = 0;
         if (isDone(r)) done = r;
         else if (r.progress !== undefined) videoProgress.value = { ...videoProgress.value, [cur.id]: r.progress };
@@ -279,17 +285,17 @@ async function follow(conv: Conversation, msg: MessageRecord) {
       if (!done) await sleep((provider.pollSeconds ?? 10) * 1000, ctrl.signal);
     }
     const part = await storeVideo(conv, cur.id, done.video);
-    const costUsd = done.costUsd ?? cur.video!.costUsd;
-    const costEstimated = done.costUsd === undefined && cur.video!.costEstimated;
-    cur = { ...cur, parts: [part], status: 'done', video: { ...cur.video!, job: undefined, costUsd, costEstimated } };
+    const costUsd = done.costUsd ?? cur.video.costUsd;
+    const costEstimated = done.costUsd === undefined && cur.video.costEstimated;
+    cur = { ...cur, parts: [part], status: 'done', video: { ...cur.video, job: undefined, costUsd, costEstimated } };
     recordUsage({ id: repo.newId(), conversationId: conv.id, providerId: p.providerId, model: p.model, kind: 'video', costUsd, costEstimated, temporary: conv.temporary });
   } catch (e) {
     if (ctrl.signal.aborted) cur = { ...cur, status: 'aborted' };
     else {
       // A job the provider failed or refused is over; one that could not be checked may still finish (waited for again)
-      const job = transient(e) ? cur.video!.job : undefined;
+      const job = transient(e) ? cur.video.job : undefined;
       const suggested = e instanceof MediaApiError ? e.suggestion?.model : undefined;
-      cur = { ...cur, status: 'error', error: messageErrorOf(e), video: { ...cur.video!, job, ...(suggested ? { suggestedModel: suggested } : {}) } };
+      cur = { ...cur, status: 'error', error: messageErrorOf(e), video: { ...cur.video, job, ...(suggested ? { suggestedModel: suggested } : {}) } };
     }
   } finally {
     endRun(conv.id);
@@ -321,6 +327,6 @@ export async function resumeVideoJobs() {
       await setPending(convId, messageId, false);
       continue;
     }
-    void follow(conv, { ...m, status: 'streaming' });
+    void follow(conv, { ...m, video: m.video, status: 'streaming' });
   }
 }

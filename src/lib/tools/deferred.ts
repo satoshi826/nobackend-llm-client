@@ -6,6 +6,8 @@ import type { MessageRecord } from '../db/schema';
 import { TranslatedError } from '../i18n';
 import type { Tool } from './types';
 import { t } from './messages';
+import { args, array, oneOf } from './args';
+import { isRecord } from '../parse';
 
 export const LOAD_TOOLS = 'load_tools';
 
@@ -24,7 +26,7 @@ export function loadedTools(messages: MessageRecord[]): Set<string> {
       if (p.type !== 'tool') continue;
       if (p.name !== LOAD_TOOLS) out.add(p.name);
       else if (p.state === 'output-available') {
-        const names = (p.input as { names?: unknown } | undefined)?.names;
+        const names = isRecord(p.input) ? p.input.names : undefined;
         if (Array.isArray(names)) for (const n of names) if (typeof n === 'string') out.add(n);
       }
     }
@@ -34,6 +36,7 @@ export function loadedTools(messages: MessageRecord[]): Set<string> {
 
 function makeLoadTool(deferred: Tool[], loaded: Set<string>): Tool<{ names: string[] }> {
   const names = deferred.map((x) => x.name);
+  const a = args(LOAD_TOOLS, { names: array(oneOf(names)) });
   return {
     name: LOAD_TOOLS,
     get label() {
@@ -41,21 +44,19 @@ function makeLoadTool(deferred: Tool[], loaded: Set<string>): Tool<{ names: stri
     },
     // Every deferred tool, loaded or not: loading one leaves the description as it was (prompt cache)
     description: `Load these tools before using them; each can then be called from your next step on:\n${deferred.map(deferredLine).join('\n')}`,
-    parameters: { type: 'object', properties: { names: { type: 'array', items: { type: 'string', enum: names } } }, required: ['names'] },
+    parameters: a.schema,
     risk: 'read',
     defaultPermission: 'allow',
     parallel: true,
     summarize: (i) => i.names.join(', '),
     prepare(raw) {
-      const asked = [...new Set((raw as { names: string[] }).names)];
+      const asked = [...new Set(a.parse(raw).names)];
       if (!asked.length) throw new TranslatedError(() => t('load.none', { names: names.join(', ') }));
       return { names: asked };
     },
     async execute(i) {
-      const lines = i.names.map((n) => {
-        const tool = deferred.find((x) => x.name === n)!;
-        return loaded.has(n) ? `${deferredLine(tool)} (loaded already)` : deferredLine(tool);
-      });
+      // In the order asked; each name is a deferred tool's (the parse takes no other)
+      const lines = i.names.flatMap((n) => deferred.filter((x) => x.name === n).map((x) => (loaded.has(n) ? `${deferredLine(x)} (loaded already)` : deferredLine(x))));
       return { content: `Loaded for the rest of the conversation, to call from your next step on:\n${lines.join('\n')}` };
     }
   };

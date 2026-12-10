@@ -97,7 +97,7 @@ export const tagText = (name: string) => tagLabel(name).replace(/[()]/g, '\\$&')
 /** The tag being typed: what follows the last comma or line break, after any spaces and opening brackets */
 function lastTag(text: string): { start: number; lead: string; query: string } {
   const start = Math.max(text.lastIndexOf(','), text.lastIndexOf('\n')) + 1;
-  const lead = /^\s*[([{]*/.exec(text.slice(start))![0];
+  const lead = /^\s*[([{]*/.exec(text.slice(start))?.[0] ?? '';
   return { start, lead, query: text.slice(start + lead.length) };
 }
 

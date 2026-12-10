@@ -6,6 +6,7 @@ import { joinUrl } from '../../../../lib/providers/send';
 import { blobToDataUrl } from '../../../../lib/base64';
 import { ProviderFailure } from '../../../../lib/providers/errors';
 import { b64Images, fetchModelList, jsonPost, send } from '../../api';
+import { fieldsOf, stringOf } from '../../../../lib/parse';
 import type { ImageParams } from '../../records';
 import type { ImageProvider } from './types';
 import { aspectAndTier, sizeGrid, type ExtraParam, type ImageModelInfo } from './common';
@@ -40,8 +41,8 @@ function openAIExtras(id: string): ExtraParam[] {
   return out;
 }
 
-export function mapOpenAIImageModel(raw: any, providerId = 'openai'): ImageModelInfo | null {
-  const id = String(raw?.id ?? '');
+export function mapOpenAIImageModel(raw: unknown, providerId = 'openai'): ImageModelInfo | null {
+  const id = stringOf(fieldsOf(raw).id) ?? '';
   if (!id.startsWith('gpt-image')) return null;
   const row = PRICES.find((p) => p.match.test(id));
   return {
@@ -53,7 +54,7 @@ export function mapOpenAIImageModel(raw: any, providerId = 'openai'): ImageModel
     promptStyle: 'natural',
     constraints: {
       // Square and other sizes cost differently, per quality; the table prices only the three standard sizes
-      sizes: sizeGrid(Object.keys(SIZES), qualitiesOf(id), (aspect, quality) => (row && STANDARD.has(aspect) ? (SIZES[aspect] === '1024x1024' ? row.square : row.wide)[quality!] : undefined)),
+      sizes: sizeGrid(Object.keys(SIZES), qualitiesOf(id), (aspect, quality) => (row && quality && STANDARD.has(aspect) ? (SIZES[aspect] === '1024x1024' ? row.square : row.wide)[quality] : undefined)),
       defaultSize: '1:1 medium',
       tierLabel: 'quality'
     },
@@ -109,7 +110,8 @@ export const openaiImageProvider: ImageProvider = {
     const res = refs.length
       ? await send(c, joinUrl(c.config.baseUrl, 'images/edits'), jsonPost({ ...body, images: await Promise.all(refs.map(async (r) => ({ image_url: await blobToDataUrl(r.image) }))) }, c.signal))
       : await send(c, joinUrl(c.config.baseUrl, 'images/generations'), jsonPost(body, c.signal));
-    const images = b64Images(await res.json(), () => `image/${p.format}`);
+    const data: unknown = await res.json();
+    const images = b64Images(data, () => `image/${p.format}`);
     if (!images.length) throw new ProviderFailure({ kind: 'bad-request', message: t('err.noImage') });
     return { images };
   },

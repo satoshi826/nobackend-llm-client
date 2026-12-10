@@ -7,48 +7,56 @@ import { OPENROUTER_ROUTING_PARAMS, openrouterRouting } from '../../../../lib/pr
 import { blobToDataUrl } from '../../../../lib/base64';
 import { ProviderFailure } from '../../../../lib/providers/errors';
 import { b64Images, fetchModelList, getJson, jsonPost, send } from '../../api';
+import { fieldsOf, finiteOf, listOf, stringOf, stringsOf } from '../../../../lib/parse';
 import type { ImageProvider } from './types';
 import { aspectAndTier, perImage, promptStyleOf, sizeGrid, type ExtraParam, type ImageModelInfo } from './common';
 import { ASPECTS } from '../settings';
 import { t } from '../messages';
 
-const enumOf = (sp: any, k: string): string[] | undefined => (sp?.[k]?.type === 'enum' && Array.isArray(sp[k].values) ? sp[k].values.map(String).filter((v: string) => v !== 'auto') : undefined);
+function enumOf(sp: Record<string, unknown>, k: string): string[] | undefined {
+  const p = fieldsOf(sp[k]);
+  return p.type === 'enum' && Array.isArray(p.values) ? stringsOf(p.values).filter((v) => v !== 'auto') : undefined;
+}
 
 /** The settings of its own a model lists: quality and background levels ('auto' leaves them to the model), JPEG and WebP compression */
-function openRouterExtras(sp: any): ExtraParam[] {
+function openRouterExtras(sp: Record<string, unknown>): ExtraParam[] {
   const out: ExtraParam[] = [];
   for (const key of ['quality', 'background'] as const) {
     const values = enumOf(sp, key);
     if (values?.length) out.push({ key, kind: 'choice', values });
   }
-  const c = sp.output_compression;
-  if (c?.type === 'range' && typeof c.min === 'number' && typeof c.max === 'number' && c.max > c.min) out.push({ key: 'compression', kind: 'range', min: c.min, max: c.max, step: 5, default: c.max, formats: ['jpeg', 'webp'] });
+  const c = fieldsOf(sp.output_compression);
+  const [min, max] = [finiteOf(c.min), finiteOf(c.max)];
+  if (c.type === 'range' && min !== undefined && max !== undefined && max > min) out.push({ key: 'compression', kind: 'range', min, max, step: 5, default: max, formats: ['jpeg', 'webp'] });
   return out;
 }
 
-export function mapOpenRouterImageModel(raw: any, providerId = 'openrouter'): ImageModelInfo | null {
-  if (!raw?.id) return null;
-  const sp = raw.supported_parameters ?? {};
+export function mapOpenRouterImageModel(raw: unknown, providerId = 'openrouter'): ImageModelInfo | null {
+  const r = fieldsOf(raw);
+  const id = stringOf(r.id);
+  if (!id) return null;
+  const sp = fieldsOf(r.supported_parameters);
   const aspects = enumOf(sp, 'aspect_ratio');
   const resolutions = enumOf(sp, 'resolution');
   // input_references: how many images the model takes in; at least one means it needs one
-  const refs = sp.input_references?.type === 'range' && sp.input_references.max > 0 ? sp.input_references : undefined;
-  const name = String(raw.name ?? raw.id);
+  const inputs = fieldsOf(sp.input_references);
+  const maxRefs = inputs.type === 'range' ? finiteOf(inputs.max) : undefined;
+  const name = stringOf(r.name) ?? id;
   const extras = openRouterExtras(sp);
   return {
     providerId,
-    id: String(raw.id),
+    id,
     name,
     privacy: 'unknown',
     traits: [],
-    ...promptStyleOf(name, typeof raw.description === 'string' ? raw.description : ''),
+    ...promptStyleOf(name, stringOf(r.description)),
     constraints: {
       sizes: sizeGrid(aspects?.length ? aspects : ASPECTS, resolutions ?? []),
       defaultSize: [aspects?.includes('1:1') || !aspects?.length ? '1:1' : aspects[0], resolutions?.includes('1K') ? '1K' : resolutions?.[0]].filter(Boolean).join(' '),
       tierLabel: 'resolution'
     },
     pricing: {},
-    ...(refs ? { references: { content: { max: Number(refs.max), ...(refs.min >= 1 ? { required: true as const } : {}) } } } : {}),
+    ...(maxRefs !== undefined && maxRefs > 0 ? { references: { content: { max: maxRefs, ...((finiteOf(inputs.min) ?? 0) >= 1 ? { required: true as const } : {}) } } } : {}),
     ...(sp.seed ? { options: ['seed' as const] } : {}),
     ...(extras.length ? { extras } : {})
   };
@@ -58,24 +66,26 @@ export function mapOpenRouterImageModel(raw: any, providerId = 'openrouter'): Im
  * Prices out of the first endpoint's pricing lines: per image made (per-image or per-request lines only), and per
  * image put in (per image; by size or by tokens it is not known before)
  */
-export function pricingFromEndpoints(json: any): ImageModelInfo['pricing'] {
-  const ep = Array.isArray(json?.endpoints) ? json.endpoints[0] : json?.data?.endpoints?.[0];
-  const lines: any[] = Array.isArray(ep?.pricing) ? ep.pricing : [];
-  const cost = (l: any) => (typeof l?.cost_usd === 'number' ? l.cost_usd : undefined);
-  const out = lines.find((l) => l?.billable === 'output_image' && (l.unit === 'image' || l.unit === 'request')) ?? lines.find((l) => l?.unit === 'request');
-  const input = lines.find((l) => l?.billable === 'input_image' || l?.billable === 'input_reference');
+export function pricingFromEndpoints(json: unknown): ImageModelInfo['pricing'] {
+  const j = fieldsOf(json);
+  const ep = fieldsOf(listOf(Array.isArray(j.endpoints) ? j.endpoints : fieldsOf(j.data).endpoints)[0]);
+  const lines = listOf(ep.pricing).map(fieldsOf);
+  const cost = (l: Record<string, unknown> | undefined) => finiteOf(l?.cost_usd);
+  const out = lines.find((l) => l.billable === 'output_image' && (l.unit === 'image' || l.unit === 'request')) ?? lines.find((l) => l.unit === 'request');
+  const input = lines.find((l) => l.billable === 'input_image' || l.billable === 'input_reference');
   const each = input?.unit === 'image' ? cost(input) : undefined;
+  const generation = cost(out);
   return {
-    ...(cost(out) !== undefined ? { generation: cost(out) } : {}),
+    ...(generation !== undefined ? { generation } : {}),
     ...(each !== undefined ? { perReference: { usd: each, included: 0 } } : input ? { referencesUnpriced: true as const } : {})
   };
 }
 
 /** The images (and reported cost) of a POST /images answer */
 async function readImages(res: Response): Promise<{ images: Blob[]; cost?: number }> {
-  const data = await res.json();
-  const images = b64Images(data, (x) => (typeof x.media_type === 'string' ? x.media_type : 'image/png'));
-  return { images, cost: typeof data?.usage?.cost === 'number' ? data.usage.cost : undefined };
+  const data: unknown = await res.json();
+  const images = b64Images(data, (x) => stringOf(x.media_type) ?? 'image/png');
+  return { images, cost: finiteOf(fieldsOf(fieldsOf(data).usage).cost) };
 }
 
 export const openrouterImageProvider: ImageProvider = {

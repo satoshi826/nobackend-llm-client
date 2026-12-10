@@ -2,6 +2,7 @@
 // no conversation or file content and no setting with the user's own text
 import type { ModelInfo } from '../../lib/providers/types';
 import type { Tool } from '../../lib/tools/types';
+import { args } from '../../lib/tools/args';
 import { vaultIsolated } from '../../lib/vault/client';
 import { FETCH_ORIGIN } from '../../lib/fetcher/config';
 import { APP_BUILD, isDevBuild, shortCommit } from '../../state/version';
@@ -50,6 +51,8 @@ function sessionFacts(model: ModelInfo | undefined): string {
   ].join('\n');
 }
 
+const ABOUT_ARGS = args(ABOUT_APP, {});
+
 export function makeAboutAppTool(model: ModelInfo | undefined): Tool<Record<string, never>> {
   return {
     name: ABOUT_APP,
@@ -57,12 +60,12 @@ export function makeAboutAppTool(model: ModelInfo | undefined): Tool<Record<stri
       return t('aboutApp');
     },
     description: 'Tells you what app you are running in and how it works (a browser-only client: data, keys, sandbox, web fetches, tool permissions, limits), with this session\'s version, setup, browser and model. Call it when the user asks about this app or for ideas to improve it.',
-    parameters: { type: 'object', properties: {} },
+    parameters: ABOUT_ARGS.schema,
     risk: 'read',
     defaultPermission: 'allow',
     parallel: true,
     summarize: () => '',
-    prepare: () => ({}),
+    prepare: ABOUT_ARGS.parse,
     execute: async () => ({ content: `${ABOUT_APP_TEXT}\n\n${sessionFacts(model)}` })
   };
 }

@@ -8,6 +8,7 @@ import { formatNumber, TranslatedError } from '../i18n';
 import { t } from './messages';
 import { skillNameProblem, SKILL_MD } from './files';
 import { skillMdOf } from '../model-path';
+import { isRecord } from '../parse';
 
 export type { Skill } from '../db/schema';
 
@@ -43,7 +44,8 @@ function unquote(v: string): string {
   const t = v.trim();
   if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
     try {
-      return JSON.parse(t) as string;
+      const parsed: unknown = JSON.parse(t);
+      return typeof parsed === 'string' ? parsed : t.slice(1, -1);
     } catch {
       return t.slice(1, -1);
     }
@@ -126,8 +128,8 @@ export function loadedSkills(messages: MessageRecord[]): Set<string> {
     if (m.role === 'user') for (const s of m.skills ?? []) out.add(s.name);
     for (const p of m.parts) {
       if (p.type !== 'tool' || p.state !== 'output-available') continue;
-      const input = p.input as { name?: unknown; path?: unknown } | undefined;
-      const name = p.name === 'load_skill' ? input?.name : SKILL_MD_TOOLS.has(p.name) && typeof input?.path === 'string' ? skillMdOf(input.path) : undefined;
+      const input = isRecord(p.input) ? p.input : {};
+      const name = p.name === 'load_skill' ? input.name : SKILL_MD_TOOLS.has(p.name) && typeof input.path === 'string' ? skillMdOf(input.path) : undefined;
       if (typeof name === 'string') out.add(name);
     }
   }
@@ -145,7 +147,8 @@ export function skillMdFor(name: string, text: string): SkillDraft {
   } catch {
     throw new TranslatedError(() => t('parse.noFrontmatter'));
   }
-  if (validateSkill(d)) throw new TranslatedError(() => validateSkill(d)!);
+  const problem = validateSkill(d);
+  if (problem) throw new TranslatedError(() => validateSkill(d) ?? problem);
   if (d.name !== name) throw new TranslatedError(() => t('validate.nameIsFolder', { name: d.name, folder: name, md: SKILL_MD }));
   return d;
 }

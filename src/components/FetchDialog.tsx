@@ -2,7 +2,7 @@
 // own settings open. The page itself asks the user, fetches and keeps its settings; this only frames it and takes its answer.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { FETCH_ORIGIN, fetchPageUrl } from '../lib/fetcher/config';
-import { FETCH_HELLO, parseFailure, type FetchFailure, type Fetched, type FromFetcher } from '../lib/fetcher/protocol';
+import { FETCH_HELLO, parseFromFetcher, type FetchFailure, type Fetched } from '../lib/fetcher/protocol';
 import type { FetchMiss } from '../lib/fetcher/miss';
 import { fetchRequest, fetchSettingsOpen, pageFetcher, pageFetcherAnswer, pageFetcherAsking, pageFetcherReady } from '../state/fetch-page';
 import { Modal, cx } from './ui';
@@ -30,13 +30,13 @@ function FetchFrame({ title, src, done }: { title: string; src: string; done(r: 
   useLayoutEffect(() => {
     const onMsg = (e: MessageEvent) => {
       if (e.origin !== FETCH_ORIGIN || e.source !== ref.current?.contentWindow) return;
-      const m = e.data as FromFetcher;
-      if (m?.type === 'fetch-resize' && typeof m.height === 'number') setHeight(Math.min(800, Math.max(120, m.height + 4)));
+      const m = parseFromFetcher(e.data);
+      if (m?.type === 'fetch-resize') setHeight(Math.min(800, Math.max(120, m.height + 4)));
       if (m?.type === 'fetch-result') {
         const { type: _type, ...r } = m;
         answer.current(r);
       }
-      if (m?.type === 'fetch-failed') failed.current = parseFailure(m.failure) ?? failed.current;
+      if (m?.type === 'fetch-failed') failed.current = m.failure;
       if (m?.type === 'fetch-close') closed();
     };
     window.addEventListener('message', onMsg);
@@ -77,13 +77,13 @@ function PageFetchFrame({ asking }: { asking: boolean }) {
   useLayoutEffect(() => {
     const onMsg = (e: MessageEvent) => {
       if (e.origin !== FETCH_ORIGIN || e.source !== ref.current?.contentWindow) return;
-      const m = e.data as FromFetcher;
-      if (m?.type === 'fetch-resize' && typeof m.height === 'number') setHeight(Math.min(800, Math.max(120, m.height + 4)));
-      else if (m?.type === 'page-asking') pageFetcherAsking(!!m.asking);
-      else if (m?.type === 'page-result' && typeof m.id === 'string') {
+      const m = parseFromFetcher(e.data);
+      if (m?.type === 'fetch-resize') setHeight(Math.min(800, Math.max(120, m.height + 4)));
+      else if (m?.type === 'page-asking') pageFetcherAsking(m.asking);
+      else if (m?.type === 'page-result') {
         const { type: _type, id, ...r } = m;
         pageFetcherAnswer(id, r);
-      } else if (m?.type === 'page-error' && typeof m.id === 'string') pageFetcherAnswer(m.id, { error: String(m.message) });
+      } else if (m?.type === 'page-error') pageFetcherAnswer(m.id, { error: m.message });
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);

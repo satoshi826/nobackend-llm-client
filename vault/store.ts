@@ -5,11 +5,12 @@
 //   - if the vault has no passphrase, keys are stored as is
 //   - with a passphrase, all keys are stored encrypted (setting one later re-encrypts the stored keys)
 //   - unlocking happens once for the whole vault. If the passphrase is forgotten, "delete all keys" and enter them again
-import { decryptSecret, encryptSecret, MIN_PASSPHRASE_LENGTH, WrongPassphraseError, type EncryptedBlob } from '../src/lib/crypto/passphrase';
+import { decryptSecret, encryptSecret, MIN_PASSPHRASE_LENGTH, parseEncryptedBlob, WrongPassphraseError, type EncryptedBlob } from '../src/lib/crypto/passphrase';
 import { ACCOUNT_IDS, accountById, type KeyStatus, type VaultState } from '../src/lib/keys/accounts';
 import { failureOf, sendOrFail } from '../src/lib/providers/errors';
 import { isLoopbackUrl, LOOPBACK_HOSTS } from '../src/lib/providers/loopback';
-import { messageOf } from '../src/lib/parse';
+import { assertNever, isRecord, messageOf } from '../src/lib/parse';
+import { parseStringPairs } from '../src/lib/vault/protocol';
 import { formatList, formatNumber } from '../src/lib/i18n';
 import { t } from './messages';
 import { b64url, openWithPrf, randomBytes, sealWithPrf, unb64url, type SealedPassphrase } from './passkey';
@@ -68,27 +69,55 @@ function openDB(): Promise<IDBDatabase> {
   return dbp;
 }
 
-async function idb<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest): Promise<T> {
+/** What a request on the store gives, still unread */
+async function idb(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest): Promise<unknown> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const req = fn(db.transaction('secrets', mode).objectStore('secrets'));
-    req.onsuccess = () => resolve(req.result as T);
+    req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }
 
-const getRec = (id: string) => idb<SecretRec | undefined>('readonly', (s) => s.get(id));
-const putRec = (r: SecretRec | MetaRec | PasskeyRec) => idb<unknown>('readwrite', (s) => s.put(r));
-const delRec = (id: string) => idb<unknown>('readwrite', (s) => s.delete(id));
-const getMeta = () => idb<MetaRec | undefined>('readonly', (s) => s.get(META_ID));
-async function allRecs(): Promise<SecretRec[]> {
-  const all = await idb<(SecretRec | MetaRec | PasskeyRec)[]>('readonly', (s) => s.getAll());
-  return all.filter((r): r is SecretRec => r.id !== META_ID && !r.id.startsWith(PASSKEY_PREFIX));
+function parseSecretRec(v: unknown): SecretRec | undefined {
+  if (!isRecord(v) || typeof v.id !== 'string' || typeof v.createdAt !== 'number') return undefined;
+  const { id, createdAt, key } = v;
+  const enc = v.enc === undefined ? undefined : parseEncryptedBlob(v.enc);
+  if ((key !== undefined && typeof key !== 'string') || (v.enc !== undefined && !enc)) return undefined;
+  return { id, createdAt, ...(key !== undefined && { key }), ...(enc && { enc }) };
 }
-async function passkeyRecs(): Promise<PasskeyRec[]> {
-  const all = await idb<{ id: string }[]>('readonly', (s) => s.getAll());
-  return all.filter((r): r is PasskeyRec => r.id.startsWith(PASSKEY_PREFIX));
+
+function parseMetaRec(v: unknown): MetaRec | undefined {
+  if (!isRecord(v) || v.id !== META_ID || (v.pid !== undefined && typeof v.pid !== 'string')) return undefined;
+  const check = parseEncryptedBlob(v.check);
+  return check && { id: v.id, check, ...(v.pid !== undefined && { pid: v.pid }) };
 }
+
+function parsePasskeyRec(v: unknown): PasskeyRec | undefined {
+  if (!isRecord(v)) return undefined;
+  const { id, credentialId, salt, pid, createdAt, lastUsedAt, iv, ct } = v;
+  if (typeof id !== 'string' || typeof credentialId !== 'string' || typeof salt !== 'string' || typeof pid !== 'string' || typeof createdAt !== 'number') return undefined;
+  if (typeof iv !== 'string' || typeof ct !== 'string' || (lastUsedAt !== undefined && typeof lastUsedAt !== 'number')) return undefined;
+  return { id, credentialId, salt, pid, createdAt, iv, ct, ...(lastUsedAt !== undefined && { lastUsedAt }) };
+}
+
+const getRec = async (id: string) => parseSecretRec(await idb('readonly', (s) => s.get(id)));
+const putRec = (r: SecretRec | MetaRec | PasskeyRec) => idb('readwrite', (s) => s.put(r));
+const delRec = (id: string) => idb('readwrite', (s) => s.delete(id));
+const getMeta = async () => parseMetaRec(await idb('readonly', (s) => s.get(META_ID)));
+/** The records whose id passes `keep`, each read by `parse` (one that does not parse is left out) */
+async function recordsWhere<T>(keep: (id: string) => boolean, parse: (v: unknown) => T | undefined): Promise<T[]> {
+  const all = await idb('readonly', (s) => s.getAll());
+  const out: T[] = [];
+  if (Array.isArray(all))
+    for (const v of all) {
+      const r = isRecord(v) && typeof v.id === 'string' && keep(v.id) ? parse(v) : undefined;
+      if (r) out.push(r);
+    }
+  return out;
+}
+const allRecs = () => recordsWhere((id) => id !== META_ID && !id.startsWith(PASSKEY_PREFIX), parseSecretRec);
+const passkeyRecs = () => recordsWhere((id) => id.startsWith(PASSKEY_PREFIX), parsePasskeyRec);
 
 // ---- In-memory state (unlocked keys and passphrase) and sharing between vault pages ----
 const mem = new Map<string, string>();
@@ -105,34 +134,59 @@ function emit() {
   for (const l of listeners) l();
 }
 
+/** What vault pages tell each other: stored contents changed (to every page), or unlock state (among pages of one app page) */
+type Shared =
+  | { type: 'changed' }
+  | { type: 'hello'; session: string }
+  | { type: 'sync'; session: string; pass: string | null; keys: [string, string][] };
+
+function parseShared(v: unknown): Shared | undefined {
+  if (!isRecord(v)) return undefined;
+  const { type, session } = v;
+  if (type === 'changed') return { type };
+  if (typeof session !== 'string') return undefined;
+  if (type === 'hello') return { type, session };
+  const keys = parseStringPairs(v.keys);
+  if (type !== 'sync' || !keys || (typeof v.pass !== 'string' && v.pass !== null)) return undefined;
+  return { type, session, pass: v.pass, keys };
+}
+
+function share(m: Shared) {
+  bc?.postMessage(m);
+}
+
 /** Broadcast our state to the other vault pages (same-origin iframes) */
 function broadcast() {
-  bc?.postMessage({ type: 'sync', session: SESSION, pass: passphrase, keys: [...mem] });
+  share({ type: 'sync', session: SESSION, pass: passphrase, keys: [...mem] });
 }
 
 if (bc) {
   bc.onmessage = (e) => {
-    const d = e.data;
-    // Storage changes (changed) go to every page; unlock state (hello / sync) only among pages of the same app page
-    if (d?.type !== 'changed' && d?.session !== SESSION) return;
-    if (d?.type === 'hello') {
-      if (passphrase !== null || mem.size) broadcast();
-      else bc.postMessage({ type: 'changed' });
-      return;
+    const d = parseShared(e.data);
+    if (!d || (d.type !== 'changed' && d.session !== SESSION)) return;
+    switch (d.type) {
+      case 'hello':
+        if (passphrase !== null || mem.size) broadcast();
+        else share({ type: 'changed' });
+        return;
+      case 'sync':
+        mem.clear();
+        for (const [id, key] of d.keys) mem.set(id, key);
+        passphrase = d.pass;
+        break;
+      case 'changed':
+        break;
+      default:
+        assertNever(d);
     }
-    if (d?.type === 'sync' && Array.isArray(d.keys)) {
-      mem.clear();
-      for (const [id, key] of d.keys) if (typeof id === 'string' && typeof key === 'string') mem.set(id, key);
-      passphrase = typeof d.pass === 'string' ? d.pass : null;
-    } else if (d?.type !== 'changed') return;
     emit();
   };
-  bc.postMessage({ type: 'hello', session: SESSION });
+  share({ type: 'hello', session: SESSION });
 }
 
 /** Only the stored contents changed (in-memory state is the same) */
 function changed() {
-  bc?.postMessage({ type: 'changed' });
+  share({ type: 'changed' });
   emit();
 }
 
@@ -225,7 +279,7 @@ export async function remove(id: string) {
 
 /** Delete all keys and the passphrase (also the way out when the passphrase is forgotten) */
 export async function clearAll() {
-  await idb<unknown>('readwrite', (s) => s.clear());
+  await idb('readwrite', (s) => s.clear());
   mem.clear();
   passphrase = null;
   broadcast();
@@ -318,8 +372,10 @@ export async function wrapDataKey(raw: string): Promise<EncryptedBlob> {
   return encryptSecret(DATA_KEY_PREFIX + raw, passphrase);
 }
 
-export async function unwrapDataKey(blob: EncryptedBlob): Promise<string> {
+export async function unwrapDataKey(wrapped: unknown): Promise<string> {
   if (passphrase === null) throw new KeyError('auth', t('store.notUnlocked'));
+  const blob = parseEncryptedBlob(wrapped);
+  if (!blob) throw new KeyError('auth', t('store.notDataKey'));
   const text = await decryptSecret(blob, passphrase);
   if (!text.startsWith(DATA_KEY_PREFIX)) throw new KeyError('auth', t('store.notDataKey'));
   return text.slice(DATA_KEY_PREFIX.length);
@@ -334,10 +390,10 @@ export interface PasskeyInfo {
 
 /** Whether this browser can do passkeys with PRF: false when it says it cannot, undefined when it does not say */
 export async function passkeySupport(): Promise<boolean | undefined> {
-  const P = (globalThis as any).PublicKeyCredential;
-  if (!P || !navigator.credentials || !isSecureContext) return false;
+  if (typeof PublicKeyCredential === 'undefined' || !navigator.credentials || !isSecureContext) return false;
   try {
-    const caps = await P.getClientCapabilities?.();
+    // Older browsers have no getClientCapabilities
+    const caps: Record<string, boolean> | undefined = await PublicKeyCredential.getClientCapabilities?.();
     if (caps && 'extension:prf' in caps) return !!caps['extension:prf'];
   } catch {
     /* not reported */
@@ -361,6 +417,12 @@ function webauthnFailure(e: unknown): Result {
   return { ok: false, message: t('passkey.failed', { reason: messageOf(e) }) };
 }
 
+/** The PRF output a credential came back with (the browser gives it as an ArrayBuffer) */
+function prfOutput(cred: PublicKeyCredential): ArrayBuffer | undefined {
+  const first = cred.getClientExtensionResults().prf?.results?.first;
+  return first instanceof ArrayBuffer ? first : undefined;
+}
+
 type PrfResult = { ok: true; credentialId: string; output: ArrayBuffer } | { ok: false; message: string };
 
 /** Ask the authenticator for PRF(salt) of one of these passkeys (user verification required) */
@@ -369,9 +431,9 @@ async function prfOf(list: { credentialId: string; salt: string }[]): Promise<Pr
     list.length === 1
       ? { eval: { first: fromBase64(list[0].salt) } }
       : { evalByCredential: Object.fromEntries(list.map((c) => [c.credentialId, { first: fromBase64(c.salt) }])) };
-  let cred: PublicKeyCredential | null;
+  let cred: Credential | null;
   try {
-    cred = (await navigator.credentials.get({
+    cred = await navigator.credentials.get({
       publicKey: {
         challenge: randomBytes(32),
         allowCredentials: list.map((c) => ({ type: 'public-key' as const, id: unb64url(c.credentialId) })),
@@ -379,12 +441,12 @@ async function prfOf(list: { credentialId: string; salt: string }[]): Promise<Pr
         timeout: 120_000,
         extensions: { prf }
       }
-    })) as PublicKeyCredential | null;
+    });
   } catch (e) {
     return { ok: false, message: webauthnFailure(e).message };
   }
-  if (!cred) return { ok: false, message: t('passkey.cancelled') };
-  const output = (cred.getClientExtensionResults() as any).prf?.results?.first as ArrayBuffer | undefined;
+  if (!(cred instanceof PublicKeyCredential)) return { ok: false, message: t('passkey.cancelled') };
+  const output = prfOutput(cred);
   if (!output) return { ok: false, message: t('passkey.noPrf') };
   return { ok: true, credentialId: b64url(cred.rawId), output };
 }
@@ -397,9 +459,9 @@ export async function addPasskey(): Promise<Result> {
   const pass = passphrase;
   const salt = randomBytes(32);
   const existing = await listPasskeys();
-  let cred: PublicKeyCredential | null;
+  let cred: Credential | null;
   try {
-    cred = (await navigator.credentials.create({
+    cred = await navigator.credentials.create({
       publicKey: {
         rp: { name: t('passkey.rpName') },
         user: { id: randomBytes(16), name: t('passkey.userName'), displayName: t('passkey.userName') },
@@ -413,16 +475,15 @@ export async function addPasskey(): Promise<Result> {
         timeout: 120_000,
         extensions: { prf: { eval: { first: salt } } }
       }
-    })) as PublicKeyCredential | null;
+    });
   } catch (e) {
     return webauthnFailure(e);
   }
-  if (!cred) return { ok: false, message: t('passkey.cancelled') };
+  if (!(cred instanceof PublicKeyCredential)) return { ok: false, message: t('passkey.cancelled') };
   const credentialId = b64url(cred.rawId);
-  const ext = (cred.getClientExtensionResults() as any).prf as { enabled?: boolean; results?: { first?: ArrayBuffer } } | undefined;
-  if (!ext?.enabled && !ext?.results?.first) return { ok: false, message: t('passkey.noPrf') };
+  let output = prfOutput(cred);
+  if (!output && !cred.getClientExtensionResults().prf?.enabled) return { ok: false, message: t('passkey.noPrf') };
   // Some authenticators give the PRF output only when the passkey is used, not when it is made: ask once more
-  let output = ext.results?.first;
   if (!output) {
     const r = await prfOf([{ credentialId, salt: toBase64(salt) }]);
     if (!r.ok) return { ok: false, message: r.message };
@@ -550,14 +611,14 @@ export class KeyError extends Error {
  * @param candidate key to verify before saving (defaults to the stored key)
  */
 export async function keyedFetch(id: string, url: string, init: RequestInit, candidate?: string): Promise<Response> {
+  const kh = accountById(id)?.keyHeader;
   const refused = refusal(id, url);
-  if (refused) throw new KeyError('host-mismatch', refused);
+  if (refused || !kh) throw new KeyError('host-mismatch', refused ?? t('common.unsupportedProvider'));
   const key = candidate ?? (await keyFor(id));
   if (!key) throw new KeyError('auth', t('store.noKey', { name: label(id) }));
   const headers = new Headers(init.headers);
   // Drop auth headers coming from the app and attach the key only to this provider's header
   for (const h of ['authorization', 'cookie', 'proxy-authorization', 'x-api-key', 'x-goog-api-key', 'api-key']) headers.delete(h);
-  const kh = accountById(id)!.keyHeader;
   headers.set(kh.name, `${kh.prefix}${key}`);
   return fetch(url, { ...init, headers, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
 }

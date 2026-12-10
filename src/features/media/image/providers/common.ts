@@ -58,18 +58,37 @@ export type ExtraParam =
   | { key: 'quality' | 'background' | 'moderation'; kind: 'choice'; values: string[]; default?: string; prices?: Record<string, Record<string, number>> }
   | { key: 'promptRewrite'; kind: 'switch'; default: boolean };
 
-/** Whether a value is one a model's setting takes */
-function takes(s: ExtraParam, v: unknown): boolean {
-  if (s.kind === 'range') return typeof v === 'number' && Number.isFinite(v) && v >= s.min && v <= s.max;
-  if (s.kind === 'choice') return typeof v === 'string' && s.values.includes(v);
-  return typeof v === 'boolean';
+type Extra<K extends ExtraParam['kind']> = Extract<ExtraParam, { kind: K }>;
+
+/** The value chosen for a model's setting, when the model takes it */
+function taken(s: ExtraParam, chosen: ImageExtras | undefined): number | string | boolean | undefined {
+  switch (s.kind) {
+    case 'range': {
+      const v = chosen?.[s.key];
+      return typeof v === 'number' && Number.isFinite(v) && v >= s.min && v <= s.max ? v : undefined;
+    }
+    case 'choice': {
+      const v = chosen?.[s.key];
+      return typeof v === 'string' && s.values.includes(v) ? v : undefined;
+    }
+    case 'switch': {
+      const v = chosen?.[s.key];
+      return typeof v === 'boolean' ? v : undefined;
+    }
+  }
 }
 
 /** Whether a model's setting applies to a request (the format it saves in) */
 export const extraApplies = (s: ExtraParam, p: Pick<ImageParams, 'format'>) => s.kind !== 'range' || !s.formats || s.formats.includes(p.format);
 
 /** A setting's value for a request: the one chosen, when the model takes it, else the model's default */
-export const extraValue = (s: ExtraParam, chosen: ImageExtras | undefined) => (takes(s, chosen?.[s.key]) ? chosen![s.key] : s.default);
+export function extraValue(s: Extra<'range'>, chosen: ImageExtras | undefined): number;
+export function extraValue(s: Extra<'choice'>, chosen: ImageExtras | undefined): string | undefined;
+export function extraValue(s: Extra<'switch'>, chosen: ImageExtras | undefined): boolean;
+export function extraValue(s: ExtraParam, chosen: ImageExtras | undefined): number | string | boolean | undefined;
+export function extraValue(s: ExtraParam, chosen: ImageExtras | undefined) {
+  return taken(s, chosen) ?? s.default;
+}
 
 /**
  * The settings a request sends a model: those chosen that the model takes and that apply to the request, left out
@@ -78,8 +97,8 @@ export const extraValue = (s: ExtraParam, chosen: ImageExtras | undefined) => (t
 export function extrasFor(m: ImageModelInfo | undefined, chosen: ImageExtras | undefined, p: Pick<ImageParams, 'format'>): ImageExtras | undefined {
   const out: Record<string, unknown> = {};
   for (const s of m?.extras ?? []) {
-    const v = chosen?.[s.key];
-    if (takes(s, v) && v !== s.default && extraApplies(s, p)) out[s.key] = v;
+    const v = taken(s, chosen);
+    if (v !== undefined && v !== s.default && extraApplies(s, p)) out[s.key] = v;
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -107,11 +126,11 @@ export interface ImageSize {
 
 /** Sizes for every pair of aspect ratio and tier (no tiers: one size per aspect) */
 export function sizeGrid(aspects: string[], tiers: string[] = [], price?: (aspect: string, tier?: string) => number | undefined): ImageSize[] {
-  const withPrice = (s: ImageSize): ImageSize => {
-    const p = price?.(s.aspect!, s.tier);
-    return p === undefined ? s : { ...s, price: p };
+  const size = (aspect: string, tier?: string): ImageSize => {
+    const p = price?.(aspect, tier);
+    return { ...(tier === undefined ? { id: aspect, aspect } : { id: `${aspect} ${tier}`, aspect, tier }), ...(p === undefined ? {} : { price: p }) };
   };
-  return tiers.length ? aspects.flatMap((aspect) => tiers.map((tier) => withPrice({ id: `${aspect} ${tier}`, aspect, tier }))) : aspects.map((aspect) => withPrice({ id: aspect, aspect }));
+  return tiers.length ? aspects.flatMap((aspect) => tiers.map((tier) => size(aspect, tier))) : aspects.map((aspect) => size(aspect));
 }
 
 /**
@@ -167,10 +186,7 @@ export const referencesUnpriced = (p: ImageParams, m: ImageModelInfo | undefined
 export const referenceRole = (m: ImageModelInfo | undefined) => (m?.references?.content ? 'content' : m?.references?.style ? 'style' : undefined);
 
 /** How many reference images a model takes (0: none) */
-export const referenceMax = (m: ImageModelInfo | undefined) => {
-  const role = referenceRole(m);
-  return role ? m!.references![role]!.max : 0;
-};
+export const referenceMax = (m: ImageModelInfo | undefined) => m?.references?.content?.max ?? m?.references?.style?.max ?? 0;
 
 /** Why a model cannot take this many reference images (needs: it takes none without one), else undefined */
 export function referenceTrouble(m: ImageModelInfo | undefined, count: number): TranslatedError | undefined {

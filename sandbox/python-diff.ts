@@ -1,6 +1,7 @@
 // What a Python run changed in the files it was given: its filesystem afterwards compared, by bytes, with what it got,
 // as edits for the shell's filesystem. A file it removed whose bytes it then wrote elsewhere was moved (renamed); a
 // file it was not given is never taken as removed; __pycache__ is Python's own, never a change.
+import { isRecord } from './shell-protocol';
 
 /** Files by absolute path, and folders */
 export interface PyTree {
@@ -25,22 +26,34 @@ const depth = (path: string) => path.split('/').length;
  */
 export function pyDiff(given: PyTree, found: PyTree): PyEdit[] {
   const made = [...found.dirs].filter((d) => !given.dirs.has(d) && !isCache(d)).sort((a, b) => depth(a) - depth(b) || (a < b ? -1 : 1));
-  const gone = [...given.files.keys()].filter((p) => !found.files.has(p) && !isCache(p));
-  const added = [...found.files.keys()].filter((p) => !given.files.has(p) && !isCache(p));
-  const changed = [...found.files.keys()].filter((p) => given.files.has(p) && !isCache(p) && !same(given.files.get(p)!, found.files.get(p)!));
+  const gone = [...given.files].filter(([p]) => !found.files.has(p) && !isCache(p));
+  const added = [...found.files].filter(([p]) => !given.files.has(p) && !isCache(p));
+  const changed = [...found.files].filter(([p, data]) => {
+    const was = given.files.get(p);
+    return was !== undefined && !isCache(p) && !same(was, data);
+  });
   const renames: PyEdit[] = [];
   const paired = new Set<string>();
   const removed: string[] = [];
-  for (const from of gone) {
-    const bytes = given.files.get(from)!;
-    const to = added.find((p) => !paired.has(p) && same(found.files.get(p)!, bytes));
+  for (const [from, bytes] of gone) {
+    const to = added.find(([p, data]) => !paired.has(p) && same(data, bytes))?.[0];
     if (to === undefined) removed.push(from);
     else {
       paired.add(to);
       renames.push({ op: 'rename', from, to });
     }
   }
-  const writes: PyEdit[] = [...added.filter((p) => !paired.has(p)), ...changed].map((path) => ({ op: 'write', path, data: found.files.get(path)! }));
+  const writes: PyEdit[] = [...added.filter(([p]) => !paired.has(p)), ...changed].map(([path, data]) => ({ op: 'write', path, data }));
   const dirsGone = [...given.dirs].filter((d) => !found.dirs.has(d) && !isCache(d)).sort((a, b) => depth(b) - depth(a) || (a < b ? -1 : 1));
   return [...made.map((path): PyEdit => ({ op: 'mkdir', path })), ...renames, ...writes, ...removed.map((path): PyEdit => ({ op: 'remove', path })), ...dirsGone.map((path): PyEdit => ({ op: 'rmdir', path }))];
+}
+
+/** An edit as the shell's python3 takes it from the Python worker, in its shape only */
+export function parsePyEdit(v: unknown): PyEdit | undefined {
+  if (!isRecord(v)) return undefined;
+  const { op, path, from, to, data } = v;
+  if (op === 'rename') return typeof from === 'string' && typeof to === 'string' ? { op, from, to } : undefined;
+  if (typeof path !== 'string') return undefined;
+  if (op === 'write') return data instanceof Uint8Array ? { op, path, data } : undefined;
+  return op === 'mkdir' || op === 'remove' || op === 'rmdir' ? { op, path } : undefined;
 }

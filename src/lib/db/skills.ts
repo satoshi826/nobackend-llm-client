@@ -9,6 +9,7 @@ import type { DataTable } from './data-tables';
 import { cleanSkillPath, MAX_SKILL_FILE_BYTES, skillFilesProblem, type SkillFile } from '../skills/files';
 import { baseName, pathKey } from '../paths';
 import { TranslatedError } from '../i18n';
+import { isRecord } from '../parse';
 
 /** A stored file of a skill, as lists show it */
 export interface SkillFileEntry extends SkillFile {
@@ -63,7 +64,7 @@ export async function putSkill(s: Skill, files?: SkillFileWrite[]): Promise<void
   }
   next.push(...changed);
   const problem = skillFilesProblem(next);
-  if (problem) throw new TranslatedError(() => skillFilesProblem(next)!);
+  if (problem) throw new TranslatedError(() => skillFilesProblem(next) ?? problem);
   // Encrypt first: a transaction ends as soon as it waits on anything but the database
   const rows = await Promise.all(changed.map((r) => seal('skillFiles', r)));
   const keep = new Set(next.map((r) => r.id));
@@ -154,8 +155,8 @@ export const skillFilesTable: DataTable<ExportedSkillFile> = {
   key: 'skillFiles',
   exportRows: () => exportSkillFiles(),
   clean: (raw, { files }) =>
-    (Array.isArray(raw) ? raw : []).flatMap((f: any): ExportedSkillFile[] => {
-      if (!f || typeof f.id !== 'string' || typeof f.skillId !== 'string' || typeof f.path !== 'string' || typeof f.mime !== 'string' || typeof f.data?.file !== 'string') return [];
+    (Array.isArray(raw) ? raw : []).flatMap((f: unknown): ExportedSkillFile[] => {
+      if (!isRecord(f) || typeof f.id !== 'string' || typeof f.skillId !== 'string' || typeof f.path !== 'string' || typeof f.mime !== 'string' || !isRecord(f.data) || typeof f.data.file !== 'string') return [];
       const path = cleanPath(f.path);
       const data = files.get(f.data.file);
       return path && data && data.size <= MAX_SKILL_FILE_BYTES ? [{ id: f.id, skillId: f.skillId, path, mime: f.mime.slice(0, 100), data }] : [];

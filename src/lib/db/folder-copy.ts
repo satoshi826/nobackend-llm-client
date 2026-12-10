@@ -10,7 +10,7 @@ import { FOLDER_SETTING } from './file-store';
 import * as repo from './repo';
 import { pack, unpack } from './row-json';
 import { db } from './schema';
-import { isOneOf } from '../parse';
+import { isOneOf, isRecord } from '../parse';
 import { currentDataKey, DATA_KEY_SETTING } from './sealed';
 
 /** The folder of the copy, in the picked folder (a dot folder: the Files tab does not list it, a model cannot reach it) */
@@ -22,6 +22,9 @@ const VERSION = 1;
 const WRITER_SETTING = 'here:copyWriter';
 
 const TABLES = ['conversations', 'messages', 'skills', 'skillFiles', 'settings', 'nodes', 'fileData', 'usage'] as const;
+type CopyTable = (typeof TABLES)[number];
+/** A row as the database stores it (encrypted, with a passphrase): put back as it is, so only its key is checked */
+type StoredRow = Record<string, unknown>;
 
 /** What app.json says */
 export interface CopyInfo {
@@ -34,25 +37,26 @@ const month = (at: number) => new Date(at).toISOString().slice(0, 7);
 /** Settings of this browser only: the picked folder's handle (not JSON), the writer */
 const copiedSetting = (key: string) => !key.startsWith('here:');
 
-/** The group a row is kept in, or null when it is not copied */
-export function groupOf(table: string, row: any): string | null {
+/** The group a row (as the database stores it) is kept in, or null when it is not copied */
+export function groupOf(table: string, row: object): string | null {
+  const field = (k: string) => String(isRecord(row) ? row[k] : undefined);
   switch (table) {
     case 'conversations':
-      return `conversations/${row.id}`;
+      return `conversations/${field('id')}`;
     case 'messages':
-      return `conversations/${row.conversationId}`;
+      return `conversations/${field('conversationId')}`;
     case 'skills':
-      return `skills/${row.id}`;
+      return `skills/${field('id')}`;
     case 'skillFiles':
-      return `skills/${row.skillId}`;
+      return `skills/${field('skillId')}`;
     case 'settings':
-      return copiedSetting(String(row.key)) ? 'settings' : null;
+      return copiedSetting(field('key')) ? 'settings' : null;
     case 'nodes':
       return 'files';
     case 'fileData':
-      return String(row.id).endsWith(':thumb') ? null : `contents/${row.id}`;
+      return field('id').endsWith(':thumb') ? null : `contents/${field('id')}`;
     case 'usage':
-      return `usage/${month(row.at)}`;
+      return `usage/${month(Number(isRecord(row) ? row.at : undefined))}`;
     default:
       return null;
   }
@@ -125,9 +129,9 @@ async function readText(root: FileSystemDirectoryHandle, path: string): Promise<
 /** Writes a file (null removes it), whole or not at all: the browser keeps the write apart until it is closed */
 async function writeText(root: FileSystemDirectoryHandle, path: string, text: string | null) {
   const parts = path.split('/');
-  const name = parts.pop()!;
+  const name = parts.pop();
   const dir = await dirAt(root, parts, text !== null);
-  if (!dir) return;
+  if (!dir || !name) return;
   if (text === null) {
     await dir.removeEntry(name).catch((e: DOMException) => {
       if (e.name !== 'NotFoundError') throw e;
@@ -161,8 +165,8 @@ async function listCopy(root: FileSystemDirectoryHandle): Promise<string[]> {
 /** What app.json says, or null when the folder holds no copy (or one of another version, to be written again) */
 export async function readCopyInfo(root: FileSystemDirectoryHandle): Promise<CopyInfo | null> {
   try {
-    const o = JSON.parse((await readText(root, `${COPY_DIR}/app.json`)) ?? 'null');
-    return o?.format === FORMAT && o.version === VERSION && typeof o.writer === 'string' ? { writer: o.writer, at: Number(o.at) || 0 } : null;
+    const o: unknown = JSON.parse((await readText(root, `${COPY_DIR}/app.json`)) ?? 'null');
+    return isRecord(o) && o.format === FORMAT && o.version === VERSION && typeof o.writer === 'string' ? { writer: o.writer, at: Number(o.at) || 0 } : null;
   } catch {
     return null;
   }
@@ -205,7 +209,7 @@ export async function writeCopy(root: FileSystemDirectoryHandle, groups: Iterabl
 /** A copy read from a folder: its rows by table, and the data key they are encrypted with, wrapped (none: plain) */
 export interface Copy {
   info: CopyInfo;
-  rows: Record<string, object[]>;
+  rows: Partial<Record<CopyTable, StoredRow[]>>;
   wrapped: unknown;
 }
 
@@ -213,16 +217,23 @@ export interface Copy {
 export async function readCopy(root: FileSystemDirectoryHandle, onProgress?: (done: number, total: number) => void): Promise<Copy | null> {
   const info = await readCopyInfo(root);
   if (!info) return null;
-  const rows: Record<string, object[]> = {};
+  const rows: Copy['rows'] = {};
   const paths = await listCopy(root);
   let done = 0;
   for (const path of paths) {
-    const part = unpack(JSON.parse((await readText(root, `${COPY_DIR}/${path}`)) ?? '{}').rows ?? {}) as Record<string, object[]>;
-    for (const [t, list] of Object.entries(part)) if (isOneOf(TABLES, t)) (rows[t] ??= []).push(...list);
+    const file: unknown = JSON.parse((await readText(root, `${COPY_DIR}/${path}`)) ?? '{}');
+    const part = unpack(isRecord(file) ? file.rows : undefined);
+    if (isRecord(part)) {
+      for (const [t, list] of Object.entries(part)) {
+        if (!isOneOf(TABLES, t) || !Array.isArray(list)) continue;
+        const keyField = t === 'settings' ? 'key' : 'id';
+        (rows[t] ??= []).push(...list.filter(isRecord).filter((r) => typeof r[keyField] === 'string'));
+      }
+    }
     onProgress?.(++done, paths.length);
   }
-  const key = (rows.settings as { key: string; value?: { wrapped?: unknown } }[] | undefined)?.find((r) => r.key === DATA_KEY_SETTING);
-  return { info, rows, wrapped: key?.value?.wrapped ?? null };
+  const key = rows.settings?.find((r) => r.key === DATA_KEY_SETTING)?.value;
+  return { info, rows, wrapped: isRecord(key) ? (key.wrapped ?? null) : null };
 }
 
 /**
@@ -236,7 +247,7 @@ export async function restoreCopy(root: FileSystemDirectoryHandle, copy: Copy, f
   const dataKey = await d.settings.get(DATA_KEY_SETTING);
   await d.transaction('rw', tables, async () => {
     for (const t of tables) await t.clear();
-    for (const [t, rows] of Object.entries(copy.rows)) await d.table(t).bulkPut(t === 'settings' ? rows.filter((r) => (r as { key: string }).key !== DATA_KEY_SETTING) : rows);
+    for (const [t, rows] of Object.entries(copy.rows)) await d.table(t).bulkPut(t === 'settings' ? rows.filter((r) => r.key !== DATA_KEY_SETTING) : rows);
     if (dataKey) await d.settings.put(dataKey);
     await d.settings.put({ key: FOLDER_SETTING, value: root });
   });

@@ -48,9 +48,9 @@ describe('Anthropic adapter', () => {
     });
     expect(b.max_tokens).toBeGreaterThan(0);
     expect(b.temperature).toBe(1);
-    expect(b.system[0].cache_control).toEqual({ type: 'ephemeral' });
-    expect(b.messages[0].content[0].cache_control).toEqual({ type: 'ephemeral' });
-    expect(b.tools[0]).toEqual({ name: 'echo', description: 'd', input_schema: { type: 'object' } });
+    expect(b.system?.[0].cache_control).toEqual({ type: 'ephemeral' });
+    expect(b.messages[0].content[0]).toMatchObject({ cache_control: { type: 'ephemeral' } });
+    expect(b.tools?.[0]).toEqual({ name: 'echo', description: 'd', input_schema: { type: 'object' } });
   });
 
   it("sends the chat's effort as output_config.effort, beside a JSON Schema", () => {
@@ -259,8 +259,8 @@ describe('OpenAI-compatible presets', () => {
   });
   it("send Gemini's thinking level, and none when the chat chose none", () => {
     const body = (reasoningEffort?: string) => buildGeminiBody({ model: 'gemini-4-hydrogen', messages: withReasoning, params: { reasoningEffort }, signal: new AbortController().signal }).generationConfig;
-    expect(body('xhigh').thinkingConfig).toEqual({ includeThoughts: true, thinkingLevel: 'XHIGH' });
-    expect(body().thinkingConfig).toEqual({ includeThoughts: true });
+    expect(body('xhigh')?.thinkingConfig).toEqual({ includeThoughts: true, thinkingLevel: 'XHIGH' });
+    expect(body()?.thinkingConfig).toEqual({ includeThoughts: true });
     expect(geminiPreset.mapModel!({ name: 'models/gemini-4-hydrogen' }, 'gemini')!.capabilities).toMatchObject({ reasoningEffort: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high' });
     expect(geminiPreset.mapModel!({ name: 'models/gemini-3.5-flash-lite' }, 'gemini')!.capabilities).toMatchObject({ reasoningEffort: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'minimal' });
   });

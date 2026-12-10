@@ -139,11 +139,11 @@ describe('validate (backup files)', () => {
       })
     );
     expect(v).not.toHaveProperty('prompts');
-    expect(v.skills!.map((s) => s.id)).toEqual(['s1', 's3']);
-    expect(v.skills![0].modelInvocable).toBe(true);
-    expect(v.skills![0].createdBy).toBeUndefined();
-    expect(v.skills![1]).toMatchObject({ modelInvocable: false, createdBy: 'model' });
-    expect(v.settings).toEqual([]);
+    expect(v.skills.map((s) => s.id)).toEqual(['s1', 's3']);
+    expect(v.skills[0].modelInvocable).toBe(true);
+    expect(v.skills[0].createdBy).toBeUndefined();
+    expect(v.skills[1]).toMatchObject({ modelInvocable: false, createdBy: 'model' });
+    expect(v).not.toHaveProperty('settings');
   });
 });
 
@@ -224,6 +224,6 @@ describe('folders in a backup', () => {
 
   it('keep only well-formed folders, cleaned', () => {
     const v = validate(file({ version: EXPORT_VERSION, folders: [{ path: 'a / ../b', createdAt: 5, updatedAt: 'x' }, { path: '..' }, { path: 3 }, null, { path: 'a/b/c/d/e/f/g/h' }] }));
-    expect(v.folders).toEqual([{ path: 'a/b/', createdAt: 5, updatedAt: expect.any(Number) }]);
+    expect(v.tables.find((t) => t.key === 'folders')?.rows).toEqual([{ path: 'a/b/', createdAt: 5, updatedAt: expect.any(Number) }]);
   });
 });

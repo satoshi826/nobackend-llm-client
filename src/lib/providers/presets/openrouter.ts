@@ -1,9 +1,11 @@
 import type { ModelInfo, ParamList, ProviderEvent } from '../types';
 import { CHAT_COMPLETIONS_PARAMS } from '../apis';
 import { ENDPOINTS } from '../endpoints';
-import { definePreset, numberOf, openWeightReasoning } from './define';
+import type { ChatBody } from '../openai-compatible';
+import { definePreset, openWeightReasoning } from './define';
 import { timeOf } from './hosts';
 import { t as tp } from './messages';
+import { fieldsOf, isRecord, listOf, numberOf, stringOf, stringsOf } from '../../parse';
 
 /** Search results per search (OpenRouter bills per search request) */
 const MAX_RESULTS = 5;
@@ -36,24 +38,20 @@ export const OPENROUTER_ROUTING_PARAMS: ParamList = {
  * Sources, images and search counts out of a chunk (streaming delta or a whole message).
  * OpenRouter documents annotations and images on the message; deltas are read the same way in case they carry them.
  */
-export function openrouterExtras(chunk: any, seen: Set<string>): ProviderEvent[] {
+export function openrouterExtras(chunk: unknown, seen: Set<string>): ProviderEvent[] {
   const out: ProviderEvent[] = [];
-  const choice = Array.isArray(chunk?.choices) ? chunk.choices[0] : undefined;
-  for (const src of [choice?.delta, choice?.message]) {
-    if (!src) continue;
-    for (const a of Array.isArray(src.annotations) ? src.annotations : []) {
-      const c = a?.type === 'url_citation' ? a.url_citation : undefined;
-      if (typeof c?.url !== 'string' || seen.has(c.url)) continue;
+  const { parts, searches } = parseExtras(chunk);
+  for (const { citations, images } of parts) {
+    for (const c of citations) {
+      if (seen.has(c.url)) continue;
       seen.add(c.url);
       if (!seen.has('search')) {
         seen.add('search');
         out.push({ type: 'server-tool', id: 'openrouter-search', name: 'web_search', state: 'done' });
       }
-      out.push({ type: 'source', url: c.url, title: typeof c.title === 'string' ? c.title : undefined, snippet: typeof c.content === 'string' ? c.content.slice(0, 300) : undefined });
+      out.push({ type: 'source', ...c });
     }
-    for (const img of Array.isArray(src.images) ? src.images : []) {
-      const url = img?.image_url?.url;
-      if (typeof url !== 'string' || !url.startsWith('data:image/')) continue;
+    for (const url of images) {
       const key = 'img:' + url.length + url.slice(-64);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -61,9 +59,33 @@ export function openrouterExtras(chunk: any, seen: Set<string>): ProviderEvent[]
       out.push({ type: 'image', data: url, mimeType: mime });
     }
   }
-  const searches = chunk?.usage?.server_tool_use_details?.web_search_requests;
-  if (typeof searches === 'number' && searches > 0) out.push({ type: 'usage', usage: { webSearches: searches } });
+  if (searches !== undefined && searches > 0) out.push({ type: 'usage', usage: { webSearches: searches } });
   return out;
+}
+
+/** What OpenRouter adds to a chunk: per part (the delta, the message) its citations and images (data URLs), and its count of searches */
+interface Extras {
+  parts: { citations: { url: string; title?: string; snippet?: string }[]; images: string[] }[];
+  searches?: number;
+}
+
+function parseExtras(chunk: unknown): Extras {
+  const c = fieldsOf(chunk);
+  const choice = fieldsOf(listOf(c.choices)[0]);
+  return {
+    parts: [choice.delta, choice.message].filter(isRecord).map((src) => ({
+      citations: listOf(src.annotations).flatMap((a) => {
+        const f = fieldsOf(a);
+        const cite = f.type === 'url_citation' ? fieldsOf(f.url_citation) : {};
+        return typeof cite.url === 'string' ? [{ url: cite.url, title: stringOf(cite.title), snippet: stringOf(cite.content)?.slice(0, 300) }] : [];
+      }),
+      images: listOf(src.images).flatMap((img) => {
+        const url = fieldsOf(fieldsOf(img).image_url).url;
+        return typeof url === 'string' && url.startsWith('data:image/') ? [url] : [];
+      })
+    })),
+    searches: numberOf(fieldsOf(fieldsOf(c.usage).server_tool_use_details).web_search_requests)
+  };
 }
 
 /** Claude models, which cache only what a request marks (other makers' models cache by themselves) */
@@ -74,21 +96,25 @@ const CLAUDE = /^anthropic\/claude-/;
  * block, moved forward as the conversation grows; the system prompt is marked too, so its cache is still read when
  * what follows it changes (compaction, old results left out)
  */
-function markForCache(body: Record<string, any>): Record<string, any> {
-  const [first, ...rest] = body.messages as any[];
-  const system = first?.role === 'system' && typeof first.content === 'string' ? [{ ...first, content: [{ type: 'text', text: first.content, cache_control: { type: 'ephemeral' } }] }, ...rest] : body.messages;
-  return { ...body, messages: system, cache_control: { type: 'ephemeral' } };
+function markForCache(body: ChatBody): ChatBody {
+  const [first, ...rest] = body.messages;
+  const messages =
+    first?.role === 'system' && typeof first.content === 'string'
+      ? [{ ...first, content: [{ type: 'text' as const, text: first.content, cache_control: { type: 'ephemeral' as const } }] }, ...rest]
+      : body.messages;
+  return { ...body, messages, cache_control: { type: 'ephemeral' } };
 }
 
 /**
  * The levels a model takes, from its reasoning object: its supported_efforts (none: no level to choose), with 'none'
  * where reasoning is not mandatory and taken out where it is; a list without the object (older) gets the usual three
  */
-function reasoningLevels(raw: any, params: string[]): string[] | undefined {
+function reasoningLevels(r: unknown, params: string[]): string[] | undefined {
   if (!params.includes('reasoning')) return undefined;
-  const r = raw.reasoning;
-  if (!r || typeof r !== 'object') return ['low', 'medium', 'high'];
-  const listed: string[] = Array.isArray(r.supported_efforts) ? r.supported_efforts.map(String).filter((e: string) => e !== 'none') : [];
+  if (!isRecord(r)) return ['low', 'medium', 'high'];
+  const listed = listOf(r.supported_efforts)
+    .map(String)
+    .filter((e) => e !== 'none');
   const levels = r.mandatory === true ? listed : ['none', ...listed];
   return levels.length ? levels : undefined;
 }
@@ -105,7 +131,7 @@ export const openrouterPreset = definePreset(ENDPOINTS.openrouter, {
   creditUrl: 'https://openrouter.ai/credits',
   defaultModels: ['deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-v4.1-flash', 'openai/gpt-6-luna'],
   // The account's credits need a management key; a normal key sees only its own limit (none when unlimited)
-  balanceApi: { path: 'key', scope: 'key', read: (j) => numberOf(j?.data?.limit_remaining) },
+  balanceApi: { path: 'key', scope: 'key', read: (j) => numberOf(fieldsOf(fieldsOf(j).data).limit_remaining) },
   // Texts are getters so they follow the current language
   copy: {
     get pickerNote() {
@@ -146,43 +172,50 @@ export const openrouterPreset = definePreset(ENDPOINTS.openrouter, {
     verbosity: { out: 'not yet offered' }
   },
 
-  mapModel(raw: any, providerId: string): ModelInfo | null {
-    if (!raw?.id) return null;
-    const params: string[] = Array.isArray(raw.supported_parameters) ? raw.supported_parameters : [];
-    const inputs: string[] = Array.isArray(raw.architecture?.input_modalities) ? raw.architecture.input_modalities : [];
-    const outputs: string[] = Array.isArray(raw.architecture?.output_modalities) ? raw.architecture.output_modalities : ['text'];
+  mapModel(raw: unknown, providerId: string): ModelInfo | null {
+    const m = fieldsOf(raw);
+    const id = stringOf(m.id);
+    if (!id) return null;
+    const params = stringsOf(m.supported_parameters);
+    const arch = fieldsOf(m.architecture);
+    const inputs = stringsOf(arch.input_modalities);
+    const outputs = Array.isArray(arch.output_modalities) ? stringsOf(arch.output_modalities) : ['text'];
     if (!outputs.includes('text')) return null; // exclude image-generation-only models etc.
-    const levels = reasoningLevels(raw, params);
+    const levels = reasoningLevels(m.reasoning, params);
+    const reasoning = fieldsOf(m.reasoning);
+    const top = fieldsOf(m.top_provider);
+    const pricing = fieldsOf(m.pricing);
+    const expires = stringOf(m.expiration_date);
     return {
       providerId,
-      id: String(raw.id),
-      name: String(raw.name ?? raw.id),
-      description: typeof raw.description === 'string' ? raw.description : undefined,
-      releasedAt: timeOf(raw.created),
-      knowledgeCutoff: timeOf(raw.knowledge_cutoff),
-      contextLength: raw.context_length ?? raw.top_provider?.context_length,
-      maxOutputTokens: raw.top_provider?.max_completion_tokens ?? undefined,
+      id,
+      name: stringOf(m.name) ?? id,
+      description: stringOf(m.description),
+      releasedAt: timeOf(m.created),
+      knowledgeCutoff: timeOf(m.knowledge_cutoff),
+      contextLength: numberOf(m.context_length) ?? numberOf(top.context_length),
+      maxOutputTokens: numberOf(top.max_completion_tokens),
       capabilities: {
         vision: inputs.includes('image'),
         tools: params.includes('tools'),
         reasoning: params.includes('reasoning') || params.includes('include_reasoning'),
         reasoningEffort: levels,
-        defaultEffort: levels && (raw.reasoning?.default_enabled === false ? 'none' : typeof raw.reasoning?.default_effort === 'string' ? raw.reasoning.default_effort : undefined),
+        defaultEffort: levels && (reasoning.default_enabled === false ? 'none' : stringOf(reasoning.default_effort)),
         webSearch: params.includes('tools'),
         jsonSchema: params.includes('structured_outputs'),
         imageOutput: outputs.includes('image')
       },
       pricing: {
-        inputPerMTok: perMTok(raw.pricing?.prompt),
-        outputPerMTok: perMTok(raw.pricing?.completion),
-        cachedInputPerMTok: perMTok(raw.pricing?.input_cache_read),
-        cacheWritePerMTok: perMTok(raw.pricing?.input_cache_write),
+        inputPerMTok: perMTok(pricing.prompt),
+        outputPerMTok: perMTok(pricing.completion),
+        cachedInputPerMTok: perMTok(pricing.input_cache_read),
+        cacheWritePerMTok: perMTok(pricing.input_cache_write),
         currency: 'USD'
       },
       // OpenRouter relays to multiple providers. Retention policies differ per provider
       privacy: 'unknown',
-      tags: String(raw.id).endsWith(':free') ? ['free'] : [],
-      deprecated: typeof raw.expiration_date === 'string' ? { date: raw.expiration_date } : undefined,
+      tags: id.endsWith(':free') ? ['free'] : [],
+      deprecated: expires !== undefined ? { date: expires } : undefined,
       source: 'fetched'
     };
   },
@@ -224,7 +257,7 @@ export const openrouterPreset = definePreset(ENDPOINTS.openrouter, {
 
   transformRequest(body, req) {
     // Never to endpoints that store or train on prompts, whatever the request's options say
-    let out: Record<string, any> = { ...body, provider: { ...req.providerOptions?.openrouter, data_collection: 'deny' }, usage: { include: true } };
+    let out: ChatBody = { ...body, provider: { ...req.providerOptions?.openrouter, data_collection: 'deny' }, usage: { include: true } };
     // A conversation's requests go to the upstream endpoint that holds its cache from the first one on
     if (req.cacheKey) out.session_id = req.cacheKey;
     if (CLAUDE.test(req.model)) out = markForCache(out);
@@ -232,7 +265,7 @@ export const openrouterPreset = definePreset(ENDPOINTS.openrouter, {
     if (req.imageOutput) out.modalities = ['image', 'text'];
     // OpenRouter uses the reasoning: { effort } format
     if (out.reasoning_effort) {
-      out.reasoning = { ...out.reasoning, effort: out.reasoning_effort };
+      out.reasoning = { effort: out.reasoning_effort };
       delete out.reasoning_effort;
     }
     return out;

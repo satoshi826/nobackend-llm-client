@@ -11,40 +11,43 @@ import { blobToDataUrl } from '../../../../lib/base64';
 import type { VideoParams } from '../../records';
 import { ProviderFailure } from '../../../../lib/providers/errors';
 import { fetchModelList, jsonPost, send } from '../../api';
+import { fieldsOf, finiteOf, listOf, stringOf, stringsOf } from '../../../../lib/parse';
 import { policyError, type VideoModelInfo, type VideoProvider } from './types';
 import { t } from '../messages';
 
 const INPUT: Record<string, VideoModelInfo['input']> = { 'text-to-video': 'text', 'image-to-video': 'image' };
 /** "5s" → 5 */
 const seconds = (x: unknown): number | undefined => {
-  const n = typeof x === 'number' ? x : Number(String(x).replace(/s$/, ''));
+  const n = typeof x === 'number' ? x : typeof x === 'string' ? Number(x.replace(/s$/, '')) : NaN;
   return Number.isFinite(n) && n > 0 ? n : undefined;
 };
 /** Models that make the way from a first frame to a last one (the list has no field for it; their names and descriptions say so) */
 const TO_LAST_FRAME = /first-last-frame|transition/;
 
-export function mapVeniceVideoModel(raw: any, providerId = 'venice'): VideoModelInfo | null {
-  const spec = raw?.model_spec ?? {};
-  const c = spec.constraints ?? {};
-  const input = INPUT[c.model_type];
-  if (!raw?.id || !input) return null;
-  const list = (x: unknown) => (Array.isArray(x) ? x.map(String) : []);
+export function mapVeniceVideoModel(raw: unknown, providerId = 'venice'): VideoModelInfo | null {
+  const r = fieldsOf(raw);
+  const spec = fieldsOf(r.model_spec);
+  const c = fieldsOf(spec.constraints);
+  const id = stringOf(r.id);
+  const type = stringOf(c.model_type);
+  const input = type !== undefined ? INPUT[type] : undefined;
+  if (!id || !input) return null;
   return {
     providerId,
-    id: String(raw.id),
-    name: String(spec.name ?? raw.id),
+    id,
+    name: stringOf(spec.name) ?? id,
     privacy: spec.privacy === 'private' ? 'private' : spec.privacy === 'anonymized' ? 'anonymized' : 'unknown',
     input,
-    durations: list(c.durations).map(seconds).filter((n): n is number => n !== undefined),
-    resolutions: list(c.resolutions),
-    aspects: list(c.aspect_ratios),
+    durations: listOf(c.durations).map(seconds).filter((n) => n !== undefined),
+    resolutions: stringsOf(c.resolutions),
+    aspects: stringsOf(c.aspect_ratios),
     audio: c.audio ? (c.audio_configurable ? 'optional' : 'always') : 'none',
     offline: !!spec.offline,
-    ...(input === 'image' && TO_LAST_FRAME.test(String(raw.id)) ? { lastFrame: true } : {})
+    ...(input === 'image' && TO_LAST_FRAME.test(id) ? { lastFrame: true } : {})
   };
 }
 
-/** The fields queue and quote share */
+/** The fieldsOf queue and quote share */
 export function veniceVideoBody(p: VideoParams, m: VideoModelInfo | undefined): Record<string, unknown> {
   return {
     model: p.model,
@@ -56,7 +59,7 @@ export function veniceVideoBody(p: VideoParams, m: VideoModelInfo | undefined): 
 }
 
 /** 422 on queue: the prompt or the image was refused; on retrieve: the provider refused it (maybe with a model to try) */
-const rejected = (status: number, body: any) => (status === 422 ? policyError(typeof body?.error?.recommended_model === 'string' ? body.error.recommended_model : undefined) : undefined);
+const rejected = (status: number, body: unknown) => (status === 422 ? policyError(stringOf(fieldsOf(fieldsOf(body).error).recommended_model)) : undefined);
 
 export const veniceVideoProvider: VideoProvider = {
   params: {
@@ -77,8 +80,8 @@ export const veniceVideoProvider: VideoProvider = {
   quoteIsPrice: true,
   async quote(p, m, c) {
     const res = await send(c, joinUrl(c.config.baseUrl, 'video/quote'), jsonPost(veniceVideoBody(p, m), c.signal));
-    const q = (await res.json())?.quote;
-    return typeof q === 'number' ? q : undefined;
+    const data: unknown = await res.json();
+    return finiteOf(fieldsOf(data).quote);
   },
   async start(p, m, frames, c) {
     const body = {
@@ -88,9 +91,11 @@ export const veniceVideoProvider: VideoProvider = {
       ...(frames.first && frames.last && m?.lastFrame ? { end_image_url: await blobToDataUrl(frames.last) } : {})
     };
     const res = await send(c, joinUrl(c.config.baseUrl, 'video/queue'), jsonPost(body, c.signal), rejected);
-    const data = await res.json();
-    if (typeof data?.queue_id !== 'string') throw new ProviderFailure({ kind: 'server', message: t('err.noJob') });
-    return { id: data.queue_id, ...(typeof data.download_url === 'string' ? { downloadUrl: data.download_url } : {}) };
+    const data = fieldsOf(await res.json());
+    const id = stringOf(data.queue_id);
+    if (id === undefined) throw new ProviderFailure({ kind: 'server', message: t('err.noJob') });
+    const downloadUrl = stringOf(data.download_url);
+    return { id, ...(downloadUrl !== undefined ? { downloadUrl } : {}) };
   },
   pollSeconds: 5,
   async check(job, c) {
@@ -101,15 +106,15 @@ export const veniceVideoProvider: VideoProvider = {
       void c.transport.fetch(joinUrl(c.config.baseUrl, 'video/complete'), jsonPost({ queue_id: job.id }), c.auth).catch(() => {});
       return { video };
     }
-    const data = await res.json();
-    if (data?.status === 'COMPLETED') {
+    const data = fieldsOf(await res.json());
+    if (data.status === 'COMPLETED') {
       if (!job.downloadUrl) throw new ProviderFailure({ kind: 'server', message: t('err.noVideo') });
       // A keyless one-time address: fetched by the app itself, without the key
       const dl = await send({ transport: plainTransport, auth: undefined }, job.downloadUrl, { method: 'GET', signal: c.signal });
       return { video: await dl.blob() };
     }
-    const avg = Number(data?.average_execution_time);
-    const ran = Number(data?.execution_duration);
+    const avg = Number(data.average_execution_time);
+    const ran = Number(data.execution_duration);
     return avg > 0 && ran >= 0 ? { progress: Math.min(0.95, ran / avg) } : {};
   },
   privacyLabel: (m) =>

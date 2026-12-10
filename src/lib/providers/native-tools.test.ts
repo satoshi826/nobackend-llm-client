@@ -49,7 +49,10 @@ describe('Anthropic web search', () => {
     expect(buildAnthropicBody(req({ webSearch: 'auto' })).tools).toEqual([{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }]);
   });
   it('gives Claude 4.6 and later the version that filters results in code, and older models the basic one', () => {
-    const type = (model: string) => buildAnthropicBody(req({ model, webSearch: 'auto' })).tools[0].type;
+    const type = (model: string) => {
+      const tool = buildAnthropicBody(req({ model, webSearch: 'auto' })).tools?.[0];
+      return tool && 'type' in tool ? tool.type : undefined;
+    };
     for (const model of ['claude-sonnet-4-6', 'claude-opus-4-8', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-mythos-preview']) expect(type(model), model).toBe('web_search_20260209');
     for (const model of ['claude-haiku-4-5-20251001', 'claude-opus-4-5-20251101', 'claude-sonnet-4-5']) expect(type(model), model).toBe('web_search_20250305');
   });
@@ -310,8 +313,8 @@ describe('Gemini native adapter', () => {
 describe('OpenRouter web search and image output', () => {
   it('adds the server tool and image modalities when asked', () => {
     const b = buildChatBody(openrouterPreset, req({ webSearch: 'auto', imageOutput: true, tools: [{ name: 'echo', description: 'd', parameters: {} }] }));
-    expect(b.tools.at(-1)).toEqual({ type: 'openrouter:web_search', parameters: { max_results: 5 } });
-    expect(b.tools[0].function.name).toBe('echo');
+    expect(b.tools?.at(-1)).toEqual({ type: 'openrouter:web_search', parameters: { max_results: 5 } });
+    expect(b.tools?.[0]).toMatchObject({ function: { name: 'echo' } });
     expect(b.modalities).toEqual(['image', 'text']);
     expect(buildChatBody(openrouterPreset, req()).modalities).toBeUndefined();
   });

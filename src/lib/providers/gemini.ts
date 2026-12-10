@@ -5,12 +5,13 @@
 // - thoughtSignature: Gemini 3 requires the signed parts of the current turn back, so a step with function calls is
 //   kept verbatim (provider-content) and sent back as is while the turn runs; earlier turns are sent as plain parts
 // - Google Search grounding (tools: google_search) → sources; image output (responseModalities) → image events
-import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, Part, ProviderAdapter, ProviderEvent } from './types';
+import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, Part, ProviderAdapter, ProviderEvent, Usage } from './types';
 import { classifyError } from './errors';
-import { mediaOf, postStream, stepsOf, textOf, toolFailureText } from './openai-compatible';
+import { keptStepOf, mediaOf, postStream, stepsOf, textOf, toolFailureText } from './openai-compatible';
 import { send } from './send';
 import { Blocks, streamAnswer } from './stream';
 import { t as tp } from './messages';
+import { fieldsOf, isRecord, listOf, numberOf, stringOf } from '../parse';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
 
@@ -25,13 +26,32 @@ function toolResult(t: ToolPart): unknown {
 /** A media part (an image, a PDF) as inline data */
 const inline = (m: MediaPart) => ({ inlineData: { mimeType: m.mimeType, data: m.data } });
 
+/** A content as the app sends it: its parts, the app's own or those of a step kept as received */
+type GeminiContent = { role: 'user' | 'model'; parts: unknown[] };
+
+/** A generateContent request body as the app sends it */
+export interface GeminiBody {
+  contents: GeminiContent[];
+  systemInstruction?: { parts: { text: string }[] };
+  generationConfig?: {
+    temperature?: number;
+    maxOutputTokens?: number;
+    thinkingConfig?: { includeThoughts: true; thinkingLevel?: string };
+    responseModalities?: ['TEXT', 'IMAGE'];
+    responseMimeType?: 'application/json';
+    responseJsonSchema?: Record<string, unknown>;
+  };
+  tools?: ({ google_search: Record<string, never> } | { functionDeclarations: { name: string; description: string; parametersJsonSchema: Record<string, unknown> }[] })[];
+  toolConfig?: { functionCallingConfig: { mode: string; allowedFunctionNames?: string[] } };
+}
+
 /** Normalized messages → Gemini systemInstruction and contents (roles user / model, alternating) */
-export function toGemini(messages: ChatMessage[]): { systemInstruction?: any; contents: any[] } {
+export function toGemini(messages: ChatMessage[]): Pick<GeminiBody, 'systemInstruction' | 'contents'> {
   const system: string[] = [];
-  const contents: any[] = [];
-  const push = (role: 'user' | 'model', parts: any[]) => {
+  const contents: GeminiContent[] = [];
+  const push = (role: 'user' | 'model', parts: unknown[]) => {
     if (!parts.length) return;
-    const last = contents[contents.length - 1];
+    const last = contents.at(-1);
     if (last?.role === role) last.parts.push(...parts);
     else contents.push({ role, parts });
   };
@@ -45,8 +65,7 @@ export function toGemini(messages: ChatMessage[]): { systemInstruction?: any; co
       push('user', [...mediaOf(m.parts).map(inline), ...(text.trim() ? [{ text }] : [])]);
       continue;
     }
-    const pc = m.vendorState?.providerContent as { provider?: string; content?: unknown[] } | undefined;
-    const raw = pc?.provider === 'gemini' && Array.isArray(pc.content) && pc.content.length ? pc.content : undefined;
+    const raw = keptStepOf(m, 'gemini')?.content;
     // A step of this answer goes back as received; an earlier answer step by step, as its steps were sent
     for (const step of raw ? [m.parts] : stepsOf(m.parts)) {
       const tools = step.filter((p): p is ToolPart => p.type === 'tool');
@@ -64,17 +83,17 @@ export function toGemini(messages: ChatMessage[]): { systemInstruction?: any; co
   return { ...(system.length ? { systemInstruction: { parts: [{ text: system.join('\n\n') }] } } : {}), contents };
 }
 
-export function buildGeminiBody(req: ChatRequest): Record<string, any> {
+export function buildGeminiBody(req: ChatRequest): GeminiBody {
   const { systemInstruction, contents } = toGemini(req.messages);
   const p = req.params ?? {};
-  const generationConfig: Record<string, any> = {};
+  const generationConfig: NonNullable<GeminiBody['generationConfig']> = {};
   if (p.temperature !== undefined) generationConfig.temperature = p.temperature;
   if (p.maxTokens !== undefined) generationConfig.maxOutputTokens = p.maxTokens;
   if (geminiThinks(req.model)) generationConfig.thinkingConfig = { includeThoughts: true, ...(p.reasoningEffort ? { thinkingLevel: p.reasoningEffort.toUpperCase() } : {}) };
   if (req.imageOutput) generationConfig.responseModalities = ['TEXT', 'IMAGE'];
   if (req.responseFormat) generationConfig.responseMimeType = 'application/json';
   if (req.responseFormat?.type === 'json-schema') generationConfig.responseJsonSchema = req.responseFormat.schema;
-  const tools: any[] = [];
+  const tools: NonNullable<GeminiBody['tools']> = [];
   if (req.webSearch) tools.push({ google_search: {} });
   // JSON Schema as is (parametersJsonSchema), not the OpenAPI subset of "parameters"
   if (req.tools?.length) tools.push({ functionDeclarations: req.tools.map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.parameters })) });
@@ -88,6 +107,78 @@ export function buildGeminiBody(req: ChatRequest): Record<string, any> {
     ...(Object.keys(generationConfig).length ? { generationConfig } : {}),
     ...(tools.length ? { tools } : {}),
     ...(toolConfig ? { toolConfig } : {})
+  };
+}
+
+/** A part of an answer as received (raw), and what the reader takes from it */
+interface GeminiPart {
+  raw: Record<string, unknown>;
+  /** A piece of text with nothing else to keep (no signature): joined with the plain pieces next to it */
+  plain?: { text: string; thought: boolean };
+  content: { type: 'text'; text: string; thought: boolean } | { type: 'call'; id?: string; name: string; args: unknown } | { type: 'image'; data: string; mimeType: string } | { type: 'other' };
+}
+
+/** What the reader takes from a stream's chunk: an error sent after the answer started, or a piece of the answer */
+type GeminiChunk =
+  | { type: 'error'; status?: number }
+  | {
+      type: 'answer';
+      /** Why the prompt was blocked */
+      blocked?: string;
+      parts: GeminiPart[];
+      queries: string[];
+      sources: { url: string; title?: string }[];
+      finish?: string;
+      usage?: Usage;
+    };
+
+function parseChunk(raw: unknown): GeminiChunk {
+  const d = fieldsOf(raw);
+  if (d.error) {
+    const code = fieldsOf(d.error).code;
+    return { type: 'error', status: typeof code === 'number' ? code : undefined };
+  }
+  const cand = fieldsOf(listOf(d.candidates)[0]);
+  const g = fieldsOf(cand.groundingMetadata);
+  const u = d.usageMetadata;
+  return {
+    type: 'answer',
+    blocked: stringOf(fieldsOf(d.promptFeedback).blockReason) || undefined,
+    parts: listOf(fieldsOf(cand.content).parts).filter(isRecord).map(parsePart),
+    queries: listOf(g.webSearchQueries).filter((q) => typeof q === 'string'),
+    sources: listOf(g.groundingChunks).flatMap((c) => {
+      const web = fieldsOf(fieldsOf(c).web);
+      return typeof web.uri === 'string' ? [{ url: web.uri, title: stringOf(web.title) }] : [];
+    }),
+    finish: stringOf(cand.finishReason) || undefined,
+    usage: isRecord(u) ? usageOf(u) : undefined
+  };
+}
+
+function parsePart(raw: Record<string, unknown>): GeminiPart {
+  const thought = raw.thought === true;
+  const text = stringOf(raw.text);
+  const plain = text !== undefined && !raw.thoughtSignature && Object.keys(raw).every((k) => k === 'text' || k === 'thought') ? { text, thought } : undefined;
+  const call = raw.functionCall;
+  const inline = fieldsOf(raw.inlineData);
+  const data = stringOf(inline.data);
+  const content: GeminiPart['content'] = text
+    ? { type: 'text', text, thought }
+    : isRecord(call)
+      ? { type: 'call', id: stringOf(call.id) || undefined, name: stringOf(call.name) ?? '', args: call.args ?? {} }
+      : data && !thought && typeof inline.mimeType === 'string' && inline.mimeType.startsWith('image/')
+        ? { type: 'image', data, mimeType: inline.mimeType }
+        : { type: 'other' };
+  return { raw, plain, content };
+}
+
+function usageOf(u: Record<string, unknown>): Usage {
+  const thoughts = numberOf(u.thoughtsTokenCount) ?? 0;
+  return {
+    inputTokens: numberOf(u.promptTokenCount),
+    cachedInputTokens: numberOf(u.cachedContentTokenCount) || undefined,
+    outputTokens: (numberOf(u.candidatesTokenCount) ?? 0) + thoughts,
+    reasoningTokens: thoughts || undefined
   };
 }
 
@@ -107,12 +198,12 @@ export const geminiAdapter: ProviderAdapter = {
     for (let page = 0; page < 5; page++) {
       const path = (preset.modelsPath ?? 'models?pageSize=200') + (token ? `&pageToken=${encodeURIComponent(token)}` : '');
       const res = await send(cfg, preset, transport, auth, path, { method: 'GET', headers: { Accept: 'application/json' } });
-      const json = await res.json();
-      for (const raw of Array.isArray(json?.models) ? json.models : []) {
+        const json = fieldsOf(await res.json());
+      for (const raw of listOf(json.models)) {
         const m = preset.mapModel?.(raw, cfg.id);
         if (m) out.push(m);
       }
-      token = typeof json?.nextPageToken === 'string' ? json.nextPageToken : '';
+      token = stringOf(json.nextPageToken) ?? '';
       if (!token) break;
     }
     return out;
@@ -123,70 +214,54 @@ export const geminiAdapter: ProviderAdapter = {
     const request = () => postStream(cfg, preset, transport, auth, `models/${encodeURIComponent(req.model)}:streamGenerateContent?alt=sse`, buildGeminiBody(req), req.signal);
     return streamAnswer(req.signal, preset.corsHint, request, read, () => blocks.close());
 
-    async function* read(data: AsyncIterable<any>): AsyncGenerator<ProviderEvent> {
+    async function* read(data: AsyncIterable<unknown>): AsyncGenerator<ProviderEvent> {
       let calls = 0;
       let finish: string | undefined;
       let blocked: string | undefined;
-      const raw: any[] = [];
+      /** The parts as received; plain text pieces are joined, signed parts stay on their own */
+      const kept: GeminiPart[] = [];
       const seenSources = new Set<string>();
       const seenQueries = new Set<string>();
-      let usage: { inputTokens?: number; cachedInputTokens?: number; outputTokens?: number; reasoningTokens?: number } = {};
-      /** Keep the parts as received; plain text pieces are joined, signed parts stay on their own */
-      const keep = (part: any) => {
-        const last = raw[raw.length - 1];
-        const plain = (p: any) => typeof p?.text === 'string' && !p.thoughtSignature && Object.keys(p).every((k) => k === 'text' || k === 'thought');
-        if (plain(part) && plain(last) && !!last.thought === !!part.thought) last.text += part.text;
-        else raw.push(structuredClone(part));
+      let usage: Usage = {};
+      const keep = (part: GeminiPart) => {
+        const last = kept.at(-1);
+        if (part.plain && last?.plain && last.plain.thought === part.plain.thought) last.raw.text = last.plain.text += part.plain.text;
+        else kept.push({ ...part, raw: structuredClone(part.raw), plain: part.plain && { ...part.plain } });
       };
-      for await (const d of data) {
-        if (d?.error) {
+      for await (const raw of data) {
+        const chunk = parseChunk(raw);
+        if (chunk.type === 'error') {
           yield* blocks.close();
-          yield { type: 'error', error: classifyError(typeof d.error.code === 'number' ? d.error.code : undefined, d) };
+          yield { type: 'error', error: classifyError(chunk.status, raw) };
           return;
         }
-        if (d?.promptFeedback?.blockReason) blocked = String(d.promptFeedback.blockReason);
-        const cand = Array.isArray(d?.candidates) ? d.candidates[0] : undefined;
-        for (const part of Array.isArray(cand?.content?.parts) ? cand.content.parts : []) {
+        if (chunk.blocked) blocked = chunk.blocked;
+        for (const part of chunk.parts) {
           keep(part);
-          if (typeof part.text === 'string' && part.text) yield* blocks.add(part.thought ? 'reasoning' : 'text', part.text);
-          else if (part.functionCall) {
+          const c = part.content;
+          if (c.type === 'text') yield* blocks.add(c.thought ? 'reasoning' : 'text', c.text);
+          else if (c.type === 'call') {
             const index = yield* blocks.next();
-            const id = typeof part.functionCall.id === 'string' && part.functionCall.id ? part.functionCall.id : `gemini-${Date.now().toString(36)}-${index}`;
-            const args = part.functionCall.args ?? {};
             calls++;
-            yield { type: 'tool-call-start', index, toolCallId: id, name: String(part.functionCall.name ?? '') };
-            yield { type: 'tool-call-delta', index, argsDelta: JSON.stringify(args) };
-            yield { type: 'tool-call-end', index, input: args };
-          } else if (part.inlineData?.data && !part.thought && String(part.inlineData.mimeType ?? '').startsWith('image/')) {
-            yield { type: 'image', data: String(part.inlineData.data), mimeType: String(part.inlineData.mimeType) };
-          }
+            yield { type: 'tool-call-start', index, toolCallId: c.id ?? `gemini-${Date.now().toString(36)}-${index}`, name: c.name };
+            yield { type: 'tool-call-delta', index, argsDelta: JSON.stringify(c.args) };
+            yield { type: 'tool-call-end', index, input: c.args };
+          } else if (c.type === 'image') yield { type: 'image', data: c.data, mimeType: c.mimeType };
         }
-        const g = cand?.groundingMetadata;
-        if (g) {
-          for (const q of Array.isArray(g.webSearchQueries) ? g.webSearchQueries : []) {
-            if (typeof q !== 'string' || seenQueries.has(q)) continue;
-            seenQueries.add(q);
-            yield { type: 'server-tool', id: `google-search-${seenQueries.size}`, name: 'web_search', query: q, state: 'done' };
-          }
-          for (const c of Array.isArray(g.groundingChunks) ? g.groundingChunks : []) {
-            const uri = c?.web?.uri;
-            if (typeof uri !== 'string' || seenSources.has(uri)) continue;
-            seenSources.add(uri);
-            yield { type: 'source', url: uri, title: typeof c.web.title === 'string' ? c.web.title : undefined };
-          }
+        for (const q of chunk.queries) {
+          if (seenQueries.has(q)) continue;
+          seenQueries.add(q);
+          yield { type: 'server-tool', id: `google-search-${seenQueries.size}`, name: 'web_search', query: q, state: 'done' };
         }
-        if (cand?.finishReason) finish = String(cand.finishReason);
-        const u = d?.usageMetadata;
-        if (u) {
-          const thoughts = typeof u.thoughtsTokenCount === 'number' ? u.thoughtsTokenCount : 0;
-          usage = {
-            inputTokens: u.promptTokenCount,
-            cachedInputTokens: u.cachedContentTokenCount || undefined,
-            outputTokens: (u.candidatesTokenCount ?? 0) + thoughts,
-            reasoningTokens: thoughts || undefined
-          };
+        for (const s of chunk.sources) {
+          if (seenSources.has(s.url)) continue;
+          seenSources.add(s.url);
+          yield { type: 'source', ...s };
         }
+        if (chunk.finish) finish = chunk.finish;
+        if (chunk.usage) usage = chunk.usage;
       }
+      const raw = kept.map((p) => p.raw);
       yield* blocks.close();
       if (blocked && !raw.length) {
         yield { type: 'error', error: { kind: 'content-policy', message: tp('error.policy'), detail: `promptFeedback.blockReason: ${blocked}` } };

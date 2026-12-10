@@ -11,7 +11,6 @@ import type { Conversation, MessageRecord } from '../../../lib/db/schema';
 import { mapImageModel } from './providers/venice';
 import lists from './fixtures/model-lists.json';
 import { TranslatedError } from '../../../lib/i18n';
-import { checkArguments } from '../../../lib/tools/check';
 
 const edit = mapImageModel(lists.veniceInpaint[3])!;
 const style = mapImageModel(lists.veniceImage[0])!;
@@ -97,11 +96,13 @@ describe('reference images a chat model names for generate_image', () => {
     const textOnly = makeImageTool(run, { promptStyle: 'natural' });
     expect(params(textOnly)).not.toHaveProperty('reference_images');
     // Given anyway, they are refused with what the user can do
-    expect(() => checkArguments(textOnly, { prompt: 'a cat', reference_images: ['/attachments/cat.png'] })).toThrow(
+    expect(() => textOnly.prepare({ prompt: 'a cat', reference_images: ['/attachments/cat.png'] })).toThrow(
       expect.objectContaining({ english: expect.stringMatching(/^This conversation's image model takes no reference images\..*Settings → Images/) })
     );
-    expect(params(makeImageTool(run, { promptStyle: 'natural', references: { max: 3, role: 'content' } })).reference_images.maxItems).toBe(3);
-    const input = makeImageTool(run).prepare({ prompt: 'a cat', reference_images: [' a ', 'a', '', 4, 'b'] });
+    const takes = makeImageTool(run, { promptStyle: 'natural', references: { max: 3, role: 'content' } });
+    expect(params(takes).reference_images.maxItems).toBe(3);
+    expect(() => takes.prepare({ prompt: 'a cat', reference_images: ['a', 4] })).toThrow(expect.objectContaining({ english: 'Parameter "reference_images[1]" must be a string.' }));
+    const input = takes.prepare({ prompt: 'a cat', reference_images: [' a ', 'a', '', 'b'] });
     expect(input).toMatchObject({ reference_images: ['a', 'b'] });
   });
 });

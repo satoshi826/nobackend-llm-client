@@ -3,6 +3,7 @@
 // - VaultSecurityPanel: the vault-wide passphrase, and deleting all keys
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { VAULT_ORIGIN, vaultViewUrl } from '../lib/vault/client';
+import { parseFromVaultView } from '../lib/vault/protocol';
 import { PRESETS } from '../lib/providers/registry';
 import { SERVICES } from '../lib/tools/services';
 import { connectKeys } from '../state/keys';
@@ -18,9 +19,10 @@ function VaultFrame({ params, title }: { params: Record<string, string>; title: 
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
       if (e.origin !== VAULT_ORIGIN || e.source !== ref.current?.contentWindow) return;
-      if (e.data?.type === 'vault-resize' && typeof e.data.height === 'number') setHeight(Math.min(1200, Math.max(100, e.data.height)));
+      const m = parseFromVaultView(e.data);
+      if (m?.type === 'vault-resize') setHeight(Math.min(1200, Math.max(100, m.height)));
       // When Esc is pressed inside the frame, close the open settings screen
-      if (e.data?.type === 'vault-escape') modal.value = null;
+      if (m?.type === 'vault-escape') modal.value = null;
     };
     window.addEventListener('message', onMsg);
     return () => {

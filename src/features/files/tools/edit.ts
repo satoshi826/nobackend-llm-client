@@ -2,7 +2,8 @@ import type { Tool } from '../../../lib/tools/types';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
 import { editView, nearMatch, occurrenceLines, type Replacement } from '../edit-view';
-import { details, obj, pathTool, str, type ToolContext } from './context';
+import { details, pathTool, type ToolContext } from './context';
+import { args, array, boolean, object, optional, string } from '../../../lib/tools/args';
 import { EDIT_FILE, FILE_TOOLS_DEFAULT } from './names';
 
 /** One change: old_string, as it is in the file's current text, becomes new_string (every occurrence with replace_all) */
@@ -17,11 +18,10 @@ type EditInput = { path: string; edits: Edit[] };
 const refused = (why: () => string, n?: number) => new TranslatedError(() => (n ? t('tool.inEdit', { n, why: why() }) : why()));
 
 /** An edit from the model's arguments, else why it cannot be one */
-function editOf(r: Record<string, unknown>, n?: number): Edit {
-  const old_string = str(r, 'old_string');
-  if (!old_string) throw refused(() => t('tool.missingOld'), n);
-  if (typeof r.new_string !== 'string') throw refused(() => t('tool.missingNew'), n);
-  return { old_string, new_string: r.new_string, replace_all: r.replace_all === true };
+function editOf(r: { old_string?: string; new_string?: string; replace_all?: boolean }, n?: number): Edit {
+  if (!r.old_string) throw refused(() => t('tool.missingOld'), n);
+  if (r.new_string === undefined) throw refused(() => t('tool.missingNew'), n);
+  return { old_string: r.old_string, new_string: r.new_string, replace_all: r.replace_all ?? false };
 }
 
 /** Where an edit's old_string is in `cur`, else why it cannot be made: it is not there, or is there more than once without replace_all */
@@ -71,32 +71,23 @@ export const editTool = (c: ToolContext): Tool<EditInput> => pathTool(c, 'write'
   label: t('tool.edit'),
   description:
     'Replace text in a file: old_string, copied exactly from its current text (without the line numbers read_file adds), becomes new_string. Read the file first unless you have seen its current text. The result shows the changed lines: check them there instead of reading the file again.',
-  parameters: {
-    type: 'object',
-    properties: {
-      path: c.PATH,
-      old_string: { type: 'string', description: 'The text to replace.' },
-      new_string: { type: 'string', description: 'The text that replaces it (empty deletes it).' },
-      replace_all: { type: 'boolean', description: 'Optional. true to replace every occurrence.' },
-      edits: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: { old_string: { type: 'string' }, new_string: { type: 'string' }, replace_all: { type: 'boolean' } },
-          required: ['old_string', 'new_string']
-        },
+  args: args(EDIT_FILE, {
+    path: c.PATH,
+    old_string: optional(string({ description: 'The text to replace.' })),
+    new_string: optional(string({ description: 'The text that replaces it (empty deletes it).' })),
+    replace_all: optional(boolean({ description: 'Optional. true to replace every occurrence.' })),
+    edits: optional(
+      array(object({ old_string: string({ missing: () => t('tool.missingOld') }), new_string: string({ missing: () => t('tool.missingNew') }), replace_all: optional(boolean()) }), {
         description: 'Optional, in place of the three above: several changes in one call, all made or none.'
-      }
-    },
-    required: ['path']
-  },
+      })
+    )
+  }),
   risk: 'write',
   defaultPermission: FILE_TOOLS_DEFAULT,
-  args(path, r) {
-    const edits: unknown = r.edits;
-    if (!Array.isArray(edits)) return { path, edits: [editOf(r)] };
+  prepare({ path, edits, ...one }) {
+    if (!edits) return { path, edits: [editOf(one)] };
     if (!edits.length) throw new TranslatedError(() => t('tool.noEdits'));
-    return { path, edits: edits.map((e, k) => editOf(obj(e), edits.length > 1 ? k + 1 : undefined)) };
+    return { path, edits: edits.map((e, k) => editOf(e, edits.length > 1 ? k + 1 : undefined)) };
   },
   async plan(i) {
     const { found, cur, next } = await edited(c, i);

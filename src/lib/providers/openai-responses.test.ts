@@ -40,7 +40,7 @@ describe('Responses request', () => {
   it('keeps nothing at OpenAI, asks for the reasoning back encrypted with its summary, and sends the effort chosen', () => {
     const b = buildResponsesBody(preset, req({ params: { reasoningEffort: 'high', maxTokens: 2000, temperature: 0.5 }, cacheKey: 'conv-1' }));
     expect(b).toMatchObject({ model: 'gpt-6.2-sol', store: false, stream: true, include: ['reasoning.encrypted_content'], reasoning: { effort: 'high', summary: 'auto' }, max_output_tokens: 2000, prompt_cache_key: 'conv-1' });
-    expect(b.previous_response_id).toBeUndefined();
+    expect(b).not.toHaveProperty('previous_response_id');
     // A reasoning model refuses temperature
     expect(b.temperature).toBeUndefined();
     // Thinking turned off: no summary to ask for

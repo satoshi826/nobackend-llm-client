@@ -4,6 +4,7 @@
 import { t } from './messages';
 import { fromBase64, toBase64 } from '../base64';
 import { CHUNK_BYTES, ChunksError, decryptChunks, encryptChunks, TAG_BYTES } from './chunks';
+import { isRecord } from '../parse';
 
 export interface EncryptedBlob {
   v: 1;
@@ -45,10 +46,19 @@ export class WrongPassphraseError extends Error {
 }
 
 /** The blob is not one this app can open (another format, or an iteration count out of range): no passphrase would help */
-export class UnsupportedBlobError extends Error {}
+export class UnsupportedBlobError extends Error {
+  constructor(message = t('passphrase.unsupported')) {
+    super(message);
+  }
+}
+
+/** A secret encrypted by encryptSecret, as JSON gives it back; undefined when it is not one this app can open */
+export function parseEncryptedBlob(v: unknown): EncryptedBlob | undefined {
+  if (!isRecord(v) || v.v !== 1 || v.kdf !== 'PBKDF2-SHA256' || typeof v.iter !== 'number' || typeof v.salt !== 'string' || typeof v.iv !== 'string' || typeof v.ct !== 'string') return undefined;
+  return { v: 1, kdf: v.kdf, iter: v.iter, salt: v.salt, iv: v.iv, ct: v.ct };
+}
 
 export async function decryptSecret(blob: EncryptedBlob, passphrase: string): Promise<string> {
-  if (blob?.v !== 1 || blob.kdf !== 'PBKDF2-SHA256') throw new UnsupportedBlobError(t('passphrase.unsupported'));
   if (!Number.isSafeInteger(blob.iter) || blob.iter < MIN_ITERATIONS || blob.iter > MAX_ITERATIONS) throw new UnsupportedBlobError(t('passphrase.iterations'));
   const key = await deriveKey(passphrase, fromBase64(blob.salt), blob.iter);
   try {
@@ -63,7 +73,8 @@ export async function decryptSecret(blob: EncryptedBlob, passphrase: string): Pr
 export interface FileHeader {
   format: string;
   version: 2;
-  kdf: 'PBKDF2-SHA256';
+  /** 'PBKDF2-SHA256' (decryptFile refuses any other) */
+  kdf: string;
   iter: number;
   salt: string; // base64
   /** The first 8 bytes of every chunk's IV (base64); the chunk's number makes the last 4 */
@@ -98,20 +109,28 @@ export async function readFileHeader(file: Blob): Promise<{ header: FileHeader; 
   const head = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
   const end = head.indexOf(10);
   if (end < 0) return null;
+  let raw: unknown;
   try {
-    const h = JSON.parse(dec.decode(head.subarray(0, end)));
-    return h && typeof h === 'object' && h.version === 2 && typeof h.format === 'string' ? { header: h, start: end + 1 } : null;
+    raw = JSON.parse(dec.decode(head.subarray(0, end)));
   } catch {
     return null;
   }
+  const header = parseFileHeader(raw);
+  return header && { header, start: end + 1 };
+}
+
+function parseFileHeader(h: unknown): FileHeader | null {
+  if (!isRecord(h) || h.version !== 2 || typeof h.format !== 'string' || typeof h.kdf !== 'string' || typeof h.iter !== 'number') return null;
+  if (typeof h.salt !== 'string' || typeof h.nonce !== 'string' || typeof h.chunk !== 'number') return null;
+  return { format: h.format, version: 2, kdf: h.kdf, iter: h.iter, salt: h.salt, nonce: h.nonce, chunk: h.chunk };
 }
 
 /** Decrypts a file encrypted by encryptFile (header and start: from readFileHeader) */
 export async function decryptFile(file: Blob, { header: h, start }: { header: FileHeader; start: number }, passphrase: string): Promise<Blob> {
-  if (h.kdf !== 'PBKDF2-SHA256' || !Number.isSafeInteger(h.chunk) || h.chunk < 1 || h.chunk > 64 << 20) throw new UnsupportedBlobError(t('passphrase.unsupported'));
+  if (h.kdf !== 'PBKDF2-SHA256' || !Number.isSafeInteger(h.chunk) || h.chunk < 1 || h.chunk > 64 << 20) throw new UnsupportedBlobError();
   if (!Number.isSafeInteger(h.iter) || h.iter < MIN_ITERATIONS || h.iter > MAX_ITERATIONS) throw new UnsupportedBlobError(t('passphrase.iterations'));
   const nonce = fromBase64(h.nonce);
-  if (nonce.length !== 8) throw new UnsupportedBlobError(t('passphrase.unsupported'));
+  if (nonce.length !== 8) throw new UnsupportedBlobError();
   const key = await deriveKey(passphrase, fromBase64(h.salt), h.iter);
   const sealed = h.chunk + TAG_BYTES;
   const chunks: Blob[] = [];

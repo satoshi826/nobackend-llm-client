@@ -190,8 +190,8 @@ describe("Anthropic's thinking, which a request decides by the model's name", ()
     for (const id of [...anthropicPreset.defaultModels!, 'claude-sonnet-4-6']) {
       const types = (ENTRY.anthropic(id) as any).capabilities.thinking.types;
       const thinkingAt = (reasoningEffort?: string) => buildAnthropicBody({ model: id, messages: MESSAGES, params: { reasoningEffort }, signal: new AbortController().signal }).thinking;
-      expect(types[thinkingAt('none').type]?.supported, `${id}: off`).toBe(true);
-      expect(types[thinkingAt('high').type]?.supported, `${id}: at a level`).toBe(true);
+      expect(types[thinkingAt('none')!.type]?.supported, `${id}: off`).toBe(true);
+      expect(types[thinkingAt('high')!.type]?.supported, `${id}: at a level`).toBe(true);
     }
   });
 });

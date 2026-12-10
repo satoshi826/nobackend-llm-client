@@ -1,7 +1,7 @@
 // Image settings: image mode's last options (where it starts from), the format images are saved in, and the image
 // tool's and downloads' switches.
 import { computed } from '@preact/signals';
-import type { ImageExtras } from '../records';
+import type { ImageExtras, ImageFormat } from '../records';
 import { defineFeatureSettings } from '../../../state/feature-settings';
 import { modelRef } from '../state';
 import type { ImageModelInfo } from './providers/common';
@@ -31,17 +31,24 @@ export interface ImageDefaults {
   /** The settings of its own changed for each model (by modelRef), only those that differ from its default */
   extras: Record<string, ImageExtras>;
 }
-const DEFAULT_IMAGE_SETTINGS = {
+interface ImageFeatureSettings {
   /** Format images are saved in */
-  imageFormat: 'webp' as 'webp' | 'png' | 'jpeg',
+  imageFormat: ImageFormat;
   /** Last-used options (image mode starts from these) */
-  imageDefaults: { providerId: '', model: '', size: '', aspectRatio: '1:1', variants: 1, style: '', negativePrompt: '', enhancePrompt: false, seed: '', qualityTags: true, qualityTagsByFamily: {}, strength: 0.6, styleStrength: 0.5, extras: {} } as ImageDefaults,
+  imageDefaults: ImageDefaults;
   /** Write how an image made here was made (prompt, settings) into the copy the user downloads */
-  downloadParameters: true,
+  downloadParameters: boolean;
   /** Let chat models create images with the generate_image tool */
-  imageTool: true,
+  imageTool: boolean;
   /** Tag suggestions while an image prompt is typed */
-  tagSuggestions: 'auto' as TagSuggestions
+  tagSuggestions: TagSuggestions;
+}
+const DEFAULT_IMAGE_SETTINGS: ImageFeatureSettings = {
+  imageFormat: 'webp',
+  imageDefaults: { providerId: '', model: '', size: '', aspectRatio: '1:1', variants: 1, style: '', negativePrompt: '', enhancePrompt: false, seed: '', qualityTags: true, qualityTagsByFamily: {}, strength: 0.6, styleStrength: 0.5, extras: {} },
+  downloadParameters: true,
+  imageTool: true,
+  tagSuggestions: 'auto'
 };
 // Sealed: image mode's last options hold the user's own text (the negative prompt)
 export const imageSettings = defineFeatureSettings('images', DEFAULT_IMAGE_SETTINGS, { sealed: true });

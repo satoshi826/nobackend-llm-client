@@ -51,7 +51,7 @@ export async function* parseSSE(stream: ReadableStream<Uint8Array>, signal?: Abo
  * The JSON of each event's data (data that is not JSON skipped), up to "[DONE]". A stream the signal stopped throws its
  * reason, as reading a stopped fetch does
  */
-export async function* parseSSEJson(stream: ReadableStream<Uint8Array>, signal: AbortSignal): AsyncGenerator<any> {
+export async function* parseSSEJson(stream: ReadableStream<Uint8Array>, signal: AbortSignal): AsyncGenerator<unknown> {
   for await (const data of parseSSE(stream, signal)) {
     if (data.trim() === '[DONE]') break;
     let json: unknown;

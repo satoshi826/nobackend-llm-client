@@ -8,8 +8,8 @@ import type { Command, CommandContext, ShellStat } from '../src/lib/shell/types'
 import { readAll, TooBig } from '../src/lib/shell/io';
 import { errno, resolvePath, strerror } from '../src/lib/shell/args';
 import { parsePythonArgs, PYTHON_USAGE, type PythonArgs } from './python-args';
-import type { PyResult, PyRun } from './python-runner';
-import { PY_ENV, PYTHON_VERSION, type PyodideFiles, type PythonScript } from './shell-protocol';
+import { parsePyResult, type PyResult, type PyRun } from './python-runner';
+import { isRecord, isStrings, PY_ENV, PYTHON_VERSION, type PyodideFiles, type PythonScript } from './shell-protocol';
 
 /** Starting Python (Pyodide's files from the app, and Pyodide itself), then loading the packages the code imports */
 export const START_MS = 60_000;
@@ -75,7 +75,7 @@ async function python(ctx: CommandContext, host: PythonHost): Promise<number> {
   host.record({ argv: ctx.argv, kind: a.kind, ...(script ? { path: script } : {}), ...(text !== undefined ? { text } : {}) });
   if (host.mode === 'dry') return 0;
   if (a.kind === 'file') {
-    const st = await ctx.fs.stat(script!).catch(() => null);
+    const st = script === undefined ? null : await ctx.fs.stat(script).catch(() => null);
     if (st?.kind !== 'file') {
       await ctx.stderr.write(`${ctx.argv[0]}: can't open file '${script}': [Errno ${st ? '21] Is a directory' : '2] No such file or directory'}\n`);
       return 2;
@@ -100,7 +100,7 @@ async function runIt(ctx: CommandContext, host: PythonHost, a: Extract<PythonArg
   }
   const env = Object.fromEntries(ctx.env);
   const run: PyRun = {
-    main: a.kind === 'code' ? { kind: 'code', code: a.code, filename: '<string>' } : a.kind === 'stdin' ? { kind: 'code', code: new TextDecoder().decode(stdin), filename: '<stdin>' } : a.kind === 'file' ? { kind: 'file', path: script! } : { kind: 'module', module: a.module },
+    main: a.kind === 'code' ? { kind: 'code', code: a.code, filename: '<string>' } : a.kind === 'stdin' ? { kind: 'code', code: new TextDecoder().decode(stdin), filename: '<stdin>' } : a.kind === 'file' ? { kind: 'file', path: resolvePath(ctx.cwd, a.path) } : { kind: 'module', module: a.module },
     argv: a.kind === 'code' ? ['-c', ...a.args] : a.kind === 'stdin' ? [ctx.argv.includes('-') ? '-' : '', ...a.args] : a.kind === 'file' ? [a.path, ...a.args] : ['-m', ...a.args],
     cwd: ctx.cwd,
     env: { ...PY_ENV, ...env },
@@ -159,6 +159,20 @@ async function gather(ctx: CommandContext, first: string[], script: string | und
   return { files, left, dirs: dirs.filter((d) => d !== '/'), roots: dirs.filter((d) => d !== '/' && d.lastIndexOf('/') === 0) };
 }
 
+/** What the Python worker tells the command over its port: started, loading packages, running, then its result or why there is none */
+type FromPython = { started: true } | { packages: string[] } | { running: true } | { result: PyResult } | { failed: string };
+
+function parseFromPython(v: unknown): FromPython | undefined {
+  if (!isRecord(v)) return undefined;
+  const { started, packages, running, failed } = v;
+  if (started === true) return { started };
+  if (isStrings(packages)) return { packages };
+  if (running === true) return { running };
+  if (typeof failed === 'string') return { failed };
+  const result = parsePyResult(v.result);
+  return result && { result };
+}
+
 /** Run it in a Python worker the page starts: its result, or why there is none (a line for stderr) */
 async function inWorker(host: PythonHost, run: PyRun): Promise<PyResult | string> {
   const ch = new MessageChannel();
@@ -178,15 +192,16 @@ async function inWorker(host: PythonHost, run: PyRun): Promise<PyResult | string
         timer = setTimeout(() => end(`python3: ${why}`), ms);
       };
       limit(START_MS, `Python did not start within ${START_MS / 1000} s`);
-      ch.port1.onmessage = (e: MessageEvent<{ started?: true; packages?: string[]; running?: true; result?: PyResult; failed?: string }>) => {
-        const d = e.data;
-        if (d.started) clearTimeout(timer);
-        else if (d.packages) limit(PACKAGES_MS, `Pyodide's packages (${d.packages.join(', ')}) did not load within ${PACKAGES_MS / 1000} s`);
-        else if (d.running) {
+      ch.port1.onmessage = (e: MessageEvent) => {
+        const d = parseFromPython(e.data);
+        if (!d) return;
+        if ('started' in d) clearTimeout(timer);
+        else if ('packages' in d) limit(PACKAGES_MS, `Pyodide's packages (${d.packages.join(', ')}) did not load within ${PACKAGES_MS / 1000} s`);
+        else if ('running' in d) {
           clearTimeout(timer);
           host.hold((held = false));
-        } else if (d.result) end(d.result);
-        else if (typeof d.failed === 'string') end(d.failed);
+        } else if ('result' in d) end(d.result);
+        else end(d.failed);
       };
       host.pyodide().then(
         (files) => {

@@ -14,6 +14,7 @@ import { TranslatedError } from '../i18n';
 import { baseName, cleanFileName, cleanFolderName, extOfMime, fitPath, folderOf, freeDir, freePath, isTextMime, pathFits, textMimeFromName, timeName, type PathSpace } from '../paths';
 import { fileStore } from '#file-store';
 import type { Content, Contents, Slot, StoreOp } from '../vfs/store';
+import { isOneOf, isRecord } from '../parse';
 import { VfsError, type DirNode, type FileNode, type Node, type NodeId } from '../vfs/types';
 
 /** Upper bound for one file's text */
@@ -89,7 +90,14 @@ async function write(f: FileRecord, contents: Contents, inMemory: boolean): Prom
   const { parent, made } = same ? { parent: had.parent, made: [] } : folderFor(folderOf(f.path), f.updatedAt);
   const node = nodeOf(recordOf(f), parent, same ? had.name : baseName(f.path));
   await userFs.commit([...made.map((d) => ({ op: 'put' as const, node: d })), { op: 'put', node, contents }], { held: inMemory });
-  return catalogFile(f.id)!;
+  return written(f.id);
+}
+
+/** A file's entry just after it was written */
+function written(id: string): FileEntry {
+  const e = catalogFile(id);
+  if (!e) throw new Error(`No file ${id}`);
+  return e;
 }
 
 /** A written entry as the text file it must be */
@@ -112,7 +120,9 @@ async function drawThumb(bmp: ImageBitmap): Promise<Blob> {
   try {
     const scale = Math.min(1, THUMB_SIZE / Math.max(bmp.width, bmp.height));
     const canvas = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * scale)), Math.max(1, Math.round(bmp.height * scale)));
-    canvas.getContext('2d')!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('No 2D context');
+    ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
     // WebP keeps transparency (background removal); a browser that cannot write it gives PNG
     return await canvas.convertToBlob({ type: THUMB_MIME, quality: 0.8 });
   } finally {
@@ -240,8 +250,9 @@ export async function readThumb(id: string): Promise<Blob | null> {
   if (f.kind !== 'image') return null;
   const full = await readBytes(id);
   const thumb = full && (await makeThumb(full));
-  if (!thumb) return full;
-  await userFs.commit([{ op: 'put', node: tree.get(id)!, contents: { thumb } }]);
+  const node = tree.get(id);
+  if (!thumb || !node) return thumb ?? full;
+  await userFs.commit([{ op: 'put', node, contents: { thumb } }]);
   return thumb;
 }
 
@@ -281,7 +292,7 @@ async function withContent(n: FileNode, data: string | Blob, mime: string, by: S
     node: {
       ...rest,
       mime,
-      bytes: text === undefined ? (data as Blob).size : textBytes(text),
+      bytes: typeof data === 'string' ? textBytes(data) : data.size,
       ...(text !== undefined ? { preview: text.slice(0, PREVIEW_CHARS) } : {}),
       updatedAt: now,
       current: { at: now, by },
@@ -298,7 +309,7 @@ export async function setContent(id: string, data: string | Blob, mime: string, 
   if (n?.kind !== 'file') throw new Error(`No file ${id}`);
   const { node, contents } = await withContent(n, data, mime, by, Date.now());
   await userFs.commit([{ op: 'put', node, contents }], { held: isTemporary(id) });
-  return catalogFile(id)!;
+  return written(id);
 }
 
 export async function deleteFiles(ids: string[]): Promise<void> {
@@ -380,8 +391,9 @@ async function forgetTemporaryFiles(conversationId: string) {
 export async function makeFolder(path: string, temporary = false): Promise<NodeId> {
   await ensureCatalog();
   const { parent, made } = folderFor(path, Date.now());
+  if (parent === null) throw new Error(`Not a folder: '${path}'`);
   if (made.length) await userFs.commit(made.map((d) => ({ op: 'put', node: d })), { held: temporary });
-  return parent!;
+  return parent;
 }
 
 /** Every folder, in no order */
@@ -435,8 +447,9 @@ export function cleanFolders(raw: unknown): ExportedFolder[] {
   if (!Array.isArray(raw)) return [];
   const at = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : Date.now());
   return raw
-    .flatMap((f: any) => {
-      const path = typeof f?.path === 'string' ? cleanFolderName(f.path) : '';
+    .flatMap((f: unknown) => {
+      if (!isRecord(f)) return [];
+      const path = typeof f.path === 'string' ? cleanFolderName(f.path) : '';
       return path && pathFits(path) ? [{ path, createdAt: at(f.createdAt), updatedAt: at(f.updatedAt) }] : [];
     })
     .sort(byPath);
@@ -451,7 +464,7 @@ async function bringFolder(f: ExportedFolder, space: PathSpace): Promise<{ id?: 
   if (!pathFits(path)) return { made: false };
   const { parent, made } = folderFor(path, f.createdAt, f.updatedAt);
   if (made.length) await userFs.commit(made.map((d) => ({ op: 'put', node: d })));
-  return { id: parent!, made: made.length > 0 };
+  return { id: parent ?? undefined, made: made.length > 0 };
 }
 
 /** Add the folders that are not there yet; returns how many were added */
@@ -524,34 +537,36 @@ const MIME = /^[\w.+-]{1,60}\/[\w.+-]{1,60}$/;
 export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): ExportedFile[] {
   if (!Array.isArray(raw)) return [];
   const isStr = (x: unknown): x is string => typeof x === 'string';
+  const at = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : Date.now());
   const out: ExportedFile[] = [];
   for (const f of raw) {
-    if (!f || !isStr(f.id) || !isStr(f.path) || !isStr(f.mime) || !MIME.test(f.mime)) continue;
-    const text = isTextMime(f.mime);
-    const version = (v: any): ExportedVersion | undefined => {
-      if (!v || typeof v !== 'object') return undefined;
-      const stamp: Stamp = { at: Number.isFinite(v.at) ? v.at : Date.now(), by: ['user', 'upload', 'outside'].includes(v.by) ? v.by : 'model' };
+    if (!isRecord(f) || !isStr(f.id) || !isStr(f.path) || !isStr(f.mime) || !MIME.test(f.mime)) continue;
+    const mime = f.mime;
+    const text = isTextMime(mime);
+    const version = (v: unknown): ExportedVersion | undefined => {
+      if (!isRecord(v)) return undefined;
+      const stamp: Stamp = { at: at(v.at), by: isOneOf(['user', 'upload', 'outside'], v.by) ? v.by : 'model' };
       if (text) return isStr(v.text) ? { ...stamp, text: v.text.slice(0, MAX_FILE_CHARS) } : undefined;
-      const data = isStr(v.data?.file) ? entries.get(v.data.file) : undefined;
-      return data ? { ...stamp, data: data.slice(0, data.size, f.mime) } : undefined;
+      const data = isRecord(v.data) && isStr(v.data.file) ? entries.get(v.data.file) : undefined;
+      return data ? { ...stamp, data: data.slice(0, data.size, mime) } : undefined;
     };
     const current = version(f.current);
     if (!current) continue;
     const previous = version(f.previous);
-    const path = cleanFileName(f.path, text ? 'md' : extOfMime(f.mime));
+    const path = cleanFileName(f.path, text ? 'md' : extOfMime(mime));
     if (!pathFits(path)) continue;
-    const o = f.origin;
-    const origin: Origin = o?.kind === 'web' && isStr(o.url) && o.url.startsWith('https://') ? { kind: 'web', url: o.url.slice(0, 2000) } : o?.kind === 'upload' ? { kind: 'upload' } : { kind: 'made' };
+    const o: Record<string, unknown> = isRecord(f.origin) ? f.origin : {};
+    const origin: Origin = o.kind === 'web' && isStr(o.url) && o.url.startsWith('https://') ? { kind: 'web', url: o.url.slice(0, 2000) } : o.kind === 'upload' ? { kind: 'upload' } : { kind: 'made' };
     out.push({
       id: f.id,
       path,
       // A text file's type is its extension's, whatever the backup says
-      mime: text ? textMimeFromName(path) : f.mime,
+      mime: text ? textMimeFromName(path) : mime,
       origin,
       ...(isStr(f.conversationId) ? { conversationId: f.conversationId } : {}),
       ...(isStr(f.messageId) ? { messageId: f.messageId } : {}),
-      createdAt: Number.isFinite(f.createdAt) ? f.createdAt : Date.now(),
-      updatedAt: Number.isFinite(f.updatedAt) ? f.updatedAt : Date.now(),
+      createdAt: at(f.createdAt),
+      updatedAt: at(f.updatedAt),
       current,
       ...(previous ? { previous } : {})
     });

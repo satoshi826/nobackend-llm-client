@@ -1,16 +1,31 @@
 import type { ModelInfo, ProviderEvent } from '../types';
 import { CHAT_COMPLETIONS_PARAMS } from '../apis';
 import { ENDPOINTS } from '../endpoints';
-import { definePreset, numberOf, openWeightReasoning } from './define';
+import type { ChatBody } from '../openai-compatible';
+import { definePreset, openWeightReasoning } from './define';
 import { timeOf } from './hosts';
 import { t as tp } from './messages';
+import { fieldsOf, isRecord, listOf, numberOf, stringOf } from '../../parse';
+
+/** Venice's web citations in a chunk; where they appear varies across the docs, so they are looked for in each place */
+function citationsOf(chunk: unknown): { url: string; title?: string; snippet?: string }[] {
+  const c = fieldsOf(chunk);
+  const delta = fieldsOf(fieldsOf(listOf(c.choices)[0]).delta);
+  return [fieldsOf(c.venice_parameters).web_search_citations, c.web_search_citations, fieldsOf(delta.venice_parameters).web_search_citations].flatMap((list) =>
+    listOf(list).flatMap((x) => {
+      const f = fieldsOf(x);
+      const url = stringOf(f.url);
+      return url && /^https?:\/\//i.test(url) ? [{ url, title: stringOf(f.title), snippet: stringOf(f.content)?.slice(0, 300) }] : [];
+    })
+  );
+}
 
 // Texts are getters so they follow the current language
 export const venicePreset = definePreset(ENDPOINTS.venice, {
   keyUrl: 'https://venice.ai/settings/api',
   creditUrl: 'https://venice.ai/settings/api',
   // Also sent in response headers; this reads it before the first message
-  balanceApi: { path: 'api_keys/rate_limits', read: (j) => numberOf(j?.data?.balances?.USD) },
+  balanceApi: { path: 'api_keys/rate_limits', read: (j) => numberOf(fieldsOf(fieldsOf(fieldsOf(j).data).balances).USD) },
   earlierReasoning: openWeightReasoning,
   // Venice's own web search (venice_parameters.enable_web_search, set in requestOptions)
   nativeWebSearch: {
@@ -70,34 +85,39 @@ export const venicePreset = definePreset(ENDPOINTS.venice, {
     return tp('cors.venice');
   },
 
-  mapModel(raw: any, providerId: string): ModelInfo | null {
-    if (!raw?.id) return null;
-    const spec = raw.model_spec ?? {};
-    const cap = spec.capabilities ?? {};
+  mapModel(raw: unknown, providerId: string): ModelInfo | null {
+    const m = fieldsOf(raw);
+    const id = stringOf(m.id);
+    if (!id) return null;
+    const spec = fieldsOf(m.model_spec);
+    const cap = fieldsOf(spec.capabilities);
+    const efforts = !!cap.supportsReasoningEffort;
+    const usd = (x: unknown) => numberOf(fieldsOf(x).usd);
+    const deprecation = spec.deprecation;
     return {
       providerId,
-      id: String(raw.id),
-      name: String(spec.name ?? raw.id),
-      description: typeof spec.description === 'string' ? spec.description : undefined,
-      releasedAt: timeOf(raw.created),
-      contextLength: spec.availableContextTokens ?? raw.context_length,
-      maxOutputTokens: spec.maxCompletionTokens,
+      id,
+      name: stringOf(spec.name) ?? id,
+      description: stringOf(spec.description),
+      releasedAt: timeOf(m.created),
+      contextLength: numberOf(spec.availableContextTokens) ?? numberOf(m.context_length),
+      maxOutputTokens: numberOf(spec.maxCompletionTokens),
       capabilities: {
         vision: !!cap.supportsVision,
         tools: !!cap.supportsFunctionCalling,
         reasoning: !!cap.supportsReasoning,
-        reasoningEffort: cap.supportsReasoningEffort && Array.isArray(cap.reasoningEffortOptions) ? cap.reasoningEffortOptions.map(String) : undefined,
-        defaultEffort: cap.supportsReasoningEffort && typeof cap.defaultReasoningEffort === 'string' ? cap.defaultReasoningEffort : undefined,
+        reasoningEffort: efforts && Array.isArray(cap.reasoningEffortOptions) ? listOf(cap.reasoningEffortOptions).map(String) : undefined,
+        defaultEffort: efforts ? stringOf(cap.defaultReasoningEffort) : undefined,
         webSearch: !!cap.supportsWebSearch,
         jsonSchema: !!cap.supportsResponseSchema
       },
-      pricing: spec.pricing
-        ? { inputPerMTok: spec.pricing.input?.usd, outputPerMTok: spec.pricing.output?.usd, cachedInputPerMTok: spec.pricing.cache_input?.usd, currency: 'USD' }
+      pricing: isRecord(spec.pricing)
+        ? { inputPerMTok: usd(spec.pricing.input), outputPerMTok: usd(spec.pricing.output), cachedInputPerMTok: usd(spec.pricing.cache_input), currency: 'USD' }
         : undefined,
       privacy: spec.privacy === 'private' ? 'private' : spec.privacy === 'anonymized' ? 'anonymized' : 'unknown',
-      tags: Array.isArray(spec.traits) ? spec.traits.map(String) : [],
+      tags: listOf(spec.traits).map(String),
       offline: !!spec.offline,
-      deprecated: spec.deprecation ? { date: spec.deprecation.date, replacementId: spec.deprecation.replacementModelId } : undefined,
+      deprecated: isRecord(deprecation) ? { date: stringOf(deprecation.date), replacementId: stringOf(deprecation.replacementModelId) } : undefined,
       source: 'fetched'
     };
   },
@@ -109,24 +129,18 @@ export const venicePreset = definePreset(ENDPOINTS.venice, {
       vp.enable_web_citations = vp.enable_web_citations ?? true;
       vp.include_search_results_in_stream = vp.include_search_results_in_stream ?? true;
     }
-    const out: Record<string, any> = { ...body, venice_parameters: vp };
+    const out: ChatBody = { ...body, venice_parameters: vp };
     // Route requests of the same conversation to the same cache so the resent history is cheaper and faster
     if (req.cacheKey) out.prompt_cache_key = req.cacheKey;
     return out;
   },
 
-  parseExtra(chunk: any, seen: Set<string>): ProviderEvent[] {
-    // Where citations appear varies across the docs, so search broadly
-    const lists = [chunk?.venice_parameters?.web_search_citations, chunk?.web_search_citations, chunk?.choices?.[0]?.delta?.venice_parameters?.web_search_citations];
+  parseExtra(chunk: unknown, seen: Set<string>): ProviderEvent[] {
     const out: ProviderEvent[] = [];
-    for (const list of lists) {
-      if (!Array.isArray(list)) continue;
-      for (const c of list) {
-        const url = typeof c?.url === 'string' ? c.url : undefined;
-        if (!url || seen.has(url) || !/^https?:\/\//i.test(url)) continue;
-        seen.add(url);
-        out.push({ type: 'source', url, title: typeof c.title === 'string' ? c.title : undefined, snippet: typeof c.content === 'string' ? c.content.slice(0, 300) : undefined });
-      }
+    for (const c of citationsOf(chunk)) {
+      if (seen.has(c.url)) continue;
+      seen.add(c.url);
+      out.push({ type: 'source', ...c });
     }
     return out;
   },

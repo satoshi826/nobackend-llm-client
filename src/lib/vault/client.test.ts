@@ -106,7 +106,7 @@ describe('sending a request through the key vault', () => {
       if (n++ === 0) return v.send({ type: 'error', id: m.id, kind: 'auth', message: 'no key' });
       v.send({ type: 'head', id: m.id, status: 200, statusText: 'OK', headers: [] });
       v.send({ type: 'chunk', id: m.id, chunk: enc('part') });
-      v.send({ type: 'error', id: m.id, kind: 'network', message: 'cut off' });
+      v.send({ type: 'error', id: m.id, kind: 'network-or-cors', message: 'cut off' });
     };
     const { vault, ProviderFailure } = await load();
     const err = await vault.fetch('venice', URL_, { method: 'POST', body: '{}' }).catch((e) => e);
@@ -116,7 +116,7 @@ describe('sending a request through the key vault', () => {
     const res = await vault.fetch('venice', URL_, { method: 'POST', body: '{}' });
     const read = await res.text().catch((e) => e);
     expect(read).toBeInstanceOf(ProviderFailure);
-    expect(read.error).toMatchObject({ kind: 'network', message: 'cut off' });
+    expect(read.error).toMatchObject({ kind: 'network-or-cors', message: 'cut off' });
   });
 
   it('tells the vault to stop when the user stops, and ends as a stop rather than an error', async () => {

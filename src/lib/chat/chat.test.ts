@@ -268,6 +268,7 @@ describe('resending reasoning', () => {
 });
 
 import type { Tool } from '../tools/types';
+import { args, string } from '../tools/args';
 describe('tool execution loop', () => {
   const cfg: ProviderConfig = { ...providerConfigOf('venice')!, id: 'p' };
   const enc = new TextEncoder();
@@ -284,14 +285,15 @@ describe('tool execution loop', () => {
     );
   const toolCall = (q: string) => [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c-' + q, function: { name: 'echo', arguments: JSON.stringify({ q }) } }] }, finish_reason: 'tool_calls' }] }];
   const answer = (t: string) => [{ choices: [{ delta: { content: t }, finish_reason: 'stop' }] }];
+  const echoArgs = args('echo', { q: string() });
   const echo: Tool<{ q: string }> = {
     name: 'echo',
     label: 'echo',
     description: 'echo',
-    parameters: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
+    parameters: echoArgs.schema,
     risk: 'read',
     summarize: (i) => i.q,
-    prepare: (raw: any) => ({ q: String(raw?.q ?? '') }),
+    prepare: echoArgs.parse,
     execute: async (i) => ({ content: `結果:${i.q}`, sources: [{ url: 'https://example.com/' + i.q, title: i.q }] })
   };
   const run = async (responses: unknown[][], opts: Partial<Parameters<typeof runAssistant>[0]> = {}) => {
@@ -467,7 +469,7 @@ describe('tool execution loop', () => {
       ],
       ''
     ).messages;
-    expect(toOpenAIMessages(msgs).find((m: any) => m.role === 'tool').content).toBe('The tool failed: 失敗');
+    expect(toOpenAIMessages(msgs).find((m) => m.role === 'tool')?.content).toBe('The tool failed: 失敗');
   });
 
   it('gives every call of a stopped answer a result in a later turn: it did not run, or did not finish', () => {
@@ -508,7 +510,7 @@ describe('tool execution loop', () => {
       { choices: [{ delta: { tool_calls: calls.map(([name, args], index) => ({ index, id: `c${index}`, function: { name, arguments: JSON.stringify(args) } })) }, finish_reason: 'tool_calls' }] }
     ];
     /** A tool that takes ms of the clock, logging when each call starts and ends */
-    const slow = (name: string, log: string[], extra: Partial<Tool> = {}): Tool<{ q: string }> => ({
+    const slow = (name: string, log: string[], extra: Partial<Tool<{ q: string }>> = {}): Tool<{ q: string }> => ({
       ...echo,
       name,
       label: name,

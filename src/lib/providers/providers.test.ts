@@ -272,7 +272,7 @@ describe('toOpenAIMessages', () => {
         parts: [{ type: 'tool', toolCallId: 'c1', name: 'x', argsText: '{}', state: 'output-available', modelOutput: 'R' }]
       }
     ]);
-    expect(out[0].tool_calls[0].id).toBe('c1');
+    expect(out[0]).toMatchObject({ tool_calls: [{ id: 'c1' }] });
     expect(out[1]).toEqual({ role: 'tool', tool_call_id: 'c1', content: 'R' });
   });
 });

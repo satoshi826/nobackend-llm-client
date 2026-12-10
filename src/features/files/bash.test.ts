@@ -9,7 +9,6 @@ import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 import { putConversation } from '../../lib/db/repo';
 import { conversations } from '../../state/conversations';
 import { contributedTools } from '../../state/tool-registry';
-import { checkArguments } from '../../lib/tools/check';
 import type { ModelInfo } from '../../lib/providers/types';
 import type { ShellJob, ShellRun } from '../../lib/sandbox/shell';
 import type { SkillFolders } from './tools';
@@ -37,7 +36,10 @@ vi.mock('../../lib/sandbox/shell', async (original) => {
       const tree = new m.Tree(job.tree);
       const ch = new MessageChannel();
       // Pyodide's files are the page's concern: Python runs here on Node's Pyodide (pythonPage); SQLite is Node's (below)
-      const served = m.serveReads(ch.port1, tree, o.read, { pyodide: async () => ({}) as never, sqlite: async () => ({}) as never });
+      const served = m.serveReads(ch.port1, tree, o.read, {
+        pyodide: async () => ({ worker: '', mjs: new Blob(), asm: new Blob(), wasm: new Blob(), stdlib: new Blob(), lock: '' }),
+        sqlite: async () => ({ mjs: new Blob(), wasm: new Blob() })
+      });
       const d = await runJob(job, ch.port2, pythonPage());
       ch.port1.close();
       return { ...m.cleanResult(d, tree), read: [...served], limitMs: 10_000 };
@@ -74,7 +76,7 @@ async function bash(c: Conversation, command: string, history: MessageRecord[] =
   const tools = contributedTools({ conv: live, history, model: m, messageId: '' });
   const tool = tools.find((x) => x.name === 'bash');
   if (!tool) throw new Error(`no bash: ${tools.map((x) => x.name).join(', ')}`);
-  const input = tool.prepare(checkArguments(tool, { command }));
+  const input = tool.prepare({ command });
   const plan = (await tool.plan!(input)) as BashPlan;
   return { names: tools.map((x) => x.name), plan, asks: tool.asksAfterPlan!(plan), run: () => tool.execute(input, ctx) };
 }
@@ -418,7 +420,7 @@ describe("bash on the skills feature's own folders", () => {
     expect(await typeOf('assets/copy.gif')).toBe('image/jpeg');
     // write_file puts a text over an image of the skill
     const write = contributedTools({ conv: c, history: [], model, messageId: '' }).find((x) => x.name === 'write_file')!;
-    expect((await write.execute(write.prepare(checkArguments(write, { path: `${at}/assets/photo.png`, content: 'y' })), ctx)).content).toBe(`Replaced the text of "${at}/assets/photo.png" (1 bytes).`);
+    expect((await write.execute(write.prepare({ path: `${at}/assets/photo.png`, content: 'y' }), ctx)).content).toBe(`Replaced the text of "${at}/assets/photo.png" (1 bytes).`);
     expect(await typeOf('assets/photo.png')).toBe('text/plain');
     expect(await skills.readSkillFile(s.id, 'assets/photo.png')).toBe('y');
   });

@@ -13,22 +13,23 @@
 // app can fetch without the user (fully so when this page is on its own origin, VITE_FETCH_URL).
 // No dependencies on the app. The DOM is built with createElement and textContent only (no innerHTML).
 import { detectLang, formatBytes, formatNumber, getLang, setLang } from '../src/lib/i18n';
-import { fetchableUrl, fetchRoutes, MAX_FETCH_BYTES, nameFor, parseCheck, type FetchCheck, type FetchFailure, type FetchMode, type LeakPlace, type FromFetcher, type ToPageFetcher } from '../src/lib/fetcher/protocol';
+import { fetchableUrl, fetchRoutes, isFetchHello, MAX_FETCH_BYTES, nameFor, parseCheck, parseToPageFetcher, type FetchCheck, type FetchFailure, type FetchMode, type LeakPlace, type FromFetcher, type ToPageFetcher } from '../src/lib/fetcher/protocol';
 import '../vault/style.css';
-import { h, trashIcon, type Child } from '../vault/dom';
+import { h, pageRoot, trashIcon, type Child } from '../vault/dom';
 import './style.css';
 import { alarms, ALL_SITES, markedPieces, offersRemember, remembers, skipsQuestion } from './composed';
 import { t } from './messages';
-import { messageOf } from '../src/lib/parse';
+import { isRecord, messageOf } from '../src/lib/parse';
 import { MAX_REDIRECTS, redirectStep } from './redirect';
 import { mayRetry } from './retry';
 
-const env = (import.meta as any).env ?? {};
+const env: Record<string, unknown> = import.meta.env;
+const appOrigins = env.VITE_APP_ORIGIN;
 // App origins allowed to embed us: the ones given at build time (separate-origin hosting) and our own
 const APP_ORIGINS: string[] = [
-  ...String(env.VITE_APP_ORIGIN || '')
+  ...(typeof appOrigins === 'string' ? appOrigins : '')
     .split(',')
-    .map((s: string) => s.trim())
+    .map((s) => s.trim())
     .filter(Boolean),
   // Our own origin (same-origin hosting); never 'null', the origin of every sandboxed frame
   ...(location.origin !== 'null' ? [location.origin] : [])
@@ -86,7 +87,7 @@ function allowedSites(): Sites {
   const hosts = (x: unknown) => (Array.isArray(x) ? x.filter((h): h is string => typeof h === 'string') : []);
   // A plain list, kept before reading and saving were remembered apart: it stands for both
   if (Array.isArray(v)) return { read: hosts(v), save: hosts(v), page: [] };
-  const o = (v ?? {}) as Partial<Sites>;
+  const o: Record<string, unknown> = isRecord(v) ? v : {};
   return { read: hosts(o.read), save: hosts(o.save), page: hosts(o.page) };
 }
 function setAllowed(m: FetchMode, hosts: string[]) {
@@ -264,10 +265,11 @@ async function viaJina(u: URL): Promise<{ title: string; text: string }> {
   const headers: Record<string, string> = { Accept: 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) };
   const res = await fetch(`${JINA}/${u.href}`, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', headers });
   if (!res.ok) throw new Error(t('status', { host: new URL(JINA).host, status: String(res.status) }));
-  const json = await res.json().catch(() => null);
-  const text = typeof json?.data?.content === 'string' ? json.data.content : '';
+  const json: unknown = await res.json().catch(() => null);
+  const data: Record<string, unknown> = isRecord(json) && isRecord(json.data) ? json.data : {};
+  const text = typeof data.content === 'string' ? data.content : '';
   if (!text.trim()) throw new Error(t('jinaEmpty'));
-  return { title: typeof json?.data?.title === 'string' ? json.data.title : '', text };
+  return { title: typeof data.title === 'string' ? data.title : '', text };
 }
 
 type Result = Extract<FromFetcher, { type: 'fetch-result' }>;
@@ -301,7 +303,7 @@ async function fetchFor(r: Req, onProgress: (bytes: number) => void): Promise<Re
 
 const mimeOf = (res: Response) => (res.headers.get('content-type') ?? 'application/octet-stream').split(';')[0].trim().toLowerCase();
 
-const root = document.getElementById('root')!;
+const root = pageRoot();
 /** Cancelled, or the settings closed */
 const close = () => post({ type: 'fetch-close' });
 
@@ -386,8 +388,9 @@ function allow(job: Job) {
   pump();
 }
 function pump() {
-  while (running < PAGE_PARALLEL && toRun.length) {
-    const j = toRun.shift()!;
+  while (running < PAGE_PARALLEL) {
+    const j = toRun.shift();
+    if (!j) break;
     running++;
     download(j, () => {})
       .then((got) => {
@@ -476,8 +479,8 @@ function askNext() {
 function startPageMode() {
   addEventListener('message', (e) => {
     if (e.source !== window.parent || e.origin !== target) return;
-    const d = e.data as ToPageFetcher | null;
-    if ((d?.type === 'page-get' && typeof d.url === 'string' && typeof d.id === 'string') || (d?.type === 'page-cancel' && typeof d.id === 'string')) onPageRequest(d);
+    const d = parseToPageFetcher(e.data);
+    if (d) onPageRequest(d);
   });
 }
 
@@ -614,7 +617,7 @@ function question(r: Req) {
 if (!target) render();
 else
   addEventListener('message', function onHello(e) {
-    if (e.source !== window.parent || e.origin !== target || (e.data as { type?: string } | null)?.type !== 'fetch-hello') return;
+    if (e.source !== window.parent || e.origin !== target || !isFetchHello(e.data)) return;
     removeEventListener('message', onHello);
     render();
   });

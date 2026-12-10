@@ -5,7 +5,8 @@ import { scaled } from '../../../lib/tools/caps';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
 import { fileBlock } from '../transform';
-import { details, int, pathTool, str, type ToolContext } from './context';
+import { details, int, pathTool, skillText, type ToolContext } from './context';
+import { args, boolean, number, optional, string } from '../../../lib/tools/args';
 import { FILE_TOOLS_DEFAULT, READ_FILE } from './names';
 
 /** Pages of a PDF shown as images at most */
@@ -19,25 +20,21 @@ export function readTool(c: ToolContext, sees: boolean): Tool<{ path: string; of
     name: READ_FILE,
     label: t('tool.read'),
     description: `Read a file. A text file comes with line numbers, a part at a time when it is long.${sees ? ' An image is shown to you: read one only when you need to look at it, since it costs many tokens.' : ''} A PDF is given as a document where it can be, else as ${sees ? 'images of its pages, else as ' : ''}its text.`,
-    parameters: {
-      type: 'object',
-      properties: {
-        path: c.PATH,
-        offset: { type: 'number', description: 'Optional. The line to start from, 1-based; default 1.' },
-        limit: { type: 'number', description: 'Optional. How many lines at most.' },
-        previous: { type: 'boolean', description: 'Optional. true for the text from before the last change, to write back with write_file to undo it.' },
-        pages: { type: 'string', description: `Optional, for a PDF shown as images: the pages, e.g. "1-5" or "2,7-9" (default "1-5", at most ${MAX_PDF_PAGES}).` }
-      },
-      required: ['path']
-    },
+    args: args(READ_FILE, {
+      path: c.PATH,
+      offset: optional(number({ description: 'Optional. The line to start from, 1-based; default 1.' })),
+      limit: optional(number({ description: 'Optional. How many lines at most.' })),
+      previous: optional(boolean({ description: 'Optional. true for the text from before the last change, to write back with write_file to undo it.' })),
+      pages: optional(string({ description: `Optional, for a PDF shown as images: the pages, e.g. "1-5" or "2,7-9" (default "1-5", at most ${MAX_PDF_PAGES}).` }))
+    }),
     risk: 'read',
     defaultPermission: FILE_TOOLS_DEFAULT,
     parallel: true,
     summarize: (i) => `${i.offset > 1 ? `${i.path}:${i.offset}` : i.path}${i.pages ? ` (pages ${i.pages})` : ''}${i.previous ? ' (previous)' : ''}`,
-    args(path, r) {
-      const pages = str(r, 'pages').replace(/\s+/g, '');
+    prepare(r) {
+      const pages = (r.pages ?? '').replace(/\s+/g, '');
       if (pages && !/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(pages)) throw new TranslatedError(() => t('tool.badPages', { pages }));
-      return { path, offset: int(r.offset, 1) ?? 1, limit: Math.min(lines, int(r.limit, 1) ?? lines), previous: r.previous === true, ...(pages ? { pages } : {}) };
+      return { path: r.path, offset: int(r.offset, 1) ?? 1, limit: Math.min(lines, int(r.limit, 1) ?? lines), previous: r.previous ?? false, ...(pages ? { pages } : {}) };
     },
     async execute(i) {
       const found = await c.find(i.path, 'read');
@@ -46,7 +43,7 @@ export function readTool(c: ToolContext, sees: boolean): Tool<{ path: string; of
         const name = JSON.stringify(found.path);
         if (!isTextMime(found.file.mime)) return { content: `${name} is ${found.file.mime}, ${found.file.bytes} bytes: it is not text, so it cannot be read.`, details: card };
         if (i.previous) return { content: `${name} has no earlier text: a skill's files keep no earlier version.`, details: card };
-        const got = readLines(((await c.deps.skills.read(found.skill, found.file.path)) as string | undefined) ?? '', i.offset, i.limit, name, chunk);
+        const got = readLines(await skillText(c.deps.skills, found.skill, found.file.path), i.offset, i.limit, name, chunk);
         if ('past' in got) return { content: got.past, details: card };
         return { content: fileBlock({ name: found.path, text: got.lines, outside: false }) + got.note, details: card };
       }
@@ -64,7 +61,7 @@ export function readTool(c: ToolContext, sees: boolean): Tool<{ path: string; of
       // Text the user brought in or fetched from the web is marked as data; documents written here are not
       const block = fileBlock({ name: path, text: got.lines, outside }) + got.note;
       if (f.kind === 'pdf') return { content: head, media: [{ type: 'media', fileId: f.id, name: path, mimeType: f.mime, text: block, ...(i.pages ? { pages: i.pages } : {}) }], details: details(f) };
-      const which = i.previous ? `[the text from before the last change, saved ${new Date(f.previous!.at).toISOString()}; the current text is another]\n` : '';
+      const which = i.previous && f.previous ? `[the text from before the last change, saved ${new Date(f.previous.at).toISOString()}; the current text is another]\n` : '';
       return { content: which + block, details: details(f) };
     }
   });

@@ -4,7 +4,8 @@
 import { registerConnectionFeature, registerSettingsTab, registerToolView } from '../../components/extensions';
 import { getPreset } from '../../lib/providers/registry';
 import { providerById } from '../../state/models';
-import { SearchResults } from './components/Web';
+import { SearchResults, searchResultsOf } from './components/Web';
+import { isRecord } from '../../lib/parse';
 import { lazyComponent } from '../../components/lazy';
 import { SettingsPanelPlaceholder } from '../../components/placeholders';
 import { t } from './messages';
@@ -23,7 +24,7 @@ registerToolView({
   },
   approvalNote: () => t('card.searchNote'),
   doneStatus: (p) => {
-    const n = (p.uiDetails as { results?: unknown[] } | undefined)?.results?.length ?? 0;
+    const n = searchResultsOf(p.uiDetails).length;
     return t(n === 1 ? 'card.resultsOne' : 'card.resultsMany', { n });
   },
   Detail: SearchResults
@@ -34,13 +35,15 @@ registerToolView({
   label: () => t('fetchPage'),
   icon: 'globe',
   summary: (p) => {
-    const i = p.input as { url?: string; prompt?: string } | undefined;
-    return i?.url ? `${i.url}${i.prompt ? ` — ${t('card.prompt')}: ${i.prompt}` : ''}` : undefined;
+    const i = isRecord(p.input) ? p.input : {};
+    const prompt = typeof i.prompt === 'string' ? i.prompt : '';
+    return typeof i.url === 'string' && i.url ? `${i.url}${prompt ? ` — ${t('card.prompt')}: ${prompt}` : ''}` : undefined;
   },
   doneStatus: (p) => {
-    const d = p.uiDetails as { title?: string; url?: string; via?: string } | undefined;
-    if (!d?.url) return undefined;
-    return t(d.via === 'jina' ? 'card.readJina' : 'card.read', { title: d.title ? t('card.title', { title: d.title }) : new URL(d.url).host });
+    const d = isRecord(p.uiDetails) ? p.uiDetails : {};
+    if (typeof d.url !== 'string' || !d.url) return undefined;
+    const title = typeof d.title === 'string' ? d.title : '';
+    return t(d.via === 'jina' ? 'card.readJina' : 'card.read', { title: title ? t('card.title', { title }) : new URL(d.url).host });
   }
 });
 // A search or a page read again gives what they gave: their old results may be left out of what is sent

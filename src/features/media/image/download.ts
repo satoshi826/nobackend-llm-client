@@ -8,7 +8,8 @@ import { messages } from '../../../state/conversations';
 import { sentPrompt } from './presets';
 import { imageSettings } from './settings';
 import { providerName } from '../state';
-import { GENERATE_IMAGE, type ImageToolDetails } from './tool';
+import { GENERATE_IMAGE } from './tool';
+import { parseImageToolDetails } from './tool-details';
 
 /** How an image answer made the image (upscales and removed backgrounds have no prompt to tell) */
 function fromAnswer(m: MessageRecord, fileId: string): ImageParameters | undefined {
@@ -33,7 +34,7 @@ function fromAnswer(m: MessageRecord, fileId: string): ImageParameters | undefin
 function fromTool(m: MessageRecord, fileId: string): ImageParameters | undefined {
   for (const part of m.parts) {
     if (part.type !== 'tool' || part.name !== GENERATE_IMAGE) continue;
-    const d = (part.uiDetails ?? {}) as ImageToolDetails;
+    const d = parseImageToolDetails(part.uiDetails);
     if (!d.fileIds?.includes(fileId) || !d.request?.prompt) continue;
     const { prompt, negativePrompt, extra, provider } = d.request;
     return { prompt, negativePrompt, steps: extra?.steps, guidance: extra?.guidance, ...d.sizes?.[fileId], model: d.model ?? '', provider };

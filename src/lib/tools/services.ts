@@ -12,7 +12,8 @@ export interface ToolService {
   keyGuide: string;
 }
 
-const env = ((import.meta as any).env ?? {}) as Record<string, string | undefined>;
+/** A test build's own address of the service (e.g. the mock), else undefined */
+const baseUrlOf = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
 
 export const SERVICES: Record<string, ToolService> = {
   // label and keyGuide are getters so they follow the current language
@@ -21,7 +22,7 @@ export const SERVICES: Record<string, ToolService> = {
     get label() {
       return t('tavily.label');
     },
-    baseUrl: env.VITE_TAVILY_BASE_URL || 'https://api.tavily.com',
+    baseUrl: baseUrlOf(import.meta.env?.VITE_TAVILY_BASE_URL) ?? 'https://api.tavily.com',
     paths: ['search'],
     keyOptional: false,
     get keyGuide() {

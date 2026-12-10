@@ -13,7 +13,6 @@ import { registerMessageTransform } from '../../lib/chat/request';
 
 registerMessageTransform(attachmentsTransform);
 import { parseDelimited } from './csv';
-import { checkArguments } from '../../lib/tools/check';
 import { filesNote, logText, makeFileTools, NO_FOLDER_NOTE, type FileToolDeps, type PlannedChange } from './tools';
 import { READ_CHUNK, READ_LINES } from '../../lib/tools/lines';
 import { missError } from '../../lib/fetcher/miss';
@@ -176,7 +175,7 @@ const tool = (deps: FileToolDeps, name: string, o: { skillLoaded?: boolean; scal
   makeFileTools(deps, { skillLoaded: false, sees: false, reach: 'none', ...o }).find((t) => t.name === name)!;
 const run = async (deps: FileToolDeps, name: string, raw: unknown, scale?: number) => {
   const t = tool(deps, name, { skillLoaded: true, scale });
-  return t.execute(t.prepare(checkArguments(t, raw)), ctx);
+  return t.execute(t.prepare(raw), ctx);
 };
 /** The English text a call is refused with, before (prepare) or while it runs */
 const refusal = async (deps: FileToolDeps, name: string, raw: unknown) => {
@@ -292,7 +291,7 @@ describe('file tools', () => {
     // One that is not there, or that overlaps another, refuses them all and says which
     await expect(run(deps, 'edit_file', { path: 'p.html', edits: [...edits, { old_string: 'nope', new_string: 'x' }] })).rejects.toMatchObject({ english: expect.stringMatching(/^Edit 4: old_string isn't in the file/) });
     await expect(run(deps, 'edit_file', { path: 'p.html', edits: [edits[1], { old_string: 'Regions', new_string: 'R' }] })).rejects.toMatchObject({ english: 'Edits 1 and 2 change the same text: make them one edit.' });
-    await expect(run(deps, 'edit_file', { path: 'p.html', edits: [edits[0], { old_string: 'x' }] })).rejects.toMatchObject({ english: expect.stringMatching(/^Edit 2: new_string/) });
+    await expect(run(deps, 'edit_file', { path: 'p.html', edits: [edits[0], { old_string: 'x' }] })).rejects.toMatchObject({ english: 'Missing required parameter "edits[1].new_string": new_string (the text that replaces it) is missing. Use an empty string to delete.' });
     expect(text()).toBe(page);
     const r = await run(deps, 'edit_file', { path: 'p.html', edits });
     expect(text()).toBe('<title>Sales 2026</title>\n<h1>Sales 2026</h1>\n<a href="r">Regions map</a>\n<footer>By finance</footer>\n</body>');
@@ -442,7 +441,7 @@ describe('file tools', () => {
     const preview = (d: FileToolDeps, pageApi: boolean) => makeFileTools(d, { skillLoaded: false, sees: false, reach: 'none', pageApi }).find((t) => t.name === 'preview_page')!;
     const on = preview(trying(['chat.completions.create 1 (1 message): answered with nbl_replies[0]']), true);
     const replies = ['Hi.', { content: null, tool_calls: [{ function: { name: 'give_item', arguments: { item: 'apple' } } }] }, { error: { code: 'bad_request', status: 400, param: 'temperature', providerMessage: 'no temperature' } }];
-    const r = await on.execute(on.prepare(checkArguments(on, { path: 'index.html', nbl_replies: replies })), ctx);
+    const r = await on.execute(on.prepare({ path: 'index.html', nbl_replies: replies }), ctx);
     expect((asked.at(-1) as { replies: unknown }).replies).toEqual([
       { content: 'Hi.', toolCalls: [] },
       { content: '', toolCalls: [{ id: 'call_1', type: 'function', function: { name: 'give_item', arguments: '{"item":"apple"}' } }] },
@@ -457,7 +456,7 @@ describe('file tools', () => {
     // With the setting off, pages have no nbl: not offered, and told why when given
     const off = preview(trying(), false);
     expect((off.parameters as { properties: Record<string, unknown> }).properties.nbl_replies).toBeUndefined();
-    expect(() => checkArguments(off, { path: 'index.html', nbl_replies: [] })).toThrow(expect.objectContaining({ english: expect.stringMatching(/^Pages have no window\.nbl/) }));
+    expect(() => off.prepare({ path: 'index.html', nbl_replies: [] })).toThrow(expect.objectContaining({ english: expect.stringMatching(/^Pages have no window\.nbl/) }));
   });
   it('shows a model that sees a screenshot of the page, in the view asked for; tells one that does not', async () => {
     const { deps } = memDeps();
@@ -483,7 +482,7 @@ describe('file tools', () => {
     // A model that cannot see is not offered one, and is told why when it asks anyway
     const blind = preview(shooting({ image }), false);
     expect((blind.parameters as { properties: Record<string, unknown> }).properties.screenshot).toBeUndefined();
-    expect(() => checkArguments(blind, { path: 'index.html', screenshot: true })).toThrow(
+    expect(() => blind.prepare({ path: 'index.html', screenshot: true })).toThrow(
       expect.objectContaining({ english: expect.stringMatching(/^This model cannot see images, so preview_page gives no screenshot\./) })
     );
   });
@@ -644,15 +643,15 @@ describe('file tools in skills', () => {
     const { deps } = memDeps();
     const asks = (name: string, input: Record<string, unknown>) => {
       const t = tool(deps, name);
-      return t.alwaysAsk?.(t.prepare(input) as never) ?? false;
+      return t.alwaysAsk?.(t.prepare(input)) ?? false;
     };
-    expect(asks('write_file', { path: 'AGENTS.md' })).toBe(true);
-    expect(asks('write_file', { path: '/user/work/sub/agents.md' })).toBe(true);
+    expect(asks('write_file', { path: 'AGENTS.md', content: 'x' })).toBe(true);
+    expect(asks('write_file', { path: '/user/work/sub/agents.md', content: 'x' })).toBe(true);
     // Saved as AGENTS.md: a name without an extension takes .md
-    expect(asks('write_file', { path: 'AGENTS' })).toBe(true);
+    expect(asks('write_file', { path: 'AGENTS', content: 'x' })).toBe(true);
     expect(asks('edit_file', { path: 'AGENTS.md', old_string: 'a', new_string: 'b' })).toBe(true);
-    expect(asks('write_file', { path: 'AGENTS.txt' })).toBe(false);
-    expect(asks('write_file', { path: 'MY_AGENTS.md' })).toBe(false);
+    expect(asks('write_file', { path: 'AGENTS.txt', content: 'x' })).toBe(false);
+    expect(asks('write_file', { path: 'MY_AGENTS.md', content: 'x' })).toBe(false);
   });
   it('makes a skill by its SKILL.md, refusing one that would not make it before the user is asked', async () => {
     const { deps, skills } = memDeps();
@@ -726,7 +725,7 @@ describe('what a model may do to a file, through each tool that does it (lib/fil
     const { deps } = withPages();
     const t = tool(deps, name, { skillLoaded: true });
     try {
-      const i = t.prepare(checkArguments(t, input));
+      const i = t.prepare(input);
       const asks = !!t.alwaysAsk?.(i);
       await t.execute(i, ctx);
       return asks ? 'ask' : 'allow';
@@ -760,7 +759,7 @@ describe('what a model may do to a file, through each tool that does it (lib/fil
 describe("what a change will do, for its approval card (the tools' plan)", () => {
   const plan = async (deps: FileToolDeps, name: string, raw: unknown) => {
     const t = tool(deps, name, { skillLoaded: true });
-    return (await t.plan!(t.prepare(checkArguments(t, raw)))) as PlannedChange;
+    return (await t.plan!(t.prepare(raw))) as PlannedChange;
   };
   const planRefusal = (deps: FileToolDeps, name: string, raw: unknown) => plan(deps, name, raw).then(() => 'not refused', (e) => (e as { english?: string }).english ?? String(e));
 

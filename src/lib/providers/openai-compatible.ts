@@ -11,13 +11,14 @@ import type {
   ProviderPreset,
   MediaPart,
   Part,
-  Transport
+  Transport,
+  Usage
 } from './types';
 import { Blocks, parseArgs, streamAnswer } from './stream';
 import { ThinkSplitter } from './think-splitter';
 import { classifyError, ProviderFailure } from './errors';
 import { send } from './send';
-import { numberOf } from './presets/define';
+import { fieldsOf, isRecord, listOf, numberOf, stringOf } from '../parse';
 
 /**
  * What the model reads for a tool call that failed, was denied or never ended, its answer stopped first (undefined for
@@ -40,34 +41,71 @@ export function toolResultText(t: Extract<Part, { type: 'tool' }>): string {
   return toolFailureText(t) ?? (typeof t.modelOutput === 'string' ? t.modelOutput : JSON.stringify(t.modelOutput ?? null));
 }
 
+/** A Chat Completions content part as the app sends it */
+type ContentPart =
+  | { type: 'text'; text: string; cache_control?: { type: 'ephemeral' } }
+  | { type: 'image_url'; image_url: { url: string } }
+  | { type: 'file'; file: { filename: string; file_data: string } };
+
+/** A Chat Completions message as the app sends it */
+export type OpenAIMessage =
+  | { role: 'system' | 'user'; content: string | ContentPart[] }
+  | { role: 'assistant'; content: string; reasoning_content?: string; tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
+
+/** A Chat Completions request body as buildChatBody makes it; a preset's transformRequest adds its provider's own fields */
+export interface ChatBody {
+  model: string;
+  messages: OpenAIMessage[];
+  stream: true;
+  stream_options: { include_usage: true };
+  temperature?: number;
+  max_completion_tokens?: number;
+  reasoning_effort?: string;
+  tools?: unknown[];
+  tool_choice?: string | { type: 'function'; function: { name: string } };
+  response_format?: { type: 'json_object' } | { type: 'json_schema'; json_schema: { name: string; schema: Record<string, unknown>; strict?: boolean } };
+  service_tier?: 'flex';
+  [field: string]: unknown;
+}
+
 /** A body to send instead of one the provider refused with this error (undefined: the refusal stands) */
-export type Fallback = (body: Record<string, any>, error: ProviderError) => Record<string, any> | undefined;
+export type Fallback<B> = (body: B, error: ProviderError) => B | undefined;
 
 /** The flex tier can refuse a request (busy, or not offered for this model): once more in the standard tier */
-export const standardTier: Fallback = (body, e) => {
+export function standardTier<B extends { service_tier?: 'flex' }>(body: B, e: ProviderError): B | undefined {
   if (body.service_tier !== 'flex' || e.status === undefined || e.status === 401 || e.status === 403) return undefined;
-  const { service_tier: _flex, ...standard } = body;
+  const standard = { ...body };
+  delete standard.service_tier;
   return standard;
-};
+}
 
 /** Whether a request asks for the flex tier: the connection has one and its setting is on */
 export const asksFlex = (preset: ProviderPreset, req: ChatRequest) => !!preset.flex && req.providerOptions?.[preset.id]?.service_tier === 'flex';
 
 /** POST a streaming request; a refused one is sent again as the first fallback that takes it says, each fallback once */
-export async function postStream(cfg: ProviderConfig, preset: ProviderPreset, transport: Transport, auth: AuthRef | undefined, path: string, body: Record<string, any>, signal: AbortSignal, fallbacks: Fallback[] = []): Promise<Response> {
+export async function postStream<B>(cfg: ProviderConfig, preset: ProviderPreset, transport: Transport, auth: AuthRef | undefined, path: string, body: B, signal: AbortSignal, fallbacks: Fallback<B>[] = []): Promise<Response> {
   const left = [...fallbacks];
   for (;;) {
     try {
       return await send(cfg, preset, transport, auth, path, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(body), signal });
     } catch (e) {
       if (!(e instanceof ProviderFailure)) throw e;
-      let next: Record<string, any> | undefined;
-      const i = left.findIndex((f) => (next = f(body, e.error)) !== undefined);
-      if (i < 0 || !next) throw e;
-      left.splice(i, 1);
-      body = next;
+      const next = firstFallback(left, body, e.error);
+      if (!next) throw e;
+      left.splice(left.indexOf(next.fallback), 1);
+      body = next.body;
     }
   }
+}
+
+/** The first fallback that takes a refused body, and the body it sends instead (the ones after it are not asked) */
+function firstFallback<B>(fallbacks: Fallback<B>[], body: B, error: ProviderError): { fallback: Fallback<B>; body: B } | undefined {
+  for (const fallback of fallbacks) {
+    const next = fallback(body, error);
+    if (next !== undefined) return { fallback, body: next };
+  }
+  return undefined;
 }
 
 /** A message's text: its text parts, and the text of media parts that go without their file */
@@ -75,11 +113,21 @@ export function textOf(parts: Part[]): string {
   return parts.map((p) => (p.type === 'text' ? p.text : p.type === 'media' && !p.data ? (p.text ?? '') : '')).join('');
 }
 
+/**
+ * The step a message keeps as the provider sent it (vendorState.providerContent), when that provider made it: its
+ * blocks, and the container its code ran in
+ */
+export function keptStepOf(m: ChatMessage, provider: string): { content: unknown[]; container?: string } | undefined {
+  const kept = fieldsOf(m.vendorState?.providerContent);
+  const content = listOf(kept.content);
+  return kept.provider === provider && content.length ? { content: [...content], container: stringOf(kept.container) } : undefined;
+}
+
 /** Media parts that go as themselves (filled for the request) */
 export const mediaOf = (parts: Part[]): MediaPart[] => parts.filter((p): p is MediaPart => p.type === 'media' && !!p.data);
 
 /** A media part as a Chat Completions content part: an image, or a PDF as a file (where the provider reads them) */
-const openAIMedia = (m: MediaPart) =>
+const openAIMedia = (m: MediaPart): ContentPart =>
   m.mimeType === 'application/pdf'
     ? { type: 'file', file: { filename: m.name, file_data: `data:${m.mimeType};base64,${m.data}` } }
     : { type: 'image_url', image_url: { url: `data:${m.mimeType};base64,${m.data}` } };
@@ -98,19 +146,19 @@ export function stepsOf(parts: Part[]): Part[][] {
 }
 
 /** Normalized messages → OpenAI format */
-export function toOpenAIMessages(messages: ChatMessage[]): any[] {
-  const out: any[] = [];
+export function toOpenAIMessages(messages: ChatMessage[]): OpenAIMessage[] {
+  const out: OpenAIMessage[] = [];
   for (const m of messages) {
     if (m.role !== 'assistant') {
       const text = textOf(m.parts);
       const media = m.role === 'user' ? mediaOf(m.parts) : [];
-      out.push({ role: m.role, content: media.length ? [...media.map(openAIMedia), ...(text ? [{ type: 'text', text }] : [])] : text });
+      out.push({ role: m.role, content: media.length ? [...media.map(openAIMedia), ...(text ? [{ type: 'text' as const, text }] : [])] : text });
       continue;
     }
     const steps = stepsOf(m.parts);
     steps.forEach((step) => {
       const toolParts = step.filter((p) => p.type === 'tool');
-      const msg: any = { role: 'assistant', content: textOf(step) };
+      const msg: OpenAIMessage = { role: 'assistant', content: textOf(step) };
       // The step's own reasoning (reasoning another provider signed is not this one's to read)
       const reasoning = step.map((p) => (p.type === 'reasoning' && !p.signature ? p.text : '')).join('');
       if (reasoning) msg.reasoning_content = reasoning;
@@ -137,7 +185,7 @@ export function toOpenAIMessages(messages: ChatMessage[]): any[] {
 }
 
 /** Strip reasoning_content for APIs that do not accept reasoning being sent back */
-function limitReasoning(msgs: any[], mode: 'always' | 'tool-turns' | 'never'): any[] {
+function limitReasoning(msgs: OpenAIMessage[], mode: 'always' | 'tool-turns' | 'never'): OpenAIMessage[] {
   if (mode === 'always') return msgs;
   return msgs.map((m) => {
     if (m.role !== 'assistant' || m.reasoning_content === undefined) return m;
@@ -147,9 +195,9 @@ function limitReasoning(msgs: any[], mode: 'always' | 'tool-turns' | 'never'): a
   });
 }
 
-export function buildChatBody(preset: ProviderPreset, req: ChatRequest): Record<string, any> {
+export function buildChatBody(preset: ProviderPreset, req: ChatRequest): ChatBody {
   const p = req.params ?? {};
-  let body: Record<string, any> = {
+  const body: ChatBody = {
     model: req.model,
     messages: limitReasoning(toOpenAIMessages(req.messages), preset.reasoningResend ?? 'always'),
     stream: true,
@@ -167,17 +215,15 @@ export function buildChatBody(preset: ProviderPreset, req: ChatRequest): Record<
   if (format?.type === 'json') body.response_format = { type: 'json_object' };
   else if (format) body.response_format = { type: 'json_schema', json_schema: { name: format.name, schema: format.schema, ...(format.strict !== undefined ? { strict: format.strict } : {}) } };
   if (asksFlex(preset, req)) body.service_tier = 'flex';
-  if (preset.transformRequest) body = preset.transformRequest(body, req);
-  return body;
+  return preset.transformRequest ? preset.transformRequest(body, req) : body;
 }
 
 export const openAICompatibleAdapter: ProviderAdapter = {
   async listModels(cfg, preset, transport, auth): Promise<ModelInfo[]> {
     const res = await send(cfg, preset, transport, auth, preset.modelsPath ?? 'models', { method: 'GET', headers: { Accept: 'application/json' } });
-    const json = await res.json();
-    const list: any[] = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
+    const json: unknown = await res.json();
     const mapped: ModelInfo[] = [];
-    for (const raw of list) {
+    for (const raw of listOf(isRecord(json) ? json.data : json)) {
       const m = preset.mapModel ? preset.mapModel(raw, cfg.id) : defaultMapModel(raw, cfg.id);
       if (m) mapped.push(m);
     }
@@ -187,9 +233,60 @@ export const openAICompatibleAdapter: ProviderAdapter = {
   chat: streamChat
 };
 
-function defaultMapModel(raw: any, providerId: string): ModelInfo | null {
-  if (!raw?.id) return null;
-  return { providerId, id: String(raw.id), name: String(raw.name ?? raw.id), capabilities: {}, privacy: 'unknown', source: 'fetched' };
+function defaultMapModel(raw: unknown, providerId: string): ModelInfo | null {
+  const m = fieldsOf(raw);
+  const id = stringOf(m.id);
+  if (!id) return null;
+  return { providerId, id, name: stringOf(m.name) ?? id, capabilities: {}, privacy: 'unknown', source: 'fetched' };
+}
+
+/** A piece of a tool call, by the call's number in the stream */
+interface ToolCallDelta {
+  index?: number;
+  id?: string;
+  name?: string;
+  args?: string;
+}
+
+/** What the reader takes from a Chat Completions chunk: an error sent after the answer started, or a piece of the answer */
+type Chunk =
+  | { type: 'error'; status?: number }
+  | { type: 'delta'; tier?: string; reasoning?: string; content?: string; toolCalls: ToolCallDelta[]; finish?: string; usage?: Usage; costUsd?: number };
+
+function parseChunk(raw: unknown): Chunk {
+  const c = fieldsOf(raw);
+  if (c.error) {
+    // Sent after the answer started (OpenRouter, NanoGPT, LiteLLM): the status, when given, is in the error's code or status
+    const e = fieldsOf(c.error);
+    return { type: 'error', status: numberOf(e.code) ?? numberOf(e.status) };
+  }
+  const choice = fieldsOf(listOf(c.choices)[0]);
+  const delta = fieldsOf(choice.delta ?? choice.message);
+  const u = c.usage ?? fieldsOf(c.x_groq).usage;
+  return {
+    type: 'delta',
+    tier: stringOf(c.service_tier),
+    reasoning: stringOf(delta.reasoning_content ?? delta.reasoning),
+    content: stringOf(delta.content),
+    toolCalls: listOf(delta.tool_calls).filter(isRecord).map((tc) => {
+      const f = fieldsOf(tc.function);
+      return { index: typeof tc.index === 'number' ? tc.index : undefined, id: stringOf(tc.id), name: stringOf(f.name), args: stringOf(f.arguments) };
+    }),
+    finish: stringOf(choice.finish_reason),
+    ...(isRecord(u) ? { usage: usageOf(u), costUsd: numberOf(fieldsOf(c.cost).usd) ?? numberOf(fieldsOf(u.cost).usd) ?? numberOf(u.cost) } : {})
+  };
+}
+
+/** A Chat Completions usage object, with the fields each provider puts its cache counts in */
+function usageOf(u: Record<string, unknown>): Usage {
+  const prompt = fieldsOf(u.prompt_tokens_details);
+  return {
+    inputTokens: numberOf(u.prompt_tokens),
+    cachedInputTokens: numberOf(prompt.cached_tokens) ?? numberOf(u.cache_read_input_tokens) ?? numberOf(u.prompt_cache_hit_tokens),
+    cacheWriteTokens: numberOf(prompt.cache_write_tokens) ?? numberOf(prompt.cache_creation_input_tokens) ?? numberOf(u.cache_creation_input_tokens),
+    outputTokens: numberOf(u.completion_tokens),
+    reasoningTokens: numberOf(fieldsOf(u.completion_tokens_details).reasoning_tokens)
+  };
 }
 
 function streamChat(cfg: ProviderConfig, preset: ProviderPreset, auth: AuthRef | undefined, req: ChatRequest, transport: Transport): AsyncIterable<ProviderEvent> {
@@ -197,49 +294,31 @@ function streamChat(cfg: ProviderConfig, preset: ProviderPreset, auth: AuthRef |
   const request = () => postStream(cfg, preset, transport, auth, 'chat/completions', buildChatBody(preset, req), req.signal, [standardTier]);
   return streamAnswer(req.signal, preset.corsHint, request, read, () => state.closeAll());
 
-  async function* read(data: AsyncIterable<any>, res: Response): AsyncGenerator<ProviderEvent> {
+  async function* read(data: AsyncIterable<unknown>, res: Response): AsyncGenerator<ProviderEvent> {
     if (preset.readHeaders) yield* preset.readHeaders(res.headers);
     const seenSources = new Set<string>();
     let finish: ProviderEvent = { type: 'done', reason: 'stop' };
     // The tier that served the answer, as the response says (priced lower when it was flex)
     let tier: string | undefined;
-    for await (const chunk of data) {
-      if (chunk?.error) {
+    for await (const raw of data) {
+      const chunk = parseChunk(raw);
+      if (chunk.type === 'error') {
         yield* state.closeAll();
-        // Sent after the answer started (OpenRouter, NanoGPT, LiteLLM): the status, when given, is in the error's code or status
-        const e = chunk.error;
-        yield { type: 'error', error: classifyError(numberOf(e?.code) ?? numberOf(e?.status), chunk) };
+        yield { type: 'error', error: classifyError(chunk.status, raw) };
         return;
       }
-      if (preset.parseExtra) yield* preset.parseExtra(chunk, seenSources);
-      if (typeof chunk?.service_tier === 'string') tier = chunk.service_tier;
-      const choice = Array.isArray(chunk?.choices) ? chunk.choices[0] : undefined;
-      if (choice) {
-        const delta = choice.delta ?? choice.message ?? {};
-        const reasoning = delta.reasoning_content ?? delta.reasoning;
-        if (typeof reasoning === 'string') yield* state.blocks.add('reasoning', reasoning);
-        if (typeof delta.content === 'string' && delta.content) yield* state.content(delta.content);
-        if (Array.isArray(delta.tool_calls)) {
-          for (const tc of delta.tool_calls) yield* state.toolCall(tc);
-        }
-        if (choice.finish_reason) finish = { type: 'done', reason: mapFinish(choice.finish_reason) };
-      }
-      const u = chunk?.usage ?? chunk?.x_groq?.usage;
-      if (u) {
-        const cost = chunk.cost?.usd ?? u.cost?.usd ?? (typeof u.cost === 'number' ? u.cost : undefined);
+      if (preset.parseExtra) yield* preset.parseExtra(raw, seenSources);
+      if (chunk.tier !== undefined) tier = chunk.tier;
+      if (chunk.reasoning !== undefined) yield* state.blocks.add('reasoning', chunk.reasoning);
+      if (chunk.content) yield* state.content(chunk.content);
+      for (const tc of chunk.toolCalls) yield* state.toolCall(tc);
+      if (chunk.finish) finish = { type: 'done', reason: mapFinish(chunk.finish) };
+      if (chunk.usage)
         yield {
           type: 'usage',
-          usage: {
-            inputTokens: u.prompt_tokens,
-            cachedInputTokens: u.prompt_tokens_details?.cached_tokens ?? u.cache_read_input_tokens ?? u.prompt_cache_hit_tokens ?? undefined,
-            cacheWriteTokens: u.prompt_tokens_details?.cache_write_tokens ?? u.prompt_tokens_details?.cache_creation_input_tokens ?? u.cache_creation_input_tokens ?? undefined,
-            outputTokens: u.completion_tokens,
-            reasoningTokens: u.completion_tokens_details?.reasoning_tokens,
-            ...(tier === 'flex' && preset.flex ? { priceFactor: preset.flex.priceFactor } : {})
-          },
-          costUsd: typeof cost === 'number' ? cost : undefined
+          usage: { ...chunk.usage, ...(tier === 'flex' && preset.flex ? { priceFactor: preset.flex.priceFactor } : {}) },
+          costUsd: chunk.costUsd
         };
-      }
     }
     yield* state.closeAll();
     yield finish;
@@ -264,18 +343,17 @@ class StreamState {
     for (const seg of this.splitter.push(delta)) yield* this.blocks.add(seg.kind, seg.text);
   }
 
-  *toolCall(tc: any): Generator<ProviderEvent> {
-    const key = typeof tc.index === 'number' ? tc.index : this.tools.size;
+  *toolCall(tc: ToolCallDelta): Generator<ProviderEvent> {
+    const key = tc.index ?? this.tools.size;
     let entry = this.tools.get(key);
     if (!entry) {
       entry = { index: yield* this.blocks.next(), args: '' };
       this.tools.set(key, entry);
-      yield { type: 'tool-call-start', index: entry.index, toolCallId: tc.id ?? `call_${key}_${Date.now()}`, name: tc.function?.name ?? '' };
+      yield { type: 'tool-call-start', index: entry.index, toolCallId: tc.id ?? `call_${key}_${Date.now()}`, name: tc.name ?? '' };
     }
-    const args = tc.function?.arguments;
-    if (typeof args === 'string' && args) {
-      entry.args += args;
-      yield { type: 'tool-call-delta', index: entry.index, argsDelta: args };
+    if (tc.args) {
+      entry.args += tc.args;
+      yield { type: 'tool-call-delta', index: entry.index, argsDelta: tc.args };
     }
   }
 

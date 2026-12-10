@@ -53,24 +53,34 @@ function QualityTags({ family }: { family: TagFamily }) {
 }
 
 const EXTRA_LABEL = { steps: 'extra.steps', guidance: 'extra.guidance', compression: 'extra.compression', quality: 'bar.quality', background: 'extra.background', moderation: 'extra.moderation', promptRewrite: 'extra.promptRewrite' } as const;
-const EXTRA_HINT = { steps: 'extra.stepsHint', guidance: 'extra.guidanceHint', compression: 'extra.compressionHint', promptRewrite: 'extra.promptRewriteHint' } as const;
-const hintOf = (s: ExtraParam) => (s.key in EXTRA_HINT ? ti(EXTRA_HINT[s.key as keyof typeof EXTRA_HINT]) : undefined);
+const EXTRA_HINT = {
+  steps: 'extra.stepsHint',
+  guidance: 'extra.guidanceHint',
+  compression: 'extra.compressionHint',
+  promptRewrite: 'extra.promptRewriteHint',
+  quality: undefined,
+  background: undefined,
+  moderation: undefined
+} as const;
+const hintOf = (s: ExtraParam) => {
+  const key = EXTRA_HINT[s.key];
+  return key && ti(key);
+};
 
 /** One of the model's own settings: a slider for a number, a choice of its values ("Auto" leaves it to the model), a switch */
 function ExtraControl({ m, s, chosen }: { m: ImageModelInfo; s: ExtraParam; chosen: ImageExtras | undefined }) {
   const label = ti(EXTRA_LABEL[s.key]);
-  const value = extraValue(s, chosen);
   if (s.kind === 'range')
     return (
       <div class="py-2.5">
-        <Slider label={label} desc={hintOf(s)} value={value as number} min={s.min} max={s.max} step={s.step} format={(v) => formatNumber(v, { maximumFractionDigits: 2 })} onChange={(v) => void setExtra(m, s.key, v)} />
+        <Slider label={label} desc={hintOf(s)} value={extraValue(s, chosen)} min={s.min} max={s.max} step={s.step} format={(v) => formatNumber(v, { maximumFractionDigits: 2 })} onChange={(v) => void setExtra(m, s.key, v)} />
       </div>
     );
-  if (s.kind === 'switch') return <SwitchRow label={label} hint={hintOf(s)} checked={value as boolean} onChange={(v) => void setExtra(m, s.key, v)} />;
+  if (s.kind === 'switch') return <SwitchRow label={label} hint={hintOf(s)} checked={extraValue(s, chosen)} onChange={(v) => void setExtra(m, s.key, v)} />;
   const items = [...(s.default === undefined ? [{ id: '', label: ti('value.auto') }] : []), ...s.values.map((v) => ({ id: v, label: extraValueText(v) }))];
   return (
     <OptionRow label={label}>
-      <Choose label={label} value={(value as string | undefined) ?? ''} items={items} onChange={(v) => void setExtra(m, s.key, v || undefined)} />
+      <Choose label={label} value={extraValue(s, chosen) ?? ''} items={items} onChange={(v) => void setExtra(m, s.key, v || undefined)} />
     </OptionRow>
   );
 }

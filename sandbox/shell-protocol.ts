@@ -1,9 +1,22 @@
 // What the app and the sandbox's shell worker (shell-host.ts) say to each other. The app sends a job with the tree the
 // shell reaches (paths, types, sizes: no contents) and a port of its own; the worker asks over that port for a file's
 // content when a command reads it, and answers with what the line printed and what it changed.
-import type { Gap, ShellLimits, ShellStat } from '../src/lib/shell/types';
+import type { Errno, Gap, ShellLimits, ShellStat } from '../src/lib/shell/types';
 
 export type { Gap };
+
+// ---- Parts for reading what another page or worker sent (the sandbox runs none of the app's code but the shell, so
+// not src/lib/parse.ts) ----
+
+/** A plain object (not null, not an array); its fields are still unknown */
+export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+export const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+/** An object whose values are all strings */
+export const isStringMap = (v: unknown): v is Record<string, string> => isRecord(v) && Object.values(v).every((x) => typeof x === 'string');
+
+/** Every Errno, so that one sent is checked against them all */
+const ERRNOS: Record<Errno, true> = { ENOENT: true, EEXIST: true, EISDIR: true, ENOTDIR: true, ENOTEMPTY: true, EROFS: true, EACCES: true, ENOSPC: true, EINVAL: true, E2BIG: true };
+export const isErrno = (v: unknown): v is Errno => typeof v === 'string' && Object.hasOwn(ERRNOS, v);
 
 /** A file or folder the shell reaches: what ls and stat show of it, where it is, and the id the app knows it by */
 export interface ShellEntry extends ShellStat {
@@ -31,6 +44,34 @@ export interface ShellJob {
    * the sandbox page starts, with Pyodide's files asked of the app (PyodideRequest); 'off': there is no python3
    */
   python: 'dry' | 'run' | 'off';
+}
+
+const PYTHON_MODES = ['dry', 'run', 'off'] as const;
+/** Whether v is one of the listed values; narrows it to their union */
+export const isOneOf = <const T extends string>(list: readonly T[], v: unknown): v is T => list.some((x) => x === v);
+const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+function parseEntry(v: unknown): ShellEntry | undefined {
+  if (!isRecord(v)) return undefined;
+  const { id, path, kind, size, mtime, mode, owner, note } = v;
+  if (typeof id !== 'string' || typeof path !== 'string' || (kind !== 'file' && kind !== 'dir') || !isNumber(size) || !isNumber(mtime) || !isNumber(mode) || typeof owner !== 'string') return undefined;
+  if (note !== undefined && typeof note !== 'string') return undefined;
+  return { id, path, kind, size, mtime, mode, owner, ...(note !== undefined && { note }) };
+}
+
+/** A job as the shell's worker takes it, or undefined when it is not exactly one */
+export function parseShellJob(v: unknown): ShellJob | undefined {
+  if (!isRecord(v)) return undefined;
+  const { line, cwd, env, tty, scratch, missing, limits, python } = v;
+  if (typeof line !== 'string' || typeof cwd !== 'string' || !isStringMap(env) || typeof tty !== 'boolean' || !isStrings(scratch) || !isStringMap(missing) || !isOneOf(PYTHON_MODES, python)) return undefined;
+  if (!isRecord(limits) || !isNumber(limits.stdout) || !isNumber(limits.stderr) || !isNumber(limits.buffer) || !Array.isArray(v.tree)) return undefined;
+  const tree: ShellEntry[] = [];
+  for (const e of v.tree) {
+    const entry = parseEntry(e);
+    if (!entry) return undefined;
+    tree.push(entry);
+  }
+  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, python };
 }
 
 /** The Pyodide the app ships (package.json), where its packages come from, and its Python (pyodide-lock.json's info.python) */
@@ -61,7 +102,7 @@ export interface ReadRequest {
   id: string;
 }
 /** App → worker: the content, or why there is none (an Errno: ENOENT, E2BIG …, with the words for one coreutils has none for) */
-export type ReadAnswer = { n: number; data: Uint8Array } | { n: number; code: string; message?: string };
+export type ReadAnswer = { n: number; data: Uint8Array } | { n: number; code: Errno; message?: string };
 
 /** Worker → app over the job's port, when python3 first runs in a 'run' job: Pyodide's files */
 export interface PyodideRequest {
@@ -89,6 +130,37 @@ export type SqliteAnswer = { n: number; sqlite: SqliteFiles } | { n: number; err
 export interface SqliteFiles {
   mjs: Blob;
   wasm: Blob;
+}
+
+/** What the worker asks the app over the job's port, as the app takes it: undefined when it is not one */
+export function parseWorkerAsk(v: unknown): ReadRequest | PyodideRequest | SqliteRequest | undefined {
+  if (!isRecord(v) || typeof v.n !== 'number') return undefined;
+  const { n, id, pyodide, sqlite } = v;
+  if (pyodide === true) return { n, pyodide };
+  if (sqlite === true) return { n, sqlite };
+  return typeof id === 'string' ? { n, id } : undefined;
+}
+
+/** Pyodide's own files, as a Python worker is given them */
+export function parsePyodideFiles(v: unknown): Omit<PyodideFiles, 'worker'> | undefined {
+  if (!isRecord(v)) return undefined;
+  const { mjs, asm, wasm, stdlib, lock } = v;
+  return mjs instanceof Blob && asm instanceof Blob && wasm instanceof Blob && stdlib instanceof Blob && typeof lock === 'string' ? { mjs, asm, wasm, stdlib, lock } : undefined;
+}
+
+/** The app's answer to what the worker asked, as the worker takes it: undefined when it is not one */
+export function parseHostAnswer(v: unknown): ReadAnswer | PyodideAnswer | SqliteAnswer | undefined {
+  if (!isRecord(v) || typeof v.n !== 'number') return undefined;
+  const { n, data, code, message, pyodide, sqlite, error } = v;
+  if (data instanceof Uint8Array) return { n, data };
+  if (isErrno(code)) return message === undefined ? { n, code } : typeof message === 'string' ? { n, code, message } : undefined;
+  if (typeof error === 'string') return { n, error };
+  if (isRecord(pyodide) && typeof pyodide.worker === 'string') {
+    const files = parsePyodideFiles(pyodide);
+    return files && { n, pyodide: { worker: pyodide.worker, ...files } };
+  }
+  if (isRecord(sqlite) && sqlite.mjs instanceof Blob && sqlite.wasm instanceof Blob) return { n, sqlite: { mjs: sqlite.mjs, wasm: sqlite.wasm } };
+  return undefined;
 }
 
 /**
@@ -122,6 +194,27 @@ export type WireChange =
   | { op: 'write'; id: string; data: Uint8Array }
   | { op: 'remove'; id: string };
 
+/** A change as the app takes it from the worker, in its shape only (whether it fits the tree is the app's to check) */
+export function parseWireChange(v: unknown): WireChange | undefined {
+  if (!isRecord(v) || typeof v.id !== 'string') return undefined;
+  const { op, id, parent, name, data, of } = v;
+  const placed = typeof parent === 'string' && typeof name === 'string';
+  switch (op) {
+    case 'mkdir':
+    case 'move':
+      return placed ? { op, id, parent, name } : undefined;
+    case 'create':
+      return placed && data instanceof Uint8Array ? { op, id, parent, name, data } : undefined;
+    case 'copy':
+      return placed && typeof of === 'string' ? { op, id, parent, name, of } : undefined;
+    case 'write':
+      return data instanceof Uint8Array ? { op, id, data } : undefined;
+    case 'remove':
+      return { op, id };
+  }
+  return undefined;
+}
+
 /** Worker → sandbox page → app at the end of a run (blocked: added by the page, the sites its Python asked for that it may not reach) */
 export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: { stdout?: Gap; stderr?: Gap }; changes: WireChange[]; python: PythonScript[] } | { error: string };
 
@@ -132,3 +225,14 @@ export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array;
  * and loads packages, and starts it again. Page → shell worker: { pythonEnded: n, why } when it failed by itself
  */
 export type PageRequest = { pythonStart: { n: number; source: string; files: Omit<PyodideFiles, 'worker'> } } | { pythonStop: number } | { hold: boolean };
+
+/** Sandbox page → shell worker: the job and its port, then that a Python worker it started failed by itself */
+export type ToShellWorker = { job: ShellJob; port: MessagePort } | { pythonEnded: number; why: string };
+
+export function parseToShellWorker(v: unknown): ToShellWorker | undefined {
+  if (!isRecord(v)) return undefined;
+  const { pythonEnded, why, port } = v;
+  if (typeof pythonEnded === 'number') return typeof why === 'string' ? { pythonEnded, why } : undefined;
+  const job = parseShellJob(v.job);
+  return job && port instanceof MessagePort ? { job, port } : undefined;
+}

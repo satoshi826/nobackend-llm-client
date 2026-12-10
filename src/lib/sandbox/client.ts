@@ -7,7 +7,7 @@
 import { isSiteHost, sandboxCsp, sandboxPage, type SandboxNetwork } from '../../../csp.config';
 import { fetchableUrl } from '../fetcher/protocol';
 import { PageError, type Completion, type CompletionChunk, type CompletionRequest } from '../chat/completions';
-import { isRecord, messageOf } from '../parse';
+import { isOneOf, isRecord, messageOf } from '../parse';
 
 export { isSiteHost, LIBRARY_HOSTS, SANDBOX_NETWORKS, type SandboxNetwork } from '../../../csp.config';
 /** What the sandbox reaches: any https address, nothing, or the sites listed (hosts) */
@@ -16,7 +16,7 @@ export type SandboxReach = 'web' | 'none' | readonly string[];
 export type SiteAnswer = 'once' | 'always' | 'all' | 'deny';
 const networkOf = (reach: SandboxReach): SandboxNetwork => (typeof reach === 'string' ? reach : 'allowlist');
 /** The sandbox page for what it reaches */
-export const sandboxUrl = (reach: SandboxReach) => `${(import.meta as any).env?.BASE_URL ?? '/'}${sandboxPage(networkOf(reach))}`;
+export const sandboxUrl = (reach: SandboxReach) => `${import.meta.env.BASE_URL}${sandboxPage(networkOf(reach))}`;
 /** The sites blocked that the sandbox told of, in their own shape only (hosts, each once) */
 export const cleanHosts = (raw: unknown): string[] => (Array.isArray(raw) ? [...new Set(raw.filter((h): h is string => typeof h === 'string' && isSiteHost(h)))].slice(0, 20) : []);
 /**
@@ -57,11 +57,12 @@ export function refetchThrough(f: (url: string, signal: AbortSignal) => Promise<
 export function connect(frame: HTMLIFrameElement, reach: SandboxReach, signal?: AbortSignal): Promise<MessagePort> {
   return new Promise((resolve) => {
     const onMessage = (e: MessageEvent) => {
-      if (e.source !== frame.contentWindow || (e.data as { type?: string })?.type !== 'sandbox-ready') return;
+      const page = frame.contentWindow;
+      if (!page || e.source !== page || !isRecord(e.data) || e.data.type !== 'sandbox-ready') return;
       window.removeEventListener('message', onMessage);
       const ch = new MessageChannel();
       const hosts = typeof reach === 'string' ? null : reach.filter(isSiteHost);
-      frame.contentWindow!.postMessage({ type: 'connect', ...(refetch ? { refetch: true } : {}), ...(hosts ? { allow: { hosts, csp: sandboxCsp(hosts, false) } } : {}) }, '*', [ch.port2]);
+      page.postMessage({ type: 'connect', ...(refetch ? { refetch: true } : {}), ...(hosts ? { allow: { hosts, csp: sandboxCsp(hosts, false) } } : {}) }, '*', [ch.port2]);
       resolve(ch.port1);
     };
     window.addEventListener('message', onMessage);
@@ -131,6 +132,63 @@ export const apiNames = (api: PageApi) => [
   ...(api.models ? ['models'] : [])
 ];
 
+/**
+ * What a sandbox page sends the app over its port (sandbox/sandbox.html), in the shape the app reads: a job's answer
+ * keeps its fields for the job's own parse (sandboxJob's `answer`)
+ */
+export type FromSandbox =
+  | { type: 'pong' | 'started' }
+  | { type: 'blocked'; host: string }
+  | { type: 'refetch'; id: number; url: string; job?: string }
+  | { type: 'call'; id: number; name: string; args: unknown }
+  | { type: 'callAbort'; id: number }
+  | { type: 'log'; entries: PageLog[] }
+  | { type: 'storage'; items: Record<string, string> }
+  | { type: 'pythonFile'; id: number; name: string }
+  | { type: 'hold'; job: string; on: boolean }
+  | { type: 'evalResult'; id: string; result?: string; error?: string }
+  | { type: 'shotResult'; id: string; image: unknown; error?: string }
+  | { type: 'result' | 'scriptResult' | 'shellResult'; id: string; fields: Record<string, unknown> };
+
+/** A message from a sandbox page, or undefined when it is not one */
+export function parseFromSandbox(raw: unknown): FromSandbox | undefined {
+  if (!isRecord(raw)) return undefined;
+  const { type, id, name, job, error } = raw;
+  const errorOf = typeof error === 'string' ? { error } : {};
+  switch (type) {
+    case 'pong':
+    case 'started':
+      return { type };
+    case 'blocked':
+      return typeof raw.host === 'string' ? { type, host: raw.host } : undefined;
+    case 'refetch':
+      return typeof id === 'number' && typeof raw.url === 'string' && (job === undefined || typeof job === 'string') ? { type, id, url: raw.url, ...(job !== undefined && { job }) } : undefined;
+    case 'call':
+      return typeof id === 'number' && typeof name === 'string' ? { type, id, name, args: raw.args } : undefined;
+    case 'callAbort':
+      return typeof id === 'number' ? { type, id } : undefined;
+    case 'log':
+      return { type, entries: cleanLogs(raw.entries) };
+    case 'storage': {
+      const items = cleanStorage(raw.items);
+      return items ? { type, items } : undefined;
+    }
+    case 'pythonFile':
+      return typeof id === 'number' && typeof name === 'string' ? { type, id, name } : undefined;
+    case 'hold':
+      return typeof job === 'string' && typeof raw.on === 'boolean' ? { type, job, on: raw.on } : undefined;
+    case 'evalResult':
+      return typeof id === 'string' ? { type, id, ...(typeof raw.result === 'string' && { result: raw.result }), ...errorOf } : undefined;
+    case 'shotResult':
+      return typeof id === 'string' ? { type, id, image: raw.image, ...errorOf } : undefined;
+    case 'result':
+    case 'scriptResult':
+    case 'shellResult':
+      return typeof id === 'string' ? { type, id, fields: raw } : undefined;
+  }
+  return undefined;
+}
+
 /** An error as the page gets it: a TypeError, an AbortError or an Error, with a PageError's fields */
 function errorAnswer(e: unknown) {
   return {
@@ -144,7 +202,7 @@ function errorAnswer(e: unknown) {
  * Answer a page's call, checking what it sent before using it. signal stops it (the page stopped it, was closed or was
  * shown again); a streamed answer's chunks come before its result, as { type: 'callChunk', id, value }
  */
-async function answerCall(port: MessagePort, api: PageApi, d: { id: number; name?: unknown; args?: unknown }, signal: AbortSignal) {
+async function answerCall(port: MessagePort, api: PageApi, d: { id: number; name: string; args: unknown }, signal: AbortSignal) {
   const args = isRecord(d.args) ? d.args : {};
   const str = (k: string) => {
     if (typeof args[k] !== 'string') throw new Error(`${k} must be a string`);
@@ -160,7 +218,7 @@ async function answerCall(port: MessagePort, api: PageApi, d: { id: number; name
         port.postMessage({ type: 'callChunk', id: d.id, value: chunk });
       });
     else if (d.name === 'models' && api.models) value = await api.models();
-    else throw new Error(`${String(d.name)} is not available to this page`);
+    else throw new Error(`${d.name} is not available to this page`);
     port.postMessage({ type: 'callResult', id: d.id, value });
   } catch (e) {
     port.postMessage({ type: 'callResult', id: d.id, ...errorAnswer(e) });
@@ -171,18 +229,18 @@ async function answerCall(port: MessagePort, api: PageApi, d: { id: number; name
  * What answers a shown or tried page's calls of its api over port: given each message from the page, true when it was
  * a call or the stopping of one, which it answers or stops. Each call stops when the page stops it, or with `signal`
  */
-export function callAnswerer(port: MessagePort, api: PageApi, signal: AbortSignal): (d: { type?: string; id?: unknown }) => boolean {
+export function callAnswerer(port: MessagePort, api: PageApi, signal: AbortSignal): (d: FromSandbox) => boolean {
   const calls = new Map<number, AbortController>();
   return (d) => {
-    if (d?.type === 'callAbort' && typeof d.id === 'number') calls.get(d.id)?.abort();
-    else if (d?.type !== 'call' || typeof d.id !== 'number') return false;
+    if (d.type === 'callAbort') calls.get(d.id)?.abort();
+    else if (d.type !== 'call') return false;
     else if (!calls.has(d.id)) {
       const id = d.id;
       const stop = new AbortController();
       const end = () => stop.abort();
       calls.set(id, stop);
       signal.addEventListener('abort', end, { once: true });
-      void answerCall(port, api, d as { id: number }, stop.signal).finally(() => (calls.delete(id), signal.removeEventListener('abort', end)));
+      void answerCall(port, api, d, stop.signal).finally(() => (calls.delete(id), signal.removeEventListener('abort', end)));
     }
     return true;
   };
@@ -238,9 +296,8 @@ export const sleepOn = (clock: Clock, ms: number, signal?: AbortSignal) =>
  * 'refetched', id, url, mime, data } or { type: 'refetched', id, error }: only in a build that set refetchThrough, for
  * an https address the sandbox reaches, and while what asked is there (signal); the clock is held meanwhile
  */
-export async function answerRefetch(port: MessagePort, reach: SandboxReach, d: { id?: unknown; url?: unknown }, signal: AbortSignal | undefined, clock?: Clock) {
-  if (typeof d.id !== 'number') return;
-  const u = typeof d.url === 'string' ? fetchableUrl(d.url) : null;
+export async function answerRefetch(port: MessagePort, reach: SandboxReach, d: { id: number; url: string }, signal: AbortSignal | undefined, clock?: Clock) {
+  const u = fetchableUrl(d.url);
   const reaches = !!u && (reach === 'web' || (typeof reach !== 'string' && reach.includes(u.host)));
   let r: Refetched = { error: 'The app does not fetch it again.' };
   if (refetch && u && reaches && signal && !signal.aborted) {
@@ -251,9 +308,8 @@ export async function answerRefetch(port: MessagePort, reach: SandboxReach, d: {
       clock?.release();
     }
   }
-  if ('error' in r) port.postMessage({ type: 'refetched', id: d.id, error: String(r.error) });
-  else if (typeof r.url === 'string' && typeof r.mime === 'string' && r.data instanceof ArrayBuffer) port.postMessage({ type: 'refetched', id: d.id, url: r.url, mime: r.mime, data: r.data }, [r.data]);
-  else port.postMessage({ type: 'refetched', id: d.id, error: 'The fetch page sent no file.' });
+  if ('error' in r) port.postMessage({ type: 'refetched', id: d.id, error: r.error });
+  else port.postMessage({ type: 'refetched', id: d.id, url: r.url, mime: r.mime, data: r.data }, [r.data]);
 }
 
 /** Answer the sandbox's asking for a wheel of the Python packages the app ships ({ type: 'pythonFile', id, name }) */
@@ -270,15 +326,15 @@ function answerPythonFile(port: MessagePort, id: number, name: string) {
 
 /** A line of a shown page's console, or something that went wrong on it (sandbox/sandbox.html, watchPage) */
 export interface PageLog {
-  level: 'log' | 'info' | 'warn' | 'error' | 'debug' | 'exception' | 'resource' | 'csp';
+  level: (typeof LOG_LEVELS)[number];
   text: string;
 }
-const LOG_LEVELS = new Set<string>(['log', 'info', 'warn', 'error', 'debug', 'exception', 'resource', 'csp']);
+const LOG_LEVELS = ['log', 'info', 'warn', 'error', 'debug', 'exception', 'resource', 'csp'] as const;
 
 /** Log entries as the sandbox sent them, in their own shape only */
 export function cleanLogs(raw: unknown): PageLog[] {
   if (!Array.isArray(raw)) return [];
-  return raw.flatMap((e) => (e && LOG_LEVELS.has(e.level) && typeof e.text === 'string' ? [{ level: e.level, text: e.text.slice(0, 1000) }] : []));
+  return raw.flatMap((e) => (isRecord(e) && isOneOf(LOG_LEVELS, e.level) && typeof e.text === 'string' ? [{ level: e.level, text: e.text.slice(0, 1000) }] : []));
 }
 
 /** Whether a log entry says something went wrong (shown to the user as an error) */
@@ -289,14 +345,16 @@ export const STORAGE_LIMIT = 1_500_000;
 
 /** A page's localStorage items as it sent them: strings only and within STORAGE_LIMIT, else null */
 export function cleanStorage(raw: unknown): Record<string, string> | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!isRecord(raw)) return null;
+  const items: Record<string, string> = {};
   let chars = 0;
   for (const [k, v] of Object.entries(raw)) {
     if (typeof v !== 'string') return null;
     chars += k.length + v.length;
     if (chars > STORAGE_LIMIT) return null;
+    items[k] = v;
   }
-  return raw as Record<string, string>;
+  return items;
 }
 
 /**
@@ -328,18 +386,16 @@ export function renderInFrame(
     const calls = page?.api && callAnswerer(port, page.api, ctrl.signal);
     const picture = page?.picture?.();
     port.onmessage = (e) => {
-      const d = e.data as { type?: string; items?: unknown; entries?: unknown; id?: unknown; host?: unknown };
-      if (d?.type === 'pong') last = Date.now();
-      else if (d?.type === 'started' && picture) void pictureForFile(port, picture, ctrl.signal);
-      else if (d?.type === 'blocked') cleanHosts([d.host]).forEach((h) => onBlocked?.(h));
-      else if (d?.type === 'refetch') void answerRefetch(port, reach, d, ctrl.signal);
+      const d = parseFromSandbox(e.data);
+      if (!d) return;
+      if (d.type === 'pong') last = Date.now();
+      else if (d.type === 'started' && picture) void pictureForFile(port, picture, ctrl.signal);
+      else if (d.type === 'blocked') cleanHosts([d.host]).forEach((h) => onBlocked?.(h));
+      else if (d.type === 'refetch') void answerRefetch(port, reach, d, ctrl.signal);
       else if (calls && calls(d)) return;
-      else if (d?.type === 'log') onLog?.(cleanLogs(d.entries));
-      else if (d?.type === 'storage' && page?.storage) {
-        // What the shown page sent: kept only in the shape storage has
-        const items = cleanStorage(d.items);
-        if (items) page.storage.save(items);
-      }
+      else if (d.type === 'log') onLog?.(d.entries);
+      // What the shown page sent: kept only in the shape storage has
+      else if (d.type === 'storage') page?.storage?.save(d.items);
     };
     // With page: path and files (Blobs go across without copying their bytes), the localStorage it starts with, and
     // the calls it may make
@@ -457,7 +513,7 @@ export async function pictureForFile(port: MessagePort, take: (view: ImageBitmap
   let onShot = (_e: MessageEvent) => {};
   const answer = new Promise<unknown>((resolve) => {
     onShot = (e) => {
-      const d = e.data as { type?: string; id?: unknown; image?: unknown } | null;
+      const d = parseFromSandbox(e.data);
       if (d?.type === 'shotResult' && d.id === id) resolve(d.image);
     };
   });
@@ -523,27 +579,22 @@ function hiddenFrame(reach: SandboxReach): Hidden {
   f.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden';
   const port = connect(f, reach).then((port) => {
     port.onmessage = (e) => {
-      const d = isRecord(e.data) ? e.data : null;
+      const d = parseFromSandbox(e.data);
       if (d?.type === 'refetch') {
-        const job = typeof d.job === 'string' ? pending.get(d.job) : undefined;
+        const job = d.job === undefined ? undefined : pending.get(d.job);
         void answerRefetch(port, reach, d, job?.signal, job?.clock);
-        return;
       }
       // A shell's Python loading a package whose wheel the app ships
-      if (d?.type === 'pythonFile') {
-        if (typeof d.id === 'number' && typeof d.name === 'string') answerPythonFile(port, d.id, d.name);
-        return;
-      }
+      else if (d?.type === 'pythonFile') answerPythonFile(port, d.id, d.name);
       // A shell's Python starting or loading its packages: its time does not count meanwhile
-      if (d?.type === 'hold') {
-        const job = typeof d.job === 'string' ? pending.get(d.job) : undefined;
-        if (d.on === true) job?.clock.hold();
-        else if (d.on === false) job?.clock.release();
-        return;
+      else if (d?.type === 'hold') {
+        const job = pending.get(d.job);
+        if (d.on) job?.clock.hold();
+        else job?.clock.release();
+      } else if (d?.type === 'result' || d?.type === 'scriptResult' || d?.type === 'shellResult') {
+        pending.get(d.id)?.answer(d.fields);
+        pending.delete(d.id);
       }
-      if ((d?.type !== 'result' && d?.type !== 'scriptResult' && d?.type !== 'shellResult') || typeof d.id !== 'string') return;
-      pending.get(d.id)?.answer(d);
-      pending.delete(d.id);
     };
     return port;
   });

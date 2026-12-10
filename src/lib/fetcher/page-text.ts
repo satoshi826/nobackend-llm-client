@@ -114,7 +114,7 @@ function list(e: Element, base: string, out: string[], depth: number) {
 export function htmlToText(html: string, base: string): PageText {
   html = html.slice(0, MAX_HTML_CHARS);
   const title = squash(titleOf(html)).trim();
-  const dom = DOMPurify.sanitize(html, { WHOLE_DOCUMENT: true, RETURN_DOM: true, FORBID_TAGS: [...DROP].filter((t) => !LINKS_ONLY.has(t)), KEEP_CONTENT: false }) as HTMLElement;
+  const dom = DOMPurify.sanitize(html, { WHOLE_DOCUMENT: true, RETURN_DOM: true, FORBID_TAGS: [...DROP].filter((t) => !LINKS_ONLY.has(t)), KEEP_CONTENT: false });
   const root = dom.querySelector('main, article, [role="main"]') ?? dom.querySelector('body') ?? dom;
   const out: string[] = [];
   blocks(root, base, out);
@@ -123,11 +123,13 @@ export function htmlToText(html: string, base: string): PageText {
 }
 
 /** The links of a parsed page, resolved against where it came from */
-function linksOf(dom: HTMLElement, base: string): string[] {
+function linksOf(dom: Element, base: string): string[] {
   const hrefs = function* () {
     for (const a of dom.querySelectorAll('a[href], area[href]')) {
+      const href = a.getAttribute('href');
+      if (href === null) continue;
       try {
-        yield new URL(a.getAttribute('href')!, base).href;
+        yield new URL(href, base).href;
       } catch {
         /* not an address */
       }
@@ -146,8 +148,9 @@ function titleOf(html: string): string {
 }
 
 function decodeEntities(s: string): string {
-  return s.replace(/&(amp|lt|gt|quot|#39|apos);/g, (m, k) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'" })[k as string] ?? m);
+  return s.replace(/&(amp|lt|gt|quot|#39|apos);/g, (m, k: string) => ENTITIES[k] ?? m);
 }
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'" };
 
 type Fetched = { name: string; mime: string; data: ArrayBuffer; url: string };
 

@@ -1,14 +1,12 @@
 // Every provider's preset is made here: from its connection (endpoints.ts) and what the provider does differently
 import type { ProviderPreset } from '../types';
 import type { Endpoint } from '../endpoints';
-import { t as tp } from './messages';
+import { hasText, t as tp } from './messages';
 
-type Key = Parameters<typeof tp>[0];
-
-/** A number from a JSON number or numeric string (model lists, balances, errors) */
-export function numberOf(x: unknown): number | undefined {
-  const n = typeof x === 'string' ? parseFloat(x) : x;
-  return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
+/** The connection's own text of this kind (`<id>.<kind>`), when it has one */
+export function ownText(id: string, kind: string): string | undefined {
+  const key = `${id}.${kind}`;
+  return hasText(key) ? tp(key) : undefined;
 }
 
 /**
@@ -26,10 +24,10 @@ export function definePreset(e: Endpoint, own: Partial<Omit<ProviderPreset, 'id'
     modelsNeedKey: !e.publicModels,
     params: own.params,
     get tagline() {
-      return tp(`${id}.tagline` as Key);
+      return ownText(id, 'tagline');
     },
     get keyGuide() {
-      return tp(`${id}.keyGuide` as Key);
+      return ownText(id, 'keyGuide');
     },
     get corsHint() {
       return tp('cors.generic', { host });

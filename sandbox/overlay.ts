@@ -10,7 +10,7 @@ interface Node {
   /** The tree's id, or '+1', '+2' … for a node the run made */
   id: string;
   name: string;
-  parent: Node | null;
+  parent: Dir | null;
   stat: ShellStat;
   /** A folder's entries, by their names' keys */
   children?: Map<string, Node>;
@@ -21,11 +21,14 @@ interface Node {
   /** A file of the tree whose content the run replaced */
   written?: boolean;
 }
+/** A folder: a node with its entries */
+type Dir = Node & { children: Map<string, Node> };
+const isDir = (n: Node): n is Dir => n.children !== undefined;
 
 const same = (a: Uint8Array | undefined, b: Uint8Array | undefined) => !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
 
 export class OverlayFs implements ShellFs {
-  private root: Node;
+  private root: Dir;
   /** Where each node of the tree was: its folder's id and its name */
   private was = new Map<string, { parent: string | null; name: string }>();
   private scratch: Set<Node>;
@@ -48,18 +51,19 @@ export class OverlayFs implements ShellFs {
     private load: (id: string) => Promise<Uint8Array>
   ) {
     const [top, ...rest] = tree;
-    if (top?.path !== '/' || top.kind !== 'dir') throw new Error('the tree starts with its top, "/"');
-    this.root = this.node(top, '', null);
+    const root = top?.path === '/' ? this.node(top, '', null) : undefined;
+    if (!root || !isDir(root)) throw new Error('the tree starts with its top, "/"');
+    this.root = root;
     for (const e of rest) {
       const i = e.path.lastIndexOf('/');
       const dir = this.walk(e.path.slice(0, i) || '/');
-      if (dir?.children === undefined) throw new Error(`no folder for ${e.path}`);
+      if (!dir || !isDir(dir)) throw new Error(`no folder for ${e.path}`);
       dir.children.set(pathKey(e.path.slice(i + 1)), this.node(e, e.path.slice(i + 1), dir));
     }
     this.scratch = new Set(scratch.flatMap((p) => this.walk(p) ?? []));
   }
 
-  private node(e: ShellEntry, name: string, parent: Node | null): Node {
+  private node(e: ShellEntry, name: string, parent: Dir | null): Node {
     const stat: ShellStat = { kind: e.kind, size: e.size, mtime: e.mtime, mode: e.mode, owner: e.owner, ...(e.note ? { note: e.note } : {}) };
     const n: Node = { id: e.id, name, parent, stat, ...(e.kind === 'dir' ? { children: new Map() } : {}) };
     this.was.set(e.id, { parent: parent?.id ?? null, name });
@@ -72,7 +76,7 @@ export class OverlayFs implements ShellFs {
 
   /** The node at a path, or undefined; ENOTDIR when a file is on the way */
   private walk(path: string): Node | undefined {
-    let n = this.root;
+    let n: Node = this.root;
     for (const part of path.split('/')) {
       if (!part) continue;
       if (!n.children) throw new FsError('ENOTDIR');
@@ -90,16 +94,16 @@ export class OverlayFs implements ShellFs {
   }
 
   /** The folder a path names an entry of, and the entry's name (one every disk takes) */
-  private place(path: string): { dir: Node; name: string; key: string } {
+  private place(path: string): { dir: Dir; name: string; key: string } {
     const i = path.lastIndexOf('/');
     const dir = this.need(path.slice(0, i) || '/');
-    if (!dir.children) throw new FsError('ENOTDIR');
+    if (!isDir(dir)) throw new FsError('ENOTDIR');
     const name = path.slice(i + 1).normalize('NFC');
     if (nameProblem(name)) throw new FsError('EINVAL');
     return { dir, name, key: pathKey(name) };
   }
 
-  private add(dir: Node, name: string, kind: 'file' | 'dir', content?: { data?: Uint8Array; of?: string; size: number }): Node {
+  private add(dir: Dir, name: string, kind: 'file' | 'dir', content?: { data?: Uint8Array; of?: string; size: number }): Node {
     const n: Node = {
       id: `+${++this.made}`,
       name,
@@ -107,7 +111,7 @@ export class OverlayFs implements ShellFs {
       stat: { kind, size: content?.size ?? 0, mtime: this.now(), mode: kind === 'dir' ? 0o755 : 0o644, owner: dir.stat.owner },
       ...(kind === 'dir' ? { children: new Map() } : { data: content?.data, of: content?.of })
     };
-    dir.children!.set(pathKey(name), n);
+    dir.children.set(pathKey(name), n);
     return n;
   }
 
@@ -117,7 +121,7 @@ export class OverlayFs implements ShellFs {
   }
 
   private detach(n: Node) {
-    n.parent!.children!.delete(pathKey(n.name));
+    n.parent?.children.delete(pathKey(n.name));
     this.held -= this.owned(n);
   }
 
@@ -179,7 +183,7 @@ export class OverlayFs implements ShellFs {
     const n = this.need(from);
     if (n === this.root) throw new FsError('EINVAL');
     const { dir, name, key } = this.place(to);
-    const there = dir.children!.get(key);
+    const there = dir.children.get(key);
     // Another spelling of its own name ('a.md' → 'A.md')
     if (there === n) {
       n.name = name;
@@ -189,24 +193,24 @@ export class OverlayFs implements ShellFs {
     if (there?.children) throw new FsError('EISDIR');
     if (there && n.children) throw new FsError('ENOTDIR');
     if (there) this.detach(there);
-    n.parent!.children!.delete(pathKey(n.name));
+    n.parent?.children.delete(pathKey(n.name));
     n.name = name;
     n.parent = dir;
-    dir.children!.set(key, n);
+    dir.children.set(key, n);
   }
 
   async copy(from: string, to: string) {
     const s = this.need(from);
     if (s.children) throw new FsError('EISDIR');
     const { dir, name, key } = this.place(to);
-    const there = dir.children!.get(key);
+    const there = dir.children.get(key);
     if (there === s) return;
     if (there?.children) throw new FsError('EISDIR');
     // Over a file that is there: that file gets the content, and keeps its id
     if (there) return this.setData(there, await this.content(s));
     const of = s.of ?? (this.was.has(s.id) && !s.written ? s.id : undefined);
     if (of) this.add(dir, name, 'file', { data: s.data, of, size: s.stat.size });
-    else this.setData(this.add(dir, name, 'file'), s.data!);
+    else this.setData(this.add(dir, name, 'file'), await this.content(s));
   }
 
   async remove(path: string) {
@@ -220,17 +224,18 @@ export class OverlayFs implements ShellFs {
   changes(): WireChange[] {
     const out: WireChange[] = [];
     const kept = new Set<string>([this.root.id]);
-    const visit = (dir: Node) => {
-      for (const n of dir.children!.values()) {
+    const visit = (dir: Dir) => {
+      for (const n of dir.children.values()) {
         kept.add(n.id);
         const was = this.was.get(n.id);
         if (was) {
           if (was.parent !== dir.id || was.name !== n.name) out.push({ op: 'move', id: n.id, parent: dir.id, name: n.name });
-          if (n.written && !same(this.originals.get(n.id), n.data)) out.push({ op: 'write', id: n.id, data: n.data! });
+          if (n.written && n.data && !same(this.originals.get(n.id), n.data)) out.push({ op: 'write', id: n.id, data: n.data });
         } else if (n.children) out.push({ op: 'mkdir', id: n.id, parent: dir.id, name: n.name });
         else if (n.of) out.push({ op: 'copy', id: n.id, parent: dir.id, name: n.name, of: n.of });
-        else out.push({ op: 'create', id: n.id, parent: dir.id, name: n.name, data: n.data! });
-        if (n.children && !this.scratch.has(n)) visit(n);
+        // A file made has the content it was given (setData)
+        else out.push({ op: 'create', id: n.id, parent: dir.id, name: n.name, data: n.data ?? new Uint8Array() });
+        if (isDir(n) && !this.scratch.has(n)) visit(n);
       }
     };
     visit(this.root);

@@ -3,7 +3,7 @@
 // they hold the user's text (sealed), with the data once it can be read.
 import { signal, type Signal } from '@preact/signals';
 import * as repo from '../lib/db/repo';
-import { registerDataLoader } from './lifecycle';
+import { registerDataLoader, registerHeldData } from './lifecycle';
 
 export interface FeatureSettings<T extends object> {
   value: Signal<T>;
@@ -32,6 +32,7 @@ export function defineFeatureSettings<T extends object>(id: string, defaults: T,
   };
   if (sealed) registerDataLoader(load);
   else loaders.push(load);
+  registerHeldData(() => write(key, value.value));
   return {
     value,
     async save(patch) {

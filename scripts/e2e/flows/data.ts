@@ -304,3 +304,43 @@ export const mirror: Flow = {
     if (await note.count()) throw new Error('The notice shows with nothing to compare against');
   }
 };
+
+export const cleared: Flow = {
+  name: 'cleared',
+  label: "make a skill, turn a setting off and save a conversation → the browser deletes the site's data while the app is open (Chromium) → the app stops and says so instead of writing into an empty database, and keeps when it happened → what the page held is put back: the skill, the setting, the conversation and its messages",
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await openSettings(page, 'Skills');
+    await page.getByRole('button', { name: 'New skill' }).click();
+    const form = page.getByRole('group', { name: 'New skill' });
+    await form.getByLabel('Name').fill('meeting-notes');
+    await form.getByLabel('Description').fill('Turns rough meeting notes into decisions and to-dos.');
+    await form.getByLabel('Instructions (Markdown)').fill('# Steps\n1. List the decisions');
+    await form.getByRole('button', { name: 'Save' }).click();
+    await page.getByRole('button', { name: 'Edit meeting-notes' }).waitFor();
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    const suggestions = page.getByRole('switch', { name: 'Suggest replies after each answer' });
+    await suggestions.uncheck();
+    await page.keyboard.press('Escape');
+    await ask(page, 'Something worth keeping');
+    await answer(page, 'Something worth keeping').waitFor();
+    // Only Chromium deletes a site's data on command (DevTools protocol)
+    if (page.context().browser()?.browserType().name() !== 'chromium') return;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Storage.clearDataForOrigin', { origin: new URL(url).origin, storageTypes: 'indexeddb,local_storage' });
+    const heading = page.getByRole('heading', { name: "The browser deleted this app's data" });
+    await heading.waitFor();
+    await a11y('data deleted while open');
+    await shot('data deleted while open');
+    if (!(await page.evaluate(() => Object.keys(localStorage).some((k) => k.endsWith(':cleared'))))) throw new Error('When the data was deleted was not kept');
+    await page.getByRole('button', { name: 'Restore what is left' }).click();
+    await heading.waitFor({ state: 'detached' });
+    await answer(page, 'Something worth keeping').waitFor();
+    await page.getByRole('button', { name: 'Something worth keeping' }).first().waitFor();
+    await openSettings(page, 'Skills');
+    await page.getByRole('button', { name: 'Edit meeting-notes' }).waitFor();
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    if (await suggestions.isChecked()) throw new Error('The setting did not come back');
+  }
+};

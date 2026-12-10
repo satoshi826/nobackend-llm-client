@@ -1,7 +1,9 @@
 // App startup: settings, models, keys, data lock, then the stored data (conversations and features' data).
 // UI code imports from the specific state module (or a feature's index.ts), not from here.
 import { effect, signal } from '@preact/signals';
-import { onDatabaseReplaced } from '../lib/db/schema';
+import { db, onDatabaseStopped, type DatabaseStop } from '../lib/db/schema';
+import { setDataKey } from '../lib/db/sealed';
+import { writeHeldData } from './lifecycle';
 import { loadSettings } from './settings';
 import { loadFeatureSettings } from './feature-settings';
 import { checkLeftoverLocalKeys, connectKeys } from './keys';
@@ -15,15 +17,30 @@ import { dataLock, initDataLock, setBusyCheck } from './lock';
 import { isStreaming } from './runs';
 import { holdData, tabState } from './tab';
 import { checkDataKept } from './keep-data';
-import { checkStoredData, watchStoredData } from './mirror';
+import { checkStoredData, noteCleared, watchStoredData } from './mirror';
 
 
 export const ready = signal(false);
 /** Starting failed: the error's message (the app shows it, with a reload, instead of loading forever) */
 export const startFailed = signal<string | null>(null);
-/** Another tab upgraded (or deleted) the database: this tab stopped using it and has to be reloaded */
-export const replacedByAnotherTab = signal(false);
-onDatabaseReplaced(() => (replacedByAnotherTab.value = true));
+/** This tab stopped using the database (another tab replaced it, or the browser deleted it) and has to be reloaded */
+export const dataStopped = signal<DatabaseStop | null>(null);
+onDatabaseStopped((why) => {
+  dataStopped.value = why;
+  if (why === 'cleared') noteCleared();
+});
+
+/**
+ * After the browser deleted the data while the app was open: what this page still holds (settings, skills, the
+ * conversations' list, the shown conversation's messages) is written into a new database, then the page reloads.
+ * Written plain: the data key's wrapped copy was deleted with the data
+ */
+export async function restoreHeldData() {
+  setDataKey(null);
+  await db().open();
+  await writeHeldData();
+  location.reload();
+}
 
 export async function init() {
   try {

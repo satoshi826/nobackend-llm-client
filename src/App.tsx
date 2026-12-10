@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { ready, replacedByAnotherTab, startFailed } from './state/app';
+import { dataStopped, ready, restoreHeldData, startFailed } from './state/app';
 import { tabState, takeOver } from './state/tab';
 import { backgroundImage, backgroundOf, GLOW_PRESETS, loadBackgroundImage } from './state/background';
 import { uiLang } from './state/settings';
@@ -134,6 +134,33 @@ const reloadButton = () => (
   </Button>
 );
 
+/** The browser deleted the data while the app was open: what the page still holds can be put back, or left */
+function Cleared() {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const restore = () => {
+    setBusy(true);
+    restoreHeldData().catch((e) => {
+      setBusy(false);
+      setFailed(t('app.restoreHeldFailed', { message: String((e as Error)?.message ?? e) }));
+    });
+  };
+  return (
+    <Stopped title={t('app.clearedTitle')} text={t('app.clearedText')}>
+      {failed && <p class="mt-3 text-sm text-danger">{failed}</p>}
+      <div class="flex flex-wrap justify-center gap-2">
+        <Button variant="primary" class="mt-4" disabled={busy} onClick={restore}>
+          <Icon name="history" />
+          {t('app.restoreHeld')}
+        </Button>
+        <Button variant="outline" class="mt-4" disabled={busy} onClick={() => location.reload()}>
+          {t('app.startEmpty')}
+        </Button>
+      </div>
+    </Stopped>
+  );
+}
+
 /** Another tab uses the data (waiting), or took it over (left): the user can use the app here instead */
 function OtherTab({ left }: { left: boolean }) {
   return (
@@ -184,8 +211,10 @@ function StartFailed({ message }: { message: string }) {
 export function App() {
   // Reading the language here re-renders the whole tree when it changes (messages are read during render)
   void uiLang.value;
-  // Another tab upgraded the app's data: this tab stopped using it, so nothing is lost by reloading
-  if (replacedByAnotherTab.value)
+  // Another tab upgraded the app's data, or the browser deleted it: this tab stopped using it, so a reload goes on with
+  // what is stored now
+  if (dataStopped.value === 'cleared') return <Cleared />;
+  if (dataStopped.value)
     return (
       <Stopped title={t('app.replacedTitle')} text={t('app.replacedText')}>
         {reloadButton()}

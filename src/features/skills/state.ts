@@ -12,7 +12,7 @@ import type { PackageFile, SkillPackage } from '../../lib/skills/package';
 import { BUILTIN_NAMES, BUILTIN_SKILLS } from '../../lib/skills/builtin';
 import { defineFeatureSettings } from '../../state/feature-settings';
 import { settings } from '../../state/settings';
-import { registerDataLoader } from '../../state/lifecycle';
+import { registerDataLoader, registerHeldData } from '../../state/lifecycle';
 import { keepData } from '../../state/keep-data';
 import { registerToolProvider } from '../../state/tool-registry';
 import { makeSkillTool } from './tools';
@@ -186,6 +186,10 @@ export function toggleAttachedSkill(id: string) {
 }
 
 registerDataLoader(loadSkills);
+// The skills themselves (their SKILL.md); their other files' contents are not held
+registerHeldData(async () => {
+  for (const s of skills.value) await putSkill(s);
+});
 
 /** Skills attached in the input box, as sent with the message (body saved as of sending) */
 export function takeAttachedSkills(): { name: string; body: string }[] {

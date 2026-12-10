@@ -12,6 +12,7 @@ import { keyInfos, vaultStatusKnown } from './keys';
 import { t } from './messages';
 import { keepData } from './keep-data';
 import { draftOf, dropDraft, moveDraft } from './drafts';
+import { registerHeldData } from './lifecycle';
 
 export const conversations = signal<Conversation[]>([]);
 /**
@@ -399,4 +400,11 @@ registerRoute({
   open: async (m) => {
     if (conversations.value.some((c) => c.id === m[1])) await openConversation(m[1]);
   }
+});
+
+// The conversations' list and the shown conversation's messages (the others' are read when opened). The working
+// folders were deleted with the files: none is named
+registerHeldData(async () => {
+  for (const { workDirId: _, ...c } of conversations.value) await repo.putConversation(c);
+  if (conversations.value.some((c) => c.id === shownId.value)) for (const m of messages.value) await repo.putMessage(m);
 });

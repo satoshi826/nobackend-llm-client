@@ -27,6 +27,11 @@ export interface Loss {
 /** Kept in localStorage until the user restores the copy or declines it, so a reload still tells it */
 export const loss = signal<Loss | null>(null);
 
+/** When the browser last deleted the data while the app was open (diagnostics) */
+export interface Cleared {
+  at: number;
+}
+
 /** When the database was last made anew, and what Chrome said it lost (diagnostics) */
 export interface Created {
   at: number;
@@ -136,13 +141,27 @@ export function closeLoss() {
 }
 
 /** All data is being deleted: no copy, no marker, and nothing written again before the reload */
+/**
+ * The browser deleted the site's data while the app was open (schema.ts: it closed the database): when, for the
+ * diagnostics, and nothing more is written from what this page still holds
+ */
+export function noteCleared() {
+  stopped = true;
+  clearTimeout(timer);
+  try {
+    writeStored('cleared', { at: Date.now() } satisfies Cleared);
+  } catch {
+    /* localStorage not available */
+  }
+}
+
 export function forgetStoredData() {
   stopped = true;
   clearTimeout(timer);
   clearMirror();
 }
 
-/** For the diagnostics: the copy (counts and size), the marker, and when the database was made anew */
-export function storedDataInfo(): { copy: MirrorSummary | null; marker: Marker | null; created: Created | null; loss: Loss | null } {
-  return { copy: mirrorSummary(), marker: readStored<Marker>('marker'), created: readStored<Created>('created'), loss: loss.value };
+/** For the diagnostics: the copy (counts and size), the marker, when the database was made anew or deleted while open */
+export function storedDataInfo(): { copy: MirrorSummary | null; marker: Marker | null; created: Created | null; cleared: Cleared | null; loss: Loss | null } {
+  return { copy: mirrorSummary(), marker: readStored<Marker>('marker'), created: readStored<Created>('created'), cleared: readStored<Cleared>('cleared'), loss: loss.value };
 }

@@ -24,3 +24,24 @@ export function loadLaterData(): Promise<unknown> {
 
 /** Resolves once what loadLaterData started is loaded (a reply is made from it: the files a model sees, say) */
 export const laterDataLoaded = (): Promise<unknown> => later;
+
+const holders: (() => Promise<unknown>)[] = [];
+
+/**
+ * fn writes what its part of the app holds in memory back into the database. When the browser deletes the stored data
+ * while the app is open, that is all that is left of it (restoreHeldData)
+ */
+export function registerHeldData(fn: () => Promise<unknown>) {
+  holders.push(fn);
+}
+
+/** Every part's, each on its own: one that fails does not keep the others out */
+export async function writeHeldData() {
+  for (const fn of holders) {
+    try {
+      await fn();
+    } catch (e) {
+      console.error('Writing back what the page held failed', e);
+    }
+  }
+}

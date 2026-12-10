@@ -239,21 +239,37 @@ export class AppDB extends Dexie {
 
 let _db: AppDB | null = null;
 let dbName = 'nobackend-llm-client';
-const replacedListeners = new Set<() => void>();
+/**
+ * Why this tab stopped using the database: another tab upgraded or deleted it (replaced), or the browser closed it from
+ * outside, as it does when it deletes the site's data while the app is open (cleared)
+ */
+export type DatabaseStop = 'replaced' | 'cleared';
+const stoppedListeners = new Set<(why: DatabaseStop) => void>();
 
 /**
- * The database, opened on first use. When another tab upgrades it to a newer version (or deletes it), this tab closes
- * it for good instead of letting Dexie open it again: code of the older version must not write records of the old
- * shape into the upgraded database, nor bring back what the upgrade removed. onDatabaseReplaced tells the app
+ * The database, opened on first use. When another tab upgrades it to a newer version (or deletes it), or the browser
+ * closes it from outside, this tab closes it for good instead of letting Dexie open it again: code of the older version
+ * must not write records of the old shape into the upgraded database, nor bring back what the upgrade removed, and
+ * nothing is written into an empty database made in place of the one the browser deleted. onDatabaseStopped tells the
+ * app
  */
 export function db(): AppDB {
   if (!_db) {
     const d = new AppDB(dbName);
     // Runs before Dexie's own handler (newest first); false stops that one, which would open the database again
-    d.on('versionchange', () => {
+    const stop = (why: DatabaseStop) => {
       d.close({ disableAutoOpen: true });
-      for (const fn of replacedListeners) fn();
+      for (const fn of stoppedListeners) fn(why);
+    };
+    d.on('versionchange', () => {
+      stop('replaced');
       return false;
+    });
+    // The browser closed it from outside, as when it deletes the site's data: in place of Dexie's own handler, which
+    // opens it again on the next use (an empty database where the deleted one was). Dexie's close event fires on any
+    // close, the app's own too, so it cannot tell this one
+    d.on('ready', () => {
+      d.backendDB().onclose = () => stop('cleared');
     });
     // Every write and delete, of any code, tells which table it changed
     d.use({
@@ -279,10 +295,10 @@ export function db(): AppDB {
   return _db;
 }
 
-/** Called when another tab upgraded or deleted the database and this tab can no longer use it (reload to go on) */
-export function onDatabaseReplaced(fn: () => void): () => void {
-  replacedListeners.add(fn);
-  return () => replacedListeners.delete(fn);
+/** Called when this tab can no longer use the database, and why (reload to go on) */
+export function onDatabaseStopped(fn: (why: DatabaseStop) => void): () => void {
+  stoppedListeners.add(fn);
+  return () => stoppedListeners.delete(fn);
 }
 
 /** The database's name (also the name of the lock that lets one tab use it: state/tab.ts) */

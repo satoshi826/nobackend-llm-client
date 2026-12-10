@@ -1,6 +1,7 @@
 import { signal } from '@preact/signals';
 import * as repo from '../lib/db/repo';
 import { defineFeatureSettings } from './feature-settings';
+import { registerHeldData } from './lifecycle';
 import { detectLang, getLang, setLang, setLanguageTracker, type Lang } from '../lib/i18n';
 import { loadLanguage } from '../lib/i18n/load';
 import type { Permission } from '../lib/tools/types';
@@ -144,6 +145,8 @@ export async function loadSettings() {
   applyTheme();
   await applyLanguage();
 }
+
+registerHeldData(() => repo.setSetting('settings', settings.value));
 
 export async function saveSettings(patch: Partial<Settings>) {
   settings.value = { ...settings.value, ...patch };

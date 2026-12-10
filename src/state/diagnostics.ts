@@ -80,6 +80,7 @@ export async function diagnosticsText(): Promise<string> {
   lines.push(`Marker: ${m ? `conversations ${m.conversations}, messages ${m.messages}, skills ${m.skills}, files ${m.files}, at ${when(m.at)}` : 'none'}`);
   const made = kept.created;
   lines.push(`Database made anew: ${made ? `${when(made.at)}${made.dataLoss ? ` (data loss: ${made.dataLoss}${made.message ? `, ${made.message}` : ''})` : ''}` : 'not seen'}`);
+  lines.push(`Deleted while open: ${kept.cleared ? when(kept.cleared.at) : 'not seen'}`);
   if (kept.loss) lines.push(`Found emptied: ${when(kept.loss.at)}, ${kept.loss.restored ? 'copy restored' : 'copy not restored'}`);
 
   const v = vaultState.value;

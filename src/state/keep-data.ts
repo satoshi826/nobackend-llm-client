@@ -13,7 +13,8 @@ import { filesVersion } from './stored';
 /** Whether the browser keeps the data: null until known, or where the browser cannot tell */
 export const dataKept = signal<boolean | null>(null);
 
-const WEEK = 7 * 24 * 60 * 60 * 1000;
+/** How long the app waits before asking the browser again, or offering to install again, while the data is not kept */
+export const WEEK = 7 * 24 * 60 * 60 * 1000;
 let askedThisLoad = false;
 
 /** Opened as an installed app (from the home screen or the app list) */
@@ -80,7 +81,7 @@ export function watchInstall() {
   });
   addEventListener('appinstalled', () => {
     installPrompt.value = null;
-    if (!settings.peek().installOffered) void saveSettings({ installOffered: true });
+    void saveSettings({ installNoteAt: Date.now() });
     void keepData(true);
   });
 }
@@ -92,6 +93,6 @@ export async function installApp() {
   // While the press still counts as the user's: the browser shows the dialog only then
   const shown = e.prompt();
   installPrompt.value = null;
-  await saveSettings({ installOffered: true });
+  await saveSettings({ installNoteAt: Date.now() });
   await shown;
 }

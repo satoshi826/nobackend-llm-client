@@ -165,7 +165,7 @@ const installNote = (page: Page) => page.getByRole('region', { name: 'Install th
 
 export const install: Flow = {
   name: 'install',
-  label: 'the browser is asked to keep the data, and the offer to install the app shows, once the first conversation is saved, not on load → after a reload the browser is not asked again, and the offer, closed, does not come back → Settings asks the browser again and still installs; installed from the offer, the browser is asked again to keep the data',
+  label: 'the browser is asked to keep the data, and the offer to install the app shows, once the first conversation is saved, not on load → after a reload the browser is not asked again, and the offer, closed, does not come back → a week later, the data still not kept, it comes back → Settings asks the browser again and still installs; installed from the offer, the browser is asked again to keep the data → Chrome on Android that offers nothing gets the steps from its menu',
   async run({ page, url, newContext, a11y, focus, shot }) {
     await page.context().addInitScript(browserSaysNo);
     await page.goto(url);
@@ -181,7 +181,7 @@ export const install: Flow = {
     await shot('install offer');
     await installNote(page).getByRole('button', { name: 'Close' }).click();
     await installNote(page).waitFor({ state: 'detached' });
-    await until('the closed offer to be saved', () => stored(page, '"installOffered":true'));
+    await until('the closed offer to be saved', () => stored(page, '"installNoteAt":1'));
     await page.reload();
     await offerInstall(page);
     await answer(page, 'Something worth keeping').waitFor();
@@ -189,6 +189,14 @@ export const install: Flow = {
     // A week has not passed since the browser said no
     if (await keepAsked(page)) throw new Error('The browser was asked again within a week');
     if (await installNote(page).count()) throw new Error('The offer to install came back after it was closed');
+    // A week later, the browser still not keeping the data
+    await page.addInitScript(() => {
+      const now = Date.now.bind(Date);
+      Date.now = () => now() + 8 * 24 * 3600 * 1000;
+    });
+    await page.reload();
+    await offerInstall(page);
+    await installNote(page).waitFor();
     await openSettings(page, 'Privacy and data');
     await page.getByRole('button', { name: 'Request persistent storage' }).click();
     await page.getByRole('alert').filter({ hasText: "The browser didn't allow persistent storage" }).waitFor();
@@ -207,7 +215,7 @@ export const install: Flow = {
     await installNote(other).getByRole('button', { name: 'Install', exact: true }).click();
     await until('the browser to show its install dialog', async () => (await installPrompted(other)) === 1);
     await installNote(other).waitFor({ state: 'detached' });
-    await until('the offer taken to be saved', () => stored(other, '"installOffered":true'));
+    await until('the offer taken to be saved', () => stored(other, '"installNoteAt":1'));
     await other.evaluate(() => dispatchEvent(new Event('appinstalled')));
     await until('the browser to be asked again to keep the data', async () => (await keepAsked(other)) === 2);
     await other.reload();
@@ -215,6 +223,21 @@ export const install: Flow = {
     await answer(other, 'Something worth keeping').waitFor();
     if (await installNote(other).count()) throw new Error('The offer to install came back after the app was installed');
     await other.close();
+
+    // Chrome on Android, which may not offer to install: the steps from its menu, with no Install button
+    const android = await (await newContext()).newPage();
+    await android.context().addInitScript(browserSaysNo);
+    await android.context().addInitScript(() =>
+      Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36' })
+    );
+    await android.goto(url);
+    await addVenice(android);
+    await ask(android, 'Something worth keeping');
+    await installNote(android).getByText('Install app').waitFor();
+    if (await installNote(android).getByRole('button', { name: 'Install', exact: true }).count()) throw new Error('Chrome on Android got an Install button with no offer to use');
+    await installNote(android).getByRole('button', { name: 'Close' }).click();
+    await installNote(android).waitFor({ state: 'detached' });
+    await android.close();
   }
 };
 

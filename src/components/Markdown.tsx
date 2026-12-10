@@ -5,6 +5,7 @@ import { cx } from './ui';
 import { settings } from '../state/settings';
 import { CodeRun } from './CodeRun';
 import { t } from './messages';
+import { drawStreaming, type Drawn } from './markdown-stream';
 
 /**
  * The renderer (marked, DOMPurify) is a chunk of its own, fetched from startup on beside the first script rather than
@@ -53,9 +54,8 @@ export function Markdown({ text, streaming, citations, class: className }: { tex
     }
   }, [md, streaming, text, hlReady]);
 
-  // While streaming: the source already rendered for good (see settledEnd) and how many child nodes it made; and the
-  // code fence still open at the end, once drawn: where its code starts in the source, and the text node holding it
-  const settled = useRef<{ src: string; cites: string[] | undefined; nodes: number; open: { at: number; code: Text } | null } | null>(null);
+  // While streaming: what is drawn of the text so far
+  const drawn = useRef<Drawn | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -65,40 +65,11 @@ export function Markdown({ text, streaming, citations, class: className }: { tex
       return;
     }
     if (!streaming) {
-      settled.current = null;
+      drawn.current = null;
       el.replaceChildren(md.renderMarkdownCached(text, { highlight: hlReady, citations }));
       return;
     }
-    let s = settled.current;
-    if (!s || s.cites !== citations || !text.startsWith(s.src)) {
-      el.textContent = '';
-      s = settled.current = { src: '', cites: citations, nodes: 0, open: null };
-    }
-    const { end, code } = md.settledEnd(text, s.src.length);
-    // Code is shown as it is, but for the last line end (a carriage return or a NUL is left to the parser)
-    const codeEnd = text.endsWith('\n') ? -1 : undefined;
-    // The code of a block still being written: the new code is added to what is drawn, not the block parsed again
-    const o = s.open;
-    const added = o && o.at === code && end === s.src.length ? text.slice(code + o.code.length, codeEnd) : null;
-    if (added !== null && !/[\r\0]/.test(added)) {
-      o!.code.appendData(added);
-      return;
-    }
-    // No highlighting while streaming (expensive, and the code is incomplete)
-    const render = (src: string) => md.renderMarkdown(src, { highlight: false, citations });
-    while (el.childNodes.length > s.nodes) el.lastChild!.remove();
-    if (end > s.src.length) {
-      el.append(render(text.slice(s.src.length, end)));
-      s.src = text.slice(0, end);
-      s.nodes = el.childNodes.length;
-    }
-    el.append(render(text.slice(end)));
-    // The open block drawn here as its code is, ready for more (citations may change the text: not then)
-    const shown = code < 0 || citations?.length ? null : el.lastElementChild?.matches('.code-block') ? el.lastElementChild.querySelector('code') : null;
-    if (shown && shown.textContent === text.slice(code, codeEnd) && shown.childNodes.length <= 1) {
-      if (!shown.firstChild) shown.append('');
-      s.open = { at: code, code: shown.firstChild as Text };
-    } else s.open = null;
+    drawn.current = drawStreaming(md, el, text, citations, drawn.current);
   }, [md, text, streaming, hlReady, citations]);
 
   const onClick = async (e: MouseEvent) => {

@@ -68,6 +68,31 @@ function SiblingNav({ m }: { m: MessageRecord }) {
   );
 }
 
+/** Lines of a text being written go into a block of their own every this many (growingText) */
+const SETTLED_LINES = 16;
+
+/**
+ * Text (in white-space: pre-wrap) that grows as it is written, in blocks of lines that stay the same as it grows: the
+ * browser lays out again only the lines after the last full block, not the whole text. It shows the same: a block
+ * ending in a line end adds no empty line
+ */
+function growingText(text: string) {
+  const blocks: string[] = [];
+  let from = 0;
+  let lines = 0;
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) {
+    if (++lines % SETTLED_LINES) continue;
+    blocks.push(text.slice(from, i + 1));
+    from = i + 1;
+  }
+  blocks.push(text.slice(from));
+  return blocks.map((b, i) => (
+    <span key={i} class="block">
+      {b}
+    </span>
+  ));
+}
+
 function Reasoning({ part, streaming }: { part: Extract<Part, { type: 'reasoning' }>; streaming: boolean }) {
   const [open, setOpen] = useState(false);
   const active = streaming && part.state === 'streaming';
@@ -90,7 +115,7 @@ function Reasoning({ part, streaming }: { part: Extract<Part, { type: 'reasoning
         <Chevron open={open} class="ml-auto" />
       </button>
       <Collapse open={open} class="border-t border-line px-3 py-2 text-[13px] break-words whitespace-pre-wrap text-muted">
-        {part.text}
+        {active ? growingText(part.text) : part.text}
       </Collapse>
     </div>
   );

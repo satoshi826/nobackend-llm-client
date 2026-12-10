@@ -94,6 +94,13 @@ function ApprovalCard({ p }: { p: ToolPart }) {
   );
 }
 
+/**
+ * The most of a summary its line holds: the line shows far less, and so does its tooltip (320 px wide, cut off by the
+ * screen). Arguments still being written (a shell line that writes a long file) would else be laid out whole on every
+ * update
+ */
+const SUMMARY_MAX = 10_000;
+
 /** Drawn again only when its part (kept the same while it does not change: showMessage), live or owner change */
 export const ToolCallCard = memo(function ToolCallCard({ p, live, owner }: { p: ToolPart; live: boolean; owner?: { conversationId: string; messageId: string } }) {
   const [open, setOpen] = useState(false);
@@ -131,7 +138,7 @@ export const ToolCallCard = memo(function ToolCallCard({ p, live, owner }: { p: 
       {/* One line: the name keeps up to half of it, the status what it needs, the summary what is left (each cut
           off with an ellipsis, shown in full on hover) */}
       <span class="max-w-1/2 shrink-0 truncate font-medium">{labelOf(p.name)}</span>
-      <span class="min-w-0 flex-1 basis-0 truncate text-muted">{summary(p)}</span>
+      <span class="min-w-0 flex-1 basis-0 truncate text-muted">{summary(p).slice(0, SUMMARY_MAX)}</span>
       <span class={cx('min-w-0 truncate', tone)}>{running ? <Shimmer>{status}</Shimmer> : status}</span>
       {hasDetails && <Chevron open={open} />}
     </span>

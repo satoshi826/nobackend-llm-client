@@ -44,3 +44,26 @@ describe('an edited message that could not be sent', () => {
     expect(heldEdit.value).toBeNull();
   });
 });
+
+describe('a reasoning being written, opened', () => {
+  it('shows its text in blocks of lines that stay as it grows, and as it is once written', async () => {
+    const answer = (text: string, status: 'streaming' | 'done'): MessageRecord => ({ id: 'r', conversationId: 'c', parentId: null, role: 'assistant', parts: [{ type: 'reasoning', text, state: status }], createdAt: 1, status });
+    const box = document.createElement('div');
+    let text = 'Thinking.\n';
+    await act(() => render(<MessageItem m={answer(text, 'streaming')} />, box));
+    await act(() => box.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
+    const shown = () => box.querySelector('[aria-expanded="true"]')!.parentElement!.lastElementChild!;
+    let first: Element | null = null;
+    for (let i = 0; i < 60; i++) {
+      text += `Line ${i}${i % 7 ? '' : '\n'}\n`;
+      await act(() => render(<MessageItem m={answer(text, 'streaming')} />, box));
+      first ??= shown().querySelector('span.block');
+      expect(shown().textContent).toBe(text);
+    }
+    expect(shown().querySelectorAll('span.block').length).toBeGreaterThan(3);
+    expect(shown().querySelector('span.block')).toBe(first);
+    await act(() => render(<MessageItem m={answer(text, 'done')} />, box));
+    expect(shown().querySelector('span.block')).toBeNull();
+    expect(shown().textContent).toBe(text);
+  });
+});

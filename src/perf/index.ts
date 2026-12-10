@@ -1,11 +1,11 @@
 // Tools a performance measurement drives (scripts/perf/run.ts, or by hand in the console with `?perf`), as window.__perf.
 // Loaded only in perf mode (src/main.tsx), where the app uses a database of its own: nothing here touches real data.
 import * as repo from '../lib/db/repo';
-import { createFile, makeFolder, newFile, storeBytes } from '../lib/db/files';
+import { createFile, makeFolder, newFile, setText, storeBytes } from '../lib/db/files';
 import { withTakenPaths } from '../lib/db/catalog';
 import { moveFolder as moveStoredFolder } from '../lib/db/paths';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
-import { currentId, currentPath, loadConversations, showMessage, touchConversation } from '../state/conversations';
+import { conversations, currentId, currentPath, loadConversations, showMessage, touchConversation } from '../state/conversations';
 import { beginRun, endRun } from '../state/runs';
 import { saveSettings, settings } from '../state/settings';
 import { openModelPicker, openSettings } from '../state/ui';
@@ -14,6 +14,8 @@ import type { PerfCounts } from './counter';
 import { generateDataKey } from '../lib/crypto/data';
 import { currentDataKey, seal, setDataKey } from '../lib/db/sealed';
 import { runShell, type ShellEntry } from '../lib/sandbox/shell';
+import { contributedTools } from '../state/tool-registry';
+import { plainTransport } from '../lib/providers/transport';
 
 /** What to generate. The long conversation is the one scenarios open (its id is LONG_CONVERSATION) */
 export interface SeedSpec {
@@ -288,6 +290,13 @@ function touch(id: string) {
   touchConversation(id);
 }
 
+/** A file of the seeded site (site/style.css …) written anew by the model, as when it edits the page it made */
+async function editSite(path: string, text: string) {
+  const i = Object.keys(SITE).indexOf(path);
+  if (i < 0) throw new Error(`No ${path} in the site`);
+  await setText(`perf-site-${i}`, text, 'model');
+}
+
 /** Files saved one after another, as when a model or an upload saves many (each save announces a change) */
 async function addFiles(n: number) {
   for (let i = 0; i < n; i++) {
@@ -301,32 +310,73 @@ async function moveFolder(from: string, to: string) {
   if (!(await withTakenPaths(() => moveStoredFolder(from, to)))) throw new Error(`Could not move ${from} to ${to}`);
 }
 
+/** The working folder of shell(): its tree, and its files' bytes by id. Made once for each size, so a line's time is the shell's alone */
+const shellFolders = new Map<string, { tree: ShellEntry[]; texts: Map<string, Uint8Array> }>();
+function shellFolder(files: number, folders: number) {
+  const key = `${files}/${folders}`;
+  let got = shellFolders.get(key);
+  if (got) return got;
+  const enc = new TextEncoder();
+  const dir = (path: string): ShellEntry => ({ id: path, path, kind: 'dir', size: 0, mtime: 0, mode: 0o755, owner: 'work' });
+  const tree = ['/', '/user', '/user/work', '/tmp', ...Array.from({ length: folders }, (_, f) => `/user/work/folder-${f}`)].map(dir);
+  const texts = new Map<string, Uint8Array>();
+  for (let i = 0; i < files; i++) {
+    const path = `/user/work/folder-${i % folders}/notes-${i}.md`;
+    const bytes = enc.encode(fileText(i));
+    texts.set(path, bytes);
+    tree.push({ id: path, path, kind: 'file', size: bytes.length, mtime: 0, mode: 0o644, owner: 'work' });
+  }
+  shellFolders.set(key, (got = { tree, texts }));
+  return got;
+}
+
 /**
  * A command line of the shell run in the sandbox (as a model's would be), on a working folder /user/work of `files`
  * files spread over `folders` folders (folder-0, …), given from memory: what it printed, how many files it read, what
  * it changed and how large that answer was (the changes as JSON, with their contents' bytes)
  */
 async function shell(o: { line: string; files: number; folders: number }) {
-  const enc = new TextEncoder();
-  const dir = (path: string): ShellEntry => ({ id: path, path, kind: 'dir', size: 0, mtime: 0, mode: 0o755, owner: 'work' });
-  const tree = ['/', '/user', '/user/work', '/tmp', ...Array.from({ length: o.folders }, (_, f) => `/user/work/folder-${f}`)].map(dir);
-  const texts = new Map<string, string>();
-  for (let i = 0; i < o.files; i++) {
-    const path = `/user/work/folder-${i % o.folders}/notes-${i}.md`;
-    texts.set(path, fileText(i));
-    tree.push({ id: path, path, kind: 'file', size: enc.encode(fileText(i)).length, mtime: 0, mode: 0o644, owner: 'work' });
-  }
+  const { tree, texts } = shellFolder(o.files, o.folders);
   const job = { line: o.line, cwd: '/user/work', env: { HOME: '/user/work', USER: 'user', PATH: '/bin' }, tty: true, tree, scratch: ['/tmp'], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 50 * 1024 * 1024 }, python: 'off' as const };
-  const r = await runShell(job, { read: async (e) => enc.encode(texts.get(e.id) ?? '') });
+  const r = await runShell(job, { read: async (e) => texts.get(e.id) ?? new Uint8Array() });
   const data = r.changes.reduce((n, c) => n + ('data' in c ? c.data.length : 0), 0);
   const json = JSON.stringify(r.changes.map((c) => ('data' in c ? { ...c, data: null } : c))).length;
   return { code: r.code, stdout: r.stdout.slice(0, 2000), stderr: r.stderr.slice(0, 2000), error: r.error, read: r.read.length, changes: r.changes.length, answerBytes: json + data };
+}
+
+/**
+ * A command line of the bash tool in a conversation, as a model's call runs it: planned (run in the sandbox on what the
+ * conversation reaches, the stored files read as the line reads them), then made. Resolves with what the model is
+ * given (its start) and whether it failed
+ */
+async function bash(o: { conversation: string; line: string }) {
+  const conv = conversations.peek().find((c) => c.id === o.conversation);
+  if (!conv) throw new Error(`No conversation ${o.conversation}`);
+  const tool = contributedTools({ conv, messageId: '', model: { capabilities: { tools: true } } as ModelInfo, history: [] }).find((t) => t.name === 'bash');
+  if (!tool) throw new Error('No bash tool');
+  const input = tool.prepare({ command: o.line });
+  await tool.plan?.(input);
+  const r = await tool.execute(input, { signal: new AbortController().signal, toolCallId: 'perf-bash', transport: plainTransport, authFor: () => undefined });
+  return { content: r.content.slice(0, 2000), isError: !!r.isError };
 }
 
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
 /** An answer that is one long code block, as when a model writes a whole file */
 const codeAnswer = () => 'Here is the file:\n\n```ts\n' + Array.from({ length: 600 }, (_, i) => `  const value${i} = compute(${i}, items[${i}] ?? null); // line ${i}`).join('\n') + '\n```\n\nThat is all.';
+
+/** An answer that is one long table, as when a model compares many things */
+const tableAnswer = () =>
+  'Here is the comparison:\n\n| Name | Kind | Size | Note |\n| --- | :---: | ---: | --- |\n' +
+  Array.from({ length: 200 }, (_, i) => `| item-${i} | **kind ${i % 7}** | ${i * 37} KB | \`note\` for row ${i}, a few words long |`).join('\n') +
+  '\n\nThat is all.';
+
+/** An answer that is one long list, as when a model lists many things */
+const listAnswer = () =>
+  'Here are the steps:\n\n' + Array.from({ length: 150 }, (_, i) => `- **Step ${i}**: run \`task-${i}\` and check that the result of part ${i} is right`).join('\n') + '\n\nThat is all.';
+
+/** A model's long thinking, in paragraphs */
+const thinking = () => Array.from({ length: 120 }, (_, n) => Array.from({ length: 3 }, (_, k) => sentence(n, k)).join(' ')).join('\n\n');
 
 /** A tool call the model made and that ran, as an answer shows it above its text */
 const toolCall = (i: number): Part => {
@@ -336,27 +386,36 @@ const toolCall = (i: number): Part => {
 
 /**
  * Write the open conversation's last answer again, as if it streamed: `tokens` pieces of text, `perFrame` of them in
- * each frame, through the same updates a real answer uses (code: the answer is one long code block; tools: tool calls
- * that ran before the text). Resolves when it is done
+ * each frame, through the same updates a real answer uses (code: the answer is one long code block; table: one long
+ * table; list: one long list; tools: tool calls that ran before the text; call: the answer is a shell line that writes a
+ * long file, its arguments written as a model writes them; reasoning: a long thinking written before a short text).
+ * Resolves when it is done
  */
-async function stream(o: { tokens: number; perFrame?: number; code?: boolean; tools?: number }) {
+async function stream(o: { tokens: number; perFrame?: number; code?: boolean; table?: boolean; list?: boolean; tools?: number; call?: boolean; reasoning?: boolean }) {
   const conv = currentId.value;
   const last = currentPath.value.at(-1);
   if (!conv || !last || last.role !== 'assistant') throw new Error('Open a conversation that ends with an answer');
-  const words = (o.code ? codeAnswer() : answer(7)).split(/(\s+)/);
+  const words = (o.code || o.call ? codeAnswer() : o.table ? tableAnswer() : o.list ? listAnswer() : o.reasoning ? thinking() : answer(7)).split(/(\s+)/);
   const per = o.perFrame ?? 3;
   const tools = Array.from({ length: o.tools ?? 0 }, (_, i) => toolCall(i));
   let text = '';
+  const parts = (state: 'streaming' | 'done'): Part[] => {
+    if (o.reasoning) return [{ type: 'reasoning', text, state }, ...(state === 'done' ? [{ type: 'text', text: 'Done.', state } as const] : [])];
+    if (!o.call) return [...tools, { type: 'text', text, state }];
+    const input = { command: `cat > app.ts <<'EOF'\n${text}\nEOF` };
+    const argsText = JSON.stringify(input);
+    return [...tools, state === 'done' ? { type: 'tool', toolCallId: 'perf-call', name: 'bash', argsText, input, state: 'output-available', modelOutput: '', startedAt: 1, endedAt: 2 } : { type: 'tool', toolCallId: 'perf-call', name: 'bash', argsText: argsText.slice(0, -6), state: 'input-streaming' }];
+  };
   beginRun(conv);
   try {
     for (let i = 0; i < o.tokens; i++) {
       text += words[i % words.length];
       if ((i + 1) % per === 0) {
-        showMessage({ ...last, status: 'streaming', parts: [...tools, { type: 'text', text, state: 'streaming' }] });
+        showMessage({ ...last, status: 'streaming', parts: parts('streaming') });
         await nextFrame();
       }
     }
-    showMessage({ ...last, status: 'done', parts: [...tools, { type: 'text', text, state: 'done' }] });
+    showMessage({ ...last, status: 'done', parts: parts('done') });
     await nextFrame();
   } finally {
     endRun(conv);
@@ -388,5 +447,5 @@ function stop() {
 }
 
 export function exposePerfTools() {
-  (window as unknown as { __perf: unknown }).__perf = { seed, stream, touch, addFiles, moveFolder, encrypt, search, shell, openModels, settingsTab, start, stop, LONG_CONVERSATION, PERF_PROVIDER };
+  (window as unknown as { __perf: unknown }).__perf = { seed, stream, touch, addFiles, moveFolder, encrypt, search, shell, bash, editSite, shellFolder: (files: number, folders: number) => void shellFolder(files, folders), openModels, settingsTab, start, stop, LONG_CONVERSATION, PERF_PROVIDER };
 }

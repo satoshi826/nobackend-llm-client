@@ -71,6 +71,8 @@ const LARGE_FILES = 10_000;
 const PASSPHRASE = 'perf-passphrase';
 /** Files of the working folder the shell scenario runs its lines on, in two folders */
 const SHELL_FILES = 1000;
+/** Stored files of the working folder the bash scenario runs its lines on */
+const BASH_FILES = 1000;
 type ShellAnswer = { code: number; stderr: string; error?: string; read: number; changes: number; answerBytes: number };
 const modelRows = () => `document.querySelectorAll('[role="dialog"] li').length`;
 
@@ -216,7 +218,7 @@ export const SCENARIOS: Scenario[] = [
   },
   {
     name: 'page',
-    label: `An HTML page in the preview (with its stylesheet and script, drawing a table), among ${SEED.files} files: opened, and drawn again`,
+    label: `An HTML page in the preview (with its stylesheet and script, drawing a table), among ${SEED.files} files: opened, drawn again, and drawn anew after a model changes its stylesheet`,
     async run(probe, base, cpu) {
       const { page } = probe;
       await prepare(probe, base, cpu, { conversations: 3, files: SEED.files, folders: SEED.folders, site: true });
@@ -238,6 +240,14 @@ export const SCENARIOS: Scenario[] = [
       await frame.locator('body').evaluate((b) => (b.dataset.drawn = 'before'));
       out.reload = await probe.action(async () => {
         await page.getByRole('button', { name: 'Reload the page', exact: true }).click();
+        await drawn();
+      }, 'true');
+      // The stylesheet written anew, as a model edits the page it made: the preview loads the site again and draws it
+      await frame.locator('body').evaluate((b) => (b.dataset.drawn = 'before'));
+      out.edit = await probe.action(async () => {
+        await page.evaluate(() =>
+          (window as unknown as { __perf: { editSite(path: string, text: string): Promise<void> } }).__perf.editSite('site/style.css', 'body { font: 15px system-ui; margin: 1rem } table { border-collapse: collapse } td { border: 1px solid #999; padding: 2px 6px }')
+        );
         await drawn();
       }, 'true');
       out.heap = { heap: await probe.heap() };
@@ -283,6 +293,7 @@ export const SCENARIOS: Scenario[] = [
   searchScenario('search', true),
   searchScenario('searchPlain', false),
   shellScenario(),
+  bashScenario(),
   {
     name: 'models',
     label: `Model picker (${MODELS} models)`,
@@ -399,8 +410,11 @@ export const SCENARIOS: Scenario[] = [
       // Its picture drawn in the preview, over the images listed
       const img = `!!(${previewShown} ?? ${filePage})?.querySelector('img')?.complete`;
       out.open = await probe.action(() => probe.page.locator('[data-entry] img').first().click(), img);
+      // The button found before the step (it stays as the preview steps): finding it by its role among every entry
+      // behind the preview took most of the step
+      const next = await probe.page.getByRole('button', { name: /^Next( image)?$/ }).elementHandle();
       out.next = await probe.action(async () => {
-        for (let i = 0; i < 10; i++) await probe.page.getByRole('button', { name: /^Next( image)?$/ }).click();
+        for (let i = 0; i < 10; i++) await next!.click();
       }, img);
       out.heap = { heap: await probe.heap() };
       return out;
@@ -474,8 +488,70 @@ export const SCENARIOS: Scenario[] = [
       out.heap = { heap: await probe.heap() };
       return out;
     }
+  },
+  {
+    name: 'reopen',
+    label: `Opening the app again with ${SEED_MANY.conversations} conversations and ${SEED_MANY.files} files, as a returning user does (the marker of what is stored written)`,
+    async run(probe, base, cpu) {
+      await prepare(probe, base, 1, SEED_MANY);
+      // Opened once and left after the app wrote its marker of what is stored (state/mirror.ts), as every start after
+      // the first finds it
+      await probe.page.goto(`${base}/#/c/perf-long`);
+      await probe.page.waitForFunction(() => (JSON.parse(localStorage.getItem('nobackend-llm-client-perf:marker') ?? 'null')?.conversations ?? 0) > 0, undefined, { timeout: 60_000 });
+      await probe.page.goto('about:blank');
+      await probe.throttle(cpu);
+      const out: Record<string, Metrics> = {};
+      out.open = await probe.load(`${base}/#/c/perf-long`, shown(LAST_MESSAGE));
+      return out;
+    }
+  },
+  writtenScenario('table', 'An answer that is one long table (200 rows), written', { tokens: 7200, perFrame: 8, table: true }),
+  writtenScenario('list', 'An answer that is one long list (150 items), written', { tokens: 4500, perFrame: 5, list: true }),
+  writtenScenario('call', 'A tool call whose arguments are written: a shell line that writes a 600-line file', { tokens: 7200, perFrame: 8, call: true }),
+  writtenScenario('reasoning', 'A long reasoning (120 paragraphs) written, its panel opened', { tokens: 7200, perFrame: 8, reasoning: true }),
+  {
+    name: 'sideSearch',
+    label: 'Typing in the sidebar search over 5000 conversations (10,000 messages), then clearing it',
+    async run(probe, base, cpu) {
+      await prepare(probe, base, cpu, { conversations: 5000 });
+      const out: Record<string, Metrics> = {};
+      out.open = await probe.load(`${base}/#/c/perf-c0`, shown('perf-c0-a'));
+      await sidebar(probe.page);
+      const field = probe.page.getByRole('searchbox', { name: 'Search chats' }).or(probe.page.getByRole('textbox', { name: 'Search chats' })).first();
+      // A row of the list by its title's start (the list shows titles; a match in a message adds its snippet)
+      const row = (start: string) => `[...document.querySelectorAll('aside button')].some((b) => b.textContent.trim().startsWith('${start}'))`;
+      // Key by key, as typed: the titles are filtered on each, the messages searched once typing stops
+      out.type = await probe.action(() => field.pressSequentially('Conversation 4242'), `!${row('Conversation 1')}`);
+      out.clear = await probe.action(() => field.fill(''), row('Conversation 1'));
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
   }
 ];
+
+/**
+ * An answer of the shape `stream` names written again through the app's own updates, `perFrame` pieces of text a frame
+ * (a reasoning with its panel opened once it shows)
+ */
+function writtenScenario(name: string, label: string, stream: { tokens: number; perFrame: number; table?: boolean; list?: boolean; call?: boolean; reasoning?: boolean }): Scenario {
+  type Writing = { __perf: { stream(o: unknown): Promise<void> }; __perfWriting?: Promise<void> };
+  return {
+    name,
+    label,
+    async run(probe, base, cpu) {
+      await prepare(probe, base, cpu, { conversations: 3 });
+      await probe.load(`${base}/#/c/perf-c0`, shown('perf-c0-a'));
+      const out: Record<string, Metrics> = {};
+      out.stream = await probe.action(async () => {
+        await probe.page.evaluate((o) => void ((window as unknown as Writing).__perfWriting = (window as unknown as Writing).__perf.stream(o)), stream);
+        if (stream.reasoning) await probe.page.locator('[data-message-id="perf-c0-a"] button[aria-expanded]').click();
+        await probe.page.evaluate(() => (window as unknown as Writing).__perfWriting);
+      }, 'true');
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  };
+}
 
 /** The app's first start (an empty database) in a browser set to `lang`, until its first screen shows */
 function bootScenario(lang: 'en' | 'ja' | 'zh'): Scenario {
@@ -660,6 +736,8 @@ function shellScenario(): Scenario {
     async run(probe, base, cpu) {
       await probe.page.goto(`${base}/`);
       await probe.page.waitForFunction(() => !!(window as unknown as { __perf?: unknown }).__perf, undefined, { timeout: 60_000 });
+      // Its files made before (where the perf tools have it), so the steps measure the shell alone
+      await probe.page.evaluate((n) => (window as unknown as { __perf: { shellFolder?(files: number, folders: number): void } }).__perf.shellFolder?.(n, 2), SHELL_FILES);
       await probe.throttle(cpu);
       let answer: ShellAnswer | undefined;
       /** Run a line, checking that it did what is measured */
@@ -675,6 +753,35 @@ function shellScenario(): Scenario {
       out.grep = await probe.action(run('grep -rl "file 999:" .', (a) => a.code === 0 && a.read === SHELL_FILES), 'true');
       out.mv = await probe.action(run('mkdir moved && mv folder-0/* moved/', (a) => a.code === 0 && a.changes === SHELL_FILES / 2 + 1), 'true');
       out.mv = { ...out.mv, answerKB: Math.round(answer!.answerBytes / 1024) };
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  };
+}
+
+/**
+ * The bash tool as a model's call runs it, in a conversation whose working folder holds BASH_FILES stored files: each
+ * line planned in the sandbox (the files read from the database as it reads them) and its changes made
+ */
+function bashScenario(): Scenario {
+  return {
+    name: 'bash',
+    label: `The bash tool on a working folder of ${BASH_FILES} stored files: its first line, ls -R, find, grep -r over them, mv of half of them`,
+    async run(probe, base, cpu) {
+      await prepare(probe, base, cpu, { conversations: 1, files: BASH_FILES, filesInConversations: true });
+      await probe.load(`${base}/#/c/perf-c0`, shown('perf-c0-a'));
+      const run = (line: string, expect: string) => async () => {
+        const r = await probe.page.evaluate((o) => (window as unknown as { __perf: { bash(o: object): Promise<{ content: string; isError: boolean }> } }).__perf.bash(o), { conversation: 'perf-c0', line });
+        if (r.isError || !r.content.includes(expect)) throw new Error(`${line}: ${r.content.slice(0, 300)}`);
+      };
+      const out: Record<string, Metrics> = {};
+      // The first loads the shell's script and the sandbox
+      out.first = await probe.action(run('pwd', '/user/work-0'), 'true');
+      out.ls = await probe.action(run('ls -lR | wc -l', String(BASH_FILES + 1)), 'true');
+      out.find = await probe.action(run('find . -name "*.md" | wc -l', String(BASH_FILES)), 'true');
+      // Every file read from the database
+      out.grep = await probe.action(run('grep -rl "file 999:" .', 'notes-999.md'), 'true');
+      out.mv = await probe.action(run('mkdir moved && mv notes-*[02468].md moved/', `${BASH_FILES / 2} moved`), 'true');
       out.heap = { heap: await probe.heap() };
       return out;
     }

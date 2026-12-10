@@ -50,18 +50,21 @@ const copy = (s: State): State => ({ ...s, vars: new Map([...s.vars].map(([k, v]
 
 /** break, continue and exit, through the commands they leave */
 class Jump extends Error {
-  constructor(
-    readonly kind: 'break' | 'continue' | 'exit',
-    readonly n: number
-  ) {
+  readonly kind: 'break' | 'continue' | 'exit';
+  readonly n: number;
+  constructor(kind: 'break' | 'continue' | 'exit', n: number) {
     super(kind);
+    this.kind = kind;
+    this.n = n;
   }
 }
 
 /** An error that stops the shell (a bad substitution, an unbound variable): already printed */
 class Fatal extends Error {
-  constructor(readonly code: number) {
+  readonly code: number;
+  constructor(code: number) {
     super(`status ${code}`);
+    this.code = code;
   }
 }
 
@@ -119,11 +122,13 @@ class Run {
   private out: Ends;
   private err: Ends;
   private steps = 0;
-  constructor(
-    private config: ShellConfig,
-    private table: Map<string, Command>,
-    private o: RunOptions
-  ) {
+  private config: ShellConfig;
+  private table: Map<string, Command>;
+  private o: RunOptions;
+  constructor(config: ShellConfig, table: Map<string, Command>, o: RunOptions) {
+    this.config = config;
+    this.table = table;
+    this.o = o;
     // stdout's start shows what it is (a header, the first records) and its end how it ended (a total, a last error);
     // stderr's first error is often the cause, and its last what stopped the line
     const { stdout, stderr } = config.limits;

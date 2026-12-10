@@ -14,8 +14,11 @@ const unsupported = (what: string) => new AwkError(`not supported in this shell:
 
 /** Text from input (fields, -v, split): a number when it looks like one, else a string */
 class StrNum {
+  readonly s: string;
   private n?: number | null;
-  constructor(readonly s: string) {}
+  constructor(s: string) {
+    this.s = s;
+  }
   get num(): number | null {
     if (this.n === undefined) this.n = NUMERIC.test(this.s) ? Number(this.s.trim()) : null;
     return this.n;
@@ -451,7 +454,9 @@ class Parser {
   readonly prog: Program = { begins: [], rules: [], ends: [], funcs: new Map() };
   /** What a read past the last token sees: lex ends the tokens with an eof, where the parser stops */
   private readonly eof: Tok;
-  constructor(private toks: Tok[]) {
+  private toks: Tok[];
+  constructor(toks: Tok[]) {
+    this.toks = toks;
     this.eof = toks.at(-1) ?? { t: 'eof', v: '', line: 1 };
   }
 
@@ -865,19 +870,14 @@ class Parser {
 // ---- Running ----
 
 /** How a statement ended */
-enum Sig {
-  Normal,
-  Break,
-  Continue,
-  Next,
-  NextFile,
-  Exit,
-  Return
-}
+const Sig = { Normal: 0, Break: 1, Continue: 2, Next: 3, NextFile: 4, Exit: 5, Return: 6 } as const;
+type Sig = (typeof Sig)[keyof typeof Sig];
 /** next, nextfile or exit from inside a function, to the rule that called it */
 class Jump extends Error {
-  constructor(readonly sig: Sig) {
+  readonly sig: Sig;
+  constructor(sig: Sig) {
     super();
+    this.sig = sig;
   }
 }
 /** A function's local: a value or an array; `bind` makes an array the caller passed unset into one of the caller's */
@@ -907,11 +907,12 @@ class Awk {
   private seed = 0;
   private prevSeed = 0;
   exitCode = 0;
+  private prog: Program;
+  private ctx: CommandContext;
 
-  constructor(
-    private prog: Program,
-    private ctx: CommandContext
-  ) {
+  constructor(prog: Program, ctx: CommandContext) {
+    this.prog = prog;
+    this.ctx = ctx;
     this.ranges = prog.rules.map(() => false);
     const g = this.globals;
     for (const [k, v] of Object.entries({ FS: ' ', OFS: ' ', ORS: '\n', RS: '\n', NR: 0, NF: 0, FNR: 0, FILENAME: '', SUBSEP: '\x1c', RSTART: 0, RLENGTH: -1, CONVFMT: '%.6g', OFMT: '%.6g' })) g.set(k, v);
@@ -1415,7 +1416,7 @@ class Awk {
 
   async main(): Promise<number> {
     const { prog, ctx } = this;
-    let sig = Sig.Normal;
+    let sig: Sig = Sig.Normal;
     for (const b of prog.begins) {
       sig = this.top(() => this.exec(b));
       await this.flush();

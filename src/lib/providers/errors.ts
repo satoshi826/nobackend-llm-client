@@ -4,8 +4,10 @@ import { inEnglish, TranslatedError } from '../i18n';
 import { fieldsOf, isRecord } from '../parse';
 
 export class ProviderFailure extends Error {
-  constructor(public readonly error: ProviderError) {
+  readonly error: ProviderError;
+  constructor(error: ProviderError) {
     super(error.message);
+    this.error = error;
   }
 }
 

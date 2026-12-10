@@ -144,8 +144,10 @@ type Found = Exclude<FetchFailure, { kind: 'broken' }>;
 
 /** A fetch that did not succeed: shown in this page's language, and told to the app as what happened */
 class Failed extends Error {
-  constructor(readonly failure: Found) {
+  readonly failure: Found;
+  constructor(failure: Found) {
     super(failureText(failure));
+    this.failure = failure;
   }
 }
 

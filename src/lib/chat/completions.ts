@@ -233,21 +233,19 @@ const FINISH: Record<Extract<ProviderEvent, { type: 'done' }>['reason'], FinishR
 
 /** An error the page gets with fields of its own besides its message (the sandbox puts each on the page's Error) */
 export class PageError extends Error {
-  constructor(
-    message: string,
-    readonly fields: Record<string, string | number>
-  ) {
+  readonly fields: Record<string, string | number>;
+  constructor(message: string, fields: Record<string, string | number>) {
     super(message);
+    this.fields = fields;
   }
 }
 
 /** An answer asked for as JSON that is not JSON: its text goes with the error */
 export class NotJsonError extends PageError {
-  constructor(
-    reason: string,
-    readonly text: string
-  ) {
+  readonly text: string;
+  constructor(reason: string, text: string) {
     super(`The answer is not valid JSON (${reason}). Its text is in this error's text.`, { text });
+    this.text = text;
   }
 }
 

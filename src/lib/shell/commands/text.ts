@@ -761,6 +761,20 @@ const printf: Command = {
   }
 };
 
+interface SeqOperand {
+  /** Its characters as seq prints it in full: no '+', '5.' as '5', '.5' as '0.5' */
+  width: number;
+  decimals: number;
+}
+
+const seqOperand = (a: string): SeqOperand => {
+  const t = a.replace(/^\+/, '');
+  const dot = t.indexOf('.');
+  if (dot < 0) return { width: t.length, decimals: 0 };
+  const decimals = t.length - dot - 1;
+  return { width: t.length + (!decimals ? -1 : dot === 0 || t[dot - 1] === '-' ? 1 : 0), decimals };
+};
+
 const seq: Command = {
   name: 'seq',
   summary: 'print a sequence of numbers: seq LAST, seq FIRST LAST, seq FIRST STEP LAST',
@@ -783,30 +797,34 @@ const seq: Command = {
     if (extra !== undefined) return usageError(ctx, `extra operand '${extra}'`);
     for (const a of args) if (!/^[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)$/.test(a)) return usageError(ctx, `invalid floating point argument: '${a}'`);
     const [first, step, last] = y === undefined ? ['1', '1', x] : z === undefined ? [x, '1', y] : [x, y, z];
-    const decimals = Math.max(
-      ...[first, step].map((a) => {
-        const dot = a.indexOf('.');
-        return dot < 0 ? 0 : a.length - dot - 1;
-      })
-    );
+    const f = seqOperand(first);
+    const l = seqOperand(last);
+    const decimals = Math.max(f.decimals, seqOperand(step).decimals);
+    // -w: as GNU seq, the width of FIRST or LAST as written, given `decimals` decimals, whichever is wider; known before
+    // the first number, so every batch is padded alike
+    const widthOf = (o: SeqOperand) => o.width + decimals - o.decimals + (!o.decimals && decimals ? 1 : 0) - (o.decimals && !decimals ? 1 : 0);
+    const width = wide ? Math.max(widthOf(f), widthOf(l)) : 0;
     const a = Number(first);
     const s = Number(step);
     const b = Number(last);
     if (s === 0) return usageError(ctx, `invalid Zero increment value: '${step}'`);
+    // In batches, so a long sequence streams
     const items: string[] = [];
+    let printed = false;
+    const write = async () => {
+      await out(ctx, (printed ? sep : '') + items.splice(0).join(sep));
+      printed = true;
+    };
     for (let k = 0; ; k++) {
       const v = a + k * s;
       if (s > 0 ? v > b + 1e-10 : v < b - 1e-10) break;
-      items.push(v.toFixed(decimals));
-      if (items.length % 10000 === 0) {
-        await out(ctx, items.splice(0).join(sep) + sep);
-      }
+      const n = v.toFixed(decimals);
+      // As printf's %0*f: the zeros go after a minus
+      items.push(n.startsWith('-') ? `-${n.slice(1).padStart(width - 1, '0')}` : n.padStart(width, '0'));
+      if (items.length === 10000) await write();
     }
-    if (wide) {
-      const width = Math.max(...items.map((x) => x.length), (b.toFixed(decimals)).length);
-      for (const [i, x] of items.entries()) items[i] = x.startsWith('-') ? `-${x.slice(1).padStart(width - 1, '0')}` : x.padStart(width, '0');
-    }
-    if (items.length) await out(ctx, `${items.join(sep)}\n`);
+    if (items.length) await write();
+    if (printed) await out(ctx, '\n');
     return 0;
   }
 };

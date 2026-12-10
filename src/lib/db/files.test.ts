@@ -10,10 +10,12 @@ import { changeFiles, createFile, filesTable, getFile, hasPageThumb, newFile, pu
 vi.stubGlobal(
   'OffscreenCanvas',
   class {
-    constructor(
-      public width: number,
-      public height: number
-    ) {}
+    width: number;
+    height: number;
+    constructor(width: number, height: number) {
+      this.width = width;
+      this.height = height;
+    }
     getContext = () => ({ drawImage() {} });
     convertToBlob = async (o: { type: string }) => new Blob([`${this.width}x${this.height}`], { type: o.type });
   }

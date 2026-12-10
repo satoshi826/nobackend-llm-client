@@ -91,6 +91,13 @@ describe('the shell', () => {
     expect(r.out).toBe('done\n');
   });
 
+  it('pads every number of seq -w to the wider of FIRST and LAST as written, across batches', async () => {
+    expect((await sh("seq -w 12000 | sed -n '1p;9999p;10001p;12000p'; seq -w 12000 | wc -l")).out).toBe('00001\n09999\n10001\n12000\n12000\n');
+    expect((await sh('seq -s, 10000 | tail -c 7')).out).toBe(',10000\n');
+    expect((await sh('seq -w 1 5 10; seq -w 1 99.5 | head -1; seq -w 5. 1 12 | head -1')).out).toBe('01\n06\n01\n05\n');
+    expect((await sh('seq -w -.5 1 2; seq -w 1 -1 -10 | head -3; seq -w 1.5 1 100.0 | head -1')).out).toBe('-0.5\n00.5\n01.5\n001\n000\n-01\n001.5\n');
+  });
+
   it('can be aborted in an endless loop', async () => {
     const ctl = new AbortController();
     setTimeout(() => ctl.abort(new Error('time')), 50);

@@ -59,12 +59,12 @@ export type Node =
 
 /** A line the shell cannot run: a syntax error (exit 2), or something it does not take */
 export class ParseError extends Error {
-  constructor(
-    message: string,
-    readonly line: number,
-    readonly unsupported = false
-  ) {
+  readonly line: number;
+  readonly unsupported: boolean;
+  constructor(message: string, line: number, unsupported = false) {
     super(message);
+    this.line = line;
+    this.unsupported = unsupported;
   }
 }
 
@@ -137,7 +137,10 @@ class Parser {
   i = 0;
   line = 1;
   private heredocs: Heredoc[] = [];
-  constructor(private s: string) {}
+  private s: string;
+  constructor(s: string) {
+    this.s = s;
+  }
 
   fail(message: string): never {
     throw new ParseError(message, this.line);

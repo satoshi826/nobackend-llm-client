@@ -27,11 +27,10 @@ export interface PrivacyLabel {
 
 /** A provider's error with what it suggests instead, after a content-policy rejection */
 export class MediaApiError extends ProviderFailure {
-  constructor(
-    error: ProviderError,
-    public readonly suggestion?: { prompt?: string; model?: string }
-  ) {
+  readonly suggestion?: { prompt?: string; model?: string };
+  constructor(error: ProviderError, suggestion?: { prompt?: string; model?: string }) {
     super(error);
+    this.suggestion = suggestion;
   }
 }
 

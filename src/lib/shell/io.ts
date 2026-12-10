@@ -26,7 +26,10 @@ export const concat = (parts: Uint8Array[]) => {
 /** What a reader gets: chunks from `next`, and what an earlier reader gave back first */
 export class Input implements Source {
   private back: Uint8Array[] = [];
-  constructor(private next: () => Promise<Uint8Array | null>) {}
+  private next: () => Promise<Uint8Array | null>;
+  constructor(next: () => Promise<Uint8Array | null>) {
+    this.next = next;
+  }
   async read() {
     return this.back.pop() ?? (await this.next());
   }
@@ -89,7 +92,10 @@ export class Pipe implements Sink {
 export class Collector implements Sink {
   private parts: Uint8Array[] = [];
   private size = 0;
-  constructor(private max: number) {}
+  private max: number;
+  constructor(max: number) {
+    this.max = max;
+  }
   async write(d: Uint8Array | string) {
     const b = toBytes(d);
     if (this.size + b.length > this.max) throw new TooBig();
@@ -121,10 +127,12 @@ export class Ends implements Sink {
   private lastSize = 0;
   private total = 0;
   private breaks = 0;
-  constructor(
-    private head: number,
-    private tail: number
-  ) {}
+  private head: number;
+  private tail: number;
+  constructor(head: number, tail: number) {
+    this.head = head;
+    this.tail = tail;
+  }
   async write(d: Uint8Array | string) {
     let b = toBytes(d);
     this.total += b.length;

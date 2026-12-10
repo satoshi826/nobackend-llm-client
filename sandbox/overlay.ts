@@ -40,6 +40,7 @@ export class OverlayFs implements ShellFs {
   /** Bytes held by files the run made or changed */
   private held = 0;
   private clock = 0;
+  private load: (id: string) => Promise<Uint8Array>;
 
   /**
    * tree: every file and folder, each folder before what is in it, '/' first; scratch: folders whose contents are not
@@ -48,8 +49,9 @@ export class OverlayFs implements ShellFs {
   constructor(
     tree: readonly ShellEntry[],
     scratch: readonly string[],
-    private load: (id: string) => Promise<Uint8Array>
+    load: (id: string) => Promise<Uint8Array>
   ) {
+    this.load = load;
     const [top, ...rest] = tree;
     const root = top?.path === '/' ? this.node(top, '', null) : undefined;
     if (!root || !isDir(root)) throw new Error('the tree starts with its top, "/"');

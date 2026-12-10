@@ -40,11 +40,10 @@ function lineCol(text: string, at: number): { line: number; col: number } {
 
 /** Where the scanner found JSON text wrong */
 class JsonError extends Error {
-  constructor(
-    readonly at: number,
-    message: string
-  ) {
+  readonly at: number;
+  constructor(at: number, message: string) {
     super(message);
+    this.at = at;
   }
 }
 

@@ -22,7 +22,10 @@ class FakeFile {
   kind = 'file' as const;
   data: Blob = new Blob([]);
   at = clock++;
-  constructor(public name: string) {}
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
   async getFile() {
     return new File([this.data], this.name, { lastModified: this.at });
   }
@@ -46,7 +49,10 @@ class FakeDir {
   kind = 'directory' as const;
   entries = new Map<string, FakeDir | FakeFile>();
   leave: PermissionState = 'granted';
-  constructor(public name: string) {}
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
   async *values() {
     yield* this.entries.values();
   }

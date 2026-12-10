@@ -12,8 +12,10 @@ type JObj = Map<string, J>;
 
 /** An error a filter raised (error(), a type error): its value */
 class JqError extends Error {
-  constructor(readonly value: J) {
+  readonly value: J;
+  constructor(value: J) {
     super(typeof value === 'string' ? value : dump(value, ''));
+    this.value = value;
   }
 }
 /** A filter that does not compile (exit 3) */
@@ -501,11 +503,13 @@ const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'end', 'as', 'reduce', '
 
 class Parser {
   private i = 0;
-  constructor(
-    private toks: Tok[],
-    /** The variables in scope */
-    private vars: string[]
-  ) {}
+  private toks: Tok[];
+  /** The variables in scope */
+  private vars: string[];
+  constructor(toks: Tok[], vars: string[]) {
+    this.toks = toks;
+    this.vars = vars;
+  }
 
   /** The token `ahead` of here; past the last one, the end */
   private at(ahead = 0): Tok {

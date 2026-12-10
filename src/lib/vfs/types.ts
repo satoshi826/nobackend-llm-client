@@ -58,10 +58,11 @@ export type VfsEvent = { kind: 'put'; nodes: Node[]; held: NodeId[] } | { kind: 
 export type VfsCode = 'ENOENT' | 'EEXIST' | 'ENOTDIR' | 'EISDIR' | 'ENOTEMPTY' | 'EINVAL' | 'EROFS' | 'EAGAIN';
 
 export class VfsError extends Error {
-  constructor(
-    readonly code: VfsCode,
-    readonly subject: string
-  ) {
+  readonly code: VfsCode;
+  readonly subject: string;
+  constructor(code: VfsCode, subject: string) {
     super(`${code}: ${subject}`);
+    this.code = code;
+    this.subject = subject;
   }
 }

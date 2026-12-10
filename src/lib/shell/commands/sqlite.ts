@@ -69,8 +69,10 @@ const DOT_HELP = `.bail on|off             Stop after hitting an error.  Default
 
 /** .quit and .exit: the input stops (code: the status the program exits with, at once) */
 class Stop extends Error {
-  constructor(readonly code: number | null) {
+  readonly code: number | null;
+  constructor(code: number | null) {
     super('stop');
+    this.code = code;
   }
 }
 
@@ -235,13 +237,12 @@ class Cli {
   private out: string[] = [];
   private outSize = 0;
   private engine: SqlEngine | undefined;
+  private ctx: CommandContext;
+  private load: () => Promise<SqlEngine>;
 
-  constructor(
-    private ctx: CommandContext,
-    private load: () => Promise<SqlEngine>,
-    name: string,
-    readonly: boolean
-  ) {
+  constructor(ctx: CommandContext, load: () => Promise<SqlEngine>, name: string, readonly: boolean) {
+    this.ctx = ctx;
+    this.load = load;
     this.file = { path: name === ':memory:' || name === '' ? null : resolvePath(ctx.cwd, name), name, readonly, was: null };
   }
 

@@ -21,11 +21,10 @@ export type Errno = 'ENOENT' | 'EEXIST' | 'EISDIR' | 'ENOTDIR' | 'ENOTEMPTY' | '
 
 /** An error a ShellFs throws: any error with a `code` does; commands print it as coreutils do */
 export class FsError extends Error {
-  constructor(
-    readonly code: Errno,
-    message?: string
-  ) {
+  readonly code: Errno;
+  constructor(code: Errno, message?: string) {
     super(message ?? code);
+    this.code = code;
   }
 }
 
@@ -147,13 +146,14 @@ export type SqlValue = { type: 'null' } | { type: 'integer' | 'real' | 'text'; t
  * (`at`, characters into the SQL given) and where in it SQLite found the error (`offset`, characters; -1 when not said)
  */
 export class SqlError extends Error {
-  constructor(
-    message: string,
-    readonly code: number,
-    readonly at = 0,
-    readonly offset = -1
-  ) {
+  readonly code: number;
+  readonly at: number;
+  readonly offset: number;
+  constructor(message: string, code: number, at = 0, offset = -1) {
     super(message);
+    this.code = code;
+    this.at = at;
+    this.offset = offset;
   }
 }
 

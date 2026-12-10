@@ -599,11 +599,10 @@ export function refusal(id: string, url: string): string | null {
 }
 
 export class KeyError extends Error {
-  constructor(
-    public readonly kind: 'host-mismatch' | 'auth',
-    message: string
-  ) {
+  readonly kind: 'host-mismatch' | 'auth';
+  constructor(kind: 'host-mismatch' | 'auth', message: string) {
     super(message);
+    this.kind = kind;
   }
 }
 

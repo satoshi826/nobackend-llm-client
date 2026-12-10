@@ -19,8 +19,11 @@ export class Vfs {
   private listeners = new Set<(e: VfsEvent) => void>();
   private loading: Promise<void> | null = null;
   private stopWatching: (() => void) | null = null;
+  private store: Store;
 
-  constructor(private store: Store) {}
+  constructor(store: Store) {
+    this.store = store;
+  }
 
   private get tree(): Tree {
     if (!this.paths) {

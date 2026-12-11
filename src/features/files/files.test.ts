@@ -159,9 +159,9 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
     async fetch(url, _signal, to) {
       if (url.includes('decline')) throw missError({ miss: 'declined' });
       const bytes = (path: string, mime: string, kind: 'image' | 'other'): FileEntry => ({ id: `b${++n}`, path: dir + path, mime, kind, origin: { kind: 'web', url }, createdAt: 1, updatedAt: 1, bytes: 3, current: { at: 1, by: 'upload' } });
-      if (url.endsWith('.png')) return { file: bytes('cat.png', 'image/png', 'image'), links: [] };
-      if (url.endsWith('.zip')) return { file: bytes('data.zip', 'application/zip', 'other'), links: [] };
-      return { file: (await deps.write(to ? cleanFileName(to.path, 'txt') : 'page.txt', 'fetched text', to?.makes)).file, links: ['https://a.example/next'] };
+      if (url.endsWith('.png')) return bytes('cat.png', 'image/png', 'image');
+      if (url.endsWith('.zip')) return bytes('data.zip', 'application/zip', 'other');
+      return (await deps.write(to ? cleanFileName(to.path, 'txt') : 'page.txt', 'fetched text', to?.makes)).file;
     },
     skills: {
       list: () => [...skills.keys()].map((name) => ({ name, builtin: name === 'skill-creator', updatedAt: 1 })),
@@ -939,9 +939,6 @@ describe('fetch_file', () => {
     const { deps } = memDeps();
     const file = await run(deps, 'fetch_file', { url: 'https://example.com/a.txt' });
     expect(file.content).toMatch(/^Saved "\/user\/work\/page.txt" from https:\/\/example.com\/a.txt \(text\/plain, 12 bytes\)\. Read it with read_file\.$/);
-    // Its links stay with the result (not for the model): addresses it may fetch next
-    expect(file.details).toMatchObject({ links: ['https://a.example/next'] });
-    expect(file.content).not.toContain('a.example');
     expect((await run(deps, 'read_file', { path: 'page.txt' })).content).toContain('fetched text');
     expect((await run(deps, 'fetch_file', { url: 'https://example.com/cat.png' })).content).toMatch(/^Saved "\/user\/work\/cat.png" .*image\/png, 3 bytes\)\. It is shown to the user in the Files tab; you cannot see it\.$/);
     expect((await run(deps, 'fetch_file', { url: 'https://example.com/data.zip' })).content).toMatch(/application\/zip.*It is not text, so you cannot read it/);

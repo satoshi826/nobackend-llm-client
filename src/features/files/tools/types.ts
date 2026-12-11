@@ -95,10 +95,9 @@ export interface FileToolDeps {
    * Fetch an address through the fetch page (the user is asked there) and save it in the working folder: at `to`
    * (its path there, numbered when taken, the extension its type gives when it has none; makes: the folder this
    * makes), else by the name the address gives. Throws why nothing was fetched (declined, failed or stopped) or
-   * saved. A file comes with its links (a page's, or the addresses written in a text), kept with the result as
-   * addresses the model may fetch next
+   * saved
    */
-  fetch(url: string, signal: AbortSignal, to?: { path: string; makes?: string }): Promise<{ file: FileEntry; links: string[] }>;
+  fetch(url: string, signal: AbortSignal, to?: { path: string; makes?: string }): Promise<FileEntry>;
   /** A file's path as the model sees it (/user/…), when it lies in the working folder */
   pathOf(f: FileEntry): string | undefined;
   /** The first syntax error in a file's text, for the kinds checked (syntax.ts); undefined when none */

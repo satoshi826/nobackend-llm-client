@@ -78,7 +78,7 @@ describe('a session of calls in a scene', () => {
     expect(saved!.asked).toEqual(['The fetch page asked the user whether to save https://example.com/data/q4.csv; the user allowed it.']);
     expect(saved!.result?.content).toMatch(/^Saved "\/user\/sales-report\/q4.csv" from https:\/\/example.com\/data\/q4.csv \(text\/csv/);
     expect((await readText((await exists('sales-report/q4.csv'))!.id)).trim().split('\n')).toHaveLength(13);
-    expect(missing!.asked[0]).toContain('(an address the model put together: the page marks its new parts)');
+    expect(missing!.asked).toEqual(['The fetch page asked the user whether to save https://example.com/data/q3.csv; the user allowed it.']);
     expect(missing!.result).toEqual({ content: containing('404'), isError: true });
     expect(declined!.result?.isError).toBe(true);
     expect(await exists('sales-report/q4-again.csv')).toBeUndefined();

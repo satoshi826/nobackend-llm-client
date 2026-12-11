@@ -2,7 +2,7 @@
 // or goes to a site the user chose not to be asked about for this mode; any other is asked about like a new address.
 // (An open redirect on a remembered site would otherwise take whatever the model put in the address to any site.)
 import { fetchableUrl } from '../src/lib/fetcher/protocol';
-import { remembers } from './composed';
+import { remembers } from './sites';
 
 /** Redirects followed in one fetch, asked about or not */
 export const MAX_REDIRECTS = 5;

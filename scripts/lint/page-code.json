@@ -15,5 +15,5 @@
     "src/lib/tools/services.ts",
     "src/lib/vault/protocol.ts"
   ],
-  "fetch": ["src/lib/fetcher/protocol.ts", "src/lib/i18n/index.ts", "src/lib/parse.ts", "vault/dom.ts"]
+  "fetch": ["src/lib/fetcher/protocol.ts", "src/lib/fetcher/readable.ts", "src/lib/i18n/index.ts", "src/lib/parse.ts", "vault/dom.ts"]
 }

@@ -28,7 +28,6 @@ import type { Tool } from '../../../lib/tools/types';
 import { t } from '../messages';
 import { t as tm } from '../../../lib/messages';
 import { fetchFromWeb } from '../../../state/fetch-page';
-import { checkFetch } from '../../../state/fetch-check';
 import type { Fetched } from '../../../lib/fetcher/protocol';
 import { SANDBOX_REFETCH } from '../../../lib/fetcher/config';
 import { settings } from '../../../state/settings';
@@ -347,7 +346,7 @@ function toolsNow(ctx: ToolProviderContext): string[] {
  * offers more of them)
  */
 function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRecord[]) {
-  const { conv, history } = ctx;
+  const { conv } = ctx;
   const scale = resultScale(ctx.model?.contextLength);
   const dir = () => workDirOf(conv.id);
   const attachments = () => attachmentsOf(conv.id, messages);
@@ -369,11 +368,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
     {
       workDir: dir,
       async fetch(url, signal, to) {
-        const r = await fetchFromWeb(url, 'save', signal, await checkFetch(url, conv, history));
-        const file = await saveFetched(r, conv, to);
-        // Its own chunk (with DOMPurify), as when a page is read
-        const { fileLinks } = await import('../../../lib/fetcher/page-text');
-        return { file, links: fileLinks(r) };
+        return saveFetched(await fetchFromWeb(url, 'save', signal), conv, to);
       },
       write: (path, data, makes, origin) => (typeof data === 'string' ? writeInWorkDir(conv, path, data, makes, origin) : writeBytesInWorkDir(conv, path, data, data.type, makes, origin)),
       attachments,

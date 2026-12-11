@@ -11,7 +11,7 @@ import { t } from './messages';
 /** A fetch in progress, else the fetch page's settings (the Jina Reader key, the sites not asked about) when open */
 export function FetchDialog() {
   const req = fetchRequest.value;
-  if (req) return <FetchFrame key={req.url + req.mode} title={t('fetchPage.title')} src={fetchPageUrl({ url: req.url, mode: req.mode, check: req.check })} done={req.done} />;
+  if (req) return <FetchFrame key={req.url + req.mode} title={t('fetchPage.title')} src={fetchPageUrl({ url: req.url, mode: req.mode })} done={req.done} />;
   if (fetchSettingsOpen.value) return <FetchFrame key="settings" title={t('fetchPage.settings')} src={fetchPageUrl({ view: 'settings' })} done={() => (fetchSettingsOpen.value = false)} />;
   return null;
 }

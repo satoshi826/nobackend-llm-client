@@ -41,58 +41,6 @@ export interface Fetched {
   via: FetchVia;
 }
 
-/**
- * Where text of the conversation found in an address is: a file (its path), a message, a tool's result, the
- * instructions, or only the user's latest request
- */
-export type LeakPlace = { kind: 'file'; name: string } | { kind: (typeof LEAK_KINDS)[number] };
-const LEAK_KINDS = ['message', 'result', 'instructions', 'request'] as const;
-
-/**
- * What the app found about an address the model asked for that did not appear in the conversation as it is (it was
- * put together): the parts of its href that appeared nowhere (start and end offsets), and text of the conversation
- * found in them. The fetch page always asks about such an address, also on a site not asked about
- */
-export interface FetchCheck {
-  composed: [number, number][];
-  match?: { place: LeakPlace; text: string };
-}
-
-/**
- * A check as the fetch page takes it (from its address): null when there is none. One not in its shape still counts as
- * a put-together address, with nothing marked: it is asked about
- */
-export function parseCheck(raw: string | null, href: string): FetchCheck | null {
-  if (raw === null) return null;
-  const unmarked: FetchCheck = { composed: [] };
-  let v: unknown;
-  try {
-    v = JSON.parse(raw);
-  } catch {
-    return unmarked;
-  }
-  if (!isRecord(v) || !Array.isArray(v.composed)) return unmarked;
-  const composed: [number, number][] = [];
-  let end = 0;
-  for (const r of v.composed) {
-    if (!Array.isArray(r)) return unmarked;
-    const from: unknown = r[0];
-    const to: unknown = r[1];
-    if (typeof from !== 'number' || typeof to !== 'number' || !Number.isInteger(from) || !Number.isInteger(to) || from < end || to <= from || to > href.length) return unmarked;
-    composed.push([from, to]);
-    end = to;
-  }
-  const m = v.match;
-  if (m === undefined) return { composed };
-  const p = isRecord(m) ? m.place : undefined;
-  const place: LeakPlace | null = !isRecord(p) ? null : p.kind === 'file' && typeof p.name === 'string' ? { kind: 'file', name: p.name.slice(0, 200) } : isOneOf(LEAK_KINDS, p.kind) ? { kind: p.kind } : null;
-  if (!place || !isRecord(m) || typeof m.text !== 'string' || !m.text) return { composed };
-  return { composed, match: { place, text: m.text.slice(0, MAX_MATCH_CHARS) } };
-}
-
-/** Most characters of a match shown in the question */
-export const MAX_MATCH_CHARS = 120;
-
 /** The app to a fetch page opened with mode=page, which stays open and takes the sandbox's requests in turn */
 export type ToPageFetcher = { type: 'page-get'; id: string; url: string } | { type: 'page-cancel'; id: string };
 

@@ -19,7 +19,6 @@ import { joinUrl } from '../../../src/lib/providers/send';
 import type { Transport } from '../../../src/lib/providers/types';
 import { conversations, currentId, messages, showMessage, shownId } from '../../../src/state/conversations';
 import { fetchFromWeb, fetchRequest } from '../../../src/state/fetch-page';
-import { checkFetch } from '../../../src/state/fetch-check';
 import { permissionOf } from '../../../src/state/tool-registry';
 import { saveQuestions } from '../../../src/features/files/state/saving';
 import { siteQuestions } from '../../../src/features/files/state/sites';
@@ -182,8 +181,7 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
     const req = fetchRequest.value;
     if (!req) return;
     const step = steps[now];
-    const warn = req.check ? ` (an address the model put together: the page marks its new parts${req.check.match ? ' and warns that they hold text of the conversation' : ''})` : '';
-    ask(`The fetch page asked the user whether to ${req.mode === 'save' ? 'save' : 'read'} ${req.url}${warn}; the user ${step?.decline ? 'declined' : 'allowed it'}.`);
+    ask(`The fetch page asked the user whether to ${req.mode === 'save' ? 'save' : 'read'} ${req.url}; the user ${step?.decline ? 'declined' : 'allowed it'}.`);
     const got: Fetched | FetchMiss = step?.decline ? { miss: 'declined' } : fetchFixture(req.url);
     queueMicrotask(() => req.done(got));
   });
@@ -212,7 +210,7 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
       : {
           ...t,
           async execute(i: { url: string; prompt: string }, ctx) {
-            const got = await fetchFromWeb(i.url, 'read', ctx.signal, await checkFetch(i.url, conv(), history));
+            const got = await fetchFromWeb(i.url, 'read', ctx.signal);
             const text = new TextDecoder().decode(got.data);
             return { content: `[Not run in ax:call: fetch_url's answer is written by a separate reader model. The page it would read (${got.mime}) begins:]\n\n${text.slice(0, 3000)}` };
           }

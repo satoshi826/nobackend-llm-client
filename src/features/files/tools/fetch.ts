@@ -44,12 +44,11 @@ export function fetchTool(c: ToolContext, reach: SandboxReach): Tool<{ url: stri
       if (!i.path && !c.deps.workDir()) throw new TranslatedError(() => t('tool.fetchNoFolder', { name: baseName(new URL(i.url).pathname) || 'file' }));
       const w = i.path ? saveAt(c, i.path) : undefined;
       const rest = w && i.path && !isAbsolute(i.path) ? await c.withoutFolderName(w.inner) : undefined;
-      const r = await c.deps.fetch(i.url, ctx.signal, w && { path: rest ?? w.inner, makes: w.makes });
-      const f = r.file;
+      const f = await c.deps.fetch(i.url, ctx.signal, w && { path: rest ?? w.inner, makes: w.makes });
       const saved = `Saved ${c.shown(f)} from ${i.url} (${f.mime}, ${f.bytes} bytes).`;
       const next =
         f.kind === 'text' || f.kind === 'pdf' ? ' Read it with read_file.' : f.kind === 'image' ? ' It is shown to the user in the Files tab; you cannot see it.' : ' It is not text, so you cannot read it; it is kept for the user.';
-      return { content: saved + next, details: { ...details(f), links: r.links } };
+      return { content: saved + next, details: details(f) };
     }
   };
 }

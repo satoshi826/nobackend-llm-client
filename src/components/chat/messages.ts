@@ -143,7 +143,7 @@ export const t = defineMessages(
     /** {share} is replaced by the Share icon */
     'install.iosHow': '共有ボタン {share} から「ホーム画面に追加」を選んでください。ホーム画面のアプリは Safari とは別にデータを持つため、今あるデータはバックアップで移してください。',
     /** {menu} is replaced by Chrome's menu icon (three dots) */
-    'install.androidHow': 'Chrome のメニュー {menu} から「アプリをインストール」を選んでください（ない場合は「ホーム画面に追加」）。今あるデータはそのまま使えます。'
+    'install.androidHow': 'Chrome のメニュー {menu} から「ホーム画面に追加」を選び、「インストール」を選んでください。今あるデータはそのまま使えます。'
   },
   {
     en: {
@@ -271,7 +271,7 @@ export const t = defineMessages(
       'keep.askWhy': 'You can ask the browser to keep the data.',
       'install.iosWhy': "Safari on iPhone and iPad deletes the data of sites that aren't on your Home Screen (conversations, files, API keys) when they aren't opened for 7 days.",
       'install.iosHow': 'Tap Share {share} and choose “Add to Home Screen”. The Home Screen app keeps its data apart from Safari, so bring what you have over with a backup.',
-      'install.androidHow': "In Chrome's menu {menu}, choose “Install app” (or “Add to Home screen” if it isn't there). The data you have stays with the app."
+      'install.androidHow': "In Chrome's menu {menu}, choose “Add to Home screen”, then “Install”. The data you have stays with the app."
     },
     zh: {
       'composer.placeholder': '输入消息',
@@ -396,7 +396,7 @@ export const t = defineMessages(
       'keep.askWhy': '可以请浏览器保留数据。',
       'install.iosWhy': 'iPhone 和 iPad 上的 Safari 会删除未添加到主屏幕、且 7 天未打开的网站数据（对话、文件、API 密钥）。',
       'install.iosHow': '点按分享按钮 {share}，选择“添加到主屏幕”。主屏幕上的应用与 Safari 的数据是分开的，现有数据请用备份转移。',
-      'install.androidHow': '在 Chrome 菜单 {menu} 中选择“安装应用”（没有时选择“添加到主屏幕”）。现有数据可以照常使用。'
+      'install.androidHow': '在 Chrome 菜单 {menu} 中选择“添加到主屏幕”，然后选择“安装”。现有数据可以照常使用。'
     }
   }
 );

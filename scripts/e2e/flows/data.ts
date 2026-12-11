@@ -256,7 +256,7 @@ export const install: Flow = {
     await ask(android, 'Something worth keeping');
     await daysLater(android, 8);
     await android.reload();
-    await keepNote(android).getByText('Install app').waitFor();
+    await keepNote(android).getByText('Add to Home screen', { exact: false }).waitFor();
     if (await keepNote(android).getByRole('button', { name: 'Install', exact: true }).count()) throw new Error('Chrome on Android got an Install button with no offer to use');
     await keepNote(android).getByRole('button', { name: 'Close' }).click();
     await keepNote(android).waitFor({ state: 'detached' });

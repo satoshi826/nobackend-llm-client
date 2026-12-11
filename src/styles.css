@@ -41,6 +41,43 @@ body {
   font-family: var(--font-sans);
 }
 
+/* ---- Touch: the app shell holds still as an app's does ----
+   No pull-to-refresh or rubber band on the page, no grey flash on a tap, and the controls and bars (pressed, not
+   read) neither select nor open the long-press menu. What the user may copy (messages, code, fields, files) is
+   outside these and stays selectable. */
+html,
+body {
+  overscroll-behavior: none;
+}
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+button,
+label,
+header,
+nav,
+[role='tab'],
+[role='tablist'],
+[role='menuitem'],
+[role='menuitemcheckbox'],
+[role='option'],
+[role='switch'] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* A field inside one of them (a search box in a bar, a name in its label) is typed in and selected as any other */
+input,
+textarea,
+[contenteditable] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* Every list, page and dialog body that scrolls carries it: its scrolling stops at its ends, never moving what is behind */
+.scroll-thin {
+  overscroll-behavior: contain;
+}
+
 /* ---- Glass surfaces ---- */
 /* backdrop-filter: the -webkit- form first, the standard one last. The CSS minifier treats them as one
    property and keeps only the last declaration, so the standard one must come last or Chrome gets no blur. */

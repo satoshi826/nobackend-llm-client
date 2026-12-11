@@ -97,13 +97,27 @@ export const backCloses: Flow = {
 export const phoneBack: Flow = {
   name: 'phone-back',
   label:
-    'on a phone, Back from a conversation shows the chat list, whose conversation opens it again → Back from the Files tab shows the list too → Back from the list leaves the app',
+    'on a phone, the page holds still and controls do not select their text, while a message and the input box do → Back from a conversation shows the chat list, whose conversation opens it again → Back from the Files tab shows the list too → Back from the list leaves the app',
   async run({ page, url, shot }) {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto(url);
     await addVenice(page);
     await ask(page, 'A conversation on a phone');
     const chat = await page.evaluate(() => location.hash);
+
+    // The page holds still, and controls do not select their text, while a message and the input box do
+    const touch = await page.evaluate(() => {
+      const style = (el: Element | null) => (el ? getComputedStyle(el) : null);
+      const message = document.querySelector('[data-message-id] .md');
+      return [
+        style(document.documentElement)?.overscrollBehaviorY,
+        style(document.querySelector('button'))?.userSelect,
+        style(message)?.userSelect,
+        style(document.querySelector('textarea'))?.userSelect,
+        style(document.querySelector('.chat-scroll'))?.overscrollBehaviorY
+      ].join();
+    });
+    if (touch !== 'none,none,auto,text,contain') throw new Error(`The page, a button, a message, the input box and the conversation's scrolling are ${touch}`);
 
     // Back from the conversation: the list, the conversation still under it
     await back(page);

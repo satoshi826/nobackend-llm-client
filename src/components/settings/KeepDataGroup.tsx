@@ -37,27 +37,32 @@ export function KeepDataGroup() {
         label={t('keep.browser')}
         hint={t('keep.browserHint')}
         control={
-          kept ? (
+          // Install stays offered while the browser offers it, kept or not: an installed app is more than kept data
+          // (a window of its own, a folder's leave kept between visits)
+          kept && !installPrompt.value ? (
             <Done text={t('keep.done')} />
           ) : appleMobile ? undefined : (
-            <div class="flex flex-wrap justify-end gap-2">
+            <div class="flex flex-wrap items-center justify-end gap-2">
+              {kept && <Done text={t('keep.done')} />}
               {installPrompt.value && (
                 <Button variant="outline" class="text-xs" onClick={() => void installApp()}>
                   <Icon name="install" class="size-3.5" />
                   {t('privacy.install')}
                 </Button>
               )}
-              <Button
-                variant="outline"
-                class="text-xs"
-                onClick={async () => {
-                  const ok = await requestKeepData();
-                  showToast(ok ? t('privacy.persistGranted') : t('privacy.persistDenied'), ok ? 'info' : 'error');
-                }}
-              >
-                <Icon name="shield" class="size-3.5" />
-                {tc('keep.ask')}
-              </Button>
+              {!kept && (
+                <Button
+                  variant="outline"
+                  class="text-xs"
+                  onClick={async () => {
+                    const ok = await requestKeepData();
+                    showToast(ok ? t('privacy.persistGranted') : t('privacy.persistDenied'), ok ? 'info' : 'error');
+                  }}
+                >
+                  <Icon name="shield" class="size-3.5" />
+                  {tc('keep.ask')}
+                </Button>
+              )}
             </div>
           )
         }

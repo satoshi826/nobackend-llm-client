@@ -3,6 +3,7 @@ import type { ChatMessage, ModelInfo, ProviderError } from '../providers/types';
 import type { UsageRecord } from '../usage';
 import type { Sealed, SealedChunks } from '../crypto/data';
 import { tableWritten } from './changes';
+import type { SealedRow, SealedTable } from './sealed';
 import type { Node, Stamp } from '../vfs/types';
 
 export type { SavedBy, Stamp } from '../vfs/types';
@@ -206,16 +207,29 @@ export interface ModelRecord extends ModelInfo {
   fetchedAt: number;
 }
 
+/** The record each sealed table holds */
+interface SealedRecords {
+  conversations: Conversation;
+  messages: MessageRecord;
+  skills: Skill;
+  skillFiles: SkillFileRecord;
+  nodes: NodeRecord;
+  fileData: FileData;
+}
+
+/** A row of a sealed table as stored: its type shows the plain fields only (unseal gives the record) */
+export type StoredRow<Tb extends SealedTable> = SealedRow<Tb, SealedRecords[Tb]>;
+
 export class AppDB extends Dexie {
-  conversations!: Table<Conversation, string>;
-  messages!: Table<MessageRecord, string>;
+  conversations!: Table<StoredRow<'conversations'>, string>;
+  messages!: Table<StoredRow<'messages'>, string>;
   models!: Table<ModelRecord, [string, string]>;
   settings!: Table<SettingRecord, string>;
-  skills!: Table<Skill, string>;
-  skillFiles!: Table<SkillFileRecord, string>;
+  skills!: Table<StoredRow<'skills'>, string>;
+  skillFiles!: Table<StoredRow<'skillFiles'>, string>;
   usage!: Table<UsageRecord, string>;
-  nodes!: Table<NodeRecord, string>;
-  fileData!: Table<FileData, string>;
+  nodes!: Table<StoredRow<'nodes'>, string>;
+  fileData!: Table<StoredRow<'fileData'>, string>;
 
   constructor(name = 'nobackend-llm-client') {
     super(name);

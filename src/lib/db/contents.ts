@@ -19,7 +19,7 @@
 // getFile() (a lazy File; shown through object URLs); encrypted ones are decrypted in the Worker a chunk at a time,
 // transferred back and joined into a Blob. Where OPFS is missing (some private modes), this module keeps using
 // IndexedDB.
-import { approxBytes, db, type FileData } from './schema';
+import { approxBytes, db, type StoredRow } from './schema';
 import { currentDataKey, seal, unseal } from './sealed';
 import { isStoredAs, openStored, storedBytes } from './bytes';
 import type { DataKey } from '../crypto/data';
@@ -28,13 +28,13 @@ import type { Content, Contents, Slot } from '../vfs/store';
 const rowId = (fileId: string, slot: Slot) => `${fileId}:${slot}`;
 
 /** A content's stored row: a text sealed with the record's key, bytes encrypted apart in chunks */
-async function rowOf(fileId: string, slot: Slot, content: Content, key: DataKey | null): Promise<FileData> {
+async function rowOf(fileId: string, slot: Slot, content: Content, key: DataKey | null): Promise<StoredRow<'fileData'>> {
   const id = rowId(fileId, slot);
   return typeof content === 'string' ? seal('fileData', { id, fileId, text: content }, key) : { id, fileId, data: await storedBytes(content, key) };
 }
 
 /** A file's contents as their stored rows (the slots given), encrypted with `key`: made before a transaction, which ends as soon as it waits on anything but the database */
-export const contentRows = (fileId: string, contents: Contents, key: DataKey | null): Promise<FileData[]> =>
+export const contentRows = (fileId: string, contents: Contents, key: DataKey | null): Promise<StoredRow<'fileData'>[]> =>
   Promise.all((['current', 'previous', 'thumb'] as const).flatMap((slot) => {
     const c = contents[slot];
     return c === undefined ? [] : [rowOf(fileId, slot, c, key)];
@@ -93,7 +93,7 @@ export async function removeContents(fileIds: string[], alongside?: () => Promis
 export async function resealContents(fileId: string, from: DataKey | null, to: DataKey | null, alongside: () => Promise<unknown>): Promise<void> {
   const rows = await db().fileData.where('fileId').equals(fileId).toArray();
   const resealed = await Promise.all(
-    rows.map(async (r): Promise<FileData> => {
+    rows.map(async (r): Promise<StoredRow<'fileData'>> => {
       if (!('data' in r)) return seal('fileData', await unseal(r, from), to);
       if (isStoredAs(r.data, from, to)) return r;
       return { ...r, data: await storedBytes(await openStored(r.data, '', from), to) };

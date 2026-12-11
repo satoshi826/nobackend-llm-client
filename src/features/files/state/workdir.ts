@@ -13,6 +13,7 @@ import { filesVersion } from '../../../state/stored';
 import { computed } from '@preact/signals';
 import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings } from '../../../state/feature-settings';
+import { booleanOf, fieldsOf } from '../../../lib/parse';
 import { contributedDynamicTools, contributedTools, registerToolProvider } from '../../../state/tool-registry';
 import { filesNote, makeFileTools, NO_FOLDER_NOTE, pathContext, RUN_JAVASCRIPT, type SkillFolders } from '../tools';
 import { makeRunJavaScriptTool } from '../script';
@@ -42,7 +43,7 @@ import { noFile, noSkillFile, notText } from '../tools/context';
 import { resultScale } from '../../../lib/tools/caps';
 
 /** Let chat models work on the files of their working folder (the file tools) */
-export const fileSettings = defineFeatureSettings('files', { fileTools: true });
+export const fileSettings = defineFeatureSettings('files', (v) => ({ fileTools: booleanOf(fieldsOf(v).fileTools) ?? true }));
 
 /**
  * Keep what was fetched, as it is, in the conversation's working folder (so its tools can reach it): a text file as

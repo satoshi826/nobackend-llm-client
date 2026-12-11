@@ -4,14 +4,15 @@
 // right away).
 import type { VideoJob, VideoParams } from '../../records';
 import type { ParamList } from '../../../../lib/providers/types';
-import { MediaApiError, type CallContext, type PrivacyLabel } from '../../api';
+import { MediaApiError, MODEL_PRIVACIES, type CallContext, type ModelPrivacy, type PrivacyLabel } from '../../api';
+import { booleanOf, fieldsOf, finiteOf, isOneOf, isRecord, listOf, recordOf, stringOf, stringsOf } from '../../../../lib/parse';
 import { t } from '../messages';
 
 export interface VideoModelInfo {
   providerId: string;
   id: string;
   name: string;
-  privacy: 'private' | 'anonymized' | 'unknown';
+  privacy: ModelPrivacy;
   /** What the model starts from: a prompt, a first frame (an image) with a prompt, or either */
   input: 'text' | 'image' | 'either';
   /** Seconds it can make */
@@ -31,6 +32,31 @@ export interface VideoModelInfo {
    */
   perSecond?: Record<string, number>;
   offline?: boolean;
+}
+
+/** A model as the app stored it (its cached list): undefined when a field it must have is missing or of another type */
+export function videoModelInfoOf(v: unknown): VideoModelInfo | undefined {
+  const f = fieldsOf(v);
+  const providerId = stringOf(f.providerId);
+  const id = stringOf(f.id);
+  const name = stringOf(f.name);
+  if (providerId === undefined || id === undefined || name === undefined || !isOneOf(MODEL_PRIVACIES, f.privacy) || !isOneOf(['text', 'image', 'either'], f.input) || !isOneOf(['always', 'optional', 'none'], f.audio)) return undefined;
+  return {
+    providerId,
+    id,
+    name,
+    privacy: f.privacy,
+    input: f.input,
+    durations: listOf(f.durations).flatMap((x) => finiteOf(x) ?? []),
+    resolutions: stringsOf(f.resolutions),
+    aspects: stringsOf(f.aspects),
+    audio: f.audio,
+    lastFrame: booleanOf(f.lastFrame),
+    seed: booleanOf(f.seed),
+    negativePrompt: booleanOf(f.negativePrompt),
+    perSecond: isRecord(f.perSecond) ? recordOf(f.perSecond, finiteOf) : undefined,
+    offline: booleanOf(f.offline)
+  };
 }
 
 /** The images a video starts and ends at */

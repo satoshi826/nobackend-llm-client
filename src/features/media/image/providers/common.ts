@@ -1,16 +1,19 @@
 // What every image provider shares: the model description, its sizes, prices, reference images and options.
-import type { ImageExtras, ImageParams } from '../../records';
+import { IMAGE_FORMATS, type ImageExtras, type ImageParams } from '../../records';
+import { MODEL_PRIVACIES, type ModelPrivacy } from '../../api';
+import { booleanOf, fieldsOf, finiteOf, isOneOf, isRecord, listOf, recordOf, stringOf, stringsOf } from '../../../../lib/parse';
 import { formatNumber, TranslatedError } from '../../../../lib/i18n';
 import { t } from '../messages';
 
 /** Anime model families prompted with Danbooru tags, each with its own recommended quality tags (presets.ts) */
-export type TagFamily = 'animagine' | 'noobai' | 'pony' | 'illustrious';
+export const TAG_FAMILIES = ['animagine', 'noobai', 'pony', 'illustrious'] as const;
+export type TagFamily = (typeof TAG_FAMILIES)[number];
 
 export interface ImageModelInfo {
   providerId: string;
   id: string;
   name: string;
-  privacy: 'private' | 'anonymized' | 'unknown';
+  privacy: ModelPrivacy;
   traits: string[];
   /** How the model wants its prompt: Danbooru-style tags (anime SDXL families) or natural sentences */
   promptStyle: 'tags' | 'natural';
@@ -59,6 +62,79 @@ export type ExtraParam =
   | { key: 'promptRewrite'; kind: 'switch'; default: boolean };
 
 type Extra<K extends ExtraParam['kind']> = Extract<ExtraParam, { kind: K }>;
+
+/** A model as the app stored it (its cached list): undefined when a field it must have is missing or of another type */
+export function imageModelInfoOf(v: unknown): ImageModelInfo | undefined {
+  const f = fieldsOf(v);
+  const providerId = stringOf(f.providerId);
+  const id = stringOf(f.id);
+  const name = stringOf(f.name);
+  if (providerId === undefined || id === undefined || name === undefined || !isOneOf(MODEL_PRIVACIES, f.privacy) || !isOneOf(['tags', 'natural'], f.promptStyle) || !isRecord(f.constraints) || !isRecord(f.pricing)) return undefined;
+  const c = f.constraints;
+  const p = f.pricing;
+  const perReference = fieldsOf(p.perReference);
+  const usd = finiteOf(perReference.usd);
+  const included = finiteOf(perReference.included);
+  return {
+    providerId,
+    id,
+    name,
+    privacy: f.privacy,
+    traits: stringsOf(f.traits),
+    promptStyle: f.promptStyle,
+    family: isOneOf(TAG_FAMILIES, f.family) ? f.family : undefined,
+    promptLimit: finiteOf(f.promptLimit),
+    constraints: {
+      widthHeightDivisor: finiteOf(c.widthHeightDivisor),
+      sizes: listOf(c.sizes).flatMap((x) => {
+        const s = fieldsOf(x);
+        const sizeId = stringOf(s.id);
+        return sizeId === undefined ? [] : [{ id: sizeId, aspect: stringOf(s.aspect), tier: stringOf(s.tier), price: finiteOf(s.price) }];
+      }),
+      defaultSize: stringOf(c.defaultSize),
+      tierLabel: isOneOf(['resolution', 'quality'], c.tierLabel) ? c.tierLabel : undefined
+    },
+    pricing: {
+      generation: finiteOf(p.generation),
+      withReferences: finiteOf(p.withReferences),
+      perReference: usd === undefined || included === undefined ? undefined : { usd, included },
+      referencesUnpriced: p.referencesUnpriced === true ? true : undefined
+    },
+    maxImages: finiteOf(f.maxImages),
+    references: isRecord(f.references) ? referencesOf(f.references) : undefined,
+    options: Array.isArray(f.options) ? f.options.filter((x) => isOneOf(IMAGE_OPTIONS, x)) : undefined,
+    extras: Array.isArray(f.extras) ? f.extras.flatMap((x) => extraParamOf(x) ?? []) : undefined,
+    offline: booleanOf(f.offline)
+  };
+}
+
+function referencesOf(r: Record<string, unknown>): ReferenceCapability {
+  const content = fieldsOf(r.content);
+  const style = fieldsOf(r.style);
+  const contentMax = finiteOf(content.max);
+  const styleMax = finiteOf(style.max);
+  return {
+    content: contentMax === undefined ? undefined : { max: contentMax, required: content.required === true ? true : undefined, strength: content.strength === true ? true : undefined },
+    style: styleMax === undefined ? undefined : { max: styleMax, strength: style.strength === true ? true : undefined }
+  };
+}
+
+function extraParamOf(v: unknown): ExtraParam | undefined {
+  const f = fieldsOf(v);
+  if (f.kind === 'range' && isOneOf(['steps', 'guidance', 'compression'], f.key)) {
+    const [min, max, step, def] = [f.min, f.max, f.step, f.default].map(finiteOf);
+    if (min === undefined || max === undefined || step === undefined || def === undefined) return undefined;
+    return { key: f.key, kind: 'range', min, max, step, default: def, formats: Array.isArray(f.formats) ? f.formats.filter((x) => isOneOf(IMAGE_FORMATS, x)) : undefined };
+  }
+  if (f.kind === 'choice' && isOneOf(['quality', 'background', 'moderation'], f.key)) {
+    return { key: f.key, kind: 'choice', values: stringsOf(f.values), default: stringOf(f.default), prices: isRecord(f.prices) ? recordOf(f.prices, (x) => recordOf(x, finiteOf)) : undefined };
+  }
+  if (f.kind === 'switch' && f.key === 'promptRewrite') {
+    const def = booleanOf(f.default);
+    return def === undefined ? undefined : { key: 'promptRewrite', kind: 'switch', default: def };
+  }
+  return undefined;
+}
 
 /** The value chosen for a model's setting, when the model takes it */
 function taken(s: ExtraParam, chosen: ImageExtras | undefined): number | string | boolean | undefined {
@@ -222,7 +298,8 @@ export function promptStyleOf(name: string, description = ''): Pick<ImageModelIn
 /** A prompt's length as providers count it (code points, so an emoji is one) */
 export const promptLength = (s: string) => [...s].length;
 
-export type ImageOption = 'seed' | 'negativePrompt' | 'styles' | 'enhance';
+const IMAGE_OPTIONS = ['seed', 'negativePrompt', 'styles', 'enhance'] as const;
+export type ImageOption = (typeof IMAGE_OPTIONS)[number];
 
 /** Whether image mode should offer an option for this model (every one while the model is not known) */
 export const hasOption = (m: ImageModelInfo | undefined, k: ImageOption) => !m || !!m.options?.includes(k);

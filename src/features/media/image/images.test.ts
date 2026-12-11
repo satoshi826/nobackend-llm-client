@@ -205,7 +205,7 @@ describe('image storage', () => {
     const raw = (await db().nodes.get('w1'))!;
     expect(JSON.stringify(raw)).not.toContain('cat.png');
     expect((await unseal(raw)).name).toBe('cat.png');
-    expect(raw.attrs).toBeUndefined();
+    expect(raw).not.toHaveProperty('attrs');
     const listed = () => listImages().then((l) => l.find((i) => i.id === 'w1'));
     expect([(await listed())?.path, (await listed())?.origin]).toEqual([info.path, info.origin]);
     const ex = await exportImages();

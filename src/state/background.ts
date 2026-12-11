@@ -4,21 +4,8 @@
 import { signal } from '@preact/signals';
 import * as repo from '../lib/db/repo';
 import { saveSettings, settings } from './settings';
-
-export type GlowPreset = 'moonlight' | 'aurora' | 'ocean' | 'dusk' | 'ember' | 'forest' | 'sakura' | 'glacier' | 'aurum' | 'mono';
-
-export interface BackgroundSetting {
-  kind: 'glow' | 'solid' | 'image';
-  preset: GlowPreset;
-  /** How fast the light drifts: 1 = normal, 0 = still (0–3) */
-  speed: number;
-  /** Solid colour */
-  color: string;
-  /** How much the picture is darkened under the text (0–0.8) */
-  dim: number;
-}
-
-export const DEFAULT_BACKGROUND: BackgroundSetting = { kind: 'glow', preset: 'moonlight', speed: 1, color: '#0b0d17', dim: 0.45 };
+import { stringOf } from '../lib/parse';
+import { DEFAULT_BACKGROUND, type BackgroundSetting, type GlowPreset } from './background-setting';
 
 /** Colours and strengths of the three light blobs per set (dark theme) */
 export const GLOW_PRESETS: Record<GlowPreset, { colors: [string, string, string]; opacity: [number, number, number] }> = {
@@ -33,7 +20,6 @@ export const GLOW_PRESETS: Record<GlowPreset, { colors: [string, string, string]
   aurum: { colors: ['#ca8a04', '#b45309', '#fde68a'], opacity: [0.2, 0.16, 0.08] },
   mono: { colors: ['#52525b', '#71717a', '#a1a1aa'], opacity: [0.3, 0.22, 0.1] }
 };
-export const GLOW_ORDER: GlowPreset[] = ['moonlight', 'aurora', 'ocean', 'dusk', 'ember', 'forest', 'sakura', 'glacier', 'aurum', 'mono'];
 export const MAX_SPEED = 3;
 
 export const backgroundOf = (): BackgroundSetting => ({ ...DEFAULT_BACKGROUND, ...settings.value.background });
@@ -51,7 +37,7 @@ let loaded = false;
 export async function loadBackgroundImage() {
   if (loaded) return;
   loaded = true;
-  backgroundImage.value = await repo.getSetting<string | null>(IMAGE_KEY, null);
+  backgroundImage.value = await repo.getSetting(IMAGE_KEY, (v) => stringOf(v) ?? null);
 }
 
 /** Downscale (long edge 2560 px) and store a picture from the device */

@@ -6,7 +6,7 @@ import type { Conversation } from '../../../lib/db/schema';
 import type { ImageParams } from '../records';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
 import { currentConv, updateConversation } from '../../../state/conversations';
-import { promptLength, type ImageModelInfo } from './providers/common';
+import { imageModelInfoOf, promptLength, type ImageModelInfo } from './providers/common';
 import type { ImageProvider } from './providers/types';
 import { TAG_PRESETS, isPresetNegative, sentPrompt } from './presets';
 import { callContext, listContext, mediaModels, PROVIDERS } from '../models';
@@ -24,6 +24,7 @@ const images = mediaModels<ImageModelInfo, ImageProvider>({
   ready: readyImageProviders,
   /** v6: the options a model takes are listed (none when left out) */
   cacheKey: (id) => `cache:imageModels:v6:${id}`,
+  parseModel: imageModelInfoOf,
   text: { unsupported: (id) => t('err.unsupportedProvider', { id }), needKey: () => t('bar.needKey') }
 });
 export const {

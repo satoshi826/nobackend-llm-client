@@ -6,15 +6,30 @@ import { getSetting, setSetting } from '../../../lib/db/repo';
 import { mainView, sidebarOpen, sidebarTab } from '../../../state/ui';
 import { openPreview } from '../../../state/preview';
 import { pushHash, registerRoute, setHash } from '../../../state/router';
-import { isOneOf } from '../../../lib/parse';
+import { fieldsOf, isOneOf } from '../../../lib/parse';
 
 export type FilerView = 'all' | 'text' | 'image' | 'other' | 'document' | 'upload';
-export type FilerSort = 'updated' | 'name' | 'type' | 'size';
-export type FilerOrder = 'asc' | 'desc';
+const FILER_LAYOUTS = ['grid', 'list'] as const;
+const FILER_SORTS = ['updated', 'name', 'type', 'size'] as const;
+const FILER_ORDERS = ['asc', 'desc'] as const;
+export type FilerSort = (typeof FILER_SORTS)[number];
+export type FilerOrder = (typeof FILER_ORDERS)[number];
 export interface FilerPrefs {
-  layout: 'grid' | 'list';
+  layout: (typeof FILER_LAYOUTS)[number];
   sort: FilerSort;
   order: FilerOrder;
+}
+const DEFAULT_PREFS: FilerPrefs = { layout: 'grid', sort: 'updated', order: 'desc' };
+
+/** The preferences as stored, each missing or unknown one as its default */
+function filerPrefsOf(v: unknown): FilerPrefs {
+  const f = fieldsOf(v);
+  const d = DEFAULT_PREFS;
+  return {
+    layout: isOneOf(FILER_LAYOUTS, f.layout) ? f.layout : d.layout,
+    sort: isOneOf(FILER_SORTS, f.sort) ? f.sort : d.sort,
+    order: isOneOf(FILER_ORDERS, f.order) ? f.order : d.order
+  };
 }
 
 export const filerView = signal<FilerView>('all');
@@ -23,14 +38,14 @@ export const filerConversation = signal<string | null>(null);
 /** The folder open ('todo-app/'; null is the top) */
 export const filerFolder = signal<string | null>(null);
 export const filerQuery = signal('');
-export const filerPrefs = signal<FilerPrefs>({ layout: 'grid', sort: 'updated', order: 'desc' });
+export const filerPrefs = signal(DEFAULT_PREFS);
 
 const PREFS_KEY = 'ui:filer';
 let prefsLoaded = false;
 export async function loadFilerPrefs() {
   if (prefsLoaded) return;
   prefsLoaded = true;
-  filerPrefs.value = { ...filerPrefs.value, ...(await getSetting<Partial<FilerPrefs>>(PREFS_KEY, {})) };
+  filerPrefs.value = await getSetting(PREFS_KEY, filerPrefsOf);
 }
 export async function setFilerPrefs(patch: Partial<FilerPrefs>) {
   filerPrefs.value = { ...filerPrefs.value, ...patch };

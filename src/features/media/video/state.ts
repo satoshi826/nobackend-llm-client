@@ -17,11 +17,11 @@ import { conversations, currentConv, currentId, messages, persistDraft, saveMess
 import { beginRun, endRun } from '../../../state/runs';
 import { cancelSuggestions } from '../../../state/suggestions';
 import { showToast } from '../../../state/ui';
-import { isDone, type VideoDone, type VideoModelInfo, type VideoProvider } from './providers/types';
+import { isDone, videoModelInfoOf, type VideoDone, type VideoModelInfo, type VideoProvider } from './providers/types';
 import { posterOf } from './poster';
 import { callContext, mediaModels, messageErrorOf, PROVIDERS } from '../models';
 import { MediaApiError } from '../api';
-import { modelRef, PENDING_VIDEOS, readyVideoProviders, setVideoMode, videoProgress, videoReady } from '../state';
+import { modelRef, PENDING_VIDEOS, pendingVideosOf, readyVideoProviders, setVideoMode, videoProgress, videoReady } from '../state';
 import { setVideoDefaults, videoSettings } from './settings';
 import { t } from './messages';
 
@@ -29,6 +29,7 @@ const videos = mediaModels<VideoModelInfo, VideoProvider>({
   providers: PROVIDERS.video,
   ready: readyVideoProviders,
   cacheKey: (id) => `cache:videoModels:${id}`,
+  parseModel: videoModelInfoOf,
   text: { unsupported: (id) => t('err.unsupportedProvider', { id }), needKey: () => t('bar.needKey') }
 });
 export const {
@@ -152,7 +153,7 @@ let pendingWrites = Promise.resolve();
 /** One change at a time (jobs finishing together must not drop each other's entry) */
 function setPending(convId: string, messageId: string, on: boolean): Promise<void> {
   pendingWrites = pendingWrites.then(async () => {
-    const list = (await repo.getSetting<{ convId: string; messageId: string }[]>(PENDING_VIDEOS, [])).filter((x) => x.messageId !== messageId);
+    const list = (await repo.getSetting(PENDING_VIDEOS, pendingVideosOf)).filter((x) => x.messageId !== messageId);
     await repo.setSetting(PENDING_VIDEOS, on ? [...list, { convId, messageId }] : list);
   });
   return pendingWrites;
@@ -320,7 +321,7 @@ async function storeVideo(conv: Conversation, messageId: string, video: Blob) {
 
 /** Go on waiting for the jobs a reload (or locking) cut (state.ts asks once the data can be read) */
 export async function resumeVideoJobs() {
-  for (const { convId, messageId } of await repo.getSetting<{ convId: string; messageId: string }[]>(PENDING_VIDEOS, [])) {
+  for (const { convId, messageId } of await repo.getSetting(PENDING_VIDEOS, pendingVideosOf)) {
     const conv = conversations.value.find((c) => c.id === convId);
     const m = conv && (await repo.listMessages(convId)).find((x) => x.id === messageId);
     if (!conv || !m?.video?.job || !keyReady(m.video.params.providerId)) {

@@ -11,6 +11,7 @@ import { contentMime, extOf, isTextMime, pathKey, textMimeFromName } from '../..
 import type { PackageFile, SkillPackage } from '../../lib/skills/package';
 import { BUILTIN_NAMES, BUILTIN_SKILLS } from '../../lib/skills/builtin';
 import { defineFeatureSettings } from '../../state/feature-settings';
+import { fieldsOf, stringsOf } from '../../lib/parse';
 import { settings } from '../../state/settings';
 import { registerDataLoader, registerHeldData } from '../../state/lifecycle';
 import { keepData } from '../../state/keep-data';
@@ -45,9 +46,8 @@ const BUILTINS = BUILTIN_SKILLS.map((b): Skill & { needs?: 'pageApi' } => ({
 }));
 /** Built-in skills offered (including ones turned off): those whose setting is on */
 export const builtinSkills = computed((): Skill[] => BUILTINS.filter((b) => !b.needs || settings.value[b.needs]));
-const skillDefaults: { disabledBuiltinSkills: string[] } = { disabledBuiltinSkills: [] };
 /** Built-in skills that are turned off */
-export const skillSettings = defineFeatureSettings('skills', skillDefaults);
+export const skillSettings = defineFeatureSettings('skills', (v) => ({ disabledBuiltinSkills: stringsOf(fieldsOf(v).disabledBuiltinSkills) }));
 /** Usable skills (enabled built-ins + user skills) */
 export const allSkills = computed(() => [...builtinSkills.value.filter((s) => !skillSettings.value.value.disabledBuiltinSkills.includes(s.name)), ...skills.value]);
 /** Skills the model can choose from the list */

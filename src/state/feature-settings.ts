@@ -20,15 +20,18 @@ export interface FeatureSettingsOptions {
   sealed?: boolean;
 }
 
-export function defineFeatureSettings<T extends object>(id: string, defaults: T, { sealed = false }: FeatureSettingsOptions = {}): FeatureSettings<T> {
+/**
+ * parse reads the stored record into the settings, each field that is missing or of another type as its default
+ * (parse(undefined): the defaults)
+ */
+export function defineFeatureSettings<T extends object>(id: string, parse: (v: unknown) => T, { sealed = false }: FeatureSettingsOptions = {}): FeatureSettings<T> {
   const key = `settings:${id}`;
-  const value = signal<T>(defaults);
+  const value = signal(parse(undefined));
   const read = sealed ? repo.getSealedSetting : repo.getSetting;
   const write = sealed ? repo.setSealedSetting : repo.setSetting;
   if (sealed) repo.sealSettingKey(key);
   const load = async () => {
-    const stored = await read<Partial<T> | null>(key, null);
-    if (stored) value.value = { ...defaults, ...stored };
+    value.value = await read(key, parse);
   };
   if (sealed) registerDataLoader(load);
   else loaders.push(load);

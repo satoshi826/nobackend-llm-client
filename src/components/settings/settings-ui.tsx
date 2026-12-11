@@ -1,7 +1,7 @@
 // Building blocks of the settings screen, shared with the settings tabs that features register
 import type { ComponentChildren } from 'preact';
 import { isOneOf } from '../../lib/parse';
-import type { Permission } from '../../lib/tools/types';
+import { PERMISSIONS, type Permission } from '../../lib/tools/types';
 import { keyStatus } from '../../state/keys';
 import { modelKey, providerById, visibleModels } from '../../state/models';
 import { saveSettings, settings } from '../../state/settings';
@@ -14,8 +14,6 @@ import { ModelSortSelect } from '../ModelSortSelect';
 
 /** Label of a permission choice (call it at render time: the language can change) */
 const permLabel = (p: Permission): string => t(`perm.${p}`);
-/** The choices of "Confirm before running", in the order shown */
-const PERMISSIONS = ['ask', 'allow', 'deny'] as const satisfies readonly Permission[];
 
 // ---- Grouped lists: each group of settings is one card, its rows divided by lines ----
 // A hint stays in view only when it is short and needed to choose right every time (a warning, a cost, a consequence

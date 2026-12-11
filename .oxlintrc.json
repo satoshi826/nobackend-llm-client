@@ -73,7 +73,7 @@
       "rules": { "typescript/no-explicit-any": "off" }
     },
     {
-      "files": ["scripts/e2e/**", "src/components/**", "src/lib/crypto/**", "src/lib/db/**", "src/lib/platform/**", "src/state/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "files": ["scripts/e2e/**", "src/components/**", "src/lib/platform/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
       "rules": { "typescript/consistent-type-assertions": "off" }
     },
     {
@@ -95,10 +95,6 @@
     {
       "files": ["src/lib/platform/**"],
       "rules": { "typescript/no-unsafe-argument": "off" }
-    },
-    {
-      "files": ["src/lib/db/**"],
-      "rules": { "typescript/no-unnecessary-type-parameters": "off" }
     },
     {
       "files": ["src/lib/db/**"],

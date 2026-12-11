@@ -1,7 +1,9 @@
 // Filtering and sorting the model list (used by the model picker)
 import type { ModelInfo } from './providers/types';
 
-export type ModelSort = 'recommended' | 'name' | 'newest' | 'price' | 'context';
+/** The orders of a model list, in the order they are offered */
+export const MODEL_SORTS = ['recommended', 'newest', 'name', 'price', 'context'] as const;
+export type ModelSort = (typeof MODEL_SORTS)[number];
 export type ModelFilter = 'private' | 'reasoning' | 'vision' | 'webSearch' | 'free';
 
 export const FILTER_ORDER: ModelFilter[] = ['private', 'reasoning', 'vision', 'webSearch', 'free'];

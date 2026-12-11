@@ -5,9 +5,10 @@ import { exportBackup } from '../lib/db/export';
 import { readBytes, storeBytes } from '../lib/db/files';
 import { resetCatalog } from '../lib/db/catalog';
 import { db } from '../lib/db/schema';
+import { seal, unseal } from '../lib/db/sealed';
 import { BackupPasswordNeeded, ENCRYPTED_BACKUP_FORMAT, importFromFile } from './data';
 
-const chat = () => db().conversations.put({ id: 'c1', title: 'secret chat', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'venice', modelId: 'm', pinned: 0, tags: [] });
+const chat = async () => db().conversations.put(await seal('conversations', { id: 'c1', title: 'secret chat', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'venice', modelId: 'm', pinned: 0, tags: [] }));
 
 beforeEach(async () => {
   await Promise.all(db().tables.map((t) => t.clear()));
@@ -24,7 +25,7 @@ describe('encrypted backups', () => {
     await expect(importFromFile(file, 'wrong-pass')).rejects.toThrow(/パスワード/);
     const r = await importFromFile(file, 'backup-pass');
     expect(r.conversations).toBe(1);
-    expect((await db().conversations.get('c1'))?.title).toBe('secret chat');
+    expect((await unseal((await db().conversations.get('c1'))!)).title).toBe('secret chat');
   });
 
   it('still opens one encrypted whole, as written before chunks', { timeout: 30_000 }, async () => {

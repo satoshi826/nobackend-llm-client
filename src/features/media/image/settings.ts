@@ -1,12 +1,13 @@
 // Image settings: image mode's last options (where it starts from), the format images are saved in, and the image
 // tool's and downloads' switches.
 import { computed } from '@preact/signals';
-import type { ImageExtras, ImageFormat } from '../records';
+import { IMAGE_FORMATS, parseImageExtras, type ImageExtras, type ImageFormat } from '../records';
 import { defineFeatureSettings } from '../../../state/feature-settings';
 import { modelRef } from '../state';
 import type { ImageModelInfo } from './providers/common';
-import type { QualityTagsByFamily } from './presets';
-import type { TagSuggestions } from './tags';
+import { qualityTagsByFamilyOf, type QualityTagsByFamily } from './presets';
+import { TAG_SUGGESTIONS, type TagSuggestions } from './tags';
+import { booleanOf, fieldsOf, finiteOf, isOneOf, recordOf, stringOf } from '../../../lib/parse';
 
 export interface ImageDefaults {
   /** The default image model (Settings → 画像): used by the generate_image tool and image mode */
@@ -50,11 +51,47 @@ const DEFAULT_IMAGE_SETTINGS: ImageFeatureSettings = {
   imageTool: true,
   tagSuggestions: 'auto'
 };
-// Sealed: image mode's last options hold the user's own text (the negative prompt)
-export const imageSettings = defineFeatureSettings('images', DEFAULT_IMAGE_SETTINGS, { sealed: true });
 
-/** Image mode's options, with the defaults of options added after they were saved */
-export const imageDefaults = computed((): ImageDefaults => ({ ...DEFAULT_IMAGE_SETTINGS.imageDefaults, ...imageSettings.value.value.imageDefaults }));
+/** Image mode's options as stored, each missing or of another type as its default */
+function imageDefaultsOf(v: unknown): ImageDefaults {
+  const f = fieldsOf(v);
+  const d = DEFAULT_IMAGE_SETTINGS.imageDefaults;
+  return {
+    providerId: stringOf(f.providerId) ?? d.providerId,
+    model: stringOf(f.model) ?? d.model,
+    size: stringOf(f.size) ?? d.size,
+    aspectRatio: stringOf(f.aspectRatio) ?? d.aspectRatio,
+    variants: finiteOf(f.variants) ?? d.variants,
+    style: stringOf(f.style) ?? d.style,
+    negativePrompt: stringOf(f.negativePrompt) ?? d.negativePrompt,
+    enhancePrompt: booleanOf(f.enhancePrompt) ?? d.enhancePrompt,
+    seed: stringOf(f.seed) ?? d.seed,
+    qualityTags: booleanOf(f.qualityTags) ?? d.qualityTags,
+    qualityTagsByFamily: qualityTagsByFamilyOf(f.qualityTagsByFamily),
+    strength: finiteOf(f.strength) ?? d.strength,
+    styleStrength: finiteOf(f.styleStrength) ?? d.styleStrength,
+    extras: recordOf(f.extras, parseImageExtras)
+  };
+}
+
+/** The image settings as stored, each missing or of another type as its default */
+function imageSettingsOf(v: unknown): ImageFeatureSettings {
+  const f = fieldsOf(v);
+  const d = DEFAULT_IMAGE_SETTINGS;
+  return {
+    imageFormat: isOneOf(IMAGE_FORMATS, f.imageFormat) ? f.imageFormat : d.imageFormat,
+    imageDefaults: imageDefaultsOf(f.imageDefaults),
+    downloadParameters: booleanOf(f.downloadParameters) ?? d.downloadParameters,
+    imageTool: booleanOf(f.imageTool) ?? d.imageTool,
+    tagSuggestions: isOneOf(TAG_SUGGESTIONS, f.tagSuggestions) ? f.tagSuggestions : d.tagSuggestions
+  };
+}
+
+// Sealed: image mode's last options hold the user's own text (the negative prompt)
+export const imageSettings = defineFeatureSettings('images', imageSettingsOf, { sealed: true });
+
+/** Image mode's options */
+export const imageDefaults = computed((): ImageDefaults => imageSettings.value.value.imageDefaults);
 
 /** The aspect ratios offered for models sized by width and height, and to generate_image */
 export const ASPECTS = ['1:1', '4:3', '3:4', '16:9', '9:16'];

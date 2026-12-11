@@ -5,7 +5,7 @@ import { db, type Skill } from './schema';
 import * as repo from './repo';
 import { DATA_KEY_SETTING, setDataKey } from './sealed';
 import { listSkillFiles, listSkills, putSkill, readSkillFileData } from './skills';
-import { MIRROR_LIMIT, mirrorSummary, openedAnew, restoreMirror, storedCounts, writeMarker, writeMirror, readStored, type Marker } from './mirror';
+import { markerOf, MIRROR_LIMIT, mirrorSummary, openedAnew, restoreMirror, storedCounts, writeMarker, writeMirror, readStored } from './mirror';
 
 /** localStorage as a browser has it (Node has none) */
 function fakeStorage(): Storage {
@@ -23,6 +23,8 @@ function fakeStorage(): Storage {
 }
 
 const ALL = ['settings', 'skills'] as const;
+/** A setting's value as it is stored */
+const asStored = (v: unknown) => v;
 const skill = (id: string, name = id, body = 'Use reference/a.md.'): Skill => ({ id, name, description: 'Plans trips.', body, modelInvocable: true, createdAt: 1, updatedAt: 1 });
 const file = (path: string, data: string | Uint8Array<ArrayBuffer>, mime = 'text/markdown') => ({ path, mime, data: new Blob([data], { type: mime }) });
 /** Everything the copy keeps, as one text */
@@ -56,9 +58,9 @@ describe('the copy in localStorage', () => {
     const files = await listSkillFiles('s1');
     expect(files.map((f) => f.path)).toEqual(['reference/a.md']);
     expect(await (await readSkillFileData(files[0]!.id))!.text()).toBe('# Kyoto');
-    expect(await repo.getSetting('settings', {})).toEqual({ language: 'ja', toolPermissions: { fetch_url: 'allow' } });
-    expect(await repo.getSetting('ui:filer', {})).toEqual({ view: 'grid' });
-    expect(await repo.getSetting('appearance:backgroundImage', null)).toBeNull();
+    expect(await repo.getSetting('settings', asStored)).toEqual({ language: 'ja', toolPermissions: { fetch_url: 'allow' } });
+    expect(await repo.getSetting('ui:filer', asStored)).toEqual({ view: 'grid' });
+    expect(await repo.getSetting('appearance:backgroundImage', asStored)).toBeUndefined();
   });
 
   it('skips a skill whose name is taken by then', async () => {
@@ -68,6 +70,19 @@ describe('the copy in localStorage', () => {
     await putSkill(skill('s2', 'notes', 'Made again.'));
     expect((await restoreMirror(async () => generateDataKey())).skipped).toEqual(['notes']);
     expect((await listSkills()).map((s) => s.body)).toEqual(['Made again.']);
+  });
+
+  it('leaves out a row of the copy that is not a stored row', async () => {
+    await putSkill(skill('s1', 'trip-planner'));
+    await putSkill(skill('s2', 'notes'));
+    await repo.setSetting('settings', { language: 'ja' });
+    await writeMirror(ALL);
+    const part = (name: string) => [...Array(localStorage.length).keys()].map((i) => localStorage.key(i)!).find((k) => k.endsWith(`:mirror:${name}`))!;
+    localStorage.setItem(part('skills'), localStorage.getItem(part('skills'))!.replace('"name":"notes"', '"name":7'));
+    localStorage.setItem(part('settings'), localStorage.getItem(part('settings'))!.replace('"key":"settings"', '"key":"settings","enc":"not bytes"'));
+    await emptyDatabase();
+    expect(await restoreMirror(() => Promise.reject(new Error('no key is needed')))).toMatchObject({ skills: 1, settings: 0 });
+    expect((await listSkills()).map((s) => s.name)).toEqual(['trip-planner']);
   });
 
   it('with a passphrase keeps only the encrypted form, and opens it with its own data key to store it with the one in use', async () => {
@@ -104,7 +119,7 @@ describe('the copy in localStorage', () => {
     expect((await listSkills())[0]!.body).toBe('Secret skill body');
     const [f] = await listSkillFiles('s1');
     expect(await (await readSkillFileData(f!.id))!.text()).toBe('Secret file text');
-    expect(await repo.getSealedSetting('settings:chat', {})).toEqual({ instructions: 'Secret instructions' });
+    expect(await repo.getSealedSetting('settings:chat', asStored)).toEqual({ instructions: 'Secret instructions' });
   });
 
   it('stays under its limit, leaving out the largest skill files first', async () => {
@@ -127,7 +142,7 @@ describe('the copy in localStorage', () => {
     await repo.putConversation({ id: 'c1', title: 't', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [] });
     await repo.putConversation({ id: 'c2', title: 't', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], temporary: true });
     await writeMarker();
-    expect(readStored<Marker>('marker')).toMatchObject({ conversations: 1, skills: 1, messages: 0, files: 0 });
+    expect(markerOf(readStored('marker'))).toMatchObject({ conversations: 1, skills: 1, messages: 0, files: 0 });
     expect(await storedCounts()).toMatchObject({ conversations: 1 });
   });
 });

@@ -13,6 +13,7 @@ import { fetchFromWeb } from '../../state/fetch-page';
 import { checkFetch } from '../../state/fetch-check';
 import { parseModelRef, providerOptionsFor, recordUsage } from '../../state/request-helpers';
 import { defineFeatureSettings } from '../../state/feature-settings';
+import { booleanOf, fieldsOf, isOneOf, stringOf } from '../../lib/parse';
 import { registerToolProvider } from '../../state/tool-registry';
 import { chatOptionsOf, toolOn } from '../../state/chat-options';
 import { t } from './messages';
@@ -32,7 +33,13 @@ interface WebSettings {
   readerModel: string;
 }
 
-export const webSettings = defineFeatureSettings<WebSettings>('web', { enabled: true, searchEngine: 'builtin', readerModel: '' });
+/** Web settings as stored, each field missing or of another type as its default */
+function webSettingsOf(v: unknown): WebSettings {
+  const f = fieldsOf(v);
+  return { enabled: booleanOf(f.enabled) ?? true, searchEngine: isOneOf(SEARCH_ENGINES, f.searchEngine) ? f.searchEngine : 'builtin', readerModel: stringOf(f.readerModel) ?? '' };
+}
+
+export const webSettings = defineFeatureSettings('web', webSettingsOf);
 
 export type SearchRoute = 'native' | 'tools' | null;
 

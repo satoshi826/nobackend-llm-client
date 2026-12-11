@@ -1,9 +1,9 @@
 // Repository layer. Temporary chat conversations are kept in memory only and never written to IndexedDB.
 // With a passphrase, the content of conversations, messages and skills is stored encrypted (sealed.ts).
-import { db, type Conversation, type MessageRecord, type ModelRecord } from './schema';
+import type { Table } from 'dexie';
+import { db, type Conversation, type MessageRecord, type ModelRecord, type StoredRow } from './schema';
 import type { UsageRecord } from '../usage';
-import { openValue, seal, sealValue, unseal, type SealedTable } from './sealed';
-import type { Sealed } from '../crypto/data';
+import { openValue, seal, sealValue, unseal } from './sealed';
 import type { DataKey } from '../crypto/data';
 import { DATA_TABLES } from './data-tables';
 import { contentCount } from './contents';
@@ -82,10 +82,10 @@ export async function listMessages(conversationId: string): Promise<MessageRecor
 export async function listHead(conversationId: string, leafId: string, n: number): Promise<{ messages: MessageRecord[]; all: boolean }> {
   if (memConversations.has(conversationId)) return { messages: await listMessages(conversationId), all: true };
   const { rows, count } = await db().transaction('r', db().messages, async () => {
-    const path = new Map<string, MessageRecord>();
+    const path = new Map<string, StoredRow<'messages'>>();
     let id: string | null = leafId;
     while (id && path.size < n && !path.has(id)) {
-      const m: MessageRecord | undefined = await db().messages.get(id);
+      const m: StoredRow<'messages'> | undefined = await db().messages.get(id);
       if (m?.conversationId !== conversationId) break;
       path.set(m.id, m);
       id = m.parentId;
@@ -251,9 +251,9 @@ export async function replaceModels(providerId: string, models: Omit<ModelRecord
 export const listAllModels = () => db().models.toArray();
 
 // ---- settings ----
-export async function getSetting<T>(key: string, fallback: T): Promise<T> {
-  const r = await db().settings.get(key);
-  return r ? (r.value as T) : fallback;
+/** A setting as parse reads its stored value (parse(undefined) when there is none: its default) */
+export async function getSetting<T>(key: string, parse: (v: unknown) => T): Promise<T> {
+  return parse((await db().settings.get(key))?.value);
 }
 export const setSetting = (key: string, value: unknown) => db().settings.put({ key, value });
 
@@ -266,9 +266,9 @@ const sealedSettingKeys = new Set<string>();
 export function sealSettingKey(key: string) {
   sealedSettingKeys.add(key);
 }
-export async function getSealedSetting<T>(key: string, fallback: T): Promise<T> {
-  const r = (await db().settings.get(key)) as { value?: unknown; enc?: Sealed } | undefined;
-  return r ? openValue<T>(r) : fallback;
+export async function getSealedSetting<T>(key: string, parse: (v: unknown) => T): Promise<T> {
+  const r = await db().settings.get(key);
+  return parse(r ? await openValue(r) : undefined);
 }
 export async function setSealedSetting(key: string, value: unknown) {
   await db().settings.put({ key, ...(await sealValue(value)) });
@@ -277,23 +277,20 @@ export async function setSealedSetting(key: string, value: unknown) {
 export const putSetting = (key: string, value: unknown) => (sealedSettingKeys.has(key) ? setSealedSetting(key, value) : setSetting(key, value));
 async function resealSettings(from: DataKey | null, to: DataKey | null) {
   for (const key of sealedSettingKeys) {
-    const r = (await db().settings.get(key)) as { value?: unknown; enc?: Sealed } | undefined;
+    const r = await db().settings.get(key);
     if (r) await db().settings.put({ key, ...(await sealValue(await openValue(r, from), to)) });
   }
 }
 
 // ---- Switching encryption on/off (setting / removing the passphrase) ----
-const CORE_SEALED_TABLES = ['conversations', 'messages', 'skills'] as const;
-
-/** Encrypt / decrypt every row of one sealed table (also used by data tables that store sealed rows) */
-export async function resealTable(t: SealedTable, from: DataKey | null, to: DataKey | null, onProgress?: (done: number, total: number) => void): Promise<void> {
-  const d = db();
-  const rows = await d.table(t).toArray();
+/** Rewrite every row of a table in its new form (reseal gives it), a batch at a time */
+async function resealRows<Row>(table: Table<Row, string>, reseal: (row: Row) => Promise<Row>, onProgress?: (done: number, total: number) => void): Promise<void> {
+  const rows = await table.toArray();
   let done = 0;
   for (let i = 0; i < rows.length; i += 200) {
     const out = [];
-    for (const raw of rows.slice(i, i + 200)) out.push(await seal(t, await unseal(raw, from), to));
-    await d.table(t).bulkPut(out);
+    for (const raw of rows.slice(i, i + 200)) out.push(await reseal(raw));
+    await table.bulkPut(out);
     done += out.length;
     onProgress?.(done, rows.length);
   }
@@ -304,7 +301,10 @@ export async function resealTable(t: SealedTable, from: DataKey | null, to: Data
  * from is the current key (to open already-encrypted data). If interrupted, running it again processes only the rest.
  */
 export async function resealAll(from: DataKey | null, to: DataKey | null, onProgress?: (done: number, total: number) => void): Promise<void> {
-  for (const t of CORE_SEALED_TABLES) await resealTable(t, from, to, onProgress);
+  const d = db();
+  await resealRows(d.conversations, async (r) => seal('conversations', await unseal(r, from), to), onProgress);
+  await resealRows(d.messages, async (r) => seal('messages', await unseal(r, from), to), onProgress);
+  await resealRows(d.skills, async (r) => seal('skills', await unseal(r, from), to), onProgress);
   for (const t of DATA_TABLES) await t.reseal?.(from, to, onProgress);
   await resealSettings(from, to);
   clearSearchCache();

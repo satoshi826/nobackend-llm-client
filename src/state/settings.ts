@@ -2,14 +2,15 @@ import { signal } from '@preact/signals';
 import * as repo from '../lib/db/repo';
 import { defineFeatureSettings } from './feature-settings';
 import { registerHeldData } from './lifecycle';
-import { detectLang, getLang, setLang, setLanguageTracker, type Lang } from '../lib/i18n';
+import { detectLang, getLang, LANGS, setLang, setLanguageTracker, type Lang } from '../lib/i18n';
 import { loadLanguage } from '../lib/i18n/load';
-import type { Permission } from '../lib/tools/types';
-import type { SandboxNetwork } from '../lib/sandbox/client';
+import { PERMISSIONS, type Permission } from '../lib/tools/types';
+import { SANDBOX_NETWORKS, type SandboxNetwork } from '../lib/sandbox/client';
+import { booleanOf, fieldsOf, finiteOf, isOneOf, listOf, recordOf, stringOf, stringsOf } from '../lib/parse';
 
 export type { ModelSort, ModelFilter } from '../lib/model-list';
-import type { ModelSort, ModelFilter } from '../lib/model-list';
-import type { BackgroundSetting } from './background';
+import { FILTER_ORDER, MODEL_SORTS, type ModelSort, type ModelFilter } from '../lib/model-list';
+import { backgroundFrom, type BackgroundSetting } from './background-setting';
 
 export interface Settings {
   /** Last used model (new chats start with it) */
@@ -132,19 +133,66 @@ export const settings = signal<Settings>(DEFAULT_SETTINGS);
 /** How wide the sidebar may be made (px) */
 export const SIDEBAR_WIDTH = { min: 220, max: 480 };
 
-/** Stored settings over the defaults (tool permissions merged one by one) */
-export function settingsFrom(stored: Partial<Settings>): Settings {
-  return { ...DEFAULT_SETTINGS, ...stored, toolPermissions: { ...DEFAULT_SETTINGS.toolPermissions, ...stored.toolPermissions } };
+const THEMES = ['system', 'light', 'dark'] as const;
+
+/** The stored settings: each field missing or of another type takes its default (tool permissions one by one) */
+export function settingsFrom(stored: unknown): Settings {
+  const f = fieldsOf(stored);
+  const d = DEFAULT_SETTINGS;
+  const str = (v: unknown, fallback: string) => stringOf(v) ?? fallback;
+  const num = (v: unknown, fallback: number) => finiteOf(v) ?? fallback;
+  const numOrNull = (v: unknown, fallback: number | null) => (v === null ? null : (finiteOf(v) ?? fallback));
+  const bool = (v: unknown, fallback: boolean) => booleanOf(v) ?? fallback;
+  const background = backgroundFrom(f.background);
+  return {
+    lastProviderId: str(f.lastProviderId, d.lastProviderId),
+    lastModelId: str(f.lastModelId, d.lastModelId),
+    modelSort: isOneOf(MODEL_SORTS, f.modelSort) ? f.modelSort : d.modelSort,
+    modelFilters: listOf(f.modelFilters).filter((x) => isOneOf(FILTER_ORDER, x)),
+    theme: isOneOf(THEMES, f.theme) ? f.theme : d.theme,
+    ...(background ? { background } : {}),
+    language: f.language === 'auto' || isOneOf(LANGS, f.language) ? f.language : d.language,
+    providerSettings: recordOf(f.providerSettings, (x) => recordOf(x, booleanOf)),
+    temperature: numOrNull(f.temperature, d.temperature),
+    maxToolSteps: num(f.maxToolSteps, d.maxToolSteps),
+    lastBackupAt: numOrNull(f.lastBackupAt, d.lastBackupAt),
+    keepDataAskedAt: numOrNull(f.keepDataAskedAt, d.keepDataAskedAt),
+    keepNoteAt: numOrNull(f.keepNoteAt, d.keepNoteAt),
+    dataRiskNotes: bool(f.dataRiskNotes, d.dataRiskNotes),
+    enabledProviders: stringsOf(f.enabledProviders),
+    addresses: recordOf(f.addresses, stringOf),
+    resendReasoning: bool(f.resendReasoning, d.resendReasoning),
+    autoCompact: bool(f.autoCompact, d.autoCompact),
+    compactThreshold: num(f.compactThreshold, d.compactThreshold),
+    compactModel: str(f.compactModel, d.compactModel),
+    passphrasePrompted: bool(f.passphrasePrompted, d.passphrasePrompted),
+    autoLockMinutes: num(f.autoLockMinutes, d.autoLockMinutes),
+    smoothScroll: bool(f.smoothScroll, d.smoothScroll),
+    sidebarWidth: num(f.sidebarWidth, d.sidebarWidth),
+    replySuggestions: bool(f.replySuggestions, d.replySuggestions),
+    developerMode: bool(f.developerMode, d.developerMode),
+    appInfoTools: bool(f.appInfoTools, d.appInfoTools),
+    codeRunButtons: bool(f.codeRunButtons, d.codeRunButtons),
+    htmlFilePreview: bool(f.htmlFilePreview, d.htmlFilePreview),
+    sandboxNetwork: isOneOf(SANDBOX_NETWORKS, f.sandboxNetwork) ? f.sandboxNetwork : d.sandboxNetwork,
+    pageApi: bool(f.pageApi, d.pageApi),
+    backupIncludeImages: bool(f.backupIncludeImages, d.backupIncludeImages),
+    favoriteModels: stringsOf(f.favoriteModels),
+    suggestionCount: num(f.suggestionCount, d.suggestionCount),
+    suggestionTurns: num(f.suggestionTurns, d.suggestionTurns),
+    suggestionModel: str(f.suggestionModel, d.suggestionModel),
+    toolPermissions: { ...d.toolPermissions, ...recordOf(f.toolPermissions, (x) => (isOneOf(PERMISSIONS, x) ? x : undefined)) }
+  };
 }
 
 /**
  * The user's own text among the core settings: the instructions every chat is sent with (state/instructions.ts).
  * Sealed with a passphrase like conversations, so it is read with the data, after unlocking
  */
-export const textSettings = defineFeatureSettings('chat', { instructions: '' }, { sealed: true });
+export const textSettings = defineFeatureSettings('chat', (v) => ({ instructions: stringOf(fieldsOf(v).instructions) ?? '' }), { sealed: true });
 
 export async function loadSettings() {
-  settings.value = settingsFrom(await repo.getSetting<Partial<Settings>>('settings', {}));
+  settings.value = await repo.getSetting('settings', settingsFrom);
   applyTheme();
   await applyLanguage();
 }

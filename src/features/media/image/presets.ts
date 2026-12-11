@@ -3,7 +3,8 @@
 // without its rating tags "safe" / "nsfw"), WAI-Illustrious for Illustrious models (civitai.com/models/827184), and
 // Pony Diffusion V6 XL (civitai.com/models/257749; it needs no negative prompt).
 import type { ImageParams } from '../records';
-import type { ImageModelInfo, TagFamily } from './providers/common';
+import { TAG_FAMILIES, type ImageModelInfo, type TagFamily } from './providers/common';
+import { fieldsOf, stringOf } from '../../../lib/parse';
 
 export interface TagPreset {
   /** The family's name, as Civitai and the community name the base model (not translated) */
@@ -39,6 +40,17 @@ export const tagModelLabel = (m: Pick<ImageModelInfo, 'promptStyle' | 'family'>)
 export const isPresetNegative = (s: string) => Object.values(TAG_PRESETS).some((p) => p.negative === s);
 
 export type QualityTagsByFamily = Partial<Record<TagFamily, string>>;
+
+/** The quality tags changed per family as stored: those of a known family that are text */
+export function qualityTagsByFamilyOf(v: unknown): QualityTagsByFamily {
+  const f = fieldsOf(v);
+  const out: QualityTagsByFamily = {};
+  for (const family of TAG_FAMILIES) {
+    const text = stringOf(f[family]);
+    if (text !== undefined) out[family] = text;
+  }
+  return out;
+}
 
 /** A family's quality tags: the user's own, else the recommended ones */
 export const qualityTagsText = (family: TagFamily, byFamily: QualityTagsByFamily) => byFamily[family] ?? TAG_PRESETS[family].quality;

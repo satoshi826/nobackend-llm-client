@@ -3,6 +3,7 @@
 // (PLAIN_FIELDS); everything else is bundled into enc and encrypted.
 // Crypto cannot be awaited inside an IndexedDB transaction, so conversion happens before writes and after reads.
 import { openJSON, sealJSON, type DataKey, type Sealed } from '../crypto/data';
+import { fieldsOf } from '../parse';
 import { t } from './messages';
 
 let dataKey: DataKey | null = null;
@@ -42,20 +43,36 @@ export const PLAIN_FIELDS = {
 } as const;
 
 export type SealedTable = keyof typeof PLAIN_FIELDS;
-type WithEnc<T> = T & { enc?: Sealed };
+/** The fields a sealed table keeps plain */
+export type PlainField<Tb extends SealedTable> = (typeof PLAIN_FIELDS)[Tb][number];
+
+/** The record a stored row holds: a name used in types only, never a value */
+declare const wholeRecord: unique symbol;
+
+/** A stored row of a T record: what unseal takes, and gives the T of */
+export interface RowOf<T> {
+  enc?: Sealed;
+  readonly [wholeRecord]?: T;
+}
+
+/**
+ * A T record as a sealed table stores it. Its type shows the plain fields (K) only: without a passphrase the row holds
+ * the others too, with one they are in enc; either way only unseal gives the whole record
+ */
+export type Stored<T, K extends PropertyKey> = Pick<T, K & keyof T> & RowOf<T>;
+
+/** A row of a sealed table; each kind of record a union holds is stored apart, so it keeps the plain fields only it has */
+export type SealedRow<Tb extends SealedTable, T> = (T extends unknown ? Pick<T, PlainField<Tb> & keyof T> : never) & RowOf<T>;
 
 /** Convert to the encrypted storage form (unchanged if there is no data key) */
-export async function seal<T extends object>(table: SealedTable, rec: T, key: DataKey | null = dataKey): Promise<WithEnc<T>> {
+export async function seal<T extends object, Tb extends SealedTable>(table: Tb, rec: T, key: DataKey | null = dataKey): Promise<Stored<T, PlainField<Tb>>> {
   if (!key) return rec;
   const keep = new Set<string>(PLAIN_FIELDS[table]);
-  const plain: Record<string, unknown> = {};
   const secret: Record<string, unknown> = {};
-  for (const [f, v] of Object.entries(rec as Record<string, unknown>)) {
-    if (f === 'enc') continue;
-    if (keep.has(f)) plain[f] = v;
-    else secret[f] = v;
-  }
-  return { ...(plain as T), enc: await sealJSON(key, secret) };
+  for (const [f, v] of Object.entries(rec)) if (f !== 'enc' && !keep.has(f)) secret[f] = v;
+  const row: Stored<T, PlainField<Tb>> = { ...rec, enc: await sealJSON(key, secret) };
+  for (const f of Object.keys(secret)) Reflect.deleteProperty(row, f);
+  return row;
 }
 
 /** A whole value in its stored form: encrypted with a data key, as it is without one (settings that hold the user's text) */
@@ -64,17 +81,20 @@ export async function sealValue(value: unknown, key: DataKey | null = dataKey): 
 }
 
 /** A whole value back from its stored form */
-export async function openValue<T>(stored: { value?: unknown; enc?: Sealed }, key: DataKey | null = dataKey): Promise<T> {
-  if (!stored.enc) return stored.value as T;
+export async function openValue(stored: { value?: unknown; enc?: Sealed }, key: DataKey | null = dataKey): Promise<unknown> {
+  if (!stored.enc) return stored.value;
   if (!key) throw new DataLockedError();
-  return openJSON<T>(key, stored.enc);
+  return openJSON(key, stored.enc);
 }
 
 /** Restore from the stored form (unchanged if not encrypted) */
-export async function unseal<T extends object>(rec: WithEnc<T>, key: DataKey | null = dataKey): Promise<T> {
-  if (!rec?.enc) return rec;
-  if (!key) throw new DataLockedError();
-  const { enc, ...rest } = rec;
-  const secret = await openJSON<Record<string, unknown>>(key, enc);
-  return { ...(rest as unknown as T), ...secret };
+export async function unseal<T extends object>(row: RowOf<T>, key: DataKey | null = dataKey): Promise<T> {
+  let fields: object = row;
+  if (row.enc) {
+    if (!key) throw new DataLockedError();
+    const { enc, ...rest } = row;
+    fields = { ...rest, ...fieldsOf(await openJSON(key, enc)) };
+  }
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- a row the app wrote itself: its plain fields and its opened secret together are the record (§5), not parsed again row by row
+  return fields as T;
 }

@@ -3,7 +3,7 @@
 // and read when the files are first listed; moving the files from one to the other is done here, then takes effect
 // with a reload. With a passphrase, the folder's files are not encrypted: only the nodes and the contents kept in the
 // database are.
-import { db, type FileData, type NodeRecord } from './schema';
+import { db, type StoredRow } from './schema';
 import { currentDataKey, seal } from './sealed';
 import { contentRows } from './contents';
 import { dbStore } from './file-store.db';
@@ -87,7 +87,7 @@ async function useFolder(handle: FileSystemDirectoryHandle, onProgress?: (done: 
   for (const f of files) if (await target.read(f.path, 0)) taken.push(f.path);
   if (taken.length) throw moveRefused(taken);
   const key = currentDataKey();
-  const nodes: NodeRecord[] = [];
+  const nodes: StoredRow<'nodes'>[] = [];
   let done = 0;
   for (const f of files) {
     const content = await dbStore.read(f.node.id, 'current', f.node.mime);
@@ -115,7 +115,7 @@ async function useBrowser(onProgress?: (done: number, total: number) => void) {
   let done = 0;
   for (const node of files) {
     const content = await active.read(node.id, 'current', node.mime);
-    const rows: FileData[] = await contentRows(node.id, { current: content ?? '' }, key);
+    const rows = await contentRows(node.id, { current: content ?? '' }, key);
     const rec = await seal('nodes', node, key);
     await db().transaction('rw', db().nodes, db().fileData, async () => {
       await db().fileData.bulkPut(rows);

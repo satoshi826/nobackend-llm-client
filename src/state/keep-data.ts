@@ -112,6 +112,12 @@ effect(() => {
 interface InstallPromptEvent extends Event {
   prompt(): Promise<unknown>;
 }
+// The event's type where the browsers that send it say so (it is in no standard, so not in the DOM's types)
+declare global {
+  interface WindowEventMap {
+    beforeinstallprompt: InstallPromptEvent;
+  }
+}
 export const installPrompt = signal<InstallPromptEvent | null>(null);
 
 /** Listens for the browser's install offer and for the app being installed; from startup, before the offer comes */
@@ -119,7 +125,7 @@ export function watchInstall() {
   addEventListener('beforeinstallprompt', (e) => {
     // The app offers it itself (components/chat/InstallNote.tsx, Settings → Privacy), not the browser's own banner
     e.preventDefault();
-    installPrompt.value = e as InstallPromptEvent;
+    installPrompt.value = e;
   });
   addEventListener('appinstalled', () => {
     installPrompt.value = null;

@@ -1,7 +1,9 @@
 import type { AuthRef, MediaPart, ToolDefinition, Transport } from '../providers/types';
 
 export type ToolRisk = 'read' | 'write' | 'exec' | 'network';
-export type Permission = 'allow' | 'ask' | 'deny';
+/** The permissions a tool can have, in the order the choice offers them */
+export const PERMISSIONS = ['ask', 'allow', 'deny'] as const;
+export type Permission = (typeof PERMISSIONS)[number];
 
 export interface ToolSource {
   url: string;

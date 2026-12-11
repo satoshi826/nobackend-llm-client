@@ -18,6 +18,10 @@ export interface CallContext {
   signal?: AbortSignal;
 }
 
+/** Who sees a model's prompt, as its list says: kept private, passed on without the user's name, or not known */
+export const MODEL_PRIVACIES = ['private', 'anonymized', 'unknown'] as const;
+export type ModelPrivacy = (typeof MODEL_PRIVACIES)[number];
+
 /** Who sees the prompt, for the input box, the answer and the tool's approval card */
 export interface PrivacyLabel {
   tone: 'green' | 'amber' | 'zinc';

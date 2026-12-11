@@ -4,7 +4,7 @@
 // API keys are never included.
 import { db, type Conversation, type MessageRecord, type Skill } from './schema';
 import { FRONTMATTER_MAX, validateSkill } from '../skills/skill';
-import { openValue, seal, unseal } from './sealed';
+import { openValue, seal, unseal, type RowOf } from './sealed';
 import { DATA_TABLES, type CleanedRows } from './data-tables';
 import type { Attachment, SavedChatOptions } from './schema';
 import type { Part } from '../providers/types';
@@ -16,7 +16,7 @@ import { importWorkDir } from './files';
 import { featureFields } from './message-cleaners';
 import { finiteOf, isOneOf, isRecord, stringOf, stringsOf } from '../parse';
 
-const openAll = <T extends object>(rows: T[]) => Promise.all(rows.map((r) => unseal(r)));
+const openAll = <T extends object>(rows: RowOf<T>[]) => Promise.all(rows.map((r) => unseal(r)));
 
 export const EXPORT_FORMAT = 'nobackend-llm-client/export';
 /**
@@ -335,7 +335,8 @@ function cleanMessage(m: unknown, conversationIds: ReadonlySet<string>): Message
   };
 }
 
-function cleanSkill(s: unknown): Skill | undefined {
+/** A skill read from outside (a backup, the localStorage copy), or undefined when it is not one */
+export function cleanSkill(s: unknown): Skill | undefined {
   if (!isRecord(s) || typeof s.id !== 'string' || typeof s.name !== 'string' || typeof s.description !== 'string' || typeof s.body !== 'string') return undefined;
   const skill: Skill = {
     id: s.id,

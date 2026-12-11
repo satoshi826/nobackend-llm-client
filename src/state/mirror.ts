@@ -3,10 +3,10 @@
 // localStorage write holds the page up), and when the page is hidden. At start, an empty database that the marker
 // says held data is a loss: it is told to the user, with the copy to restore, until restored or declined, and the
 // copy is not written over meanwhile.
-import { messageOf } from '../lib/parse';
+import { fieldsOf, finiteOf, messageOf, stringOf } from '../lib/parse';
 import { signal } from '@preact/signals';
 import { onTableWrite } from '../lib/db/changes';
-import { clearMirror, countsTotal, MIRRORED_TABLES, mirrorSummary, openedAnew, readStored, restoreMirror, storedCounts, writeMarker, writeMirror, writeStored, type Counts, type Marker, type MirrorPart, type MirrorSummary, type RestoreResult } from '../lib/db/mirror';
+import { clearMirror, countsOf, countsTotal, markerOf, MIRRORED_TABLES, mirrorSummary, mirrorSummaryOf, openedAnew, readStored, restoreMirror, restoreResultOf, storedCounts, writeMarker, writeMirror, writeStored, type Counts, type Marker, type MirrorPart, type MirrorSummary, type RestoreResult } from '../lib/db/mirror';
 import { DataLockedError } from '../lib/db/sealed';
 import { importDataKey } from '../lib/crypto/data';
 import { noteError } from '../lib/error-log';
@@ -25,6 +25,16 @@ export interface Loss {
   restored?: RestoreResult;
 }
 
+/** A loss as stored: null unless it has its time and counts */
+function lossOf(v: unknown): Loss | null {
+  const f = fieldsOf(v);
+  const at = finiteOf(f.at);
+  const before = countsOf(f.before);
+  if (at === undefined || !before) return null;
+  const restored = restoreResultOf(f.restored);
+  return { at, before, copy: mirrorSummaryOf(f.copy), ...(restored ? { restored } : {}) };
+}
+
 /** Kept in localStorage until the user restores the copy or declines it, so a reload still tells it */
 export const loss = signal<Loss | null>(null);
 
@@ -32,12 +42,24 @@ export const loss = signal<Loss | null>(null);
 export interface Cleared {
   at: number;
 }
+function clearedOf(v: unknown): Cleared | null {
+  const at = finiteOf(fieldsOf(v).at);
+  return at === undefined ? null : { at };
+}
 
 /** When the database was last made anew, and what Chrome said it lost (diagnostics) */
 export interface Created {
   at: number;
   dataLoss?: string;
   message?: string;
+}
+function createdOf(v: unknown): Created | null {
+  const f = fieldsOf(v);
+  const at = finiteOf(f.at);
+  if (at === undefined) return null;
+  const dataLoss = stringOf(f.dataLoss);
+  const message = stringOf(f.message);
+  return { at, ...(dataLoss === undefined ? {} : { dataLoss }), ...(message === undefined ? {} : { message }) };
 }
 
 const WAIT_MS = 2000;
@@ -59,8 +81,8 @@ export async function checkStoredData() {
   const opened = await openedAnew();
   try {
     if (opened.anew) writeStored('created', { at: Date.now(), ...(opened.dataLoss ? { dataLoss: opened.dataLoss, message: opened.message } : {}) } satisfies Created);
-    let found = readStored<Loss>('lost');
-    const marker = readStored<Marker>('marker');
+    let found = lossOf(readStored('lost'));
+    const marker = markerOf(readStored('marker'));
     if (!found && marker && countsTotal(marker) > 0 && countsTotal(await storedCounts()) === 0) {
       const { conversations, messages, skills, files } = marker;
       found = { at: Date.now(), before: { conversations, messages, skills, files }, copy: mirrorSummary() };
@@ -165,5 +187,5 @@ export function forgetStoredData() {
 
 /** For the diagnostics: the copy (counts and size), the marker, when the database was made anew or deleted while open */
 export function storedDataInfo(): { copy: MirrorSummary | null; marker: Marker | null; created: Created | null; cleared: Cleared | null; loss: Loss | null } {
-  return { copy: mirrorSummary(), marker: readStored<Marker>('marker'), created: readStored<Created>('created'), cleared: readStored<Cleared>('cleared'), loss: loss.value };
+  return { copy: mirrorSummary(), marker: markerOf(readStored('marker')), created: createdOf(readStored('created')), cleared: clearedOf(readStored('cleared')), loss: loss.value };
 }

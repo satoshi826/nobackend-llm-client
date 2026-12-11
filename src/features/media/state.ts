@@ -8,7 +8,7 @@ import { accountInUse } from '../../state/models';
 import { dataLock } from '../../state/lock';
 import { conversations, updateConversation } from '../../state/conversations';
 import { loadRuntime } from './lazy';
-import { isOneOf } from '../../lib/parse';
+import { fieldsOf, isOneOf, listOf, stringOf } from '../../lib/parse';
 
 /**
  * The providers that make images (in menu order) and videos, by id: each id is also its connection and the account
@@ -45,6 +45,18 @@ export const videoProgress = signal<Record<string, number>>({});
 
 /** Answers whose video job is waited for (their ids), so waiting goes on after a reload */
 export const PENDING_VIDEOS = 'video:pending';
+export interface PendingVideo {
+  convId: string;
+  messageId: string;
+}
+/** The pending jobs as stored (an entry without both ids is left out) */
+export const pendingVideosOf = (v: unknown): PendingVideo[] =>
+  listOf(v).flatMap((x) => {
+    const f = fieldsOf(x);
+    const convId = stringOf(f.convId);
+    const messageId = stringOf(f.messageId);
+    return convId === undefined || messageId === undefined ? [] : [{ convId, messageId }];
+  });
 
 // After a reload (or unlocking), waiting goes on for the jobs that were running
 let resumed = false;
@@ -52,7 +64,7 @@ effect(() => {
   const open = dataLock.value === 'none' || dataLock.value === 'unlocked';
   if (resumed || !open || !videoReady.value || !conversations.value.length) return;
   resumed = true;
-  void repo.getSetting<unknown[]>(PENDING_VIDEOS, []).then(async (pending) => {
+  void repo.getSetting(PENDING_VIDEOS, pendingVideosOf).then(async (pending) => {
     if (pending.length) await (await loadRuntime()).resumeVideoJobs();
   });
 });

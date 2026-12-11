@@ -3,7 +3,7 @@
 // - The data key is wrapped with the passphrase (encrypted by the key vault) and stored in the main app's DB; it is held in memory only while unlocked
 // - Encryption is started, removed, rewrapped, and locked automatically to follow the vault's passphrase state
 // - Locking reloads the page (to clear every conversation from memory). The vault unlock is per page, so after a reload the lock screen appears again
-import { messageOf } from '../lib/parse';
+import { isRecord, messageOf, stringOf } from '../lib/parse';
 import { effect, signal } from '@preact/signals';
 import * as repo from '../lib/db/repo';
 import { DATA_KEY_SETTING, setDataKey, currentDataKey } from '../lib/db/sealed';
@@ -32,6 +32,9 @@ interface StoredDataKey {
   complete: boolean;
 }
 
+/** The stored data key, or null when there is none */
+const storedDataKeyOf = (v: unknown): StoredDataKey | null => (isRecord(v) ? { wrapped: v.wrapped, pid: stringOf(v.pid) ?? null, complete: v.complete === true } : null);
+
 let stored: StoredDataKey | null = null;
 let onUnlocked: () => Promise<void> = async () => {};
 let busy: Promise<void> = Promise.resolve();
@@ -44,7 +47,7 @@ async function saveStored(s: StoredDataKey | null) {
 /** At startup: if a wrapped data key exists, start in the locked state */
 export async function initDataLock(whenUnlocked: () => Promise<void>) {
   onUnlocked = whenUnlocked;
-  stored = await repo.getSetting<StoredDataKey | null>(DATA_KEY_SETTING, null);
+  stored = await repo.getSetting(DATA_KEY_SETTING, storedDataKeyOf);
   dataLock.value = stored ? 'locked' : 'none';
   effect(() => {
     const vs = vaultState.value;

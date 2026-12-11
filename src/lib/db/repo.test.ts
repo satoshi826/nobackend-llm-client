@@ -158,10 +158,11 @@ describe('model cache', () => {
 });
 
 describe('settings and counts', () => {
-  it('returns the fallback for a missing setting, and counts rows per table', async () => {
-    expect(await repo.getSetting('missing', 42)).toBe(42);
+  it('reads a setting through its parse (undefined for a missing one), and counts rows per table', async () => {
+    const parse = (v: unknown) => v ?? 42;
+    expect(await repo.getSetting('missing', parse)).toBe(42);
     await repo.setSetting('k', { a: 1 });
-    expect(await repo.getSetting('k', null)).toEqual({ a: 1 });
+    expect(await repo.getSetting('k', parse)).toEqual({ a: 1 });
     await repo.putConversation(conv('a'));
     await repo.putMessage(msg('a1', 'a', 'x'));
     const counts = await repo.tableCounts();

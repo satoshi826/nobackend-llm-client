@@ -1,7 +1,7 @@
 // The file store of the browser's database: files and folders as nodes in the nodes table, contents in fileData
 // (contents.ts), both encrypted with a passphrase (sealed.ts). Nothing changes them outside the app. A commit is one
 // transaction. A folder's store (folder-store.ts) keeps its nodes and the contents other than the current one here.
-import { db, type FileData, type NodeRecord } from './schema';
+import { db, type StoredRow } from './schema';
 import { currentDataKey, seal, unseal } from './sealed';
 import { contentRows, readContent, readCurrentTexts, resealContents } from './contents';
 import type { Store } from '../vfs/store';
@@ -17,7 +17,7 @@ export const dbStore: Store = {
     // Encrypted first: a transaction ends as soon as it waits on anything but the database
     const key = currentDataKey();
     const steps = await Promise.all(
-      ops.map(async (op): Promise<{ node: NodeRecord; rows: FileData[] } | { ids: string[] }> =>
+      ops.map(async (op): Promise<{ node: StoredRow<'nodes'>; rows: StoredRow<'fileData'>[] } | { ids: string[] }> =>
         op.op === 'put' ? { node: await seal('nodes', op.node, key), rows: await contentRows(op.node.id, op.contents ?? {}, key) } : { ids: op.ids }
       )
     );

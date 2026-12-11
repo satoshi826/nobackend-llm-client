@@ -67,7 +67,7 @@ describe('sealed storage', () => {
     const stored = await db().settings.get('settings:test-text');
     expect(stored?.enc).toBeDefined();
     expect(JSON.stringify(stored)).not.toContain('秘密');
-    expect(await repo.getSealedSetting('settings:test-text', null)).toEqual({ instructions: '秘密の指示' });
+    expect(await repo.getSealedSetting('settings:test-text', (v) => v)).toEqual({ instructions: '秘密の指示' });
     const settings = listOf(fieldsOf(JSON.parse(await (await exportBackup(false)).text())).settings).map(fieldsOf);
     expect(settings.find((x) => x.key === 'settings:test-text')?.value).toEqual({ instructions: '秘密の指示' });
     // Passphrase removed: back to plain text

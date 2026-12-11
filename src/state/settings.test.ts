@@ -12,6 +12,16 @@ describe('stored settings', () => {
     expect(settingsFrom({ enabledProviders: ['openrouter'] }).enabledProviders).toEqual(['openrouter']);
     expect(settingsFrom({ toolPermissions: { web_search: 'allow' } }).toolPermissions).toEqual({ ...DEFAULT_SETTINGS.toolPermissions, web_search: 'allow' });
   });
+  it('read a field of another type as its default, keeping the rest', () => {
+    const s = settingsFrom({ theme: 'neon', language: 'en', maxToolSteps: '9', temperature: null, enabledProviders: ['venice', 1], modelFilters: ['free', 'cheap'], toolPermissions: { web_search: 'allow', fetch_url: 'maybe' }, background: { kind: 'solid', dim: 'dark' } });
+    expect(s).toMatchObject({ theme: DEFAULT_SETTINGS.theme, language: 'en', maxToolSteps: DEFAULT_SETTINGS.maxToolSteps, temperature: null, enabledProviders: ['venice'], modelFilters: ['free'] });
+    expect(s.toolPermissions).toEqual({ ...DEFAULT_SETTINGS.toolPermissions, web_search: 'allow' });
+    expect(s.background).toMatchObject({ kind: 'solid', dim: 0.45 });
+  });
+  it('read anything but an object as the defaults', () => {
+    expect(settingsFrom(undefined)).toEqual(DEFAULT_SETTINGS);
+    expect(settingsFrom('settings')).toEqual(DEFAULT_SETTINGS);
+  });
 });
 
 describe('provider-specific behaviour lives in presets', () => {

@@ -25,7 +25,7 @@ import { deepinfraImageProvider, nanogptImageProvider, togetherImageProvider } f
 import { veniceVideoProvider } from './video/providers/venice';
 import { openrouterVideoProvider } from './video/providers/openrouter';
 import { geminiVideoProvider } from './video/providers/gemini';
-import { messageOf } from '../../lib/parse';
+import { fieldsOf, finiteOf, listOf, messageOf } from '../../lib/parse';
 
 /** Each provider's adapter, by its id (state.ts lists them in menu order) */
 export const PROVIDERS: { image: Record<ImageProviderId, ImageProvider>; video: Record<VideoProviderId, VideoProvider> } = {
@@ -59,12 +59,28 @@ export function messageErrorOf(e: unknown): MessageError {
 
 type Cached<M> = { at: number; list: M[] };
 
+/** A cached list as stored: null when it has no time or a model in it does not read */
+function cachedOf<M>(v: unknown, modelOf: (v: unknown) => M | undefined): Cached<M> | null {
+  const f = fieldsOf(v);
+  const at = finiteOf(f.at);
+  if (at === undefined) return null;
+  const list: M[] = [];
+  for (const x of listOf(f.list)) {
+    const m = modelOf(x);
+    if (m === undefined) return null;
+    list.push(m);
+  }
+  return { at, list };
+}
+
 /** The models and providers of one kind (images or videos) */
 export function mediaModels<M extends { providerId: string; id: string }, P extends { listModels(c: CallContext): Promise<M[]>; privacyLabel(m: M | undefined): PrivacyLabel }>(o: {
   providers: Record<string, P>;
   /** The providers in use (state.ts): the loaded lists follow them */
   ready: ReadonlySignal<readonly string[]>;
   cacheKey(id: string): string;
+  /** A model of its cached list, as stored (undefined: it does not read) */
+  parseModel(v: unknown): M | undefined;
   /** A provider that is not one of this kind; no provider of it in use */
   text: { unsupported(id: string): string; needKey(): string };
 }) {
@@ -76,6 +92,7 @@ export function mediaModels<M extends { providerId: string; id: string }, P exte
     return p;
   }
 
+  const cacheOf = (v: unknown) => cachedOf(v, o.parseModel);
   const models = signal<M[]>([]);
   /** What failed in the last load, per provider ('' when nothing did) */
   const error = signal('');
@@ -86,7 +103,7 @@ export function mediaModels<M extends { providerId: string; id: string }, P exte
       const errors: string[] = [];
       const lists = await Promise.all(
         o.ready.value.map(async (id) => {
-          const cached = await repo.getSetting<Cached<M> | null>(o.cacheKey(id), null);
+          const cached = await repo.getSetting(o.cacheKey(id), cacheOf);
           if (cached && !force && Date.now() - cached.at < 6 * 3600_000) return cached.list;
           try {
             const list = await providerFor(id).listModels(listContext(id));
@@ -125,7 +142,7 @@ export function mediaModels<M extends { providerId: string; id: string }, P exte
       return Promise.all(
         o.ready.value.map(async (id) => {
           const own = inTab.filter((m) => m.providerId === id);
-          return { providerId: id, list: own.length ? own : (await repo.getSetting<Cached<M> | null>(o.cacheKey(id), null))?.list };
+          return { providerId: id, list: own.length ? own : (await repo.getSetting(o.cacheKey(id), cacheOf))?.list };
         })
       );
     },

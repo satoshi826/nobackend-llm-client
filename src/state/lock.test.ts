@@ -134,7 +134,7 @@ describe('conversation encryption follows the passphrase', () => {
     page.vaultSays(noPassphrase);
     await vi.waitFor(() => expect(page.lock.dataLock.value).toBe('none'));
     expect(await storedText(page)).toContain('京都');
-    expect(await page.repo.getSetting('secret:dataKey', 'missing')).toBeNull();
+    expect(await page.repo.getSetting('secret:dataKey', (v) => v)).toBeNull();
 
     // A new page opens without asking for a passphrase
     const next = await openPage();

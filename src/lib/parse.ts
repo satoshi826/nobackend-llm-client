@@ -33,8 +33,21 @@ export const listOf = (v: unknown): readonly unknown[] => (Array.isArray(v) ? v 
 /** v when it is a string */
 export const stringOf = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
+/** v's fields that item reads (those it gives undefined for are left out); none when v is not a plain object */
+export function recordOf<T>(v: unknown, item: (x: unknown) => T | undefined): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const [k, x] of Object.entries(fieldsOf(v))) {
+    const read = item(x);
+    if (read !== undefined) out[k] = read;
+  }
+  return out;
+}
+
 /** v's items that are strings */
 export const stringsOf = (v: unknown): string[] => listOf(v).filter((x) => typeof x === 'string');
+
+/** v when it is a boolean */
+export const booleanOf = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined);
 
 /** v when it is a finite number */
 export const finiteOf = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);

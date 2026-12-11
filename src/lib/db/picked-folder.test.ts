@@ -245,10 +245,7 @@ describe('the copy of the data in the folder', () => {
     const root = new FakeDir('notes');
     await db().conversations.bulkPut([conv('c1', 'one'), conv('c2', 'two')]);
     await db().messages.bulkPut([msg('m1', 'c1', 'hi'), msg('m2', 'c2', 'yo')]);
-    await db().fileData.bulkPut([
-      { id: 'f:previous', fileId: 'f', text: 'old' },
-      { id: 'f:thumb', fileId: 'f', data: new Blob(['x']) }
-    ]);
+    await db().fileData.bulkPut([await seal('fileData', { id: 'f:previous', fileId: 'f', text: 'old' }), { id: 'f:thumb', fileId: 'f', data: new Blob(['x']) }]);
     await db().usage.put({ id: 'u', at: Date.UTC(2026, 11, 3), providerId: 'p', model: 'm', kind: 'chat', inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 0 });
     await db().settings.bulkPut([{ key: 'settings', value: { lang: 'ja' } }, { key: 'here:filesFolder', value: 'handle' }]);
     const anyNumber: unknown = expect.any(Number);

@@ -40,9 +40,9 @@ export async function sealJSON(k: DataKey, value: unknown): Promise<Sealed> {
   return out;
 }
 
-export async function openJSON<T>(k: DataKey, s: Sealed): Promise<T> {
+export async function openJSON(k: DataKey, s: Sealed): Promise<unknown> {
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: s.subarray(0, IV_BYTES) }, k.key, s.subarray(IV_BYTES));
-  return JSON.parse(dec.decode(pt)) as T;
+  return JSON.parse(dec.decode(pt));
 }
 
 /**

@@ -2,7 +2,8 @@
 import { useRef } from 'preact/hooks';
 import { saveSettings, settings } from '../../state/settings';
 import { showToast } from '../../state/ui';
-import { backgroundImage, backgroundOf, clearBackgroundImage, GLOW_ORDER, GLOW_PRESETS, loadBackgroundImage, MAX_SPEED, saveBackground, setBackgroundImage, type BackgroundSetting } from '../../state/background';
+import { backgroundImage, backgroundOf, clearBackgroundImage, GLOW_PRESETS, loadBackgroundImage, MAX_SPEED, saveBackground, setBackgroundImage } from '../../state/background';
+import { GLOW_ORDER, type BackgroundSetting } from '../../state/background-setting';
 import { LANGS, LANG_NAMES } from '../../lib/i18n';
 import { isOneOf } from '../../lib/parse';
 import { Button, Segmented, Select, Slider, cx, Icon } from '../ui';

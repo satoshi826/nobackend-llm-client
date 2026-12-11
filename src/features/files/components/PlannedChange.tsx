@@ -1,16 +1,18 @@
 // On a file tool's approval card, what the call will change (the tool's plan): a text file's lines added and removed
 // (a SKILL.md's fields above its instructions'), a file deleted (and what else that takes away), or a file moved or
-// copied; and bash's changes, or the code its python3 and node run, with its command line
+// copied; and bash's changes, or the code its python3 and node run (with Python to install first), with its command line
 import type { ComponentChildren } from 'preact';
 import { Diff, FieldChange } from '../../../components/Diff';
 import { FileRow } from '../../../components/FileRow';
 import { sentences } from '../../../components/messages';
 import { textBytes } from '../../../lib/db/schema';
-import { formatNumber } from '../../../lib/i18n';
+import { formatBytes, formatNumber } from '../../../lib/i18n';
 import type { SkillDraft } from '../../../lib/skills/skill';
 import type { FileUses, PlannedChange } from '../tools';
 import type { BashPlan } from '../tools/bash';
 import type { CodeScript } from '../../../lib/sandbox/shell';
+import { PYTHON_SIZE } from '../../../lib/sandbox/python';
+import { PYODIDE_VERSION } from '../../../../sandbox/shell-protocol';
 import { Code } from '../../../components/Markdown';
 import { t } from '../messages';
 import { isRecord } from '../../../lib/parse';
@@ -86,12 +88,13 @@ const scriptName = (s: CodeScript) =>
 
 /**
  * On bash's approval card: every change its command line makes, each as the file tools show one, or the scripts its
- * python3 and node run, each in full; then the line itself. They come first: they are what is approved
- * (docs/principles.md §2), and a long line must not push them down
+ * python3 and node run, each in full, after what is installed first; then the line itself. They come first: they are
+ * what is approved (docs/principles.md §2), and a long line must not push them down
  */
-function ShellChanges({ plan: { command, changes, scripts } }: { plan: BashPlan }) {
+function ShellChanges({ plan: { command, changes, scripts, installsPython } }: { plan: BashPlan }) {
   return (
     <div class="space-y-3">
+      {installsPython && <p class="text-xs text-ink">{t('shell.installPython', { version: PYODIDE_VERSION, size: formatBytes(PYTHON_SIZE) })}</p>}
       {changes.map((c, i) => (
         <FileChange key={i} c={c} />
       ))}

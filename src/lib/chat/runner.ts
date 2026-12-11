@@ -361,6 +361,8 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
         if (!d.approved) {
           call.state = 'output-denied';
           call.approval = { approved: false, auto: false, reason: d.reason };
+          const note = tool.deniedNote?.(plan);
+          if (note) call.modelError = d.reason ? `${note} ${d.reason}` : note;
           o.onUpdate(msg);
           continue;
         }

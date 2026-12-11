@@ -156,8 +156,8 @@ function sandboxModulesRawPlugin(): Plugin {
 /**
  * The wheels of the Python packages the app ships (src/lib/sandbox/python-packages.ts), as `virtual:python-packages`:
  * each wheel's address by its file name. Each is taken from PyPI once and checked against its sha256
- * (scripts/python-packages.ts), then served as a file of the app (a build hashes it into assets/, where the Service
- * Worker caches it once a Python has loaded it); the app fetches one only when a Python loads it. A build also writes
+ * (scripts/python-packages.ts), then served as a file of the app (a build hashes it into assets/); the app fetches one
+ * only when a Python first loads it, and keeps it with the Python installed (src/lib/sandbox/python.ts). A build also writes
  * their licenses, as licenses-python-packages.txt
  */
 function pythonPackagesPlugin(): Plugin {
@@ -367,7 +367,7 @@ export default defineConfig(({ mode, command }) => {
         },
         // Emit .mjs assets (the pdf.js worker) as .js so every static host serves them as JavaScript. Not the
         // sandbox's (SANDBOX_MODULES): the app fetches them as data, and as .mjs they stay out of the files cached at
-        // install (serviceWorkerPlugin), cached only once python3 or sqlite3 has run
+        // install (serviceWorkerPlugin): SQLite's are cached once sqlite3 has run, Pyodide's are kept by installing Python
         output: {
           assetFileNames: (info: { names?: string[]; originalFileNames?: string[] }) => {
             const name = info.names?.[0] ?? '';

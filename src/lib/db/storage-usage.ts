@@ -23,6 +23,8 @@ export interface StorageBreakdown {
   others: StorageUse;
   /** Bytes of the settings, the model lists, the usage log and skills with their files */
   other: number;
+  /** Bytes of the Python installed and its packages (lib/sandbox/python.ts) */
+  python: number;
 }
 
 /** Reads every record once, one at a time (a cursor, so memory stays flat with tens of thousands of messages) */
@@ -64,6 +66,7 @@ export async function storageBreakdown(): Promise<StorageBreakdown> {
   return {
     conversations: await measure(['conversations', 'messages'], 'conversations'),
     ...(await files()),
-    other: (await measure(['settings', 'models', 'usage', 'fetchLog', 'skills', 'skillFiles'], 'settings')).bytes
+    other: (await measure(['settings', 'models', 'usage', 'fetchLog', 'skills', 'skillFiles'], 'settings')).bytes,
+    python: (await db().python.toArray()).reduce((n, r) => n + r.data.size, 0)
   };
 }

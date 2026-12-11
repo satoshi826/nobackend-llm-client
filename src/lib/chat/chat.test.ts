@@ -420,6 +420,12 @@ describe('tool execution loop', () => {
     expect(toolResults(bodies[1]!)[0]).toBe('The user denied running this tool. 不要');
   });
 
+  it("tells the model the tool's note on a denied call, before the user's reason", async () => {
+    const noted: Tool<{ q: string }> = { ...echo, deniedNote: () => 'Nothing was installed.' };
+    const { bodies } = await run([toolCall('犬'), answer('ok')], { tools: [noted], permissionFor: () => 'ask', requestApproval: async () => ({ approved: false, reason: '不要' }) });
+    expect(toolResults(bodies[1]!)[0]).toBe('The user denied running this tool. Nothing was installed. 不要');
+  });
+
   it("asks with what the tool's plan says the call will do, and refuses without asking a call its plan says can only fail", async () => {
     const planned: Tool<{ q: string }> = {
       ...echo,

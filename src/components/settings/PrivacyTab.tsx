@@ -266,7 +266,7 @@ function StorageParts() {
       </p>
     );
   const { b, used, caches } = parts;
-  const known = b.conversations.bytes + b.texts.bytes + b.images.bytes + b.videos.bytes + b.others.bytes + b.other + caches;
+  const known = b.conversations.bytes + b.texts.bytes + b.images.bytes + b.videos.bytes + b.others.bytes + b.other + b.python + caches;
   const rows: Part[] = [
     [t('privacy.partConversations', { n: formatNumber(b.conversations.count) }), b.conversations.bytes],
     [t('privacy.partFiles', { n: formatNumber(b.texts.count) }), b.texts.bytes],
@@ -274,6 +274,7 @@ function StorageParts() {
     ...(b.videos.count ? [[t('privacy.partVideos', { n: formatNumber(b.videos.count) }), b.videos.bytes] satisfies Part] : []),
     ...(b.others.count ? [[t('privacy.partOthers', { n: formatNumber(b.others.count) }), b.others.bytes] satisfies Part] : []),
     [t('privacy.partOther'), b.other],
+    ...(b.python ? [[t('privacy.partPython'), b.python] satisfies Part] : []),
     ...(caches ? [[t('privacy.partApp'), caches] satisfies Part] : []),
     ...(used > known ? [[t('privacy.partBrowser'), used - known] satisfies Part] : [])
   ];

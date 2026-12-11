@@ -30,6 +30,7 @@ import type { Fetched } from '../../../lib/fetcher/protocol';
 import { SANDBOX_REFETCH } from '../../../lib/fetcher/config';
 import { settings } from '../../../state/settings';
 import type { SandboxReach } from '../../../lib/sandbox/client';
+import { installedPython, installPython } from '../../../lib/sandbox/python';
 import { catalogLoads, fileList, refreshFiles, textOf } from './lists';
 import { deletedFiles } from './manage';
 import { pageOf } from './pages';
@@ -404,6 +405,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         })(line, o);
       },
       codePermission: () => settings.value.toolPermissions[RUN_CODE] ?? 'ask',
+      python: { installed: async () => !!(await installedPython()), install: installPython },
       deletesFreely: () => settings.value.toolPermissions[DELETE_FILES] === 'allow',
       toolNames: () => toolsNow(ctx)
     },

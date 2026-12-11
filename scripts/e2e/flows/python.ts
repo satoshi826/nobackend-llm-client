@@ -1,4 +1,5 @@
-// The shell's python3: Pyodide in the sandbox, run on copies of the files a line reaches, giving back what it changed
+// The shell's python3: Pyodide in the sandbox, run on copies of the files a line reaches, giving back what it changed;
+// installed in the browser when its first line is approved, its packages kept as they first load
 import { pyodidePackage, PYODIDE_CDN } from '../../pyodide-packages.ts';
 import { PYTHON_PACKAGES } from '../../../src/lib/sandbox/python-packages.ts';
 import { addVenice, type Flow, openFilesTab, openSettings, previewLayer, send, settled } from './helpers.ts';
@@ -78,7 +79,7 @@ EOF`;
 export const python: Flow = {
   name: 'python',
   label:
-    "a bash line running python3 -c asks first, its card showing the code → once run, what it printed comes back → a script given args, allowed always, reads the working folder's CSV and its file is saved → a heredoc writes a PNG → stdin piped in is read → an exit code and a traceback come back as Python gives them → with the network off, numpy fails at once, fetching nothing → numpy loads from Pyodide's CDN (served from the sha256-checked cache) → the next python3 finds numpy imported ahead → the packages the app ships come from the app, never the CDN: XlsxWriter writes an .xlsx that pandas reads, openpyxl writes one pandas reads back, python-docx writes a .docx, pypdf reads a PDF, seaborn draws a PNG → with the network off, openpyxl still loads and python-docx says it needs lxml → a run stopped by the user changes nothing",
+    "Settings shows Python not installed → a bash line running python3 -c asks first, its card showing the code and that it installs Python → once run, it is installed and what it printed comes back → a script given args, allowed always, reads the working folder's CSV and its file is saved → a heredoc writes a PNG → stdin piped in is read → an exit code and a traceback come back as Python gives them → with the network off, numpy fails at once, fetching nothing → numpy loads from Pyodide's CDN (served from the sha256-checked cache) → the next python3 finds numpy imported ahead → the packages the app ships come from the app, never the CDN: XlsxWriter writes an .xlsx that pandas reads, openpyxl writes one pandas reads back, python-docx writes a .docx, pypdf reads a PDF, seaborn draws a PNG → with the network off, the packages kept still load: openpyxl, and python-docx with lxml from the CDN → a run stopped by the user changes nothing → Settings shows Python installed with its packages; Remove, and the next line asks to install it again",
   sandboxReach: [new URL(PYODIDE_CDN).origin],
   async run({ page, url, a11y, shot }) {
     const fetched: string[] = [];
@@ -97,9 +98,20 @@ export const python: Flow = {
     await send(page, `#call write_file ${JSON.stringify({ path: '/user/py/data.csv', content: 'name,score\na,3\nb,5\nc,10\n' })}`);
     await settled(page);
 
-    // -c asks first, with the code on the card
+    // Not installed yet: Settings says so, and what installing it takes
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    await openSettings(page, 'Running code');
+    await settings.getByText('Pyodide 314.0.8', { exact: true }).scrollIntoViewIfNeeded();
+    await settings.getByText(/^Not installed \([\d.]+ MB\)\. You are asked the first time Python code runs\.$/).waitFor();
+    await a11y('python settings not installed');
+    await shot('python settings not installed');
+    await settings.getByRole('button', { name: 'Close' }).click();
+
+    // -c asks first, with the code on the card, and installs Python first
     await send(page, bash("python3 -c 'print(6 * 7)'"));
     const approval = page.getByRole('group', { name: 'Confirm tool run' });
+    const installs = approval.getByText(/^Python is not installed yet\. Running this first installs Python \(Pyodide 314\.0\.8, [\d.]+ MB\) in this browser\.$/);
+    await installs.waitFor();
     await approval.getByText('Code it runs').waitFor();
     await approval.getByText('print(6 * 7)', { exact: true }).waitFor();
     await a11y('python approval');
@@ -114,6 +126,7 @@ export const python: Flow = {
     await send(page, bash('python3 analyze.py data.csv sum'));
     await approval.getByText('/user/py/analyze.py').waitFor();
     await approval.getByText('rows = list(csv.DictReader(open(sys.argv[1])))').waitFor();
+    if (await installs.count()) throw new Error('The second Python line asked to install Python again');
     await shot('python script approval', { phone: false });
     await approval.getByRole('button', { name: 'Always allow' }).click();
     await latest(page).getByText(/^結果: sum 18\s*\[saved: 1 file made\]$/).waitFor({ timeout: 30_000 });
@@ -197,8 +210,9 @@ export const python: Flow = {
     if (want.some((f) => !loaded.includes(f)) || new Set(loaded).size !== loaded.length) throw new Error(`The app did not hand over each wheel once: ${JSON.stringify(fromApp)}`);
     if (fetched.some((u) => /\/lxml-[^/]+\.whl$/.test(u)) !== true) throw new Error(`python-docx did not load lxml from Pyodide's CDN: ${JSON.stringify(fetched)}`);
 
-    // The network off: openpyxl still loads (the app's own file), python-docx names what it needs from the CDN. First
-    // the Python started ahead on Ask ends its fetching (of what seaborn needs), which is not this step's
+    // The network off: the packages kept still load, the app's own (openpyxl) and Pyodide's fetched once (lxml, for
+    // python-docx). First the Python started ahead on Ask ends its fetching (of what seaborn needs), which is not this
+    // step's
     for (let n = -1; n !== fetched.length; ) {
       n = fetched.length;
       await page.waitForTimeout(3000);
@@ -210,8 +224,8 @@ export const python: Flow = {
     await send(page, bash(`python3 -c 'import openpyxl; print(openpyxl.load_workbook("report.xlsx").active["A2"].value)'`));
     await latest(page).getByText(/^結果: x$/).waitFor({ timeout: 90_000 });
     await settled(page);
-    await send(page, bash(`python3 -c 'import docx'`));
-    await latest(page).getByText(/^python3: lxml and typing-extensions are not in Python's standard library but among Pyodide's packages \(python-docx needs them\), .* the sandbox's network is off/s).waitFor({ timeout: 30_000 });
+    await send(page, bash(`python3 -c 'import docx; print(docx.Document("report.docx").paragraphs[0].text)'`));
+    await latest(page).getByText(/^結果: Report$/).waitFor({ timeout: 90_000 });
     await settled(page);
     if (fetched.length !== offline) throw new Error(`With the network off, Python fetched ${JSON.stringify(fetched.slice(offline))}`);
     await openSettings(page, 'Running code');
@@ -226,6 +240,26 @@ export const python: Flow = {
     await send(page, bash('ls late.txt'));
     await latest(page).getByText(/^結果: .*No such file or directory/).waitFor();
     await settled(page);
+
+    // Settings: Python installed, with the packages kept; removed, the next line asks to install it again, and a denied
+    // card leaves it so
+    await openSettings(page, 'Running code');
+    await settings.getByText('Pyodide 314.0.8', { exact: true }).scrollIntoViewIfNeeded();
+    await settings.getByText(/^[\d.]+ MB · installed /).waitFor();
+    const packages = settings.getByRole('list', { name: 'Packages' });
+    for (const name of ['numpy', 'lxml', 'xlsxwriter', 'openpyxl']) await packages.getByText(new RegExp(`^${name} `)).waitFor();
+    await a11y('python settings installed');
+    await shot('python settings installed');
+    await settings.getByRole('button', { name: 'Remove', exact: true }).click();
+    await settings.getByText(/^Not installed \(/).waitFor();
+    await settings.getByRole('button', { name: 'Close' }).click();
+    await send(page, bash("python3 -c 'print(1)'"));
+    await installs.waitFor();
+    await approval.getByRole('button', { name: 'Deny', exact: true }).click();
+    await settled(page);
+    await openSettings(page, 'Running code');
+    await settings.getByText(/^Not installed \(/).waitFor();
+    await settings.getByRole('button', { name: 'Close' }).click();
   }
 };
 
@@ -236,7 +270,7 @@ open("out.txt", "w").write("done\\n")
 export const codeRun: Flow = {
   name: 'code-run',
   label:
-    "a chat whose working folder holds scripts: Run on its answer's js block prints what node prints, with no card → Run on its python block prints, and the file it wrote is saved and listed under it → in the Files tab, Run on the folder's .py file saves an edit first, runs it with python3 in its folder and shows what it printed and the file it made in a panel → a .js file there runs with node, its stderr and exit code shown",
+    "a chat whose working folder holds scripts: Run on its answer's js block prints what node prints, with no card → Run on its python block asks only to install Python, then prints, and the file it wrote is saved and listed under it → in the Files tab, Run on the folder's .py file saves an edit first, runs it with python3 in its folder and shows what it printed and the file it made in a panel → a .js file there runs with node, its stderr and exit code shown",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -255,6 +289,10 @@ export const codeRun: Flow = {
     await answer.getByText(/358\s+\[ 1, 4, 9 \]/).waitFor({ timeout: 30_000 });
     if (await page.getByRole('group', { name: 'Confirm tool run' }).count()) throw new Error("The user's own run asked first");
     await runs.nth(1).click();
+    await answer.getByText(/^Python is not installed yet\. To run this, Python \(Pyodide 314\.0\.8, [\d.]+ MB\) is installed in this browser\.$/).waitFor();
+    await a11y('python install question');
+    await shot('python install question');
+    await answer.getByRole('button', { name: 'Install and run' }).click();
     await answer.getByText('[0, 1, 4, 9, 16]', { exact: true }).waitFor({ timeout: 60_000 });
     await answer.getByRole('button', { name: 'Changed files (1)' }).waitFor();
     await answer.getByText('/user/run/squares.txt').waitFor();

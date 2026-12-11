@@ -129,6 +129,7 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
     // As the registry offers them: the file tools as they are now
     toolNames: () => makeFileTools(deps, { skillLoaded: false, sees: false, reach: 'none' }).map((x) => x.name),
     codePermission: () => 'ask',
+    python: { installed: async () => true, install: async () => {} },
     // As the sandbox would find it: a .js file whose text has "oops" fails at its first line
     syntax: async (path, text) => (path.endsWith('.js') && text.includes('oops') ? { line: 1, col: 5, message: "Unexpected identifier 'oops'" } : undefined),
     // The user does not allow a site a tried page asked for

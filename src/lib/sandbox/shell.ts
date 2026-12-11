@@ -3,7 +3,7 @@
 // what it changed, checked: every change names a node of the tree or one made before it, and its paths are worked out
 // here from the tree, not taken from the sandbox. Nothing is changed here: the caller checks and makes the changes.
 import { isErrno, MAX_READ_BYTES, MAX_READ_FILES, parseWireChange, parseWorkerAsk, WRITE_MAX, type Gap, type PyodideAnswer, type CodeScript, type ReadAnswer, type SqliteAnswer, type ShellEntry, type ShellJob, type WireChange } from '../../../sandbox/shell-protocol';
-import { cleanHosts, dropSparesBut, RUN_TIMEOUT_MS, sandboxJob, stoppedOf, type SandboxReach, type Stopped } from './client';
+import { cleanHosts, dropSpares, RUN_TIMEOUT_MS, sandboxJob, stoppedOf, type SandboxReach, type Stopped } from './client';
 import { pyodideFiles } from './python';
 import { sqliteFiles } from './sqlite';
 import { assertNever, isOneOf, isRecord, isStrings, messageOf } from '../parse';
@@ -78,7 +78,7 @@ export async function runShell(
   const ch = new MessageChannel();
   const served = serveReads(ch.port1, tree, read, { pyodide: job.code === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles });
   const limitMs = job.code === 'run' ? CODE_RUN_MS : RUN_TIMEOUT_MS;
-  if (job.code === 'run') dropSparesBut(reach ?? 'none');
+  if (job.code === 'run') dropSpares(reach ?? 'none');
   try {
     const r = await sandboxJob({ type: 'shell', source: await workerSource(), job }, { signal, transfer: [ch.port2], timeoutMs: limitMs, reach: job.code === 'run' ? reach : 'none', conversationId }, (d) => cleanResult(d, tree));
     return { ...r, read: [...served], limitMs };

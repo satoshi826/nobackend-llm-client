@@ -3,7 +3,8 @@
 // - the pages are network-first, falling back to cache only on failure (so updates apply immediately): the app, and
 //   the key vault when it is on this origin (the app waits for it before its first screen, so it has to open offline
 //   too). Not the fetch page (it is for reaching the web) or the sandbox
-// - assets/ is cache-first since file names carry a hash
+// - assets/ is cache-first since file names carry a hash; a request that asks not to be stored (cache: 'no-store')
+//   passes through: Python's files, which installing it keeps in the database instead (src/lib/sandbox/python.ts)
 // - every built script, stylesheet and font is cached at install (PRECACHE, filled in by the build:
 //   vite.config.ts serviceWorkerPlugin), so screens that load their code later (components/lazy.tsx)
 //   also open offline, and look the same (the first visit loads its fonts before the worker controls the page).
@@ -100,7 +101,7 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (req.method === 'POST' && url.origin === self.location.origin && url.pathname === SHARE_ACTION) return event.respondWith(takeShare(req));
-  if (req.method !== 'GET') return;
+  if (req.method !== 'GET' || req.cache === 'no-store') return;
   if (url.origin !== self.location.origin) return; // external (APIs etc.) passes through
   if (req.mode === 'navigate') {
     const page = PAGES.find((p) => url.pathname === p || url.pathname === `${p}index.html`);

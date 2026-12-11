@@ -219,6 +219,22 @@ export interface ModelRecord extends ModelInfo {
   fetchedAt: number;
 }
 
+/**
+ * A file of the Python the user installed (lib/sandbox/python.ts): one of Pyodide's own, which the app ships, or a
+ * package's wheel, kept when a Python first loads it. Plain, as public code, and checked against the sha256 the app
+ * pins before it is kept
+ */
+export interface PythonFileRecord {
+  /** Its file name, as Pyodide asks for it */
+  name: string;
+  data: Blob;
+  /** The package it is the wheel of (its name in the lock file); none for Pyodide's own */
+  package?: string;
+  /** The package's version, or Pyodide's */
+  version: string;
+  at: number;
+}
+
 /** The record each sealed table holds */
 interface SealedRecords {
   conversations: Conversation;
@@ -246,11 +262,12 @@ export class AppDB extends Dexie {
   fileData!: Table<StoredRow<'fileData'>, string>;
   trash!: Table<StoredRow<'trash'>, string>;
   fetchLog!: Table<StoredRow<'fetchLog'>, string>;
+  python!: Table<PythonFileRecord, string>;
 
   constructor(name = 'nobackend-llm-client') {
     super(name);
     // One version: the app has no release whose data needs upgrading. Tables of earlier shapes go (null)
-    this.version(18).stores({
+    this.version(19).stores({
       conversations: 'id, updatedAt, pinned, *tags',
       messages: 'id, conversationId, parentId, groupId, createdAt',
       models: '[providerId+id], providerId, fetchedAt',
@@ -262,6 +279,7 @@ export class AppDB extends Dexie {
       fileData: 'id, fileId',
       trash: 'id, at',
       fetchLog: 'id, at',
+      python: 'name',
       blobs: null,
       files: null,
       fileVersions: null

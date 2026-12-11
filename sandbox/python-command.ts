@@ -142,7 +142,7 @@ async function inWorker(host: PythonHost, run: PyRun): Promise<PyResult | string
           void worker.failed.then((why) => end(`python3: ${why}`));
           ch.port1.postMessage({ run });
         },
-        (err: unknown) => end(`python3: Pyodide's files could not be loaded: ${err instanceof Error ? err.message : String(err)}`)
+        (err: unknown) => end(`python3: Python did not start: ${err instanceof Error ? err.message : String(err)}`)
       );
     });
   } finally {

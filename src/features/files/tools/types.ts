@@ -110,6 +110,8 @@ export interface FileToolDeps {
   shell(line: string, o: ShellOptions): Promise<ShellCall>;
   /** Whether models may run code (RUN_CODE: python3 and node): without asking, asking, or not */
   codePermission(): Permission;
+  /** Whether the Python python3 runs is installed in this browser, and installing it (the user agreed) */
+  python: { installed(): Promise<boolean>; install(): Promise<void> };
   /** Whether the user let models delete files without asking (DELETE_FILES) */
   deletesFreely(): boolean;
   /** The names of the tools the model is offered now */

@@ -85,6 +85,8 @@ export interface Tool<I = unknown, P = unknown> {
    * only deletes, as deleting files): its name, whose setting "Always allow" on the call's card sets
    */
   allowsAs?(plan: P): string | undefined;
+  /** What the model reads, in English, beside the user's denial of a call with this plan (bash: Python stays uninstalled) */
+  deniedNote?(plan: P): string | undefined;
   execute(input: I, ctx: ToolContext): Promise<ToolResult>;
 }
 

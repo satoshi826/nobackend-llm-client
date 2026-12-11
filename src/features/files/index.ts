@@ -80,11 +80,14 @@ registerToolView({
   label: () => t('shell.label'),
   icon: 'code',
   summary: (p) => stringOf(fieldsOf(p.input).command),
-  // A line that runs code reaches what the sandbox's network does, and asks as RUN_CODE says (its plan says so); one
-  // whose only asks are deletes asks as deleting files does
+  // A line that runs code reaches what the sandbox's network does, and asks as RUN_CODE says (its plan says so), or only
+  // to install Python; one whose only asks are deletes asks as deleting files does
   approvalNote: (p) => {
-    const as = pendingApprovals.value[p.toolCallId]?.toolName;
-    return as === RUN_CODE ? sentences(t(`shell.network.${settings.value.sandboxNetwork}`), t('shell.codeNote')) : as === DELETE_FILES ? t('shell.deleteNote') : '';
+    const pending = pendingApprovals.value[p.toolCallId];
+    const network = t(`shell.network.${settings.value.sandboxNetwork}`);
+    if (pending?.toolName === RUN_CODE) return sentences(network, t('shell.codeNote'));
+    if (pending?.toolName === DELETE_FILES) return t('shell.deleteNote');
+    return fieldsOf(pending?.plan).installsPython === true ? network : '';
   },
   Plan: PlannedFiles,
   doneStatus: exitStatus,

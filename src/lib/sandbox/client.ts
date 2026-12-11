@@ -145,6 +145,7 @@ export type FromSandbox =
   | { type: 'log'; entries: PageLog[] }
   | { type: 'storage'; items: Record<string, string> }
   | { type: 'pythonFile'; id: number; name: string }
+  | { type: 'pythonKeep'; name: string; data: Blob }
   | { type: 'hold'; job: string; on: boolean }
   | { type: 'evalResult'; id: string; result?: string; error?: string }
   | { type: 'shotResult'; id: string; image: unknown; error?: string }
@@ -175,6 +176,8 @@ export function parseFromSandbox(raw: unknown): FromSandbox | undefined {
     }
     case 'pythonFile':
       return typeof id === 'number' && typeof name === 'string' ? { type, id, name } : undefined;
+    case 'pythonKeep':
+      return typeof name === 'string' && raw.data instanceof Blob ? { type, name, data: raw.data } : undefined;
     case 'hold':
       return typeof job === 'string' && typeof raw.on === 'boolean' ? { type, job, on: raw.on } : undefined;
     case 'evalResult':
@@ -312,9 +315,12 @@ export async function answerRefetch(port: MessagePort, reach: SandboxReach, d: {
   else port.postMessage({ type: 'refetched', id: d.id, url: r.url, mime: r.mime, data: r.data }, [r.data]);
 }
 
-/** Answer the sandbox's asking for a wheel of the Python packages the app ships ({ type: 'pythonFile', id, name }) */
+/**
+ * Answer the sandbox's asking for a package's wheel a Python loads ({ type: 'pythonFile', id, name }): a Blob, or null
+ * for one it fetches from Pyodide's CDN
+ */
 function answerPythonFile(port: MessagePort, id: number, name: string) {
-  import('./python').then(({ pythonWheel }) => pythonWheel(name)).then(
+  import('./python').then(({ pythonPackageFile }) => pythonPackageFile(name)).then(
     (value) => {
       port.postMessage({ type: 'callResult', id, value });
     },
@@ -559,11 +565,12 @@ function resetShared(key: string) {
 }
 
 /**
- * Stop the Python started ahead in every shared frame but the one of `reach` (python3 runs there now): one in a page of
- * a network the user no longer has would go on loading packages for a command that never comes
+ * Stop the Python started ahead in every shared frame but the one of `but` (python3 runs there now): one in a page of
+ * a network the user no longer has would go on loading packages for a command that never comes; with none, in every
+ * frame (Python was removed)
  */
-export function dropSparesBut(reach: SandboxReach) {
-  const key = reachKey(reach);
+export function dropSpares(but?: SandboxReach) {
+  const key = but && reachKey(but);
   for (const [k, h] of shared)
     if (k !== key)
       void h.port.then((port) => {
@@ -584,8 +591,9 @@ function hiddenFrame(reach: SandboxReach): Hidden {
         const job = d.job === undefined ? undefined : pending.get(d.job);
         void answerRefetch(port, reach, d, job?.signal, job?.clock, job?.conversationId);
       }
-      // A shell's Python loading a package whose wheel the app ships
+      // A shell's Python loading a package: its wheel, if kept or shipped; one it fetched from Pyodide's CDN, to keep
       else if (d?.type === 'pythonFile') answerPythonFile(port, d.id, d.name);
+      else if (d?.type === 'pythonKeep') void import('./python').then(({ keepPythonPackage }) => keepPythonPackage(d.name, d.data)).catch(() => {});
       // A shell's Python starting or loading its packages: its time does not count meanwhile
       else if (d?.type === 'hold') {
         const job = pending.get(d.job);

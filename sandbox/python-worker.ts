@@ -4,9 +4,10 @@
 // reaches, and it starts Pyodide from those files (never from the network); then the port to the command, which gives
 // it what to run (python-runner.ts). Before that it imports the modules of Pyodide's packages the Python before it
 // imported, when the page names them (a run of data work imports the same ones again). It loads the packages the code
-// imports: Pyodide's from its CDN where the network reaches it, and the wheels the app ships by asking the page
-// ({ file: { n, name } }), which asks the app and answers { file: { n, blob } } or { file: { n, error } }, network or
-// not. It runs the code, and answers on the port: { started },
+// imports, each wheel asked of the page first ({ file: { n, name } }), which asks the app and answers
+// { file: { n, blob } } (one the user's Python keeps, or one the app ships), { file: { n, none } } or
+// { file: { n, error } }; one of Pyodide's the app does not keep yet comes from its CDN where the network reaches it,
+// and goes to the page for the app to keep ({ keep: { name, blob } }). It runs the code, and answers on the port: { started },
 // { packages } as it loads them, { running }, then { result } or { failed }; and tells the page { imported }, the
 // modules the run imported from packages, for the Python after it. The page stops it afterwards.
 import type { PyodideAPI } from 'pyodide';
@@ -27,9 +28,9 @@ interface Start {
 interface Take {
   port: MessagePort;
 }
-/** The page's answer to a file asked of it: the file, or why there is none */
+/** The page's answer to a file asked of it: the file, none (the app does not keep it), or why there is none */
 interface FileAnswer {
-  file: { n: number; blob: Blob } | { n: number; error: string };
+  file: { n: number; blob: Blob } | { n: number; none: true } | { n: number; error: string };
 }
 
 const NETWORKS = ['web', 'allowlist', 'none'] as const;
@@ -42,6 +43,7 @@ function parseFromPage(v: unknown): Start | Take | FileAnswer | undefined {
     const { n, blob, error } = file;
     if (typeof n !== 'number') return undefined;
     if (blob instanceof Blob) return { file: { n, blob } };
+    if (file.none === true) return { file: { n, none: true } };
     return typeof error === 'string' ? { file: { n, error } } : undefined;
   }
   if (port instanceof MessagePort) return { port };
@@ -58,25 +60,37 @@ Reflect.set(self, 'importScripts', () => {
 });
 
 let given: Start['files'] | undefined;
+let network: Start['network']['network'] = 'none';
 /** Files asked of the page, by number */
-const asked = new Map<number, { resolve(b: Blob): void; reject(e: Error): void }>();
+const asked = new Map<number, { resolve(b: Blob | undefined): void; reject(e: Error): void }>();
 let lastAsked = 0;
 const askPage = (name: string) =>
-  new Promise<Blob>((resolve, reject) => {
+  new Promise<Blob | undefined>((resolve, reject) => {
     asked.set(++lastAsked, { resolve, reject });
     postMessage({ file: { n: lastAsked, name } });
   });
+const response = (name: string, blob: Blob) => new Response(blob, { headers: { 'content-type': name.endsWith('.wasm') ? 'application/wasm' : 'application/zip' } });
 
 const plainFetch = self.fetch.bind(self);
 self.fetch = async (input, init) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  // A package of Pyodide's: the wheel the app keeps, else from the CDN (checked by the integrity Pyodide gives), kept
+  if (url.startsWith(PYODIDE_CDN)) {
+    const name = url.slice(PYODIDE_CDN.length);
+    const kept = await askPage(name);
+    if (kept) return response(name, kept);
+    if (network === 'none') throw new TypeError('the network is off');
+    const r = await plainFetch(input, init);
+    if (r.ok) void r.clone().blob().then((blob) => postMessage({ keep: { name, blob } }));
+    return r;
+  }
   if (!url.startsWith(INDEX)) return plainFetch(input, init);
   const name = url.slice(INDEX.length);
   const own = name === 'pyodide.asm.wasm' || name === 'python_stdlib.zip';
   const blob = own ? (name.endsWith('.wasm') ? given?.wasm : given?.stdlib) : await askPage(name);
-  // The app's own files, as its build checked them: no hash to check here (and no crypto.subtle in a page with no origin)
+  // Checked by the app before it kept them: no hash to check here (and no crypto.subtle in a page with no origin)
   if (!blob) throw new TypeError(`${name} is not among Pyodide's files`);
-  return new Response(blob, { headers: { 'content-type': name.endsWith('.wasm') ? 'application/wasm' : 'application/zip' } });
+  return response(name, blob);
 };
 
 async function start(files: Start['files']): Promise<PyodideAPI> {
@@ -95,16 +109,11 @@ async function start(files: Start['files']): Promise<PyodideAPI> {
 
 const inWords = (names: string[]) => (names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
-/**
- * Starts Pyodide, then imports ahead what it was asked to: a package that does not load is left to the run, and so is
- * one that needs Pyodide's CDN with the network off
- */
-async function startAhead({ files, network, ahead }: Start): Promise<PyodideAPI> {
+/** Starts Pyodide, then imports ahead what it was asked to: a package that does not load is left to the run */
+async function startAhead({ files, ahead }: Start): Promise<PyodideAPI> {
   const py = await start(files);
-  const lock = parseLock(files.lock);
   if (ahead.length)
-    await importAhead(py, lock, ahead, async (names) => {
-      if (network.network === 'none' && fromCdn(lock, names).length) throw new Error('the network is off');
+    await importAhead(py, parseLock(files.lock), ahead, async (names) => {
       await py.loadPackage(names, { messageCallback: () => {}, errorCallback: () => {} });
     }).catch(() => {});
   return py;
@@ -118,15 +127,17 @@ onmessage = (e: MessageEvent) => {
     const w = asked.get(m.file.n);
     asked.delete(m.file.n);
     if ('blob' in m.file) w?.resolve(m.file.blob);
+    else if ('none' in m.file) w?.resolve(undefined);
     else w?.reject(new TypeError(m.file.error));
   } else if ('files' in m) {
+    network = m.network.network;
     begun = { ...m, started: startAhead(m) };
     // A Python that did not start says so to the command that takes it
     begun.started.catch(() => {});
   } else if (begun) serve(m.port, begun);
 };
 
-function serve(port: MessagePort, { files, network, started }: NonNullable<typeof begun>) {
+function serve(port: MessagePort, { files, started }: NonNullable<typeof begun>) {
   const say = (m: object, transfer: Transferable[] = []) => {
     port.postMessage(m, transfer);
   };
@@ -145,14 +156,6 @@ function serve(port: MessagePort, { files, network, started }: NonNullable<typeo
     try {
       r = await runPython(py, run, lock, async (names) => {
         if (names.length) {
-          // With the network off nothing is fetched from Pyodide's CDN: a request would only be refused (the app's
-          // own wheels still load). On the allowed sites, one not on the list is blocked and the user asked about it
-          const cdn = network.network === 'none' ? fromCdn(lock, names) : [];
-          if (cdn.length) {
-            const via = names.filter((n) => !cdn.includes(n) && fromCdn(lock, [n]).length);
-            const needs = via.length ? ` (${inWords(via)} ${via.length === 1 ? 'needs' : 'need'} ${cdn.length === 1 ? 'it' : 'them'})` : '';
-            return `python3: ${inWords(cdn)} ${cdn.length === 1 ? 'is' : 'are'} not in Python's standard library but among Pyodide's packages${needs}, which come from ${CDN_HOST}, and the sandbox's network is off (Settings → Running code). Use the standard library instead, or ask the user to turn the network on.`;
-          }
           say({ packages: names });
           const errors: string[] = [];
           try {
@@ -161,6 +164,15 @@ function serve(port: MessagePort, { files, network, started }: NonNullable<typeo
             errors.push(err instanceof Error ? err.message : String(err));
           }
           const missing = names.filter((n) => !(n in py.loadedPackages));
+          // With the network off nothing is fetched from Pyodide's CDN: what did not load of those it needs (packages
+          // kept and the app's own wheels still load). On the allowed sites, one not on the list is blocked and the
+          // user asked about it
+          const cdn = network === 'none' ? fromCdn(lock, names).filter((n) => !(n in py.loadedPackages)) : [];
+          if (cdn.length) {
+            const via = names.filter((n) => !cdn.includes(n) && fromCdn(lock, [n]).some((d) => cdn.includes(d)));
+            const needs = via.length ? ` (${inWords(via)} ${via.length === 1 ? 'needs' : 'need'} ${cdn.length === 1 ? 'it' : 'them'})` : '';
+            return `python3: ${inWords(cdn)} ${cdn.length === 1 ? 'is' : 'are'} not in Python's standard library but among Pyodide's packages${needs}, which come from ${CDN_HOST} the first time they are used, and the sandbox's network is off (Settings → Running code). Use the standard library instead, or ask the user to turn the network on.`;
+          }
           if (missing.length) return `python3: could not load ${inWords(missing)} from ${fromCdn(lock, missing).length ? PYODIDE_CDN : 'the app'}${errors.length ? `: ${errors.join('; ')}` : ''}`;
         }
         say({ running: true });

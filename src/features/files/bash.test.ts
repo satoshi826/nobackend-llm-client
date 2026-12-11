@@ -33,6 +33,17 @@ vi.mock('../../../sandbox/sqlite-engine', async (original) => {
   return { ...m, loadSqlite: async () => m.sqlEngine(await init()) };
 });
 
+/** Whether Python is installed, as a test sets it, and how often it was installed (installing fetches the app's files) */
+const python = { installed: true, installs: 0 };
+vi.mock('../../lib/sandbox/python', async (original) => ({
+  ...(await original<typeof import('../../lib/sandbox/python')>()),
+  installedPython: async () => (python.installed ? { at: 1, bytes: 1, packages: [] } : undefined),
+  async installPython() {
+    python.installs++;
+    python.installed = true;
+  }
+}));
+
 vi.mock('../../lib/sandbox/shell', async (original) => {
   const m = await original<typeof import('../../lib/sandbox/shell')>();
   const { runJob } = await import('../../../sandbox/shell-host');
@@ -120,7 +131,7 @@ async function bash(c: Conversation, command: string, history: MessageRecord[] =
   const input = tool.prepare({ command });
   const plan = await tool.plan!(input);
   if (!isBashPlan(plan)) throw new Error('not a bash plan');
-  return { names: tools.map((x) => x.name), plan, asks: tool.asksAfterPlan!(plan), run: () => tool.execute(input, ctx) };
+  return { names: tools.map((x) => x.name), plan, asks: tool.asksAfterPlan!(plan), denied: () => tool.deniedNote?.(plan), run: () => tool.execute(input, ctx) };
 }
 const out = async (c: Conversation, command: string, history?: MessageRecord[]) => (await (await bash(c, command, history)).run()).content;
 
@@ -144,6 +155,8 @@ const deleting = (p: 'ask' | 'allow') => (settings.value = { ...settings.value, 
 beforeEach(async () => {
   runningCode('ask');
   deleting('ask');
+  python.installed = true;
+  python.installs = 0;
   await Promise.all(db().tables.map((t) => t.clear()));
   resetCatalog();
   conversations.value = [];
@@ -335,6 +348,35 @@ describe('bash running Python', () => {
     const c = await working('c', {});
     expect(await out(c, "python3 -c 'print(1)'")).toMatch(/python3: not in this shell, which has file and text commands only .* The user turned off running code \(Settings → Running code\)/);
     expect(await out(c, "node -e '1'")).toMatch(/node: not in this shell, which has file and text commands only .* The user turned off running code/);
+  });
+
+  it('asks once to install Python, before its first line, even where running code does not ask; denied, the model is told it stays uninstalled', async () => {
+    runningCode('allow');
+    python.installed = false;
+    const c = await working('c', {});
+    const first = await bash(c, "python3 -c 'print(6 * 7)'");
+    expect(first.asks).toBe(true);
+    expect(first.plan).toMatchObject({ installsPython: true, scripts: [{ argv: ['python3', '-c', 'print(6 * 7)'] }] });
+    // Running code needs no "Always allow": the card asks only to install
+    expect(first.plan.allowsAs).toBeUndefined();
+    expect(first.denied()).toMatch(/^Python is not installed in this browser, and the user chose not to install it now: python3 does not run until they do\./);
+    expect(python.installs).toBe(0);
+    expect((await first.run()).content).toBe('42');
+    expect(python.installs).toBe(1);
+    const next = await bash(c, "python3 -c 'print(1)'");
+    expect(next.asks).toBe(false);
+    expect(next.plan.installsPython).toBeUndefined();
+    expect(next.denied()).toBeUndefined();
+    // node needs no Python
+    python.installed = false;
+    expect((await bash(c, "node -e '1'")).plan.installsPython).toBeUndefined();
+  });
+
+  it('with running code asking, asks once on one card, whose "Always allow" lets code run', async () => {
+    python.installed = false;
+    const c = await working('c', {});
+    const r = await bash(c, "python3 -c 'print(1)'");
+    expect(r.plan).toMatchObject({ asks: true, installsPython: true, allowsAs: 'run_code' });
   });
 
   it('fails a package the code imports when none can load, changing nothing', async () => {

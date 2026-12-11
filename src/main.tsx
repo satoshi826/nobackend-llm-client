@@ -18,6 +18,8 @@ import { refetchThrough } from './lib/sandbox/client';
 import { fetchForPage } from './state/fetch-page';
 // Features register themselves with the core (extension points) when imported
 import './features';
+// What another app shares to the installed app opens a new chat with it (#/share)
+import './components/chat/shared';
 
 // Perf mode (scripts/perf, or `?perf`): count rendering work, and keep the generated data in a database of its own
 if (perfMode) {

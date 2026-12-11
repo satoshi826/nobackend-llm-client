@@ -15,7 +15,12 @@
 //   (browsers refuse to render a page from a redirected response); the vault's address carries its options after ?,
 //   which the key leaves out
 // - paths are under the scope: '/' at a domain root, '/repo/' under a subpath (VITE_BASE_PATH)
+// - what another app shares to the installed app (the manifest's share_target: a POST of title, text, url and files)
+//   is kept in a cache of its own and the page is sent to #/share, which takes it into a new chat's input box
+//   (src/lib/shared.ts). Nothing of it goes anywhere else; it stays only until the app takes it (once unlocked)
 const CACHE = 'app-shell-v3';
+/** Where shared items wait for the app: `${SHARED_AT}<id>` the share's text and file names, `${SHARED_AT}<id>/<n>` its files */
+const SHARED = 'shared-v1';
 const BASE = new URL(self.registration.scope).pathname;
 const ASSETS = `${BASE}assets/`;
 /** The pages it serves (filled in by the build) */
@@ -29,6 +34,28 @@ const KNOWN = new Set(self.__ASSETS__ ?? []);
 const LISTED = `${BASE}sw-assets.json`;
 /** A real asset, not a page some host returns for a missing file (that must never be cached as a script) */
 const isAsset = (res) => res.ok && !(res.headers.get('content-type') ?? '').includes('text/html');
+const SHARE_ACTION = `${BASE}share-target`;
+const SHARED_AT = `${BASE}shared/`;
+
+/** Keep what was shared, then open the app on #/share (303: the browser goes there with a GET) */
+async function takeShare(req) {
+  try {
+    const form = await req.formData();
+    const text = (name) => {
+      const v = form.get(name);
+      return typeof v === 'string' ? v : '';
+    };
+    const files = form.getAll('files').filter((f) => typeof f !== 'string' && f.size > 0);
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const cache = await caches.open(SHARED);
+    await Promise.all(files.map((f, i) => cache.put(`${SHARED_AT}${id}/${i}`, new Response(f, { headers: { 'Content-Type': f.type || 'application/octet-stream' } }))));
+    const meta = { title: text('title'), text: text('text'), url: text('url'), files: files.map((f) => ({ name: f.name, type: f.type })) };
+    await cache.put(`${SHARED_AT}${id}`, new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }));
+  } catch {
+    // Nothing kept: the app opens as it would
+  }
+  return Response.redirect(new URL('./#/share', self.registration.scope).href, 303);
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -50,7 +77,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k);
+      for (const k of await caches.keys()) if (k !== CACHE && k !== SHARED) await caches.delete(k);
       // Drop assets neither this build nor the one before has (none when the one before is not known)
       if (KNOWN.size) {
         const cache = await caches.open(CACHE);
@@ -71,8 +98,9 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-  if (req.method !== 'GET') return;
   const url = new URL(req.url);
+  if (req.method === 'POST' && url.origin === self.location.origin && url.pathname === SHARE_ACTION) return event.respondWith(takeShare(req));
+  if (req.method !== 'GET') return;
   if (url.origin !== self.location.origin) return; // external (APIs etc.) passes through
   if (req.mode === 'navigate') {
     const page = PAGES.find((p) => url.pathname === p || url.pathname === `${p}index.html`);

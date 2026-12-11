@@ -403,6 +403,8 @@ export function showChat() {
   setHash(currentId.value);
 }
 
+// A new chat (the installed app's shortcut): the address of a new chat is none, so it is cleared as the chat opens
+registerRoute({ pattern: /^#\/new$/, open: () => startNewChat() });
 registerRoute({
   pattern: /^#\/c\/([\w-]+)$/,
   open: async ([, id = '']) => {

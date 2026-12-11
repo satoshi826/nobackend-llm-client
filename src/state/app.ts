@@ -12,7 +12,7 @@ import { loadModels, refreshModelsNeedingKey } from './models';
 import { keyInfos, vaultState } from './keys';
 import { saveSettings, settings } from './settings';
 import { loadConversations, startNewChat } from './conversations';
-import { restoreRoute, routerReady } from './router';
+import { closeLayers, restoreRoute, routerReady, setHash } from './router';
 import { loadFeatureData, loadLaterData } from './lifecycle';
 import { dataLock, initDataLock, setBusyCheck } from './lock';
 import { isStreaming } from './runs';
@@ -60,6 +60,21 @@ export async function init() {
   }
 }
 
+/**
+ * The installed app opened again while it is open, from a shortcut or its icon (the manifest's launch_handler:
+ * focus-existing): this window comes to the front and goes where it was asked; with the data not loaded yet (locked),
+ * once it is. The desktop app and browsers without the Launch Handler API have no launch queue
+ */
+function watchLaunches(loaded: () => boolean) {
+  window.launchQueue?.setConsumer((launch) => {
+    const hash = launch.targetURL ? new URL(launch.targetURL).hash : '';
+    if (!hash) return;
+    if (!loaded()) return setHash(hash);
+    closeLayers();
+    void restoreRoute(hash);
+  });
+}
+
 async function start() {
   // Before anything is written: whether the database lost what it held (state/mirror.ts)
   await checkStoredData();
@@ -73,10 +88,8 @@ async function start() {
   await loadSettings();
   await Promise.all([loadFeatureSettings(), loadModels()]);
   void checkLeftoverLocalKeys();
-  // Read the URL first (once a reload on a layer's place is back on the screen's): startNewChat() clears it, and a
-  // reload should reopen the conversation that was open
+  // Once a reload on a layer's place is back on the screen's
   await routerReady;
-  const openHash = location.hash;
   // If conversations are encrypted, do not load them until unlocked (show the lock screen)
   let loaded = false;
   const loadData = async () => {
@@ -84,10 +97,14 @@ async function start() {
     loaded = true;
     await loadConversations();
     await loadFeatureData();
+    // Read the URL first: startNewChat() clears it, and a reload should reopen the conversation that was open (what
+    // was shared or a shortcut asked for while locked waits there too)
+    const openHash = location.hash;
     startNewChat();
     await restoreRoute(openHash);
     void loadLaterData();
   };
+  watchLaunches(() => loaded);
   await initDataLock(loadData);
   setBusyCheck(() => isStreaming.value);
   if (dataLock.value === 'none') await loadData();

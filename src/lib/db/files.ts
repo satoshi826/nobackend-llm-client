@@ -4,8 +4,8 @@
 // videos and HTML pages (a picture of the page, of the version thumbOf names). A text is kept as text, anything else as
 // bytes. These functions take and give files by path, over the filesystem of /user (catalog.ts userFs): a file is a
 // node in a folder, and a path's folders are made as a file is put there. Lists and path checks read the catalog, which
-// the filesystem keeps up to date; a content is read only when it is needed. The files of temporary chats are held in
-// memory only.
+// the filesystem keeps up to date; a content is read only when it is needed. A deleted file goes into the trash
+// (trash.ts), from which it can be restored. The files of temporary chats are held in memory only.
 import { PREVIEW_CHARS, textBytes, type FileRecord, type Origin, type SavedBy, type Stamp } from './schema';
 import type { DataTable } from './data-tables';
 import { allFiles, allFolders, catalogFile, ensureCatalog, folderAt, isTemporary, recordOf, resetCatalog, tree, userFs, withTakenPaths, type FileEntry, type FolderEntry, type TextEntry } from './catalog';
@@ -13,6 +13,7 @@ import { nodeOf } from './nodes';
 import { TranslatedError } from '../i18n';
 import { baseName, cleanFileName, cleanFolderName, extOfMime, fitPath, folderOf, freeDir, freePath, isTextMime, pathFits, textMimeFromName, timeName, type PathSpace } from '../paths';
 import { fileStore } from '#file-store';
+import { leaveTrash, resealTrash, trashed } from './trash';
 import type { Content, Contents, Slot, StoreOp } from '../vfs/store';
 import { fieldsOf, isOneOf, isRecord } from '../parse';
 import { VfsError, type DirNode, type FileNode, type Node, type NodeId } from '../vfs/types';
@@ -312,10 +313,40 @@ export async function setContent(id: string, data: string | Blob, mime: string, 
   return written(id);
 }
 
+/** These files put in the trash, deleted at `at` (a temporary chat's are removed: memory keeps no trash) */
+function toTrash(ids: readonly NodeId[], at: number): StoreOp {
+  const files = ids.flatMap((id) => {
+    const node = tree.get(id);
+    return node?.kind === 'file' ? [{ node, path: tree.pathOf(id), at }] : [];
+  });
+  return { op: 'trash', files };
+}
+
+/** Delete files: into the trash (trash.ts), but a temporary chat's, which go at once */
 export async function deleteFiles(ids: string[]): Promise<void> {
   await ensureCatalog();
   const there = ids.filter((id) => catalogFile(id));
-  if (there.length) await userFs.commit([{ op: 'remove', ids: there }]);
+  if (there.length) await userFs.commit([toTrash(there, Date.now())]);
+}
+
+/**
+ * Put a file in the trash back where it was, with its id, so what showed it shows it again: at its path (a free name
+ * next to it, the way a copy is named, when that is taken; the folders of the path made again), with its contents.
+ * Undefined when it is not in the trash
+ */
+export function restoreFile(id: string): Promise<FileEntry | undefined> {
+  return withTakenPaths(async (space) => {
+    const got = await trashed(id);
+    if (!got) return undefined;
+    const { record, current } = got;
+    if (current === undefined) throw new Error(`${record.path} has no content in the trash`);
+    const path = freePath(record.path, space);
+    const { parent, made } = folderFor(folderOf(path), Date.now());
+    const node: FileNode = { ...record.node, parent, name: baseName(path) };
+    await userFs.commit([...made.map((d) => ({ op: 'put' as const, node: d })), { op: 'put', node, contents: { current } }]);
+    await leaveTrash(id);
+    return written(id);
+  });
 }
 
 /**
@@ -367,7 +398,10 @@ export async function changeFiles(changes: readonly NodeChange[], o: { by: Saved
     }
   }
   const ops: StoreOp[] = [...nodes.values()].map((n) => ({ op: 'put' as const, node: n, ...(contents.has(n.id) ? { contents: contents.get(n.id) } : {}) }));
-  if (removed.length) ops.push({ op: 'remove', ids: removed });
+  // Files into the trash, folders removed
+  const folders = removed.filter((id) => tree.get(id)?.kind === 'dir');
+  if (removed.length > folders.length) ops.push(toTrash(removed, now));
+  if (folders.length) ops.push({ op: 'remove', ids: folders });
   await withTakenPaths(() => userFs.commit(ops, { held: o.temporary, expect: o.expect }));
 }
 
@@ -624,6 +658,7 @@ export const filesTable: DataTable<ExportedFile> = {
   importRows: (rows) => importFiles(rows),
   async reseal(from, to, onProgress) {
     await fileStore.reseal?.(from, to, onProgress);
+    await resealTrash(from, to);
     resetCatalog();
   },
   countMadeIn: async (id) => (await storedMadeIn(id)).length,

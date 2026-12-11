@@ -283,7 +283,6 @@ export function pickedDisk(root: Dir, onAccess?: (allowed: boolean) => void) {
         });
       });
     },
-    trash: false,
     /** Asks the user for leave to use the folder (from a click); true once given */
     async allow() {
       const ok = await askLeave(root);

@@ -4,7 +4,7 @@ import type { UsageRecord } from '../usage';
 import type { Sealed, SealedChunks } from '../crypto/data';
 import { tableWritten } from './changes';
 import type { SealedRow, SealedTable } from './sealed';
-import type { Node, Stamp } from '../vfs/types';
+import type { FileNode, Node, Stamp } from '../vfs/types';
 
 export type { SavedBy, Stamp } from '../vfs/types';
 
@@ -161,6 +161,17 @@ export type FileData =
   /** Any other file's version, or a thumbnail */
   | { id: string; fileId: string; data: StoredBytes };
 
+/**
+ * A file of /user in the trash: its node as it was, its path then, and when it was put there (lib/db/trash.ts). Its
+ * contents stay in fileData under its id
+ */
+export interface TrashRecord {
+  id: string;
+  at: number;
+  path: string;
+  node: FileNode;
+}
+
 /** Skill (SKILL.md-compatible work instructions) */
 export interface Skill {
   id: string;
@@ -215,6 +226,7 @@ interface SealedRecords {
   skillFiles: SkillFileRecord;
   nodes: NodeRecord;
   fileData: FileData;
+  trash: TrashRecord;
 }
 
 /** A row of a sealed table as stored: its type shows the plain fields only (unseal gives the record) */
@@ -230,11 +242,12 @@ export class AppDB extends Dexie {
   usage!: Table<UsageRecord, string>;
   nodes!: Table<StoredRow<'nodes'>, string>;
   fileData!: Table<StoredRow<'fileData'>, string>;
+  trash!: Table<StoredRow<'trash'>, string>;
 
   constructor(name = 'nobackend-llm-client') {
     super(name);
     // One version: the app has no release whose data needs upgrading. Tables of earlier shapes go (null)
-    this.version(17).stores({
+    this.version(18).stores({
       conversations: 'id, updatedAt, pinned, *tags',
       messages: 'id, conversationId, parentId, groupId, createdAt',
       models: '[providerId+id], providerId, fetchedAt',
@@ -244,6 +257,7 @@ export class AppDB extends Dexie {
       usage: 'id, at, providerId, conversationId',
       nodes: 'id',
       fileData: 'id, fileId',
+      trash: 'id, at',
       blobs: null,
       files: null,
       fileVersions: null

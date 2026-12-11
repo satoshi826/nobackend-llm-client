@@ -1,6 +1,6 @@
 // A store in memory: nothing is written anywhere, and everything is gone when the page closes (temporary chats; later
-// /tmp for one command of the shell).
-import { SLOTS, type Content, type Slot, type Store } from './store';
+// /tmp for one command of the shell). It keeps no trash: a file put there is removed.
+import { SLOTS, takenOut, type Content, type Slot, type Store } from './store';
 import type { Node, NodeId } from './types';
 
 export function memoryStore(): Store {
@@ -31,7 +31,7 @@ export function memoryStore(): Store {
           }
           continue;
         }
-        for (const id of o.ids) {
+        for (const id of takenOut(o)) {
           nodes.delete(id);
           for (const slot of SLOTS) contents.delete(at(id, slot));
         }

@@ -4,14 +4,16 @@
 // its store keeps them (file-store.db.ts), a file's node with the version of the content on disk it describes. What
 // another program changes in the folder comes in as from outside: the node is made again from the disk (an upload,
 // saved by 'outside'), and the content before and the thumbnail are dropped. The disk shows folders only through the
-// files in them: a folder with none is kept in the database alone.
+// files in them: a folder with none is kept in the database alone. A file put in the trash leaves the folder: its
+// current content is kept in the database with the rest, until it is restored (written to the folder again) or purged.
 import { PREVIEW_CHARS } from './schema';
-import { removeContents } from './contents';
+import { currentDataKey } from './sealed';
+import { dropContents, removeContents, writeContents } from './contents';
 import { dbStore as records } from './file-store.db';
 import { changedOutside } from './file-store';
 import { baseName, fileMime, folderOf, isTextMime, pathFits, pathKey, SNIFF_BYTES } from '../paths';
 import { Tree } from '../vfs/tree';
-import type { FilesFolder, OutsideChange, Store, StoreOp } from '../vfs/store';
+import { takenOut, type FilesFolder, type OutsideChange, type Store, type StoreOp, type Trashed } from '../vfs/store';
 import type { DirNode, FileNode, Node, NodeId } from '../vfs/types';
 
 /** A file of the folder, as the disk lists it */
@@ -51,8 +53,6 @@ export interface Disk {
   remove(paths: string[]): Promise<void>;
   /** Resolves once the folder may have changed after the count `after`, with the count now; rejects when aborted */
   changed(after: number, signal: AbortSignal): Promise<number>;
-  /** Removed files go to the system's Trash (else they are gone for good) */
-  readonly trash: boolean;
   /** Shows a file, or a folder, in the system's file manager (the folder itself with no path), where the app can */
   reveal?(path?: string): Promise<void>;
 }
@@ -242,7 +242,6 @@ export function folderStore(disk: Disk): Store {
 
   const folder: FilesFolder = {
     location: () => disk.location(),
-    trash: disk.trash,
     ...(disk.reveal ? { show: disk.reveal } : {})
   };
 
@@ -283,12 +282,33 @@ export function folderStore(disk: Disk): Store {
         const staged = new Tree();
         staged.put([...known.values()]);
         const saved: StoreOp[] = [];
+        /** Files written to the folder that had no node: one the trash gave back leaves its content kept in the database */
+        const fresh: NodeId[] = [];
         for (const op of ops) {
           if (op.op === 'remove') {
             const paths = op.ids.flatMap((id) => (fileOf(id) ? [pathOf(id)] : []));
             if (paths.length) await disk.remove(paths);
             staged.remove(op.ids);
             saved.push(op);
+            continue;
+          }
+          if (op.op === 'trash') {
+            // Each file's content into the database first; one gone from the folder meanwhile is gone
+            const kept: Trashed[] = [];
+            for (const f of op.files) {
+              const n = fileOf(f.node.id);
+              const data = n && (await readDisk(n));
+              if (!data) continue;
+              await writeContents(f.node.id, { current: isTextMime(n.mime) ? await data.text() : data }, currentDataKey());
+              kept.push(f);
+            }
+            const ids = op.files.map((f) => f.node.id);
+            const paths = ids.flatMap((id) => (fileOf(id) ? [pathOf(id)] : []));
+            if (paths.length) await disk.remove(paths);
+            staged.remove(ids);
+            const gone = ids.filter((id) => !kept.some((f) => f.node.id === id));
+            if (kept.length) saved.push({ op: 'trash', files: kept });
+            if (gone.length) saved.push({ op: 'remove', ids: gone });
             continue;
           }
           const { node, contents: { current, ...rest } = {} } = op;
@@ -304,13 +324,15 @@ export function folderStore(disk: Disk): Store {
           }
           let version = had?.kind === 'file' ? had.disk : undefined;
           if (current !== undefined) version = await refused(to, () => disk.write(to, current, version));
+          if (current !== undefined && !had) fresh.push(node.id);
           if (version === undefined) throw new Error(`${to} has no content to save`);
           const kept: Kept = { ...node, disk: version };
           staged.put([kept]);
           saved.push({ op: 'put', node: kept, contents: rest });
         }
         await records.commit(saved);
-        forget(ops.flatMap((op) => (op.op === 'remove' ? op.ids : [])));
+        if (fresh.length) await dropContents(fresh, 'current');
+        forget(ops.flatMap(takenOut));
         keep(saved.flatMap((op) => (op.op === 'put' ? [op.node] : [])));
       }),
     caps: { atomic: false, emptyDirs: true },

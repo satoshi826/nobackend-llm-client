@@ -104,11 +104,11 @@ export const files: Flow = {
     const saved = page.getByText(/Saved as "\/attachments\/[^"]+", outside any working folder/);
     await saved.waitFor();
     await settled(page);
-    // Its delete's approval card says that deleting it empties its place in this chat's answer
+    // Its delete's approval card says that, deleted, it no longer shows in this chat's answer
     const made = found(/Saved as "(\/attachments\/[^"]+)"/.exec(await saved.innerText())?.[1], 'path the image was saved at');
     await send(page, `#call bash ${JSON.stringify({ command: `rm "${made}"` })}`);
     const approval = page.getByRole('group', { name: 'Confirm tool run' });
-    await approval.getByText('This file is shown in an answer in this conversation. Deleting it leaves an empty space in that answer.').waitFor();
+    await approval.getByText('This file is shown in an answer in this conversation. Deleted, it no longer shows there unless you restore it.').waitFor();
     await a11y('delete card of an image shown in this chat');
     await approval.getByRole('button', { name: 'Deny', exact: true }).click();
     await settled(page);
@@ -266,6 +266,52 @@ export const workingFolder: Flow = {
     await chats.getByRole('button', { name: 'こんにちは' }).click();
     await header.getByRole('button', { name: 'Working folder: travel-journal', exact: true }).waitFor();
     await main.getByText('こんにちは', { exact: true }).first().waitFor();
+  }
+};
+
+export const trash: Flow = {
+  name: 'trash',
+  label:
+    "a model writes two files in its working folder → one deleted in the Files tab: the confirmation says it stays in Recently deleted, and it leaves the folder → Recently deleted lists it with where it was → restored, it is back in its folder → the model deletes the other with rm, approved on its card → Recently deleted lists it → deleted now there, asked first and said to be for good, it is gone",
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, `#call bash ${JSON.stringify({ command: 'mkdir -p /user/notes && echo one > /user/notes/a.md && echo two > /user/notes/b.md' })}`);
+    await settled(page);
+    await openFilesTab(page);
+    const main = page.getByRole('main');
+    await main.getByText('notes', { exact: true }).click();
+    await main.getByText('a.md', { exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    const confirm = page.getByRole('alertdialog');
+    await confirm.getByText(/They stay in Recently deleted for 30 days, where you can restore them\./).waitFor();
+    await confirm.getByRole('button', { name: 'Delete' }).click();
+    await main.getByText('a.md', { exact: true }).waitFor({ state: 'detached' });
+    const views = page.getByRole('navigation', { name: 'File views' });
+    await views.getByRole('button', { name: /^Recently deleted\s*1$/ }).click();
+    const row = main.getByRole('row', { name: /a\.md/ });
+    await row.getByText('notes', { exact: true }).waitFor();
+    await a11y('recently deleted');
+    await shot('recently-deleted');
+    await row.getByRole('button', { name: 'Restore "a.md"' }).click();
+    await page.getByText('Restored "a.md"').waitFor();
+    await main.getByText('No recently deleted files.').waitFor();
+    await views.getByRole('button', { name: /^notes/ }).click();
+    await main.getByText('a.md', { exact: true }).waitFor();
+    // A model's delete goes there too
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await send(page, `#call bash ${JSON.stringify({ command: 'rm /user/notes/b.md' })}`);
+    await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
+    await settled(page);
+    await openFilesTab(page);
+    await views.getByRole('button', { name: /^Recently deleted\s*1$/ }).click();
+    const other = main.getByRole('row', { name: /b\.md/ });
+    await other.waitFor();
+    await other.getByRole('button', { name: 'Actions for b.md' }).click();
+    await page.getByRole('menuitem', { name: 'Delete now' }).click();
+    await confirm.getByText(/This deletes "b\.md" for good\. You can't undo this\./).waitFor();
+    await confirm.getByRole('button', { name: 'Delete now' }).click();
+    await main.getByText('No recently deleted files.').waitFor();
   }
 };
 

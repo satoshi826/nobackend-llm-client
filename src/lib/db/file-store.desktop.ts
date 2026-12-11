@@ -78,7 +78,6 @@ const shellDisk: Disk = {
     if (!isRecord(body) || typeof body.at !== 'number') throw new Error('changes: not a count');
     return body.at;
   },
-  trash: true,
   async reveal(path) {
     const r = await call('reveal', path ? { path } : {}, { method: 'POST' });
     if (!r.ok) throw new Error(`The Finder could not show ${path ?? 'the Files folder'} (${r.status})`);

@@ -420,7 +420,8 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
           usesOf: (f) => fileUses(conv.id, f),
           read: modelRead,
           checkRead: checkReadByModel,
-          deleted: deletedFiles,
+          // A temporary chat's files are gone for good, as they keep no trash
+          deleted: (files) => deletedFiles(files, !!conv.temporary),
           scale,
           reach: () => runReach(conv.id)
         })(line, o);

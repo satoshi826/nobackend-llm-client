@@ -3,7 +3,8 @@
 // contents but the thumbnails (drawn again), as the database stores the rows (with a passphrase, encrypted, with the
 // data key wrapped by the passphrase as the database keeps it). Never an API key: the key vault keeps those.
 // The rows are grouped into files, so that a change writes only its group again: a conversation with its messages, a
-// skill with its files, a content kept in the database, a month of the usage log, the files' records, the settings.
+// skill with its files, a content kept in the database, a month of the usage log, the files' records, the files in the
+// trash, the settings.
 // One database writes it: app.json names it, and another one stops writing there once it finds itself not named.
 import type { DataKey } from '../crypto/data';
 import { FOLDER_SETTING } from './file-store';
@@ -21,7 +22,7 @@ const VERSION = 1;
 /** The setting naming this database as the copy's writer; of this browser only (`here:`), so neither copied nor backed up */
 const WRITER_SETTING = 'here:copyWriter';
 
-const TABLES = ['conversations', 'messages', 'skills', 'skillFiles', 'settings', 'nodes', 'fileData', 'usage'] as const;
+const TABLES = ['conversations', 'messages', 'skills', 'skillFiles', 'settings', 'nodes', 'fileData', 'trash', 'usage'] as const;
 type CopyTable = (typeof TABLES)[number];
 /** A row as the database stores it (encrypted, with a passphrase): put back as it is, so only its key is checked */
 type StoredRow = Record<string, unknown>;
@@ -53,6 +54,8 @@ export function groupOf(table: string, row: object): string | null {
       return copiedSetting(field('key')) ? 'settings' : null;
     case 'nodes':
       return 'files';
+    case 'trash':
+      return 'trash';
     case 'fileData':
       return field('id').endsWith(':thumb') ? null : `contents/${field('id')}`;
     case 'usage':
@@ -76,6 +79,8 @@ async function rowsOf(group: string): Promise<Record<string, object[]>> {
       return { settings: (await d.settings.toArray()).filter((r) => copiedSetting(r.key)) };
     case 'files':
       return { nodes: await d.nodes.toArray() };
+    case 'trash':
+      return { trash: await d.trash.toArray() };
     case 'contents':
       return { fileData: one(await d.fileData.get(id)) };
     case 'usage': {
@@ -93,7 +98,7 @@ async function rowsOf(group: string): Promise<Record<string, object[]>> {
 /** Every group the database holds now */
 async function allGroups(): Promise<Set<string>> {
   const d = db();
-  const out = new Set(['settings', 'files']);
+  const out = new Set(['settings', 'files', 'trash']);
   for (const id of await d.conversations.toCollection().primaryKeys()) out.add(`conversations/${id}`);
   for (const id of await d.messages.orderBy('conversationId').uniqueKeys()) out.add(`conversations/${id}`);
   for (const id of await d.skills.toCollection().primaryKeys()) out.add(`skills/${id}`);

@@ -1,10 +1,10 @@
 // Stored images and videos (files: lib/db/files.ts), whatever made them: an image or video answer, the generate_image
 // tool, a chat model's own image output, or the user. Here: storing a reply's images, what features act on, and
-// deleting files, which empties the slots of the answers that showed them.
+// deleting files, whose answers keep an empty slot once a file is gone for good.
 import type { Conversation, MessageRecord } from '../lib/db/schema';
 import type { Part } from '../lib/providers/types';
 import { deleteFiles, getFile, readBytes, readThumb, storeBytes } from '../lib/db/files';
-import { catalogFile, folderPath, type FileEntry } from '../lib/db/catalog';
+import { catalogFile, folderPath, isTemporary, type FileEntry } from '../lib/db/catalog';
 import { baseName, folderOf } from '../lib/paths';
 import * as repo from '../lib/db/repo';
 import { base64ToBlob } from '../lib/base64';
@@ -114,16 +114,17 @@ export async function openChatOf(item: MediaItem) {
 }
 
 /**
- * Delete files: their contents are removed, and the answers that showed one (an image or a video a chat made) keep an
- * empty slot ("deleted"), so the conversation still reads correctly
+ * Delete files: into the trash, from which they can be restored. A temporary chat's are gone at once, and the answers
+ * that showed one (an image or a video a chat made) keep an empty slot ("deleted"), so the conversation still reads
+ * correctly; those of a file in the trash are emptied when it is purged
  */
 export async function removeFiles(ids: string[]) {
-  await emptySlots((await Promise.all(ids.map((id) => getFile(id)))).filter((f) => !!f));
+  await emptySlots((await Promise.all(ids.map((id) => getFile(id)))).filter((f): f is FileEntry => f !== undefined && isTemporary(f.id)));
   await deleteFiles(ids);
   dropFromPreview(ids);
 }
 
-/** The answers that showed these files, deleted (or being deleted), keep an empty slot */
+/** The answers that showed these files, deleted for good (or being deleted), keep an empty slot */
 export async function emptySlots(files: readonly { id: string; conversationId?: string; messageId?: string }[]) {
   const gone = new Set(files.map((f) => f.id));
   const byConv = new Map<string, Set<string>>();

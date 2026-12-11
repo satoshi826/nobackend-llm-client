@@ -190,4 +190,17 @@ describe('the desktop file store', () => {
     expect(await files()).toEqual([]);
     expect((await fileStore.list()).map((n) => n.name).sort()).toEqual(['still-empty', 'y', 'z']);
   });
+
+  it('puts a file in the trash out of the folder, its content kept in the database; restored, it is on disk again and only there', async () => {
+    await fileStore.list();
+    await fileStore.commit([{ op: 'put', node: file('a', 'a.md'), contents: { current: 'one' } }]);
+    await fileStore.commit([{ op: 'trash', files: [{ node: file('a', 'a.md'), path: 'a.md', at: 5 }] }]);
+    expect(trashed).toEqual([['a.md']]);
+    expect(await files()).toEqual([]);
+    expect(await db().trash.get('a')).toMatchObject({ id: 'a', at: 5, path: 'a.md' });
+    expect(await db().fileData.get('a:current')).toMatchObject({ text: 'one' });
+    await fileStore.commit([{ op: 'put', node: file('a', 'b.md'), contents: { current: 'one' } }]);
+    expect(new TextDecoder().decode(disk.get('b.md')!.data)).toBe('one');
+    expect(await db().fileData.get('a:current')).toBeUndefined();
+  });
 });

@@ -1,11 +1,11 @@
 // The Files tab in the sidebar: the file manager's three ways of showing things, by folder (from the top), by type
-// and by chat
+// (with the trash after the types) and by chat
 import { useMemo, useRef } from 'preact/hooks';
 import { conversationTitles } from '../../../state/conversations';
 import { mainView } from '../../../state/ui';
 import { Icon, MoreMark, RowHighlight, cx, useBatches, useSelectedBox, type IconName } from '../../../components/ui';
 import { conversationsWithItems, foldersIn, inView } from '../filer/items';
-import { filerConversation, filerFolder, filerView, folderList, openFiler, openFolder, type FilerView } from '../state';
+import { filerConversation, filerFolder, filerView, folderList, openFiler, openFolder, trashList, type FilerView } from '../state';
 import { useFilerItems, viewLabel, VIEW_ICONS } from '../filer/use-items';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
@@ -42,6 +42,7 @@ export function FilesPanel() {
   const folder = filerFolder.value;
   const titles = conversationTitles.value;
   const dirs = folderList.value;
+  const trash = trashList.value;
   // Counted again only when the items, the folders or the titles change, not when a view is chosen
   const { counts, folders, convs } = useMemo(() => {
     const list = items ?? [];
@@ -76,6 +77,7 @@ export function FilesPanel() {
           {VIEWS.map((v) => (
             <ViewRow key={v} active={onFiler && view === v && !conv} icon={VIEW_ICONS[v]} label={viewLabel(v)} count={items ? formatNumber(counts.get(v) ?? 0) : ''} onClick={() => openFiler(v, null, null)} />
           ))}
+          <ViewRow active={onFiler && view === 'trash'} icon={VIEW_ICONS.trash} label={viewLabel('trash')} count={trash ? formatNumber(trash.length) : ''} onClick={() => openFiler('trash', null, null)} />
         </ul>
       </section>
       {convs.length > 0 && shownConvs > 0 && (

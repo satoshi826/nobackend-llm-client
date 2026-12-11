@@ -8,10 +8,10 @@ import type { IconName } from '../../../components/ui';
 import type { FileKind } from '../../../lib/db/catalog';
 import { t } from '../messages';
 
-const VIEW_KEYS = { all: 'view.all', text: 'view.text', image: 'view.image', other: 'view.other', document: 'view.document', upload: 'view.upload' } as const;
+const VIEW_KEYS = { all: 'view.all', text: 'view.text', image: 'view.image', other: 'view.other', document: 'view.document', upload: 'view.upload', trash: 'view.trash' } as const;
 export const viewLabel = (v: FilerView) => t(VIEW_KEYS[v]);
 /** One icon per kind, wherever kinds appear (filters, cards, the list, a file's header) */
-export const VIEW_ICONS: Record<FilerView, IconName> = { all: 'files', text: 'file', image: 'image', other: 'archive', document: 'sparkle', upload: 'upload' };
+export const VIEW_ICONS: Record<FilerView, IconName> = { all: 'files', text: 'file', image: 'image', other: 'archive', document: 'sparkle', upload: 'upload', trash: 'trash' };
 /** A file's icon by what it holds (a PDF is a document to read, as a text is) */
 export const KIND_ICONS: Record<FileKind, IconName> = { text: 'file', pdf: 'file', image: 'image', video: 'video', other: 'archive' };
 

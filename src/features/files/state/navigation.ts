@@ -8,7 +8,8 @@ import { openPreview } from '../../../state/preview';
 import { pushHash, registerRoute, setHash } from '../../../state/router';
 import { fieldsOf, isOneOf } from '../../../lib/parse';
 
-export type FilerView = 'all' | 'text' | 'image' | 'other' | 'document' | 'upload';
+/** What the Files tab lists: everything (by folder), a type, or the trash (trash: Recently deleted) */
+export type FilerView = 'all' | 'text' | 'image' | 'other' | 'document' | 'upload' | 'trash';
 const FILER_LAYOUTS = ['grid', 'list'] as const;
 const FILER_SORTS = ['updated', 'name', 'type', 'size'] as const;
 const FILER_ORDERS = ['asc', 'desc'] as const;
@@ -52,7 +53,7 @@ export async function setFilerPrefs(patch: Partial<FilerPrefs>) {
   await setSetting(PREFS_KEY, filerPrefs.value);
 }
 
-const FILER_VIEWS: FilerView[] = ['all', 'text', 'image', 'other', 'document', 'upload'];
+const FILER_VIEWS: FilerView[] = ['all', 'text', 'image', 'other', 'document', 'upload', 'trash'];
 
 /**
  * The Files tab in one of its three ways of showing things: by type (view), by chat (conversationId), or by folder

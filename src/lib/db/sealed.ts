@@ -39,7 +39,9 @@ export const PLAIN_FIELDS = {
   // A node's folder, name and kind are encrypted with the rest: the tree's shape is not in the clear
   nodes: ['id', 'createdAt', 'updatedAt'],
   // A text goes into enc with the rest; bytes (data) are encrypted apart
-  fileData: ['id', 'fileId', 'data']
+  fileData: ['id', 'fileId', 'data'],
+  // When it was put there, to purge it after TRASH_DAYS (trash.ts); its node and path are encrypted
+  trash: ['id', 'at']
 } as const;
 
 export type SealedTable = keyof typeof PLAIN_FIELDS;

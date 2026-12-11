@@ -287,7 +287,7 @@ export function DeleteFileButton({ f }: { f: FileEntry }) {
       variant="remove"
       label={t('file.deleteTitle')}
       onClick={async () => {
-        const message = sentences(t('file.deleteMessage', { name: f.path }), deletedHow(), hasUnsaved() && t('file.deleteUnsaved'));
+        const message = sentences(t('file.deleteMessage', { name: f.path }), deletedHow([f.id]), hasUnsaved() && t('file.deleteUnsaved'));
         if (await askConfirm({ title: t('file.deleteTitle'), message, confirmLabel: t('delete'), danger: true })) await deleteFiles([f.id]);
       }}
     >

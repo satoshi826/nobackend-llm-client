@@ -6,7 +6,7 @@
 // commit stops at the first that fails.
 import { baseName, folderOf } from '../../../lib/paths';
 import type { Node, NodeId } from '../../../lib/vfs/types';
-import type { Store } from '../../../lib/vfs/store';
+import { takenOut, type Store } from '../../../lib/vfs/store';
 import type { SkillFolders } from '../tools';
 
 const PREFIX = 'skill:';
@@ -55,12 +55,13 @@ export function skillStore(f: SkillFolders): Store {
     },
     /**
      * A put with a content writes the file at the node's place; one without is the node's new entry (a file of the
-     * skill moved within it); a remove takes the files out (a folder goes with its last file)
+     * skill moved within it); a remove takes the files out (a folder goes with its last file), as does the trash, which
+   * skills do not keep
      */
     async commit(ops) {
       for (const op of ops) {
-        if (op.op === 'remove') {
-          for (const id of op.ids) if (!id.endsWith('/')) await f.remove(placeOf(id).skill, placeOf(id).inner);
+        if (op.op !== 'put') {
+          for (const id of takenOut(op)) if (!id.endsWith('/')) await f.remove(placeOf(id).skill, placeOf(id).inner);
           continue;
         }
         const n = op.node;

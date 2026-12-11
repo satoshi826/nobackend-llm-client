@@ -40,7 +40,7 @@ export interface ShellDeps {
   read(f: FileEntry): void;
   /** Refused when another program changed this file since a model last read it */
   checkRead(f: FileEntry): void;
-  /** These files were deleted: the answers that showed them keep an empty slot */
+  /** These files were deleted: what still names them lets go of them */
   deleted(files: FileEntry[]): Promise<void>;
   /** The share of the full output caps the model's results get (lib/tools/caps.ts) */
   scale: number;

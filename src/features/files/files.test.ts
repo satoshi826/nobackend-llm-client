@@ -6,6 +6,7 @@ import { entryOf, resetCatalog, type FileEntry, type TextEntry } from '../../lib
 import { exportBackup, importAll } from '../../lib/db/export';
 import { db } from '../../lib/db/schema';
 import { storedFileIds } from '../../lib/db/contents';
+import { purgeTrash } from '../../lib/db/trash';
 import { textBytes, type MessageRecord } from '../../lib/db/schema';
 import { buildRequestMessages } from '../../lib/chat/request';
 import { attachmentsTransform, fileBlock, withAttachments } from './transform';
@@ -882,6 +883,10 @@ describe('file storage and backups', () => {
     expect(await readText('file-1')).toBe('two!');
     expect(await readText('file-1', 'previous')).toBe('one');
     await deleteFiles(['file-1']);
+    expect((await listFiles()).map((x) => x.id)).not.toContain('file-1');
+    // In the trash until purged
+    expect(await storedFileIds()).toContain('file-1');
+    await purgeTrash(['file-1']);
     expect(await storedFileIds()).not.toContain('file-1');
   });
   it('gives a file of a backup whose path is in use a number as it comes in: the file already there keeps its path', async () => {

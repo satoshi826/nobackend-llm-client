@@ -40,8 +40,8 @@ export const contentRows = (fileId: string, contents: Contents, key: DataKey | n
     return c === undefined ? [] : [rowOf(fileId, slot, c, key)];
   }));
 
-/** The tables a content's row is written with: its node's */
-const withRecords = () => [db().nodes, db().fileData];
+/** The tables a content's row is written with: its node's, or its file's in the trash */
+const withRecords = () => [db().nodes, db().fileData, db().trash];
 
 /** A content: its text, or its bytes typed `mime` (encrypted bytes are stored without a type); undefined when there is none */
 export async function readContent(fileId: string, slot: Slot, mime: string): Promise<string | Blob | undefined> {
@@ -82,6 +82,11 @@ export async function removeContents(fileIds: string[], alongside?: () => Promis
     await alongside?.();
     await db().fileData.where('fileId').anyOf(fileIds).delete();
   });
+}
+
+/** Remove one content of these files (the others stay) */
+export async function dropContents(fileIds: string[], slot: Slot): Promise<void> {
+  await db().fileData.bulkDelete(fileIds.map((id) => rowId(id, slot)));
 }
 
 /**

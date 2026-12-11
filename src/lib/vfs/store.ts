@@ -1,7 +1,7 @@
 // Where a tree's nodes and their contents are kept: one store per mount (mounts.ts). The browser's database, a folder
 // on disk (the desktop app's Files folder, or one the user picked in the browser) and memory are stores; the filesystem above them is the same for each.
 import type { DataKey } from '../crypto/data';
-import type { Node, NodeId } from './types';
+import type { FileNode, Node, NodeId } from './types';
 
 /** A file's contents: the current one, the one before its last change (for undo), an image's or a video's thumbnail */
 export const SLOTS = ['current', 'previous', 'thumb'] as const;
@@ -10,8 +10,22 @@ export type Slot = (typeof SLOTS)[number];
 export type Content = string | Blob;
 export type Contents = Partial<Record<Slot, Content>>;
 
-/** One change to a store: a node new or changed (its record, its entry, or its contents: the slots given), or nodes removed with their contents */
-export type StoreOp = { op: 'put'; node: Node; contents?: Contents } | { op: 'remove'; ids: NodeId[] };
+/** A file put in the trash: its node as it was, its path then (from the top of its store), and when */
+export interface Trashed {
+  node: FileNode;
+  path: string;
+  at: number;
+}
+
+/**
+ * One change to a store: a node new or changed (its record, its entry, or its contents: the slots given), nodes
+ * removed with their contents, or files put in the trash (out of the tree, their contents kept; a store without one
+ * removes them)
+ */
+export type StoreOp = { op: 'put'; node: Node; contents?: Contents } | { op: 'remove'; ids: NodeId[] } | { op: 'trash'; files: Trashed[] };
+
+/** The nodes an op takes out of the tree (none for a put) */
+export const takenOut = (op: StoreOp): NodeId[] => (op.op === 'remove' ? op.ids : op.op === 'trash' ? op.files.map((f) => f.node.id) : []);
 
 /** Nodes changed outside the app: added or changed (whole, as list gives them), and removed */
 export interface OutsideChange {
@@ -23,8 +37,6 @@ export interface OutsideChange {
 export interface FilesFolder {
   /** Where it is, as the user knows it ('~/Documents/nobackend-llm-client'; in the browser, its name) */
   location(): Promise<string>;
-  /** Removed files go to the system's Trash (else they are gone for good) */
-  readonly trash: boolean;
   /** Show a file, or a folder ('a/b/'), in the system's file manager; the folder itself when no path is given. Where the app can (the desktop app) */
   show?(path?: string): Promise<void>;
 }

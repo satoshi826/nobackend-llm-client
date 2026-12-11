@@ -3,6 +3,7 @@
 import { approxBytes, db } from './schema';
 import { eachContentSize } from './contents';
 import { catalogFile, ensureCatalog, type FileKind } from './catalog';
+import { listTrash } from './trash';
 
 export interface StorageUse {
   count: number;
@@ -33,7 +34,7 @@ async function measure(tables: string[], counted: string): Promise<StorageUse> {
 
 /**
  * Files by what they hold (text files, images, videos, others), with every content they keep (the one before the last
- * change, thumbnails). Kinds come from the catalog: with a passphrase a file's type is encrypted in its record
+ * change, thumbnails), those in the trash among them. Kinds come from the catalog: with a passphrase a file's type is encrypted in its record
  */
 async function files(): Promise<Pick<StorageBreakdown, 'texts' | 'images' | 'videos' | 'others'>> {
   const out = { texts: { count: 0, bytes: 0 }, images: { count: 0, bytes: 0 }, videos: { count: 0, bytes: 0 }, others: { count: 0, bytes: 0 } };
@@ -49,6 +50,12 @@ async function files(): Promise<Pick<StorageBreakdown, 'texts' | 'images' | 'vid
     use.count++;
     use.bytes += approxBytes(r);
   });
+  // Those in the trash too, until they are purged
+  for (const f of await listTrash()) {
+    if (kinds.has(f.id)) continue;
+    kinds.set(f.id, f.kind);
+    into(f.kind).count++;
+  }
   await eachContentSize((fileId, bytes) => void (into(kinds.get(fileId)).bytes += bytes));
   return out;
 }

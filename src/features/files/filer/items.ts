@@ -61,6 +61,9 @@ export function inView(it: FilerItem, view: FilerView): boolean {
     case 'document':
     case 'upload':
       return it.source === view;
+    // The trash lists no file of the tree
+    case 'trash':
+      return false;
   }
 }
 

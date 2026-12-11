@@ -6,7 +6,7 @@
 // that made them settles.
 import { memoryStore } from './memory';
 import { nameProblem, pathKey } from './names';
-import type { Content, OutsideChange, Slot, Store, StoreOp } from './store';
+import { takenOut, type Content, type OutsideChange, type Slot, type Store, type StoreOp } from './store';
 import { Tree } from './tree';
 import { VfsError, type Node, type NodeId, type VfsEvent } from './types';
 
@@ -98,9 +98,9 @@ export class Vfs {
   /**
    * Make changes, checked against the tree first: a node put in a new place needs a folder that is there (or put
    * before it in the same commit), a name every disk takes and that nothing else in that folder has; a folder is
-   * removed only with everything in it. held: new nodes are kept in memory only (a node keeps where it is kept).
-   * expect: the time each node it names was last changed (updatedAt) when its client read it; one changed or gone since
-   * refuses the whole commit (EAGAIN)
+   * removed only with everything in it; a file put in the trash leaves the tree as a removed one does. held: new
+   * nodes are kept in memory only (a node keeps where it is kept). expect: the time each node it names was last
+   * changed (updatedAt) when its client read it; one changed or gone since refuses the whole commit (EAGAIN)
    */
   async commit(ops: StoreOp[], o: { held?: boolean; expect?: ReadonlyMap<NodeId, number> } = {}): Promise<void> {
     for (const [id, at] of o.expect ?? []) if (this.nodes.get(id)?.updatedAt !== at) throw new VfsError('EAGAIN', this.tree.get(id) ? this.tree.pathOf(id) : id);
@@ -115,6 +115,13 @@ export class Vfs {
         const [h, s] = [op.ids.filter((id) => this.held.has(id)), op.ids.filter((id) => !this.held.has(id))];
         if (h.length) inMemory.push({ op: 'remove', ids: h });
         if (s.length) stored.push({ op: 'remove', ids: s });
+        continue;
+      }
+      // Memory keeps no trash: a held file is removed
+      if (op.op === 'trash') {
+        const [h, s] = [op.files.filter((f) => this.held.has(f.node.id)), op.files.filter((f) => !this.held.has(f.node.id))];
+        if (h.length) inMemory.push({ op: 'remove', ids: h.map((f) => f.node.id) });
+        if (s.length) stored.push({ op: 'trash', files: s });
         continue;
       }
       const keepHeld = this.held.has(op.node.id) || (o.held && !this.nodes.has(op.node.id));
@@ -136,7 +143,7 @@ export class Vfs {
     for (const id of holds) this.held.add(id);
     for (const d of promoted) this.held.delete(d.id);
     const put = [...promoted, ...ops.flatMap((op) => (op.op === 'put' ? [op.node] : []))];
-    const removed = ops.flatMap((op) => (op.op === 'remove' ? op.ids : []));
+    const removed = ops.flatMap(takenOut);
     this.drop(removed);
     for (const id of removed) this.held.delete(id);
     this.put(put);
@@ -146,7 +153,7 @@ export class Vfs {
 
   /** Throws (VfsError) when the commit would leave the tree as no store may keep it */
   private check(ops: StoreOp[]) {
-    const removed = new Set(ops.flatMap((op) => (op.op === 'remove' ? op.ids : [])));
+    const removed = new Set(ops.flatMap(takenOut));
     const put = new Map(ops.flatMap((op) => (op.op === 'put' ? [[op.node.id, op.node] as const] : [])));
     const now = (id: NodeId): Node | undefined => (removed.has(id) ? undefined : (put.get(id) ?? this.tree.get(id)));
     /** Folder → the name keys taken in it by nodes put in this commit */

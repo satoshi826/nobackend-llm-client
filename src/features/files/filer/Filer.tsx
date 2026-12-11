@@ -1,5 +1,6 @@
 // The file manager in the main area, in one of three ways the sidebar chooses: by folder (an open folder's chats, then
-// the folders inside it, then what sits right in it), by type, or by chat (everything of that kind, wherever it is).
+// the folders inside it, then what sits right in it), by type, or by chat (everything of that kind, wherever it is);
+// or the trash (Trash.tsx).
 // The header holds the search and upload (selected entries get their actions over it); the row under it the count, the
 // open folder's path, the filters in effect, the sort menu and the layout. Every entry has a menu ("…", or a right
 // click); entries can be dragged onto a folder, and files from the device dropped anywhere (into the open folder).
@@ -53,6 +54,7 @@ import { Card, folderKey, FolderTile, ListView, useDropTarget, type EntryApi } f
 import { MoveDialog, RenameDialog } from './dialogs';
 import { FolderChats } from './FolderChats';
 import { SortMenu } from './SortMenu';
+import { Trash } from './Trash';
 import { t } from '../messages';
 import { sentences } from '../../../components/messages';
 
@@ -75,6 +77,10 @@ type Dialog =
   | { kind: 'newFolder' };
 
 export function Filer() {
+  return filerView.value === 'trash' ? <Trash /> : <Files />;
+}
+
+function Files() {
   useEffect(() => {
     void loadFilerPrefs();
   }, []);
@@ -162,13 +168,14 @@ export function Filer() {
   };
 
   /**
-   * What deleting says: the folders (named, '' for none), whether other items were picked with them, and how many
-   * files go. Empty folders alone have no files to speak of
+   * What deleting says: the folders (named, '' for none), whether other items were picked with them, and the files
+   * that go. Empty folders alone have no files to speak of
    */
-  const confirmText = (folders: string, others: boolean, files: number) => {
-    if (!folders) return sentences(t('filer.confirmFiles', { files: formatNumber(files) }), deletedHow());
-    if (!files) return t('filer.confirmEmptyFolders', { folders });
-    return sentences(t(others ? 'filer.confirmFolders' : 'filer.confirmFoldersOnly', { folders, files: formatNumber(files) }), deletedHow());
+  const confirmText = (folders: string, others: boolean, ids: string[]) => {
+    const files = formatNumber(ids.length);
+    if (!folders) return sentences(t('filer.confirmFiles', { files }), deletedHow(ids));
+    if (!ids.length) return t('filer.confirmEmptyFolders', { folders });
+    return sentences(t(others ? 'filer.confirmFolders' : 'filer.confirmFoldersOnly', { folders, files }), deletedHow(ids));
   };
 
   /** Delete entries, a folder with all it holds, after the user confirms what goes */
@@ -182,7 +189,7 @@ export function Filer() {
     } else {
       const ok = await askConfirm({
         title: entryKeys.length === 1 ? t('filer.deleteTitleOne') : t('filer.deleteTitle', { n: formatNumber(entryKeys.length) }),
-        message: confirmText(fs.length ? formatList(fs.map((f) => t('filer.folderName', { name: f.name }))) : '', entryKeys.length > fs.length, r.ids.length),
+        message: confirmText(fs.length ? formatList(fs.map((f) => t('filer.folderName', { name: f.name }))) : '', entryKeys.length > fs.length, r.ids),
         confirmLabel: t('delete'),
         danger: true
       });

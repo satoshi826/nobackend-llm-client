@@ -1,7 +1,8 @@
 // What the user does to folders and files: new folders, moving, renaming, deleting, editing, downloading
 import * as fdb from '../../../lib/db/files';
 import { moveFolder } from '../../../lib/db/paths';
-import { withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
+import { isTemporary, withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
+import { TRASH_DAYS } from '../../../lib/db/trash';
 import { baseName, checkNames, cleanFileName, cleanFolderName, extOf, fitPath, folderOf, freeFolder, freePath, isInside, textMimeFromName, pathFree, pathKey } from '../../../lib/paths';
 import { downloadStored, emptySlots, removeFiles } from '../../../state/media';
 import { showChat, startNewChat, updateConversation } from '../../../state/conversations';
@@ -11,7 +12,7 @@ import { t } from '../messages';
 import { changeDrafts } from '../../../state/drafts';
 import { fileList } from './lists';
 import { filerFolder, openFolder } from './navigation';
-import { TranslatedError } from '../../../lib/i18n';
+import { formatNumber, TranslatedError } from '../../../lib/i18n';
 import { messageOf } from '../../../lib/parse';
 
 /**
@@ -170,15 +171,18 @@ export async function renameFile(id: string, name: string): Promise<boolean> {
   });
 }
 
-/** Delete files: the answers that showed one keep an empty slot, and attachments waiting to be sent let go of them */
+/** Delete files (into the trash): attachments waiting to be sent let go of them */
 export async function deleteFiles(ids: string[]) {
   await removeFiles(ids);
   letGo(ids);
 }
 
-/** After files were deleted with other changes (a command line of the shell): as deleteFiles does once they are gone */
-export async function deletedFiles(files: readonly FileEntry[]) {
-  await emptySlots(files);
+/**
+ * After files were deleted with other changes (a command line of the shell): as deleteFiles does once they are gone.
+ * forGood: they keep no trash (a temporary chat's), so the answers that showed one keep an empty slot now
+ */
+export async function deletedFiles(files: readonly FileEntry[], forGood: boolean) {
+  if (forGood) await emptySlots(files);
   const ids = files.map((f) => f.id);
   dropFromPreview(ids);
   letGo(ids);
@@ -214,5 +218,5 @@ export function showInFinder(path?: string) {
     .catch((e: unknown) => showToast(messageOf(e), 'error'));
 }
 
-/** What a confirmation of deleting files says happens to them: they go to the Trash, or they are gone for good */
-export const deletedHow = () => (filesFolder()?.trash ? t('filer.toTrash') : t('filer.noUndo'));
+/** What a confirmation of deleting files says happens to them: they go to the trash, or (a temporary chat's alone) they are gone for good */
+export const deletedHow = (ids: readonly string[]) => (ids.some((id) => !isTemporary(id)) ? t('filer.toTrash', { days: formatNumber(TRASH_DAYS) }) : t('filer.noUndo'));

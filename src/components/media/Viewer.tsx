@@ -15,12 +15,16 @@ import { Button, Icon, IconButton, Later, Placeholder, TextField, cx, useSwipeSt
 import { PicturePlaceholder } from '../placeholders';
 import { releaseMediaUrls, useBlobUrl, useImageUrl } from './urls';
 import { t } from './messages';
+import { isTemporary } from '../../lib/db/catalog';
+import { TRASH_DAYS } from '../../lib/db/trash';
+import { formatNumber } from '../../lib/i18n';
 
 /** Ask, then delete images and videos (the preview, the file manager) */
 export async function confirmDeleteMedia(ids: string[]): Promise<boolean> {
   const ok = await askConfirm({
     title: ids.length > 1 ? t('delete.titleMany', { n: ids.length }) : t('delete.titleOne'),
-    message: t('delete.message'),
+    // A temporary chat's are gone at once; the others go into the trash
+    message: ids.some((id) => !isTemporary(id)) ? t('delete.toTrash', { days: formatNumber(TRASH_DAYS) }) : t('delete.message'),
     confirmLabel: t('delete.confirm'),
     danger: true
   });

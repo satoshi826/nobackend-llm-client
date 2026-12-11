@@ -67,16 +67,20 @@ function workerSource(): Promise<string> {
 /**
  * Run a command line in the sandbox, on job.tree. read gives the content of one of its files (throwing an error with
  * an Errno `code` when it cannot: ENOENT, EACCES …), asked as a command first reads the file. A line whose python3 runs
- * (job.python 'run') runs on the sandbox page of `reach`, with PYTHON_RUN_MS
+ * (job.python 'run') runs on the sandbox page of `reach`, with PYTHON_RUN_MS; conversationId: the conversation it runs
+ * for, with which the requests its Python makes that are fetched again are logged
  */
-export async function runShell(job: ShellJob, { read, signal, reach }: { read(entry: ShellEntry): Promise<Uint8Array>; signal?: AbortSignal; reach?: SandboxReach }): Promise<ShellRun> {
+export async function runShell(
+  job: ShellJob,
+  { read, signal, reach, conversationId }: { read(entry: ShellEntry): Promise<Uint8Array>; signal?: AbortSignal; reach?: SandboxReach; conversationId?: string }
+): Promise<ShellRun> {
   const tree = new Tree(job.tree);
   const ch = new MessageChannel();
   const served = serveReads(ch.port1, tree, read, { pyodide: job.python === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles });
   const limitMs = job.python === 'run' ? PYTHON_RUN_MS : RUN_TIMEOUT_MS;
   if (job.python === 'run') dropSparesBut(reach ?? 'none');
   try {
-    const r = await sandboxJob({ type: 'shell', source: await workerSource(), job }, { signal, transfer: [ch.port2], timeoutMs: limitMs, reach: job.python === 'run' ? reach : 'none' }, (d) => cleanResult(d, tree));
+    const r = await sandboxJob({ type: 'shell', source: await workerSource(), job }, { signal, transfer: [ch.port2], timeoutMs: limitMs, reach: job.python === 'run' ? reach : 'none', conversationId }, (d) => cleanResult(d, tree));
     return { ...r, read: [...served], limitMs };
   } finally {
     ch.port1.close();

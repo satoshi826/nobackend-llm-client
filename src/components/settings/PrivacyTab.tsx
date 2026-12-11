@@ -1,4 +1,4 @@
-// Settings → プライバシーとデータ: destinations, storage, backups, deleting keys and everything
+// Settings → プライバシーとデータ: destinations, storage, backups, deleting keys and everything, the fetch log
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { BackupPasswordNeeded, downloadExport, binaryUsage, importFromFile, storageBreakdown, wipeEverything, type StorageBreakdown } from '../../state/data';
 import { vaultState } from '../../state/keys';
@@ -13,6 +13,7 @@ import { filesFolder, fileUsage } from '../../lib/db/files';
 import { askConfirm } from '../ConfirmDialog';
 import { canPickFolder, restoreFromFolder } from '../data-folder';
 import { KeepDataGroup } from './KeepDataGroup';
+import { FetchLogGroup } from './FetchLogGroup';
 
 import { Button, HelpTip, Icon, Spinner, TextField } from '../ui';
 import { Group, Row, ToggleRow } from './settings-ui';
@@ -228,6 +229,8 @@ export function PrivacyTab() {
           }
         />
       </Group>
+
+      <FetchLogGroup />
     </div>
   );
 }

@@ -9,8 +9,6 @@ import { estimateTokens } from '../../../src/lib/chat/context';
 import { allFiles, allFolders, ensureCatalog, folderPath } from '../../../src/lib/db/catalog';
 import { readText } from '../../../src/lib/db/files';
 import type { MessageRecord } from '../../../src/lib/db/schema';
-import type { FetchMiss } from '../../../src/lib/fetcher/miss';
-import type { Fetched } from '../../../src/lib/fetcher/protocol';
 import { fieldsOf, stringOf } from '../../../src/lib/parse';
 import { serializeSkillMd } from '../../../src/lib/skills/skill';
 import type { Tool } from '../../../src/lib/tools/types';
@@ -18,7 +16,7 @@ import { SERVICES } from '../../../src/lib/tools/services';
 import { joinUrl } from '../../../src/lib/providers/send';
 import type { Transport } from '../../../src/lib/providers/types';
 import { conversations, currentId, messages, showMessage, shownId } from '../../../src/state/conversations';
-import { fetchFromWeb, fetchRequest } from '../../../src/state/fetch-page';
+import { fetchFromWeb, fetchRequest, type FetchAnswer } from '../../../src/state/fetch-page';
 import { permissionOf } from '../../../src/state/tool-registry';
 import { saveQuestions } from '../../../src/features/files/state/saving';
 import { siteQuestions } from '../../../src/features/files/state/sites';
@@ -182,7 +180,9 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
     if (!req) return;
     const step = steps[now];
     ask(`The fetch page asked the user whether to ${req.mode === 'save' ? 'save' : 'read'} ${req.url}; the user ${step?.decline ? 'declined' : 'allowed it'}.`);
-    const got: Fetched | FetchMiss = step?.decline ? { miss: 'declined' } : fetchFixture(req.url);
+    const fixture = fetchFixture(req.url);
+    // The user is asked about each fetch here
+    const got: FetchAnswer = step?.decline ? { miss: 'declined' } : { ...fixture, asked: true };
     queueMicrotask(() => req.done(got));
   });
   // run_javascript asks which of the files it wrote to save
@@ -210,7 +210,7 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
       : {
           ...t,
           async execute(i: { url: string; prompt: string }, ctx) {
-            const got = await fetchFromWeb(i.url, 'read', ctx.signal);
+            const got = await fetchFromWeb(i.url, 'read', { conversationId: cid, signal: ctx.signal });
             const text = new TextDecoder().decode(got.data);
             return { content: `[Not run in ax:call: fetch_url's answer is written by a separate reader model. The page it would read (${got.mime}) begins:]\n\n${text.slice(0, 3000)}` };
           }

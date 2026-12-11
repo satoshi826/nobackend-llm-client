@@ -122,8 +122,9 @@ export async function inspectPage(
     view = 'desktop',
     freshStorage,
     reach = 'none',
-    signal
-  }: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view?: InspectView; freshStorage?: boolean; reach?: SandboxReach; signal?: AbortSignal }
+    signal,
+    conversationId
+  }: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view?: InspectView; freshStorage?: boolean; reach?: SandboxReach; signal?: AbortSignal; conversationId?: string }
 ): Promise<PageInspection> {
   const size = INSPECT_VIEWS[view];
   const library = screenshot ? loadShotLibrary() : undefined;
@@ -177,7 +178,7 @@ export async function inspectPage(
         started(heard.at);
         if (forFile) picturing = pictureForFile(port, forFile, done.signal);
       } else if (d.type === 'blocked') cleanHosts([d.host]).forEach((h) => blocked.add(h));
-      else if (d.type === 'refetch') void answerRefetch(port, reach, d, done.signal, clock);
+      else if (d.type === 'refetch') void answerRefetch(port, reach, d, done.signal, clock, conversationId);
       else if (d.type === 'log') logs.push(...d.entries);
       else if (d.type === 'evalResult' || d.type === 'shotResult') answers.get(d.id)?.(d);
     };

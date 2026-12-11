@@ -50,6 +50,8 @@ export interface SeedSpec {
   usage?: number;
   /** Skills of the user's own (the model may save many) */
   skills?: number;
+  /** Entries of the fetch log, spread over the last week, each with a long address (a search with its words) */
+  fetchLog?: number;
   /** A page in site/ (index.html, its stylesheet and its script), whose script draws a table of SITE_ROWS rows */
   site?: boolean;
 }
@@ -239,6 +241,19 @@ async function seed(spec: SeedSpec) {
         costUsd: 0.0005 * (1 + (i % 20)),
         costEstimated: i % 4 === 0 || undefined,
         conversationId: spec.conversations ? `perf-c${i % spec.conversations}` : undefined
+      }))
+    );
+  }
+  if (spec.fetchLog) {
+    const n = spec.fetchLog;
+    await db().fetchLog.bulkPut(
+      Array.from({ length: n }, (_, i) => ({
+        id: `perf-l${i}`,
+        at: now - Math.floor((i / n) * 7 * 86_400_000),
+        url: `https://search.example/results?q=${encodeURIComponent(`検索 ${i} `.repeat(12))}`,
+        kind: (['read', 'save', 'page'] as const)[i % 3],
+        conversationId: spec.conversations ? `perf-c${i % spec.conversations}` : undefined,
+        outcome: i % 5 === 0 ? { kind: 'declined' as const } : { kind: 'fetched' as const, asked: i % 2 === 0, finalUrl: `https://search.example/r/${i}`, bytes: 20_000 + i }
       }))
     );
   }

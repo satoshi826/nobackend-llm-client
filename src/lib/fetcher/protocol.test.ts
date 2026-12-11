@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fetchableUrl, nameFor, parseFailure } from './protocol';
+import { fetchableUrl, nameFor, parseFailure, parseFromFetcher } from './protocol';
 import { appCsp, appHeadersFile, appPagePolicies, cspMetaTag, fetchCsp, LIBRARY_HOSTS, SANDBOX_NETWORKS, sandboxCsp, sandboxPage, sandboxPageCsp, vaultCsp } from '../../../csp.config';
 
 describe('fetch page', () => {
@@ -12,6 +12,21 @@ describe('fetch page', () => {
     expect(parseFailure({ kind: 'redirects' })).toBeNull();
     expect(parseFailure({ kind: 'other', host: 'a.example' })).toBeNull();
     expect(parseFailure(null)).toBeNull();
+  });
+  it('takes what came of a fetch only with whether the user was asked about it', () => {
+    const file = { name: 'a.txt', mime: 'text/plain', data: new ArrayBuffer(2), url: 'https://a.example/a.txt', via: 'direct' };
+    expect(parseFromFetcher({ type: 'fetch-result', asked: false, ...file })).toEqual({ type: 'fetch-result', asked: false, ...file });
+    expect(parseFromFetcher({ type: 'page-result', id: 'j', asked: true, ...file })).toEqual({ type: 'page-result', id: 'j', asked: true, ...file });
+    expect(parseFromFetcher({ type: 'page-error', id: 'j', message: 'x', asked: false })).toEqual({ type: 'page-error', id: 'j', message: 'x', asked: false });
+    expect(parseFromFetcher({ type: 'fetch-failed', failure: { kind: 'too-big' }, asked: true })).toEqual({ type: 'fetch-failed', failure: { kind: 'too-big' }, asked: true });
+    expect(parseFromFetcher({ type: 'page-declined', id: 'j' })).toEqual({ type: 'page-declined', id: 'j' });
+    for (const asked of [undefined, 'true', 1, null]) {
+      expect(parseFromFetcher({ type: 'fetch-result', asked, ...file })).toBeUndefined();
+      expect(parseFromFetcher({ type: 'page-result', id: 'j', asked, ...file })).toBeUndefined();
+      expect(parseFromFetcher({ type: 'page-error', id: 'j', message: 'x', asked })).toBeUndefined();
+      expect(parseFromFetcher({ type: 'fetch-failed', failure: { kind: 'too-big' }, asked })).toBeUndefined();
+    }
+    expect(parseFromFetcher({ type: 'page-declined' })).toBeUndefined();
   });
   it('fetches only plain https addresses', () => {
     expect(fetchableUrl('https://example.com/a.pdf')?.host).toBe('example.com');

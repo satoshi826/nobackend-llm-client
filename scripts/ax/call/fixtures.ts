@@ -1,8 +1,7 @@
 // What the web gives an AX tester's calls (npm run ax:call), which never reach the network: the files and pages the
 // scenarios (scripts/ax/scenarios.ts) fetch, and search results. An address not here fails as the fetch page reports a failure (not found on a host
 // listed here, unreachable on any other). Also what the scenes' image provider answers (imageApi).
-import { nameFor, type Fetched } from '../../../src/lib/fetcher/protocol';
-import type { FetchMiss } from '../../../src/lib/fetcher/miss';
+import { nameFor, type Fetched, type FetchFailure } from '../../../src/lib/fetcher/protocol';
 import type { Transport } from '../../../src/lib/providers/types';
 
 const enc = new TextEncoder();
@@ -285,7 +284,7 @@ const PAGES: Record<string, [string, string]> = {
 const HOSTS = ['example.com', 'cdn.jsdelivr.net', 'unpkg.com', 'cdnjs.cloudflare.com', 'esm.sh'];
 
 /** What the fetch page gives for an address: the file, or the failure it reports */
-export function fetchFixture(raw: string): Fetched | FetchMiss {
+export function fetchFixture(raw: string): Fetched | { miss: 'failed'; failure: FetchFailure } {
   const u = new URL(raw);
   const page = PAGES[u.href];
   const got = page ? file(u, page[0], page[1]) : (threeFile(u) ?? chartFile(u) ?? p5File(u) ?? lodashFile(u));

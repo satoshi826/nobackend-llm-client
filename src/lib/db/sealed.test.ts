@@ -6,6 +6,7 @@ import { db, type Conversation, type MessageRecord } from './schema';
 import * as repo from './repo';
 import { exportBackup, importAll } from './export';
 import { fieldsOf, listOf } from '../parse';
+import type { FetchLogEntry } from '../fetch-log';
 
 const conv = (id: string): Conversation => ({
   id,
@@ -88,6 +89,20 @@ describe('sealed storage', () => {
     expect((await repo.listMessages('c1'))[0]!.parts).toEqual([{ type: 'text', text: '猫の飼い方について' }]);
     repo.clearSearchCache();
     expect((await repo.searchMessages('飼い方')).map((h) => h.messageId)).toEqual(['m1']);
+  });
+
+  it('keeps the fetch log encrypted but its time, and reseals it', async () => {
+    const e: FetchLogEntry = { id: 'f', at: 5, url: 'https://a.example/?q=秘密', kind: 'read', conversationId: 'c', outcome: { kind: 'fetched', asked: false, finalUrl: 'https://a.example/', bytes: 1 } };
+    await repo.addFetch(e);
+    const k = await generateDataKey();
+    await repo.resealAll(null, k);
+    const [stored] = await db().fetchLog.toArray();
+    expect(Object.keys(stored ?? {}).sort()).toEqual(['at', 'enc', 'id']);
+    setDataKey(k);
+    expect(await repo.listFetchLog()).toEqual([e]);
+    await repo.addFetch({ ...e, id: 'g', at: 6 });
+    expect(JSON.stringify(await db().fetchLog.toArray())).not.toContain('秘密');
+    await repo.clearFetchLog();
   });
 
   it('resealAll turns encryption on and off, and export/import go through it', async () => {

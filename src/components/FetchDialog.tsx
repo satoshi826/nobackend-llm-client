@@ -2,9 +2,8 @@
 // own settings open. The page itself asks the user, fetches and keeps its settings; this only frames it and takes its answer.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { FETCH_ORIGIN, fetchPageUrl } from '../lib/fetcher/config';
-import { FETCH_HELLO, parseFromFetcher, type FetchFailure, type Fetched } from '../lib/fetcher/protocol';
-import type { FetchMiss } from '../lib/fetcher/miss';
-import { fetchRequest, fetchSettingsOpen, pageFetcher, pageFetcherAnswer, pageFetcherAsking, pageFetcherReady } from '../state/fetch-page';
+import { FETCH_HELLO, parseFromFetcher, type FetchFailure } from '../lib/fetcher/protocol';
+import { fetchRequest, type FetchAnswer, fetchSettingsOpen, pageFetcher, pageFetcherAnswer, pageFetcherAsking, pageFetcherReady } from '../state/fetch-page';
 import { Modal, cx } from './ui';
 import { t } from './messages';
 
@@ -17,14 +16,14 @@ export function FetchDialog() {
 }
 
 /** done: the fetched file, or why nothing came when the user cancels or closes (the last failure, if a fetch failed) */
-function FetchFrame({ title, src, done }: { title: string; src: string; done(r: Fetched | FetchMiss): void }) {
+function FetchFrame({ title, src, done }: { title: string; src: string; done(r: FetchAnswer): void }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(220);
   // done may change identity every render: the page's answer goes to the latest one
   const answer = useRef(done);
   answer.current = done;
-  const failed = useRef<FetchFailure | null>(null);
-  const closed = () => answer.current(failed.current ? { miss: 'failed', failure: failed.current } : { miss: 'declined' });
+  const failed = useRef<{ failure: FetchFailure; asked: boolean } | null>(null);
+  const closed = () => answer.current(failed.current ? { miss: 'failed', ...failed.current } : { miss: 'declined' });
   // Listening from when the frame is made, before it can load: on a site not asked about, the page fetches as soon as it
   // has the hello and may answer at once, before an effect after paint would listen
   useLayoutEffect(() => {
@@ -36,7 +35,7 @@ function FetchFrame({ title, src, done }: { title: string; src: string; done(r: 
         const { type: _type, ...r } = m;
         answer.current(r);
       }
-      if (m?.type === 'fetch-failed') failed.current = m.failure;
+      if (m?.type === 'fetch-failed') failed.current = { failure: m.failure, asked: m.asked };
       if (m?.type === 'fetch-close') closed();
     };
     window.addEventListener('message', onMsg);
@@ -80,10 +79,7 @@ function PageFetchFrame({ asking }: { asking: boolean }) {
       const m = parseFromFetcher(e.data);
       if (m?.type === 'fetch-resize') setHeight(Math.min(800, Math.max(120, m.height + 4)));
       else if (m?.type === 'page-asking') pageFetcherAsking(m.asking);
-      else if (m?.type === 'page-result') {
-        const { type: _type, id, ...r } = m;
-        pageFetcherAnswer(id, r);
-      } else if (m?.type === 'page-error') pageFetcherAnswer(m.id, { error: m.message });
+      else if (m?.type === 'page-result' || m?.type === 'page-error' || m?.type === 'page-declined') pageFetcherAnswer(m);
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);

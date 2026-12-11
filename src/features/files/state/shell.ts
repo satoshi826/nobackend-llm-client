@@ -90,7 +90,8 @@ export function shellOf(d: ShellDeps) {
           return data;
         },
         signal,
-        reach: python === 'run' ? d.reach() : undefined
+        reach: python === 'run' ? d.reach() : undefined,
+        conversationId: d.convId
       }
     );
     // What it read of files from outside the conversation makes its output data

@@ -368,7 +368,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
     {
       workDir: dir,
       async fetch(url, signal, to) {
-        return saveFetched(await fetchFromWeb(url, 'save', signal), conv, to);
+        return saveFetched(await fetchFromWeb(url, 'save', { conversationId: conv.id, signal }), conv, to);
       },
       write: (path, data, makes, origin) => (typeof data === 'string' ? writeInWorkDir(conv, path, data, makes, origin) : writeBytesInWorkDir(conv, path, data, data.type, makes, origin)),
       attachments,
@@ -394,7 +394,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         const standIn = settings.value.pageApi ? standInApi(page, html, replies) : undefined;
         const { inspectPage } = await import('../../../lib/sandbox/inspect');
         // Its data as the user's preview has it (empty with o.freshStorage), but what it stores while being tried is not kept
-        const r = await inspectPage(html, { ...page, storage: { items: () => items, save: () => {} }, ...(standIn ? { api: standIn.api } : {}) }, { ...o, reach: runReach(conv.id), signal });
+        const r = await inspectPage(html, { ...page, storage: { items: () => items, save: () => {} }, ...(standIn ? { api: standIn.api } : {}) }, { ...o, reach: runReach(conv.id), signal, conversationId: conv.id });
         return standIn ? { ...r, nblCalls: standIn.calls } : r;
       },
       askSites: (id, hosts, signal) => askSites(conv.id, id, hosts, signal),
@@ -458,7 +458,7 @@ export function javascriptTool({ conv, history, messageId, model }: ToolProvider
     skills: skillFolders,
     reach,
     refetch: SANDBOX_REFETCH,
-    run: (job, o) => runScript(job, { ...o, reach: runReach(conv.id) }),
+    run: (job, o) => runScript(job, { ...o, reach: runReach(conv.id), conversationId: conv.id }),
     askSites: (id, hosts, signal) => askSites(conv.id, id, hosts, signal),
     savesFreely,
     ask: askToSave,

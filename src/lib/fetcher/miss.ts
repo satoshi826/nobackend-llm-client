@@ -4,8 +4,11 @@ import { formatNumber, TranslatedError } from '../i18n';
 import { MAX_FETCH_BYTES, type FetchFailure } from './protocol';
 import { t } from './messages';
 
-/** The user closed the question (after a failure: that failure), or the reply was stopped */
-export type FetchMiss = { miss: 'declined' } | { miss: 'stopped' } | { miss: 'failed'; failure: FetchFailure };
+/**
+ * The user closed the question (after a failure: that failure, and whether the user was asked before it), or the reply
+ * was stopped
+ */
+export type FetchMiss = { miss: 'declined' } | { miss: 'stopped' } | { miss: 'failed'; failure: FetchFailure; asked: boolean };
 
 const failureText = (f: FetchFailure): string => {
   switch (f.kind) {

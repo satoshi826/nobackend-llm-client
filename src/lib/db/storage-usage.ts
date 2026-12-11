@@ -64,6 +64,6 @@ export async function storageBreakdown(): Promise<StorageBreakdown> {
   return {
     conversations: await measure(['conversations', 'messages'], 'conversations'),
     ...(await files()),
-    other: (await measure(['settings', 'models', 'usage', 'skills', 'skillFiles'], 'settings')).bytes
+    other: (await measure(['settings', 'models', 'usage', 'fetchLog', 'skills', 'skillFiles'], 'settings')).bytes
   };
 }

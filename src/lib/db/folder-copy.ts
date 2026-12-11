@@ -1,7 +1,8 @@
 // A copy of the app's data in the folder the user picked for the files (Settings → Files), so that everything comes
-// back when the browser deletes the site's data: every table but the models' list (fetched again), with the files'
-// contents but the thumbnails (drawn again), as the database stores the rows (with a passphrase, encrypted, with the
-// data key wrapped by the passphrase as the database keeps it). Never an API key: the key vault keeps those.
+// back when the browser deletes the site's data: every table but the models' list (fetched again) and the fetch log (a
+// log of what went out, not data to bring back), with the files' contents but the thumbnails (drawn again), as the
+// database stores the rows (with a passphrase, encrypted, with the data key wrapped by the passphrase as the database
+// keeps it). Never an API key: the key vault keeps those.
 // The rows are grouped into files, so that a change writes only its group again: a conversation with its messages, a
 // skill with its files, a content kept in the database, a month of the usage log, the files' records, the files in the
 // trash, the settings.

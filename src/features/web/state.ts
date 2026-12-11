@@ -79,7 +79,7 @@ function pickRoute(native: boolean, tavily: boolean): SearchRoute {
 function pageReader(conv: Conversation) {
   return async (url: string, prompt: string, signal: AbortSignal): Promise<ToolResult> => {
     // Declined, failed or stopped: thrown, saying which
-    const got = await fetchFromWeb(url, 'read', signal);
+    const got = await fetchFromWeb(url, 'read', { conversationId: conv.id, signal });
     // Its own chunk (with DOMPurify), loaded when a page is first read
     const { pageText } = await import('../../lib/fetcher/page-text');
     const page = await pageText(got, async (f) => (await extractText(f)).text);

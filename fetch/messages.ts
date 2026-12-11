@@ -54,7 +54,6 @@ export const t = defineMessages(
     rememberPageAll: 'どのサイトへの取得も、今後ページとコードから確認せずに行う',
     rememberPageNote: '選ぶと、ページとコードがアドレスに入れた内容（渡されたファイルなど）も、確認なしで {host} に送られます。',
     moreWaiting: 'ほかに {n} 件が確認を待っています。',
-    declined: '取得は断られました。',
     pageOff: 'このビルドでは、ページとコードからの取得をここで行えません（中継サーバーが必要です）。',
     embedOnly: 'このページはアプリに埋め込まれて使われます。直接開いても操作できません。'
   },
@@ -111,7 +110,6 @@ export const t = defineMessages(
       rememberPageAll: 'Let pages and code fetch from any site without asking from now on',
       rememberPageNote: 'If you do, whatever a page or code puts in an address (the files it was given, say) is sent to {host} without asking.',
       moreWaiting: '{n} more are waiting to be asked about.',
-      declined: 'The fetch was declined.',
       pageOff: 'This build can’t fetch here for pages and code (it needs a relay server).',
       embedOnly: 'This page is used inside the app. Opening it directly does nothing.'
     },
@@ -167,7 +165,6 @@ export const t = defineMessages(
       rememberPageAll: '今后页面和代码向任何网站获取时不再确认',
       rememberPageNote: '选择后，页面和代码放进地址的内容（例如传给它们的文件）也会不经确认发送给 {host}。',
       moreWaiting: '还有 {n} 个请求在等待确认。',
-      declined: '已拒绝获取。',
       pageOff: '此版本无法在这里为页面和代码获取内容（需要中转服务器）。',
       embedOnly: '此页面在应用内使用。直接打开无法操作。'
     }

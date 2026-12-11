@@ -80,18 +80,24 @@ export function parseFailure(f: unknown): FetchFailure | null {
   return f.kind === 'bad-redirect' || f.kind === 'redirects' || f.kind === 'broken' ? { kind: f.kind, host } : null;
 }
 
+/**
+ * What the fetch page tells the app. asked, with what came of a fetch: whether the user was asked about it, or it went
+ * without a question (a site not asked about)
+ */
 export type FromFetcher =
   | { type: 'fetch-resize'; height: number }
   /** mode=page: it is asking the user (show it), or no longer (hide it) */
   | { type: 'page-asking'; asking: boolean }
-  | ({ type: 'page-result'; id: string } & Fetched)
-  | { type: 'page-error'; id: string; message: string }
-  | ({ type: 'fetch-result' } & Fetched)
+  | ({ type: 'page-result'; id: string; asked: boolean } & Fetched)
+  | { type: 'page-error'; id: string; message: string; asked: boolean }
+  /** mode=page: the user said no */
+  | { type: 'page-declined'; id: string }
+  | ({ type: 'fetch-result'; asked: boolean } & Fetched)
   /**
    * A fetch failed: the page shows why and may try again, and the app tells it if the user closes the page then; after
    * a failure no retry can fix, the page closes itself
    */
-  | { type: 'fetch-failed'; failure: FetchFailure }
+  | { type: 'fetch-failed'; failure: FetchFailure; asked: boolean }
   /** Cancelled, closed after a failure, or the settings view closed: nothing was fetched */
   | { type: 'fetch-close' };
 
@@ -103,7 +109,7 @@ function parseFetched(v: Record<string, unknown>): Fetched | undefined {
 /** A message from the fetch page as the app takes it: undefined when it is not in its shape */
 export function parseFromFetcher(raw: unknown): FromFetcher | undefined {
   if (!isRecord(raw)) return undefined;
-  const { type, id } = raw;
+  const { type, id, asked } = raw;
   switch (type) {
     case 'fetch-resize':
       return typeof raw.height === 'number' ? { type, height: raw.height } : undefined;
@@ -111,17 +117,19 @@ export function parseFromFetcher(raw: unknown): FromFetcher | undefined {
       return typeof raw.asking === 'boolean' ? { type, asking: raw.asking } : undefined;
     case 'page-result': {
       const f = parseFetched(raw);
-      return typeof id === 'string' && f ? { type, id, ...f } : undefined;
+      return typeof id === 'string' && typeof asked === 'boolean' && f ? { type, id, asked, ...f } : undefined;
     }
     case 'page-error':
-      return typeof id === 'string' && typeof raw.message === 'string' ? { type, id, message: raw.message } : undefined;
+      return typeof id === 'string' && typeof raw.message === 'string' && typeof asked === 'boolean' ? { type, id, message: raw.message, asked } : undefined;
+    case 'page-declined':
+      return typeof id === 'string' ? { type, id } : undefined;
     case 'fetch-result': {
       const f = parseFetched(raw);
-      return f && { type, ...f };
+      return f && typeof asked === 'boolean' ? { type, asked, ...f } : undefined;
     }
     case 'fetch-failed': {
       const failure = parseFailure(raw.failure);
-      return failure ? { type, failure } : undefined;
+      return failure && typeof asked === 'boolean' ? { type, failure, asked } : undefined;
     }
     case 'fetch-close':
       return { type };

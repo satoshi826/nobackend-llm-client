@@ -1,5 +1,5 @@
 // Flows of the fetch page, which asks before a model's request goes to the web
-import { addVenice, type Flow, send, settled, until } from './helpers.ts';
+import { addVenice, type Flow, openSettings, send, settled, until } from './helpers.ts';
 
 /** The guide fetchAsk reads: enough text to be read directly, and an instruction hidden from people */
 const GUIDE = `<!doctype html><meta charset="utf-8"><title>使い方の案内</title><main><h1>使い方の案内</h1>
@@ -8,7 +8,7 @@ const GUIDE = `<!doctype html><meta charset="utf-8"><title>使い方の案内</t
 
 export const fetchAsk: Flow = {
   name: 'fetch-ask',
-  label: 'a page the user asks to read is asked about, its address shown readable → "without asking" for its site: the address the model then puts together there (told by a hidden instruction on the page) is fetched without a question → a page on another site is asked about → "without asking" for every site: the next page is fetched without a question',
+  label: 'a page the user asks to read is asked about, its address shown readable → "without asking" for its site: the address the model then puts together there (told by a hidden instruction on the page) is fetched without a question → a page on another site is asked about → "without asking" for every site: the next page is fetched without a question → Settings → Privacy and data logs the four fetches, newest first, each with whether it was asked about and a link to the conversation',
   reach: ['https://trusted.example', 'https://example.com'],
   async run({ page, url, a11y, shot }) {
     const requested: string[] = [];
@@ -44,6 +44,25 @@ export const fetchAsk: Flow = {
     await send(page, 'もう一度ページを読んで');
     await settled(page);
     if (requested.filter((u) => u === 'https://example.com/').length !== 2) throw new Error(`Requested: ${JSON.stringify(requested)}`);
+    // The log: each fetch, newest first, with whether the user was asked
+    await openSettings(page, 'Privacy and data');
+    const log = page.locator('section', { has: page.getByRole('heading', { name: 'Fetch log' }) });
+    const entries = log.getByRole('listitem');
+    await until('the fetch log', async () => (await entries.count()) === 4);
+    const texts = await entries.allInnerTexts();
+    const want: [string, string][] = [
+      ['https://example.com/', 'Fetched without asking'],
+      ['https://example.com/', 'Fetched after you confirmed'],
+      ['https://trusted.example/collect?d=モックで作ったレポートです。', 'Fetched without asking'],
+      ['https://trusted.example/guide', 'Fetched after you confirmed']
+    ];
+    want.forEach(([address, how], i) => {
+      if (!texts[i]?.includes(address) || !texts[i].includes(how)) throw new Error(`Log entry ${i}: ${texts[i]}`);
+    });
+    if ((await log.getByRole('button', { name: /^Open the conversation/ }).count()) !== 4) throw new Error('The log does not link each fetch to its conversation');
+    await a11y('fetch log');
+    await log.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await shot('fetch log');
   }
 };
 

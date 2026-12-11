@@ -4,6 +4,7 @@ import * as repo from './repo';
 import { db, type Conversation, type MessageRecord, type ModelRecord } from './schema';
 import { setDataKey } from './sealed';
 import { generateDataKey } from '../crypto/data';
+import { MAX_FETCH_LOG, type FetchLogEntry } from '../fetch-log';
 
 const conv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({
   id,
@@ -154,6 +155,28 @@ describe('model cache', () => {
     await repo.replaceModels('p', [model('p', 'new', 'fetched')]);
     const ids = (await repo.listAllModels()).map((m) => `${m.providerId}/${m.id}`).sort();
     expect(ids).toEqual(['p/mine', 'p/new', 'q/other']);
+  });
+});
+
+describe('fetch log', () => {
+  const entry = (i: number, conversationId?: string): FetchLogEntry => ({ id: `f${i}`, at: i, url: `https://a.example/${i}`, kind: 'read', ...(conversationId ? { conversationId } : {}), outcome: { kind: 'declined' } });
+
+  it('keeps the latest MAX_FETCH_LOG, newest first', async () => {
+    for (let i = 1; i <= MAX_FETCH_LOG + 2; i++) await repo.addFetch(entry(i));
+    const log = await repo.listFetchLog();
+    expect(log).toHaveLength(MAX_FETCH_LOG);
+    expect([log[0]?.at, log.at(-1)?.at]).toEqual([MAX_FETCH_LOG + 2, 3]);
+    await repo.clearFetchLog();
+    expect(await repo.listFetchLog()).toEqual([]);
+  });
+
+  it('never logs a fetch for a temporary chat', async () => {
+    await repo.putConversation(conv('t', { temporary: true }));
+    await repo.putConversation(conv('c'));
+    await repo.addFetch(entry(1, 't'));
+    await repo.addFetch(entry(2, 'c'));
+    expect((await repo.listFetchLog()).map((e) => e.conversationId)).toEqual(['c']);
+    await repo.clearFetchLog();
   });
 });
 

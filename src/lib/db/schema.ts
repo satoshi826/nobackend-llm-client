@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import type { ChatMessage, ModelInfo, ProviderError } from '../providers/types';
 import type { UsageRecord } from '../usage';
+import type { FetchLogEntry } from '../fetch-log';
 import type { Sealed, SealedChunks } from '../crypto/data';
 import { tableWritten } from './changes';
 import type { SealedRow, SealedTable } from './sealed';
@@ -227,6 +228,7 @@ interface SealedRecords {
   nodes: NodeRecord;
   fileData: FileData;
   trash: TrashRecord;
+  fetchLog: FetchLogEntry;
 }
 
 /** A row of a sealed table as stored: its type shows the plain fields only (unseal gives the record) */
@@ -243,6 +245,7 @@ export class AppDB extends Dexie {
   nodes!: Table<StoredRow<'nodes'>, string>;
   fileData!: Table<StoredRow<'fileData'>, string>;
   trash!: Table<StoredRow<'trash'>, string>;
+  fetchLog!: Table<StoredRow<'fetchLog'>, string>;
 
   constructor(name = 'nobackend-llm-client') {
     super(name);
@@ -258,6 +261,7 @@ export class AppDB extends Dexie {
       nodes: 'id',
       fileData: 'id, fileId',
       trash: 'id, at',
+      fetchLog: 'id, at',
       blobs: null,
       files: null,
       fileVersions: null

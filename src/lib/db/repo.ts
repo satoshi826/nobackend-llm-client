@@ -3,6 +3,7 @@
 import type { Table } from 'dexie';
 import { db, type Conversation, type MessageRecord, type ModelRecord, type StoredRow } from './schema';
 import type { UsageRecord } from '../usage';
+import { MAX_FETCH_LOG, type FetchLogEntry } from '../fetch-log';
 import { openValue, seal, sealValue, unseal } from './sealed';
 import type { DataKey } from '../crypto/data';
 import { DATA_TABLES } from './data-tables';
@@ -240,6 +241,22 @@ export const clearUsage = () => db().usage.clear();
 /** Usage of one conversation */
 export const usageForConversation = (conversationId: string) => db().usage.where('conversationId').equals(conversationId).toArray();
 
+// ---- fetch log ----
+/** Log a fetch, unless it was for a temporary chat; only the latest MAX_FETCH_LOG are kept */
+export async function addFetch(e: FetchLogEntry): Promise<void> {
+  if (e.conversationId && temporaryIds.has(e.conversationId)) return;
+  const row = await seal('fetchLog', e);
+  const log = db().fetchLog;
+  await db().transaction('rw', log, async () => {
+    await log.put(row);
+    const over = (await log.count()) - MAX_FETCH_LOG;
+    if (over > 0) await log.bulkDelete(await log.orderBy('at').limit(over).primaryKeys());
+  });
+}
+/** The log, newest first */
+export const listFetchLog = async (): Promise<FetchLogEntry[]> => Promise.all((await db().fetchLog.orderBy('at').reverse().toArray()).map((r) => unseal(r)));
+export const clearFetchLog = () => db().fetchLog.clear();
+
 // ---- models cache ----
 export async function replaceModels(providerId: string, models: Omit<ModelRecord, 'fetchedAt'>[]): Promise<void> {
   const now = Date.now();
@@ -305,6 +322,7 @@ export async function resealAll(from: DataKey | null, to: DataKey | null, onProg
   await resealRows(d.conversations, async (r) => seal('conversations', await unseal(r, from), to), onProgress);
   await resealRows(d.messages, async (r) => seal('messages', await unseal(r, from), to), onProgress);
   await resealRows(d.skills, async (r) => seal('skills', await unseal(r, from), to), onProgress);
+  await resealRows(d.fetchLog, async (r) => seal('fetchLog', await unseal(r, from), to), onProgress);
   for (const t of DATA_TABLES) await t.reseal?.(from, to, onProgress);
   await resealSettings(from, to);
   clearSearchCache();
@@ -322,7 +340,7 @@ export async function wipeAll(): Promise<void> {
 /** Row counts per table (diagnostics; reads no content) */
 export async function tableCounts(): Promise<Record<string, number>> {
   const d = db();
-  const names = ['conversations', 'messages', 'nodes', 'fileData', 'trash', 'skills', 'skillFiles', 'usage', 'models'] as const;
+  const names = ['conversations', 'messages', 'nodes', 'fileData', 'trash', 'skills', 'skillFiles', 'usage', 'fetchLog', 'models'] as const;
   const out: Record<string, number> = {};
   for (const n of names) out[n] = await (n === 'fileData' ? contentCount() : d.table(n).count());
   return out;

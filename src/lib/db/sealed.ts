@@ -41,7 +41,9 @@ export const PLAIN_FIELDS = {
   // A text goes into enc with the rest; bytes (data) are encrypted apart
   fileData: ['id', 'fileId', 'data'],
   // When it was put there, to purge it after TRASH_DAYS (trash.ts); its node and path are encrypted
-  trash: ['id', 'at']
+  trash: ['id', 'at'],
+  // The time only: the log is ordered and cut to its latest by it
+  fetchLog: ['id', 'at']
 } as const;
 
 export type SealedTable = keyof typeof PLAIN_FIELDS;

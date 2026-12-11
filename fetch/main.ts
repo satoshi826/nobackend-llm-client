@@ -11,7 +11,7 @@
 // app can fetch without the user (fully so when this page is on its own origin, VITE_FETCH_URL).
 // No dependencies on the app. The DOM is built with createElement and textContent only (no innerHTML).
 import { detectLang, formatBytes, formatNumber, getLang, setLang } from '../src/lib/i18n';
-import { fetchableUrl, fetchRoutes, isFetchHello, MAX_FETCH_BYTES, nameFor, parseToPageFetcher, type FetchFailure, type FetchMode, type FromFetcher, type ToPageFetcher } from '../src/lib/fetcher/protocol';
+import { fetchableUrl, fetchRoutes, isFetchHello, MAX_FETCH_BYTES, nameFor, parseToPageFetcher, type Fetched, type FetchFailure, type FetchMode, type FromFetcher, type ToPageFetcher } from '../src/lib/fetcher/protocol';
 import '../vault/style.css';
 import { h, pageRoot, trashIcon, type Child } from '../vault/dom';
 import { ALL_SITES, remembers } from './sites';
@@ -269,16 +269,14 @@ async function viaJina(u: URL): Promise<{ title: string; text: string }> {
   return { title: typeof data.title === 'string' ? data.title : '', text };
 }
 
-type Result = Extract<FromFetcher, { type: 'fetch-result' }>;
-
 /**
  * What to hand to the app: the file as fetched, or for reading, Jina's text when the site gave none; or a redirect to
  * ask about first
  */
-async function fetchFor(r: Req, onProgress: (bytes: number) => void): Promise<Result | { ask: Req }> {
-  const asText = (j: { title: string; text: string }, at: URL): Result => {
+async function fetchFor(r: Req, onProgress: (bytes: number) => void): Promise<Fetched | { ask: Req }> {
+  const asText = (j: { title: string; text: string }, at: URL): Fetched => {
     const data = new TextEncoder().encode(j.title ? `# ${j.title}\n\n${j.text}` : j.text).buffer;
-    return { type: 'fetch-result', name: nameFor(at, null, 'text/markdown'), mime: 'text/markdown', data, url: at.href, via: 'jina' };
+    return { name: nameFor(at, null, 'text/markdown'), mime: 'text/markdown', data, url: at.href, via: 'jina' };
   };
   let got: Awaited<ReturnType<typeof download>>;
   try {
@@ -295,7 +293,7 @@ async function fetchFor(r: Req, onProgress: (bytes: number) => void): Promise<Re
     const j = await viaJina(finalUrl).catch(() => null);
     if (j) return asText(j, finalUrl);
   }
-  return { type: 'fetch-result', name: nameFor(finalUrl, res.headers.get('content-disposition'), mime), mime, data: body, url: finalUrl.href, via: relayed ? 'relay' : 'direct' };
+  return { name: nameFor(finalUrl, res.headers.get('content-disposition'), mime), mime, data: body, url: finalUrl.href, via: relayed ? 'relay' : 'direct' };
 }
 
 function mimeOf(res: Response) {
@@ -373,7 +371,8 @@ const redirectNote = (r: Req): Child =>
 // relay: a site that refused the sandbox refuses this page's own request too
 const PAGE_FETCH = !!RELAY;
 const PAGE_PARALLEL = 4;
-type Job = Req & { id: string };
+/** asked: the user was asked about it (else it went without a question: a site not asked about) */
+type Job = Req & { id: string; asked: boolean };
 /** Waiting for the user, in order; the one asked about now */
 const toAsk: Job[] = [];
 let asking: Job | null = null;
@@ -381,7 +380,7 @@ let asking: Job | null = null;
 const toRun: Job[] = [];
 let running = 0;
 
-const fail = (id: string, message: string) => post({ type: 'page-error', id, message });
+const fail = (id: string, message: string, asked: boolean) => post({ type: 'page-error', id, message, asked });
 
 function allow(job: Job) {
   toRun.push(job);
@@ -394,12 +393,12 @@ function pump() {
     running++;
     download(j, () => {})
       .then((got) => {
-        if ('ask' in got) return ask({ ...got.ask, id: j.id });
+        if ('ask' in got) return ask({ ...got.ask, id: j.id, asked: j.asked });
         const { res, body, url: finalUrl, relayed } = got;
         const mime = mimeOf(res);
-        post({ type: 'page-result', id: j.id, name: nameFor(finalUrl, res.headers.get('content-disposition'), mime), mime, data: body, url: finalUrl.href, via: relayed ? 'relay' : 'direct' }, [body]);
+        post({ type: 'page-result', id: j.id, asked: j.asked, name: nameFor(finalUrl, res.headers.get('content-disposition'), mime), mime, data: body, url: finalUrl.href, via: relayed ? 'relay' : 'direct' }, [body]);
       })
-      .catch((e: unknown) => fail(j.id, messageOf(e)))
+      .catch((e: unknown) => fail(j.id, messageOf(e), j.asked))
       .finally(() => {
         running--;
         pump();
@@ -417,10 +416,10 @@ function onPageRequest(d: ToPageFetcher) {
     }
     return;
   }
-  if (!PAGE_FETCH) return fail(d.id, t('pageOff'));
+  if (!PAGE_FETCH) return fail(d.id, t('pageOff'), false);
   const u = fetchableUrl(d.url);
-  if (!u) return fail(d.id, t('badUrl'));
-  const job = { id: d.id, url: u, hops: 0 };
+  if (!u) return fail(d.id, t('badUrl'), false);
+  const job = { id: d.id, url: u, hops: 0, asked: false };
   if (remembers(allowedSites().page, u.host)) return allow(job);
   ask(job);
 }
@@ -432,7 +431,7 @@ function ask(job: Job) {
 
 /**
  * The user answered about the job asked now: remembering its site (or every site) lets the others waiting for it go
- * too
+ * too, as not asked about
  */
 function answer(yes: boolean, remember: 'site' | 'all' | null) {
   const job = asking;
@@ -446,8 +445,8 @@ function answer(yes: boolean, remember: 'site' | 'all' | null) {
       else toAsk.push(waiting);
     }
   }
-  if (yes) allow(job);
-  else fail(job.id, t('declined'));
+  if (yes) allow({ ...job, asked: true });
+  else post({ type: 'page-declined', id: job.id });
   askNext();
 }
 
@@ -505,6 +504,8 @@ function render() {
 
 /** Sites ticked "without asking" during this fetch (the address asked first and any redirect asked about): kept once it succeeds */
 const toRemember: string[] = [];
+/** The user pressed to fetch, on the address asked first or on a redirect asked about (else it went without a question) */
+let asked = false;
 
 /** The address as shown in a question, readable */
 const address = (u: URL) => h('p', { class: 'mono secret' }, readable(u.href));
@@ -537,10 +538,10 @@ function question(r: Req) {
       else if (remember.checked) toRemember.push(u.host);
       if ('ask' in got) return question(got.ask);
       if (toRemember.length) setAllowed(mode, [...allowedSites()[mode], ...toRemember]);
-      post(got, [got.data]);
+      post({ type: 'fetch-result', asked, ...got }, [got.data]);
     } catch (e) {
       const failure: FetchFailure = e instanceof Failed ? e.failure : { kind: 'broken', host: u.host };
-      post({ type: 'fetch-failed', failure });
+      post({ type: 'fetch-failed', failure, asked });
       // A failure that would only repeat ends the question: the app tells the model why, and its card shows the error
       if (!mayRetry(failure)) return close();
       go.removeAttribute('aria-busy');
@@ -553,7 +554,10 @@ function question(r: Req) {
       status.textContent = messageOf(e);
     }
   };
-  go.addEventListener('click', () => void run());
+  go.addEventListener('click', () => {
+    asked = true;
+    void run();
+  });
   const allowed = allowedSites()[mode];
   const forget = h(
     'p',

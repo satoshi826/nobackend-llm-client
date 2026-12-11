@@ -41,12 +41,14 @@ export interface RunResult {
 
 /** A GET fetched again through the app: what came (`url` after redirects), or why nothing did */
 export type Refetched = { url: string; mime: string; data: ArrayBuffer } | { error: string };
-let refetch: ((url: string, signal: AbortSignal) => Promise<Refetched>) | null = null;
+/** Fetch a GET again: for the conversation the page or code runs for, when it runs for one */
+type Refetch = (url: string, signal: AbortSignal, conversationId?: string) => Promise<Refetched>;
+let refetch: Refetch | null = null;
 /**
  * In a build with a relay: a GET of an https address that a page or code in the sandbox made and its site refused
  * (CORS) is fetched again with `f` (the fetch page, which asks the user), when the sandbox's network reaches the address
  */
-export function refetchThrough(f: (url: string, signal: AbortSignal) => Promise<Refetched>) {
+export function refetchThrough(f: Refetch) {
   refetch = f;
 }
 
@@ -294,16 +296,17 @@ export const sleepOn = (clock: Clock, ms: number, signal?: AbortSignal) =>
 /**
  * Answer the sandbox's request to fetch again a GET its site refused ({ type: 'refetch', id, url }) with { type:
  * 'refetched', id, url, mime, data } or { type: 'refetched', id, error }: only in a build that set refetchThrough, for
- * an https address the sandbox reaches, and while what asked is there (signal); the clock is held meanwhile
+ * an https address the sandbox reaches, and while what asked is there (signal); the clock is held meanwhile.
+ * conversationId: the conversation what asked runs for, if any
  */
-export async function answerRefetch(port: MessagePort, reach: SandboxReach, d: { id: number; url: string }, signal: AbortSignal | undefined, clock?: Clock) {
+export async function answerRefetch(port: MessagePort, reach: SandboxReach, d: { id: number; url: string }, signal: AbortSignal | undefined, clock?: Clock, conversationId?: string) {
   const u = fetchableUrl(d.url);
   const reaches = !!u && (reach === 'web' || (typeof reach !== 'string' && reach.includes(u.host)));
   let r: Refetched = { error: 'The app does not fetch it again.' };
   if (refetch && u && reaches && signal && !signal.aborted) {
     clock?.hold();
     try {
-      r = await refetch(u.href, signal);
+      r = await refetch(u.href, signal, conversationId);
     } finally {
       clock?.release();
     }
@@ -550,7 +553,7 @@ const reachKey = (reach: SandboxReach) => (typeof reach === 'string' ? reach : `
  * Jobs waiting for their answer, by id: answer checks the shape of what arrives itself; its requests fetched again
  * hold its clock and end with it (signal)
  */
-const pending = new Map<string, { answer(d: Record<string, unknown>): void; clock: Clock; signal: AbortSignal }>();
+const pending = new Map<string, { answer(d: Record<string, unknown>): void; clock: Clock; signal: AbortSignal; conversationId?: string }>();
 
 /** Drop a shared frame (stuck past its time limit, or of sites no longer the list); the next run makes a fresh one */
 function resetShared(key: string) {
@@ -582,7 +585,7 @@ function hiddenFrame(reach: SandboxReach): Hidden {
       const d = parseFromSandbox(e.data);
       if (d?.type === 'refetch') {
         const job = d.job === undefined ? undefined : pending.get(d.job);
-        void answerRefetch(port, reach, d, job?.signal, job?.clock);
+        void answerRefetch(port, reach, d, job?.signal, job?.clock, job?.conversationId);
       }
       // A shell's Python loading a package whose wheel the app ships
       else if (d?.type === 'pythonFile') answerPythonFile(port, d.id, d.name);
@@ -622,7 +625,14 @@ export const stoppedOf = (d: Record<string, unknown>): Stopped | undefined => (d
  */
 export async function sandboxJob<T>(
   message: Record<string, unknown>,
-  { dom = false, reach = 'none', signal, transfer = [], timeoutMs = RUN_TIMEOUT_MS }: { dom?: boolean; reach?: SandboxReach; signal?: AbortSignal; transfer?: Transferable[]; timeoutMs?: number },
+  {
+    dom = false,
+    reach = 'none',
+    signal,
+    transfer = [],
+    timeoutMs = RUN_TIMEOUT_MS,
+    conversationId
+  }: { dom?: boolean; reach?: SandboxReach; signal?: AbortSignal; transfer?: Transferable[]; timeoutMs?: number; conversationId?: string },
   answer: (d: Record<string, unknown>) => T
 ): Promise<T> {
   const key = reachKey(reach);
@@ -660,7 +670,7 @@ export async function sandboxJob<T>(
     };
     if (signal?.aborted) return end({ stopped: 'user' });
     signal?.addEventListener('abort', onAbort, { once: true });
-    pending.set(id, { answer: end, clock, signal: fetching.signal });
+    pending.set(id, { answer: end, clock, signal: fetching.signal, conversationId });
     port.postMessage({ ...message, id, timeoutMs }, transfer);
   });
 }
@@ -674,14 +684,16 @@ export interface RunOptions {
   reach?: SandboxReach;
   /** Stops the run at once */
   signal?: AbortSignal;
+  /** The conversation it runs for, if any: its requests fetched again are logged with it */
+  conversationId?: string;
 }
 
 /**
  * Run JavaScript in the sandbox: no access to the app, requests only where its network reaches, stopped after
  * RUN_TIMEOUT_MS. A run that is stopped gives what it logged until then (in a worker), and the stop as its error
  */
-export function runJavaScript(code: string, { files = {}, dom = false, reach, signal }: RunOptions = {}): Promise<RunResult> {
-  return sandboxJob({ type: 'run', code, files, dom }, { dom, reach, signal }, (d): RunResult => {
+export function runJavaScript(code: string, { files = {}, dom = false, reach, signal, conversationId }: RunOptions = {}): Promise<RunResult> {
+  return sandboxJob({ type: 'run', code, files, dom }, { dom, reach, signal, conversationId }, (d): RunResult => {
     const stopped = stoppedOf(d);
     const blocked = cleanHosts(d.blocked);
     return {
@@ -754,6 +766,6 @@ function cleanScriptResult(d: Record<string, unknown>): ScriptResult {
  * by removing the frame, and then what it printed is lost): no access to the app, requests only where its network
  * reaches, stopped after RUN_TIMEOUT_MS
  */
-export function runScript(job: ScriptJob, { dom = false, reach, signal }: { dom?: boolean; reach?: SandboxReach; signal?: AbortSignal } = {}): Promise<ScriptResult> {
-  return sandboxJob({ type: 'script', job, dom }, { dom, reach, signal }, cleanScriptResult);
+export function runScript(job: ScriptJob, { dom = false, reach, signal, conversationId }: Pick<RunOptions, 'dom' | 'reach' | 'signal' | 'conversationId'> = {}): Promise<ScriptResult> {
+  return sandboxJob({ type: 'script', job, dom }, { dom, reach, signal, conversationId }, cleanScriptResult);
 }

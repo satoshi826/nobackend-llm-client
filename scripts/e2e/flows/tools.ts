@@ -82,6 +82,83 @@ export const backgroundCut: Flow = {
   }
 };
 
+/** Settings → Chat */
+async function chatSettings(page: Page) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('dialog').getByRole('tab', { name: 'Chat', exact: true }).click();
+}
+
+/** Whether the app's audio plays now, and how many times it was started */
+const audioState = (page: Page) =>
+  page.evaluate(() => {
+    const a: unknown = Reflect.get(window, '__audio');
+    const session = navigator.mediaSession;
+    return {
+      playing: a instanceof HTMLMediaElement && !a.paused,
+      plays: Number(Reflect.get(window, '__plays') ?? 0),
+      title: session.metadata?.title,
+      artist: session.metadata?.artist,
+      state: session.playbackState
+    };
+  });
+
+export const keepAnswering: Flow = {
+  name: 'keep-answering',
+  label:
+    'on a touch screen, Settings → Chat turns on keeping answers going in the background → while an answer is written, a sound plays on a loop and the media session says "Writing an answer…" with the chat\'s title → it stops when the answer ends, and when the user stops one → turned off, nothing plays',
+  async run({ page, url, a11y, shot }) {
+    // A phone's screen (the setting is offered where the main pointer is a finger), and the app's audio element watched
+    await page.addInitScript(() => {
+      const media = window.matchMedia.bind(window);
+      window.matchMedia = (q) => {
+        const m = media(q);
+        if (q === '(pointer: coarse)') Object.defineProperty(m, 'matches', { value: true });
+        return m;
+      };
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        Reflect.set(window, '__audio', this);
+        Reflect.set(window, '__plays', Number(Reflect.get(window, '__plays') ?? 0) + 1);
+        return play.call(this);
+      };
+    });
+    await page.goto(url);
+    await addVenice(page);
+    await chatSettings(page);
+    const toggle = page.getByRole('switch', { name: /^Keep answering in the background/ });
+    await toggle.check();
+    await a11y('settings: keep answering on');
+    await shot('keep answering in settings');
+    await page.keyboard.press('Escape');
+
+    await send(page, 'ゆっくり答えて #slow');
+    const on = await until('the sound to play while the answer is written', async () => {
+      const a = await audioState(page);
+      return a.playing ? a : null;
+    });
+    if (on.title !== 'Writing an answer…' || !on.artist?.includes('ゆっくり答えて') || on.state !== 'playing') throw new Error(`The media session says ${JSON.stringify(on)}`);
+    await settled(page);
+    await until('the sound to stop once the answer ended', async () => {
+      const a = await audioState(page);
+      return !a.playing && a.state === 'none' && !a.title;
+    });
+
+    await send(page, 'もう一度ゆっくり #slow');
+    await until('the sound to play again', async () => (await audioState(page)).playing);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await settled(page);
+    await until('the sound to stop once the user stopped the answer', async () => !(await audioState(page)).playing);
+
+    await chatSettings(page);
+    await toggle.uncheck();
+    await page.keyboard.press('Escape');
+    const { plays } = await audioState(page);
+    await send(page, 'さらにゆっくり #slow');
+    await settled(page);
+    if ((await audioState(page)).plays !== plays) throw new Error('The sound played with the setting off');
+  }
+};
+
 export const aboutApp: Flow = {
   name: 'about-app',
   label: "with Settings → About letting models use about_app and list_models, and the image models loaded by Settings → Images, the model loads about_app with load_tools and calls it → its card shows, and the answer quotes the app's text and this session's setup → in a new chat the model loads list_models and asks for image models that take style references → its card shows, and the answer names the one the list gave",

@@ -10,4 +10,6 @@ export interface Platform {
   dataMayBeDeleted: boolean;
   /** Web notifications reach the system (a browser); not in the desktop app, whose webviews have none to rely on */
   notifications: boolean;
+  /** The OS may pause or end the app while it is not in front (a browser on a phone); the desktop app keeps running */
+  pausedInBackground: boolean;
 }

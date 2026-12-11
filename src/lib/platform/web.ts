@@ -22,5 +22,6 @@ export const platform: Platform = {
   },
   checksForUpdates: true,
   dataMayBeDeleted: true,
-  notifications: true
+  notifications: true,
+  pausedInBackground: true
 };

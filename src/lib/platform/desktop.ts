@@ -6,5 +6,6 @@ export const platform: Platform = {
   startOffline() {},
   checksForUpdates: false,
   dataMayBeDeleted: false,
-  notifications: false
+  notifications: false,
+  pausedInBackground: false
 };

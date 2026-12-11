@@ -16,8 +16,8 @@ import { pageApi, sandboxEscape, sandboxNetwork, sandboxRefetch } from './sandbo
 import { keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, phone } from './screens.ts';
 import { shell } from './shell.ts';
 import { approvalPlan, skillScripts } from './skills.ts';
-import { aboutApp, backgroundCut, stepLimit } from './tools.ts';
+import { aboutApp, backgroundCut, keepAnswering, stepLimit } from './tools.ts';
 
 export type { Flow } from './helpers.ts';
 
-export const FLOWS: Flow[] = [chat, lock, backup, install, mirror, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, shell, usage, errors, video, imageReferences, sidebar, switching, drafts, branches, stepLimit, backgroundCut, aboutApp, thinking, builtinSearch, openai, instructions, newChatEntries, workingFolder, trash, codeEditor, filePreview, local, pickedFolder, notifications];
+export const FLOWS: Flow[] = [chat, lock, backup, install, mirror, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, shell, usage, errors, video, imageReferences, sidebar, switching, drafts, branches, stepLimit, backgroundCut, keepAnswering, aboutApp, thinking, builtinSearch, openai, instructions, newChatEntries, workingFolder, trash, codeEditor, filePreview, local, pickedFolder, notifications];

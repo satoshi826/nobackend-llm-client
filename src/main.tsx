@@ -8,6 +8,7 @@ import { init } from './state/app';
 import { applyLanguage } from './state/settings';
 import { watchForUpdates } from './state/version';
 import { watchInstall } from './state/keep-data';
+import { keepAliveWhileRunning } from './state/keep-alive';
 import { watchPageErrors } from './lib/error-log';
 import { perfMode, startPerfCounting } from './perf/counter';
 import { setDatabaseName } from './lib/db/schema';
@@ -55,6 +56,8 @@ void init();
 
 // Learn about newer builds (told in the sidebar and Settings → 情報; applied on reload)
 watchForUpdates();
+// While an answer runs, near-silent audio keeps a phone's browser from pausing the app, when the user turned it on
+keepAliveWhileRunning();
 
 // Offline starts (the web: a Service Worker, which caches only the app itself), only in production builds, and not in
 // perf mode: each run starts from a clean browser and caches nothing

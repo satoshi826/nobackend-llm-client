@@ -65,6 +65,8 @@ export interface Settings {
   replySuggestions: boolean;
   /** Notify when something needs the user while the app is not in front (state/attention.ts); the browser's permission too */
   notifications: boolean;
+  /** Near-silent audio plays while an answer runs, so a phone's browser does not pause the app (state/keep-alive.ts) */
+  keepAnswering: boolean;
   /** Developer view: show the request bodies sent for each reply (Settings → 情報) */
   developerMode: boolean;
   /** Offer models the tools that tell about this app: about_app and list_models (Settings → 情報; features/about) */
@@ -118,6 +120,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sidebarWidth: 288,
   replySuggestions: true,
   notifications: false,
+  keepAnswering: false,
   developerMode: false,
   appInfoTools: false,
   codeRunButtons: true,
@@ -174,6 +177,7 @@ export function settingsFrom(stored: unknown): Settings {
     sidebarWidth: num(f.sidebarWidth, d.sidebarWidth),
     replySuggestions: bool(f.replySuggestions, d.replySuggestions),
     notifications: bool(f.notifications, d.notifications),
+    keepAnswering: bool(f.keepAnswering, d.keepAnswering),
     developerMode: bool(f.developerMode, d.developerMode),
     appInfoTools: bool(f.appInfoTools, d.appInfoTools),
     codeRunButtons: bool(f.codeRunButtons, d.codeRunButtons),

@@ -113,6 +113,7 @@ Without a passphrase, keys and data are stored as they are. With one:
 - **Unlocking** is per tab and per reload: each app page gives the vault its own random session id, and vault frames share the unlocked state only within one id (`vault/store.ts`). Until unlocked, the whole app is behind a lock screen, whose form is the vault's page.
 - **Locking** (the sidebar button, or auto-lock after a chosen idle time; off by default) clears the vault's memory and reloads the app, which drops every decrypted value.
 - **Showing a saved key** asks for the passphrase again even while unlocked (`revealKey`).
+- **The device's lock screen**: with "Keep answering in the background" on (Settings → Chat, off by default), the media notification shown while an answer runs says that an answer is being written, and names its conversation only when no passphrase is set (`src/state/keep-alive.ts`).
 - **Passkey unlock** (optional, WebAuthn PRF, `vault/passkey.ts`): the passkey's PRF output, after user verification, goes through HKDF-SHA256 into an AES-GCM key that encrypts the passphrase. Changing or removing the passphrase removes the passkeys.
 - **Forgotten passphrase:** nothing can be recovered; the only way on is to delete everything.
 

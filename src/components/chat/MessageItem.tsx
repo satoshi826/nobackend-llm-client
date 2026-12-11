@@ -305,7 +305,10 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
   const toolOwner = useMemo(() => ({ conversationId: m.conversationId, messageId: m.id }), [m.conversationId, m.id]);
   // A failed answer's ways to regenerate are in its error notice when it shows any: the footer then has none (its ↻
   // or ▾ alone, next to the notice's buttons, would read as something else)
-  const offers = m.status === 'error' && m.error ? errorOffers(m.error, compacted) : undefined;
+  const ended = m.meta?.finishReason;
+  // One cut off in the background says so in place of the error the broken request gave
+  const failed = m.status === 'error' && ended !== 'background' ? m.error : undefined;
+  const offers = failed ? errorOffers(failed, compacted) : undefined;
   const inFooter = rerunnable && !(offers && (offers.retry || (!owned && offers.otherModel)));
   // The developer button: shows the requests recorded for this reply in this session
   const [reqOpen, setReqOpen] = useState(false);
@@ -329,9 +332,9 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
           <Shimmer>{t('msg.waiting')}</Shimmer>
         </div>
       )}
-      {m.status === 'error' && m.error && (
+      {failed && (
         <ErrorNotice
-          error={m.error}
+          error={failed}
           providerId={m.meta?.providerId}
           compacted={compacted}
           retry={rerunnable ? () => regenerate(m.id) : undefined}
@@ -344,11 +347,11 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
           {t('msg.truncated', { n: formatNumber(m.meta.truncated) })}
         </div>
       )}
-      {m.meta?.finishReason === 'length' && <div class="mt-1 text-xs text-warn">{t('msg.lengthLimit')}</div>}
-      {m.meta?.finishReason === 'content-filter' && <div class="mt-1 text-xs text-warn">{t('msg.contentFilter')}</div>}
-      {m.meta?.finishReason === 'limit' && (
+      {ended === 'length' && <div class="mt-1 text-xs text-warn">{t('msg.lengthLimit')}</div>}
+      {ended === 'content-filter' && <div class="mt-1 text-xs text-warn">{t('msg.contentFilter')}</div>}
+      {(ended === 'limit' || ended === 'background') && (
         <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span class="text-xs text-warn">{t('msg.stepLimit', { n: formatNumber(m.parts.filter((p) => p.type === 'step-start').length + 1) })}</span>
+          <span class="text-xs text-warn">{ended === 'limit' ? t('msg.stepLimit', { n: formatNumber(m.parts.filter((p) => p.type === 'step-start').length + 1) }) : t('msg.background')}</span>
           {last && (
             <IdleButton class="text-xs" variant="outline" onClick={() => void continueReply(m.id)}>
               <Icon name="play" class="size-3.5" />

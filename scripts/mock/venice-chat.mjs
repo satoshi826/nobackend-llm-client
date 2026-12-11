@@ -6,6 +6,7 @@
 //   "#err:<kind>" → the failure each chat API sends for it (see failures.mjs): auth, balance, rate, daily (a rate limit with no
 //   wait given), model, context, policy, overloaded, server, timeout, network (the connection is dropped), stream (an
 //   error after the answer started)
+//   "#background" → writes a file, then the start of the answer, whose connection drops (venice-chat-tools.mjs)
 //   "#slow" → streams at its usual pace even when MOCK_MAX_WAIT_MS caps the mock's waits (npm run e2e sets it)
 //   "#notemp" → a request with temperature is refused as OpenAI refuses it for its reasoning models (error.param names it)
 import { fail, failureAsked } from './failures.mjs';
@@ -85,7 +86,15 @@ export async function veniceChat(req, res) {
     return finishText(ans, { prompt_tokens: 120, completion_tokens: 30 }, COST / 4);
   }
 
-  if (await answerWithTools({ body, sys, told, last, ownIndex, send, finishText, finishTools })) return;
+  /** Stream the start of ans, then drop the connection a moment later, as a phone that pauses the app leaves it */
+  const breakOff = async (ans) => {
+    for (const p of chunked(ans)) await send({ content: p });
+    await wait(2000);
+    req.socket.destroy();
+    return true;
+  };
+
+  if (await answerWithTools({ body, sys, told, last, ownIndex, send, finishText, finishTools, breakOff })) return;
 
   if (vp.enable_web_search && vp.enable_web_search !== 'off' && vp.include_search_results_in_stream) {
     chunk(res, {

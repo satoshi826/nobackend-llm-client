@@ -1,5 +1,6 @@
 // Flows of how a model uses tools: the limit per answer, tools sent only by name, the app's own tools
-import { addVenice, type Flow, openSettings, send, settled, until } from './helpers.ts';
+import type { Page } from 'playwright';
+import { addVenice, type Flow, openSettings, send, sentMessages, settled, until } from './helpers.ts';
 
 export const stepLimit: Flow = {
   name: 'step-limit',
@@ -31,6 +32,53 @@ export const stepLimit: Flow = {
     const files = new Set((await reply.innerText()).match(/step-\d+\.txt/g));
     if (files.size !== 12) throw new Error(`The answer shows ${files.size} files written, not 12`);
     await shot('went on to the end');
+  }
+};
+
+/** Puts the page in the background or back in front, as a phone's browser does when the user leaves the app */
+const setHidden = (page: Page, hidden: boolean) =>
+  page.evaluate((hidden) => {
+    if (hidden) {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    } else {
+      Reflect.deleteProperty(document, 'hidden');
+      Reflect.deleteProperty(document, 'visibilityState');
+    }
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+
+export const backgroundCut: Flow = {
+  name: 'background-cut',
+  label:
+    'an answer that wrote a file, whose connection drops while the app is in the background → back in front, it says it stopped in the background, with Continue and no error → Continue asks again from the file written, without the text that was cut off, and writes the rest on the same answer',
+  // The browser reports the connection the mock drops
+  expected: ['net::ERR_INCOMPLETE_CHUNKED_ENCODING', 'The network connection was lost'],
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    // The mock writes a file, starts the answer, and drops the connection 2 s later the first time
+    await send(page, `続きを書いて #background ${Date.now()}`);
+    const reply = page.locator('[data-message-id]').last();
+    await reply.getByText('途中まで書いた回答の始まり').waitFor();
+    await setHidden(page, true);
+    await reply.getByText('Stopped while the app was in the background.').waitFor({ timeout: 15_000 });
+    await setHidden(page, false);
+    await settled(page);
+    if (await reply.getByText(/connection was lost/).count()) throw new Error('The answer cut off in the background shows the error of its broken request');
+    await a11y('stopped in the background');
+    await shot('stopped in the background');
+    const asked = page.waitForRequest((r) => r.url().endsWith('/chat/completions') && r.method() === 'POST');
+    await reply.getByRole('button', { name: 'Continue' }).click();
+    const sent = sentMessages(await asked);
+    if (sent.at(-1)?.role !== 'tool') throw new Error(`Continue asked again from ${JSON.stringify(sent.at(-1))}, not from the file written`);
+    if (JSON.stringify(sent).includes('途中まで書いた')) throw new Error('Continue sent the text that was cut off');
+    await reply.getByText('続きを書き終えました。').waitFor();
+    await settled(page);
+    if (await reply.getByText('Stopped while the app was in the background.').count()) throw new Error('The note stayed after the answer went on to its end');
+    if (await reply.getByText('途中まで書いた').count()) throw new Error('The text that was cut off stayed');
+    if ((await page.locator('[data-message-id]').count()) !== 2) throw new Error('Continue made another message instead of going on with the answer');
+    await shot('went on');
   }
 };
 

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applyEvent, buildRequestMessages, runAssistant } from './runner';
+import { applyEvent, buildRequestMessages, continuable, runAssistant } from './runner';
 import { deepestLatestLeaf, moveChildren, pathToLeaf, resolveLeaf } from './tree';
 import type { MessageRecord } from '../db/schema';
 import { venicePreset } from '../providers/presets/venice';
@@ -681,6 +681,95 @@ describe('tool execution loop', () => {
     expect(next.out.meta?.finishReason).toBe('stop');
     expect(next.out.meta).toMatchObject({ usage: { inputTokens: 40, outputTokens: 8 } });
     expect(next.out.meta?.costUsd).toBeCloseTo(0.04);
+  });
+
+  describe('an answer cut off while the app was in the background', () => {
+    /** A stream that sends chunks, then breaks as a dropped connection does */
+    const breaks = (sent: unknown[]) => {
+      const chunks = [...sent];
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          // Broken once what was sent is read: an error drops what is still queued
+          pull(c) {
+            const ch = chunks.shift();
+            if (ch) c.enqueue(enc.encode(`data: ${JSON.stringify(ch)}\n\n`));
+            else c.error(new TypeError('network error'));
+          }
+        }),
+        { status: 200 }
+      );
+    };
+    /** Each response in turn: chunks streamed whole, or 'breaks' after them, or an HTTP status */
+    const replies = (...rs: (unknown[] | { breaks: unknown[] } | number)[]): Transport => {
+      let n = 0;
+      return {
+        async fetch() {
+          const r = rs[Math.min(n++, rs.length - 1)]!;
+          if (typeof r === 'number') return new Response(JSON.stringify({ error: 'boom' }), { status: r });
+          return Array.isArray(r) ? sseBody(r) : breaks(r.breaks);
+        }
+      };
+    };
+    const half = { breaks: [{ choices: [{ delta: { content: '書きか' } }] }, { choices: [{ delta: { tool_calls: [{ index: 0, id: 'c-cut', function: { name: 'echo', arguments: '{"q":' } }] } }] }] };
+
+    it('ends with the note to go on, not an error, when its stream broke after the app was hidden', async () => {
+      const { out } = await run([], { transport: replies(toolCall('a'), half), wasHidden: () => true });
+      expect(out.status).toBe('error');
+      expect(out.meta?.finishReason).toBe('background');
+      expect(out.parts.map((p) => p.type)).toEqual(['tool', 'source', 'step-start', 'text', 'tool']);
+      // The call it was writing never ran, and says so (not that its arguments did not parse)
+      expect(out.parts.at(-1)).toMatchObject({ state: 'output-error', modelError: 'Not run: the app was paused in the background before this call was complete.' });
+    });
+
+    it('is an error as before when the app stayed in front, the provider answered with an error, or the user stopped it', async () => {
+      const inFront = await run([], { transport: replies(toolCall('a'), half), wasHidden: () => false });
+      expect([inFront.out.status, inFront.out.error?.kind]).toEqual(['error', 'network-or-cors']);
+      expect(inFront.out.meta?.finishReason).not.toBe('background');
+      const refused = await run([], { transport: replies(toolCall('a'), 500), wasHidden: () => true });
+      expect([refused.out.status, refused.out.error?.kind]).toEqual(['error', 'server']);
+      expect(refused.out.meta?.finishReason).not.toBe('background');
+      const ctrl = new AbortController();
+      const stopped = await run([], {
+        transport: { fetch: async () => (ctrl.abort(), breaks([])) },
+        signal: ctrl.signal,
+        wasHidden: () => true
+      });
+      expect(stopped.out.status).toBe('aborted');
+      expect(stopped.out.meta?.finishReason).not.toBe('background');
+    });
+
+    it('goes on from its last finished step: the step it was writing is dropped and asked for again', async () => {
+      const cut = (await run([], { transport: replies(toolCall('a'), half), wasHidden: () => true })).out;
+      const draft = continuable(cut);
+      expect(draft?.error).toBeUndefined();
+      expect(draft?.parts.map((p) => p.type)).toEqual(['tool', 'source']);
+      const next = await run([answer('書き終えた')], { draft: draft! });
+      // Asked again from the finished step's result, with nothing of the step that was cut off
+      const sent = next.bodies[0]!.messages;
+      expect(sent.at(-1)).toEqual({ role: 'tool', content: '結果:a', calls: [] });
+      expect(JSON.stringify(sent)).not.toContain('書きか');
+      expect(next.out.status).toBe('done');
+      expect(next.out.meta?.finishReason).toBe('stop');
+      expect(next.out.parts.map((p) => p.type)).toEqual(['tool', 'source', 'step-start', 'text']);
+      expect(next.out.parts.at(-1)).toMatchObject({ text: '書き終えた' });
+      // Cut off in its first step, it is asked for again from the start
+      const first = (await run([], { transport: replies(half), wasHidden: () => true })).out;
+      expect(continuable(first)?.parts).toEqual([]);
+    });
+
+    it('goes on only from the step limit or the background', () => {
+      const done = rec('a', 'u', 'assistant', 'x', 0, { meta: { finishReason: 'stop' } });
+      expect(continuable(done)).toBeNull();
+      const limit = rec('a', 'u', 'assistant', 'x', 0, { meta: { finishReason: 'limit' } });
+      expect(continuable(limit)).toEqual(limit);
+    });
+
+    it('left as it is, is sent later with its finished steps, a result for each call it was writing, and where it was cut', async () => {
+      const cut = (await run([], { transport: replies(toolCall('a'), half), wasHidden: () => true })).out;
+      const later = toOpenAIMessages(buildRequestMessages([rec('u', null, 'user', 'q', 0), cut, rec('u2', 'a', 'user', 'go on', 2)], '').messages);
+      expect(later.filter((m) => m.role === 'tool').map((m) => m.content)).toEqual(['結果:a', 'The tool failed: Not run: the app was paused in the background before this call was complete.']);
+      expect(JSON.stringify(later)).toContain('This answer was cut off here: the app was paused in the background.');
+    });
   });
 });
 

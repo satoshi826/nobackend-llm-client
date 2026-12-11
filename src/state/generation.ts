@@ -6,7 +6,8 @@ import { effect } from '@preact/signals';
 import type { Attachment, Conversation, MessageRecord } from '../lib/db/schema';
 import * as repo from '../lib/db/repo';
 import { getPreset } from '../lib/providers/registry';
-import { runAssistant } from '../lib/chat/runner';
+import { continuable, runAssistant } from '../lib/chat/runner';
+import { hiddenSince } from '../lib/hidden';
 import { childrenOf, deepestLatestLeaf } from '../lib/chat/tree';
 import { estimateTokens } from '../lib/chat/context';
 import { compactionDue } from '../lib/chat/compact';
@@ -133,17 +134,21 @@ async function generateReply(convId: string, parentUserId: string) {
   await runReply(conv, cfg, conv.modelId, draft, draft.id);
 }
 
-/** Go on with an answer that stopped at the limit of tool steps: more steps on the same message, with its model */
+/**
+ * Go on with an answer that stopped at the limit of tool steps, or was cut off while the app was in the background:
+ * more steps on the same message, with its model
+ */
 export async function continueReply(assistantId: string) {
   const m = messages.value.find((x) => x.id === assistantId);
   const conv = conversations.value.find((c) => c.id === m?.conversationId);
-  const { providerId, model: modelId, finishReason } = m?.meta ?? {};
-  if (!m || !conv || finishReason !== 'limit' || !providerId || !modelId || runs.value.has(conv.id) || !ensureKey(providerId)) return;
+  const { providerId, model: modelId } = m?.meta ?? {};
+  const goesOn = m && continuable(m);
+  if (!goesOn || !conv || !providerId || !modelId || runs.value.has(conv.id) || !ensureKey(providerId)) return;
   const cfg = providerById(providerId);
   if (!cfg) return;
   cancelSuggestions();
   // Suggestions for where it stopped go; its usage is logged apart from what was logged then
-  const { suggestions: _old, ...draft } = structuredClone(m);
+  const { suggestions: _old, ...draft } = goesOn;
   await runReply(conv, cfg, modelId, draft, repo.newId());
 }
 
@@ -165,6 +170,7 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
   const before = draft.meta;
   const history = await pathTo(conv.id, draft.parentId);
   const ctrl = beginRun(conv.id);
+  const started = Date.now();
   const model = modelOf(cfg.id, modelId);
   // Tools, system prompt notes and built-in search come from the features through the tool registry
   const toolCtx: ToolProviderContext = { conv, messageId: draft.id, model, history };
@@ -204,6 +210,7 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
       },
       draft,
       signal: ctrl.signal,
+      wasHidden: () => hiddenSince(started),
       onEvent: (ev) => {
         if (ev.type === 'account' && ev.balanceUsd !== undefined) observeProviderBalance(cfg.id, ev.balanceUsd);
       },
@@ -213,7 +220,10 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
     });
     recordUsage({ id: usageId, conversationId: conv.id, providerId: cfg.id, model: modelId, kind: 'chat', ...addedUsage(before, final.meta), temporary: conv.temporary });
     // The answer shows the error; a conversation not on screen tells it in a toast
-    if (final.status === 'error' && final.error && currentId.value !== conv.id) showToast(final.error.message, 'error');
+    if (final.status === 'error' && currentId.value !== conv.id) {
+      if (final.meta?.finishReason === 'background') showToast(t('gen.background'), 'error');
+      else if (final.error) showToast(final.error.message, 'error');
+    }
     void suggestReplies(conv, final, history);
   } finally {
     // Ended already unless the run failed

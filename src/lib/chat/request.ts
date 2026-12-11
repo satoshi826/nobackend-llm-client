@@ -176,12 +176,13 @@ export function afterCompaction(history: MessageRecord[]): { summary: string | n
 }
 
 /**
- * What is sent for one stored message (null when nothing is: compaction nodes, failed answers without text); history:
- * the whole conversation it is sent in (the message alone for an estimate)
+ * What is sent for one stored message (null when nothing is: compaction nodes, failed answers without text, but one
+ * cut off in the background, whose finished steps did their work); history: the whole conversation it is sent in (the
+ * message alone for an estimate)
  */
 export function requestMessage(m: MessageRecord, opts: BuildOptions = {}, history: readonly MessageRecord[] = [m]): ChatMessage | null {
   if (m.compaction) return null;
-  if (m.role === 'assistant' && m.status === 'error' && !m.parts.some((p) => p.type === 'text' && p.text)) return null;
+  if (m.role === 'assistant' && m.status === 'error' && m.meta?.finishReason !== 'background' && !m.parts.some((p) => p.type === 'text' && p.text)) return null;
   const sameModel = !!opts.model && m.meta?.providerId === opts.providerId && m.meta?.model === opts.model;
   const reasoning = (p: Part) => !!opts.resendReasoning && p.type === 'reasoning' && (!!p.signature || sameModel);
   let parts: Part[] = m.parts.filter((p) => p.type === 'text' || p.type === 'tool' || p.type === 'step-start' || reasoning(p));
@@ -202,6 +203,7 @@ function endedEarly(m: MessageRecord): string | undefined {
   if (m.status === 'aborted') return 'The user stopped this answer here.';
   if (m.meta?.finishReason === 'length') return 'This answer was cut off here: it reached the output length limit.';
   if (m.meta?.finishReason === 'limit') return 'This answer stopped here: it reached the limit of tool steps for one answer.';
+  if (m.meta?.finishReason === 'background') return 'This answer was cut off here: the app was paused in the background.';
   return undefined;
 }
 

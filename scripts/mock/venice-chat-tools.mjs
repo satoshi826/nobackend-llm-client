@@ -3,6 +3,9 @@
 import { imageSize } from './images.mjs';
 import { COST } from './venice.mjs';
 
+/** The messages whose answer's connection was dropped once ("#background") */
+const brokenOff = new Set();
+
 /**
  * Answers with a tool call, or with what came of the calls, when the conversation is one of the keywords': true when it
  * answered (finishTools and finishText return true), else false
@@ -11,7 +14,7 @@ import { COST } from './venice.mjs';
  * sys: the system prompt; told: what the app told with the user's messages (their notes: the files, the skills), the
  * latest last; last: the user's own last message
  */
-export async function answerWithTools({ body, sys, told, last, ownIndex, send, finishText, finishTools }) {
+export async function answerWithTools({ body, sys, told, last, ownIndex, send, finishText, finishTools, breakOff }) {
   // Tools are passed and the last message is from the user and contains "検索" → call web_search
   // Last message is a tool result → if the request contains "読んで" and nothing was fetched yet, call fetch_url; otherwise answer with citations
   const toolNames = (body.tools ?? []).map((t) => t.function?.name);
@@ -158,6 +161,14 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     ];
     if (steps < plan.length) return finishTools(...plan[steps]);
     return finishText(`結果:\n\n\`\`\`\n${String(lastMsg?.content ?? '')}\n\`\`\``);
+  }
+  // "#background": write_file once, then the start of the answer, whose connection drops the first time (a phone pausing
+  // the app); asked again from the file written, the whole answer
+  if (userText.includes('#background') && offered('write_file')) {
+    if (!msgs.slice(ownIndex + 1).some((m) => m.tool_calls?.length)) return finishTools('write_file', { path: at('background', 'first.txt'), content: '1\n' });
+    if (brokenOff.has(userText)) return finishText('続きを書き終えました。');
+    brokenOff.add(userText);
+    return breakOff('途中まで書いた回答の始まり');
   }
   // "ツールを何度も使って": write_file 12 times in one answer (a new file each time), then the answer
   if (userText.includes('ツールを何度も使って') && offered('write_file')) {

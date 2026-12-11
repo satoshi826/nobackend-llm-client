@@ -1,5 +1,6 @@
 // Execution loop: repeats "generate → run tools (with approval if needed) → regenerate with the results" up to the step limit (maxSteps).
-// A draft that has parts already (an answer stopped at the limit) goes on from where it stopped.
+// A draft that has parts already (an answer stopped at the limit, or cut off in the background) goes on from where it
+// stopped (continuable).
 import type { AuthRef, ChatParams, ProviderConfig, ProviderEvent, ProviderPreset, Transport } from '../providers/types';
 import type { Part } from '../providers/types';
 import { getAdapter } from '../providers/registry';
@@ -30,6 +31,11 @@ export interface RunOptions {
   providerOptions?: Record<string, Record<string, unknown>>;
   draft: MessageRecord;
   signal: AbortSignal;
+  /**
+   * Whether the app was in the background since the answer started: a request that broke then was cut off by the
+   * device pausing the app, not by the provider, and the answer ends with finishReason 'background'
+   */
+  wasHidden?(): boolean;
   onUpdate(m: MessageRecord): void;
   onEvent?(ev: ProviderEvent): void;
   persist(m: MessageRecord): Promise<void>;
@@ -96,6 +102,23 @@ function deny(call: ToolPart, auto: boolean, reason: () => string) {
   call.state = 'output-denied';
   call.approval = { approved: false, auto, reason: reason() };
   call.modelError = inEnglish(reason);
+}
+
+/** The request broke without an answer of the provider's: the connection dropped, or was aborted by someone but the user */
+const brokeOff = (m: MessageRecord): boolean =>
+  m.status === 'aborted' || m.error?.kind === 'network-or-cors' || (m.error?.kind === 'server' && m.error.status === undefined);
+
+/**
+ * An answer that stopped early, as the draft that goes on with it (null for one that cannot): at the limit of steps, as
+ * it is; cut off in the background, without the step it was writing, whose text and calls (none of which ran) are asked
+ * for again
+ */
+export function continuable(m: MessageRecord): MessageRecord | null {
+  const { finishReason } = m.meta ?? {};
+  if (finishReason === 'limit') return structuredClone(m);
+  if (finishReason !== 'background') return null;
+  const { error: _cut, ...draft } = structuredClone(m);
+  return { ...draft, parts: draft.parts.slice(0, Math.max(0, draft.parts.findLastIndex((p) => p.type === 'step-start'))) };
 }
 
 export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
@@ -216,6 +239,12 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
     }
     // Finalize parts that were cut off midway
     for (const p of msg.parts) if ((p.type === 'text' || p.type === 'reasoning') && p.state === 'streaming') p.state = 'done';
+    if (failed && !o.signal.aborted && o.wasHidden?.() && brokeOff(msg)) {
+      msg.status = 'error';
+      msg.meta = { ...msg.meta, finishReason: 'background' };
+      // Calls of the step being written never ran (one cut short would otherwise read as arguments that did not parse)
+      for (const p of msg.parts.slice(segStart)) if (p.type === 'tool') fail(p, new TranslatedError(() => t('run.background')));
+    }
     if (failed || o.signal.aborted) break;
     // A paused server-side turn: send it back as is to continue (no tools to run)
     if (msg.meta?.finishReason === 'pause' && pauses < 5) {

@@ -3,11 +3,11 @@
 // who has used the app a while (three saved conversations, a skill, or a week since the first conversation), once an
 // answer has ended, while the data is at risk and the user has not turned these notes off; closed or taken, it comes
 // back 5 days later. It offers the strongest way this browser has to keep the data: the files, with a copy of the
-// rest, in a folder (Chromium on a computer), installing (the browser's offer), the steps to install from Chrome's
+// rest, in a folder (an installed app on Chromium on a computer, which keeps the folder's leave between visits), installing (the browser's offer), the steps to install from Chrome's
 // menu (Android) or to add the app to the Home Screen (iPhone, iPad), or asking the browser; and all the ways, in
 // Settings → Privacy and data
 import { conversations } from '../../state/conversations';
-import { appleMobile, installApp, installPrompt, NOTE_AGAIN, requestKeepData, skillsStored, warnDataAtRisk, WEEK } from '../../state/keep-data';
+import { appleMobile, installApp, installPrompt, NOTE_AGAIN, requestKeepData, runsInstalled, skillsStored, warnDataAtRisk, WEEK } from '../../state/keep-data';
 import { isStreaming } from '../../state/runs';
 import { saveSettings, settings } from '../../state/settings';
 import { openSettings, showToast } from '../../state/ui';
@@ -30,7 +30,7 @@ function usedAWhile() {
 export function KeepNote() {
   const last = settings.value.keepNoteAt;
   if (!warnDataAtRisk.value || isStreaming.value || (last && Date.now() - last < NOTE_AGAIN) || !usedAWhile()) return null;
-  const way: Way = canPickFolder ? 'folder' : installPrompt.value ? 'install' : appleMobile ? 'ios' : androidChromeTab ? 'android' : 'ask';
+  const way: Way = canPickFolder && runsInstalled() ? 'folder' : installPrompt.value ? 'install' : appleMobile ? 'ios' : androidChromeTab ? 'android' : 'ask';
   const close = () => void saveSettings({ keepNoteAt: Date.now() });
   const take = async () => {
     close();

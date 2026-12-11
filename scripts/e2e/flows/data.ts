@@ -180,7 +180,7 @@ const daysLater = (page: Page, days: number) =>
 
 export const install: Flow = {
   name: 'install',
-  label: 'the browser is asked to keep the data once the first conversation is saved, not on load, and Settings is marked while it does not → the note that the browser may delete the data waits until the app is used a while (a week after the first conversation), then offers the folder (or installing, where no folder can be picked); "Ways to keep it" opens them in Settings → closed, it stays away 5 days, then comes back → Settings asks the browser again and installs → turning the notes off takes the note and the mark away → installed from the offer, the browser is asked again → Chrome on Android with no folder to pick gets the steps from its menu',
+  label: 'the browser is asked to keep the data once the first conversation is saved, not on load, and Settings is marked while it does not → the note that the browser may delete the data waits until the app is used a while (a week after the first conversation), then offers installing (the folder only to the installed app, where its leave is kept); "Ways to keep it" opens them in Settings → closed, it stays away 5 days, then comes back → Settings asks the browser again and installs → turning the notes off takes the note and the mark away → installed from the offer, the browser is asked again → Chrome on Android with no folder to pick gets the steps from its menu',
   async run({ page, url, newContext, a11y, focus, shot }) {
     await page.context().addInitScript(browserSaysNo);
     await page.goto(url);
@@ -197,9 +197,8 @@ export const install: Flow = {
     await page.reload();
     await offerInstall(page);
     await keepNote(page).waitFor();
-    // The strongest way this browser has: the folder where it lets the user pick one (Chromium), else installing
-    const strongest = (await page.evaluate(() => 'showDirectoryPicker' in window)) ? 'Keep in a folder' : 'Install';
-    await keepNote(page).getByRole('button', { name: strongest, exact: true }).waitFor();
+    // In a tab, installing: the folder is offered to the installed app only, which keeps its leave between visits
+    await keepNote(page).getByRole('button', { name: 'Install', exact: true }).waitFor();
     await a11y('keep note');
     await focus('keep note');
     await shot('keep note');
@@ -241,6 +240,16 @@ export const install: Flow = {
     await until('the browser to be asked to keep the data', async () => (await keepAsked(other)) === 1);
     await other.evaluate(() => dispatchEvent(new Event('appinstalled')));
     await until('the browser to be asked again to keep the data', async () => (await keepAsked(other)) === 2);
+    // Opened installed, where the browser still does not keep the data: the folder, where it can be picked (Chromium)
+    if (await other.evaluate(() => 'showDirectoryPicker' in window)) {
+      await other.context().addInitScript(() => {
+        const media = window.matchMedia.bind(window);
+        window.matchMedia = (q) => (q === '(display-mode: standalone)' ? Object.defineProperty(media(q), 'matches', { value: true }) : media(q));
+      });
+      await daysLater(other, 8);
+      await other.reload();
+      await keepNote(other).getByRole('button', { name: 'Keep in a folder', exact: true }).waitFor();
+    }
     await other.close();
 
     // Chrome on Android, which may not offer to install and has no folder to pick: the steps from its menu

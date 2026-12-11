@@ -1,6 +1,7 @@
 // Settings → Privacy and data, first (on the web): whether the browser may delete the data (state/keep-data.ts), and the two ways
 // to keep it, either of which is enough: the browser keeping it (installed, or asked), or the files with a copy of the
-// rest in a folder (where the browser lets the user pick one); each says what it keeps the data from. Then whether
+// rest in a folder (where the browser lets the user pick one, once the app is installed: a tab asks for the folder
+// again each visit); each says what it keeps the data from. Then whether
 // the app tells the user while the data is at risk (the note, the mark on Settings)
 import { appleMobile, dataAtRisk, dataKept, dataMayBeDeleted, filesInFolder, installApp, installPrompt, requestKeepData, runsInstalled } from '../../state/keep-data';
 import { saveSettings, settings } from '../../state/settings';
@@ -68,7 +69,7 @@ export function KeepDataGroup() {
         }
         below={!kept && appleMobile && <p class="text-xs text-warn">{t('privacy.iosHomeScreen')}</p>}
       />
-      {canPickFolder && (
+      {canPickFolder && (runsInstalled() || filesInFolder.value) && (
         <Row
           label={t('keep.folder')}
           hint={moving.value ?? t('keep.folderHint')}

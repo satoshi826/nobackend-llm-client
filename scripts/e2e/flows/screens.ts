@@ -74,6 +74,8 @@ async function settingsHalf(page: Page, url: string, a11y: FlowContext['a11y'], 
   const middle = Math.ceil(names.length / 2);
   for (const name of half ? names.slice(middle) : names.slice(0, middle)) {
     await settingsTabs(dialog, name).click();
+    // The page changes a frame later where it moves in
+    await settingsTabs(dialog, name).and(dialog.locator('[aria-selected="true"]')).waitFor();
     await a11y(`settings: ${name}`);
     await focus(`settings: ${name}`);
     if (name === 'Web') await fetchPageSettings(page, a11y);

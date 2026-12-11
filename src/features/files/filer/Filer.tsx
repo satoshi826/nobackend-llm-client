@@ -255,7 +255,7 @@ function Files() {
 
   return (
     <main
-      class="relative flex min-w-0 flex-1 flex-col"
+      class="nav-main relative flex min-w-0 flex-1 flex-col"
       onDragOver={(e) => {
         // Files are brought into the open folder; a list by type or by chat is no place, so it takes none
         if (inFolder === null || !e.dataTransfer?.types.includes('Files')) return;

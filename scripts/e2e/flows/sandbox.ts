@@ -1,7 +1,7 @@
 // Flows of the sandbox's network (Settings → Running code): what pages and code reach, and the question about a site
 // not on the list
 import type { Page } from 'playwright';
-import { addVenice, type Flow, found, openFilesTab, openSettings, previewLayer, send, sentMessages, settled } from './helpers.ts';
+import { addVenice, type Flow, found, moved, openFilesTab, openSettings, previewLayer, send, sentMessages, settled } from './helpers.ts';
 
 /** run_javascript with this code, approved on its card; the mock then answers with the start of its result */
 async function runCode(page: Page, code: string) {
@@ -228,6 +228,8 @@ export const sandboxRefetch: Flow = {
     await page.getByRole('main').getByText('refused.html').click();
     const preview = previewLayer(page).frameLocator('iframe[src*="/sandbox/"]');
     await fetchPage.getByText('https://nocors.example/page.json').waitFor();
+    // Asked as the preview moves in
+    await moved(page);
     await fetchPage.getByRole('button', { name: 'Fetch' }).click();
     await preview.getByText('got 3 items from https://nocors.example/page.json').waitFor();
     if (JSON.stringify(relayed) !== JSON.stringify(['https://nocors.example/data.json', 'https://nocors.example/page.json'])) throw new Error(`Relayed: ${JSON.stringify(relayed)}`);

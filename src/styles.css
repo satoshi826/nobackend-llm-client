@@ -441,6 +441,30 @@ details[open] > summary::before { rotate: 45deg; }
 .switch-out { animation: switch-out var(--switch-out) ease-in forwards; }
 .switch-in { animation: switch-in var(--switch-in) var(--ease-out) both; }
 
+/* A screen gone to (forward) or come back from (back): the part that changes (src/state/navigate.ts marks which, and
+   the direction, on <html> before the picture before it is taken) moves in from ahead or from behind, and what it
+   replaces moves the other way and fades. Only that part has a name, so the rest keeps its order, changing at once.
+   On a phone a screen comes in from the right edge; on a wide layout it moves a little */
+:root[data-nav-part='main'] .nav-main,
+:root[data-nav-part='preview'] .nav-preview,
+:root[data-nav-part='settings'] .nav-settings { view-transition-name: nav; }
+:root { --nav-ahead: 2.5rem; --nav-behind: -1rem; }
+@media (max-width: 767px) {
+  :root { --nav-ahead: 100%; --nav-behind: -30%; }
+}
+/* Hidden by its opacity: WebKit crashes on display: none there */
+::view-transition-old(root) { opacity: 0; }
+::view-transition-old(root), ::view-transition-new(root), ::view-transition-group(nav) { animation: none; }
+::view-transition-old(nav), ::view-transition-new(nav) { mix-blend-mode: normal; animation: var(--nav) var(--ease-out) both; }
+@keyframes nav-from-ahead { from { translate: var(--nav-ahead) 0; opacity: 0; } }
+@keyframes nav-from-behind { from { translate: var(--nav-behind) 0; opacity: 0; } }
+@keyframes nav-to-ahead { to { translate: var(--nav-ahead) 0; opacity: 0; } }
+@keyframes nav-to-behind { to { translate: var(--nav-behind) 0; opacity: 0; } }
+:root[data-nav='forward']::view-transition-new(nav) { animation-name: nav-from-ahead; }
+:root[data-nav='forward']::view-transition-old(nav) { animation-name: nav-to-behind; }
+:root[data-nav='back']::view-transition-new(nav) { animation-name: nav-from-behind; }
+:root[data-nav='back']::view-transition-old(nav) { animation-name: nav-to-ahead; }
+
 /* Menus and popovers open from their anchor */
 @keyframes pop {
   from { opacity: 0; scale: 0.96; translate: 0 4px; }

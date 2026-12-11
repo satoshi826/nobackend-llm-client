@@ -99,11 +99,12 @@ Inter, then the system's Japanese font (Hiragino Sans, Noto Sans JP, Yu Gothic U
 | `slide` | Segmented / tab indicators, switch knob, drawer: 300 ms ease-out (knob: spring) |
 | `collapse` | Accordions: grid rows 0fr ↔ 1fr + opacity, 300 ms |
 | `pop` | Menus: 180 ms fade + scale from .96 |
-| `fade-in` | Settings tab panels, the selection bar, placeholders: 220 ms |
+| `fade-in` | The selection bar, placeholders: 220 ms |
 | `mode` | Image / video mode's edge fading in and out, and what takes another's place when a mode is switched (the chip beside the mode's, the send button's icon) fading in: 500 ms, cubic-bezier(.4,0,.2,1) |
 | `caret` | Streaming caret pulse, 2 s |
 | `pulse` | Opacity pulse, 2 s: the dot of a conversation being written, the reasoning icon while a model thinks, placeholders |
 | `switch` | Another conversation chosen: what was shown fades out, 160 ms ease-in, and stays faded; the chosen one's messages fade in, 200 ms, as soon as they show, cutting the out short. Not when what shows changes at once (a new chat, a first message saved), nor for a new message, a reload or a return from another screen |
 | `shimmer` | "Working…" text sweep 1.8 s linear |
+| `nav` | A screen gone to or come back from by the user (the Files tab's pane as its folder changes or it is left, the file preview, Settings' page, a phone's Settings list and page): View Transitions, 200 ms ease-out. Only the part that changes moves; going forward it comes in from ahead (on a phone from the right edge, on a wide layout 2.5 rem) as what it replaces moves 30% (1 rem) behind and fades, Back the other way. Never for an answer streaming in, typing or anything the user did not navigate to; where the browser has none, the change is made at once. Leaving a phone's chat list is the drawer's `slide`, another conversation the `switch`; from a chat to the Files tab is at once, as the sidebar's tabs |
 
 All animations are disabled under `prefers-reduced-motion: reduce`.

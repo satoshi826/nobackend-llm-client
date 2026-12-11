@@ -226,7 +226,8 @@ export const filePreview: Flow = {
     await approval.waitFor();
     await openFilesTab(page);
     await page.getByText('drafts', { exact: true }).first().click();
-    const folderAt = page.url();
+    // Its address is the folder's once it shows (a frame later where it moves in)
+    const folderAt = await until("the folder's address", () => page.url().endsWith('#/files/drafts/') && page.url());
     await main.getByText('trip.md', { exact: true }).click();
     await switcher.getByRole('tab', { name: 'Code' }).click();
     await code.click();

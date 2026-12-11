@@ -305,15 +305,15 @@ async function main() {
         for (const p of await checkFocus(page, screen)) problems.add(`focus hidden: ${p}`);
       };
       let shots = 0;
-      const shot = async (name: string, { phone = true } = {}) => {
+      const shot = async (name: string, { phone = true, moving = false } = {}) => {
         const n = String(++shots).padStart(2, '0');
         const file = (width: number) => join(screens, flow.name, `${n}-${name.replace(/ /g, '-')}-${width}.png`);
         // Off any tooltip
         await page.mouse.move(0, 0);
         const size = page.viewportSize();
         if (!size) throw new Error('The page has no viewport size');
-        await page.screenshot({ path: file(size.width), animations: 'disabled' });
-        if (!phone || size.width === PHONE.width) return;
+        await page.screenshot({ path: file(size.width), animations: moving ? 'allow' : 'disabled' });
+        if (!phone || moving || size.width === PHONE.width) return;
         await page.setViewportSize(PHONE);
         await still(page);
         await page.screenshot({ path: file(PHONE.width), animations: 'disabled' });

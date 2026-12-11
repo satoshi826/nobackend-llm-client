@@ -6,6 +6,7 @@ import { getSetting, setSetting } from '../../../lib/db/repo';
 import { mainView, sidebarOpen, sidebarTab } from '../../../state/ui';
 import { openPreview } from '../../../state/preview';
 import { pushHash, registerRoute, setHash } from '../../../state/router';
+import { navigate } from '../../../state/navigate';
 import { fieldsOf, isOneOf } from '../../../lib/parse';
 
 /** What the Files tab lists: everything (by folder), a type, or the trash (trash: Recently deleted) */
@@ -61,8 +62,10 @@ const FILER_VIEWS: FilerView[] = ['all', 'text', 'image', 'other', 'document', '
  * browser's history, so Back returns to where this was
  */
 export function openFiler(view?: FilerView, conversationId?: string | null, folder?: string | null) {
-  showFiler(view, conversationId, folder);
-  pushHash(filerHash());
+  navigate('forward', 'main', () => {
+    showFiler(view, conversationId, folder);
+    pushHash(filerHash());
+  });
 }
 
 function showFiler(view?: FilerView, conversationId?: string | null, folder?: string | null) {

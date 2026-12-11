@@ -3,6 +3,7 @@
 // saved chat has an address (#/f/<id>); a temporary chat's file and an image a message holds itself have none
 import { computed, signal } from '@preact/signals';
 import { isTemporary } from '../lib/db/catalog';
+import { navigate } from './navigate';
 
 /** An image a message holds itself, not a file (a page's screenshot a tool showed the model): it can only be looked at */
 export interface HeldImage {
@@ -30,7 +31,7 @@ function show(items: readonly PreviewItem[], index: number) {
 
 /** Open the preview on items[index], stepping through all of them */
 export function openPreview(items: readonly PreviewItem[], index = 0) {
-  show(items, index);
+  navigate('forward', 'preview', () => show(items, index));
 }
 
 export function stepPreview(d: 1 | -1) {
@@ -39,7 +40,7 @@ export function stepPreview(d: 1 | -1) {
 }
 
 export function closePreview() {
-  preview.value = null;
+  if (preview.peek()) navigate('back', 'preview', () => (preview.value = null));
 }
 
 /** Files deleted: they leave the preview; the one shown gives way to the next (the last to the one before), or it closes */

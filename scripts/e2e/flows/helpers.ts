@@ -21,8 +21,11 @@ export interface FlowContext {
   a11y(screen: string): Promise<void>;
   /** Goes through what the page shows now with Tab and Shift+Tab, and checks that what takes the focus is in view (../focus.ts) */
   focus(screen: string): Promise<void>;
-  /** Saves a screenshot of what the page shows now, at its width and (unless phone is false) at a phone's, for a person to look at */
-  shot(name: string, o?: { phone?: boolean }): Promise<void>;
+  /**
+   * Saves a screenshot of what the page shows now, at its width and (unless phone is false) at a phone's, for a person
+   * to look at; moving: as it is, mid-animation (at its width only), not with every animation run to its end
+   */
+  shot(name: string, o?: { phone?: boolean; moving?: boolean }): Promise<void>;
 }
 
 export interface Flow {
@@ -40,6 +43,17 @@ export interface Flow {
   env?: Record<string, string>;
   run(c: FlowContext): Promise<void>;
 }
+
+/**
+ * Waits until a screen has moved in (a view transition, src/state/navigate.ts): a frame gets no press while it moves,
+ * which a person, slower than a flow, never sees
+ */
+export const moved = (page: Page) =>
+  page.evaluate(async () => {
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const moving = document.getAnimations().filter((a) => a.effect instanceof KeyframeEffect && a.effect.pseudoElement?.startsWith('::view-transition'));
+    await Promise.all(moving.map((a) => a.finished.catch(() => {})));
+  });
 
 /** Waits until check() returns a truthy value; fails with what it waited for */
 export async function until<T>(what: string, check: () => Promise<T> | T, timeout = 10_000): Promise<NonNullable<T>> {

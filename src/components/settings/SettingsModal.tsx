@@ -1,6 +1,7 @@
 // Settings: core tabs, tabs registered by features, then privacy & data and about. Tabs in a column beside the page
 // from sm up; on phones, a list of the tabs that opens each one as a page of its own, with a back button
 import { modal, settingsTab, type SettingsTab } from '../../state/ui';
+import { navigate } from '../../state/navigate';
 import { connections } from '../../state/models';
 import { warnDataAtRisk } from '../../state/keep-data';
 import { APP_BUILD, isDevBuild } from '../../state/version';
@@ -57,10 +58,11 @@ export function SettingsModal() {
     ? {
         title: textOf(tab.label),
         backLabel: t('settings.back'),
-        onBack: () => {
-          from.current = tab.id;
-          settingsTab.value = null;
-        }
+        onBack: () =>
+          navigate('back', 'settings', () => {
+            from.current = tab.id;
+            settingsTab.value = null;
+          })
       }
     : undefined;
   return (
@@ -73,7 +75,11 @@ export function SettingsModal() {
               label={t('settings.title')}
               tabs={tabs.map((x) => ({ id: x.id, label: textOf(x.label), icon: x.icon, mark: x.mark?.() ?? null }))}
               value={tab.id}
-              onChange={(id) => (settingsTab.value = id)}
+              onChange={(id) => {
+                // Down the tabs goes forward, up goes back; the tab shown stays as it is
+                const by = tabs.findIndex((x) => x.id === id) - tabs.indexOf(tab);
+                if (by) navigate(by > 0 ? 'forward' : 'back', 'settings', () => (settingsTab.value = id));
+              }}
             />
           </nav>
         )}
@@ -85,12 +91,12 @@ export function SettingsModal() {
   );
 }
 
-/** Where a tab's page or the list scrolls; it fades in as it changes */
+/** Where a tab's page or the list scrolls; it moves as it changes (src/state/navigate.ts) */
 function Panel({ tabpanel, children }: { tabpanel?: boolean; children: ComponentChildren }) {
   const panel = useRef<HTMLDivElement>(null);
   return (
     <ScrollArea.Provider value={panel}>
-      <div ref={panel} role={tabpanel ? 'tabpanel' : undefined} class="fade-in scroll-thin min-h-0 flex-1 overflow-y-auto p-5">
+      <div ref={panel} role={tabpanel ? 'tabpanel' : undefined} class="nav-settings scroll-thin min-h-0 flex-1 overflow-y-auto p-5">
         {children}
       </div>
     </ScrollArea.Provider>
@@ -123,7 +129,7 @@ function TabRow({ id, label, icon, state, mark }: { id: SettingsTab; label: stri
       data-tab={id}
       aria-describedby={mark ? `row-mark-${id}` : undefined}
       class="flex w-full items-center gap-3 px-4 py-3 text-left text-sm text-ink first:rounded-t-2xl last:rounded-b-2xl hover:bg-glass-strong"
-      onClick={() => (settingsTab.value = id)}
+      onClick={() => navigate('forward', 'settings', () => (settingsTab.value = id))}
     >
       <Icon name={icon} class="size-4 shrink-0 text-muted" />
       <span class="min-w-0 flex-1">{label}</span>

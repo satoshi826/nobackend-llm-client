@@ -1,6 +1,8 @@
 // URL hash routes (#/c/<id> for conversations, #/files/… for the Files tab, #/f/<id> for a file in the preview, ...).
 // Features register theirs, so restoring the page after a reload does not need to know every kind of screen.
+import { batch, effect, signal } from '@preact/signals';
 import { fieldsOf } from '../lib/parse';
+import { DRAWER_WIDTHS, sidebarOpen } from './ui';
 
 export interface Route {
   pattern: RegExp;
@@ -47,12 +49,23 @@ let screen = typeof location === 'undefined' ? '' : location.hash;
 /** The screen moved to a new place while layers were over its own: that place is pushed once they are gone */
 let pushScreen = false;
 
-/** How many layers a place in the history is above the screen's (0: the screen's own) */
-const depthOf = (state: unknown): number => {
-  const n = fieldsOf(state).layer;
-  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : 0;
-};
-const depth = () => depthOf(history.state);
+/**
+ * On a phone the chat list (the sidebar's drawer) is a place of its own under the screen's, as in a phone's own apps:
+ * Back from a conversation or the Files tab shows it, and Back from it leaves the app. True while the history is on
+ * it; leaving it (a conversation chosen, the drawer closed) pushes the screen's place again
+ */
+export const atList = signal(false);
+const isPhone = () => typeof matchMedia === 'function' && matchMedia(DRAWER_WIDTHS).matches;
+
+/** What the app keeps on a place in the history: how many layers it is above the screen's, and whether it is the chat list or a screen's place above it */
+function placeOf(state: unknown) {
+  const f = fieldsOf(state);
+  const n = f.layer;
+  return { depth: typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : 0, list: f.list === true, overList: f.overList === true };
+}
+const depth = () => placeOf(history.state).depth;
+/** A screen's new place: above the chat list when the one it leaves is */
+const screenPlace = () => (placeOf(history.state).overList || atList.peek() ? { overList: true } : null);
 /** The address of the place `d` layers above the screen's */
 function addressAt(d: number): string {
   for (let i = d - 1; i >= 0; i--) {
@@ -98,15 +111,19 @@ async function sync() {
   try {
     do {
       again = false;
+      // The chat list closed: the screen takes a place above it again
+      if (atList.peek() && !sidebarOpen.peek()) pushScreen = true;
       // A new place of the screen's goes right above its own: back down to it first. Else back over places whose layer is gone
       const d = depth();
       if (pushScreen && d) await go(-d);
       else if (d > layers.length) await go(layers.length - d);
       // Not moved (no such place): this one is taken as the deepest it can be
-      if (depth() > (pushScreen ? 0 : layers.length)) history.replaceState({ layer: pushScreen ? 0 : layers.length }, '', location.href);
+      if (depth() > (pushScreen ? 0 : layers.length)) history.replaceState({ ...fieldsOf(history.state), layer: pushScreen ? 0 : layers.length }, '', location.href);
       if (pushScreen) {
+        const place = screenPlace();
         pushScreen = false;
-        history.pushState(null, '', addressOf(screen));
+        atList.value = false;
+        history.pushState(place, '', addressOf(screen));
       }
       for (let n = depth(); n < layers.length; n++) history.pushState({ layer: n + 1 }, '', addressOf(addressAt(n + 1)));
       const at = addressAt(depth());
@@ -157,15 +174,19 @@ export function setHash(next: string) {
   if (location.hash !== next) history.replaceState(history.state, '', addressOf(next));
 }
 
-/** A new place the browser's Back returns from (e.g. a folder opened in the Files tab), not a change of the current one */
+/**
+ * A new place the browser's Back returns from (e.g. a folder opened in the Files tab), not a change of the current one.
+ * From the chat list, the place pushed as it closes is this one
+ */
 export function pushHash(next: string) {
   if (screen === next) return;
   screen = next;
+  if (atList.peek()) return setHash(next);
   if (busy || depth()) {
     pushScreen = true;
     return schedule();
   }
-  history.pushState(null, '', addressOf(next));
+  history.pushState(screenPlace(), '', addressOf(next));
 }
 
 function onPop() {
@@ -178,11 +199,29 @@ function onPop() {
   }
   // Forward onto the place of a layer gone, or with layers open: back to where things are
   if (depth() || layers.length) return schedule();
-  // Another place of the screen's
-  screen = location.hash;
   pushScreen = false;
+  // Back to the chat list: the screen stays under it, and the list's place takes its address
+  if (placeOf(history.state).list && isPhone()) {
+    batch(() => {
+      atList.value = true;
+      sidebarOpen.value = true;
+    });
+    return schedule();
+  }
+  // Another place of the screen's (Forward from the chat list closes it)
+  if (atList.peek())
+    batch(() => {
+      atList.value = false;
+      sidebarOpen.value = false;
+    });
+  screen = location.hash;
   void restoreRoute(location.hash);
 }
+
+// The chat list closed (a conversation chosen, a press beside it): the screen takes its place above it
+effect(() => {
+  if (!sidebarOpen.value && atList.peek()) schedule();
+});
 
 /**
  * Loaded on a layer's place (a reload): back down to the screen's, which takes that place's address, so the app opens
@@ -190,16 +229,23 @@ function onPop() {
  */
 async function start() {
   const d = depth();
-  if (!d) return;
-  const at = location.hash;
-  busy = true;
-  try {
-    await go(-d);
-    history.replaceState(null, '', addressOf(at));
-  } finally {
-    busy = false;
+  if (d) {
+    const at = location.hash;
+    busy = true;
+    try {
+      await go(-d);
+      history.replaceState(placeOf(history.state).overList ? { overList: true } : null, '', addressOf(at));
+    } finally {
+      busy = false;
+    }
   }
   screen = location.hash;
+  // On a phone, the chat list under the screen (opened on the list: the screen above it, as the app starts on the screen)
+  if (!isPhone()) return;
+  const place = placeOf(history.state);
+  if (place.overList) return;
+  if (!place.list) history.replaceState({ list: true }, '', addressOf(screen));
+  history.pushState({ overList: true }, '', addressOf(screen));
 }
 
 // Back and Forward open what the hash they land on names (tests run without a window)

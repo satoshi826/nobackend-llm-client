@@ -93,3 +93,38 @@ export const backCloses: Flow = {
     if (!(await drawerOpen(page))) throw new Error('Back from Settings closed the drawer under them');
   }
 };
+
+export const phoneBack: Flow = {
+  name: 'phone-back',
+  label:
+    'on a phone, Back from a conversation shows the chat list, whose conversation opens it again → Back from the Files tab shows the list too → Back from the list leaves the app',
+  async run({ page, url, shot }) {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(url);
+    await addVenice(page);
+    await ask(page, 'A conversation on a phone');
+    const chat = await page.evaluate(() => location.hash);
+
+    // Back from the conversation: the list, the conversation still under it
+    await back(page);
+    await until('the chat list on Back', () => drawerOpen(page));
+    if ((await page.evaluate(() => location.hash)) !== chat) throw new Error('Back to the list changed the conversation under it');
+    await shot('chat-list-on-back', { phone: false });
+    // Chosen from the list, the conversation opens again, and Back shows the list again
+    await sidebar(page).getByRole('button', { name: /A conversation on a phone/ }).first().click();
+    await until('the list to close', async () => !(await drawerOpen(page)));
+    await back(page);
+    await until('the chat list on Back again', () => drawerOpen(page));
+
+    // The Files tab, chosen in the list: Back shows the list
+    await sidebar(page).getByRole('tab', { name: 'Files' }).click();
+    await sidebar(page).getByRole('button', { name: 'All files' }).click();
+    await until('the Files tab', async () => !(await drawerOpen(page)) && (await filesShown(page)));
+    await back(page);
+    await until('the chat list on Back from the Files tab', () => drawerOpen(page));
+
+    // Back from the list leaves the app
+    await page.goBack();
+    await until('the app to be left', () => !page.url().startsWith(url));
+  }
+};

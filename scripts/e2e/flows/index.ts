@@ -4,7 +4,7 @@ import { branches, builtinSearch, chat, drafts, errors, instructions, newChatEnt
 import { backup, cleared, install, lock, mirror } from './data.ts';
 import { fetchAsk, fetchFail } from './fetch.ts';
 import { binaryFiles, codeEditor, files, pickedFolder, siteFiles, trash, triedPage, vision, workingFolder } from './files.ts';
-import { backCloses } from './back.ts';
+import { backCloses, phoneBack } from './back.ts';
 import type { Flow } from './helpers.ts';
 import { imageReferences, images, video } from './media.ts';
 import { local } from './local.ts';
@@ -21,4 +21,4 @@ import { aboutApp, backgroundCut, keepAnswering, stepLimit } from './tools.ts';
 
 export type { Flow } from './helpers.ts';
 
-export const FLOWS: Flow[] = [chat, lock, backup, install, mirror, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, shell, usage, errors, video, imageReferences, sidebar, switching, drafts, branches, stepLimit, backgroundCut, keepAnswering, aboutApp, thinking, builtinSearch, openai, instructions, newChatEntries, workingFolder, trash, codeEditor, filePreview, local, pickedFolder, notifications, backCloses];
+export const FLOWS: Flow[] = [chat, lock, backup, install, mirror, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, shell, usage, errors, video, imageReferences, sidebar, switching, drafts, branches, stepLimit, backgroundCut, keepAnswering, aboutApp, thinking, builtinSearch, openai, instructions, newChatEntries, workingFolder, trash, codeEditor, filePreview, local, pickedFolder, notifications, backCloses, phoneBack];

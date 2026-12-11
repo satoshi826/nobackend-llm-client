@@ -10,7 +10,8 @@ import { runs, stopGeneration } from '../state/runs';
 import { clearLeftoverLocalKeys, leftoverLocalKeys } from '../state/keys';
 import { dataLock, lockNow } from '../state/lock';
 import { newerBuild } from '../state/version';
-import { composerFocus, openSettings, showToast, sidebarOpen, sidebarTab } from '../state/ui';
+import { composerFocus, DRAWER_WIDTHS, openSettings, showToast, sidebarOpen, sidebarTab } from '../state/ui';
+import { atList } from '../state/router';
 import { DEFAULT_SETTINGS, SIDEBAR_WIDTH, saveSettings, settings } from '../state/settings';
 import { touchDevice } from './device';
 import { warnDataAtRisk } from '../state/keep-data';
@@ -178,7 +179,6 @@ function Notices() {
   return items.length ? <div class="flex flex-col gap-2 px-2 pb-2">{items}</div> : null;
 }
 
-const MOBILE = '(max-width: 767px)';
 
 /**
  * The conversations tab: search, and the list (a new chat first, then the conversations grouped by when each last
@@ -298,11 +298,12 @@ export function Sidebar() {
   const saved = settings.value.sidebarWidth;
   const width = dragged ?? saved;
   useEffect(() => setWidth(null), [saved]);
-  const mobile = useMediaQuery(MOBILE);
+  const mobile = useMediaQuery(DRAWER_WIDTHS);
   // On phones the sidebar is a drawer: a dialog while open, and out of the tab order while closed (both as it is drawn,
-  // as useDialog does, so that it is no longer inert when the dialog moves the focus into it)
+  // as useDialog does, so that it is no longer inert when the dialog moves the focus into it). Shown as the chat list
+  // under the screen, it is not a layer: Back from it leaves the app
   const open = sidebarOpen.value;
-  useDialog(asideRef, { onClose: () => (sidebarOpen.value = false), active: mobile && open });
+  useDialog(asideRef, { onClose: () => (sidebarOpen.value = false), active: mobile && open, back: !atList.value });
   useLayoutEffect(() => (mobile && !open && asideRef.current ? holdInert(asideRef.current) : undefined), [mobile, open]);
   const tab = sidebarTab.value;
   const allTabs = [{ id: 'chats', label: t('side.chats'), icon: 'chat' as const }, ...sidebarTabs];

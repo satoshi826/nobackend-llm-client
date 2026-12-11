@@ -13,7 +13,10 @@ export const mainView = signal<MainViewState>({ kind: 'chat' });
 export const sidebarTab = signal('chats');
 /** The settings tab shown: null opens on the list of tabs on a phone, and on the first tab elsewhere */
 export const settingsTab = signal<SettingsTab | null>(null);
+/** On a phone the sidebar is a drawer, opened over the screen (and, as the chat list, under it: state/router.ts) */
 export const sidebarOpen = signal(false);
+/** Widths where the sidebar is a drawer */
+export const DRAWER_WIDTHS = '(max-width: 767px)';
 /** An edited message that could not be sent (no key yet, say): its edit box opens again with the text when it shows */
 export const heldEdit = signal<{ messageId: string; text: string } | null>(null);
 /** Signal to move focus to the input box (moves each time the value changes) */

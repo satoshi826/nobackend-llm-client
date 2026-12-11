@@ -126,9 +126,10 @@ export function useBackLayer(active: boolean, onClose: () => void, address: stri
   }, [address]);
 }
 
-export function useDialog(ref: RefObject<HTMLElement | null>, opts: { onClose(): void; active?: boolean; address?: string | null }) {
+/** back: false while Back does not close it (the phone's drawer as the chat list, where Back leaves the app) */
+export function useDialog(ref: RefObject<HTMLElement | null>, opts: { onClose(): void; active?: boolean; address?: string | null; back?: boolean }) {
   const active = opts.active ?? true;
-  useBackLayer(active, opts.onClose, opts.address);
+  useBackLayer(active && opts.back !== false, opts.onClose, opts.address);
   // onClose may change identity every render: a key press runs the latest one
   const onClose = useRef(opts.onClose);
   onClose.current = opts.onClose;

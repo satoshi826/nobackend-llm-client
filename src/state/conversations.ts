@@ -405,6 +405,8 @@ export function showChat() {
 
 // A new chat (the installed app's shortcut): the address of a new chat is none, so it is cleared as the chat opens
 registerRoute({ pattern: /^#\/new$/, open: () => startNewChat() });
+// No address: the new chat, as it was left when it is still the one open (Back to it from the Files tab)
+registerRoute({ pattern: /^$/, open: () => (currentId.peek() === null ? showChat() : startNewChat()) });
 registerRoute({
   pattern: /^#\/c\/([\w-]+)$/,
   open: async ([, id = '']) => {

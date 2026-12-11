@@ -28,8 +28,8 @@ export function isHighlighterReady(): boolean {
 
 const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-/** Code block languages that can be run in the sandbox, and how */
-export const RUNNABLE: Record<string, 'html' | 'svg' | 'js'> = { html: 'html', htm: 'html', svg: 'svg', js: 'js', javascript: 'js' };
+/** Code block languages that can be run in the sandbox, and how (JavaScript and Python by the shell's node and python3) */
+export const RUNNABLE: Record<string, 'html' | 'svg' | 'js' | 'py'> = { html: 'html', htm: 'html', svg: 'svg', js: 'js', javascript: 'js', py: 'py', python: 'py' };
 
 function makeMarked(highlight: boolean): Marked {
   const m = new Marked({ gfm: true, breaks: true });
@@ -61,7 +61,7 @@ function makeMarked(highlight: boolean): Marked {
         if (highlight && highlighter) body = highlighter.highlight(raw, lang);
         const codeHtml = body ?? escapeHtml(raw);
         const langLabel = lang ? `<span class="code-lang">${escapeHtml(lang)}</span>` : '<span class="code-lang">text</span>';
-        // HTML, SVG and JavaScript can be run in the sandbox (the Markdown component handles data-run)
+        // HTML, SVG, JavaScript and Python can be run in the sandbox (the Markdown component handles data-run)
         const kind = RUNNABLE[lang];
         const run = kind ? `<button type="button" class="code-copy" data-run="${kind}">${escapeHtml(t('code.run'))}</button>` : '';
         return `<div class="code-block"><div class="code-head">${langLabel}${run}<button type="button" class="code-copy" data-copy>${escapeHtml(t('code.copy'))}</button></div><pre><code class="hljs">${codeHtml}</code></pre></div>`;

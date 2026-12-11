@@ -3,7 +3,7 @@
 // scripts of an HTML page) is parsed in the sandbox, as a script whose first statement throws, so none of it runs
 // (the app's CSP compiles no code, and the browser reports a script's syntax error with its line, and its column
 // but in WebKit).
-import { runJavaScript } from '../../lib/sandbox/client';
+import { runOnPage } from '../../lib/sandbox/client';
 import { extOf } from '../../lib/paths';
 import { isRecord, messageOf } from '../../lib/parse';
 
@@ -218,7 +218,7 @@ return out;`;
 /** Parse scripts in the sandbox (on its page, in a frame of its own); none found wrong when the sandbox does not answer */
 export const parseInSandbox: ParseScripts = async (scripts) => {
   try {
-    const r = await runJavaScript(PARSE_CODE, { dom: true, files: { scripts: JSON.stringify(scripts) } });
+    const r = await runOnPage(PARSE_CODE, { scripts: JSON.stringify(scripts) });
     const parsed: unknown = JSON.parse(r.result ?? '');
     if (Array.isArray(parsed) && parsed.length === scripts.length) return parsed.map(cleanParsed);
   } catch {

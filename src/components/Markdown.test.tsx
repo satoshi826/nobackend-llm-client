@@ -15,7 +15,7 @@ const settled = () =>
 /** What a streaming answer shows for `text`, drawn in one go */
 function whole(text: string): string {
   const box = document.createElement('div');
-  act(() => render(<Markdown text={text} streaming />, box));
+  act(() => render(<Markdown text={text} streaming place={{ folder: null }} />, box));
   return box.innerHTML;
 }
 
@@ -40,7 +40,7 @@ describe('Markdown while streaming', () => {
       const box = document.createElement('div');
       for (let n = 1; n <= answer.length; n += 1 + (n % 4)) {
         const text = answer.slice(0, n);
-        act(() => render(<Markdown text={text} streaming />, box));
+        act(() => render(<Markdown text={text} streaming place={{ folder: null }} />, box));
         expect(box.innerHTML, JSON.stringify(text)).toBe(whole(text));
       }
     }
@@ -48,7 +48,7 @@ describe('Markdown while streaming', () => {
   it('adds to the code of a block being written, without drawing the block again', async () => {
     await settled();
     const box = document.createElement('div');
-    const show = (text: string) => act(() => render(<Markdown text={text} streaming />, box));
+    const show = (text: string) => act(() => render(<Markdown text={text} streaming place={{ folder: null }} />, box));
     show('Intro.\n\n```ts\nconst a = 1;\n');
     const code = box.querySelector('code')!;
     show('Intro.\n\n```ts\nconst a = 1;\nconst b = 2;');
@@ -58,7 +58,7 @@ describe('Markdown while streaming', () => {
   it('adds the rows of a table being written, without drawing the table again', async () => {
     await settled();
     const box = document.createElement('div');
-    const show = (text: string) => act(() => render(<Markdown text={text} streaming />, box));
+    const show = (text: string) => act(() => render(<Markdown text={text} streaming place={{ folder: null }} />, box));
     let text = 'Intro.\n\n| a | b |\n| - | - |\n| 1 | 2 |\n| 3';
     show(text);
     const table = box.querySelector('table')!;
@@ -74,7 +74,7 @@ describe('Markdown while streaming', () => {
   it('adds the items of a list being written, without drawing the list again', async () => {
     await settled();
     const box = document.createElement('div');
-    const show = (text: string) => act(() => render(<Markdown text={text} streaming />, box));
+    const show = (text: string) => act(() => render(<Markdown text={text} streaming place={{ folder: null }} />, box));
     let text = 'Intro:\n\n1. one\n2. tw';
     show(text);
     const list = box.querySelector('ol')!;
@@ -90,7 +90,7 @@ describe('Markdown while streaming', () => {
   it('sets the lines of a long block being written apart as they come, keeping its text', async () => {
     await settled();
     const box = document.createElement('div');
-    const show = (text: string) => act(() => render(<Markdown text={text} streaming />, box));
+    const show = (text: string) => act(() => render(<Markdown text={text} streaming place={{ folder: null }} />, box));
     const lines = Array.from({ length: 100 }, (_, i) => `${i % 9 ? '' : '\n'}line ${i}`);
     let text = 'Intro.\n\n```ts\n';
     let first: Element | null = null;

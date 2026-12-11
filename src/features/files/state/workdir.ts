@@ -1,6 +1,6 @@
 // The working folder: the one folder a conversation's model reads and writes, its file tools (which also reach the
 // skills' folders, as the skills feature gives them, and the conversation's other files at /attachments/) and
-// the shell, and loading the data
+// the shell, the user's own runs of code on that shell (a Run button), and loading the data
 import * as fdb from '../../../lib/db/files';
 import { allFolders, atPath, catalogFile, ensureCatalog, filesIn, folderAt, folderPath, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
 import { changedOutside } from '../../../lib/db/file-store';
@@ -8,14 +8,15 @@ import { attachmentsOf, fileUses, modelPathOf } from './attachments';
 import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, pathFree, pathKey, textMimeFromName, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord, Origin } from '../../../lib/db/schema';
-import { conversations, currentId, draft, updateConversation, writingOf } from '../../../state/conversations';
+import { conversations, currentId, draft, pathTo, updateConversation, writingOf } from '../../../state/conversations';
 import { filesVersion } from '../../../state/stored';
 import { computed } from '@preact/signals';
 import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings } from '../../../state/feature-settings';
-import { booleanOf, fieldsOf } from '../../../lib/parse';
+import { booleanOf, fieldsOf, messageOf } from '../../../lib/parse';
 import { contributedDynamicTools, contributedTools, registerToolProvider } from '../../../state/tool-registry';
-import { filesNote, makeFileTools, NO_FOLDER_NOTE, pathContext, RUN_CODE, DELETE_FILES, type SkillFolders } from '../tools';
+import { filesNote, makeFileTools, NO_FOLDER_NOTE, pathContext, RUN_CODE, DELETE_FILES, type OutsideFiles, type PlannedChange, type SkillFolders } from '../tools';
+import type { RunPlace } from '../../../components/extensions';
 import { askSites } from './sites';
 import { sandboxReach, takeOnce } from '../../../state/sandbox-sites';
 import { attachmentPath, resolveModelPath, skillPath, userPath, workRelation } from '../../../lib/model-path';
@@ -388,6 +389,8 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         const { shellOf } = await import('./shell');
         return shellOf({
           convId: conv.id,
+          workDir: () => conversations.value.find((c) => c.id === conv.id)?.workDirId ?? null,
+          by: 'model',
           attachments,
           skills: skillFolders,
           paths: () => pathContext(dir(), skillFolders, attachments()),
@@ -413,6 +416,57 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
  * a question since the reply began), with the sites allowed for this once
  */
 const runReach = (convId: string): SandboxReach => sandboxReach(undefined, takeOnce(convId));
+
+/** What a line the user ran did */
+export interface UserRun {
+  code: number;
+  stdout: string;
+  stderr: string;
+  /** Sites not allowed that its code asked for */
+  blocked?: string[];
+  /** Why it changed nothing: it did not run to its end (and what the shell said), or it would change what it may not */
+  unsaved?: { why: 'stopped'; detail: string } | { why: 'refused' } | { why: 'failed'; detail: string };
+  /** The changes it made */
+  changes: PlannedChange[];
+}
+
+const NO_OUTSIDE: OutsideFiles = { files: [], moved: [] };
+
+/**
+ * Run a line of the user's own (a Run button) at once, with no card: in a conversation (its working folder,
+ * /attachments/ and /skills/, as its model's lines) or in a folder of the Files tab. Its changes are the user's, all
+ * made, but none when one would be asked about on a model's card (a skill, an AGENTS.md, or a delete while deletes
+ * ask): code from a model's answer must not make those unseen. signal: closing its output stops it
+ */
+export async function runAsUser(line: string, place: RunPlace, reach: SandboxReach, signal?: AbortSignal): Promise<UserRun> {
+  const conv = 'conv' in place ? conversations.value.find((c) => c.id === place.conv) : undefined;
+  const workDir = 'conv' in place ? (conv?.workDirId ?? null) : place.folder;
+  const outside = conv ? attachmentsOf(conv.id, await pathTo(conv.id, conv.currentLeafId)) : NO_OUTSIDE;
+  const { shellOf } = await import('./shell');
+  const r = await shellOf({
+    convId: conv?.id,
+    workDir: () => workDir,
+    by: 'user',
+    attachments: () => outside,
+    skills: skillFolders,
+    paths: () => pathContext(folderPath(workDir ?? undefined), skillFolders, outside),
+    usesOf: (f) => fileUses(conv?.id ?? '', f),
+    read: () => {},
+    checkRead: () => {},
+    deleted: (files) => deletedFiles(files, !!conv?.temporary),
+    scale: 1,
+    reach: () => reach
+  })(line, { missing: {}, code: 'run', signal });
+  const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, ...(r.blocked ? { blocked: r.blocked } : {}), changes: [] };
+  if (r.stopped) return { ...base, unsaved: { why: 'stopped', detail: r.stopped } };
+  if (r.refused || r.verdict === 'ask' || (r.verdict === 'askDelete' && settings.value.toolPermissions[DELETE_FILES] !== 'allow')) return { ...base, unsaved: { why: 'refused' } };
+  try {
+    await r.apply();
+  } catch (e) {
+    return { ...base, unsaved: { why: 'failed', detail: messageOf(e) } };
+  }
+  return { ...base, changes: r.plans };
+}
 
 /** Files of the working folder listed in its note at most (the rest are found with ls -R) */
 const NOTE_FILES = 100;

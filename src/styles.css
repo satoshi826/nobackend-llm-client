@@ -175,8 +175,9 @@ textarea,
 .md h2 { @apply text-xl font-bold mt-5; }
 .md h3 { @apply text-lg font-semibold mt-4; }
 .md h4, .md h5, .md h6 { @apply font-semibold mt-3; }
-.md ul { @apply list-disc pl-6; }
-.md ol { @apply list-decimal pl-6; }
+/* Not in what a code block shows when run (.code-run): it draws its own lists and boxes */
+.md ul:not(.code-run *) { @apply list-disc pl-6; }
+.md ol:not(.code-run *) { @apply list-decimal pl-6; }
 .md li + li { @apply mt-1; }
 .md li > p { @apply m-0; }
 /* Long unbroken strings (URLs, JSON) wrap instead of overflowing the answer */
@@ -199,7 +200,7 @@ textarea,
 .md .code-lang { @apply mr-auto; }
 .md-no-run [data-run] { @apply hidden; }
 .md .code-copy[aria-pressed='true'] { @apply bg-glass-strong text-ink; }
-.md pre { @apply m-0 overflow-x-auto bg-sunken p-3 text-[13px] leading-6; }
+.md pre:not(.code-run *) { @apply m-0 overflow-x-auto bg-sunken p-3 text-[13px] leading-6; }
 .md pre code { @apply font-mono; }
 .md .md-img-link { @apply rounded border border-dashed border-line-strong px-2 py-0.5 no-underline; }
 .md .md-fallback { @apply whitespace-pre-wrap; }

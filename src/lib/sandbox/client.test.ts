@@ -347,68 +347,65 @@ describe('picturing a tried page', () => {
   });
 });
 
+/** A job as the shell sends one, its answer as it came */
+const job = (c: Awaited<ReturnType<typeof load>>, o: Parameters<typeof c.sandboxJob>[1] = {}) => c.sandboxJob({ type: 'job' }, o, (d) => d);
+
 describe('running code in the sandbox', () => {
-  it('sends the code and its files, and gives back the output in its own shape only', async () => {
-    const { runJavaScript, runText } = await load();
+  it('runs code on the page in a frame of its own, removed afterwards, with its files, and gives back the output in its own shape only', async () => {
+    const { runOnPage } = await load();
     let run: unknown;
     respond = (m, s) => {
       run = m;
       s.send({ type: 'result', id: 'someone-else', logs: ['not mine'] });
       s.send({ type: 'result', id: m.id, logs: [1, 'line'], result: 42, error: 'boom' });
     };
-    const r: RunResult = await runJavaScript('return 1', { files: { 'a.csv': 'x,y' } });
-    expect(run).toMatchObject({ type: 'run', code: 'return 1', files: { 'a.csv': 'x,y' }, dom: false });
+    const r: RunResult = await runOnPage('return 1', { 'a.csv': 'x,y' });
+    expect(run).toMatchObject({ type: 'run', code: 'return 1', files: { 'a.csv': 'x,y' } });
     expect(r).toEqual({ logs: ['1', 'line'], result: undefined, error: 'boom' });
-    expect(runText({ logs: ['a'], result: '2' })).toBe('a\n→ 2');
-    expect(runText(r)).toBe('1\nline\nError: boom');
-    // Worker runs share one frame
-    expect(frames).toHaveLength(1);
-    expect(frames[0]!.removed).toBe(false);
+    expect(frames[0]!.removed).toBe(true);
   });
 
-  it('runs code on the sandbox page of what it reaches, in one shared frame for each, and of the allowed sites one for the latest list', async () => {
-    const { runJavaScript } = await load();
-    respond = (m, s) => s.send({ type: 'result', id: m.id, logs: [] });
-    await runJavaScript('1');
-    await runJavaScript('1', { reach: 'web' });
-    await runJavaScript('1', { reach: ['esm.sh'] });
-    await runJavaScript('1', { reach: 'web' });
-    await runJavaScript('1', { reach: ['esm.sh'] });
+  it('runs a job on the sandbox page of what it reaches, in one shared frame for each, and of the allowed sites one for the latest list', async () => {
+    const c = await load();
+    respond = (m, s) => s.send({ type: 'result', id: m.id });
+    await job(c);
+    await job(c, { reach: 'web' });
+    await job(c, { reach: ['esm.sh'] });
+    await job(c, { reach: 'web' });
+    await job(c, { reach: ['esm.sh'] });
     expect(frames.map((f) => f.src)).toEqual(['/sandbox/', '/sandbox/web/', '/sandbox/allowlist/']);
     // The page of the allowed sites is told them, and their CSP, as it connects; the others are told nothing
     expect(sandboxes.map((s) => fieldsOf(s.allow).hosts)).toEqual([undefined, undefined, ['esm.sh']]);
     expect(fieldsOf(sandboxes[2]!.allow).csp).toContain('connect-src wss://esm.sh https://esm.sh;');
     // Another list: a frame of its own, the last one's removed
-    await runJavaScript('1', { reach: ['esm.sh', 'unpkg.com', '*'] });
+    await job(c, { reach: ['esm.sh', 'unpkg.com', '*'] });
     expect(frames[2]!.removed).toBe(true);
     expect(fieldsOf(sandboxes[3]!.allow).hosts).toEqual(['esm.sh', 'unpkg.com']);
   });
 
-  it('gives the sites not allowed that a run or a shown page asked for, as hosts only', async () => {
-    const { renderInFrame, runJavaScript } = await load();
-    respond = (m, s) => s.send({ type: 'result', id: m.id, logs: [], blocked: ['api.example.com', 'api.example.com', 'https://x.example/', 5] });
-    expect((await runJavaScript('1', { reach: [] })).blocked).toEqual(['api.example.com']);
+  it('gives the sites not allowed that a shown page asked for, as hosts only', async () => {
+    const { renderInFrame } = await load();
     const hosts: string[] = [];
     const f = frame();
     const stop = renderInFrame(fake<HTMLIFrameElement>(f), '', () => {}, { reach: [], onBlocked: (h) => hosts.push(h) });
     announce(f);
-    await vi.waitFor(() => expect(sandboxes).toHaveLength(2));
-    for (const host of ['cdn.example.com', 'not a host', 7]) sandboxes[1]!.send({ type: 'blocked', host });
+    await vi.waitFor(() => expect(sandboxes).toHaveLength(1));
+    for (const host of ['cdn.example.com', 'not a host', 7]) sandboxes[0]!.send({ type: 'blocked', host });
     await vi.waitFor(() => expect(hosts).toEqual(['cdn.example.com']));
     stop();
   });
 
   it('hands over only to the page that announced itself first: code that sends its frame to another sandbox page gets nothing', async () => {
-    const { renderInFrame, runJavaScript } = await load();
-    respond = (m, s) => m.type === 'run' && s.send({ type: 'result', id: m.id, logs: [] });
-    await runJavaScript('1');
+    const c = await load();
+    respond = (m, s) => m.type === 'job' && s.send({ type: 'result', id: m.id });
+    await job(c);
     // The shared frame, now on a page that reaches more, announces itself again
     announce(frames[0]!);
     await flush();
     expect(sandboxes).toHaveLength(1);
 
     const f = frame();
-    const stop = renderInFrame(fake<HTMLIFrameElement>(f), '<p>hi</p>', () => {});
+    const stop = c.renderInFrame(fake<HTMLIFrameElement>(f), '<p>hi</p>', () => {});
     announce(f);
     await vi.waitFor(() => expect(sandboxes).toHaveLength(2));
     announce(f);
@@ -417,65 +414,52 @@ describe('running code in the sandbox', () => {
     stop();
   });
 
-  it('runs code on the page in a frame of its own, removed afterwards', async () => {
-    const { runJavaScript } = await load();
-    respond = (m, s) => s.send({ type: 'result', id: m.id, logs: [], result: 't' });
-    expect(await runJavaScript('return document.title', { dom: true })).toEqual({ logs: [], result: 't', error: undefined });
-    expect(frames[0]!.removed).toBe(true);
-  });
-
-  it('stops a run with no answer after its time limit, and gives the next run a fresh sandbox', async () => {
+  it('stops a job with no answer after its time limit, and gives the next job a fresh sandbox', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const { runJavaScript, RUN_TIMEOUT_MS } = await load();
-    const p = runJavaScript('while (true) {}');
-    await vi.advanceTimersByTimeAsync(RUN_TIMEOUT_MS + 2000);
-    expect((await p).error).toBe(`Stopped: no answer within ${RUN_TIMEOUT_MS + 2000} ms.`);
+    const c = await load();
+    const p = job(c);
+    await vi.advanceTimersByTimeAsync(c.RUN_TIMEOUT_MS + 2000);
+    expect((await p).error).toBe(`Stopped: no answer within ${c.RUN_TIMEOUT_MS + 2000} ms.`);
     expect(frames[0]!.removed).toBe(true);
 
-    void runJavaScript('return 1');
+    void job(c);
     await vi.waitFor(() => expect(frames).toHaveLength(2));
   });
 
-  it('stops a run when asked, with what it logged until then as the sandbox answers the stop', async () => {
-    const { runJavaScript } = await load();
-    respond = (m, s) => m.type === 'stop' && s.send({ type: 'result', id: m.id, logs: ['so far'], result: 'not a result', stopped: 'user' });
+  it('stops a job when asked, as the sandbox answers the stop', async () => {
+    const c = await load();
+    respond = (m, s) => m.type === 'stop' && s.send({ type: 'result', id: m.id, stdout: 'so far', stopped: 'user' });
     const ctrl = new AbortController();
-    const p = runJavaScript('console.log("so far"); while (true) {}', { signal: ctrl.signal });
-    await vi.waitFor(() => expect(sandboxes[0]?.got[0]?.type).toBe('run'));
+    const p = job(c, { signal: ctrl.signal });
+    await vi.waitFor(() => expect(sandboxes[0]?.got[0]?.type).toBe('job'));
     ctrl.abort();
-    expect(await p).toEqual({ logs: ['so far'], result: undefined, error: 'Stopped by the user.' });
+    expect(await p).toMatchObject({ stdout: 'so far', stopped: 'user' });
     expect(sandboxes[0]!.got[1]).toEqual({ type: 'stop', id: sandboxes[0]!.got[0]?.id });
-    // The shared frame stays for the next run
+    // The shared frame stays for the next job
     expect(frames[0]!.removed).toBe(false);
   });
 
-  it('gives the time limit as the error of a run stopped by it, with what it logged', async () => {
-    const { runJavaScript } = await load();
-    respond = (m, s) => s.send({ type: 'result', id: m.id, logs: ['started'], stopped: 'time' });
-    expect(await runJavaScript('while (true) {}')).toEqual({ logs: ['started'], result: undefined, error: 'Stopped after 10 s.' });
-  });
-
-  it('takes a stop the sandbox does not answer as stopped with nothing printed, after a moment', async () => {
+  it('takes a stop the sandbox does not answer as stopped, after a moment', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const { runJavaScript } = await load();
+    const c = await load();
     const ctrl = new AbortController();
-    const p = runJavaScript('while (true) {}', { signal: ctrl.signal });
-    await vi.waitFor(() => expect(sandboxes[0]?.got[0]?.type).toBe('run'));
+    const p = job(c, { signal: ctrl.signal });
+    await vi.waitFor(() => expect(sandboxes[0]?.got[0]?.type).toBe('job'));
     ctrl.abort();
     await vi.advanceTimersByTimeAsync(1000);
-    expect(await p).toEqual({ logs: [], result: undefined, error: 'Stopped by the user.' });
+    expect(await p).toEqual({ stopped: 'user' });
   });
 
-  it('stops code on the page by removing its frame, and one stopped before it starts is never sent', async () => {
+  it('stops code on the page by removing its frame, and a job stopped before it starts is never sent', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const { runJavaScript, RUN_TIMEOUT_MS } = await load();
-    const p = runJavaScript('while (true) {}', { dom: true });
-    await vi.advanceTimersByTimeAsync(RUN_TIMEOUT_MS);
+    const c = await load();
+    const p = c.runOnPage('while (true) {}');
+    await vi.advanceTimersByTimeAsync(c.RUN_TIMEOUT_MS);
     expect(await p).toEqual({ logs: [], result: undefined, error: 'Stopped after 10 s.' });
     expect(frames[0]!.removed).toBe(true);
     const ctrl = new AbortController();
     ctrl.abort();
-    expect(await runJavaScript('return 1', { signal: ctrl.signal })).toEqual({ logs: [], result: undefined, error: 'Stopped by the user.' });
+    expect(await job(c, { dom: true, signal: ctrl.signal })).toEqual({ stopped: 'user' });
     expect(sandboxes.slice(1).every((s) => s.got.length === 0)).toBe(true);
   });
 });
@@ -539,21 +523,22 @@ describe('fetching again through the app what a site refused the sandbox', () =>
 
   it('does not count the time a run waits for it, and ends the request with the run', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    const { runJavaScript, refetchThrough, RUN_TIMEOUT_MS } = await load();
+    const c = await load();
+    const { refetchThrough, RUN_TIMEOUT_MS } = c;
     let ended: AbortSignal | undefined;
     refetchThrough((url, signal) => {
       ended = signal;
       return new Promise((resolve) => setTimeout(() => resolve({ url, mime: 'application/json', data: bytes() }), 3 * RUN_TIMEOUT_MS));
     });
     respond = (m, s) => {
-      if (m.type === 'run') {
+      if (m.type === 'job') {
         s.onMessage = (a) => a.type === 'refetched' && s.send({ type: 'result', id: m.id, logs: ['got it'] });
         setTimeout(() => s.send({ type: 'refetch', id: 1, job: m.id, url: 'https://a.example/data.json' }), 1000);
       }
     };
-    const p = runJavaScript('await fetch(...)', { reach: 'web' });
+    const p = job(c, { reach: 'web' });
     await vi.advanceTimersByTimeAsync(3 * RUN_TIMEOUT_MS + 2000);
-    expect(await p).toEqual({ logs: ['got it'], result: undefined, error: undefined });
+    expect(await p).toMatchObject({ logs: ['got it'] });
     expect(ended?.aborted).toBe(true);
   });
 });

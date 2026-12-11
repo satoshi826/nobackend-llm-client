@@ -1,7 +1,7 @@
 // The shell's python3: Pyodide in the sandbox, run on copies of the files a line reaches, giving back what it changed
 import { pyodidePackage, PYODIDE_CDN } from '../../pyodide-packages.ts';
 import { PYTHON_PACKAGES } from '../../../src/lib/sandbox/python-packages.ts';
-import { addVenice, type Flow, openSettings, send, settled } from './helpers.ts';
+import { addVenice, type Flow, openFilesTab, openSettings, previewLayer, send, settled } from './helpers.ts';
 
 const latest = (page: Parameters<Flow['run']>[0]['page']) => page.locator('[data-message-id]').last();
 const bash = (command: string) => `#call bash ${JSON.stringify({ command })}`;
@@ -226,5 +226,66 @@ export const python: Flow = {
     await send(page, bash('ls late.txt'));
     await latest(page).getByText(/^結果: .*No such file or directory/).waitFor();
     await settled(page);
+  }
+};
+
+const HELLO_PY = `print("hello", open("squares.txt").read().strip())
+open("out.txt", "w").write("done\\n")
+`;
+
+export const codeRun: Flow = {
+  name: 'code-run',
+  label:
+    "a chat whose working folder holds scripts: Run on its answer's js block prints what node prints, with no card → Run on its python block prints, and the file it wrote is saved and listed under it → in the Files tab, Run on the folder's .py file saves an edit first, runs it with python3 in its folder and shows what it printed and the file it made in a panel → a .js file there runs with node, its stderr and exit code shown",
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/run/hello.py', content: HELLO_PY })}`);
+    await settled(page);
+    await send(page, `#call write_file ${JSON.stringify({ path: 'fail.js', content: "console.log('started');\nconsole.error('no input');\nprocess.exit(2);\n" })}`);
+    await settled(page);
+
+    // A code block's Run: the code runs at once, as the user's own run, in the chat's working folder
+    await send(page, '実行できる例');
+    const answer = latest(page);
+    await answer.getByText('実行できる例です。').waitFor();
+    await settled(page);
+    const runs = answer.getByRole('button', { name: 'Run', exact: true });
+    await runs.nth(0).click();
+    await answer.getByText(/358\s+\[ 1, 4, 9 \]/).waitFor({ timeout: 30_000 });
+    if (await page.getByRole('group', { name: 'Confirm tool run' }).count()) throw new Error("The user's own run asked first");
+    await runs.nth(1).click();
+    await answer.getByText('[0, 1, 4, 9, 16]', { exact: true }).waitFor({ timeout: 60_000 });
+    await answer.getByRole('button', { name: 'Changed files (1)' }).waitFor();
+    await answer.getByText('/user/run/squares.txt').waitFor();
+    await a11y('code block output');
+    await shot('code block output');
+
+    // A .py file in the Files tab: Run saves the edit, then runs it in its folder
+    await openFilesTab(page);
+    await page.getByText('run', { exact: true }).first().click();
+    await page.getByRole('main').getByText('hello.py', { exact: true }).click();
+    const layer = previewLayer(page);
+    const code = layer.getByRole('textbox', { name: 'File contents' });
+    await code.click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('print("edited")\n');
+    await layer.getByRole('button', { name: 'Run', exact: true }).click();
+    const panel = layer.getByRole('region', { name: 'Result' });
+    await panel.getByText(/hello 0 1 4 9 16\s+edited/).waitFor({ timeout: 60_000 });
+    await panel.getByRole('button', { name: 'Changed files (1)' }).waitFor();
+    await panel.getByText('/user/run/out.txt').waitFor();
+    if (await layer.getByRole('button', { name: 'Save' }).count()) throw new Error('Run did not save the edit first');
+    await a11y('file run panel');
+    await shot('file run panel');
+    await panel.getByRole('button', { name: 'Close the result' }).click();
+    await page.keyboard.press('Escape');
+    await layer.waitFor({ state: 'detached' });
+
+    // A .js file runs with node: what it printed on stderr, and its exit code
+    await page.getByRole('main').getByText('fail.js', { exact: true }).click();
+    await layer.getByRole('button', { name: 'Run', exact: true }).click();
+    await panel.getByText('no input', { exact: true }).waitFor({ timeout: 30_000 });
+    await panel.getByText('Exit code 2', { exact: true }).waitFor();
   }
 };

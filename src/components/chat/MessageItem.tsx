@@ -317,7 +317,7 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
     <div class="group">
       {m.parts.map((p, i) => {
         if (p.type === 'reasoning') return <Reasoning key={i} part={p} streaming={streaming} />;
-        if (p.type === 'text') return <Markdown key={i} text={p.text} streaming={streaming && p.state === 'streaming'} citations={citations} />;
+        if (p.type === 'text') return <Markdown key={i} text={p.text} streaming={streaming && p.state === 'streaming'} citations={citations} place={{ conv: m.conversationId }} />;
         // Loading deferred tools is the model's own bookkeeping: the user sees the tools it then calls
         if (p.type === 'tool') return p.name === LOAD_TOOLS ? null : <ToolCallCard key={i} p={p} live={streaming} owner={toolOwner} />;
         if (p.type === 'server-tool') return <ServerToolLine key={i} p={p} />;
@@ -450,7 +450,7 @@ function CompactionDivider({ m, c }: { m: MessageRecord; c: NonNullable<MessageR
       <p class="mt-1 text-center text-[11px] text-faint">{t('msg.compactedNote')}</p>
       <Collapse open={open} class="pt-2">
         <div class="rounded-xl border border-line bg-glass p-3">
-          <Markdown text={c.summary} />
+          <Markdown text={c.summary} place={{ conv: m.conversationId }} />
           {c.model && <div class="mt-2 text-xs text-muted">{t('msg.compactModel', { name: modelOf(m.meta?.providerId, c.model)?.name ?? c.model })}</div>}
         </div>
       </Collapse>

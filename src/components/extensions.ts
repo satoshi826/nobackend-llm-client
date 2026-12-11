@@ -245,6 +245,13 @@ export const registerConnectionFeature = (f: ConnectionFeature) => upsert(connec
 export const filePreview: { Component: ComponentType<{ id: string }> | null } = { Component: null };
 export const registerFilePreview = (c: ComponentType<{ id: string }>) => (filePreview.Component = c);
 
+// ---- running code ----
+/** Where code the user runs runs: in a conversation (its working folder), or in a folder of the Files tab (null: none) */
+export type RunPlace = { conv: string } | { folder: string | null };
+/** What a code block's JavaScript or Python shows when its Run is pressed (the files feature: the shell's node and python3) */
+export const codeOutput: { Component: ComponentType<{ lang: 'js' | 'py'; code: string; place: RunPlace }> | null } = { Component: null };
+export const registerCodeOutput = (c: ComponentType<{ lang: 'js' | 'py'; code: string; place: RunPlace }>) => (codeOutput.Component = c);
+
 /** Something a feature makes from an image in the preview (an edit, an upscale, a video); it runs in the image's chat */
 export interface MediaAction {
   id: string;

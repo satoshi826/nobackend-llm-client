@@ -2,12 +2,13 @@
 // table) that view of it too, chosen in the strip over the body, which holds the tools of what is shown. A change not
 // saved shows in the view as well and stays when the file changes meanwhile; Save (in the bar, or ⌘S / Ctrl+S) keeps
 // it, the menu drops it (as a change that can be undone), and leaving the file asks first (components/preview/unsaved.ts).
-// Also: use in a chat, download, delete, copy, print (to PDF)
+// A .js or .py file in a folder has Run (with "Run" on code blocks on): it is saved, then run there by the shell's node
+// or python3, its result in a panel under the code. Also: use in a chat, download, delete, copy, print (to PDF)
 import type { ComponentChildren, RefObject } from 'preact';
 import { createPortal } from 'preact/compat';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { extOf } from '../../../lib/paths';
-import type { TextEntry } from '../../../lib/db/catalog';
+import { baseName, extOf, folderOf } from '../../../lib/paths';
+import { folderAt, type TextEntry } from '../../../lib/db/catalog';
 import { showToast } from '../../../state/ui';
 import { copyText } from '../../../components/clipboard';
 import { Markdown } from '../../../components/Markdown';
@@ -25,8 +26,15 @@ import { readText } from '../../../lib/db/files';
 import { ActionMenu, BodyStrip, DeleteFileButton, FileName, FilePlace, UseInChat, WebSource } from './common';
 import { FileBodyPlaceholder } from './placeholders';
 import { firstShown, viewOf, type TextView } from './views';
+import { quoted, RunOutput } from './RunOutput';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
+
+/** The command that runs a file of each extension that can be run */
+const RUNS: Record<string, string> = { js: 'node', mjs: 'node', cjs: 'node', py: 'python3' };
+
+/** A file's folder in the Files tab (null: the top) */
+const folderOfFile = (f: TextEntry) => folderAt(folderOf(f.path))?.id ?? null;
 
 /** The keys that save, as the tooltip of Save names them */
 const SAVE_KEYS = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘S' : 'Ctrl+S';
@@ -78,6 +86,10 @@ function TextFile({ f, saved }: { f: TextEntry; saved: string }) {
   const [saving, setSaving] = useState(false);
   const [tools, setTools] = useState<HTMLElement | null>(null);
   const viewBox = useRef<HTMLDivElement>(null);
+  // Run, for a file in a folder: its command line, and which run its panel shows (0: none)
+  const runs = RUNS[ext];
+  const command = runs && folderOf(f.path) && settings.value.codeRunButtons ? `${runs} ${quoted(baseName(f.path))}` : undefined;
+  const [run, setRun] = useState(0);
 
   useUnsaved(() => changed);
   useEffect(() => {
@@ -115,6 +127,11 @@ function TextFile({ f, saved }: { f: TextEntry; saved: string }) {
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, []);
+
+  const runFile = async () => {
+    if (changed) await save();
+    setRun(run + 1);
+  };
 
   const choose = (to: 'view' | 'code') => {
     if (to === 'view') setDraft(changed ? read.current() : null);
@@ -188,6 +205,12 @@ function TextFile({ f, saved }: { f: TextEntry; saved: string }) {
             onChange={choose}
           />
         )}
+        {command && (
+          <Button variant="outline" class="py-1 text-sm" title={t('run.fileTip', { command })} onClick={() => void runFile()}>
+            <Icon name="play" />
+            {t('run.button')}
+          </Button>
+        )}
       </BodyStrip>
       <div class="relative min-h-0 flex-1">
         {view && shown === 'view' && (
@@ -210,6 +233,19 @@ function TextFile({ f, saved }: { f: TextEntry; saved: string }) {
           </div>
         )}
       </div>
+      {command && run > 0 && (
+        <section aria-label={t('run.result')} class="max-h-[45%] shrink-0 overflow-y-auto border-t border-line px-3 py-2 sm:px-4">
+          <div class="mb-2 flex items-center gap-2">
+            <h2 class="min-w-0 flex-1 truncate text-xs text-muted">
+              {t('run.result')} <span class="font-mono">{command}</span>
+            </h2>
+            <IconButton label={t('run.close')} onClick={() => setRun(0)}>
+              <Icon name="x" />
+            </IconButton>
+          </div>
+          <RunOutput key={run} line={command} place={{ folder: folderOfFile(f) }} />
+        </section>
+      )}
     </>
   );
 }
@@ -220,7 +256,7 @@ function ViewOf({ view, f, text, ext, tools, box }: { view: TextView; f: TextEnt
     return (
       <div class="scroll-thin absolute inset-0 overflow-y-auto px-2 sm:px-3">
         <div ref={box} class="glass rise mx-auto mb-3 w-full max-w-3xl rounded-[22px] px-5 py-6 sm:mb-4 sm:px-8">
-          <Markdown text={text} />
+          <Markdown text={text} place={{ folder: folderOfFile(f) }} />
         </div>
       </div>
     );

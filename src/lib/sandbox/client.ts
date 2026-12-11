@@ -35,8 +35,6 @@ export interface RunResult {
   /** The value the code returned, as text */
   result?: string;
   error?: string;
-  /** Sites not allowed that it asked for (on Ask) */
-  blocked?: string[];
 }
 
 /** A GET fetched again through the app: what came (`url` after redirects), or why nothing did */
@@ -674,37 +672,18 @@ export async function sandboxJob<T>(
   });
 }
 
-export interface RunOptions {
-  /** Text files the code reads as `files` ({ name: text }) */
-  files?: Record<string, string>;
-  /** Run on the sandbox page instead of a worker, so the code has DOMParser (stopped by removing the frame) */
-  dom?: boolean;
-  /** What it reaches (none by default) */
-  reach?: SandboxReach;
-  /** Stops the run at once */
-  signal?: AbortSignal;
-  /** The conversation it runs for, if any: its requests fetched again are logged with it */
-  conversationId?: string;
-}
-
 /**
- * Run JavaScript in the sandbox: no access to the app, requests only where its network reaches, stopped after
- * RUN_TIMEOUT_MS. A run that is stopped gives what it logged until then (in a worker), and the stop as its error
+ * Run JavaScript on a sandbox page of its own, where DOMParser exists, as the body of an async function: no access to
+ * the app, no network, stopped after RUN_TIMEOUT_MS by removing its frame (what it logged is lost). files: texts the
+ * code reads as `files` ({ name: text })
  */
-export function runJavaScript(code: string, { files = {}, dom = false, reach, signal, conversationId }: RunOptions = {}): Promise<RunResult> {
-  return sandboxJob({ type: 'run', code, files, dom }, { dom, reach, signal, conversationId }, (d): RunResult => {
+export function runOnPage(code: string, files: Record<string, string> = {}): Promise<RunResult> {
+  return sandboxJob({ type: 'run', code, files }, { dom: true }, (d): RunResult => {
     const stopped = stoppedOf(d);
-    const blocked = cleanHosts(d.blocked);
     return {
       logs: Array.isArray(d.logs) ? d.logs.map(String) : [],
       result: !stopped && typeof d.result === 'string' ? d.result : undefined,
-      error: stopped ? stoppedText(stopped) : typeof d.error === 'string' ? d.error : undefined,
-      ...(blocked.length ? { blocked } : {})
+      error: stopped ? stoppedText(stopped) : typeof d.error === 'string' ? d.error : undefined
     };
   });
-}
-
-/** A run's output as plain text (console lines, then the returned value or the error) */
-export function runText(r: RunResult): string {
-  return [...r.logs, ...(r.result !== undefined ? [`→ ${r.result}`] : []), ...(r.error ? [`Error: ${r.error}`] : [])].join('\n');
 }

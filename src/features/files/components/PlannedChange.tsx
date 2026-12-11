@@ -35,7 +35,7 @@ function SkillFields({ before, after }: { before: SkillDraft | null; after: Skil
 const usesNote = (u: FileUses | undefined) =>
   sentences(u?.here && t('plan.shownHere'), !!u?.others && (u.others === 1 ? t('plan.usedElsewhereOne') : t('plan.usedElsewhere', { n: formatNumber(u.others) })));
 
-function FileChange({ c }: { c: PlannedChange }) {
+export function FileChange({ c }: { c: PlannedChange }) {
   if (c.kind === 'delete') {
     const note = usesNote(c.uses);
     return (

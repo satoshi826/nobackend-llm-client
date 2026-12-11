@@ -4,14 +4,15 @@
 import 'fake-indexeddb/auto';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFile, listFiles, makeFolder, newFile, readBytes, readText, readThumb, setText, storeBytes } from '../../lib/db/files';
-import { atPath, folderPath, resetCatalog, tree, userFs } from '../../lib/db/catalog';
+import { atPath, folderAt, folderPath, resetCatalog, tree, userFs } from '../../lib/db/catalog';
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 import { putConversation } from '../../lib/db/repo';
 import { conversations } from '../../state/conversations';
 import { contributedTools } from '../../state/tool-registry';
 import type { ShellJob, ShellRun } from '../../lib/sandbox/shell';
 import type { SkillFolders } from './tools';
-import { provideSkillFolders } from './state';
+import { provideSkillFolders, runAsUser } from './state';
+import { quoted } from './components/RunOutput';
 import { missingCommands, type BashPlan } from './tools/bash';
 import { settings } from '../../state/settings';
 import { readFileSync } from 'node:fs';
@@ -393,6 +394,35 @@ describe('bash running node', () => {
     } finally {
       provideSkillFolders({ list: () => [], files: () => [], read: async () => undefined, write: async () => {}, remove: async () => {}, move: async () => {} });
     }
+  });
+});
+
+describe("the user's own run (a Run button)", () => {
+  it("runs a code block's code in the chat's working folder with no card, whatever models may do, and saves its changes as the user's", async () => {
+    runningCode('deny');
+    const c = await working('c', { 'data.csv': 'n\n3\n5\n' });
+    const code = "const fs = require('fs'); const n = fs.readFileSync('data.csv', 'utf8').trim().split('\\n').slice(1).map(Number); fs.writeFileSync('total.txt', String(n[0] + n[1])); console.log(n[0] + n[1]);";
+    const r = await runAsUser(`node -e ${quoted(code)}`, { conv: c.id }, 'none');
+    expect(r).toMatchObject({ code: 0, stdout: '8\n', stderr: '', changes: [{ kind: 'text', path: '/user/trip/total.txt', before: null, after: '8' }] });
+    expect(r.unsaved).toBeUndefined();
+    expect(await text('trip/total.txt')).toBe('8');
+    expect(atPath('trip/total.txt')?.current.by).toBe('user');
+  });
+
+  it("runs a file in its folder, with no conversation, and gives its output and exit code", async () => {
+    await working('c', { 'tool.js': "console.log(require('fs').readdirSync('.').join(' ')); console.error('bad'); process.exit(2);\n" });
+    const folder = folderAt('trip/')?.id ?? null;
+    expect(await runAsUser('node tool.js', { folder }, 'none')).toMatchObject({ code: 2, stdout: 'tool.js\n', stderr: 'bad\n', changes: [] });
+  });
+
+  it('changes nothing when a change would be asked about on a model card: a delete while deletes ask', async () => {
+    const c = await working('c', { 'a.md': 'A' });
+    const del = `node -e ${quoted("require('fs').unlinkSync('a.md'); require('fs').writeFileSync('b.md', 'B')")}`;
+    expect(await runAsUser(del, { conv: c.id }, 'none')).toMatchObject({ code: 0, unsaved: { why: 'refused' }, changes: [] });
+    expect((await listFiles()).map((f) => f.path)).toEqual(['trip/a.md']);
+    deleting('allow');
+    expect((await runAsUser(del, { conv: c.id }, 'none')).changes.map((x) => x.kind)).toEqual(['text', 'delete']);
+    expect((await listFiles()).map((f) => f.path)).toEqual(['trip/b.md']);
   });
 });
 

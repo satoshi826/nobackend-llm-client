@@ -5,6 +5,7 @@ import { cx } from './ui';
 import { settings } from '../state/settings';
 import { isOneOf } from '../lib/parse';
 import { CodeRun, RUN_KINDS } from './CodeRun';
+import type { RunPlace } from './extensions';
 import { t } from './messages';
 import { drawStreaming, type Drawn } from './markdown-stream';
 
@@ -22,8 +23,8 @@ import('../lib/markdown/render')
   )
   .finally(() => (markdownSettled.value = true));
 
-/** Show or hide the result of a code block's "run" button, right under the block */
-function toggleRun(btn: HTMLElement) {
+/** Show or hide the result of a code block's "run" button, right under the block; its code runs at `place` */
+function toggleRun(btn: HTMLElement, place: RunPlace) {
   const block = btn.closest('.code-block');
   const kind = btn.dataset.run;
   if (!block || !isOneOf(RUN_KINDS, kind)) return;
@@ -38,14 +39,14 @@ function toggleRun(btn: HTMLElement) {
   box.className = 'code-run';
   block.after(box);
   btn.setAttribute('aria-pressed', 'true');
-  renderInto(<CodeRun kind={kind} code={block.querySelector('code')?.textContent ?? ''} />, box);
+  renderInto(<CodeRun kind={kind} code={block.querySelector('code')?.textContent ?? ''} place={place} />, box);
 }
 
 /**
  * Renders Markdown (as sanitized nodes from renderMarkdown; no HTML string is inserted). citations: the addresses [n]
- * links to, the same array while they are the same
+ * links to, the same array while they are the same; place: where its code blocks' JavaScript and Python run
  */
-export function Markdown({ text, streaming, citations, class: className }: { text: string; streaming?: boolean; citations?: string[]; class?: string }) {
+export function Markdown({ text, streaming, citations, place, class: className }: { text: string; streaming?: boolean; citations?: string[]; place: RunPlace; class?: string }) {
   const md = renderer.value;
   const ref = useRef<HTMLDivElement>(null);
   const [hlReady, setHlReady] = useState(() => !!md?.isHighlighterReady());
@@ -77,7 +78,7 @@ export function Markdown({ text, streaming, citations, class: className }: { tex
   const onClick = async (e: MouseEvent) => {
     if (!(e.target instanceof Element)) return;
     const runBtn = e.target.closest<HTMLElement>('[data-run]');
-    if (runBtn) return toggleRun(runBtn);
+    if (runBtn) return toggleRun(runBtn, place);
     const btn = e.target.closest<HTMLElement>('[data-copy]');
     if (!btn) return;
     const code = btn.closest('.code-block')?.querySelector('code')?.textContent ?? '';

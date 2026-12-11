@@ -1,7 +1,7 @@
-// A conversation's shell (the bash tool's FileToolDeps.shell): the tree its model reaches (lib/session.ts) from the
-// mounts (the Files tab's tree, the skills' store, the view of /attachments/), a command line run on it in the sandbox
-// (lib/sandbox/shell.ts) with the files it reads given as it reads them, and its changes checked against the table,
-// shown on the approval card and made all at once against the versions the line read.
+// A conversation's shell (the bash tool's FileToolDeps.shell, and the user's own runs: workdir.ts runAsUser): the tree it
+// reaches (lib/session.ts) from the mounts (the Files tab's tree, the skills' store, the view of /attachments/), a
+// command line run on it in the sandbox (lib/sandbox/shell.ts) with the files it reads given as it reads them, and its
+// changes checked against the table, shown on the approval card and made all at once against the versions the line read.
 import * as fdb from '../../../lib/db/files';
 import { catalogFile, ensureCatalog, tree as userTree, withTakenPaths } from '../../../lib/db/catalog';
 import { newId } from '../../../lib/db/repo';
@@ -30,7 +30,12 @@ const STDERR = 2000;
 const BUFFER = 50 * 1024 * 1024;
 
 export interface ShellDeps {
-  convId: string;
+  /** The conversation the line runs for (what it makes is made in it); none for a file's run in the Files tab */
+  convId?: string;
+  /** The folder of the Files tab the line starts in and reaches (a conversation's working folder); null: none */
+  workDir(): NodeId | null;
+  /** Whose changes they are: a model's line, or the user's own run */
+  by: 'model' | 'user';
   attachments(): OutsideFiles;
   skills: SkillFolders;
   /** The model's paths now, as file tools resolve them */
@@ -65,7 +70,7 @@ export function shellOf(d: ShellDeps) {
     const outside = d.attachments();
     const own = new Set(outside.files.filter((a) => a.own).map((a) => a.file.id));
     const st = sessionTree({
-      user: { tree: userTree, workDir: conv()?.workDirId ?? null },
+      user: { tree: userTree, workDir: d.workDir() },
       skills: { tree: skills, builtin: new Set(d.skills.list().flatMap((s) => (s.builtin ? [s.name] : []))) },
       attachments: attachmentsView(outside)
         .entries()
@@ -270,7 +275,7 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
   for (const [id, at] of expect) if (userTree.get(id)?.updatedAt !== at) throw changed(entry.get(id)?.path ?? id);
   try {
     if (skillOps.length) await got.store.commit(skillOps);
-    if (changes.length) await fdb.changeFiles(changes, { by: 'model', expect, temporary: !!conv?.temporary });
+    if (changes.length) await fdb.changeFiles(changes, { by: d.by, expect, temporary: !!conv?.temporary });
   } catch (e) {
     if (e instanceof VfsError && e.code === 'EAGAIN') throw changed(`/user/${e.subject}`);
     if (e instanceof VfsError) throw new TranslatedError(() => tm('shell.notHere', { path: `/user/${e.subject}` }));

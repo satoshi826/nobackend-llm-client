@@ -203,7 +203,7 @@ export const install: Flow = {
     await focus('keep note');
     await shot('keep note');
     await keepNote(page).getByRole('button', { name: 'Ways to keep it' }).click();
-    await page.getByRole('dialog').getByText('Keeping your data').waitFor();
+    await page.getByRole('dialog').getByText('Data protection').waitFor();
     await shot('ways to keep the data');
     await page.keyboard.press('Escape');
     await keepNote(page).getByRole('button', { name: 'Close' }).click();

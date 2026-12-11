@@ -631,6 +631,27 @@ describe('tool execution loop', () => {
     expect(tools.at(-1)?.error).toContain('繰り返され');
   });
 
+  it('stops when the model keeps making a call refused for its arguments', async () => {
+    const bad = (args: string) => [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c-bad', function: { name: 'echo', arguments: args } }] }, finish_reason: 'tool_calls' }] }];
+    for (const args of ['{"q":1}', '{"q":']) {
+      const { out, bodies } = await run([bad(args)]);
+      expect(bodies).toHaveLength(3);
+      const tools = out.parts.filter((p) => p.type === 'tool');
+      expect(tools.at(-2)?.modelError).not.toContain('repeated');
+      expect(tools.at(-1)?.error).toContain('繰り返され');
+    }
+  });
+
+  it("gives the model back its call with the user's edit, which is what ran", async () => {
+    const { raw, bodies } = await run([toolCall('犬'), answer('ok')], {
+      permissionFor: () => 'ask',
+      requestApproval: async () => ({ approved: true, edit: { key: 'q', value: '猫' } })
+    });
+    const called = listOf(fieldsOf(raw[1]).messages).flatMap((m) => listOf(fieldsOf(m).tool_calls).map((c) => functionOf(c).arguments));
+    expect(called).toEqual(['{"q":"猫"}']);
+    expect(toolResults(bodies[1]!)).toEqual(['結果:猫']);
+  });
+
   it('counts the same call again after a change, since reading or trying it again is then progress', async () => {
     const save: Tool<{ q: string }> = { ...echo, name: 'save', label: 'save', risk: 'write' };
     const saveCall = [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c-s', function: { name: 'save', arguments: '{"q":"x"}' } }] }, finish_reason: 'tool_calls' }] }];

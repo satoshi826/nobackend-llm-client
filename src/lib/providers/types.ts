@@ -117,7 +117,9 @@ export type Part =
       type: 'tool';
       toolCallId: string;
       name: string;
+      /** The arguments as the model sent them (as the user edited them, when they did): what goes back to the model */
       argsText: string;
+      /** The arguments as the app reads them, prepared to run once the call runs: the app's own, never sent back */
       input?: unknown;
       state: ToolState;
       approval?: { approved: boolean; reason?: string; auto: boolean };

@@ -26,7 +26,7 @@ function ApprovalCard({ p }: { p: ToolPart }) {
   const [value, setValue] = useState(summary(p));
   const [reason, setReason] = useState('');
   if (!pending) return null;
-  const edited = field && value !== summary(p) ? { ...(isRecord(p.input) && p.input), [field.key]: value } : undefined;
+  const edit = field && value !== summary(p) ? { key: field.key, value } : undefined;
   const note = view?.approvalNote?.(p) ?? '';
   // Wrapped in full: what the tool is given is read whole before it runs
   const args = <pre class="rounded bg-glass p-2 text-xs break-all whitespace-pre-wrap">{p.argsText}</pre>;
@@ -70,12 +70,12 @@ function ApprovalCard({ p }: { p: ToolPart }) {
         </div>
       )}
       <div class="mt-2 flex flex-wrap items-center gap-2">
-        <Button variant="primary" onClick={() => resolveApproval(p.toolCallId, { approved: true, input: edited })}>
+        <Button variant="primary" onClick={() => resolveApproval(p.toolCallId, { approved: true, edit })}>
           <Icon name="check" />
           {t('tool.run')}
         </Button>
         {pending.canAlwaysAllow && (
-          <Button variant="outline" onClick={() => resolveApproval(p.toolCallId, { approved: true, always: true, input: edited })} title={t('tool.alwaysAllowTitle', { tool: labelOf(pending.toolName) })}>
+          <Button variant="outline" onClick={() => resolveApproval(p.toolCallId, { approved: true, always: true, edit })} title={t('tool.alwaysAllowTitle', { tool: labelOf(pending.toolName) })}>
             <Icon name="check" />
             {t('tool.alwaysAllow')}
           </Button>

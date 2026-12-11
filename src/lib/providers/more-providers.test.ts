@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { ANTHROPIC_DEFAULT_MAX_TOKENS, anthropicAdapter, buildAnthropicBody, toAnthropic } from './anthropic';
 import { anthropicPreset, customPreset, deepseekPreset, geminiPreset, groqPreset } from './presets/more';
-import { buildChatBody } from './openai-compatible';
+import { buildChatBody, toOpenAIMessages } from './openai-compatible';
+import { toGemini } from './gemini';
+import { toResponsesInput } from './openai-responses';
 import { buildGeminiBody } from './gemini';
 import { openrouterPreset } from './presets/openrouter';
 import { togetherPreset } from './presets/hosts';
 import { appDirectOrigins, keyedProviderOrigins, parseCustomProviders } from './endpoints';
 import { appCsp, vaultCsp } from '../../../csp.config';
-import type { ChatMessage, ProviderConfig, ProviderEvent, Transport } from './types';
+import type { ChatMessage, Part, ProviderConfig, ProviderEvent, Transport } from './types';
 import { accountById, providerConfigOf } from '../keys/accounts';
 
 const enc = new TextEncoder();
@@ -17,6 +19,19 @@ function sse(events: { event?: string; data: unknown }[]): Response {
 }
 
 const msg = (role: ChatMessage['role'], parts: ChatMessage['parts'], id: string = role): ChatMessage => ({ id, role, parts });
+
+describe('a call sent back', () => {
+  it('goes back to every provider as the model sent it, not as the app prepared it to run', () => {
+    // The app's prepared form adds what the model did not send (a default, an argument this conversation does not offer)
+    const call: Part = { type: 'tool', toolCallId: 'c1', name: 'preview_page', argsText: '{"path":"a.html"}', input: { path: 'a.html', wait_ms: 1500, nbl_replies: [] }, state: 'output-available', modelOutput: 'ok' };
+    const history = [msg('user', [{ type: 'text', text: 'x' }]), msg('assistant', [call]), msg('user', [{ type: 'text', text: 'y' }], 'u2')];
+    const sent = { path: 'a.html' };
+    expect(toAnthropic(history).messages[1]?.content).toContainEqual({ type: 'tool_use', id: 'c1', name: 'preview_page', input: sent });
+    expect(toGemini(history).contents[1]?.parts).toContainEqual({ functionCall: { name: 'preview_page', args: sent } });
+    expect(toOpenAIMessages(history)[1]).toMatchObject({ tool_calls: [{ function: { arguments: '{"path":"a.html"}' } }] });
+    expect(toResponsesInput(history).input).toContainEqual({ type: 'function_call', call_id: 'c1', name: 'preview_page', arguments: '{"path":"a.html"}' });
+  });
+});
 
 describe('Anthropic adapter', () => {
   it('keeps a tool call that comes without its id as an unknown block, since nothing could answer it', async () => {

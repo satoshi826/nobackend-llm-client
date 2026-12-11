@@ -20,6 +20,12 @@ import { classifyError, ProviderFailure } from './errors';
 import { send } from './send';
 import { fieldsOf, isRecord, listOf, numberOf, stringOf } from '../parse';
 
+/** A call's arguments as they go back to the model: as it sent them, never as the app prepared them to run */
+export const sentArgs = (t: Extract<Part, { type: 'tool' }>): string => t.argsText || '{}';
+
+/** sentArgs as an object, for an API that takes them so ({} when they do not parse) */
+export const sentInput = (t: Extract<Part, { type: 'tool' }>): Record<string, unknown> => fieldsOf(parseArgs(sentArgs(t)).input);
+
 /**
  * What the model reads for a tool call that failed, was denied or never ended, its answer stopped first (undefined for
  * one that ran): in English, whatever the UI language. The app's own texts come as modelError; a tool's raw error and
@@ -167,7 +173,7 @@ export function toOpenAIMessages(messages: ChatMessage[]): OpenAIMessage[] {
         msg.tool_calls = toolParts.map((t) => ({
           id: t.toolCallId,
           type: 'function',
-          function: { name: t.name, arguments: t.argsText || JSON.stringify(t.input ?? {}) }
+          function: { name: t.name, arguments: sentArgs(t) }
         }));
       }
       out.push(msg);

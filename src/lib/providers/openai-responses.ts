@@ -10,7 +10,7 @@
 import type { ChatMessage, ChatRequest, MediaPart, Part, ProviderAdapter, ProviderEvent, ProviderPreset, ReasoningSignature, Usage } from './types';
 import { classifyError } from './errors';
 import { openaiEfforts } from './apis';
-import { asksFlex, mediaOf, openAICompatibleAdapter, postStream, standardTier, stepsOf, textOf, toolResultText, type Fallback } from './openai-compatible';
+import { asksFlex, mediaOf, openAICompatibleAdapter, postStream, sentArgs, standardTier, stepsOf, textOf, toolResultText, type Fallback } from './openai-compatible';
 import { parseArgs, streamAnswer } from './stream';
 import { assertNever, fieldsOf, isRecord, listOf, numberOf, stringOf } from '../parse';
 
@@ -77,7 +77,7 @@ function stepItems(step: Part[]): InputItem[] {
       if (s?.provider === 'openai' && s.id) items.push({ type: 'reasoning', id: s.id, encrypted_content: s.value, summary: p.text ? [{ type: 'summary_text', text: p.text }] : [] });
     } else if (p.type === 'tool') {
       flush();
-      items.push({ type: 'function_call', call_id: p.toolCallId, name: p.name, arguments: p.argsText || JSON.stringify(p.input ?? {}) });
+      items.push({ type: 'function_call', call_id: p.toolCallId, name: p.name, arguments: sentArgs(p) });
     } else text += textOf([p]);
   }
   flush();
@@ -311,7 +311,12 @@ function* itemEnd(index: number, b: Open, item?: DoneItem): Generator<ProviderEv
   } else if (b.kind === 'reasoning') {
     const signature = item?.kind === 'reasoning' ? item.signature : undefined;
     yield { type: 'reasoning-end', index, ...(signature ? { signature } : {}) };
-  } else yield { type: 'tool-call-end', index, ...parseArgs((item?.kind === 'function_call' ? item.args : undefined) ?? b.args) };
+  } else {
+    const args = (item?.kind === 'function_call' ? item.args : undefined) ?? b.args;
+    // Arguments that came whole, with no delta, are the call's text as much as streamed ones
+    if (!b.args && args) yield { type: 'tool-call-delta', index, argsDelta: args };
+    yield { type: 'tool-call-end', index, ...parseArgs(args) };
+  }
 }
 
 export const openaiResponsesAdapter: ProviderAdapter = {

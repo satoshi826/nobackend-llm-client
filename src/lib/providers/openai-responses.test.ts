@@ -139,6 +139,21 @@ describe('Responses request', () => {
 });
 
 describe('Responses stream', () => {
+  it("keeps a call's arguments that come whole, with no delta, as the call's text", async () => {
+    const t = answering(() =>
+      sse([
+        { type: 'response.output_item.added', output_index: 0, item: { type: 'function_call', call_id: 'c1', name: 'read', arguments: '' } },
+        { type: 'response.output_item.done', output_index: 0, item: { type: 'function_call', call_id: 'c1', name: 'read', arguments: '{"path":"a"}' } },
+        done()
+      ])
+    );
+    const evs = await collect(openaiResponsesAdapter.chat(cfg, preset, { keyId: 'openai' }, req(), t));
+    expect(evs.filter((e) => e.type === 'tool-call-delta' || e.type === 'tool-call-end')).toEqual([
+      { type: 'tool-call-delta', index: 0, argsDelta: '{"path":"a"}' },
+      { type: 'tool-call-end', index: 0, input: { path: 'a' } }
+    ]);
+  });
+
   it('leaves out a call that comes without its call_id, since nothing could answer it', async () => {
     const t = answering(() =>
       sse([

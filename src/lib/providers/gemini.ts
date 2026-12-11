@@ -7,7 +7,7 @@
 // - Google Search grounding (tools: google_search) → sources; image output (responseModalities) → image events
 import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, Part, ProviderAdapter, ProviderEvent, Usage } from './types';
 import { classifyError } from './errors';
-import { keptStepOf, mediaOf, postStream, stepsOf, textOf, toolFailureText } from './openai-compatible';
+import { keptStepOf, mediaOf, postStream, sentInput, stepsOf, textOf, toolFailureText } from './openai-compatible';
 import { send } from './send';
 import { Blocks, streamAnswer } from './stream';
 import { t as tp } from './messages';
@@ -72,7 +72,7 @@ export function toGemini(messages: ChatMessage[]): Pick<GeminiBody, 'systemInstr
       if (raw) push('model', structuredClone(raw));
       else {
         const said = textOf(step);
-        push('model', [...(said.trim() ? [{ text: said }] : []), ...tools.map((t) => ({ functionCall: { name: t.name, args: t.input && typeof t.input === 'object' ? t.input : {} } }))]);
+        push('model', [...(said.trim() ? [{ text: said }] : []), ...tools.map((t) => ({ functionCall: { name: t.name, args: sentInput(t) } }))]);
       }
       // Every call gets its result (one a stopped answer left unfinished says so): a call without one is refused
       const results = tools.map((t) => ({ functionResponse: { ...(t.toolCallId.startsWith('gemini-') ? {} : { id: t.toolCallId }), name: t.name, response: toolResult(t) } }));

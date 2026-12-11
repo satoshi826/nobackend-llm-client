@@ -26,7 +26,7 @@
 //   the turn runs, naming the container (required after pause_turn); later turns send only the answer text.
 import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, ProviderAdapter, ProviderEvent, Part } from './types';
 import { classifyError } from './errors';
-import { keptStepOf, mediaOf, textOf, toolResultText } from './openai-compatible';
+import { keptStepOf, mediaOf, sentInput, textOf, toolResultText } from './openai-compatible';
 import { send } from './send';
 import { claudeThinking } from './apis';
 import { parseArgs, streamAnswer } from './stream';
@@ -126,7 +126,7 @@ export function toAnthropic(messages: ChatMessage[]): { system: string; messages
       for (const p of step) {
         if (p.type === 'reasoning') {
           if (p.signature?.provider === 'anthropic') blocks.push({ type: 'thinking', thinking: p.text, signature: p.signature.value });
-        } else if (p.type === 'tool') blocks.push({ type: 'tool_use', id: p.toolCallId, name: p.name, input: p.input && typeof p.input === 'object' ? p.input : {} });
+        } else if (p.type === 'tool') blocks.push({ type: 'tool_use', id: p.toolCallId, name: p.name, input: sentInput(p) });
         else {
           const text = textOf([p]);
           if (text.trim()) blocks.push({ type: 'text', text });

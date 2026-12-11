@@ -11,7 +11,8 @@ import { applyEvent, type BlockMap } from './events';
 import { buildRequestMessages, resolveMedia, turnMessages, type MediaCaps } from './request';
 import { t } from './messages';
 import { inEnglish, TranslatedError } from '../i18n';
-import { messageOf } from '../parse';
+import { fieldsOf, messageOf } from '../parse';
+import { parseArgs } from '../providers/stream';
 
 export { applyEvent } from './events';
 export { buildRequestMessages, turnMessages } from './request';
@@ -77,8 +78,8 @@ export interface ApprovalDecision {
   /** "Always allow" */
   always?: boolean;
   reason?: string;
-  /** Arguments edited by the user */
-  input?: unknown;
+  /** The argument the user edited (the tool's editable field) and what they made it */
+  edit?: { key: string; value: string };
 }
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
@@ -122,9 +123,14 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
   // A provider may pause a long server-side turn (pause_turn); it is continued a few times at most
   let pauses = 0;
   let steps = maxSteps;
-  // The same call made three times stops the turn (it is going in circles); a change made in between starts the count
-  // again, since reading or trying the same thing after a change is progress
+  // The same call made three times stops the turn (it is going in circles), one refused for its arguments too; a change
+  // made in between starts the count again, since reading or trying the same thing after a change is progress
   const callCounts = new Map<string, number>();
+  const repeated = (sig: string) => {
+    const n = (callCounts.get(sig) ?? 0) + 1;
+    callCounts.set(sig, n);
+    return n >= 3;
+  };
   const base = buildRequestMessages(o.history, o.systemPrompt, {
     resendReasoning: o.resendReasoning,
     providerId: o.provider.id,
@@ -253,7 +259,17 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
     };
     for (const call of calls) {
       if (o.signal.aborted) break;
-      if (call.state === 'output-error') continue; // argument parse failures go back to the model as is
+      // A call refused for its arguments goes back to the model with why, unless the model keeps making it
+      const refused = (e?: unknown) => {
+        if (repeated(call.name + call.argsText)) {
+          fail(call, new TranslatedError(() => t('run.repeated')));
+          stop = true;
+        } else if (e !== undefined) fail(call, e);
+      };
+      if (call.state === 'output-error') {
+        refused(); // arguments that did not parse
+        continue;
+      }
       const tool = tools.find((t) => t.name === call.name);
       if (!tool) {
         fail(call, new TranslatedError(() => t('run.unknownTool', { name: call.name })));
@@ -263,14 +279,11 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
       try {
         input = tool.prepare(call.input);
       } catch (e) {
-        fail(call, e);
+        refused(e);
         continue;
       }
       call.input = input;
-      const sig = call.name + JSON.stringify(input);
-      const n = (callCounts.get(sig) ?? 0) + 1;
-      callCounts.set(sig, n);
-      if (n >= 3) {
+      if (repeated(call.name + JSON.stringify(input))) {
         fail(call, new TranslatedError(() => t('run.repeated')));
         stop = true;
         continue;
@@ -322,9 +335,12 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
           o.onUpdate(msg);
           continue;
         }
-        if (d.input !== undefined) {
+        if (d.edit) {
+          // The edit is the call's now: the model reads its arguments with it
+          const edited = { ...fieldsOf(parseArgs(call.argsText).input), [d.edit.key]: d.edit.value };
+          call.argsText = JSON.stringify(edited);
           try {
-            input = tool.prepare(d.input);
+            input = tool.prepare(edited);
             call.input = input;
           } catch (e) {
             fail(call, e);

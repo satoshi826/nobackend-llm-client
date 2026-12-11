@@ -95,7 +95,9 @@ async function backFrames(page: Page): Promise<() => Promise<unknown>> {
   const viewport = page.viewportSize();
   if (!viewport) throw new Error('The page has no viewport size');
   for (const frame of page.mainFrame().childFrames()) {
-    const element = await frame.frameElement();
+    // A frame done with its job (a fetch page) may be taken away while this runs: it has nothing left to check
+    const element = await frame.frameElement().catch(() => undefined);
+    if (!element) continue;
     if (await element.evaluate((e: Element, sandbox) => e.matches(sandbox), SANDBOX)) continue;
     // A frame below the fold (the key vault's at the phone size) is checked too: what is behind it is read in view
     await element.scrollIntoViewIfNeeded();

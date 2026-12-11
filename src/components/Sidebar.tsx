@@ -83,7 +83,7 @@ const Row = memo(function Row({ c, active, snippet, noHover }: { c: Conversation
           value={title}
           autoFocus
           aria-label={t('side.renameLabel')}
-          onInput={(e) => setTitle((e.target as HTMLInputElement).value)}
+          onInput={(e) => setTitle(e.currentTarget.value)}
           onBlur={() => rename.close()}
           onKeyDown={(e) => e.key === 'Escape' && rename.close(true)}
         />

@@ -56,17 +56,10 @@ export async function extractText(file: File): Promise<Extracted> {
 let workerPort: Worker | null = null;
 /** The worker's URL as Trusted Types lets it through, made once: a page may create a policy of one name only once */
 let workerScriptUrl: string | undefined;
-/**
- * What of Trusted Types this module calls, which lib.dom does not declare: where the browser has none, the name is not
- * defined at all (so it is read after typeof). The URL it makes is a TrustedScriptURL, which Worker takes where its
- * type says string
- */
-declare const trustedTypes: { createPolicy(name: string, rules: { createScriptURL(u: string): string }): { createScriptURL(u: string): string } } | undefined;
-
 /** pdf.js worker created through a Trusted Types policy that allows only the bundled worker URL */
 function pdfWorker(url: string): Worker {
   if (workerPort) return workerPort;
-  const tt = typeof trustedTypes === 'undefined' ? undefined : trustedTypes;
+  const tt = globalThis.trustedTypes;
   const scriptUrl = (workerScriptUrl ??= tt
     ? tt
         .createPolicy('app-pdf', {

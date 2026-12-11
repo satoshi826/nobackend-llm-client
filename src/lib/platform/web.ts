@@ -8,8 +8,8 @@ export const platform: Platform = {
       // Under Trusted Types, register() needs a TrustedScriptURL. Use a dedicated policy that allows nothing but sw.js.
       const base = import.meta.env.BASE_URL;
       const sw = `${base}sw.js`;
-      const tt = (window as any).trustedTypes;
-      const swUrl = tt?.createPolicy
+      const tt = globalThis.trustedTypes;
+      const swUrl = tt
         ? tt.createPolicy('app-sw', {
             createScriptURL: (u: string) => {
               if (u !== sw) throw new TypeError('Service Worker URL not allowed');

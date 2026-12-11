@@ -69,34 +69,6 @@
       "rules": { "typescript/no-non-null-assertion": "off" }
     },
     {
-      "files": ["src/lib/platform/**"],
-      "rules": { "typescript/no-explicit-any": "off" }
-    },
-    {
-      "files": ["scripts/e2e/**", "src/components/**", "src/lib/platform/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
-      "rules": { "typescript/consistent-type-assertions": "off" }
-    },
-    {
-      "files": ["scripts/e2e/**", "src/components/**"],
-      "rules": { "typescript/no-non-null-assertion": "off" }
-    },
-    {
-      "files": ["src/lib/platform/**"],
-      "rules": { "typescript/no-unsafe-assignment": "off" }
-    },
-    {
-      "files": ["src/lib/platform/**"],
-      "rules": { "typescript/no-unsafe-member-access": "off" }
-    },
-    {
-      "files": ["src/lib/platform/**"],
-      "rules": { "typescript/no-unsafe-call": "off" }
-    },
-    {
-      "files": ["src/lib/platform/**"],
-      "rules": { "typescript/no-unsafe-argument": "off" }
-    },
-    {
       "files": ["src/lib/db/**"],
       "rules": { "typescript/await-thenable": "off" }
     },
@@ -113,7 +85,7 @@
       "rules": { "typescript/no-implied-eval": "off" }
     },
     {
-      "files": ["scripts/e2e/**", "src/App.tsx", "src/features/files/**", "src/features/media/**", "src/state/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
+      "files": ["src/App.tsx", "src/features/files/**", "src/features/media/**", "src/state/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
       "rules": { "typescript/no-meaningless-void-operator": "off" }
     },
     {

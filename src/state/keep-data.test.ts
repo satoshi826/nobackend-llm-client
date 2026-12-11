@@ -1,16 +1,24 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { describe, expect, it, vi } from 'vitest';
+import { fake } from '../test-fakes';
 
 const DAY = 24 * 60 * 60 * 1000;
 
+interface PageLoad {
+  kept?: boolean;
+  permission?: PermissionState;
+  installed?: boolean;
+  askedAt?: number | null;
+}
+
 /** A fresh page load: the browser's answers, and when the app last asked (in the stored settings) */
-async function load({ kept = false, permission = 'prompt', installed = false, askedAt = null as number | null } = {}) {
+async function load({ kept = false, permission = 'prompt', installed = false, askedAt = null }: PageLoad = {}) {
   vi.resetModules();
   const persist = vi.fn(async () => false);
   Object.defineProperty(navigator, 'storage', { configurable: true, value: { persisted: async () => kept, persist } });
   Object.defineProperty(navigator, 'permissions', { configurable: true, value: { query: async () => ({ state: permission }) } });
-  window.matchMedia = ((q: string) => ({ matches: installed && q === '(display-mode: standalone)' })) as typeof window.matchMedia;
+  window.matchMedia = (q) => fake<MediaQueryList>({ matches: installed && q === '(display-mode: standalone)' });
   const { DEFAULT_SETTINGS, settings } = await import('./settings');
   settings.value = { ...DEFAULT_SETTINGS, keepDataAskedAt: askedAt };
   const m = await import('./keep-data');

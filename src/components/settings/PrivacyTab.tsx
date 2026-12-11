@@ -7,7 +7,7 @@ import { saveSettings, settings } from '../../state/settings';
 import { showToast } from '../../state/ui';
 import { dataKept } from '../../state/keep-data';
 import { getPreset } from '../../lib/providers/registry';
-import { accountById } from '../../lib/keys/accounts';
+import { SERVICES } from '../../lib/tools/services';
 import { FETCH_ROUTES } from '../../lib/fetcher/config';
 import { filesFolder, fileUsage } from '../../lib/db/files';
 import { askConfirm } from '../ConfirmDialog';
@@ -19,8 +19,14 @@ import { Group, Row, ToggleRow } from './settings-ui';
 import { t } from './messages';
 import { sentences, t as tc } from '../messages';
 import { formatBytes, formatDateTime, formatNumber } from '../../lib/i18n';
+import { fieldsOf, finiteOf, messageOf, recordOf } from '../../lib/parse';
 
 const ONE_DECIMAL = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
+
+/** A destination, what goes there, and a second line where needed */
+type Destination = [dest: string, what: string, more?: string];
+/** A part of the storage and its size in bytes */
+type Part = [name: string, bytes: number];
 
 export function PrivacyTab() {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -45,7 +51,7 @@ export function PrivacyTab() {
       showToast(r.skipped ? t('privacy.importedSkipped', { items: list, skipped: formatNumber(r.skipped) }) : t('privacy.imported', { items: list }));
     } catch (err) {
       if (err instanceof BackupPasswordNeeded) setPendingFile(f);
-      else showToast((err as Error).message, 'error');
+      else showToast(messageOf(err), 'error');
     }
   };
   const [binUsage, setBinUsage] = useState<{ count: number; bytes: number } | null>(null);
@@ -61,10 +67,9 @@ export function PrivacyTab() {
   useEffect(() => {
     void navigator.storage?.estimate?.().then((est) => setUsage({ used: est?.usage ?? 0, quota: est?.quota ?? 0 }));
   }, []);
-  // A destination, what goes there, and a second line where needed
-  const rows: [string, string, string?][] = [
+  const rows: Destination[] = [
     ...enabledProviders.value.map(
-      (p) => {
+      (p): Destination => {
         const preset = getPreset(p.id);
         const note = preset.copy?.destinationNote;
         return [
@@ -72,12 +77,12 @@ export function PrivacyTab() {
           note ? t('privacy.destProviderNote', { name: p.name, note }) : t('privacy.destProvider', { name: p.name }),
           // The provider's own web search: queries go to the provider too (what it costs is told in the Web tab)
           preset.nativeWebSearch ? t('privacy.destSearch') : undefined
-        ] as [string, string, string?];
+        ];
       }
     ),
-    [accountById('tavily')!.host, t('privacy.destTavily')],
+    [new URL(SERVICES.tavily.baseUrl).host, t('privacy.destTavily')],
     [t('privacy.destPages'), t('privacy.destPagesText', { jina: new URL(FETCH_ROUTES.jina).host })],
-    ...(FETCH_ROUTES.relay ? [[new URL(FETCH_ROUTES.relay).host, t('privacy.destRelay')] as [string, string]] : []),
+    ...(FETCH_ROUTES.relay ? [[new URL(FETCH_ROUTES.relay).host, t('privacy.destRelay')] satisfies Destination] : []),
     ...enabledProviders.value.flatMap((p) => getPreset(p.id).copy?.extraDestinations ?? []),
     [t('privacy.destOrigin'), t('privacy.destOriginText')]
   ];
@@ -115,8 +120,8 @@ export function PrivacyTab() {
             below={
               <div class="space-y-2">
                 <div class="grid gap-2 sm:grid-cols-2">
-                  <TextField type="password" autocomplete="new-password" placeholder={t('privacy.passwordPlaceholder')} value={pw1} onInput={(e) => setPw1((e.target as HTMLInputElement).value)} aria-label={t('privacy.passwordLabel')} />
-                  <TextField type="password" autocomplete="new-password" placeholder={t('privacy.passwordConfirmPlaceholder')} value={pw2} onInput={(e) => setPw2((e.target as HTMLInputElement).value)} aria-label={t('privacy.passwordConfirmLabel')} />
+                  <TextField type="password" autocomplete="new-password" placeholder={t('privacy.passwordPlaceholder')} value={pw1} onInput={(e) => setPw1(e.currentTarget.value)} aria-label={t('privacy.passwordLabel')} />
+                  <TextField type="password" autocomplete="new-password" placeholder={t('privacy.passwordConfirmPlaceholder')} value={pw2} onInput={(e) => setPw2(e.currentTarget.value)} aria-label={t('privacy.passwordConfirmLabel')} />
                 </div>
                 {pw1.length >= 8 && pw2 && pw1 !== pw2 && <p class="text-xs text-danger">{t('privacy.passwordMismatch')}</p>}
               </div>
@@ -146,7 +151,7 @@ export function PrivacyTab() {
                       setPw1('');
                       setPw2('');
                     } catch (err) {
-                      showToast((err as Error).message, 'error');
+                      showToast(messageOf(err), 'error');
                     } finally {
                       setBusy(false);
                     }
@@ -175,7 +180,7 @@ export function PrivacyTab() {
                   }}
                 >
                   <span class="text-xs text-muted">{t('privacy.fileEncrypted', { name: pendingFile.name })}</span>
-                  <TextField type="password" autocomplete="current-password" placeholder={t('privacy.password')} value={importPw} onInput={(e) => setImportPw((e.target as HTMLInputElement).value)} aria-label={t('privacy.passwordLabel')} data-autofocus />
+                  <TextField type="password" autocomplete="current-password" placeholder={t('privacy.password')} value={importPw} onInput={(e) => setImportPw(e.currentTarget.value)} aria-label={t('privacy.passwordLabel')} data-autofocus />
                   <Button variant="primary" type="submit" disabled={!importPw}>
                     <Icon name="key" />
                     {t('privacy.decryptImport')}
@@ -188,8 +193,9 @@ export function PrivacyTab() {
                 type="file"
                 class="hidden"
                 onChange={async (e) => {
-                  const f = (e.target as HTMLInputElement).files?.[0];
-                  (e.target as HTMLInputElement).value = '';
+                  const input = e.currentTarget;
+                  const f = input.files?.[0];
+                  input.value = '';
                   if (f) await doImport(f);
                 }}
               />
@@ -203,18 +209,18 @@ export function PrivacyTab() {
           below={
             <Button
               variant="danger"
-              onClick={async () =>
-                void askConfirm({
+              onClick={async () => {
+                const files = filesFolder();
+                const ok = await askConfirm({
                   title: t('privacy.wipeTitle'),
                   // The files the user keeps in a folder on disk are theirs: deleting the app's data leaves them
-                  message: filesFolder() ? t('privacy.wipeConfirmFolder', { folder: await filesFolder()!.location() }) : t('privacy.wipeConfirm'),
+                  message: files ? t('privacy.wipeConfirmFolder', { folder: await files.location() }) : t('privacy.wipeConfirm'),
                   confirmLabel: t('privacy.wipeButton'),
                   danger: true,
                   requireText: t('privacy.deleteWord')
-                }).then((ok) => {
-                  if (ok) void wipeEverything();
-                })
-              }
+                });
+                if (ok) void wipeEverything();
+              }}
             >
               <Icon name="trash" />
               {t('privacy.wipeTitle')}
@@ -240,8 +246,9 @@ function StorageParts() {
         onClick={async () => {
           setParts('loading');
           const [b, est] = await Promise.all([storageBreakdown(), navigator.storage?.estimate?.()]);
-          const details = (est as { usageDetails?: Record<string, number> } | undefined)?.usageDetails;
-          setParts({ b, used: est?.usage ?? 0, caches: details?.caches ?? 0 });
+          // Chromium's per-store split, which lib.dom does not declare
+          const details = recordOf(fieldsOf(est).usageDetails, finiteOf);
+          setParts({ b, used: est?.usage ?? 0, caches: details.caches ?? 0 });
         }}
       >
         <Icon name="chart" class="size-3.5" />
@@ -257,15 +264,15 @@ function StorageParts() {
     );
   const { b, used, caches } = parts;
   const known = b.conversations.bytes + b.texts.bytes + b.images.bytes + b.videos.bytes + b.others.bytes + b.other + caches;
-  const rows: [string, number][] = [
+  const rows: Part[] = [
     [t('privacy.partConversations', { n: formatNumber(b.conversations.count) }), b.conversations.bytes],
     [t('privacy.partFiles', { n: formatNumber(b.texts.count) }), b.texts.bytes],
     [t('privacy.partImages', { n: formatNumber(b.images.count) }), b.images.bytes],
-    ...(b.videos.count ? [[t('privacy.partVideos', { n: formatNumber(b.videos.count) }), b.videos.bytes] as [string, number]] : []),
-    ...(b.others.count ? [[t('privacy.partOthers', { n: formatNumber(b.others.count) }), b.others.bytes] as [string, number]] : []),
+    ...(b.videos.count ? [[t('privacy.partVideos', { n: formatNumber(b.videos.count) }), b.videos.bytes] satisfies Part] : []),
+    ...(b.others.count ? [[t('privacy.partOthers', { n: formatNumber(b.others.count) }), b.others.bytes] satisfies Part] : []),
     [t('privacy.partOther'), b.other],
-    ...(caches ? [[t('privacy.partApp'), caches] as [string, number]] : []),
-    ...(used > known ? [[t('privacy.partBrowser'), used - known] as [string, number]] : [])
+    ...(caches ? [[t('privacy.partApp'), caches] satisfies Part] : []),
+    ...(used > known ? [[t('privacy.partBrowser'), used - known] satisfies Part] : [])
   ];
   return (
     <div class="space-y-1.5">

@@ -5,6 +5,15 @@ import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { addVenice, answer, ask, composer, conversation, deflatedZip, exportBackup, type Flow, importBackup, openSettings, pickFiles, settled, stored, until, vault } from './helpers.ts';
 
+declare global {
+  interface Window {
+    /** How often the page asked the browser to keep the data (install) */
+    keepAsked?: number;
+    /** How often the page showed the browser's install dialog (install) */
+    installPrompted?: number;
+  }
+}
+
 export const lock: Flow = {
   name: 'lock',
   label: 'set a passphrase → reload → locked → unlock → the conversation is readable',
@@ -136,31 +145,29 @@ export const backup: Flow = {
 
 /** The browser says no to keeping the data (as Chrome does for a site it does not know well), and counts the asks */
 function browserSaysNo() {
-  const w = window as unknown as { keepAsked: number };
-  w.keepAsked = 0;
+  window.keepAsked = 0;
   if (typeof StorageManager === 'undefined') return;
   // On the prototype: WebKit ignores what is set on navigator.storage itself
   Object.defineProperties(StorageManager.prototype, {
     persisted: { value: async () => false },
     persist: {
       value: async () => {
-        w.keepAsked++;
+        window.keepAsked = (window.keepAsked ?? 0) + 1;
         return false;
       }
     }
   });
 }
-const keepAsked = (page: Page) => page.evaluate(() => (window as unknown as { keepAsked: number }).keepAsked);
+const keepAsked = (page: Page) => page.evaluate(() => window.keepAsked);
 
 /** The browser offers to install the app (as Chrome does once it finds the app installable); its prompt is counted */
 const offerInstall = (page: Page) =>
   page.evaluate(() => {
-    const w = window as unknown as { installPrompted: number };
-    w.installPrompted = 0;
-    const e = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), { prompt: async () => void w.installPrompted++ });
+    window.installPrompted = 0;
+    const e = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), { prompt: async () => void (window.installPrompted = (window.installPrompted ?? 0) + 1) });
     dispatchEvent(e);
   });
-const installPrompted = (page: Page) => page.evaluate(() => (window as unknown as { installPrompted: number }).installPrompted);
+const installPrompted = (page: Page) => page.evaluate(() => window.installPrompted);
 const keepNote = (page: Page) => page.getByRole('region', { name: 'If nothing changes, the browser may delete your data' });
 /** The caution mark on Settings in the sidebar */
 const settingsMark = (page: Page) => page.locator('#settings-mark');
@@ -261,17 +268,19 @@ export const install: Flow = {
 const clearSiteData = (page: Page, withLocalStorage: boolean) =>
   page.evaluate(async (all) => {
     if (all) localStorage.clear();
-    for (const { name } of await indexedDB.databases())
+    for (const { name } of await indexedDB.databases()) {
+      if (name === undefined) continue;
       await new Promise<void>((done) => {
-        const req = indexedDB.deleteDatabase(name!);
+        const req = indexedDB.deleteDatabase(name);
         // Blocked while a page holds it open: deleted once the reload closes it, before anything opens it again
         req.onsuccess = req.onerror = req.onblocked = () => done();
       });
+    }
   }, withLocalStorage);
 
 /** The copy in localStorage holds the text (written a moment after the data changes) */
 const copied = (page: Page, text: string) =>
-  until(`the copy to hold ${text}`, () => page.evaluate((t) => Object.keys(localStorage).some((k) => /:mirror:/.test(k) && localStorage.getItem(k)!.includes(t)), text));
+  until(`the copy to hold ${text}`, () => page.evaluate((t) => Object.keys(localStorage).some((k) => /:mirror:/.test(k) && (localStorage.getItem(k) ?? '').includes(t)), text));
 
 export const mirror: Flow = {
   name: 'mirror',

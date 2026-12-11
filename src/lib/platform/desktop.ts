@@ -4,5 +4,6 @@ import type { Platform } from './types';
 
 export const platform: Platform = {
   startOffline() {},
-  checksForUpdates: false
+  checksForUpdates: false,
+  dataMayBeDeleted: false
 };

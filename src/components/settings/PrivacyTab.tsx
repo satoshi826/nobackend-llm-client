@@ -5,14 +5,14 @@ import { vaultState } from '../../state/keys';
 import { enabledProviders, hostOfProvider } from '../../state/models';
 import { saveSettings, settings } from '../../state/settings';
 import { showToast } from '../../state/ui';
-import { dataKept, installApp, installPrompt, requestKeepData } from '../../state/keep-data';
+import { dataKept } from '../../state/keep-data';
 import { getPreset } from '../../lib/providers/registry';
 import { accountById } from '../../lib/keys/accounts';
 import { FETCH_ROUTES } from '../../lib/fetcher/config';
 import { filesFolder, fileUsage } from '../../lib/db/files';
 import { askConfirm } from '../ConfirmDialog';
-import { canRestoreFromFolder, restoreFromFolder } from '../restore-folder';
-import { safariClearsData } from '../device';
+import { canPickFolder, restoreFromFolder } from '../data-folder';
+import { KeepDataGroup } from './KeepDataGroup';
 
 import { Button, HelpTip, Icon, Spinner, TextField } from '../ui';
 import { Group, Row, ToggleRow } from './settings-ui';
@@ -83,6 +83,7 @@ export function PrivacyTab() {
   ];
   return (
     <div class="space-y-8 text-sm">
+      <KeepDataGroup />
       <Group title={t('privacy.destinations')} help={t('privacy.destinationsHelp')}>
         {/* Two columns where there is room; on a phone the description goes under the destination */}
         {rows.map(([dest, what, more]) => (
@@ -102,37 +103,6 @@ export function PrivacyTab() {
             label={t('privacy.usage', { used: formatBytes(usage.used), quota: formatBytes(usage.quota) })}
             hint={kept ? t('privacy.persisted') : t('privacy.notPersisted')}
             help={t('privacy.persistHelp')}
-            below={
-              (!kept || installPrompt.value || safariClearsData) && (
-                <div class="space-y-2.5">
-                  {(!kept || installPrompt.value) && (
-                    <div class="flex flex-wrap gap-2">
-                      {!kept && (
-                        <Button
-                          variant="outline"
-                          class="text-xs"
-                          onClick={async () => {
-                            const ok = await requestKeepData();
-                            showToast(ok ? t('privacy.persistGranted') : t('privacy.persistDenied'), ok ? 'info' : 'error');
-                          }}
-                        >
-                          <Icon name="shield" class="size-3.5" />
-                          {t('privacy.requestPersist')}
-                        </Button>
-                      )}
-                      {/* The browser offers to install the app (Chrome, Edge); installed, the browser keeps the data */}
-                      {installPrompt.value && (
-                        <Button variant="outline" class="text-xs" onClick={() => void installApp()}>
-                          <Icon name="install" class="size-3.5" />
-                          {t('privacy.install')}
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                  {safariClearsData && <p class="text-xs text-warn">{t('privacy.iosHomeScreen')}</p>}
-                </div>
-              )
-            }
           />
         )}
         {folder && <Row label={t('privacy.folderUsage', { size: formatBytes(folder.bytes), n: formatNumber(folder.count) })} hint={folder.location} />}
@@ -189,7 +159,7 @@ export function PrivacyTab() {
                   <Icon name="upload" />
                   {t('privacy.import')}
                 </Button>
-                {canRestoreFromFolder && (
+                {canPickFolder && (
                   <Button variant="outline" onClick={() => void restoreFromFolder()}>
                     <Icon name="folder" />
                     {tc('app.restoreFolder')}

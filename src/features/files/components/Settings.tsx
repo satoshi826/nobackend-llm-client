@@ -7,7 +7,7 @@ import { allowFolder, fileSettings, filesFolder, folderAccess, folderChoice, mov
 import { formatDateTime, formatNumber } from '../../../lib/i18n';
 import { copyState, takeOverCopy } from '../../../state/folder-copy';
 import { t } from '../messages';
-import { sentences } from '../../../components/messages';
+import { sentences, t as tc } from '../../../components/messages';
 
 export function FilesSettings() {
   const f = filesFolder();
@@ -33,7 +33,7 @@ export function FilesSettings() {
       </Group>
       {folderChoice ? (
         <Group title={t('settings.folder')} help={t('where.help')}>
-          {f ? <PickedFolder name={folder} /> : <Row label={t('where.browser')} hint={moving.value ?? t('where.browserHint')} control={<MoveButton onClick={() => void moveToFolder()} label={t('where.toFolder')} />} />}
+          {f ? <PickedFolder name={folder} /> : <Row label={t('where.browser')} hint={moving.value ?? t('where.browserHint')} control={<MoveButton onClick={() => void moveToFolder()} label={tc('where.toFolder')} />} />}
         </Group>
       ) : (
         f && (
@@ -87,7 +87,7 @@ function PickedFolder({ name }: { name: string }) {
               {t('where.takeOver')}
             </Button>
           )}
-          <MoveButton onClick={() => void moveToBrowser(name)} label={t('where.toBrowser')} />
+          <MoveButton onClick={() => void moveToBrowser(name)} label={tc('where.toBrowser')} />
         </div>
       }
     />

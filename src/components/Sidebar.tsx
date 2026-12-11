@@ -13,7 +13,8 @@ import { newerBuild } from '../state/version';
 import { composerFocus, openSettings, showToast, sidebarOpen, sidebarTab } from '../state/ui';
 import { DEFAULT_SETTINGS, SIDEBAR_WIDTH, saveSettings, settings } from '../state/settings';
 import { touchDevice } from './device';
-import { Button, EmptyState, Icon, IconButton, MoreMark, RowHighlight, SearchField, Segmented, TextField, cx, useBatches, useInPlace, useMediaQuery, useSelectedBox } from './ui';
+import { warnDataAtRisk } from '../state/keep-data';
+import { Button, CautionDot, EmptyState, Icon, IconButton, MoreMark, RowHighlight, SearchField, Segmented, TextField, cx, useBatches, useInPlace, useMediaQuery, useSelectedBox } from './ui';
 import { askConfirm, askConfirmWithCheck } from './ConfirmDialog';
 import { sidebarTabs, textOf } from './extensions';
 import { t } from './messages';
@@ -340,9 +341,10 @@ export function Sidebar() {
         {ActivePanel ? <ActivePanel /> : <Chats />}
         <Notices />
         <div class="flex items-center gap-2 border-t border-line p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-          <Button class="justify-start" onClick={() => openSettings()}>
+          <Button class="justify-start" aria-describedby={warnDataAtRisk.value ? 'settings-mark' : undefined} onClick={() => openSettings()}>
             <Icon name="settings" />
             {t('side.settings')}
+            {warnDataAtRisk.value && <CautionDot id="settings-mark" label={t('keep.atRisk')} />}
           </Button>
           {dataLock.value === 'unlocked' && (
             <IconButton label={t('side.lock')} title={t('side.lockTitle')} onClick={() => void lockNow()}>

@@ -7,7 +7,7 @@ import { currentId, shownId } from '../../state/conversations';
 import { chatProviderId, shownSetup } from '../../state/setup';
 import { Header } from './Header';
 import { Composer } from './Composer';
-import { InstallNote } from './InstallNote';
+import { KeepNote } from './KeepNote';
 import { LossNote } from './LossNote';
 import { MessageList, MessageSkeleton } from './MessageList';
 import { EmptyState, KeySetup, PassphrasePrompt, ProviderChooser } from './Onboarding';
@@ -78,7 +78,7 @@ export function ChatView() {
       )}
       {hasComposer && (
         <div key="bottom" ref={bottom} class="pointer-events-none absolute inset-x-0 bottom-0 z-20 [&>*]:pointer-events-auto">
-          <InstallNote />
+          <KeepNote />
           <Composer />
         </div>
       )}

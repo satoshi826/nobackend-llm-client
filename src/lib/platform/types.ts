@@ -6,4 +6,6 @@ export interface Platform {
   startOffline(): void;
   /** The app learns about newer builds itself (/version.json). Otherwise something outside updates it (the desktop shell) */
   checksForUpdates: boolean;
+  /** A browser may delete the app's data unasked (the web); the desktop app's data stays until the app is removed */
+  dataMayBeDeleted: boolean;
 }

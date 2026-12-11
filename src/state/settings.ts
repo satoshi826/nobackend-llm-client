@@ -32,10 +32,12 @@ export interface Settings {
   /** When the app last asked the browser to keep its data (state/keep-data.ts) */
   keepDataAskedAt: number | null;
   /**
-   * When the offer to install the app was last taken or closed: it comes back a week later while the browser still
-   * does not keep the data (Settings → Privacy offers it all the time)
+   * When the note that the data is at risk was last taken or closed: it comes back 5 days later while the data is
+   * still at risk (state/keep-data.ts; Settings → Privacy offers the ways to keep it all the time)
    */
-  installNoteAt: number | null;
+  keepNoteAt: number | null;
+  /** Whether the app tells the user, by the note and a mark on Settings, that the browser may delete the data */
+  dataRiskNotes: boolean;
   /**
    * Connections turned on. A provider is a connection while its key is stored (state/models.ts connections); one that
    * needs no key is a connection while it is here. A connection with a key that is not here is turned off
@@ -98,7 +100,8 @@ export const DEFAULT_SETTINGS: Settings = {
   maxToolSteps: 25,
   lastBackupAt: null,
   keepDataAskedAt: null,
-  installNoteAt: null,
+  keepNoteAt: null,
+  dataRiskNotes: true,
   enabledProviders: [],
   addresses: {},
   resendReasoning: true,

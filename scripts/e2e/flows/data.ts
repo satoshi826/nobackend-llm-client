@@ -161,82 +161,98 @@ const offerInstall = (page: Page) =>
     dispatchEvent(e);
   });
 const installPrompted = (page: Page) => page.evaluate(() => (window as unknown as { installPrompted: number }).installPrompted);
-const installNote = (page: Page) => page.getByRole('region', { name: 'Install the app to keep your data' });
+const keepNote = (page: Page) => page.getByRole('region', { name: 'If nothing changes, the browser may delete your data' });
+/** The caution mark on Settings in the sidebar */
+const settingsMark = (page: Page) => page.locator('#settings-mark');
+/** Moves the page's clock on from its next load (each call adds to the ones before) */
+const daysLater = (page: Page, days: number) =>
+  page.addInitScript((ms) => {
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + ms;
+  }, days * 24 * 3600 * 1000);
 
 export const install: Flow = {
   name: 'install',
-  label: 'the browser is asked to keep the data, and the offer to install the app shows, once the first conversation is saved, not on load → after a reload the browser is not asked again, and the offer, closed, does not come back → a week later, the data still not kept, it comes back → Settings asks the browser again and still installs; installed from the offer, the browser is asked again to keep the data → Chrome on Android that offers nothing gets the steps from its menu',
+  label: 'the browser is asked to keep the data once the first conversation is saved, not on load, and Settings is marked while it does not → the note that the browser may delete the data waits until the app is used a while (a week after the first conversation), then offers the folder (or installing, where no folder can be picked); "Ways to keep it" opens them in Settings → closed, it stays away 5 days, then comes back → Settings asks the browser again and installs → turning the notes off takes the note and the mark away → installed from the offer, the browser is asked again → Chrome on Android with no folder to pick gets the steps from its menu',
   async run({ page, url, newContext, a11y, focus, shot }) {
     await page.context().addInitScript(browserSaysNo);
     await page.goto(url);
     await offerInstall(page);
     await addVenice(page);
     if (await keepAsked(page)) throw new Error('The browser was asked before anything was saved');
-    if (await installNote(page).count()) throw new Error('The offer to install shows before anything is saved');
+    await settingsMark(page).waitFor({ state: 'attached' });
     await ask(page, 'Something worth keeping');
     await until('the browser to be asked to keep the data', async () => (await keepAsked(page)) === 1);
-    await installNote(page).waitFor();
-    await a11y('install offer');
-    await focus('install offer');
-    await shot('install offer');
-    await installNote(page).getByRole('button', { name: 'Close' }).click();
-    await installNote(page).waitFor({ state: 'detached' });
-    await until('the closed offer to be saved', () => stored(page, '"installNoteAt":1'));
+    if (await keepNote(page).count()) throw new Error('The note showed to someone who has just started');
+
+    // A week after the first conversation
+    await daysLater(page, 8);
+    await page.reload();
+    await offerInstall(page);
+    await keepNote(page).waitFor();
+    // The strongest way this browser has: the folder where it lets the user pick one (Chromium), else installing
+    const strongest = (await page.evaluate(() => 'showDirectoryPicker' in window)) ? 'Keep in a folder' : 'Install';
+    await keepNote(page).getByRole('button', { name: strongest, exact: true }).waitFor();
+    await a11y('keep note');
+    await focus('keep note');
+    await shot('keep note');
+    await keepNote(page).getByRole('button', { name: 'Ways to keep it' }).click();
+    await page.getByRole('dialog').getByText('Keeping your data').waitFor();
+    await shot('ways to keep the data');
+    await page.keyboard.press('Escape');
+    await keepNote(page).getByRole('button', { name: 'Close' }).click();
+    await keepNote(page).waitFor({ state: 'detached' });
+    await until('the closed note to be saved', () => stored(page, '"keepNoteAt":1'));
+    await daysLater(page, 4);
     await page.reload();
     await offerInstall(page);
     await answer(page, 'Something worth keeping').waitFor();
-    await ask(page, 'More to keep');
-    // A week has not passed since the browser said no
-    if (await keepAsked(page)) throw new Error('The browser was asked again within a week');
-    if (await installNote(page).count()) throw new Error('The offer to install came back after it was closed');
-    // A week later, the browser still not keeping the data
-    await page.addInitScript(() => {
-      const now = Date.now.bind(Date);
-      Date.now = () => now() + 8 * 24 * 3600 * 1000;
-    });
+    if (await keepNote(page).count()) throw new Error('The note came back within 5 days of being closed');
+    await daysLater(page, 2);
     await page.reload();
     await offerInstall(page);
-    await installNote(page).waitFor();
+    await keepNote(page).waitFor();
+
     await openSettings(page, 'Privacy and data');
-    await page.getByRole('button', { name: 'Request persistent storage' }).click();
+    await page.getByRole('button', { name: 'Ask to keep it' }).click();
     await page.getByRole('alert').filter({ hasText: "The browser didn't allow persistent storage" }).waitFor();
     if ((await keepAsked(page)) !== 1) throw new Error('The button in Settings did not ask the browser');
     await page.getByRole('button', { name: 'Install the app' }).click();
     await until('the browser to show its install dialog', async () => (await installPrompted(page)) === 1);
     await page.getByRole('button', { name: 'Install the app' }).waitFor({ state: 'detached' });
+    await page.getByRole('switch', { name: /Tell me when the data isn't kept safe/ }).uncheck();
+    await page.keyboard.press('Escape');
+    await keepNote(page).waitFor({ state: 'detached' });
+    await settingsMark(page).waitFor({ state: 'detached' });
 
-    // Installed from the offer: not offered again, and the browser, which counts installed apps, is asked at once
+    // Installed: the browser, which counts installed apps, is asked again at once
     const other = await (await newContext()).newPage();
     await other.context().addInitScript(browserSaysNo);
     await other.goto(url);
-    await offerInstall(other);
     await addVenice(other);
     await ask(other, 'Something worth keeping');
-    await installNote(other).getByRole('button', { name: 'Install', exact: true }).click();
-    await until('the browser to show its install dialog', async () => (await installPrompted(other)) === 1);
-    await installNote(other).waitFor({ state: 'detached' });
-    await until('the offer taken to be saved', () => stored(other, '"installNoteAt":1'));
+    await until('the browser to be asked to keep the data', async () => (await keepAsked(other)) === 1);
     await other.evaluate(() => dispatchEvent(new Event('appinstalled')));
     await until('the browser to be asked again to keep the data', async () => (await keepAsked(other)) === 2);
-    await other.reload();
-    await offerInstall(other);
-    await answer(other, 'Something worth keeping').waitFor();
-    if (await installNote(other).count()) throw new Error('The offer to install came back after the app was installed');
     await other.close();
 
-    // Chrome on Android, which may not offer to install: the steps from its menu, with no Install button
+    // Chrome on Android, which may not offer to install and has no folder to pick: the steps from its menu
     const android = await (await newContext()).newPage();
     await android.context().addInitScript(browserSaysNo);
-    await android.context().addInitScript(() =>
-      Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36' })
-    );
+    await android.context().addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36' });
+      Reflect.deleteProperty(Window.prototype, 'showDirectoryPicker');
+      Reflect.deleteProperty(window, 'showDirectoryPicker');
+    });
     await android.goto(url);
     await addVenice(android);
     await ask(android, 'Something worth keeping');
-    await installNote(android).getByText('Install app').waitFor();
-    if (await installNote(android).getByRole('button', { name: 'Install', exact: true }).count()) throw new Error('Chrome on Android got an Install button with no offer to use');
-    await installNote(android).getByRole('button', { name: 'Close' }).click();
-    await installNote(android).waitFor({ state: 'detached' });
+    await daysLater(android, 8);
+    await android.reload();
+    await keepNote(android).getByText('Install app').waitFor();
+    if (await keepNote(android).getByRole('button', { name: 'Install', exact: true }).count()) throw new Error('Chrome on Android got an Install button with no offer to use');
+    await keepNote(android).getByRole('button', { name: 'Close' }).click();
+    await keepNote(android).waitFor({ state: 'detached' });
     await android.close();
   }
 };

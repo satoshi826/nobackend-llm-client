@@ -8,11 +8,12 @@ import { dataLock } from '../../state/lock';
 import { closeLoss, loss, restoreCopy } from '../../state/mirror';
 import { showToast } from '../../state/ui';
 import { askConfirm } from '../ConfirmDialog';
-import { canRestoreFromFolder, restoreFromFolder } from '../restore-folder';
+import { canPickFolder, restoreFromFolder } from '../data-folder';
 import { Button, Icon, Spinner } from '../ui';
 import { t as tc } from '../messages';
 import { WithSettingsLink } from './Onboarding';
 import { t } from './messages';
+import { messageOf } from '../../lib/parse';
 
 export function LossNote() {
   const [busy, setBusy] = useState(false);
@@ -30,7 +31,7 @@ export function LossNote() {
       await restoreCopy();
     } catch (e) {
       setBusy(false);
-      showToast(t('loss.failed', { message: (e as Error).message }), 'error');
+      showToast(t('loss.failed', { message: messageOf(e) }), 'error');
     }
   };
   const decline = () =>
@@ -59,7 +60,7 @@ export function LossNote() {
             <>
               <p>{t('loss.what', { conversations: n(l.before.conversations), skills: n(l.before.skills), files: n(l.before.files) })}</p>
               <p>{copy ? t('loss.copy', { skills: n(copy.skills) }) : t('loss.noCopy')}</p>
-              {canRestoreFromFolder && <p>{t('loss.folder')}</p>}
+              {canPickFolder && <p>{t('loss.folder')}</p>}
               {copy && !canOpen && (
                 <p>
                   <WithSettingsLink text={t('loss.sealed')} label={t('onb.settingsLink')} tab="connections" />
@@ -80,7 +81,7 @@ export function LossNote() {
                     {t('loss.restore')}
                   </Button>
                 )}
-                {canRestoreFromFolder && (
+                {canPickFolder && (
                   <Button variant={copy && canOpen ? 'outline' : 'primary'} disabled={busy} onClick={() => void restoreFromFolder()}>
                     <Icon name="folder" />
                     {tc('app.restoreFolder')}

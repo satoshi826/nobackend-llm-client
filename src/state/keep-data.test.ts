@@ -56,3 +56,21 @@ describe('asking the browser to keep the data', () => {
     expect(refused.persist).not.toHaveBeenCalled();
   });
 });
+
+describe('whether the data is at risk', () => {
+  it('is while the browser does not keep it and the files are not in a folder', async () => {
+    const notKept = await load();
+    expect(notKept.dataAtRisk.value).toBe(true);
+    notKept.filesInFolder.value = true;
+    expect(notKept.dataAtRisk.value).toBe(false);
+    const kept = await load({ kept: true });
+    expect(kept.dataAtRisk.value).toBe(false);
+  });
+
+  it('is told about until the user turns that off', async () => {
+    const { warnDataAtRisk, settings } = await load();
+    expect(warnDataAtRisk.value).toBe(true);
+    settings.value = { ...settings.value, dataRiskNotes: false };
+    expect(warnDataAtRisk.value).toBe(false);
+  });
+});

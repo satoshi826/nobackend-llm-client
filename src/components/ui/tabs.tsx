@@ -15,7 +15,8 @@ function tabKeys<T extends string>(list: RefObject<HTMLElement | null>, tabs: { 
       if (e.key !== prev && e.key !== next) return;
       e.preventDefault();
       const i = tabs.findIndex((x) => x.id === value);
-      onChange(tabs[(i + (e.key === next ? 1 : tabs.length - 1)) % tabs.length].id);
+      const to = tabs[(i + (e.key === next ? 1 : tabs.length - 1)) % tabs.length];
+      if (to) onChange(to.id);
       requestAnimationFrame(() => list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
     }
   };
@@ -122,7 +123,8 @@ export function RowHighlight({ box, class: className }: { box: Box | null; class
 }
 
 /** Tabs in a column (settings on wide screens): the selected tab's background slides to it */
-export function SideTabs<T extends string>({ tabs, value, onChange, label, class: className }: { tabs: { id: T; label: string; icon?: IconName }[]; value: T; onChange(id: T): void; label?: string; class?: string }) {
+/** Vertical tabs; a tab's `mark` is a caution dot after its label, with what it means for screen readers */
+export function SideTabs<T extends string>({ tabs, value, onChange, label, class: className }: { tabs: { id: T; label: string; icon?: IconName; mark?: string | null }[]; value: T; onChange(id: T): void; label?: string; class?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const bar = useSelectedBox(ref, '[aria-selected="true"]');
   return (
@@ -134,14 +136,31 @@ export function SideTabs<T extends string>({ tabs, value, onChange, label, class
           type="button"
           role="tab"
           aria-selected={value === x.id}
+          aria-describedby={x.mark ? `tab-mark-${x.id}` : undefined}
           onClick={() => onChange(x.id)}
           {...tabKeys(ref, tabs, x.id, value, onChange, 'ArrowUp', 'ArrowDown')}
           class={cx('flex items-center gap-2 rounded-[10px] px-3 py-2 text-left text-sm', value === x.id ? 'text-ink-strong' : 'text-muted hover:text-ink')}
         >
           {x.icon && <Icon name={x.icon} class="size-4 shrink-0" />}
           {x.label}
+          {x.mark && <CautionDot id={`tab-mark-${x.id}`} label={x.mark} />}
         </button>
       ))}
     </div>
+  );
+}
+
+/**
+ * A small caution dot beside a label (something there needs the user). Its meaning is the control's description
+ * (aria-describedby={id}), not part of its name, so the control keeps the name it is found by
+ */
+export function CautionDot({ id, label }: { id: string; label: string }) {
+  return (
+    <>
+      <span class="ml-auto size-2 shrink-0 rounded-full bg-warn" aria-hidden="true" title={label} />
+      <span id={id} hidden>
+        {label}
+      </span>
+    </>
   );
 }

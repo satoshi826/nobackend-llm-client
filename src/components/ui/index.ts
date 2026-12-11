@@ -6,7 +6,7 @@ export { HelpTip } from './help';
 export { WebLink } from './web-link';
 export { Checkbox, SearchChoice, SearchField, Select, Slider, TextArea, TextField, type Choice } from './fields';
 export { Collapse, Disclosure } from './disclosure';
-export { RowHighlight, Segmented, SideTabs, useSelectedBox } from './tabs';
+export { CautionDot, RowHighlight, Segmented, SideTabs, useSelectedBox } from './tabs';
 export { MoreMark, ScrollArea, useBatches } from './lists';
 export { useDebounced, useFocusWhen, useHeld, useInPlace, useMediaQuery, useSwipeStep } from './hooks';
 export { DialogPlaceholder, Modal } from './modal';

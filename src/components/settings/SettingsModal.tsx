@@ -2,12 +2,13 @@
 // from sm up; on phones, a list of the tabs that opens each one as a page of its own, with a back button
 import { modal, settingsTab, type SettingsTab } from '../../state/ui';
 import { connections } from '../../state/models';
+import { warnDataAtRisk } from '../../state/keep-data';
 import { APP_BUILD, isDevBuild } from '../../state/version';
 import { LANG_NAMES, getLang } from '../../lib/i18n';
 import { settingsTabs, textOf, type SettingsTabDef } from '../extensions';
 import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef } from 'preact/hooks';
-import { Icon, Modal, ScrollArea, SideTabs, useMediaQuery, type IconName } from '../ui';
+import { CautionDot, Icon, Modal, ScrollArea, SideTabs, useMediaQuery, type IconName } from '../ui';
 import { Group } from './settings-ui';
 import { AppearanceTab } from './AppearanceTab';
 import { ChatTab } from './ChatTab';
@@ -19,9 +20,9 @@ import { t } from '../messages';
 /** Below Tailwind's sm, where the modal fills the screen */
 const PHONE = '(max-width: 639.98px)';
 
-type TabDef = SettingsTabDef & { id: SettingsTab; state?: () => string | null };
+type TabDef = SettingsTabDef & { id: SettingsTab; state?: () => string | null; mark?: () => string | null };
 // Labels are functions: they are translated when the tabs render. state: what the phone's list shows at the row's end
-const CORE_FIRST: TabDef[] = [
+const CORE_FIRST: [TabDef, ...TabDef[]] = [
   {
     id: 'connections',
     label: () => t('settings.tabConnections'),
@@ -33,12 +34,12 @@ const CORE_FIRST: TabDef[] = [
   { id: 'appearance', label: () => t('settings.tabAppearance'), icon: 'palette', Component: AppearanceTab, state: () => LANG_NAMES[getLang()] }
 ];
 const CORE_LAST: TabDef[] = [
-  { id: 'privacy', label: () => t('settings.tabPrivacy'), icon: 'shield', Component: PrivacyTab },
+  { id: 'privacy', label: () => t('settings.tabPrivacy'), icon: 'shield', Component: PrivacyTab, mark: () => (warnDataAtRisk.value ? t('keep.atRisk') : null) },
   { id: 'about', label: () => t('settings.tabAbout'), icon: 'info', Component: AboutTab, state: () => (isDevBuild ? null : APP_BUILD.version) }
 ];
 
 export function SettingsModal() {
-  const tabs: TabDef[] = [...CORE_FIRST, ...settingsTabs, ...CORE_LAST];
+  const tabs: [TabDef, ...TabDef[]] = [...CORE_FIRST, ...settingsTabs, ...CORE_LAST];
   const phone = useMediaQuery(PHONE);
   const chosen = tabs.find((x) => x.id === settingsTab.value);
   // The tab a phone's page came from: its row takes the focus when the list shows again
@@ -70,7 +71,7 @@ export function SettingsModal() {
           <nav class="w-56 shrink-0 overflow-y-auto border-r border-line p-2">
             <SideTabs
               label={t('settings.title')}
-              tabs={tabs.map((x) => ({ id: x.id, label: textOf(x.label), icon: x.icon }))}
+              tabs={tabs.map((x) => ({ id: x.id, label: textOf(x.label), icon: x.icon, mark: x.mark?.() ?? null }))}
               value={tab.id}
               onChange={(id) => (settingsTab.value = id)}
             />
@@ -107,7 +108,7 @@ function TabList({ tabs, focus }: { tabs: TabDef[]; focus: SettingsTab | null })
       <nav ref={list} aria-label={t('settings.title')}>
         <Group>
           {tabs.map((x) => (
-            <TabRow key={x.id} id={x.id} label={textOf(x.label)} icon={x.icon} state={x.state?.() ?? null} />
+            <TabRow key={x.id} id={x.id} label={textOf(x.label)} icon={x.icon} state={x.state?.() ?? null} mark={x.mark?.() ?? null} />
           ))}
         </Group>
       </nav>
@@ -115,17 +116,19 @@ function TabList({ tabs, focus }: { tabs: TabDef[]; focus: SettingsTab | null })
   );
 }
 
-function TabRow({ id, label, icon, state }: { id: SettingsTab; label: string; icon: IconName; state: string | null }) {
+function TabRow({ id, label, icon, state, mark }: { id: SettingsTab; label: string; icon: IconName; state: string | null; mark: string | null }) {
   return (
     <button
       type="button"
       data-tab={id}
+      aria-describedby={mark ? `row-mark-${id}` : undefined}
       class="flex w-full items-center gap-3 px-4 py-3 text-left text-sm text-ink first:rounded-t-2xl last:rounded-b-2xl hover:bg-glass-strong"
       onClick={() => (settingsTab.value = id)}
     >
       <Icon name={icon} class="size-4 shrink-0 text-muted" />
       <span class="min-w-0 flex-1">{label}</span>
       {state && <span class="shrink-0 text-muted">{state}</span>}
+      {mark && <CautionDot id={`row-mark-${id}`} label={mark} />}
       <Icon name="chevron-right" class="size-4 shrink-0 text-faint" />
     </button>
   );

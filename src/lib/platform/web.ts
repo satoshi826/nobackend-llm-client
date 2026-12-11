@@ -20,5 +20,6 @@ export const platform: Platform = {
       navigator.serviceWorker.register(swUrl, { scope: base }).catch((e) => console.warn('Could not register the Service Worker', e));
     });
   },
-  checksForUpdates: true
+  checksForUpdates: true,
+  dataMayBeDeleted: true
 };

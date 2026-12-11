@@ -6,7 +6,17 @@
 // asks the user. So the app asks once there is something to keep (a conversation, a file, a skill is saved), never on
 // load, at most once a page load, and, while the browser says no, again a week later, or at once when the app runs
 // installed (which those browsers count); never again after the user refused (Firefox).
-import { effect, signal } from '@preact/signals';
+//
+// On the web, the data is at risk while the browser does not keep it, the files are not in a folder the user picked (where the
+// data is copied too) and it is not an app on an iPhone's or iPad's Home Screen (Safari's own storage there). Until
+// the user turns it off, Settings is marked then, and a note offers the ways to keep it to someone who has used the
+// app a while (state of its own: components/chat/KeepNote.tsx), again 5 days after it was closed.
+import { computed, effect, signal } from '@preact/signals';
+import { onTableWrite } from '../lib/db/changes';
+import { folderChoice } from '../lib/db/files';
+import { db } from '../lib/db/schema';
+import { platform } from '#platform';
+import { registerDataLoader } from './lifecycle';
 import { saveSettings, settings } from './settings';
 import { filesVersion } from './stored';
 
@@ -17,8 +27,40 @@ export const dataKept = signal<boolean | null>(null);
 export const WEEK = 7 * 24 * 60 * 60 * 1000;
 let askedThisLoad = false;
 
-/** Opened as an installed app (from the home screen or the app list) */
-const runsInstalled = () => typeof matchMedia !== 'undefined' && matchMedia('(display-mode: standalone)').matches;
+/** Opened as an installed app (from the home screen or the app list; older Safari says so only on navigator) */
+export const runsInstalled = () =>
+  (typeof matchMedia !== 'undefined' && matchMedia('(display-mode: standalone)').matches) ||
+  (typeof navigator !== 'undefined' && 'standalone' in navigator && navigator.standalone === true);
+
+/** An iPhone or iPad (iPadOS reports a Mac with touch): Safari there deletes a site's data unasked, but a Home Screen app's */
+export const appleMobile =
+  typeof navigator !== 'undefined' && (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
+/** Whether the Files tab's files are kept in a folder the user picked (heard once the files are first listed) */
+export const filesInFolder = signal(false);
+folderChoice?.onAccess((a) => (filesInFolder.value = a !== 'none'));
+
+/** Whether the data can be deleted unasked at all, so there are ways to keep it (not in the desktop app) */
+export const dataMayBeDeleted = platform.dataMayBeDeleted;
+
+/** Whether the browser may delete the data unasked (see the top of this file) */
+export const dataAtRisk = computed(() => dataMayBeDeleted && !filesInFolder.value && !(appleMobile && runsInstalled()) && (dataKept.value === false || appleMobile));
+
+/** Whether to tell the user so: the mark on Settings, the note */
+export const warnDataAtRisk = computed(() => dataAtRisk.value && settings.value.dataRiskNotes);
+
+/** How long the closed note waits before it comes back */
+export const NOTE_AGAIN = 5 * 24 * 60 * 60 * 1000;
+
+/** How many skills are stored: having made one is a sign of using the app a while */
+export const skillsStored = signal(0);
+const countSkills = async () => {
+  skillsStored.value = await db().skills.count();
+};
+registerDataLoader(countSkills, { later: true });
+onTableWrite((table) => {
+  if (table === 'skills') void countSkills();
+});
 
 /** Reads whether the browser keeps the data (asks nothing) */
 export async function checkDataKept() {
@@ -81,7 +123,7 @@ export function watchInstall() {
   });
   addEventListener('appinstalled', () => {
     installPrompt.value = null;
-    void saveSettings({ installNoteAt: Date.now() });
+    void saveSettings({ keepNoteAt: Date.now() });
     void keepData(true);
   });
 }
@@ -93,6 +135,6 @@ export async function installApp() {
   // While the press still counts as the user's: the browser shows the dialog only then
   const shown = e.prompt();
   installPrompt.value = null;
-  await saveSettings({ installNoteAt: Date.now() });
+  await saveSettings({ keepNoteAt: Date.now() });
   await shown;
 }

@@ -18,7 +18,7 @@ export const markdownSettled = signal(false);
 import('../lib/markdown/render')
   .then(
     (m) => (renderer.value = m),
-    (e) => console.warn('Could not load the Markdown renderer', e)
+    (e: unknown) => console.warn('Could not load the Markdown renderer', e)
   )
   .finally(() => (markdownSettled.value = true));
 

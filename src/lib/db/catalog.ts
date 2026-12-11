@@ -111,7 +111,7 @@ export function ensureCatalog(): Promise<void> {
       for (const id of got.held) held.add(id);
       loaded = true;
     })
-    .catch((e) => {
+    .catch((e: unknown) => {
       loading = null;
       throw e;
     });

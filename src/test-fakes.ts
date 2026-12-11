@@ -13,4 +13,3 @@ export const containing = (s: string): unknown => expect.stringContaining(s);
 export const matching = (re: RegExp): unknown => expect.stringMatching(re);
 export const containingObject = (o: object): unknown => expect.objectContaining(o);
 export const near = (n: number): unknown => expect.closeTo(n);
-export const anyOf = (type: unknown): unknown => expect.any(type);

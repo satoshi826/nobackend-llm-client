@@ -110,6 +110,9 @@ class FakeDir {
   }
 }
 
+// The browser's handle class, as the app tells a stored handle by it
+vi.stubGlobal('FileSystemDirectoryHandle', FakeDir);
+
 /** The handle the code under test sees: the stand-in itself, so a test reads what was written through it */
 function asHandle(d: FakeDir): FileSystemDirectoryHandle {
   return fake<FileSystemDirectoryHandle>(d);

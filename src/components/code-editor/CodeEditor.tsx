@@ -284,7 +284,7 @@ export function CodeEditor({ text, lang, label, onChange, tools, control, class:
     let alive = true;
     loadLanguage(lang)?.then(
       (support) => alive && view.current?.dispatch({ effects: slots.language.reconfigure(support) }),
-      (e) => console.warn('Could not load the language of the code editor', e)
+      (e: unknown) => console.warn('Could not load the language of the code editor', e)
     );
     return () => {
       alive = false;

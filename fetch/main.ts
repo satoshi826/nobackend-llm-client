@@ -19,7 +19,7 @@ import { h, pageRoot, trashIcon, type Child } from '../vault/dom';
 import './style.css';
 import { alarms, ALL_SITES, markedPieces, offersRemember, remembers, skipsQuestion } from './composed';
 import { t } from './messages';
-import { isRecord, messageOf } from '../src/lib/parse';
+import { fieldsOf, messageOf, stringsOf } from '../src/lib/parse';
 import { MAX_REDIRECTS, redirectStep } from './redirect';
 import { mayRetry } from './retry';
 
@@ -84,11 +84,10 @@ function allowedSites(): Sites {
   } catch {
     v = [];
   }
-  const hosts = (x: unknown) => (Array.isArray(x) ? x.filter((h): h is string => typeof h === 'string') : []);
   // A plain list, kept before reading and saving were remembered apart: it stands for both
-  if (Array.isArray(v)) return { read: hosts(v), save: hosts(v), page: [] };
-  const o: Record<string, unknown> = isRecord(v) ? v : {};
-  return { read: hosts(o.read), save: hosts(o.save), page: hosts(o.page) };
+  if (Array.isArray(v)) return { read: stringsOf(v), save: stringsOf(v), page: [] };
+  const o = fieldsOf(v);
+  return { read: stringsOf(o.read), save: stringsOf(o.save), page: stringsOf(o.page) };
 }
 function setAllowed(m: FetchMode, hosts: string[]) {
   const s = { ...allowedSites(), [m]: [...new Set(hosts)].sort() };
@@ -268,7 +267,7 @@ async function viaJina(u: URL): Promise<{ title: string; text: string }> {
   const res = await fetch(`${JINA}/${u.href}`, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', headers });
   if (!res.ok) throw new Error(t('status', { host: new URL(JINA).host, status: String(res.status) }));
   const json: unknown = await res.json().catch(() => null);
-  const data: Record<string, unknown> = isRecord(json) && isRecord(json.data) ? json.data : {};
+  const data = fieldsOf(fieldsOf(json).data);
   const text = typeof data.content === 'string' ? data.content : '';
   if (!text.trim()) throw new Error(t('jinaEmpty'));
   return { title: typeof data.title === 'string' ? data.title : '', text };
@@ -404,7 +403,7 @@ function pump() {
         const mime = mimeOf(res);
         post({ type: 'page-result', id: j.id, name: nameFor(finalUrl, res.headers.get('content-disposition'), mime), mime, data: body, url: finalUrl.href, via: relayed ? 'relay' : 'direct' }, [body]);
       })
-      .catch((e: Error) => fail(j.id, e.message))
+      .catch((e: unknown) => fail(j.id, messageOf(e)))
       .finally(() => {
         running--;
         pump();

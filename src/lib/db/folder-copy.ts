@@ -138,8 +138,8 @@ async function writeText(root: FileSystemDirectoryHandle, path: string, text: st
   const dir = await dirAt(root, parts, text !== null);
   if (!dir || !name) return;
   if (text === null) {
-    await dir.removeEntry(name).catch((e: DOMException) => {
-      if (e.name !== 'NotFoundError') throw e;
+    await dir.removeEntry(name).catch((e: unknown) => {
+      if (!(e instanceof DOMException && e.name === 'NotFoundError')) throw e;
     });
     return;
   }
@@ -263,7 +263,7 @@ export async function restoreCopy(root: FileSystemDirectoryHandle, copy: Copy, f
 
 /** Removes the copy from the folder (all data is being deleted) */
 export async function removeCopy(root: FileSystemDirectoryHandle) {
-  await root.removeEntry(COPY_DIR, { recursive: true }).catch((e: DOMException) => {
-    if (e.name !== 'NotFoundError') throw e;
+  await root.removeEntry(COPY_DIR, { recursive: true }).catch((e: unknown) => {
+    if (!(e instanceof DOMException && e.name === 'NotFoundError')) throw e;
   });
 }

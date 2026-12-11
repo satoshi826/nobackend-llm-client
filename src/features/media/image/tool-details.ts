@@ -1,5 +1,5 @@
 // What a generate_image call keeps on its card, read back from a stored message (or one a backup brought in).
-import { finiteOf, isRecord, stringOf } from '../../../lib/parse';
+import { finiteOf, isRecord, stringOf, stringsOf } from '../../../lib/parse';
 import { parseImageExtras, parseImageReferences } from '../records';
 import type { ImageSizes, ImageToolDetails, ImageToolRequest } from './tool';
 
@@ -33,7 +33,7 @@ function parseRequest(x: unknown): ImageToolRequest | undefined {
 export function parseImageToolDetails(x: unknown): ImageToolDetails {
   if (!isRecord(x)) return {};
   return {
-    fileIds: Array.isArray(x.fileIds) ? x.fileIds.filter((id): id is string => typeof id === 'string') : undefined,
+    fileIds: Array.isArray(x.fileIds) ? stringsOf(x.fileIds) : undefined,
     sizes: parseSizes(x.sizes),
     deleted: x.deleted === true || undefined,
     model: stringOf(x.model),

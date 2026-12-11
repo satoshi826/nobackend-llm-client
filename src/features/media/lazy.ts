@@ -17,7 +17,7 @@ let loading: Promise<Runtime> | undefined;
 export function loadRuntime(): Promise<Runtime> {
   return (loading ??= import('./runtime').then(
     (m) => (runtime.value = m),
-    (e) => {
+    (e: unknown) => {
       loading = undefined;
       throw e;
     }

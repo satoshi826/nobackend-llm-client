@@ -277,18 +277,22 @@ function parseEvent(raw: unknown): AnthropicEvent | undefined {
   return undefined;
 }
 
+/** A block that names a call without its id or name is kept as an unknown one: nothing could answer it */
 function parseStartBlock(cb: Record<string, unknown>): StartBlock {
+  const id = stringOf(cb.id);
+  const name = stringOf(cb.name);
   switch (cb.type) {
     case 'text':
       return { type: 'text', text: stringOf(cb.text) ?? '' };
     case 'thinking':
       return { type: 'thinking', thinking: stringOf(cb.thinking) ?? '', signature: stringOf(cb.signature) ?? '' };
     case 'tool_use':
-      return { type: 'tool_use', id: stringOf(cb.id) ?? '', name: stringOf(cb.name) ?? '' };
+      return id && name ? { type: 'tool_use', id, name } : { type: 'other' };
     case 'server_tool_use':
-      return { type: 'server_tool_use', id: stringOf(cb.id) ?? '', name: stringOf(cb.name) ?? '', query: queryOf(cb.input) };
+      return id && name ? { type: 'server_tool_use', id, name, query: queryOf(cb.input) } : { type: 'other' };
     case 'web_search_tool_result': {
-      const id = stringOf(cb.tool_use_id) ?? '';
+      const id = stringOf(cb.tool_use_id);
+      if (!id) return { type: 'other' };
       if (!Array.isArray(cb.content)) return { type: 'web_search_tool_result', id, results: { error: stringOf(fieldsOf(cb.content).error_code) ?? 'error' } };
       const results = listOf(cb.content);
       const sources = results.map(fieldsOf).flatMap((r) => (r.type === 'web_search_result' && typeof r.url === 'string' ? [{ url: r.url, title: stringOf(r.title) }] : []));

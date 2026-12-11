@@ -16,7 +16,6 @@ import { TranslatedError } from '../i18n';
 import { t } from './messages';
 import { MAX_FILE_BYTES, MAX_FOLDERS, pathKey } from '../paths';
 import { StaleWrite, type Disk, type Listed } from './folder-store';
-import { isRecord } from '../parse';
 
 type Dir = FileSystemDirectoryHandle;
 type FileHandle = FileSystemFileHandle;
@@ -24,8 +23,8 @@ type FileHandle = FileSystemFileHandle;
 const isDir = (h: FileSystemHandle): h is Dir => h.kind === 'directory';
 const isFile = (h: FileSystemHandle): h is FileHandle => h.kind === 'file';
 
-/** A folder's handle as the settings keep it (the database clones it as it is) */
-export const isFolderHandle = (v: unknown): v is Dir => isRecord(v) && v.kind === 'directory';
+/** A folder's handle as the settings keep it (the database keeps the browser's own handle, class and all) */
+export const isFolderHandle = (v: unknown): v is Dir => typeof FileSystemDirectoryHandle === 'function' && v instanceof FileSystemDirectoryHandle;
 
 /** Asks the user for leave to use a folder (from a click), when the browser does not give it already; true once given */
 export const askLeave = async (root: Dir) => (await root.requestPermission?.({ mode: 'readwrite' })) === 'granted';
@@ -207,7 +206,7 @@ export function pickedDisk(root: Dir, onAccess?: (allowed: boolean) => void) {
     location: async () => root.name,
     async read(path, limit) {
       await needLeave();
-      const p = await place(root, path).catch((e) => (e instanceof StaleWrite ? undefined : Promise.reject(e)));
+      const p = await place(root, path).catch((e: unknown) => (e instanceof StaleWrite ? undefined : Promise.reject(e)));
       if (!p?.found || !isFile(p.found)) return undefined;
       const f = await p.found.getFile();
       if (limit === undefined && f.size > MAX_FILE_BYTES) throw new TranslatedError(() => t('files.tooLarge', { path }));

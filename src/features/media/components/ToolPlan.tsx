@@ -5,7 +5,7 @@ import { formatUsd } from '../../../lib/i18n';
 import { useEffect, useState } from 'preact/hooks';
 import type { ImageReference } from '../records';
 import type { ImageToolInput } from '../image/tool';
-import { isRecord, stringOf } from '../../../lib/parse';
+import { isRecord, stringOf, stringsOf } from '../../../lib/parse';
 import { currentImageModel, imageModelFor, privacyLabelOf } from '../image/models';
 import { estimateCost } from '../image/cost';
 import { toolParams, toolReferenceIds } from '../image/tool-run';
@@ -22,7 +22,7 @@ function plannedInput(raw: unknown): Partial<ImageToolInput> {
     prompt: stringOf(raw.prompt),
     negative_prompt: stringOf(raw.negative_prompt),
     aspect_ratio: stringOf(raw.aspect_ratio),
-    reference_images: Array.isArray(raw.reference_images) ? raw.reference_images.filter((x): x is string => typeof x === 'string') : undefined
+    reference_images: Array.isArray(raw.reference_images) ? stringsOf(raw.reference_images) : undefined
   };
 }
 

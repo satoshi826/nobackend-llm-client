@@ -14,7 +14,7 @@ import { isZip, unzip, zip, ZipError, ZipTooLargeError, type ZipEntry } from '..
 import { ensureCatalog, folderPath } from './catalog';
 import { importWorkDir } from './files';
 import { featureFields } from './message-cleaners';
-import { finiteOf, isOneOf, isRecord } from '../parse';
+import { finiteOf, isOneOf, isRecord, stringOf, stringsOf } from '../parse';
 
 const openAll = <T extends object>(rows: T[]) => Promise.all(rows.map((r) => unseal(r)));
 
@@ -207,41 +207,37 @@ function cleanAttachments(x: unknown): Attachment[] | undefined {
 }
 
 function cleanAttachment(a: unknown): Attachment | undefined {
-  if (!isRecord(a) || !isStr(a.fileId) || !isStr(a.name)) return undefined;
+  if (!isRecord(a) || typeof a.fileId !== 'string' || typeof a.name !== 'string') return undefined;
   const base = { fileId: a.fileId, name: a.name.slice(0, 200) };
-  if (isStr(a.text)) return { ...base, mime: isStr(a.mime) ? a.mime.slice(0, 120) : 'text/plain', text: a.text, totalChars: Number(a.totalChars) || a.text.length };
-  return isStr(a.mime) && Number(a.bytes) >= 0 ? { ...base, mime: a.mime.slice(0, 120), bytes: Number(a.bytes) } : undefined;
+  if (typeof a.text === 'string') return { ...base, mime: typeof a.mime === 'string' ? a.mime.slice(0, 120) : 'text/plain', text: a.text, totalChars: Number(a.totalChars) || a.text.length };
+  return typeof a.mime === 'string' && Number(a.bytes) >= 0 ? { ...base, mime: a.mime.slice(0, 120), bytes: Number(a.bytes) } : undefined;
 }
 
 /** A conversation's working folder, cleaned: none when nothing is left of it or it is too deep or too long */
 function cleanWorkDir(x: unknown): { workDir?: string } {
-  const dir = isStr(x) ? cleanFolderName(x) : '';
+  const dir = typeof x === 'string' ? cleanFolderName(x) : '';
   return dir && pathFits(dir) ? { workDir: dir } : {};
 }
 
 /** A chat's options, cleaned: the fields of the right type (none when nothing is left) */
 function cleanOptions(o: unknown): { options?: SavedChatOptions } {
   if (!isRecord(o)) return {};
-  const off = Array.isArray(o.off) ? o.off.filter(isStr).map((s) => s.slice(0, 200)) : [];
+  const off = stringsOf(o.off).map((s) => s.slice(0, 200));
   const maxTokens = num(o.maxTokens);
   const s: SavedChatOptions = {
     ...(off.length ? { off } : {}),
     ...(maxTokens ? { maxTokens: Math.round(maxTokens) } : {}),
-    ...(isStr(o.reasoningEffort) && o.reasoningEffort ? { reasoningEffort: o.reasoningEffort.slice(0, 40) } : {}),
+    ...(typeof o.reasoningEffort === 'string' && o.reasoningEffort ? { reasoningEffort: o.reasoningEffort.slice(0, 40) } : {}),
     ...(typeof o.resendReasoning === 'boolean' ? { resendReasoning: o.resendReasoning } : {})
   };
   return Object.keys(s).length ? { options: s } : {};
 }
 
-function isStr(x: unknown): x is string {
-  return typeof x === 'string';
-}
-const str = (v: unknown) => (isStr(v) ? v : undefined);
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
 
 /** An address a source may link to (http and https only: no javascript: or data: links) */
 function webUrl(v: unknown): v is string {
-  if (!isStr(v) || !/^https?:\/\//i.test(v)) return false;
+  if (typeof v !== 'string' || !/^https?:\/\//i.test(v)) return false;
   try {
     new URL(v);
     return true;
@@ -257,15 +253,15 @@ function webUrl(v: unknown): v is string {
  */
 function cleanPart(p: unknown): Part | undefined {
   if (!isRecord(p)) return undefined;
-  if ((p.type === 'text' || p.type === 'reasoning') && isStr(p.text)) return { type: p.type, text: p.text, state: 'done' };
-  if (p.type === 'file' && isStr(p.fileId) && isStr(p.mimeType) && /^(image|video)\//.test(p.mimeType)) {
+  if ((p.type === 'text' || p.type === 'reasoning') && typeof p.text === 'string') return { type: p.type, text: p.text, state: 'done' };
+  if (p.type === 'file' && typeof p.fileId === 'string' && typeof p.mimeType === 'string' && /^(image|video)\//.test(p.mimeType)) {
     const width = finiteOf(p.width);
     const height = finiteOf(p.height);
-    return { type: 'file', fileId: p.fileId, name: isStr(p.name) ? p.name : 'image', mimeType: p.mimeType, ...(width !== undefined && height !== undefined ? { width, height } : {}) };
+    return { type: 'file', fileId: p.fileId, name: typeof p.name === 'string' ? p.name : 'image', mimeType: p.mimeType, ...(width !== undefined && height !== undefined ? { width, height } : {}) };
   }
-  if (p.type === 'source' && webUrl(p.url)) return { type: 'source', url: p.url, title: str(p.title)?.slice(0, 500), snippet: str(p.snippet)?.slice(0, 1000) };
-  if (p.type === 'server-tool' && isStr(p.id) && isStr(p.name))
-    return { type: 'server-tool', id: p.id, name: p.name, query: str(p.query)?.slice(0, 500), state: p.state === 'error' ? 'error' : 'done', resultCount: num(p.resultCount), error: str(p.error)?.slice(0, 500) };
+  if (p.type === 'source' && webUrl(p.url)) return { type: 'source', url: p.url, title: stringOf(p.title)?.slice(0, 500), snippet: stringOf(p.snippet)?.slice(0, 1000) };
+  if (p.type === 'server-tool' && typeof p.id === 'string' && typeof p.name === 'string')
+    return { type: 'server-tool', id: p.id, name: p.name, query: stringOf(p.query)?.slice(0, 500), state: p.state === 'error' ? 'error' : 'done', resultCount: num(p.resultCount), error: stringOf(p.error)?.slice(0, 500) };
   return undefined;
 }
 
@@ -274,8 +270,8 @@ function cleanMeta(x: unknown): MessageRecord['meta'] {
   if (!isRecord(x)) return undefined;
   const u = isRecord(x.usage) ? x.usage : undefined;
   return {
-    providerId: str(x.providerId),
-    model: str(x.model),
+    providerId: stringOf(x.providerId),
+    model: stringOf(x.model),
     usage: u && {
       inputTokens: num(u.inputTokens),
       cachedInputTokens: num(u.cachedInputTokens),
@@ -285,23 +281,23 @@ function cleanMeta(x: unknown): MessageRecord['meta'] {
       priceFactor: num(u.priceFactor)
     },
     costUsd: num(x.costUsd),
-    finishReason: str(x.finishReason),
+    finishReason: stringOf(x.finishReason),
     truncated: num(x.truncated)
   };
 }
 
 function cleanConversation(c: unknown): ExportedConversation | undefined {
-  if (!isRecord(c) || !isStr(c.id) || !isStr(c.title) || typeof c.createdAt !== 'number' || typeof c.updatedAt !== 'number') return undefined;
+  if (!isRecord(c) || typeof c.id !== 'string' || typeof c.title !== 'string' || typeof c.createdAt !== 'number' || typeof c.updatedAt !== 'number') return undefined;
   return {
     id: c.id,
     title: c.title.slice(0, 500),
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
-    currentLeafId: str(c.currentLeafId) ?? null,
-    providerId: str(c.providerId) ?? '',
-    modelId: str(c.modelId) ?? '',
+    currentLeafId: stringOf(c.currentLeafId) ?? null,
+    providerId: stringOf(c.providerId) ?? '',
+    modelId: stringOf(c.modelId) ?? '',
     pinned: c.pinned ? 1 : 0,
-    tags: Array.isArray(c.tags) ? c.tags.filter(isStr) : [],
+    tags: stringsOf(c.tags),
     ...cleanWorkDir(c.workDir),
     ...cleanOptions(c.options)
   };
@@ -309,15 +305,15 @@ function cleanConversation(c: unknown): ExportedConversation | undefined {
 
 /** A compaction node's summary and what it stands for */
 function cleanCompaction(x: unknown): MessageRecord['compaction'] {
-  if (!isRecord(x) || !isStr(x.summary) || !isStr(x.coversUntilId)) return undefined;
-  return { summary: x.summary, coversUntilId: x.coversUntilId, count: Number(x.count) || 0, model: str(x.model), auto: x.auto === true || undefined };
+  if (!isRecord(x) || typeof x.summary !== 'string' || typeof x.coversUntilId !== 'string') return undefined;
+  return { summary: x.summary, coversUntilId: x.coversUntilId, count: Number(x.count) || 0, model: stringOf(x.model), auto: x.auto === true || undefined };
 }
 
 const ROLES = ['user', 'assistant', 'system'] as const;
 
 /** A message of one of the conversations brought in */
 function cleanMessage(m: unknown, conversationIds: ReadonlySet<string>): MessageRecord | undefined {
-  if (!isRecord(m) || !isStr(m.id) || !isStr(m.conversationId) || !conversationIds.has(m.conversationId) || !isOneOf(ROLES, m.role) || !Array.isArray(m.parts)) return undefined;
+  if (!isRecord(m) || typeof m.id !== 'string' || typeof m.conversationId !== 'string' || !conversationIds.has(m.conversationId) || !isOneOf(ROLES, m.role) || !Array.isArray(m.parts)) return undefined;
   const compaction = cleanCompaction(m.compaction);
   // Reject system messages other than compaction nodes (so instructions cannot be slipped into a conversation)
   if (m.role === 'system' && !compaction) return undefined;
@@ -326,21 +322,21 @@ function cleanMessage(m: unknown, conversationIds: ReadonlySet<string>): Message
     ...featureFields(m),
     id: m.id,
     conversationId: m.conversationId,
-    parentId: str(m.parentId) ?? null,
-    groupId: str(m.groupId),
+    parentId: stringOf(m.parentId) ?? null,
+    groupId: stringOf(m.groupId),
     createdAt: typeof m.createdAt === 'number' ? m.createdAt : Date.now(),
     role: m.role,
     parts: m.parts.flatMap((p: unknown) => cleanPart(p) ?? []),
     status: 'done',
     meta: cleanMeta(m.meta),
     compaction,
-    skills: Array.isArray(m.skills) ? m.skills.flatMap((s: unknown) => (isRecord(s) && isStr(s.name) && isStr(s.body) ? [{ name: s.name, body: s.body }] : [])) : undefined,
+    skills: Array.isArray(m.skills) ? m.skills.flatMap((s: unknown) => (isRecord(s) && typeof s.name === 'string' && typeof s.body === 'string' ? [{ name: s.name, body: s.body }] : [])) : undefined,
     attachments: cleanAttachments(m.attachments)
   };
 }
 
 function cleanSkill(s: unknown): Skill | undefined {
-  if (!isRecord(s) || !isStr(s.id) || !isStr(s.name) || !isStr(s.description) || !isStr(s.body)) return undefined;
+  if (!isRecord(s) || typeof s.id !== 'string' || typeof s.name !== 'string' || typeof s.description !== 'string' || typeof s.body !== 'string') return undefined;
   const skill: Skill = {
     id: s.id,
     name: s.name,
@@ -348,7 +344,7 @@ function cleanSkill(s: unknown): Skill | undefined {
     body: s.body,
     modelInvocable: s.modelInvocable !== false,
     ...(s.createdBy === 'model' ? { createdBy: 'model' as const } : {}),
-    ...(isStr(s.frontmatter) && s.frontmatter.length <= FRONTMATTER_MAX ? { frontmatter: s.frontmatter } : {}),
+    ...(typeof s.frontmatter === 'string' && s.frontmatter.length <= FRONTMATTER_MAX ? { frontmatter: s.frontmatter } : {}),
     createdAt: typeof s.createdAt === 'number' ? s.createdAt : Date.now(),
     updatedAt: typeof s.updatedAt === 'number' ? s.updatedAt : Date.now()
   };

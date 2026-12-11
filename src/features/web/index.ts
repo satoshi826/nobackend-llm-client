@@ -5,7 +5,7 @@ import { registerConnectionFeature, registerSettingsTab, registerToolView } from
 import { getPreset } from '../../lib/providers/registry';
 import { providerById } from '../../state/models';
 import { SearchResults, searchResultsOf } from './components/Web';
-import { isRecord } from '../../lib/parse';
+import { fieldsOf } from '../../lib/parse';
 import { lazyComponent } from '../../components/lazy';
 import { SettingsPanelPlaceholder } from '../../components/placeholders';
 import { t } from './messages';
@@ -35,12 +35,12 @@ registerToolView({
   label: () => t('fetchPage'),
   icon: 'globe',
   summary: (p) => {
-    const i = isRecord(p.input) ? p.input : {};
+    const i = fieldsOf(p.input);
     const prompt = typeof i.prompt === 'string' ? i.prompt : '';
     return typeof i.url === 'string' && i.url ? `${i.url}${prompt ? ` — ${t('card.prompt')}: ${prompt}` : ''}` : undefined;
   },
   doneStatus: (p) => {
-    const d = isRecord(p.uiDetails) ? p.uiDetails : {};
+    const d = fieldsOf(p.uiDetails);
     if (typeof d.url !== 'string' || !d.url) return undefined;
     const title = typeof d.title === 'string' ? d.title : '';
     return t(d.via === 'jina' ? 'card.readJina' : 'card.read', { title: title ? t('card.title', { title }) : new URL(d.url).host });

@@ -230,16 +230,21 @@ function parseEvent(raw: unknown): ResponsesEvent | undefined {
   return undefined;
 }
 
+/** An item that names a call without its id or name is left out: nothing could answer it */
 function parseAddedItem(item: Record<string, unknown>): AddedItem | undefined {
+  const name = stringOf(item.name);
+  const id = stringOf(item.id);
   switch (item.type) {
     case 'message':
       return { kind: 'message' };
     case 'reasoning':
       return { kind: 'reasoning' };
-    case 'function_call':
-      return { kind: 'function_call', callId: stringOf(item.call_id) ?? '', name: stringOf(item.name) ?? '' };
+    case 'function_call': {
+      const callId = stringOf(item.call_id);
+      return callId && name ? { kind: 'function_call', callId, name } : undefined;
+    }
     case 'web_search_call':
-      return { kind: 'web_search_call', id: stringOf(item.id) ?? '' };
+      return id ? { kind: 'web_search_call', id } : undefined;
   }
   return undefined;
 }
@@ -263,10 +268,12 @@ function parseDoneItem(item: Record<string, unknown>): DoneItem {
     case 'function_call':
       return { kind: 'function_call', args: stringOf(item.arguments) };
     case 'web_search_call': {
+      const id = stringOf(item.id);
+      if (!id) return { kind: 'other' };
       const action = fieldsOf(item.action);
       return {
         kind: 'web_search_call',
-        id: stringOf(item.id) ?? '',
+        id,
         query: stringOf(action.query) ?? stringOf(listOf(action.queries)[0]),
         searched: action.type === 'search',
         failed: item.status === 'failed'

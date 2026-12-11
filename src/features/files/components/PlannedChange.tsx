@@ -14,7 +14,7 @@ import type { BashPlan } from '../tools/bash';
 import type { PythonScript } from '../../../lib/sandbox/shell';
 import { Code } from '../../../components/Markdown';
 import { t } from '../messages';
-import { isOneOf, isRecord } from '../../../lib/parse';
+import { isRecord } from '../../../lib/parse';
 
 const Files = ({ children }: { children: ComponentChildren }) => <ul class="divide-y divide-line rounded-xl border border-line bg-glass">{children}</ul>;
 
@@ -114,9 +114,10 @@ function ShellChanges({ plan: { command, changes, python } }: { plan: BashPlan }
 }
 
 type FilesPlan = PlannedChange | PlannedScript | BashPlan;
-const PLAN_KINDS: readonly FilesPlan['kind'][] = ['text', 'delete', 'move', 'copy', 'script', 'bash'];
-/** A plan one of this feature's tools made (the core hands it on as it got it) */
-const isFilesPlan = (plan: unknown): plan is FilesPlan => isRecord(plan) && isOneOf(PLAN_KINDS, plan.kind);
+/** Every kind of plan, so that one added to the types and not here is a type error */
+const PLAN_KINDS: Record<FilesPlan['kind'], true> = { text: true, delete: true, move: true, copy: true, script: true, bash: true };
+/** A plan one of this feature's tools made: the core hands it on as it got it, so its kind alone tells which */
+const isFilesPlan = (plan: unknown): plan is FilesPlan => isRecord(plan) && typeof plan.kind === 'string' && Object.hasOwn(PLAN_KINDS, plan.kind);
 
 /** The approval card's view of a file tool's, run_javascript's or bash's plan */
 export function PlannedFiles({ plan }: { plan: unknown }) {

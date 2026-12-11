@@ -197,7 +197,7 @@ export async function conversationsAttaching(fileId: string): Promise<Set<string
 
 /** Every stored message is read (decrypted with a passphrase) the first time, and kept in memory */
 function indexLoaded(): Promise<void> {
-  searchLoad ??= loadSearchIndex().catch((e) => {
+  searchLoad ??= loadSearchIndex().catch((e: unknown) => {
     searchLoad = null;
     throw e;
   });

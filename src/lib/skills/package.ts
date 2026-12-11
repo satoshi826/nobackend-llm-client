@@ -77,7 +77,7 @@ export async function readSkillSources(sources: ImportSource[]): Promise<ReadRes
   if (first) {
     // Every entry of a folder is inside it: its path has a '/'
     const source = first.path.slice(0, first.path.indexOf('/'));
-    await readEntries(folder, source, out).catch((e) => fail(source, e));
+    await readEntries(folder, source, out).catch((e: unknown) => fail(source, e));
   }
   return out;
 }

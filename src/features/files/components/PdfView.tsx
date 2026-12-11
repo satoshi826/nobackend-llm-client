@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { readBytes } from '../../../lib/db/files';
+import { messageOf } from '../../../lib/parse';
 import { Segmented, Spinner } from '../../../components/ui';
 import { drawPdfPage, openPdf, pdfPageSize, type PdfDoc } from '../extract';
 import { textOf } from '../state';
@@ -56,7 +57,7 @@ export function PdfBody({ f }: { f: FileEntry }) {
         if (alive) setDoc(pdf.doc);
         else pdf.close();
       })
-      .catch((e: Error) => alive && setError(e.message));
+      .catch((e: unknown) => alive && setError(messageOf(e)));
     return () => {
       alive = false;
       close();
@@ -64,7 +65,7 @@ export function PdfBody({ f }: { f: FileEntry }) {
   }, [f.id, f.updatedAt]);
   useEffect(() => {
     if (view !== 'text' || text !== null) return;
-    void textOf(f).then(setText, (e: Error) => setText(e.message));
+    void textOf(f).then(setText, (e: unknown) => setText(messageOf(e)));
   }, [view, text, f]);
   return (
     <>

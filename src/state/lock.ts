@@ -50,7 +50,7 @@ export async function initDataLock(whenUnlocked: () => Promise<void>) {
     const vs = vaultState.value;
     if (!vaultStatusKnown.value) return;
     // Each time the vault state changes, process the changes one at a time in order
-    busy = busy.then(() => react(vs)).catch((e) => showToast(t('lock.failed', { message: messageOf(e) }), 'error'));
+    busy = busy.then(() => react(vs)).catch((e: unknown) => showToast(t('lock.failed', { message: messageOf(e) }), 'error'));
   });
   startIdleLock();
 }

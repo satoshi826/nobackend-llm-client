@@ -8,7 +8,7 @@ import { formatNumber, TranslatedError } from '../i18n';
 import { t } from './messages';
 import { skillNameProblem, SKILL_MD } from './files';
 import { skillMdOf } from '../model-path';
-import { isOneOf, isRecord } from '../parse';
+import { fieldsOf, isOneOf } from '../parse';
 
 export type { Skill } from '../db/schema';
 
@@ -131,7 +131,7 @@ export function loadedSkills(messages: MessageRecord[]): Set<string> {
     if (m.role === 'user') for (const s of m.skills ?? []) out.add(s.name);
     for (const p of m.parts) {
       if (p.type !== 'tool' || p.state !== 'output-available') continue;
-      const input = isRecord(p.input) ? p.input : {};
+      const input = fieldsOf(p.input);
       const name = p.name === 'load_skill' ? input.name : SKILL_MD_TOOLS.has(p.name) && typeof input.path === 'string' ? skillMdOf(input.path) : undefined;
       if (typeof name === 'string') out.add(name);
     }

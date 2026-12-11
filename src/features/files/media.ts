@@ -7,6 +7,7 @@ import { registerMediaResolver, type MediaCaps } from '../../lib/chat/request';
 import { blobToBase64 } from '../../lib/base64';
 import { getFile, readBytes } from '../../lib/db/files';
 import { formatBytes } from '../../lib/i18n';
+import { messageOf } from '../../lib/parse';
 import { pdfPageImages } from './extract';
 import { MAX_PDF_PAGES } from './tools';
 
@@ -104,5 +105,5 @@ async function resolve(m: MediaPart & { fileId: string }, caps: MediaCaps): Prom
 
 registerMediaResolver(async (m, caps) => {
   const key = `${m.fileId}:${(await getFile(m.fileId))?.updatedAt}:${m.pages ?? ''}:${caps.vision}:${caps.pdf}`;
-  return sent(key, () => resolve(m, caps)).catch((e: Error) => ({ media: [], text: m.text ?? `[${m.name} could not be sent: ${e.message}]` }));
+  return sent(key, () => resolve(m, caps)).catch((e: unknown) => ({ media: [], text: m.text ?? `[${m.name} could not be sent: ${messageOf(e)}]` }));
 });

@@ -139,6 +139,21 @@ describe('Responses request', () => {
 });
 
 describe('Responses stream', () => {
+  it('leaves out a call that comes without its call_id, since nothing could answer it', async () => {
+    const t = answering(() =>
+      sse([
+        { type: 'response.created', response: { id: 'resp_1', status: 'in_progress' } },
+        { type: 'response.output_item.added', output_index: 0, item: { type: 'function_call', name: 'read', arguments: '' } },
+        { type: 'response.function_call_arguments.delta', output_index: 0, delta: '{"path":"a"}' },
+        { type: 'response.output_item.done', output_index: 0, item: { type: 'function_call', name: 'read', arguments: '{"path":"a"}' } },
+        done()
+      ])
+    );
+    const evs = await collect(openaiResponsesAdapter.chat(cfg, preset, { keyId: 'openai' }, req(), t));
+    expect(evs.filter((e) => e.type.startsWith('tool-call'))).toEqual([]);
+    expect(evs.at(-1)).toEqual({ type: 'done', reason: 'stop' });
+  });
+
   it('reads reasoning with its summary and encrypted content, text, two calls in one response, and the usage', async () => {
     const t = answering(() =>
       sse([

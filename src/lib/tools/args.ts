@@ -109,7 +109,7 @@ function fields<S extends Shape>(shape: S, v: Record<string, unknown>, prefix: s
     if (!p) unknown(k);
     else if (x !== null || !p.optional) out[k] = p.read(x, prefix + k);
   }
-  const missing = Object.entries(shape).find(([k, p]) => !p.optional && !(k in out));
+  const missing = Object.entries(shape).find(([k, p]) => !p.optional && !Object.hasOwn(out, k));
   if (missing) {
     const [k, { missing: why }] = missing;
     const name = prefix + k;

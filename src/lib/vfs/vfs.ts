@@ -58,7 +58,7 @@ export class Vfs {
     this.loading ??= (async () => {
       this.put(await this.store.list());
       this.stopWatching = this.store.watch((c) => this.takeOutside(c));
-    })().catch((e) => {
+    })().catch((e: unknown) => {
       this.loading = null;
       throw e;
     });

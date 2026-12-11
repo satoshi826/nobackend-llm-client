@@ -26,7 +26,7 @@ export function lazyComponent<P extends object>(load: Loader<P>, opts: { placeho
   const start = () =>
     (pending ??= load().then(
       (c) => (loaded = c),
-      (e) => {
+      (e: unknown) => {
         pending = null;
         throw e;
       }
@@ -44,7 +44,7 @@ export function lazyComponent<P extends object>(load: Loader<P>, opts: { placeho
       let alive = true;
       start().then(
         () => alive && setTick((n) => n + 1),
-        (e) => {
+        (e: unknown) => {
           console.warn('Could not load a part of the app', e);
           if (alive) setFailed(true);
         }

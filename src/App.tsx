@@ -146,7 +146,7 @@ function Cleared() {
   const folder = pickedFolder();
   const run = (restore: () => Promise<void>) => {
     setBusy(true);
-    restore().catch((e) => {
+    restore().catch((e: unknown) => {
       setBusy(false);
       setFailed(t('app.restoreHeldFailed', { message: messageOf(e) }));
     });

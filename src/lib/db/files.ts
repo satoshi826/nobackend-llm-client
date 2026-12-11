@@ -14,7 +14,7 @@ import { TranslatedError } from '../i18n';
 import { baseName, cleanFileName, cleanFolderName, extOfMime, fitPath, folderOf, freeDir, freePath, isTextMime, pathFits, textMimeFromName, timeName, type PathSpace } from '../paths';
 import { fileStore } from '#file-store';
 import type { Content, Contents, Slot, StoreOp } from '../vfs/store';
-import { isOneOf, isRecord } from '../parse';
+import { fieldsOf, isOneOf, isRecord } from '../parse';
 import { VfsError, type DirNode, type FileNode, type Node, type NodeId } from '../vfs/types';
 
 /** Upper bound for one file's text */
@@ -536,18 +536,17 @@ const MIME = /^[\w.+-]{1,60}\/[\w.+-]{1,60}$/;
 /** Keep only well-formed files: a path that fits, and a text file with texts, any other with bytes (a zip entry the backup has) */
 export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): ExportedFile[] {
   if (!Array.isArray(raw)) return [];
-  const isStr = (x: unknown): x is string => typeof x === 'string';
   const at = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : Date.now());
   const out: ExportedFile[] = [];
   for (const f of raw) {
-    if (!isRecord(f) || !isStr(f.id) || !isStr(f.path) || !isStr(f.mime) || !MIME.test(f.mime)) continue;
+    if (!isRecord(f) || typeof f.id !== 'string' || typeof f.path !== 'string' || typeof f.mime !== 'string' || !MIME.test(f.mime)) continue;
     const mime = f.mime;
     const text = isTextMime(mime);
     const version = (v: unknown): ExportedVersion | undefined => {
       if (!isRecord(v)) return undefined;
       const stamp: Stamp = { at: at(v.at), by: isOneOf(['user', 'upload', 'outside'], v.by) ? v.by : 'model' };
-      if (text) return isStr(v.text) ? { ...stamp, text: v.text.slice(0, MAX_FILE_CHARS) } : undefined;
-      const data = isRecord(v.data) && isStr(v.data.file) ? entries.get(v.data.file) : undefined;
+      if (text) return typeof v.text === 'string' ? { ...stamp, text: v.text.slice(0, MAX_FILE_CHARS) } : undefined;
+      const data = isRecord(v.data) && typeof v.data.file === 'string' ? entries.get(v.data.file) : undefined;
       return data ? { ...stamp, data: data.slice(0, data.size, mime) } : undefined;
     };
     const current = version(f.current);
@@ -555,16 +554,16 @@ export function cleanFiles(raw: unknown, entries: ReadonlyMap<string, Blob>): Ex
     const previous = version(f.previous);
     const path = cleanFileName(f.path, text ? 'md' : extOfMime(mime));
     if (!pathFits(path)) continue;
-    const o: Record<string, unknown> = isRecord(f.origin) ? f.origin : {};
-    const origin: Origin = o.kind === 'web' && isStr(o.url) && o.url.startsWith('https://') ? { kind: 'web', url: o.url.slice(0, 2000) } : o.kind === 'upload' ? { kind: 'upload' } : { kind: 'made' };
+    const o = fieldsOf(f.origin);
+    const origin: Origin = o.kind === 'web' && typeof o.url === 'string' && o.url.startsWith('https://') ? { kind: 'web', url: o.url.slice(0, 2000) } : o.kind === 'upload' ? { kind: 'upload' } : { kind: 'made' };
     out.push({
       id: f.id,
       path,
       // A text file's type is its extension's, whatever the backup says
       mime: text ? textMimeFromName(path) : mime,
       origin,
-      ...(isStr(f.conversationId) ? { conversationId: f.conversationId } : {}),
-      ...(isStr(f.messageId) ? { messageId: f.messageId } : {}),
+      ...(typeof f.conversationId === 'string' ? { conversationId: f.conversationId } : {}),
+      ...(typeof f.messageId === 'string' ? { messageId: f.messageId } : {}),
       createdAt: at(f.createdAt),
       updatedAt: at(f.updatedAt),
       current,

@@ -19,6 +19,20 @@ function sse(events: { event?: string; data: unknown }[]): Response {
 const msg = (role: ChatMessage['role'], parts: ChatMessage['parts'], id: string = role): ChatMessage => ({ id, role, parts });
 
 describe('Anthropic adapter', () => {
+  it('keeps a tool call that comes without its id as an unknown block, since nothing could answer it', async () => {
+    const turn = sse([
+      { data: { type: 'message_start', message: { usage: { input_tokens: 5, output_tokens: 1 } } } },
+      { data: { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', name: 'read_file', input: {} } } },
+      { data: { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"path":"a"}' } } },
+      { data: { type: 'content_block_stop', index: 0 } },
+      { data: { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 9 } } }
+    ]);
+    const req = { model: 'claude-opus-5-5', messages: [msg('user', [{ type: 'text', text: 'x' }])], signal: new AbortController().signal };
+    const evs: ProviderEvent[] = [];
+    for await (const ev of anthropicAdapter.chat(providerConfigOf('anthropic')!, anthropicPreset, undefined, req, { fetch: async () => turn })) evs.push(ev);
+    expect(evs.filter((e) => e.type.startsWith('tool-call'))).toEqual([]);
+  });
+
   it('converts system, tool calls and tool results to the Messages API shape', () => {
     const r = toAnthropic([
       msg('system', [{ type: 'text', text: 'be brief' }]),

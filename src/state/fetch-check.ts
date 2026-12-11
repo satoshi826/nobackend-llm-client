@@ -1,7 +1,7 @@
 // What the fetch page is told about an address a model asks to fetch (lib/fetcher/provenance.ts): whether it appeared
 // in the conversation, and if not, whether the parts the model put together hold text of the conversation.
 import * as fdb from '../lib/db/files';
-import { isRecord } from '../lib/parse';
+import { fieldsOf, stringsOf } from '../lib/parse';
 import { ensureCatalog, filesIn, folderPath } from '../lib/db/catalog';
 import type { Conversation, MessageRecord } from '../lib/db/schema';
 import { fetchableUrl, type FetchCheck } from '../lib/fetcher/protocol';
@@ -21,10 +21,7 @@ function* seenUrls(msgs: MessageRecord[]): Generator<string> {
     for (const p of m.parts) {
       if (p.type === 'text' && m.role === 'user') yield* urlsIn(p.text);
       else if (p.type === 'source') yield p.url;
-      else if (p.type === 'tool') {
-        const links = isRecord(p.uiDetails) ? p.uiDetails.links : undefined;
-        if (Array.isArray(links)) yield* links.filter((l): l is string => typeof l === 'string');
-      }
+      else if (p.type === 'tool') yield* stringsOf(fieldsOf(p.uiDetails).links);
     }
 }
 

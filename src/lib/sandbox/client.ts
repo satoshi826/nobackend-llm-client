@@ -318,7 +318,7 @@ function answerPythonFile(port: MessagePort, id: number, name: string) {
     (value) => {
       port.postMessage({ type: 'callResult', id, value });
     },
-    (err) => {
+    (err: unknown) => {
       port.postMessage({ type: 'callResult', id, error: messageOf(err) });
     }
   );

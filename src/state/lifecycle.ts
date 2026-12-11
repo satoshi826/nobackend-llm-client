@@ -18,7 +18,7 @@ export async function loadFeatureData() {
 
 /** The rest, once the first screen is there */
 export function loadLaterData(): Promise<unknown> {
-  later = Promise.all(loaders.filter((l) => l.later).map((l) => l.fn().catch((e) => console.error('Loading data failed', e))));
+  later = Promise.all(loaders.filter((l) => l.later).map((l) => l.fn().catch((e: unknown) => console.error('Loading data failed', e))));
   return later;
 }
 

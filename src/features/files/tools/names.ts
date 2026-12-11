@@ -6,13 +6,12 @@ export const EDIT_FILE = 'edit_file';
 export const FETCH_FILE = 'fetch_file';
 export const PREVIEW_PAGE = 'preview_page';
 export const BASH = 'bash';
-export const RUN_JAVASCRIPT = 'run_javascript';
 /**
- * Not tools: settings beside theirs, of what the user may let go without asking. Deleting a file a model may delete
- * (bash rm, a move over a file); saving what run_javascript wrote (never an AGENTS.md)
+ * Not tools: settings beside theirs, of what the user may let go without asking, allow or forbid. Running code (a bash
+ * line that runs python3 or node); deleting a file a model may delete (bash rm, a move over a file)
  */
+export const RUN_CODE = 'run_code';
 export const DELETE_FILES = 'delete_files';
-export const SAVE_SCRIPT_FILES = 'save_script_files';
 /** The file tools whose cards show a file (bash's shows its command line) */
 const ON_FILES = [READ_FILE, WRITE_FILE, EDIT_FILE, FETCH_FILE];
 /**

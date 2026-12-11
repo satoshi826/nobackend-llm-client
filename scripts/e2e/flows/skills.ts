@@ -3,7 +3,7 @@ import { addVenice, deflatedZip, type Flow, openFilesTab, openSettings, pickFile
 
 export const skillScripts: Flow = {
   name: 'skill-scripts',
-  label: "import a skill zip with a script that reads its skill's data and writes a text and a png → a chat loads the skill, makes its working folder with a first file and runs the script (approved) → what it printed is shown → saving the files it wrote is asked, and both are saved with Always save in the working folder (the png listed with the images), which turns on saving them without asking in Settings → Running code → a script that prints, writes and never ends is always allowed → stopped after 10 s, what it printed is shown, nothing is offered for saving, and the setting shows Always allow → a script written as an ES module runs as Node runs it, reading the files saved in the working folder",
+  label: "import a skill zip with a script that reads its skill's data and writes a text and a png → a chat loads the skill, makes its working folder with a first file and runs the script with node in bash, its card showing the script's text (approved) → what it printed is shown, and the text and the png it wrote are saved in the working folder (the png listed with the images) → a script that writes and never ends is always allowed → stopped by the user, it changes nothing, and Settings → Running code shows Always allow → a script written as an ES module runs as Node runs it, reading the files saved in the working folder",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -28,25 +28,23 @@ export const skillScripts: Flow = {
     await page.getByRole('button', { name: 'Edit greeter' }).waitFor();
     await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
 
-    // The mock loads the skill named, then runs its script: asked by default, and it may be allowed always
+    // The mock loads the skill named, then runs its script with node: asked by default, and it may be allowed always
     await send(page, 'greeter のスクリプトを実行して');
     const approval = page.getByRole('group', { name: 'Confirm tool run' });
-    await approval.filter({ hasText: 'Runs in an isolated space that can reach only the sites you allow.' }).getByRole('button', { name: /\/skills\/greeter\/scripts\/hello\.js/ }).waitFor();
+    const asked = approval.filter({ hasText: 'Runs in an isolated space that can reach only the sites you allow.' });
+    await asked.getByText('/skills/greeter/scripts/hello.js', { exact: true }).waitFor();
+    await asked.getByText("console.log('Hello, ' + process.argv[2] + '! ' + data.greeting);").waitFor();
     await approval.getByRole('button', { name: 'Always allow' }).waitFor();
     await a11y('skill script approval');
     await shot('skill script approval');
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
-    // It ran: what it printed shows while the files it wrote wait for the user
-    const save = page.getByRole('group', { name: 'Save the files the script wrote' });
-    await save.getByText('out.txt').waitFor();
-    await page.getByText('Hello, world! Nice to meet you.').first().waitFor();
-    await a11y('skill script save');
-    await shot('skill script save');
-    await save.getByText('badge.png').waitFor();
-    await save.getByRole('button', { name: 'Always save', exact: true }).click();
-    await page.locator('[data-message-id]').last().getByText('Saved in the working folder: "/user/greeter/out.txt" (new), "/user/greeter/badge.png" (new).').waitFor();
+    // It ran: what it printed shows, and the files it wrote are saved in the working folder
+    const ran = page.locator('[data-message-id]').last();
+    await ran.getByText('Hello, world! Nice to meet you.').first().waitFor();
+    await ran.getByText('[saved: 2 files made]').first().waitFor();
     await settled(page);
-    await shot('skill script saved');
+    await a11y('skill script ran');
+    await shot('skill script ran');
     // The png is kept as an image of the working folder
     await page.getByRole('tab', { name: 'Files' }).click();
     await page.getByRole('button', { name: /^Images & videos/ }).click();
@@ -54,22 +52,20 @@ export const skillScripts: Flow = {
     await page.getByRole('button', { name: /^All files/ }).click();
     await page.getByRole('tab', { name: 'Chats' }).click();
 
-    // A script that never ends, allowed always: stopped by the time limit, with what it printed until then; what it
-    // wrote is not offered
+    // A script that never ends, allowed always: stopped by the user, what it wrote is not made
     await send(page, 'greeter の止まらないスクリプトを実行して');
-    await approval.filter({ hasText: 'Runs in an isolated space that can reach only the sites you allow.' }).getByRole('button', { name: /\/skills\/greeter\/scripts\/loop\.js/ }).waitFor();
+    await asked.getByText('/skills/greeter/scripts/loop.js', { exact: true }).waitFor();
     await approval.getByRole('button', { name: 'Always allow' }).click();
-    const looped = page.locator('[data-message-id]').last();
-    await looped.getByText('Stopped after 10 seconds. The output is what it printed until then').waitFor({ timeout: 20_000 });
-    await looped.getByText('Counting up').first().waitFor();
+    await approval.waitFor({ state: 'detached' });
+    await page.waitForTimeout(2000);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await settled(page);
-    if (await save.count()) throw new Error('A stopped script\'s files are offered for saving');
-    await a11y('skill script stopped');
-    await shot('skill script stopped');
+    await send(page, `#call bash ${JSON.stringify({ command: 'ls half.txt' })}`);
+    await page.locator('[data-message-id]').last().getByText(/^結果: .*No such file or directory/).waitFor();
+    await settled(page);
     await openSettings(page, 'Running code');
     const allowed = await page.getByRole('combobox', { name: 'Let models run code (JavaScript, Python)' }).inputValue();
-    if (allowed !== 'allow') throw new Error(`The JavaScript setting is ${allowed}, not allow`);
-    if (!(await page.getByRole('switch', { name: /^Save the files JavaScript writes without asking/ }).isChecked())) throw new Error('Always save did not turn on saving without asking');
+    if (allowed !== 'allow') throw new Error(`Running code is set to ${allowed}, not allow`);
     await a11y('running code settings');
     await shot('running code settings');
     await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
@@ -86,7 +82,7 @@ export const skillScripts: Flow = {
 
 export const approvalPlan: Flow = {
   name: 'approval-plan',
-  label: "with a skill picked, file tools asked about change it → each card shows the change first and the call's arguments closed under View arguments: an edit of its script as a diff (run_javascript then runs the new version by its path, its card showing the file), a new file as all lines added, its SKILL.md with the description and the switch that change above the instructions' diff and the note that every conversation using it gets the change, a delete with the file's content, a copy into the skill and a move within it with where the file goes and bash's command line under it (a copy out of it is not asked about) → an edit that would break the SKILL.md is refused without asking → ls / lists the working folder and the skills → inline code reads a working-folder file with fs, and with dom parses HTML → a file attached from the device is read and copied in by its /attachments/ path",
+  label: "with a skill picked, file tools asked about change it → each card shows the change first and the call's arguments closed under View arguments: an edit of its script as a diff (node in bash then runs the new version by its path, its card showing the script's text), a new file as all lines added, its SKILL.md with the description and the switch that change above the instructions' diff and the note that every conversation using it gets the change, a delete with the file's content, a copy into the skill and a move within it with where the file goes and bash's command line under it (a copy out of it is not asked about) → an edit that would break the SKILL.md is refused without asking → ls / lists the working folder and the skills → node -e reads a working-folder file with fs → a file attached from the device is read and copied in by its /attachments/ path",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -128,9 +124,9 @@ export const approvalPlan: Flow = {
     await approval.getByText('"old_string"').waitFor();
     await shot('arguments opened');
     await run();
-    // run_javascript runs the script by its path as it is now: its card shows the file, its new text one press away
-    await call('run_javascript', { path: '/skills/greeter/scripts/hello.js', args: ['Ada'] });
-    await approval.getByRole('button', { name: /scripts\/hello\.js/ }).click();
+    // node runs the script by its path as it is now: its card shows the script's new text
+    await call('bash', { command: 'node /skills/greeter/scripts/hello.js Ada' });
+    await approval.getByText('/skills/greeter/scripts/hello.js', { exact: true }).waitFor();
     await approval.getByText("console.log('Hello, ' + name + '! Nice to meet you.');").waitFor();
     await shot('run a skill script by its path');
     await run();
@@ -190,13 +186,9 @@ export const approvalPlan: Flow = {
     await answered().getByText(/greeter-work/).first().waitFor();
     await settled(page);
     // Code given inline reads the working folder's files with fs, where it starts
-    await call('run_javascript', { code: "const fs = require('fs');\nconsole.log('lines:', fs.readFileSync('hello.js', 'utf8').split('\\n').length);" });
+    await call('bash', { command: "node -e \"console.log('lines:', require('fs').readFileSync('hello.js', 'utf8').split('\\n').length)\"" });
     await run();
     await answered().getByText('lines: 3').first().waitFor();
-    // With dom it runs on the sandbox page, where DOMParser parses HTML
-    await call('run_javascript', { code: "console.log('parsed:', new DOMParser().parseFromString('<p>from the DOM</p>', 'text/html').querySelector('p').textContent);", dom: true });
-    await run();
-    await answered().getByText('parsed: from the DOM').first().waitFor();
     // A file attached from the device is at /attachments/, read and copied into the working folder by that path
     await pickFiles(page, async () => {
       await page.getByRole('button', { name: 'Attach', exact: true }).click();

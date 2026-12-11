@@ -8,10 +8,10 @@ import type { InspectView, PageInspection, SiteAnswer } from '../../../lib/sandb
 import type { StandInReply } from '../../../lib/chat/completions';
 import type { MovedName } from '../../../lib/model-path';
 import type { SyntaxProblem } from '../syntax';
-import type { Cuts, PythonScript, ShellJob } from '../../../lib/sandbox/shell';
+import type { CodeScript, Cuts, ShellJob } from '../../../lib/sandbox/shell';
 import type { Permission } from '../../../lib/tools/types';
 import type { Verdict } from '../../../lib/file-access';
-import { isOneOf, isRecord, isStrings, stringOf } from '../../../lib/parse';
+import { finiteOf, isOneOf, isRecord, isStrings, stringOf } from '../../../lib/parse';
 
 /** A file in the working folder (path: inside the folder) */
 export interface FolderEntry {
@@ -105,10 +105,10 @@ export interface FileToolDeps {
   skills: SkillFolders;
   /**
    * Run a command line in the shell, on what the conversation's model reaches (the bash tool): missing, what "command
-   * not found" says of these names instead; python, what its python3 does
+   * not found" says of these names instead; code, what its python3 and node do
    */
   shell(line: string, o: ShellOptions): Promise<ShellCall>;
-  /** Whether models may run code (run_javascript's setting, which python3 follows): without asking, asking, or not */
+  /** Whether models may run code (RUN_CODE: python3 and node): without asking, asking, or not */
   codePermission(): Permission;
   /** Whether the user let models delete files without asking (DELETE_FILES) */
   deletesFreely(): boolean;
@@ -126,10 +126,10 @@ export type PlannedChange =
   | { kind: 'delete'; path: string; bytes: number; text?: () => Promise<string>; uses?: FileUses }
   | { kind: 'move' | 'copy'; from: string; to: string; bytes: number; text?: () => Promise<string>; replaces: boolean };
 
-/** How the shell runs a line: what "command not found" says of these names instead, and what python3 does */
+/** How the shell runs a line: what "command not found" says of these names instead, and what python3 and node do */
 export interface ShellOptions {
   missing: Record<string, string>;
-  python: ShellJob['python'];
+  code: ShellJob['code'];
   signal?: AbortSignal;
 }
 
@@ -147,9 +147,9 @@ export interface ShellCall {
   stopped?: string;
   /** Why none of its changes can be made (the table refuses one): nothing changed */
   refused?: string;
-  /** What its python3 commands were given to run */
-  python: PythonScript[];
-  /** Sites not allowed that its Python asked for (on Ask) */
+  /** What its python3 and node commands were given to run */
+  scripts: CodeScript[];
+  /** Sites not allowed that its code asked for (on Ask) */
   blocked?: string[];
   /** Whether a change asks the user first, and how (lib/file-access.ts): they see every change on the approval card */
   verdict: Verdict;
@@ -183,4 +183,18 @@ export const parseSitesAsked = (raw: unknown): SitesAsked | undefined =>
 export function parseFileToolDetails(raw: unknown): FileToolDetails | undefined {
   if (!isRecord(raw) || typeof raw.name !== 'string') return undefined;
   return { fileId: stringOf(raw.fileId), name: raw.name, sites: parseSitesAsked(raw.sites) };
+}
+
+/** What a bash card shows once its line ran: its exit status, what it printed, and the sites its code asked for */
+export interface ShellDetails {
+  code?: number;
+  stdout?: string;
+  stderr?: string;
+  sites?: SitesAsked;
+}
+
+/** A bash card's details, as the message stored them */
+export function parseShellDetails(raw: unknown): ShellDetails | undefined {
+  if (!isRecord(raw)) return undefined;
+  return { code: finiteOf(raw.code), stdout: stringOf(raw.stdout), stderr: stringOf(raw.stderr), sites: parseSitesAsked(raw.sites) };
 }

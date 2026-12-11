@@ -32,13 +32,14 @@ export interface ShellJob {
   missing: Record<string, string>;
   limits: ShellLimits;
   /**
-   * What python3 does: 'dry' runs nothing (it records what it would run, and exits 0), 'run' runs it in a Python worker
-   * the sandbox page starts, with Pyodide's files asked of the app (PyodideRequest); 'off': there is no python3
+   * What the commands that run code (python3, node) do: 'dry' runs nothing (each records what it would run, and exits
+   * 0), 'run' runs it in a worker the sandbox page starts (Python with Pyodide's files asked of the app: PyodideRequest);
+   * 'off': there are none
    */
-  python: 'dry' | 'run' | 'off';
+  code: 'dry' | 'run' | 'off';
 }
 
-const PYTHON_MODES = ['dry', 'run', 'off'] as const;
+const CODE_MODES = ['dry', 'run', 'off'] as const;
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 function parseEntry(v: unknown): ShellEntry | undefined {
@@ -52,8 +53,8 @@ function parseEntry(v: unknown): ShellEntry | undefined {
 /** A job as the shell's worker takes it, or undefined when it is not exactly one */
 export function parseShellJob(v: unknown): ShellJob | undefined {
   if (!isRecord(v)) return undefined;
-  const { line, cwd, env, tty, scratch, missing, limits, python } = v;
-  if (typeof line !== 'string' || typeof cwd !== 'string' || !isStringMap(env) || typeof tty !== 'boolean' || !isStrings(scratch) || !isStringMap(missing) || !isOneOf(PYTHON_MODES, python)) return undefined;
+  const { line, cwd, env, tty, scratch, missing, limits, code } = v;
+  if (typeof line !== 'string' || typeof cwd !== 'string' || !isStringMap(env) || typeof tty !== 'boolean' || !isStrings(scratch) || !isStringMap(missing) || !isOneOf(CODE_MODES, code)) return undefined;
   if (!isRecord(limits) || !isNumber(limits.stdout) || !isNumber(limits.stderr) || !isNumber(limits.buffer) || !Array.isArray(v.tree)) return undefined;
   const tree: ShellEntry[] = [];
   for (const e of v.tree) {
@@ -61,7 +62,7 @@ export function parseShellJob(v: unknown): ShellJob | undefined {
     if (!entry) return undefined;
     tree.push(entry);
   }
-  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, python };
+  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, code };
 }
 
 /** The Pyodide the app ships (package.json), where its packages come from, and its Python (pyodide-lock.json's info.python) */
@@ -154,16 +155,56 @@ export function parseHostAnswer(v: unknown): ReadAnswer | PyodideAnswer | Sqlite
 }
 
 /**
- * What a python3 command was given to run (recorded in a 'dry' job for the approval card): its arguments, what runs
- * (code given with -c, a script read from stdin, a file, or a module with -m), and the script's text, with its path
- * (absolute) when it is a file (a module's, when it is one of the folder it starts in). No text: a file that is not
- * there (yet) or not text, or a module of Python's own
+ * What a python3 or node command was given to run (recorded in a 'dry' job for the approval card): its arguments
+ * (argv[0] names the command), what runs (code given with -c or -e, a script read from stdin, a file, or a Python
+ * module with -m), and the script's text, with its path (absolute) when it is a file (a module's, when it is one of the
+ * folder it starts in). No text: a file that is not there (yet) or not text, or a module of Python's own
  */
-export interface PythonScript {
+export interface CodeScript {
   argv: string[];
   kind: 'code' | 'stdin' | 'file' | 'module';
   path?: string;
   text?: string;
+}
+
+/**
+ * What node runs (node.js's nodeScript takes it, the page adding its network): the script's path or the code itself
+ * (run as `node -e` runs it), its arguments, where it starts, its environment and standard input, and the files and
+ * folders it starts with, by absolute path
+ */
+export type NodeJob = ({ main: string } | { code: string }) & {
+  args: string[];
+  cwd: string;
+  env: Record<string, string>;
+  stdin: Uint8Array;
+  files: Record<string, Uint8Array>;
+  dirs: string[];
+};
+
+/**
+ * What node's run gives back: its exit code, what it printed (its first and its last half million characters of each,
+ * the *Chars saying how many there were), the files it wrote that are still there (a text or its bytes), the files it
+ * was given that are gone, and every folder at its end; or why it did not end (its worker failed)
+ */
+export type NodeResult =
+  | { code: number; stdout: string; stderr: string; stdoutChars: number; stderrChars: number; written: Record<string, Uint8Array>; removed: string[]; dirs: string[] }
+  | { error: string };
+
+const enc = new TextEncoder();
+/** A run's result as the page passes it on from node's worker, in its own shape only */
+export function parseNodeResult(v: unknown): NodeResult | undefined {
+  if (!isRecord(v)) return undefined;
+  if (typeof v.error === 'string') return { error: v.error };
+  const { code, stdout, stderr, stdoutChars, stderrChars, written, removed, dirs } = v;
+  if (typeof code !== 'number' || !Number.isInteger(code) || typeof stdout !== 'string' || typeof stderr !== 'string' || !isRecord(written) || !isStrings(removed) || !isStrings(dirs)) return undefined;
+  if (!isNumber(stdoutChars) || !isNumber(stderrChars)) return undefined;
+  const files: Record<string, Uint8Array> = {};
+  for (const [path, data] of Object.entries(written)) {
+    if (typeof data === 'string') files[path] = enc.encode(data);
+    else if (data instanceof Uint8Array) files[path] = data;
+    else return undefined;
+  }
+  return { code, stdout, stderr, stdoutChars, stderrChars, written: files, removed, dirs };
 }
 
 /**
@@ -205,24 +246,31 @@ export function parseWireChange(v: unknown): WireChange | undefined {
   return undefined;
 }
 
-/** Worker → sandbox page → app at the end of a run (blocked: added by the page, the sites its Python asked for that it may not reach) */
-export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: { stdout?: Gap; stderr?: Gap }; changes: WireChange[]; python: PythonScript[] } | { error: string };
+/** Worker → sandbox page → app at the end of a run (blocked: added by the page, the sites its code asked for that it may not reach) */
+export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: { stdout?: Gap; stderr?: Gap }; changes: WireChange[]; scripts: CodeScript[] } | { error: string };
 
 /**
  * Shell worker → sandbox page, while python3 runs: { pythonStart: { n, source, files }, port } gives the command a
  * Python worker (python-worker.ts, the script `source`) started with Pyodide's files and what the page's network
- * reaches (ahead, when one ran before), on the port the command talks to it over; { pythonStop: n } stops it; { hold: boolean } stops the line's time while Python starts
- * and loads packages, and starts it again. Page → shell worker: { pythonEnded: n, why } when it failed by itself
+ * reaches (ahead, when one ran before), on the port the command talks to it over; { pythonStop: n } stops it;
+ * { hold: boolean } stops the line's time while Python starts and loads packages, and starts it again. While node runs:
+ * { nodeStart: { n, job } } runs the job in a worker of its own (node.js's nodeScript, with the page's network).
+ * Page → shell worker: { pythonEnded: n, why } when a Python worker failed by itself; { nodeEnded: n, result } when a
+ * node run ended (NodeResult)
  */
-export type PageRequest = { pythonStart: { n: number; source: string; files: Omit<PyodideFiles, 'worker'> } } | { pythonStop: number } | { hold: boolean };
+export type PageRequest = { pythonStart: { n: number; source: string; files: Omit<PyodideFiles, 'worker'> } } | { pythonStop: number } | { hold: boolean } | { nodeStart: { n: number; job: NodeJob } };
 
-/** Sandbox page → shell worker: the job and its port, then that a Python worker it started failed by itself */
-export type ToShellWorker = { job: ShellJob; port: MessagePort } | { pythonEnded: number; why: string };
+/** What the page tells the shell's worker of the workers it started for the job */
+export type PageNews = { pythonEnded: number; why: string } | { nodeEnded: number; result: NodeResult };
+
+/** Sandbox page → shell worker: the job and its port, then what became of the workers it started for it */
+export type ToShellWorker = { job: ShellJob; port: MessagePort } | PageNews;
 
 export function parseToShellWorker(v: unknown): ToShellWorker | undefined {
   if (!isRecord(v)) return undefined;
-  const { pythonEnded, why, port } = v;
+  const { pythonEnded, why, nodeEnded, port } = v;
   if (typeof pythonEnded === 'number') return typeof why === 'string' ? { pythonEnded, why } : undefined;
+  if (typeof nodeEnded === 'number') return { nodeEnded, result: parseNodeResult(v.result) ?? { error: 'the sandbox sent an unexpected result' } };
   const job = parseShellJob(v.job);
   return job && port instanceof MessagePort ? { job, port } : undefined;
 }

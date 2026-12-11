@@ -557,39 +557,3 @@ describe('fetching again through the app what a site refused the sandbox', () =>
     expect(ended?.aborted).toBe(true);
   });
 });
-
-describe('running a skill\'s script in the sandbox', () => {
-  const job = { main: '/skill/a.js', args: ['x'], cwd: '/work', files: { '/skill/a.js': 'console.log(1)' }, readOnly: ['/skill'] };
-  it('sends the job, and takes back its result in its own shape only', async () => {
-    const { runScript } = await load();
-    let got: unknown;
-    respond = (m, s) => {
-      got = m;
-      s.send({ type: 'scriptResult', id: m.id, code: 2, stdout: 'out', stderr: 5, stdoutChars: 3, written: { '/work/a.txt': 'A', '/work/b.bin': new Uint8Array([1]), 'relative.txt': 'no', '/work/c': { not: 'data' } } });
-    };
-    const r = await runScript(job);
-    expect(got).toMatchObject({ type: 'script', job, timeoutMs: 10_000 });
-    expect(r).toEqual({ code: 2, stdout: 'out', stderr: '', stdoutChars: 3, stderrChars: 0, written: { '/work/a.txt': 'A', '/work/b.bin': new Uint8Array([1]) } });
-  });
-
-  it('gives what stopped it with what it printed until then, and none of what it wrote', async () => {
-    const { runScript } = await load();
-    respond = (m, s) => {
-      if (m.type === 'script') s.send({ type: 'scriptResult', id: m.id, stdout: 'so far', stderr: 'warned', written: { '/work/a.txt': 'half' }, stopped: 'time' });
-    };
-    expect(await runScript(job)).toEqual({ code: 1, stdout: 'so far', stderr: 'warned', stdoutChars: 6, stderrChars: 6, written: {}, stopped: 'time' });
-    // Worker runs share the frame: it answers from now on like this
-    sandboxes[0]!.onMessage = (m, s) => {
-      if (m.type === 'stop') s.send({ type: 'scriptResult', id: m.id, stdout: 'until the stop', stopped: 'user' });
-    };
-    const ctrl = new AbortController();
-    const p = runScript(job, { signal: ctrl.signal });
-    await vi.waitFor(() => expect(sandboxes[0]!.got.length).toBe(2));
-    ctrl.abort();
-    expect(await p).toMatchObject({ stdout: 'until the stop', stopped: 'user' });
-    expect(sandboxes[0]!.got.at(-1)).toEqual({ type: 'stop', id: sandboxes[0]!.got[1]?.id });
-    // The sandbox failed: told as an error, with what it printed
-    sandboxes[0]!.onMessage = (m, s) => s.send({ type: 'scriptResult', id: m.id, stdout: 'x', error: 'Out of memory' });
-    expect(await runScript(job)).toEqual({ code: 1, stdout: 'x', stderr: '', stdoutChars: 1, stderrChars: 0, written: {}, error: 'Out of memory' });
-  });
-});

@@ -1,4 +1,4 @@
-// On the card of run_javascript or preview_page: the question about sites not allowed that the run or the tried page
+// On the card of bash or preview_page: the question about sites not allowed that the line's code or the tried page
 // asked for, while it waits; then what the user answered
 import type { ToolPart } from '../../../components/extensions';
 import { SiteAsk } from '../../../components/SiteAsk';

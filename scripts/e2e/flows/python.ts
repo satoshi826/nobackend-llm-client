@@ -97,10 +97,10 @@ export const python: Flow = {
     await send(page, `#call write_file ${JSON.stringify({ path: '/user/py/data.csv', content: 'name,score\na,3\nb,5\nc,10\n' })}`);
     await settled(page);
 
-    // -c asks as run_javascript does, with the code on the card
+    // -c asks first, with the code on the card
     await send(page, bash("python3 -c 'print(6 * 7)'"));
     const approval = page.getByRole('group', { name: 'Confirm tool run' });
-    await approval.getByText('Python it runs').waitFor();
+    await approval.getByText('Code it runs').waitFor();
     await approval.getByText('print(6 * 7)', { exact: true }).waitFor();
     await a11y('python approval');
     await shot('python approval');

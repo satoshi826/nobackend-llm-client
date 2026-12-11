@@ -150,7 +150,7 @@ export type FromSandbox =
   | { type: 'hold'; job: string; on: boolean }
   | { type: 'evalResult'; id: string; result?: string; error?: string }
   | { type: 'shotResult'; id: string; image: unknown; error?: string }
-  | { type: 'result' | 'scriptResult' | 'shellResult'; id: string; fields: Record<string, unknown> };
+  | { type: 'result' | 'shellResult'; id: string; fields: Record<string, unknown> };
 
 /** A message from a sandbox page, or undefined when it is not one */
 export function parseFromSandbox(raw: unknown): FromSandbox | undefined {
@@ -184,7 +184,6 @@ export function parseFromSandbox(raw: unknown): FromSandbox | undefined {
     case 'shotResult':
       return typeof id === 'string' ? { type, id, image: raw.image, ...errorOf } : undefined;
     case 'result':
-    case 'scriptResult':
     case 'shellResult':
       return typeof id === 'string' ? { type, id, fields: raw } : undefined;
   }
@@ -594,7 +593,7 @@ function hiddenFrame(reach: SandboxReach): Hidden {
         const job = pending.get(d.job);
         if (d.on) job?.clock.hold();
         else job?.clock.release();
-      } else if (d?.type === 'result' || d?.type === 'scriptResult' || d?.type === 'shellResult') {
+      } else if (d?.type === 'result' || d?.type === 'shellResult') {
         pending.get(d.id)?.answer(d.fields);
         pending.delete(d.id);
       }
@@ -708,64 +707,4 @@ export function runJavaScript(code: string, { files = {}, dom = false, reach, si
 /** A run's output as plain text (console lines, then the returned value or the error) */
 export function runText(r: RunResult): string {
   return [...r.logs, ...(r.result !== undefined ? [`→ ${r.result}`] : []), ...(r.error ? [`Error: ${r.error}`] : [])].join('\n');
-}
-
-// ---- JavaScript run as Node would run it (sandbox/node.js) ----
-/** What a script runs with: paths are absolute; the files are in memory only, for this run */
-export type ScriptJob = ScriptRun & ({ /** The script's path ('/skills/x/scripts/fill.js') */ main: string } | { /** The code itself, run as `node -e` runs it */ code: string });
-
-interface ScriptRun {
-  args: string[];
-  /** Where relative paths start */
-  cwd: string;
-  /** The files it starts with: text, or bytes */
-  files: Record<string, string | Uint8Array>;
-  /** Directories nothing may be written in */
-  readOnly: string[];
-}
-
-export interface ScriptResult {
-  /** Its exit code (1 for an error nothing caught, or when it did not end by itself) */
-  code: number;
-  /**
-   * What it printed, each cut at a million characters; the *Chars say how much there was (for a run that did not end,
-   * what was printed until then, and as much as was kept)
-   */
-  stdout: string;
-  stderr: string;
-  stdoutChars: number;
-  stderrChars: number;
-  /** The files it wrote, by path, as they were when it ended (none when it did not end by itself) */
-  written: Record<string, string | Uint8Array>;
-  /** It was stopped before it ended */
-  stopped?: Stopped;
-  /** The sandbox failed */
-  error?: string;
-  /** Sites not allowed that it asked for (on Ask) */
-  blocked?: string[];
-}
-
-/** A script's result as the sandbox sent it, in its own shape only */
-function cleanScriptResult(d: Record<string, unknown>): ScriptResult {
-  const str = (k: string) => (typeof d[k] === 'string' ? d[k] : '');
-  const num = (k: string, or: number) => (typeof d[k] === 'number' && Number.isFinite(d[k]) ? Math.round(d[k]) : or);
-  const printed = { stdout: str('stdout'), stderr: str('stderr'), stdoutChars: num('stdoutChars', str('stdout').length), stderrChars: num('stderrChars', str('stderr').length) };
-  const stopped = stoppedOf(d);
-  const blocked = cleanHosts(d.blocked);
-  const told = { ...printed, ...(blocked.length ? { blocked } : {}) };
-  if (stopped) return { code: 1, ...told, written: {}, stopped };
-  if (typeof d.error === 'string') return { code: 1, ...told, written: {}, error: d.error };
-  const written: Record<string, string | Uint8Array> = {};
-  if (d.written && typeof d.written === 'object')
-    for (const [path, v] of Object.entries(d.written)) if (path.startsWith('/') && (typeof v === 'string' || v instanceof Uint8Array)) written[path] = v;
-  return { code: num('code', 1), ...told, written };
-}
-
-/**
- * Run a script in a sandbox worker of its own, or on the sandbox page itself with dom (document and DOMParser; stopped
- * by removing the frame, and then what it printed is lost): no access to the app, requests only where its network
- * reaches, stopped after RUN_TIMEOUT_MS
- */
-export function runScript(job: ScriptJob, { dom = false, reach, signal, conversationId }: Pick<RunOptions, 'dom' | 'reach' | 'signal' | 'conversationId'> = {}): Promise<ScriptResult> {
-  return sandboxJob({ type: 'script', job, dom }, { dom, reach, signal, conversationId }, cleanScriptResult);
 }

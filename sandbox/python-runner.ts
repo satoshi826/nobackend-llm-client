@@ -1,10 +1,10 @@
 // One python3 command in a Pyodide that has just started: the files the shell gave written at their paths, the
 // packages the code imports loaded (through `packages`, which decides whether they can be), the code run as CPython
 // runs a script (sys.argv, __main__, exit codes, a traceback without this runner's frame), and what it changed in those
-// files given back as edits (python-diff.ts). Shared by the sandbox's Python worker and the tests, which run it on
+// files given back as edits (run-diff.ts). Shared by the sandbox's Python worker and the tests, which run it on
 // Node's Pyodide.
 import type { PyodideAPI } from 'pyodide';
-import { parsePyEdit, pyDiff, type PyEdit } from './python-diff';
+import { parseRunEdit, runDiff, type RunEdit } from './run-diff';
 import { findImports, fsOf, globalFunction, runForStrings, toPyDict, type PyFs } from './pyodide';
 import { isRecord, isStringMap, isStrings } from '../src/lib/parse';
 import { PY_ENV, PYODIDE_FILES } from './shell-protocol';
@@ -36,7 +36,7 @@ export interface PyResult {
   stdout: Uint8Array;
   stderr: Uint8Array;
   /** What it changed in the files it was given (and made beside them) */
-  edits: PyEdit[];
+  edits: RunEdit[];
 }
 
 function parseMain(v: unknown): PyRun['main'] | undefined {
@@ -67,9 +67,9 @@ export function parsePyResult(v: unknown): PyResult | undefined {
   if (!isRecord(v)) return undefined;
   const { code, stdout, stderr } = v;
   if (typeof code !== 'number' || !(stdout instanceof Uint8Array) || !(stderr instanceof Uint8Array) || !Array.isArray(v.edits)) return undefined;
-  const edits: PyEdit[] = [];
+  const edits: RunEdit[] = [];
   for (const e of v.edits) {
-    const edit = parsePyEdit(e);
+    const edit = parseRunEdit(e);
     if (!edit) return undefined;
     edits.push(edit);
   }
@@ -325,7 +325,7 @@ export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages
   const path0 = run.main.kind === 'file' ? parentOf(run.main.path) : run.main.kind === 'module' ? run.cwd : '';
   const code = runner(JSON.stringify({ ...run.main, filename, argv: run.argv, env: run.env, isolated: run.isolated, path0 }));
   runner.destroy();
-  return { code, stdout: stdout.bytes(), stderr: stderr.bytes(), edits: pyDiff({ files: new Map(Object.entries(run.files)), dirs: new Set(run.dirs) }, walk(FS, run.roots)) };
+  return { code, stdout: stdout.bytes(), stderr: stderr.bytes(), edits: runDiff({ files: new Map(Object.entries(run.files)), dirs: new Set(run.dirs) }, walk(FS, run.roots)) };
 }
 
 /** The files and folders under these folders of Pyodide's filesystem (links not followed) */

@@ -18,7 +18,6 @@ import type { Transport } from '../../../src/lib/providers/types';
 import { conversations, currentId, messages, showMessage, shownId } from '../../../src/state/conversations';
 import { fetchFromWeb, fetchRequest, type FetchAnswer } from '../../../src/state/fetch-page';
 import { permissionOf } from '../../../src/state/tool-registry';
-import { saveQuestions } from '../../../src/features/files/state/saving';
 import { siteQuestions } from '../../../src/features/files/state/sites';
 import { allSkills, readSkillFile, skillFileList, skills } from '../../../src/features/skills/state';
 import { answer, call, reply, SCENES, setUpScene, userMessage, type WireBody, type WireMessage, type WireTool } from '../scenes';
@@ -31,8 +30,6 @@ export interface Step {
   arguments: unknown;
   /** The user declines the approval card, or the fetch page's question */
   decline?: boolean;
-  /** The user saves none of the files run_javascript wrote (else all of them) */
-  noSave?: boolean;
 }
 
 /** A turn of the conversation: the user's message (the first in place of the scene's [REQUEST]), the calls, the answer */
@@ -185,14 +182,6 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
     const got: FetchAnswer = step?.decline ? { miss: 'declined' } : { ...fixture, asked: true };
     queueMicrotask(() => req.done(got));
   });
-  // run_javascript asks which of the files it wrote to save
-  const stopSave = effect(() => {
-    for (const [id, q] of Object.entries(saveQuestions.value)) {
-      const step = steps[Number(id.slice(3)) - 1];
-      ask(`The card asked the user which files to save: ${q.files.map((f) => f.path).join(', ')}; the user ${step?.noSave ? 'saved none' : 'saved all of them'}.`);
-      queueMicrotask(() => q.answer(step?.noSave ? null : q.files.map((f) => f.path)));
-    }
-  });
   // A run or a tried page that asked for a site not on the list asks whether to allow it
   const stopSites = effect(() => {
     for (const [id, q] of Object.entries(siteQuestions.value)) {
@@ -270,7 +259,6 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
     return { results: out, state };
   } finally {
     stopFetch();
-    stopSave();
     stopSites();
   }
 }

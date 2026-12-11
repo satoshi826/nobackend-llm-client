@@ -19,7 +19,7 @@ import type { FileToolDeps } from './types';
 
 export * from './names';
 export type * from './types';
-export { parseFileToolDetails, parseSitesAsked } from './types';
+export { parseFileToolDetails, parseShellDetails, parseSitesAsked } from './types';
 export { MAX_PDF_PAGES } from './read';
 export { logText } from './preview';
 export { filesNote, NO_FOLDER_NOTE } from './notes';

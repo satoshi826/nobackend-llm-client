@@ -54,6 +54,13 @@ describe('requestMessage', () => {
     expect(requestMessage(m)?.parts).toEqual([text('hi'), tool]);
   });
 
+  it('sends a call of a tool the app no longer has (run_javascript) as it was, with its result', () => {
+    const old: Part = { type: 'tool', toolCallId: 'r1', name: 'run_javascript', argsText: '{"code":"console.log(1 + 1)"}', input: { code: 'console.log(1 + 1)' }, state: 'output-available', modelOutput: '2' };
+    const path = [rec('u', 'user', [text('add')]), rec('a', 'assistant', [{ type: 'step-start' }, old, { type: 'step-start' }, text('2')])];
+    const sent = buildRequestMessages(path, '').messages;
+    expect(sent.flatMap((m) => m.parts).filter((p) => p.type === 'tool')).toEqual([old]);
+  });
+
   it('sends nothing for compaction nodes, reasoning-only answers and failed answers without text', () => {
     expect(requestMessage(compaction('k', 'x', 's'))).toBeNull();
     expect(requestMessage(rec('a', 'assistant', [{ type: 'reasoning', text: 'r' }]))).toBeNull();

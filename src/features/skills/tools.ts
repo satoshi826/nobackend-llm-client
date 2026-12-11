@@ -1,5 +1,5 @@
 // The skill tool: load_skill loads the body of a skill listed in the note sent with the user's message, and lists the files of its folder,
-// which file tools and run_javascript reach at /skills/<name>/. It runs entirely in the browser; nothing is sent out
+// which file tools and the shell reach at /skills/<name>/. It runs entirely in the browser; nothing is sent out
 import type { Skill } from '../../lib/db/schema';
 import { skillBlock } from '../../lib/skills/skill';
 import type { SkillFile } from '../../lib/skills/files';
@@ -46,7 +46,7 @@ export function makeSkillTool(list: Pick<Skill, 'id' | 'name' | 'body'>[], files
       // After the instructions, so the model knows what the skill has, at the paths file tools take
       const lines = own.slice(0, LISTED_FILES).map((f) => `- ${skillPath(s.name, f.path)} (${isTextMime(f.mime) ? '' : `binary: ${f.mime}, `}${f.bytes} bytes)`);
       const more = own.length > LISTED_FILES ? `\n[${own.length - LISTED_FILES} more; \`ls -R ${skillPath(s.name, '').slice(0, -1)}\` (bash) lists them all]` : '';
-      const listed = own.length ? `\n\nFiles in ${skillPath(s.name, '')} (${own.length}; read with read_file, change with edit_file, run a .js with run_javascript):\n${lines.join('\n')}${more}` : '';
+      const listed = own.length ? `\n\nFiles in ${skillPath(s.name, '')} (${own.length}; read with read_file, change with edit_file, run a script with bash: \`node <path>\`, \`python3 <path>\`):\n${lines.join('\n')}${more}` : '';
       return { content: skillBlock(s) + listed, details: { name: s.name, chars: s.body.length } };
     }
   };

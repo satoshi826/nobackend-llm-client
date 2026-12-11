@@ -3,9 +3,9 @@
 import type { Page } from 'playwright';
 import { addVenice, type Flow, found, moved, openFilesTab, openSettings, previewLayer, send, sentMessages, settled } from './helpers.ts';
 
-/** run_javascript with this code, approved on its card; the mock then answers with the start of its result */
+/** This code run by node in a bash line, approved on its card; the mock then answers with the start of its result */
 async function runCode(page: Page, code: string) {
-  await send(page, `#call run_javascript ${JSON.stringify({ code })}`);
+  await send(page, `#call bash ${JSON.stringify({ command: `node - <<'EOF'\n${code}\nEOF` })}`);
   const approval = page.getByRole('group', { name: 'Confirm tool run' });
   await approval.getByRole('button', { name: 'Run', exact: true }).click();
   await approval.waitFor({ state: 'detached' });
@@ -189,7 +189,7 @@ const REFUSED_PAGE = `<!doctype html><meta charset="utf-8"><title>Refused</title
 export const sandboxRefetch: Flow = {
   name: 'sandbox-refetch',
   label:
-    'in a build with a relay, on Allow all: run_javascript fetches from a site that refuses browsers (CORS) → the fetch page asks whether a page or code may fetch it → Fetch: the run gets it through the relay → a page shown from the Files tab fetches from that site → asked the same way → Fetch: the page shows what it got',
+    'in a build with a relay, on Allow all: node in bash fetches from a site that refuses browsers (CORS) → the fetch page asks whether a page or code may fetch it → Fetch: the run gets it through the relay → a page shown from the Files tab fetches from that site → asked the same way → Fetch: the page shows what it got',
   env: { VITE_FETCH_RELAY_URL: RELAY },
   // The site refuses the sandbox and the fetch page (CORS), and the browser says so
   expected: ['nocors.example', 'Access-Control-Allow-Origin', 'net::ERR_FAILED'],

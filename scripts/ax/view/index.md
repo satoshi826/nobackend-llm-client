@@ -4,20 +4,20 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 
 | Scene | Tools | System prompt | Messages | Total |
 | --- | --- | --- | --- | --- |
-| [no-folder](no-folder.md) | 1274 | 159 | 208 | 1641 |
-| [working-folder](working-folder.md) | 2179 | 159 | 195 | 2533 |
-| [network-off](network-off.md) | 2122 | 159 | 195 | 2476 |
-| [skill-loaded](skill-loaded.md) | 1782 | 159 | 365 | 2306 |
-| [attachment](attachment.md) | 2179 | 159 | 272 | 2610 |
-| [images](images.md) | 2554 | 159 | 215 | 2928 |
-| [images-text-only](images-text-only.md) | 2452 | 159 | 215 | 2826 |
-| [made-image](made-image.md) | 1890 | 159 | 448 | 2497 |
-| [changed-outside](changed-outside.md) | 2179 | 159 | 409 | 2747 |
-| [garden-site](garden-site.md) | 2179 | 159 | 224 | 2562 |
-| [long-session](long-session.md) | 2179 | 159 | 3095 | 5433 |
-| [weekly-notes](weekly-notes.md) | 2179 | 159 | 221 | 2559 |
-| [small-model](small-model.md) | 2179 | 159 | 170 | 2508 |
-| [page-api](page-api.md) | 1302 | 159 | 257 | 1718 |
-| [all-tools](all-tools.md) | 2653 | 159 | 195 | 3007 |
+| [no-folder](no-folder.md) | 968 | 159 | 208 | 1335 |
+| [working-folder](working-folder.md) | 1873 | 159 | 195 | 2227 |
+| [network-off](network-off.md) | 1886 | 159 | 195 | 2240 |
+| [skill-loaded](skill-loaded.md) | 1476 | 159 | 371 | 2006 |
+| [attachment](attachment.md) | 1873 | 159 | 272 | 2304 |
+| [images](images.md) | 2248 | 159 | 215 | 2622 |
+| [images-text-only](images-text-only.md) | 2146 | 159 | 215 | 2520 |
+| [made-image](made-image.md) | 1584 | 159 | 448 | 2191 |
+| [changed-outside](changed-outside.md) | 1873 | 159 | 409 | 2441 |
+| [garden-site](garden-site.md) | 1873 | 159 | 224 | 2256 |
+| [long-session](long-session.md) | 1873 | 159 | 3108 | 5140 |
+| [weekly-notes](weekly-notes.md) | 1873 | 159 | 221 | 2253 |
+| [small-model](small-model.md) | 1873 | 159 | 170 | 2202 |
+| [page-api](page-api.md) | 996 | 159 | 257 | 1412 |
+| [all-tools](all-tools.md) | 2347 | 159 | 195 | 2701 |
 
 Over many turns: [session](session.md), a long editing conversation, each request and how much of it starts as the one before it did (what a prompt cache can serve).

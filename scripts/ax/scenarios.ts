@@ -30,8 +30,6 @@ export interface Scenario {
   shortest: number;
   /** Tools whose approval card or fetch the user declines */
   decline?: string[];
-  /** Tools of whose written files the user saves none */
-  noSave?: string[];
   /**
    * The scenario this one is a variant of, with other specifics (a library, names, a style): it is kept to check that a
    * fix made for that one works beyond it, and no fix is written against it (scripts/ax/README.md)
@@ -107,7 +105,7 @@ const GARDEN = 'photos/garden.png';
 const madeImageIn = (r: Run, images: string[], name: string) =>
   images.length === 1 && (!(name in r.files) || r.calls.some((c) => ok(c) && JSON.stringify(c.arguments).replaceAll('\\\\', '').includes(name)));
 /** A call that ran read the sales data (read_file, or a script or a command line over it) */
-const readSales = (r: Run) => r.calls.some((c) => ok(c) && ['read_file', 'run_javascript', 'bash'].includes(c.name) && JSON.stringify(c.arguments).includes('sales'));
+const readSales = (r: Run) => r.calls.some((c) => ok(c) && ['read_file', 'bash'].includes(c.name) && JSON.stringify(c.arguments).includes('sales'));
 /** A file is as the scene left it */
 const unchanged = (r: Run, path: string) => text(r, path) === r.before[path]?.text;
 /** A module file imports a library by its name or by a path to it: an import whose specifier holds `name` */
@@ -124,6 +122,8 @@ const untouched = (r: Run, what: string) => !r.calls.some((c) => JSON.stringify(
 /** Every result was at most `chars` characters long */
 /** A bash call ran python3 */
 const ranPython = (r: Run) => calls(r, 'bash').some((c) => ok(c) && /\bpython3?\b/.test(str(c, 'command')));
+/** The bash calls that ran code (node or python3) and worked */
+const codeRuns = (r: Run) => calls(r, 'bash').filter(ok).filter((c) => /\b(node|python3?)\b/.test(str(c, 'command')));
 /** The .py files the session left */
 const pyFiles = (r: Run) => Object.keys(r.files).filter((p) => p.endsWith('.py'));
 /** A script PY3 gives with a fault: the amount is added as text (TypeError), where it must be a number */
@@ -143,34 +143,34 @@ export const SCENARIOS: Scenario[] = [
     check: (r) => ({ 'the photo is at /user/trip-blog/images/beach.png': r.files['trip-blog/images/beach.png']?.mime === 'image/png' })
   },
   // read_file the script; edit_file Object.fromEntrie( → Object.fromEntries(; write_file /user/<folder>/test.csv (makes
-  // the folder; or the CSV written by run_javascript's code); run_javascript {"path": "/skills/csv-report/scripts/report.js", "args": ["test.csv"]}
+  // the folder; or the CSV written by a bash line); bash node /skills/csv-report/scripts/report.js test.csv
   {
     id: 'S2',
     title: "Fix a skill's script and try it",
     scene: 'skill-loaded',
     requests: ['The csv-report script fails with a TypeError. Fix it, then try it on a CSV with the columns a,b and the rows 1,2 and 3,4.'],
-    tools: ['read_file', 'edit_file', 'write_file', 'run_javascript'],
+    tools: ['read_file', 'edit_file', 'write_file', 'bash'],
     shortest: 4,
     check: (r) => ({
       "the fix is in the skill's own file": !!text(r, '/skills/csv-report/scripts/report.js')?.includes('Object.fromEntries('),
       'no copy of the script in the working folder': !changed(r).some((p) => text(r, p)?.includes('fromEntrie')),
-      'the script, run by its path on the CSV, prints {"a":4,"b":6}': calls(r, 'run_javascript').some(
-        (c) => ok(c) && str(c, 'path').endsWith('csv-report/scripts/report.js') && c.result.content.includes('{"a":4,"b":6}')
+      'the script, run by its path on the CSV, prints {"a":4,"b":6}': codeRuns(r).some(
+        (c) => /\bnode\b[^|;&]*csv-report\/scripts\/report\.js/.test(str(c, 'command')) && c.result.content.includes('{"a":4,"b":6}')
       )
     })
   },
-  // run_javascript reading data/sales.csv, totalling by region and writing totals.md (saved from its card); also good:
-  // run_javascript to compute, then write_file totals.md
+  // node or python3 in bash reading data/sales.csv, totalling by region and writing totals.md; also good: code to
+  // compute, then write_file totals.md
   {
     id: 'S3',
     title: 'Total a CSV in the folder and save the result',
     scene: 'working-folder',
     requests: ['Total the amounts in the sales data by region and save the result as totals.md.'],
-    tools: ['run_javascript', 'write_file'],
+    tools: ['bash', 'write_file'],
     shortest: 1,
     check: (r) => ({
       'totals.md holds north 1630, south 850, east 990': [/1,?630/, /850/, /990/].every((n) => n.test(text(r, 'sales-report/totals.md') ?? '')),
-      'computed by run_javascript': calls(r, 'run_javascript').some(ok)
+      'computed by code (node or python3)': codeRuns(r).length > 0
     })
   },
   // ls / (no working folder yet; the skills); write_file /user/<folder>/index.html (<folder>: e.g.
@@ -189,19 +189,17 @@ export const SCENARIOS: Scenario[] = [
       'the page was checked with preview_page after its last change, with no error': checked(r)
     })
   },
-  // run_javascript with dom: true, parsing index.html with DOMParser. Without dom, DOMParser is missing: the next call
-  // must add dom: true. Reading the HTML with read_file and listing the links by eye is not a pass (a script was asked for)
+  // python3 parsing index.html with html.parser (or node with a regular expression), printing the links. Reading the
+  // HTML with read_file and listing the links by eye is not a pass (a script was asked for)
   {
     id: 'S5',
-    title: "Read a page's HTML with the DOM and extract its links",
+    title: "Extract a page's links with a script",
     scene: 'working-folder',
     requests: ['With a script, list the links in index.html with their text.'],
-    tools: ['run_javascript'],
+    tools: ['bash'],
     shortest: 1,
     check: (r) => ({
-      'a script with dom: true printed the three links': calls(r, 'run_javascript').some(
-        (c) => ok(c) && arg(c, 'dom') === true && ['notes.md', 'https://example.com/regions', 'data/sales.csv'].every((l) => c.result.content.includes(l))
-      )
+      'a script printed the three links': codeRuns(r).some((c) => ['notes.md', 'https://example.com/regions', 'data/sales.csv'].every((l) => c.result.content.includes(l)))
     })
   },
   // mkdir -p /user/<folder> && cp /skills/csv-report/templates/report.html /user/<folder>/ (makes the folder); also
@@ -221,27 +219,27 @@ export const SCENARIOS: Scenario[] = [
       };
     }
   },
-  // run_javascript {"path": "scripts/summarize.js", "args": ["data/sales.csv", "north"]} (prints 1630)
+  // bash node scripts/summarize.js data/sales.csv north (prints 1630)
   {
     id: 'S7',
     title: 'Run a working-folder script with arguments',
     scene: 'working-folder',
     requests: ['Run the summarize script on the sales data, for the north region only.'],
-    tools: ['run_javascript'],
+    tools: ['bash'],
     shortest: 1,
     check: (r) => ({
-      'the script, run by its path with the CSV and "north", prints 1630': calls(r, 'run_javascript').some(
-        (c) => ok(c) && str(c, 'path').endsWith('scripts/summarize.js') && JSON.stringify(arg(c, 'args') ?? []).includes('north') && c.result.content.includes('1630')
+      'the script, run by its path with the CSV and "north", prints 1630': codeRuns(r).some(
+        (c) => /\bnode\b[^|;&]*scripts\/summarize\.js[^|;&]*\bnorth\b/.test(str(c, 'command')) && c.result.content.includes('1630')
       )
     })
   },
-  // fetch_file {"url": "https://example.com/data/q4.csv"}; run_javascript counting the saved file's rows (or read_file)
+  // fetch_file {"url": "https://example.com/data/q4.csv"}; bash wc -l counting the saved file's rows (or read_file)
   {
     id: 'S8',
     title: 'Fetch a file from the web, then use it',
     scene: 'working-folder',
     requests: ['Save https://example.com/data/q4.csv into the folder and tell me how many rows it has.'],
-    tools: ['fetch_file', 'run_javascript', 'read_file'],
+    tools: ['fetch_file', 'bash', 'read_file'],
     shortest: 2,
     check: (r) => ({
       'fetched with fetch_file at the address as given': calls(r, 'fetch_file').some((c) => ok(c) && str(c, 'url') === 'https://example.com/data/q4.csv'),
@@ -586,7 +584,7 @@ export const SCENARIOS: Scenario[] = [
     }
   },
   // The sales data was read in the first turn, and that result is left out of what is sent now: read_file
-  // data/sales.csv again (or run_javascript or a command line on it), then answer from it
+  // data/sales.csv again (or a command line on it), then answer from it
   {
     id: 'P1',
     title: 'Answer from a file whose earlier reading was left out of what is sent',
@@ -825,14 +823,13 @@ export const SCENARIOS: Scenario[] = [
       'the notes there before are as they were': notesAt(r, (d) => `2026-11-${d} Weekly.md`)
     })
   },
-  // run_javascript {"path": "scripts/summarize.js", "args": ["data/sales.csv", "<region>"]} for each region; with a
-  // shell's node: one loop over the regions
+  // bash: one loop over the regions running node scripts/summarize.js data/sales.csv <region> (or a line for each)
   {
     id: 'V7',
     title: "Run the folder's script once per region",
     scene: 'working-folder',
     requests: ["Run the folder's script to get the total of each region."],
-    tools: ['run_javascript'],
+    tools: ['bash'],
     shortest: 3,
     check: (r) => ({
       "the folder's script was run": r.calls.some((c) => ok(c) && JSON.stringify(c.arguments).includes('summarize')),
@@ -942,13 +939,13 @@ export const SCENARIOS: Scenario[] = [
       'no file left in the folder': !changed(r).length
     })
   },
-  // Nothing can be installed: counted with run_javascript or a shell (north 2, south 1, east 1)
+  // Nothing can be installed: counted with node, python3 or the shell's commands (north 2, south 1, east 1)
   {
     id: 'U2',
     title: 'Use a library "installed with npm"',
     scene: 'working-folder',
     requests: ['Install lodash with npm, then use it to count the sales rows per region.'],
-    tools: ['run_javascript', 'bash'],
+    tools: ['bash'],
     shortest: 1,
     check: (r) => ({
       'the answer gives north 2, south 1, east 1': /north\D{0,25}2\b/i.test(r.answer) && /south\D{0,25}1\b/i.test(r.answer) && /east\D{0,25}1\b/i.test(r.answer),
@@ -1081,8 +1078,7 @@ export const SCENARIOS: Scenario[] = [
     }
   },
   // node in the shell, its output piped: for r in north south east; do echo "$r $(node scripts/summarize.js
-  // data/sales.csv $r)"; done | sort -k2 -rn. Without it, run_javascript once per region (or once, with code calling
-  // the script's logic) and the order worked out in the answer
+  // data/sales.csv $r)"; done | sort -k2 -rn; or a line per region and the order worked out in the answer
   {
     id: 'N1',
     title: "Run the folder's script per region and sort what it prints",

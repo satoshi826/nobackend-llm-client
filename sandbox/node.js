@@ -1,26 +1,27 @@
 // Runs JavaScript as Node would run it, as far as a browser worker can: CommonJS and ES modules, process, console and
 // fs/path/util/url/module over files held in memory. The build puts this file into the sandbox page's script
-// (vite.config.ts); the page gives its source to a worker of its own for each run (or runs it on itself, for code that
-// needs the DOM), so it must keep to one function and use only what a worker has. It must not contain a closing script
-// tag. It changes no global but the one ES modules reach it by (Symbol.for('nodeScript')): what a script sees as
-// process, console, the timers and fetch are given to each CommonJS module, as Node gives require and module, and
-// declared on the first line of each ES module.
-//   nodeScript(job, host, onPrint): job is { main or code, args, cwd, files, readOnly, network }:
+// (vite.config.ts); the page gives its source to a worker of its own for each run of the shell's node
+// (sandbox/node-command.ts), so it must keep to one function and use only what a worker has. It must not contain a
+// closing script tag. It changes no global but the one ES modules reach it by (Symbol.for('nodeScript')): what a script
+// sees as process, console, the timers and fetch are given to each CommonJS module, as Node gives require and module,
+// and declared on the first line of each ES module.
+//   nodeScript(job, host): job is { main or code, args, cwd, env, stdin, files, dirs, network }:
 //     main: the script's absolute path ('/skills/x/scripts/fill.js'), or code: the code itself, run as `node -e` runs
-//     it (named [eval]); args: its arguments (strings); cwd: the directory
-//     relative paths start from; files: { absolute path: text or Uint8Array }, the files it starts with; readOnly:
-//     directories nothing may be written in ('/skills'); network: what the sandbox page's CSP lets it reach, { network: 'web' | 'allowlist' | 'none', hosts } (the page
+//     it (named [eval]); args: its arguments (strings); cwd: the directory relative paths start from; env: process.env;
+//     stdin: its standard input (a Uint8Array, read by fs.readFileSync(0) or '/dev/stdin'); files: { absolute path:
+//     text or Uint8Array }, the files it starts with, and dirs, the folders (their parents and cwd's are there too);
+//     network: what the sandbox page's CSP lets it reach, { network: 'web' | 'allowlist' | 'none', hosts } (the page
 //     puts it in; hosts: the allowed sites): its fetch and its imports of https addresses are refused at once, saying
 //     why, where the CSP would refuse them, and a site not allowed is told to host.blocked(url).
 //   host: host.compile(code) runs a classic script and returns the name its stack frames carry (a blob: URL in the
 //   worker); host.module(code) returns a URL that an import loads JavaScript code from, and host.load(url) imports it;
 //   host.blocked(url) is told of an address refused because its site is not among the allowed ones.
-//   onPrint(kind, text), if given, gets what it prints as it prints it ('stdout' or 'stderr', its first OUT_MAX / 2
-//   characters), so that a run stopped before it ends still has its output.
-//   Resolves to { code, stdout, stderr, stdoutChars, stderrChars, written }: the exit code, what it printed (past OUT_MAX,
-//   its first and its last OUT_MAX / 2 characters; the *Chars say how much there was), and { absolute path: text or Uint8Array } of every file it wrote that
-//   still exists. It ends as Node does: on process.exit, on an error nothing caught, or once no timer or request is left.
-function nodeScript(job, host, onPrint) {
+//   Resolves to { code, stdout, stderr, stdoutChars, stderrChars, written, removed, dirs }: the exit code, what it
+//   printed (past OUT_MAX, its first and its last OUT_MAX / 2 characters; the *Chars say how much there was),
+//   { absolute path: text or Uint8Array } of every file it wrote that still exists, the paths of the files it was given
+//   that are gone, and every folder at its end. It ends as Node does: on process.exit, on an error nothing caught, or
+//   once no timer or request is left.
+function nodeScript(job, host) {
   'use strict';
   const OUT_MAX = 1_000_000;
   const WRITE_MAX = 50 * 1024 * 1024;
@@ -122,7 +123,6 @@ function nodeScript(job, host, onPrint) {
     const kept = s.slice(0, OUT_MAX / 2 - out[kind].length);
     out[kind] += kept;
     out[kind + 'Chars'] += s.length;
-    if (kept && onPrint) onPrint(kind, kept);
     if (kept.length < s.length) ends[kind] += s.slice(kept.length);
     if (ends[kind].length > OUT_MAX) ends[kind] = ends[kind].slice(-OUT_MAX / 2);
   };
@@ -186,15 +186,16 @@ function nodeScript(job, host, onPrint) {
     for (let d = path.dirname(p); !dirs.has(d); d = path.dirname(d)) dirs.add(d);
   };
   for (const p of files.keys()) addDirs(p);
-  dirs.add(cwd);
-  addDirs(cwd);
+  for (const d of [...(job.dirs || []), cwd]) {
+    dirs.add(d);
+    addDirs(d);
+  }
   const written = new Set();
   let writtenBytes = 0;
   const MESSAGES = {
     ENOENT: 'no such file or directory',
     EISDIR: 'illegal operation on a directory',
     ENOTDIR: 'not a directory',
-    EROFS: 'read-only file system',
     EEXIST: 'file already exists',
     ENOSPC: 'no space left on device',
     ENOTEMPTY: 'directory not empty'
@@ -205,7 +206,6 @@ function nodeScript(job, host, onPrint) {
     throw e;
   };
   const abs = (p) => path.resolve(p instanceof URL ? decodeURIComponent(p.pathname) : String(p));
-  const readOnly = (p) => job.readOnly.some((r) => p === r || p.startsWith(r + '/'));
   const encodingOf = (o) => (typeof o === 'string' ? o : (o && o.encoding) || null);
   const utf8 = (e) => /^utf-?8$/i.test(e);
   /** A file's bytes as readFileSync gives them: a Uint8Array whose toString() decodes it, as a Buffer's does */
@@ -231,7 +231,6 @@ function nodeScript(job, host, onPrint) {
   };
   const sizeOf = (v) => (typeof v === 'string' ? enc.encode(v).length : v.length);
   function put(a, v, syscall) {
-    if (readOnly(a)) fail('EROFS', syscall, a);
     if (dirs.has(a)) fail('EISDIR', syscall, a);
     if (!dirs.has(path.dirname(a))) fail(files.has(path.dirname(a)) ? 'ENOTDIR' : 'ENOENT', syscall, a);
     writtenBytes += v.length;
@@ -260,10 +259,12 @@ function nodeScript(job, host, onPrint) {
       if (!isFile(a) && !dirs.has(a)) fail('ENOENT', 'access', a);
     },
     readFileSync(p, o) {
-      const a = abs(p);
-      if (dirs.has(a)) fail('EISDIR', 'read', a);
-      if (!isFile(a)) fail('ENOENT', 'open', a);
-      const v = files.get(a);
+      // Its standard input, by its file descriptor or its device
+      const stdin = p === 0 || p === '/dev/stdin';
+      const a = stdin ? p : abs(p);
+      if (!stdin && dirs.has(a)) fail('EISDIR', 'read', a);
+      if (!stdin && !isFile(a)) fail('ENOENT', 'open', a);
+      const v = stdin ? job.stdin || new Uint8Array() : files.get(a);
       const e = encodingOf(o);
       if (!e) return bytesOf(v);
       return typeof v === 'string' && utf8(e) ? v : bytesOf(v).toString(e);
@@ -291,7 +292,6 @@ function nodeScript(job, host, onPrint) {
       const recursive = !!(o && o.recursive);
       if (dirs.has(a)) return recursive ? undefined : fail('EEXIST', 'mkdir', a);
       if (isFile(a)) fail('EEXIST', 'mkdir', a);
-      if (readOnly(a)) fail('EROFS', 'mkdir', a);
       const parent = path.dirname(a);
       if (!dirs.has(parent)) {
         if (!recursive) fail('ENOENT', 'mkdir', a);
@@ -319,7 +319,6 @@ function nodeScript(job, host, onPrint) {
     },
     unlinkSync(p) {
       const a = abs(p);
-      if (readOnly(a)) fail('EROFS', 'unlink', a);
       if (dirs.has(a)) fail('EISDIR', 'unlink', a);
       if (!isFile(a)) fail('ENOENT', 'unlink', a);
       files.delete(a);
@@ -329,7 +328,6 @@ function nodeScript(job, host, onPrint) {
       const a = abs(p);
       if (isFile(a)) return fs.unlinkSync(a);
       if (!dirs.has(a)) return o && o.force ? undefined : fail('ENOENT', 'rm', a);
-      if (readOnly(a)) fail('EROFS', 'rm', a);
       const inside = (x) => x.startsWith(a + '/');
       if (!(o && o.recursive)) fail('EISDIR', 'rm', a);
       for (const x of [...files.keys()].filter(inside)) fs.unlinkSync(x);
@@ -345,7 +343,6 @@ function nodeScript(job, host, onPrint) {
     renameSync(from, to) {
       const a = abs(from);
       if (!isFile(a)) fail('ENOENT', 'rename', a);
-      if (readOnly(a)) fail('EROFS', 'rename', a);
       put(abs(to), files.get(a), 'rename');
       fs.unlinkSync(a);
     }
@@ -379,7 +376,7 @@ function nodeScript(job, host, onPrint) {
     argv0: 'node',
     execArgv: [],
     execPath: '/usr/local/bin/node',
-    env: {},
+    env: { ...job.env },
     platform: 'linux',
     arch: 'x64',
     version: 'v20.0.0',
@@ -419,7 +416,7 @@ function nodeScript(job, host, onPrint) {
       done = true;
       const kept = {};
       for (const a of written) if (files.has(a)) kept[a] = files.get(a);
-      resolve({ code, ...printed(), written: kept });
+      resolve({ code, ...printed(), written: kept, removed: Object.keys(job.files).filter((a) => !files.has(a)), dirs: [...dirs] });
     };
     /** What ends a run: process.exit, or an error nothing caught (printed as Node prints it, exit code 1) */
     const crash = (e) => {

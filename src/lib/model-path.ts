@@ -10,7 +10,7 @@ import { TranslatedError } from './i18n';
 import { t } from './messages';
 import { baseName, cleanFileName, cleanFolderName, extOf, pathKey } from './paths';
 import { cleanSkillPath, SKILL_MD, skillNameProblem } from './skills/files';
-import { cellOf, checkAccess, moveOp, RELATIONS, stricter, type FileOp, type Verdict } from './file-access';
+import { checkAccess, moveOp, stricter, type FileOp, type Verdict } from './file-access';
 import { MOUNTS, mountOf } from './vfs/mounts';
 
 const { user: USER, skills: SKILLS, attachments: ATTACHMENTS } = MOUNTS;
@@ -50,16 +50,6 @@ export interface PathContext {
 
 /** The file a path names for an operation: never one of /attachments/ for a write, nor outside the working folder for a page */
 export type PathFor<O extends FileOp> = O extends 'write' ? Exclude<ModelPath, { store: 'attachment' }> : O extends 'page' ? Extract<ModelPath, { store: 'work' }> : ModelPath;
-
-/**
- * The tops run_javascript may not write in: those holding files the table lets no one write without asking. Not
- * /user for its AGENTS.md files: one file, not a place, and what a run writes there is saved only as the user ticks it
- */
-export const READ_ONLY_TOPS: readonly string[] = [
-  ...new Set(
-    RELATIONS.filter((r) => r !== 'agentsMd' && cellOf(r, 'write') !== 'allow').map((r) => (r === 'work' ? USER : r === 'own' || r === 'attached' ? ATTACHMENTS : SKILLS).slice(0, -1))
-  )
-];
 
 /** The instructions a folder keeps for the chats that work in it (the one at a working folder's top is sent with every reply) */
 export const AGENTS_MD = 'AGENTS.md';

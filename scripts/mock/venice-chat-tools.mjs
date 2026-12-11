@@ -25,6 +25,10 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
   const lastMsg = msgs[msgs.length - 1];
   const userText = String(last).split('\n---\n').pop();
   const lastCallName = [...msgs].reverse().find((m) => m.role === 'assistant' && m.tool_calls?.length)?.tool_calls?.[0]?.function?.name;
+  /** The command line of a bash call */
+  const commandOf = (c) => (c?.function?.name === 'bash' ? String(JSON.parse(c.function.arguments || '{}').command ?? '') : '');
+  /** The last call was a bash line that ran node */
+  const ranNode = lastMsg?.role === 'tool' && commandOf([...msgs].reverse().find((m) => m.role === 'assistant' && m.tool_calls?.length)?.tool_calls?.[0]).startsWith('node ');
   // A file's path: in the working folder once there is one (named in a note, or made by a write in this answer), else
   // under /user/<folder>/, which makes it
   const hasFolder = /working folder is \/user\//.test(told) || msgs.some((m) => m.role === 'tool' && /"\/user\//.test(String(m.content ?? '')));
@@ -188,15 +192,15 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     return finishText(`見えた画像: ${seen} 枚`);
   }
   // "スクリプト付きのスキルを作って": write_file makes the skill form-filler by its SKILL.md, then its scripts/fill.js,
-  // run_javascript tries it, and the answer quotes the result
+  // node in bash tries it, and the answer quotes the result
   if (offered('write_file') && userText.includes('スクリプト付きのスキルを作って')) {
     const turn = msgs.slice(ownIndex + 1);
     const wrote = (path) => turn.some((m) => m.tool_calls?.some((c) => c.function?.name === 'write_file' && JSON.parse(c.function.arguments).path === path));
-    const ran = turn.some((m) => m.tool_calls?.some((c) => c.function?.name === 'run_javascript'));
+    const ran = turn.some((m) => m.tool_calls?.some((c) => commandOf(c).startsWith('node ')));
     if (!wrote('/skills/form-filler/SKILL.md'))
       return finishTools('write_file', { path: '/skills/form-filler/SKILL.md', content: '---\nname: form-filler\ndescription: Fills a form. Use it when asked to fill one.\n---\n\n# Steps\n1. Run scripts/fill.js with the name.\n' });
     if (!wrote('/skills/form-filler/scripts/fill.js')) return finishTools('write_file', { path: '/skills/form-filler/scripts/fill.js', content: "console.log('Filled the form for ' + process.argv[2]);\n" });
-    if (!ran && offered('run_javascript')) return finishTools('run_javascript', { path: '/skills/form-filler/scripts/fill.js', args: ['Ada'] });
+    if (!ran && offered('bash')) return finishTools('bash', { command: 'node /skills/form-filler/scripts/fill.js Ada' });
   }
   // In a conversation using skill-creator (picked, or loaded: its body is in a message), "作って" creates the skill
   // mock-notes by its SKILL.md and "直して" writes it again with more steps
@@ -259,11 +263,11 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     if (lastCallName === 'load_tools') return finishTools('list_models', { kind: 'image', capability: 'style_references' });
     return finishText(`画像モデル: ${/^- (\S+) /m.exec(String(lastMsg?.content ?? ''))?.[1] ?? 'none listed'}`);
   }
-  // Sandbox: "計算して" runs JavaScript, "ページを作って" creates a counter page in two files: its script (which keeps
+  // Sandbox: "計算して" runs JavaScript with node, "ページを作って" creates a counter page in two files: its script (which keeps
   // the count in localStorage and logs), then the HTML that loads it by a relative path
-  if (offered('run_javascript') && lastMsg?.role === 'user' && userText.includes('計算して')) {
+  if (offered('bash') && lastMsg?.role === 'user' && userText.includes('計算して')) {
     await send({ content: '計算します。' });
-    return finishTools('run_javascript', { code: "const xs = [3, 1, 4, 1, 5, 9, 2, 6];\nconst sum = xs.reduce((a, b) => a + b, 0);\nconsole.log('sum', sum, 'mean', sum / xs.length, 'max', Math.max(...xs));" });
+    return finishTools('bash', { command: "node -e 'const xs = [3, 1, 4, 1, 5, 9, 2, 6];\nconst sum = xs.reduce((a, b) => a + b, 0);\nconsole.log(\"sum\", sum, \"mean\", sum / xs.length, \"max\", Math.max(...xs));'" });
   }
   if (offered('write_file') && lastMsg?.role === 'user' && userText.includes('ページを作って')) {
     await send({ content: 'ページを作ります。' });
@@ -338,7 +342,7 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
   // A skill's script: "<skill> のスクリプトを実行して" loads the skill named, then (its tools offered once it is loaded)
   // makes the working folder, named after the skill, with a first file when there is none (what a script writes is
   // saved only there), runs its scripts/hello.js (scripts/loop.js for "止まらない", scripts/hello.mjs for "モジュール")
-  // with run_javascript, and the answer quotes the result
+  // with node in bash, and the answer quotes the result
   if (offered('load_skill') && lastMsg?.role === 'user' && userText.includes('スクリプトを実行して')) {
     await send({ content: 'スキルを読み込みます。' });
     return finishTools('load_skill', { name: skillNames.find((n) => userText.includes(n)) ?? skillNames.at(-1) });
@@ -347,14 +351,14 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     const skill = JSON.parse(msgs.findLast((m) => m.tool_calls?.some((c) => c.function?.name === 'load_skill')).tool_calls[0].function.arguments).name;
     return finishTools('write_file', { path: `/user/${skill}/README.md`, content: `# ${skill}\n` });
   }
-  if (offered('run_javascript') && lastMsg?.role === 'tool' && ['load_skill', 'write_file'].includes(lastCallName) && userText.includes('スクリプトを実行して')) {
+  if (offered('bash') && lastMsg?.role === 'tool' && ['load_skill', 'write_file'].includes(lastCallName) && userText.includes('スクリプトを実行して')) {
     const loadCall = msgs.findLast((m) => m.tool_calls?.some((c) => c.function?.name === 'load_skill')).tool_calls.find((c) => c.function?.name === 'load_skill');
     const skill = JSON.parse(loadCall.function.arguments).name;
     await send({ content: 'スクリプトを実行します。' });
     const script = userText.includes('止まらない') ? 'scripts/loop.js' : userText.includes('モジュール') ? 'scripts/hello.mjs' : 'scripts/hello.js';
-    return finishTools('run_javascript', { path: `/skills/${skill}/${script}`, args: ['world'] });
+    return finishTools('bash', { command: `node /skills/${skill}/${script} world` });
   }
-  if (lastMsg?.role === 'tool' && lastCallName === 'run_javascript') {
+  if (ranNode) {
     const ans = `スクリプトの結果:\n\n\`\`\`\n${String(lastMsg.content ?? '')}\n\`\`\``;
     return finishText(ans, { prompt_tokens: 300, completion_tokens: ans.length }, COST);
   }

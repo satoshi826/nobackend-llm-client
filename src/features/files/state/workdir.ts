@@ -1,6 +1,6 @@
 // The working folder: the one folder a conversation's model reads and writes, its file tools (which also reach the
 // skills' folders, as the skills feature gives them, and the conversation's other files at /attachments/) and
-// run_javascript, and loading the data
+// the shell, and loading the data
 import * as fdb from '../../../lib/db/files';
 import { allFolders, atPath, catalogFile, ensureCatalog, filesIn, folderAt, folderPath, withTakenPaths, type FileEntry, type TextEntry } from '../../../lib/db/catalog';
 import { changedOutside } from '../../../lib/db/file-store';
@@ -15,23 +15,20 @@ import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings } from '../../../state/feature-settings';
 import { booleanOf, fieldsOf } from '../../../lib/parse';
 import { contributedDynamicTools, contributedTools, registerToolProvider } from '../../../state/tool-registry';
-import { filesNote, makeFileTools, NO_FOLDER_NOTE, pathContext, RUN_JAVASCRIPT, DELETE_FILES, type SkillFolders } from '../tools';
-import { makeRunJavaScriptTool } from '../script';
-import { askToSave, savesFreely } from './saving';
+import { filesNote, makeFileTools, NO_FOLDER_NOTE, pathContext, RUN_CODE, DELETE_FILES, type SkillFolders } from '../tools';
 import { askSites } from './sites';
 import { sandboxReach, takeOnce } from '../../../state/sandbox-sites';
 import { attachmentPath, resolveModelPath, skillPath, userPath, workRelation } from '../../../lib/model-path';
 import { checkAccess, type FileOp } from '../../../lib/file-access';
 import { loadedSkills } from '../../../lib/skills/skill';
 import type { ToolProviderContext } from '../../../state/tool-registry';
-import type { Tool } from '../../../lib/tools/types';
 import { t } from '../messages';
 import { t as tm } from '../../../lib/messages';
 import { fetchFromWeb } from '../../../state/fetch-page';
 import type { Fetched } from '../../../lib/fetcher/protocol';
 import { SANDBOX_REFETCH } from '../../../lib/fetcher/config';
 import { settings } from '../../../state/settings';
-import { runScript, type SandboxReach } from '../../../lib/sandbox/client';
+import type { SandboxReach } from '../../../lib/sandbox/client';
 import { catalogLoads, fileList, refreshFiles, textOf } from './lists';
 import { deletedFiles } from './manage';
 import { pageOf } from './pages';
@@ -258,24 +255,6 @@ function writeBytesInWorkDir(conv: Conversation, path: string, data: Blob, mime:
   });
 }
 
-/**
- * Files run_javascript made, saved in the conversation's working folder as write_file saves a text (the user agreed):
- * a text, or bytes of a type. For each, whether it replaced a file, or why it was not saved (a folder at its path, a
- * file another program changed)
- */
-export async function saveInWorkDir(conv: Conversation, files: ({ path: string; text: string } | { path: string; data: Blob; mime: string })[]): Promise<({ path: string; replaced: boolean } | { path: string; error: string })[]> {
-  const out: ({ path: string; replaced: boolean } | { path: string; error: string })[] = [];
-  for (const f of files) {
-    try {
-      const r = 'text' in f ? await writeInWorkDir(conv, f.path, f.text) : await writeBytesInWorkDir(conv, f.path, f.data, f.mime);
-      out.push({ path: f.path, replaced: r.replaced });
-    } catch (e) {
-      out.push({ path: f.path, error: e instanceof TranslatedError ? e.english : String(e) });
-    }
-  }
-  return out;
-}
-
 /** A file in the working folder by its path there (as given, then with the extension a text file gets) */
 async function inDirAt(dir: string, ref: string): Promise<FileEntry | undefined> {
   if (!dir) return undefined;
@@ -314,7 +293,7 @@ export async function conversationFile(conv: Conversation, history: readonly Mes
 }
 
 /**
- * The skills' folders file tools and run_javascript reach, given by the skills feature (provideSkillFolders): until
+ * The skills' folders file tools and the shell reach, given by the skills feature (provideSkillFolders): until
  * it does, none. Given, not imported: importing the skills feature here would register it before this one
  */
 let skillFolders: SkillFolders = {
@@ -421,7 +400,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
           reach: () => runReach(conv.id)
         })(line, o);
       },
-      codePermission: () => settings.value.toolPermissions[RUN_JAVASCRIPT] ?? 'ask',
+      codePermission: () => settings.value.toolPermissions[RUN_CODE] ?? 'ask',
       deletesFreely: () => settings.value.toolPermissions[DELETE_FILES] === 'allow',
       toolNames: () => toolsNow(ctx)
     },
@@ -434,38 +413,6 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
  * a question since the reply began), with the sites allowed for this once
  */
 const runReach = (convId: string): SandboxReach => sandboxReach(undefined, takeOnce(convId));
-
-/**
- * run_javascript for a reply, for the sandbox feature to offer: it runs in the working folder as it is when it runs,
- * with the skills and the conversation's other files (this answer's too)
- */
-export function javascriptTool({ conv, history, messageId, model }: ToolProviderContext): Tool {
-  const dir = () => workDirOf(conv.id);
-  // As its description tells it, for the whole reply
-  const reach = sandboxReach();
-  return makeRunJavaScriptTool({
-    workDir: dir,
-    list: async () => (dir() ? listInWorkDir(dir()) : []),
-    async read(path) {
-      const f = atPath(dir() + path);
-      return f && dataOf(f);
-    },
-    attachments() {
-      const turn = writingOf(messageId)?.value;
-      return attachmentsOf(conv.id, turn ? [...history, turn] : history);
-    },
-    data: dataOf,
-    skills: skillFolders,
-    reach,
-    refetch: SANDBOX_REFETCH,
-    run: (job, o) => runScript(job, { ...o, reach: runReach(conv.id), conversationId: conv.id }),
-    askSites: (id, hosts, signal) => askSites(conv.id, id, hosts, signal),
-    savesFreely,
-    ask: askToSave,
-    save: (files) => saveInWorkDir(conv, files),
-    scale: resultScale(model?.contextLength)
-  });
-}
 
 /** Files of the working folder listed in its note at most (the rest are found with ls -R) */
 const NOTE_FILES = 100;

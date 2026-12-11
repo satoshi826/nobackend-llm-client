@@ -61,27 +61,22 @@
                                            (stopped after timeoutMs), or with dom on this page itself, where DOMParser
                                            exists (the app removes the frame if it does not answer in time); files is
                                            { name: text } for the code to read as \`files\`
-    { type: 'script', id, job, dom?, timeoutMs }
-                                           run JavaScript as Node would (sandbox/node.js, job as nodeScript takes it)
-                                           in a worker of its own, stopped after timeoutMs, or with dom on this page
-                                           itself, where document and DOMParser exist (the app removes the frame if it
-                                           does not answer in time), and answer { type: 'scriptResult', id, code,
-                                           stdout, stderr, stdoutChars, stderrChars, written, blocked? } or { type:
-                                           'scriptResult', id, stdout, stderr, error, blocked? }
     { type: 'shell', id, source, job, timeoutMs } and a port
                                            run a command line of the shell: source is the script of its worker
                                            (sandbox/shell-worker.ts, bundled), job and port as it takes them
                                            (sandbox/shell-protocol.ts); in a worker of its own, stopped after
                                            timeoutMs, and answer { type: 'shellResult', id, code, stdout, stderr, cut,
-                                           changes, python, blocked? } or { type: 'shellResult', id, error }. Its
-                                           python3 has this page give it a Python worker (sandbox/python-worker.ts,
-                                           bundled, its script and Pyodide's files sent by the shell's worker),
-                                           started ahead when one ran before, and stops it; while Python starts and loads packages the shell's worker holds
-                                           the time, which this page tells the app as
+                                           changes, scripts, blocked? } or { type: 'shellResult', id, error }. Its
+                                           node has this page run JavaScript as Node would (sandbox/node.js) in a
+                                           worker of its own; its python3 has this page give it a Python worker
+                                           (sandbox/python-worker.ts, bundled, its script and Pyodide's files sent by
+                                           the shell's worker), started ahead when one ran before, and stops it; while
+                                           Python starts and loads packages the shell's worker holds the time, which
+                                           this page tells the app as
     { type: 'hold', job, on }              (sent) the run's time stops (on) or goes on again
-    { type: 'stop', id }                   stop the run, script or shell with that id at once
+    { type: 'stop', id }                   stop the run or shell with that id at once
                                            A worker's run stopped (after timeoutMs, or by stop) is answered with what it
-                                           printed until then (logs, or stdout and stderr; a shell's, nothing) and
+                                           printed until then (logs; a shell's, nothing) and
                                            stopped: 'time' or 'user'
     { type: 'dropSpare' }                  stop the Python started ahead, if any (python3 runs in another page now)
     { type: 'pythonFile', id, name }       (sent) a Python worker's Pyodide loads a package whose wheel the app ships:
@@ -247,20 +242,7 @@ const host = {
   load: (url) => import(url),
   blocked: (url) => postMessage({ blocked: url })
 };
-onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postMessage(await nodeScript(e.data, host, (kind, text) => postMessage({ printed: { kind, text } }))));`;
-        // On this page (dom): a CommonJS module runs by indirect eval, named for its stack frames as importScripts names
-        // it in a worker; an ES module is a blob: URL imported here
-        let evalNames = 0;
-        const pageHost = {
-          compile(code) {
-            const name = 'nodescript-' + ++evalNames;
-            (0, eval)(code + '\n//# sourceURL=' + name);
-            return name;
-          },
-          module: (code) => URL.createObjectURL(new Blob([code], { type: 'text/javascript' })),
-          load: (url) => import(url),
-          blocked: (url) => onViolation({ blockedURI: url })
-        };
+onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postMessage(await nodeScript(e.data, host)));`;
         let port = null;
 
         // ---- what this page asks the app, answered by id: a call of the shown page's api, a request fetched again
@@ -436,8 +418,9 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           const worker = new Worker(url);
           let done = false;
           const blocked = new Set();
-          /** Python workers the job's python3 started, by their number */
+          /** Python workers the job's python3 started, and the workers its node runs in, by their number */
           const pythons = new Map();
+          const nodes = new Map();
           let held = false;
           const finish = (m) => {
             if (done) return;
@@ -446,6 +429,7 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
             running.delete(d.id);
             worker.terminate();
             for (const n of [...pythons.keys()]) stopPython(n);
+            for (const n of [...nodes.keys()]) stopNode(n);
             // Not before: in WebKit a worker whose own URL is revoked cannot load the blob: URLs it makes
             URL.revokeObjectURL(url);
             port.postMessage({ ...m, type, id: d.id, ...(blocked.size ? { blocked: [...blocked] } : {}) });
@@ -480,6 +464,36 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
             endPython(p);
             startSpare(p.source, p.files, p.imported);
           }
+          // A run of the job's node: it asks for requests to be fetched again and tells what the CSP blocks in it; its
+          // result goes to the shell's worker
+          function startNode(p) {
+            if (done || !p || typeof p.n !== 'number' || !p.job || typeof p.job !== 'object' || nodes.has(p.n)) return;
+            const nodeUrl = URL.createObjectURL(new Blob([NODE_WORKER], { type: 'text/javascript' }));
+            const w = new Worker(nodeUrl);
+            nodes.set(p.n, { w, url: nodeUrl });
+            const ended = (result) => {
+              stopNode(p.n);
+              worker.postMessage({ nodeEnded: p.n, result });
+            };
+            w.onmessage = (m) => {
+              const data = m.data && typeof m.data === 'object' ? m.data : null;
+              if (data && 'refetch' in data) return refetchForWorker(w, data.refetch, d.id, time);
+              if (data && 'blocked' in data) return noteBlocked(data.blocked);
+              ended(data);
+            };
+            w.onerror = (ev) => {
+              ev.preventDefault();
+              ended({ error: String(ev.message || 'Error') });
+            };
+            w.postMessage({ ...p.job, network: NETWORK });
+          }
+          function stopNode(n) {
+            const w = nodes.get(n);
+            if (!w) return;
+            nodes.delete(n);
+            w.w.terminate();
+            URL.revokeObjectURL(w.url);
+          }
           worker.onmessage = (m) => {
             const data = m.data && typeof m.data === 'object' ? m.data : null;
             if (data && 'refetch' in data) return refetchForWorker(worker, data.refetch, d.id, time);
@@ -487,6 +501,7 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
             if (data && 'printed' in data) return sofar.add(data.printed);
             if (type === 'shellResult' && data && 'pythonStart' in data) return startPython(data.pythonStart, m.ports[0]);
             if (type === 'shellResult' && data && 'pythonStop' in data) return stopPython(data.pythonStop);
+            if (type === 'shellResult' && data && 'nodeStart' in data) return startNode(data.nodeStart);
             if (type === 'shellResult' && data && 'hold' in data) {
               if (!!data.hold === held || done) return;
               held = !!data.hold;
@@ -538,16 +553,6 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
             get: () => ({ logs })
           };
         }
-        // What a script has printed so far (nodeScript keeps each within its limit)
-        function outputSoFar() {
-          const out = { stdout: '', stderr: '' };
-          return {
-            add(p) {
-              if (p && (p.kind === 'stdout' || p.kind === 'stderr')) out[p.kind] += String(p.text);
-            },
-            get: () => ({ ...out })
-          };
-        }
         const run = (d) => inWorker(WORKER, d, { code: d.code, files: d.files }, 'result', logsSoFar());
         // A shell tells nothing until it ends
         const nothingSoFar = { add() {}, get: () => ({}) };
@@ -557,11 +562,6 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           noPeers();
           domJob = d.id;
           port.postMessage({ ...(await runCode(d.code, d.files)), type: 'result', id: d.id, ...blockedHere() });
-        }
-        async function scriptHere(d) {
-          noPeers();
-          domJob = d.id;
-          port.postMessage({ ...(await nodeScript({ ...d.job, network: NETWORK }, pageHost)), type: 'scriptResult', id: d.id, ...blockedHere() });
         }
 
         // ---- the allowed sites: a request to another site is blocked by the CSP and told to the app, which asks the user
@@ -828,11 +828,7 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
             const files = d.files && typeof d.files === 'object' ? d.files : {};
             if (d.dom) void runHere({ id: d.id, code: d.code, files });
             else run({ id: d.id, code: d.code, files, timeoutMs: d.timeoutMs });
-          } else if (d.type === 'script' && d.job && typeof d.job === 'object') {
-            if (d.dom) void scriptHere(d);
-            else inWorker(NODE_WORKER, d, { ...d.job, network: NETWORK }, 'scriptResult', outputSoFar());
-          }
-          else if (d.type === 'shell' && typeof d.source === 'string' && given) inWorker(d.source, d, { job: d.job, port: given }, 'shellResult', nothingSoFar, [given]);
+          } else if (d.type === 'shell' && typeof d.source === 'string' && given) inWorker(d.source, d, { job: d.job, port: given }, 'shellResult', nothingSoFar, [given]);
           else if (d.type === 'stop') running.get(d.id)?.();
           else if (d.type === 'dropSpare') dropSpare();
           else if (d.type === 'eval' && typeof d.code === 'string') void evalHere(d);

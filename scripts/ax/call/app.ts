@@ -26,8 +26,6 @@ export interface Session {
   requests: string[];
   /** The tools whose approval card or fetch the user declines */
   decline: string[];
-  /** The tools of whose written files the user saves none */
-  noSave: string[];
   /** The turns so far: their calls, and the answer that ended each */
   turns: { steps: SessionStep[]; answer?: string }[];
   /** What each call printed when it was made */
@@ -43,7 +41,7 @@ const maybe = (v: unknown, is: (x: unknown) => boolean) => v === undefined || is
 const all = (v: unknown, is: (x: unknown) => boolean) => Array.isArray(v) && v.every(is);
 
 const isStep = (v: unknown): v is SessionStep =>
-  isRecord(v) && isString(v.name) && maybe(v.decline, (x) => typeof x === 'boolean') && maybe(v.noSave, (x) => typeof x === 'boolean') && maybe(v.note, isString);
+  isRecord(v) && isString(v.name) && maybe(v.decline, (x) => typeof x === 'boolean') && maybe(v.note, isString);
 const isTurn = (v: unknown): v is Turn => isRecord(v) && all(v.steps, isStep) && maybe(v.request, isString) && maybe(v.answer, isString);
 const isSession = (v: unknown): v is Session =>
   isRecord(v) &&
@@ -51,7 +49,6 @@ const isSession = (v: unknown): v is Session =>
   maybe(v.scenario, isString) &&
   isStrings(v.requests) &&
   isStrings(v.decline) &&
-  isStrings(v.noSave) &&
   all(v.turns, (t) => isRecord(t) && all(t.steps, isStep) && maybe(t.answer, isString)) &&
   isStrings(v.printed);
 const isFiles = (v: unknown) => isRecord(v) && Object.values(v).every((f): f is FileState => isRecord(f) && isString(f.mime) && isNumber(f.bytes) && maybe(f.text, isString));

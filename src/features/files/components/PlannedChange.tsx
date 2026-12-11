@@ -1,6 +1,6 @@
 // On a file tool's approval card, what the call will change (the tool's plan): a text file's lines added and removed
 // (a SKILL.md's fields above its instructions'), a file deleted (and what else that takes away), or a file moved or
-// copied; the file run_javascript runs; and bash's changes, or the Python it runs, with its command line
+// copied; and bash's changes, or the code its python3 and node run, with its command line
 import type { ComponentChildren } from 'preact';
 import { Diff, FieldChange } from '../../../components/Diff';
 import { FileRow } from '../../../components/FileRow';
@@ -9,9 +9,8 @@ import { textBytes } from '../../../lib/db/schema';
 import { formatNumber } from '../../../lib/i18n';
 import type { SkillDraft } from '../../../lib/skills/skill';
 import type { FileUses, PlannedChange } from '../tools';
-import type { PlannedScript } from '../script';
 import type { BashPlan } from '../tools/bash';
-import type { PythonScript } from '../../../lib/sandbox/shell';
+import type { CodeScript } from '../../../lib/sandbox/shell';
 import { Code } from '../../../components/Markdown';
 import { t } from '../messages';
 import { isRecord } from '../../../lib/parse';
@@ -69,37 +68,45 @@ function FileChange({ c }: { c: PlannedChange }) {
   );
 }
 
-/** On run_javascript's approval card, for a file run by its path: the file, its text one press away */
-function ScriptFile({ s }: { s: PlannedScript }) {
-  return (
-    <Files>
-      <FileRow path={s.path} bytes={s.bytes} text={s.text} />
-    </Files>
-  );
-}
-
-/** What a python3 command runs, named: its file, the code given with -c, the script on stdin, or a module of Python's own */
-const scriptName = (s: PythonScript) =>
-  s.kind === 'code' ? t('shell.pythonCode') : s.kind === 'stdin' ? t('shell.pythonStdin') : s.text === undefined ? (s.path ? t('shell.pythonNoText', { path: s.path }) : t('shell.pythonModule', { name: s.argv.join(' ') })) : (s.path ?? '');
+const isNode = (s: CodeScript) => s.argv[0] === 'node';
+/**
+ * What a python3 or node command runs, named: its file, the code given with -c or -e, the script on stdin, or a module
+ * of Python's own
+ */
+const scriptName = (s: CodeScript) =>
+  s.kind === 'code'
+    ? t('shell.codeGiven', { flag: isNode(s) ? 'node -e' : `${s.argv[0]} -c` })
+    : s.kind === 'stdin'
+      ? t('shell.stdin', { command: s.argv[0] ?? '' })
+      : s.text === undefined
+        ? s.path
+          ? t('shell.noText', { path: s.path })
+          : t('shell.module', { name: s.argv.join(' ') })
+        : (s.path ?? '');
 
 /**
- * On bash's approval card: every change its command line makes, each as the file tools show one, or the Python scripts
- * it runs, each in full; then the line itself. They come first: they are what is approved (docs/principles.md §2), and
- * a long line must not push them down
+ * On bash's approval card: every change its command line makes, each as the file tools show one, or the scripts its
+ * python3 and node run, each in full; then the line itself. They come first: they are what is approved
+ * (docs/principles.md §2), and a long line must not push them down
  */
-function ShellChanges({ plan: { command, changes, python } }: { plan: BashPlan }) {
+function ShellChanges({ plan: { command, changes, scripts } }: { plan: BashPlan }) {
   return (
     <div class="space-y-3">
       {changes.map((c, i) => (
         <FileChange key={i} c={c} />
       ))}
-      {python.length > 0 && (
+      {scripts.length > 0 && (
         <div class="space-y-2 text-xs">
-          <div class="text-muted">{t('shell.pythonScripts')}</div>
-          {python.map((s, i) => (
+          <div class="text-muted">{t('shell.scripts')}</div>
+          {scripts.map((s, i) => (
             <div key={i}>
               <div class={s.path && s.text !== undefined ? 'font-mono break-all text-muted' : 'break-all text-muted'}>{scriptName(s)}</div>
-              {s.text !== undefined && <Code class="mt-1 max-h-80 overflow-auto rounded-lg bg-sunken p-2 font-mono leading-5 whitespace-pre-wrap text-ink" text={s.text} lang="py" />}
+              {/* A long script scrolls within its own height, reached by the keyboard too */}
+              {s.text !== undefined && (
+                <div class="mt-1 max-h-80 overflow-auto rounded-lg bg-sunken" tabIndex={0} role="region" aria-label={scriptName(s)}>
+                  <Code class="m-0 p-2 font-mono leading-5 whitespace-pre-wrap text-ink" text={s.text} lang={isNode(s) ? 'js' : 'py'} />
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -113,18 +120,16 @@ function ShellChanges({ plan: { command, changes, python } }: { plan: BashPlan }
   );
 }
 
-type FilesPlan = PlannedChange | PlannedScript | BashPlan;
+type FilesPlan = PlannedChange | BashPlan;
 /** Every kind of plan, so that one added to the types and not here is a type error */
-const PLAN_KINDS: Record<FilesPlan['kind'], true> = { text: true, delete: true, move: true, copy: true, script: true, bash: true };
+const PLAN_KINDS: Record<FilesPlan['kind'], true> = { text: true, delete: true, move: true, copy: true, bash: true };
 /** A plan one of this feature's tools made: the core hands it on as it got it, so its kind alone tells which */
 const isFilesPlan = (plan: unknown): plan is FilesPlan => isRecord(plan) && typeof plan.kind === 'string' && Object.hasOwn(PLAN_KINDS, plan.kind);
 
-/** The approval card's view of a file tool's, run_javascript's or bash's plan */
+/** The approval card's view of a file tool's or bash's plan */
 export function PlannedFiles({ plan }: { plan: unknown }) {
   if (!isFilesPlan(plan)) return null;
   switch (plan.kind) {
-    case 'script':
-      return <ScriptFile s={plan} />;
     case 'bash':
       return <ShellChanges plan={plan} />;
     case 'text':

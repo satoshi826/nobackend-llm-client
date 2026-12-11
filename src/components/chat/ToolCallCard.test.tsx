@@ -20,6 +20,13 @@ describe('a failed tool card', () => {
     expect(button.textContent).not.toContain(failed.error);
   });
 
+  it('shows a call of a tool the app no longer has (run_javascript) by its name, as done', () => {
+    const box = document.createElement('div');
+    render(<ToolCallCard p={{ type: 'tool', toolCallId: 'r1', name: 'run_javascript', argsText: '{"code":"1"}', input: { code: '1' }, state: 'output-available', modelOutput: '1', uiDetails: { code: 0, stdout: '1\n', stderr: '' } }} live={false} />, box);
+    expect(box.textContent).toContain('run_javascript');
+    expect(box.querySelector('.text-danger')).toBeNull();
+  });
+
   it('adds no line to a card that did not fail', () => {
     const box = document.createElement('div');
     render(<ToolCallCard p={{ ...failed, state: 'output-denied', error: undefined, approval: { approved: false, reason: 'Not now', auto: false } }} live={false} />, box);

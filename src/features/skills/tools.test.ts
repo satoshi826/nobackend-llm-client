@@ -23,7 +23,7 @@ describe('load_skill', () => {
       async (id) => files[id] ?? []
     );
     expect((await tool.execute({ name: 'forms' }, ctx)).content).toBe(
-      '<skill name="forms">\nRun scripts/b.js.\n</skill>\n\nFiles in /skills/forms/ (3; read with read_file, change with edit_file, run a .js with run_javascript):\n- /skills/forms/assets/x.png (binary: image/png, 9 bytes)\n- /skills/forms/reference/a.md (3 bytes)\n- /skills/forms/scripts/b.js (12 bytes)'
+      '<skill name="forms">\nRun scripts/b.js.\n</skill>\n\nFiles in /skills/forms/ (3; read with read_file, change with edit_file, run a script with bash: `node <path>`, `python3 <path>`):\n- /skills/forms/assets/x.png (binary: image/png, 9 bytes)\n- /skills/forms/reference/a.md (3 bytes)\n- /skills/forms/scripts/b.js (12 bytes)'
     );
     const many = (await tool.execute({ name: 'many' }, ctx)).content;
     expect(many).toContain('Files in /skills/many/ (53; ');

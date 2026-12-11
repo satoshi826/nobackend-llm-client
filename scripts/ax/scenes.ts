@@ -345,10 +345,9 @@ async function changedOutside(path: string, body: string) {
 }
 
 // ---- A long editing session ----
-// Eight turns in the sales-report folder, played as the app plays them: the model reads, writes and edits files, runs
-// the folder's script, searches, loads a deferred tool and deletes a file; before the third turn the user adds a skill.
-// run_javascript, which needs a browser's sandbox, gives a fixed result. The scene long-session is the
-// conversation after them; session.ts measures its requests
+// Eight turns in the sales-report folder, played as the app plays them: the model reads, writes and edits files, totals
+// the data in the shell, searches, loads a deferred tool and deletes a file; before the third turn the user adds a
+// skill. The scene long-session is the conversation after them; session.ts measures its requests
 
 /** The chart page the model writes in the first turn and reads again later (about 3,000 characters) */
 const CHART_HTML = `<!doctype html>
@@ -451,7 +450,7 @@ export const SESSION_TURNS: SessionTurn[] = [
     request: 'Which region sold the most, and how much did north sell?',
     before: () => saveSkill(REPORT_SKILL),
     calls: [
-      ['run_javascript', { path: 'scripts/summarize.js', args: ['data/sales.csv', 'north'] }],
+      ['bash', { command: "awk -F, '$2 == \"north\" { s += $3 } END { print s }' data/sales.csv" }],
       ['bash', { command: 'grep -rn north .' }]
     ],
     answer: 'North sold the most: 1,630 in two weeks (1,200 and 430). East sold 990 and south 850.'
@@ -492,13 +491,6 @@ export const SESSION_TURNS: SessionTurn[] = [
   }
 ];
 
-/** Results of the tools that need a browser's sandbox */
-const FIXED = new Map([['run_javascript', '1630']]);
-const standIn = (t: Tool): Tool => {
-  const content = FIXED.get(t.name);
-  return content === undefined ? t : { ...t, plan: undefined, execute: async () => ({ content }) };
-};
-
 /** A request of the session: its turn (from 1), its step in the turn (from 1), and what it sent */
 export interface SessionRequest {
   turn: number;
@@ -518,7 +510,6 @@ export async function playSession(conv: Conversation, o: { contextLength?: numbe
     history = [...history, userMessage(conv, history, turn.request)];
     const answers = [...turn.calls.map(([name, args]) => call(`call_${++n}`, name, args)), answer(turn.answer)];
     ({ history } = await reply(conv, history, answers, {
-      tool: standIn,
       contextLength: o.contextLength,
       onRequest: (body, step) => o.onRequest?.({ turn: i + 1, step: step + 1, body })
     }));

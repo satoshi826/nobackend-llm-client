@@ -10,6 +10,8 @@ interface Result {
   stdoutChars: number;
   stderrChars: number;
   written: Record<string, string | Uint8Array>;
+  removed: string[];
+  dirs: string[];
 }
 interface Host {
   compile(code: string): string;
@@ -17,7 +19,7 @@ interface Host {
   load(url: string): Promise<unknown>;
   blocked?(url: string): void;
 }
-type NodeScript = (job: unknown, host: Host, onPrint?: (kind: string, text: string) => void) => Promise<Result>;
+type NodeScript = (job: unknown, host: Host) => Promise<Result>;
 /** The script's nodeScript: a function, what it takes and gives the script's own (it has no types) */
 const isNodeScript = (v: unknown): v is NodeScript => typeof v === 'function';
 const loaded: unknown = Reflect.apply(new Function(`${source}\nreturn nodeScript;`), undefined, []);
@@ -38,23 +40,24 @@ const host: Host = {
   load: (url) => import(/* @vite-ignore */ url)
 };
 
-const run = (files: Record<string, string | Uint8Array>, o: { main?: string; args?: string[]; onPrint?: (kind: string, text: string) => void } = {}) =>
+const run = (files: Record<string, string | Uint8Array>, o: { main?: string; args?: string[]; stdin?: string; dirs?: string[] } = {}) =>
   nodeScript(
     {
       main: o.main ?? '/skill/scripts/main.js',
       args: o.args ?? [],
       cwd: '/work',
+      env: { HOME: '/work' },
+      stdin: new TextEncoder().encode(o.stdin ?? ''),
       files,
-      readOnly: ['/skill']
+      dirs: o.dirs ?? []
     },
-    host,
-    o.onPrint
+    host
   );
 
 describe('code given inline, as node -e runs it', () => {
   it('runs as [eval] in cwd, with its arguments after node, requiring files there; an import or top-level await makes it a module', async () => {
     const files = { '/work/lib.js': 'module.exports = 2;', '/work/m.mjs': 'export const three = 3;' };
-    const job = (code: string) => ({ code, args: ['x'], cwd: '/work', files, readOnly: [] });
+    const job = (code: string) => ({ code, args: ['x'], cwd: '/work', files });
     const cjs = await nodeScript(job("console.log(__filename, __dirname, process.argv.slice(1), require('./lib') + require('./lib.js'), require('fs').readdirSync('.'))"), host);
     expect(cjs.stdout).toBe("[eval] . [ 'x' ] 4 [ 'lib.js', 'm.mjs' ]\n");
     const esm = await nodeScript(job("import { three } from './m.mjs';\nconst n = await Promise.resolve(three);\nconsole.log(n, typeof require)"), host);
@@ -91,19 +94,34 @@ process.stderr.write('warned\\n');`,
     expect(r.written).toEqual({ '/work/out/deep/hello.txt': 'Hello world', '/work/bytes.bin': new Uint8Array([0, 1, 2]), '/work/log.txt': 'ab' });
   });
 
-  it('reads bytes as a Buffer-like Uint8Array, and refuses to write in the skill', async () => {
-    const r = await run({
-      '/skill/scripts/main.js': `const fs = require('fs');
+  it('reads bytes as a Buffer-like Uint8Array, and its standard input by fd 0 or /dev/stdin', async () => {
+    const r = await run(
+      {
+        '/skill/scripts/main.js': `const fs = require('fs');
 const b = fs.readFileSync('/skill/assets/x.bin');
 console.log(b.length, b.toString('hex'), fs.readFileSync('/skill/scripts/main.js').toString().length > 10);
-try { fs.writeFileSync(__filename, 'x'); } catch (e) { console.log(e.code, e.message); }
+console.log(fs.readFileSync(0, 'utf8').trim(), fs.readFileSync('/dev/stdin').length, process.env.HOME);
 try { fs.readFileSync('missing.txt'); } catch (e) { console.log(e.code, e.message); }`,
-      '/skill/assets/x.bin': new Uint8Array([255, 0, 16])
-    });
-    expect(r.stdout).toBe(
-      "3 ff0010 true\nEROFS EROFS: read-only file system, open '/skill/scripts/main.js'\nENOENT ENOENT: no such file or directory, open '/work/missing.txt'\n"
+        '/skill/assets/x.bin': new Uint8Array([255, 0, 16])
+      },
+      { stdin: 'piped in\n' }
     );
+    expect(r.stdout).toBe("3 ff0010 true\npiped in 9 /work\nENOENT ENOENT: no such file or directory, open '/work/missing.txt'\n");
     expect(r.written).toEqual({});
+  });
+
+  it('gives back the files it was given that are gone and every folder, empty ones it was given among them', async () => {
+    const r = await run(
+      {
+        '/skill/scripts/main.js': "const fs = require('fs');\nfs.renameSync('a.txt', 'b.txt');\nfs.unlinkSync('c.txt');\nfs.rmSync('old', { recursive: true });\nfs.mkdirSync('new');",
+        '/work/a.txt': 'a',
+        '/work/c.txt': 'c'
+      },
+      { dirs: ['/work/old', '/work/kept'] }
+    );
+    expect(r.written).toEqual({ '/work/b.txt': 'a' });
+    expect(r.removed).toEqual(['/work/a.txt', '/work/c.txt']);
+    expect([...r.dirs].sort()).toEqual(['/', '/skill', '/skill/scripts', '/work', '/work/kept', '/work/new']);
   });
 
   it('requires the skill\'s own modules by relative path (CommonJS, JSON, a cycle), once each', async () => {
@@ -221,18 +239,6 @@ process.exitCode = 3;`,
     expect(r.stdoutChars).toBe(1_600_004);
   });
 
-  it('tells what it prints as it prints it, within the same limit, so a run stopped midway keeps it', async () => {
-    const told: [string, string][] = [];
-    let atPrint = '';
-    const r = await run(
-      { '/skill/scripts/main.js': "console.log('one'); console.error('two'); process.stdout.write('x'.repeat(1_200_000)); console.log('past the limit');" },
-      { onPrint: (kind, text) => (told.push([kind, text.slice(0, 5)]), kind === 'stderr' && (atPrint = text)) }
-    );
-    expect(told).toEqual([['stdout', 'one\n'], ['stderr', 'two\n'], ['stdout', 'xxxxx']]);
-    expect(atPrint).toBe('two\n');
-    expect(r.stdout.length).toBe(1_000_000);
-  });
-
   it('works out paths as Node does', async () => {
     const r = await run({
       '/skill/scripts/main.js': `const p = require('path');
@@ -248,7 +254,7 @@ describe('the network', () => {
   // Each run its own code: Node keeps a module imported from the same data: URL
   let runs = 0;
   const withNetwork = (code: string, network: unknown, blocked?: (url: string) => void) =>
-    nodeScript({ code: `${code}\n// ${++runs}`, args: [], cwd: '/work', files: {}, readOnly: [], network }, { ...host, blocked });
+    nodeScript({ code: `${code}\n// ${++runs}`, args: [], cwd: '/work', files: {}, network }, { ...host, blocked });
 
   it("fetches with the worker's own fetch where the sandbox reaches, and the run waits for the request and its body", async () => {
     let answer: (r: Response) => void = () => {};

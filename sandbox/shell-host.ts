@@ -1,18 +1,21 @@
 // Runs one command line of the shell (src/lib/shell) in the sandbox, on the tree the app gave (overlay.ts), reading
 // files over the job's port as commands ask for them, and answers with what it printed and what it changed. The
-// sandbox's own python3 (python-command.ts) joins the shell's commands here; it asks the app for Pyodide's files over
-// the same port, and the sandbox page (`page`) to start its Python worker. So does sqlite3, for SQLite's files.
+// sandbox's own commands that run code join the shell's commands here: python3 (python-command.ts), which asks the app
+// for Pyodide's files over the same port and the sandbox page (`page`) to start its Python worker, and node
+// (node-command.ts), whose run the page makes in a worker of its own. So does sqlite3, for SQLite's files.
 import { COMMANDS, FsError, makeShell, sqliteCommand, type SqlEngine } from '../src/lib/shell';
 import { OverlayFs } from './overlay';
+import type { CodeHost } from './code-command';
+import { nodeCommand } from './node-command';
 import { pythonCommands, type PythonHost } from './python-command';
 import { loadSqlite } from './sqlite-engine';
-import { parseHostAnswer, type PageRequest, type PyodideFiles, type PythonScript, type ReadRequest, type ShellJob, type SqliteFiles, type WireResult } from './shell-protocol';
+import { parseHostAnswer, type CodeScript, type NodeJob, type NodeResult, type PageNews, type PageRequest, type PyodideFiles, type ReadRequest, type ShellJob, type SqliteFiles, type WireResult } from './shell-protocol';
 
 /** The sandbox page, as the shell's worker reaches it: what it asks of it, and what the page tells it */
 export interface PageLink {
   post(m: PageRequest, transfer?: Transferable[]): void;
-  /** The page says a Python worker it started failed by itself */
-  onEnded(f: (n: number, why: string) => void): void;
+  /** What became of the workers the page started for the job */
+  onNews(f: (m: PageNews) => void): void;
 }
 
 export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink): Promise<WireResult> {
@@ -41,13 +44,13 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink):
   try {
     const fs = new OverlayFs(job.tree, job.scratch, read);
     const missing = new Map(Object.entries(job.missing));
-    const python: PythonScript[] = [];
+    const scripts: CodeScript[] = [];
     let sql: Promise<SqlEngine> | undefined;
     const sqlite = sqliteCommand(() => (sql ??= sqliteFiles().then(loadSqlite)));
-    const commands = job.python === 'off' ? [...COMMANDS, sqlite] : [...COMMANDS, sqlite, ...pythonCommands(pythonHost(job.python, job.scratch, page, pyodide, python))];
-    const shell = makeShell({ commands, missing: (name) => missing.get(name), limits: job.limits });
+    const code = job.code === 'off' ? [] : codeCommands({ mode: job.code, record: (s) => scripts.push(s), first: ['/user', ...job.scratch] }, page, pyodide);
+    const shell = makeShell({ commands: [...COMMANDS, sqlite, ...code], missing: (name) => missing.get(name), limits: job.limits });
     const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal: new AbortController().signal });
-    return { ...r, changes: fs.changes(), python };
+    return { ...r, changes: fs.changes(), scripts };
   } catch (e) {
     return { error: String(e instanceof Error ? (e.stack ?? e) : e) };
   } finally {
@@ -55,15 +58,21 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink):
   }
 }
 
-/** What python3 runs with in this job: records kept in `python`; Python workers started by the page */
-function pythonHost(mode: PythonHost['mode'], scratch: string[], page: PageLink | undefined, pyodide: () => Promise<PyodideFiles>, python: PythonScript[]): PythonHost {
-  const ended = new Map<number, (why: string) => void>();
-  page?.onEnded((n, why) => ended.get(n)?.(why));
+/**
+ * python3 and node in this job (code: what they record, and the folders whose files they get first, the working
+ * folder (the tree's /user) and the folders that are memory for this line), with the workers the page starts for them
+ */
+function codeCommands(code: CodeHost, page: PageLink | undefined, pyodide: () => Promise<PyodideFiles>) {
+  const pythonEnded = new Map<number, (why: string) => void>();
+  const nodeEnded = new Map<number, (r: NodeResult) => void>();
+  page?.onNews((m) => {
+    if ('pythonEnded' in m) pythonEnded.get(m.pythonEnded)?.(m.why);
+    else nodeEnded.get(m.nodeEnded)?.(m.result);
+  });
   let started = 0;
   let held = false;
-  return {
-    mode,
-    record: (s) => python.push(s),
+  const python: PythonHost = {
+    ...code,
     pyodide,
     start({ worker: source, ...files }, port) {
       if (!page) throw new Error('Python cannot start here');
@@ -71,15 +80,20 @@ function pythonHost(mode: PythonHost['mode'], scratch: string[], page: PageLink 
       page.post({ pythonStart: { n, source, files } }, [port]);
       return {
         stop: () => page.post({ pythonStop: n }),
-        failed: new Promise((resolve) => ended.set(n, resolve))
+        failed: new Promise((resolve) => pythonEnded.set(n, resolve))
       };
     },
     hold(on) {
       if (on === held) return;
       held = on;
       page?.post({ hold: on });
-    },
-    // The working folder (the tree's /user) and the folders that are memory for this line
-    first: ['/user', ...scratch]
+    }
   };
+  const run = (job: NodeJob): Promise<NodeResult> => {
+    if (!page) return Promise.resolve({ error: 'JavaScript cannot run here' });
+    const n = ++started;
+    page.post({ nodeStart: { n, job } });
+    return new Promise((resolve) => nodeEnded.set(n, resolve));
+  };
+  return [...pythonCommands(python), nodeCommand({ ...code, run })];
 }

@@ -81,7 +81,7 @@ export interface Tool<I = unknown, P = unknown> {
    */
   asksAfterPlan?(plan: P): boolean;
   /**
-   * For a call that asks as another tool or a setting does (a bash line that runs Python, as run_javascript; one that
+   * For a call that asks as another tool or a setting does (a bash line that runs code, as running code does; one that
    * only deletes, as deleting files): its name, whose setting "Always allow" on the call's card sets
    */
   allowsAs?(plan: P): string | undefined;

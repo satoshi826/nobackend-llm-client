@@ -2,11 +2,11 @@
 //
 //   npm run ax:call -- --session <name> --scenario <id>
 //       starts a session of a scenario (scripts/ax/scenarios.ts): its scene, requests, and what the user turns down
-//   npm run ax:call -- --session <name> --scene <scene> [--request "<text>"] [--decline <tools>] [--no-save <tools>]
+//   npm run ax:call -- --session <name> --scene <scene> [--request "<text>"] [--decline <tools>]
 //       starts a session with no scenario: a scene, the user's request in place of [REQUEST], and the tools whose
-//       approval card or fetch the user declines, or of whose files (run_javascript) the user saves none (comma-separated)
+//       approval card or fetch the user declines (comma-separated)
 //   npm run ax:call -- --session <name> '{"note": "…", "name": "<tool>", "arguments": {…}}'
-//       the session's next call, with the tester's note on what it rests on; with --decline or --no-save, the user
+//       the session's next call, with the tester's note on what it rests on; with --decline, the user
 //       turns this one down. In place of the JSON, - reads it from stdin (a heredoc needs no quoting of the code in it)
 //   npm run ax:call -- --session <name> --answer "<text>"   (or --answer - for stdin)
 //       the tester's answer to the user, which ends the turn: the user's next message is printed, if the scenario has one
@@ -49,7 +49,7 @@ function args() {
   const session = value('--session');
   if (!session || !/^[\w-]+$/.test(session)) fail('Give --session <name> (letters, digits, - and _).');
   const answer = value('--answer');
-  const o = { session, scenario: value('--scenario'), scene: value('--scene'), request: value('--request'), decline: flag('--decline'), noSave: flag('--no-save') };
+  const o = { session, scenario: value('--scenario'), scene: value('--scene'), request: value('--request'), decline: flag('--decline') };
   const stdin = (v: string) => (v === '-' ? readFileSync(0, 'utf8') : v);
   if (answer !== undefined) return { ...o, answer: stdin(answer).trim(), call: undefined };
   const [given, ...more] = a;
@@ -75,10 +75,10 @@ if (!had) {
   let s: Session;
   if (o.scenario) {
     const sc = SCENARIOS.find((x) => x.id === o.scenario) ?? fail(`No scenario ${o.scenario}: ${SCENARIOS.map((x) => x.id).join(', ')}.`);
-    s = { scene: sc.scene, scenario: sc.id, requests: sc.requests, decline: sc.decline ?? [], noSave: sc.noSave ?? [], turns: [{ steps: [] }], printed: [] };
+    s = { scene: sc.scene, scenario: sc.id, requests: sc.requests, decline: sc.decline ?? [], turns: [{ steps: [] }], printed: [] };
   } else {
     if (!o.scene || !SCENES.includes(o.scene)) fail(`Start the session with --scenario <id>, or --scene (${SCENES.join(', ')}).`);
-    s = { scene: o.scene, requests: o.request !== undefined ? [o.request] : [], decline: list(o.decline), noSave: list(o.noSave), turns: [{ steps: [] }], printed: [] };
+    s = { scene: o.scene, requests: o.request !== undefined ? [o.request] : [], decline: list(o.decline), turns: [{ steps: [] }], printed: [] };
   }
   saveSession(o.session, s);
   console.log(`Session ${o.session} is ready in the scene ${s.scene}${s.scenario ? ` (scenario ${s.scenario})` : ''}.`);
@@ -98,7 +98,7 @@ if (!had) {
   } else {
     // A flag on a call holds for it (a list: when the call is of one of them); the session's lists hold for every call
     const holds = (f: false | true | string[], session: string[]) => f === true || (Array.isArray(f) ? f : session).includes(o.call.name);
-    const step: SessionStep = { ...o.call, ...(holds(o.decline, had.decline) ? { decline: true } : {}), ...(holds(o.noSave, had.noSave) ? { noSave: true } : {}) };
+    const step: SessionStep = { ...o.call, ...(holds(o.decline, had.decline) ? { decline: true } : {}) };
     turn.steps.push(step);
     const { printed } = await runInApp(had);
     // An earlier call that gives another result now (a script that prints the time, say) is shown again

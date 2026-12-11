@@ -220,8 +220,8 @@
       await until('the answer', () => /モック応答[\s\S]*temperature/.test(document.body.textContent), 30000);
       await settled();
     });
-    // The mock's own turns (scripts/mock-venice.mjs): a page written then tried with preview_page, and code run with
-    // run_javascript; both ask for approval first
+    // The mock's own turns (scripts/mock-venice.mjs): a page written then tried with preview_page, and code run by
+    // node in bash; both ask for approval first
     const approveAndWait = async (text, done) => {
       await sendMessage(text);
       (await until('the approval', () => button(/^(Run|実行)$/), 30000)).click();
@@ -230,7 +230,7 @@
       return lastMessage().match(done)[0];
     };
     await step('preview_page: a page written to the working folder runs in the sandbox', () => approveAndWait('ゲームを作って', /frames: \d+/));
-    await step('run_javascript: code runs in a sandbox worker', () => approveAndWait('計算して', /sum 31 mean [\d.]+ max 9/));
+    await step('node in bash: code runs in a sandbox worker', () => approveAndWait('計算して', /sum 31 mean [\d.]+ max 9/));
     await describe();
     exit();
   }

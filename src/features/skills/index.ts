@@ -1,5 +1,5 @@
 // Skills feature (SKILL.md-compatible instructions with the files of their folder, which file tools and
-// run_javascript reach at /skills/<name>/; load_skill).
+// the shell reach at /skills/<name>/; load_skill).
 // Importing this module registers it with the core through extension points.
 import { registerComposerAddon, registerSettingsTab, registerToolView, registerUserMessageExtra } from '../../components/extensions';
 import { registerMessageTransform } from '../../lib/chat/request';

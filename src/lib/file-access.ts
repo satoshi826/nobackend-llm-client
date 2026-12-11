@@ -1,5 +1,5 @@
 // What a model may do to a file, by the file's relation to the conversation it works in and the operation: one table.
-// Tools, listings, the system prompt, run_javascript's read-only folders and approval cards all take their answer
+// Tools, listings, the system prompt, the shell's changes and approval cards all take their answer
 // from it (through lib/model-path.ts, which finds a path's relation); a tool still refuses what a file cannot be used
 // for (its type), but never decides who may do what to it. A copy is a read and a write; running a file or sending it
 // to a provider is a read. Pure: a refusal is a TranslatedError that says what to do instead.

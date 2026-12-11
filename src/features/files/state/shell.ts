@@ -44,7 +44,7 @@ export interface ShellDeps {
   deleted(files: FileEntry[]): Promise<void>;
   /** The share of the full output caps the model's results get (lib/tools/caps.ts) */
   scale: number;
-  /** What a line whose Python runs reaches (Settings → Running code), as it is when it runs */
+  /** What a line whose code runs reaches (Settings → Running code), as it is when it runs */
   reach(): SandboxReach;
 }
 
@@ -57,7 +57,7 @@ const bytesOf = async (c: Uint8Array | string | Blob | null | undefined): Promis
 export function shellOf(d: ShellDeps) {
   const limits = { stdout: scaled(STDOUT, d.scale, 800), stderr: scaled(STDERR, d.scale, 400), buffer: BUFFER };
   const conv = (): Conversation | undefined => conversations.value.find((c) => c.id === d.convId);
-  return async function shell(line: string, { missing, python, signal }: ShellOptions): Promise<ShellCall> {
+  return async function shell(line: string, { missing, code, signal }: ShellOptions): Promise<ShellCall> {
     await ensureCatalog();
     const store = skillStore(d.skills);
     const skills = new Tree();
@@ -82,7 +82,7 @@ export function shellOf(d: ShellDeps) {
     const bytes = async (id: string): Promise<Uint8Array> => bytesOf(inSkills(id) ? await store.read(id, 'current', '') : await fdb.readStored(id));
     const served = new Map<string, Uint8Array>();
     const r = await runShell(
-      { line, cwd: st.cwd, env: { HOME: st.cwd, USER: 'user', PATH: '/bin' }, tty: true, tree: st.entries, scratch: st.scratch, missing, limits, python },
+      { line, cwd: st.cwd, env: { HOME: st.cwd, USER: 'user', PATH: '/bin' }, tty: true, tree: st.entries, scratch: st.scratch, missing, limits, code },
       {
         async read(e: ShellEntry) {
           const data = await bytes(e.id);
@@ -90,7 +90,7 @@ export function shellOf(d: ShellDeps) {
           return data;
         },
         signal,
-        reach: python === 'run' ? d.reach() : undefined,
+        reach: code === 'run' ? d.reach() : undefined,
         conversationId: d.convId
       }
     );
@@ -100,7 +100,7 @@ export function shellOf(d: ShellDeps) {
       const kind = catalogFile(id)?.origin.kind;
       return e && kind && kind !== 'made' ? [e.path] : [];
     });
-    const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, cut: r.cut, outside: outsideRead, python: r.python, ...(r.blocked ? { blocked: r.blocked } : {}), verdict: 'allow' as const, plans: [], apply: async () => '' };
+    const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, cut: r.cut, outside: outsideRead, scripts: r.scripts, ...(r.blocked ? { blocked: r.blocked } : {}), verdict: 'allow' as const, plans: [], apply: async () => '' };
     if (r.stopped || r.error) return { ...base, stopped: r.stopped ? stoppedText(r.stopped, r.limitMs) : r.error };
     const checked = checkChanges(r.changes, st, d.paths());
     if ('refused' in checked) return { ...base, refused: checked.refused };

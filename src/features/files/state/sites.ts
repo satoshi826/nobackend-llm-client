@@ -1,4 +1,4 @@
-// The question a run of run_javascript or a page tried with preview_page asks on its card when it asked for sites not
+// The question a bash line whose code runs or a page tried with preview_page asks on its card when it asked for sites not
 // allowed (Settings → Running code, Ask): allow them for the next run, always (added to the list), every site from now on, or not
 import { signal } from '@preact/signals';
 import type { SiteAnswer } from '../../../lib/sandbox/client';

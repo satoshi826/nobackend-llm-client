@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setLang, TranslatedError } from './i18n';
-import { attachmentNames, READ_ONLY_TOPS, resolveModelMove, resolveModelPath, skillMdOf, skillPath, userPath } from './model-path';
+import { attachmentNames, resolveModelMove, resolveModelPath, skillMdOf, skillPath, userPath } from './model-path';
 
 // Messages are matched in English
 beforeAll(() => setLang('en'));
@@ -149,12 +149,6 @@ describe('moves', () => {
       expect(refusal(() => move(from, to))).toMatch(/^`mv` moves a file within the working folder or within one skill/);
     expect(refusal(() => move('/attachments/photo.png', 'photo.png'))).toMatch(/was attached from elsewhere, so it is read-only here: `cp` it/);
     expect(refusal(() => move('/skills/pdf-filler/SKILL.md', '/skills/pdf-filler/x.md'))).toMatch(/^Only the user renames or deletes a skill/);
-  });
-});
-
-describe('the tops run_javascript may not write in', () => {
-  it('are those whose files file tools may not write without asking', () => {
-    expect(READ_ONLY_TOPS).toEqual(['/attachments', '/skills']);
   });
 });
 

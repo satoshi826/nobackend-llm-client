@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (9) | 2179 |
+| Tool definitions (8) | 1873 |
 | System prompt | 159 |
 | Messages (text) | 195 |
-| Total | 2533 |
+| Total | 2227 |
 
 ## System prompt
 
@@ -43,40 +43,7 @@ Today's date: 2026-11-30 (Monday).
 [REQUEST]
 ```
 
-## Tools sent (9)
-
-### run_javascript (362 tokens)
-
-```
-Run JavaScript as Node runs it, in an isolated sandbox: code inline as `node -e` runs it, or a .js file by its path as `node <path> <args>` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. It has Node's process, console, timers, fs, path, util and url by require or import, and .js and .json files by relative path; with dom: true, also document and DOMParser; no other packages or child processes. Its fetch and imports reach only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first), and an ES module can import a package from a CDN among them by its https address; a request to another site fails, and the user is asked whether to allow it. It starts in the working folder, with its files; /skills/<name>/ and /attachments/ are there too. What it writes in the working folder is offered to the user to save.
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "code": {
-      "type": "string",
-      "description": "The JavaScript to run. Give code or path."
-    },
-    "path": {
-      "type": "string",
-      "description": "A .js file to run instead."
-    },
-    "args": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Optional, with path: its command-line arguments (process.argv.slice(2))."
-    },
-    "dom": {
-      "type": "boolean",
-      "description": "Optional. true for document and DOMParser."
-    }
-  }
-}
-```
+## Tools sent (8)
 
 ### fetch_url (208 tokens)
 
@@ -125,10 +92,10 @@ Load the full instructions of a skill listed under "Skills".
 }
 ```
 
-### bash (218 tokens)
+### bash (274 tokens)
 
 ```
-Run a bash command line on the files you reach: the working folder (where it starts), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; `help` lists them) and sqlite3, with pipes, redirection and loops; no network, no package managers, no other programs but python3 (Pyodide, Python 3.14): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig. Each call is a new shell. Changes the user must approve (rm, anything under /skills) are shown to them first; then all are made, or none.
+Run a bash command line on the files you reach: the working folder (where it starts), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; `help` lists them) and sqlite3, with pipes, redirection and loops; no network, no package managers, no other programs but python3 (Pyodide, Python 3.14): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig; and node: JavaScript as Node runs it, with its built-in modules (fs over these same files), no npm packages. Use them for exact arithmetic, statistics, date math and data processing instead of working them out in your head. Each call is a new shell. Changes the user must approve (rm, anything under /skills) are shown to them first; then all are made, or none.
 ```
 
 ```json

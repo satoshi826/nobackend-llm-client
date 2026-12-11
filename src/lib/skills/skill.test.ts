@@ -139,7 +139,7 @@ describe('skills in a conversation', () => {
     expect([...loadedSkills([call('load_skill', { name: 'notes' }, 'output-error')])]).toEqual([]);
     expect([...loadedSkills([call('read_file', { path: '/skills/notes/SKILL.md' }), call('write_file', { path: '/Skills/new\\skill.md' })])]).toEqual(['notes', 'new']);
     // Another file of a skill, or a SKILL.md elsewhere, is not its instructions
-    expect(loadedSkills([call('read_file', { path: '/skills/notes/ref/a.md' }), call('read_file', { path: 'notes/SKILL.md' }), call('run_javascript', { path: '/skills/x/SKILL.md' })]).size).toBe(0);
+    expect(loadedSkills([call('read_file', { path: '/skills/notes/ref/a.md' }), call('read_file', { path: 'notes/SKILL.md' }), call('preview_page', { path: '/skills/x/SKILL.md' })]).size).toBe(0);
   });
   it('reads a SKILL.md a model wrote only as the skill of its folder', () => {
     setLang('en');

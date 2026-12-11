@@ -46,7 +46,7 @@ export function siteOf(text: string): string | null {
   }
 }
 
-// Sites allowed for the next run only (run_javascript, preview_page), by conversation
+// Sites allowed for the next run only (a bash line's code, preview_page), by conversation
 const once = new Map<string, string[]>();
 export const allowOnce = (key: string, hosts: readonly string[]) => void once.set(key, [...(once.get(key) ?? []), ...hosts]);
 /** The sites allowed once for `key`, which this uses up */

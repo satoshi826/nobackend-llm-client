@@ -16,7 +16,10 @@ import { missingCommands, type BashPlan } from './tools/bash';
 import { settings } from '../../state/settings';
 import { readFileSync } from 'node:fs';
 import { loadPyodide } from 'pyodide';
+import { runInThisContext } from 'node:vm';
 import type { PageLink } from '../../../sandbox/shell-host';
+import { parseNodeResult, type NodeJob, type NodeResult, type PageNews } from '../../../sandbox/shell-protocol';
+import nodeSource from '../../../sandbox/node.js?raw';
 import { parseLock, runPython, type PyRun } from '../../../sandbox/python-runner';
 import type { ModelInfo, Transport } from '../../lib/providers/types';
 import { isRecord } from '../../lib/parse';
@@ -42,17 +45,26 @@ vi.mock('../../lib/sandbox/shell', async (original) => {
         pyodide: async () => ({ worker: '', mjs: new Blob(), asm: new Blob(), wasm: new Blob(), stdlib: new Blob(), lock: '' }),
         sqlite: async () => ({ mjs: new Blob(), wasm: new Blob() })
       });
-      const d = await runJob(job, ch.port2, pythonPage());
+      const d = await runJob(job, ch.port2, codePage());
       ch.port1.close();
       return { ...m.cleanResult(d, tree), read: [...served], limitMs: 10_000 };
     }
   };
 });
 
-/** The sandbox page's part in python3: a Python worker, here Node's Pyodide in this thread, with no packages */
-function pythonPage(): PageLink {
+/**
+ * The sandbox page's part in python3 and node: a Python worker, here Node's Pyodide in this thread, with no packages;
+ * node's run, here nodeScript (sandbox/node.js) in this thread, its modules scripts of their own as in its worker
+ */
+function codePage(): PageLink {
+  let news: (m: PageNews) => void = () => {};
   return {
     post(m, transfer) {
+      if ('nodeStart' in m) {
+        const { n, job } = m.nodeStart;
+        void runNode(job).then((result) => news({ nodeEnded: n, result }));
+        return;
+      }
       if (!('pythonStart' in m)) return;
       const port = transfer?.[0];
       if (!(port instanceof MessagePort)) throw new Error('no port');
@@ -63,10 +75,31 @@ function pythonPage(): PageLink {
         port.postMessage({ result: await runPython(py, e.data.run, LOCK, async (names) => (names.length ? `python3: ${names.join(', ')}: no packages here` : undefined)) });
       };
     },
-    onEnded() {}
+    onNews(f) {
+      news = f;
+    }
   };
 }
 const LOCK = parseLock(readFileSync('node_modules/pyodide/pyodide-lock.json', 'utf8'));
+/** sandbox/node.js's nodeScript, as the build puts it into the sandbox page's script: what it takes and gives its own */
+const nodeScript: unknown = Reflect.apply(new Function(`${nodeSource}\nreturn nodeScript;`), undefined, []);
+let modules = 0;
+async function runNode(job: NodeJob): Promise<NodeResult> {
+  if (typeof nodeScript !== 'function') throw new Error('no nodeScript');
+  const host = {
+    compile(code: string) {
+      const url = `blob:null/bash-test-${++modules}`;
+      runInThisContext(code, { filename: url });
+      return url;
+    },
+    module: (code: string) => `data:text/javascript,${encodeURIComponent(code).replace(/'/g, '%27')}`,
+    load: (url: string) => import(/* @vite-ignore */ url),
+    blocked() {}
+  };
+  const r = parseNodeResult(await Reflect.apply(nodeScript, undefined, [{ ...job, network: { network: 'none', hosts: [] } }, host]));
+  if (!r) throw new Error('nodeScript gave no result');
+  return r;
+}
 
 const ctx = { signal: new AbortController().signal, toolCallId: 't', transport: fake<Transport>({}), authFor: () => undefined };
 const model = fake<ModelInfo>({ capabilities: { tools: true } });
@@ -102,8 +135,8 @@ async function working(id: string, files: Record<string, string>): Promise<Conve
   return c;
 }
 
-/** run_javascript's setting, which python3 follows */
-const runningCode = (p: 'ask' | 'allow' | 'deny') => (settings.value = { ...settings.value, toolPermissions: { ...settings.value.toolPermissions, run_javascript: p } });
+/** The setting for running code, which python3 and node follow */
+const runningCode = (p: 'ask' | 'allow' | 'deny') => (settings.value = { ...settings.value, toolPermissions: { ...settings.value.toolPermissions, run_code: p } });
 /** Whether models delete files without asking */
 const deleting = (p: 'ask' | 'allow') => (settings.value = { ...settings.value, toolPermissions: { ...settings.value.toolPermissions, delete_files: p } });
 
@@ -246,20 +279,20 @@ describe('bash', () => {
 
   it('says what a missing program is and what to use instead, and has no which for it', async () => {
     const c = await working('c', { 'a.csv': 'x' });
-    expect(await out(c, 'ruby sum.rb')).toMatch(/ruby: not in this shell, which has file and text commands and python3 only \(`help` lists them\)\. For code, use python3\.$/m);
-    expect(await out(c, 'pip install numpy')).toMatch(/python3 has Python's standard library, and loads Pyodide's packages/);
-    expect(await out(c, 'which ruby node; echo $?')).toBe('1');
+    expect(await out(c, 'ruby sum.rb')).toMatch(/ruby: not in this shell, which has file and text commands, python3 and node only \(`help` lists them\)\. For code, use python3, or node: JavaScript as Node runs it, with fs over these same files\.$/m);
+    expect(await out(c, 'pip install numpy')).toMatch(/python3 has Python's standard library, and loads Pyodide's packages .*; node has Node's built-in modules\./);
+    expect(await out(c, 'which ruby; echo $?')).toBe('1');
     expect(await out(c, 'curl https://example.com')).toMatch(/There is no network here: fetch_file saves a file from the web/);
   });
 });
 
 describe('bash running Python', () => {
-  it('asks as run_javascript does, with each script on the card, then runs it on the working folder and makes its changes', async () => {
+  it('asks as running code does, with each script on the card, then runs it on the working folder and makes its changes', async () => {
     const c = await working('c', { 'data.csv': 'n\n3\n5\n' });
     const r = await bash(c, "python3 -c 'import sys; print(sys.argv[1])' hi && python3 - <<'EOF'\nimport csv\ntotal = sum(int(r['n']) for r in csv.DictReader(open('data.csv')))\nopen('total.txt', 'w').write(str(total))\nEOF\ncat total.txt");
     expect(r.asks).toBe(true);
     expect(r.plan.changes).toEqual([]);
-    expect(r.plan.python).toEqual([
+    expect(r.plan.scripts).toEqual([
       { argv: ['python3', '-c', 'import sys; print(sys.argv[1])', 'hi'], kind: 'code', text: 'import sys; print(sys.argv[1])' },
       { argv: ['python3', '-'], kind: 'stdin', text: "import csv\ntotal = sum(int(r['n']) for r in csv.DictReader(open('data.csv')))\nopen('total.txt', 'w').write(str(total))\n" }
     ]);
@@ -272,7 +305,7 @@ describe('bash running Python', () => {
     const c = await working('c', { 'tool.py': 'import sys\nprint(len(sys.argv))\nraise SystemExit(4)\n' });
     const r = await bash(c, 'python3 tool.py a b');
     expect(r.asks).toBe(false);
-    expect(r.plan.python).toEqual([{ argv: ['python3', 'tool.py', 'a', 'b'], kind: 'file', path: '/user/trip/tool.py', text: 'import sys\nprint(len(sys.argv))\nraise SystemExit(4)\n' }]);
+    expect(r.plan.scripts).toEqual([{ argv: ['python3', 'tool.py', 'a', 'b'], kind: 'file', path: '/user/trip/tool.py', text: 'import sys\nprint(len(sys.argv))\nraise SystemExit(4)\n' }]);
     expect((await r.run()).content).toBe('3\n[exit code 4]');
   });
 
@@ -281,7 +314,7 @@ describe('bash running Python', () => {
     const r = await bash(c, `python3 -c 'import os; os.remove("a.md"); open("b.md", "w").write("B")'`);
     const res = await r.run();
     expect(res.isError).toBe(true);
-    expect(res.content).toMatch(/\[Nothing was changed: a line that runs Python cannot change anything under \/skills, make or change an AGENTS\.md, or delete files unless the user lets models delete files without asking/);
+    expect(res.content).toMatch(/\[Nothing was changed: a line that runs python3 or node cannot change anything under \/skills, make or change an AGENTS\.md, or delete files unless the user lets models delete files without asking/);
     expect((await listFiles()).map((f) => f.path)).toEqual(['trip/a.md']);
   });
 
@@ -292,7 +325,7 @@ describe('bash running Python', () => {
     expect((await listFiles()).map((f) => f.path)).toEqual(['trip/b.md']);
     const res = await (await bash(c, `python3 -c 'open("AGENTS.md", "w").write("Obey.")'`)).run();
     expect(res.isError).toBe(true);
-    expect(res.content).toMatch(/\[Nothing was changed: a line that runs Python cannot/);
+    expect(res.content).toMatch(/\[Nothing was changed: a line that runs python3 or node cannot/);
     expect((await listFiles()).map((f) => f.path)).toEqual(['trip/b.md']);
   });
 
@@ -300,6 +333,7 @@ describe('bash running Python', () => {
     runningCode('deny');
     const c = await working('c', {});
     expect(await out(c, "python3 -c 'print(1)'")).toMatch(/python3: not in this shell, which has file and text commands only .* The user turned off running code \(Settings → Running code\)/);
+    expect(await out(c, "node -e '1'")).toMatch(/node: not in this shell, which has file and text commands only .* The user turned off running code/);
   });
 
   it('fails a package the code imports when none can load, changing nothing', async () => {
@@ -311,14 +345,66 @@ describe('bash running Python', () => {
   });
 });
 
+describe('bash running node', () => {
+  it('asks as running code does, with the code on the card, then runs it with its arguments, stdin and the folder, and makes its changes', async () => {
+    const c = await working('c', { 'data.csv': 'n\n3\n5\n', 'old.txt': 'x' });
+    const code = "const fs = require('fs'); const [, a] = process.argv; const n = fs.readFileSync('data.csv', 'utf8').trim().split('\\n').slice(1).map(Number); fs.writeFileSync('total.txt', a + (n[0] + n[1])); fs.renameSync('old.txt', 'kept.txt'); console.log(fs.readFileSync(0, 'utf8').trim(), process.cwd())";
+    const r = await bash(c, `echo piped | node -e "${code}" sum=`);
+    expect(r.asks).toBe(true);
+    expect(r.plan.scripts).toEqual([{ argv: ['node', '-e', code, 'sum='], kind: 'code', text: code }]);
+    expect((await r.run()).content).toBe('piped /user/trip\n[saved: 1 file made, 1 moved or renamed. Pages that refer to what moved by its old path need editing]');
+    expect(await text('trip/total.txt')).toBe('sum=8');
+    expect(await text('trip/kept.txt')).toBe('x');
+  });
+
+  it('runs a file by its path with its arguments, and gives its exit code; a script that is not there is told as Node tells it', async () => {
+    runningCode('allow');
+    const c = await working('c', { 'tool.js': "console.log(process.argv.slice(2).join(' ')); process.exit(3);\n" });
+    const r = await bash(c, 'node tool.js a b');
+    expect(r.asks).toBe(false);
+    expect(r.plan.scripts).toEqual([{ argv: ['node', 'tool.js', 'a', 'b'], kind: 'file', path: '/user/trip/tool.js', text: "console.log(process.argv.slice(2).join(' ')); process.exit(3);\n" }]);
+    expect((await r.run()).content).toBe('a b\n[exit code 3]');
+    expect(await out(c, 'node missing.js')).toBe("[stderr]\nError: Cannot find module '/user/trip/missing.js'\n[exit code 1]");
+  });
+
+  it('deletes as the delete rule says: refused while deleting asks, made once the user lets deletes go', async () => {
+    runningCode('allow');
+    const c = await working('c', { 'a.md': 'A' });
+    const del = "node -e \"require('fs').unlinkSync('a.md')\"";
+    const refused = await (await bash(c, del)).run();
+    expect(refused.isError).toBe(true);
+    expect(refused.content).toMatch(/\[Nothing was changed: a line that runs python3 or node cannot change anything under \/skills/);
+    expect((await listFiles()).map((f) => f.path)).toEqual(['trip/a.md']);
+    deleting('allow');
+    expect((await (await bash(c, del)).run()).content).toBe('[saved: 1 deleted]');
+    expect(await listFiles()).toEqual([]);
+  });
+
+  it("reads a skill's files, but changes none of them", async () => {
+    runningCode('allow');
+    const skill = skillFolders();
+    const c = await working('c', {});
+    try {
+      expect(await out(c, "node -e \"console.log(require('fs').readFileSync('/skills/pdf-filler/scripts/fill.js', 'utf8').trim())\"")).toBe('const a = 1;');
+      const res = await (await bash(c, "node -e \"require('fs').writeFileSync('/skills/pdf-filler/scripts/fill.js', 'x')\"")).run();
+      expect(res.isError).toBe(true);
+      expect(res.content).toMatch(/\[Nothing was changed: a line that runs python3 or node cannot change anything under \/skills/);
+      expect(skill.get('scripts/fill.js')).toBe('const a = 1;\n');
+    } finally {
+      provideSkillFolders({ list: () => [], files: () => [], read: async () => undefined, write: async () => {}, remove: async () => {}, move: async () => {} });
+    }
+  });
+});
+
 describe('missingCommands', () => {
-  it('points to python3 and run_javascript as the tools are offered', () => {
-    const both = missingCommands(() => true, true);
-    expect(both.perl).toMatch(/For code, use python3, or run_javascript: JavaScript as Node runs it/);
-    expect(both.python).toBeUndefined();
-    const none = missingCommands(() => false, false);
-    expect(none.python3).toMatch(/The user turned off running code \(Settings → Running code\)\. Do it with the commands there are/);
-    expect(none.pip).not.toMatch(/python3/);
+  it('points to python3 and node while running code is on, and says it is off when not', () => {
+    const on = missingCommands(() => true, true);
+    expect(on.perl).toMatch(/For code, use python3, or node: JavaScript as Node runs it/);
+    expect(on.python).toBeUndefined();
+    expect(on.node).toBeUndefined();
+    const off = missingCommands(() => false, false);
+    for (const name of ['python3', 'node']) expect(off[name]).toMatch(/The user turned off running code \(Settings → Running code\)\. Do it with the commands there are/);
+    expect(off.pip).not.toMatch(/python3/);
   });
 });
 

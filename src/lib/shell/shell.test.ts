@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { COMMANDS, FsError, makeShell, MemoryFs, type ShellFs } from '.';
 
-const shell = makeShell({ commands: COMMANDS, missing: (name) => (name === 'python3' ? 'not in this shell; use run_javascript' : undefined), limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 } });
+const shell = makeShell({ commands: COMMANDS, missing: (name) => (name === 'python3' ? 'not in this shell; use node' : undefined), limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 } });
 
 async function sh(line: string, files: Record<string, string> = {}, o: { tty?: boolean; fs?: ShellFs } = {}) {
   const fs = o.fs ?? new MemoryFs(Object.fromEntries(Object.entries(files).map(([k, v]) => [`/w/${k}`, v])));
@@ -27,7 +27,7 @@ describe('the shell', () => {
 
   it('says what a missing command is, and which finds only what is there', async () => {
     const r = await sh('python3 x.py; which python3 grep cd; echo $?; command -v cd; type ls');
-    expect(r.err).toBe('bash: line 1: python3: not in this shell; use run_javascript\n');
+    expect(r.err).toBe('bash: line 1: python3: not in this shell; use node\n');
     expect(r.out).toBe('/bin/grep\n1\ncd\nls is /bin/ls\n');
     expect((await sh('curl x')).err).toBe('bash: line 1: curl: command not found\n');
     expect((await sh('curl x')).code).toBe(127);

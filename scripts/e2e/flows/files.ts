@@ -272,7 +272,7 @@ export const workingFolder: Flow = {
 export const trash: Flow = {
   name: 'trash',
   label:
-    "a model writes two files in its working folder → one deleted in the Files tab: the confirmation says it stays in Recently deleted, and it leaves the folder → Recently deleted lists it with where it was → restored, it is back in its folder → the model deletes the other with rm, approved on its card → Recently deleted lists it → deleted now there, asked first and said to be for good, it is gone",
+    "a model writes two files in its working folder → one deleted in the Files tab: the confirmation says it stays in Recently deleted, and it leaves the folder → Recently deleted lists it with where it was → restored, it is back in its folder → the model deletes the other with rm: its card offers Always allow for deleting files, chosen → the model's next rm runs without asking, and Settings → Files shows deleting without asking on → Recently deleted lists both → one deleted now there, asked first and said to be for good, is gone",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -301,17 +301,34 @@ export const trash: Flow = {
     // A model's delete goes there too
     await page.getByRole('tab', { name: 'Chats' }).click();
     await send(page, `#call bash ${JSON.stringify({ command: 'rm /user/notes/b.md' })}`);
-    await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
+    const approval = page.getByRole('group', { name: 'Confirm tool run' });
+    await approval.getByText('With "Always allow", models delete files without asking from now on.', { exact: false }).waitFor();
+    const always = approval.getByRole('button', { name: 'Always allow' });
+    if ((await always.getAttribute('data-tip')) !== 'Don\'t ask again for "Deleting files" (you can change this in settings)') throw new Error(`Always allow says ${await always.getAttribute('data-tip')}`);
+    await a11y('delete approval');
+    await shot('delete-approval');
+    await always.click();
     await settled(page);
+    // Deleting goes without asking now
+    await send(page, `#call bash ${JSON.stringify({ command: 'rm /user/notes/a.md' })}`);
+    await settled(page);
+    if (await approval.count()) throw new Error('A delete asks after Always allow');
+    await filesSettings(page);
+    const freely = page.getByRole('switch', { name: /^Delete files without asking/ });
+    if (!(await freely.isChecked())) throw new Error('Deleting without asking is not on in Settings → Files');
+    await a11y('files settings');
+    await shot('files-settings');
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
     await openFilesTab(page);
-    await views.getByRole('button', { name: /^Recently deleted\s*1$/ }).click();
+    await views.getByRole('button', { name: /^Recently deleted\s*2$/ }).click();
     const other = main.getByRole('row', { name: /b\.md/ });
     await other.waitFor();
     await other.getByRole('button', { name: 'Actions for b.md' }).click();
     await page.getByRole('menuitem', { name: 'Delete now' }).click();
     await confirm.getByText(/This deletes "b\.md" for good\. You can't undo this\./).waitFor();
     await confirm.getByRole('button', { name: 'Delete now' }).click();
-    await main.getByText('No recently deleted files.').waitFor();
+    await other.waitFor({ state: 'detached' });
+    await main.getByRole('row', { name: /a\.md/ }).waitFor();
   }
 };
 

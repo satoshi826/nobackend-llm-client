@@ -3,7 +3,7 @@ import { addVenice, deflatedZip, type Flow, openFilesTab, openSettings, pickFile
 
 export const skillScripts: Flow = {
   name: 'skill-scripts',
-  label: "import a skill zip with a script that reads its skill's data and writes a text and a png → a chat loads the skill, makes its working folder with a first file and runs the script (approved) → what it printed is shown → saving the files it wrote is asked, and both are saved in the working folder (the png listed with the images) → a script that prints, writes and never ends is always allowed → stopped after 10 s, what it printed is shown, nothing is offered for saving, and the setting shows Always allow → a script written as an ES module runs as Node runs it, reading the files saved in the working folder",
+  label: "import a skill zip with a script that reads its skill's data and writes a text and a png → a chat loads the skill, makes its working folder with a first file and runs the script (approved) → what it printed is shown → saving the files it wrote is asked, and both are saved with Always save in the working folder (the png listed with the images), which turns on saving them without asking in Settings → Running code → a script that prints, writes and never ends is always allowed → stopped after 10 s, what it printed is shown, nothing is offered for saving, and the setting shows Always allow → a script written as an ES module runs as Node runs it, reading the files saved in the working folder",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -43,7 +43,7 @@ export const skillScripts: Flow = {
     await a11y('skill script save');
     await shot('skill script save');
     await save.getByText('badge.png').waitFor();
-    await save.getByRole('button', { name: 'Save', exact: true }).click();
+    await save.getByRole('button', { name: 'Always save', exact: true }).click();
     await page.locator('[data-message-id]').last().getByText('Saved in the working folder: "/user/greeter/out.txt" (new), "/user/greeter/badge.png" (new).').waitFor();
     await settled(page);
     await shot('skill script saved');
@@ -69,6 +69,9 @@ export const skillScripts: Flow = {
     await openSettings(page, 'Running code');
     const allowed = await page.getByRole('combobox', { name: 'Let models run code (JavaScript, Python)' }).inputValue();
     if (allowed !== 'allow') throw new Error(`The JavaScript setting is ${allowed}, not allow`);
+    if (!(await page.getByRole('switch', { name: /^Save the files JavaScript writes without asking/ }).isChecked())) throw new Error('Always save did not turn on saving without asking');
+    await a11y('running code settings');
+    await shot('running code settings');
     await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
     // An ES module runs too, as Node runs it, in the working folder with the files saved there
     await send(page, 'greeter のモジュールのスクリプトを実行して');

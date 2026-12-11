@@ -2,7 +2,9 @@
 import { useEffect, useState } from 'preact/hooks';
 import { Group, PermissionRow, Row, ToggleRow } from '../../../components/settings/settings-ui';
 import { Button, Icon } from '../../../components/ui';
-import { FILE_TOOLS, FILE_TOOLS_DEFAULT, PREVIEW_PAGE } from '../tools';
+import { DELETE_FILES, FILE_TOOLS, FILE_TOOLS_DEFAULT, PREVIEW_PAGE } from '../tools';
+import { saveSettings, settings } from '../../../state/settings';
+import { TRASH_DAYS } from '../../../lib/db/trash';
 import { allowFolder, fileSettings, filesFolder, folderAccess, folderChoice, moveToBrowser, moveToFolder, moving, showInFinder } from '../state';
 import { formatDateTime, formatNumber } from '../../../lib/i18n';
 import { copyState, takeOverCopy } from '../../../state/folder-copy';
@@ -27,6 +29,12 @@ export function FilesSettings() {
           help={sentences(t('settings.desc'), !f && t('settings.stored'), t('settings.toggleHelp'))}
         >
           <PermissionRow label={t('settings.permission')} tools={FILE_TOOLS} fallback={FILE_TOOLS_DEFAULT} />
+          <ToggleRow
+            checked={settings.value.toolPermissions[DELETE_FILES] === 'allow'}
+            onChange={(v) => void saveSettings({ toolPermissions: { ...settings.value.toolPermissions, [DELETE_FILES]: v ? 'allow' : 'ask' } })}
+            label={t('settings.deleteFreely')}
+            hint={t('settings.deleteFreelyHint', { days: formatNumber(TRASH_DAYS) })}
+          />
           {/* Trying a page runs the model's scripts (in the sandbox): asked like running code, until the user chooses */}
           <PermissionRow label={t('settings.previewPermission')} tools={[PREVIEW_PAGE]} />
         </ToggleRow>

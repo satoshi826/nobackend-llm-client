@@ -56,6 +56,20 @@ describe('tool approvals', () => {
     expect(settings.value.toolPermissions.fetch_url).toBe('ask');
   });
 
+  it('"always allow" on a call that asks as a setting does sets that setting, and a call asked about every time offers none', async () => {
+    // As bash's plan says: a line whose only asks are deletes asks as deleting files does; one that changes a skill, every time
+    const bash = tool('bash', { asksAfterPlan: (plan: { asks: boolean }) => plan.asks, allowsAs: (plan: { allowsAs?: string }) => plan.allowsAs });
+    const p1 = waitForApproval({ toolCallId: 'c1', tool: bash, input: {}, plan: { asks: true, allowsAs: 'delete_files' }, signal: new AbortController().signal });
+    const p2 = waitForApproval({ toolCallId: 'c2', tool: bash, input: {}, plan: { asks: true }, signal: new AbortController().signal });
+    expect(pendingApprovals.value.c1).toMatchObject({ toolName: 'delete_files', canAlwaysAllow: true });
+    expect(pendingApprovals.value.c2).toMatchObject({ toolName: 'bash', canAlwaysAllow: false });
+    await resolveApproval('c1', { approved: true, always: true });
+    await resolveApproval('c2', { approved: true, always: true });
+    await Promise.all([p1, p2]);
+    expect(settings.value.toolPermissions).toMatchObject({ delete_files: 'allow' });
+    expect(settings.value.toolPermissions.bash).toBeUndefined();
+  });
+
   it('denies a pending approval when the reply is stopped', async () => {
     const ctrl = new AbortController();
     const p = ask('c1', tool('web_search'), ctrl.signal);

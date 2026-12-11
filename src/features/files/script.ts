@@ -3,10 +3,11 @@
 // working folder at /user/<folder> (with none yet, in an empty /tmp), with every file a model reaches: the folder's,
 // the skills' at /skills/<name>/ and the conversation's other files at /attachments/ (read-only where file tools may
 // not write without asking: lib/model-path.ts READ_ONLY_TOPS); then the files it wrote in the working folder are
-// offered to the user to save. Pure definition: storage comes in through ScriptDeps
+// offered to the user to save, or saved when the user let them be (never an AGENTS.md, which is always offered).
+// Pure definition: storage comes in through ScriptDeps
 import type { FileEntry } from '../../lib/db/catalog';
 import { asText, cleanFileName, extOf, fileMime, isTextMime, pathKey } from '../../lib/paths';
-import { attachmentPath, READ_ONLY_TOPS, resolveModelPath, skillPath, userPath } from '../../lib/model-path';
+import { attachmentPath, READ_ONLY_TOPS, resolveModelPath, skillPath, userPath, workRelation } from '../../lib/model-path';
 import { MAX_FILE_BYTES, MAX_FILE_CHARS } from '../../lib/db/files';
 import { stoppedOf, stoppedText, type SandboxReach, type ScriptJob, type ScriptResult, type SiteAnswer, type Stopped } from '../../lib/sandbox/client';
 import type { Tool } from '../../lib/tools/types';
@@ -105,6 +106,8 @@ export interface ScriptDeps {
   run(job: ScriptJob, o: { dom: boolean; signal: AbortSignal }): Promise<ScriptResult>;
   /** Ask the user, on the call's card, about sites not allowed that the run asked for, and do as they answer: their answer, or null when stopped */
   askSites(toolCallId: string, hosts: string[], signal: AbortSignal): Promise<SiteAnswer | null>;
+  /** Whether the user let the files it writes be saved without asking (SAVE_SCRIPT_FILES) */
+  savesFreely(): boolean;
   /** Ask the user, on the call's card, which files to save: the paths chosen, or null (declined, or stopped) */
   ask(toolCallId: string, files: ScriptOutputFile[], printed: ScriptPrinted, signal: AbortSignal): Promise<string[] | null>;
   /** Save files in the working folder, a text or bytes of a type: each one's path and whether it replaced a file, or why it was not saved */
@@ -191,7 +194,7 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
   return {
     name: RUN_JAVASCRIPT,
     label: t('script.label'),
-    description: `Run JavaScript as Node runs it, in an isolated sandbox${deps.reach === 'none' ? ' with no network' : ''}: code inline as \`node -e\` runs it, or a .js file by its path as \`node <path> <args>\` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. It has Node's process, console, timers, fs, path, util and url by require or import, and .js and .json files by relative path; with dom: true, also document and DOMParser; no other packages or child processes.${network}${refetched} It starts in the working folder, with its files; /skills/<name>/ and /attachments/ are there too. What it writes in the working folder is offered to the user to save.`,
+    description: `Run JavaScript as Node runs it, in an isolated sandbox${deps.reach === 'none' ? ' with no network' : ''}: code inline as \`node -e\` runs it, or a .js file by its path as \`node <path> <args>\` does. Use it for exact arithmetic, statistics, date math and data processing instead of working them out in your head, to try code on a file, and to run a skill's scripts. It has Node's process, console, timers, fs, path, util and url by require or import, and .js and .json files by relative path; with dom: true, also document and DOMParser; no other packages or child processes.${network}${refetched} It starts in the working folder, with its files; /skills/<name>/ and /attachments/ are there too. What it writes in the working folder is ${deps.savesFreely() ? 'saved there (an AGENTS.md is offered to the user to save)' : 'offered to the user to save'}.`,
     parameters: a.schema,
     risk: 'exec',
     // A file run by its path is shown as the file, its text one press away: code given inline is on the card itself
@@ -301,8 +304,11 @@ export function makeRunJavaScriptTool(deps: ScriptDeps): Tool<RunInput> {
         if (left.length) out.push(`Not offered for saving: ${left.map((f) => `${cwd}/${f.path} (${why(f)})`).join(', ')}.`);
         if (offered.length) {
           const had = new Set(listing.map((e) => pathKey(e.path)));
-          const chosen = await deps.ask(ctx.toolCallId, offered.map((f) => ({ path: f.path, bytes: f.bytes, replaces: had.has(pathKey(f.path)) })), printed, ctx.signal);
-          if (!chosen?.length) {
+          // Saved without asking as the user let them be, but an AGENTS.md, which changes only as the user approves it
+          const asked = deps.savesFreely() ? offered.filter((f) => workRelation(f.path) === 'agentsMd') : offered;
+          const answer = asked.length ? await deps.ask(ctx.toolCallId, asked.map((f) => ({ path: f.path, bytes: f.bytes, replaces: had.has(pathKey(f.path)) })), printed, ctx.signal) : [];
+          const chosen = [...offered.filter((f) => !asked.includes(f)).map((f) => f.path), ...(answer ?? [])];
+          if (!chosen.length) {
             details.declined = true;
             out.push('The user chose not to save them in the working folder.');
           } else {

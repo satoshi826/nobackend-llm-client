@@ -21,9 +21,9 @@ describe('the table of what a model may do to a file', () => {
     expect([`${''.padEnd(8)} ${FILE_OPS.map((op) => op.padEnd(14)).join(' ')}`.trimEnd(), ...rows].join('\n')).toBe(
       [
         '         read           write          rename         moveIn         delete         page',
-        'work     allow          allow          allow          allow          ask            allow',
+        'work     allow          allow          allow          allow          askDelete      allow',
         'agentsMd allow          ask            ask            ask            ask            allow',
-        'own      allow          ownStays       ownStays       allow          ask            ownStays',
+        'own      allow          ownStays       ownStays       allow          askDelete      ownStays',
         'attached allow          attached       attached       attached       attachedDelete attached',
         'skill    allow          ask            ask            crossMove      ask            page',
         'skillMd  allow          ask            skillMd        crossMove      skillMd        page',
@@ -32,11 +32,15 @@ describe('the table of what a model may do to a file', () => {
     );
   });
 
-  it('never deletes without asking, lets every file be read, and keeps attached and built-in files read-only', () => {
+  it('never deletes without asking until the user lets it, lets every file be read, and keeps attached and built-in files read-only', () => {
     for (const r of RELATIONS) {
       expect(cellOf(r, 'delete')).not.toBe('allow');
       expect(cellOf(r, 'read')).toBe('allow');
     }
+    // Only a delete in the working folder or of the conversation's own files may go without asking (the trash keeps it):
+    // a skill's files and an AGENTS.md change only as the user sees it, every time
+    expect(RELATIONS.filter((r) => FILE_OPS.some((op) => cellOf(r, op) === 'askDelete'))).toEqual(['work', 'own']);
+    for (const r of RELATIONS) for (const op of FILE_OPS) if (cellOf(r, op) === 'askDelete') expect(op).toBe('delete');
     for (const r of ['attached', 'builtin'] as const) for (const op of FILE_OPS) expect(allows(r, op)).toBe(op === 'read');
     // Pages open only in the working folder
     for (const r of RELATIONS) expect(allows(r, 'page')).toBe(r === 'work' || r === 'agentsMd');
@@ -50,9 +54,9 @@ describe('the table of what a model may do to a file', () => {
       for (const r of RELATIONS)
         for (const op of FILE_OPS) {
           const cell = cellOf(r, op);
-          if (cell === 'allow' || cell === 'ask') {
+          if (cell === 'allow' || cell === 'ask' || cell === 'askDelete') {
             expect(checkAccess(r, op, '/x/y.md')).toBe(cell);
-            if (cell === 'ask') expect(() => checkAccess(r, op, '/x/y.md', { canAsk: false })).toThrow(/\/x\/y\.md/);
+            if (cell !== 'allow') expect(() => checkAccess(r, op, '/x/y.md', { canAsk: false })).toThrow(/\/x\/y\.md/);
             continue;
           }
           let message = '';

@@ -85,10 +85,18 @@ describe('a command line’s changes', () => {
     expect(check([{ op: 'remove', id: 'img', path: '/user/trip/img' }])).toMatchObject({ verdict: 'allow' });
   });
 
-  it('ask for a delete, any change in a skill, and moving the conversation’s own file in from /attachments (which is allowed)', () => {
-    expect(check([{ op: 'remove', id: 'a', path: '/user/trip/a.md' }])).toMatchObject({ verdict: 'ask' });
+  it('ask for a delete (until the user lets deletes go), any change in a skill every time, and moving the conversation’s own file in from /attachments (which is allowed)', () => {
+    expect(check([{ op: 'remove', id: 'a', path: '/user/trip/a.md' }])).toMatchObject({ verdict: 'askDelete' });
     expect(check([{ op: 'move', id: 'p', parent: 'w', name: 'photo.png', path: '/user/trip/photo.png', from: '/attachments/photo.png' }])).toMatchObject({ verdict: 'allow' });
-    expect(check([{ op: 'remove', id: 'p', path: '/attachments/photo.png' }])).toMatchObject({ verdict: 'ask', user: [{ id: 'p' }] });
+    expect(check([{ op: 'remove', id: 'p', path: '/attachments/photo.png' }])).toMatchObject({ verdict: 'askDelete', user: [{ id: 'p' }] });
+    // A line that also changes a skill asks every time
+    expect(
+      check([
+        { op: 'remove', id: 'a', path: '/user/trip/a.md' },
+        { op: 'copy', id: '+1', parent: 'kd', name: 'a.md', path: '/skills/brand/assets/a.md', of: 'a' }
+      ])
+    ).toMatchObject({ verdict: 'ask' });
+    expect(check([{ op: 'create', id: '+1', parent: 'w', name: 'AGENTS.md', path: '/user/trip/AGENTS.md', data }, { op: 'remove', id: 'a', path: '/user/trip/a.md' }])).toMatchObject({ verdict: 'ask' });
     expect(check([{ op: 'copy', id: '+1', parent: 'kd', name: 'a.md', path: '/skills/brand/assets/a.md', of: 'a' }])).toMatchObject({
       verdict: 'ask',
       user: [],

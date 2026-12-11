@@ -5,7 +5,7 @@ import { saveSettings, settings } from './settings';
 import { t } from './messages';
 
 /**
- * By tool call; toolName: the tool whose setting "Always allow" sets (the call's own, or the one it asks as); plan: what
+ * By tool call; toolName: the setting "Always allow" sets (the call's tool's, or the one it asks as); plan: what
  * the tool's plan says the call will do (kept here only, never stored)
  */
 export const pendingApprovals = signal<Record<string, { toolName: string; canAlwaysAllow: boolean; plan?: unknown }>>({});

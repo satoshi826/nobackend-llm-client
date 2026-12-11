@@ -76,6 +76,7 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
   const inScope = () => [...files.values()].filter((f) => scope.has(f.id));
   const inFolder = () => [...inScope().filter((f) => !!dir && f.path.startsWith(dir)), ...[...images.values()].filter((b) => b.inFolder).map((b) => b.file)];
   const deps: FileToolDeps = {
+    deletesFreely: () => false,
     workDir: () => dir,
     // As the files feature does: one file per path; the first one makes the folder
     async write(path, data, makes, origin = { kind: 'made' }) {

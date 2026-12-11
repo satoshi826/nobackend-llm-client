@@ -7,11 +7,17 @@ export const FETCH_FILE = 'fetch_file';
 export const PREVIEW_PAGE = 'preview_page';
 export const BASH = 'bash';
 export const RUN_JAVASCRIPT = 'run_javascript';
+/**
+ * Not tools: settings beside theirs, of what the user may let go without asking. Deleting a file a model may delete
+ * (bash rm, a move over a file); saving what run_javascript wrote (never an AGENTS.md)
+ */
+export const DELETE_FILES = 'delete_files';
+export const SAVE_SCRIPT_FILES = 'save_script_files';
 /** The file tools whose cards show a file (bash's shows its command line) */
 const ON_FILES = [READ_FILE, WRITE_FILE, EDIT_FILE, FETCH_FILE];
 /**
- * The tools that work on files, set together in settings and allowed until the user chooses otherwise (a delete and
- * any change under /skills ask every time anyway; fetch_file is confirmed in the fetch page)
+ * The tools that work on files, set together in settings and allowed until the user chooses otherwise (a delete asks
+ * as DELETE_FILES says, any change under /skills or to an AGENTS.md every time; fetch_file is confirmed in the fetch page)
  */
 export const FILE_TOOLS = [...ON_FILES, BASH];
 export const FILE_TOOLS_DEFAULT = 'allow' as const;

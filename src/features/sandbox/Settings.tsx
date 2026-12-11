@@ -5,7 +5,7 @@ import { allowSites, removeSite, sandboxSites, siteOf } from '../../state/sandbo
 import { SANDBOX_NETWORKS } from '../../lib/sandbox/client';
 import { Button, Icon, IconButton, Segmented, TextField } from '../../components/ui';
 import { Group, PermissionRow, Row, ToggleRow } from '../../components/settings/settings-ui';
-import { RUN_JAVASCRIPT } from '../files';
+import { RUN_JAVASCRIPT, SAVE_SCRIPT_FILES } from '../files';
 import { t } from './messages';
 import { sentences } from '../../components/messages';
 
@@ -72,6 +72,12 @@ export function SandboxSettings() {
     <div class="space-y-8">
       <Group>
         <PermissionRow label={t('settings.tool')} help={sentences(t('settings.desc'), t('settings.toolDesc'))} tools={[RUN_JAVASCRIPT]} />
+        <ToggleRow
+          checked={s.toolPermissions[SAVE_SCRIPT_FILES] === 'allow'}
+          onChange={(v) => saveSettings({ toolPermissions: { ...s.toolPermissions, [SAVE_SCRIPT_FILES]: v ? 'allow' : 'ask' } })}
+          label={t('settings.saveFreely')}
+          hint={t('settings.saveFreelyHint')}
+        />
         <ToggleRow checked={s.codeRunButtons} onChange={(v) => saveSettings({ codeRunButtons: v })} label={t('settings.runButtons')} help={t('settings.runButtonsHelp')} />
         <ToggleRow checked={s.htmlFilePreview} onChange={(v) => saveSettings({ htmlFilePreview: v })} label={t('settings.htmlPreview')} help={t('settings.htmlPreviewHelp')} />
       </Group>

@@ -1,7 +1,16 @@
 // The question a run of run_javascript asks on its card once the script ended: which of the files it wrote to save
-// in the working folder. Asked every time it wrote any; nothing is saved without an answer
+// in the working folder. Asked every time it wrote any, until the user lets them be saved without asking; an AGENTS.md
+// is asked about every time
 import { signal } from '@preact/signals';
 import type { ScriptOutputFile, ScriptPrinted } from '../script';
+import { saveSettings, settings } from '../../../state/settings';
+import { SAVE_SCRIPT_FILES } from '../tools/names';
+
+/** Whether the user let what run_javascript writes be saved without asking */
+export const savesFreely = () => settings.value.toolPermissions[SAVE_SCRIPT_FILES] === 'allow';
+
+/** Save what run_javascript writes without asking from now on (Settings → Running code turns it back) */
+export const saveFreely = () => saveSettings({ toolPermissions: { ...settings.value.toolPermissions, [SAVE_SCRIPT_FILES]: 'allow' } });
 
 export interface SaveQuestion {
   files: ScriptOutputFile[];

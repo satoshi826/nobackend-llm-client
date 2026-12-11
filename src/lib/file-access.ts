@@ -20,8 +20,13 @@ export type Relation = 'work' | 'agentsMd' | 'own' | 'attached' | 'skill' | 'ski
 export type FileOp = 'read' | 'write' | 'rename' | 'moveIn' | 'delete' | 'page';
 /** Why a model may not, each with the next step (lib/messages.ts access.*) */
 export type Refusal = 'ownStays' | 'attached' | 'attachedDelete' | 'skillMd' | 'builtin' | 'crossMove' | 'page';
-/** allow: as the tool's setting says; ask: the user is asked every time, never "always allow"; else refused */
-export type Cell = 'allow' | 'ask' | Refusal;
+/**
+ * How a model may do it. allow: as the tool's setting says; askDelete: the user is asked until they let models delete
+ * files without asking (the delete_files setting); ask: the user is asked every time, never "always allow"
+ */
+export type Verdict = 'allow' | 'askDelete' | 'ask';
+/** A verdict, else why it is refused */
+export type Cell = Verdict | Refusal;
 
 export const RELATIONS = ['work', 'agentsMd', 'own', 'attached', 'skill', 'skillMd', 'builtin'] as const satisfies readonly Relation[];
 export const FILE_OPS = ['read', 'write', 'rename', 'moveIn', 'delete', 'page'] as const satisfies readonly FileOp[];
@@ -29,15 +34,16 @@ export const FILE_OPS = ['read', 'write', 'rename', 'moveIn', 'delete', 'page'] 
 /**
  * The table, and how ls marks a file of a relation that differs from its place (English: the model reads it):
  * whose it is, and what it allows. A move from the working folder into it is a rename, so work's and agentsMd's
- * moveIn are never asked. An AGENTS.md changes only as the user sees and approves it, whatever the settings say: it is
- * sent as instructions with every later reply in its folder, and a model following a page's planted instructions
- * must not plant lasting ones
+ * moveIn are never asked. A deleted file stays in the trash for a while, so the user may let deletes go without asking.
+ * A skill and an AGENTS.md change only as the user sees and approves it, whatever the settings say: a skill reaches
+ * every conversation that uses it, an AGENTS.md is sent as instructions with every later reply in its folder, and a
+ * model following a page's planted instructions must not plant lasting ones
  */
 const ACCESS: Readonly<Record<Relation, { ops: Record<FileOp, Cell>; whose?: string; note?: string }>> = {
-  work: { ops: { read: 'allow', write: 'allow', rename: 'allow', moveIn: 'allow', delete: 'ask', page: 'allow' } },
+  work: { ops: { read: 'allow', write: 'allow', rename: 'allow', moveIn: 'allow', delete: 'askDelete', page: 'allow' } },
   agentsMd: { ops: { read: 'allow', write: 'ask', rename: 'ask', moveIn: 'ask', delete: 'ask', page: 'allow' }, note: 'instructions for chats in its folder: changing it asks the user' },
   own: {
-    ops: { read: 'allow', write: 'ownStays', rename: 'ownStays', moveIn: 'allow', delete: 'ask', page: 'ownStays' },
+    ops: { read: 'allow', write: 'ownStays', rename: 'ownStays', moveIn: 'allow', delete: 'askDelete', page: 'ownStays' },
     whose: 'from this chat',
     note: 'move it into the working folder to change it'
   },
@@ -51,28 +57,30 @@ const ACCESS: Readonly<Record<Relation, { ops: Record<FileOp, Cell>; whose?: str
   builtin: { ops: { read: 'allow', write: 'builtin', rename: 'builtin', moveIn: 'crossMove', delete: 'builtin', page: 'page' }, note: 'read-only' }
 };
 
-/** A cell of the table: allow, ask, or the refusal's key */
+/** A cell of the table: a verdict, or the refusal's key */
 export const cellOf = (rel: Relation, op: FileOp): Cell => ACCESS[rel].ops[op];
 
+const VERDICTS: readonly Cell[] = ['allow', 'askDelete', 'ask'] satisfies Verdict[];
+const isVerdict = (c: Cell): c is Verdict => VERDICTS.includes(c);
+
 /** Whether the table lets a model do `op` to a file of this relation at all (with or without asking) */
-export const allows = (rel: Relation, op: FileOp): boolean => ['allow', 'ask'].includes(cellOf(rel, op));
+export const allows = (rel: Relation, op: FileOp): boolean => isVerdict(cellOf(rel, op));
+
+/** The verdict of what does both: the one that asks more */
+export const stricter = (a: Verdict, b: Verdict): Verdict => (VERDICTS.indexOf(a) > VERDICTS.indexOf(b) ? a : b);
 
 /** Why a model may not do what a cell refuses (or askNoCard: a cell that asks, to a tool that cannot), naming `path` and the next step */
 export const refusal = (r: Refusal | 'askNoCard', path: string): TranslatedError => new TranslatedError(() => t(`access.${r}`, { path }));
 
 /**
- * allow (the tool's setting decides) or ask (the user every time), else throws the refusal naming `path`. canAsk:
- * false for a tool whose approval card cannot show the change (it saves what it fetches or makes), which a cell that
- * asks refuses
+ * The cell's verdict, else throws the refusal naming `path`. canAsk: false for a tool whose approval card cannot show
+ * the change (it saves what it fetches or makes), which a cell that asks refuses
  */
-export function checkAccess(rel: Relation, op: FileOp, path: string, o: { canAsk?: boolean } = {}): 'allow' | 'ask' {
+export function checkAccess(rel: Relation, op: FileOp, path: string, o: { canAsk?: boolean } = {}): Verdict {
   const cell = cellOf(rel, op);
-  if (cell === 'allow') return cell;
-  if (cell === 'ask') {
-    if (o.canAsk === false) throw refusal('askNoCard', path);
-    return cell;
-  }
-  throw refusal(cell, path);
+  if (!isVerdict(cell)) throw refusal(cell, path);
+  if (cell !== 'allow' && o.canAsk === false) throw refusal('askNoCard', path);
+  return cell;
 }
 
 /**

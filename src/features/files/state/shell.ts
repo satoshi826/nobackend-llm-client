@@ -99,14 +99,14 @@ export function shellOf(d: ShellDeps) {
       const kind = catalogFile(id)?.origin.kind;
       return e && kind && kind !== 'made' ? [e.path] : [];
     });
-    const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, cut: r.cut, outside: outsideRead, python: r.python, ...(r.blocked ? { blocked: r.blocked } : {}), asks: false, plans: [], apply: async () => '' };
+    const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, cut: r.cut, outside: outsideRead, python: r.python, ...(r.blocked ? { blocked: r.blocked } : {}), verdict: 'allow' as const, plans: [], apply: async () => '' };
     if (r.stopped || r.error) return { ...base, stopped: r.stopped ? stoppedText(r.stopped, r.limitMs) : r.error };
     const checked = checkChanges(r.changes, st, d.paths());
     if ('refused' in checked) return { ...base, refused: checked.refused };
     const before = async (id: string) => served.get(id) ?? bytes(id);
     return {
       ...base,
-      asks: checked.verdict === 'ask',
+      verdict: checked.verdict,
       plans: await plansOf(r.changes, entryIn(entry), before, d.usesOf),
       apply: () => apply(checked, st, { served, before, content, store }, d, conv())
     };

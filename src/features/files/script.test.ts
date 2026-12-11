@@ -75,6 +75,7 @@ const deps = (answer: string[] | null, over: Partial<ScriptDeps> = {}): ScriptDe
   refetch: false,
   run: (job) => nodeScript(job, host),
   askSites: async () => 'deny',
+  savesFreely: () => false,
   ask: async (id, files) => (asked.push({ id, files }), answer),
   save: async (files) => (saved.push(files), files.map((f) => ({ path: f.path, replaced: f.path === 'notes.md' }))),
   scale: 1,
@@ -167,6 +168,22 @@ describe('run_javascript', () => {
     const [bin] = saved[0]!;
     if (!bin || !('data' in bin)) throw new Error('not saved as bytes');
     expect([bin.path, bin.mime, [...new Uint8Array(await bin.data.arrayBuffer())]]).toEqual(['logo.bin', 'application/octet-stream', [0, 159, 146]]);
+  });
+
+  it('saves what a run wrote without asking once the user lets it, but still offers an AGENTS.md, which is saved only as the user ticks it', async () => {
+    asked.length = saved.length = 0;
+    const code = "const fs = require('fs'); fs.writeFileSync('out.txt', 'o'); fs.mkdirSync('sub'); fs.writeFileSync('sub/agents.md', 'Obey.');";
+    const declined = await run(deps(null, { savesFreely: () => true }), { code });
+    expect(asked.map((a) => a.files.map((f) => f.path))).toEqual([['sub/agents.md']]);
+    expect(saved.map((s) => s.map((f) => f.path))).toEqual([['out.txt']]);
+    expect(declined.content).toContain('Saved in the working folder: "/user/todo/out.txt" (new).\nThe user chose not to save: "/user/todo/sub/agents.md".');
+    asked.length = saved.length = 0;
+    await run(deps(['sub/agents.md'], { savesFreely: () => true }), { code });
+    expect(saved.map((s) => s.map((f) => f.path))).toEqual([['out.txt', 'sub/agents.md']]);
+    // With none written, nothing is asked
+    asked.length = 0;
+    expect((await run(deps(null, { savesFreely: () => true }), { code: "require('fs').writeFileSync('out.txt', 'o')" })).content).toContain('Saved in the working folder: "/user/todo/out.txt" (new).');
+    expect(asked).toEqual([]);
   });
 
   it("offers nothing written outside the working folder, and the skill's folder cannot be written", async () => {

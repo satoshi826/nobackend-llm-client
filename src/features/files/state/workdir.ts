@@ -15,9 +15,9 @@ import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings } from '../../../state/feature-settings';
 import { booleanOf, fieldsOf } from '../../../lib/parse';
 import { contributedDynamicTools, contributedTools, registerToolProvider } from '../../../state/tool-registry';
-import { filesNote, makeFileTools, NO_FOLDER_NOTE, pathContext, RUN_JAVASCRIPT, type SkillFolders } from '../tools';
+import { filesNote, makeFileTools, NO_FOLDER_NOTE, pathContext, RUN_JAVASCRIPT, DELETE_FILES, type SkillFolders } from '../tools';
 import { makeRunJavaScriptTool } from '../script';
-import { askToSave } from './saving';
+import { askToSave, savesFreely } from './saving';
 import { askSites } from './sites';
 import { sandboxReach, takeOnce } from '../../../state/sandbox-sites';
 import { attachmentPath, resolveModelPath, skillPath, userPath, workRelation } from '../../../lib/model-path';
@@ -427,6 +427,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         })(line, o);
       },
       codePermission: () => settings.value.toolPermissions[RUN_JAVASCRIPT] ?? 'ask',
+      deletesFreely: () => settings.value.toolPermissions[DELETE_FILES] === 'allow',
       toolNames: () => toolsNow(ctx)
     },
     { skillLoaded, sees, reach, refetch: SANDBOX_REFETCH, scale, pageApi: settings.value.pageApi }
@@ -464,6 +465,7 @@ export function javascriptTool({ conv, history, messageId, model }: ToolProvider
     refetch: SANDBOX_REFETCH,
     run: (job, o) => runScript(job, { ...o, reach: runReach(conv.id) }),
     askSites: (id, hosts, signal) => askSites(conv.id, id, hosts, signal),
+    savesFreely,
     ask: askToSave,
     save: (files) => saveInWorkDir(conv, files),
     scale: resultScale(model?.contextLength)

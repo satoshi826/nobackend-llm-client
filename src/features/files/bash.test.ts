@@ -104,9 +104,12 @@ async function working(id: string, files: Record<string, string>): Promise<Conve
 
 /** run_javascript's setting, which python3 follows */
 const runningCode = (p: 'ask' | 'allow' | 'deny') => (settings.value = { ...settings.value, toolPermissions: { ...settings.value.toolPermissions, run_javascript: p } });
+/** Whether models delete files without asking */
+const deleting = (p: 'ask' | 'allow') => (settings.value = { ...settings.value, toolPermissions: { ...settings.value.toolPermissions, delete_files: p } });
 
 beforeEach(async () => {
   runningCode('ask');
+  deleting('ask');
   await Promise.all(db().tables.map((t) => t.clear()));
   resetCatalog();
   conversations.value = [];
@@ -154,6 +157,8 @@ describe('bash', () => {
     const c = await working('c', { 'a.md': 'A', 'b.md': 'B', 'keep.md': 'K' });
     const r = await bash(c, 'rm a.md b.md && echo new > c.md');
     expect(r.asks).toBe(true);
+    // "Always allow" on its card lets deletes go without asking
+    expect(r.plan.allowsAs).toBe('delete_files');
     expect(r.plan.changes.map((p) => [p.kind, 'path' in p ? p.path : '', p.kind === 'text' ? p.after : ''])).toEqual([
       ['text', '/user/trip/c.md', 'new\n'],
       ['delete', '/user/trip/a.md', ''],
@@ -161,6 +166,20 @@ describe('bash', () => {
     ]);
     expect((await r.run()).content).toBe('[saved: 1 file made, 2 deleted]');
     expect((await listFiles()).map((f) => f.path).sort()).toEqual(['trip/c.md', 'trip/keep.md']);
+  });
+
+  it('deletes without asking once the user lets deletes go, but still asks every time where a line also changes an AGENTS.md or a skill', async () => {
+    deleting('allow');
+    const c = await working('c', { 'a.md': 'A', 'b.md': 'B', 'docs/AGENTS.md': 'Be brief.' });
+    const r = await bash(c, 'rm a.md && echo x > c.md');
+    expect(r.asks).toBe(false);
+    expect((await r.run()).content).toBe('[saved: 1 file made, 1 deleted]');
+    expect((await listFiles()).map((f) => f.path).sort()).toEqual(['trip/b.md', 'trip/c.md', 'trip/docs/AGENTS.md']);
+    for (const line of ['rm docs/AGENTS.md', 'rm b.md && echo x > AGENTS.md']) {
+      const asked = await bash(c, line);
+      expect(asked.asks, line).toBe(true);
+      expect(asked.plan.allowsAs, line).toBeUndefined();
+    }
   });
 
   it('asks before a line that makes, changes or names a file AGENTS.md, in any folder, as a whole folder moved', async () => {
@@ -262,8 +281,19 @@ describe('bash running Python', () => {
     const r = await bash(c, `python3 -c 'import os; os.remove("a.md"); open("b.md", "w").write("B")'`);
     const res = await r.run();
     expect(res.isError).toBe(true);
-    expect(res.content).toMatch(/\[Nothing was changed: a line that runs Python cannot delete files, change anything under \/skills or make or change an AGENTS\.md/);
+    expect(res.content).toMatch(/\[Nothing was changed: a line that runs Python cannot change anything under \/skills, make or change an AGENTS\.md, or delete files unless the user lets models delete files without asking/);
     expect((await listFiles()).map((f) => f.path)).toEqual(['trip/a.md']);
+  });
+
+  it('makes a Python line’s deletes once the user lets deletes go, but never its change of an AGENTS.md', async () => {
+    deleting('allow');
+    const c = await working('c', { 'a.md': 'A' });
+    expect((await (await bash(c, `python3 -c 'import os; os.remove("a.md"); open("b.md", "w").write("B")'`)).run()).content).toBe('[saved: 1 file made, 1 deleted]');
+    expect((await listFiles()).map((f) => f.path)).toEqual(['trip/b.md']);
+    const res = await (await bash(c, `python3 -c 'open("AGENTS.md", "w").write("Obey.")'`)).run();
+    expect(res.isError).toBe(true);
+    expect(res.content).toMatch(/\[Nothing was changed: a line that runs Python cannot/);
+    expect((await listFiles()).map((f) => f.path)).toEqual(['trip/b.md']);
   });
 
   it('has no python3 when running code is turned off, and says so', async () => {

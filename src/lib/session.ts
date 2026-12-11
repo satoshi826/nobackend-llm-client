@@ -5,8 +5,8 @@
 // checked against lib/file-access.ts's table: all allowed, some asked (the user sees them all first), or one refused
 // with the next step in the shell's commands; then sorted by the store each is made in. Pure: reads and changes nothing.
 import type { ShellChange, ShellEntry } from './sandbox/shell';
-import { accessNote, cellOf, type Relation } from './file-access';
-import { resolveModelMove, resolveModelPath, skillMdOf, workRelation, type PathContext, type Verdict } from './model-path';
+import { accessNote, allows, stricter, type Relation, type Verdict } from './file-access';
+import { resolveModelMove, resolveModelPath, skillMdOf, workRelation, type PathContext } from './model-path';
 import { TranslatedError } from './i18n';
 import { messageOf } from './parse';
 import { t } from './messages';
@@ -113,7 +113,7 @@ function walk(tree: Tree, dir: NodeId, visit: (n: Node, path: string) => void) {
   }
 }
 
-const writable = (rel: Relation) => ['allow', 'ask'].includes(cellOf(rel, 'write'));
+const writable = (rel: Relation) => allows(rel, 'write');
 
 /** Changes one command line may make at most: past them it is refused (the approval card lists every one) */
 export const MAX_CHANGES = 1000;
@@ -149,7 +149,7 @@ export function checkChanges(changes: readonly ShellChange[], tree: SessionTree,
   const byPath = new Map(tree.entries.map((e) => [e.path, e]));
   const out: Checked = { verdict: 'allow', user: [], skills: [] };
   const ask = (v: Verdict) => {
-    if (v === 'ask') out.verdict = 'ask';
+    out.verdict = stricter(out.verdict, v);
   };
   try {
     for (const c of changes) {

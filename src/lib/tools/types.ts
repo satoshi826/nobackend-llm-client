@@ -42,7 +42,7 @@ export interface Tool<I = unknown, P = unknown> {
   risk: ToolRisk;
   /** What happens until the user chooses in settings ('ask' when not given); the settings page shows the same */
   defaultPermission?: Permission;
-  /** Whether this call always asks the user, whatever the settings or "always allow" say (e.g. deleting a file) */
+  /** Whether this call always asks the user, whatever the settings or "always allow" say (e.g. writing a skill's file) */
   alwaysAsk?(input: I): boolean;
   /** "Always allow" is chosen only in settings, not with one press on the approval card (e.g. fetch_url) */
   allowOnlyInSettings?: boolean;
@@ -76,12 +76,13 @@ export interface Tool<I = unknown, P = unknown> {
   plan?(input: I): Promise<P>;
   /**
    * For a tool whose changes are known only once it has run where it changes nothing (bash): its plan is made for every
-   * call, also one it may make without asking, and the user is asked, every time, when this says so of the plan
+   * call, also one it may make without asking, and the user is asked when this says so of the plan: every time, but as
+   * allowsAs says
    */
   asksAfterPlan?(plan: P): boolean;
   /**
-   * For a call that asks as another tool does (a bash line that runs Python, as run_javascript): that tool, whose
-   * setting "Always allow" on the call's card sets
+   * For a call that asks as another tool or a setting does (a bash line that runs Python, as run_javascript; one that
+   * only deletes, as deleting files): its name, whose setting "Always allow" on the call's card sets
    */
   allowsAs?(plan: P): string | undefined;
   execute(input: I, ctx: ToolContext): Promise<ToolResult>;

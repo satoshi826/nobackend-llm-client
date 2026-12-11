@@ -10,7 +10,8 @@ import type { Gap, PythonScript } from '../../../lib/sandbox/shell';
 import { PYTHON_VERSION } from '../../../../sandbox/shell-protocol';
 import { blockedText, inWords, type ToolContext } from './context';
 import { args, string } from '../../../lib/tools/args';
-import { FETCH_FILE, PREVIEW_PAGE, BASH, RUN_JAVASCRIPT } from './names';
+import { FETCH_FILE, PREVIEW_PAGE, BASH, RUN_JAVASCRIPT, DELETE_FILES } from './names';
+import type { Verdict } from '../../../lib/file-access';
 import type { ShellCall } from './types';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
@@ -24,6 +25,11 @@ export interface BashPlan {
   command: string;
   changes: ShellCall['plans'];
   asks: boolean;
+  /**
+   * The setting that lets such a line run without asking, which "Always allow" on its card sets: run_javascript's for
+   * a line that runs Python, DELETE_FILES for one whose only asks are deletes; none for one asked about every time
+   */
+  allowsAs?: string;
   /** The line runs Python: what its python3 commands were given to run (it asks as run_javascript does) */
   python: PythonScript[];
 }
@@ -64,20 +70,22 @@ function withGap(text: string, gap: Gap | undefined, what: 'stdout' | 'stderr'):
 
 /** Why a line that runs Python made none of its changes: one of them must be asked about on its own */
 const PYTHON_ASKS =
-  'a line that runs Python cannot delete files, change anything under /skills or make or change an AGENTS.md, which the user approves change by change. Run the Python so that it does not, then make those changes in a bash line of their own, without python3; the user is asked about them there.';
+  'a line that runs Python cannot change anything under /skills, make or change an AGENTS.md, or delete files unless the user lets models delete files without asking: the user approves those change by change. Run the Python so that it does not, then make those changes in a bash line of their own, without python3; the user is asked about them there.';
 
 export const bashTool = (c: ToolContext): Tool<BashInput, BashPlan> => {
   const { deps } = c;
   // python3 is the sandbox's: it follows run_javascript's setting, and with "Don't use" there it is not here
   const python = deps.codePermission() !== 'deny';
   const missing = () => missingCommands((n) => deps.toolNames().includes(n), python);
+  /** Whether changes the table took so ask the user, as the settings are now */
+  const asks = (v: Verdict) => v === 'ask' || (v === 'askDelete' && !deps.deletesFreely());
   /** Each call's run, made by its plan and taken by its execute; 'python': the plan found Python, which execute runs */
   const runs = new WeakMap<BashInput, ShellCall | 'python'>();
   const a = args(BASH, { command: string({ description: 'The command line.' }) });
   return {
     name: BASH,
     label: BASH,
-    description: `Run a bash command line on the files you reach: the working folder (where it starts${c.hasFolder ? '' : '; none yet, so it starts in /user'}), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; \`help\` lists them) and sqlite3, with pipes, redirection and loops; no network, no package managers, no other programs${python ? ` but python3 (Pyodide, Python ${PYTHON_VERSION.replace(/\.\d+$/, '')}): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig` : ''}. Each call is a new shell. Changes the user must approve (rm, anything under /skills) are shown to them first; then all are made, or none.`,
+    description: `Run a bash command line on the files you reach: the working folder (where it starts${c.hasFolder ? '' : '; none yet, so it starts in /user'}), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; \`help\` lists them) and sqlite3, with pipes, redirection and loops; no network, no package managers, no other programs${python ? ` but python3 (Pyodide, Python ${PYTHON_VERSION.replace(/\.\d+$/, '')}): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig` : ''}. Each call is a new shell. Changes the user must approve (${deps.deletesFreely() ? '' : 'rm, '}anything under /skills) are shown to them first; then all are made, or none.`,
     parameters: a.schema,
     risk: 'write',
     defaultPermission: 'allow',
@@ -91,15 +99,17 @@ export const bashTool = (c: ToolContext): Tool<BashInput, BashPlan> => {
       const r = await deps.shell(i.command, { missing: missing(), python: python ? 'dry' : 'off' });
       if (!r.python.length) {
         runs.set(i, r);
-        return { kind: 'bash', command: i.command, changes: r.plans, asks: r.asks, python: [] };
+        // Asked only for its deletes: "Always allow" lets deletes go, not the tool
+        const deletes = asks(r.verdict) && r.verdict === 'askDelete';
+        return { kind: 'bash', command: i.command, changes: r.plans, asks: asks(r.verdict), ...(deletes ? { allowsAs: DELETE_FILES } : {}), python: [] };
       }
       const perm = deps.codePermission();
       if (perm === 'deny') throw new TranslatedError(() => t('shell.pythonOff'));
       runs.set(i, 'python');
-      return { kind: 'bash', command: i.command, changes: [], asks: perm === 'ask', python: r.python };
+      return { kind: 'bash', command: i.command, changes: [], asks: perm === 'ask', allowsAs: RUN_JAVASCRIPT, python: r.python };
     },
     asksAfterPlan: (plan) => plan.asks,
-    allowsAs: (plan) => (plan.python.length ? RUN_JAVASCRIPT : undefined),
+    allowsAs: (plan) => plan.allowsAs,
     async execute(i, ctx) {
       const planned = runs.get(i);
       runs.delete(i);
@@ -116,7 +126,7 @@ export const bashTool = (c: ToolContext): Tool<BashInput, BashPlan> => {
       const details = { code: r.code, stdout: r.stdout, stderr: r.stderr, ...(sites ? { sites } : {}) };
       if (r.stopped) return { content: [...out, `[${r.stopped} Nothing was changed.]`].join('\n'), isError: true, details };
       const code = r.code ? [`[exit code ${r.code}]`] : [];
-      const refused = r.refused ?? (runsPython && r.asks ? PYTHON_ASKS : undefined);
+      const refused = r.refused ?? (runsPython && asks(r.verdict) ? PYTHON_ASKS : undefined);
       if (refused) return { content: [...out, ...code, `[Nothing was changed: ${refused}]`].join('\n'), isError: true, details };
       let done: string;
       try {

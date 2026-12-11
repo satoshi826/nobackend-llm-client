@@ -10,6 +10,7 @@ import type { MovedName } from '../../../lib/model-path';
 import type { SyntaxProblem } from '../syntax';
 import type { Cuts, PythonScript, ShellJob } from '../../../lib/sandbox/shell';
 import type { Permission } from '../../../lib/tools/types';
+import type { Verdict } from '../../../lib/file-access';
 import { isOneOf, isRecord, isStrings, stringOf } from '../../../lib/parse';
 
 /** A file in the working folder (path: inside the folder) */
@@ -110,6 +111,8 @@ export interface FileToolDeps {
   shell(line: string, o: ShellOptions): Promise<ShellCall>;
   /** Whether models may run code (run_javascript's setting, which python3 follows): without asking, asking, or not */
   codePermission(): Permission;
+  /** Whether the user let models delete files without asking (DELETE_FILES) */
+  deletesFreely(): boolean;
   /** The names of the tools the model is offered now */
   toolNames(): string[];
 }
@@ -149,8 +152,8 @@ export interface ShellCall {
   python: PythonScript[];
   /** Sites not allowed that its Python asked for (on Ask) */
   blocked?: string[];
-  /** Some change asks the user first: they see every change on the approval card */
-  asks: boolean;
+  /** Whether a change asks the user first, and how (lib/file-access.ts): they see every change on the approval card */
+  verdict: Verdict;
   /** Its changes, as the approval card shows them */
   plans: PlannedChange[];
   /** Make its changes, all of them or none; what was made, in words (empty: none), else throws why none was */

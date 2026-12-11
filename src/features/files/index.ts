@@ -15,7 +15,7 @@ import { draftOf } from '../../state/drafts';
 import { settings } from '../../state/settings';
 import { pendingApprovals } from '../../state/approvals';
 import { sentences } from '../../components/messages';
-import { BASH, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, parseFileToolDetails, PREVIEW_PAGE, READ_FILE, WRITE_FILE } from './tools';
+import { BASH, DELETE_FILES, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, parseFileToolDetails, PREVIEW_PAGE, READ_FILE, WRITE_FILE } from './tools';
 import { PlannedFiles } from './components/PlannedChange';
 import { skillOfPath } from '../../lib/model-path';
 import { parseScriptDetails, RUN_JAVASCRIPT } from './script';
@@ -38,6 +38,7 @@ const exitStatus = (p: ToolPart) => {
 export { claimWorkDir, conversationFile, conversationPath, javascriptTool, modelPathOf, openFiler, provideSkillFolders } from './state';
 export type { SkillFolders } from './tools';
 export { RUN_JAVASCRIPT } from './script';
+export { SAVE_SCRIPT_FILES } from './tools/names';
 /** Text of a PDF (or other attachable file), for reading pages fetched from the web */
 export { extractText } from './extract';
 
@@ -95,12 +96,18 @@ registerToolView({
   label: () => t('shell.label'),
   icon: 'code',
   summary: (p) => stringOf(fieldsOf(p.input).command),
-  // A line that runs Python reaches what the sandbox's network does, and asks as run_javascript does (its plan says so)
-  approvalNote: (p) => (pendingApprovals.value[p.toolCallId]?.toolName === RUN_JAVASCRIPT ? sentences(t(`script.network.${settings.value.sandboxNetwork}`), t('shell.pythonNote')) : ''),
+  // A line that runs Python reaches what the sandbox's network does, and asks as run_javascript does (its plan says so);
+  // one whose only asks are deletes asks as deleting files does
+  approvalNote: (p) => {
+    const as = pendingApprovals.value[p.toolCallId]?.toolName;
+    return as === RUN_JAVASCRIPT ? sentences(t(`script.network.${settings.value.sandboxNetwork}`), t('shell.pythonNote')) : as === DELETE_FILES ? t('shell.deleteNote') : '';
+  },
   Plan: PlannedFiles,
   doneStatus: exitStatus,
   Detail: ScriptRun
 });
+// Not a tool: the setting "Always allow" on a bash card that only deletes sets, named on its button
+registerToolView({ names: [DELETE_FILES], label: () => t('tool.deleteFiles') });
 registerUserMessageExtra(UserAttachments);
 registerSettingsTab({ id: 'files', label: () => t('files'), icon: 'files', Component: lazyComponent(() => import('./components/Settings').then((m) => m.FilesSettings), { placeholder: SettingsPanelPlaceholder }) });
 registerMessageTransform(attachmentsTransform);

@@ -1,17 +1,19 @@
 // Under a run_javascript card: the code given inline and what it printed, the question about sites not allowed that
 // it asked for (then the answer), and, once it ended having written files, the question which of them to save in the
-// working folder (then what was saved); or that it was stopped before it ended
+// working folder (then what was saved), with the way to save them without asking from now on; or that it was stopped
+// before it ended
 import { useState } from 'preact/hooks';
 import type { ToolPart } from '../../../components/extensions';
 import { Button, Checkbox, Disclosure, Icon } from '../../../components/ui';
 import { formatBytes } from '../../../lib/i18n';
 import { RUN_TIMEOUT_MS } from '../../../lib/sandbox/client';
-import { saveQuestions, type SaveQuestion } from '../state';
+import { saveFreely, saveQuestions, type SaveQuestion } from '../state';
 import { parseScriptDetails } from '../script';
 import { Code } from '../../../components/Markdown';
 import { SitesQuestion } from './Sites';
 import { t } from '../messages';
 import { fieldsOf, stringOf } from '../../../lib/parse';
+import { workRelation } from '../../../lib/model-path';
 
 function SaveFiles({ q }: { q: SaveQuestion }) {
   const [chosen, setChosen] = useState(() => new Set(q.files.map((f) => f.path)));
@@ -42,6 +44,21 @@ function SaveFiles({ q }: { q: SaveQuestion }) {
           <Icon name="check" />
           {t('script.save')}
         </Button>
+        {/* Not for an AGENTS.md alone: one is asked about every time */}
+        {q.files.some((f) => workRelation(f.path) !== 'agentsMd') && (
+          <Button
+            variant="outline"
+            disabled={!chosen.size}
+            title={t('script.saveAlwaysTitle')}
+            onClick={() => {
+              void saveFreely();
+              q.answer([...chosen]);
+            }}
+          >
+            <Icon name="check" />
+            {t('script.saveAlways')}
+          </Button>
+        )}
         <Button variant="outline" onClick={() => q.answer(null)}>
           <Icon name="x" />
           {t('script.dontSave')}

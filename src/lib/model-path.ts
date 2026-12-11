@@ -10,7 +10,7 @@ import { TranslatedError } from './i18n';
 import { t } from './messages';
 import { baseName, cleanFileName, cleanFolderName, extOf, pathKey } from './paths';
 import { cleanSkillPath, SKILL_MD, skillNameProblem } from './skills/files';
-import { cellOf, checkAccess, moveOp, RELATIONS, type FileOp } from './file-access';
+import { cellOf, checkAccess, moveOp, RELATIONS, stricter, type FileOp, type Verdict } from './file-access';
 import { MOUNTS, mountOf } from './vfs/mounts';
 
 const { user: USER, skills: SKILLS, attachments: ATTACHMENTS } = MOUNTS;
@@ -50,8 +50,6 @@ export interface PathContext {
 
 /** The file a path names for an operation: never one of /attachments/ for a write, nor outside the working folder for a page */
 export type PathFor<O extends FileOp> = O extends 'write' ? Exclude<ModelPath, { store: 'attachment' }> : O extends 'page' ? Extract<ModelPath, { store: 'work' }> : ModelPath;
-/** allow: as the tool's setting says; ask: the user is asked every time */
-export type Verdict = 'allow' | 'ask';
 
 /**
  * The tops run_javascript may not write in: those holding files the table lets no one write without asking. Not
@@ -227,6 +225,6 @@ export function resolveModelMove(from: string, to: string, ctx: PathContext): { 
   const dest = resolveModelPath(to, ctx, 'write');
   const same = (src.store === 'work' && dest.store === 'work') || (src.store === 'skill' && dest.store === 'skill' && src.skill === dest.skill);
   const read = checkAccess(src.relation, moveOp(dest.relation, same, from), from);
-  return { src, dest, verdict: read === 'ask' || dest.verdict === 'ask' ? 'ask' : 'allow' };
+  return { src, dest, verdict: stricter(read, dest.verdict) };
 }
 

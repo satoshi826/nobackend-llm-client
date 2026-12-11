@@ -183,7 +183,7 @@ describe('the conversation\'s files outside its working folder', () => {
   it('are read by their names in /attachments/; the conversation\'s own moved in or deleted, the others only copied', () => {
     for (const dir of ['todo-app/', '']) expect(resolveModelPath('/attachments/Photo.png', at(dir), 'read')).toEqual({ store: 'attachment', relation: 'attached', id: 'p1', verdict: 'allow' });
     expect(resolveModelPath('/attachments/photo (2).png', ctx, 'read')).toMatchObject({ id: 'p2' });
-    expect(resolveModelPath('/attachments/made.png', ctx, 'delete')).toEqual({ store: 'attachment', relation: 'own', id: 'm1', verdict: 'ask' });
+    expect(resolveModelPath('/attachments/made.png', ctx, 'delete')).toEqual({ store: 'attachment', relation: 'own', id: 'm1', verdict: 'askDelete' });
     expect(refusal(() => resolveModelPath('/attachments/made.png', ctx, 'write'))).toMatch(/where it can't be changed, renamed or opened as a page: `mv` it into the working folder/);
     expect(refusal(() => resolveModelPath('/attachments/photo.png', ctx, 'write'))).toMatch(/was attached from elsewhere, so it is read-only here: `cp` it into the working folder/);
     expect(refusal(() => resolveModelPath('/attachments/photo.png', ctx, 'delete'))).toMatch(/only the user can delete it, in the Files tab/);

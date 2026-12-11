@@ -3,8 +3,8 @@
 import type { FileEntry } from '../../../lib/db/catalog';
 import { MAX_FILE_CHARS } from '../../../lib/db/files';
 import { baseName, isTextMime, pathKey } from '../../../lib/paths';
-import { attachmentPath, resolveModelPath, skillPath, userPath, type ModelPath, type PathContext, type PathFor, type Verdict } from '../../../lib/model-path';
-import { allows, type FileOp, type Relation } from '../../../lib/file-access';
+import { attachmentPath, resolveModelPath, skillPath, userPath, type ModelPath, type PathContext, type PathFor } from '../../../lib/model-path';
+import { allows, type FileOp, type Relation, type Verdict } from '../../../lib/file-access';
 import { SKILL_MD, type SkillFile } from '../../../lib/skills/files';
 import { parseSkillMd, skillMdFor } from '../../../lib/skills/skill';
 import { TranslatedError } from '../../../lib/i18n';

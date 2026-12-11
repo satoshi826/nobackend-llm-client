@@ -9,7 +9,7 @@ import { createContext, type ComponentChildren } from 'preact';
 import { createPortal } from 'preact/compat';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { formatNumber } from '../../lib/i18n';
-import { preview, type HeldImage } from '../../state/preview';
+import { preview, previewAddress, type HeldImage } from '../../state/preview';
 import { useDialog } from '../dialog';
 import { filePreview } from '../extensions';
 import { lazyComponent } from '../lazy';
@@ -70,7 +70,8 @@ export function Preview() {
   const [title, setTitle] = useState<HTMLElement | null>(null);
   const [actions, setActions] = useState<HTMLElement | null>(null);
   const [place, setPlace] = useState<HTMLElement | null>(null);
-  useDialog(root, { onClose: () => void leavePreview(), active: !!p });
+  // Back closes it as its button does: asking first when a change is not saved
+  useDialog(root, { onClose: () => void leavePreview(), active: !!p, address: previewAddress.value });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.defaultPrevented) return;

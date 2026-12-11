@@ -7,7 +7,7 @@ import { newId } from '../../../lib/db/repo';
 import type { Attachment, Conversation, Origin } from '../../../lib/db/schema';
 import { currentConv, currentId, openConversation, showChat, startNewChat } from '../../../state/conversations';
 import { changeDraft, changeDrafts, draftOf, type PendingAttachment } from '../../../state/drafts';
-import { closePreview, preview } from '../../../state/preview';
+import { closePreview } from '../../../state/preview';
 import { showToast } from '../../../state/ui';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
@@ -141,7 +141,7 @@ export async function attachExisting(files: readonly FileEntry[], conv: Conversa
  * (null): the one not yet saved, unless that is a temporary chat. It shows, and the preview, if open, closes first
  */
 export async function attachTo(files: readonly FileEntry[], to: string | null) {
-  if (preview.peek()) await closePreview();
+  closePreview();
   if (to !== null) void openConversation(to);
   else if (currentId.peek() !== null || currentConv.peek().temporary) startNewChat();
   else showChat();

@@ -3,6 +3,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page } from 'playwright';
+import { back } from './back.ts';
 import { addVenice, type Flow, found, openFilesTab, previewLayer, samplePdf, send, settled, until } from './helpers.ts';
 
 const MD = '# Trip notes\n\nA plan for the **weekend**.\n\n- Train at 9:00\n- Museum\n- Dinner by the river\n';
@@ -17,9 +18,6 @@ async function answerDiscard(page: Page, discard: boolean) {
   await ask.getByRole('button', { name: discard ? 'Discard' : 'Cancel', exact: true }).click();
   await ask.waitFor({ state: 'detached' });
 }
-
-/** The browser's Back (the address changes within the page: nothing loads) */
-const back = (page: Page) => page.evaluate(() => history.back());
 
 /** Whether a box is as wide as the preview, but for small margins, and reaches down to its bottom */
 async function fillsBody(layer: Locator, box: Locator) {
@@ -245,7 +243,8 @@ export const filePreview: Flow = {
     await back(page);
     await answerDiscard(page, true);
     await layer.waitFor({ state: 'detached' });
-    if (page.url() !== folderAt) throw new Error(`Back with the change discarded went to ${page.url()}, not to the folder`);
+    // The history follows the preview a moment after it goes
+    await until('Back with the change discarded to go to the folder', () => page.url() === folderAt);
     await page.getByRole('tab', { name: 'Chats' }).click();
     await approval.getByText('/user/drafts/trip.md').first().waitFor();
     await approval.getByRole('button', { name: 'Run', exact: true }).click();

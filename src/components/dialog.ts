@@ -1,5 +1,5 @@
 // Shared dialog behaviour for modals, confirm dialogs, the preview and the mobile sidebar:
-// - only the top-most open dialog handles Esc
+// - only the top-most open dialog handles Esc, and Back closes the top-most layer (state/router.ts)
 // - Tab / Shift+Tab stay inside the dialog
 // - everything outside the dialog is made inert while it is open (except live regions such as toasts)
 // - focus moves into the dialog ([data-autofocus] first, then the first field, then the first control)
@@ -9,6 +9,7 @@
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import type { RefObject } from 'preact';
 import { touchDevice } from './device';
+import { closeLayer, moveLayer, openLayer, type Layer } from '../state/router';
 
 const stack: HTMLElement[] = [];
 
@@ -100,8 +101,34 @@ function refocus(el: HTMLElement) {
   }
 }
 
-export function useDialog(ref: RefObject<HTMLElement | null>, opts: { onClose(): void; active?: boolean }) {
+/**
+ * While active, what the user would close with Back (a dialog, a menu, a page inside a dialog) is a layer: it takes a
+ * place in the history, Back runs onClose (the latest one given), and closing it any other way gives the place back.
+ * address: what it shows has one (a file in the preview). Layers opened in one moment stack in the order their
+ * components call this
+ */
+export function useBackLayer(active: boolean, onClose: () => void, address: string | null = null) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  const layer = useRef<Layer | null>(null);
+  useLayoutEffect(() => {
+    if (!active) return;
+    const l = openLayer(() => close.current(), address);
+    layer.current = l;
+    return () => {
+      layer.current = null;
+      closeLayer(l);
+    };
+    // oxlint-disable-next-line react/exhaustive-deps -- the address it opens with; a change moves it (below)
+  }, [active]);
+  useLayoutEffect(() => {
+    if (layer.current) moveLayer(layer.current, address);
+  }, [address]);
+}
+
+export function useDialog(ref: RefObject<HTMLElement | null>, opts: { onClose(): void; active?: boolean; address?: string | null }) {
   const active = opts.active ?? true;
+  useBackLayer(active, opts.onClose, opts.address);
   // onClose may change identity every render: a key press runs the latest one
   const onClose = useRef(opts.onClose);
   onClose.current = opts.onClose;

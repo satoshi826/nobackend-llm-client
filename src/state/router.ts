@@ -1,5 +1,7 @@
 // URL hash routes (#/c/<id> for conversations, #/files/… for the Files tab, #/f/<id> for a file in the preview, ...).
 // Features register theirs, so restoring the page after a reload does not need to know every kind of screen.
+import { fieldsOf } from '../lib/parse';
+
 export interface Route {
   pattern: RegExp;
   open(match: RegExpExecArray): Promise<void> | void;
@@ -24,85 +26,184 @@ export async function restoreRoute(hash = location.hash) {
 
 /** The address without its hash: the query stays (`?perf` keeps perf mode's own data) */
 const withoutHash = () => location.pathname + location.search;
+const addressOf = (hash: string) => hash || withoutHash();
 
+/**
+ * Layers over the screen (a dialog, a menu, the drawer, the preview): each takes one place of its own in the history,
+ * above the screen's and those of the layers under it, so Back closes the topmost only. A layer closed any other way
+ * (Esc, its button, a press beside it) goes back over its place. The history follows the stack a moment later and by
+ * count, so a layer that gives way to another in the same moment (a menu opening a dialog) hands its place on. A
+ * layer's place shows the address of the topmost layer at or under it that has one (a file in the preview), else the
+ * screen's
+ */
+export interface Layer {
+  readonly close: () => void;
+  address: string | null;
+}
+const layers: Layer[] = [];
+
+/** The screen's hash: what its own place in the history shows */
+let screen = typeof location === 'undefined' ? '' : location.hash;
+/** The screen moved to a new place while layers were over its own: that place is pushed once they are gone */
+let pushScreen = false;
+
+/** How many layers a place in the history is above the screen's (0: the screen's own) */
+const depthOf = (state: unknown): number => {
+  const n = fieldsOf(state).layer;
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : 0;
+};
+const depth = () => depthOf(history.state);
+/** The address of the place `d` layers above the screen's */
+function addressAt(d: number): string {
+  for (let i = d - 1; i >= 0; i--) {
+    const a = layers[i]?.address;
+    if (a) return a;
+  }
+  return screen;
+}
+
+/** The app moving through the history itself: its own popstate ends the move, and is not handled */
+let moving: (() => void) | null = null;
+function go(delta: number): Promise<void> {
+  return new Promise((done) => {
+    // A browser with no such place moves nowhere and sends nothing: the app goes on where it is
+    const timer = setTimeout(() => moved(), 1000);
+    const moved = () => {
+      clearTimeout(timer);
+      if (moving === moved) moving = null;
+      done();
+    };
+    moving = moved;
+    history.go(delta);
+  });
+}
+
+let busy = false;
+let again = false;
+let timer: ReturnType<typeof setTimeout> | undefined;
+/** Bring the history in line with the layers, once what happens in this moment has happened */
+function schedule() {
+  timer ??= setTimeout(() => {
+    timer = undefined;
+    void sync();
+  });
+}
+
+async function sync() {
+  if (busy) {
+    again = true;
+    return;
+  }
+  busy = true;
+  try {
+    do {
+      again = false;
+      // A new place of the screen's goes right above its own: back down to it first. Else back over places whose layer is gone
+      const d = depth();
+      if (pushScreen && d) await go(-d);
+      else if (d > layers.length) await go(layers.length - d);
+      // Not moved (no such place): this one is taken as the deepest it can be
+      if (depth() > (pushScreen ? 0 : layers.length)) history.replaceState({ layer: pushScreen ? 0 : layers.length }, '', location.href);
+      if (pushScreen) {
+        pushScreen = false;
+        history.pushState(null, '', addressOf(screen));
+      }
+      for (let n = depth(); n < layers.length; n++) history.pushState({ layer: n + 1 }, '', addressOf(addressAt(n + 1)));
+      const at = addressAt(depth());
+      if (location.hash !== at) history.replaceState(history.state, '', addressOf(at));
+    } while (again);
+  } finally {
+    busy = false;
+  }
+}
+
+/** A layer opened: it takes a place in the history. address: what it shows has one (#/f/<id>) */
+export function openLayer(close: () => void, address: string | null = null): Layer {
+  const l: Layer = { close, address };
+  layers.push(l);
+  schedule();
+  return l;
+}
+
+/** What a layer shows changed its address (null: none) */
+export function moveLayer(l: Layer, address: string | null) {
+  if (l.address === address) return;
+  l.address = address;
+  schedule();
+}
+
+/** A layer closed (by Back or any other way): its place in the history goes */
+export function closeLayer(l: Layer) {
+  const i = layers.indexOf(l);
+  if (i < 0) return;
+  layers.splice(i, 1);
+  schedule();
+}
+
+/** Close every layer, the topmost first (one may stay: it asks first) */
+export function closeLayers() {
+  for (const l of [...layers].reverse()) l.close();
+}
+
+/** Resolved once the history matches the layers open */
+export async function historySettled(): Promise<void> {
+  while (timer !== undefined || busy) await new Promise((r) => setTimeout(r, 10));
+}
+
+/** The screen shows another place: it takes the current one's address */
 export function setHash(next: string) {
-  if (location.hash !== next) history.replaceState(null, '', next || withoutHash());
+  screen = next;
+  if (busy || depth()) return schedule();
+  if (location.hash !== next) history.replaceState(history.state, '', addressOf(next));
 }
 
 /** A new place the browser's Back returns from (e.g. a folder opened in the Files tab), not a change of the current one */
 export function pushHash(next: string) {
-  if (location.hash !== next) history.pushState(null, '', next || withoutHash());
-}
-
-/**
- * A layer over the screen (the preview). The screen's hash under it does not change while it is open; what it shows
- * with an address takes a place of its own above the screen's in the history (pushed once, then replaced), so Back
- * closes it, and landing on the screen's place leaves the screen as it was. at: the address while it is open
- */
-let layer: { under: string; own: boolean; at: string; close(): void } | null = null;
-/** Going back from the layer's place as it is closed: resolved once there */
-let leaving: (() => void) | null = null;
-/** Whether Back or Forward may take the layer away: at once, or once the user answers (guardLayer) */
-let mayGo: () => boolean | Promise<boolean> = () => true;
-/** A Back or Forward waits for that answer: another one meanwhile changes nothing (the answer acts where it lands) */
-let asking = false;
-
-/** Show a layer, or change what it shows: its address, or null for none (the screen's hash then) */
-export function showLayer(hash: string | null, close: () => void) {
-  layer ??= { under: location.hash, own: false, at: location.hash, close };
-  if (layer.own) setHash(hash ?? layer.under);
-  else if (hash && hash !== location.hash) {
-    pushHash(hash);
-    layer.own = true;
+  if (screen === next) return;
+  screen = next;
+  if (busy || depth()) {
+    pushScreen = true;
+    return schedule();
   }
-  layer.at = location.hash;
+  history.pushState(null, '', addressOf(next));
 }
 
-/** Close the layer: back from its place in the history to the screen's; resolved once there */
-export function hideLayer(): Promise<void> {
-  const l = layer;
-  layer = null;
-  if (!l?.own) return Promise.resolve();
-  return new Promise((done) => {
-    leaving = done;
-    history.back();
-  });
-}
-
-/**
- * What Back and Forward ask before they take the layer away (changes it holds not saved): false keeps it, and its
- * address is put back in the history, so the address and the screen agree
- */
-export function guardLayer(may: () => boolean | Promise<boolean>) {
-  mayGo = may;
-}
-
-async function onPop() {
-  const done = leaving;
-  leaving = null;
-  if (done) return done();
-  // Back (or Forward) with the layer open closes it, once it may go; landing on the screen's own place changes nothing else
-  const l = layer;
-  if (l) {
-    if (asking) return;
-    let may = mayGo();
-    if (may !== true) {
-      asking = true;
-      try {
-        may = await may;
-      } finally {
-        asking = false;
-      }
-      if (layer !== l) return;
-      // Kept: its place is pushed again (even with the screen's address), so the history and the screen agree
-      if (!may) return history.pushState(null, '', l.at || withoutHash());
-    }
-    layer = null;
-    l.close();
-    if (location.hash === l.under) return;
+function onPop() {
+  if (moving) return moving();
+  const top = layers.at(-1);
+  // Back with layers open closes the topmost, if it goes (it may ask first, or stay): the history follows what it does
+  if (top && depth() < layers.length) {
+    top.close();
+    return schedule();
   }
+  // Forward onto the place of a layer gone, or with layers open: back to where things are
+  if (depth() || layers.length) return schedule();
+  // Another place of the screen's
+  screen = location.hash;
+  pushScreen = false;
   void restoreRoute(location.hash);
 }
 
+/**
+ * Loaded on a layer's place (a reload): back down to the screen's, which takes that place's address, so the app opens
+ * what it showed (a file in the preview, over its folder) and no place is left whose layer is gone
+ */
+async function start() {
+  const d = depth();
+  if (!d) return;
+  const at = location.hash;
+  busy = true;
+  try {
+    await go(-d);
+    history.replaceState(null, '', addressOf(at));
+  } finally {
+    busy = false;
+  }
+  screen = location.hash;
+}
+
 // Back and Forward open what the hash they land on names (tests run without a window)
-if (typeof window !== 'undefined') window.addEventListener('popstate', () => void onPop());
+if (typeof window !== 'undefined') window.addEventListener('popstate', onPop);
+
+/** Resolved once the address is the screen's, for the app to open what it names */
+export const routerReady: Promise<void> = typeof window === 'undefined' ? Promise.resolve() : start();

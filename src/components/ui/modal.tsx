@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useRef } from 'preact/hooks';
-import { useDialog } from '../dialog';
+import { useBackLayer, useDialog } from '../dialog';
 import { t } from '../messages';
 import { IconButton } from './buttons';
 import { cx } from './cx';
@@ -30,6 +30,7 @@ const BACKDROP = 'backdrop fixed inset-0 z-40 flex items-end justify-center sm:i
  * fullOnPhone: full screen on phones (large dialogs such as settings and the model picker); a centred window from sm up.
  * page: a page below the dialog's first screen (settings on a phone): the header shows its title after a back button,
  * and the dialog keeps its own name. The back button takes the focus as it appears, since the page replaced what had it.
+ * The page is a layer over the dialog: Back returns to the first screen before it closes the dialog.
  */
 export function Modal({
   title,
@@ -54,6 +55,7 @@ export function Modal({
   const body = useRef<HTMLDivElement>(null);
   const back = useFocusWhen<HTMLButtonElement>(!!page);
   useDialog(ref, { onClose });
+  useBackLayer(!!page, () => page?.onBack());
   return (
     <div class={BACKDROP} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div

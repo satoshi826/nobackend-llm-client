@@ -59,7 +59,7 @@ export function MediaViewer({ item, video, title, place, use }: { item: MediaIte
   const busy = isStreaming.value;
   const run = async (a: MediaAction, input?: string) => {
     if (!stored) return;
-    await closePreview();
+    closePreview();
     await openChatOf(stored);
     await a.run(stored, input);
   };

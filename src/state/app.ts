@@ -12,7 +12,7 @@ import { loadModels, refreshModelsNeedingKey } from './models';
 import { keyInfos, vaultState } from './keys';
 import { saveSettings, settings } from './settings';
 import { loadConversations, startNewChat } from './conversations';
-import { restoreRoute } from './router';
+import { restoreRoute, routerReady } from './router';
 import { loadFeatureData, loadLaterData } from './lifecycle';
 import { dataLock, initDataLock, setBusyCheck } from './lock';
 import { isStreaming } from './runs';
@@ -73,7 +73,9 @@ async function start() {
   await loadSettings();
   await Promise.all([loadFeatureSettings(), loadModels()]);
   void checkLeftoverLocalKeys();
-  // Read the URL first: startNewChat() clears it, and a reload should reopen the conversation that was open
+  // Read the URL first (once a reload on a layer's place is back on the screen's): startNewChat() clears it, and a
+  // reload should reopen the conversation that was open
+  await routerReady;
   const openHash = location.hash;
   // If conversations are encrypted, do not load them until unlocked (show the lock screen)
   let loaded = false;

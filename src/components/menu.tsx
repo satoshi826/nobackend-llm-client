@@ -3,13 +3,13 @@
 //   (which is glass) a backdrop-filter only blurs the composer itself, so menus must not live inside it.
 // - Opaque panel + strong blur (styles.css .panel), opens with the "pop" animation from its anchor.
 // - Opening a menu focuses its first item, a dialog its first control; a suggestion list leaves focus in the input.
-// - Closes on Escape, on Tab out of a menu and on a press outside the menu and its anchor; focus that was inside goes
-//   back to the anchor. Tab stays inside a dialog.
+// - Closes on Escape, on Back (a menu or a dialog: state/router.ts layers), on Tab out of a menu and on a press outside
+//   the menu and its anchor; focus that was inside goes back to the anchor. Tab stays inside a dialog.
 // - Arrow keys move between items (role menuitem / menuitemcheckbox / option).
 import { createPortal } from 'preact/compat';
 import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { focusables } from './dialog';
+import { focusables, useBackLayer } from './dialog';
 import { cx } from './ui';
 
 export type Placement = 'top-start' | 'top-end' | 'bottom-start' | 'bottom-end';
@@ -74,6 +74,8 @@ export function Popover({
   // onClose may change identity every render: a press outside or Escape runs the latest one
   const close = useRef(onClose);
   close.current = onClose;
+  // A suggestion list goes with what is typed, not with Back
+  useBackLayer(role !== 'listbox', onClose);
 
   useLayoutEffect(() => {
     const update = () => {

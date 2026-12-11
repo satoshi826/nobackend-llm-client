@@ -21,5 +21,6 @@ export const platform: Platform = {
     });
   },
   checksForUpdates: true,
-  dataMayBeDeleted: true
+  dataMayBeDeleted: true,
+  notifications: true
 };

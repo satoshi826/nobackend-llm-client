@@ -299,7 +299,7 @@ async function follow(conv: Conversation, msg: VideoMessage) {
       cur = { ...cur, status: 'error', error: messageErrorOf(e), video: { ...cur.video, job, ...(suggested ? { suggestedModel: suggested } : {}) } };
     }
   } finally {
-    endRun(conv.id);
+    endRun(conv.id, cur);
     const { [cur.id]: _, ...rest } = videoProgress.value;
     videoProgress.value = rest;
   }

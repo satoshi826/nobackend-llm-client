@@ -7,6 +7,7 @@ import { binaryFiles, codeEditor, files, pickedFolder, siteFiles, trash, triedPa
 import type { Flow } from './helpers.ts';
 import { imageReferences, images, video } from './media.ts';
 import { local } from './local.ts';
+import { notifications } from './notify.ts';
 import { update } from './offline.ts';
 import { openai } from './openai.ts';
 import { filePreview } from './preview.ts';
@@ -19,4 +20,4 @@ import { aboutApp, stepLimit } from './tools.ts';
 
 export type { Flow } from './helpers.ts';
 
-export const FLOWS: Flow[] = [chat, lock, backup, install, mirror, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, shell, usage, errors, video, imageReferences, sidebar, switching, drafts, branches, stepLimit, aboutApp, thinking, builtinSearch, openai, instructions, newChatEntries, workingFolder, trash, codeEditor, filePreview, local, pickedFolder];
+export const FLOWS: Flow[] = [chat, lock, backup, install, mirror, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, shell, usage, errors, video, imageReferences, sidebar, switching, drafts, branches, stepLimit, aboutApp, thinking, builtinSearch, openai, instructions, newChatEntries, workingFolder, trash, codeEditor, filePreview, local, pickedFolder, notifications];

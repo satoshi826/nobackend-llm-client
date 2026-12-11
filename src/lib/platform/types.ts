@@ -8,4 +8,6 @@ export interface Platform {
   checksForUpdates: boolean;
   /** A browser may delete the app's data unasked (the web); the desktop app's data stays until the app is removed */
   dataMayBeDeleted: boolean;
+  /** Web notifications reach the system (a browser); not in the desktop app, whose webviews have none to rely on */
+  notifications: boolean;
 }

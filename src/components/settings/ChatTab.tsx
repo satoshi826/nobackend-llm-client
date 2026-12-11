@@ -1,5 +1,8 @@
-// Settings → チャット: the instructions for every chat (and what AGENTS.md adds), generation, reply suggestions, compaction
+// Settings → チャット: the instructions for every chat (and what AGENTS.md adds), generation, reply suggestions,
+// compaction, notifications
+import { useState } from 'preact/hooks';
 import { saveSettings, settings, textSettings } from '../../state/settings';
+import { canNotify, setNotifications } from '../../state/attention';
 import { formatNumber } from '../../lib/i18n';
 import { Select, TextArea, TextField } from '../ui';
 import { Group, ModelChoice, Row, ToggleRow } from './settings-ui';
@@ -115,6 +118,24 @@ export function ChatTab() {
         <Row label={t('chat.compactModel')} below={<ModelChoice label={t('chat.compactModel')} value={s.compactModel} onChange={(v) => saveSettings({ compactModel: v })} />} />
         <ToggleRow checked={s.resendReasoning} onChange={(v) => saveSettings({ resendReasoning: v })} label={t('chat.resendReasoning')} hint={t('chat.resendReasoningDesc')} help={t('chat.resendReasoningHelp')} />
       </Group>
+
+      {canNotify() && <NotificationsGroup />}
     </div>
+  );
+}
+
+/** On only while the browser grants it: turning it on asks the browser, and says so when the browser blocks it */
+function NotificationsGroup() {
+  const [permission, setPermission] = useState(Notification.permission);
+  return (
+    <Group title={t('chat.notifyTitle')}>
+      <ToggleRow
+        checked={settings.value.notifications && permission === 'granted'}
+        onChange={(v) => void setNotifications(v).then(setPermission)}
+        label={t('chat.notify')}
+        hint={permission === 'denied' ? t('chat.notifyBlocked') : t('chat.notifyHint')}
+        help={t('chat.notifyHelp')}
+      />
+    </Group>
   );
 }

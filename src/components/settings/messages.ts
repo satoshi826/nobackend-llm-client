@@ -93,6 +93,11 @@ export const t = defineMessages(
     'chat.resendReasoning': '前回までの思考をモデルに送り返す',
     'chat.resendReasoningDesc': '送るたびに、思考の分も課金されます。',
     'chat.resendReasoningHelp': '思考を読むモデルにだけ、思考の内容を次の送信にも含めます。必須の接続先には、オフでも送ります。',
+    'chat.notifyTitle': '通知',
+    'chat.notify': 'アプリが裏にあるときに通知する',
+    'chat.notifyHint': 'アプリを閉じると届きません。',
+    'chat.notifyBlocked': 'ブラウザが通知をブロックしています。サイトの設定で許可してください。',
+    'chat.notifyHelp': '回答が終わったときと、ツールが承認を待つときに知らせます。アプリが開いている間だけで、裏のタブや最小化したウィンドウも含みます。通知には何が起きたかと会話のタイトルを出し、メッセージの内容は出しません。パスフレーズを設定している間と一時チャットでは、タイトルも出しません。インストールしたアプリでは、まだ見ていない会話の数をアイコンにも表示します。',
     'chat.cacheNote': 'プロンプトキャッシュ: 対応する接続先には会話ごとのキャッシュキーを送ります。回答の下の「キャッシュ」は通常より安く課金されたトークン数です。',
 
     // ConnectionsTab
@@ -313,6 +318,11 @@ export const t = defineMessages(
       'chat.resendReasoning': 'Send previous reasoning back to the model',
       'chat.resendReasoningDesc': 'The reasoning is billed every time it is sent.',
       'chat.resendReasoningHelp': 'Resends the reasoning next time, to models that read it. Providers that require it get it even when this is off.',
+      'chat.notifyTitle': 'Notifications',
+      'chat.notify': 'Notify me while the app is in the background',
+      'chat.notifyHint': 'Nothing arrives once the app is closed.',
+      'chat.notifyBlocked': 'Your browser blocks notifications here. Allow them in its site settings.',
+      'chat.notifyHelp': "Tells you when an answer ends or a tool waits for your approval, while the app is open, in a background tab or a minimized window too. A notification says what happened and the conversation's title, never what was written. While a passphrase is set, and for temporary chats, the title is left out too. The installed app also shows the number of conversations you have not seen on its icon.",
       'chat.cacheNote': 'Prompt caching: providers that support it receive a cache key per conversation. "Cached" under an answer is the number of tokens billed at the lower rate.',
 
       'conn.vaultIsolated': 'Key vault: separate origin ({host})',
@@ -528,6 +538,11 @@ export const t = defineMessages(
       'chat.resendReasoning': '将之前的思考内容发回给模型',
       'chat.resendReasoningDesc': '每次发送都会对思考内容计费。',
       'chat.resendReasoningHelp': '仅对会读取思考内容的模型，在下一次请求中也包含思考内容。要求必须发送的服务商，即使关闭也会发送。',
+      'chat.notifyTitle': '通知',
+      'chat.notify': '应用在后台时通知我',
+      'chat.notifyHint': '关闭应用后不会收到。',
+      'chat.notifyBlocked': '浏览器已阻止通知。请在网站设置中允许。',
+      'chat.notifyHelp': '在回答结束或工具等待你批准时提醒你。只要应用开着，即使在后台标签页或最小化的窗口中也会提醒。通知只显示发生了什么和对话标题，不显示消息内容。设置了口令时以及临时对话，也不显示标题。安装后的应用还会在图标上显示尚未查看的对话数。',
       'chat.cacheNote': '提示词缓存：对支持的服务商，会按对话发送缓存键。回答下方的“缓存”是以较低价格计费的 token 数。',
 
       'conn.vaultIsolated': '密钥保险库：独立源（{host}）',

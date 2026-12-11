@@ -1,6 +1,8 @@
 // The run of each conversation (a chat reply, an image or video job, a compaction): what shows it busy, and what the stop button aborts
 import { computed, signal } from '@preact/signals';
 import { currentId } from './conversations';
+import type { MessageRecord } from '../lib/db/schema';
+import { attend, attentionOf } from './attention';
 
 /** Each conversation's running work, by conversation id */
 export const runs = signal<ReadonlyMap<string, AbortController>>(new Map());
@@ -14,10 +16,13 @@ export function beginRun(convId: string): AbortController {
   return ctrl;
 }
 
-export function endRun(convId: string) {
+/** End a conversation's run; answer: the answer it made, which may need the user (state/attention.ts) */
+export function endRun(convId: string, answer?: Pick<MessageRecord, 'status' | 'meta'>) {
   const next = new Map(runs.value);
   next.delete(convId);
   runs.value = next;
+  const what = answer && attentionOf(answer);
+  if (what) attend(convId, what);
 }
 
 /** Stop a conversation's run (the open one by default) */

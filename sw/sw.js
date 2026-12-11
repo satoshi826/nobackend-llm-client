@@ -106,3 +106,22 @@ self.addEventListener('fetch', (event) => {
     );
   }
 });
+
+// A notification of the app (src/state/attention.ts): its window comes to the front on the conversation it is about,
+// or the app opens there when no window is left
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const id = event.notification.data?.conversationId;
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const app = windows.find((c) => c.frameType === 'top-level' && [BASE, `${BASE}index.html`].includes(new URL(c.url).pathname));
+      if (!app) {
+        await self.clients.openWindow(typeof id === 'string' ? `${BASE}#/c/${id}` : BASE);
+        return;
+      }
+      await app.focus();
+      if (typeof id === 'string') app.postMessage({ type: 'open-conversation', id });
+    })()
+  );
+});

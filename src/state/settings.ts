@@ -63,6 +63,8 @@ export interface Settings {
   sidebarWidth: number;
   /** Show reply suggestions after an answer */
   replySuggestions: boolean;
+  /** Notify when something needs the user while the app is not in front (state/attention.ts); the browser's permission too */
+  notifications: boolean;
   /** Developer view: show the request bodies sent for each reply (Settings → 情報) */
   developerMode: boolean;
   /** Offer models the tools that tell about this app: about_app and list_models (Settings → 情報; features/about) */
@@ -115,6 +117,7 @@ export const DEFAULT_SETTINGS: Settings = {
   smoothScroll: true,
   sidebarWidth: 288,
   replySuggestions: true,
+  notifications: false,
   developerMode: false,
   appInfoTools: false,
   codeRunButtons: true,
@@ -170,6 +173,7 @@ export function settingsFrom(stored: unknown): Settings {
     smoothScroll: bool(f.smoothScroll, d.smoothScroll),
     sidebarWidth: num(f.sidebarWidth, d.sidebarWidth),
     replySuggestions: bool(f.replySuggestions, d.replySuggestions),
+    notifications: bool(f.notifications, d.notifications),
     developerMode: bool(f.developerMode, d.developerMode),
     appInfoTools: bool(f.appInfoTools, d.appInfoTools),
     codeRunButtons: bool(f.codeRunButtons, d.codeRunButtons),

@@ -4,6 +4,10 @@ import { defineMessages } from '../lib/i18n';
 export const t = defineMessages(
   {
     'approval.stopped': '停止しました。',
+    'attention.done': '回答が終わりました',
+    'attention.error': '回答がエラーで止まりました',
+    'attention.limit': 'ツールを使える回数の上限で、回答が止まりました',
+    'attention.approval': 'ツールの承認を待っています',
     'compact.tooShort': 'まだ圧縮するほど長くありません。',
     'compact.autoDone': '会話が長くなったため、古い {n} 件を自動で要約しました',
     'compact.done': '古い {n} 件を要約しました',
@@ -31,6 +35,10 @@ export const t = defineMessages(
   {
     en: {
       'approval.stopped': 'Stopped.',
+      'attention.done': 'Answer finished',
+      'attention.error': 'Answer stopped with an error',
+      'attention.limit': 'Answer stopped at the tool use limit',
+      'attention.approval': 'Waiting for your approval',
       'copy.none': '"{folder}" holds no copy of this app\'s data.',
       'copy.notAllowed': 'The browser didn\'t allow using "{folder}", so nothing was brought back.',
       'copy.sealed': 'This copy is encrypted with a passphrase. First set the passphrase it was made with, in Settings → Connections and keys.',
@@ -57,6 +65,10 @@ export const t = defineMessages(
     },
     zh: {
       'approval.stopped': '已停止。',
+      'attention.done': '回答已完成',
+      'attention.error': '回答因错误而停止',
+      'attention.limit': '回答在工具使用次数上限处停止',
+      'attention.approval': '工具正在等待你的批准',
       'copy.none': '“{folder}”中没有本应用数据的副本。',
       'copy.notAllowed': '浏览器不允许使用“{folder}”，因此没有恢复任何内容。',
       'copy.sealed': '此副本已用口令加密。请先在“设置 → 连接与密钥”中设置制作副本时使用的口令。',

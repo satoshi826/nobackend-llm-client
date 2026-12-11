@@ -206,7 +206,7 @@ A skill's instructions go to the model as they are: a skill is trusted text. A s
 
 ### 3.11 The Service Worker
 
-`sw/sw.js` caches only the app's own static files, so it can start offline. It never touches requests to other origins or non-`GET` requests, and it leaves the fetch page and the sandbox alone. It serves two pages, network-first (from the cache only when the network fails), so an update applies on the next load: the app, and the vault when it is on the app's origin (the app waits for the vault before its first screen). A vault on its own origin is out of its reach. The previous release's files are kept until the next update, so a tab opened before an update can still load the parts it loads later.
+`sw/sw.js` caches only the app's own static files, so it can start offline. It never touches requests to other origins or non-`GET` requests, and it leaves the fetch page and the sandbox alone. It serves two pages, network-first (from the cache only when the network fails), so an update applies on the next load: the app, and the vault when it is on the app's origin (the app waits for the vault before its first screen). A vault on its own origin is out of its reach. The previous release's files are kept until the next update, so a tab opened before an update can still load the parts it loads later. A click on one of the app's notifications (§3.14) brings the app's window to the front and passes it the conversation's id, or opens the app at that conversation's address when no window is left.
 
 *Prevents:* conversation content ending up in a cache.
 
@@ -219,6 +219,12 @@ Only one tab uses the data at a time (Web Locks, `src/state/tab.ts`). Another ta
 - The README tells you how to make a spend-limited key at each provider.
 - Costs are shown as reported, estimates are marked as estimates.
 - A reply's tool loop stops after the steps set in Settings → Chat (25 by default) until you press Continue; a page using the page API may call the model at most 20 times a minute.
+
+### 3.14 Notifications and the badge
+
+When an answer ends (done, stopped by an error or at the tool limit) or a tool waits for approval while the app is not in front (its tab hidden, its window minimized or not focused), the app counts that conversation on the installed app's icon (a number only) and, if you turned notifications on (Settings → Chat, off by default, with the browser's permission), shows one notification per conversation (`src/state/attention.ts`). It says what happened and the conversation's title, never what was written; while a passphrase is set the title is left out too, and a temporary chat's always is. Notifications come only from the app while it is open: there is no server and no push service, so nothing about your conversations leaves the browser for them. The desktop app shows none.
+
+*Prevents:* a title, shown by the system outside the app's lock (on a lock screen, in its list of notifications), telling what a protected conversation is about.
 
 ## 4. Limits: what is not protected
 

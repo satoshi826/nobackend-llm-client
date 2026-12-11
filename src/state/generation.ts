@@ -24,6 +24,7 @@ import { observeProviderBalance } from './balance';
 import { recordingTransport } from './sent-requests';
 import { providerOptionsFor, recordUsage } from './request-helpers';
 import { waitForApproval } from './approvals';
+import { attend } from './attention';
 import { cancelSuggestions, suggestReplies } from './suggestions';
 import { needsSetup } from './setup';
 import { compactConversation, contextUsage } from './compaction';
@@ -172,8 +173,9 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
   // The provider's own web search, when the web feature chose that route
   const nativeSearch = contributedBuiltinWebSearch(toolCtx);
   const providerOptions = providerOptionsFor(cfg.id, 'chat', nativeSearch);
+  let final: MessageRecord | undefined;
   try {
-    const final = await runAssistant({
+    final = await runAssistant({
       provider: cfg,
       preset: getPreset(cfg.id),
       auth: authFor(cfg.id),
@@ -196,7 +198,10 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
       dynamicTools: (turn) => contributedDynamicTools(toolCtx, turn),
       toolContext: { transport, authFor },
       permissionFor: permissionOf,
-      requestApproval: waitForApproval,
+      requestApproval: (req) => {
+        attend(conv.id, 'approval');
+        return waitForApproval(req);
+      },
       draft,
       signal: ctrl.signal,
       onEvent: (ev) => {
@@ -213,7 +218,7 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
   } finally {
     // Ended already unless the run failed
     endWriting(draft.id);
-    endRun(conv.id);
+    endRun(conv.id, final);
     touchConversation(conv.id);
   }
 }

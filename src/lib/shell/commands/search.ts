@@ -354,8 +354,9 @@ const find: Command = {
             cmd.push(a);
           }
         }
+        case undefined:
+          throw new FindError('expected an expression');
         default:
-          if (t === undefined) throw new FindError('expected an expression');
           if (t.startsWith('-')) throw new FindError(`unknown predicate \`${t}'`);
           throw new FindError(`paths must precede expression: \`${t}'`);
       }

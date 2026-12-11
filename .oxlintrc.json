@@ -73,11 +73,11 @@
       "rules": { "typescript/no-explicit-any": "off" }
     },
     {
-      "files": ["scripts/e2e/**", "src/components/**", "src/features/files/state/folder.ts", "src/lib/crypto/**", "src/lib/db/**", "src/lib/platform/**", "src/state/**"],
+      "files": ["scripts/e2e/**", "src/components/**", "src/lib/crypto/**", "src/lib/db/**", "src/lib/platform/**", "src/state/**", "**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
       "rules": { "typescript/consistent-type-assertions": "off" }
     },
     {
-      "files": ["scripts/e2e/**", "src/components/**", "src/features/files/state/folder.ts"],
+      "files": ["scripts/e2e/**", "src/components/**"],
       "rules": { "typescript/no-non-null-assertion": "off" }
     },
     {
@@ -95,14 +95,6 @@
     {
       "files": ["src/lib/platform/**"],
       "rules": { "typescript/no-unsafe-argument": "off" }
-    },
-    {
-      "files": ["src/lib/platform/**"],
-      "rules": { "typescript/use-unknown-in-catch-callback-variable": "off" }
-    },
-    {
-      "files": ["**/*.test.ts", "**/*.test.tsx", "src/test-setup.ts"],
-      "rules": { "typescript/no-unnecessary-type-assertion": "off" }
     },
     {
       "files": ["src/lib/db/**"],

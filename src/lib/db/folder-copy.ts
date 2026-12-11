@@ -65,7 +65,7 @@ export function groupOf(table: string, row: object): string | null {
 /** A group's rows by table, as the database stores them now */
 async function rowsOf(group: string): Promise<Record<string, object[]>> {
   const d = db();
-  const [kind, id = ''] = group.split(/\/(.*)/s);
+  const [kind = '', id = ''] = group.split(/\/(.*)/s);
   const one = <T>(row: T | undefined) => (row ? [row] : []);
   switch (kind) {
     case 'conversations':

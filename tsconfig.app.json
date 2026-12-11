@@ -23,6 +23,7 @@
     "allowUnusedLabels": false,
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
+    "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
     "isolatedModules": true,
     "noEmit": true,

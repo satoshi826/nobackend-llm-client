@@ -17,7 +17,7 @@ export const platform: Platform = {
             }
           }).createScriptURL(sw)
         : sw;
-      navigator.serviceWorker.register(swUrl, { scope: base }).catch((e) => console.warn('Could not register the Service Worker', e));
+      navigator.serviceWorker.register(swUrl, { scope: base }).catch((e: unknown) => console.warn('Could not register the Service Worker', e));
     });
   },
   checksForUpdates: true,

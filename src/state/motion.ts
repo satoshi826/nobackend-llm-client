@@ -1,4 +1,4 @@
-// Every change the user makes on screen moves, one way per kind (docs/design-system.md §2, §3.5): going in or back
+// Every change the user makes on screen moves, one way per kind (docs/design-system.md "Motion"): going in or back
 // (nav), something opening or closing over the screen (layer), a sibling in the place of another (swap), or the same
 // screen changing its layout (reflow). Each is a CSS animation of the elements themselves, of their translate, scale
 // and opacity only (styles.css, "Motion"), which the browser runs without laying out or painting the page again:

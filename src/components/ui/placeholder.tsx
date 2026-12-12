@@ -1,4 +1,4 @@
-// What stands for content on its way (docs/design-system.md §2 "What is chosen shows at once"): nothing while the wait
+// What stands for content on its way (docs/design-system.md "Feedback"): nothing while the wait
 // is too short to be seen, then a placeholder shaped and placed like what it stands for, so what takes its place moves
 // nothing. A spinner is for work in progress (a busy control, something being made), not for content being read.
 import type { ComponentChildren } from 'preact';

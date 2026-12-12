@@ -1,5 +1,5 @@
 // Placeholders of the Files tab and of a file in the preview, shaped and placed like what they stand for
-// (docs/design-system.md §2): what loads their code before it arrives, and what reads the file list or a file's text
+// (docs/design-system.md "Feedback"): what loads their code before it arrives, and what reads the file list or a file's text
 import { PageHeader } from '../../../components/PageHeader';
 import { PicturePlaceholder } from '../../../components/placeholders';
 import { catalogFile } from '../../../lib/db/catalog';

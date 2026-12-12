@@ -1,4 +1,4 @@
-// The phone's drawer follows a finger (docs/design-system.md §2 "Fit the input device"): a swipe to the right on the
+// The phone's drawer follows a finger (docs/design-system.md "Touch"): a swipe to the right on the
 // main area opens it, one to the left on it or beside it closes it, while no layer is over them. While the finger
 // moves, the drawer's translate is set directly and nothing else changes; let go, it settles open or closed by how far
 // it is out or how fast it moved, its own transition moving the rest of the way (styles.css .drawer, §3.5 `layer`),

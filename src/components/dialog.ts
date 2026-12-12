@@ -151,7 +151,7 @@ function metInMoment(slot: string | undefined, way: 'in' | 'out', still: () => v
 }
 
 /**
- * A layer that comes in as it is drawn and goes as it is removed (a dialog, a sheet: docs/design-system.md §3.5
+ * A layer that comes in as it is drawn and goes as it is removed (a dialog, a sheet: docs/design-system.md "Motion"
  * `layer`): returns the classes its element takes, which bring it in (styles.css .layer-enter), and leaves a copy of it
  * as it goes. Only a press's layer moves; one that comes or goes of itself changes at once. slot: one that takes the
  * place of another of its slot in the same moment (the dialog its placeholder stood for) changes at once, and so does

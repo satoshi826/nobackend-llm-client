@@ -3,7 +3,7 @@
 ## Before you change anything
 
 - Read [docs/principles.md](docs/principles.md) (what the app is, security, data, code structure).
-- For any UI change, also read [docs/design-system.md](docs/design-system.md) and go through its "When UI changes" checklist.
+- For any UI change, also read [docs/design-system.md](docs/design-system.md) and follow its rules.
 - For any UI text, follow [docs/writing.md](docs/writing.md).
 
 ## Commands
@@ -19,7 +19,7 @@
 - Docs state the current rules and facts only. They do not describe the implementation (the code, types and tests are the reference) and do not record history (git has it: write the why in commit messages and PRs).
 - When a rule changes, update the doc in the same commit. Adding or changing a rule needs the owner's OK: propose it first.
 - When a problem slips through, name the principle or rule it broke; if none covers it, propose one, and check the rest of the app against it.
-- Token values in docs/design-system.md §3 and `src/tokens.css` change together.
+- Token values live in `src/tokens.css` only; docs/design-system.md says what each token is for.
 
 ## Commits
 

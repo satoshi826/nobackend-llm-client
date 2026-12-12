@@ -32,7 +32,7 @@ const SettingsModal = lazyComponent(() => import('./components/settings/Settings
 /**
  * The chat, or a screen a feature registered (e.g. the Files tab). Another screen chosen is drawn once the press has shown
  * (the sidebar's choice is painted first), and the one before stays until then: a screen of many entries can take
- * longer to draw than a press may wait to show (docs/design-system.md §2)
+ * longer to draw than a press may wait to show (docs/design-system.md "Feedback")
  */
 function MainArea() {
   const chosen = mainView.value;

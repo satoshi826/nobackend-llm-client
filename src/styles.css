@@ -4,7 +4,7 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* The app's fonts (docs/design-system.md §3.3). The conversation's text (messages, the composer: font-body) and code
+/* The app's fonts (docs/design-system.md "Color & Type"). The conversation's text (messages, the composer: font-body) and code
    (font-mono) start with the family the user chose in Settings → 表示, set on the root (state/settings.ts applyFonts),
    then the app's own, so a family missing on this device falls back to them */
 :root {
@@ -81,6 +81,14 @@ textarea,
 [contenteditable] {
   -webkit-user-select: text;
   user-select: text;
+}
+/* On touch a field's text is at least 16 px, or iOS zooms the page into it as it takes focus */
+@media (pointer: coarse) {
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
+  textarea,
+  select {
+    font-size: max(16px, 1em) !important;
+  }
 }
 /* Every list, page and dialog body that scrolls carries it: its scrolling stops at its ends, never moving what is behind */
 .scroll-thin {
@@ -287,7 +295,7 @@ textarea,
 .typing-dots span:nth-child(2) { animation-delay: 0.15s; }
 .typing-dots span:nth-child(3) { animation-delay: 0.3s; }
 
-/* ---- Motion for every interactive element (docs/design-system.md §3.5) ----
+/* ---- Motion for every interactive element (docs/design-system.md "Feedback") ----
    Base layer, so a component's own transition / transform utilities still win. */
 @layer base {
   :where(a, button, summary, label, select, textarea, input, [role='tab'], [role='menuitem'], [role='option'], [role='button']) {
@@ -448,7 +456,7 @@ details[open] > summary::before { rotate: 45deg; }
 }
 .fade-in { animation: fade-in 220ms var(--ease-out) both; }
 
-/* ---- Motion (docs/design-system.md §3.5): every change the user makes moves, one way per kind, as CSS animations of
+/* ---- Motion (docs/design-system.md "Motion"): every change the user makes moves, one way per kind, as CSS animations of
    the elements themselves, of translate, scale and opacity only (src/state/motion.ts). What comes in is marked
    data-motion-in, or comes in by @starting-style (layer-enter); what goes leaves as a copy, marked data-motion-out,
    removed once it has moved out. Each holds its end in its own style, the animation filling backwards only ---- */

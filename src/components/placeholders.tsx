@@ -1,5 +1,5 @@
 // Placeholders of the app's own screens that load their code when first opened (components/lazy.tsx): each is shaped
-// like its screen, so the screen that takes its place moves nothing (docs/design-system.md §2)
+// like its screen, so the screen that takes its place moves nothing (docs/design-system.md "Feedback")
 import { modal, settingsTab } from '../state/ui';
 import { Bone, DialogPlaceholder, Placeholder, useMediaQuery } from './ui';
 import { t } from './messages';

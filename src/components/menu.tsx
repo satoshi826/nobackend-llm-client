@@ -2,7 +2,7 @@
 // - Rendered in a portal on <body>, positioned from its anchor with fixed coordinates. Inside the composer
 //   (which is glass) a backdrop-filter only blurs the composer itself, so menus must not live inside it.
 // - Opaque panel + strong blur (styles.css .panel). A menu or a dialog opens from its anchor and closes back into it
-//   as a layer does, in CSS (docs/design-system.md §3.5 `layer`: the page keeps taking the pointer); a suggestion list
+//   as a layer does, in CSS (docs/design-system.md "Motion" `layer`: the page keeps taking the pointer); a suggestion list
 //   comes and goes with what is typed, at once.
 // - Opening a menu focuses its first item, a dialog its first control; a suggestion list leaves focus in the input.
 // - Closes on Escape, on Back (a menu or a dialog: state/router.ts layers), on Tab out of a menu and on a press outside

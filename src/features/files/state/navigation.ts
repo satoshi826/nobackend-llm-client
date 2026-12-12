@@ -60,7 +60,7 @@ const FILER_VIEWS: FilerView[] = ['all', 'text', 'image', 'other', 'document', '
  * The Files tab in one of its three ways of showing things: by type (view), by chat (conversationId), or by folder
  * (view 'all', no chat; folder null is the top). Choosing one leaves the others. A new place is pushed onto the
  * browser's history, so Back returns to where this was. It moves as its relation to what was shown says
- * (docs/design-system.md §3.5): into a folder in it or up to one above it goes in or back (nav); any other place,
+ * (docs/design-system.md "Motion"): into a folder in it or up to one above it goes in or back (nav); any other place,
  * and the Files tab from the chat, takes the shown one's place (swap), from `toward` (where it is in the list it was
  * chosen in)
  */

@@ -1,5 +1,5 @@
 // Flows of the changes the user makes on screen moving, one way per kind (CSS animations of the elements themselves,
-// src/state/motion.ts; docs/design-system.md §3.5): what moves which way for each kind (nav, layer, swap, reflow), at a
+// src/state/motion.ts; docs/design-system.md "Motion"): what moves which way for each kind (nav, layer, swap, reflow), at a
 // phone's width and a wide one, with screenshots held halfway through; presses while something moves; nothing moving
 // under reduced motion
 import type { Locator, Page } from 'playwright';

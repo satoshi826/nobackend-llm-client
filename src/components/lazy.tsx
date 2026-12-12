@@ -3,7 +3,7 @@
 // first time it renders. Extension points and the app shell hold these like any other component.
 //
 // - While loading: nothing for the first PLACEHOLDER_MS (cached chunks arrive sooner), then the screen's placeholder,
-//   shaped like the screen (docs/design-system.md §2). An overlay's placeholder brings its own backdrop.
+//   shaped like the screen (docs/design-system.md "Feedback"). An overlay's placeholder brings its own backdrop.
 // - If loading fails (offline before the chunk was cached, or the app was updated and the old file is gone):
 //   a message with a reload button (browsers remember a failed import() of a URL, so only a reload helps).
 // - preloadLazyComponents(): loads every registered chunk when the browser is idle after startup,

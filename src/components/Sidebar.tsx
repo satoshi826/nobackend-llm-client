@@ -56,7 +56,7 @@ const pressedRow = signal<string | null | undefined>(undefined);
 
 /**
  * Another conversation (`id`; null: the new chat) chosen in the list: its row shows as chosen at the press, and what
- * it opens takes the open one's place, coming from where its row is (docs/design-system.md §3.5 `swap`)
+ * it opens takes the open one's place, coming from where its row is (docs/design-system.md "Motion" `swap`)
  */
 function choose(e: MouseEvent, id: string | null, update: () => unknown) {
   const row = e.currentTarget instanceof Element ? e.currentTarget : null;

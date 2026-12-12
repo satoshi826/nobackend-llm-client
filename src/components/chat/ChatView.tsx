@@ -16,7 +16,7 @@ import { PLACEHOLDER_MS, useHeld } from '../ui';
 
 /**
  * Whether another conversation's messages, still held while the one chosen is read, are left out: once the chat's
- * body moved to the one chosen (docs/design-system.md §3.5 `swap`: they leave in its picture), and when this screen
+ * body moved to the one chosen (docs/design-system.md "Motion" `swap`: they leave in its picture), and when this screen
  * opened while they were held (from the Files tab). Otherwise they stay as they are, doing nothing, until the chosen
  * one's take their place
  */

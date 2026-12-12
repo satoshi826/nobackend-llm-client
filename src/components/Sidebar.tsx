@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { flushSync, memo } from 'preact/compat';
 import { signal, useComputed } from '@preact/signals';
 import { holdInert, useDialog } from './dialog';
+import { useDrawerDrag } from './drawer-drag';
 import { reflow, swap, towardIn } from '../state/motion';
 import type { Conversation } from '../lib/db/schema';
 import { conversations, countMadeIn, currentId, openConversation, removeConversation, showChat, startNewChat, updateConversation } from '../state/conversations';
@@ -325,6 +326,7 @@ function WidthHandle({ width, onWidth }: { width: number; onWidth(w: number): vo
 
 export function Sidebar() {
   const asideRef = useRef<HTMLElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
   // The saved width, or the one being dragged to (saved when the drag ends)
   const [dragged, setWidth] = useState<number | null>(null);
   const saved = settings.value.sidebarWidth;
@@ -337,13 +339,15 @@ export function Sidebar() {
   const open = sidebarOpen.value;
   useDialog(asideRef, { onClose: () => (sidebarOpen.value = false), active: mobile && open, back: !atList.value });
   useLayoutEffect(() => (mobile && !open && asideRef.current ? holdInert(asideRef.current) : undefined), [mobile, open]);
+  // A finger moves it too: a swipe on the main area opens it, one on it or beside it closes it
+  useDrawerDrag(asideRef, scrimRef, mobile);
   const tab = sidebarTab.value;
   const allTabs = [{ id: 'chats', label: t('side.chats'), icon: 'chat' as const }, ...sidebarTabs];
   const ActivePanel = sidebarTabs.find((x) => x.id === tab)?.Panel;
 
   return (
     <>
-      {open && <div data-dialog-backdrop class="backdrop fixed inset-0 z-20 md:hidden" onClick={() => (sidebarOpen.value = false)} />}
+      {open && <div ref={scrimRef} data-dialog-backdrop class="drawer-scrim backdrop fixed inset-0 z-20 md:hidden" onClick={() => (sidebarOpen.value = false)} />}
       <aside
         ref={asideRef}
         class={cx(

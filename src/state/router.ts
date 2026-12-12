@@ -163,6 +163,9 @@ export function closeLayers() {
   for (const l of [...layers].reverse()) l.close();
 }
 
+/** Whether a layer (a dialog, a menu, the preview) is open over the screen and the phone's drawer, the drawer itself not counted */
+export const layerOverDrawer = () => layers.length > (sidebarOpen.peek() && !atList.peek() && isPhone() ? 1 : 0);
+
 /** Resolved once the history matches the layers open */
 export async function historySettled(): Promise<void> {
   while (timer !== undefined || busy) await new Promise((r) => setTimeout(r, 10));

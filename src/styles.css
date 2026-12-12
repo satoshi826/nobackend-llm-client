@@ -77,6 +77,18 @@ textarea,
 .scroll-thin {
   overscroll-behavior: contain;
 }
+/* On a phone the drawer follows a sideways swipe on the main area, on itself and on its scrim (components/drawer-drag.ts):
+   there, and in their lists that scroll up and down (scrollers, where the browser would take every move again), the
+   browser keeps scrolling up and down and zooming, and gives sideways moves to the page. What scrolls sideways inside
+   is a scroller of its own, which keeps them */
+@media (max-width: 767px) {
+  main,
+  .drawer,
+  .drawer-scrim,
+  :is(main, .drawer) .overflow-y-auto {
+    touch-action: pan-y pinch-zoom;
+  }
+}
 
 /* ---- Glass surfaces ---- */
 /* backdrop-filter: the -webkit- form first, the standard one last. The CSS minifier treats them as one

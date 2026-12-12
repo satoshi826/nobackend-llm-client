@@ -5,6 +5,7 @@ import { backup, cleared, install, lock, mirror } from './data.ts';
 import { fetchAsk, fetchFail } from './fetch.ts';
 import { binaryFiles, codeEditor, files, folderBackup, pickedFolder, siteFiles, trash, triedPage, vision, workingFolder } from './files.ts';
 import { backCloses, phoneBack } from './back.ts';
+import { drawerSwipe } from './drawer.ts';
 import { shareTarget, shortcuts } from './share.ts';
 import { motionPhone, motionWide } from './nav.ts';
 import type { Flow } from './helpers.ts';
@@ -24,4 +25,4 @@ import { aboutApp, backgroundCut, keepAnswering, stepLimit } from './tools.ts';
 
 export type { Flow } from './helpers.ts';
 
-export const FLOWS: Flow[] = [chat, lock, backup, install, mirror, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, codeRun, shell, shellCurl, usage, errors, video, imageReferences, sidebar, switching, drafts, branches, stepLimit, backgroundCut, keepAnswering, aboutApp, thinking, builtinSearch, openai, instructions, newChatEntries, workingFolder, trash, codeEditor, filePreview, local, pickedFolder, folderBackup, notifications, backCloses, phoneBack, shareTarget, shortcuts, motionPhone, motionWide, modelWeb];
+export const FLOWS: Flow[] = [chat, lock, backup, install, mirror, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, codeRun, shell, shellCurl, usage, errors, video, imageReferences, sidebar, switching, drafts, branches, stepLimit, backgroundCut, keepAnswering, aboutApp, thinking, builtinSearch, openai, instructions, newChatEntries, workingFolder, trash, codeEditor, filePreview, local, pickedFolder, folderBackup, notifications, backCloses, phoneBack, shareTarget, shortcuts, motionPhone, motionWide, drawerSwipe, modelWeb];

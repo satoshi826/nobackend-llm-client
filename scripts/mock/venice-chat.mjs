@@ -2,6 +2,7 @@
 // venice-chat-tools.mjs. Only the key "mock-key" is accepted. Keywords in the message switch the behaviour:
 //   "思考"  → streams reasoning_content / "think" → <think> tag style
 //   "エラー" → error mid-stream / "残高" → 402 / "長文" → long output / "コード" → code blocks
+//   "横長" → a code block wider than a phone, over a long output
 //   "画像"  → Markdown with external images (should be blocked) / "xss" → output containing dangerous HTML
 //   "#err:<kind>" → the failure each chat API sends for it (see failures.mjs): auth, balance, rate, daily (a rate limit with no
 //   wait given), model, context, policy, overloaded, server, timeout, network (the connection is dropped), stream (an
@@ -125,6 +126,8 @@ export async function veniceChat(req, res) {
     const at = Object.entries(parts).map(([name, text]) => [name, String(sys ?? '').indexOf(text)]).filter(([, i]) => i >= 0);
     answer = `指示の順番: ${at.sort((a, b) => a[1] - b[1]).map(([name]) => name).join(' → ') || 'なし'}`;
   }
+  else if (last.includes('横長'))
+    answer = `横に長いコードです。\n\n\`\`\`text\n${Array.from({ length: 12 }, (_, i) => `column-${i + 1}`).join(' | ')}\n\`\`\`\n\n${Array.from({ length: 40 }, (_, i) => `${i + 1}. 続きの ${i + 1} 行目です。`).join('\n')}`;
   else if (last.includes('長文')) answer = Array.from({ length: 40 }, (_, i) => `${i + 1}. これは長い出力の ${i + 1} 行目です。ストリーミング中の描画とスクロール追従を確認します。`).join('\n');
   else
     answer = `## モック応答\n\nあなたのメッセージ: **${last.slice(0, 80)}**\n\n- モデル: \`${body.model}\`\n- システムプロンプト: ${sys ? `「${sys.slice(0, 40)}」` : 'なし'}\n- スキル一覧: ${told.includes('## Skills') ? 'あり' : 'なし'} / 指定スキル: ${(last.match(/<skill name="([^"]+)"/g) ?? []).map((x) => x.slice(13, -1)).join(', ') || 'なし'}\n- Venice 既定プロンプト: ${vp.include_venice_system_prompt ? 'あり' : 'なし'}\n- Web 検索: ${vp.enable_web_search ?? 'off'}\n- 履歴の件数: ${body.messages?.length ?? 0}\n\n| 項目 | 値 |\n|---|---|\n| temperature | ${body.temperature ?? '既定'} |\n| stream | ${body.stream} |\n${vp.enable_web_search && vp.enable_web_search !== 'off' ? '\n検索結果によると例示用のドメインがあります^1^。' : ''}`;

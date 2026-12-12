@@ -121,6 +121,8 @@ export interface FileToolDeps {
   python: { installed(): Promise<boolean>; install(): Promise<void> };
   /** Whether the user let models delete files without asking (DELETE_FILES) */
   deletesFreely(): boolean;
+  /** Whether the user lets models use the web (Settings → Web): fetch_file is offered, and curl is in the shell */
+  webUse(): boolean;
   /** The names of the tools the model is offered now */
   toolNames(): string[];
 }
@@ -137,12 +139,13 @@ export type PlannedChange =
 
 /**
  * How the shell runs a line: what "command not found" says of these names instead, what python3 and node do, and
- * which of them there are
+ * which of them there are, and whether curl is
  */
 export interface ShellOptions {
   missing: Record<string, string>;
   code: ShellJob['code'];
   languages: CodeLanguage[];
+  curl: boolean;
   signal?: AbortSignal;
 }
 
@@ -162,7 +165,7 @@ export interface ShellCall {
   refused?: string;
   /** What its python3 and node commands were given to run */
   scripts: CodeScript[];
-  /** A command of it reaches the web (curl): it asks as a line that runs code does */
+  /** A command of it reaches the web (curl): the line runs again for real */
   reachesWeb?: true;
   /** Sites not allowed that its code asked for (on Ask) */
   blocked?: string[];

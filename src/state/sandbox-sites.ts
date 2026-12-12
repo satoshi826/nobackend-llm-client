@@ -12,8 +12,11 @@ function sitesOf(v: unknown): { hosts: string[] } {
 }
 export const sandboxSites = defineFeatureSettings('sandboxSites', sitesOf, { sealed: true });
 
-/** What the sandbox reaches with `network` (the one chosen, by default), with the sites given allowed this once too */
-export function sandboxReach(network: SandboxNetwork = settings.value.sandboxNetwork, once: readonly string[] = []): SandboxReach {
+/**
+ * What the sandbox reaches with `network` (the one chosen, by default; a model's: modelNetwork), with the sites given
+ * allowed this once too
+ */
+export function sandboxReach(network: SandboxNetwork | 'webOff' = settings.value.sandboxNetwork, once: readonly string[] = []): SandboxReach {
   return network === 'allowlist' ? [...new Set([...sandboxSites.value.value.hosts, ...once])] : network;
 }
 

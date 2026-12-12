@@ -28,26 +28,35 @@ export { pathContext } from './context';
 /**
  * The file tools, each offered when some file the conversation has to work on (in its working folder, a loaded
  * skill's, outside the folder) lets a model do what the tool does (lib/file-access.ts): bash (whose cp or mv can
- * bring a file in, making the folder), write_file (whose first file makes the folder, at the path the model gives)
- * and fetch_file always; read_file once there is something to read; edit_file something to write; preview_page a
- * page to open (only the working folder's).
+ * bring a file in, making the folder) and write_file (whose first file makes the folder, at the path the model gives)
+ * always, and fetch_file while models may use the web; read_file once there is something to read; edit_file something
+ * to write; preview_page a page to open (only the working folder's).
  * skillLoaded: a skill is loaded in the conversation, so its folder is something to work on. sees: the conversation's
  * model sees images (preview_page offers a screenshot). pageApi: pages the user shows get nbl (Settings → Running
- * code). reach: what pages in the sandbox reach (Settings → Running code); refetch: a GET a site refuses is fetched again
- * through the app (a build with a relay). scale: the share of their full caps the model's results get (lib/tools/caps.ts)
+ * code). reach: what pages in the sandbox reach (Settings → Running code); lineReach: what a model's bash line reaches
+ * (none while models may not use the web: Settings → Web); refetch: a GET a site refuses is fetched again through the
+ * app (a build with a relay). scale: the share of their full caps the model's results get (lib/tools/caps.ts)
  */
 export function makeFileTools(
   deps: FileToolDeps,
-  { skillLoaded, sees, pageApi = false, reach, refetch = false, scale }: { skillLoaded: boolean; sees: boolean; pageApi?: boolean; reach: SandboxReach; refetch?: boolean; scale?: number }
+  {
+    skillLoaded,
+    sees,
+    pageApi = false,
+    reach,
+    lineReach,
+    refetch = false,
+    scale
+  }: { skillLoaded: boolean; sees: boolean; pageApi?: boolean; reach: SandboxReach; lineReach: SandboxReach; refetch?: boolean; scale?: number }
 ): Tool[] {
   const c = toolContext(deps, skillLoaded, scale);
   const tools: Tool[] = [
-    bashTool(c, reach, refetch),
+    bashTool(c, lineReach, refetch),
     ...(c.offers('read') ? [readTool(c, sees)] : []),
     writeTool(c, reach, refetch, pageApi),
     ...(c.offers('write') ? [editTool(c)] : []),
     ...(c.offers('page') ? [previewTool(c, sees, pageApi)] : []),
-    fetchTool(c, reach)
+    ...(deps.webUse() ? [fetchTool(c, reach)] : [])
   ];
   if (c.hasFolder) return tools;
   // A call that makes the working folder says so, with the tools that come with it: the note sent with the user's

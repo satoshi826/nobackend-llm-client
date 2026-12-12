@@ -1,6 +1,6 @@
 // The shell's own commands in the sandbox: sqlite3 on SQLite's WebAssembly (a file of the app's), functions and date, and
-// an output too long for the model, cut in its middle; and curl, which asks as code does and reaches what node's fetch
-// reaches, with what it saves read by node as a Buffer
+// an output too long for the model, cut in its middle; and curl, which asks as fetch_file does (no card of its own) and
+// reaches what node's fetch reaches, with what it saves read by node as a Buffer
 import { addVenice, type Flow, send, sentMessages, settled } from './helpers.ts';
 
 const latest = (page: Parameters<Flow['run']>[0]['page']) => page.locator('[data-message-id]').last();
@@ -54,7 +54,7 @@ const CURL = 'curl -fsS -o items.json https://other.example/items.json; echo "cu
 export const shellCurl: Flow = {
   name: 'shell-curl',
   label:
-    "a curl line asks on its card as code does → run, it is blocked from a site not on the list, saying why, and the site is asked about: Allow once → run again, it saves the answer in the working folder → node reads that file as a Buffer",
+    'a curl line runs with no card of its own, as fetch_file, while running code asks: it is blocked from a site not on the list, saying why, and the site is asked about on its card: Allow once → run again, it saves the answer in the working folder, with no card → node reads that file as a Buffer, asking on its card as code does',
   // The sandbox's CSP refuses the site until it is allowed, and the browser says so
   expected: ['other.example/', 'net::ERR_'],
   sandboxReach: ['https://other.example'],
@@ -66,7 +66,6 @@ export const shellCurl: Flow = {
     await settled(page);
 
     await send(page, bash(CURL));
-    await approve(page);
     const ask = latest(page).getByRole('group', { name: 'Allow a site' });
     await ask.getByText('Blocked a request to other.example: not among the allowed sites.').waitFor({ timeout: 30_000 });
     await ask.getByRole('button', { name: 'Allow once' }).click();
@@ -75,7 +74,6 @@ export const shellCurl: Flow = {
     await settled(page);
 
     await send(page, bash(CURL));
-    await approve(page);
     await latest(page).getByText(/^結果: curl: 0\s*\[saved: 1 file made\]$/).waitFor({ timeout: 30_000 });
     await settled(page);
 

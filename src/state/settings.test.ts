@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { codeLanguages, DEFAULT_SETTINGS, settingsFrom, switchLanguage } from './settings';
+import { codeLanguages, DEFAULT_SETTINGS, modelNetwork, settingsFrom, switchLanguage } from './settings';
 import { PRESETS } from '../lib/providers/registry';
 import { PASSTHROUGH_HEADERS } from '../lib/vault/protocol';
 
@@ -41,6 +41,32 @@ describe('the languages models run code in', () => {
   });
   it('are none while models may not run code', () => {
     expect(codeLanguages(withCode('deny', true, true))).toEqual([]);
+  });
+});
+
+// docs/principles.md §2: a page and the user's Run take the sandbox's network (B) alone; a model's code needs the code
+// permission, models' use of the web (A) and B; curl A and B; the web tools A
+describe("what a model reaches of the network, by models' use of the web and Settings → Running code", () => {
+  const cases = [
+    // A, code permission, B → models run code, the network of their code and curl
+    [true, 'ask', 'allowlist', true, 'allowlist'],
+    [true, 'ask', 'web', true, 'web'],
+    [true, 'ask', 'none', true, 'none'],
+    [true, 'deny', 'allowlist', false, 'allowlist'],
+    [false, 'ask', 'allowlist', true, 'webOff'],
+    [false, 'ask', 'web', true, 'webOff'],
+    [false, 'ask', 'none', true, 'webOff'],
+    [false, 'deny', 'web', false, 'webOff']
+  ] as const;
+  it.each(cases)('use of the web %s, code %s, network %s', (modelWeb, run_code, sandboxNetwork, runs, network) => {
+    const s = { ...DEFAULT_SETTINGS, modelWeb, sandboxNetwork, toolPermissions: { ...DEFAULT_SETTINGS.toolPermissions, run_code } };
+    expect(codeLanguages(s).length > 0).toBe(runs);
+    expect(modelNetwork(s)).toBe(network);
+  });
+  it('is on by default, and kept as stored', () => {
+    expect(DEFAULT_SETTINGS.modelWeb).toBe(true);
+    expect(settingsFrom({ modelWeb: false }).modelWeb).toBe(false);
+    expect(settingsFrom({ modelWeb: 'no' }).modelWeb).toBe(true);
   });
 });
 

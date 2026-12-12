@@ -90,7 +90,8 @@
   The script is inline: a page without an origin cannot load module scripts from the server. The build puts
   sandbox/rewrite.js, sandbox/storage.js, sandbox/node.js, sandbox/node-test.js and sandbox/net.js into it at REWRITE,
   STORAGE, NODE, NODETEST and NET (vite.config.ts), inside its function, so the shown page finds no names of ours, and at NETWORK what its CSP lets it reach:
-  NETWORK = { network: 'web' | 'allowlist' | 'none', hosts: [] }, hosts filled with the allowed ones at connect.
+  NETWORK = { network: 'web' | 'allowlist' | 'none', hosts: [] }, hosts filled with the allowed ones at connect, and on the
+  page of no network webOff set at connect when that is because the user turned off models' use of the web.
 -->
 <html>
   <head>
@@ -381,7 +382,7 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
               }
             );
           });
-          py.postMessage({ files, network: { network: NETWORK.network }, ahead });
+          py.postMessage({ files, network: { network: NETWORK.network, webOff: NETWORK.webOff === true }, ahead });
           // What it imported is what it was started with, until its run names its own
           return { py, url, source, files, imported: ahead };
         }
@@ -714,7 +715,7 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           // Why the sandbox's network keeps an address from loading; nothing when it lets it through (it failed there)
           const unreachable = (ref, script) => {
             const save = ': save it with fetch_file' + (script ? ', e.g. at vendor/' + script + ',' : '') + ' and load it by a relative path)';
-            if (NETWORK.network === 'none') return ' (the sandbox has no network, as set in Settings → Running code' + save;
+            if (NETWORK.network === 'none') return (NETWORK.webOff ? " (the user turned off models' use of the web, in Settings → Web" : ' (the sandbox has no network, as set in Settings → Running code') + save;
             let u;
             try {
               u = new URL(ref, location.href);
@@ -871,6 +872,7 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
         function onConnect(e) {
           if (e.source !== parent || port || (e.data || {}).type !== 'connect' || !e.ports[0]) return;
           if (NETWORK.network === 'allowlist' && !allow(e.data.allow)) return;
+          if (NETWORK.network === 'none' && e.data.webOff === true) NETWORK.webOff = true;
           refetchOn = e.data.refetch === true;
           port = e.ports[0];
           port.onmessage = onPortMessage;

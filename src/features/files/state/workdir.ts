@@ -28,7 +28,7 @@ import { t as tm } from '../../../lib/messages';
 import { fetchFromWeb } from '../../../state/fetch-page';
 import type { Fetched } from '../../../lib/fetcher/protocol';
 import { SANDBOX_REFETCH } from '../../../lib/fetcher/config';
-import { codeLanguages, settings } from '../../../state/settings';
+import { codeLanguages, modelNetwork, settings } from '../../../state/settings';
 import { CODE_LANGUAGES } from '../../../../sandbox/shell-protocol';
 import type { SandboxReach } from '../../../lib/sandbox/client';
 import { installedPython, installPython } from '../../../lib/sandbox/python';
@@ -354,8 +354,10 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
   }
   const skills = skillsOf(messages);
   const skillLoaded = [...loadedSkills(messages)].some((name) => skills.list().some((s) => s.name === name));
-  // As the tools' descriptions tell it, for the whole reply (a page is tried as runReach says)
+  // As the tools' descriptions tell it, for the whole reply: what pages reach, and a model's lines (a line runs, and a
+  // page is tried, as runReach says)
   const reach = sandboxReach();
+  const lineReach = sandboxReach(modelNetwork(settings.value));
   return makeFileTools(
     {
       workDir: dir,
@@ -420,17 +422,18 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
       codeLanguages: () => codeLanguages(settings.value),
       python: { installed: async () => !!(await installedPython()), install: installPython },
       deletesFreely: () => settings.value.toolPermissions[DELETE_FILES] === 'allow',
+      webUse: () => settings.value.modelWeb,
       toolNames: () => toolsNow(ctx)
     },
-    { skillLoaded, sees, reach, refetch: SANDBOX_REFETCH, scale, pageApi: settings.value.pageApi }
+    { skillLoaded, sees, reach, lineReach, refetch: SANDBOX_REFETCH, scale, pageApi: settings.value.pageApi }
   );
 }
 
 /**
- * What a run or a tried page of the conversation `convId` reaches: as the network is now (the user may have answered
- * a question since the reply began), with the sites allowed for this once
+ * What a model's run or tried page in the conversation `convId` reaches: as the network and models' use of the web
+ * are now (the user may have answered a question since the reply began), with the sites allowed for this once
  */
-const runReach = (convId: string): SandboxReach => sandboxReach(undefined, takeOnce(convId));
+const runReach = (convId: string): SandboxReach => sandboxReach(modelNetwork(settings.value), takeOnce(convId));
 
 /** What a line the user ran did */
 export interface UserRun {
@@ -474,7 +477,7 @@ export async function runAsUser(line: string, place: RunPlace, reach: SandboxRea
     deleted: (files) => deletedFiles(files, !!conv?.temporary),
     scale: 1,
     reach: () => reach
-  })(line, { missing: {}, code: 'run', languages: [...CODE_LANGUAGES], signal });
+  })(line, { missing: {}, code: 'run', languages: [...CODE_LANGUAGES], curl: false, signal });
   const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, ...(r.blocked ? { blocked: r.blocked } : {}), changes: [] };
   if (r.stopped) return { ...base, unsaved: { why: 'stopped', detail: r.stopped } };
   if (r.refused || r.verdict === 'ask' || (r.verdict === 'askDelete' && settings.value.toolPermissions[DELETE_FILES] !== 'allow')) return { ...base, unsaved: { why: 'refused' } };

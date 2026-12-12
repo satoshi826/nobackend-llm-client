@@ -71,9 +71,8 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     let sql: Promise<SqlEngine> | undefined;
     const sqlite = sqliteCommand(() => (sql ??= sqliteFiles().then(loadSqlite)));
     const code = job.languages.length ? codeCommands(job.languages, { mode: job.code, record: (s) => scripts.push(s), first: ['/user', ...job.scratch] }, page, pyodide) : [];
-    // curl asks as running code does, so it is there while any language is
     let reachesWeb = false;
-    const curl = job.languages.length ? [curlCommand({ mode: job.code, reached: () => (reachesWeb = true), ...(page?.fetch ? { fetch: page.fetch } : {}) })] : [];
+    const curl = job.curl ? [curlCommand({ mode: job.code, reached: () => (reachesWeb = true), ...(page?.fetch ? { fetch: page.fetch } : {}) })] : [];
     const shell = makeShell({ commands: [...COMMANDS, sqlite, ...code, ...curl], missing: (name) => missing.get(name), limits: job.limits });
     const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal });
     return { ...r, changes: fs.changes(), scripts, ...(reachesWeb ? { reachesWeb: true as const } : {}) };

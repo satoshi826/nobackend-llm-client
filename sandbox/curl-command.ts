@@ -2,9 +2,9 @@
 // (shell-host.ts) beside python3 and node; the shell itself knows nothing of it. It reaches what node's fetch reaches,
 // through the same fetch (sandbox/net.js, given by the sandbox page): the network set in Settings → Running code, a
 // site not allowed told to the app (which asks the user after the line), the reason a request failed in its error, and
-// in a build with a relay a GET the site refused fetched again through the app. Like the commands that run code, it
-// asks as running code does and is not there when running code is off: in a 'dry' job it only says that the line
-// reaches the web, and runs nothing. It reads the files it sends and writes the files it saves through the shell's
+// in a build with a relay a GET the site refused fetched again through the app. It is there while models may use the
+// web (Settings → Web), whatever running code says, and asks as fetch_file does (no card of its own: the network asks
+// about a site not allowed); in a 'dry' job it only says that the line reaches the web, and runs nothing. It reads the files it sends and writes the files it saves through the shell's
 // filesystem, so what it saves comes back as the line's changes. The browser makes the request: it follows redirects
 // whatever -L says, sets some headers itself (User-Agent and Cookie among them), and lets code read only the headers a
 // site exposes.
@@ -16,7 +16,7 @@ export const CURL_USAGE = 'curl [OPTION]... URL...';
 
 export interface CurlHost {
   mode: 'dry' | 'run';
-  /** Told that the line reaches the web, in every mode: it asks as a line that runs code does */
+  /** Told that the line reaches the web, in every mode: a 'dry' line runs again for real */
   reached(): void;
   /** Requests as the sandbox page's network lets them through (sandbox/net.js); none where there is no page */
   fetch?: typeof fetch;

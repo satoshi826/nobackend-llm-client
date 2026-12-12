@@ -5,7 +5,8 @@
 // Python worker), so it must keep to plain functions that use only what a worker has. It must not contain a closing
 // script tag.
 //   sandboxRefuses(href, network): why the sandbox's CSP keeps it from an address, or '' when it lets it through;
-//   network is { network: 'web' | 'allowlist' | 'none', hosts } (hosts: the allowed sites).
+//   network is { network: 'web' | 'allowlist' | 'none', hosts, webOff } (hosts: the allowed sites; webOff: none because
+//   the user turned off models' use of the web, for a model's run or tried page).
 //   explainFetch(plain, network, lead, again, blocked, elsewhere): plain, but a request that fails as the network fails
 //   rejects with an error that says why, after lead and the address ('Failed to fetch https://…: …'). again(url), when
 //   given, is asked to fetch a GET again that the site refused (CORS): it resolves to { url, mime, data }, which becomes
@@ -19,7 +20,7 @@
 
 /** Why the sandbox does not reach an address, or '' when it does (an https address it may reach) */
 function sandboxRefuses(href, network) {
-  if (network.network === 'none') return "the sandbox's network is off in Settings → Running code";
+  if (network.network === 'none') return network.webOff ? "the user turned off models' use of the web (Settings → Web)" : "the sandbox's network is off in Settings → Running code";
   let u;
   try {
     u = new URL(href);

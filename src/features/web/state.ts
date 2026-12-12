@@ -14,6 +14,7 @@ import { parseModelRef, providerOptionsFor, recordUsage } from '../../state/requ
 import { defineFeatureSettings } from '../../state/feature-settings';
 import { booleanOf, fieldsOf, isOneOf, stringOf } from '../../lib/parse';
 import { registerToolProvider } from '../../state/tool-registry';
+import { settings } from '../../state/settings';
 import { chatOptionsOf, toolOn } from '../../state/chat-options';
 import { t } from './messages';
 import { extractText } from '../files';
@@ -53,10 +54,10 @@ export function nativeSearchFor(providerId: string, modelId: string): boolean {
  * How a reply searches the web.
  * - native: the chat provider's own search (no extra key; billed by the provider; no per-search confirmation)
  * - tools: a tool-calling model + a Tavily key (fallback, or when the user prefers it)
- * - null: off in settings, or no way to search with this model
+ * - null: off in settings (search, or models' use of the web), or no way to search with this model
  */
 export function searchRouteFor(providerId: string, modelId: string): SearchRoute {
-  if (!webSettings.value.value.enabled) return null;
+  if (!settings.value.modelWeb || !webSettings.value.value.enabled) return null;
   return pickRoute(nativeSearchFor(providerId, modelId), !!modelOf(providerId, modelId)?.capabilities.tools && keyReady('tavily'));
 }
 
@@ -117,8 +118,9 @@ registerToolProvider({
   label: () => t('tabLabel'),
   tools: ({ conv, model }) => [
     ...(searchRouteFor(conv.providerId, conv.modelId) === 'tools' ? [webSearchTool] : []),
-    // Only for models that call tools: for the others web offers no tool, and keeps its own search when fetch_url is off
-    ...(model?.capabilities.tools ? [makeFetchUrlTool(pageReader(conv), resultScale(model.contextLength))] : [])
+    // Only for models that call tools, while models may use the web: for the others web offers no tool, and keeps its
+    // own search when fetch_url is off
+    ...(model?.capabilities.tools && settings.value.modelWeb ? [makeFetchUrlTool(pageReader(conv), resultScale(model.contextLength))] : [])
   ],
   // The provider's own search is not a tool sent to the model; the chat can still turn it off, as web_search
   switches: ({ conv }) => (searchRouteFor(conv.providerId, conv.modelId) === 'native' ? [{ name: webSearchTool.name, label: webSearchTool.label }] : []),

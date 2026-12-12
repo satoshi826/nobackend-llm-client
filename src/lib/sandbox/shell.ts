@@ -40,7 +40,7 @@ export interface ShellRun {
   changes: ShellChange[];
   /** What its python3 and node commands were given to run (none when it was stopped or failed) */
   scripts: CodeScript[];
-  /** A command of it reaches the web (curl): it asks as a line that runs code does */
+  /** A command of it reaches the web (curl): in a 'dry' job it reached nothing, and the line runs again for real */
   reachesWeb?: true;
   /** The ids of the tree's files whose content it was given */
   read: string[];

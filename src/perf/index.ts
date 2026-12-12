@@ -362,7 +362,7 @@ function shellFolder(files: number, folders: number) {
  */
 async function shell(o: { line: string; files: number; folders: number }) {
   const { tree, texts } = shellFolder(o.files, o.folders);
-  const job = { line: o.line, cwd: '/user/work', env: { HOME: '/user/work', USER: 'user', PATH: '/bin' }, tty: true, tree, scratch: ['/tmp'], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 50 * 1024 * 1024 }, code: 'dry' as const, languages: [] };
+  const job = { line: o.line, cwd: '/user/work', env: { HOME: '/user/work', USER: 'user', PATH: '/bin' }, tty: true, tree, scratch: ['/tmp'], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 50 * 1024 * 1024 }, code: 'dry' as const, languages: [], curl: false };
   const r = await runShell(job, { read: async (e) => texts.get(e.id) ?? new Uint8Array() });
   const data = r.changes.reduce((n, c) => n + ('data' in c ? c.data.length : 0), 0);
   const json = JSON.stringify(r.changes.map((c) => ('data' in c ? { ...c, data: null } : c))).length;

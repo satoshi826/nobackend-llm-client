@@ -7,6 +7,7 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 | [no-folder](no-folder.md) | 1122 | 159 | 208 | 1489 |
 | [working-folder](working-folder.md) | 2160 | 159 | 195 | 2514 |
 | [network-off](network-off.md) | 2081 | 159 | 195 | 2435 |
+| [web-off](web-off.md) | 1762 | 92 | 195 | 2049 |
 | [python-off](python-off.md) | 2100 | 159 | 195 | 2454 |
 | [skill-loaded](skill-loaded.md) | 1629 | 159 | 371 | 2159 |
 | [attachment](attachment.md) | 2160 | 159 | 272 | 2591 |

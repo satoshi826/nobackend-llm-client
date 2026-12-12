@@ -568,6 +568,16 @@ export const SCENES: Scene[] = [
     }
   },
   {
+    name: 'web-off',
+    about: 'The working-folder scene with models\u2019 use of the web off (Settings \u2192 Web): no web_search, fetch_url or fetch_file, no curl in bash, and the code bash runs reaches no site.',
+    conv: conversation('c-no-web', 'sales-report/'),
+    async setup(conv) {
+      settings.value = { ...DEFAULT_SETTINGS, modelWeb: false };
+      await salesFolder(conv);
+      return [userMessage(conv, [], REQUEST)];
+    }
+  },
+  {
     name: 'python-off',
     about: 'The working-folder scene with Python turned off (Settings \u2192 Running code \u2192 Python): bash has node and no python3.',
     conv: conversation('c-no-python', 'sales-report/'),

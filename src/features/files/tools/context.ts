@@ -46,12 +46,14 @@ export const ASKED_SITES = 'a request to another site fails, its error saying so
 const REQUESTS: Record<CodeLanguage, string> = { javascript: "node's fetch", python: "Python's requests, urllib or pyodide.http.open_url" };
 
 /**
- * How the commands of these languages (python3, node), and curl with them, reach the web in a bash line, as the
- * sandbox's network lets them (Settings → Running code); refetch: a GET a site refuses is fetched again through the app
+ * How the commands of these languages (python3, node), and curl, reach the web in a bash line, as the sandbox's network
+ * lets them (Settings → Running code); with models' use of the web off (Settings → Web), curl is not there and their
+ * code reaches nothing. refetch: a GET a site refuses is fetched again through the app
  */
 export function codeReach(languages: CodeLanguage[], reach: SandboxReach, refetch: boolean): string {
+  if (reach === 'webOff') return languages.length ? ' The code has no network: the user turned off your use of the web (Settings → Web).' : '';
   if (reach === 'none') return ' They have no network (Settings → Running code).';
-  const how = `${inWords([...languages.map((l) => REQUESTS[l]), 'curl'], 'and')} reach`;
+  const how = `${inWords([...languages.map((l) => REQUESTS[l]), 'curl'], 'and')} ${languages.length ? 'reach' : 'reaches'}`;
   const again = refetch ? REFETCH_NOTE : '';
   if (reach === 'web') return ` ${how} any https address; a failed request's error says why.${again}`;
   return ` ${how} only the sites the user allows (the library CDNs at first); ${ASKED_SITES}, after the line: the result says which, and the line runs again to reach it.${again}`;

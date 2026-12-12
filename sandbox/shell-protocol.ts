@@ -38,6 +38,8 @@ export interface ShellJob {
   code: 'dry' | 'run';
   /** The languages whose commands there are (none: no command runs code) */
   languages: CodeLanguage[];
+  /** Whether curl is there (models may use the web) */
+  curl: boolean;
 }
 
 /** The languages the shell runs code in, and the command that runs each (Python also as python) */
@@ -59,8 +61,8 @@ function parseEntry(v: unknown): ShellEntry | undefined {
 /** A job as the shell's worker takes it, or undefined when it is not exactly one */
 export function parseShellJob(v: unknown): ShellJob | undefined {
   if (!isRecord(v)) return undefined;
-  const { line, cwd, env, tty, scratch, missing, limits, code, languages } = v;
-  if (typeof line !== 'string' || typeof cwd !== 'string' || !isStringMap(env) || typeof tty !== 'boolean' || !isStrings(scratch) || !isStringMap(missing) || !isOneOf(CODE_MODES, code)) return undefined;
+  const { line, cwd, env, tty, scratch, missing, limits, code, languages, curl } = v;
+  if (typeof line !== 'string' || typeof cwd !== 'string' || !isStringMap(env) || typeof tty !== 'boolean' || !isStrings(scratch) || !isStringMap(missing) || !isOneOf(CODE_MODES, code) || typeof curl !== 'boolean') return undefined;
   const langs = listOf(languages).filter((l) => isOneOf(CODE_LANGUAGES, l));
   if (!Array.isArray(languages) || langs.length !== languages.length) return undefined;
   if (!isRecord(limits) || !isNumber(limits.stdout) || !isNumber(limits.stderr) || !isNumber(limits.buffer) || !Array.isArray(v.tree)) return undefined;
@@ -70,7 +72,7 @@ export function parseShellJob(v: unknown): ShellJob | undefined {
     if (!entry) return undefined;
     tree.push(entry);
   }
-  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, code, languages: langs };
+  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, code, languages: langs, curl };
 }
 
 /** The Pyodide the app ships (package.json), where its packages come from, and its Python (pyodide-lock.json's info.python) */
@@ -258,7 +260,7 @@ export function parseWireChange(v: unknown): WireChange | undefined {
 
 /**
  * Worker → sandbox page → app at the end of a run (blocked: added by the page, the sites its code asked for that it may
- * not reach). reachesWeb: a command of the line reaches the web (curl), so the line asks as one that runs code does
+ * not reach). reachesWeb: a command of the line reaches the web (curl), so the line runs again for real
  */
 export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: { stdout?: Gap; stderr?: Gap }; changes: WireChange[]; scripts: CodeScript[]; reachesWeb?: true } | { error: string };
 

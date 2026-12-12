@@ -48,9 +48,9 @@ describe('about_app', () => {
     expect(out.content).toContain('- Model: mock-model (venice); images: yes; tools: yes');
     expect(out.content).not.toMatch(/my private question|my own instructions/);
     expect(out.media).toBeUndefined();
-    // The fixed text stays short: about 300 to 500 tokens
+    // The fixed text stays short: about 300 to 550 tokens
     expect(estimateTokens(ABOUT_APP_TEXT)).toBeGreaterThan(300);
-    expect(estimateTokens(ABOUT_APP_TEXT)).toBeLessThan(500);
+    expect(estimateTokens(ABOUT_APP_TEXT)).toBeLessThan(550);
   });
 });
 

@@ -39,7 +39,7 @@ async function shell(line: string, files: Record<string, string>, parsed: (s: Pa
   for (const path of Object.keys(files)) for (let d = path.slice(0, path.lastIndexOf('/')); d; d = d.slice(0, d.lastIndexOf('/'))) dirs.add(d);
   for (const d of [...dirs].sort()) entries.push({ id: d, path: d, kind: 'dir', size: 0, mtime: 0, mode: 0o755, owner: 'user' });
   for (const [path, text] of Object.entries(files)) entries.push({ id: path, path, kind: 'file', size: enc.encode(text).length, mtime: 0, mode: 0o644, owner: 'user' });
-  const job: ShellJob = { line, cwd: '/user', env: {}, tty: false, tree: entries, scratch: [], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 }, code: 'run', languages: ['javascript', 'python'] };
+  const job: ShellJob = { line, cwd: '/user', env: {}, tty: false, tree: entries, scratch: [], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 }, code: 'run', languages: ['javascript', 'python'], curl: true };
   const asked: { parse: ParseScript[][]; run: NodeJob[] } = { parse: [], run: [] };
   let news: (m: PageNews) => void = () => {};
   const page: PageLink = {

@@ -11,11 +11,14 @@ import { isOneOf, isRecord, messageOf } from '../parse';
 import { parseParsed, type Parsed, type ParseScript } from '../../../sandbox/shell-protocol';
 
 export { isSiteHost, LIBRARY_HOSTS, SANDBOX_NETWORKS, type SandboxNetwork } from '../../../csp.config';
-/** What the sandbox reaches: any https address, nothing, or the sites listed (hosts) */
-export type SandboxReach = 'web' | 'none' | readonly string[];
+/**
+ * What the sandbox reaches: any https address, nothing, nothing because the user turned off models' use of the web
+ * (a model's run or tried page; its page says so), or the sites listed (hosts)
+ */
+export type SandboxReach = 'web' | 'none' | 'webOff' | readonly string[];
 /** The user's answer about sites not allowed that the sandbox asked for: allow them this once, always (to the list), every site from now on (no more asking), or not */
 export type SiteAnswer = 'once' | 'always' | 'all' | 'deny';
-const networkOf = (reach: SandboxReach): SandboxNetwork => (typeof reach === 'string' ? reach : 'allowlist');
+const networkOf = (reach: SandboxReach): SandboxNetwork => (reach === 'webOff' ? 'none' : typeof reach === 'string' ? reach : 'allowlist');
 /** The sandbox page for what it reaches */
 export const sandboxUrl = (reach: SandboxReach) => `${import.meta.env.BASE_URL}${sandboxPage(networkOf(reach))}`;
 /** The sites blocked that the sandbox told of, in their own shape only (hosts, each once) */
@@ -46,7 +49,8 @@ export function refetchThrough(f: Refetch) {
 
 /**
  * Wait for the sandbox page in a frame to announce itself, then hand it a private port, whether it may ask for GETs to
- * be fetched again (refetch), and on the page of the allowed sites, those sites and their CSP
+ * be fetched again (refetch), on the page of no network whether that is because models may not use the web (webOff),
+ * and on the page of the allowed sites, those sites and their CSP
  */
 export function connect(frame: HTMLIFrameElement, reach: SandboxReach, signal?: AbortSignal): Promise<MessagePort> {
   return new Promise((resolve) => {
@@ -56,7 +60,7 @@ export function connect(frame: HTMLIFrameElement, reach: SandboxReach, signal?: 
       window.removeEventListener('message', onMessage);
       const ch = new MessageChannel();
       const hosts = typeof reach === 'string' ? null : reach.filter(isSiteHost);
-      page.postMessage({ type: 'connect', ...(refetch ? { refetch: true } : {}), ...(hosts ? { allow: { hosts, csp: sandboxCsp(hosts, false) } } : {}) }, '*', [ch.port2]);
+      page.postMessage({ type: 'connect', ...(refetch ? { refetch: true } : {}), ...(reach === 'webOff' ? { webOff: true } : {}), ...(hosts ? { allow: { hosts, csp: sandboxCsp(hosts, false) } } : {}) }, '*', [ch.port2]);
       resolve(ch.port1);
     };
     window.addEventListener('message', onMessage);

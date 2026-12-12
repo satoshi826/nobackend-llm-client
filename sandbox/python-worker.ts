@@ -19,10 +19,13 @@ import { parsePyodideFiles, PYODIDE_CDN, PYODIDE_FILES as INDEX, type PyodideFil
 
 const CDN_HOST = new URL(PYODIDE_CDN).host;
 
-/** What the page gives it first: Pyodide's files, what its network reaches, and the modules to import ahead */
+/**
+ * What the page gives it first: Pyodide's files, what its network reaches (webOff: none because the user turned off
+ * models' use of the web), and the modules to import ahead
+ */
 interface Start {
   files: Omit<PyodideFiles, 'worker'>;
-  network: { network: (typeof NETWORKS)[number] };
+  network: { network: (typeof NETWORKS)[number]; webOff: boolean };
   ahead: string[];
 }
 /** Then, when a command takes it: the port to the command */
@@ -50,7 +53,8 @@ function parseFromPage(v: unknown): Start | Take | FileAnswer | undefined {
   if (port instanceof MessagePort) return { port };
   const given = parsePyodideFiles(files);
   const net = isRecord(network) ? network.network : undefined;
-  return given && isOneOf(NETWORKS, net) && isStrings(ahead) ? { files: given, network: { network: net }, ahead } : undefined;
+  const webOff = isRecord(network) && network.webOff === true;
+  return given && isOneOf(NETWORKS, net) && isStrings(ahead) ? { files: given, network: { network: net, webOff }, ahead } : undefined;
 }
 
 // What the CSP blocks here is told to the page, which asks the app about a site the user may allow
@@ -62,6 +66,8 @@ Reflect.set(self, 'importScripts', () => {
 
 let given: Start['files'] | undefined;
 let network: Start['network']['network'] = 'none';
+/** Why the network is none: the user turned off models' use of the web, not the sandbox's network */
+let webOff = false;
 /** Files asked of the page, by number */
 const asked = new Map<number, { resolve(b: Blob | undefined): void; reject(e: Error): void }>();
 let lastAsked = 0;
@@ -132,6 +138,7 @@ onmessage = (e: MessageEvent) => {
     else w?.reject(new TypeError(m.file.error));
   } else if ('files' in m) {
     network = m.network.network;
+    webOff = m.network.webOff;
     begun = { ...m, started: startAhead(m) };
     // A Python that did not start says so to the command that takes it
     begun.started.catch(() => {});
@@ -172,7 +179,7 @@ function serve(port: MessagePort, { files, started }: NonNullable<typeof begun>)
           if (cdn.length) {
             const via = names.filter((n) => !cdn.includes(n) && fromCdn(lock, [n]).some((d) => cdn.includes(d)));
             const needs = via.length ? ` (${inWords(via)} ${via.length === 1 ? 'needs' : 'need'} ${cdn.length === 1 ? 'it' : 'them'})` : '';
-            return `python3: ${inWords(cdn)} ${cdn.length === 1 ? 'is' : 'are'} not in Python's standard library but among Pyodide's packages${needs}, which come from ${CDN_HOST} the first time they are used, and the sandbox's network is off (Settings → Running code). Use the standard library instead, or ask the user to turn the network on.`;
+            return `python3: ${inWords(cdn)} ${cdn.length === 1 ? 'is' : 'are'} not in Python's standard library but among Pyodide's packages${needs}, which come from ${CDN_HOST} the first time they are used, and ${webOff ? "the user turned off models' use of the web (Settings → Web)" : "the sandbox's network is off (Settings → Running code)"}. Use the standard library instead, or ask the user to turn ${webOff ? 'it' : 'the network'} on.`;
           }
           if (missing.length) return `python3: could not load ${inWords(missing)} from ${fromCdn(lock, missing).length ? PYODIDE_CDN : 'the app'}${errors.length ? `: ${errors.join('; ')}` : ''}`;
         }

@@ -1,5 +1,6 @@
-// Settings → Web: searching (on/off, the model's built-in search or Tavily, the route each connection ends up with, the Tavily
-// key) and fetching pages (fetch_url on/off, the model that reads pages, the ways the fetch page tries)
+// Settings → Web: models' use of the web (on/off: search, fetching, curl and their code's network); while it is on,
+// searching (on/off, the model's built-in search or Tavily, the route each connection ends up with, the Tavily key) and
+// fetching pages (fetch_url on/off, the model that reads pages); and the ways the fetch page tries
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { saveSettings, settings } from '../../../state/settings';
@@ -47,57 +48,64 @@ export function SearchSettings() {
   ];
   return (
     <div class="space-y-8">
-      <Group title={t('settings.searchTitle')} help={t('settings.routesNote')}>
-        <ToggleRow checked={w.enabled} onChange={(v) => void webSettings.save({ enabled: v })} label={t('settings.enabled')}>
-          {anyNative && (
-            <Row
-              label={t('settings.engine')}
-              control={
-                <Select aria-label={t('settings.engine')} value={w.searchEngine} onChange={(e) => {
-                    const v = e.currentTarget.value;
-                    if (isOneOf(SEARCH_ENGINES, v)) void webSettings.save({ searchEngine: v });
-                  }}>
-                  <option value="builtin">{t('settings.engineNative')}</option>
-                  <option value="tools">Tavily</option>
-                </Select>
-              }
-            />
-          )}
-          {provs.map((p) => {
-            const route = providerSearchRoute(p.id);
-            const note = route === 'native' ? getPreset(p.id).nativeWebSearch?.note : undefined;
-            return (
-              <InfoRow
-                key={p.id}
-                mark={<Icon name={route === 'native' ? 'globe' : 'search'} class={cx('size-4', route ? 'text-ink' : 'text-faint')} />}
-                name={p.name}
-                desc={[route === 'native' ? t('settings.routeNative') : route === 'tools' ? 'Tavily' : t('settings.routeNone'), note].filter(Boolean).join(' — ')}
-              />
-            );
-          })}
-          <PermissionRow label={t('settings.tavilyPermission')} tools={['web_search']} />
-        </ToggleRow>
-        {SERVICE_ORDER.map((id) => {
-          const a = accountById(id);
-          if (!a) return null;
-          return (
-            <AccountRow key={id} id={id} title={a.label} host={a.host} open={open === id} onToggle={() => setOpen(open === id ? '' : id)}>
-              <KeyPanel accountId={id} compact />
-            </AccountRow>
-          );
-        })}
+      <Group>
+        <ToggleRow checked={s.modelWeb} onChange={(v) => saveSettings({ modelWeb: v })} label={t('settings.modelWeb')} help={t('settings.modelWebHelp')} />
       </Group>
+      {s.modelWeb && (
+        <>
+          <Group title={t('settings.searchTitle')} help={t('settings.routesNote')}>
+            <ToggleRow checked={w.enabled} onChange={(v) => void webSettings.save({ enabled: v })} label={t('settings.enabled')}>
+              {anyNative && (
+                <Row
+                  label={t('settings.engine')}
+                  control={
+                    <Select aria-label={t('settings.engine')} value={w.searchEngine} onChange={(e) => {
+                        const v = e.currentTarget.value;
+                        if (isOneOf(SEARCH_ENGINES, v)) void webSettings.save({ searchEngine: v });
+                      }}>
+                      <option value="builtin">{t('settings.engineNative')}</option>
+                      <option value="tools">Tavily</option>
+                    </Select>
+                  }
+                />
+              )}
+              {provs.map((p) => {
+                const route = providerSearchRoute(p.id);
+                const note = route === 'native' ? getPreset(p.id).nativeWebSearch?.note : undefined;
+                return (
+                  <InfoRow
+                    key={p.id}
+                    mark={<Icon name={route === 'native' ? 'globe' : 'search'} class={cx('size-4', route ? 'text-ink' : 'text-faint')} />}
+                    name={p.name}
+                    desc={[route === 'native' ? t('settings.routeNative') : route === 'tools' ? 'Tavily' : t('settings.routeNone'), note].filter(Boolean).join(' — ')}
+                  />
+                );
+              })}
+              <PermissionRow label={t('settings.tavilyPermission')} tools={['web_search']} />
+            </ToggleRow>
+            {SERVICE_ORDER.map((id) => {
+              const a = accountById(id);
+              if (!a) return null;
+              return (
+                <AccountRow key={id} id={id} title={a.label} host={a.host} open={open === id} onToggle={() => setOpen(open === id ? '' : id)}>
+                  <KeyPanel accountId={id} compact />
+                </AccountRow>
+              );
+            })}
+          </Group>
 
-      <Group title={t('settings.fetchTitle')}>
-        <ToggleRow
-          checked={reads}
-          onChange={(v) => saveSettings({ toolPermissions: { ...s.toolPermissions, fetch_url: v ? 'ask' : 'deny' } })}
-          label={t('settings.readToggle')}
-          help={sentences(t('settings.readDesc'), t('settings.readNote'))}
-        >
-          <Row label={t('settings.readerModel')} below={<ModelChoice label={t('settings.readerModel')} value={w.readerModel} onChange={(v) => void webSettings.save({ readerModel: v })} />} />
-        </ToggleRow>
-      </Group>
+          <Group title={t('settings.fetchTitle')}>
+            <ToggleRow
+              checked={reads}
+              onChange={(v) => saveSettings({ toolPermissions: { ...s.toolPermissions, fetch_url: v ? 'ask' : 'deny' } })}
+              label={t('settings.readToggle')}
+              help={sentences(t('settings.readDesc'), t('settings.readNote'))}
+            >
+              <Row label={t('settings.readerModel')} below={<ModelChoice label={t('settings.readerModel')} value={w.readerModel} onChange={(v) => void webSettings.save({ readerModel: v })} />} />
+            </ToggleRow>
+          </Group>
+        </>
+      )}
 
       <Group title={t('settings.ways')} help={sentences(t('settings.waysDesc'), !relay && t('settings.relayBuild'))} footer={relay ? undefined : t('settings.noRelay')}>
         {ways.map(([name, desc], i) => (

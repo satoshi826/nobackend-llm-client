@@ -85,6 +85,11 @@ export interface Settings {
   htmlFilePreview: boolean;
   /** What pages and code in the sandbox reach: only the sites on the user's list (state/sandbox-sites.ts), any https address, or nothing (lib/sandbox/client.ts) */
   sandboxNetwork: SandboxNetwork;
+  /**
+   * Models may use the web (Settings → Web): web_search and the provider's own search, fetch_url, fetch_file, curl in
+   * their shell, and the network of the code they run and the pages they try (modelNetwork). Off, none of these
+   */
+  modelWeb: boolean;
   /** For developers: a page the user shows from the Files tab gets nbl.files and nbl.chat (features/files/state/page-api.ts) */
   pageApi: boolean;
   /** Include images in JSON backups (large) */
@@ -136,6 +141,7 @@ export const DEFAULT_SETTINGS: Settings = {
   runPython: true,
   htmlFilePreview: true,
   sandboxNetwork: 'allowlist',
+  modelWeb: true,
   pageApi: false,
   backupIncludeImages: false,
   suggestionCount: 3,
@@ -195,6 +201,7 @@ export function settingsFrom(stored: unknown): Settings {
     runPython: bool(f.runPython, d.runPython),
     htmlFilePreview: bool(f.htmlFilePreview, d.htmlFilePreview),
     sandboxNetwork: isOneOf(SANDBOX_NETWORKS, f.sandboxNetwork) ? f.sandboxNetwork : d.sandboxNetwork,
+    modelWeb: bool(f.modelWeb, d.modelWeb),
     pageApi: bool(f.pageApi, d.pageApi),
     backupIncludeImages: bool(f.backupIncludeImages, d.backupIncludeImages),
     favoriteModels: stringsOf(f.favoriteModels),
@@ -210,6 +217,13 @@ export function codeLanguages(s: Settings): CodeLanguage[] {
   if (s.toolPermissions.run_code === 'deny') return [];
   return CODE_LANGUAGES.filter((l) => (l === 'javascript' ? s.runJavaScript : s.runPython));
 }
+
+/**
+ * The network of what a model runs (a bash line's code and curl) and of the pages it tries: the sandbox's (Settings →
+ * Running code) while models may use the web, else none, said so ('webOff'). A page the user opens and the user's own
+ * Run take the sandbox's alone
+ */
+export const modelNetwork = (s: Settings): SandboxNetwork | 'webOff' => (s.modelWeb ? s.sandboxNetwork : 'webOff');
 
 /**
  * What turning a language on or off in Settings → Running code changes: that switch; or, for the last one on, the

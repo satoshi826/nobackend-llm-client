@@ -66,6 +66,17 @@ describe('Anthropic web search', () => {
     for (const model of ['claude-sonnet-4-6', 'claude-opus-4-8', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-mythos-preview']) expect(type(model), model).toBe('web_search_20260209');
     for (const model of ['claude-haiku-4-5-20251001', 'claude-opus-4-5-20251101', 'claude-sonnet-4-5']) expect(type(model), model).toBe('web_search_20250305');
   });
+  it('tells the model, where its code tools come with it, that they only filter results and reach none of the user\'s files', () => {
+    const system = (r: Partial<ChatRequest>) => buildAnthropicBody(req(r)).system?.map((b) => b.text).join('\n\n');
+    const tool = { name: 'bash', description: 'Run a line', parameters: { type: 'object' } };
+    const note =
+      "Web search comes with code tools (code_execution, bash_code_execution, text_editor_code_execution) that run on Anthropic's servers only to filter search results: they cannot reach the user's files, and nothing they write is kept.";
+    expect(system({ model: 'claude-sonnet-4-6', webSearch: 'auto', tools: [tool] })).toBe(`${note} For files and running code, use this app's own tools.`);
+    expect(system({ model: 'claude-sonnet-4-6', webSearch: 'auto' })).toBe(note);
+    // Not with the basic version, which has no code tools, nor without web search
+    expect(system({ model: 'claude-sonnet-4-5', webSearch: 'auto', tools: [tool] })).toBeUndefined();
+    expect(system({ model: 'claude-sonnet-4-6', tools: [tool] })).toBeUndefined();
+  });
   it('turns server tool blocks and citations into events, and keeps the blocks verbatim', async () => {
     const cfg: ProviderConfig = providerConfigOf('anthropic')!;
     const evs = await collect(anthropicAdapter.chat(cfg, anthropicPreset, undefined, req({ webSearch: 'auto' }), once(searchTurn)));

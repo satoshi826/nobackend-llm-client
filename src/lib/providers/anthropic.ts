@@ -50,6 +50,12 @@ export function filtersSearch(model: string): boolean {
 const THINKING_BINDING_BETA = 'thinking-binding-controls-2026-08-01';
 /** The instruction for an answer asked for as any JSON object */
 const JSON_ONLY = 'Answer with one JSON object only, with no text before or after it.';
+/**
+ * What the code tools that come with web_search_20260209 are, said in the system prompt where it is sent: models took
+ * them for the app's own shell and files. appTools: the app's own tools are sent too
+ */
+const searchCodeNote = (appTools: boolean) =>
+  `Web search comes with code tools (code_execution, bash_code_execution, text_editor_code_execution) that run on Anthropic's servers only to filter search results: they cannot reach the user's files, and nothing they write is kept.${appTools ? " For files and running code, use this app's own tools." : ''}`;
 
 /** A message as the app sends it: its content blocks, the app's own or those of a step kept as received */
 type AnthropicMessage = { role: 'user' | 'assistant'; content: unknown[] };
@@ -172,7 +178,8 @@ export function buildAnthropicBody(req: ChatRequest): AnthropicBody {
   const off = p.reasoningEffort === 'none';
   if (p.reasoningEffort && !off) output.effort = p.reasoningEffort;
   if (Object.keys(output).length) body.output_config = output;
-  const instructions = format?.type === 'json' ? [system, JSON_ONLY].filter(Boolean).join('\n\n') : system;
+  const filters = !!req.webSearch && filtersSearch(req.model);
+  const instructions = [system, filters ? searchCodeNote(!!req.tools?.length) : '', format?.type === 'json' ? JSON_ONLY : ''].filter(Boolean).join('\n\n');
   if (instructions) body.system = [{ type: 'text', text: instructions, cache_control: { type: 'ephemeral' } }];
   // Turned off (with nothing else: display and block_binding are refused with it); else adaptive where the model
   // thinks by default or a level was chosen (a model with no adaptive thinking takes the level as its effort alone),
@@ -184,7 +191,7 @@ export function buildAnthropicBody(req: ChatRequest): AnthropicBody {
     body.thinking = { type: 'adaptive', display: 'summarized', ...(how.byDefault ? { block_binding: { prefix_mismatch_behavior: 'drop_block' } } : {}) };
   if (p.temperature !== undefined) body.temperature = Math.min(1, p.temperature);
   const tools: NonNullable<AnthropicBody['tools']> = (req.tools ?? []).map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
-  if (req.webSearch) tools.push({ type: filtersSearch(req.model) ? 'web_search_20260209' : 'web_search_20250305', name: 'web_search', max_uses: MAX_SEARCHES });
+  if (req.webSearch) tools.push({ type: filters ? 'web_search_20260209' : 'web_search_20250305', name: 'web_search', max_uses: MAX_SEARCHES });
   if (tools.length) body.tools = tools;
   const choice = req.toolChoice;
   if (choice && tools.length) body.tool_choice = choice === 'required' ? { type: 'any' } : typeof choice === 'string' ? { type: choice } : { type: 'tool', name: choice.name };

@@ -50,8 +50,11 @@ export const shareTarget: Flow = {
     await security.getByLabel('Passphrase (confirm)').fill(passphrase);
     await security.getByRole('button', { name: 'Set passphrase' }).click();
     await security.getByText('encrypted with your passphrase (unlocked)').waitFor();
+    // The app then encrypts its data with the new key: a share (a reload) before that ends finds the data in the clear
+    // and the app unlocked, with only the keys locked
+    await page.getByRole('status').filter({ hasText: 'Encrypted your conversations' }).waitFor();
     await share(page, url, { title: '', text: 'Shared while locked', url: '' }, { name: 'locked.md', mimeType: 'text/markdown', text: '# Later' });
-    await page.getByRole('heading', { name: 'Locked' }).waitFor();
+    await page.getByRole('heading', { name: 'Locked', exact: true }).waitFor();
     const unlock = vault(page, 'Unlock');
     await unlock.getByLabel('Passphrase').fill(passphrase);
     await unlock.getByRole('button', { name: 'Unlock' }).click();

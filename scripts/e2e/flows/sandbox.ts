@@ -28,8 +28,8 @@ export const sandboxNetwork: Flow = {
   name: 'sandbox-network',
   label:
     "Settings → Running code is on Ask by default: the list starts with the library sites, a site is added and one removed → a listed site is reached; one not listed is blocked and the run's card asks: Allow once → the next run reaches it; the run after asks again: Always allow → the site is in the list → a page shown from the Files tab loads a script from a site not listed: asked under the page, Allow once loads the page again with the script → a run asks again: Allow all sites → the network is on Allow all and the next run reaches the site; a site that does not let the sandbox read its answer (CORS) and one that does not answer fail, each saying why → None: the fetch fails, saying the network is off, and nothing is asked",
-  // The sandbox's CSP refuses what is not allowed, and the browser says so
-  expected: ['other.example/', 'third.example/', 'api.example/off.json', 'net::ERR_'],
+  // The sandbox's CSP refuses what is not allowed, and the browser says so (WebKit names no address for a CORS refusal)
+  expected: ['other.example/', 'third.example/', 'api.example/off.json', 'net::ERR_', 'not allowed by Access-Control-Allow-Origin'],
   sandboxReach: ['https://api.example', 'https://other.example', 'https://third.example'],
   async run({ page, url, a11y, shot }) {
     const requested: string[] = [];

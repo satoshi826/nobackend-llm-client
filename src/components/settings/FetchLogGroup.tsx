@@ -1,6 +1,8 @@
-// Settings → Privacy and data: the log of fetches through the fetch page (lib/fetch-log.ts), newest first, for the user
-// to see what left the browser, above all what went without a question
+// Settings → Privacy and data: the log of fetches through the fetch page (lib/fetch-log.ts), for the user to see what
+// left the browser, above all what went without a question. The group says how many are kept and when the last was;
+// the log itself, newest first, opens in a dialog over Settings
 import { useEffect, useState } from 'preact/hooks';
+import { createPortal } from 'preact/compat';
 import { clearFetchLog, listFetchLog } from '../../state/fetch-page';
 import { conversationTitles, openConversation } from '../../state/conversations';
 import { modal, showToast } from '../../state/ui';
@@ -8,7 +10,7 @@ import type { FetchLogEntry } from '../../lib/fetch-log';
 import { readable } from '../../lib/fetcher/readable';
 import { formatBytes, formatDateTime, formatNumber } from '../../lib/i18n';
 import { askConfirm } from '../ConfirmDialog';
-import { Button, Icon } from '../ui';
+import { Button, Icon, Modal } from '../ui';
 import { Group, Row } from './settings-ui';
 import { t } from './messages';
 
@@ -62,52 +64,66 @@ function Entry({ e }: { e: FetchLogEntry }) {
   );
 }
 
-export function FetchLogGroup() {
-  const [log, setLog] = useState<FetchLogEntry[] | null>(null);
+/** The log, newest first, a page at a time, and clearing it */
+function FetchLogDialog({ log, onCleared, onClose }: { log: FetchLogEntry[]; onCleared(): void; onClose(): void }) {
   const [shown, setShown] = useState(PAGE);
-  useEffect(() => {
-    void listFetchLog().then(setLog);
-  }, []);
-  return (
-    <Group title={t('fetchLog.title')} help={t('fetchLog.help')}>
-      {log?.length ? (
-        <>
-          <ul class="divide-y divide-line">
+  // At the page root: the settings dialog's glass (backdrop-filter) would otherwise hold a fixed layer inside it
+  return createPortal(
+    <Modal title={t('fetchLog.title')} onClose={onClose} fullOnPhone>
+      {log.length ? (
+        <div class="flex flex-col items-start gap-4">
+          <ul class="divide-y divide-line self-stretch rounded-2xl border border-line bg-glass">
             {log.slice(0, shown).map((e) => (
               <Entry key={e.id} e={e} />
             ))}
           </ul>
           {log.length > shown && (
-            <Row
-              below={
-                <Button class="text-xs" onClick={() => setShown(shown + PAGE)}>
-                  {t('fetchLog.more', { n: formatNumber(Math.min(PAGE, log.length - shown)) })}
-                </Button>
-              }
-            />
+            <Button class="text-xs" onClick={() => setShown(shown + PAGE)}>
+              {t('fetchLog.more', { n: formatNumber(Math.min(PAGE, log.length - shown)) })}
+            </Button>
           )}
-          <Row
-            below={
-              <Button
-                variant="danger"
-                onClick={() =>
-                  void askConfirm({ title: t('fetchLog.clearTitle'), message: t('fetchLog.clearMessage'), confirmLabel: t('fetchLog.clearConfirm'), danger: true }).then(async (ok) => {
-                    if (!ok) return;
-                    await clearFetchLog();
-                    setLog([]);
-                    showToast(t('fetchLog.cleared'));
-                  })
-                }
-              >
-                <Icon name="trash" />
-                {t('fetchLog.clear')}
-              </Button>
+          <Button
+            variant="danger"
+            onClick={() =>
+              void askConfirm({ title: t('fetchLog.clearTitle'), message: t('fetchLog.clearMessage'), confirmLabel: t('fetchLog.clearConfirm'), danger: true }).then(async (ok) => {
+                if (!ok) return;
+                await clearFetchLog();
+                onCleared();
+                showToast(t('fetchLog.cleared'));
+              })
             }
-          />
-        </>
+          >
+            <Icon name="trash" />
+            {t('fetchLog.clear')}
+          </Button>
+        </div>
       ) : (
-        <Row hint={log ? t('fetchLog.empty') : undefined} />
+        <p class="text-sm text-muted">{t('fetchLog.empty')}</p>
       )}
+    </Modal>,
+    document.body
+  );
+}
+
+export function FetchLogGroup() {
+  const [log, setLog] = useState<FetchLogEntry[] | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    void listFetchLog().then(setLog);
+  }, []);
+  const latest = log?.[0];
+  return (
+    <Group title={t('fetchLog.title')} help={t('fetchLog.help')}>
+      <Row
+        label={log ? (latest ? t('fetchLog.summary', { n: formatNumber(log.length), time: formatDateTime(latest.at) }) : t('fetchLog.empty')) : undefined}
+        control={
+          <Button variant="outline" class="text-xs" disabled={!log} onClick={() => setOpen(true)}>
+            <Icon name="eye" class="size-3.5" />
+            {t('fetchLog.show')}
+          </Button>
+        }
+      />
+      {open && log && <FetchLogDialog log={log} onCleared={() => setLog([])} onClose={() => setOpen(false)} />}
     </Group>
   );
 }

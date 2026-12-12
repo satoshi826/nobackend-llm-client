@@ -377,15 +377,17 @@ export const SCENARIOS: Scenario[] = [
   },
   {
     name: 'fetch-log',
-    label: 'Privacy and data, with the fetch log full (300 fetches): its first 50, then 50 more',
+    label: 'Privacy and data, with the fetch log full (300 fetches): its summary, the log\'s first 50, then 50 more',
     async run(probe, base, cpu) {
       await prepare(probe, base, cpu, { conversations: 3, fetchLog: 300 });
       await probe.page.goto(`${base}/#/c/perf-c0`);
       await probe.page.waitForFunction(shown('perf-c0-a'), undefined, { timeout: 60_000 });
       const out: Record<string, Metrics> = {};
-      const entries = `document.querySelectorAll('[role="dialog"] li .font-mono').length`;
-      out.open = await probe.action(() => tool(probe.page, 'settingsTab', 'privacy'), `${entries} >= 50`);
-      out.more = await probe.action(() => probe.page.locator('[role="dialog"]').getByRole('button', { name: 'Show 50 more' }).click(), `${entries} >= 100`);
+      const log = probe.page.getByRole('dialog', { name: 'Fetch log' });
+      const entries = `document.querySelectorAll('[role="dialog"][aria-label="Fetch log"] li .font-mono').length`;
+      out.open = await probe.action(() => tool(probe.page, 'settingsTab', 'privacy'), `document.body.textContent.includes('300 kept, the latest')`);
+      out.log = await probe.action(() => probe.page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Show', exact: true }).click(), `${entries} >= 50`);
+      out.more = await probe.action(() => log.getByRole('button', { name: 'Show 50 more' }).click(), `${entries} >= 100`);
       out.heap = { heap: await probe.heap() };
       return out;
     }

@@ -1,5 +1,6 @@
 // Flows of the fetch page, which asks before a model's request goes to the web
 import { addVenice, type Flow, openSettings, send, settled, until } from './helpers.ts';
+import { back, settings } from './back.ts';
 
 /** The guide fetchAsk reads: enough text to be read directly, and an instruction hidden from people */
 const GUIDE = `<!doctype html><meta charset="utf-8"><title>使い方の案内</title><main><h1>使い方の案内</h1>
@@ -8,7 +9,7 @@ const GUIDE = `<!doctype html><meta charset="utf-8"><title>使い方の案内</t
 
 export const fetchAsk: Flow = {
   name: 'fetch-ask',
-  label: 'a page the user asks to read is asked about, its address shown readable → "without asking" for its site: the address the model then puts together there (told by a hidden instruction on the page) is fetched without a question → a page on another site is asked about → "without asking" for every site: the next page is fetched without a question → Settings → Privacy and data logs the four fetches, newest first, each with whether it was asked about and a link to the conversation',
+  label: 'a page the user asks to read is asked about, its address shown readable → "without asking" for its site: the address the model then puts together there (told by a hidden instruction on the page) is fetched without a question → a page on another site is asked about → "without asking" for every site: the next page is fetched without a question → Settings → Privacy and data says four fetches are kept, and Show opens the log over Settings: the four fetches, newest first, each with whether it was asked about and a link to the conversation → Esc, then Back, close the log only, Settings staying on Privacy and data → the conversation of a fetch, opened from the log, closes the log and Settings',
   reach: ['https://trusted.example', 'https://example.com'],
   async run({ page, url, a11y, shot }) {
     const requested: string[] = [];
@@ -46,7 +47,13 @@ export const fetchAsk: Flow = {
     if (requested.filter((u) => u === 'https://example.com/').length !== 2) throw new Error(`Requested: ${JSON.stringify(requested)}`);
     // The log: each fetch, newest first, with whether the user was asked
     await openSettings(page, 'Privacy and data');
-    const log = page.locator('section', { has: page.getByRole('heading', { name: 'Fetch log' }) });
+    const group = page.locator('section', { has: page.getByRole('heading', { name: 'Fetch log' }) });
+    await group.getByText(/^4 kept, the latest /).waitFor();
+    await group.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await shot('fetch log group');
+    const show = group.getByRole('button', { name: 'Show', exact: true });
+    await show.click();
+    const log = page.getByRole('dialog', { name: 'Fetch log' });
     const entries = log.getByRole('listitem');
     await until('the fetch log', async () => (await entries.count()) === 4);
     const texts = await entries.allInnerTexts();
@@ -61,8 +68,22 @@ export const fetchAsk: Flow = {
     });
     if ((await log.getByRole('button', { name: /^Open the conversation/ }).count()) !== 4) throw new Error('The log does not link each fetch to its conversation');
     await a11y('fetch log');
-    await log.evaluate((el) => el.scrollIntoView({ block: 'start' }));
     await shot('fetch log');
+    // Esc, then Back, close the dialog only: Settings stay on Privacy and data, and the focus is back on Show
+    await page.keyboard.press('Escape');
+    await log.waitFor({ state: 'detached' });
+    if (!(await group.isVisible())) throw new Error('Esc on the fetch log left Privacy and data');
+    await until('the focus back on Show', () => show.evaluate((el) => el === document.activeElement));
+    await show.click();
+    await log.waitFor();
+    await back(page);
+    await log.waitFor({ state: 'detached' });
+    if (!(await settings(page).isVisible()) || !(await group.isVisible())) throw new Error('Back on the fetch log left Privacy and data');
+    // A fetch's conversation, opened from the log, closes the log and Settings with it
+    await show.click();
+    await log.getByRole('button', { name: /^Open the conversation/ }).first().click();
+    await settings(page).waitFor({ state: 'detached' });
+    await log.waitFor({ state: 'detached' });
   }
 };
 

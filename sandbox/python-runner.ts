@@ -134,13 +134,14 @@ def _nbl_run(spec_json):
                 pass
 `;
 
-/** Bytes written to a stream, up to max (the rest dropped) */
-function capture(max: number) {
+/** Bytes written to a stream, up to max (the rest dropped); each write is also told to `out` (a copy) */
+function capture(max: number, out?: (b: Uint8Array) => void) {
   const chunks: Uint8Array[] = [];
   let kept = 0;
   return {
     write(b: Uint8Array) {
       // A view into the wasm memory: copied
+      out?.(b.slice());
       if (kept < max) {
         const part = b.slice(0, max - kept);
         chunks.push(part);
@@ -293,8 +294,11 @@ export async function importAhead(py: PyodideAPI, lock: Lock, names: string[], l
   }
 }
 
-/** Run a python3 command in a Pyodide started for it alone */
-export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages: LoadPackages): Promise<PyResult> {
+/**
+ * Run a python3 command in a Pyodide started for it alone; out is told each write to stdout or stderr as Python makes
+ * it (line by line: Pyodide's streams are line-buffered)
+ */
+export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages: LoadPackages, out?: (stream: 'stdout' | 'stderr', b: Uint8Array) => void): Promise<PyResult> {
   const FS = fsOf(py);
   for (const d of [...run.dirs].sort()) FS.mkdirTree(d);
   for (const [path, data] of Object.entries(run.files)) {
@@ -303,8 +307,8 @@ export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages
   }
   FS.mkdirTree(run.cwd);
   FS.chdir(run.cwd);
-  const stdout = capture(run.max);
-  const stderr = capture(run.max);
+  const stdout = capture(run.max, out && ((b) => out('stdout', b)));
+  const stderr = capture(run.max, out && ((b) => out('stderr', b)));
   py.setStdout({ write: (b: Uint8Array) => stdout.write(b), isatty: false });
   py.setStderr({ write: (b: Uint8Array) => stderr.write(b), isatty: false });
   let at = 0;

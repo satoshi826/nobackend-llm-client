@@ -132,7 +132,10 @@ export interface RunOptions {
 }
 
 export interface Shell {
-  /** Runs a command line in a new shell: nothing is kept from one run to the next */
+  /**
+   * Runs a command line in a new shell: nothing is kept from one run to the next. Aborted (o.signal), it ends with exit
+   * status 143 and what it printed until then
+   */
   run(line: string, o: RunOptions): Promise<ShellResult>;
 }
 

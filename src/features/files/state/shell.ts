@@ -106,7 +106,7 @@ export function shellOf(d: ShellDeps) {
       return e && kind && kind !== 'made' ? [e.path] : [];
     });
     const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, cut: r.cut, outside: outsideRead, scripts: r.scripts, ...(r.blocked ? { blocked: r.blocked } : {}), verdict: 'allow' as const, plans: [], apply: async () => '' };
-    if (r.stopped || r.error) return { ...base, stopped: r.stopped ? stoppedText(r.stopped, r.limitMs) : r.error };
+    if (r.stopped || r.error) return { ...base, stopped: r.stopped ? stoppedText(r.stopped, r.limitMs, !!(r.stdout || r.stderr)) : r.error };
     const checked = checkChanges(r.changes, st, d.paths());
     if ('refused' in checked) return { ...base, refused: checked.refused };
     const before = async (id: string) => served.get(id) ?? bytes(id);

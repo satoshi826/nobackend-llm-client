@@ -4,7 +4,7 @@
 // limits of their own and do not count against the line's.
 import type { Command, CommandContext } from '../src/lib/shell/types';
 import { resolvePath } from '../src/lib/shell/args';
-import { applyEdits, gather, stdinOf, textOf, type CodeHost } from './code-command';
+import { applyEdits, gather, printedSoFar, stdinOf, textOf, type CodeHost } from './code-command';
 import { parsePythonArgs, PYTHON_USAGE, type PythonArgs } from './python-args';
 import { parsePyResult, type PyResult, type PyRun } from './python-runner';
 import { isRecord, isStrings } from '../src/lib/parse';
@@ -81,7 +81,13 @@ async function runIt(ctx: CommandContext, host: PythonHost, a: Extract<PythonArg
     ...given,
     max: ctx.maxBuffer
   };
-  const r = await inWorker(host, run);
+  const printed = printedSoFar();
+  const r = await inWorker(host, run, ctx.signal, printed.add);
+  // Stopped (the line's time is up, or the user stopped it): what it printed until then
+  if (r === undefined) {
+    await printed.writeTo(ctx);
+    return 143;
+  }
   if (typeof r === 'string') {
     await ctx.stderr.write(`${r}\n`);
     return 1;
@@ -91,13 +97,17 @@ async function runIt(ctx: CommandContext, host: PythonHost, a: Extract<PythonArg
   return applyEdits(ctx, r.edits, r.code);
 }
 
-/** What the Python worker tells the command over its port: started, loading packages, running, then its result or why there is none */
-type FromPython = { started: true } | { packages: string[] } | { running: true } | { result: PyResult } | { failed: string };
+/**
+ * What the Python worker tells the command over its port: started, loading packages, running, each write it makes,
+ * then its result or why there is none
+ */
+type FromPython = { started: true } | { packages: string[] } | { running: true } | { out: { stream: 'stdout' | 'stderr'; bytes: Uint8Array } } | { result: PyResult } | { failed: string };
 
 function parseFromPython(v: unknown): FromPython | undefined {
   if (!isRecord(v)) return undefined;
-  const { started, packages, running, failed } = v;
+  const { started, packages, running, failed, out } = v;
   if (started === true) return { started };
+  if (isRecord(out)) return (out.stream === 'stdout' || out.stream === 'stderr') && out.bytes instanceof Uint8Array ? { out: { stream: out.stream, bytes: out.bytes } } : undefined;
   if (isStrings(packages)) return { packages };
   if (running === true) return { running };
   if (typeof failed === 'string') return { failed };
@@ -105,20 +115,27 @@ function parseFromPython(v: unknown): FromPython | undefined {
   return result && { result };
 }
 
-/** Run it in a Python worker the page starts: its result, or why there is none (a line for stderr) */
-async function inWorker(host: PythonHost, run: PyRun): Promise<PyResult | string> {
+/**
+ * Run it in a Python worker the page starts: its result, why there is none (a line for stderr), or undefined when the
+ * line is stopped first (signal); out is told each write it makes
+ */
+async function inWorker(host: PythonHost, run: PyRun, signal: AbortSignal, out: (stream: 'stdout' | 'stderr', b: Uint8Array) => void): Promise<PyResult | string | undefined> {
   const ch = new MessageChannel();
   let worker: PythonWorker | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let held = true;
   host.hold(true);
   try {
-    return await new Promise<PyResult | string>((resolve) => {
+    return await new Promise<PyResult | string | undefined>((resolve) => {
       let done = false;
-      const end = (r: PyResult | string) => {
+      const end = (r: PyResult | string | undefined) => {
         done = true;
+        signal.removeEventListener('abort', stopped);
         resolve(r);
       };
+      const stopped = () => end(undefined);
+      if (signal.aborted) return stopped();
+      signal.addEventListener('abort', stopped, { once: true });
       const limit = (ms: number, why: string) => {
         clearTimeout(timer);
         timer = setTimeout(() => end(`python3: ${why}`), ms);
@@ -127,7 +144,8 @@ async function inWorker(host: PythonHost, run: PyRun): Promise<PyResult | string
       ch.port1.onmessage = (e: MessageEvent) => {
         const d = parseFromPython(e.data);
         if (!d) return;
-        if ('started' in d) clearTimeout(timer);
+        if ('out' in d) out(d.out.stream, d.out.bytes);
+        else if ('started' in d) clearTimeout(timer);
         else if ('packages' in d) limit(PACKAGES_MS, `Pyodide's packages (${d.packages.join(', ')}) did not load within ${PACKAGES_MS / 1000} s`);
         else if ('running' in d) {
           clearTimeout(timer);

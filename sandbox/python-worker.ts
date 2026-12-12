@@ -8,7 +8,8 @@
 // { file: { n, blob } } (one the user's Python keeps, or one the app ships), { file: { n, none } } or
 // { file: { n, error } }; one of Pyodide's the app does not keep yet comes from its CDN where the network reaches it,
 // and goes to the page for the app to keep ({ keep: { name, blob } }). It runs the code, and answers on the port: { started },
-// { packages } as it loads them, { running }, then { result } or { failed }; and tells the page { imported }, the
+// { packages } as it loads them, { running }, { out: { stream, bytes } } for each write as Python makes it, then
+// { result } or { failed }; and tells the page { imported }, the
 // modules the run imported from packages, for the Python after it. The page stops it afterwards.
 import type { PyodideAPI } from 'pyodide';
 import { importPyodide } from './pyodide';
@@ -177,7 +178,7 @@ function serve(port: MessagePort, { files, started }: NonNullable<typeof begun>)
         }
         say({ running: true });
         return undefined;
-      });
+      }, (stream, bytes) => say({ out: { stream, bytes } }, [bytes.buffer]));
     } catch (err) {
       return say({ failed: `python3: ${err instanceof Error ? err.message : String(err)}` });
     }

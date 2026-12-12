@@ -255,21 +255,30 @@ export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array;
  * reaches (ahead, when one ran before), on the port the command talks to it over; { pythonStop: n } stops it;
  * { hold: boolean } stops the line's time while Python starts and loads packages, and starts it again. While node runs:
  * { nodeStart: { n, job } } runs the job in a worker of its own (node.js's nodeScript, with the page's network).
- * Page → shell worker: { pythonEnded: n, why } when a Python worker failed by itself; { nodeEnded: n, result } when a
- * node run ended (NodeResult)
+ * Page → shell worker: { pythonEnded: n, why } when a Python worker failed by itself; { nodeOut: n, out: [stream,
+ * text] } for each write a node run makes as it makes it; { nodeEnded: n, result } when a node run ended (NodeResult)
  */
 export type PageRequest = { pythonStart: { n: number; source: string; files: Omit<PyodideFiles, 'worker'> } } | { pythonStop: number } | { hold: boolean } | { nodeStart: { n: number; job: NodeJob } };
 
 /** What the page tells the shell's worker of the workers it started for the job */
-export type PageNews = { pythonEnded: number; why: string } | { nodeEnded: number; result: NodeResult };
+export type PageNews = { pythonEnded: number; why: string } | { nodeOut: number; stream: 'stdout' | 'stderr'; text: string } | { nodeEnded: number; result: NodeResult };
 
-/** Sandbox page → shell worker: the job and its port, then what became of the workers it started for it */
-export type ToShellWorker = { job: ShellJob; port: MessagePort } | PageNews;
+/**
+ * Sandbox page → shell worker: the job and its port, then what became of the workers it started for it, and { stop }
+ * when the line is stopped (its time is up, or the user stopped it): it ends with what it printed until then
+ */
+export type ToShellWorker = { job: ShellJob; port: MessagePort } | PageNews | { stop: true };
 
 export function parseToShellWorker(v: unknown): ToShellWorker | undefined {
   if (!isRecord(v)) return undefined;
-  const { pythonEnded, why, nodeEnded, port } = v;
+  const { pythonEnded, why, nodeOut, out, nodeEnded, port } = v;
+  if (v.stop === true) return { stop: true };
   if (typeof pythonEnded === 'number') return typeof why === 'string' ? { pythonEnded, why } : undefined;
+  if (typeof nodeOut === 'number') {
+    const pair: unknown[] = Array.isArray(out) ? out : [];
+    const [stream, text] = pair;
+    return (stream === 'stdout' || stream === 'stderr') && typeof text === 'string' ? { nodeOut, stream, text } : undefined;
+  }
   if (typeof nodeEnded === 'number') return { nodeEnded, result: parseNodeResult(v.result) ?? { error: 'the sandbox sent an unexpected result' } };
   const job = parseShellJob(v.job);
   return job && port instanceof MessagePort ? { job, port } : undefined;

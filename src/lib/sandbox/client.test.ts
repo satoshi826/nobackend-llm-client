@@ -474,7 +474,7 @@ describe('running code in the sandbox', () => {
     const c = await load();
     const p = c.runOnPage('while (true) {}');
     await vi.advanceTimersByTimeAsync(c.RUN_TIMEOUT_MS);
-    expect(await p).toEqual({ logs: [], result: undefined, error: 'Stopped after 10 s.' });
+    expect(await p).toEqual({ logs: [], result: undefined, error: 'Stopped after 10 s, its time limit.' });
     expect(frames[0]!.removed).toBe(true);
     const ctrl = new AbortController();
     ctrl.abort();

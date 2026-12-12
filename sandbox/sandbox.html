@@ -74,8 +74,8 @@
     { type: 'hold', job, on }              (sent) the run's time stops (on) or goes on again
     { type: 'stop', id }                   stop the run or shell with that id at once
                                            A worker's run stopped (after timeoutMs, or by stop) is answered with what it
-                                           printed until then (logs; a shell's, nothing) and
-                                           stopped: 'time' or 'user'
+                                           printed until then (logs; a shell's, its shellResult's fields when its worker
+                                           answers in time) and stopped: 'time' or 'user'
     { type: 'dropSpare' }                  stop the Python started ahead, if any (python3 runs in another page now)
     { type: 'pythonFile', id, name }       (sent) a Python worker's Pyodide loads a package: its wheel by its file
                                            name, answered with { type: 'callResult', id, value } (a Blob, or null for
@@ -213,7 +213,8 @@ const host = {
   },
   module: (code) => URL.createObjectURL(new Blob([code], { type: 'text/javascript' })),
   load: (url) => import(url),
-  blocked: (url) => postMessage({ blocked: url })
+  blocked: (url) => postMessage({ blocked: url }),
+  out: (stream, text) => postMessage({ out: [stream, text] })
 };
 onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postMessage(await nodeScript(e.data, host)));`;
         let port = null;
@@ -390,11 +391,16 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           dropSpare();
           return newPython(source, files);
         }
-        // A shell's job in a worker of its own, stopped after timeoutMs. transfer: the ports the message hands the worker
+        // A shell's job in a worker of its own, stopped after timeoutMs or by { stop } (stop): the workers that run its
+        // code are ended at once and the shell's worker told to stop, which answers with what the line printed until
+        // then, given STOP_GRACE_MS (nothing when it is busy). transfer: the ports the message hands the worker
+        const STOP_GRACE_MS = 500;
         function inWorker(source, d, message, transfer = []) {
           const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
           const worker = new Worker(url);
           let done = false;
+          /** Why it is being stopped: 'time' or 'user' */
+          let stopping = null;
           const blocked = new Set();
           /** Python workers the job's python3 started, and the workers its node runs in, by their number */
           const pythons = new Map();
@@ -412,15 +418,24 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
             URL.revokeObjectURL(url);
             port.postMessage({ ...m, type: 'shellResult', id: d.id, ...(blocked.size ? { blocked: [...blocked] } : {}) });
           };
-          running.set(d.id, () => finish({ stopped: 'user' }));
-          const time = deadline(d.timeoutMs, () => finish({ stopped: 'time' }));
+          const stop = (why) => {
+            if (done || stopping) return;
+            stopping = why;
+            time.clear();
+            for (const n of [...pythons.keys()]) stopPython(n);
+            for (const n of [...nodes.keys()]) stopNode(n);
+            worker.postMessage({ stop: true });
+            setTimeout(() => finish({ stopped: why }), STOP_GRACE_MS);
+          };
+          running.set(d.id, () => stop('user'));
+          const time = deadline(d.timeoutMs, () => stop('time'));
           const noteBlocked = (uri) => {
             const host = blockedHost(uri);
             if (host) blocked.add(host);
           };
           // A Python worker: it tells only what the CSP blocks in it; its answers go to the shell's worker over the port
           function startPython(p, given) {
-            if (done || !p || typeof p.n !== 'number' || typeof p.source !== 'string' || !given || pythons.has(p.n)) return;
+            if (done || stopping || !p || typeof p.n !== 'number' || typeof p.source !== 'string' || !given || pythons.has(p.n)) return;
             const python = takePython(p.source, p.files);
             pythons.set(p.n, python);
             python.py.onmessage = (m) => {
@@ -445,7 +460,7 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           // A run of the job's node: it asks for requests to be fetched again and tells what the CSP blocks in it; its
           // result goes to the shell's worker
           function startNode(p) {
-            if (done || !p || typeof p.n !== 'number' || !p.job || typeof p.job !== 'object' || nodes.has(p.n)) return;
+            if (done || stopping || !p || typeof p.n !== 'number' || !p.job || typeof p.job !== 'object' || nodes.has(p.n)) return;
             const nodeUrl = URL.createObjectURL(new Blob([nodeWorker()], { type: 'text/javascript' }));
             const w = new Worker(nodeUrl);
             nodes.set(p.n, { w, url: nodeUrl });
@@ -457,6 +472,7 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
               const data = m.data && typeof m.data === 'object' ? m.data : null;
               if (data && 'refetch' in data) return refetchForWorker(w, data.refetch, d.id, time);
               if (data && 'blocked' in data) return noteBlocked(data.blocked);
+              if (data && 'out' in data) return worker.postMessage({ nodeOut: p.n, out: data.out });
               ended(data);
             };
             w.onerror = (ev) => {
@@ -487,7 +503,7 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
               port.postMessage({ type: 'hold', job: d.id, on: held });
               return;
             }
-            finish(m.data);
+            finish(stopping ? { ...m.data, stopped: stopping } : m.data);
           };
           worker.onerror = (ev) => {
             ev.preventDefault();

@@ -624,13 +624,17 @@ function hiddenFrame(reach: SandboxReach): Hidden {
 }
 
 export const RUN_TIMEOUT_MS = 10_000;
-/** A worker's run asked to stop is answered at once; one that is not by then is taken as stopped with nothing printed */
+/**
+ * A worker's run asked to stop is answered within this (the sandbox gives a shell's worker half of it to answer); one
+ * that is not is taken as stopped with nothing printed
+ */
 const STOP_MS = 1000;
 
 /** Why a run did not end by itself: its time limit, or the user */
 export type Stopped = 'time' | 'user';
-/** A stop as the model reads it (limitMs: the run's time limit) */
-export const stoppedText = (why: Stopped, limitMs = RUN_TIMEOUT_MS) => (why === 'time' ? `Stopped after ${limitMs / 1000} s.` : 'Stopped by the user.');
+/** A stop as the model reads it (limitMs: the run's time limit; printed: its output until then comes before it) */
+export const stoppedText = (why: Stopped, limitMs = RUN_TIMEOUT_MS, printed = false) =>
+  (why === 'time' ? `Stopped after ${limitMs / 1000} s, its time limit` : 'Stopped by the user') + (printed ? ': the output above is what it printed until then, cut off there.' : '.');
 export const stoppedOf = (d: Record<string, unknown>): Stopped | undefined => (d.stopped === 'time' || d.stopped === 'user' ? d.stopped : undefined);
 
 /**

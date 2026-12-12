@@ -88,7 +88,7 @@ EOF`;
 export const python: Flow = {
   name: 'python',
   label:
-    "Settings shows Python not installed → a bash line running python3 -c asks first, its card showing the code and that it installs Python → once run, it is installed and what it printed comes back → a script given args, allowed always, reads the working folder's CSV and its file is saved → a heredoc writes a PNG → stdin piped in is read → an exit code and a traceback come back as Python gives them → with the network off, numpy fails at once, fetching nothing → numpy loads from Pyodide's CDN (served from the sha256-checked cache) → the next python3 finds numpy imported ahead → the packages the app ships come from the app, never the CDN: XlsxWriter writes an .xlsx that pandas reads, openpyxl writes one pandas reads back, python-docx writes a .docx, pypdf reads a PDF, seaborn draws a PNG → with the network off, the packages kept still load: openpyxl, and python-docx with lxml from the CDN → a run stopped by the user changes nothing → a request to a site not allowed fails saying why, and the line's card asks about the site: Allow once, and the next line reaches it → Settings shows Python installed with its packages; Remove, and the next line asks to install it again",
+    "Settings shows Python not installed → a bash line running python3 -c asks first, its card showing the code and that it installs Python → once run, it is installed and what it printed comes back → a script given args, allowed always, reads the working folder's CSV and its file is saved → a heredoc writes a PNG → stdin piped in is read → an exit code and a traceback come back as Python gives them → with the network off, numpy fails at once, fetching nothing → numpy loads from Pyodide's CDN (served from the sha256-checked cache) → the next python3 finds numpy imported ahead → the packages the app ships come from the app, never the CDN: XlsxWriter writes an .xlsx that pandas reads, openpyxl writes one pandas reads back, python-docx writes a .docx, pypdf reads a PDF, seaborn draws a PNG → with the network off, the packages kept still load: openpyxl, and python-docx with lxml from the CDN → a run stopped by the user gives what it printed until then and changes nothing, in python3 and in node → a request to a site not allowed fails saying why, and the line's card asks about the site: Allow once, and the next line reaches it → Settings shows Python installed with its packages; Remove, and the next line asks to install it again",
   // The sandbox's CSP refuses a site not allowed, and the browser says so
   expected: ['api.example'],
   sandboxReach: [new URL(PYODIDE_CDN).origin, 'https://api.example'],
@@ -244,14 +244,20 @@ export const python: Flow = {
     await page.getByRole('tablist', { name: 'Network' }).getByRole('tab', { name: 'Ask' }).click();
     await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
 
-    // Stopped by the user: what it wrote is not made
-    await send(page, bash("python3 -c 'open(\"late.txt\", \"w\").write(\"x\"); import time; time.sleep(30)'"));
+    // Stopped by the user: what it printed until then comes back, what it wrote is not made; the same in node
+    await send(page, bash("python3 -c 'print(\"started\"); open(\"late.txt\", \"w\").write(\"x\"); import time; time.sleep(30)'"));
     await page.waitForTimeout(3000);
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await settled(page);
+    await latest(page).getByText('started', { exact: true }).waitFor();
     await send(page, bash('ls late.txt'));
     await latest(page).getByText(/^結果: .*No such file or directory/).waitFor();
     await settled(page);
+    await send(page, bash(`node -e "console.log('begun'); setInterval(() => {}, 1000)"`));
+    await page.waitForTimeout(3000);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await settled(page);
+    await latest(page).getByText('begun', { exact: true }).waitFor();
 
     // A request to a site not allowed fails saying why, and the line's card asks about the site; allowed once, the
     // next line reaches it

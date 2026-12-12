@@ -42,7 +42,7 @@ export interface ShellRun {
   scripts: CodeScript[];
   /** The ids of the tree's files whose content it was given */
   read: string[];
-  /** It was stopped before it ended */
+  /** It was stopped before it ended: stdout and stderr hold what it printed until then (none when the sandbox could not tell) */
   stopped?: Stopped;
   /** Its time limit */
   limitMs: number;
@@ -151,24 +151,31 @@ type Cleaned = Omit<ShellRun, 'read' | 'limitMs'>;
 const nothing = { code: 1, stdout: '', stderr: '', cut: {}, changes: [], scripts: [] };
 const unexpected = (what: string): Cleaned => ({ ...nothing, error: `The sandbox sent an unexpected result (${what}).` });
 
-/** A run's answer as the sandbox sent it, in its own shape only */
+/** A run's answer as the sandbox sent it, in its own shape only; one stopped keeps what it printed until then, if it came */
 export function cleanResult(d: Record<string, unknown>, tree: Tree): Cleaned {
   const stopped = stoppedOf(d);
   const blocked = cleanHosts(d.blocked);
   const sites = blocked.length ? { blocked } : {};
-  if (stopped) return { ...nothing, stopped, ...sites };
+  if (stopped) return { ...nothing, ...outputOf(d), stopped, ...sites };
   if (typeof d.error === 'string') return { ...nothing, error: d.error, ...sites };
-  const { code, cut } = d;
-  if (typeof code !== 'number' || !Number.isInteger(code) || !(d.stdout instanceof Uint8Array) || !(d.stderr instanceof Uint8Array) || !isRecord(cut)) return unexpected('its output');
-  const stdout = textAndGap(d.stdout, cut.stdout);
-  const stderr = textAndGap(d.stderr, cut.stderr);
-  if (!stdout || !stderr) return unexpected('its output');
+  const out = outputOf(d);
+  if (!out) return unexpected('its output');
   const changes = cleanChanges(d.changes, tree);
   if (typeof changes === 'string') return unexpected(changes);
   const scripts = cleanScripts(d.scripts);
   if (!scripts) return unexpected('the code it ran');
+  return { ...out, changes, scripts, ...sites };
+}
+
+/** A run's exit code and what it printed, where they were cut; undefined when they are not there in their shape */
+function outputOf(d: Record<string, unknown>): Pick<Cleaned, 'code' | 'stdout' | 'stderr' | 'cut'> | undefined {
+  const { code, cut } = d;
+  if (typeof code !== 'number' || !Number.isInteger(code) || !(d.stdout instanceof Uint8Array) || !(d.stderr instanceof Uint8Array) || !isRecord(cut)) return undefined;
+  const stdout = textAndGap(d.stdout, cut.stdout);
+  const stderr = textAndGap(d.stderr, cut.stderr);
+  if (!stdout || !stderr) return undefined;
   const cuts: Cuts = { ...(stdout.gap ? { stdout: stdout.gap } : {}), ...(stderr.gap ? { stderr: stderr.gap } : {}) };
-  return { code, stdout: stdout.text, stderr: stderr.text, cut: cuts, changes, scripts, ...sites };
+  return { code, stdout: stdout.text, stderr: stderr.text, cut: cuts };
 }
 
 const isCount = (n: unknown, least: number): n is number => typeof n === 'number' && Number.isInteger(n) && n >= least;

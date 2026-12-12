@@ -1,7 +1,8 @@
 // What the sandbox's commands that run code (python3: python-command.ts, node: node-command.ts) share: in a 'dry' job
 // they record what they would run (for the approval card) and run nothing; in a 'run' job they give a worker of their
 // own copies of the files the line reaches (the first folders in full, then the others smallest first, within what one
-// line may read) and make what it changed in those files (run-diff.ts) as the line's own changes.
+// line may read) and make what it changed in those files (run-diff.ts) as the line's own changes. Stopped before their
+// worker's result comes (the line's time is up, or the user stopped it), they give what it printed until then.
 import type { CommandContext, ShellStat } from '../src/lib/shell/types';
 import { readAll, TooBig } from '../src/lib/shell/io';
 import { errno, strerror } from '../src/lib/shell/args';
@@ -107,4 +108,65 @@ export async function applyEdits(ctx: CommandContext, edits: RunEdit[], code: nu
     }
   }
   return failed && !code ? 1 : code;
+}
+
+/** Bytes of each stream a stopped run gives of what it printed: its first and its last half of them */
+const PRINTED_MAX = 1_000_000;
+const encoder = new TextEncoder();
+
+/** A stream's bytes as written: its first and last PRINTED_MAX / 2 kept, and how many were left out between them */
+class Kept {
+  head: Uint8Array[] = [];
+  tail: Uint8Array[] = [];
+  dropped = 0;
+  private headBytes = 0;
+  private tailBytes = 0;
+  add(b: Uint8Array) {
+    const room = PRINTED_MAX / 2 - this.headBytes;
+    if (room > 0) {
+      this.head.push(b.subarray(0, room));
+      this.headBytes += Math.min(room, b.length);
+      b = b.subarray(room);
+    }
+    if (!b.length) return;
+    this.tail.push(b);
+    this.tailBytes += b.length;
+    for (let first = this.tail[0]; first && this.tailBytes - first.length >= PRINTED_MAX / 2; first = this.tail[0]) {
+      this.tail.shift();
+      this.tailBytes -= first.length;
+      this.dropped += first.length;
+    }
+  }
+}
+
+/**
+ * What a run printed as it went (its worker sends each write as it makes it), for when the line is stopped before the
+ * run's result comes: the worker may be busy in a loop then, so nothing can be asked of it
+ */
+export function printedSoFar() {
+  const kept = { stdout: new Kept(), stderr: new Kept() };
+  return {
+    add: (stream: 'stdout' | 'stderr', data: Uint8Array | string) => kept[stream].add(typeof data === 'string' ? encoder.encode(data) : data),
+    /** Write it to the command's own streams, with a line where bytes were left out */
+    async writeTo(ctx: CommandContext) {
+      for (const [k, sink] of [[kept.stdout, ctx.stdout] as const, [kept.stderr, ctx.stderr] as const]) {
+        for (const c of k.head) await sink.write(c);
+        if (k.dropped) await sink.write(`\n[… ${k.dropped} bytes left out …]\n`);
+        for (const c of k.tail) await sink.write(c);
+      }
+    }
+  };
+}
+
+/** What p gives, or undefined as soon as the signal aborts (the line is stopped) */
+export function unlessStopped<T>(signal: AbortSignal, p: Promise<T>): Promise<T | undefined> {
+  if (signal.aborted) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    const stop = () => resolve(undefined);
+    signal.addEventListener('abort', stop, { once: true });
+    void p.then((v) => {
+      signal.removeEventListener('abort', stop);
+      resolve(v);
+    });
+  });
 }

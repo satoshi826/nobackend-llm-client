@@ -141,7 +141,14 @@ class Run {
     for (const [k, v] of Object.entries(this.o.env ?? {})) vars.set(k, { value: v, exported: true });
     vars.set('PWD', { value: this.o.cwd, exported: true });
     const st: State = { vars, name: 'bash', args: [], cwd: this.o.cwd, errexit: false, nounset: false, pipefail: false, status: 0, subst: 0, cond: 0, loops: 0, line: 1 };
-    const code = await this.script(line, st, { stdin: empty(), stdout: this.out, stderr: this.err, tty: !!this.o.tty });
+    let code: number;
+    try {
+      code = await this.script(line, st, { stdin: empty(), stdout: this.out, stderr: this.err, tty: !!this.o.tty });
+    } catch (e) {
+      // Aborted, it ends as a process killed by SIGTERM does (128 + 15), with what it printed until then
+      if (!this.o.signal.aborted) throw e;
+      code = 143;
+    }
     const out = this.out.result();
     const err = this.err.result();
     return { code, stdout: out.bytes, stderr: err.bytes, cut: { ...(out.gap ? { stdout: out.gap } : {}), ...(err.gap ? { stderr: err.gap } : {}) } };

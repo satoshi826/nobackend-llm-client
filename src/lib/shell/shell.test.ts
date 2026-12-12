@@ -98,10 +98,11 @@ describe('the shell', () => {
     expect((await sh('seq -w -.5 1 2; seq -w 1 -1 -10 | head -3; seq -w 1.5 1 100.0 | head -1')).out).toBe('-0.5\n00.5\n01.5\n001\n000\n-01\n001.5\n');
   });
 
-  it('can be aborted in an endless loop', async () => {
+  it('can be aborted in an endless loop, ending with what it printed until then', async () => {
     const ctl = new AbortController();
     setTimeout(() => ctl.abort(new Error('time')), 50);
-    await expect(shell.run('while true; do :; done', { fs: new MemoryFs(), cwd: '/', signal: ctl.signal })).rejects.toThrow('time');
+    const r = await shell.run('echo started; while true; do :; done; echo never', { fs: new MemoryFs(), cwd: '/', signal: ctl.signal });
+    expect([r.code, new TextDecoder().decode(r.stdout)]).toEqual([143, 'started\n']);
   });
 
   it('shows the owner and its note on ls -l, stat, and on a terminal a footnote', async () => {

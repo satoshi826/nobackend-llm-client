@@ -18,7 +18,8 @@ export interface PageLink {
   onNews(f: (m: PageNews) => void): void;
 }
 
-export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink): Promise<WireResult> {
+/** signal: the line is stopped, and ends with what it printed until then (exit status 143) */
+export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, signal = new AbortController().signal): Promise<WireResult> {
   /** What was asked, by number: each answer goes to the asking of its kind */
   type Waiting = { data?(d: Uint8Array): void; pyodide?(f: PyodideFiles): void; sqlite?(f: SqliteFiles): void; reject(e: Error): void };
   const waiting = new Map<number, Waiting>();
@@ -49,7 +50,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink):
     const sqlite = sqliteCommand(() => (sql ??= sqliteFiles().then(loadSqlite)));
     const code = job.code === 'off' ? [] : codeCommands({ mode: job.code, record: (s) => scripts.push(s), first: ['/user', ...job.scratch] }, page, pyodide);
     const shell = makeShell({ commands: [...COMMANDS, sqlite, ...code], missing: (name) => missing.get(name), limits: job.limits });
-    const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal: new AbortController().signal });
+    const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal });
     return { ...r, changes: fs.changes(), scripts };
   } catch (e) {
     return { error: String(e instanceof Error ? (e.stack ?? e) : e) };
@@ -65,8 +66,10 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink):
 function codeCommands(code: CodeHost, page: PageLink | undefined, pyodide: () => Promise<PyodideFiles>) {
   const pythonEnded = new Map<number, (why: string) => void>();
   const nodeEnded = new Map<number, (r: NodeResult) => void>();
+  const nodeOut = new Map<number, (stream: 'stdout' | 'stderr', text: string) => void>();
   page?.onNews((m) => {
     if ('pythonEnded' in m) pythonEnded.get(m.pythonEnded)?.(m.why);
+    else if ('nodeOut' in m) nodeOut.get(m.nodeOut)?.(m.stream, m.text);
     else nodeEnded.get(m.nodeEnded)?.(m.result);
   });
   let started = 0;
@@ -89,9 +92,10 @@ function codeCommands(code: CodeHost, page: PageLink | undefined, pyodide: () =>
       page?.post({ hold: on });
     }
   };
-  const run = (job: NodeJob): Promise<NodeResult> => {
+  const run = (job: NodeJob, out: (stream: 'stdout' | 'stderr', text: string) => void): Promise<NodeResult> => {
     if (!page) return Promise.resolve({ error: 'JavaScript cannot run here' });
     const n = ++started;
+    nodeOut.set(n, out);
     page.post({ nodeStart: { n, job } });
     return new Promise((resolve) => nodeEnded.set(n, resolve));
   };

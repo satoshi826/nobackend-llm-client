@@ -3,7 +3,7 @@
 // worker of its own that the sandbox page starts, counted in the line's time.
 import type { Command, CommandContext } from '../src/lib/shell/types';
 import { resolvePath } from '../src/lib/shell/args';
-import { applyEdits, gather, stdinOf, textOf, type CodeHost } from './code-command';
+import { applyEdits, gather, printedSoFar, stdinOf, textOf, unlessStopped, type CodeHost } from './code-command';
 import { runDiff } from './run-diff';
 import type { NodeJob, NodeResult } from './shell-protocol';
 
@@ -12,8 +12,8 @@ export const NODE_USAGE = 'node [-e CODE | FILE | -] [ARG]...';
 const NODE_VERSION = 'v20.0.0';
 
 export interface NodeHost extends CodeHost {
-  /** Have the page run the job in a worker of its own: its result */
-  run(job: NodeJob): Promise<NodeResult>;
+  /** Have the page run the job in a worker of its own: its result; out is told each write it makes as it makes it */
+  run(job: NodeJob, out: (stream: 'stdout' | 'stderr', text: string) => void): Promise<NodeResult>;
 }
 
 /** What a node command line runs, with process.argv's arguments (args) */
@@ -73,7 +73,8 @@ async function node(ctx: CommandContext, host: NodeHost): Promise<number> {
   }
   const given = await gather(ctx, host.first, script);
   if (!given) return 1;
-  const r = await host.run({
+  const printed = printedSoFar();
+  const r = await unlessStopped(ctx.signal, host.run({
     ...(script ? { main: script } : { code: a.kind === 'code' ? a.code : new TextDecoder().decode(stdin) }),
     args: a.args,
     cwd: ctx.cwd,
@@ -81,7 +82,12 @@ async function node(ctx: CommandContext, host: NodeHost): Promise<number> {
     stdin: a.kind === 'stdin' ? new Uint8Array() : stdin,
     files: given.files,
     dirs: given.dirs
-  });
+  }, printed.add));
+  // Stopped (the line's time is up, or the user stopped it): what it printed until then
+  if (!r) {
+    await printed.writeTo(ctx);
+    return 143;
+  }
   if ('error' in r) {
     await ctx.stderr.write(`${ctx.argv[0]}: ${r.error}\n`);
     return 1;

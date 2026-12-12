@@ -16,7 +16,8 @@
 //     site not allowed is told to host.blocked(url).
 //   host: host.compile(code) runs a classic script and returns the name its stack frames carry (a blob: URL in the
 //   worker); host.module(code) returns a URL that an import loads JavaScript code from, and host.load(url) imports it;
-//   host.blocked(url) is told of an address refused because its site is not among the allowed ones.
+//   host.blocked(url) is told of an address refused because its site is not among the allowed ones; host.out(stream,
+//   text) of each write to stdout or stderr as it is made (what the run printed is kept, should it be stopped).
 //   Resolves to { code, stdout, stderr, stdoutChars, stderrChars, written, removed, dirs }: the exit code, what it
 //   printed (past OUT_MAX, its first and its last OUT_MAX / 2 characters; the *Chars say how much there was),
 //   { absolute path: text or Uint8Array } of every file it wrote that still exists, the paths of the files it was given
@@ -126,6 +127,7 @@ function nodeScript(job, host) {
     out[kind + 'Chars'] += s.length;
     if (kept.length < s.length) ends[kind] += s.slice(kept.length);
     if (ends[kind].length > OUT_MAX) ends[kind] = ends[kind].slice(-OUT_MAX / 2);
+    host.out?.(kind, s);
   };
   const printed = () => ({ ...out, stdout: out.stdout + ends.stdout.slice(-OUT_MAX / 2), stderr: out.stderr + ends.stderr.slice(-OUT_MAX / 2) });
   /** A value as Node's console shows it (shortened: no colours, nested objects two levels deep) */

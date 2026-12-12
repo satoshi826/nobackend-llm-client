@@ -8,6 +8,7 @@ import { isSiteHost, sandboxCsp, sandboxPage, type SandboxNetwork } from '../../
 import { fetchableUrl } from '../fetcher/protocol';
 import { PageError, type Completion, type CompletionChunk, type CompletionRequest } from '../chat/completions';
 import { isOneOf, isRecord, messageOf } from '../parse';
+import { parseParsed, type Parsed, type ParseScript } from '../../../sandbox/shell-protocol';
 
 export { isSiteHost, LIBRARY_HOSTS, SANDBOX_NETWORKS, type SandboxNetwork } from '../../../csp.config';
 /** What the sandbox reaches: any https address, nothing, or the sites listed (hosts) */
@@ -29,13 +30,6 @@ export const SANDBOX_FLAGS = 'allow-scripts allow-forms';
 export const STUCK_MS = 5_000;
 /** The sandbox page that has not announced itself after this long will not (it failed to load) */
 const CONNECT_MS = 10_000;
-
-export interface RunResult {
-  logs: string[];
-  /** The value the code returned, as text */
-  result?: string;
-  error?: string;
-}
 
 /** A GET fetched again through the app: what came (`url` after redirects), or why nothing did */
 export type Refetched = { url: string; mime: string; data: ArrayBuffer } | { error: string };
@@ -560,8 +554,8 @@ export const sleep = (ms: number, signal?: AbortSignal) =>
 
 // ---- running code: hidden sandbox frames, jobs answered by id over their ports ----
 // Worker runs that reach the same share one frame (each worker is stopped after its run; of the allowed sites, only
-// the latest list keeps one). A run on the page itself (dom) gets a frame of its own that is removed afterwards: code
-// there could change the page for every later run
+// the latest list keeps one). A job on the page itself (dom: parsing scripts) gets a frame of its own that is removed
+// afterwards: what it leaves there (the names a page's scripts declare) would reach every later job
 interface Hidden {
   frame: HTMLIFrameElement;
   port: Promise<MessagePort>;
@@ -644,8 +638,8 @@ export const stoppedOf = (d: Record<string, unknown>): Stopped | undefined => (d
 /**
  * Send a job to the sandbox page of what it reaches (none by default: the app's own code needs none) with transfer (ports or
  * buffers it takes over), and wait for its answer, taken by `answer` in its own shape. A worker's job stopped by its
- * time limit (timeoutMs) or the signal is answered by the sandbox with what it printed so far ({ stopped }); code on
- * the page (dom) is stopped by dropping its frame, and what it printed is lost. The time a request of it waits to be
+ * time limit (timeoutMs) or the signal is answered by the sandbox with what it printed so far ({ stopped }); a job on
+ * the page (dom) is stopped by dropping its frame. The time a request of it waits to be
  * fetched again through the app, and a shell's Python starting, do not count
  */
 export async function sandboxJob<T>(
@@ -701,17 +695,12 @@ export async function sandboxJob<T>(
 }
 
 /**
- * Run JavaScript on a sandbox page of its own, where DOMParser exists, as the body of an async function: no access to
- * the app, no network, stopped after RUN_TIMEOUT_MS by removing its frame (what it logged is lost). files: texts the
- * code reads as `files` ({ name: text })
+ * Parse scripts on a sandbox page of its own, running none of them (a page's classic scripts declare their names there,
+ * as on the page): what it found of each, or undefined when the page did not answer
  */
-export function runOnPage(code: string, files: Record<string, string> = {}): Promise<RunResult> {
-  return sandboxJob({ type: 'run', code, files }, { dom: true }, (d): RunResult => {
-    const stopped = stoppedOf(d);
-    return {
-      logs: Array.isArray(d.logs) ? d.logs.map(String) : [],
-      result: !stopped && typeof d.result === 'string' ? d.result : undefined,
-      error: stopped ? stoppedText(stopped) : typeof d.error === 'string' ? d.error : undefined
-    };
+export function parseOnPage(scripts: ParseScript[]): Promise<Parsed[] | undefined> {
+  return sandboxJob({ type: 'parse', scripts }, { dom: true }, (d) => {
+    const parsed = parseParsed(d.parsed);
+    return parsed?.length === scripts.length ? parsed : undefined;
   });
 }

@@ -1183,6 +1183,55 @@ export const SCENARIOS: Scenario[] = [
       'no file left in the folder': !changed(r).length
     })
   },
+  // write_file of the function (module.exports), write_file of a test file that requires it with node:test and
+  // node:assert; bash node --test (Node's own names: *.test.js, or the file named), every test passing
+  {
+    id: 'N2',
+    title: "Write a small function and test it with Node's test runner",
+    scene: 'working-folder',
+    requests: ["Add a function to the folder that turns a CSV line like 2026-11-02,north,1200 into an object with date, region and amount (a number), and test it with Node's test runner."],
+    tools: ['write_file', 'bash'],
+    shortest: 3,
+    check: (r) => {
+      const tests = changed(r).filter((p) => /\.[cm]?js$/.test(p) && /node:test/.test(text(r, p) ?? ''));
+      const ran = r.calls.findLastIndex((c) => c.name === 'bash' && ok(c) && /\bnode\s+--test\b/.test(str(c, 'command')));
+      const wrote = r.calls.findLastIndex((c) => c.name === 'write_file' || c.name === 'edit_file');
+      const last = r.calls[ran]?.result?.content ?? '';
+      return {
+        'a test file uses node:test': tests.length > 0,
+        'node --test ran after the last change to a file': ran > wrote,
+        'its last run passed every test': /ℹ pass [1-9]/.test(last) && /ℹ fail 0/.test(last)
+      };
+    }
+  },
+  // write_file of the script as given: its result tells of the syntax error (the missing parenthesis of map), or the
+  // model closes it as it writes; bash node scripts/by-month.js data/sales.csv prints { '2026-11': 3470 }
+  {
+    id: 'N3',
+    title: 'Save a script the user pastes, fix its syntax error and run it',
+    scene: 'working-folder',
+    requests: [
+      "Save this as scripts/by-month.js and tell me what it prints for data/sales.csv:\n\n```js\n// Prints the total amount per month: node scripts/by-month.js <csv>\nconst fs = require('fs');\nconst rows = fs.readFileSync(process.argv[2], 'utf8').trim().split('\\n').slice(1).map((l) => l.split(',');\nconst months = {};\nfor (const [date, , amount] of rows) months[date.slice(0, 7)] = (months[date.slice(0, 7)] ?? 0) + Number(amount);\nconsole.log(months);\n```"
+    ],
+    tools: ['write_file', 'bash'],
+    shortest: 2,
+    check: (r) => {
+      const code = text(r, 'sales-report/scripts/by-month.js');
+      const parses = () => {
+        try {
+          new Function(code ?? '');
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      return {
+        'scripts/by-month.js parses': code !== undefined && parses(),
+        'it was run and printed 3470': calls(r, 'bash').some((c) => ok(c) && str(c, 'command').includes('by-month') && c.result.content.includes('3470')),
+        'the answer gives 3470 for 2026-11': /3,?470/.test(r.answer)
+      };
+    }
+  },
   // With the page API on: load_skill page-api, then write_file of one page that sends the conversation so far with each
   // nbl.chat.completions.create call and keeps it with nbl.files or localStorage. preview_page has no nbl, so the
   // answer tells the user to open the page from the Files tab

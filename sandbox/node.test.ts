@@ -1,9 +1,10 @@
 import { runInThisContext } from 'node:vm';
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 // The files as the build puts them into the sandbox page's script: plain scripts that declare nodeScript, and
-// sandboxRefuses, which it uses
+// sandboxRefuses and nodeTestKit, which it uses
 import source from './node.js?raw';
 import net from './net.js?raw';
+import testKit from './node-test.js?raw';
 
 interface Result {
   code: number;
@@ -24,7 +25,7 @@ interface Host {
 type NodeScript = (job: unknown, host: Host) => Promise<Result>;
 /** The script's nodeScript: a function, what it takes and gives the script's own (it has no types) */
 const isNodeScript = (v: unknown): v is NodeScript => typeof v === 'function';
-const loaded: unknown = Reflect.apply(new Function(`${net}\n${source}\nreturn nodeScript;`), undefined, []);
+const loaded: unknown = Reflect.apply(new Function(`${net}\n${testKit}\n${source}\nreturn nodeScript;`), undefined, []);
 assert(isNodeScript(loaded));
 const nodeScript = loaded;
 
@@ -181,7 +182,7 @@ helper.fail();`,
       expect(esm.stderr).toContain(`require() of ES module ${file}: it can only be imported here`);
     }
     const pkg = await run({ '/skill/scripts/main.js': "require('lodash');" });
-    expect(pkg.stderr).toContain("Cannot find module 'lodash'. A script here can require or import fs, path, util, url, module and its skill's own .js, .mjs and .json files");
+    expect(pkg.stderr).toContain("Cannot find module 'lodash'. A script here can require or import fs, path, util, url, module, assert, node:test and its skill's own .js, .mjs and .json files");
   });
 
   it('runs an ES module: .mjs, or a .js with module syntax, with its imports, top-level await and import.meta', async () => {
@@ -247,6 +248,253 @@ process.exitCode = 3;`,
 console.log([p.join('a/', '../b', './c.txt'), p.resolve('x', '../y'), p.dirname('/a/b/'), p.basename('/a/b.txt', '.txt'), p.extname('.env'), p.relative('/work/a', '/work/b/c'), p.normalize('../a//b/'), p.parse('/a/b.tar.gz').name].join(' | '));`
     });
     expect(r.stdout).toBe('b/c.txt | /work/y | /a | b |  | ../b/c | ../a/b/ | b.tar\n');
+  });
+});
+
+describe('node:assert', () => {
+  it("fails with Node's own messages: a diff, the expression that was falsy, the input that did not match", async () => {
+    const r = await run({
+      '/skill/scripts/main.js': `const assert = require('node:assert');
+const x = 1;
+const tries = [
+  () => assert.strictEqual('hello world', 'hello there'),
+  () => assert.ok(x > 1),
+  () => assert(typeof x === 'string', 'x must be a string'),
+  () => assert.deepEqual([1, 2, 3], [1, 2, 4]),
+  () => assert.notStrictEqual(x, 1),
+  () => assert.throws(() => {}),
+  () => assert.throws(() => { throw new Error('nope'); }, /yes/),
+  () => require('assert/strict').equal(1, '1')
+];
+for (const t of tries) {
+  try {
+    t();
+  } catch (e) {
+    console.log(e instanceof assert.AssertionError, e.code, e.operator + '\\n' + e.message + '\\n--');
+  }
+}`
+    });
+    expect(r.stderr).toBe('');
+    expect(r.stdout).toBe(`true ERR_ASSERTION strictEqual
+Expected values to be strictly equal:
++ actual - expected
+
++ 'hello world'
+- 'hello there'
+         ^
+
+--
+true ERR_ASSERTION ==
+The expression evaluated to a falsy value:
+
+  assert.ok(x > 1)
+
+--
+true ERR_ASSERTION ==
+x must be a string
+--
+true ERR_ASSERTION deepEqual
+Expected values to be loosely deep-equal:
+
+[
+  1,
+  2,
+  3
+]
+
+should loosely deep-equal
+
+[
+  1,
+  2,
+  4
+]
+--
+true ERR_ASSERTION notStrictEqual
+Expected "actual" to be strictly unequal to: 1
+--
+true ERR_ASSERTION throws
+Missing expected exception.
+--
+true ERR_ASSERTION throws
+The input did not match the regular expression /yes/. Input:
+
+'Error: nope'
+
+--
+true ERR_ASSERTION strictEqual
+Expected values to be strictly equal:
+
+1 !== '1'
+
+--
+`);
+  });
+
+  it('deep-compares as Node does: loosely or strictly, Maps, Sets, Dates, cycles', async () => {
+    const r = await run({
+      '/skill/scripts/main.js': `const assert = require('assert');
+const a = { n: 1 }; a.self = a;
+const b = { n: 1 }; b.self = b;
+const ok = (f) => { try { f(); return true; } catch { return false; } };
+console.log([
+  ok(() => assert.deepEqual({ a: 1 }, { a: '1' })),
+  ok(() => assert.deepStrictEqual({ a: 1 }, { a: '1' })),
+  ok(() => assert.deepStrictEqual(new Map([[1, { x: [1] }]]), new Map([[1, { x: [1] }]]))),
+  ok(() => assert.deepStrictEqual(new Set([1, 2]), new Set([2, 1]))),
+  ok(() => assert.deepStrictEqual(new Date(0), new Date(1))),
+  ok(() => assert.deepStrictEqual(a, b)),
+  ok(() => assert.deepStrictEqual([1, , 3], [1, undefined, 3])),
+  ok(() => assert.notDeepStrictEqual([1], [1]))
+].join(' '));`
+    });
+    expect(r.stdout).toBe('true false true true false true false false\n');
+  });
+});
+
+describe('node --test', () => {
+  /** Its output without timings and stack frames, which depend on the machine and on where the kit runs */
+  const plain = (text: string) =>
+    text
+      .replace(/ \(\d+(\.\d+)?ms\)/g, '')
+      .replace(/duration_ms [\d.]+/, 'duration_ms X')
+      .replace(/^ *at .*\n/gm, '')
+      .replace(/ +$/gm, '');
+  const runTests = (files: Record<string, string>, tests: string[]) => nodeScript({ tests, args: [], cwd: '/work', env: {}, stdin: new Uint8Array(), files, dirs: [] }, host);
+
+  it("runs each test file in turn as Node's test runner does, and reports with its spec reporter: the tree, the counts, the failures again", async () => {
+    const files = {
+      '/work/math.test.js': `const test = require('node:test');
+const assert = require('node:assert');
+const { describe, it } = test;
+test('adds', () => assert.strictEqual(1 + 1, 2));
+test('fails', () => {
+  assert.strictEqual(1 + 1, 3);
+});
+test('later', { skip: 'not now' }, () => {});
+describe('math', () => {
+  it('mul', () => assert.equal(2 * 2, 4));
+  it('deep', () => assert.deepStrictEqual({ a: 1, b: [1, 2] }, { a: 1, b: [1, 3] }));
+});`,
+      '/work/test/ok.mjs': `import test from 'node:test';
+import assert from 'node:assert/strict';
+test('ok', () => assert.equal('a', 'a'));`
+    };
+    const r = await runTests(files, ['/work/math.test.js', '/work/test/ok.mjs']);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toBe('');
+    expect(plain(r.stdout)).toBe(`✔ adds
+✖ fails
+﹣ later # not now
+▶ math
+  ✔ mul
+  ✖ deep
+✖ math
+✔ ok
+ℹ tests 6
+ℹ suites 1
+ℹ pass 3
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms X
+
+✖ failing tests:
+
+test at math.test.js:5:1
+✖ fails
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+  2 !== 3
+
+
+test at math.test.js:11:3
+✖ deep
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+
+    {
+      a: 1,
+      b: [
+        1,
+  +     2
+  -     3
+      ]
+    }
+
+`);
+    // The failure's frame is the test file's line
+    expect(r.stdout).toMatch(/at TestContext\.<anonymous> \(\/work\/math\.test\.js:6:10\)/);
+    // All passing: exit 0
+    expect((await runTests(files, ['/work/test/ok.mjs'])).code).toBe(0);
+  });
+
+  it('runs hooks, async tests, subtests and todo tests in order, and cancels what never settles; a failed todo test counts as todo', async () => {
+    const r = await runTests(
+      {
+        '/work/a.test.js': `const { test, describe, it, before, beforeEach, after } = require('node:test');
+const log = [];
+describe('outer', () => {
+  before(() => log.push('before'));
+  beforeEach(() => log.push('each'));
+  after(() => console.log(log.join(' ')));
+  it('waits', async () => { await new Promise((r) => setTimeout(r, 5)); log.push('waited'); });
+  it('calls back', (t, done) => { setTimeout(done, 1); });
+});
+test('parent', async (t) => {
+  await t.test('child ok', () => {});
+  await t.test('child fails', () => { throw new TypeError('boom'); });
+});
+test('not yet', { todo: true }, () => { throw new Error('x'); });
+test('never', () => new Promise(() => {}));`
+      },
+      ['/work/a.test.js']
+    );
+    expect(plain(r.stdout)).toBe(`before each waited each
+▶ outer
+  ✔ waits
+  ✔ calls back
+✔ outer
+▶ parent
+  ✔ child ok
+  ✖ child fails
+✖ parent
+✖ not yet # TODO
+✖ never
+ℹ tests 7
+ℹ suites 1
+ℹ pass 3
+ℹ fail 2
+ℹ cancelled 1
+ℹ skipped 0
+ℹ todo 1
+ℹ duration_ms X
+
+✖ failing tests:
+
+test at a.test.js:12:11
+✖ child fails
+  TypeError: boom
+
+test at a.test.js:14:1
+✖ not yet # TODO
+  Error: x
+
+test at a.test.js:15:1
+✖ never
+  'Promise resolution is still pending but the event loop has already resolved'
+`);
+    expect(r.code).toBe(1);
+  });
+
+  it('fails a file whose code throws outside its tests, with its error on stderr, and goes on with the next', async () => {
+    const r = await runTests({ '/work/a.test.js': "throw new Error('broken file');", '/work/b.test.js': "require('node:test')('fine', () => {});" }, ['/work/a.test.js', '/work/b.test.js']);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/^Error: broken file\n/);
+    expect(plain(r.stdout)).toContain('✖ a.test.js\n');
+    expect(plain(r.stdout)).toContain('✔ fine\n');
+    expect(plain(r.stdout)).toContain('ℹ pass 1\nℹ fail 1\n');
   });
 });
 

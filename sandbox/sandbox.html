@@ -41,8 +41,8 @@
                                            with { type: 'refetched', id, url, mime, data } or { type: 'refetched',
                                            id, error }
     { type: 'storage', items }             (sent) the shown page's localStorage after it changed
-    { type: 'blocked', host }              (sent) the shown page, or code run on this page, asked for a site that is
-                                           not among the allowed ones (told once for each host)
+    { type: 'blocked', host }              (sent) the shown page asked for a site that is not among the allowed ones
+                                           (told once for each host)
     { type: 'log', entries }               (sent) the shown page's console output and errors, as { level, text }
                                            ('log', 'info', 'warn', 'error', 'debug'; 'exception' for an error not
                                            caught or a rejection, with the next step for a bare module name no import
@@ -55,10 +55,8 @@
     { type: 'shot', id, code }             picture the shown page's view, scrolled to the top, with the library whose
                                            source is code (modern-screenshot's UMD build), and answer
                                            { type: 'shotResult', id, image? (an ImageBitmap), error? }
-    { type: 'run', id, code, files? }      run code on this page itself, where DOMParser exists, and answer
-                                           { type: 'result', id, logs, result?, error? } (the app removes the frame if
-                                           it does not answer in time); files is { name: text } for the code to read
-                                           as \`files\`
+    { type: 'parse', id, scripts }         parse scripts on this page without running them (parseScripts) and answer
+                                           { type: 'result', id, parsed }
     { type: 'shell', id, source, job, timeoutMs } and a port
                                            run a command line of the shell: source is the script of its worker
                                            (sandbox/shell-worker.ts, bundled), job and port as it takes them
@@ -66,7 +64,8 @@
                                            timeoutMs, and answer { type: 'shellResult', id, code, stdout, stderr, cut,
                                            changes, scripts, blocked? } or { type: 'shellResult', id, error }. Its
                                            node has this page run JavaScript as Node would (sandbox/node.js) in a
-                                           worker of its own; its python3 has this page give it a Python worker
+                                           worker of its own, and parse what node --check checks (parseScripts); its
+                                           python3 has this page give it a Python worker
                                            (sandbox/python-worker.ts, bundled, its script and Pyodide's files sent by
                                            the shell's worker), started ahead when one ran before, and stops it; while
                                            Python starts and loads packages the shell's worker holds the time, which
@@ -86,8 +85,8 @@
   A page without an origin has no localStorage or sessionStorage of its own: sandbox/storage.js stands in for both
   (in memory; a shown page's localStorage is kept by the app when the render gives storage).
   The script is inline: a page without an origin cannot load module scripts from the server. The build puts
-  sandbox/rewrite.js, sandbox/storage.js, sandbox/node.js and sandbox/net.js into it at REWRITE, STORAGE, NODE and NET
-  (vite.config.ts), inside its function, so the shown page finds no names of ours, and at NETWORK what its CSP lets it reach:
+  sandbox/rewrite.js, sandbox/storage.js, sandbox/node.js, sandbox/node-test.js and sandbox/net.js into it at REWRITE,
+  STORAGE, NODE, NODETEST and NET (vite.config.ts), inside its function, so the shown page finds no names of ours, and at NETWORK what its CSP lets it reach:
   NETWORK = { network: 'web' | 'allowlist' | 'none', hosts: [] }, hosts filled with the allowed ones at connect.
 -->
 <html>
@@ -112,37 +111,62 @@
         /*REWRITE*/
         /*STORAGE*/
         /*NODE*/
+        /*NODETEST*/
         /*NET*/
-        // Code run on this page gets storage in memory too, rather than an error
-        installStorage(makeStorage(), makeStorage());
-        // Runs code on this page as the body of an async function and collects its console output
-        async function runCode(code, files) {
-          const logs = [];
-          const show = (v) => {
-            try {
-              return typeof v === 'string' ? v : (JSON.stringify(v, null, 2) ?? String(v));
-            } catch {
-              return String(v);
-            }
-          };
-          const saved = {};
-          for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
-            saved[level] = console[level];
-            console[level] = (...args) => {
-              const line = (level === 'log' || level === 'info' ? '' : level + ': ') + args.map(show).join(' ');
-              logs.push(line);
-              if (logs.length > 1000) logs.shift();
-            };
-          }
-          try {
-            const value = await new Function('files', 'return (async () => {\n' + code + '\n})()')(files);
-            return { logs, result: value === undefined ? undefined : show(value) };
-          } catch (err) {
-            return { logs, error: String((err && err.stack) || err) };
-          } finally {
-            Object.assign(console, saved);
-          }
+        // ---- parsing scripts without running them: what a model writes (the app checks it) and node --check. Each script
+        // goes in as a <script> from a blob: URL whose first line throws, so it is parsed whole and none of it runs: a
+        // module ('module') also imports first a bare name that nothing maps, so it fails before any of its imports is
+        // fetched (which the CSP would block, and log); a CommonJS module ('commonjs') is wrapped in a function as Node
+        // wraps it. A syntax error reaches the window's error event with its line and column (the column 0 in WebKit,
+        // which would tell nothing at all of an inline script's, in a page with no origin); the throw of a script that
+        // parsed, or that failed its import, means it parsed. A classic script ('script') declares its names on this
+        // page, as the inline scripts of a page share its globals: the app parses those on a page of their own.
+        // Resolves to each one's { message, line, col? } (1-based, in the script), or null when it parsed
+        async function parseScripts(scripts) {
+          const out = [];
+          for (const s of scripts) out.push(await parseScript(s));
+          return out;
         }
+        /** The blob: URLs of the scripts being parsed */
+        const parsing = new Set();
+        function parseScript(s) {
+          return new Promise((resolve) => {
+            const el = document.createElement('script');
+            const done = (v) => {
+              parsing.delete(el.src);
+              removeEventListener('error', onError, true);
+              clearTimeout(timer);
+              el.remove();
+              URL.revokeObjectURL(el.src);
+              resolve(v);
+            };
+            // Not another script's error: jobs on this page may parse at the same time (a module's failed import names
+            // no script)
+            const onError = (e) => {
+              if (e.target !== window || (e.filename !== el.src && parsing.has(e.filename))) return;
+              e.preventDefault();
+              const err = e.error;
+              done(err && err.name === 'SyntaxError' ? { message: String(err.message), line: Math.max(1, e.lineno - 1), col: e.lineno > 1 ? e.colno || undefined : 1 } : null);
+            };
+            addEventListener('error', onError, true);
+            el.addEventListener('error', () => done(null));
+            const timer = setTimeout(() => done(null), 2000);
+            const code = s.code.replace(/^#![^\n]*/, '');
+            if (s.kind === 'module') el.type = 'module';
+            // A "use strict" directive stays first, so the script is parsed as strict as it is
+            const strict = s.kind === 'script' && /^(?:\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*(['"])use strict\1/.test(code);
+            const text =
+              s.kind === 'commonjs'
+                ? 'throw "parsed";(function (exports, require, module, __filename, __dirname) {\n' + code + '\n})'
+                : (strict ? '"use strict";' : s.kind === 'module' ? 'import "parse-only";' : '') + 'throw "parsed";\n' + code;
+            el.src = URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
+            parsing.add(el.src);
+            document.head.append(el);
+          });
+        }
+        /** Scripts to parse as they arrived, or null when they are not */
+        const scriptsOf = (v) => (Array.isArray(v) && v.every((s) => s && typeof s.code === 'string' && ['script', 'module', 'commonjs'].includes(s.kind)) ? v : null);
+
         // ---- a request that failed: its error says why (sandbox/net.js). A GET that a site refused (CORS) is fetched
         // again through the app, which asks the user (the fetch page and the user's relay): only in a build with a relay
         // (refetch at connect), for an https address this page's network reaches. What the CSP blocks is not asked about
@@ -158,11 +182,7 @@
           }
           return u.protocol === 'https:' && !u.username && !u.password && (NETWORK.network === 'web' || (NETWORK.network === 'allowlist' && NETWORK.hosts.includes(u.host)));
         }
-        // The run on this page now, whose requests these are; none for a shown page
-        let domJob = null;
-        window.fetch = explainFetch(window.fetch.bind(window), NETWORK, 'Failed to fetch ', (url) =>
-          mayRefetch(url) ? askApp({ type: 'refetch', url, ...(domJob ? { job: domJob } : {}) }) : Promise.resolve(null)
-        );
+        window.fetch = explainFetch(window.fetch.bind(window), NETWORK, 'Failed to fetch ', (url) => (mayRefetch(url) ? askApp({ type: 'refetch', url }) : Promise.resolve(null)));
         // What a worker this page starts begins with: sandbox/net.js and this page's network
         const netForWorker = () => `const NETWORK = ${JSON.stringify(NETWORK)};\nconst sandboxRefuses = ${sandboxRefuses};\nconst explainFetch = ${explainFetch};\nconst explainXhr = ${explainXhr};`;
         // A worker asks this page ({ refetch: { n, url } }), which answers it ({ refetched: { n, url, mime, data } },
@@ -200,7 +220,7 @@ const refetched = (a) => {
         // Each CommonJS module of a script is a classic script of its own (from a blob: URL), so its stack frames carry
         // its lines; an ES module is a blob: URL that this classic worker imports (a module worker cannot start from a
         // blob: URL in a page with no origin), and the URLs it imports must stay until the run ends
-        const nodeWorker = () => `${WATCH_WORKER}\n${netForWorker()}\n${REFETCH_WORKER}\nconst nodeScript = ${nodeScript};
+        const nodeWorker = () => `${WATCH_WORKER}\n${netForWorker()}\n${REFETCH_WORKER}\nconst nodeTestKit = ${nodeTestKit};\nconst nodeScript = ${nodeScript};
 const host = {
   compile(code) {
     const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
@@ -495,6 +515,15 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
             if (data && 'pythonStart' in data) return startPython(data.pythonStart, m.ports[0]);
             if (data && 'pythonStop' in data) return stopPython(data.pythonStop);
             if (data && 'nodeStart' in data) return startNode(data.nodeStart);
+            if (data && 'parse' in data) {
+              const p = data.parse;
+              const scripts = p && typeof p.n === 'number' ? scriptsOf(p.scripts) : null;
+              if (scripts)
+                void parseScripts(scripts).then((result) => {
+                  if (!done) worker.postMessage({ parsed: p.n, result });
+                });
+              return;
+            }
             if (data && 'hold' in data) {
               if (!!data.hold === held || done) return;
               held = !!data.hold;
@@ -536,13 +565,6 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           };
         }
 
-        // On this page, so the code has DOMParser
-        async function runHere(d) {
-          noPeers();
-          domJob = d.id;
-          port.postMessage({ ...(await runCode(d.code, d.files)), type: 'result', id: d.id, ...blockedHere() });
-        }
-
         // ---- the allowed sites: a request to another site is blocked by the CSP and told to the app, which asks the user
         /** The host of an address the CSP blocked, when it is a site the user may allow (https or wss, not allowed yet) */
         function blockedHost(uri) {
@@ -554,7 +576,7 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
             return null;
           }
         }
-        /** The hosts this page was blocked from: each told to the app once as it happens, and given with a run's result */
+        /** The hosts this page was blocked from: each told to the app once as it happens */
         const blockedOnPage = new Set();
         function onViolation(e) {
           const host = blockedHost(e.blockedURI);
@@ -562,7 +584,6 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           blockedOnPage.add(host);
           port.postMessage({ type: 'blocked', host });
         }
-        const blockedHere = () => (blockedOnPage.size ? { blocked: [...blockedOnPage] } : {});
 
         // A peer connection could carry data out past the CSP in browsers that do not enforce its webrtc directive
         // (Chrome among them): not offered to code on this page while its CSP refuses them (all but the web). A frame the
@@ -803,10 +824,11 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           const given = e.ports[0];
           if (d.type === 'ping') port.postMessage({ type: 'pong', n: d.n });
           else if (d.type === 'callResult' || d.type === 'callChunk' || d.type === 'refetched') onAnswer(d);
-          else if (d.type === 'run' && typeof d.code === 'string') {
-            const files = d.files && typeof d.files === 'object' ? d.files : {};
-            void runHere({ id: d.id, code: d.code, files });
-          } else if (d.type === 'shell' && typeof d.source === 'string' && given) inWorker(d.source, d, { job: d.job, port: given }, [given]);
+          else if (d.type === 'parse' && scriptsOf(d.scripts))
+            void parseScripts(d.scripts).then((parsed) => {
+              port.postMessage({ type: 'result', id: d.id, parsed });
+            });
+          else if (d.type === 'shell' && typeof d.source === 'string' && given) inWorker(d.source, d, { job: d.job, port: given }, [given]);
           else if (d.type === 'stop') running.get(d.id)?.();
           else if (d.type === 'dropSpare') dropSpare();
           else if (d.type === 'eval' && typeof d.code === 'string') void evalHere(d);

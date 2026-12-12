@@ -1,7 +1,7 @@
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fieldsOf } from '../parse';
 import { fake } from '../../test-fakes';
-import type { PageApi, PageLog, RunResult } from './client';
+import type { PageApi, PageLog } from './client';
 
 // The app's side of the sandbox, against stand-ins for the sandbox frame: the frame announces itself on the window, the
 // app hands it a private port, and from then on only that port is listened to.
@@ -409,18 +409,24 @@ describe('picturing a tried page', () => {
 const job = (c: Awaited<ReturnType<typeof load>>, o: Parameters<typeof c.sandboxJob>[1] = {}) => c.sandboxJob({ type: 'job' }, o, (d) => d);
 
 describe('running code in the sandbox', () => {
-  it('runs code on the page in a frame of its own, removed afterwards, with its files, and gives back the output in its own shape only', async () => {
-    const { runOnPage } = await load();
-    let run: unknown;
+  it('parses scripts on the page in a frame of its own, removed afterwards, and gives back what it found in its own shape only', async () => {
+    const { parseOnPage } = await load();
+    let sent: unknown;
     respond = (m, s) => {
-      run = m;
-      s.send({ type: 'result', id: 'someone-else', logs: ['not mine'] });
-      s.send({ type: 'result', id: m.id, logs: [1, 'line'], result: 42, error: 'boom' });
+      sent = m;
+      s.send({ type: 'result', id: 'someone-else', parsed: [null] });
+      s.send({ type: 'result', id: m.id, parsed: [{ message: 'Unexpected token', line: 2, col: 3, extra: 1 }, { line: 'x' }] });
     };
-    const r: RunResult = await runOnPage('return 1', { 'a.csv': 'x,y' });
-    expect(run).toMatchObject({ type: 'run', code: 'return 1', files: { 'a.csv': 'x,y' } });
-    expect(r).toEqual({ logs: ['1', 'line'], result: undefined, error: 'boom' });
+    const scripts = [
+      { code: 'a +', kind: 'script' },
+      { code: 'b', kind: 'module' }
+    ] as const;
+    expect(await parseOnPage([...scripts])).toEqual([{ message: 'Unexpected token', line: 2, col: 3 }, null]);
+    expect(sent).toMatchObject({ type: 'parse', scripts });
     expect(frames[0]!.removed).toBe(true);
+    // Not one for each script: nothing found
+    respond = (m, s) => s.send({ type: 'result', id: m.id, parsed: [null] });
+    expect(await parseOnPage([...scripts])).toBeUndefined();
   });
 
   it('runs a job on the sandbox page of what it reaches, in one shared frame for each, and of the allowed sites one for the latest list', async () => {
@@ -511,9 +517,9 @@ describe('running code in the sandbox', () => {
   it('stops code on the page by removing its frame, and a job stopped before it starts is never sent', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const c = await load();
-    const p = c.runOnPage('while (true) {}');
+    const p = c.parseOnPage([{ code: '', kind: 'script' }]);
     await vi.advanceTimersByTimeAsync(c.RUN_TIMEOUT_MS);
-    expect(await p).toEqual({ logs: [], result: undefined, error: 'Stopped after 10 s, its time limit.' });
+    expect(await p).toBeUndefined();
     expect(frames[0]!.removed).toBe(true);
     const ctrl = new AbortController();
     ctrl.abort();

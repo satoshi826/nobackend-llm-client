@@ -297,16 +297,54 @@ const HELLO_PY = `print("hello", open("squares.txt").read().strip())
 open("out.txt", "w").write("done\\n")
 `;
 
+const SUM_TEST = `const test = require('node:test');
+const assert = require('node:assert');
+const sum = (a, b) => a + b;
+test('adds', () => assert.strictEqual(sum(1, 2), 3));
+test('adds wrong', () => {
+  assert.strictEqual(sum(2, 2), 5);
+});
+`;
+
 export const codeRun: Flow = {
   name: 'code-run',
   label:
-    "a chat whose working folder holds scripts: Run on its answer's js block prints what node prints, with no card → Run on its python block asks only to install Python, then prints, and the file it wrote is saved and listed under it → in the Files tab, Run on the folder's .py file saves an edit first, runs it with python3 in its folder and shows what it printed and the file it made in a panel → a .js file there runs with node, its stderr and exit code shown",
+    "a chat whose working folder holds scripts: Run on its answer's js block prints what node prints, with no card → Run on its python block asks only to install Python, then prints, and the file it wrote is saved and listed under it → in the Files tab, Run on the folder's .py file saves an edit first, runs it with python3 in its folder and shows what it printed and the file it made in a panel → a .js file there runs with node, its stderr and exit code shown; a model's node --check on a file with a syntax error tells it as Node does, with no card, and its node --test asks with the test file on the card, then reports a passing and a failing test",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
     await send(page, `#call write_file ${JSON.stringify({ path: '/user/run/hello.py', content: HELLO_PY })}`);
     await settled(page);
     await send(page, `#call write_file ${JSON.stringify({ path: 'fail.js', content: "console.log('started');\nconsole.error('no input');\nprocess.exit(2);\n" })}`);
+    await settled(page);
+
+    // A model's node --check: the write already tells of the syntax error; node --check tells it as Node does, running
+    // nothing, so with no card
+    await send(page, `#call write_file ${JSON.stringify({ path: 'broken.js', content: 'function total(a, b) {\n  return a +;\n}\n' })}`);
+    await latest(page).getByText(/Syntax error at \/user\/run\/broken\.js:2(:\d+)?: /).waitFor({ timeout: 30_000 });
+    await settled(page);
+    await send(page, bash('node --check broken.js'));
+    // The tool card's output
+    const output = (re: RegExp) => page.locator('pre').filter({ hasText: re }).last();
+    await output(/^\/user\/run\/broken\.js:2\s+return a \+;\s+(\^\s+)?SyntaxError: \S/).waitFor({ timeout: 30_000 });
+    await page.getByText('Exit code 1', { exact: true }).last().waitFor();
+    if (await page.getByRole('group', { name: 'Confirm tool run' }).count()) throw new Error('node --check asked first');
+    await settled(page);
+
+    // node --test runs code, so it asks, the test file on the card; then the spec reporter's tree, counts and failure
+    // (a time of 0 is not shown, as Node shows none: WebKit's clock counts whole milliseconds; WebKit places a call at
+    // its parenthesis)
+    await send(page, `#call write_file ${JSON.stringify({ path: 'sum.test.js', content: SUM_TEST })}`);
+    await settled(page);
+    await send(page, bash('node --test'));
+    const approval = page.getByRole('group', { name: 'Confirm tool run' });
+    await approval.getByText('/user/run/sum.test.js').waitFor();
+    await a11y('node test approval');
+    await approval.getByRole('button', { name: 'Run', exact: true }).click();
+    await output(
+      /^✔ adds( \([\d.]+ms\))?\s+✖ adds wrong( \([\d.]+ms\))?\s+ℹ tests 2\s+ℹ suites 0\s+ℹ pass 1\s+ℹ fail 1[^]*✖ failing tests:\s+test at sum\.test\.js:5:\d+[^]*AssertionError \[ERR_ASSERTION\]: Expected values to be strictly equal:\s+4 !== 5/
+    ).waitFor({ timeout: 30_000 });
+    await shot('node test output');
     await settled(page);
 
     // A code block's Run: the code runs at once, as the user's own run, in the chat's working folder

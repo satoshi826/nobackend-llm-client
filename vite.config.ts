@@ -43,8 +43,8 @@ function cspMetaPlugin(policies: Record<string, string>): Plugin {
 
 /**
  * The sandbox pages (sandbox/sandbox.html → /sandbox/, /sandbox/allowlist/, /sandbox/web/: csp.config.ts sandboxPage),
- * one for each network, with its CSP and what it reaches put in, and sandbox/rewrite.js, storage.js, node.js and net.js (into
- * its inline script: the page has no origin to load scripts from); served by the dev server too
+ * one for each network, with its CSP and what it reaches put in, and sandbox/rewrite.js, storage.js, node.js, node-test.js
+ * and net.js (into its inline script: the page has no origin to load scripts from); served by the dev server too
  */
 function sandboxPagePlugin(base: string): Plugin {
   const part = (name: string) => {
@@ -59,6 +59,7 @@ function sandboxPagePlugin(base: string): Plugin {
       .replace('/*REWRITE*/', () => part('rewrite.js'))
       .replace('/*STORAGE*/', () => part('storage.js'))
       .replace('/*NODE*/', () => part('node.js'))
+      .replace('/*NODETEST*/', () => part('node-test.js'))
       .replace('/*NET*/', () => part('net.js'));
   return {
     name: 'sandbox-page',

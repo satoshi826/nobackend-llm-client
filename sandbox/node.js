@@ -1,19 +1,21 @@
 // Runs JavaScript as Node would run it, as far as a browser worker can: CommonJS and ES modules, process, console and
-// fs/path/util/url/module over files held in memory. The build puts this file into the sandbox page's script
-// (vite.config.ts); the page gives its source to a worker of its own for each run of the shell's node
-// (sandbox/node-command.ts), so it must keep to one function and use only what a worker has. It must not contain a
-// closing script tag. It changes no global but the one ES modules reach it by (Symbol.for('nodeScript')): what a script
-// sees as process, console, the timers and fetch are given to each CommonJS module, as Node gives require and module,
-// and declared on the first line of each ES module.
-//   nodeScript(job, host): job is { main or code, args, cwd, env, stdin, files, dirs, network }:
+// fs/path/util/url/module over files held in memory, and assert and node:test (sandbox/node-test.js's nodeTestKit,
+// which the worker's script holds too). The build puts this file into the sandbox page's script (vite.config.ts); the
+// page gives its source to a worker of its own for each run of the shell's node (sandbox/node-command.ts), so it must
+// keep to one function and use only what a worker has. It must not contain a closing script tag. It changes no global
+// but the one ES modules reach it by (Symbol.for('nodeScript')): what a script sees as process, console, the timers and
+// fetch are given to each CommonJS module, as Node gives require and module, and declared on the first line of each ES
+// module.
+//   nodeScript(job, host): job is { main, code or tests, args, cwd, env, stdin, files, dirs, network }:
 //     main: the script's absolute path ('/skills/x/scripts/fill.js'), or code: the code itself, run as `node -e` runs
-//     it (named [eval]); args: its arguments (strings); cwd: the directory relative paths start from; env: process.env;
-//     stdin: its standard input (a Uint8Array, read by fs.readFileSync(0) or '/dev/stdin'); files: { absolute path:
-//     text or Uint8Array }, the files it starts with, and dirs, the folders (their parents and cwd's are there too);
-//     network: what the sandbox page's CSP lets it reach, { network: 'web' | 'allowlist' | 'none', hosts } (the page
-//     puts it in; hosts: the allowed sites): its fetch and its imports of https addresses are refused at once, saying
-//     why, where the CSP would refuse them (sandboxRefuses, sandbox/net.js, which the worker's script holds too), and a
-//     site not allowed is told to host.blocked(url).
+//     it (named [eval]), or tests: the paths of test files, run one after the other as `node --test` runs them, each
+//     with modules of its own, their tests reported together; args: its arguments (strings); cwd: the directory
+//     relative paths start from; env: process.env; stdin: its standard input (a Uint8Array, read by fs.readFileSync(0)
+//     or '/dev/stdin'); files: { absolute path: text or Uint8Array }, the files it starts with, and dirs, the folders
+//     (their parents and cwd's are there too); network: what the sandbox page's CSP lets it reach, { network: 'web' |
+//     'allowlist' | 'none', hosts } (the page puts it in; hosts: the allowed sites): its fetch and its imports of https
+//     addresses are refused at once, saying why, where the CSP would refuse them (sandboxRefuses, sandbox/net.js, which
+//     the worker's script holds too), and a site not allowed is told to host.blocked(url).
 //   host: host.compile(code) runs a classic script and returns the name its stack frames carry (a blob: URL in the
 //   worker); host.module(code) returns a URL that an import loads JavaScript code from, and host.load(url) imports it;
 //   host.blocked(url) is told of an address refused because its site is not among the allowed ones; host.out(stream,
@@ -22,7 +24,8 @@
 //   printed (past OUT_MAX, its first and its last OUT_MAX / 2 characters; the *Chars say how much there was),
 //   { absolute path: text or Uint8Array } of every file it wrote that still exists, the paths of the files it was given
 //   that are gone, and every folder at its end. It ends as Node does: on process.exit, on an error nothing caught, or
-//   once no timer or request is left.
+//   once no timer, request or test is left (a run that declared tests then prints their summary, exit code 1 when one
+//   failed).
 function nodeScript(job, host) {
   'use strict';
   const OUT_MAX = 1_000_000;
@@ -33,7 +36,7 @@ function nodeScript(job, host) {
   let cwd = job.cwd;
   /** Code given inline, as `node -e` names it: a module of no file (require and import start in cwd) */
   const EVAL = '[eval]';
-  const main = typeof job.code === 'string' ? EVAL : job.main;
+  const main = typeof job.code === 'string' ? EVAL : job.tests ? job.tests[0] : job.main;
 
   // ---- path (POSIX) ----
   const join2 = (parts, abs) => {
@@ -421,12 +424,17 @@ function nodeScript(job, host) {
       for (const a of written) if (files.has(a)) kept[a] = files.get(a);
       resolve({ code, ...printed(), written: kept, removed: Object.keys(job.files).filter((a) => !files.has(a)), dirs: [...dirs] });
     };
-    /** What ends a run: process.exit, or an error nothing caught (printed as Node prints it, exit code 1) */
+    /**
+     * What ends a run: process.exit, or an error nothing caught (printed as Node prints it, exit code 1). Of a run of
+     * test files, it ends the file (a failure unless it exits with 0), and the next one runs
+     */
     const crash = (e) => {
-      if (e instanceof Exit) return finish(e.code);
-      print('stderr', (e instanceof Error ? stackOf(e) : 'Uncaught ' + inspect(e, 2, [{}])) + '\n');
-      finish(1);
+      if (!(e instanceof Exit)) print('stderr', (e instanceof Error ? stackOf(e) : 'Uncaught ' + inspect(e, 2, [{}])) + '\n');
+      if (testing) return testing.end(!(e instanceof Exit) || e.code !== 0);
+      finish(e instanceof Exit ? e.code : 1);
     };
+    /** The test file running now, of a run of test files: end(failed) ends it */
+    let testing = null;
     // Timers the script has pending: the run ends once none is left
     const pending = new Map();
     let lastTimer = 0;
@@ -497,6 +505,33 @@ function nodeScript(job, host) {
       return sandboxRefuses(href, job.network || { network: 'none', hosts: [] });
     }
 
+    // ---- assert and node:test ----
+    /** Where the innermost call from a file of the run is: { file, line, col } */
+    function where() {
+      const limit = Error.stackTraceLimit;
+      Error.stackTraceLimit = 50;
+      const s = stackOf(new Error());
+      Error.stackTraceLimit = limit;
+      const names = [...new Set(urls.values())].sort((a, b) => b.length - a.length);
+      for (const l of s.split('\n'))
+        for (const name of names) {
+          const i = l.lastIndexOf(name + ':');
+          const m = i < 0 ? null : /^:(\d+):(\d+)/.exec(l.slice(i + name.length));
+          if (m) return { file: name, line: Number(m[1]), col: Number(m[2]) };
+        }
+      return undefined;
+    }
+    const kit = nodeTestKit({
+      print,
+      show: (v) => inspect(v, 2, [{}]),
+      stackOf,
+      where,
+      source: (file) => (file === EVAL || isFile(file) ? textOf(file) : undefined),
+      relative: (file) => (file === EVAL ? file : path.relative(cwd, file)),
+      now: () => performance.now(),
+      exit: (e) => e instanceof Exit && (crash(e), true)
+    });
+
     // ---- modules ----
     const cache = new Map();
     const util = {
@@ -514,11 +549,11 @@ function nodeScript(job, host) {
       fileURLToPath: (u) => decodeURIComponent(new URL(String(u)).pathname),
       pathToFileURL: (p) => new URL('file://' + encodeURI(path.resolve(p)))
     };
-    const builtins = { fs, 'fs/promises': fs.promises, path, 'path/posix': path, util, process, timers, url };
+    const builtins = { fs, 'fs/promises': fs.promises, path, 'path/posix': path, util, process, timers, url, assert: kit.assert, 'assert/strict': kit.assert.strict };
     builtins.module = { builtinModules: Object.keys(builtins), createRequire: (f) => requireFrom(path.dirname(String(f).startsWith('file:') ? url.fileURLToPath(f) : String(f))) };
     const notFound = (id) => {
       const e = new Error(
-        `Cannot find module '${id}'. A script here can require or import fs, path, util, url, module and its skill's own .js, .mjs and .json files by a relative path: this is not Node, and no other package is installed.`
+        `Cannot find module '${id}'. A script here can require or import fs, path, util, url, module, assert, node:test and its skill's own .js, .mjs and .json files by a relative path: this is not Node, and no other package is installed.`
       );
       e.code = 'MODULE_NOT_FOUND';
       return e;
@@ -532,6 +567,7 @@ function nodeScript(job, host) {
       const req = (id) => {
         id = String(id);
         const name = id.replace(/^node:/, '');
+        if (id === 'node:test') return kit.test;
         if (Object.hasOwn(builtins, name)) return builtins[name];
         if (/^\.{0,2}(\/|$)/.test(id)) return load(resolveFile(id, dir));
         throw notFound(id);
@@ -662,6 +698,7 @@ function nodeScript(job, host) {
     /** The URL of what a specifier names from the file at `from` */
     function importUrl(spec, from) {
       const name = spec.replace(/^node:/, '');
+      if (spec === 'node:test') return valueModule(spec, kit.test);
       if (Object.hasOwn(builtins, name)) return valueModule('node:' + name, builtins[name]);
       // An https address is the browser's to import, where the sandbox reaches it
       if (/^https:\/\//i.test(spec)) {
@@ -706,19 +743,69 @@ function nodeScript(job, host) {
       return u;
     }
 
-    // Node ends once nothing is left to do: here, once the promises have settled and no timer is pending
-    const idle = () => {
-      if (done) return;
-      if (pending.size || requests.size) return plainTimeout(idle, 5);
-      finish(process.exitCode ?? 0);
+    /**
+     * Node ends once nothing is left to do: here, once the promises have settled, no timer or request is pending and no
+     * test runs. Tests still running with nothing pending wait for what nothing will settle: once that has lasted
+     * STALL_MS (what the run does not see, as a crypto.subtle call, may settle meanwhile), they are cancelled
+     */
+    const STALL_MS = 200;
+    const settled = (then) => {
+      let still = null;
+      const check = () => {
+        if (done) return;
+        if (pending.size || requests.size) still = null;
+        else if (!kit.busy()) return then();
+        else if (still === null) still = performance.now();
+        else if (performance.now() - still >= STALL_MS) {
+          still = null;
+          kit.stall();
+        }
+        plainTimeout(check, 5);
+      };
+      plainTimeout(check, 0);
     };
-    try {
-      // A module ends its loading once its top-level await has: then the run waits for its timers
-      if (isModule(main)) return void host.load(moduleUrl(main)).then(() => plainTimeout(idle, 0), crash);
-      load(main);
-    } catch (e) {
-      return crash(e);
-    }
-    plainTimeout(idle, 0);
+    /** The run's end: with tests, their summary first */
+    const end = () => {
+      if (!kit.used() && !job.tests) return finish(process.exitCode ?? 0);
+      kit.end().then(
+        (failed) => finish(failed ? 1 : (process.exitCode ?? 0)),
+        (e) => crash(e)
+      );
+    };
+    /** Run a script: it ends its loading once its top-level await has (a module), then `then` */
+    const start = (file, then) => {
+      try {
+        if (isModule(file)) return void host.load(moduleUrl(file)).then(then, crash);
+        load(file);
+      } catch (e) {
+        return crash(e);
+      }
+      then();
+    };
+    if (!job.tests) return start(main, () => settled(end));
+    // Test files: each with modules of its own; one that fails as it runs (it throws, or exits but with 0) is a failed
+    // test, as in Node, where each runs in a process of its own
+    const next = (i) => {
+      const file = job.tests[i];
+      if (file === undefined) return end();
+      cache.clear();
+      moduleUrls.clear();
+      kit.file();
+      process.argv = ['node', file, ...job.args];
+      const began = performance.now();
+      const run = {
+        end(failed) {
+          if (testing !== run) return;
+          testing = null;
+          for (const id of pending.keys()) clear(id);
+          kit.drop();
+          if (failed) kit.fileFailed(file, performance.now() - began);
+          next(i + 1);
+        }
+      };
+      testing = run;
+      start(file, () => settled(() => run.end(false)));
+    };
+    next(0);
   });
 }

@@ -17,11 +17,12 @@ import { missingCommands, type BashPlan } from './tools/bash';
 import { settings } from '../../state/settings';
 import { readFileSync } from 'node:fs';
 import { loadPyodide } from 'pyodide';
-import { runInThisContext } from 'node:vm';
+import { runInThisContext, Script } from 'node:vm';
 import type { PageLink } from '../../../sandbox/shell-host';
-import { parseNodeResult, type NodeJob, type NodeResult, type PageNews } from '../../../sandbox/shell-protocol';
+import { parseNodeResult, type NodeJob, type NodeResult, type PageNews, type Parsed, type ParseScript } from '../../../sandbox/shell-protocol';
 import nodeSource from '../../../sandbox/node.js?raw';
 import netSource from '../../../sandbox/net.js?raw';
+import testKitSource from '../../../sandbox/node-test.js?raw';
 import { parseLock, runPython, type PyRun } from '../../../sandbox/python-runner';
 import type { ModelInfo, Transport } from '../../lib/providers/types';
 import { isRecord } from '../../lib/parse';
@@ -67,7 +68,8 @@ vi.mock('../../lib/sandbox/shell', async (original) => {
 
 /**
  * The sandbox page's part in python3 and node: a Python worker, here Node's Pyodide in this thread, with no packages;
- * node's run, here nodeScript (sandbox/node.js) in this thread, its modules scripts of their own as in its worker
+ * node's run, here nodeScript (sandbox/node.js) in this thread, its modules scripts of their own as in its worker; and
+ * node --check's parsing, here by Node's vm
  */
 function codePage(): PageLink {
   let news: (m: PageNews) => void = () => {};
@@ -76,6 +78,11 @@ function codePage(): PageLink {
       if ('nodeStart' in m) {
         const { n, job } = m.nodeStart;
         void runNode(job).then((result) => news({ nodeEnded: n, result }));
+        return;
+      }
+      if ('parse' in m) {
+        const { n, scripts } = m.parse;
+        queueMicrotask(() => news({ parsed: n, result: scripts.map(parseHere) }));
         return;
       }
       if (!('pythonStart' in m)) return;
@@ -93,9 +100,25 @@ function codePage(): PageLink {
     }
   };
 }
+/**
+ * A script parsed as the sandbox page parses it, by Node's vm: its error's line from the stack's first line, its column
+ * from the caret under it; a module's import and export lines are left blank (vm has no modules without a flag)
+ */
+function parseHere(s: ParseScript): Parsed {
+  const code = s.kind === 'commonjs' ? `(function (exports, require, module, __filename, __dirname) {\n${s.code}\n})` : s.kind === 'module' ? s.code.replace(/^\s*(import|export)\b.*$/gm, '') : s.code;
+  try {
+    new Script(code, { filename: 'x' });
+    return null;
+  } catch (e) {
+    if (!(e instanceof SyntaxError) || !e.stack) return null;
+    const [where = '', , caret = ''] = e.stack.split('\n');
+    const line = Number(where.split(':')[1]) - (s.kind === 'commonjs' ? 1 : 0);
+    return { message: e.message, line, col: caret.indexOf('^') + 1 };
+  }
+}
 const LOCK = parseLock(readFileSync('node_modules/pyodide/pyodide-lock.json', 'utf8'));
 /** sandbox/node.js's nodeScript, as the build puts it into the sandbox page's script: what it takes and gives its own */
-const nodeScript: unknown = Reflect.apply(new Function(`${netSource}\n${nodeSource}\nreturn nodeScript;`), undefined, []);
+const nodeScript: unknown = Reflect.apply(new Function(`${netSource}\n${testKitSource}\n${nodeSource}\nreturn nodeScript;`), undefined, []);
 let modules = 0;
 async function runNode(job: NodeJob): Promise<NodeResult> {
   if (typeof nodeScript !== 'function') throw new Error('no nodeScript');
@@ -409,6 +432,31 @@ describe('bash running node', () => {
     expect(r.plan.scripts).toEqual([{ argv: ['node', 'tool.js', 'a', 'b'], kind: 'file', path: '/user/trip/tool.js', text: "console.log(process.argv.slice(2).join(' ')); process.exit(3);\n" }]);
     expect((await r.run()).content).toBe('a b\n[exit code 3]');
     expect(await out(c, 'node missing.js')).toBe("[stderr]\nError: Cannot find module '/user/trip/missing.js'\n[exit code 1]");
+  });
+
+  it('checks the syntax of a file with node --check without asking, running nothing: silent when it parses, else the error as Node prints it', async () => {
+    const c = await working('c', { 'bad.js': 'function f(a) {\n  return a +;\n}\n', 'good.cjs': "module.exports = require('./bad.js');\n" });
+    const r = await bash(c, 'node --check bad.js');
+    expect(r.asks).toBe(false);
+    expect(r.plan.scripts).toEqual([]);
+    expect((await r.run()).content).toBe("[stderr]\n/user/trip/bad.js:2\n  return a +;\n            ^\n\nSyntaxError: Unexpected token ';'\n[exit code 1]");
+    expect(await out(c, 'node -c good.cjs && echo parsed')).toBe('parsed');
+    expect(await out(c, 'node -c missing.js')).toBe("[stderr]\nError: Cannot find module '/user/trip/missing.js'\n[exit code 1]");
+    expect(await out(c, 'node --check --test bad.js')).toBe('[stderr]\nnode: either --test or --check can be used, not both\n[exit code 9]');
+  });
+
+  it("runs test files with node --test, asking as running code does with each file on the card, and reports as Node's test runner does", async () => {
+    const c = await working('c', {
+      'sum.js': 'module.exports = (a, b) => a + b;\n',
+      'sum.test.js': "const test = require('node:test');\nconst assert = require('node:assert');\nconst sum = require('./sum.js');\ntest('adds', () => assert.strictEqual(sum(1, 2), 3));\ntest('adds again', () => {\n  assert.strictEqual(sum(2, 2), 5);\n});\n",
+      'notes.js': '// not a test\n'
+    });
+    const r = await bash(c, 'node --test');
+    expect(r.asks).toBe(true);
+    expect(r.plan.scripts.map((x) => x.path)).toEqual(['/user/trip/sum.test.js']);
+    const res = (await r.run()).content.replace(/ \(\d+(\.\d+)?ms\)/g, '').replace(/duration_ms [\d.]+/, 'duration_ms X');
+    expect(res).toMatch(/^✔ adds\n✖ adds again\nℹ tests 2\nℹ suites 0\nℹ pass 1\nℹ fail 1\n[^]*\n✖ failing tests:\n\ntest at sum\.test\.js:5:1\n✖ adds again\n  AssertionError \[ERR_ASSERTION\]: Expected values to be strictly equal:\n  \n  4 !== 5\n[^]*\[exit code 1\]$/);
+    expect(await out(c, 'node --test nothing.test.js')).toBe("[stderr]\nCould not find 'nothing.test.js'\n[exit code 1]");
   });
 
   it('deletes as the delete rule says: refused while deleting asks, made once the user lets deletes go', async () => {

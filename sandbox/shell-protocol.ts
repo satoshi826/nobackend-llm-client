@@ -167,12 +167,14 @@ export interface CodeScript {
   text?: string;
 }
 
+/** What a node job runs: a script by its path, code given inline, or test files */
+export type NodeMain = { main: string } | { code: string } | { tests: string[] };
 /**
- * What node runs (node.js's nodeScript takes it, the page adding its network): the script's path or the code itself
- * (run as `node -e` runs it), its arguments, where it starts, its environment and standard input, and the files and
- * folders it starts with, by absolute path
+ * What node runs (node.js's nodeScript takes it, the page adding its network): the script's path, the code itself (run
+ * as `node -e` runs it) or the test files `node --test` runs, its arguments, where it starts, its environment and
+ * standard input, and the files and folders it starts with, by absolute path
  */
-export type NodeJob = ({ main: string } | { code: string }) & {
+export type NodeJob = NodeMain & {
   args: string[];
   cwd: string;
   env: Record<string, string>;
@@ -249,6 +251,25 @@ export function parseWireChange(v: unknown): WireChange | undefined {
 /** Worker → sandbox page → app at the end of a run (blocked: added by the page, the sites its code asked for that it may not reach) */
 export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: { stdout?: Gap; stderr?: Gap }; changes: WireChange[]; scripts: CodeScript[] } | { error: string };
 
+/** A script to parse without running it (node --check; the app's check of a file a model writes): its text, and how it is loaded */
+export interface ParseScript {
+  code: string;
+  /** A classic script of a page, an ES module, or a CommonJS module as Node wraps it */
+  kind: 'script' | 'module' | 'commonjs';
+}
+/** What parsing a script found: null when it parsed, else the error and where it is in the script (1-based; no column in WebKit) */
+export type Parsed = { message: string; line: number; col?: number } | null;
+
+/** What the sandbox page found of the scripts, in its own shape only; undefined when it is not a list */
+export function parseParsed(v: unknown): Parsed[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  return v.map((p: unknown): Parsed => {
+    if (!isRecord(p)) return null;
+    const { message, line, col } = p;
+    return typeof message === 'string' && typeof line === 'number' && Number.isInteger(line) ? { message: message.slice(0, 300), line, ...(typeof col === 'number' && Number.isInteger(col) ? { col } : {}) } : null;
+  });
+}
+
 /**
  * Shell worker → sandbox page, while python3 runs: { pythonStart: { n, source, files }, port } gives the command a
  * Python worker (python-worker.ts, the script `source`) started with Pyodide's files and what the page's network
@@ -256,12 +277,19 @@ export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array;
  * { hold: boolean } stops the line's time while Python starts and loads packages, and starts it again. While node runs:
  * { nodeStart: { n, job } } runs the job in a worker of its own (node.js's nodeScript, with the page's network).
  * Page → shell worker: { pythonEnded: n, why } when a Python worker failed by itself; { nodeOut: n, out: [stream,
- * text] } for each write a node run makes as it makes it; { nodeEnded: n, result } when a node run ended (NodeResult)
+ * text] } for each write a node run makes as it makes it; { nodeEnded: n, result } when a node run ended (NodeResult).
+ * For node --check: { parse: { n, scripts } } has the page parse scripts, answered with { parsed: n, result } (Parsed
+ * of each)
  */
-export type PageRequest = { pythonStart: { n: number; source: string; files: Omit<PyodideFiles, 'worker'> } } | { pythonStop: number } | { hold: boolean } | { nodeStart: { n: number; job: NodeJob } };
+export type PageRequest =
+  | { pythonStart: { n: number; source: string; files: Omit<PyodideFiles, 'worker'> } }
+  | { pythonStop: number }
+  | { hold: boolean }
+  | { nodeStart: { n: number; job: NodeJob } }
+  | { parse: { n: number; scripts: ParseScript[] } };
 
-/** What the page tells the shell's worker of the workers it started for the job */
-export type PageNews = { pythonEnded: number; why: string } | { nodeOut: number; stream: 'stdout' | 'stderr'; text: string } | { nodeEnded: number; result: NodeResult };
+/** What the page tells the shell's worker of the workers it started for the job, and of the scripts it parsed */
+export type PageNews = { pythonEnded: number; why: string } | { nodeOut: number; stream: 'stdout' | 'stderr'; text: string } | { nodeEnded: number; result: NodeResult } | { parsed: number; result: Parsed[] | undefined };
 
 /**
  * Sandbox page → shell worker: the job and its port, then what became of the workers it started for it, and { stop }
@@ -271,7 +299,7 @@ export type ToShellWorker = { job: ShellJob; port: MessagePort } | PageNews | { 
 
 export function parseToShellWorker(v: unknown): ToShellWorker | undefined {
   if (!isRecord(v)) return undefined;
-  const { pythonEnded, why, nodeOut, out, nodeEnded, port } = v;
+  const { pythonEnded, why, nodeOut, out, nodeEnded, parsed, port } = v;
   if (v.stop === true) return { stop: true };
   if (typeof pythonEnded === 'number') return typeof why === 'string' ? { pythonEnded, why } : undefined;
   if (typeof nodeOut === 'number') {
@@ -280,6 +308,7 @@ export function parseToShellWorker(v: unknown): ToShellWorker | undefined {
     return (stream === 'stdout' || stream === 'stderr') && typeof text === 'string' ? { nodeOut, stream, text } : undefined;
   }
   if (typeof nodeEnded === 'number') return { nodeEnded, result: parseNodeResult(v.result) ?? { error: 'the sandbox sent an unexpected result' } };
+  if (typeof parsed === 'number') return { parsed, result: parseParsed(v.result) };
   const job = parseShellJob(v.job);
   return job && port instanceof MessagePort ? { job, port } : undefined;
 }

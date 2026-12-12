@@ -2,14 +2,29 @@
 // files over the job's port as commands ask for them, and answers with what it printed and what it changed. The
 // sandbox's own commands that run code join the shell's commands here: python3 (python-command.ts), which asks the app
 // for Pyodide's files over the same port and the sandbox page (`page`) to start its Python worker, and node
-// (node-command.ts), whose run the page makes in a worker of its own. So does sqlite3, for SQLite's files.
+// (node-command.ts), whose run the page makes in a worker of its own, and whose --check the page parses. So does sqlite3,
+// for SQLite's files.
 import { COMMANDS, FsError, makeShell, sqliteCommand, type SqlEngine } from '../src/lib/shell';
 import { OverlayFs } from './overlay';
 import type { CodeHost } from './code-command';
 import { nodeCommand } from './node-command';
 import { pythonCommands, type PythonHost } from './python-command';
 import { loadSqlite } from './sqlite-engine';
-import { parseHostAnswer, type CodeScript, type NodeJob, type NodeResult, type PageNews, type PageRequest, type PyodideFiles, type ReadRequest, type ShellJob, type SqliteFiles, type WireResult } from './shell-protocol';
+import {
+  parseHostAnswer,
+  type CodeScript,
+  type NodeJob,
+  type NodeResult,
+  type PageNews,
+  type PageRequest,
+  type Parsed,
+  type ParseScript,
+  type PyodideFiles,
+  type ReadRequest,
+  type ShellJob,
+  type SqliteFiles,
+  type WireResult
+} from './shell-protocol';
 
 /** The sandbox page, as the shell's worker reaches it: what it asks of it, and what the page tells it */
 export interface PageLink {
@@ -67,9 +82,11 @@ function codeCommands(code: CodeHost, page: PageLink | undefined, pyodide: () =>
   const pythonEnded = new Map<number, (why: string) => void>();
   const nodeEnded = new Map<number, (r: NodeResult) => void>();
   const nodeOut = new Map<number, (stream: 'stdout' | 'stderr', text: string) => void>();
+  const parsed = new Map<number, (r: Parsed[] | undefined) => void>();
   page?.onNews((m) => {
     if ('pythonEnded' in m) pythonEnded.get(m.pythonEnded)?.(m.why);
     else if ('nodeOut' in m) nodeOut.get(m.nodeOut)?.(m.stream, m.text);
+    else if ('parsed' in m) parsed.get(m.parsed)?.(m.result);
     else nodeEnded.get(m.nodeEnded)?.(m.result);
   });
   let started = 0;
@@ -99,5 +116,16 @@ function codeCommands(code: CodeHost, page: PageLink | undefined, pyodide: () =>
     page.post({ nodeStart: { n, job } });
     return new Promise((resolve) => nodeEnded.set(n, resolve));
   };
-  return [...pythonCommands(python), nodeCommand({ ...code, run })];
+  const parse = (scripts: ParseScript[]): Promise<Parsed[] | undefined> => {
+    if (!page) return Promise.resolve(undefined);
+    const n = ++started;
+    page.post({ parse: { n, scripts } });
+    return new Promise((resolve) =>
+      parsed.set(n, (r) => {
+        parsed.delete(n);
+        resolve(r?.length === scripts.length ? r : undefined);
+      })
+    );
+  };
+  return [...pythonCommands(python), nodeCommand({ ...code, run, parse })];
 }

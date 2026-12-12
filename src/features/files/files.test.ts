@@ -177,7 +177,7 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
       return (await deps.write(to ? cleanFileName(to.path, 'txt') : 'page.txt', 'fetched text', to?.makes)).file;
     },
     skills: {
-      list: () => [...skills.keys()].map((name) => ({ name, builtin: name === 'skill-creator', updatedAt: 1 })),
+      list: () => [...skills.keys()].map((name) => ({ name, builtin: name === 'skill-creator', modelInvocable: true, updatedAt: 1 })),
       files: (name) =>
         [...(skills.get(name) ?? [])].map(([path, d]) => ({ path, mime: typeof d === 'string' ? (path.endsWith('.js') ? 'text/javascript' : 'text/markdown') : d.type, bytes: typeof d === 'string' ? textBytes(d) : d.size })),
       read: async (name, path) => skills.get(name)?.get(path),

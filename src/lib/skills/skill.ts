@@ -121,14 +121,16 @@ export function serializeSkillMd(s: SkillDraft): string {
 /** The file tools whose success at a skill's SKILL.md means the model has its instructions */
 const SKILL_MD_TOOLS = new Set(['read_file', 'write_file', 'edit_file']);
 
+/** Skills the user picked in the input box in this conversation (MessageRecord.skills) */
+export const pickedSkills = (messages: readonly MessageRecord[]): Set<string> => new Set(messages.flatMap((m) => (m.role === 'user' ? (m.skills ?? []).map((s) => s.name) : [])));
+
 /**
- * Skills loaded in this conversation: picked in the input box (MessageRecord.skills), loaded by the model with
- * load_skill, or whose /skills/<name>/SKILL.md a file tool read or wrote (then it has the instructions)
+ * Skills loaded in this conversation: picked in the input box, loaded by the model with load_skill, or whose
+ * /skills/<name>/SKILL.md a file tool read or wrote (then it has the instructions)
  */
 export function loadedSkills(messages: MessageRecord[]): Set<string> {
-  const out = new Set<string>();
+  const out = pickedSkills(messages);
   for (const m of messages) {
-    if (m.role === 'user') for (const s of m.skills ?? []) out.add(s.name);
     for (const p of m.parts) {
       if (p.type !== 'tool' || p.state !== 'output-available') continue;
       const input = fieldsOf(p.input);

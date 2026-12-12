@@ -277,7 +277,7 @@ async function moveInSkill(name: string, from: string, to: string): Promise<void
 }
 
 provideSkillFolders({
-  list: () => allSkills.value.map((s) => ({ name: s.name, builtin: !!s.builtin, updatedAt: s.updatedAt })),
+  list: () => allSkills.value.map((s) => ({ name: s.name, builtin: !!s.builtin, modelInvocable: s.modelInvocable, updatedAt: s.updatedAt })),
   files: skillFolder,
   read: readInSkill,
   write: writeInSkill,

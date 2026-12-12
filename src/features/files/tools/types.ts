@@ -44,8 +44,11 @@ export interface FileUses {
 
 /** The skills' folders, by the skill's name (paths inside the folder; its SKILL.md is the skill itself) */
 export interface SkillFolders {
-  /** Every usable skill, and when it last changed */
-  list(): readonly { name: string; builtin: boolean; updatedAt: number }[];
+  /**
+   * Every usable skill, and when it last changed; modelInvocable: models may use it without the user picking it (else a
+   * conversation reaches it only once the user picked it there)
+   */
+  list(): readonly { name: string; builtin: boolean; modelInvocable: boolean; updatedAt: number }[];
   /** A skill's files, its SKILL.md first */
   files(name: string): SkillFile[];
   /** A text file's text, else its bytes (undefined: no such file) */

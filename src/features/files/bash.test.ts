@@ -489,7 +489,7 @@ function skillFolders() {
     ['assets/logo.png', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })]
   ]);
   const folders: SkillFolders = {
-    list: () => [{ name: 'pdf-filler', builtin: false, updatedAt: 1 }],
+    list: () => [{ name: 'pdf-filler', builtin: false, modelInvocable: true, updatedAt: 1 }],
     files: () => [...files].map(([path, d]) => ({ path, mime: typeof d === 'string' ? (path.endsWith('.js') ? 'text/javascript' : 'text/markdown') : d.type, bytes: typeof d === 'string' ? d.length : d.size })),
     read: async (_, path) => files.get(path),
     write: async (_, path, data) => void files.set(path, data),
@@ -603,6 +603,22 @@ describe("bash on the skills feature's own folders", () => {
     expect(await out(c, 'cp /skills/pdf-filler/assets/logo.png /skills/pdf-filler/SKILL.md')).toBe('[Nothing was changed: There is no name and description enclosed in "---" at the top. Write it in the SKILL.md format.]');
     expect(skills.skills.value.find((x) => x.id === s.id)).toMatchObject({ body: 'Run.', description: 'Fills PDFs.' });
     expect(await out(c, 'echo x > /skills/pdf-filler/SKILL.md')).toBe('[Nothing was changed: There is no name and description enclosed in "---" at the top. Write it in the SKILL.md format.]');
+  });
+
+  it('reaches only the skills the model is told of: one models may not use unasked is there once the user picked it in the chat', async () => {
+    const skills = await import('../skills/state');
+    await skills.loadSkills();
+    await skills.saveSkill({ name: 'pdf-filler', description: 'Fills PDFs.', body: 'Run.', modelInvocable: true });
+    await skills.saveSkill({ name: 'game-master', description: 'Runs a game.', body: 'Roll.', modelInvocable: false });
+    const c = await working('c', {});
+    expect(await out(c, 'ls /skills')).not.toMatch(/game-master/);
+    expect(await out(c, 'ls /skills')).toMatch(/pdf-filler/);
+    expect(await out(c, 'cat /skills/game-master/SKILL.md')).toMatch(/No such file or directory/);
+    const read = contributedTools({ conv: c, history: [], model, messageId: '' }).find((x) => x.name === 'read_file')!;
+    expect(() => read.prepare({ path: '/skills/game-master/SKILL.md' })).toThrow(/game-master.*: skill-creator, pdf-filler$/);
+    const picked: MessageRecord[] = [{ id: 'm', conversationId: 'c', parentId: null, role: 'user', createdAt: 1, status: 'done', parts: [{ type: 'text', text: 'Play' }], skills: [{ name: 'game-master', body: 'Roll.' }] }];
+    expect(await out(c, 'ls /skills', picked)).toMatch(/game-master/);
+    expect(await out(c, 'cat /skills/game-master/SKILL.md', picked)).toMatch(/Roll\./);
   });
 
   it("gives a skill's file the type of what was last written or moved there, as on a disk", async () => {

@@ -80,7 +80,7 @@ describe('reference images a chat model names for generate_image', () => {
     expect(await toolReferenceIds(chat, history, ['/attachments/photo.png'])).toEqual(['attached']);
   });
   it('are saved at a path in the working folder as file tools take it (one under /user/ makes the folder), never where a write asks', async () => {
-    provideSkillFolders({ list: () => [{ name: 'brand', builtin: false, updatedAt: 1 }], files: () => [], read: async () => undefined, write: async () => {}, remove: async () => {}, move: async () => {} });
+    provideSkillFolders({ list: () => [{ name: 'brand', builtin: false, modelInvocable: true, updatedAt: 1 }], files: () => [], read: async () => undefined, write: async () => {}, remove: async () => {}, move: async () => {} });
     const at = async (dir: string, raw: string) => {
       conversations.value = [await workingIn(dir)];
       return imageSavePath(chat, [], raw);

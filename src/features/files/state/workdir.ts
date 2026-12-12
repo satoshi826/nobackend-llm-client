@@ -21,7 +21,7 @@ import { askSites } from './sites';
 import { sandboxReach, takeOnce } from '../../../state/sandbox-sites';
 import { attachmentPath, resolveModelPath, skillPath, userPath, workRelation } from '../../../lib/model-path';
 import { checkAccess, type FileOp } from '../../../lib/file-access';
-import { loadedSkills } from '../../../lib/skills/skill';
+import { loadedSkills, pickedSkills } from '../../../lib/skills/skill';
 import type { ToolProviderContext } from '../../../state/tool-registry';
 import { t } from '../messages';
 import { t as tm } from '../../../lib/messages';
@@ -273,7 +273,7 @@ const dataOf = async (f: FileEntry): Promise<string | Blob> => (f.kind === 'text
  */
 export async function conversationPath<O extends FileOp>(conv: Conversation, history: readonly MessageRecord[], raw: string, op: O, o?: { canAsk?: boolean }) {
   await ensureCatalog();
-  return resolveModelPath(raw, pathContext(workDirOf(conv.id), skillFolders, attachmentsOf(conv.id, history)), op, o);
+  return resolveModelPath(raw, pathContext(workDirOf(conv.id), skillsOf(history), attachmentsOf(conv.id, history)), op, o);
 }
 
 /**
@@ -310,6 +310,15 @@ export const provideSkillFolders = (f: SkillFolders) => {
   skillFolders = f;
 };
 
+/**
+ * The skills' folders a conversation's model reaches (history: its messages): the skills models may use, as its list of
+ * skills tells it, and those the user picked in it
+ */
+function skillsOf(history: readonly MessageRecord[]): SkillFolders {
+  const picked = pickedSkills(history);
+  return { ...skillFolders, list: () => skillFolders.list().filter((s) => s.modelInvocable || picked.has(s.name)) };
+}
+
 /** The files in a working folder, at their paths inside it */
 async function listInWorkDir(dir: string) {
   await ensureCatalog();
@@ -342,7 +351,8 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
     checkAccess(a ? (a.own ? 'own' : 'attached') : 'work', op, a ? attachmentPath(a.name) : userPath(f.path));
     return f;
   }
-  const skillLoaded = [...loadedSkills(messages)].some((name) => skillFolders.list().some((s) => s.name === name));
+  const skills = skillsOf(messages);
+  const skillLoaded = [...loadedSkills(messages)].some((name) => skills.list().some((s) => s.name === name));
   // As the tools' descriptions tell it, for the whole reply (a page is tried as runReach says)
   const reach = sandboxReach();
   return makeFileTools(
@@ -386,7 +396,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         const { parseInSandbox, syntaxProblem } = await import('../syntax');
         return syntaxProblem(path, text, parseInSandbox);
       },
-      skills: skillFolders,
+      skills,
       async shell(line, o) {
         const { shellOf } = await import('./shell');
         return shellOf({
@@ -394,8 +404,8 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
           workDir: () => conversations.value.find((c) => c.id === conv.id)?.workDirId ?? null,
           by: 'model',
           attachments,
-          skills: skillFolders,
-          paths: () => pathContext(dir(), skillFolders, attachments()),
+          skills,
+          paths: () => pathContext(dir(), skills, attachments()),
           usesOf: (f) => fileUses(conv.id, f),
           read: modelRead,
           checkRead: checkReadByModel,
@@ -444,15 +454,17 @@ const NO_OUTSIDE: OutsideFiles = { files: [], moved: [] };
 export async function runAsUser(line: string, place: RunPlace, reach: SandboxReach, signal?: AbortSignal): Promise<UserRun> {
   const conv = 'conv' in place ? conversations.value.find((c) => c.id === place.conv) : undefined;
   const workDir = 'conv' in place ? (conv?.workDirId ?? null) : place.folder;
-  const outside = conv ? attachmentsOf(conv.id, await pathTo(conv.id, conv.currentLeafId)) : NO_OUTSIDE;
+  const history = conv ? await pathTo(conv.id, conv.currentLeafId) : [];
+  const outside = conv ? attachmentsOf(conv.id, history) : NO_OUTSIDE;
+  const skills = skillsOf(history);
   const { shellOf } = await import('./shell');
   const r = await shellOf({
     convId: conv?.id,
     workDir: () => workDir,
     by: 'user',
     attachments: () => outside,
-    skills: skillFolders,
-    paths: () => pathContext(folderPath(workDir ?? undefined), skillFolders, outside),
+    skills,
+    paths: () => pathContext(folderPath(workDir ?? undefined), skills, outside),
     usesOf: (f) => fileUses(conv?.id ?? '', f),
     read: () => {},
     checkRead: () => {},

@@ -449,6 +449,8 @@ export interface PageInspection {
   closed?: { stuck: 'wait' | 'script' | 'reading'; at: number } | { stuck?: undefined; notStarted: true };
   /** Where its key elements are, when asked for */
   layout?: PageLayout;
+  /** Its images and whether each loaded, when asked for */
+  images?: PageImages;
   /** A picture of its view, when asked for, or why there is none (in English, one clause with no final period) */
   screenshot?: { image: Blob } | { error: string };
   /** Sites not allowed that it asked for (on Ask) */
@@ -461,6 +463,14 @@ export type InspectView = keyof typeof INSPECT_VIEWS;
 const SHOT_MAX_ARRIVING = 4096;
 /** How long the script given to a tried page may run */
 export const SCRIPT_MS = 10_000;
+
+/** What became of an image of a tried page: loaded, failed to load, still loading, or no source given */
+export const IMAGE_STATES = ['loaded', 'failed', 'loading', 'none'] as const;
+/** A tried page's images (the first ones; more: how many were left out), each with its natural size once loaded */
+export interface PageImages {
+  list: { src: string; state: (typeof IMAGE_STATES)[number]; width?: number; height?: number }[];
+  more: number;
+}
 
 /** Where a tried page's key elements are, in CSS pixels of its view (scrolled to the top) */
 export interface PageLayout {

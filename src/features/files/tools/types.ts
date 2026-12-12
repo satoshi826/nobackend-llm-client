@@ -85,7 +85,7 @@ export interface FileToolDeps {
    */
   inspect(
     f: FileEntry,
-    o: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view: InspectView; selector?: string; storage?: Record<string, string>; replies?: StandInReply[] },
+    o: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view: InspectView; selector?: string; images?: boolean; storage?: Record<string, string>; replies?: StandInReply[] },
     signal: AbortSignal
   ): Promise<PageInspection & { nblCalls?: string[]; nblUnused?: string }>;
   /**

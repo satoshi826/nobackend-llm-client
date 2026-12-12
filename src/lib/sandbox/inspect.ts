@@ -22,13 +22,15 @@ import {
   type InspectView,
   type FromSandbox,
   type LayoutBox,
+  IMAGE_STATES,
+  type PageImages,
   type PageInspection,
   type PageLayout,
   type PageLog,
   type SandboxPage,
   type SandboxReach
 } from './client';
-import { isRecord, messageOf } from '../parse';
+import { isOneOf, isRecord, messageOf } from '../parse';
 
 /** A page's answer to code run on it or to its picturing */
 type Answer = Extract<FromSandbox, { type: 'evalResult' | 'shotResult' }>;
@@ -57,6 +59,36 @@ const boxes = all.slice(0, ${LAYOUT_BOXES}).map((el) => {
 });
 const root = document.scrollingElement || document.documentElement;
 return { page: { width: root.scrollWidth, height: root.scrollHeight }, boxes, more: Math.max(0, all.length - boxes.length) };`;
+
+/** Images listed at most */
+const IMAGES = 20;
+
+/**
+ * Run on a tried page: its images (img elements), in document order, each with the URL it loads (which the sandbox
+ * names as its file; a data: URL is not given), whether it loaded, and its natural size
+ */
+const IMAGES_CODE = `const all = [...document.images];
+return { images: all.slice(0, ${IMAGES}).map((el) => {
+  const src = el.currentSrc || el.src;
+  return { src: /^data:/i.test(src) ? 'a data: URL' : src, state: !src ? 'none' : !el.complete ? 'loading' : el.naturalWidth ? 'loaded' : 'failed', width: el.naturalWidth, height: el.naturalHeight };
+}), more: Math.max(0, all.length - ${IMAGES}) };`;
+
+/** Images as the page sent them, in their own shape only */
+function cleanImages(raw: string | undefined): PageImages | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw ?? '');
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(v) || !Array.isArray(v.images)) return undefined;
+  const num = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : 0);
+  const list = v.images.slice(0, IMAGES).flatMap((raw: unknown): PageImages['list'] => {
+    if (!isRecord(raw) || typeof raw.src !== 'string' || !isOneOf(IMAGE_STATES, raw.state)) return [];
+    return [{ src: raw.src.slice(0, 300), state: raw.state, ...(raw.state === 'loaded' ? { width: num(raw.width), height: num(raw.height) } : {}) }];
+  });
+  return { list, more: num(v.more) };
+}
 
 /**
  * Run on a tried page: the text it shows, or with a selector the text of the elements it matches (those inside
@@ -131,9 +163,9 @@ async function shotImage(raw: unknown): Promise<Blob> {
  * localStorage starting as page.storage gives it; with page.api, the page's calls of it answered until the inspection
  * ends), wait `waitMs` from its start (the sandbox says when its document is written: its own scripts and files have
  * all of that time), run `script` on it if given (for at most SCRIPT_MS), and read back its log, the text it shows (with
- * selector, that of the elements it matches), with layout where its key elements are, and with screenshot a
- * picture of its view. A page that does not answer for STUCK_MS is closed then, whatever it was doing. The frame is
- * removed afterwards (once its picture for its file is taken, when page.picture asks for one)
+ * selector, that of the elements it matches), with layout where its key elements are, with images which of its images
+ * loaded, and with screenshot a picture of its view. A page that does not answer for STUCK_MS is closed then, whatever
+ * it was doing. The frame is removed afterwards (once its picture for its file is taken, when page.picture asks for one)
  */
 export async function inspectPage(
   html: string,
@@ -145,10 +177,11 @@ export async function inspectPage(
     screenshot,
     view = 'desktop',
     selector,
+    images,
     reach = 'none',
     signal,
     conversationId
-  }: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view?: InspectView; selector?: string; reach?: SandboxReach; signal?: AbortSignal; conversationId?: string }
+  }: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view?: InspectView; selector?: string; images?: boolean; reach?: SandboxReach; signal?: AbortSignal; conversationId?: string }
 ): Promise<PageInspection> {
   const size = INSPECT_VIEWS[view];
   const library = screenshot ? loadShotLibrary() : undefined;
@@ -253,6 +286,7 @@ export async function inspectPage(
     const shown = await evalIn(textCode(selector), STUCK_MS);
     if (!shown || shown === 'stuck') return { ...closed(), scriptResult: ran?.result, scriptError: ran?.error };
     const boxes = layout ? await evalIn(LAYOUT_CODE, 2000) : undefined;
+    const imgs = images ? await evalIn(IMAGES_CODE, 2000) : undefined;
     const picture = library ? await takeShot(library, ask) : undefined;
     // The last logs go out at most 0.2 s after they happen
     await sleep(250);
@@ -264,6 +298,7 @@ export async function inspectPage(
       scriptError: ran?.error,
       ...(ran === null ? { scriptTimedOut: true } : {}),
       ...(boxes && boxes !== 'stuck' ? { layout: cleanLayout(boxes.result) } : {}),
+      ...(imgs && imgs !== 'stuck' ? { images: cleanImages(imgs.result) } : {}),
       ...(picture ? { screenshot: picture } : {}),
       ...blockedOf()
     };

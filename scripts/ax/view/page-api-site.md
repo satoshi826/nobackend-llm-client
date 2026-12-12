@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (8) | 2120 |
+| Tool definitions (8) | 2131 |
 | System prompt | 159 |
 | Messages (text) | 217 |
-| Total | 2496 |
+| Total | 2507 |
 
 ## System prompt
 
@@ -229,7 +229,7 @@ Replace text in a file: old_string, copied exactly from its current text (withou
 }
 ```
 
-### preview_page (646 tokens)
+### preview_page (657 tokens)
 
 ```
 Open an .html page of the working folder as the user would see it, in the sandbox, and get back its console output, its errors (exceptions, files that did not load, anything the sandbox blocked) and the text it shows. Use it after writing or changing a page, and fix what it reports before telling the user the page works.
@@ -268,11 +268,11 @@ Open an .html page of the working folder as the user would see it, in the sandbo
     },
     "layout": {
       "type": "boolean",
-      "description": "Optional. true to also get the position and size of key elements (headings, buttons, fields, images, canvases, elements with an id) and which are hidden or off view."
+      "description": "Optional. true to also get the position and size of key elements (headings, buttons, fields, images, canvases, elements with an id), which are hidden or off view, and which images loaded."
     },
     "screenshot": {
       "type": "boolean",
-      "description": "Optional. true to also see a picture of the view, to check how it looks (layout, colours, a canvas). It costs many tokens: use it when the look matters."
+      "description": "Optional. true to also see a picture of the view, to check how it looks (layout, colours, a canvas), and which images loaded. It costs many tokens: use it when the look matters."
     },
     "viewport": {
       "type": "string",

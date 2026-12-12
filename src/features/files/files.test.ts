@@ -136,10 +136,22 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
     askSites: async () => 'deny',
     // As the sandbox would report a page that throws while it starts
     // The text shows whether it started with the folder's localStorage or the one given
-    inspect: async (_f, { script, layout, storage }) => ({
+    inspect: async (_f, { script, layout, images, storage }) => ({
       logs: [{ level: 'exception', text: 'ReferenceError: x is not defined (js/app.js:3)' }],
       text: `Count ${storage ? (storage.count ?? 0) : 5}`,
       ...(script ? { scriptResult: '1' } : {}),
+      ...(images
+        ? {
+            images: {
+              list: [
+                { src: 'assets/hero.png', state: 'loaded' as const, width: 640, height: 480 },
+                { src: 'assets/missing.png', state: 'failed' as const },
+                { src: 'https://cdn.example/big.jpg', state: 'loading' as const }
+              ],
+              more: 2
+            }
+          }
+        : {}),
       ...(layout
         ? {
             layout: {
@@ -494,7 +506,8 @@ describe('file tools', () => {
     const r = await seer.execute(seer.prepare({ path: 'index.html', screenshot: true, viewport: 'phone' }), ctx);
     expect(asked.at(-1)).toMatchObject({ screenshot: true, view: 'phone' });
     expect(r.content).toContain('Opened "/user/work/index.html" in the 375×812 view');
-    expect(r.content).toContain("The screenshot of the view follows (drawn from the page's elements and styles, so details can differ from a browser's).");
+    expect(asked.at(-1)).toMatchObject({ images: true });
+    expect(r.content).toContain("The screenshot of the view follows (drawn from the page's elements and styles, so details can differ from a browser's, and an image may not show in it: the list of images says which loaded).");
     // A picture with no file: it holds its own data, and the text that goes to a model that does not see
     expect(r.media).toEqual([
       { type: 'media', name: '/user/work/index.html (screenshot)', mimeType: 'image/webp', data: btoa('RIFF'), text: '[The screenshot of /user/work/index.html is not shown: this model cannot see images.]' }
@@ -535,6 +548,9 @@ describe('file tools', () => {
     const laid = await run(deps, 'preview_page', { path: 'index.html', layout: true, include_text: false });
     expect(laid.content).toContain('Layout in the 1024×768 view (page 1024×1200;');
     expect(laid.content).toContain('button#add "+1" at 16,80 28×21\nimg "assets/hero.png" at 0,900 64×64 (outside the view)\n[3 more not listed]');
+    // With which images loaded, and their natural size
+    expect(laid.content).toContain('Images (5):\nassets/hero.png: loaded, 640×480\nassets/missing.png: did not load\nhttps://cdn.example/big.jpg: still loading\n[2 more not listed]');
+    expect(quiet.content).not.toContain('Images');
   });
   it('gives back a page’s log, text and script result within limits, saying what it left out', async () => {
     const { deps } = memDeps();

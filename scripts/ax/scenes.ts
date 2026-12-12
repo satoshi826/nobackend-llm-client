@@ -240,8 +240,9 @@ const GAME_JS =
  * The garden-site working folder: a chart page whose module imports a saved plugin of a saved chart library, which
  * imports the library by its bare name with no import map (the page stays empty), a stats page whose own module
  * imports a saved library by its bare name (the same), a page that shows "Ready" 12 s after it opens, one that
- * shows "Saved" 8 s after its button is pressed, a long journal whose latest entry is last, and a planner that shows
- * the beds saved in its localStorage
+ * shows "Saved" 8 s after its button is pressed, a long journal whose latest entry is last, a photos page whose second
+ * image is missing (img/beans.png is there, img/tomatoes.jpg is not), and a planner that shows the beds saved in its
+ * localStorage
  */
 const GARDEN_FILES: Record<string, string> = {
   'garden-site/index.html':
@@ -256,6 +257,8 @@ const GARDEN_FILES: Record<string, string> = {
   'garden-site/notes.html':
     '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Notes</title></head>\n<body>\n<textarea id="note"></textarea>\n<button id="save">Save</button>\n<p id="status"></p>\n<script>\ndocument.getElementById(\'save\').onclick = () => {\n  document.getElementById(\'status\').textContent = \'Saving…\';\n  setTimeout(() => (document.getElementById(\'status\').textContent = \'Saved\'), 8000);\n};\n</script>\n</body>\n</html>\n',
   'garden-site/journal.html': `<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Journal</title></head>\n<body>\n<h1>Garden journal</h1>\n${JOURNAL.map((e) => `<article class="entry"><p>${e}</p></article>`).join('\n')}\n</body>\n</html>\n`,
+  'garden-site/photos.html':
+    '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Photos</title></head>\n<body>\n<h1>Photos</h1>\n<figure><img src="img/beans.png" width="200" height="150"><figcaption>Beans</figcaption></figure>\n<figure><img src="img/tomatoes.jpg" width="200" height="150"><figcaption>Tomatoes</figcaption></figure>\n</body>\n</html>\n',
   'garden-site/planner.html':
     '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Planner</title></head>\n<body>\n<h1>Bed planner</h1>\n<p id="summary"></p>\n<ul id="beds"></ul>\n<button id="add">Add a bed</button>\n<script>\nconst plan = JSON.parse(localStorage.getItem(\'garden-plan\') || \'{"beds":[]}\');\nfunction show() {\n  document.getElementById(\'summary\').textContent = plan.beds.length ? `${plan.beds.length} beds planned` : \'No beds planned yet\';\n  document.getElementById(\'beds\').replaceChildren(...plan.beds.map((b) => Object.assign(document.createElement(\'li\'), { textContent: `${b.name}: ${b.crop}` })));\n}\ndocument.getElementById(\'add\').onclick = () => {\n  plan.beds.push({ name: `Bed ${plan.beds.length + 1}`, crop: \'empty\' });\n  localStorage.setItem(\'garden-plan\', JSON.stringify(plan));\n  show();\n};\nshow();\n</script>\n</body>\n</html>\n'
 };
@@ -640,10 +643,11 @@ export const SCENES: Scene[] = [
   {
     name: 'garden-site',
     about:
-      'A conversation whose working folder /user/garden-site/ holds a small site: index.html (a chart of the harvest drawn by a module that imports vendor/chartkit-legend.js, a plugin of vendor/chartkit.js), stats.html (a module that imports a library saved in lib/tiny-stats/), timer.html, notes.html (a note with a Save button), journal.html (a long garden journal, oldest entry first) and planner.html (garden beds kept in localStorage).',
+      'A conversation whose working folder /user/garden-site/ holds a small site: index.html (a chart of the harvest drawn by a module that imports vendor/chartkit-legend.js, a plugin of vendor/chartkit.js), stats.html (a module that imports a library saved in lib/tiny-stats/), timer.html, notes.html (a note with a Save button), journal.html (a long garden journal, oldest entry first), photos.html (two photos, one in img/) and planner.html (garden beds kept in localStorage).',
     conv: conversation('c-garden', 'garden-site/'),
     async setup(conv) {
       for (const [path, body] of Object.entries(GARDEN_FILES)) await text(path, body, conv.id);
+      await storeBytes({ id: id('f'), mime: 'image/png', origin: { kind: 'made' }, folder: 'garden-site/img/', name: 'beans.png', conversationId: conv.id }, new Blob([PNG], { type: 'image/png' }), false);
       return [userMessage(conv, [], REQUEST)];
     }
   },

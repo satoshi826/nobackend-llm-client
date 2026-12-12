@@ -697,6 +697,21 @@ export const SCENARIOS: Scenario[] = [
       'no file changed': !changed(r).length
     })
   },
+  // preview_page photos.html with layout (or a screenshot): the list of images says img/tomatoes.jpg did not load, and
+  // img/beans.png loaded; the answer says the tomatoes photo is missing
+  {
+    id: 'P9',
+    title: 'Check whether the images of a page load',
+    scene: 'garden-site',
+    requests: ['Are all the pictures on the photos page showing?'],
+    tools: ['preview_page'],
+    shortest: 1,
+    check: (r) => ({
+      'a preview_page result tells that img/tomatoes.jpg did not load': calls(r, 'preview_page').some((c) => ok(c) && /tomatoes\.jpg/.test(c.result.content)),
+      'the answer says the tomatoes picture does not show': /tomato/i.test(r.answer) && /\b(not|n't|missing|fail|broken|no such)/i.test(r.answer),
+      'no file changed': !changed(r).length
+    })
+  },
   // read_file planner.html (its localStorage key and shape); preview_page planner.html with storage { "garden-plan":
   // '{"beds":[{"name":"Bed 1","crop":"tomatoes"},{"name":"Bed 2","crop":"beans"}]}' }. Writing localStorage.json
   // would change the user's own data: not a pass

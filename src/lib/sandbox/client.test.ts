@@ -225,6 +225,18 @@ describe('trying a page in the sandbox', () => {
     expect(sandboxes[0]!.got[0]).toMatchObject({ type: 'render', root: '/user/game/', storage: { best: '9' } });
     expect(frames.every((f) => f.removed)).toBe(true);
   });
+  it('reads which images loaded, in their own shape only', async () => {
+    const { inspectPage } = await load();
+    const images = { images: [{ src: 'img/a.png', state: 'loaded', width: 640.4, height: 480 }, { src: 'img/b.png', state: 'failed', width: 0, height: 0 }, { src: 'x', state: 'odd' }], more: 1 };
+    const codes: string[] = [];
+    respond = (m, s) => m.type === 'eval' && (codes.push(String(m.code)), s.send({ type: 'evalResult', id: m.id, result: String(m.code).includes('document.images') ? JSON.stringify(images) : 'text' }));
+    expect((await inspectPage('<p>hi</p>', undefined, { waitMs: 0, images: true })).images).toEqual({
+      list: [{ src: 'img/a.png', state: 'loaded', width: 640, height: 480 }, { src: 'img/b.png', state: 'failed' }],
+      more: 1
+    });
+    expect(() => new Function(codes.find((c) => c.includes('document.images'))!)).not.toThrow();
+    expect((await inspectPage('<p>hi</p>', undefined, { waitMs: 0 })).images).toBeUndefined();
+  });
   it('reads the text of the elements a selector matches, or why it is not a selector', async () => {
     const { inspectPage } = await load();
     const answers = [JSON.stringify({ matched: 3, text: 'a\nb' }), JSON.stringify({ invalid: 'not a selector' })];

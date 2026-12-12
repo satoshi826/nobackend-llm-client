@@ -92,7 +92,7 @@ function PageFetchFrame({ asking }: { asking: boolean }) {
   return (
     <div class={asking ? 'backdrop fixed inset-0 z-40 flex items-end justify-center sm:items-center sm:p-4' : 'invisible fixed size-0 overflow-hidden'}>
       {/* Laid out like Modal, which cannot be used: it would remount the frame each time it shows */}
-      <div role="dialog" aria-modal={asking} aria-label={title} class={cx(asking && 'frosted rise-glass flex max-h-[92dvh] w-full flex-col rounded-t-[22px] sm:max-w-lg sm:rounded-[22px]')}>
+      <div role="dialog" aria-modal={asking} aria-label={title} class={cx(asking && 'frosted flex max-h-[92dvh] w-full flex-col rounded-t-[22px] sm:max-w-lg sm:rounded-[22px]')}>
         {asking && (
           <div class="border-b border-line px-5 py-3">
             <h2 class="font-semibold text-ink-strong">{title}</h2>

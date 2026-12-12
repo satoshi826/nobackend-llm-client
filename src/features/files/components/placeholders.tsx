@@ -60,7 +60,7 @@ export function EntriesPlaceholder() {
 /** The Files tab while its code loads: its header, the row under it, and its entries */
 export function FilerPlaceholder() {
   return (
-    <main class="nav-main relative flex min-w-0 flex-1 flex-col">
+    <main class="motion-main relative flex min-w-0 flex-1 flex-col">
       <PageHeader>
         <Bone class="mx-1 h-4 w-40" />
         <Bone class="ml-auto hidden h-8 w-44 rounded-xl sm:block lg:w-56" />

@@ -1,6 +1,7 @@
 // Chat header: conversation title, what features show beside it (the working folder), temporary chat, context meter
 // (with the conversation's cost), tools and output (the model is chosen in the input box: see Composer)
 import { currentConv, isDraft, messagesLoaded, startNewChat } from '../../state/conversations';
+import { swap } from '../../state/motion';
 import { compactConversation, compactingConv, compactionPreview, contextUsage, lastCompaction } from '../../state/compaction';
 import { settings } from '../../state/settings';
 import { isStreaming } from '../../state/runs';
@@ -210,7 +211,8 @@ export function Header() {
             on={!!conv.temporary}
             title={conv.temporary ? t('header.tempOnTitle') : t('header.tempOffTitle')}
             class="h-7! px-2.5!"
-            onClick={() => startNewChat(!conv.temporary)}
+            // The other kind of new chat in its place (§3.5 swap)
+            onClick={() => swap(null, 'chat', () => startNewChat(!conv.temporary))}
           >
             <Icon name="ghost" class="size-3.5" />
             {/* Its name on a phone too, where only the icon shows */}

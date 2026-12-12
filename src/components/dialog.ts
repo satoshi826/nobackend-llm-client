@@ -10,6 +10,8 @@ import { useLayoutEffect, useRef } from 'preact/hooks';
 import type { RefObject } from 'preact';
 import { touchDevice } from './device';
 import { closeLayer, moveLayer, openLayer, type Layer } from '../state/router';
+import { canMove, layer, type Look } from '../state/motion';
+import { ghost } from './ghost';
 
 const stack: HTMLElement[] = [];
 
@@ -124,6 +126,26 @@ export function useBackLayer(active: boolean, onClose: () => void, address: stri
   useLayoutEffect(() => {
     if (layer.current) moveLayer(layer.current, address);
   }, [address]);
+}
+
+/**
+ * A layer that comes in as it is drawn and goes as it is removed (a dialog, a sheet: docs/design-system.md §3.5
+ * `layer`): held unseen until the picture before is taken, and a copy of it left in its place as it goes. slot: one
+ * that takes the place of another of the same slot in the same moment (the dialog its placeholder stood for) does not
+ * move
+ */
+export function useLayerMotion(ref: RefObject<HTMLElement | null>, look: Look, slot?: string) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.dataset.motionHold = '';
+    layer('in', el, look, () => delete el.dataset.motionHold, slot);
+    return () => {
+      if (!el.isConnected || !canMove()) return;
+      const copy = ghost(el, (c) => delete c.dataset.motionHold);
+      layer('out', copy, look, () => copy.remove(), slot);
+    };
+  }, [ref, look, slot]);
 }
 
 /** back: false while Back does not close it (the phone's drawer as the chat list, where Back leaves the app) */

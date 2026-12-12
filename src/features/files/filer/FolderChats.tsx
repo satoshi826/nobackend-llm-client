@@ -6,7 +6,7 @@ import { openConversation } from '../../../state/conversations';
 import { formatNumber } from '../../../lib/i18n';
 import { ConversationPicker } from '../../../components/ConversationPicker';
 import { Chip, cx, Icon } from '../../../components/ui';
-import { chatInFolder, chatsInFolder } from '../state';
+import { chatInFolder, chatsInFolder, openChat } from '../state';
 import { t } from '../messages';
 
 /** Chats shown before "All" */
@@ -26,7 +26,7 @@ export function FolderChats({ path }: { path: string }) {
       <ul class="flex min-w-0 items-center gap-1.5" aria-label={t('folder.chats')}>
         {chats.slice(0, LATEST).map((c) => (
           <li key={c.id} class={cx('max-w-48 min-w-0', !one && 'hidden sm:block')}>
-            <Chip class="max-w-full" onClick={press(() => void openConversation(c.id))}>
+            <Chip class="max-w-full" onClick={press(() => openChat(() => openConversation(c.id)))}>
               <Icon name={c.temporary ? 'ghost' : 'chat'} class="size-3.5 shrink-0" />
               <span class="truncate">{c.title}</span>
             </Chip>
@@ -51,7 +51,7 @@ export function FolderChats({ path }: { path: string }) {
         <ConversationPicker
           title={t('folder.chats')}
           among={chats}
-          onPick={(id) => void (id ? openConversation(id) : chatInFolder(path))}
+          onPick={(id) => openChat(() => (id ? openConversation(id) : chatInFolder(path)))}
           onClose={() => setAll(false)}
         />
       )}

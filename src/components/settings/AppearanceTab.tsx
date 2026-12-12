@@ -2,6 +2,7 @@
 import { useRef } from 'preact/hooks';
 import { saveSettings, settings } from '../../state/settings';
 import { showToast } from '../../state/ui';
+import { reflow } from '../../state/motion';
 import { backgroundImage, backgroundOf, clearBackgroundImage, GLOW_PRESETS, loadBackgroundImage, MAX_SPEED, saveBackground, setBackgroundImage } from '../../state/background';
 import { GLOW_ORDER, type BackgroundSetting } from '../../state/background-setting';
 import { LANGS, LANG_NAMES } from '../../lib/i18n';
@@ -16,18 +17,22 @@ const SOLIDS = ['#0b0d17', '#111827', '#0f172a', '#1c1917', '#14231c', '#1e1b2e'
 function Background() {
   const bg = backgroundOf();
   const input = useRef<HTMLInputElement>(null);
+  const kinds = useRef<HTMLDivElement>(null);
   if (bg.kind === 'image') void loadBackgroundImage();
   return (
     <Group title={t('bg.title')} footer={bg.kind === 'image' ? t('bg.imageNote') : undefined}>
       <Row
         below={
-          <Segmented
-            label={t('bg.title')}
-            items={KINDS.map((k) => ({ id: k, label: t(k === 'glow' ? 'bg.glow' : k === 'solid' ? 'bg.solid' : 'bg.image') }))}
-            value={bg.kind}
-            onChange={(k) => (k === 'image' && !backgroundImage.value ? input.current?.click() : void saveBackground({ kind: k }))}
-            stretch
-          />
+          <div ref={kinds}>
+            <Segmented
+              label={t('bg.title')}
+              items={KINDS.map((k) => ({ id: k, label: t(k === 'glow' ? 'bg.glow' : k === 'solid' ? 'bg.solid' : 'bg.image') }))}
+              value={bg.kind}
+              // Each kind shows its own rows: the group changes its layout
+              onChange={(k) => (k === 'image' && !backgroundImage.value ? input.current?.click() : reflow(kinds.current, () => saveBackground({ kind: k })))}
+              stretch
+            />
+          </div>
         }
       />
 

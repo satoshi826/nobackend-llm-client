@@ -11,8 +11,21 @@ import { KeepNote } from './KeepNote';
 import { LossNote } from './LossNote';
 import { MessageList, MessageSkeleton } from './MessageList';
 import { EmptyState, KeySetup, PassphrasePrompt, ProviderChooser } from './Onboarding';
-import { useSwitchMotion } from './switch-motion';
-import { cx, PLACEHOLDER_MS, useHeld } from '../ui';
+import { moving } from '../../state/motion';
+import { PLACEHOLDER_MS, useHeld } from '../ui';
+
+/**
+ * Whether another conversation's messages, still held while the one chosen is read, are left out: once the chat's
+ * body moved to the one chosen (docs/design-system.md §3.5 `swap`: they leave in its picture), and when this screen
+ * opened while they were held (from the Files tab). Otherwise they stay as they are, doing nothing, until the chosen
+ * one's take their place
+ */
+function useLeftOut(stale: boolean): boolean {
+  const out = useRef<boolean | null>(null);
+  if (!stale) out.current = false;
+  else if (out.current === null || moving('chat')) out.current = true;
+  return out.current;
+}
 
 export function ChatView() {
   const shown = shownId.value;
@@ -21,9 +34,7 @@ export function ChatView() {
   const stale = currentId.value !== shown;
   // Read for longer than this, a placeholder takes its place
   const waited = useHeld(stale, PLACEHOLDER_MS);
-  // Another chosen, what is shown fades out, and what takes its place fades in (docs/design-system.md §3.5 switch)
-  const motion = useSwitchMotion(stale, shown);
-  const moving = motion === 'out' ? 'switch-out' : motion === 'in' ? 'switch-in' : undefined;
+  const leftOut = useLeftOut(stale);
   const main = useRef<HTMLElement>(null);
   const top = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -38,9 +49,11 @@ export function ChatView() {
       const bottomH = bottom.current?.offsetHeight ?? 0;
       const box = bottom.current?.querySelector('[data-composer-box]');
       const fade = box ? Math.max(0, el.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom) : 0;
-      el.style.setProperty('--chat-top', `${topH}px`);
-      el.style.setProperty('--chat-bottom', `${bottomH}px`);
-      el.style.setProperty('--chat-fade', `${Math.round(fade)}px`);
+      // On the root: a view transition's pictures (motion-chat) inherit from it, not from this element
+      const root = document.documentElement.style;
+      root.setProperty('--chat-top', `${topH}px`);
+      root.setProperty('--chat-bottom', `${bottomH}px`);
+      root.setProperty('--chat-fade', `${Math.round(fade)}px`);
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -51,33 +64,35 @@ export function ChatView() {
   }, [hasComposer]);
   const list = body === 'chat' && shown !== null;
   return (
-    <main ref={main} class="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden">
+    <main ref={main} class="motion-main relative flex h-full min-w-0 flex-1 flex-col overflow-hidden">
       {/* Before the list, so Tab reaches it before the messages, as it is seen; z-20 draws it over them. On every
           screen, setup included: on a phone its Menu button is the only way to the sidebar and Settings. The two
           measured parts are keyed, so each keeps its own element: unkeyed, the input box's element could be given to
           the div that takes the list's place (a new chat's empty screen), and the observer above would go on
-          measuring that div, which its own sizes pad */}
-      <div key="top" ref={top} class="pointer-events-none absolute inset-x-0 top-0 z-20 [&>*]:pointer-events-auto">
+          measuring that div, which its own sizes pad. As another conversation is chosen, the body moves under them
+          (motion-chat), and they stay as they are */}
+      <div key="top" ref={top} class="motion-chat-top pointer-events-none absolute inset-x-0 top-0 z-20 [&>*]:pointer-events-auto">
         <Header />
       </div>
-      {body === 'chat' && waited ? (
-        <MessageSkeleton />
-      ) : body === 'chat' && motion === 'hidden' ? (
-        // Opened while another conversation's messages are still held (from the Files tab): those are not shown
-        <div class="flex-1" />
-      ) : list ? (
-        // The list scrolls under the header and the input box (its content is padded by their heights)
-        // One list per conversation: opening a conversation starts at its bottom (no scroll state carried over)
-        <MessageList key={shown} inert={stale} class={moving} />
-      ) : (
-        <div class={cx('flex min-h-0 flex-1 flex-col', body === 'chat' && moving)} inert={body === 'chat' && stale} style={{ paddingTop: 'var(--chat-top)', paddingBottom: 'var(--chat-bottom)' }}>
-          {/* The data was emptied: told above whichever setup screen follows (state/mirror.ts) */}
-          <LossNote />
-          {body === 'choose' ? <ProviderChooser /> : body === 'key' ? <KeySetup providerId={chatProviderId.value} /> : body === 'passphrase' ? <PassphrasePrompt /> : <EmptyState />}
-        </div>
-      )}
+      <div key="body" class="motion-chat flex min-h-0 flex-1 flex-col">
+        {body === 'chat' && waited ? (
+          <MessageSkeleton />
+        ) : body === 'chat' && leftOut ? (
+          <div class="flex-1" />
+        ) : list ? (
+          // The list scrolls under the header and the input box (its content is padded by their heights)
+          // One list per conversation: opening a conversation starts at its bottom (no scroll state carried over)
+          <MessageList key={shown} inert={stale} />
+        ) : (
+          <div class="flex min-h-0 flex-1 flex-col" inert={body === 'chat' && stale} style={{ paddingTop: 'var(--chat-top)', paddingBottom: 'var(--chat-bottom)' }}>
+            {/* The data was emptied: told above whichever setup screen follows (state/mirror.ts) */}
+            <LossNote />
+            {body === 'choose' ? <ProviderChooser /> : body === 'key' ? <KeySetup providerId={chatProviderId.value} /> : body === 'passphrase' ? <PassphrasePrompt /> : <EmptyState />}
+          </div>
+        )}
+      </div>
       {hasComposer && (
-        <div key="bottom" ref={bottom} class="pointer-events-none absolute inset-x-0 bottom-0 z-20 [&>*]:pointer-events-auto">
+        <div key="bottom" ref={bottom} class="motion-chat-bottom pointer-events-none absolute inset-x-0 bottom-0 z-20 [&>*]:pointer-events-auto">
           <KeepNote />
           <Composer />
         </div>

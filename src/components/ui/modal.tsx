@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useRef } from 'preact/hooks';
-import { useBackLayer, useDialog } from '../dialog';
+import { useBackLayer, useDialog, useLayerMotion } from '../dialog';
 import { t } from '../messages';
 import { IconButton } from './buttons';
 import { cx } from './cx';
@@ -14,7 +14,7 @@ type Size = { wide?: boolean; fixed?: boolean; fullOnPhone?: boolean };
 /** The dialog's own box, the same for a dialog and its placeholder */
 const frame = ({ wide, fixed, fullOnPhone }: Size) =>
   cx(
-    'frosted rise-glass flex w-full flex-col sm:max-h-[92dvh] sm:rounded-[22px]',
+    'frosted flex w-full flex-col sm:max-h-[92dvh] sm:rounded-[22px]',
     fullOnPhone ? 'max-h-dvh rounded-none border-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:border sm:pt-0 sm:pb-0' : 'max-h-[92dvh] rounded-t-[22px]',
     wide ? 'sm:max-w-3xl lg:max-w-4xl' : 'sm:max-w-lg',
     // Height (one place, so the classes never compete): fixed keeps it whatever the content; otherwise it follows the content
@@ -55,6 +55,7 @@ export function Modal({
   const body = useRef<HTMLDivElement>(null);
   const back = useFocusWhen<HTMLButtonElement>(!!page);
   useDialog(ref, { onClose });
+  useLayerMotion(ref, 'sheet', 'dialog');
   useBackLayer(!!page, () => page?.onBack());
   return (
     <div class={BACKDROP} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -102,6 +103,7 @@ export function Modal({
 export function DialogPlaceholder({ title, onClose, children, ...size }: Size & { title: string; onClose(): void; children: ComponentChildren }) {
   const ref = useRef<HTMLDivElement>(null);
   useDialog(ref, { onClose });
+  useLayerMotion(ref, 'sheet', 'dialog');
   return (
     <div class={BACKDROP} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} role="dialog" aria-modal="true" aria-label={title} class={frame(size)}>

@@ -1,6 +1,6 @@
 // Flows of the conversation: answers, models, temporary chats, usage, errors, the sidebar, versions, thinking, built-in search
 import type { Page } from 'playwright';
-import { addFirstProvider, addVenice, answer, ask, composer, type Flow, modelButton, openSettings, pickFiles, pickModel, previewLayer, send, settled, stored, until } from './helpers.ts';
+import { addFirstProvider, addVenice, answer, ask, changed, composer, type Flow, modelButton, openSettings, pickFiles, pickModel, previewLayer, send, settled, stored, until } from './helpers.ts';
 
 declare global {
   interface Window {
@@ -259,6 +259,7 @@ async function filesTabShows(page: Page, name: string | null) {
   await page.getByRole('tab', { name: 'Files' }).click();
   await page.getByRole('main').getByText(name ?? 'No files yet.', { exact: true }).first().waitFor();
   await page.getByRole('tab', { name: 'Chats' }).click();
+  await changed(page);
 }
 
 /** Deletes a conversation from the sidebar, as asked */
@@ -275,7 +276,7 @@ const LONG = 2000;
 
 export const switching: Flow = {
   name: 'switching',
-  label: `a conversation of ${LONG.toLocaleString('en')} messages, stored → it opens at its last message, older ones show scrolling up → another chosen while it is read shows only its own, coming in → back from the Files tab it shows at once, unmoved → from the Files tab another never shows the one before → a message sent right after opening goes with the whole history`,
+  label: `a conversation of ${LONG.toLocaleString('en')} messages, stored → it opens at its last message, older ones show scrolling up → another chosen while it is read shows only its own → back from the Files tab it shows again → from the Files tab another never shows the one before → a message sent right after opening goes with the whole history`,
   async run({ page, url, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -330,18 +331,15 @@ export const switching: Flow = {
     await page.locator('[data-message-id]').filter({ hasText: 'A short one' }).first().waitFor();
     await page.waitForTimeout(500);
     if (await page.locator('[data-message-id^="long-"]').count()) throw new Error('Messages of the conversation left behind show in the one chosen after it');
-    // What the switch showed came in, as a switch's does
-    if (!(await page.locator('.chat-scroll.switch-in').count())) throw new Error('The messages of the conversation chosen did not come in');
     const short = new URL(page.url()).hash;
     if (!short) throw new Error('The address names no conversation');
-    // To the Files tab and back: the same conversation shows again, at once and without coming in
+    // To the Files tab and back: the same conversation shows again
     await row('Long conversation').click();
     await message(LONG - 1).waitFor();
     await page.getByRole('tab', { name: 'Files' }).click();
     await page.getByRole('main').getByText('No files yet.', { exact: true }).waitFor();
     await page.getByRole('tab', { name: 'Chats' }).click();
     await message(LONG - 1).waitFor();
-    if (await page.locator('.chat-scroll.switch-in, .chat-scroll.switch-out').count()) throw new Error('The conversation shown again after the Files tab moved as a switch does');
     // From the Files tab to another conversation, as a link there opens one: what was open before never shows on the way
     await page.getByRole('tab', { name: 'Files' }).click();
     await page.getByRole('main').getByText('No files yet.', { exact: true }).waitFor();

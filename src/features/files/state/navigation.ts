@@ -6,7 +6,7 @@ import { getSetting, setSetting } from '../../../lib/db/repo';
 import { mainView, sidebarOpen, sidebarTab } from '../../../state/ui';
 import { openPreview } from '../../../state/preview';
 import { pushHash, registerRoute, setHash } from '../../../state/router';
-import { navigate } from '../../../state/navigate';
+import { nav, swap, type Toward } from '../../../state/motion';
 import { fieldsOf, isOneOf } from '../../../lib/parse';
 
 /** What the Files tab lists: everything (by folder), a type, or the trash (trash: Recently deleted) */
@@ -59,14 +59,29 @@ const FILER_VIEWS: FilerView[] = ['all', 'text', 'image', 'other', 'document', '
 /**
  * The Files tab in one of its three ways of showing things: by type (view), by chat (conversationId), or by folder
  * (view 'all', no chat; folder null is the top). Choosing one leaves the others. A new place is pushed onto the
- * browser's history, so Back returns to where this was
+ * browser's history, so Back returns to where this was. It moves as its relation to what was shown says
+ * (docs/design-system.md §3.5): into a folder in it or up to one above it goes in or back (nav); any other place,
+ * and the Files tab from the chat, takes the shown one's place (swap), from `toward` (where it is in the list it was
+ * chosen in)
  */
-export function openFiler(view?: FilerView, conversationId?: string | null, folder?: string | null) {
-  navigate('forward', 'main', () => {
+export function openFiler(view?: FilerView, conversationId?: string | null, folder?: string | null, toward: Toward = null) {
+  const update = () => {
     showFiler(view, conversationId, folder);
     pushHash(filerHash());
-  });
+  };
+  if (mainView.peek().kind !== 'files') return swap('right', 'main', update);
+  const from = filerFolder.peek();
+  const to = folder === undefined ? from : folder;
+  const byFolder = (v: FilerView | undefined, c: string | null | undefined) => (v ?? filerView.peek()) === 'all' && !(c === undefined ? filerConversation.peek() : c);
+  if (!byFolder(undefined, undefined) || !byFolder(view, conversationId)) return swap(toward, 'main', update);
+  if (to === from) return update();
+  if (inside(to, from)) return nav('forward', 'main', update);
+  if (inside(from, to)) return nav('back', 'main', update);
+  swap(toward, 'main', update);
 }
+
+/** Whether folder a is inside folder b (null: the top) */
+const inside = (a: string | null, b: string | null) => a !== null && (b === null || (a !== b && a.startsWith(b)));
 
 function showFiler(view?: FilerView, conversationId?: string | null, folder?: string | null) {
   if (view) filerView.value = view;
@@ -95,9 +110,14 @@ const filerHash = () => {
   return f ? `#/files/${f.split('/').map(encodeURIComponent).join('/')}` : '#/files';
 };
 
-/** Open a folder (null: the top) */
-export function openFolder(folder: string | null) {
-  openFiler('all', null, folder);
+/** A chat opened from the Files tab (a conversation, or a new one): it takes the Files tab's place, from the side the sidebar's Chats tab is on */
+export function openChat(open: () => unknown) {
+  swap('left', 'main', open);
+}
+
+/** Open a folder (null: the top); toward: where it is from the one shown, in the list it was chosen in */
+export function openFolder(folder: string | null, toward: Toward = null) {
+  openFiler('all', null, folder, toward);
 }
 
 /** Show what a hash names (a reload, Back, a link), and write the hash back in its own form (starting clears it) */

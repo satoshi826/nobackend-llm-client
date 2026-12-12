@@ -5,8 +5,9 @@ import { PERMISSIONS, type Permission } from '../../lib/tools/types';
 import { keyStatus } from '../../state/keys';
 import { modelKey, providerById, visibleModels } from '../../state/models';
 import { saveSettings, settings } from '../../state/settings';
-import { useId } from 'preact/hooks';
-import { Collapse, HelpTip, SearchChoice, Select, cx, type Choice } from '../ui';
+import { useId, useRef } from 'preact/hooks';
+import { reflow } from '../../state/motion';
+import { HelpTip, SearchChoice, Select, cx, type Choice } from '../ui';
 import { t } from '../messages';
 import { formatUsd } from '../../lib/i18n';
 import { arrangeModels, type ModelSort } from '../../lib/model-list';
@@ -36,7 +37,7 @@ function Name({ label, help, class: className }: { label: string; help?: string;
  */
 export function Group({ title, note, help, footer, children }: { title?: string; note?: ComponentChildren; help?: string; footer?: ComponentChildren; children: ComponentChildren }) {
   return (
-    <section>
+    <section data-reflow>
       {(title || note) && (
         <div data-tip-around>
           {/* The help button beside the heading, not in it: a heading is read by its words */}
@@ -63,7 +64,7 @@ export function Group({ title, note, help, footer, children }: { title?: string;
  */
 export function Row({ label, hint, help, control, below, disabled }: { label?: string; hint?: string; help?: string; control?: ComponentChildren; below?: ComponentChildren; disabled?: boolean }) {
   return (
-    <div data-tip-around class={cx('px-4 py-3', disabled && 'opacity-50')}>
+    <div data-tip-around data-reflow class={cx('px-4 py-3', disabled && 'opacity-50')}>
       {(label || hint || control) && (
         <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div class="min-w-0 flex-[1_1_8rem]">
@@ -85,12 +86,14 @@ function Recessed({ children }: { children: ComponentChildren }) {
 
 /**
  * A setting turned on or off, in a group: its name (with help beside it) and hint name the switch. What only matters
- * while it is on (children) opens under it, recessed, and is not shown while it is off
+ * while it is on (children) opens under it, recessed, and is not shown while it is off. Turned by a press, what it
+ * shows or hides moves the rest (`reflow`)
  */
 export function ToggleRow({ checked, onChange, label, hint, help, children }: { checked: boolean; onChange(v: boolean): void; label: string; hint?: string; help?: string; children?: ComponentChildren }) {
   const id = useId();
+  const row = useRef<HTMLDivElement>(null);
   return (
-    <div class="px-4 py-3">
+    <div ref={row} data-reflow class="px-4 py-3">
       {/* Two labels name the switch (its name, then its hint); the help button stands outside them, so it is not read
           as part of the name and pressing it leaves the switch as it is */}
       <div data-tip-around class="flex items-start justify-between gap-4">
@@ -107,12 +110,12 @@ export function ToggleRow({ checked, onChange, label, hint, help, children }: { 
             </label>
           )}
         </span>
-        <Switch id={id} class="mt-0.5" checked={checked} onChange={onChange} />
+        <Switch id={id} class="mt-0.5" checked={checked} onChange={(v) => reflow(row.current, () => onChange(v))} />
       </div>
-      {children && (
-        <Collapse open={checked} class="mt-3">
+      {children && checked && (
+        <div data-reflow class="mt-3">
           <Recessed>{children}</Recessed>
-        </Collapse>
+        </div>
       )}
     </div>
   );
@@ -125,7 +128,8 @@ export function Switch({ id, checked, onChange, label, disabled, class: classNam
 
 /**
  * "Confirm before running" as a row of a group; saved for every tool in tools, read from the first. What goes with it
- * (children) is recessed under it; what only matters while the tools may be used is left out by the caller then
+ * (children) is recessed under it; what only matters while the tools may be used is left out by the caller then, which
+ * moves the rest (`reflow`)
  */
 export function PermissionRow({ label, hint, help, tools, fallback = 'ask', children }: { label: string; hint?: string; help?: string; tools: string[]; fallback?: Permission; children?: ComponentChildren }) {
   const perms = settings.value.toolPermissions;
@@ -140,7 +144,7 @@ export function PermissionRow({ label, hint, help, tools, fallback = 'ask', chil
       control={
         <Select aria-label={label} value={current} onChange={(e) => {
             const v = e.currentTarget.value;
-            if (isOneOf(PERMISSIONS, v)) save(v);
+            if (isOneOf(PERMISSIONS, v)) reflow(e.currentTarget, () => save(v));
           }}>
           {PERMISSIONS.map((v) => (
             <option key={v} value={v}>

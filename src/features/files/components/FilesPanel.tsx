@@ -3,6 +3,7 @@
 import { useMemo, useRef } from 'preact/hooks';
 import { conversationTitles } from '../../../state/conversations';
 import { mainView } from '../../../state/ui';
+import { towardIn, type Toward } from '../../../state/motion';
 import { Icon, MoreMark, RowHighlight, cx, useBatches, useSelectedBox, type IconName } from '../../../components/ui';
 import { conversationsWithItems, foldersIn, inView } from '../filer/items';
 import { filerConversation, filerFolder, filerView, folderList, openFiler, openFolder, trashList, type FilerView } from '../state';
@@ -19,10 +20,16 @@ const BATCH = 100;
  * A view in the list. As the settings tabs and the conversation list: its name and icon are muted until hovered and
  * strong while open; its count stays secondary, in ink while open so it keeps its contrast on the highlight
  */
-function ViewRow({ active, icon, label, count, onClick }: { active: boolean; icon: IconName; label: string; count: string; onClick(): void }) {
+function ViewRow({ active, icon, label, count, onClick }: { active: boolean; icon: IconName; label: string; count: string; onClick(toward: Toward): void }) {
   return (
     <li>
-      <button type="button" aria-current={active ? 'page' : undefined} class={cx('flex w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-sm', active ? 'text-ink-strong' : 'text-muted hover:text-ink')} onClick={onClick}>
+      <button
+        type="button"
+        aria-current={active ? 'page' : undefined}
+        class={cx('flex w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-sm', active ? 'text-ink-strong' : 'text-muted hover:text-ink')}
+        // Where it is from the view shown: what it shows comes from there
+        onClick={(e) => onClick(towardIn(e.currentTarget.closest('nav')?.querySelector('[aria-current="page"]'), e.currentTarget, 'y'))}
+      >
         <Icon name={icon} class="size-4 shrink-0" />
         <span class="flex-1 truncate">{label}</span>
         <span class={cx('text-xs tabular-nums', active ? 'text-ink' : 'text-muted')}>{count}</span>
@@ -65,9 +72,9 @@ export function FilesPanel() {
       <section>
         <h3 class="px-2.5 py-1 text-xs font-medium text-ink">{t('panel.byFolder')}</h3>
         <ul>
-          <ViewRow active={onFiler && view === 'all' && !conv && !folder} icon={VIEW_ICONS.all} label={viewLabel('all')} count={items ? formatNumber(items.length) : ''} onClick={() => openFolder(null)} />
+          <ViewRow active={onFiler && view === 'all' && !conv && !folder} icon={VIEW_ICONS.all} label={viewLabel('all')} count={items ? formatNumber(items.length) : ''} onClick={(to) => openFolder(null, to)} />
           {folders.slice(0, batches.limit).map((f) => (
-            <ViewRow key={f.path} active={onFiler && folder === f.path && !conv && view === 'all'} icon="folder" label={f.name} count={formatNumber(f.count)} onClick={() => openFolder(f.path)} />
+            <ViewRow key={f.path} active={onFiler && folder === f.path && !conv && view === 'all'} icon="folder" label={f.name} count={formatNumber(f.count)} onClick={(to) => openFolder(f.path, to)} />
           ))}
         </ul>
       </section>
@@ -75,9 +82,9 @@ export function FilesPanel() {
         <h3 class="px-2.5 py-1 text-xs font-medium text-ink">{t('panel.byType')}</h3>
         <ul>
           {VIEWS.map((v) => (
-            <ViewRow key={v} active={onFiler && view === v && !conv} icon={VIEW_ICONS[v]} label={viewLabel(v)} count={items ? formatNumber(counts.get(v) ?? 0) : ''} onClick={() => openFiler(v, null, null)} />
+            <ViewRow key={v} active={onFiler && view === v && !conv} icon={VIEW_ICONS[v]} label={viewLabel(v)} count={items ? formatNumber(counts.get(v) ?? 0) : ''} onClick={(to) => openFiler(v, null, null, to)} />
           ))}
-          <ViewRow active={onFiler && view === 'trash'} icon={VIEW_ICONS.trash} label={viewLabel('trash')} count={trash ? formatNumber(trash.length) : ''} onClick={() => openFiler('trash', null, null)} />
+          <ViewRow active={onFiler && view === 'trash'} icon={VIEW_ICONS.trash} label={viewLabel('trash')} count={trash ? formatNumber(trash.length) : ''} onClick={(to) => openFiler('trash', null, null, to)} />
         </ul>
       </section>
       {convs.length > 0 && shownConvs > 0 && (
@@ -85,7 +92,7 @@ export function FilesPanel() {
           <h3 class="px-2.5 py-1 text-xs font-medium text-ink">{t('panel.byConversation')}</h3>
           <ul>
             {convs.slice(0, shownConvs).map((c) => (
-              <ViewRow key={c.id} active={onFiler && conv === c.id && !folder && view === 'all'} icon="chat" label={c.title} count={formatNumber(c.count)} onClick={() => openFiler('all', c.id, null)} />
+              <ViewRow key={c.id} active={onFiler && conv === c.id && !folder && view === 'all'} icon="chat" label={c.title} count={formatNumber(c.count)} onClick={(to) => openFiler('all', c.id, null, to)} />
             ))}
           </ul>
         </section>

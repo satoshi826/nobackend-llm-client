@@ -1,7 +1,9 @@
 // Menus and popovers: one component for every floating list (attach menu, skill menu, "/" suggestions, ...).
 // - Rendered in a portal on <body>, positioned from its anchor with fixed coordinates. Inside the composer
 //   (which is glass) a backdrop-filter only blurs the composer itself, so menus must not live inside it.
-// - Opaque panel + strong blur (styles.css .panel), opens with the "pop" animation from its anchor.
+// - Opaque panel + strong blur (styles.css .panel). A menu or a dialog opens from its anchor and closes back into it
+//   as a layer does, in CSS (docs/design-system.md §3.5 `layer`: the page keeps taking the pointer); a suggestion list
+//   comes and goes with what is typed, at once.
 // - Opening a menu focuses its first item, a dialog its first control; a suggestion list leaves focus in the input.
 // - Closes on Escape, on Back (a menu or a dialog: state/router.ts layers), on Tab out of a menu and on a press outside
 //   the menu and its anchor; focus that was inside goes back to the anchor. Tab stays inside a dialog.
@@ -10,6 +12,7 @@ import { createPortal } from 'preact/compat';
 import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { focusables, useBackLayer } from './dialog';
+import { leaveInCss } from './ghost';
 import { cx } from './ui';
 
 export type Placement = 'top-start' | 'top-end' | 'bottom-start' | 'bottom-end';
@@ -117,6 +120,15 @@ export function Popover({
     };
   }, [anchor, opener, role]);
 
+  // A menu or a dialog closes as it opened (a copy of it, as it goes)
+  const moves = role !== 'listbox';
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (moves && el?.isConnected) leaveInCss(el);
+    };
+  }, [moves]);
+
   // Focus the first item (a dialog's first control) once placed, as it is drawn: it is hidden, and cannot take focus,
   // until then
   const placed = !!pos;
@@ -159,7 +171,7 @@ export function Popover({
       onFocusIn={() => (focused.current = true)}
       // Not when focus goes nowhere: that is the popover going
       onFocusOut={(e) => e.relatedTarget && (focused.current = e.relatedTarget instanceof Node && !!ref.current?.contains(e.relatedTarget))}
-      class={cx('panel pop scroll-thin fixed z-50 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl p-1.5 text-sm', !pos && 'invisible', className)}
+      class={cx('panel scroll-thin fixed z-50 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl p-1.5 text-sm', moves && 'layer-enter', !pos && 'invisible', className)}
       style={pos ? { left: `${pos.left}px`, top: pos.top !== undefined ? `${pos.top}px` : undefined, bottom: pos.bottom !== undefined ? `${pos.bottom}px` : undefined, maxHeight: `${pos.maxHeight}px`, transformOrigin: pos.origin } : undefined}
     >
       {children}

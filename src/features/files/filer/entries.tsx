@@ -168,6 +168,7 @@ export const FolderTile = memo(function FolderTile({ f, picked, api }: { f: Fold
   return (
     <div
       data-entry={folderKey(f)}
+      data-reflow
       class={cx(
         'lift group relative flex items-center gap-2 rounded-xl border bg-glass py-1.5 pr-1 pl-2.5 select-none [-webkit-touch-callout:none]',
         picked ? 'border-accent ring-2 ring-accent/40' : drop.over ? 'border-accent bg-accent-soft' : 'border-line hover:border-line-strong'
@@ -206,6 +207,7 @@ export const Card = memo(function Card({ it, picked, api }: { it: FilerItem; pic
   return (
     <div
       data-entry={it.key}
+      data-reflow
       class={cx(
         'lift group relative flex flex-col overflow-hidden rounded-[18px] border bg-glass select-none [-webkit-touch-callout:none]',
         // A text's beginning takes a while to lay out: off screen it is skipped until it comes near (a picture is not:

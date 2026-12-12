@@ -45,8 +45,8 @@ export interface Flow {
 }
 
 /**
- * Waits until a screen has moved in (a view transition, src/state/navigate.ts): a frame gets no press while it moves,
- * which a person, slower than a flow, never sees
+ * Waits until a screen has moved in (a view transition, src/state/motion.ts): what moves, a frame in it included, gets
+ * no press while it moves, which a person, slower than a flow, never sees
  */
 export const moved = (page: Page) =>
   page.evaluate(async () => {
@@ -113,8 +113,22 @@ export const previewLayer = (page: Page) => page.getByRole('dialog', { name: 'Pr
 
 export const composer = (page: Page) => page.getByRole('textbox', { name: 'Message' });
 
-/** Sends a message (once the Send button is enabled: the model list has arrived), and waits until it is shown */
+/**
+ * Waits until the screen part a press changes has moved (src/state/motion.ts marks <html> meanwhile): the change is
+ * made a frame or two after the press (a swap waits for the frame that draws the choice first), which a person,
+ * slower than a flow, never sees
+ */
+export async function changed(page: Page) {
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r))));
+  await page.waitForFunction(() => !document.documentElement.dataset.motion);
+}
+
+/**
+ * Sends a message (once the Send button is enabled: the model list has arrived), and waits until it is shown. Typed
+ * once the conversation just chosen shows
+ */
 export async function send(page: Page, text: string) {
+  await changed(page);
   await composer(page).fill(text);
   await page.getByRole('button', { name: 'Send' }).click();
   await page.locator('[data-message-id]').filter({ hasText: text }).first().waitFor();

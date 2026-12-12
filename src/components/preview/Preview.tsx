@@ -95,7 +95,7 @@ export function Preview() {
         role="dialog"
         aria-modal="true"
         aria-label={t('preview.label')}
-        class="veil nav-preview flex min-h-0 min-w-0 flex-1 flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] md:rounded-[22px] md:border md:border-line-strong md:p-0 md:shadow-float"
+        class="veil motion-preview flex min-h-0 min-w-0 flex-1 flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] md:rounded-[22px] md:border md:border-line-strong md:p-0 md:shadow-float"
       >
         <div class="flex min-h-12 items-center gap-1 px-2 pt-1.5 sm:px-3">
           <div ref={setTitle} class="flex min-w-0 flex-1 items-center gap-1.5" />

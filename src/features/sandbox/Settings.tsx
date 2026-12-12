@@ -1,7 +1,8 @@
 // Settings → コードの実行: the sandbox, for chat (the shell's python3 and node, each language turned on or off for
 // models, "Run" on code blocks) and files (HTML / SVG), and the Python python3 runs, installed in this browser
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { saveSettings, settings, switchLanguage } from '../../state/settings';
+import { reflow } from '../../state/motion';
 import { allowSites, removeSite, sandboxSites, siteOf } from '../../state/sandbox-sites';
 import { SANDBOX_NETWORKS } from '../../lib/sandbox/client';
 import { installedPython, installPython, PYTHON_SIZE, removePython, type PythonInstall } from '../../lib/sandbox/python';
@@ -78,6 +79,7 @@ function Sites() {
  */
 function PythonRow({ switchable }: { switchable: boolean }) {
   const s = settings.value;
+  const control = useRef<HTMLSpanElement>(null);
   // undefined until read; null: not installed
   const [python, setPython] = useState<PythonInstall | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -107,7 +109,14 @@ function PythonRow({ switchable }: { switchable: boolean }) {
             ? t('settings.python.installed', { version: PYODIDE_VERSION, size: formatBytes(python.bytes), date: formatDate(python.at) })
             : t('settings.python.notInstalled', { version: PYODIDE_VERSION, size: formatBytes(PYTHON_SIZE) })
       }
-      control={switchable && <Switch label="Python" checked={s.runPython} onChange={(v) => saveSettings(switchLanguage(s, 'python', v))} />}
+      control={
+        switchable && (
+          // The last language turned off hides the JavaScript row, moving the rest (`reflow`)
+          <span ref={control} class="contents">
+            <Switch label="Python" checked={s.runPython} onChange={(v) => reflow(control.current, () => saveSettings(switchLanguage(s, 'python', v)))} />
+          </span>
+        )
+      }
       below={
         python !== undefined && (
           <div class="space-y-2.5">

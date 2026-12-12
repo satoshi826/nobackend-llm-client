@@ -13,6 +13,7 @@ import { askConfirm } from '../../../components/ConfirmDialog';
 import { FilesHeader } from '../components/FilesHeader';
 import { openConversation } from '../../../state/conversations';
 import { openPreview } from '../../../state/preview';
+import { reflow } from '../../../state/motion';
 import { Button, EmptyState, Icon, IconButton, Later, MoreMark, ScrollArea, Segmented, Spinner, cx, useBatches, useDebounced } from '../../../components/ui';
 import { EntriesPlaceholder } from '../components/placeholders';
 import { filterItems, foldersIn, sortItems, type FilerItem, type FolderItem } from './items';
@@ -34,6 +35,7 @@ import {
   loadFilerPrefs,
   moveEntries,
   folderList,
+  openChat,
   openFolder,
   renameFolder,
   planRemoval,
@@ -194,7 +196,8 @@ function Files() {
         danger: true
       });
       if (!ok) return;
-      await removeEntries(r);
+      // What goes leaves the entries as the rest move into its place (`reflow`)
+      reflow(scrollArea.current, () => void removeEntries(r));
     }
     setPicked(new Set());
   };
@@ -255,7 +258,7 @@ function Files() {
 
   return (
     <main
-      class="nav-main relative flex min-w-0 flex-1 flex-col"
+      class="motion-main relative flex min-w-0 flex-1 flex-col"
       onDragOver={(e) => {
         // Files are brought into the open folder; a list by type or by chat is no place, so it takes none
         if (inFolder === null || !e.dataTransfer?.types.includes('Files')) return;
@@ -337,7 +340,7 @@ function Files() {
 
       {/* Room at the top for a card that lifts on hover (the scroll area clips it otherwise) */}
       {/* .selecting shows every entry's check (entries are not drawn again for it) */}
-      <div ref={scrollArea} class={cx('scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3 sm:px-4 sm:pb-4 md:pr-7 md:pl-1', selecting && 'selecting')}>
+      <div ref={scrollArea} data-reflow-frame class={cx('scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3 sm:px-4 sm:pb-4 md:pr-7 md:pl-1', selecting && 'selecting')}>
         <ScrollArea.Provider value={scrollArea}>
         {!items ? (
           <Later>
@@ -434,7 +437,7 @@ function FilerTitle({ api, add }: { api: EntryApi; add: MenuAction[] }) {
     return (
       <div class="flex min-w-0 flex-1 items-center px-1">
         {title !== undefined ? (
-          <button type="button" class="flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-sm hover:bg-glass-strong" data-tip={t('filer.openChat')} onClick={() => void openConversation(conv)}>
+          <button type="button" class="flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-sm hover:bg-glass-strong" data-tip={t('filer.openChat')} onClick={() => openChat(() => openConversation(conv))}>
             <Icon name="chat" class="size-4 shrink-0 text-muted" />
             <span class="truncate font-medium text-ink-strong">{title}</span>
           </button>

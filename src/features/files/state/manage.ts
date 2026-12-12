@@ -10,7 +10,7 @@ import { showToast } from '../../../state/ui';
 import { dropFromPreview } from '../../../state/preview';
 import { t } from '../messages';
 import { changeDrafts } from '../../../state/drafts';
-import { fileList } from './lists';
+import { fileList, folderList, refreshFiles } from './lists';
 import { filerFolder, openFolder } from './navigation';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
 import { messageOf } from '../../../lib/parse';
@@ -124,10 +124,17 @@ export function planRemoval(folders: string[], ids: string[]): Removal {
   return { folders, ids: [...new Set([...ids, ...(fileList.value ?? []).filter((f) => inFolders(f.path)).map((f) => f.id)])] };
 }
 
-/** Delete what a removal takes (asked first by the caller); the open folder, when it went, gives way to its parent */
+/**
+ * Delete what a removal takes (asked first by the caller), as deleteFiles does, its folders too; the open folder,
+ * when it went, gives way to its parent
+ */
 export async function removeEntries(r: Removal) {
-  if (r.ids.length) await deleteFiles(r.ids);
-  await fdb.removeFolders(r.folders);
+  const done = await leaveLists(r.ids, r.folders, async () => {
+    if (r.ids.length) await removeFiles(r.ids);
+    await fdb.removeFolders(r.folders);
+  });
+  if (!done) return;
+  letGo(r.ids);
   const open = filerFolder.value;
   if (open && r.folders.some((f) => isInside(open, f))) openFolder(folderOf(open.slice(0, -1)) || null);
 }
@@ -171,10 +178,28 @@ export async function renameFile(id: string, name: string): Promise<boolean> {
   });
 }
 
-/** Delete files (into the trash): attachments waiting to be sent let go of them */
+/**
+ * Files and folders leave the lists at once, in the same task as the call (so a press's motion shows them go), then
+ * `write` deletes them from storage; if that fails, the lists show what is stored again and a toast says why (false)
+ */
+async function leaveLists(ids: readonly string[], folders: readonly string[], write: () => Promise<void>): Promise<boolean> {
+  const gone = new Set(ids);
+  const files = fileList.peek();
+  if (files && gone.size) fileList.value = files.filter((f) => !gone.has(f.id));
+  if (folders.length) folderList.value = folderList.peek().filter((f) => !folders.some((x) => isInside(f.path, x)));
+  try {
+    await write();
+    return true;
+  } catch (e) {
+    await refreshFiles();
+    showToast(messageOf(e), 'error');
+    return false;
+  }
+}
+
+/** Delete files (into the trash), as leaveLists says: attachments waiting to be sent let go of them */
 export async function deleteFiles(ids: string[]) {
-  await removeFiles(ids);
-  letGo(ids);
+  if (await leaveLists(ids, [], () => removeFiles(ids))) letGo(ids);
 }
 
 /**

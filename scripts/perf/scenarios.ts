@@ -62,10 +62,16 @@ const chosen = (title: string) =>
 async function sidebar(page: Page) {
   if (width(page) >= 768 || (await page.locator('[data-dialog-backdrop]').count())) return;
   await page.getByRole('button', { name: 'Menu', exact: true }).locator('visible=true').first().click();
-  // Slid in: a press on it is not held back by its motion
-  await page.locator('aside').evaluate(async (el) => {
+  // Slid in: a press on it is not held back by its motion (the drawer's own, or a view transition's: the page's
+  // animations that end, not the background's)
+  await page.evaluate(async () => {
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    await Promise.all(el.getAnimations().map((a) => a.finished));
+    await Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+        .map((a) => a.finished)
+    );
   });
 }
 /** A long press, as a finger makes it on a touch screen */

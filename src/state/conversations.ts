@@ -6,14 +6,14 @@ import * as repo from '../lib/db/repo';
 import { pathToLeaf, resolveLeaf } from '../lib/chat/tree';
 import { titleFrom } from '../lib/chat/title';
 import { accountInUse, defaultModel, visibleModels } from './models';
-import { mainView, sidebarOpen, sidebarTab } from './ui';
+import { mainView, showToast, sidebarOpen, sidebarTab } from './ui';
 import { registerRoute, setHash as setRouteHash } from './router';
 import { keyInfos, vaultStatusKnown } from './keys';
 import { t } from './messages';
 import { keepData } from './keep-data';
 import { draftOf, dropDraft, moveDraft } from './drafts';
 import { registerHeldData } from './lifecycle';
-import { isRecord } from '../lib/parse';
+import { isRecord, messageOf } from '../lib/parse';
 
 export const conversations = signal<Conversation[]>([]);
 /**
@@ -377,15 +377,27 @@ export async function persistDraft(firstText: string): Promise<Conversation> {
   return conv;
 }
 
-/** beforeRemove: e.g. stop its running answer; withItems: also delete the images and files made in it */
+/**
+ * Delete a conversation: it leaves the list at once, in the same task as the call (so a press's motion shows it go),
+ * then is deleted from storage; if that fails it comes back to the list and a toast says why. beforeRemove: e.g. stop
+ * its running answer; withItems: also delete the images and files made in it
+ */
 export async function removeConversation(id: string, { beforeRemove, withItems = false }: { beforeRemove?(id: string): void; withItems?: boolean } = {}) {
   beforeRemove?.(id);
-  await repo.deleteConversation(id, withItems);
-  dropDraft(id);
+  const at = conversations.value.findIndex((c) => c.id === id);
+  const removed = conversations.value[at];
   if (currentId.value === id) startNewChat();
   // A file or image of it may be open: back to the chat rather than show what is gone
   else if (withItems && mainView.value.kind !== 'chat') showChat();
   conversations.value = conversations.value.filter((c) => c.id !== id);
+  try {
+    await repo.deleteConversation(id, withItems);
+  } catch (e) {
+    if (removed && !conversations.value.some((c) => c.id === id)) conversations.value = [...conversations.value.slice(0, at), removed, ...conversations.value.slice(at)];
+    showToast(messageOf(e), 'error');
+    return;
+  }
+  dropDraft(id);
 }
 
 // ---- URL（#/c/<id>）----

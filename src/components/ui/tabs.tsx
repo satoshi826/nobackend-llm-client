@@ -116,7 +116,7 @@ export function RowHighlight({ box, class: className }: { box: Box | null; class
   return (
     <span
       aria-hidden="true"
-      class={cx('absolute top-0 -z-10 rounded-[10px] border border-line bg-glass-strong transition-[translate,height] duration-300 ease-[cubic-bezier(.2,.8,.2,1)]', className)}
+      class={cx('absolute top-0 -z-10 rounded-[10px] border border-line bg-glass-strong transition-[translate,height] duration-(--swap) ease-(--ease-out)', className)}
       style={{ height: `${box.h}px`, translate: `0 ${box.y}px` }}
     />
   );

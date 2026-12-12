@@ -2,7 +2,7 @@
 import { signal } from '@preact/signals';
 import { useRef } from 'preact/hooks';
 import { Button, Checkbox, Icon, TextField } from './ui';
-import { useDialog } from './dialog';
+import { useDialog, useLayerMotion } from './dialog';
 import { t } from './messages';
 
 interface ConfirmOptions {
@@ -19,7 +19,8 @@ interface ConfirmOptions {
 
 /** Confirmed (with the box's state), or null when cancelled */
 type Answer = { checked: boolean } | null;
-const state = signal<(ConfirmOptions & { resolve(a: Answer): void }) | null>(null);
+type Question = ConfirmOptions & { resolve(a: Answer): void };
+const state = signal<Question | null>(null);
 /**
  * What is typed in the confirmation field, and whether the box is ticked: emptied as a question is asked, not by an
  * effect of the dialog, which runs after the next paint and would wipe what was typed before it
@@ -48,16 +49,20 @@ function close(a: Answer) {
 
 export function ConfirmDialog() {
   const s = state.value;
+  return s ? <Confirm s={s} /> : null;
+}
+
+/** The question asked: drawn as it is asked, removed as it is answered (another asked meanwhile takes its place) */
+function Confirm({ s }: { s: Question }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   // Focus starts on "Cancel" (or the confirmation input); Esc cancels
-  useDialog(dialogRef, { onClose: () => close(null), active: !!s });
-
-  if (!s) return null;
+  useDialog(dialogRef, { onClose: () => close(null) });
+  useLayerMotion(dialogRef, 'dialog');
   const canConfirm = !s.requireText || typed.value.trim() === s.requireText;
 
   return (
     <div class="backdrop fixed inset-0 z-[60] flex items-center justify-center p-4" onMouseDown={(e) => e.target === e.currentTarget && close(null)}>
-      <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-msg" class="frosted rise-glass w-full max-w-sm rounded-[22px] p-5">
+      <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-msg" class="frosted w-full max-w-sm rounded-[22px] p-5">
         <div class="flex items-start gap-3">
           {s.danger && (
             <div class="grid size-9 shrink-0 place-items-center rounded-full bg-danger-soft text-danger">

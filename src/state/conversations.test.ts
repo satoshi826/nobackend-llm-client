@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   conversations,
   currentConv,
@@ -29,7 +29,7 @@ import { restoreRoute } from './router';
 import { draftOf, setDraftText } from './drafts';
 import { chatOptionsOf, DEFAULT_CHAT_OPTIONS, setChatOptions } from './chat-options';
 import { DEFAULT_SETTINGS, settings } from './settings';
-import { mainView } from './ui';
+import { mainView, toast } from './ui';
 import * as repo from '../lib/db/repo';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
 
@@ -67,6 +67,7 @@ beforeEach(() => {
   startNewChat();
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   liveMessages.clear();
   for (const c of await repo.listConversations()) await repo.deleteConversation(c.id);
   await Promise.all(['conversations', 'messages'].map((t) => db().table(t).clear()));
@@ -325,6 +326,20 @@ describe('conversation list', () => {
     expect(isDraft.value).toBe(true);
     expect(conversations.value).toEqual([]);
     expect(await repo.listMessages('c')).toEqual([]);
+  });
+
+  it('leaves the list at once, and comes back to its place with a toast saying why when it cannot be deleted', async () => {
+    await store(conv('a', { updatedAt: 3 }));
+    await store(conv('b', { updatedAt: 2 }));
+    await store(conv('c', { updatedAt: 1 }));
+    const order = conversations.value.map((c) => c.id);
+    vi.spyOn(repo, 'deleteConversation').mockRejectedValueOnce(new Error('The disk is full'));
+    const removing = removeConversation('b');
+    expect(conversations.value.map((c) => c.id)).toEqual(['a', 'c']);
+    await removing;
+    expect(conversations.value.map((c) => c.id)).toEqual(order);
+    expect(toast.value).toEqual({ text: 'The disk is full', kind: 'error' });
+    expect(await repo.getConversation('b')).toMatchObject({ id: 'b' });
   });
 });
 

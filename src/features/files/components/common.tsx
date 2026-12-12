@@ -8,7 +8,7 @@ import { useRef, useState } from 'preact/hooks';
 import { Badge, Button, Icon, IconButton, TextField, WebLink, cx, useInPlace, type IconName } from '../../../components/ui';
 import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
 import { askConfirm } from '../../../components/ConfirmDialog';
-import { attachExisting, attachTo, deletedHow, deleteFiles, openFolder, renameFile } from '../state';
+import { attachExisting, attachTo, deletedHow, deleteFiles, openChat, openFolder, renameFile } from '../state';
 import { conversationTitles, currentConv, openConversation } from '../../../state/conversations';
 import { mainView } from '../../../state/ui';
 import { ConversationPicker } from '../../../components/ConversationPicker';
@@ -182,7 +182,7 @@ export function SourceChat({ conversationId }: { conversationId?: string }) {
       type="button"
       class="flex max-w-[16rem] min-w-0 shrink items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted hover:bg-glass-strong hover:text-ink"
       data-tip={t('file.openSourceTitle', { title })}
-      onClick={() => void leavePreview().then((left) => left && void openConversation(conversationId))}
+      onClick={() => void leavePreview().then((left) => left && openChat(() => openConversation(conversationId)))}
     >
       <Icon name="chat" class="size-3.5 shrink-0" />
       <span class="truncate">{title}</span>

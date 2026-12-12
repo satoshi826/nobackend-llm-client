@@ -3,7 +3,7 @@
 import { batch, effect, signal } from '@preact/signals';
 import { fieldsOf } from '../lib/parse';
 import { DRAWER_WIDTHS, sidebarOpen } from './ui';
-import { navigate } from './navigate';
+import { nav } from './motion';
 
 export interface Route {
   pattern: RegExp;
@@ -217,7 +217,7 @@ function onPop() {
     });
   screen = location.hash;
   // Another screen moves back (Forward, which only a desktop browser has, moves the same way)
-  navigate('back', 'main', () => restoreRoute(location.hash));
+  nav('back', 'main', () => restoreRoute(location.hash));
 }
 
 // The chat list closed (a conversation chosen, a press beside it): the screen takes its place above it

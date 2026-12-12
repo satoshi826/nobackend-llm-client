@@ -29,21 +29,29 @@ export function inputBudget(contextLength?: number, maxOutputTokens?: number): n
   return Math.floor((contextLength - reserve) * 0.9);
 }
 
+/** The share of the budget a request is brought down to when its oldest messages are dropped, so the turns after it drop none */
+export const DROP_TO = 0.7;
+
 /**
  * How many of the oldest messages after the system prompt to drop so that the messages (each with its tokens) fit the
- * budget, the oldest first: the system prompt and the last message are always kept, and the first kept message after
- * the system prompt is not an assistant message
+ * budget. Each question's request is gone through in order, as it was sent: when one does not fit, its oldest messages
+ * are dropped until it fits in DROP_TO of the budget, and on to a user message. So what is dropped moves only now and
+ * then, at points the conversation alone sets, and the requests between start the same. The system prompt and the
+ * last message are always kept
  */
 export function droppedToFit(messages: { role: ChatMessage['role']; tokens: number }[], budget: number | null): number {
   if (budget === null) return 0;
-  const rest = messages[0]?.role === 'system' ? messages.slice(1) : messages;
-  let total = messages.reduce((n, m) => n + m.tokens, 0);
+  const system = messages[0]?.role === 'system' ? messages[0] : undefined;
+  const rest = system ? messages.slice(1) : messages;
+  let total = system?.tokens ?? 0;
   let dropped = 0;
-  // Once dropping, it goes on to the next user message even within the budget
-  for (const m of rest.slice(0, -1)) {
-    if (total <= budget && (dropped === 0 || m.role === 'user')) break;
-    total -= m.tokens;
-    dropped++;
+  for (const [i, m] of rest.entries()) {
+    total += m.tokens;
+    if ((m.role !== 'user' && i < rest.length - 1) || total <= budget) continue;
+    for (let next = rest[dropped]; dropped < i && next && (total > budget * DROP_TO || next.role !== 'user'); next = rest[dropped]) {
+      total -= next.tokens;
+      dropped++;
+    }
   }
   return dropped;
 }

@@ -376,7 +376,6 @@ const BROKEN: Record<string, Kind[]> = {
   'models’ use of the web turned off': KINDS,
   'an attached file moved into the working folder': KINDS,
   'an attached image changed': KINDS,
-  'past the budget with auto-compact off': KINDS,
   'across a compaction': KINDS,
   'an attachment to a model with no tools': KINDS,
   'the compaction request': KINDS,
@@ -490,9 +489,11 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
   scenario('past the budget with auto-compact off', kind)('past the budget with auto-compact off: the start moves at most once in three turns', async () => {
     settings.value = { ...settings.value, autoCompact: false };
     const chat = chatOf(kind, { contextLength: 8000, maxOutputTokens: 1000 });
-    const long = (n: number) => `${n} ${'word '.repeat(2400)}`;
-    for (let n = 0; n < 12; n++) await chat.turn(`Tell me more, ${n}.`, [{ text: long(n) }]);
-    expect(moved(kind, chat.sent).length).toBeLessThanOrEqual(4);
+    // Each answer about a twelfth of the budget: past it, every turn would drop the oldest
+    const long = (n: number) => `${n} ${'word '.repeat(400)}`;
+    for (let n = 0; n < 24; n++) await chat.turn(`Tell me more, ${n}.`, [{ text: long(n) }]);
+    expect(moved(kind, chat.sent).length).toBeGreaterThan(0);
+    expect(moved(kind, chat.sent).length).toBeLessThanOrEqual(8);
   });
 
   scenario('across a compaction', kind)('across a compaction: the tools and the system prompt stay, and the requests after it start with the one before', async () => {

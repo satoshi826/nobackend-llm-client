@@ -38,4 +38,14 @@ describe('droppedToFit', () => {
   it('keeps the last message even when it alone is over the budget', () => {
     expect(droppedToFit(sized([m('u1', 'user', [text('a')]), m('u2', 'user', [text('y'.repeat(4000))])]), 10)).toBe(1);
   });
+  it('drops down to a share of the budget when a question does not fit, and nothing more until one does not fit again', () => {
+    const turns = (n: number) => Array.from({ length: n }, () => [{ role: 'user' as const, tokens: 1 }, { role: 'assistant' as const, tokens: 9 }]).flat();
+    const dropped = (n: number) => droppedToFit([{ role: 'system', tokens: 10 }, ...turns(n), { role: 'user', tokens: 1 }], 100);
+    expect(dropped(8)).toBe(0);
+    // The tenth question passes 100 (101): four turns go, so it fits in 70 (61)
+    expect(dropped(9)).toBe(8);
+    // Then each question fits, dropping no more, until one does not
+    expect([10, 11, 12].map(dropped)).toEqual([8, 8, 8]);
+    expect(dropped(13)).toBe(16);
+  });
 });

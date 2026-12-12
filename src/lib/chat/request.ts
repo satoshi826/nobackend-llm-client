@@ -110,7 +110,7 @@ export interface BuildOptions {
  * - the steps of an answer stay apart (step-start), for providers that take them one by one
  * - in this order: the range summarized by the last compaction node is replaced by the summary (appended to the system
  *   prompt, since some APIs dislike multiple system messages); of what follows it, old tool results are left out past
- *   a threshold (prune.ts); then the oldest messages are dropped while it does not fit the budget
+ *   a threshold (prune.ts); then the oldest messages are dropped to fit the budget, with room to spare (droppedToFit)
  * - a user message goes with its notes that changed since the ones sent before it (all of them, for the first)
  */
 export function buildRequestMessages(history: MessageRecord[], systemPrompt: string, opts: BuildOptions = {}): { messages: ChatMessage[]; dropped: number } {

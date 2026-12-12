@@ -225,6 +225,17 @@ describe('trying a page in the sandbox', () => {
     expect(sandboxes[0]!.got[0]).toMatchObject({ type: 'render', root: '/user/game/', storage: { best: '9' } });
     expect(frames.every((f) => f.removed)).toBe(true);
   });
+  it('reads the text of the elements a selector matches, or why it is not a selector', async () => {
+    const { inspectPage } = await load();
+    const answers = [JSON.stringify({ matched: 3, text: 'a\nb' }), JSON.stringify({ invalid: 'not a selector' })];
+    const codes: string[] = [];
+    respond = (m, s) => m.type === 'eval' && (codes.push(String(m.code)), s.send({ type: 'evalResult', id: m.id, result: answers.shift() }));
+    expect(await inspectPage('<p>hi</p>', undefined, { waitMs: 0, selector: 'li' })).toMatchObject({ text: 'a\nb', selected: { matched: 3 } });
+    expect(codes[0]).toContain('document.querySelectorAll("li")');
+    // It runs as the body of a function on the page
+    expect(() => new Function(codes[0]!)).not.toThrow();
+    expect(await inspectPage('<p>hi</p>', undefined, { waitMs: 0, selector: 'li[' })).toMatchObject({ text: '', selected: { invalid: 'not a selector' } });
+  });
   it('tells a script past its time limit, the page answering, from a page that stops answering, and when that began', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     const { inspectPage, SCRIPT_MS, STUCK_MS } = await load();

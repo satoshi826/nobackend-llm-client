@@ -432,8 +432,10 @@ export function renderInFrame(
 // ---- trying a page (inspect.ts, loaded on first use): what it reads back ----
 export interface PageInspection {
   logs: PageLog[];
-  /** The text the page shows (document.body.innerText) */
+  /** The text the page shows (document.body.innerText), or with a selector that of the elements it matches */
   text: string;
+  /** With a selector: how many elements it matched, or why it is not a selector */
+  selected?: { matched: number } | { invalid: string };
   /** What the script given returned, or the error it threw */
   scriptResult?: string;
   scriptError?: string;

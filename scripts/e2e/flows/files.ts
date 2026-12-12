@@ -18,7 +18,7 @@ declare global {
 
 export const files: Flow = {
   name: 'files',
-  label: 'a model writes an HTML page and its script with a tool → open the page from the Files tab: it shows in the preview over the folder view, whose entries stay behind → it is shown in standards mode, and the script it loads by a relative path runs, logs, and keeps its count in localStorage.json for the next showing → Esc closes the preview, back to the same folder view at its address, where the page\'s card shows a picture of it → tried by the model with a localStorage given, it starts from that, and tried again without, from localStorage.json, the click of the first try not kept → a script with a syntax error is told, and its fix shows the changed line → an image is saved at the path the model gives → one made in a chat without a working folder: the approval card of its delete says it is shown in an answer of this chat, and it is moved in by its /attachments/ path, making the folder, and the page next to it shows it → a page the model tries with preview_page runs its animation frames, and its card shows a picture of it → stopped while a call waits for approval, the chat goes on → a page that loads modules through an import map runs with no error',
+  label: 'a model writes an HTML page and its script with a tool → open the page from the Files tab: it shows in the preview over the folder view, whose entries stay behind → it is shown in standards mode, and the script it loads by a relative path runs, logs, and keeps its count in localStorage.json for the next showing → Esc closes the preview, back to the same folder view at its address, where the page\'s card shows a picture of it → tried by the model with a localStorage given, it starts from that, and tried again without, from localStorage.json, the click of the first try not kept, and with a selector, its text is that of the element it matches → a script with a syntax error is told, and its fix shows the changed line → an image is saved at the path the model gives → one made in a chat without a working folder: the approval card of its delete says it is shown in an answer of this chat, and it is moved in by its /attachments/ path, making the folder, and the page next to it shows it → a page the model tries with preview_page runs its animation frames, and its card shows a picture of it → stopped while a call waits for approval, the chat goes on → a page that loads modules through an import map runs with no error',
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -86,8 +86,10 @@ export const files: Flow = {
     const count = "return document.getElementById('n').textContent";
     const given = await toolResult(page, 'preview_page', { path: 'counter.html', storage: { count: '7' }, script: `document.getElementById('b').click(); ${count}` });
     if (!given.includes('The script returned: 8')) throw new Error(`The page tried with storage did not start from it: ${given}`);
-    const again = await toolResult(page, 'preview_page', { path: 'counter.html', script: count });
+    // With a selector, its text is that of the element it matches only
+    const again = await toolResult(page, 'preview_page', { path: 'counter.html', script: count, selector: '#n' });
     if (!again.includes('The script returned: 2')) throw new Error(`The page tried again did not start from its localStorage.json: ${again}`);
+    if (!again.includes('Text of the element matching "#n":\n2')) throw new Error(`The page's text was not that of the element the selector matches: ${again}`);
     // Back in the chat, a script with a syntax error: the write tells where (WebKit tells no column); the fix shows the
     // changed line and no error
     await send(page, 'スクリプトを書いて');

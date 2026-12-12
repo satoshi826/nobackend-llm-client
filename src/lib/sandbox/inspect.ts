@@ -58,6 +58,31 @@ const boxes = all.slice(0, ${LAYOUT_BOXES}).map((el) => {
 const root = document.scrollingElement || document.documentElement;
 return { page: { width: root.scrollWidth, height: root.scrollHeight }, boxes, more: Math.max(0, all.length - boxes.length) };`;
 
+/**
+ * Run on a tried page: the text it shows, or with a selector the text of the elements it matches (those inside
+ * another one matched counted once), as { matched, text }, or { invalid } with why the selector is not one
+ */
+const textCode = (selector: string | undefined) =>
+  selector === undefined
+    ? 'return document.body ? document.body.innerText : "";'
+    : `let all;
+try { all = [...document.querySelectorAll(${JSON.stringify(selector)})]; } catch (e) { return { invalid: String(e && e.message) }; }
+const outer = all.filter((el) => !all.some((p) => p !== el && p.contains(el)));
+return { matched: all.length, text: outer.map((el) => (el.innerText ?? el.textContent ?? '')).join('\\n') };`;
+
+/** The text a selector gave, as the page sent it ({ matched, text } or { invalid }), in its own shape only */
+function cleanSelected(raw: string | undefined): Pick<PageInspection, 'text' | 'selected'> {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw ?? '');
+  } catch {
+    return { text: '', selected: { invalid: 'the page gave no answer that could be read' } };
+  }
+  if (isRecord(v) && typeof v.invalid === 'string') return { text: '', selected: { invalid: v.invalid.slice(0, 300) } };
+  const matched = isRecord(v) && typeof v.matched === 'number' && Number.isFinite(v.matched) ? Math.round(v.matched) : 0;
+  return { text: isRecord(v) && typeof v.text === 'string' ? v.text : '', selected: { matched } };
+}
+
 /** A layout as the page sent it, in its own shape only (the page may have changed anything it runs with) */
 function cleanLayout(raw: string | undefined): PageLayout | undefined {
   let v: unknown;
@@ -105,7 +130,8 @@ async function shotImage(raw: unknown): Promise<Blob> {
  * Show a page in a hidden sandbox frame of the size of `view`, on the sandbox page of `reach` (none by default; its
  * localStorage starting as page.storage gives it; with page.api, the page's calls of it answered until the inspection
  * ends), wait `waitMs` from its start (the sandbox says when its document is written: its own scripts and files have
- * all of that time), run `script` on it if given (for at most SCRIPT_MS), and read back its log, the text it shows, with layout where its key elements are, and with screenshot a
+ * all of that time), run `script` on it if given (for at most SCRIPT_MS), and read back its log, the text it shows (with
+ * selector, that of the elements it matches), with layout where its key elements are, and with screenshot a
  * picture of its view. A page that does not answer for STUCK_MS is closed then, whatever it was doing. The frame is
  * removed afterwards (once its picture for its file is taken, when page.picture asks for one)
  */
@@ -118,10 +144,11 @@ export async function inspectPage(
     layout,
     screenshot,
     view = 'desktop',
+    selector,
     reach = 'none',
     signal,
     conversationId
-  }: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view?: InspectView; reach?: SandboxReach; signal?: AbortSignal; conversationId?: string }
+  }: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view?: InspectView; selector?: string; reach?: SandboxReach; signal?: AbortSignal; conversationId?: string }
 ): Promise<PageInspection> {
   const size = INSPECT_VIEWS[view];
   const library = screenshot ? loadShotLibrary() : undefined;
@@ -223,7 +250,7 @@ export async function inspectPage(
     // Changes the script made, and logs it caused, have a moment to show
     if (script) await sleep(300);
     // Reading answers at once on a page that is not busy: one that does not answer is stuck
-    const shown = await evalIn('return document.body ? document.body.innerText : ""', STUCK_MS);
+    const shown = await evalIn(textCode(selector), STUCK_MS);
     if (!shown || shown === 'stuck') return { ...closed(), scriptResult: ran?.result, scriptError: ran?.error };
     const boxes = layout ? await evalIn(LAYOUT_CODE, 2000) : undefined;
     const picture = library ? await takeShot(library, ask) : undefined;
@@ -232,7 +259,7 @@ export async function inspectPage(
     read = true;
     return {
       logs,
-      text: shown.result ?? '',
+      ...(selector === undefined ? { text: shown.result ?? '' } : cleanSelected(shown.result)),
       scriptResult: ran?.result,
       scriptError: ran?.error,
       ...(ran === null ? { scriptTimedOut: true } : {}),

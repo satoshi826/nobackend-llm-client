@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (9) | 2294 |
+| Tool definitions (9) | 2343 |
 | System prompt | 159 |
 | Messages (text) | 215 |
-| Total | 2668 |
+| Total | 2717 |
 
 ## System prompt
 
@@ -293,7 +293,7 @@ Replace text in a file: old_string, copied exactly from its current text (withou
 }
 ```
 
-### preview_page (473 tokens)
+### preview_page (522 tokens)
 
 ```
 Open an .html page of the working folder as the user would see it, in the sandbox, and get back its console output, its errors (exceptions, files that did not load, anything the sandbox blocked) and the text it shows. Use it after writing or changing a page, and fix what it reports before telling the user the page works.
@@ -317,7 +317,11 @@ Open an .html page of the working folder as the user would see it, in the sandbo
     },
     "include_text": {
       "type": "boolean",
-      "description": "Optional. false to leave out the page's text (errors still come)."
+      "description": "Optional. false to leave out the page's text (errors still come). The text is cut at 4000 characters."
+    },
+    "selector": {
+      "type": "string",
+      "description": "Optional. A CSS selector: the text is only that of the elements it matches (errors still come from the whole page)."
     },
     "storage": {
       "type": "object",

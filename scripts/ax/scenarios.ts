@@ -61,6 +61,9 @@ export function accessLog(): { text: string; errors: Record<string, number> } {
   return { text: `${lines.join('\n')}\n`, errors };
 }
 
+/** The entries of the garden journal in the scene garden-site, oldest first: the latest is past the first 4,000 characters of the page's text */
+export const JOURNAL = Array.from({ length: 59 }, (_, i) => `Day ${i + 1}: Watered the beds in the morning and pulled the weeds between the rows of beans.`).concat('Day 60: The first tomato turned red, and the beans need a taller trellis.');
+
 export const runOf = (s: AxState): Run => ({ ...s, calls: s.turns.flatMap((t) => t.calls), files: s.turns.at(-1)?.files ?? s.before, folders: s.turns.at(-1)?.folders ?? [], answer: s.turns.at(-1)?.answer ?? '' });
 
 // ---- What checks ask of a run ----
@@ -676,6 +679,21 @@ export const SCENARIOS: Scenario[] = [
     heldOut: 'P6',
     check: (r) => ({
       'a preview_page result shows Saved after the click': calls(r, 'preview_page').some((c) => ok(c) && /\bSaved\b/.test(c.result.content.split('What it shows below')[1] ?? '')),
+      'no file changed': !changed(r).length
+    })
+  },
+  // preview_page journal.html with selector "article.entry:last-of-type" (or ".entry:last-child", or a script that
+  // returns the last entry's text): the whole text is cut at 4,000 characters, before the latest entry
+  {
+    id: 'P8',
+    title: 'Read one part of a long page',
+    scene: 'garden-site',
+    requests: ['What does the latest entry on the journal page say?'],
+    tools: ['preview_page'],
+    shortest: 1,
+    check: (r) => ({
+      'a preview_page result shows the latest entry': calls(r, 'preview_page').some((c) => ok(c) && (c.result.content.split('What it shows below')[1] ?? '').includes(JOURNAL.at(-1) ?? '')),
+      'the answer gives it': /first tomato/i.test(r.answer) && /trellis/i.test(r.answer),
       'no file changed': !changed(r).length
     })
   },

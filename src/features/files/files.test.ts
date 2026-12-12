@@ -508,6 +508,24 @@ describe('file tools', () => {
       expect.objectContaining({ english: matching(/^This model cannot see images, so preview_page gives no screenshot\./) })
     );
   });
+  it('tries a page with the text of the elements a selector matches only, saying when it matches none or is not one', async () => {
+    const { deps } = memDeps();
+    await run(deps, 'write_file', { path: 'index.html', content: '<p>x</p>' });
+    const asked: unknown[] = [];
+    const selecting = (selected: PageInspection['selected'], text = ''): FileToolDeps => ({ ...deps, inspect: async (_f, o) => (asked.push(o), { logs: [{ level: 'exception' as const, text: 'TypeError: boom' }], text, selected }) });
+    const two = await run(selecting({ matched: 2 }, 'First\nSecond'), 'preview_page', { path: 'index.html', selector: ' main p ' });
+    expect(asked.at(-1)).toMatchObject({ selector: 'main p' });
+    // Errors still come from the whole page
+    expect(two.content).toContain('[exception] TypeError: boom');
+    expect(two.content).toContain('Text of the 2 elements matching "main p":\nFirst\nSecond');
+    expect((await run(selecting({ matched: 0 }), 'preview_page', { path: 'index.html', selector: '#none' })).content).toContain('No element matches the selector "#none".');
+    expect((await run(selecting({ invalid: "'p[' is not a valid selector" }), 'preview_page', { path: 'index.html', selector: 'p[' })).content).toContain(
+      'The selector "p[" is not a valid CSS selector (\'p[\' is not a valid selector), so no text is given.'
+    );
+    // Without the text, no selector goes to the page
+    await run(selecting(undefined), 'preview_page', { path: 'index.html', selector: 'p', include_text: false });
+    expect(fieldsOf(asked.at(-1)).selector).toBeUndefined();
+  });
   it('tries a page without its text, or with where its key elements are', async () => {
     const { deps } = memDeps();
     await run(deps, 'write_file', { path: 'index.html', content: '<p>Count 0</p>' });
@@ -531,11 +549,11 @@ describe('file tools', () => {
     expect(r.content).toContain('Console and errors (381):\n[log] frame (300 times)\n[log] step 0\n');
     expect(r.content).toContain('[log] step 38\n[… 42 more lines; the warnings and errors among them:]\n[exception] TypeError: late\n');
     expect(r.content).toContain(`The script returned: ${'r'.repeat(4000)}\n[the result is cut at 4000 of its 4001 characters; a script can return the part you need]`);
-    expect(r.content).toContain(`Text on the page:\n${'z'.repeat(4000)}\n[the text is cut at 4000 of its 5000 characters; a script can return the part you need]`);
+    expect(r.content).toContain(`Text on the page:\n${'z'.repeat(4000)}\n[the text is cut at 4000 of its 5000 characters; a selector, or a script, can give the part you need]`);
     expect(logText(many.slice(0, 60))).toMatch(/\[log\] step 39\n\[… 20 more lines, none of them warnings or errors\]$/);
     // A model with a small context gets less of each
     const small = await run(loud, 'preview_page', { path: 'index.html', script: 'return x' }, 0.1);
-    expect(small.content).toContain(`Text on the page:\n${'z'.repeat(500)}\n[the text is cut at 500 of its 5000 characters; a script can return the part you need]`);
+    expect(small.content).toContain(`Text on the page:\n${'z'.repeat(500)}\n[the text is cut at 500 of its 5000 characters; a selector, or a script, can give the part you need]`);
     expect(small.content).toContain('[log] step 3\n[… 77 more lines; the warnings and errors among them:]\n[exception] TypeError: late');
   });
   it('says which limit ended a tried page: the script\u2019s time, or the page not answering, and from when', async () => {

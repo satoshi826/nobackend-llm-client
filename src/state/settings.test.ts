@@ -18,6 +18,11 @@ describe('stored settings', () => {
     expect(s.toolPermissions).toEqual({ ...DEFAULT_SETTINGS.toolPermissions, web_search: 'allow' });
     expect(s.background).toMatchObject({ kind: 'solid', dim: 0.45 });
   });
+  it("keep the fonts' family names, trimmed, and the app's own for anything else", () => {
+    expect(settingsFrom({})).toMatchObject({ bodyFont: '', codeFont: '' });
+    expect(settingsFrom({ bodyFont: ' Hiragino Mincho ProN ', codeFont: 'Menlo' })).toMatchObject({ bodyFont: 'Hiragino Mincho ProN', codeFont: 'Menlo' });
+    expect(settingsFrom({ bodyFont: 3, codeFont: null })).toMatchObject({ bodyFont: '', codeFont: '' });
+  });
   it('read anything but an object as the defaults', () => {
     expect(settingsFrom(undefined)).toEqual(DEFAULT_SETTINGS);
     expect(settingsFrom('settings')).toEqual(DEFAULT_SETTINGS);

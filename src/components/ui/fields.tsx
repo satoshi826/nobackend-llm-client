@@ -4,7 +4,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../messages';
 import { cx } from './cx';
 import { Collapse } from './disclosure';
-import { Badge } from './feedback';
+import { Badge, Spinner } from './feedback';
 import { useFocusWhen } from './hooks';
 import { HelpTip } from './help';
 import { Chevron, Icon } from './icons';
@@ -66,6 +66,49 @@ function ChoiceName({ c }: { c: Choice }) {
 }
 
 /**
+ * The field of a choice among many: what is chosen, and the chevron that opens the list under it (a spinner in its
+ * place while busy: the list is being read). Its name is `label`, then what it shows
+ */
+export function ChoiceField({ label, open, busy, disabled, onClick, children }: { label: string; open: boolean; busy?: boolean; disabled?: boolean; onClick(): void; children: ComponentChildren }) {
+  return (
+    <button type="button" disabled={disabled} aria-expanded={open} onClick={onClick} class={cx(SELECT, 'flex w-full items-center gap-2 px-2.5 py-1.5 text-left')}>
+      <span class="sr-only">{label}: </span>
+      <span class="min-w-0 flex-1">{children}</span>
+      {busy ? <Spinner class="size-4" /> : <Chevron open={open} />}
+    </button>
+  );
+}
+
+/** The list a ChoiceField opens: a search (with `controls` beside it) over the options (ChoiceOption), or a line saying none matches */
+export function ChoiceList({ label, query, onQuery, controls, children }: { label: string; query: string; onQuery(q: string): void; controls?: ComponentChildren; children: ComponentChildren[] }) {
+  return (
+    <div class="mt-1.5 space-y-1.5 rounded-xl border border-line bg-sunken p-1.5">
+      <div class="flex flex-wrap gap-1.5">
+        <SearchField class="min-w-40 flex-1" value={query} onInput={onQuery} placeholder={t('ui.filter')} label={t('ui.filter')} />
+        {controls}
+      </div>
+      {/* A list of buttons, not a listbox: an option holds no control, and a button is what a press picks */}
+      <ul aria-label={label} class="scroll-thin max-h-72 overflow-y-auto">
+        {children}
+        {!children.length && <li class="px-2 py-3 text-xs text-muted">{t('ui.noMatch')}</li>}
+      </ul>
+    </div>
+  );
+}
+
+/** One option of a ChoiceList, marked while it is the one chosen */
+export function ChoiceOption({ selected, onClick, class: className, children }: { selected: boolean; onClick(): void; class?: string; children: ComponentChildren }) {
+  return (
+    <li class={className}>
+      <button type="button" aria-current={selected || undefined} onClick={onClick} class={cx('flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left', selected ? 'bg-glass-strong' : 'hover:bg-glass')}>
+        <span class="min-w-0 flex-1">{children}</span>
+        {selected && <Icon name="check" class="mt-0.5 size-4 shrink-0 text-ink-strong" />}
+      </button>
+    </li>
+  );
+}
+
+/**
  * A choice among many (hundreds of models): the chosen one shows as a field; opening it shows, in place, a search and
  * the list to pick from. A drop-down of hundreds of entries cannot be searched and is hard to scroll on a phone
  */
@@ -97,42 +140,19 @@ export function SearchChoice({
   };
   return (
     <div class={cx('text-sm', disabled && 'opacity-50')}>
-      <button
-        type="button"
-        disabled={disabled}
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        class={cx(SELECT, 'flex w-full items-center gap-2 px-2.5 py-1.5 text-left')}
-      >
-        {/* Its name is what it shows, after what it chooses */}
-        <span class="sr-only">{label}: </span>
-        <span class="min-w-0 flex-1">
-          {current ? <ChoiceName c={current} /> : <span class="block [overflow-wrap:anywhere]">{value}</span>}
-          {current?.sub && <span class="block text-xs text-muted">{current.sub}</span>}
-        </span>
-        <Chevron open={open} />
-      </button>
+      <ChoiceField label={label} open={open} disabled={disabled} onClick={() => setOpen(!open)}>
+        {current ? <ChoiceName c={current} /> : <span class="block [overflow-wrap:anywhere]">{value}</span>}
+        {current?.sub && <span class="block text-xs text-muted">{current.sub}</span>}
+      </ChoiceField>
       <Collapse open={open}>
-        <div class="mt-1.5 space-y-1.5 rounded-xl border border-line bg-sunken p-1.5">
-          <div class="flex flex-wrap gap-1.5">
-            <SearchField class="min-w-40 flex-1" value={q} onInput={setQ} placeholder={t('ui.filter')} label={t('ui.filter')} />
-            {controls}
-          </div>
-          <ul role="listbox" aria-label={label} class="scroll-thin max-h-72 overflow-y-auto">
-            {shown.map((c) => (
-              <li key={c.value} role="option" aria-selected={c.value === value}>
-                <button type="button" onClick={() => pick(c.value)} class={cx('flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left', c.value === value ? 'bg-glass-strong' : 'hover:bg-glass')}>
-                  <span class="min-w-0 flex-1">
-                    <ChoiceName c={c} />
-                    {c.sub && <span class="block text-xs text-muted">{c.sub}</span>}
-                  </span>
-                  {c.value === value && <Icon name="check" class="mt-0.5 size-4 shrink-0 text-ink-strong" />}
-                </button>
-              </li>
-            ))}
-            {!shown.length && <li class="px-2 py-3 text-xs text-muted">{t('ui.noMatch')}</li>}
-          </ul>
-        </div>
+        <ChoiceList label={label} query={q} onQuery={setQ} controls={controls}>
+          {shown.map((c) => (
+            <ChoiceOption key={c.value} selected={c.value === value} onClick={() => pick(c.value)}>
+              <ChoiceName c={c} />
+              {c.sub && <span class="block text-xs text-muted">{c.sub}</span>}
+            </ChoiceOption>
+          ))}
+        </ChoiceList>
       </Collapse>
     </div>
   );

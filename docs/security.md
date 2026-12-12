@@ -126,7 +126,7 @@ Without a passphrase, keys and data are stored as they are. With one:
 - the size of each encrypted record, which shows roughly how long each message is;
 - the usage log: time, provider, model, kind of request, tokens, cost and conversation id of each request;
 - the time of each entry of the fetch log;
-- other settings: language, theme, chosen and starred models, the local connection's address, tool permissions, auto-lock time, web settings, the sandbox's network, the page API switch and the like;
+- other settings: language, theme, the fonts chosen for messages and code (their names), chosen and starred models, the local connection's address, tool permissions, auto-lock time, web settings, the sandbox's network, the page API switch and the like;
 - the background picture;
 - what another app shares to the installed app, in the Service Worker's cache, from when it is shared until the app takes it once unlocked (§3.11);
 - the cached model lists;

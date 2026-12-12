@@ -4,9 +4,18 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* The app's fonts (docs/design-system.md §3.3). The conversation's text (messages, the composer: font-body) and code
+   (font-mono) start with the family the user chose in Settings → 表示, set on the root (state/settings.ts applyFonts),
+   then the app's own, so a family missing on this device falls back to them */
+:root {
+  --font-app: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', 'Yu Gothic UI', sans-serif;
+  --font-app-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Code', Consolas, 'Noto Sans Mono', monospace;
+}
+
 @theme inline {
-  --font-sans: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', 'Yu Gothic UI', sans-serif;
-  --font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Code', Consolas, 'Noto Sans Mono', monospace;
+  --font-sans: var(--font-app);
+  --font-body: var(--body-font, 'Inter Variable'), var(--font-app);
+  --font-mono: var(--code-font, ui-monospace), var(--font-app-mono);
   --color-canvas: var(--bg);
   --color-glass: var(--glass);
   --color-glass-strong: var(--glass-strong);
@@ -172,7 +181,7 @@ textarea,
 
 /* ---- Markdown ---- */
 .md {
-  @apply text-[15px] leading-7 break-words;
+  @apply font-body text-[15px] leading-7 break-words;
 }
 .md > * + * {
   @apply mt-3;
@@ -202,6 +211,8 @@ textarea,
 .md .code-head {
   @apply flex items-center justify-between bg-glass px-3 py-1 text-xs text-muted;
 }
+/* A code block's bar and what it shows when run are the app's controls: in its font, not the conversation's */
+.md .code-head, .md .code-run { @apply font-sans; }
 .md .code-copy { @apply rounded-md px-2 py-1 hover:bg-glass-strong; }
 .md .code-lang { @apply mr-auto; }
 .md-no-run [data-run] { @apply hidden; }

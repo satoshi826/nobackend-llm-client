@@ -148,7 +148,7 @@ export function Composer() {
           value={text}
           placeholder={placeholder}
           aria-label={t('composer.label')}
-          class={cx('block max-h-60 min-w-0 flex-1 resize-none bg-transparent py-1 text-[15px] leading-6 text-ink-strong outline-none placeholder:text-faint', inside.length || Mode?.Start ? 'pr-1 pl-0' : 'px-2.5')}
+          class={cx('block max-h-60 min-w-0 flex-1 resize-none bg-transparent py-1 font-body text-[15px] leading-6 text-ink-strong outline-none placeholder:text-faint', inside.length || Mode?.Start ? 'pr-1 pl-0' : 'px-2.5')}
           onPaste={(e) => {
             const files = [...(e.clipboardData?.files ?? [])];
             if (files.length && takeFiles(files)) e.preventDefault();

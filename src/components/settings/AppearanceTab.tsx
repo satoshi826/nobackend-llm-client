@@ -1,4 +1,4 @@
-// Settings → 表示: background, scrolling and language (the theme choice is hidden while the app is dark only; see DARK_ONLY in state/settings.ts)
+// Settings → 表示: background, fonts, scrolling and language (the theme choice is hidden while the app is dark only; see DARK_ONLY in state/settings.ts)
 import { useRef } from 'preact/hooks';
 import { saveSettings, settings } from '../../state/settings';
 import { showToast } from '../../state/ui';
@@ -9,6 +9,7 @@ import { LANGS, LANG_NAMES } from '../../lib/i18n';
 import { isOneOf } from '../../lib/parse';
 import { Button, Segmented, Select, Slider, cx, Icon } from '../ui';
 import { Group, Row, ToggleRow } from './settings-ui';
+import { FontGroup } from './FontGroup';
 import { t } from './messages';
 
 const KINDS: BackgroundSetting['kind'][] = ['glow', 'solid', 'image'];
@@ -155,6 +156,7 @@ export function AppearanceTab() {
   return (
     <div class="space-y-8">
       <Background />
+      <FontGroup />
       <Group title={t('scroll.title')}>
         <ToggleRow checked={s.smoothScroll} onChange={(v) => void saveSettings({ smoothScroll: v })} label={t('scroll.smooth')} help={t('scroll.smoothHelp')} />
       </Group>

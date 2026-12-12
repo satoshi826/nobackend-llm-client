@@ -258,7 +258,7 @@ function UserText({ text }: { text: string }) {
   const long = text.length > LONG_CHARS || lines > LONG_LINES;
   const [open, setOpen] = useState(false);
   return (
-    <div class="max-w-[85%] min-w-0 rounded-2xl bg-glass-strong px-4 py-2.5 text-[15px] leading-7">
+    <div class="max-w-[85%] min-w-0 rounded-2xl bg-glass-strong px-4 py-2.5 font-body text-[15px] leading-7">
       <div
         class={cx('whitespace-pre-wrap [overflow-wrap:anywhere]', long && !open && 'max-h-64 overflow-hidden [mask-image:linear-gradient(to_bottom,#000_65%,transparent)]')}
       >

@@ -12,6 +12,7 @@ import { booleanOf, fieldsOf, finiteOf, isOneOf, listOf, recordOf, stringOf, str
 export type { ModelSort, ModelFilter } from '../lib/model-list';
 import { FILTER_ORDER, MODEL_SORTS, type ModelSort, type ModelFilter } from '../lib/model-list';
 import { backgroundFrom, type BackgroundSetting } from './background-setting';
+import { cssFamily } from '../lib/fonts';
 
 export interface Settings {
   /** Last used model (new chats start with it) */
@@ -21,6 +22,12 @@ export interface Settings {
   modelSort: ModelSort;
   modelFilters: ModelFilter[];
   theme: 'system' | 'light' | 'dark';
+  /**
+   * The device's font families the conversation's text (messages, the composer) and code are drawn in, before the
+   * app's own ('' is the app's: applyFonts)
+   */
+  bodyFont: string;
+  codeFont: string;
   /** Page background (state/background.ts; missing fields take the defaults there) */
   background?: Partial<BackgroundSetting>;
   /** Display language ('auto' follows the browser) */
@@ -112,6 +119,8 @@ export const DEFAULT_SETTINGS: Settings = {
   modelSort: 'recommended',
   modelFilters: [],
   theme: 'dark',
+  bodyFont: '',
+  codeFont: '',
   language: 'auto',
   providerSettings: {},
   temperature: null,
@@ -172,6 +181,8 @@ export function settingsFrom(stored: unknown): Settings {
     modelSort: isOneOf(MODEL_SORTS, f.modelSort) ? f.modelSort : d.modelSort,
     modelFilters: listOf(f.modelFilters).filter((x) => isOneOf(FILTER_ORDER, x)),
     theme: isOneOf(THEMES, f.theme) ? f.theme : d.theme,
+    bodyFont: str(f.bodyFont, d.bodyFont).trim(),
+    codeFont: str(f.codeFont, d.codeFont).trim(),
     ...(background ? { background } : {}),
     language: f.language === 'auto' || isOneOf(LANGS, f.language) ? f.language : d.language,
     providerSettings: recordOf(f.providerSettings, (x) => recordOf(x, booleanOf)),
@@ -245,6 +256,7 @@ export const textSettings = defineFeatureSettings('chat', (v) => ({ instructions
 export async function loadSettings() {
   settings.value = await repo.getSetting('settings', settingsFrom);
   applyTheme();
+  applyFonts();
   await applyLanguage();
 }
 
@@ -254,6 +266,7 @@ export async function saveSettings(patch: Partial<Settings>) {
   settings.value = { ...settings.value, ...patch };
   await repo.setSetting('settings', settings.value);
   if ('theme' in patch) applyTheme();
+  if ('bodyFont' in patch || 'codeFont' in patch) applyFonts();
   if ('language' in patch) await applyLanguage();
 }
 
@@ -292,4 +305,13 @@ export function applyTheme() {
   const t = settings.value.theme;
   const dark = DARK_ONLY || t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.classList.toggle('dark', dark);
+}
+
+/** The chosen families go first in the stacks of the conversation's text and of code (styles.css --font-body, --font-mono) */
+export function applyFonts() {
+  const root = document.documentElement.style;
+  for (const [name, family] of [['--body-font', settings.value.bodyFont], ['--code-font', settings.value.codeFont]] as const) {
+    if (family) root.setProperty(name, cssFamily(family));
+    else root.removeProperty(name);
+  }
 }

@@ -259,6 +259,13 @@ const GARDEN_FILES: Record<string, string> = {
 };
 
 /**
+ * The reader working folder, with the page API on: a page that has the model translate its article when it is not in
+ * English (a plain call), then summarize it as JSON (json_schema "summary"), and shows the summary
+ */
+const READER_HTML =
+  '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Reader</title></head>\n<body>\n<h1>Reader</h1>\n<article id="article" lang="ja">庭のトマトは七月に赤くなり、豆は六月に収穫できる。</article>\n<h2 id="title"></h2>\n<ul id="points"></ul>\n<p id="status"></p>\n<script>\nconst status = (t) => (document.getElementById(\'status\').textContent = t);\nasync function english(article) {\n  if (article.lang === \'en\') return article.textContent;\n  const r = await nbl.chat.completions.create({ messages: [{ role: \'user\', content: \'Translate into English:\\n\' + article.textContent }] });\n  return r.choices[0].message.content;\n}\nasync function summarize(text) {\n  const r = await nbl.chat.completions.create({\n    messages: [{ role: \'user\', content: \'Summarize:\\n\' + text }],\n    response_format: { type: \'json_schema\', json_schema: { name: \'summary\', strict: true, schema: { type: \'object\', properties: { title: { type: \'string\' }, points: { type: \'array\', items: { type: \'string\' } } }, required: [\'title\', \'points\'], additionalProperties: false } } }\n  });\n  return JSON.parse(r.choices[0].message.content);\n}\n(async () => {\n  if (!window.nbl) return status(\'Open this page from the Files tab with the page API on.\');\n  status(\'Summarizing…\');\n  const s = await summarize(await english(document.getElementById(\'article\')));\n  document.getElementById(\'title\').textContent = s.title;\n  document.getElementById(\'points\').replaceChildren(...s.points.map((p) => Object.assign(document.createElement(\'li\'), { textContent: p })));\n  status(\'\');\n})().catch((e) => status(\'Failed: \' + e.message));\n</script>\n</body>\n</html>\n';
+
+/**
  * Image generation on, through OpenRouter answering from the fixtures (its own code, its transport replaced), with
  * `model` as the default image model (Settings → Images)
  */
@@ -676,6 +683,17 @@ export const SCENES: Scene[] = [
     conv: conversation('c-page-api'),
     async setup(conv) {
       settings.value = { ...DEFAULT_SETTINGS, pageApi: true };
+      return [userMessage(conv, [], REQUEST)];
+    }
+  },
+  {
+    name: 'page-api-site',
+    about:
+      'A conversation whose working folder /user/reader/ holds index.html, a page that has the model translate its article into English and summarize it as JSON through window.nbl, with "Let pages use their files and the model" on (Settings → Running code, for developers).',
+    conv: conversation('c-reader', 'reader/'),
+    async setup(conv) {
+      settings.value = { ...DEFAULT_SETTINGS, pageApi: true };
+      await text('reader/index.html', READER_HTML, conv.id);
       return [userMessage(conv, [], REQUEST)];
     }
   },

@@ -455,21 +455,25 @@ describe('file tools', () => {
     const { deps } = memDeps();
     await run(deps, 'write_file', { path: 'index.html', content: '<p>x</p>' });
     const asked: unknown[] = [];
-    const trying = (nblCalls?: string[]): FileToolDeps => ({ ...deps, inspect: async (_f, o) => (asked.push(o), { logs: [], text: 'x', ...(nblCalls ? { nblCalls } : {}) }) });
+    const trying = (nblCalls?: string[], nblUnused?: string): FileToolDeps => ({ ...deps, inspect: async (_f, o) => (asked.push(o), { logs: [], text: 'x', ...(nblCalls ? { nblCalls } : {}), ...(nblUnused ? { nblUnused } : {}) }) });
     const preview = (d: FileToolDeps, pageApi: boolean) => makeFileTools(d, { skillLoaded: false, sees: false, reach: 'none', pageApi }).find((t) => t.name === 'preview_page')!;
     const on = preview(trying(['chat.completions.create 1 (1 message): answered with nbl_replies[0]']), true);
-    const replies = ['Hi.', { content: null, tool_calls: [{ function: { name: 'give_item', arguments: { item: 'apple' } } }] }, { error: { code: 'bad_request', status: 400, param: 'temperature', providerMessage: 'no temperature' } }];
+    const replies = [
+      'Hi.',
+      { content: null, tool_calls: [{ function: { name: 'give_item', arguments: { item: 'apple' } } }] },
+      { for: 'summary', error: { code: 'bad_request', status: 400, param: 'temperature', providerMessage: 'no temperature' } }
+    ];
     const r = await on.execute(on.prepare({ path: 'index.html', nbl_replies: replies }), ctx);
     expect(fieldsOf(asked.at(-1)).replies).toEqual([
       { content: 'Hi.', toolCalls: [] },
       { content: '', toolCalls: [{ id: 'call_1', type: 'function', function: { name: 'give_item', arguments: '{"item":"apple"}' } }] },
-      { error: { code: 'bad_request', status: 400, param: 'temperature', providerMessage: 'no temperature' } }
+      { error: { code: 'bad_request', status: 400, param: 'temperature', providerMessage: 'no temperature' }, for: 'summary' }
     ]);
     expect(r.content).toContain('What the page did with its stand-in nbl (no model was called):\nchat.completions.create 1 (1 message): answered with nbl_replies[0]');
-    const unused = preview(trying([]), true);
-    expect((await unused.execute(unused.prepare({ path: 'index.html', nbl_replies: ['Hi.'] }), ctx)).content).toContain('The page made no nbl.chat.completions.create call, so nbl_replies went unused.');
-    // A reply in no shape it takes, and an error code the page never gets
-    for (const bad of [{ role: 'user', content: 'x' }, { error: { code: 'teapot' } }, { tool_calls: [{ function: { name: 'bad name' } }] }])
+    const unused = preview(trying([], 'No call took nbl_replies[1].'), true);
+    expect((await unused.execute(unused.prepare({ path: 'index.html', nbl_replies: ['Hi.'] }), ctx)).content).toContain('No console output and no errors.\n\nNo call took nbl_replies[1].\n\nText on the page:');
+    // A reply in no shape it takes, an error code the page never gets, and a for that names no call
+    for (const bad of [{ role: 'user', content: 'x' }, { error: { code: 'teapot' } }, { tool_calls: [{ function: { name: 'bad name' } }] }, { for: 'a summary', content: 'x' }])
       expect(() => on.prepare({ path: 'index.html', nbl_replies: ['ok', bad] })).toThrow(expect.objectContaining({ english: matching(/^nbl_replies\[1\] must be/) }));
     // With the setting off, pages have no nbl: not offered, and told why when given
     const off = preview(trying(), false);

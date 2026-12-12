@@ -284,7 +284,7 @@ const say = (text) => { const p = document.createElement('p'); p.textContent = t
 export const pageApi: Flow = {
   name: 'page-api',
   label:
-    "a page shown from the Files tab has no window.nbl → Settings → Running code, for developers: the page API is turned on → shown again, the page writes, lists and reads the files of its site, lists the models (one the default, with what each can do), gets answers without and with streaming (with their cost), a tool call and the answer to its result, a TypeError for a parameter not supported, and the provider's refusal of temperature with its status, code and param, after which it asks again without it → a model tries the page with preview_page and replies for its stand-in nbl: the page runs the same, with no model called and no cost, and the result tells each call and the reply it got",
+    "a page shown from the Files tab has no window.nbl → Settings → Running code, for developers: the page API is turned on → shown again, the page writes, lists and reads the files of its site, lists the models (one the default, with what each can do), gets answers without and with streaming (with their cost), a tool call and the answer to its result, a TypeError for a parameter not supported, and the provider's refusal of temperature with its status, code and param, after which it asks again without it → a model tries the page with preview_page and replies for its stand-in nbl: the page runs the same, with no model called and no cost, and the result tells each call and the reply it got, a reply for a call the page did not make left unused and named",
   // The provider's refusal of temperature
   expected: ['status of 400 (Bad Request)'],
   async run({ page, url, a11y, shot }) {
@@ -328,7 +328,8 @@ export const pageApi: Flow = {
     await page.keyboard.press('Escape');
     await previewLayer(page).waitFor({ state: 'detached' });
 
-    // Tried by a model: a stand-in nbl answers with the replies it gives, in order (top_p is refused before any reply)
+    // Tried by a model: a stand-in nbl answers with the replies it gives, in order, each call skipping one for a call of
+    // another kind (top_p is refused before any reply)
     // What the page would send the provider, were it reached
     let reached = false;
     page.on('request', (r) => {
@@ -337,6 +338,8 @@ export const pageApi: Flow = {
     });
     const refused = "Unsupported parameter: 'temperature' is not supported with this model.";
     const replies = [
+      // For a call asking for JSON by that schema, which the page never makes: no call takes it
+      { for: 'greeting', content: '{"mood":"glad"}' },
       'Hi, hello from the page.',
       'Streamed: hello from the page.',
       { content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'give_item', arguments: '{"item":"apple"}' } }] },
@@ -361,8 +364,9 @@ export const pageApi: Flow = {
       'cost: undefined / default: 1 object',
       'provider: Error 400 bad_request temperature true true',
       'fallback: stop',
-      'What the page did with its stand-in nbl (no model was called):\nfiles.write data/note.txt (19 characters, kept for this preview only)\nchat.completions.create 1 (2 messages): answered with nbl_replies[0]',
-      'chat.completions.create 5: nbl.chat.completions.create: top_p is not supported.\nchat.completions.create 6 (1 message, temperature 0.7): threw nbl_replies[4] (bad_request)\nchat.completions.create 7 (1 message): answered with nbl_replies[5]'
+      'What the page did with its stand-in nbl (no model was called):\nfiles.write data/note.txt (19 characters, kept for this preview only)\nchat.completions.create 1 (2 messages): answered with nbl_replies[1]',
+      'chat.completions.create 5: nbl.chat.completions.create: top_p is not supported.\nchat.completions.create 6 (1 message, temperature 0.7): threw nbl_replies[5] (bad_request)\nchat.completions.create 7 (1 message): answered with nbl_replies[6]',
+      'No call took nbl_replies[0] (for "greeting").'
     ])
       if (!result.includes(line)) throw new Error(`The tried page's result did not say ${JSON.stringify(line)}: ${result}`);
     if (reached) throw new Error('The tried page reached the provider');

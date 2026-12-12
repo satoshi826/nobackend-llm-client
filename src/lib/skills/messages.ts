@@ -54,7 +54,7 @@ export const t = defineMessages(
     'pageApi.description': 'モデルを使うページ（会話するキャラクター、文章を作るツールなど）や、自分のファイルを読み書きするページを作るときに使う。ページから window.nbl でモデルとサイトのファイルを使える。',
     'pageApi.body': `# モデルを使うページ: window.nbl
 
-設定 → コードの実行 で「ページにファイルとモデルを使わせる」がオンのとき、ユーザーがファイルタブで開いたページには window.nbl がある。preview_page で試すページには、モデルを呼ばず料金もかからない代わりの nbl がある: サイトのファイル（書いた内容はその試しの間だけ残る）、そのままの nbl.models()、nbl_replies に渡した返事を順に返す create。これでページの処理とエラーへの対応を試す。ページは window.nbl がないときにそう表示するように書く。
+設定 → コードの実行 で「ページにファイルとモデルを使わせる」がオンのとき、ユーザーがファイルタブで開いたページには window.nbl がある。preview_page で試すページには、モデルを呼ばず料金もかからない代わりの nbl がある: サイトのファイル（書いた内容はその試しの間だけ残る）、そのままの nbl.models()、nbl_replies に渡した返事を順に返す create（for を付けた返事は、for で示した呼び出しにだけ返す。書き方は preview_page の説明にある）。これでページの処理とエラーへの対応を試す。ページは window.nbl がないときにそう表示するように書く。
 
 ## モデルを呼ぶ: OpenAI の Chat Completions
 nbl.chat.completions.create(params, { signal }) は、openai パッケージの client.chat.completions.create と同じものを受け取り、同じ形で返す。違いは次のとおり。
@@ -136,7 +136,7 @@ A skill is a set of instructions for doing a particular task. The model decides 
       'pageApi.description': 'Use when making a page that uses the model (a character to talk with, a writing tool) or reads and writes its own files. Through window.nbl a page uses the model and its site\'s files.',
       'pageApi.body': `# Pages that use the model: window.nbl
 
-With "Let pages use their files and the model" on in Settings → Running code, a page the user opens from the Files tab has window.nbl. A page preview_page tries gets a stand-in that calls no model and costs nothing: the site's files (writes are kept for that preview only), nbl.models() as it is, and create answering with the replies you pass in nbl_replies, in order. Test the page's logic and error handling that way. Write the page so it says so when window.nbl is missing.
+With "Let pages use their files and the model" on in Settings → Running code, a page the user opens from the Files tab has window.nbl. A page preview_page tries gets a stand-in that calls no model and costs nothing: the site's files (writes are kept for that preview only), nbl.models() as it is, and create answering with the replies you pass in nbl_replies, in order (a reply with for answers only the calls it names, as preview_page says). Test the page's logic and error handling that way. Write the page so it says so when window.nbl is missing.
 
 ## Calling the model: OpenAI's Chat Completions
 nbl.chat.completions.create(params, { signal }) takes and returns what the openai package's client.chat.completions.create does. The differences:
@@ -217,7 +217,7 @@ One index.html where the player talks with a witch. It streams her replies, lets
       'pageApi.description': '在制作使用模型的页面（可以对话的角色、写作工具等）或读写自身文件的页面时使用。页面通过 window.nbl 使用模型和站点的文件。',
       'pageApi.body': `# 使用模型的页面：window.nbl
 
-在设置 → 运行代码中打开“允许页面使用其文件和模型”后，用户从“文件”标签页打开的页面有 window.nbl。preview_page 试用的页面有一个不调用模型、不产生费用的替身 nbl：站点的文件（写入的内容只在该次试用中保留）、原样的 nbl.models()，以及按顺序返回你在 nbl_replies 中传入的回复的 create。用它来测试页面的逻辑和错误处理。页面在没有 window.nbl 时要显示这一点。
+在设置 → 运行代码中打开“允许页面使用其文件和模型”后，用户从“文件”标签页打开的页面有 window.nbl。preview_page 试用的页面有一个不调用模型、不产生费用的替身 nbl：站点的文件（写入的内容只在该次试用中保留）、原样的 nbl.models()，以及按顺序返回你在 nbl_replies 中传入的回复的 create（带 for 的回复只返回给 for 所指的调用，写法见 preview_page 的说明）。用它来测试页面的逻辑和错误处理。页面在没有 window.nbl 时要显示这一点。
 
 ## 调用模型：OpenAI 的 Chat Completions
 nbl.chat.completions.create(params, { signal }) 接受并返回与 openai 包的 client.chat.completions.create 相同的内容。不同之处：

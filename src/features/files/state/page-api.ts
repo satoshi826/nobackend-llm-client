@@ -10,7 +10,7 @@ import { AGENTS_MD, workRelation } from '../../../lib/model-path';
 import { getAdapter, getPreset } from '../../../lib/providers/registry';
 import { temperatureMax } from '../../../lib/providers/apis';
 import type { ChatRequest, ModelInfo, ProviderConfig } from '../../../lib/providers/types';
-import { parseCompletionRequest, runCompletion, standInEvents, type CompletionRequest, type KeptAnswer, type StandInReply } from '../../../lib/chat/completions';
+import { parseCompletionRequest, replyKind, runCompletion, standInEvents, type CompletionRequest, type KeptAnswer, type StandInReply } from '../../../lib/chat/completions';
 import type { PageApi, PageModel, SandboxPage } from '../../../lib/sandbox/client';
 import { vaultTransport as transport } from '../../../lib/vault/client';
 import { authFor } from '../../../state/keys';
@@ -138,18 +138,30 @@ export function pageApi(page: FileEntry, site: string, write: (path: string, tex
  * The stand-in of a tried page (preview_page), with the setting on: nbl.files over the site's files as the preview
  * serves them (`served`, with the page's own `html`; what it writes is kept for the preview only, as its
  * localStorage is), nbl.models() as a shown page gets it, and create checking the request as for a shown page and
- * answering with `replies` in order, with no model called. calls: a line for each call that changed a file or asked
- * for an answer, for the tool's result
+ * answering with `replies`, with no model called: each call takes the first reply not taken that is for what it asks
+ * (replyKind), else the first one not taken that names nothing. calls: a line for each call that changed a file or
+ * asked for an answer, for the tool's result; unused(): a sentence naming the replies no call took, if any
  */
-export function standInApi(served: SandboxPage, html: string, replies: StandInReply[]): { api: PageApi; calls: string[] } {
+export function standInApi(served: SandboxPage, html: string, replies: StandInReply[]): { api: PageApi; calls: string[]; unused(): string | undefined } {
   const calls: string[] = [];
   const files = new Map<string, { path: string; data: string | Blob }>();
   for (const [path, data] of [...Object.entries(served.files), [served.path, html] as const]) files.set(pathKey(path), { path, data });
-  /** create's calls (refused ones too), and the replies given */
+  /** create's calls (refused ones too), and the replies taken */
   let asked = 0;
-  let replied = 0;
+  const taken = new Set<number>();
+  const free = (i: number) => !taken.has(i);
+  const replyFor = (kind: string) => {
+    const i = replies.findIndex((r, i) => free(i) && r.for === kind);
+    return i >= 0 ? i : replies.findIndex((r, i) => free(i) && r.for === undefined);
+  };
   return {
     calls,
+    unused() {
+      const left = replies.flatMap((r, i) => (free(i) ? [`nbl_replies[${i}]${r.for === undefined ? '' : ` (for ${JSON.stringify(r.for)})`}`] : []));
+      if (!left.length) return undefined;
+      if (!asked) return 'The page made no nbl.chat.completions.create call, so nbl_replies went unused.';
+      return `No call took ${left.length === 1 ? left[0] : `${left.slice(0, -1).join(', ')} and ${left.at(-1)}`}.`;
+    },
     api: {
       files: siteFiles('', {
         list: async () => [...files.values()].map((f) => f.path).sort(),
@@ -181,12 +193,15 @@ export function standInApi(served: SandboxPage, html: string, replies: StandInRe
             said(messageOf(e));
             throw e;
           }
-          const at = replied++;
+          const kind = replyKind(req.responseFormat);
+          const at = replyFor(kind);
           const reply = replies[at];
           if (!reply) {
-            said(`no reply left in nbl_replies (${replies.length} given), so it threw`);
-            throw new Error(`preview_page: no reply left in nbl_replies for this call (${replies.length} given).`);
+            const none = `no unused reply in nbl_replies is for ${JSON.stringify(kind)} or for any call (${replies.length} given)`;
+            said(`${none}, so it threw`);
+            throw new Error(`preview_page: ${none}.`);
           }
+          taken.add(at);
           said('error' in reply ? `threw nbl_replies[${at}] (${reply.error.code})` : `answered with nbl_replies[${at}]${req.stream ? ', streamed' : ''}`);
           const run = await runCompletion(standInEvents(reply), {
             id: `chatcmpl-preview-${n}`,
@@ -213,7 +228,7 @@ function sentOf(req: CompletionRequest): string {
     ...(p.maxTokens !== undefined ? [`max_tokens ${p.maxTokens}`] : []),
     ...(req.tools ? [`tools ${req.tools.map((t) => t.name).join(', ')}`] : []),
     ...(req.toolChoice ? [`tool_choice ${typeof req.toolChoice === 'string' ? req.toolChoice : req.toolChoice.name}`] : []),
-    ...(req.responseFormat ? [`response_format ${req.responseFormat.type === 'json' ? 'json_object' : 'json_schema'}`] : []),
+    ...(req.responseFormat ? [req.responseFormat.type === 'json' ? 'response_format json_object' : `response_format json_schema ${JSON.stringify(req.responseFormat.name)}`] : []),
     ...(req.stream ? ['stream'] : [])
   ].join(', ');
 }

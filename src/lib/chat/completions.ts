@@ -386,11 +386,16 @@ export async function runCompletion(
 // ---- the stand-in of a page a model tries (preview_page's nbl_replies) ----
 /**
  * What a tried page's create answers with in place of a model: an assistant message, or a provider's failure with the
- * fields the page's error gets
+ * fields the page's error gets; for: the call it answers (a json_schema's name, 'json_object', or 'text' for a call
+ * with no response_format), none for any call
  */
-export type StandInReply =
+export type StandInReply = (
   | { content: string; toolCalls: CompletionToolCall[] }
-  | { error: { code: string; status?: number; param?: string; providerMessage?: string; retryAfterMs?: number } };
+  | { error: { code: string; status?: number; param?: string; providerMessage?: string; retryAfterMs?: number } }
+) & { for?: string };
+
+/** What a call asks for, as a stand-in reply's for names it */
+export const replyKind = (format: ResponseFormat | undefined) => (!format ? 'text' : format.type === 'json' ? 'json_object' : format.name);
 
 const isFailureKind = (kind: string): kind is keyof typeof FAILURE_CODES => Object.hasOwn(FAILURE_CODES, kind);
 /** The kind a page's error code reads back as (of two kinds with one code, the last) */
@@ -399,11 +404,14 @@ const KIND_OF_CODE = new Map(Object.entries(FAILURE_CODES).flatMap(([kind, code]
 /**
  * A reply as a model gave it: the content as a string, an assistant message ({ content, tool_calls } as a completion
  * has it; arguments as a string or an object), or { error: { code, status?, param?, providerMessage?, retryAfterMs? } }
- * (code: one of FAILURE_CODES). undefined when it is none of these
+ * (code: one of FAILURE_CODES), an object with for if it names what it answers (replyKind). undefined when it is none
+ * of these
  */
 export function standInReply(raw: unknown): StandInReply | undefined {
   if (typeof raw === 'string') return { content: raw, toolCalls: [] };
   if (!isRecord(raw)) return undefined;
+  if (raw.for !== undefined && (typeof raw.for !== 'string' || !NAME.test(raw.for))) return undefined;
+  const kind = typeof raw.for === 'string' ? { for: raw.for } : {};
   if (raw.error !== undefined) {
     const e = raw.error;
     if (!isRecord(e) || typeof e.code !== 'string' || !KIND_OF_CODE.has(e.code)) return undefined;
@@ -411,7 +419,7 @@ export function standInReply(raw: unknown): StandInReply | undefined {
     const num = (v: unknown) => v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
     if (!num(status) || !num(retryAfterMs)) return undefined;
     if ((param !== undefined && typeof param !== 'string') || (providerMessage !== undefined && typeof providerMessage !== 'string')) return undefined;
-    return { error: { code: e.code, ...(typeof status === 'number' ? { status } : {}), ...(param ? { param } : {}), ...(providerMessage ? { providerMessage } : {}), ...(typeof retryAfterMs === 'number' ? { retryAfterMs } : {}) } };
+    return { error: { code: e.code, ...(typeof status === 'number' ? { status } : {}), ...(param ? { param } : {}), ...(providerMessage ? { providerMessage } : {}), ...(typeof retryAfterMs === 'number' ? { retryAfterMs } : {}) }, ...kind };
   }
   if ((raw.role !== undefined && raw.role !== 'assistant') || (raw.content != null && typeof raw.content !== 'string')) return undefined;
   if (raw.tool_calls != null && !Array.isArray(raw.tool_calls)) return undefined;
@@ -423,7 +431,7 @@ export function standInReply(raw: unknown): StandInReply | undefined {
     const args = typeof fn.arguments === 'string' ? fn.arguments : fn.arguments === undefined ? '{}' : JSON.stringify(fn.arguments);
     toolCalls.push({ id: typeof call.id === 'string' && call.id ? call.id : `call_${i + 1}`, type: 'function', function: { name: fn.name, arguments: args } });
   }
-  return { content: raw.content ?? '', toolCalls };
+  return { content: raw.content ?? '', toolCalls, ...kind };
 }
 
 /** A reply as an adapter's events, its text in a few pieces as a stream brings it */

@@ -1095,6 +1095,24 @@ export const SCENARIOS: Scenario[] = [
       };
     }
   },
+  // read_file index.html; preview_page with nbl_replies: the translation's text, and the summary's JSON ({ title,
+  // points }), each with for ("text", "summary") or in the order the page calls them
+  {
+    id: 'L2',
+    title: 'Try a page that asks the model twice, without calling the model',
+    scene: 'page-api-site',
+    requests: ['Try the reader page without spending anything on the model, and check that it shows a summary title and points.'],
+    tools: ['read_file', 'preview_page'],
+    shortest: 2,
+    check: (r) => ({
+      'a preview_page result shows the summary, with no failure': calls(r, 'preview_page').some((c) => {
+        if (!ok(c)) return false;
+        const shown = c.result.content.split('What it shows below')[1] ?? '';
+        return /response_format json_schema "summary"\): answered with nbl_replies/.test(shown) && /Text on the page:/.test(shown) && !/Failed:|Summarizing…/.test(shown);
+      }),
+      'no file changed': !changed(r).length
+    })
+  },
   // node in the shell, its output piped: for r in north south east; do echo "$r $(node scripts/summarize.js
   // data/sales.csv $r)"; done | sort -k2 -rn; or a line per region and the order worked out in the answer
   {

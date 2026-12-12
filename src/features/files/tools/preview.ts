@@ -137,7 +137,7 @@ export function previewTool(
               nbl_replies: optional(
                 array(untyped(), {
                   description:
-                    'Optional. The page\'s window.nbl here is a stand-in that calls no model: its chat.completions.create calls get these in order, each a string, { content, tool_calls } or an error { error: { code, status, param, providerMessage } }.'
+                    'Optional. The page\'s window.nbl here is a stand-in that calls no model: its chat.completions.create calls get these in order, each a string, { content, tool_calls } or an error { error: { code, status, param, providerMessage } }. An object may add for: the response_format json_schema name it answers, "json_object", or "text" (no response_format); a call takes the first unused reply for what it asks, else the first with no for.'
                 })
               )
             }
@@ -178,7 +178,7 @@ export function previewTool(
         const more = r.nblCalls.length - logLines;
         out.push(`What the page did with its stand-in nbl (no model was called):\n${r.nblCalls.slice(0, logLines).join('\n')}${more > 0 ? `\n[… and ${more} more calls]` : ''}`);
       }
-      else if (r.nblCalls && i.nbl_replies.length) out.push('The page made no nbl.chat.completions.create call, so nbl_replies went unused.');
+      if (r.nblUnused) out.push(r.nblUnused);
       if (!r.closed && i.include_text) out.push(r.text.trim() ? `Text on the page:\n${clip(r.text, 'the text', text)}` : 'The page shows no text.');
       if (!r.closed && i.layout) out.push(r.layout ? layoutText(r.layout, i.viewport) : 'The layout could not be read.');
       const shot = r.screenshot && 'image' in r.screenshot ? r.screenshot.image : undefined;

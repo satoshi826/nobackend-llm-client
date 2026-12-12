@@ -80,13 +80,14 @@ export interface FileToolDeps {
   /**
    * Open a page of the working folder out of sight and read back what happened on it: its localStorage starts as
    * `storage`, else as its site keeps it, and what it stores is not kept. With
-   * the page API on, it gets a stand-in nbl whose create answers with `replies` in order, and nblCalls tells what it did
+   * the page API on, it gets a stand-in nbl whose create answers with `replies` (standInApi), nblCalls tells what it
+   * did, and nblUnused which replies no call took
    */
   inspect(
     f: FileEntry,
     o: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view: InspectView; storage?: Record<string, string>; replies?: StandInReply[] },
     signal: AbortSignal
-  ): Promise<PageInspection & { nblCalls?: string[] }>;
+  ): Promise<PageInspection & { nblCalls?: string[]; nblUnused?: string }>;
   /**
    * Ask the user, on the call's card, about sites not allowed that a tried page asked for, and do as they answer (for
    * the next run, or added to the list): their answer, or null when stopped

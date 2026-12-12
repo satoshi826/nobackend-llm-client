@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { standInApi } from './page-api';
 import { standInReply, type CompletionChunk } from '../../../lib/chat/completions';
-import { fieldsOf } from '../../../lib/parse';
+import { fieldsOf, listOf } from '../../../lib/parse';
 import { keyInfos } from '../../../state/keys';
 import { models } from '../../../state/models';
 import { DEFAULT_SETTINGS, settings } from '../../../state/settings';
@@ -61,12 +61,33 @@ describe('the stand-in nbl of a tried page', () => {
     const err = await create(s, { model: 'venice/chat', messages: hi, temperature: 0.5 }).catch((e: unknown) => e);
     expect(fieldsOf(err).fields).toEqual({ status: 400, code: 'bad_request', param: 'temperature', providerMessage: 'Unsupported parameter: temperature' });
     // None left: an Error the page can show
-    await expect(create(s, { messages: hi, stream: true })).rejects.toThrow('preview_page: no reply left in nbl_replies for this call (2 given).');
+    await expect(create(s, { messages: hi, stream: true })).rejects.toThrow('preview_page: no unused reply in nbl_replies is for "text" or for any call (2 given).');
     expect(s.calls).toEqual([
       'chat.completions.create 1 (1 message): answered with nbl_replies[0]',
       'chat.completions.create 2 (venice/chat, 1 message, temperature 0.5): threw nbl_replies[1] (bad_request)',
-      'chat.completions.create 3 (1 message, stream): no reply left in nbl_replies (2 given), so it threw'
+      'chat.completions.create 3 (1 message, stream): no unused reply in nbl_replies is for "text" or for any call (2 given), so it threw'
     ]);
+    expect(s.unused()).toBeUndefined();
+  });
+
+  it('gives a call the first reply for what it asks, else the first for any call, and says which replies no call took', async () => {
+    const summary = { type: 'json_schema', json_schema: { name: 'summary', schema: { type: 'object' } } };
+    const s = stand([{ for: 'summary', content: '{"short":"S"}' }, '{"any":1}', { for: 'text', content: 'Plain.' }, { for: 'json_object', content: '{"a":1}' }, { for: 'tags', content: '[]' }]);
+    const content = async (params: object) => fieldsOf(fieldsOf(listOf(fieldsOf(await create(s, { messages: hi, ...params })).choices)[0]).message).content;
+    // A call the page did not plan for (a fallback asking the model in plain text) does not take the summary's reply
+    expect(await content({})).toBe('Plain.');
+    expect(await content({ response_format: summary })).toBe('{"short":"S"}');
+    expect(await content({ response_format: { type: 'json_object' } })).toBe('{"a":1}');
+    expect(await content({ response_format: summary })).toBe('{"any":1}');
+    await expect(create(s, { messages: hi, response_format: summary })).rejects.toThrow('preview_page: no unused reply in nbl_replies is for "summary" or for any call (5 given).');
+    expect(s.calls.slice(1)).toEqual([
+      'chat.completions.create 2 (1 message, response_format json_schema "summary"): answered with nbl_replies[0]',
+      'chat.completions.create 3 (1 message, response_format json_object): answered with nbl_replies[3]',
+      'chat.completions.create 4 (1 message, response_format json_schema "summary"): answered with nbl_replies[1]',
+      'chat.completions.create 5 (1 message, response_format json_schema "summary"): no unused reply in nbl_replies is for "summary" or for any call (5 given), so it threw'
+    ]);
+    expect(s.unused()).toBe('No call took nbl_replies[4] (for "tags").');
+    expect(stand(['a', { for: 'x', content: 'b' }]).unused()).toBe('The page made no nbl.chat.completions.create call, so nbl_replies went unused.');
   });
 
   it('streams a reply in chunks', async () => {

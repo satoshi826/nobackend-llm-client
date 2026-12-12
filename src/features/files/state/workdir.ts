@@ -376,7 +376,8 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         const { inspectPage } = await import('../../../lib/sandbox/inspect');
         // Its data as given, else as the user's preview has it; what it stores while being tried is not kept
         const r = await inspectPage(html, { ...page, storage: { items: () => items, save: () => {} }, ...(standIn ? { api: standIn.api } : {}) }, { ...o, reach: runReach(conv.id), signal, conversationId: conv.id });
-        return standIn ? { ...r, nblCalls: standIn.calls } : r;
+        const unused = standIn?.unused();
+        return standIn ? { ...r, nblCalls: standIn.calls, ...(unused ? { nblUnused: unused } : {}) } : r;
       },
       askSites: (id, hosts, signal) => askSites(conv.id, id, hosts, signal),
       pathOf: (f) => (dir() && isInside(f.path, dir()) ? userPath(f.path) : undefined),

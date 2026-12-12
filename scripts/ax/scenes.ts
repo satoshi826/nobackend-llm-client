@@ -175,7 +175,7 @@ export async function reply(conv: Conversation, asked: MessageRecord[], answers:
     transport,
     model: MODEL.id,
     history,
-    systemPrompt: systemPromptFor(ctx, await instructionsFor(conv)),
+    systemPrompt: systemPromptFor(await instructionsFor(conv)),
     tools: contributedTools(ctx).map(tool),
     dynamicTools: (turn) => contributedDynamicTools(ctx, turn).map(tool),
     toolContext: { transport: o.toolTransport ?? transport, authFor: () => undefined },

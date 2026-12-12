@@ -29,19 +29,18 @@ describe('afterCompaction', () => {
 });
 
 describe('buildRequestMessages with a summary', () => {
-  it('appends the summary to the system prompt and drops what it covers', () => {
+  it('sends the summary first with the first message, the system prompt staying as it was, and drops what it covers', () => {
     const path = [rec('u1', 'user', [text('old')]), rec('a1', 'assistant', [text('old answer')]), compaction('k', 'a1', 'SUMMARY'), rec('u2', 'user', [text('new')])];
     const out = buildRequestMessages(path, '  Be brief.  ').messages;
-    expect(out.map((m) => m.role)).toEqual(['system', 'user']);
-    const sys = textOf(out[0]!.parts[0]);
-    expect(sys.startsWith('Be brief.\n\n')).toBe(true);
-    expect(sys).toContain('SUMMARY');
-    expect(out[1]!.id).toBe('u2');
+    expect(out.map((m) => m.id)).toEqual(['system', 'u2']);
+    expect(textOf(out[0]!.parts[0])).toBe('Be brief.');
+    expect(textOf(out[1]!.parts[0])).toMatch(/^<app-context>\n## Summary of the conversation so far\n[^]*SUMMARY\n<\/app-context>/);
   });
 
-  it('makes the summary the whole system prompt when there is none, and sends no system message otherwise', () => {
-    const path = [rec('u1', 'user', [text('a')]), rec('a1', 'assistant', [text('b')]), compaction('k', 'a1', 'S'), rec('u2', 'user', [text('c')])];
+  it('sends the summary on its own before an answer that comes first, and no system message without a system prompt', () => {
+    const path = [rec('u1', 'user', [text('a')]), compaction('k', 'u1', 'S'), rec('a1', 'assistant', [text('b')]), rec('u2', 'user', [text('c')])];
     const out = buildRequestMessages(path, '   ').messages;
+    expect(out.map((m) => [m.id, m.role])).toEqual([['summary', 'user'], ['a1', 'assistant'], ['u2', 'user']]);
     expect(textOf(out[0]!.parts[0])).toContain('S');
     expect(buildRequestMessages([rec('u1', 'user', [text('a')])], ' ').messages.map((m) => m.role)).toEqual(['user']);
   });

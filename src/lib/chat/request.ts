@@ -2,7 +2,7 @@
 // fitting the budget, tool calls within the same turn)
 import type { ChatMessage, MediaPart, Part } from '../providers/types';
 import type { MessageRecord } from '../db/schema';
-import { droppedToFit, messageTokens } from './context';
+import { droppedToFit, estimateTokens, messageTokens } from './context';
 import { measure, pruned, pruneThreshold, pruneUntil } from './prune';
 
 /**
@@ -108,18 +108,17 @@ export interface BuildOptions {
  * - reasoning is sent back only when resendReasoning is on: reasoning parts with a provider's signature, and the
  *   others when the message is from the same model
  * - the steps of an answer stay apart (step-start), for providers that take them one by one
- * - in this order: the range summarized by the last compaction node is replaced by the summary (appended to the system
- *   prompt, since some APIs dislike multiple system messages); of what follows it, old tool results are left out past
- *   a threshold (prune.ts); then the oldest messages are dropped to fit the budget, with room to spare (droppedToFit)
+ * - in this order: the range summarized by the last compaction node is replaced by the summary (a note with the first
+ *   message sent, so the system prompt stays the same across a compaction); of what follows it, old tool results are
+ *   left out past a threshold (prune.ts); then the oldest messages are dropped to fit the budget, with room to spare
+ *   (droppedToFit)
  * - a user message goes with its notes that changed since the ones sent before it (all of them, for the first)
  */
 export function buildRequestMessages(history: MessageRecord[], systemPrompt: string, opts: BuildOptions = {}): { messages: ChatMessage[]; dropped: number } {
-  let sys = systemPrompt.trim();
+  const sys = systemPrompt.trim();
   const { summary, rest } = afterCompaction(history);
-  if (summary !== null) {
-    const summaryBlock = `## Summary of the conversation so far\nThe earlier part of this conversation was summarized as follows. Treat it as context for the rest of the conversation.\n\n${summary}`;
-    sys = sys ? `${sys}\n\n${summaryBlock}` : summaryBlock;
-  }
+  const summaryNote =
+    summary === null ? undefined : `## Summary of the conversation so far\nThe earlier part of this conversation was summarized as follows. Treat it as context for the rest of the conversation.\n\n${summary}`;
   const system: ChatMessage[] = sys ? [{ id: 'system', role: 'system', parts: [{ type: 'text', text: sys }] }] : [];
   const built = rest.flatMap((m) => {
     const c = requestMessage(m, opts, history);
@@ -128,15 +127,19 @@ export function buildRequestMessages(history: MessageRecord[], systemPrompt: str
   const measured = built.map(({ c }) => ({ role: c.role, ...measure(c) }));
   const until = pruneUntil(measured, pruneThreshold(opts.budget ?? null));
   const sent = built.map((x, i) => (i < until ? { ...x, c: pruned(x.c) } : x));
-  const dropped = droppedToFit(
-    [...system.map((m) => ({ role: m.role, tokens: messageTokens(m) })), ...measured.map((x, i) => ({ role: x.role, tokens: x.tokens - (i < until ? x.saving : 0) }))],
-    opts.budget ?? null
-  );
+  // The system prompt and the summary are always sent
+  const head = system.reduce((n, m) => n + messageTokens(m), 0) + (summaryNote ? estimateTokens(summaryNote) : 0);
+  const dropped = droppedToFit([{ role: 'system', tokens: head }, ...measured.map((x, i) => ({ role: x.role, tokens: x.tokens - (i < until ? x.saving : 0) }))], opts.budget ?? null);
   const kept = sent.slice(dropped);
   const notes = notesToSend(kept.map((x) => x.m));
+  // The summary goes first with the first message, or on its own before an answer
+  const first = kept[0];
+  if (summaryNote && first?.m.role === 'user') notes.set(first.m.id, [summaryNote, ...(notes.get(first.m.id) ?? [])]);
+  const lead: ChatMessage[] = summaryNote && first?.m.role !== 'user' ? [{ id: 'summary', role: 'user', parts: [{ type: 'text', text: notesBlock([summaryNote]) }] }] : [];
   return {
     messages: [
       ...system,
+      ...lead,
       ...kept.map(({ m, c }) => {
         const note = notes.get(m.id);
         return note ? { ...c, parts: [{ type: 'text' as const, text: `${notesBlock(note)}\n\n` }, ...c.parts] } : c;

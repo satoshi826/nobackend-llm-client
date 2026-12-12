@@ -175,7 +175,7 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
   // Tools, system prompt notes and built-in search come from the features through the tool registry
   const toolCtx: ToolProviderContext = { conv, messageId: draft.id, model, history };
   const tools = contributedTools(toolCtx);
-  const systemPrompt = systemPromptFor(toolCtx, await instructionsFor(conv));
+  const systemPrompt = systemPromptFor(await instructionsFor(conv));
   // The provider's own web search, when the web feature chose that route
   const nativeSearch = contributedBuiltinWebSearch(toolCtx);
   const providerOptions = providerOptionsFor(cfg.id, 'chat', nativeSearch);

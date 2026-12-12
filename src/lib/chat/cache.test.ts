@@ -203,7 +203,7 @@ class Chat {
     return {
       ctx,
       tools: contributedTools(ctx),
-      systemPrompt: systemPromptFor(ctx, await instructionsFor(this.conv)),
+      systemPrompt: systemPromptFor(await instructionsFor(this.conv)),
       webSearch: native === 'off' ? undefined : native,
       providerOptions: providerOptionsFor(this.provider.id, 'chat', native)
     };
@@ -284,11 +284,14 @@ function pieces(kind: Kind, body: Record<string, unknown>): string[] {
 
 /**
  * The requests (by turn and step) that do not start with the whole request before them, and where they part; without:
- * tools left out of the comparison (by name)
+ * tools left out of the comparison (by a piece of their text), and text left out of the system prompt
  */
-function moved(kind: Kind, sent: Sent[], without: string[] = []): string[] {
+function moved(kind: Kind, sent: Sent[], without: { tools: string[]; system?: RegExp } = { tools: [] }): string[] {
   const out: string[] = [];
-  const kept = (s: Sent) => pieces(kind, s.body).filter((p) => !p.startsWith('tool ') || !without.some((n) => p.includes(`"name":"${n}"`) || p.includes(`{"${n}":`)));
+  const kept = (s: Sent) =>
+    pieces(kind, s.body)
+      .filter((p) => !p.startsWith('tool ') || !without.tools.some((w) => p.includes(w)))
+      .map((p) => (without.system && p.startsWith('system ') ? p.replace(without.system, '') : p));
   for (let i = 1; i < sent.length; i++) {
     const [a, b] = [kept(sent[i - 1]!), kept(sent[i]!)];
     const at = a.findIndex((p, j) => p !== b[j]);
@@ -373,11 +376,8 @@ const attached = (f: { id: string; path: string; bytes: number }) => ({ fileId: 
  * scenario's provider not listed runs as a test that must pass)
  */
 const BROKEN: Record<string, Kind[]> = {
-  'models’ use of the web turned off': KINDS,
   'an attached file moved into the working folder': KINDS,
   'an attached image changed': KINDS,
-  'across a compaction': KINDS,
-  'an attachment to a model with no tools': KINDS,
   'the compaction request': KINDS,
 };
 const scenario = (name: string, kind: Kind) => (BROKEN[name]?.includes(kind) && !process.env.ALL ? it.fails : it);
@@ -463,7 +463,9 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     await chat.turn('Hello.', [{ text: 'Hi.' }]);
     settings.value = { ...settings.value, modelWeb: false };
     await chat.turn('One.', [{ text: '1' }]);
-    expect(moved(kind, chat.sent, ['web_search', 'fetch_url', 'fetch_file', 'google_search'])).toEqual([]);
+    // The web's tools, the provider's search, and what Anthropic's system prompt says of its search
+    const web = { tools: ['"name":"web_search"', '"type":"web_search', '"name":"fetch_url"', '"name":"fetch_file"', '{"google_search":'], system: /\\n\\nWeb search comes with [^"]*/ };
+    expect(moved(kind, chat.sent, web)).toEqual([]);
   });
 
   scenario('an attached file moved into the working folder', kind)('an attached file, then moved into the working folder', async () => {

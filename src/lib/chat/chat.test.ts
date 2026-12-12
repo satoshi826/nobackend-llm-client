@@ -215,9 +215,10 @@ describe('compaction', () => {
     const node: MessageRecord = { ...rec('c1', 'm9', 'assistant', 'S', 20), role: 'system', compaction: { summary: '要約本文', coversUntilId: 'm5', count: 6 } };
     const after = rec('m10', 'c1', 'user', '続き', 21);
     const out = buildRequestMessages([...p, node, after], 'あなたは助手です').messages;
+    // The system prompt as it was; the summary first with the first message sent
     expect(out[0]!.role).toBe('system');
-    expect(textOf(out[0]!.parts[0])).toContain('要約本文');
-    expect(textOf(out[0]!.parts[0])).toContain('あなたは助手です');
+    expect(textOf(out[0]!.parts[0])).toBe('あなたは助手です');
+    expect(textOf(out[1]!.parts[0])).toContain('要約本文');
     expect(out.slice(1).map((m) => m.id)).toEqual(['m6', 'm7', 'm8', 'm9', 'm10']);
   });
   it('goes above the last question, so a regenerated answer and an edited question keep the summary', () => {
@@ -242,7 +243,7 @@ describe('compaction', () => {
     for (const leaf of ['m9', 'm9b', 'm8b', 'm8c']) expect(pathToLeaf(byId, leaf).map((m) => m.id)).toContain('c1');
     const sent = buildRequestMessages(pathToLeaf(byId, 'm8'), '').messages;
     expect(textOf(sent[0]!.parts[0])).toContain('要約本文');
-    expect(sent.slice(1).map((m) => m.id)).toEqual(['m4', 'm5', 'm6', 'm7', 'm8']);
+    expect(sent.map((m) => m.id)).toEqual(['m4', 'm5', 'm6', 'm7', 'm8']);
   });
   it('goes above the last question after an answer that did not fail too', () => {
     const plan = planCompaction([...path(), rec('m10', 'm9', 'user', 'q', 10), rec('m11', 'm10', 'assistant', 'a', 11)])!;

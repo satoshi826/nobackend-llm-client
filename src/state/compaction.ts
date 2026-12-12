@@ -34,7 +34,7 @@ export const contextUsage = computed<RequestEstimate & { agentsMd: number; limit
   const instructions = currentInstructions.value;
   // The system prompt is made from the instructions, the model and the path: another change of the conversation
   // estimates nothing again
-  const e = estimateRequest(path, systemPromptFor({ conv: currentConv.peek(), messageId: '', model, history: path }, instructions), budget);
+  const e = estimateRequest(path, systemPromptFor(instructions), budget);
   const limit = model?.contextLength ?? null;
   return { ...e, agentsMd: instructions.folder ? estimateTokens(instructions.folder) : 0, limit, ratio: limit ? e.total / limit : null, budget };
 });

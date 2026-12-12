@@ -97,6 +97,8 @@ export interface ReasoningSignature {
   value: string;
   /** The provider's id of the reasoning, where it wants that back too (OpenAI's reasoning item) */
   id?: string;
+  /** The reasoning came encrypted whole, with no text: value is it (Anthropic's redacted thinking) */
+  redacted?: true;
 }
 
 export type Part =

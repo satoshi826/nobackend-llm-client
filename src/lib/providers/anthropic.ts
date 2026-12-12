@@ -131,7 +131,8 @@ export function toAnthropic(messages: ChatMessage[]): { system: string; messages
       const blocks: unknown[] = [];
       for (const p of step) {
         if (p.type === 'reasoning') {
-          if (p.signature?.provider === 'anthropic') blocks.push({ type: 'thinking', thinking: p.text, signature: p.signature.value });
+          if (p.signature?.provider === 'anthropic')
+            blocks.push(p.signature.redacted ? { type: 'redacted_thinking', data: p.signature.value } : { type: 'thinking', thinking: p.text, signature: p.signature.value });
         } else if (p.type === 'tool') blocks.push({ type: 'tool_use', id: p.toolCallId, name: p.name, input: sentInput(p) });
         else {
           const text = textOf([p]);
@@ -229,6 +230,8 @@ const queryOf = (input: unknown): string | undefined => stringOf(fieldsOf(input)
 type StartBlock =
   | { type: 'text'; text: string }
   | { type: 'thinking'; thinking: string; signature: string }
+  /** Thinking encrypted whole (data), which goes back as it came */
+  | { type: 'redacted_thinking'; data: string }
   | { type: 'tool_use'; id: string; name: string }
   | { type: 'server_tool_use'; id: string; name: string; query?: string }
   | { type: 'web_search_tool_result'; id: string; results: { sources: { url: string; title?: string }[]; count: number } | { error: string } }
@@ -309,6 +312,10 @@ function parseStartBlock(cb: Record<string, unknown>): StartBlock {
       return { type: 'text', text: stringOf(cb.text) ?? '' };
     case 'thinking':
       return { type: 'thinking', thinking: stringOf(cb.thinking) ?? '', signature: stringOf(cb.signature) ?? '' };
+    case 'redacted_thinking': {
+      const data = stringOf(cb.data);
+      return data ? { type: 'redacted_thinking', data } : { type: 'other' };
+    }
     case 'tool_use':
       return id && name ? { type: 'tool_use', id, name } : { type: 'other' };
     case 'server_tool_use':
@@ -356,7 +363,7 @@ function parseDelta(d: Record<string, unknown>): Delta | undefined {
 /** A block while it streams: raw is the block as received, its pieces added as they come (for provider-content) */
 type Block = { raw: Record<string, unknown> } & (
   | { kind: 'text'; text: string; citations: unknown[] }
-  | { kind: 'reasoning'; thinking: string; signature: string }
+  | { kind: 'reasoning'; thinking: string; signature: string; redacted?: true }
   | { kind: 'tool'; args: string }
   | { kind: 'server-tool'; id: string; name: string; query?: string; args: string }
   | { kind: 'other' }
@@ -385,7 +392,7 @@ function* blockEnd(index: number, b: Block, whole = false): Generator<ProviderEv
       yield { type: 'text-end', index };
       break;
     case 'reasoning':
-      yield { type: 'reasoning-end', index, ...(whole && b.signature ? { signature: { provider: 'anthropic', value: b.signature } } : {}) };
+      yield { type: 'reasoning-end', index, ...(whole && b.signature ? { signature: { provider: 'anthropic', value: b.signature, ...(b.redacted ? { redacted: b.redacted } : {}) } } : {}) };
       break;
     case 'other':
       break;
@@ -487,6 +494,10 @@ export const anthropicAdapter: ProviderAdapter = {
                 blocks.set(index, { kind: 'reasoning', raw, thinking: block.thinking, signature: block.signature });
                 yield { type: 'reasoning-start', index };
                 if (block.thinking) yield { type: 'reasoning-delta', index, delta: block.thinking };
+                break;
+              case 'redacted_thinking':
+                blocks.set(index, { kind: 'reasoning', raw, thinking: '', signature: block.data, redacted: true });
+                yield { type: 'reasoning-start', index };
                 break;
               case 'text':
                 blocks.set(index, { kind: 'text', raw, text: block.text, citations: [...listOf(raw.citations)] });

@@ -9,7 +9,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../../features';
 import { runAssistant } from './runner';
 import { planCompaction, summaryAsk } from './compact';
-import { containing } from '../../test-fakes';
+import { containing, matching } from '../../test-fakes';
 import { createFile, makeFolder, newFile, setContent, storeBytes } from '../db/files';
 import { resetCatalog } from '../db/catalog';
 import { db, type Conversation, type MessageRecord } from '../db/schema';
@@ -376,14 +376,6 @@ const png = (name: string) => storeBytes({ id: id('f'), mime: 'image/png', origi
 /** An attached image, as takeAttachments makes it */
 const attached = (f: { id: string; path: string; bytes: number; current: { at: number } }) => ({ fileId: f.id, name: f.path, mime: 'image/png', bytes: f.bytes, version: f.current.at });
 
-/**
- * What breaks the start today, by scenario and provider: each runs as an expected failure until its fix lands (the
- * scenario's provider not listed runs as a test that must pass)
- */
-const BROKEN: Record<string, Kind[]> = {
-};
-const scenario = (name: string, kind: Kind) => (BROKEN[name]?.includes(kind) && !process.env.ALL ? it.fails : it);
-
 beforeAll(() => {
   // Images are sent as they are stored: nothing to scale down
   vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
@@ -391,7 +383,7 @@ beforeAll(() => {
 beforeEach(() => setUp());
 
 describe.each(KINDS)('every request %s is sent starts with the whole request before it', (kind) => {
-  scenario('plain turns', kind)('plain turns', async () => {
+  it('plain turns', async () => {
     const chat = chatOf(kind);
     await chat.turn('Hello.', [{ text: 'Hi.' }]);
     await chat.turn('How are you?', [{ text: 'Fine.' }]);
@@ -399,14 +391,14 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     startsWithTheOneBefore(chat);
   });
 
-  scenario('a tool loop with parallel calls', kind)('a tool loop with parallel calls', async () => {
+  it('a tool loop with parallel calls', async () => {
     const chat = chatOf(kind);
     await chat.turn('Write two notes.', [{ text: 'Writing.', calls: [['write_file', { path: '/user/notes/a.md', content: 'A' }], ['write_file', { path: '/user/notes/b.md', content: 'B' }]] }, { calls: [['bash', { command: 'ls' }], ['bash', { command: 'cat a.md b.md' }]] }, { text: 'Done.' }]);
     await chat.turn('Thanks.', [{ text: 'You are welcome.' }]);
     startsWithTheOneBefore(chat);
   });
 
-  scenario('reasoning sent within a turn is sent in later turns too', kind)('reasoning sent within a turn is sent in later turns too', async () => {
+  it('reasoning sent within a turn is sent in later turns too', async () => {
     settings.value = { ...settings.value, resendReasoning: false };
     const chat = chatOf(kind);
     await chat.turn('List the folder.', [{ think: 'I should look.', calls: [['bash', { command: 'ls' }]] }, { think: 'Empty.', text: 'It is empty.' }]);
@@ -415,21 +407,21 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     startsWithTheOneBefore(chat);
   });
 
-  scenario('a tool turn with thinking, then a plain turn', kind)('a tool turn with thinking, then a plain turn', async () => {
+  it('a tool turn with thinking, then a plain turn', async () => {
     const chat = chatOf(kind);
     await chat.turn('List the folder.', [{ think: 'I should look.', text: 'Looking.', calls: [['bash', { command: 'ls' }], ['bash', { command: 'pwd' }]] }, { text: 'It is empty.' }]);
     await chat.turn('Thanks.', [{ text: 'Sure.' }]);
     startsWithTheOneBefore(chat);
   });
 
-  scenario('waiting on an approval', kind)('waiting on an approval', async () => {
+  it('waiting on an approval', async () => {
     const chat = chatOf(kind);
     await chat.turn('Write a note.', [{ calls: [['write_file', { path: '/user/notes/a.md', content: 'A' }]] }, { text: 'Written.' }], { ask: ['write_file'] });
     await chat.turn('Thanks.', [{ text: 'Sure.' }]);
     startsWithTheOneBefore(chat);
   });
 
-  scenario('the working folder made in the first turn', kind)('the working folder made in the first turn', async () => {
+  it('the working folder made in the first turn', async () => {
     await setUp({ folder: false });
     const chat = chatOf(kind);
     await chat.turn('Write a note.', [{ calls: [['write_file', { path: '/user/notes/a.md', content: 'A' }]] }, { text: 'Written.' }]);
@@ -437,7 +429,7 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     startsWithTheOneBefore(chat);
   });
 
-  scenario('a skill loaded in a turn', kind)('a skill loaded in a turn, with no working folder', async () => {
+  it('a skill loaded in a turn, with no working folder', async () => {
     await setUp({ folder: false });
     await saveSkill({ name: 'csv-report', description: 'Turn a CSV file into a report.', body: '# CSV report\n\nTotal each column.', modelInvocable: true });
     const chat = chatOf(kind);
@@ -446,7 +438,7 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     startsWithTheOneBefore(chat);
   });
 
-  scenario('settings changed between turns', kind)('settings changed between turns: deleting without asking, the languages, the sandbox’s network', async () => {
+  it('settings changed between turns: deleting without asking, the languages, the sandbox’s network', async () => {
     await createFile(newFile({ id: id('f'), path: 'notes/a.md', origin: { kind: 'made' }, text: 'A', by: 'model', conversationId: conv.id }), 'A');
     const chat = chatOf(kind);
     await chat.turn('Hello.', [{ text: 'Hi.' }]);
@@ -460,7 +452,7 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     startsWithTheOneBefore(chat);
   });
 
-  scenario('models’ use of the web turned off', kind)('models’ use of the web turned off between turns: only the web’s tools leave', async () => {
+  it('models’ use of the web turned off between turns: only the web’s tools leave', async () => {
     const chat = chatOf(kind);
     await chat.turn('Hello.', [{ text: 'Hi.' }]);
     settings.value = { ...settings.value, modelWeb: false };
@@ -470,7 +462,7 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     expect(moved(kind, chat.sent, web)).toEqual([]);
   });
 
-  scenario('an attached file moved into the working folder', kind)('an attached file, then moved into the working folder', async () => {
+  it('an attached file, then moved into the working folder', async () => {
     const list = await createFile(newFile({ id: id('f'), path: 'list.txt', origin: { kind: 'upload' }, text: 'milk', by: 'user', conversationId: conv.id }), 'milk');
     const chat = chatOf(kind);
     await chat.turn('My list.', [{ text: 'Milk.' }], { extra: { attachments: [{ fileId: list.id, name: 'list.txt', mime: 'text/plain', text: 'milk', totalChars: 4 }] } });
@@ -480,7 +472,7 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     startsWithTheOneBefore(chat);
   });
 
-  scenario('an attached image changed', kind)('an attached image, then changed', async () => {
+  it('an attached image, then changed', async () => {
     const photo = await png('cat.png');
     const chat = chatOf(kind);
     await chat.turn('My cat.', [{ text: 'A lovely cat.' }], { extra: { attachments: [attached(photo)] } });
@@ -490,7 +482,7 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     startsWithTheOneBefore(chat);
   });
 
-  scenario('past the budget with auto-compact off', kind)('past the budget with auto-compact off: the start moves at most once in three turns', async () => {
+  it('past the budget with auto-compact off: the start moves at most once in three turns', async () => {
     settings.value = { ...settings.value, autoCompact: false };
     const chat = chatOf(kind, { contextLength: 8000, maxOutputTokens: 1000 });
     // Each answer about a twelfth of the budget: past it, every turn would drop the oldest
@@ -500,7 +492,7 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     expect(moved(kind, chat.sent).length).toBeLessThanOrEqual(8);
   });
 
-  scenario('across a compaction', kind)('across a compaction: the tools and the system prompt stay, and the requests after it start with the one before', async () => {
+  it('across a compaction: the tools and the system prompt stay, and the requests after it start with the one before', async () => {
     const chat = chatOf(kind);
     for (let n = 0; n < 4; n++) await chat.turn(`Question ${n}.`, [{ text: `Answer ${n}.` }]);
     const plan = planCompaction(chat.history);
@@ -525,7 +517,7 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     expect(moved(kind, chat.sent.slice(before))).toEqual([]);
   });
 
-  scenario('an attachment to a model with no tools', kind)('an attachment to a model with no tools', async () => {
+  it('an attachment to a model with no tools', async () => {
     const photo = await png('cat.png');
     const chat = chatOf(kind, { capabilities: { vision: true } });
     await chat.turn('Hello.', [{ text: 'Hi.' }]);
@@ -533,7 +525,7 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     startsWithTheOneBefore(chat);
   });
 
-  scenario('the compaction request', kind)('the compaction request starts with the chat’s last request, when the chat’s model writes the summary', async () => {
+  it('the compaction request starts with the chat’s last request, when the chat’s model writes the summary', async () => {
     const chat = chatOf(kind);
     for (let n = 0; n < 4; n++) await chat.turn(`Question ${n}.`, [{ text: `Answer ${n}.` }]);
     const plan = planCompaction(chat.history);
@@ -545,7 +537,7 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     startsWithTheOneBefore(chat);
   });
 
-  scenario('a message with many images', kind)('a message with many images: the next request reads what the one before wrote', async () => {
+  it('a message with many images: the next request reads what the one before wrote', async () => {
     const photos = await Promise.all(Array.from({ length: 24 }, (_, i) => png(`p${i}.png`)));
     const chat = chatOf(kind);
     await chat.turn('Hello.', [{ text: 'Hi.' }]);
@@ -569,11 +561,13 @@ describe('Anthropic’s cache marks', () => {
     expect(unread(chat.sent)).toEqual([]);
   });
 
-  it.fails('send a redacted thinking block back as it came', async () => {
+  it('send a redacted thinking block back as it came, in later turns too', async () => {
     const chat = chatOf('anthropic');
     await chat.turn('List the folder.', [{ redacted: true, calls: [['bash', { command: 'ls' }]] }, { text: 'Empty.' }]);
     const blocks = listOf(fieldsOf(listOf(chat.sent[1]!.body.messages)[1]).content);
-    expect(fieldsOf(blocks[0])).toMatchObject({ type: 'redacted_thinking' });
+    expect(fieldsOf(blocks[0])).toEqual({ type: 'redacted_thinking', data: matching(/^redacted-/) });
+    await chat.turn('Thanks.', [{ text: 'Sure.' }]);
+    startsWithTheOneBefore(chat);
   });
 });
 

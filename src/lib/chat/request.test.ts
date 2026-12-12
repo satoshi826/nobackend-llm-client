@@ -87,12 +87,14 @@ describe('requestMessage', () => {
     expect(requestMessage(rec('a', 'assistant', [{ type: 'reasoning', text: 'r' }], { meta: { finishReason: 'length' } }))).toBeNull();
   });
 
-  it('sends signed reasoning back with resendReasoning, whatever model the answer came from, and keeps the steps apart', () => {
+  it('sends signed reasoning back with resendReasoning, whatever model the answer came from, a tool step\'s always, and keeps the steps apart', () => {
     const thought: Part = { type: 'reasoning', text: 'r', signature: { provider: 'anthropic', value: 'S' } };
     const tool: Part = { type: 'tool', toolCallId: 't', name: 'x', argsText: '{}', state: 'output-available', modelOutput: 'o' };
     const m = rec('a', 'assistant', [thought, tool, { type: 'step-start' }, { type: 'reasoning', text: 'unsigned' }, text('done')], { meta: { providerId: 'p', model: 'm' } });
     expect(requestMessage(m, { resendReasoning: true, providerId: 'q', model: 'other' })?.parts).toEqual([thought, tool, { type: 'step-start' }, text('done')]);
-    expect(requestMessage(m, { resendReasoning: false })?.parts).toEqual([tool, { type: 'step-start' }, text('done')]);
+    // A tool step's was sent back while the answer was written: it stays, as it was sent; the last step's goes
+    expect(requestMessage(m, { resendReasoning: false })?.parts).toEqual([thought, tool, { type: 'step-start' }, text('done')]);
+    expect(requestMessage(m, { resendReasoning: false, providerId: 'p', model: 'm' })?.parts).toEqual([thought, tool, { type: 'step-start' }, text('done')]);
     // Reasoning alone is no message
     expect(requestMessage(rec('b', 'assistant', [thought, { type: 'step-start' }]), { resendReasoning: true })).toBeNull();
   });

@@ -375,8 +375,8 @@ const attached = (f: { id: string; path: string; bytes: number }) => ({ fileId: 
 const BROKEN: Record<string, Kind[]> = {
   'a tool loop with parallel calls': ['gemini'],
   'waiting on an approval': ['gemini'],
-  'reasoning sent within a turn is sent in later turns too': KINDS,
-  'a tool turn with thinking, then a plain turn': ['compatible', 'gemini'],
+  'reasoning sent within a turn is sent in later turns too': ['gemini'],
+  'a tool turn with thinking, then a plain turn': ['gemini'],
   'the working folder made in the first turn': ['gemini'],
   'a skill loaded in a turn': ['gemini'],
   'models’ use of the web turned off': KINDS,

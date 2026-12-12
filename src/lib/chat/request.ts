@@ -184,7 +184,10 @@ export function requestMessage(m: MessageRecord, opts: BuildOptions = {}, histor
   if (m.compaction) return null;
   if (m.role === 'assistant' && m.status === 'error' && m.meta?.finishReason !== 'background' && !m.parts.some((p) => p.type === 'text' && p.text)) return null;
   const sameModel = !!opts.model && m.meta?.providerId === opts.providerId && m.meta?.model === opts.model;
-  const reasoning = (p: Part) => !!opts.resendReasoning && p.type === 'reasoning' && (!!p.signature || sameModel);
+  // What a step with a tool call reasoned was sent back while the answer was written (turnMessages): it stays, so the
+  // answer is sent as it was; the last step's only where reasoning is sent back
+  const sent = sentInTurn(m);
+  const reasoning = (p: Part) => p.type === 'reasoning' && (!!opts.resendReasoning || sent.has(p)) && (!!p.signature || sameModel);
   let parts: Part[] = m.parts.filter((p) => p.type === 'text' || p.type === 'tool' || p.type === 'step-start' || reasoning(p));
   for (const t of transforms) parts = t(m, parts, history);
   parts = [...mediaSources.flatMap((f) => f(m, history)), ...parts];
@@ -193,6 +196,22 @@ export function requestMessage(m: MessageRecord, opts: BuildOptions = {}, histor
   const ended = m.role === 'assistant' && endedEarly(m);
   if (ended) parts = [...parts, { type: 'text', text: `\n\n[${ended}]` }];
   return { id: m.id, role: m.role, parts };
+}
+
+/** The parts of an answer's steps that were followed by another (a tool call's, or one the provider gave whole) */
+function sentInTurn(m: MessageRecord): Set<Part> {
+  const out = new Set<Part>();
+  if (m.role !== 'assistant') return out;
+  let seg: Part[] = [];
+  for (const p of [...m.parts, { type: 'step-start' } as const]) {
+    if (p.type !== 'step-start') {
+      seg.push(p);
+      continue;
+    }
+    if (seg.some((x) => x.type === 'tool' || x.type === 'provider-content')) for (const x of seg) out.add(x);
+    seg = [];
+  }
+  return out;
 }
 
 /**

@@ -44,20 +44,36 @@ interface State {
   /** Inside a loop: break and continue mean something */
   loops: number;
   line: number;
+  /** The functions defined, by name, with their bodies */
+  funcs: Map<string, Node>;
+  /**
+   * The functions being run, innermost last: for each, what its `local` variables were before it (undefined: unset),
+   * given back when it returns
+   */
+  frames: Map<string, Var | undefined>[];
 }
 
-const copy = (s: State): State => ({ ...s, vars: new Map([...s.vars].map(([k, v]) => [k, { ...v }])), args: [...s.args] });
+const copy = (s: State): State => ({ ...s, vars: new Map([...s.vars].map(([k, v]) => [k, { ...v }])), args: [...s.args], funcs: new Map(s.funcs), frames: s.frames.map((f) => new Map(f)) });
 
-/** break, continue and exit, through the commands they leave */
+/** How deep functions may call functions, as bash's FUNCNEST would set it; FUNCNEST set lower holds instead */
+const FUNC_DEPTH = 1000;
+
+/** break, continue, return and exit, through the commands they leave */
 class Jump extends Error {
-  readonly kind: 'break' | 'continue' | 'exit';
+  readonly kind: 'break' | 'continue' | 'return' | 'exit';
   readonly n: number;
-  constructor(kind: 'break' | 'continue' | 'exit', n: number) {
+  constructor(kind: 'break' | 'continue' | 'return' | 'exit', n: number) {
     super(kind);
     this.kind = kind;
     this.n = n;
   }
 }
+
+/** A function nested past the limit: every function call is left, the outermost giving 1 (already printed) */
+class TooDeep extends Error {}
+
+/** The status a subshell ends with when a jump leaves it: exit's and return's own, else its last command's */
+const leftWith = (e: Jump, sub: State) => (e.kind === 'exit' || e.kind === 'return' ? e.n : sub.status);
 
 /** An error that stops the shell (a bad substitution, an unbound variable): already printed */
 class Fatal extends Error {
@@ -83,13 +99,13 @@ const isOwnBuiltin = (name: string): name is (typeof BUILTINS)[number] => BUILTI
 const BASH_BUILTINS = new Set(['echo', 'printf', 'test', '[', 'true', 'false', 'pwd', 'cd', 'export', 'unset', 'set', 'read', 'exit', 'break', 'continue', 'shift', 'let', 'local', 'return', ':', 'type', 'command', 'help']);
 /** Builtins here that are programs of their own in bash's world (which finds them) */
 const EXTERNAL = new Set(['which', 'env', 'sh', 'bash']);
-const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'case', 'esac', 'for', 'while', 'until', 'do', 'done', 'in', '!', '{', '}', '[[', ']]']);
+const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'case', 'esac', 'for', 'while', 'until', 'do', 'done', 'in', '!', '{', '}', '[[', ']]', 'function']);
 /** Builtins bash has and this shell does not */
 const UNSUPPORTED = new Set(['eval', 'exec', 'source', '.', 'trap', 'alias', 'unalias', 'declare', 'typeset', 'readonly', 'shopt', 'getopts', 'wait', 'jobs', 'bg', 'fg', 'disown', 'ulimit', 'umask', 'history', 'fc', 'complete', 'compgen', 'mapfile', 'readarray', 'pushd', 'popd', 'dirs', 'hash', 'enable', 'builtin', 'caller', 'suspend', 'logout', 'times', 'bind']);
 const BUILTIN_HELP: Record<string, string> = {
   cd: 'cd [DIR] - change the working folder (- for the previous one)',
   export: 'export [NAME[=VALUE]]... - set variables for the commands run',
-  unset: 'unset NAME... - remove variables',
+  unset: 'unset [-fv] NAME... - remove variables (-v) or functions (-f)',
   set: 'set [-eu] [-o pipefail] - stop at the first failure (-e), on an unset variable (-u)',
   read: 'read [-r] [-d DELIM] [NAME]... - read a line of input into variables',
   exit: 'exit [N] - leave the shell with status N',
@@ -97,8 +113,8 @@ const BUILTIN_HELP: Record<string, string> = {
   continue: 'continue [N] - go on with the next turn of a loop',
   shift: 'shift [N] - drop the first arguments',
   let: 'let EXPR... - evaluate arithmetic',
-  local: 'local - (functions are not supported)',
-  return: 'return - (functions are not supported)',
+  local: 'local NAME[=VALUE]... - make variables of the function being run, given back as they were when it returns',
+  return: "return [N] - leave a function with status N (the last command's when not given)",
   ':': ': - do nothing, successfully',
   type: 'type NAME... - say what a name is',
   which: 'which NAME... - say where a command is',
@@ -140,7 +156,7 @@ class Run {
     const vars = new Map<string, Var>();
     for (const [k, v] of Object.entries(this.o.env ?? {})) vars.set(k, { value: v, exported: true });
     vars.set('PWD', { value: this.o.cwd, exported: true });
-    const st: State = { vars, name: 'bash', args: [], cwd: this.o.cwd, errexit: false, nounset: false, pipefail: false, status: 0, subst: 0, cond: 0, loops: 0, line: 1 };
+    const st: State = { vars, name: 'bash', args: [], cwd: this.o.cwd, errexit: false, nounset: false, pipefail: false, status: 0, subst: 0, cond: 0, loops: 0, line: 1, funcs: new Map(), frames: [] };
     let code: number;
     try {
       code = await this.script(line, st, { stdin: empty(), stdout: this.out, stderr: this.err, tty: !!this.o.tty });
@@ -154,14 +170,15 @@ class Run {
     return { code, stdout: out.bytes, stderr: err.bytes, cut: { ...(out.gap ? { stdout: out.gap } : {}), ...(err.gap ? { stderr: err.gap } : {}) } };
   }
 
-  /** Runs a line in `st` (a new shell's): its status */
-  private async script(line: string, st: State, io: Io, name = 'bash'): Promise<number> {
+  /** Runs a line in `st` (a new shell's; `nested`: one bash -c starts in a line): its status */
+  private async script(line: string, st: State, io: Io, name = 'bash', nested = false): Promise<number> {
     let node: Node;
     try {
       node = parse(line);
     } catch (e) {
       if (!(e instanceof ParseError)) throw e;
-      if (e.unsupported) await io.stderr.write(`${name}: line ${e.line}: ${e.message}\n`);
+      // Unlike bash, which runs each command as it reads it, this shell reads all of it first
+      if (e.unsupported) await io.stderr.write(`${name}: line ${e.line}: ${e.message} (nothing of ${nested ? 'this script' : 'the command line'} ran: it is read whole before any of it runs)\n`);
       else {
         // bash quotes the line of a misplaced token
         const quoted = e.message.startsWith('syntax error near') ? `${name}: -c: line ${e.line}: \`${line.split('\n')[e.line - 1] ?? ''}'\n` : '';
@@ -235,7 +252,7 @@ class Run {
           try {
             return await this.stmt(n.body, sub, rio);
           } catch (e) {
-            if (e instanceof Jump && e.kind === 'exit') return e.n;
+            if (e instanceof Jump && (e.kind === 'exit' || e.kind === 'return')) return e.n;
             if (e instanceof Fatal) return e.code;
             throw e;
           }
@@ -303,6 +320,9 @@ class Run {
           st.line = n.line;
           return (await this.cond(n.expr, st, rio)) ? 0 : 1;
         });
+      case 'func':
+        st.funcs.set(n.name, n.body);
+        return 0;
     }
   }
 
@@ -329,7 +349,7 @@ class Run {
     try {
       return await this.stmt(body, st, io);
     } catch (e) {
-      if (!(e instanceof Jump) || e.kind === 'exit') throw e;
+      if (!(e instanceof Jump) || e.kind === 'exit' || e.kind === 'return') throw e;
       if (e.n > 1) throw new Jump(e.kind, e.n - 1);
       return e.kind;
     } finally {
@@ -354,7 +374,7 @@ class Run {
           return await this.exec(cmd, sub, sio);
         } catch (e) {
           if (e instanceof BrokenPipe) return 141;
-          if (e instanceof Jump) return e.kind === 'exit' ? e.n : sub.status;
+          if (e instanceof Jump) return leftWith(e, sub);
           if (e instanceof Fatal) return e.code;
           throw e;
         } finally {
@@ -385,11 +405,16 @@ class Run {
     return this.redirected(n.redirs, st, io, (rio) => this.command(argv, st, rio, values));
   }
 
-  /** Runs a command by name: a builtin, a command, or says it is not there */
-  private async command(argv: string[], st: State, io: Io, assigns: [string, string][] = []): Promise<number> {
+  /**
+   * Runs a command by name: a function (unless `programs`: as a program runs it, which does not see the shell's
+   * functions), a builtin, a command, or says it is not there
+   */
+  private async command(argv: string[], st: State, io: Io, assigns: [string, string][] = [], programs = false): Promise<number> {
     await this.tick();
     const [name] = argv;
     if (name === undefined) throw new Error('A command to run needs a name');
+    const func = programs ? undefined : st.funcs.get(name);
+    if (func) return this.call(name, func, argv, st, io, assigns);
     if (isOwnBuiltin(name)) {
       // VAR=x builtin: the variables hold for that builtin only
       const saved = assigns.map(([k]) => [k, st.vars.get(k)] as const);
@@ -428,6 +453,42 @@ class Run {
     return 127;
   }
 
+  /**
+   * A function's call: its arguments as $1 …, `local` variables given back as they were when it returns, and the
+   * variables set before its name holding (exported) only while it runs, as bash does
+   */
+  private async call(name: string, body: Node, argv: string[], st: State, io: Io, assigns: [string, string][]): Promise<number> {
+    const nest = Number(this.getVar(st, 'FUNCNEST'));
+    const limit = Number.isInteger(nest) && nest > 0 ? Math.min(nest, FUNC_DEPTH) : FUNC_DEPTH;
+    if (st.frames.length >= limit) {
+      await this.say(io, st, `${name}: maximum function nesting level exceeded (${limit})`);
+      throw new TooDeep();
+    }
+    const saved = { args: st.args, loops: st.loops, vars: assigns.map(([k]) => [k, st.vars.get(k)] as const) };
+    for (const [k, v] of assigns) this.setVar(st, k, v, true);
+    const frame = new Map<string, Var | undefined>();
+    st.frames.push(frame);
+    st.args = argv.slice(1);
+    // A loop around the call is not the function's: break and continue there do not leave it
+    st.loops = 0;
+    try {
+      return await this.stmt(body, st, io);
+    } catch (e) {
+      if (e instanceof Jump && e.kind === 'return') return e.n;
+      // Past the limit, bash leaves every function call and goes on after the outermost, which gives 1
+      if (e instanceof TooDeep && st.frames.length === 1) return 1;
+      throw e;
+    } finally {
+      st.frames.pop();
+      for (const [k, v] of [...frame, ...saved.vars]) {
+        if (v) st.vars.set(k, v);
+        else st.vars.delete(k);
+      }
+      st.args = saved.args;
+      st.loops = saved.loops;
+    }
+  }
+
   private env(st: State, assigns: [string, string][] = []): Map<string, string> {
     const env = new Map<string, string>();
     for (const [k, v] of st.vars) if (v.exported) env.set(k, v.value);
@@ -447,7 +508,7 @@ class Run {
       tty: io.tty,
       signal: this.o.signal,
       maxBuffer: this.config.limits.buffer,
-      exec: (a, o) => this.command(a, copy(st), { ...io, tty: false, ...o })
+      exec: (a, o) => this.command(a, copy(st), { ...io, tty: false, ...o }, [], true)
     };
     try {
       return await cmd.run(ctx);
@@ -606,9 +667,9 @@ class Run {
         this.setVar(st, 'PWD', path, true);
         return 0;
       }
-      case 'export':
-      case 'local': {
-        if (name === 'local') return err('can only be used in a function');
+      case 'local':
+        return this.local(args, st, io);
+      case 'export': {
         if (!args.length || args[0] === '-p') {
           for (const [k, v] of [...st.vars].sort(([a], [b]) => cmp(a, b))) if (v.exported) await io.stdout.write(`declare -x ${k}="${v.value.replace(/["\\$`]/g, '\\$&')}"\n`);
           return 0;
@@ -625,9 +686,17 @@ class Run {
         }
         return code;
       }
-      case 'unset':
-        for (const a of args) if (!a.startsWith('-')) st.vars.delete(a);
+      case 'unset': {
+        // -f: functions; -v: variables; neither: the variable, else the function of that name
+        const what = args.find((a) => a === '-f' || a === '-v');
+        for (const a of args) {
+          if (a.startsWith('-')) continue;
+          if (what === '-f') st.funcs.delete(a);
+          else if (st.vars.has(a) || what === '-v') st.vars.delete(a);
+          else st.funcs.delete(a);
+        }
         return 0;
+      }
       case 'set':
         return this.set(args, st, io);
       case 'read':
@@ -642,7 +711,10 @@ class Run {
       }
       case 'break':
       case 'continue': {
-        if (!st.loops) return 0;
+        if (!st.loops) {
+          await err("only meaningful in a `for', `while', or `until' loop");
+          return 0;
+        }
         const n = args.length ? Number(args[0]) : 1;
         if (!Number.isInteger(n) || n < 1) return err(`${args[0]}: loop count out of range`);
         throw new Jump(name, Math.min(n, st.loops));
@@ -663,8 +735,16 @@ class Run {
         }
         return v ? 0 : 1;
       }
-      case 'return':
-        return err("can only `return' from a function or sourced script");
+      case 'return': {
+        if (!st.frames.length) return err("can only `return' from a function or sourced script", 2);
+        const [a] = args;
+        if (a !== undefined && !/^[-+]?[0-9]+$/.test(a)) {
+          await err(`${a}: numeric argument required`);
+          throw new Jump('return', 2);
+        }
+        const n = a === undefined ? st.status : Number(a);
+        throw new Jump('return', ((n % 256) + 256) % 256);
+      }
       case 'type':
       case 'which':
       case 'command':
@@ -681,7 +761,7 @@ class Run {
         const cmd = args.slice(assigns.length);
         const [first] = cmd;
         if (first?.startsWith('-')) return err(`invalid option -- '${first.slice(1)}'`, 125);
-        if (first !== undefined) return this.command(cmd, copy(st), io, assigns);
+        if (first !== undefined) return this.command(cmd, copy(st), io, assigns, true);
         for (const [k, v] of this.env(st, assigns)) await io.stdout.write(`${k}=${v}\n`);
         return 0;
       }
@@ -697,9 +777,37 @@ class Run {
         sub.args = args.slice(3);
         sub.cond = 0;
         sub.loops = 0;
-        return this.script(script, sub, io, arg0);
+        return this.script(script, sub, io, arg0, true);
       }
     }
+  }
+
+  /** local: variables of the function being run, which its frame gives back as they were when it returns */
+  private async local(args: string[], st: State, io: Io): Promise<number> {
+    const frame = st.frames.at(-1);
+    if (!frame) {
+      await this.say(io, st, 'local: can only be used in a function');
+      return 1;
+    }
+    let code = 0;
+    for (const a of args) {
+      if (a.startsWith('-')) {
+        await this.say(io, st, `local: not supported in this shell: ${a}`);
+        return 2;
+      }
+      const [, k, v] = /^([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$/s.exec(a) ?? [];
+      if (k === undefined) {
+        await this.say(io, st, `local: \`${a}': not a valid identifier`);
+        code = 1;
+        continue;
+      }
+      const outer = st.vars.get(k);
+      if (!frame.has(k)) frame.set(k, outer);
+      // Unset until given a value; exported as the variable it hides was
+      if (v === undefined) st.vars.delete(k);
+      else st.vars.set(k, { value: v, exported: outer?.exported ?? false });
+    }
+    return code;
   }
 
   private async set(args: string[], st: State, io: Io): Promise<number> {
@@ -802,7 +910,7 @@ class Run {
 
   private async lookup(name: 'type' | 'which' | 'command', args: string[], st: State, io: Io): Promise<number> {
     if (name === 'command') {
-      if (args[0] !== '-v' && args[0] !== '-V') return args.length ? this.command(args, st, io) : 0;
+      if (args[0] !== '-v' && args[0] !== '-V') return args.length ? this.command(args, st, io, [], true) : 0;
       args = args.slice(1);
     }
     let code = 0;
@@ -810,10 +918,11 @@ class Run {
       if (a.startsWith('-')) continue;
       const isCommand = this.table.has(a) || EXTERNAL.has(a);
       const isBuiltin = BASH_BUILTINS.has(a) && (isOwnBuiltin(a) || this.table.has(a));
+      const isFunc = st.funcs.has(a);
       let line: string | undefined;
       if (name === 'which') line = isCommand ? `/bin/${a}` : undefined;
-      else if (name === 'command') line = isBuiltin || KEYWORDS.has(a) ? a : isCommand ? `/bin/${a}` : undefined;
-      else line = KEYWORDS.has(a) ? `${a} is a shell keyword` : isBuiltin ? `${a} is a shell builtin` : isCommand ? `${a} is /bin/${a}` : undefined;
+      else if (name === 'command') line = isFunc || isBuiltin || KEYWORDS.has(a) ? a : isCommand ? `/bin/${a}` : undefined;
+      else line = KEYWORDS.has(a) ? `${a} is a shell keyword` : isFunc ? `${a} is a function` : isBuiltin ? `${a} is a shell builtin` : isCommand ? `${a} is /bin/${a}` : undefined;
       if (line) await io.stdout.write(`${line}\n`);
       else {
         if (name === 'type') await this.say(io, st, `type: ${a}: not found`);
@@ -1021,7 +1130,7 @@ class Run {
     try {
       s = await this.exec(body, sub, { ...io, stdout: out, tty: false });
     } catch (e) {
-      if (e instanceof Jump) s = e.kind === 'exit' ? e.n : sub.status;
+      if (e instanceof Jump) s = leftWith(e, sub);
       else if (e instanceof Fatal) s = e.code;
       else if (e instanceof TooBig) {
         await this.say(io, st, 'command substitution: output too large');

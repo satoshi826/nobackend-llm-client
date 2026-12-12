@@ -314,6 +314,25 @@ export const CASES: Case[] = [
   { line: 'exit 4; echo no' },
   { line: 'false; exit' },
 
+  // ---- Functions (bash says "environment: line N:" for an error inside one, where this shell says "bash: line N:") ----
+  { line: 'greet() { echo "hello $1 ($# args: $*)"; }; greet world; greet "a b" c; function shout { echo "${1^^}"; }; shout hi; function both() { echo "[$@]"; }; both 1 2' },
+  { line: 'p() { for a in "$@"; do echo "<$a>"; done; shift; echo "$#:$1"; }; p "x y" z; echo "outer: $# $1"' },
+  { line: 'fib() { if (( $1 < 2 )); then echo $1; return; fi; echo $(( $(fib $(( $1 - 1 ))) + $(fib $(( $1 - 2 ))) )); }; fib 12' },
+  { line: 'fact() { local n=$1; if [ "$n" -le 1 ]; then echo 1; else echo $(( n * $(fact $((n - 1))) )); fi; }; fact 10; echo "n=[$n]"' },
+  { line: 'w() { local x=inner y; y=set; v; }; v() { echo "x=$x y=$y"; }; x=outer; w; echo "$x [$y]"; u() { local z; echo "[${z-unset}]"; }; z=1; u; echo $z' },
+  { line: 'export X=5; g() { local X=1; env | grep ^X=; }; g; echo $X; t() { echo "v=$V"; }; V=9 t; echo "after=[$V]"' },
+  { line: 'm() { return; }; false; m; echo m=$?; n() { return 300; }; n; echo n=$?; o() { true; return 7; echo no; }; o; echo o=$?' },
+  { line: 'q() { ( return 4 ); echo sub=$?; echo x | while read l; do return 5; done; echo pipe=$?; return 2; }; q; echo q=$?; r() { echo "[$(return 6; echo no)]"; }; r' },
+  { line: 'f() { echo out; echo err >&2; }; f > o.txt 2> e.txt; cat o.txt e.txt; f 2>&1 | tr a-z A-Z; f | wc -l; rm o.txt e.txt' },
+  { line: 'lines() { while read -r l; do echo "${#l}: $l"; done; }; printf "ab\\ncde\\n" | lines; lines < a.txt | sort -r', files: MIXED },
+  { line: 'count() { grep -c "$1" "$2"; }; for w in apple banana; do echo "$w $(count $w a.txt)"; done; inc() { c=$((c + 1)); }; c=0; inc; inc; echo c=$c', files: MIXED },
+  { line: 'b() { { echo in-group; }; }; b; s() ( cd dir; pwd ); s; pwd; i() if true; then echo if-body; fi; i', files: MIXED },
+  { line: 'e() { exit 3; }; (e); echo e=$?; set -e; k() { false; echo after-false; }; k; echo unreached' },
+  { line: 'cd() { echo "my cd $1"; }; cd /tmp; command cd dir && pwd; command -v cd; unset -f cd; cd ..; pwd; f() { :; }; f=1; unset f; f && echo still-f; unset f; f; echo $?', files: MIXED, loose: ['stderr'], why: 'the words of "command not found" differ' },
+  { line: 'for i in 1 2; do h() { break; }; h; echo i=$i; done; break; echo top=$?; local q=1; echo l=$?; return; echo r=$?; y() { return abc; }; y; echo y=$?', loose: ['stderr'], why: 'bash names the line of an error inside a function "environment"' },
+  { line: 'FUNCNEST=20; deep() { deep; }; deep\necho st=$?; d=0; down() { d=$((d + 1)); [ $d -lt 500 ] && down; }; unset FUNCNEST; down; echo d=$d', loose: ['stderr'], why: 'bash names the line of an error inside a function "environment"' },
+  { line: 'f() { echo one; }\nf\nf() {\n  echo two\n}\nf; f | cat' },
+
   // ---- Commands that are not there, and those that say what is ----
   { line: 'nosuchcmd; echo $?' },
   { line: './nope.sh; echo $?' },

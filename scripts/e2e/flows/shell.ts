@@ -1,5 +1,5 @@
-// The shell's own commands in the sandbox: sqlite3 on SQLite's WebAssembly (a file of the app's), and an output too long
-// for the model, cut in its middle
+// The shell's own commands in the sandbox: sqlite3 on SQLite's WebAssembly (a file of the app's), functions and date, and
+// an output too long for the model, cut in its middle
 import { addVenice, type Flow, send, sentMessages, settled } from './helpers.ts';
 
 const latest = (page: Parameters<Flow['run']>[0]['page']) => page.locator('[data-message-id]').last();
@@ -13,7 +13,7 @@ EOF`;
 export const shell: Flow = {
   name: 'shell',
   label:
-    'a bash line imports a CSV into a database file with sqlite3 and queries it, asking nothing, and the database is saved → the next line queries that file → a long output keeps its start and its last line, saying what was left out between',
+    'a bash line imports a CSV into a database file with sqlite3 and queries it, asking nothing, and the database is saved → the next line queries that file → a line defines a function and counts days with date, asking nothing → a long output keeps its start and its last line, saying what was left out between',
   async run({ page, url }) {
     await page.goto(url);
     await addVenice(page);
@@ -25,6 +25,10 @@ export const shell: Flow = {
     await settled(page);
     await send(page, bash("sqlite3 -json people.db 'select name from people where city = \"Oslo\"'"));
     await latest(page).getByText(/^結果: \[\{"name":"Ann"\},\s*\{"name":"Cy"\}\]$/).waitFor({ timeout: 30_000 });
+    await settled(page);
+
+    await send(page, bash('days() { local a=$(date -u -d "$1" +%s) b=$(date -u -d "$2" +%s); echo $(( (b - a) / 86400 )); }; echo "$(days 2026-12-12 2026-12-25) days, ending $(date -u -d \'2026-12-12 +13 days\' +%A)"'));
+    await latest(page).getByText(/^結果: 13 days, ending Friday$/).waitFor({ timeout: 30_000 });
     await settled(page);
 
     // What the model is given: the next request to the provider holds the result whole (the mock echoes only its start)

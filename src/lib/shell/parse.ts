@@ -55,7 +55,9 @@ export type Node =
   | { t: 'cfor'; init: Word; cond: Word; step: Word; body: Node; redirs: Redir[]; line: number }
   | { t: 'case'; word: Word; items: { patterns: Word[]; body: Node | null }[]; redirs: Redir[] }
   | { t: 'arith'; expr: Word; redirs: Redir[]; line: number }
-  | { t: 'cond'; expr: Cond; redirs: Redir[]; line: number };
+  | { t: 'cond'; expr: Cond; redirs: Redir[]; line: number }
+  /** name() BODY or function name BODY: BODY a compound command, with the redirections each call takes */
+  | { t: 'func'; name: string; body: Node };
 
 /** A line the shell cannot run: a syntax error (exit 2), or something it does not take */
 export class ParseError extends Error {
@@ -69,8 +71,12 @@ export class ParseError extends Error {
 }
 
 const META = ' \t\n;&|<>()';
-const UNSUPPORTED_KEYWORDS = new Set(['function', 'select', 'coproc', 'time']);
+const UNSUPPORTED_KEYWORDS = new Set(['select', 'coproc', 'time']);
+/** The commands a function's body may be: compound ones */
+const COMPOUND = new Set<Node['t']>(['group', 'if', 'loop', 'for', 'cfor', 'case', 'arith', 'cond']);
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*/;
+/** What a function may be named: a word with no quoting, expansion or slash, and not a number */
+const FUNC_NAME = /^(?![0-9]+$)[^/$`'"\\=]+$/;
 /** Longest first, so the first that matches is the operator */
 const REDIR_OPS = ['&>>', '<<<', '<<-', '&>', '>>', '<<', '>&', '<&', '>|', '<>', '>', '<'] as const;
 const ESCAPES = new Map(Object.entries({ n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', f: '\f', v: '\v', e: '\x1b', E: '\x1b', '\\': '\\', "'": "'", '"': '"', '?': '?' }));
@@ -296,8 +302,18 @@ class Parser {
     }
     const w = this.peekWord();
     if (w === null) return this.simple();
-    if (UNSUPPORTED_KEYWORDS.has(w)) this.unsupported(w === 'function' ? 'functions' : w);
+    if (UNSUPPORTED_KEYWORDS.has(w)) this.unsupported(w);
     switch (w) {
+      case 'function': {
+        this.keyword('function');
+        this.blanks();
+        const name = this.peekWord();
+        if (name === null) this.near();
+        if (!FUNC_NAME.test(name)) this.fail(`\`${name}': not a valid identifier`);
+        this.i += name.length;
+        if (this.op() === '(') this.parens();
+        return this.funcBody(name);
+      }
       case '{': {
         this.keyword('{');
         const body = this.list(['}']);
@@ -471,9 +487,28 @@ class Parser {
       n.words.push(this.word());
     }
     if (!n.words.length && !n.assigns.length && !n.redirs.length) this.near();
-    // name() { …: a function definition
-    if (n.words.length === 1 && !n.assigns.length && this.op() === '(' && this.s.slice(this.i).match(/^\(\s*\)/)) this.unsupported('functions');
-    return n;
+    // name() BODY: a function definition
+    const [word] = n.words;
+    const name = word && n.words.length === 1 && !n.assigns.length && !n.redirs.length && this.op() === '(' ? literal(word) : null;
+    if (name === null) return n;
+    if (!FUNC_NAME.test(name)) this.fail(`\`${name}': not a valid identifier`);
+    this.parens();
+    return this.funcBody(name);
+  }
+
+  /** The () after a function's name */
+  parens() {
+    this.take('(');
+    if (this.op() !== ')') this.near();
+    this.take(')');
+  }
+
+  /** A function's body, after its name and (): a compound command, on this line or the next */
+  funcBody(name: string): Node {
+    this.skipNewlines();
+    const body = this.command();
+    if (!COMPOUND.has(body.t)) this.fail('syntax error: a function\'s body must be a compound command, such as { …; }');
+    return { t: 'func', name, body };
   }
 
   redir(): Redir {

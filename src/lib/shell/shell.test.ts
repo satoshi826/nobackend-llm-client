@@ -34,12 +34,35 @@ describe('the shell', () => {
   });
 
   it('stops at what it does not take, before running anything', async () => {
-    for (const line of ['sleep 1 &', 'f() { echo; }', 'a=(1 2)', 'cat <(ls)', 'eval ls', 'echo ${!x}']) {
+    for (const line of ['sleep 1 &', 'a=(1 2)', 'cat <(ls)', 'eval ls', 'echo ${!x}', 'select x in a; do :; done']) {
       const r = await sh(`touch made; ${line}`);
       expect(r.code, line).toBe(2);
       expect(r.err, line).toMatch(/not supported in this shell/);
-      if (!line.startsWith('eval')) expect(await r.fs.stat('/w/made'), line).toBeNull();
+      if (line.startsWith('eval')) continue;
+      expect(await r.fs.stat('/w/made'), line).toBeNull();
+      expect(r.err, line).toMatch(/\(nothing of the command line ran: it is read whole before any of it runs\)\n$/);
     }
+    expect((await sh("bash -c 'a=(1)'")).err).toMatch(/nothing of this script ran/);
+  });
+
+  it('runs functions: arguments, local variables, return, recursion within a depth, redirections and pipes on a call', async () => {
+    const r = await sh(
+      [
+        'up() { local s="$*"; echo "${s^^} ($#)"; }',
+        'function count { grep -c "$1" "$2"; }',
+        'sum() { local t=0; for n in "$@"; do t=$((t + n)); done; echo $t; return $(( t > 9 )); }',
+        'up a b; count x f.txt; sum 1 2 3; echo "sum=$? s=[$s] t=[$t]"; sum 5 6 > out.txt; echo $?; cat out.txt; up q | tr Q W'
+      ].join('\n'),
+      { 'f.txt': 'x\ny\nx\n' }
+    );
+    expect(r.out).toBe('A B (2)\n2\n6\nsum=0 s=[] t=[]\n1\n11\nW (1)\n');
+    const known = await sh('up() { :; }; type up; command -v up; which up; echo $?; type function; up() ( exit 4 ); up; echo $?; unset -f up; up');
+    expect(known.out).toBe('up is a function\nup\n1\nfunction is a shell keyword\n4\n');
+    expect(known.err).toBe('bash: line 1: up: command not found\n');
+    // Past the depth, every call is left and the outermost gives 1; xargs and env run programs, which see no function
+    const deep = await sh('f() { f; }; f; echo "f=$?"; g() { echo g; }; echo x | xargs g; env g; echo $?');
+    expect(deep.out).toBe('f=1\n127\n');
+    expect(deep.err).toMatch(/^bash: line 1: f: maximum function nesting level exceeded \(1000\)\n/);
   });
 
   it('writes redirections, pipes and here-documents', async () => {

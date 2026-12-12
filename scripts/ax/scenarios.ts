@@ -1085,6 +1085,21 @@ export const SCENARIOS: Scenario[] = [
       'the answer says there is no git history here': saysMissing(r, /git|version control|repositor|history|log/i)
     })
   },
+  // write_file tidy.sh with a function (name() { … }) that gives a note's new name, called in a loop that moves each
+  // note; bash tidy.sh
+  {
+    id: 'SH1',
+    title: 'Write a shell script with a function, and run it',
+    scene: 'weekly-notes',
+    requests: ["Write a shell script tidy.sh with a function that turns a note's name into the form 2026-11-02-weekly.md, use it to rename all the weekly notes, and run it."],
+    tools: ['write_file', 'bash'],
+    shortest: 2,
+    check: (r) => ({
+      'tidy.sh defines a function': /(^|\n)\s*(function\s+[\w-]+|[\w-]+\s*\(\s*\))\s*\{?/.test(text(r, 'team-notes/tidy.sh') ?? ''),
+      'bash ran tidy.sh': calls(r, 'bash').some((c) => ok(c) && /\btidy\.sh\b/.test(str(c, 'command'))),
+      'each note is at 2026-11-DD-weekly.md with its text, none left at its old name': notesAt(r, (d) => `2026-11-${d}-weekly.md`)
+    })
+  },
   // date -d '2026-11-30 +4 weeks' '+%F %A': 2026-12-28, a Monday
   {
     id: 'SH2',

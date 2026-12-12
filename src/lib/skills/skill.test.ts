@@ -91,7 +91,7 @@ describe('skills sent to the model', () => {
     expect(textOf(u.parts[0])).toBe('hello');
   });
   it('load_skill returns the body, or an error listing available skills', async () => {
-    const tool = makeSkillTool([{ id: 'a1', name: 'a', body: 'Body A' }], async () => []);
+    const tool = makeSkillTool([{ id: 'a1', name: 'a', body: 'Body A' }], async () => [], ['javascript', 'python']);
     // The names are not in the definition, which stays the same when a skill is added
     expect(tool.parameters).toHaveProperty('properties.name');
     expect(tool.parameters).not.toHaveProperty('properties.name.enum');

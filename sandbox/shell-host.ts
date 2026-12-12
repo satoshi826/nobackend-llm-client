@@ -12,6 +12,7 @@ import { pythonCommands, type PythonHost } from './python-command';
 import { loadSqlite } from './sqlite-engine';
 import {
   parseHostAnswer,
+  type CodeLanguage,
   type CodeScript,
   type NodeJob,
   type NodeResult,
@@ -63,7 +64,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     const scripts: CodeScript[] = [];
     let sql: Promise<SqlEngine> | undefined;
     const sqlite = sqliteCommand(() => (sql ??= sqliteFiles().then(loadSqlite)));
-    const code = job.code === 'off' ? [] : codeCommands({ mode: job.code, record: (s) => scripts.push(s), first: ['/user', ...job.scratch] }, page, pyodide);
+    const code = job.languages.length ? codeCommands(job.languages, { mode: job.code, record: (s) => scripts.push(s), first: ['/user', ...job.scratch] }, page, pyodide) : [];
     const shell = makeShell({ commands: [...COMMANDS, sqlite, ...code], missing: (name) => missing.get(name), limits: job.limits });
     const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal });
     return { ...r, changes: fs.changes(), scripts };
@@ -75,10 +76,11 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
 }
 
 /**
- * python3 and node in this job (code: what they record, and the folders whose files they get first, the working
- * folder (the tree's /user) and the folders that are memory for this line), with the workers the page starts for them
+ * The commands of these languages in this job, python3 and node (code: what they record, and the folders whose files
+ * they get first, the working folder (the tree's /user) and the folders that are memory for this line), with the
+ * workers the page starts for them
  */
-function codeCommands(code: CodeHost, page: PageLink | undefined, pyodide: () => Promise<PyodideFiles>) {
+function codeCommands(languages: CodeLanguage[], code: CodeHost, page: PageLink | undefined, pyodide: () => Promise<PyodideFiles>) {
   const pythonEnded = new Map<number, (why: string) => void>();
   const nodeEnded = new Map<number, (r: NodeResult) => void>();
   const nodeOut = new Map<number, (stream: 'stdout' | 'stderr', text: string) => void>();
@@ -127,5 +129,5 @@ function codeCommands(code: CodeHost, page: PageLink | undefined, pyodide: () =>
       })
     );
   };
-  return [...pythonCommands(python), nodeCommand({ ...code, run, parse })];
+  return [...(languages.includes('python') ? pythonCommands(python) : []), ...(languages.includes('javascript') ? [nodeCommand({ ...code, run, parse })] : [])];
 }

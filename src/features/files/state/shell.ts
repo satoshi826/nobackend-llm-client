@@ -62,7 +62,7 @@ const bytesOf = async (c: Uint8Array | string | Blob | null | undefined): Promis
 export function shellOf(d: ShellDeps) {
   const limits = { stdout: scaled(STDOUT, d.scale, 800), stderr: scaled(STDERR, d.scale, 400), buffer: BUFFER };
   const conv = (): Conversation | undefined => conversations.value.find((c) => c.id === d.convId);
-  return async function shell(line: string, { missing, code, signal }: ShellOptions): Promise<ShellCall> {
+  return async function shell(line: string, { missing, code, languages, signal }: ShellOptions): Promise<ShellCall> {
     await ensureCatalog();
     const store = skillStore(d.skills);
     const skills = new Tree();
@@ -87,7 +87,7 @@ export function shellOf(d: ShellDeps) {
     const bytes = async (id: string): Promise<Uint8Array> => bytesOf(inSkills(id) ? await store.read(id, 'current', '') : await fdb.readStored(id));
     const served = new Map<string, Uint8Array>();
     const r = await runShell(
-      { line, cwd: st.cwd, env: { HOME: st.cwd, USER: 'user', PATH: '/bin' }, tty: true, tree: st.entries, scratch: st.scratch, missing, limits, code },
+      { line, cwd: st.cwd, env: { HOME: st.cwd, USER: 'user', PATH: '/bin' }, tty: true, tree: st.entries, scratch: st.scratch, missing, limits, code, languages },
       {
         async read(e: ShellEntry) {
           const data = await bytes(e.id);

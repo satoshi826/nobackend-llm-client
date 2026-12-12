@@ -28,7 +28,8 @@ import { t as tm } from '../../../lib/messages';
 import { fetchFromWeb } from '../../../state/fetch-page';
 import type { Fetched } from '../../../lib/fetcher/protocol';
 import { SANDBOX_REFETCH } from '../../../lib/fetcher/config';
-import { settings } from '../../../state/settings';
+import { codeLanguages, settings } from '../../../state/settings';
+import { CODE_LANGUAGES } from '../../../../sandbox/shell-protocol';
 import type { SandboxReach } from '../../../lib/sandbox/client';
 import { installedPython, installPython } from '../../../lib/sandbox/python';
 import { catalogLoads, fileList, refreshFiles, textOf } from './lists';
@@ -416,6 +417,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         })(line, o);
       },
       codePermission: () => settings.value.toolPermissions[RUN_CODE] ?? 'ask',
+      codeLanguages: () => codeLanguages(settings.value),
       python: { installed: async () => !!(await installedPython()), install: installPython },
       deletesFreely: () => settings.value.toolPermissions[DELETE_FILES] === 'allow',
       toolNames: () => toolsNow(ctx)
@@ -447,9 +449,10 @@ const NO_OUTSIDE: OutsideFiles = { files: [], moved: [] };
 
 /**
  * Run a line of the user's own (a Run button) at once, with no card: in a conversation (its working folder,
- * /attachments/ and /skills/, as its model's lines) or in a folder of the Files tab. Its changes are the user's, all
- * made, but none when one would be asked about on a model's card (a skill, an AGENTS.md, or a delete while deletes
- * ask): code from a model's answer must not make those unseen. signal: closing its output stops it
+ * /attachments/ and /skills/, as its model's lines) or in a folder of the Files tab, with node and python3 whatever
+ * models may run. Its changes are the user's, all made, but none when one would be asked about on a model's card (a
+ * skill, an AGENTS.md, or a delete while deletes ask): code from a model's answer must not make those unseen. signal:
+ * closing its output stops it
  */
 export async function runAsUser(line: string, place: RunPlace, reach: SandboxReach, signal?: AbortSignal): Promise<UserRun> {
   const conv = 'conv' in place ? conversations.value.find((c) => c.id === place.conv) : undefined;
@@ -471,7 +474,7 @@ export async function runAsUser(line: string, place: RunPlace, reach: SandboxRea
     deleted: (files) => deletedFiles(files, !!conv?.temporary),
     scale: 1,
     reach: () => reach
-  })(line, { missing: {}, code: 'run', signal });
+  })(line, { missing: {}, code: 'run', languages: [...CODE_LANGUAGES], signal });
   const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, ...(r.blocked ? { blocked: r.blocked } : {}), changes: [] };
   if (r.stopped) return { ...base, unsaved: { why: 'stopped', detail: r.stopped } };
   if (r.refused || r.verdict === 'ask' || (r.verdict === 'askDelete' && settings.value.toolPermissions[DELETE_FILES] !== 'allow')) return { ...base, unsaved: { why: 'refused' } };

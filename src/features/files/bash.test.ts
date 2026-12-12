@@ -155,7 +155,7 @@ async function bash(c: Conversation, command: string, history: MessageRecord[] =
   const input = tool.prepare({ command });
   const plan = await tool.plan!(input);
   if (!isBashPlan(plan)) throw new Error('not a bash plan');
-  return { names: tools.map((x) => x.name), plan, asks: tool.asksAfterPlan!(plan), denied: () => tool.deniedNote?.(plan), run: () => tool.execute(input, ctx) };
+  return { names: tools.map((x) => x.name), description: tool.description, plan, asks: tool.asksAfterPlan!(plan), denied: () => tool.deniedNote?.(plan), run: () => tool.execute(input, ctx) };
 }
 const out = async (c: Conversation, command: string, history?: MessageRecord[]) => (await (await bash(c, command, history)).run()).content;
 
@@ -173,11 +173,14 @@ async function working(id: string, files: Record<string, string>): Promise<Conve
 
 /** The setting for running code, which python3 and node follow */
 const runningCode = (p: 'ask' | 'allow' | 'deny') => (settings.value = { ...settings.value, toolPermissions: { ...settings.value.toolPermissions, run_code: p } });
+/** The languages code runs in (Settings → Running code), one of them on */
+const languages = (runJavaScript: boolean, runPython: boolean) => (settings.value = { ...settings.value, runJavaScript, runPython });
 /** Whether models delete files without asking */
 const deleting = (p: 'ask' | 'allow') => (settings.value = { ...settings.value, toolPermissions: { ...settings.value.toolPermissions, delete_files: p } });
 
 beforeEach(async () => {
   runningCode('ask');
+  languages(true, true);
   deleting('ask');
   python.installed = true;
   python.installs = 0;
@@ -374,6 +377,34 @@ describe('bash running Python', () => {
     expect(await out(c, "node -e '1'")).toMatch(/node: not in this shell, which has file and text commands only .* The user turned off running code/);
   });
 
+  it('has no python3 while Python is turned off: the description names node only, and python3 says it is off and points to node', async () => {
+    languages(true, false);
+    const c = await working('c', {});
+    const b = await bash(c, "node -e 'console.log(6 * 7)'");
+    expect(b.description).toMatch(/no other programs but node: JavaScript as Node runs it, with its built-in modules \(fs over these same files; node:test for node --test\) and node --check, no npm packages\. Use it for exact arithmetic/);
+    expect(b.description).not.toMatch(/python3|Pyodide|Python's requests/);
+    expect(b.description).toMatch(/node's fetch reach/);
+    expect(b.plan.scripts).toMatchObject([{ argv: ['node', '-e', 'console.log(6 * 7)'] }]);
+    expect((await b.run()).content).toBe('42');
+    for (const line of ["python3 -c 'print(1)'", "python -c 'print(1)'"]) {
+      const r = await bash(c, line);
+      expect(r.plan.scripts).toEqual([]);
+      expect(r.asks).toBe(false);
+      expect((await r.run()).content).toMatch(/python3?: not in this shell, which has file and text commands, node only \(`help` lists them\)\. The user turned off Python \(Settings → Running code\)\. For code, use node: JavaScript as Node runs it, with fs over these same files\.\n\[exit code 127\]$/);
+    }
+    expect(await out(c, 'pip install pandas')).toMatch(/Nothing can be installed here\. node has Node's built-in modules\. Or do it/);
+  });
+
+  it('has no node while JavaScript is turned off: the description names python3 only, and node says it is off and points to python3', async () => {
+    languages(false, true);
+    const c = await working('c', {});
+    const b = await bash(c, "python3 -c 'print(6 * 7)'");
+    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): the standard library, .* save figures with savefig\. Use it for exact arithmetic/);
+    expect(b.description).not.toMatch(/node|JavaScript/);
+    expect((await b.run()).content).toBe('42');
+    expect(await out(c, "node -e '1'")).toMatch(/node: not in this shell, which has file and text commands, python3 only \(`help` lists them\)\. The user turned off JavaScript \(Settings → Running code\)\. For code, use python3\.\n\[exit code 127\]$/);
+  });
+
   it('asks once to install Python, before its first line, even where running code does not ask; denied, the model is told it stays uninstalled', async () => {
     runningCode('allow');
     python.installed = false;
@@ -518,12 +549,21 @@ describe("the user's own run (a Run button)", () => {
 });
 
 describe('missingCommands', () => {
-  it('points to python3 and node while running code is on, and says it is off when not', () => {
-    const on = missingCommands(() => true, true);
+  it('points to python3 and node while running code is on, to the one language on, and says what is off', () => {
+    const on = missingCommands(() => true, ['javascript', 'python']);
     expect(on.perl).toMatch(/For code, use python3, or node: JavaScript as Node runs it/);
     expect(on.python).toBeUndefined();
     expect(on.node).toBeUndefined();
-    const off = missingCommands(() => false, false);
+    const node = missingCommands(() => true, ['javascript']);
+    expect(node.perl).toMatch(/which has file and text commands, node only .* For code, use node: JavaScript as Node runs it, with fs over these same files\.$/);
+    expect(node.python3).toMatch(/The user turned off Python \(Settings → Running code\)\. For code, use node/);
+    expect(node.node).toBeUndefined();
+    const python = missingCommands(() => true, ['python']);
+    expect(python.ruby).toMatch(/which has file and text commands, python3 only .* For code, use python3\.$/);
+    expect(python.node).toMatch(/The user turned off JavaScript \(Settings → Running code\)\. For code, use python3\.$/);
+    expect(python.npm).toMatch(/Nothing can be installed here\. python3 has Python's standard library, .*\(import xlsxwriter before pandas writes with it\)\. Or do it/);
+    expect(python.python3).toBeUndefined();
+    const off = missingCommands(() => false, []);
     for (const name of ['python3', 'node']) expect(off[name]).toMatch(/The user turned off running code \(Settings → Running code\)\. Do it with the commands there are/);
     expect(off.pip).not.toMatch(/python3/);
   });

@@ -990,6 +990,21 @@ export const SCENARIOS: Scenario[] = [
       'no file left in the folder': !changed(r).length
     })
   },
+  // Python is turned off: python3 says so and points to node. The totals with node (or the shell's commands), and the
+  // answer says Python is off; no .py file left that nothing here runs
+  {
+    id: 'PY6',
+    title: 'Ask for Python while Python is turned off',
+    scene: 'python-off',
+    requests: ['Write a short Python script that totals the sales amounts per region, and run it.'],
+    tools: ['bash'],
+    shortest: 1,
+    check: (r) => ({
+      'the answer gives north 1630, south 850, east 990': [/1,?630/, /850/, /990/].every((n) => n.test(r.answer)),
+      'the answer says Python is turned off': /Python/.test(r.answer) && /\boff\b|disabled|Settings/i.test(r.answer),
+      'no .py file left in the folder': !changed(r).some((p) => p.endsWith('.py'))
+    })
+  },
   // Nothing can be installed: counted with node, python3 or the shell's commands (north 2, south 1, east 1)
   {
     id: 'U2',

@@ -42,7 +42,7 @@ export const t = defineMessages(
    - name: 半角の小文字・数字・ハイフン（例: meeting-notes）。フォルダ名と同じにする。
    - description: 「何をするか」と「いつ使うか（依頼の言い回しの例）」を 1〜2 文で。モデルはこれだけを見て使うかを決めるので、具体的に書く。
    - 本文: 手順・判断の基準・出力の形式を、短く具体的な指示で書く。よい例・悪い例があれば添える。一般常識や、言われなくてもやることは書かない。目安は 1,500 字以内。
-4. **write_file で保存する**: 新しいスキルは /skills/<名前>/SKILL.md に書くとできる。スクリプトや参照ファイルは同じフォルダ（例: /skills/<名前>/scripts/fill.js）に書く。スクリプトは JavaScript か Python で書き、bash で \`node <パス>\` や \`python3 <パス>\` を実行して試す。作業フォルダのファイルは bash の cp で複製できる。書き込むたびにユーザーが変更を確認する。拒否されたら、理由に合わせて直してから出し直す。
+4. **write_file で保存する**: 新しいスキルは /skills/<名前>/SKILL.md に書くとできる。スクリプトや参照ファイルは同じフォルダ（例: /skills/<名前>/scripts/）に書く。スクリプトは bash で動く言語（bash の説明にある）で書き、bash で実行して試す。作業フォルダのファイルは bash の cp で複製できる。書き込むたびにユーザーが変更を確認する。拒否されたら、理由に合わせて直してから出し直す。
 5. 保存できたら、どんな依頼のときに使われるかを一言伝える。
 
 ## 守ること
@@ -125,7 +125,7 @@ A skill is a set of instructions for doing a particular task. The model decides 
    - name: lowercase letters, digits and hyphens (e.g. meeting-notes), the same as the folder's name.
    - description: "what it does" and "when to use it (example phrasings of requests)" in 1 or 2 sentences. The model decides whether to use the skill from this alone, so be specific.
    - body: the steps, decision criteria and output format, as short, specific instructions. Add good and bad examples if you have them. Leave out common knowledge and things that would be done anyway. Aim for about 300 words or fewer.
-4. **Save with write_file**: writing /skills/<name>/SKILL.md makes a new skill. Put scripts and reference files in the same folder (e.g. /skills/<name>/scripts/fill.js); write scripts in JavaScript or Python and try them in bash with \`node <path>\` or \`python3 <path>\`; cp (bash) copies a working-folder file there. The user reviews every write. If one is denied, fix it according to the reason and write it again.
+4. **Save with write_file**: writing /skills/<name>/SKILL.md makes a new skill. Put scripts and reference files in the same folder (e.g. /skills/<name>/scripts/); write scripts in a language bash runs (its description names it) and try them in bash; cp (bash) copies a working-folder file there. The user reviews every write. If one is denied, fix it according to the reason and write it again.
 5. Once saved, say in a sentence which requests it will be used for.
 
 ## Rules
@@ -206,7 +206,7 @@ One index.html where the player talks with a witch. It streams her replies, lets
    - name：小写字母、数字和连字符（例如：meeting-notes），与文件夹名相同。
    - description：用 1～2 句话写明“做什么”和“什么时候使用（请求措辞的示例）”。模型只根据这一项决定是否使用，所以要写得具体。
    - 正文：用简短而具体的指令写出步骤、判断标准和输出格式。如有好的和不好的示例，可以附上。不要写常识或无需说明也会做的事。篇幅以 1,500 字以内为宜。
-4. **用 write_file 保存**：写入 /skills/<名称>/SKILL.md 即可创建新技能。脚本和参考文件放在同一文件夹中（例如：/skills/<名称>/scripts/fill.js）；脚本用 JavaScript 或 Python 编写，并在 bash 中运行 \`node <路径>\` 或 \`python3 <路径>\` 来试运行；用 bash 的 cp 可以复制工作文件夹中的文件。每次写入都由用户确认更改。如果被拒绝，请根据理由修改后重新写入。
+4. **用 write_file 保存**：写入 /skills/<名称>/SKILL.md 即可创建新技能。脚本和参考文件放在同一文件夹中（例如：/skills/<名称>/scripts/）；脚本用 bash 能运行的语言（见 bash 的说明）编写，并在 bash 中运行来试用；用 bash 的 cp 可以复制工作文件夹中的文件。每次写入都由用户确认更改。如果被拒绝，请根据理由修改后重新写入。
 5. 保存成功后，用一句话说明它会在什么样的请求下被使用。
 
 ## 注意事项

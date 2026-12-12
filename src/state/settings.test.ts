@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, settingsFrom } from './settings';
+import { codeLanguages, DEFAULT_SETTINGS, settingsFrom, switchLanguage } from './settings';
 import { PRESETS } from '../lib/providers/registry';
 import { PASSTHROUGH_HEADERS } from '../lib/vault/protocol';
 
@@ -21,6 +21,26 @@ describe('stored settings', () => {
   it('read anything but an object as the defaults', () => {
     expect(settingsFrom(undefined)).toEqual(DEFAULT_SETTINGS);
     expect(settingsFrom('settings')).toEqual(DEFAULT_SETTINGS);
+  });
+});
+
+describe('the languages models run code in', () => {
+  const withCode = (run_code: 'ask' | 'deny', runJavaScript: boolean, runPython: boolean) => ({ ...DEFAULT_SETTINGS, runJavaScript, runPython, toolPermissions: { ...DEFAULT_SETTINGS.toolPermissions, run_code } });
+  it('are those turned on', () => {
+    expect(codeLanguages(DEFAULT_SETTINGS)).toEqual(['javascript', 'python']);
+    expect(codeLanguages(withCode('ask', true, false))).toEqual(['javascript']);
+    expect(codeLanguages(withCode('ask', false, true))).toEqual(['python']);
+  });
+  it('turn off one at a time; the last one on turns the permission to "Don\'t use" instead, both back on for later', () => {
+    expect(switchLanguage(withCode('ask', true, true), 'python', false)).toEqual({ runPython: false });
+    expect(switchLanguage(withCode('ask', true, false), 'python', true)).toEqual({ runPython: true });
+    const off = { ...withCode('ask', true, false), ...switchLanguage(withCode('ask', true, false), 'javascript', false) };
+    expect(off).toMatchObject({ runJavaScript: true, runPython: true, toolPermissions: { run_code: 'deny' } });
+    expect(codeLanguages(off)).toEqual([]);
+    expect(codeLanguages({ ...off, toolPermissions: { ...off.toolPermissions, run_code: 'ask' } })).toEqual(['javascript', 'python']);
+  });
+  it('are none while models may not run code', () => {
+    expect(codeLanguages(withCode('deny', true, true))).toEqual([]);
   });
 });
 

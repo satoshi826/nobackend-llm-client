@@ -1,16 +1,16 @@
-// Settings → コードの実行: the sandbox, for chat (the shell's python3 and node, "Run" on code blocks) and files (HTML / SVG),
-// and the Python python3 runs, installed in this browser
+// Settings → コードの実行: the sandbox, for chat (the shell's python3 and node, each language turned on or off for
+// models, "Run" on code blocks) and files (HTML / SVG), and the Python python3 runs, installed in this browser
 import { useEffect, useState } from 'preact/hooks';
-import { saveSettings, settings } from '../../state/settings';
+import { saveSettings, settings, switchLanguage } from '../../state/settings';
 import { allowSites, removeSite, sandboxSites, siteOf } from '../../state/sandbox-sites';
 import { SANDBOX_NETWORKS } from '../../lib/sandbox/client';
 import { installedPython, installPython, PYTHON_SIZE, removePython, type PythonInstall } from '../../lib/sandbox/python';
 import { onTableWrite } from '../../lib/db/changes';
-import { formatBytes, formatDate } from '../../lib/i18n';
+import { formatBytes, formatDate, formatNumber } from '../../lib/i18n';
 import { messageOf } from '../../lib/parse';
 import { PYODIDE_VERSION } from '../../../sandbox/shell-protocol';
-import { Button, Icon, IconButton, Segmented, Spinner, TextField } from '../../components/ui';
-import { Group, PermissionRow, Row, ToggleRow } from '../../components/settings/settings-ui';
+import { Button, Disclosure, Icon, IconButton, Segmented, Spinner, TextField } from '../../components/ui';
+import { Group, PermissionRow, Row, Switch, ToggleRow } from '../../components/settings/settings-ui';
 import { RUN_CODE } from '../files';
 import { t } from './messages';
 import { sentences } from '../../components/messages';
@@ -72,8 +72,12 @@ function Sites() {
   );
 }
 
-/** The Python python3 runs: installed or not, what it takes and what each package takes; installed now, or removed with them */
-function PythonGroup() {
+/**
+ * The Python python3 runs, in its row under the code permission: installed or not, installed now or removed, and the
+ * packages kept with it (folded). switchable: models may run code, so its switch is there (else Run still uses it)
+ */
+function PythonRow({ switchable }: { switchable: boolean }) {
+  const s = settings.value;
   // undefined until read; null: not installed
   const [python, setPython] = useState<PythonInstall | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -90,66 +94,69 @@ function PythonGroup() {
       .catch((e: unknown) => setFailed(messageOf(e)))
       .finally(() => setBusy(false));
   };
-  const control =
-    python === undefined ? null : busy ? (
-      <Spinner class="size-4" />
-    ) : python ? (
-      <Button variant="danger" onClick={() => void removePython()}>
-        <Icon name="trash" />
-        {t('settings.python.remove')}
-      </Button>
-    ) : (
-      <Button variant="outline" onClick={install}>
-        <Icon name="download" />
-        {t('settings.python.install')}
-      </Button>
-    );
+  const packages = python?.packages ?? [];
+  const packagesLabel = t('settings.python.packages', { n: formatNumber(packages.length) });
   return (
-    <Group title="Python" footer={t('settings.python.note')}>
-      <Row
-        label={`Pyodide ${PYODIDE_VERSION}`}
-        hint={
-          python === undefined
-            ? undefined
-            : python
-              ? t('settings.python.installed', { size: formatBytes(python.bytes), date: formatDate(python.at) })
-              : t('settings.python.notInstalled', { size: formatBytes(PYTHON_SIZE) })
-        }
-        control={control}
-      />
-      {failed && <Row hint={t('settings.python.failed', { detail: failed })} />}
-      {python && (
-        <Row
-          label={t('settings.python.packages')}
-          hint={python.packages.length ? undefined : t('settings.python.noPackages')}
-          below={
-            python.packages.length > 0 && (
-              <ul aria-label={t('settings.python.packages')} class="divide-y divide-line rounded-lg bg-sunken text-xs">
-                {python.packages.map((p) => (
-                  <li key={p.name} class="flex items-baseline justify-between gap-3 px-3 py-1.5">
-                    <span class="min-w-0 font-mono break-all">{`${p.name} ${p.version}`}</span>
-                    <span class="shrink-0 text-muted tabular-nums">{formatBytes(p.bytes)}</span>
-                  </li>
-                ))}
-              </ul>
-            )
-          }
-        />
-      )}
-    </Group>
+    <Row
+      label="Python"
+      help={sentences(switchable && t('settings.languagesHelp'), t('settings.python.help'))}
+      hint={
+        python === undefined
+          ? undefined
+          : python
+            ? t('settings.python.installed', { version: PYODIDE_VERSION, size: formatBytes(python.bytes), date: formatDate(python.at) })
+            : t('settings.python.notInstalled', { version: PYODIDE_VERSION, size: formatBytes(PYTHON_SIZE) })
+      }
+      control={switchable && <Switch label="Python" checked={s.runPython} onChange={(v) => saveSettings(switchLanguage(s, 'python', v))} />}
+      below={
+        python !== undefined && (
+          <div class="space-y-2.5">
+            {python ? (
+              <Button variant="danger" onClick={() => void removePython()}>
+                <Icon name="trash" />
+                {t('settings.python.remove')}
+              </Button>
+            ) : (
+              <Button variant="outline" disabled={busy} onClick={install}>
+                {busy ? <Spinner class="size-4" /> : <Icon name="download" />}
+                {t('settings.python.install')}
+              </Button>
+            )}
+            {failed && <p class="text-xs leading-5 text-muted">{t('settings.python.failed', { detail: failed })}</p>}
+            {packages.length > 0 && (
+              <Disclosure class="text-xs" summary={packagesLabel}>
+                <ul aria-label={packagesLabel} class="mt-2 divide-y divide-line rounded-lg bg-glass">
+                  {packages.map((p) => (
+                    <li key={p.name} class="flex items-baseline justify-between gap-3 px-3 py-1.5">
+                      <span class="min-w-0 font-mono break-all">{`${p.name} ${p.version}`}</span>
+                      <span class="shrink-0 text-muted tabular-nums">{formatBytes(p.bytes)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </Disclosure>
+            )}
+          </div>
+        )
+      }
+    />
   );
 }
 
 export function SandboxSettings() {
   const s = settings.value;
+  const modelsRun = (s.toolPermissions[RUN_CODE] ?? 'ask') !== 'deny';
   return (
     <div class="space-y-8">
       <Group>
-        <PermissionRow label={t('settings.tool')} help={sentences(t('settings.desc'), t('settings.toolDesc'))} tools={[RUN_CODE]} />
+        <PermissionRow label={t('settings.tool')} help={sentences(t('settings.desc'), t('settings.toolDesc'))} tools={[RUN_CODE]}>
+          {/* The languages models may use, while they may run code: turning off the last one on sets "Don't use".
+              Python stays, for its install, which Run uses whatever models may */}
+          {modelsRun && <ToggleRow checked={s.runJavaScript} onChange={(v) => saveSettings(switchLanguage(s, 'javascript', v))} label="JavaScript" help={t('settings.languagesHelp')} />}
+          <PythonRow switchable={modelsRun} />
+        </PermissionRow>
         <ToggleRow checked={s.codeRunButtons} onChange={(v) => saveSettings({ codeRunButtons: v })} label={t('settings.runButtons')} help={t('settings.runButtonsHelp')} />
         <ToggleRow checked={s.htmlFilePreview} onChange={(v) => saveSettings({ htmlFilePreview: v })} label={t('settings.htmlPreview')} help={t('settings.htmlPreviewHelp')} />
       </Group>
-      <PythonGroup />
       <Group title={t('settings.network')} footer={t(`settings.network.${s.sandboxNetwork}Desc`)}>
         <Row
           below={

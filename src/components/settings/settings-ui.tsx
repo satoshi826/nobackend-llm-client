@@ -78,6 +78,11 @@ export function Row({ label, hint, help, control, below, disabled }: { label?: s
   );
 }
 
+/** Settings that go with the one above them, recessed under it */
+function Recessed({ children }: { children: ComponentChildren }) {
+  return <div class="divide-y divide-line rounded-xl bg-sunken [&>div]:px-3">{children}</div>;
+}
+
 /**
  * A setting turned on or off, in a group: its name (with help beside it) and hint name the switch. What only matters
  * while it is on (children) opens under it, recessed, and is not shown while it is off
@@ -105,8 +110,8 @@ export function ToggleRow({ checked, onChange, label, hint, help, children }: { 
         <Switch id={id} class="mt-0.5" checked={checked} onChange={onChange} />
       </div>
       {children && (
-        <Collapse open={checked}>
-          <div class="mt-3 divide-y divide-line rounded-xl bg-sunken [&>div]:px-3">{children}</div>
+        <Collapse open={checked} class="mt-3">
+          <Recessed>{children}</Recessed>
         </Collapse>
       )}
     </div>
@@ -118,13 +123,16 @@ export function Switch({ id, checked, onChange, label, disabled, class: classNam
   return <input id={id} type="checkbox" role="switch" class={cx('switch shrink-0', className)} checked={checked} disabled={disabled} aria-label={label} onChange={(e) => onChange(e.currentTarget.checked)} />;
 }
 
-/** "Confirm before running" as a row of a group; saved for every tool in tools, read from the first */
-export function PermissionRow({ label, hint, help, tools, fallback = 'ask' }: { label: string; hint?: string; help?: string; tools: string[]; fallback?: Permission }) {
+/**
+ * "Confirm before running" as a row of a group; saved for every tool in tools, read from the first. What goes with it
+ * (children) is recessed under it; what only matters while the tools may be used is left out by the caller then
+ */
+export function PermissionRow({ label, hint, help, tools, fallback = 'ask', children }: { label: string; hint?: string; help?: string; tools: string[]; fallback?: Permission; children?: ComponentChildren }) {
   const perms = settings.value.toolPermissions;
   const save = (v: Permission) => void saveSettings({ toolPermissions: { ...perms, ...Object.fromEntries(tools.map((n) => [n, v])) } });
   const [first] = tools;
   const current = (first === undefined ? undefined : perms[first]) ?? fallback;
-  return (
+  const row = (
     <Row
       label={label}
       hint={hint}
@@ -142,6 +150,15 @@ export function PermissionRow({ label, hint, help, tools, fallback = 'ask' }: { 
         </Select>
       }
     />
+  );
+  if (!children) return row;
+  return (
+    <div>
+      {row}
+      <div class="px-4 pb-3">
+        <Recessed>{children}</Recessed>
+      </div>
+    </div>
   );
 }
 

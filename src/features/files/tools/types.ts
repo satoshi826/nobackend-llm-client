@@ -8,7 +8,7 @@ import type { InspectView, PageInspection, SiteAnswer } from '../../../lib/sandb
 import type { StandInReply } from '../../../lib/chat/completions';
 import type { MovedName } from '../../../lib/model-path';
 import type { SyntaxProblem } from '../syntax';
-import type { CodeScript, Cuts, ShellJob } from '../../../lib/sandbox/shell';
+import type { CodeLanguage, CodeScript, Cuts, ShellJob } from '../../../lib/sandbox/shell';
 import type { Permission } from '../../../lib/tools/types';
 import type { Verdict } from '../../../lib/file-access';
 import { finiteOf, isOneOf, isRecord, isStrings, stringOf } from '../../../lib/parse';
@@ -115,6 +115,8 @@ export interface FileToolDeps {
   shell(line: string, o: ShellOptions): Promise<ShellCall>;
   /** Whether models may run code (RUN_CODE: python3 and node): without asking, asking, or not */
   codePermission(): Permission;
+  /** The languages models may run code in (none while they may not): their commands are the shell's, the others not */
+  codeLanguages(): CodeLanguage[];
   /** Whether the Python python3 runs is installed in this browser, and installing it (the user agreed) */
   python: { installed(): Promise<boolean>; install(): Promise<void> };
   /** Whether the user let models delete files without asking (DELETE_FILES) */
@@ -133,10 +135,14 @@ export type PlannedChange =
   | { kind: 'delete'; path: string; bytes: number; text?: () => Promise<string>; uses?: FileUses }
   | { kind: 'move' | 'copy'; from: string; to: string; bytes: number; text?: () => Promise<string>; replaces: boolean };
 
-/** How the shell runs a line: what "command not found" says of these names instead, and what python3 and node do */
+/**
+ * How the shell runs a line: what "command not found" says of these names instead, what python3 and node do, and
+ * which of them there are
+ */
 export interface ShellOptions {
   missing: Record<string, string>;
   code: ShellJob['code'];
+  languages: CodeLanguage[];
   signal?: AbortSignal;
 }
 

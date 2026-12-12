@@ -6,6 +6,7 @@ import { detectLang, getLang, LANGS, setLang, setLanguageTracker, type Lang } fr
 import { loadLanguage } from '../lib/i18n/load';
 import { PERMISSIONS, type Permission } from '../lib/tools/types';
 import { SANDBOX_NETWORKS, type SandboxNetwork } from '../lib/sandbox/client';
+import { CODE_LANGUAGES, type CodeLanguage } from '../../sandbox/shell-protocol';
 import { booleanOf, fieldsOf, finiteOf, isOneOf, listOf, recordOf, stringOf, stringsOf } from '../lib/parse';
 
 export type { ModelSort, ModelFilter } from '../lib/model-list';
@@ -71,8 +72,15 @@ export interface Settings {
   developerMode: boolean;
   /** Offer models the tools that tell about this app: about_app and list_models (Settings → 情報; features/about) */
   appInfoTools: boolean;
-  /** "Run" on html / svg / js code blocks (they run in the sandbox) */
+  /** "Run" on html / svg / js / python code blocks and on .js / .py files (they run in the sandbox) */
   codeRunButtons: boolean;
+  /**
+   * The languages models run code in, while they may run code (Settings → Running code): the commands of the model's
+   * shell, node and python3. Run, the user's own, runs both whatever these say. Never both off: turning off the last one
+   * on sets the permission to "Don't use" instead (switchLanguage)
+   */
+  runJavaScript: boolean;
+  runPython: boolean;
   /** HTML / SVG files open as a page (else as code, and the page runs only when asked) */
   htmlFilePreview: boolean;
   /** What pages and code in the sandbox reach: only the sites on the user's list (state/sandbox-sites.ts), any https address, or nothing (lib/sandbox/client.ts) */
@@ -124,6 +132,8 @@ export const DEFAULT_SETTINGS: Settings = {
   developerMode: false,
   appInfoTools: false,
   codeRunButtons: true,
+  runJavaScript: true,
+  runPython: true,
   htmlFilePreview: true,
   sandboxNetwork: 'allowlist',
   pageApi: false,
@@ -181,6 +191,8 @@ export function settingsFrom(stored: unknown): Settings {
     developerMode: bool(f.developerMode, d.developerMode),
     appInfoTools: bool(f.appInfoTools, d.appInfoTools),
     codeRunButtons: bool(f.codeRunButtons, d.codeRunButtons),
+    runJavaScript: bool(f.runJavaScript, d.runJavaScript),
+    runPython: bool(f.runPython, d.runPython),
     htmlFilePreview: bool(f.htmlFilePreview, d.htmlFilePreview),
     sandboxNetwork: isOneOf(SANDBOX_NETWORKS, f.sandboxNetwork) ? f.sandboxNetwork : d.sandboxNetwork,
     pageApi: bool(f.pageApi, d.pageApi),
@@ -191,6 +203,23 @@ export function settingsFrom(stored: unknown): Settings {
     suggestionModel: str(f.suggestionModel, d.suggestionModel),
     toolPermissions: { ...d.toolPermissions, ...recordOf(f.toolPermissions, (x) => (isOneOf(PERMISSIONS, x) ? x : undefined)) }
   };
+}
+
+/** The languages models may run code in: those switched on, none while they may not run code */
+export function codeLanguages(s: Settings): CodeLanguage[] {
+  if (s.toolPermissions.run_code === 'deny') return [];
+  return CODE_LANGUAGES.filter((l) => (l === 'javascript' ? s.runJavaScript : s.runPython));
+}
+
+/**
+ * What turning a language on or off in Settings → Running code changes: that switch; or, for the last one on, the
+ * permission to "Don't use", with both switches back on for when models may run code again
+ */
+export function switchLanguage(s: Settings, language: CodeLanguage, on: boolean): Partial<Settings> {
+  const key = language === 'javascript' ? 'runJavaScript' : 'runPython';
+  const other = language === 'javascript' ? s.runPython : s.runJavaScript;
+  if (on || other) return { [key]: on };
+  return { runJavaScript: true, runPython: true, toolPermissions: { ...s.toolPermissions, run_code: 'deny' } };
 }
 
 /**

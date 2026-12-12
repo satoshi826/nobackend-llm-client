@@ -13,7 +13,8 @@ const job = (line: string): ShellJob => ({
   scratch: [],
   missing: {},
   limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 },
-  code: 'run'
+  code: 'run',
+  languages: ['javascript', 'python']
 });
 const dec = new TextDecoder();
 

@@ -568,6 +568,16 @@ export const SCENES: Scene[] = [
     }
   },
   {
+    name: 'python-off',
+    about: 'The working-folder scene with Python turned off (Settings \u2192 Running code \u2192 Python): bash has node and no python3.',
+    conv: conversation('c-no-python', 'sales-report/'),
+    async setup(conv) {
+      settings.value = { ...DEFAULT_SETTINGS, runPython: false };
+      await salesFolder(conv);
+      return [userMessage(conv, [], REQUEST)];
+    }
+  },
+  {
     name: 'skill-loaded',
     about: 'A conversation with no working folder in which an earlier turn loaded the user’s skill csv-report (the model called load_skill), whose folder holds SKILL.md, scripts/report.js and templates/report.html.',
     conv: conversation('c-skill'),

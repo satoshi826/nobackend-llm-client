@@ -8,8 +8,8 @@ import { pyodideFiles } from './python';
 import { sqliteFiles } from './sqlite';
 import { assertNever, isOneOf, isRecord, isStrings, messageOf } from '../parse';
 
-export type { CodeScript, Gap, ShellEntry, ShellJob } from '../../../sandbox/shell-protocol';
-export { MAX_READ_BYTES, MAX_READ_FILES, PYODIDE_CDN, PYTHON_VERSION } from '../../../sandbox/shell-protocol';
+export type { CodeLanguage, CodeScript, Gap, ShellEntry, ShellJob } from '../../../sandbox/shell-protocol';
+export { CODE_COMMANDS, CODE_LANGUAGES, MAX_READ_BYTES, MAX_READ_FILES, PYODIDE_CDN, PYTHON_VERSION } from '../../../sandbox/shell-protocol';
 
 /** The time limit of a line that runs code (code: 'run'), Python's starting and its packages not counted */
 export const CODE_RUN_MS = 60_000;

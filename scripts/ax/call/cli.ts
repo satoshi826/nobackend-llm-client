@@ -20,7 +20,7 @@ import { loadSession, runInApp, saveSession, type Session, type SessionStep } fr
 import { SCENARIOS } from '../scenarios.ts';
 import { fieldsOf } from '../../../src/lib/parse.ts';
 
-const SCENES = ['no-folder', 'working-folder', 'skill-loaded', 'attachment', 'images', 'images-text-only', 'made-image', 'weekly-notes', 'all-tools', 'network-off'];
+const SCENES = ['no-folder', 'working-folder', 'skill-loaded', 'attachment', 'images', 'images-text-only', 'made-image', 'weekly-notes', 'all-tools', 'network-off', 'python-off'];
 
 function fail(message: string): never {
   console.error(message);

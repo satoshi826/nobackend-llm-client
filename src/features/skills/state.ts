@@ -12,7 +12,7 @@ import type { PackageFile, SkillPackage } from '../../lib/skills/package';
 import { BUILTIN_NAMES, BUILTIN_SKILLS } from '../../lib/skills/builtin';
 import { defineFeatureSettings } from '../../state/feature-settings';
 import { fieldsOf, stringsOf } from '../../lib/parse';
-import { settings } from '../../state/settings';
+import { codeLanguages, settings } from '../../state/settings';
 import { registerDataLoader, registerHeldData } from '../../state/lifecycle';
 import { keepData } from '../../state/keep-data';
 import { registerToolProvider } from '../../state/tool-registry';
@@ -288,6 +288,6 @@ provideSkillFolders({
 registerToolProvider({
   id: 'skills',
   label: () => t('tabLabel'),
-  tools: () => (modelSkills.value.length ? [makeSkillTool(modelSkills.value, fileList)] : []),
+  tools: () => (modelSkills.value.length ? [makeSkillTool(modelSkills.value, fileList, codeLanguages(settings.value))] : []),
   note: ({ model }) => (model?.capabilities.tools ? skillCatalog(modelSkills.value) || undefined : undefined)
 });

@@ -2,7 +2,7 @@
 // installed in the browser when its first line is approved, its packages kept as they first load
 import { pyodidePackage, PYODIDE_CDN } from '../../pyodide-packages.ts';
 import { PYTHON_PACKAGES } from '../../../src/lib/sandbox/python-packages.ts';
-import { addVenice, type Flow, openFilesTab, openSettings, previewLayer, send, settled } from './helpers.ts';
+import { addVenice, type Flow, openFilesTab, openSettings, previewLayer, send, settled, until } from './helpers.ts';
 
 const latest = (page: Parameters<Flow['run']>[0]['page']) => page.locator('[data-message-id]').last();
 const bash = (command: string) => `#call bash ${JSON.stringify({ command })}`;
@@ -88,7 +88,7 @@ EOF`;
 export const python: Flow = {
   name: 'python',
   label:
-    "Settings shows Python not installed → a bash line running python3 -c asks first, its card showing the code and that it installs Python → once run, it is installed and what it printed comes back → a script given args, allowed always, reads the working folder's CSV and its file is saved → a heredoc writes a PNG → stdin piped in is read → an exit code and a traceback come back as Python gives them → with the network off, numpy fails at once, fetching nothing → numpy loads from Pyodide's CDN (served from the sha256-checked cache) → the next python3 finds numpy imported ahead → the packages the app ships come from the app, never the CDN: XlsxWriter writes an .xlsx that pandas reads, openpyxl writes one pandas reads back, python-docx writes a .docx, pypdf reads a PDF, seaborn draws a PNG → with the network off, the packages kept still load: openpyxl, and python-docx with lxml from the CDN → a run stopped by the user gives what it printed until then and changes nothing, in python3 and in node → a request to a site not allowed fails saying why, and the line's card asks about the site: Allow once, and the next line reaches it → Settings shows Python installed with its packages; Remove, and the next line asks to install it again",
+    "Settings shows Python not installed → a bash line running python3 -c asks first, its card showing the code and that it installs Python → once run, it is installed and what it printed comes back → a script given args, allowed always, reads the working folder's CSV and its file is saved → a heredoc writes a PNG → stdin piped in is read → an exit code and a traceback come back as Python gives them → with the network off, numpy fails at once, fetching nothing → numpy loads from Pyodide's CDN (served from the sha256-checked cache) → the next python3 finds numpy imported ahead → the packages the app ships come from the app, never the CDN: XlsxWriter writes an .xlsx that pandas reads, openpyxl writes one pandas reads back, python-docx writes a .docx, pypdf reads a PDF, seaborn draws a PNG → with the network off, the packages kept still load: openpyxl, and python-docx with lxml from the CDN → a run stopped by the user gives what it printed until then and changes nothing, in python3 and in node → a request to a site not allowed fails saying why, and the line's card asks about the site: Allow once, and the next line reaches it → Settings shows Python installed, its packages folded and opened; Remove, and the next line asks to install it again",
   // The sandbox's CSP refuses a site not allowed, and the browser says so
   expected: ['api.example'],
   sandboxReach: [new URL(PYODIDE_CDN).origin, 'https://api.example'],
@@ -113,8 +113,7 @@ export const python: Flow = {
     // Not installed yet: Settings says so, and what installing it takes
     const settings = page.getByRole('dialog', { name: 'Settings' });
     await openSettings(page, 'Running code');
-    await settings.getByText('Pyodide 314.0.8', { exact: true }).scrollIntoViewIfNeeded();
-    await settings.getByText(/^Not installed \([\d.]+ MB\)\. You are asked the first time Python code runs\.$/).waitFor();
+    await settings.getByText(/^Pyodide 314\.0\.8 · not installed \([\d.]+ MB\)$/).scrollIntoViewIfNeeded();
     await a11y('python settings not installed');
     await shot('python settings not installed');
     await settings.getByRole('button', { name: 'Close' }).click();
@@ -271,24 +270,25 @@ export const python: Flow = {
     await latest(page).getByText(/^結果: got \[1, 2\]$/).waitFor({ timeout: 30_000 });
     await settled(page);
 
-    // Settings: Python installed, with the packages kept; removed, the next line asks to install it again, and a denied
-    // card leaves it so
+    // Settings: Python installed, with the packages kept (folded at first); removed, the next line asks to install it
+    // again, and a denied card leaves it so
     await openSettings(page, 'Running code');
-    await settings.getByText('Pyodide 314.0.8', { exact: true }).scrollIntoViewIfNeeded();
-    await settings.getByText(/^[\d.]+ MB · installed /).waitFor();
-    const packages = settings.getByRole('list', { name: 'Packages' });
+    await settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · installed /).scrollIntoViewIfNeeded();
+    const packages = settings.getByRole('list', { name: /^Packages/ });
+    if (await packages.count()) throw new Error('The packages are not folded at first');
+    await settings.getByRole('button', { name: /^Packages \(\d+\)$/ }).click();
     for (const name of ['numpy', 'lxml', 'xlsxwriter', 'openpyxl']) await packages.getByText(new RegExp(`^${name} `)).waitFor();
     await a11y('python settings installed');
     await shot('python settings installed');
     await settings.getByRole('button', { name: 'Remove', exact: true }).click();
-    await settings.getByText(/^Not installed \(/).waitFor();
+    await settings.getByText(/^Pyodide 314\.0\.8 · not installed \(/).waitFor();
     await settings.getByRole('button', { name: 'Close' }).click();
     await send(page, bash("python3 -c 'print(1)'"));
     await installs.waitFor();
     await approval.getByRole('button', { name: 'Deny', exact: true }).click();
     await settled(page);
     await openSettings(page, 'Running code');
-    await settings.getByText(/^Not installed \(/).waitFor();
+    await settings.getByText(/^Pyodide 314\.0\.8 · not installed \(/).waitFor();
     await settings.getByRole('button', { name: 'Close' }).click();
   }
 };
@@ -309,7 +309,7 @@ test('adds wrong', () => {
 export const codeRun: Flow = {
   name: 'code-run',
   label:
-    "a chat whose working folder holds scripts: Run on its answer's js block prints what node prints, with no card → Run on its python block asks only to install Python, then prints, and the file it wrote is saved and listed under it → in the Files tab, Run on the folder's .py file saves an edit first, runs it with python3 in its folder and shows what it printed and the file it made in a panel → a .js file there runs with node, its stderr and exit code shown; a model's node --check on a file with a syntax error tells it as Node does, with no card, and its node --test asks with the test file on the card, then reports a passing and a failing test",
+    "a chat whose working folder holds scripts: Run on its answer's js block prints what node prints, with no card → Run on its python block asks only to install Python, then prints, and the file it wrote is saved and listed under it → in the Files tab, Run on the folder's .py file saves an edit first, runs it with python3 in its folder and shows what it printed and the file it made in a panel → a .js file there runs with node, its stderr and exit code shown; a model's node --check on a file with a syntax error tells it as Node does, with no card, and its node --test asks with the test file on the card, then reports a passing and a failing test → Settings → Running code shows JavaScript and Python on; Python turned off, it stays installed → the .py file and the python block keep Run, as the js ones do → the model's python3 line says Python is turned off and points to node → JavaScript turned off too sets running code to Don't use: the switches are gone, Python stays in its row, installed, and Run on the .py file still runs it → set back to Ask, both are on",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -393,5 +393,71 @@ export const codeRun: Flow = {
     await layer.getByRole('button', { name: 'Run', exact: true }).click();
     await panel.getByText('no input', { exact: true }).waitFor({ timeout: 30_000 });
     await panel.getByText('Exit code 2', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await layer.waitFor({ state: 'detached' });
+
+    // Python turned off, for models: it stays installed, in its row
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    const installed = settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · installed /);
+    await openSettings(page, 'Running code');
+    const js = settings.getByRole('switch', { name: /^JavaScript/ });
+    const py = settings.getByRole('switch', { name: /^Python/ });
+    await py.waitFor();
+    if (!(await js.isChecked()) || !(await py.isChecked())) throw new Error('JavaScript and Python are not both on');
+    await a11y('running code languages');
+    await shot('running code languages');
+    await py.click();
+    await until('Python turned off', async () => !(await py.isChecked()));
+    if (!(await js.isChecked())) throw new Error('Turning Python off turned JavaScript off');
+    await installed.waitFor();
+    await a11y('running code python off');
+    await shot('running code python off');
+    await settings.getByRole('button', { name: 'Close' }).click();
+
+    // Run is the user's own: the .py file and the python block keep it
+    await page.getByRole('main').getByText('hello.py', { exact: true }).click();
+    await layer.getByRole('button', { name: 'Run', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await layer.waitFor({ state: 'detached' });
+    await page.getByRole('tab', { name: 'Chats', exact: true }).click();
+    await answer.getByText('実行できる例です。').waitFor();
+    const runOn = (lang: string) => answer.locator('.code-block').filter({ has: page.locator('.code-lang', { hasText: new RegExp(`^${lang}$`) }) }).getByRole('button', { name: 'Run', exact: true });
+    await runOn('python').waitFor();
+    await runOn('js').waitFor();
+
+    // The model's python3 line says Python is off, and points to node
+    await send(page, bash("python3 -c 'print(1)'"));
+    await latest(page).getByText(/python3: not in this shell, which has file and text commands, node only .*The user turned off Python \(Settings → Running code\)\. For code, use node/s).waitFor();
+    await settled(page);
+
+    // JavaScript, the last one on, turned off: running code is "Don't use", the switches are gone and Python stays in
+    // its row, installed
+    await openSettings(page, 'Running code');
+    const permission = settings.getByRole('combobox', { name: 'Let models run code (JavaScript, Python)' });
+    await js.click();
+    await until('running code set to Don\'t use', async () => (await permission.inputValue()) === 'deny');
+    await js.waitFor({ state: 'detached' });
+    await py.waitFor({ state: 'detached' });
+    await installed.waitFor();
+    await settings.getByRole('button', { name: 'Remove', exact: true }).waitFor();
+    await permission.scrollIntoViewIfNeeded();
+    await a11y('running code both off');
+    await shot('running code both off');
+    await settings.getByRole('button', { name: 'Close' }).click();
+
+    // Run still runs Python while models may not run code
+    await openFilesTab(page);
+    await page.getByRole('main').getByText('hello.py', { exact: true }).click();
+    await layer.getByRole('button', { name: 'Run', exact: true }).click();
+    await panel.getByText(/hello 0 1 4 9 16\s+edited/).waitFor({ timeout: 60_000 });
+    await panel.getByRole('button', { name: 'Close the result' }).click();
+    await page.keyboard.press('Escape');
+    await layer.waitFor({ state: 'detached' });
+
+    // Set back to Ask: both are on
+    await openSettings(page, 'Running code');
+    await permission.selectOption('ask');
+    await until('both languages back on', async () => (await js.isChecked()) && (await py.isChecked()));
+    await settings.getByRole('button', { name: 'Close' }).click();
   }
 };

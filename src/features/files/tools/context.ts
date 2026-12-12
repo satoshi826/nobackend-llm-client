@@ -13,6 +13,7 @@ import type { Tool } from '../../../lib/tools/types';
 import { string, type Args } from '../../../lib/tools/args';
 import { t } from '../messages';
 import type { FileToolDeps, FileToolDetails, OutsideFiles, PlannedChange, SkillFolders } from './types';
+import type { CodeLanguage } from '../../../lib/sandbox/shell';
 
 export const details = (f: FileEntry): FileToolDetails => ({ fileId: f.id, name: f.path });
 /** A number given as a whole one, at least `min` (undefined: none given) */
@@ -41,16 +42,20 @@ export const REFETCH_NOTE = " A GET to an https site that refuses browsers (CORS
 /** What a request to a site not allowed gets, and what the user is asked (the sandbox on Ask) */
 export const ASKED_SITES = 'a request to another site fails, its error saying so, and the user is asked whether to allow the site: once, always, or all sites from then on';
 
+/** How code in each language reaches the web, as a tool's description tells it */
+const REQUESTS: Record<CodeLanguage, string> = { javascript: "node's fetch", python: "Python's requests or pyodide.http.open_url (not urllib)" };
+
 /**
- * How python3 and node reach the web in a bash line, as the sandbox's network lets them (Settings → Running code);
- * refetch: a GET a site refuses is fetched again through the app
+ * How the commands of these languages (python3, node) reach the web in a bash line, as the sandbox's network lets them
+ * (Settings → Running code); refetch: a GET a site refuses is fetched again through the app
  */
-export function codeReach(reach: SandboxReach, refetch: boolean): string {
-  if (reach === 'none') return ' They have no network (Settings → Running code).';
-  const how = "node's fetch and Python's requests or pyodide.http.open_url (not urllib)";
+export function codeReach(languages: CodeLanguage[], reach: SandboxReach, refetch: boolean): string {
+  const many = languages.length > 1;
+  if (reach === 'none') return ` ${many ? 'They have' : 'It has'} no network (Settings → Running code).`;
+  const how = `${inWords(languages.map((l) => REQUESTS[l]), 'and')} ${many ? 'reach' : 'reaches'}`;
   const again = refetch ? REFETCH_NOTE : '';
-  if (reach === 'web') return ` ${how} reach any https address; a failed request's error says why.${again}`;
-  return ` ${how} reach only the sites the user allows (the library CDNs at first); ${ASKED_SITES}, after the line: the result says which, and the line runs again to reach it.${again}`;
+  if (reach === 'web') return ` ${how} any https address; a failed request's error says why.${again}`;
+  return ` ${how} only the sites the user allows (the library CDNs at first); ${ASKED_SITES}, after the line: the result says which, and the line runs again to reach it.${again}`;
 }
 
 /**

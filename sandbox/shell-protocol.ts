@@ -1,7 +1,7 @@
 // What the app and the sandbox's shell worker (shell-host.ts) say to each other. The app sends a job with the tree the
 // shell reaches (paths, types, sizes: no contents) and a port of its own; the worker asks over that port for a file's
 // content when a command reads it, and answers with what the line printed and what it changed.
-import { isOneOf, isRecord, isStringMap, isStrings } from '../src/lib/parse';
+import { isOneOf, isRecord, isStringMap, isStrings, listOf } from '../src/lib/parse';
 import type { Errno, Gap, ShellLimits, ShellStat } from '../src/lib/shell/types';
 
 export type { Gap };
@@ -33,13 +33,19 @@ export interface ShellJob {
   limits: ShellLimits;
   /**
    * What the commands that run code (python3, node) do: 'dry' runs nothing (each records what it would run, and exits
-   * 0), 'run' runs it in a worker the sandbox page starts (Python with Pyodide's files asked of the app: PyodideRequest);
-   * 'off': there are none
+   * 0), 'run' runs it in a worker the sandbox page starts (Python with Pyodide's files asked of the app: PyodideRequest)
    */
-  code: 'dry' | 'run' | 'off';
+  code: 'dry' | 'run';
+  /** The languages whose commands there are (none: no command runs code) */
+  languages: CodeLanguage[];
 }
 
-const CODE_MODES = ['dry', 'run', 'off'] as const;
+/** The languages the shell runs code in, and the command that runs each (Python also as python) */
+export const CODE_LANGUAGES = ['javascript', 'python'] as const;
+export type CodeLanguage = (typeof CODE_LANGUAGES)[number];
+export const CODE_COMMANDS: Record<CodeLanguage, string> = { javascript: 'node', python: 'python3' };
+
+const CODE_MODES = ['dry', 'run'] as const;
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 function parseEntry(v: unknown): ShellEntry | undefined {
@@ -53,8 +59,10 @@ function parseEntry(v: unknown): ShellEntry | undefined {
 /** A job as the shell's worker takes it, or undefined when it is not exactly one */
 export function parseShellJob(v: unknown): ShellJob | undefined {
   if (!isRecord(v)) return undefined;
-  const { line, cwd, env, tty, scratch, missing, limits, code } = v;
+  const { line, cwd, env, tty, scratch, missing, limits, code, languages } = v;
   if (typeof line !== 'string' || typeof cwd !== 'string' || !isStringMap(env) || typeof tty !== 'boolean' || !isStrings(scratch) || !isStringMap(missing) || !isOneOf(CODE_MODES, code)) return undefined;
+  const langs = listOf(languages).filter((l) => isOneOf(CODE_LANGUAGES, l));
+  if (!Array.isArray(languages) || langs.length !== languages.length) return undefined;
   if (!isRecord(limits) || !isNumber(limits.stdout) || !isNumber(limits.stderr) || !isNumber(limits.buffer) || !Array.isArray(v.tree)) return undefined;
   const tree: ShellEntry[] = [];
   for (const e of v.tree) {
@@ -62,7 +70,7 @@ export function parseShellJob(v: unknown): ShellJob | undefined {
     if (!entry) return undefined;
     tree.push(entry);
   }
-  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, code };
+  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, code, languages: langs };
 }
 
 /** The Pyodide the app ships (package.json), where its packages come from, and its Python (pyodide-lock.json's info.python) */

@@ -183,7 +183,7 @@ The relay only takes public https addresses, passes on none of your headers or c
 
 ### Pages and code that reach sites refusing browsers
 
-With a relay in the build (above), a GET to an https address that a page or code in the sandbox makes, which the site refuses (CORS), is fetched again through the fetch page, on a site the sandbox's network reaches (Settings → Running code). The fetch page asks first, or not again for a site or for every site you choose (kept apart from reading and saving), and the page or code gets what came back. Other requests (not GET, not https, or to a site the network does not reach) fail as they would. Whatever the page or code put in the address goes to the site and the relay.
+With a relay in the build (above), a GET to an https address that a page, node's fetch or curl in the sandbox makes (not Python, which cannot wait for the fetch page), which the site refuses (CORS), is fetched again through the fetch page, on a site the sandbox's network reaches (Settings → Running code). The fetch page asks first, or not again for a site or for every site you choose (kept apart from reading and saving), and the page or code gets what came back. Other requests (not GET, not https, or to a site the network does not reach) fail as they would. Whatever the page or code put in the address goes to the site and the relay.
 
 ### For developers: pages that use their files and the model
 

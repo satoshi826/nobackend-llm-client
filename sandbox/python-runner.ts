@@ -295,10 +295,17 @@ export async function importAhead(py: PyodideAPI, lock: Lock, names: string[], l
 }
 
 /**
- * Run a python3 command in a Pyodide started for it alone; out is told each write to stdout or stderr as Python makes
- * it (line by line: Pyodide's streams are line-buffered)
+ * The modules whose code sends requests with urllib.request (pandas reads an address with it), which has no way out of
+ * Pyodide (no sockets) until pyodide-http's patch sends them as synchronous XMLHttpRequests, as requests sends its own
  */
-export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages: LoadPackages, out?: (stream: 'stdout' | 'stderr', b: Uint8Array) => void): Promise<PyResult> {
+const URLLIB_USERS = new Set(['urllib', 'pandas']);
+
+/**
+ * Run a python3 command in a Pyodide started for it alone; out is told each write to stdout or stderr as Python makes
+ * it (line by line: Pyodide's streams are line-buffered). web: the network reaches somewhere, so urllib is patched to
+ * reach it when the code uses it
+ */
+export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages: LoadPackages, out?: (stream: 'stdout' | 'stderr', b: Uint8Array) => void, web = false): Promise<PyResult> {
   const FS = fsOf(py);
   for (const d of [...run.dirs].sort()) FS.mkdirTree(d);
   for (const [path, data] of Object.entries(run.files)) {
@@ -321,8 +328,11 @@ export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages
     },
     isatty: false
   });
-  const fail = await packages(packagesFor(lock, importsOf(py, run)).filter((n) => !(n in py.loadedPackages)));
+  const imports = importsOf(py, run);
+  const patch = web && imports.some((i) => URLLIB_USERS.has(i));
+  const fail = await packages([...packagesFor(lock, imports), ...(patch ? ['pyodide-http'] : [])].filter((n) => !(n in py.loadedPackages)));
   if (fail !== undefined) return { code: 1, stdout: new Uint8Array(), stderr: new TextEncoder().encode(`${fail}\n`), edits: [] };
+  if (patch) py.runPython('import pyodide_http\npyodide_http.patch_urllib()');
   py.runPython(RUNNER);
   const runner = globalFunction(py, '_nbl_run');
   const filename = run.main.kind === 'file' ? run.main.path : run.main.kind === 'code' ? run.main.filename : '';

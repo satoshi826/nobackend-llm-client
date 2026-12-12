@@ -6,12 +6,14 @@
 // script tag.
 //   sandboxRefuses(href, network): why the sandbox's CSP keeps it from an address, or '' when it lets it through;
 //   network is { network: 'web' | 'allowlist' | 'none', hosts } (hosts: the allowed sites).
-//   explainFetch(plain, network, lead, again, blocked): plain, but a request that fails as the network fails rejects with an
-//   error that says why, after lead and the address ('Failed to fetch https://…: …'). again(url), when given, is asked
-//   to fetch a GET again that the site refused (CORS): it resolves to { url, mime, data }, which becomes the answer, to
-//   null when it is not fetched again, or rejects with why it failed.
-//   explainXhr(XHR, network, blocked): XMLHttpRequest whose synchronous send, failing as the network fails, throws an
-//   error named NetworkError that says why (what Python's requests and open_url use in a worker).
+//   explainFetch(plain, network, lead, again, blocked, elsewhere): plain, but a request that fails as the network fails
+//   rejects with an error that says why, after lead and the address ('Failed to fetch https://…: …'). again(url), when
+//   given, is asked to fetch a GET again that the site refused (CORS): it resolves to { url, mime, data }, which becomes
+//   the answer, to null when it is not fetched again, or rejects with why it failed.
+//   explainXhr(XHR, network, blocked, elsewhere): XMLHttpRequest whose synchronous send, failing as the network fails,
+//   throws an error named NetworkError that says why (what Python's requests, urllib and open_url use in a worker).
+//   elsewhere, when given, follows the reason a GET a site may have refused (CORS) failed, where nothing fetches it
+//   again: what else here can.
 //   blocked(url), when given, is told of an address the sandbox refused before the code gets the error: the CSP's own
 //   report of it comes as an event, which a worker may not get to before its run ends.
 
@@ -30,7 +32,7 @@ function sandboxRefuses(href, network) {
     : '';
 }
 
-function explainFetch(plain, network, lead, again, blocked) {
+function explainFetch(plain, network, lead, again, blocked, elsewhere) {
   // How long the check of whether the site answers at all may take
   const PROBE_MS = 5000;
   const hostOf = (url) => {
@@ -68,7 +70,7 @@ function explainFetch(plain, network, lead, again, blocked) {
       }
       if (!(await answers(url))) throw say(unreachable(url));
       const method = String((init && init.method) || (req && req.method) || 'GET').toUpperCase();
-      if (!again || method !== 'GET') throw say(cors(url));
+      if (!again || method !== 'GET') throw say(cors(url) + (method === 'GET' && elsewhere ? elsewhere : ''));
       let r;
       try {
         r = await again(url);
@@ -82,9 +84,10 @@ function explainFetch(plain, network, lead, again, blocked) {
     });
 }
 
-function explainXhr(XHR, network, blocked) {
+function explainXhr(XHR, network, blocked, elsewhere) {
   return class extends XHR {
     open(method, url, ...rest) {
+      this.nblGet = String(method).toUpperCase() === 'GET';
       this.nblUrl = String(url);
       this.nblSync = rest.length > 0 && rest[0] === false;
       return super.open(method, url, ...rest);
@@ -101,7 +104,7 @@ function explainXhr(XHR, network, blocked) {
         if (!u) throw err;
         const refused = sandboxRefuses(u.href, network);
         if (refused && blocked) blocked(u.href);
-        const why = refused || `${u.host} refused it (CORS: it does not let pages and code with no origin read its answer) or could not be reached; a synchronous request cannot tell which`;
+        const why = refused || `${u.host} refused it (CORS: it does not let pages and code with no origin read its answer) or could not be reached; a synchronous request cannot tell which${this.nblGet && elsewhere ? elsewhere : ''}`;
         // An Error named as the browser's (Pyodide gives a DOMException's words only inside its own complaint)
         throw Object.assign(new Error(`Failed to load ${this.nblUrl}: ${why}`, { cause: err }), { name: 'NetworkError' });
       }

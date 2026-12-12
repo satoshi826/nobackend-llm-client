@@ -178,7 +178,7 @@ function serve(port: MessagePort, { files, started }: NonNullable<typeof begun>)
         }
         say({ running: true });
         return undefined;
-      }, (stream, bytes) => say({ out: { stream, bytes } }, [bytes.buffer]));
+      }, (stream, bytes) => say({ out: { stream, bytes } }, [bytes.buffer]), network !== 'none');
     } catch (err) {
       return say({ failed: `python3: ${err instanceof Error ? err.message : String(err)}` });
     }

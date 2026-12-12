@@ -43,7 +43,7 @@ export const REFETCH_NOTE = " A GET to an https site that refuses browsers (CORS
 export const ASKED_SITES = 'a request to another site fails, its error saying so, and the user is asked whether to allow the site: once, always, or all sites from then on';
 
 /** How code in each language reaches the web, as a tool's description tells it */
-const REQUESTS: Record<CodeLanguage, string> = { javascript: "node's fetch", python: "Python's requests or pyodide.http.open_url (not urllib)" };
+const REQUESTS: Record<CodeLanguage, string> = { javascript: "node's fetch", python: "Python's requests, urllib or pyodide.http.open_url" };
 
 /**
  * How the commands of these languages (python3, node), and curl with them, reach the web in a bash line, as the

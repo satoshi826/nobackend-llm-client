@@ -21,7 +21,7 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
  * A run in /user/w with these files there, in a Pyodide started for it: with `shipped`, the Python packages the app
  * ships load (from their wheels on disk) and nothing else does
  */
-async function run(main: PyRun['main'], o: { files?: Record<string, string>; argv?: string[]; stdin?: string; asked?: string[][]; shipped?: boolean } = {}) {
+async function run(main: PyRun['main'], o: { files?: Record<string, string>; argv?: string[]; stdin?: string; asked?: string[][]; shipped?: boolean; web?: boolean } = {}) {
   const lockText = o.shipped ? (await pythonWheels(), withPythonPackages(LOCK_TEXT, `${resolve(PYTHON_PACKAGES_DIR)}/`)) : LOCK_TEXT;
   const lock = parseLock(lockText);
   const py = await loadPyodide(o.shipped ? { lockFileContents: lockText } : {});
@@ -34,7 +34,9 @@ async function run(main: PyRun['main'], o: { files?: Record<string, string>; arg
       o.asked?.push(names);
       if (o.shipped && names.every((n) => lock.packages[n]?.file_name?.startsWith('/'))) return void (await py.loadPackage(names, { messageCallback: () => {} }));
       return names.length ? `python3: ${names.join(', ')} cannot be loaded in this test` : undefined;
-    }
+    },
+    undefined,
+    o.web
   );
   return { ...r, out: dec(r.stdout), err: dec(r.stderr) };
 }
@@ -91,6 +93,15 @@ describe('runPython', () => {
     const r = await run(code('import helper, json'), { files: { 'helper.py': 'import numpy.linalg\nfrom pandas import DataFrame\n' }, asked });
     expect(asked).toEqual([['numpy', 'pandas']]);
     expect(r).toMatchObject({ code: 1, out: '', err: 'python3: numpy, pandas cannot be loaded in this test\n', edits: [] });
+  });
+
+  it('asks for pyodide-http, to send urllib\'s requests, when the code uses urllib (or pandas) and the network reaches somewhere', async () => {
+    const asked: string[][] = [];
+    await run(code('from urllib.request import urlopen'), { asked, web: true });
+    await run(code('import pandas'), { asked, web: true });
+    await run(code('import urllib.request'), { asked });
+    await run(code('import json'), { asked, web: true });
+    expect(asked).toEqual([['pyodide-http'], ['pandas', 'pyodide-http'], [], []]);
   });
 });
 

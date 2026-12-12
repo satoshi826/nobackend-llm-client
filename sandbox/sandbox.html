@@ -358,9 +358,11 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
         let spare = null;
         function newPython(source, files, ahead = []) {
           // Its requests fail saying why (sandbox/net.js): fetch (pyfetch, and requests where JSPI runs it) and the
-          // synchronous XMLHttpRequest (requests and open_url otherwise); a site refused is told at once, ahead of its
-          // result (the CSP's report may come after it)
-          const net = `(() => {\n${netForWorker()}\nconst blocked = (url) => postMessage({ blocked: url });\nself.fetch = explainFetch(self.fetch.bind(self), NETWORK, 'Failed to fetch ', null, blocked);\nself.XMLHttpRequest = explainXhr(self.XMLHttpRequest, NETWORK, blocked);\n})();\n`;
+          // synchronous XMLHttpRequest (requests, urllib and open_url otherwise); a site refused is told at once, ahead
+          // of its result (the CSP's report may come after it). Python fetches nothing again through the app: in a
+          // build with a relay, a GET a site may have refused says what does
+          const elsewhere = JSON.stringify(refetchOn ? "; node's fetch and curl fetch a GET a site refused again through the app, asking the user" : '');
+          const net = `(() => {\n${netForWorker()}\nconst blocked = (url) => postMessage({ blocked: url });\nself.fetch = explainFetch(self.fetch.bind(self), NETWORK, 'Failed to fetch ', null, blocked, ${elsewhere});\nself.XMLHttpRequest = explainXhr(self.XMLHttpRequest, NETWORK, blocked, ${elsewhere});\n})();\n`;
           const url = URL.createObjectURL(new Blob([net, source], { type: 'text/javascript' }));
           const py = new Worker(url);
           // A package's wheel its Pyodide loads: asked of the app by its file name (none: it fetches it from the CDN);

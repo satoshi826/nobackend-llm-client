@@ -9,8 +9,8 @@ type Network = { network: string; hosts: string[] };
 type Again = ((url: string) => Promise<{ url: string; mime: string; data: ArrayBuffer } | null>) | null;
 interface Script {
   sandboxRefuses(href: string, network: Network): string;
-  explainFetch(plain: Fetch, network: Network, lead: string, again: Again, blocked?: (url: string) => void): Fetch;
-  explainXhr(xhr: unknown, network: Network, blocked?: (url: string) => void): new () => { open(method: string, url: string, sync?: boolean): void; send(body?: unknown): void };
+  explainFetch(plain: Fetch, network: Network, lead: string, again: Again, blocked?: ((url: string) => void) | null, elsewhere?: string): Fetch;
+  explainXhr(xhr: unknown, network: Network, blocked?: ((url: string) => void) | null, elsewhere?: string): new () => { open(method: string, url: string, sync?: boolean): void; send(body?: unknown): void };
 }
 const isScript = (v: unknown): v is Script => isRecord(v) && typeof v.sandboxRefuses === 'function' && typeof v.explainFetch === 'function' && typeof v.explainXhr === 'function';
 const script: unknown = Reflect.apply(new Function(`${source}\nreturn { sandboxRefuses, explainFetch, explainXhr };`), undefined, []);
@@ -73,6 +73,13 @@ describe('explainFetch', () => {
     expect(await message(fetch('https://down.example/x'))).toContain('could not be reached');
     expect(again.mock.calls.map(([u]) => u)).toEqual(['https://nocors.example/data', 'https://nocors.example/declined', 'https://nocors.example/kept']);
   });
+
+  it('says, where nothing fetches it again, what else can, for a GET the site refused only', async () => {
+    const fetch = explainFetch(browser, ASK, 'Failed to fetch ', null, null, '; node can');
+    expect(await message(fetch('https://nocors.example/a'))).toBe('TypeError: Failed to fetch https://nocors.example/a: nocors.example answered, but does not let pages and code with no origin read its answer (CORS); node can');
+    expect(await message(fetch('https://nocors.example/b', { method: 'POST' }))).toMatch(/\(CORS\)$/);
+    expect(await message(fetch('https://down.example/c'))).not.toContain('node can');
+  });
 });
 
 describe('explainXhr', () => {
@@ -105,6 +112,21 @@ describe('explainXhr', () => {
       'NetworkError: Failed to load https://nocors.example/c: nocors.example refused it (CORS: it does not let pages and code with no origin read its answer) or could not be reached; a synchronous request cannot tell which'
     );
     expect(refused).toEqual(['https://other.example/b']);
+    // What else fetches a GET a site may have refused, where given
+    const Told = explainXhr(Xhr, ASK, null, '; node can');
+    const told = (method: string, url: string) => {
+      const x = new Told();
+      x.open(method, url, false);
+      try {
+        x.send();
+        return '';
+      } catch (e) {
+        return e instanceof Error ? e.message : String(e);
+      }
+    };
+    expect(told('GET', 'https://nocors.example/c')).toMatch(/cannot tell which; node can$/);
+    expect(told('POST', 'https://nocors.example/c')).toMatch(/cannot tell which$/);
+    expect(told('GET', 'https://other.example/b')).not.toContain('node can');
     vi.unstubAllGlobals();
   });
 });

@@ -85,10 +85,19 @@ except Exception as e:
     print("failed:", e)
 EOF`;
 
+/** urllib, and pandas reading an address (with urllib), which pyodide-http's patch sends */
+const URLLIB = `python3 - <<'EOF'
+import urllib.request, pandas as pd
+try:
+    print("got", urllib.request.urlopen("https://api.example/data.json").read(), pd.read_json("https://api.example/data.json")[0].sum())
+except Exception as e:
+    print("failed:", e)
+EOF`;
+
 export const python: Flow = {
   name: 'python',
   label:
-    "Settings shows Python not installed → a bash line running python3 -c asks first, its card showing the code and that it installs Python → once run, it is installed and what it printed comes back → a script given args, allowed always, reads the working folder's CSV and its file is saved → a heredoc writes a PNG → stdin piped in is read → an exit code and a traceback come back as Python gives them → with the network off, numpy fails at once, fetching nothing → numpy loads from Pyodide's CDN (served from the sha256-checked cache) → the next python3 finds numpy imported ahead → the packages the app ships come from the app, never the CDN: XlsxWriter writes an .xlsx that pandas reads, openpyxl writes one pandas reads back, python-docx writes a .docx, pypdf reads a PDF, seaborn draws a PNG → with the network off, the packages kept still load: openpyxl, and python-docx with lxml from the CDN → a run stopped by the user gives what it printed until then and changes nothing, in python3 and in node → a request to a site not allowed fails saying why, and the line's card asks about the site: Allow once, and the next line reaches it → Settings shows Python installed, its packages folded and opened; Remove, and the next line asks to install it again",
+    "Settings shows Python not installed → a bash line running python3 -c asks first, its card showing the code and that it installs Python → once run, it is installed and what it printed comes back → a script given args, allowed always, reads the working folder's CSV and its file is saved → a heredoc writes a PNG → stdin piped in is read → an exit code and a traceback come back as Python gives them → with the network off, numpy fails at once, fetching nothing → numpy loads from Pyodide's CDN (served from the sha256-checked cache) → the next python3 finds numpy imported ahead → the packages the app ships come from the app, never the CDN: XlsxWriter writes an .xlsx that pandas reads, openpyxl writes one pandas reads back, python-docx writes a .docx, pypdf reads a PDF, seaborn draws a PNG → with the network off, the packages kept still load: openpyxl, and python-docx with lxml from the CDN → a run stopped by the user gives what it printed until then and changes nothing, in python3 and in node → a request to a site not allowed fails saying why, and the line's card asks about the site: Allow once, and the next line reaches it; the same with urllib and pandas reading the address → Settings shows Python installed, its packages folded and opened; Remove, and the next line asks to install it again",
   // The sandbox's CSP refuses a site not allowed, and the browser says so
   expected: ['api.example'],
   sandboxReach: [new URL(PYODIDE_CDN).origin, 'https://api.example'],
@@ -268,6 +277,13 @@ export const python: Flow = {
     await settled(page);
     await send(page, bash(OPEN_URL));
     await latest(page).getByText(/^結果: got \[1, 2\]$/).waitFor({ timeout: 30_000 });
+    await settled(page);
+    await send(page, bash(URLLIB));
+    await latest(page).getByRole('group', { name: 'Allow a site' }).getByRole('button', { name: 'Allow once' }).click({ timeout: 90_000 });
+    await latest(page).getByText(/^結果: failed: .*api\.example is not among the sites/s).waitFor();
+    await settled(page);
+    await send(page, bash(URLLIB));
+    await latest(page).getByText(/^結果: got b'\[1, 2\]' 3$/).waitFor({ timeout: 90_000 });
     await settled(page);
 
     // Settings: Python installed, with the packages kept (folded at first); removed, the next line asks to install it

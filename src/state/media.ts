@@ -5,7 +5,8 @@ import type { Conversation, MessageRecord } from '../lib/db/schema';
 import type { Part } from '../lib/providers/types';
 import { deleteFiles, getFile, readBytes, readThumb, storeBytes } from '../lib/db/files';
 import { catalogFile, folderPath, isTemporary, type FileEntry } from '../lib/db/catalog';
-import { baseName, folderOf } from '../lib/paths';
+import { baseName, folderOf, isInside } from '../lib/paths';
+import { userPath } from '../lib/model-path';
 import * as repo from '../lib/db/repo';
 import { base64ToBlob } from '../lib/base64';
 import { conversations, currentId, messages, messagesLoaded, openConversation, saveMessage, startNewChat } from './conversations';
@@ -38,7 +39,10 @@ export async function storeImages(conv: Conversation, messageId: string, blobs: 
     const at = paths?.[i];
     const named = at ? { folder: folder + folderOf(at), name: baseName(at) } : { folder };
     const f = await storeBytes({ id: fileId, conversationId: conv.id, messageId, mime, origin: { kind: 'made' }, ...named }, blob, !!conv.temporary);
-    parts.push({ type: 'file', fileId, name: baseName(f.path), mimeType: mime, ...(await imageSizeOf(blob)) });
+    const dir = folderPath(conv.workDirId);
+    // Named to models by where it was made, so moving it later leaves what was sent as it was
+    const path = dir && isInside(f.path, dir) ? { path: userPath(f.path) } : {};
+    parts.push({ type: 'file', fileId, name: baseName(f.path), mimeType: mime, ...(await imageSizeOf(blob)), ...path });
   }
   return parts;
 }

@@ -258,7 +258,8 @@ function cleanPart(p: unknown): Part | undefined {
   if (p.type === 'file' && typeof p.fileId === 'string' && typeof p.mimeType === 'string' && /^(image|video)\//.test(p.mimeType)) {
     const width = finiteOf(p.width);
     const height = finiteOf(p.height);
-    return { type: 'file', fileId: p.fileId, name: typeof p.name === 'string' ? p.name : 'image', mimeType: p.mimeType, ...(width !== undefined && height !== undefined ? { width, height } : {}) };
+    const path = typeof p.path === 'string' && p.path.startsWith('/user/') ? { path: p.path.slice(0, 1000) } : {};
+    return { type: 'file', fileId: p.fileId, name: typeof p.name === 'string' ? p.name : 'image', mimeType: p.mimeType, ...(width !== undefined && height !== undefined ? { width, height } : {}), ...path };
   }
   if (p.type === 'source' && webUrl(p.url)) return { type: 'source', url: p.url, title: stringOf(p.title)?.slice(0, 500), snippet: stringOf(p.snippet)?.slice(0, 1000) };
   if (p.type === 'server-tool' && typeof p.id === 'string' && typeof p.name === 'string')

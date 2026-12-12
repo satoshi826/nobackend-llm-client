@@ -2,9 +2,9 @@
 // the tool descriptions)
 import type { MessageRecord } from '../../../lib/db/schema';
 import type { Part } from '../../../lib/providers/types';
-import { modelPathOf } from '../../files';
+import { attachedPathOf } from '../../files';
 
-/** history: the conversation, whose files the images are, named by the paths file tools reach them by */
+/** history: the conversation, whose files the images are, each named by the path it was first sent by */
 export function imageNote(m: MessageRecord, parts: Part[], history: readonly MessageRecord[]): Part[] {
   if (m.role !== 'assistant') return parts;
   if (!m.image) {
@@ -13,7 +13,7 @@ export function imageNote(m: MessageRecord, parts: Part[], history: readonly Mes
     return n ? [...parts, { type: 'text', text: `\n[Included ${n === 1 ? 'an image' : `${n} images`} in this reply]` }] : parts;
   }
   if (m.status !== 'done') return [];
-  const paths = m.parts.flatMap((p) => (p.type === 'file' ? [modelPathOf(m.conversationId, history, p.fileId) ?? p.name] : []));
+  const paths = m.parts.flatMap((p) => (p.type === 'file' ? [attachedPathOf(history, p) ?? p.name] : []));
   const n = paths.length;
   const p = m.image.params;
   const prompt = p.prompt.slice(0, 200);

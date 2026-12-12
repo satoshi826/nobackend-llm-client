@@ -73,8 +73,9 @@ export function modelPathOf(convId: string, history: readonly MessageRecord[], f
 }
 
 /**
- * The path an attached file is sent by: in the working folder when it was sent (Attachment.path), else its name under
- * /attachments/, which a move into the working folder or a delete leaves as it was (the model is told where it is now)
+ * The path a message's file (attached, or an image an answer made) is sent by: in the working folder when it was sent
+ * or made (its path), else its name under /attachments/, which a move into the working folder or a delete leaves as it
+ * was (the model is told where it is now)
  */
 export function attachedPathOf(history: readonly MessageRecord[], a: { fileId: string; path?: string }): string | undefined {
   if (a.path) return a.path;

@@ -107,7 +107,16 @@ export type Part =
   /** signature: the provider's seal on it, when the provider gives one; it then goes back to that provider unchanged */
   | { type: 'reasoning'; text: string; state?: 'streaming' | 'done'; signature?: ReasoningSignature }
   /** An image or a video stored in the app (a stored file, by its id) */
-  | { type: 'file'; fileId: string; name: string; mimeType: string; width?: number; height?: number }
+  | {
+      type: 'file';
+      fileId: string;
+      name: string;
+      mimeType: string;
+      width?: number;
+      height?: number;
+      /** Its path in the conversation's working folder when it was made (/user/…), which models are told from then on; else it goes by its name under /attachments/ */
+      path?: string;
+    }
   | { type: 'source'; url: string; title?: string; snippet?: string }
   /** A tool the chat provider ran on its own servers (native web search). Shown, never executed by the app */
   | { type: 'server-tool'; id: string; name: string; query?: string; state: 'running' | 'done' | 'error'; resultCount?: number; error?: string }

@@ -250,8 +250,10 @@ describe('images in conversations', () => {
       image: { params: params() }
     };
     const out = buildRequestMessages([a], '').messages;
-    // Named by its path when it is one of the conversation's files, else by its name
-    expect(out[0]!.parts[0]).toMatchObject({ type: 'text', text: '[Generated an image (image-1.webp): a cat]' });
+    // Named by the path it was made at: its name under /attachments/ (where it stays named, moved or gone), or in the working folder
+    expect(out[0]!.parts[0]).toMatchObject({ type: 'text', text: '[Generated an image (/attachments/image-1.webp): a cat]' });
+    const inFolder: MessageRecord = { ...a, parts: [{ type: 'file', fileId: 'b', name: 'image-1.webp', mimeType: 'image/webp', path: '/user/game/image-1.webp' }] };
+    expect(buildRequestMessages([inFolder], '').messages[0]!.parts[0]).toMatchObject({ type: 'text', text: '[Generated an image (/user/game/image-1.webp): a cat]' });
   });
 
   it('backups keep image parts and requests', () => {
@@ -316,6 +318,8 @@ describe('images in conversations', () => {
     const [a] = await storeImages(conv, 'm', [png()], ['assets/hero.png']);
     const [b] = await storeImages(conv, 'm', [png()], ['assets/hero.png']);
     expect(savedPathOf(a!.fileId)).toBe('game/assets/hero.png');
+    // The path models are told from then on
+    expect(a!.path).toBe('/user/game/assets/hero.png');
     expect(savedPathOf(b!.fileId)).toBe('game/assets/hero (2).png');
     // Without paths: named by the time, at the top of the working folder
     const [c] = await storeImages(conv, 'm', [png()]);

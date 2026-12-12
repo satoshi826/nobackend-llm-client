@@ -35,7 +35,7 @@ const exitStatus = (p: ToolPart) => {
   return code ? t('shell.exit', { code }) : undefined;
 };
 
-export { claimWorkDir, conversationFile, conversationPath, modelPathOf, openFiler, provideSkillFolders } from './state';
+export { attachedPathOf, claimWorkDir, conversationFile, conversationPath, modelPathOf, openFiler, provideSkillFolders } from './state';
 export type { SkillFolders } from './tools';
 export { RUN_CODE } from './tools/names';
 /** Text of a PDF (or other attachable file), for reading pages fetched from the web */

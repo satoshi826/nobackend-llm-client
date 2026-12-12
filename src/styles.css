@@ -457,26 +457,21 @@ details[open] > summary::before { rotate: 45deg; }
 [data-motion-in^='swap-'] { animation: swap-enter var(--swap) var(--ease-out) backwards; }
 [data-motion-out^='swap-'] { animation: swap-leave var(--swap) var(--ease-out) both; }
 
-/* layer: what opens over the screen grows from 96% and fades in, and closes the same way backwards, a little shorter;
-   a sheet (a dialog on a phone) rises 12 px as it fades in and goes back down the same way; the phone's drawer comes
-   in from its edge */
+/* layer: a dialog (a sheet, a confirmation) fades in and out; a menu grows from 96% as it fades in, and closes the
+   same way backwards, a little shorter; the phone's drawer comes in from its edge */
 @media (prefers-reduced-motion: no-preference) {
   .layer-enter {
-    transition: opacity var(--layer) var(--ease-out), scale var(--layer) var(--ease-out), translate var(--layer) var(--ease-out);
+    transition: opacity var(--layer) var(--ease-out), scale var(--layer) var(--ease-out);
   }
   @starting-style {
     .layer-enter { scale: 0.96; opacity: 0; }
+    .layer-enter.sheet, .layer-enter.dialog { scale: 1; }
   }
 }
 @keyframes layer-out { to { scale: 0.96; opacity: 0; } }
-@keyframes layer-sheet-out { to { translate: 0 0.75rem; opacity: 0; } }
+@keyframes layer-fade-out { to { opacity: 0; } }
 [data-motion-out^='layer-'] { animation: layer-out var(--layer-out) ease-in both; }
-@media (max-width: 639.98px) {
-  @starting-style {
-    .layer-enter.sheet { scale: 1; translate: 0 0.75rem; }
-  }
-  [data-motion-out='layer-sheet'] { animation-name: layer-sheet-out; }
-}
+[data-motion-out='layer-sheet'], [data-motion-out='layer-dialog'] { animation-name: layer-fade-out; }
 @media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
   .drawer { transition: translate var(--layer-out) ease-in; }
   .drawer.is-open { transition: translate var(--layer) var(--ease-out); }

@@ -279,7 +279,8 @@ describe('files in requests', () => {
     await listFiles();
     const user = (id: string, at: number, fileIds: string[]): MessageRecord => ({
       id, conversationId: 'c', parentId: null, role: 'user', parts: [{ type: 'text', text: 'see' }], createdAt: at, status: 'done',
-      attachments: fileIds.map((fileId) => ({ fileId, name: 'a.md', mime: 'text/markdown', text: 'x', totalChars: 1 }))
+      // As takeAttachments makes them: one in the working folder by its path there
+      attachments: fileIds.map((fileId) => ({ fileId, name: 'a.md', mime: 'text/markdown', text: 'x', totalChars: 1, ...(fileId === 'in' ? { path: '/user/mine/a.md' } : {}) }))
     });
     const history = [user('u1', 1, ['in', 'x1']), user('u2', 2, ['x2'])];
     const sent = buildRequestMessages(history, '').messages.map((m) => (m.parts[0]?.type === 'text' ? m.parts[0].text : ''));

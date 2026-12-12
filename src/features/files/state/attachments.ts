@@ -32,6 +32,9 @@ function messageFiles(history: readonly MessageRecord[]): { id: string; name: st
   return [...out.values()];
 }
 
+/** The names of these files under /attachments/: by the name a message gave it (attached or shown), which a rename or a move leaves as it was; a tool's file by its own */
+const namesOf = (listed: { id: string; name: string }[]) => attachmentNames(listed.map((x) => baseName(x.name || (catalogFile(x.id)?.path ?? ''))));
+
 /**
  * The conversation's files outside its working folder (as it is now), by their names under /attachments/: those its
  * messages attached (wherever they are), and those made in it that lie in no other chat's working folder (theirs
@@ -44,8 +47,7 @@ export function attachmentsOf(convId: string, history: readonly MessageRecord[],
   const theirs = conversations.value.flatMap((c) => (c.id !== convId && folderPath(c.workDirId) ? [folderPath(c.workDirId)] : []));
   const listed = messageFiles(history);
   for (const id of also) if (!listed.some((x) => x.id === id)) listed.push({ id, name: '', attached: false });
-  // By the name a message gave it (attached or shown), which a rename or a move leaves as it was; a tool's file by its own
-  const names = attachmentNames(listed.map((x) => baseName(x.name || (catalogFile(x.id)?.path ?? ''))));
+  const names = namesOf(listed);
   const out: OutsideFiles = { files: [], moved: [] };
   listed.forEach((x, i) => {
     const file = catalogFile(x.id);
@@ -68,6 +70,17 @@ export function modelPathOf(convId: string, history: readonly MessageRecord[], f
   if (f && dir && isInside(f.path, dir)) return userPath(f.path);
   const a = attachmentsOf(convId, history, [fileId]).files.find((x) => x.file.id === fileId);
   return a && attachmentPath(a.name);
+}
+
+/**
+ * The path an attached file is sent by: in the working folder when it was sent (Attachment.path), else its name under
+ * /attachments/, which a move into the working folder or a delete leaves as it was (the model is told where it is now)
+ */
+export function attachedPathOf(history: readonly MessageRecord[], a: { fileId: string; path?: string }): string | undefined {
+  if (a.path) return a.path;
+  const listed = messageFiles(history);
+  const name = namesOf(listed)[listed.findIndex((x) => x.id === a.fileId)];
+  return name === undefined ? undefined : attachmentPath(name);
 }
 
 /**

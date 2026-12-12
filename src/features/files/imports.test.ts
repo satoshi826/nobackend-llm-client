@@ -37,7 +37,8 @@ describe('files uploaded from the input box', () => {
   it('belong to the conversation they are brought into, and go with it when its files are deleted with it', async () => {
     const id = await upload('notes.md');
     const { conv, attachments } = await send();
-    expect(attachments).toMatchObject([{ fileId: id, name: 'notes.md', text: 'text of notes.md' }]);
+    // With the version it was sent as; by its name under /attachments/ (no path: not in a working folder)
+    expect(attachments).toEqual([{ fileId: id, name: 'notes.md', mime: 'text/markdown', text: 'text of notes.md', totalChars: 16, version: (await getFile(id))?.current.at }]);
     expect((await getFile(id))?.conversationId).toBe(conv.id);
     await removeConversation(conv.id);
     expect(await getFile(id)).toBeDefined();

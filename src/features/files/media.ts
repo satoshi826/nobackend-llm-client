@@ -1,6 +1,6 @@
 // Files a model is shown as themselves (lib/chat/request.ts MediaPart): an image to a model that sees, a PDF as a
 // document to a provider that reads PDFs, else as images of its pages to a model that sees, else as its text. What is
-// sent is made once per file version and kept while the app is open, up to KEPT_CHARS (the least recently sent goes
+// sent is made once per file version (the one a message attached) and kept while the app is open, up to KEPT_CHARS (the least recently sent goes
 // first).
 import type { MediaPart } from '../../lib/providers/types';
 import { registerMediaResolver, type MediaCaps } from '../../lib/chat/request';
@@ -81,9 +81,17 @@ const sent = keptUpTo(KEPT_CHARS);
 /** What goes in place of a file a model cannot take */
 const unseen = (m: MediaPart, why: string): Resolved => ({ media: [], text: m.text ?? why });
 
+/** Which of a file's contents is the version a part asks for (MediaPart.version): undefined when it is not stored */
+function versionOf(f: { current: { at: number }; previous?: { at: number } }, version: number | undefined): 'current' | 'previous' | undefined {
+  if (!version || f.current.at === version) return 'current';
+  return f.previous?.at === version ? 'previous' : undefined;
+}
+
 async function resolve(m: MediaPart & { fileId: string }, caps: MediaCaps): Promise<Resolved> {
   const f = await getFile(m.fileId);
-  const data = f && (await readBytes(f.id));
+  const which = f && versionOf(f, m.version);
+  if (f && !which) return { media: [], text: `[${m.name} has changed since, and the version attached here is no longer stored, so it was not sent.]` };
+  const data = f && which && (await readBytes(f.id, which));
   if (!f || !data) return { media: [], text: `[${m.name} is no longer stored, so it was not sent.]` };
   const size = `${f.mime}, ${formatBytes(f.bytes)}`;
   if (f.kind === 'image') {
@@ -104,6 +112,6 @@ async function resolve(m: MediaPart & { fileId: string }, caps: MediaCaps): Prom
 }
 
 registerMediaResolver(async (m, caps) => {
-  const key = `${m.fileId}:${(await getFile(m.fileId))?.updatedAt}:${m.pages ?? ''}:${caps.vision}:${caps.pdf}`;
+  const key = `${m.fileId}:${m.version ?? (await getFile(m.fileId))?.current.at}:${m.pages ?? ''}:${caps.vision}:${caps.pdf}`;
   return sent(key, () => resolve(m, caps)).catch((e: unknown) => ({ media: [], text: m.text ?? `[${m.name} could not be sent: ${messageOf(e)}]` }));
 });

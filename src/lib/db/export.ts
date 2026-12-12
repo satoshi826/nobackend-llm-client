@@ -208,7 +208,8 @@ function cleanAttachments(x: unknown): Attachment[] | undefined {
 
 function cleanAttachment(a: unknown): Attachment | undefined {
   if (!isRecord(a) || typeof a.fileId !== 'string' || typeof a.name !== 'string') return undefined;
-  const base = { fileId: a.fileId, name: a.name.slice(0, 200) };
+  // Its version is not kept: the restored file's stamps are those of the restore
+  const base = { fileId: a.fileId, name: a.name.slice(0, 200), ...(typeof a.path === 'string' && a.path.startsWith('/user/') ? { path: a.path.slice(0, 1000) } : {}) };
   if (typeof a.text === 'string') return { ...base, mime: typeof a.mime === 'string' ? a.mime.slice(0, 120) : 'text/plain', text: a.text, totalChars: Number(a.totalChars) || a.text.length };
   return typeof a.mime === 'string' && Number(a.bytes) >= 0 ? { ...base, mime: a.mime.slice(0, 120), bytes: Number(a.bytes) } : undefined;
 }

@@ -373,15 +373,14 @@ function chatOf(kind: Kind, model: Partial<ModelInfo> = {}) {
 const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
 /** An image uploaded in the conversation, outside its working folder */
 const png = (name: string) => storeBytes({ id: id('f'), mime: 'image/png', origin: { kind: 'upload' }, folder: '', name, conversationId: conv.id }, new Blob([PNG], { type: 'image/png' }), false);
-const attached = (f: { id: string; path: string; bytes: number }) => ({ fileId: f.id, name: f.path, mime: 'image/png', bytes: f.bytes });
+/** An attached image, as takeAttachments makes it */
+const attached = (f: { id: string; path: string; bytes: number; current: { at: number } }) => ({ fileId: f.id, name: f.path, mime: 'image/png', bytes: f.bytes, version: f.current.at });
 
 /**
  * What breaks the start today, by scenario and provider: each runs as an expected failure until its fix lands (the
  * scenario's provider not listed runs as a test that must pass)
  */
 const BROKEN: Record<string, Kind[]> = {
-  'an attached file moved into the working folder': KINDS,
-  'an attached image changed': KINDS,
 };
 const scenario = (name: string, kind: Kind) => (BROKEN[name]?.includes(kind) && !process.env.ALL ? it.fails : it);
 

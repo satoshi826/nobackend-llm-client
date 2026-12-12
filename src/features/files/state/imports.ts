@@ -1,8 +1,9 @@
 // Bringing files in: from the device into a folder, and as attachments of the next message
 import { signal } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
-import { withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
-import { cleanFileName, fileMime, fitPath, freePath, isTextMime } from '../../../lib/paths';
+import { folderPath, withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
+import { userPath } from '../../../lib/model-path';
+import { cleanFileName, fileMime, fitPath, freePath, isInside, isTextMime } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Attachment, Conversation, Origin } from '../../../lib/db/schema';
 import { currentConv, currentId, openConversation, showChat, startNewChat } from '../../../state/conversations';
@@ -153,23 +154,28 @@ export function detach(conv: Conversation, id: string) {
   changeDraft(conv.id, (d) => ({ ...d, attachments: d.attachments.filter((a) => a.fileId !== id) }));
 }
 
-/** Snapshot the files attached to `conv`'s next message as it is sent, and take them off its input box (not those still read) */
+/**
+ * Snapshot the files attached to `conv`'s next message as it is sent, and take them off its input box (not those still
+ * read): each with the path and version it is sent by from now on
+ */
 export async function takeAttachments(conv: Conversation): Promise<Attachment[]> {
   const ready = draftOf(conv.id).attachments.filter((a) => !a.reading);
   if (!ready.length) return [];
   changeDraft(conv.id, (d) => ({ ...d, attachments: d.attachments.filter((a) => a.reading) }));
+  const dir = folderPath(conv.workDirId);
   const out: Attachment[] = [];
   for (const a of ready) {
     const f = await fdb.getFile(a.fileId);
     if (!f) continue;
+    const sent = { fileId: f.id, name: f.path, mime: f.mime, version: f.current.at, ...(dir && isInside(f.path, dir) ? { path: userPath(f.path) } : {}) };
     if (!asText(f)) {
-      out.push({ fileId: f.id, name: f.path, mime: f.mime, bytes: f.bytes });
+      out.push({ ...sent, bytes: f.bytes });
       continue;
     }
     const text = await textOf(f).catch(() => '');
     // A long one is cut after a whole line, so the model can go on with read_file from the next line
     const cut = text.length > ATTACH_INLINE_CHARS ? text.slice(0, text.lastIndexOf('\n', ATTACH_INLINE_CHARS) + 1 || ATTACH_INLINE_CHARS) : text;
-    out.push({ fileId: f.id, name: f.path, mime: f.mime, text: cut, totalChars: text.length });
+    out.push({ ...sent, text: cut, totalChars: text.length });
   }
   return out;
 }

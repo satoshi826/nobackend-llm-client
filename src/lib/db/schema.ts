@@ -71,12 +71,24 @@ export interface MessageRecord extends ChatMessage {
   notes?: Record<string, string>;
 }
 
-/** A file attached to a user message (its name is its path then) */
-export type Attachment =
+/**
+ * A file attached to a user message (its name is its path then), sent as it was sent first: by the same path, and an
+ * image or a PDF as the version then (so the start of what is sent stays the same)
+ */
+export type Attachment = {
+  fileId: string;
+  name: string;
+  mime: string;
+  /** Its path in the conversation's working folder when it was sent (/user/…); else it goes by its name under /attachments/ */
+  path?: string;
+  /** Its content's version when it was sent (the time of its current stamp); none: the current one */
+  version?: number;
+} & (
   /** A text file or a PDF: its text as of sending (maybe only the beginning), what a model that takes no PDF reads */
-  | { fileId: string; name: string; mime: string; text: string; /** Length of the whole text; larger than text.length when only the beginning is sent */ totalChars: number }
+  | { text: string; /** Length of the whole text; larger than text.length when only the beginning is sent */ totalChars: number }
   /** Any other file: sent by its id (an image to a model that sees, else its name, type and size) */
-  | { fileId: string; name: string; mime: string; bytes: number };
+  | { bytes: number }
+);
 
 /** Where a file came from: made in a chat (by a model, or a page saving its data), the user's device, or the web */
 export type Origin = { kind: 'made' } | { kind: 'upload' } | { kind: 'web'; url: string };

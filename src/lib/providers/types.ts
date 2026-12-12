@@ -80,6 +80,8 @@ export interface MediaPart {
   mimeType: string;
   /** A PDF's pages to show as images when it cannot go as a document ('1-5') */
   pages?: string;
+  /** The stored file's version to send (the time of its stamp); none: the current one */
+  version?: number;
   /** What goes in its place when it cannot be shown */
   text?: string;
   data?: string;

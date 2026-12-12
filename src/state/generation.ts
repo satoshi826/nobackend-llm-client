@@ -5,7 +5,6 @@ import { isRecord, messageOf } from '../lib/parse';
 import { effect } from '@preact/signals';
 import type { Attachment, Conversation, MessageRecord } from '../lib/db/schema';
 import * as repo from '../lib/db/repo';
-import { getPreset } from '../lib/providers/registry';
 import { continuable, runAssistant } from '../lib/chat/runner';
 import { hiddenSince } from '../lib/hidden';
 import { childrenOf, deepestLatestLeaf } from '../lib/chat/tree';
@@ -17,13 +16,13 @@ import { authFor } from './keys';
 import { accountInUse, modelOf, providerById } from './models';
 import { conversations, currentConv, currentId, endWriting, messages, pathTo, persistDraft, saveMessage, showMessage, shownPath, touchConversation, updateConversation, whenMessagesLoaded } from './conversations';
 import { heldEdit, openSettings, showToast } from './ui';
-import { chatOptionsOf, sendsReasoningBack } from './chat-options';
-import type { ChatParams, ModelInfo, ProviderConfig, Usage } from '../lib/providers/types';
-import { contributedBuiltinWebSearch, contributedDynamicTools, contributedTools, permissionOf, requestHandlerFor, systemPromptFor, withNotes, type ToolProviderContext } from './tool-registry';
+import type { ProviderConfig, Usage } from '../lib/providers/types';
+import { permissionOf, requestHandlerFor, withNotes } from './tool-registry';
+import { replyRequest } from './reply-request';
 import { beginRun, endRun, runs } from './runs';
 import { observeProviderBalance } from './balance';
 import { recordingTransport } from './sent-requests';
-import { providerOptionsFor, recordUsage } from './request-helpers';
+import { recordUsage } from './request-helpers';
 import { waitForApproval } from './approvals';
 import { attend } from './attention';
 import { cancelSuggestions, suggestReplies } from './suggestions';
@@ -32,7 +31,6 @@ import { compactConversation, contextUsage } from './compaction';
 import { t } from './messages';
 import { saveReplyImage } from './media';
 import { laterDataLoaded } from './lifecycle';
-import { instructionsFor } from './instructions';
 
 // ---- Sending and generation ----
 /** If the connection cannot be used now (removed, turned off, or locked), open settings and return false */
@@ -91,22 +89,6 @@ export async function sendMessage(text: string, extras: SendExtras = {}): Promis
 
 /** The browser refused to store more (Dexie passes the browser's error on, or wraps it) */
 const storageFull = (e: unknown): boolean => isRecord(e) && (e.name === 'QuotaExceededError' || (isRecord(e.inner) && e.inner.name === 'QuotaExceededError'));
-
-/**
- * The request's parameters: the temperature from settings, and this chat's answer length and reasoning effort; an
- * effort chosen for another model goes only if this one takes it (else the model's own default); with the model's
- * list not here, as chosen
- */
-function replyParams(conv: Conversation, model: ModelInfo | undefined): ChatParams | undefined {
-  const o = chatOptionsOf(conv);
-  const effort = o.reasoningEffort && (!model || model.capabilities.reasoningEffort?.includes(o.reasoningEffort)) ? o.reasoningEffort : undefined;
-  const p: ChatParams = {
-    ...(settings.value.temperature != null ? { temperature: settings.value.temperature } : {}),
-    ...(o.maxTokens ? { maxTokens: o.maxTokens } : {}),
-    ...(effort ? { reasoningEffort: effort } : {})
-  };
-  return Object.keys(p).length ? p : undefined;
-}
 
 /** Generate an assistant answer as a child of parentUserId (also used for regeneration) */
 async function generateReply(convId: string, parentUserId: string) {
@@ -171,37 +153,14 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
   const history = await pathTo(conv.id, draft.parentId);
   const ctrl = beginRun(conv.id);
   const started = Date.now();
-  const model = modelOf(cfg.id, modelId);
-  // Tools, system prompt notes and built-in search come from the features through the tool registry
-  const toolCtx: ToolProviderContext = { conv, messageId: draft.id, model, history };
-  const tools = contributedTools(toolCtx);
-  const systemPrompt = systemPromptFor(await instructionsFor(conv));
-  // The provider's own web search, when the web feature chose that route
-  const nativeSearch = contributedBuiltinWebSearch(toolCtx);
-  const providerOptions = providerOptionsFor(cfg.id, 'chat', nativeSearch);
+  const request = await replyRequest(conv, cfg, modelId, history, draft.id);
   let final: MessageRecord | undefined;
   try {
     final = await runAssistant({
-      provider: cfg,
-      preset: getPreset(cfg.id),
-      auth: authFor(cfg.id),
+      ...request,
       transport: settings.value.developerMode ? recordingTransport(transport, draft.id) : transport,
-      model: modelId,
-      history,
-      systemPrompt,
-      params: replyParams(conv, model),
-      providerOptions,
-      webSearch: nativeSearch === 'off' ? undefined : nativeSearch,
-      imageOutput: !!model?.capabilities.imageOutput,
-      media: { vision: !!model?.capabilities.vision, pdf: !!getPreset(cfg.id).pdfInput },
       saveImage: (data, mimeType) => saveReplyImage(conv, draft.id, data, mimeType),
-      contextLength: model?.contextLength,
-      maxOutputTokens: model?.maxOutputTokens,
-      resendReasoning: sendsReasoningBack(conv, cfg.id, modelId),
-      cacheKey: conv.id,
       maxSteps: settings.value.maxToolSteps,
-      tools,
-      dynamicTools: (turn) => contributedDynamicTools(toolCtx, turn),
       toolContext: { transport, authFor },
       permissionFor: permissionOf,
       requestApproval: (req) => {

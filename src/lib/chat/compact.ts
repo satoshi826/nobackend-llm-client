@@ -49,12 +49,10 @@ export function planCompaction(path: MessageRecord[], keepRecent = KEEP_RECENT):
 }
 
 /**
- * The summarizing instruction. In English like every prompt (the request is the same in every UI language); the summary
- * is written in the conversation's language, the UI language when that is unclear (the user reads it too)
+ * How a summary is written. In English like every prompt (the request is the same in every UI language); the summary is
+ * written in the conversation's language, the UI language when that is unclear (the user reads it too)
  */
-export function summaryInstruction(): string {
-  return `You summarize a conversation so that it can go on from the summary alone, without losing anything needed to continue it.
-Write in the language of the conversation (if unclear, in ${LANG_ENGLISH_NAMES[getLang()]}), mainly as bullet points, under these headings in that language:
+const summaryForm = () => `Write in the language of the conversation (if unclear, in ${LANG_ENGLISH_NAMES[getLang()]}), mainly as bullet points, under these headings in that language:
 
 ## Goal and topic
 ## Key facts and assumptions (names, numbers, conditions, the user's preferences and constraints)
@@ -65,6 +63,38 @@ Write in the language of the conversation (if unclear, in ${LANG_ENGLISH_NAMES[g
 - Write nothing that is not in the conversation.
 - Keep exactly what may be needed exactly later: code, commands, settings, file names, URLs.
 - Output only the summary, with no preamble.`;
+
+/** The summarizing instruction, for a model given the conversation as a transcript */
+export const summaryInstruction = (): string =>
+  `You summarize a conversation so that it can go on from the summary alone, without losing anything needed to continue it.\n${summaryForm()}`;
+
+/**
+ * The message that asks the chat's own model for the summary, after the conversation (path) as the chat sends it, so the
+ * request starts with the chat's last one and reads it from the prompt cache. It names where the summary stops: before
+ * the first question kept
+ */
+export function summaryAsk(plan: CompactionPlan, path: MessageRecord[]): MessageRecord {
+  const after = path.slice(path.findIndex((m) => m.id === plan.coversUntilId) + 1);
+  const kept = after.find((m) => m.role === 'user');
+  const start = kept ? kept.parts.map((p) => (p.type === 'text' ? p.text : '')).join('').trim().slice(0, 100) : '';
+  const until = start ? ` up to the user's message that begins ${JSON.stringify(start)} (not included: it and everything after it stay as they are)` : '';
+  const last = path.at(-1);
+  return {
+    id: 'summary-ask',
+    conversationId: last?.conversationId ?? '',
+    parentId: last?.id ?? null,
+    role: 'user',
+    createdAt: Date.now(),
+    status: 'done',
+    parts: [
+      {
+        type: 'text',
+        text: notesBlock([
+          `The app asks for a summary of this conversation${until}, with the summary of an earlier part if there is one, to be sent in place of it, so that the conversation can go on from the summary alone, without losing anything needed to continue it. Call no tool.\n${summaryForm()}`
+        ])
+      }
+    ]
+  };
 }
 
 export function buildTranscript(plan: CompactionPlan, maxTokens?: number | null): string {

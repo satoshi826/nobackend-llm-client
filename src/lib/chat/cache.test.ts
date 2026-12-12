@@ -8,7 +8,8 @@ import 'fake-indexeddb/auto';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../../features';
 import { runAssistant } from './runner';
-import { planCompaction, summarize } from './compact';
+import { planCompaction, summaryAsk } from './compact';
+import { containing } from '../../test-fakes';
 import { createFile, makeFolder, newFile, setContent, storeBytes } from '../db/files';
 import { resetCatalog } from '../db/catalog';
 import { db, type Conversation, type MessageRecord } from '../db/schema';
@@ -209,11 +210,14 @@ class Chat {
     };
   }
 
-  /** A user's message and the model's answer, its steps given; o.ask: calls of these tools wait for the user's approval */
-  async turn(text: string, steps: Step[], o: { extra?: Partial<MessageRecord>; ask?: string[] } = {}): Promise<MessageRecord> {
+  /**
+   * A user's message and the model's answer, its steps given; o.ask: calls of these tools wait for the user's approval;
+   * o.message: the message sent as it is (no notes), in place of the user's
+   */
+  async turn(text: string, steps: Step[], o: { extra?: Partial<MessageRecord>; ask?: string[]; message?: MessageRecord } = {}): Promise<MessageRecord> {
     const turn = new Set(this.sent.map((s) => s.turn)).size + 1;
     const user: MessageRecord = { id: id('u'), conversationId: this.conv.id, parentId: this.history.at(-1)?.id ?? null, role: 'user', parts: [{ type: 'text', text }], createdAt: Date.now(), status: 'done', ...o.extra };
-    const asking = withNotes({ conv: this.conv, messageId: '', model: this.model, history: [...this.history, user] });
+    const asking = o.message ?? withNotes({ conv: this.conv, messageId: '', model: this.model, history: [...this.history, user] });
     const history = [...this.history, asking];
     const draft: MessageRecord = { id: id('a'), conversationId: this.conv.id, parentId: asking.id, role: 'assistant', parts: [], createdAt: Date.now(), status: 'streaming', meta: { providerId: this.provider.id, model: this.model.id } };
     const c = await this.context(history, draft.id);
@@ -378,7 +382,6 @@ const attached = (f: { id: string; path: string; bytes: number }) => ({ fileId: 
 const BROKEN: Record<string, Kind[]> = {
   'an attached file moved into the working folder': KINDS,
   'an attached image changed': KINDS,
-  'the compaction request': KINDS,
 };
 const scenario = (name: string, kind: Kind) => (BROKEN[name]?.includes(kind) && !process.env.ALL ? it.fails : it);
 
@@ -536,21 +539,11 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     for (let n = 0; n < 4; n++) await chat.turn(`Question ${n}.`, [{ text: `Answer ${n}.` }]);
     const plan = planCompaction(chat.history);
     if (!plan) throw new Error('Nothing to compact');
-    let body: Record<string, unknown> = {};
-    await summarize(plan, {
-      provider: chat.provider,
-      preset: getPreset(chat.provider.id),
-      auth: undefined,
-      model: chat.model.id,
-      signal: new AbortController().signal,
-      transport: {
-        fetch: async (_url, init) => {
-          body = fieldsOf(JSON.parse(String(init.body)));
-          return streamOf(kind, { text: 'The summary.' });
-        }
-      }
-    });
-    expect(moved(kind, [chat.sent.at(-1)!, { turn: 0, step: 0, body }])).toEqual([]);
+    // As state/compaction.ts asks the chat's own model (ownSummary)
+    const ask = summaryAsk(plan, chat.history);
+    expect(ask.parts).toEqual([{ type: 'text', text: containing('up to the user\'s message that begins "Question 2." (not included') }]);
+    await chat.turn('', [{ text: 'The summary.' }], { message: ask });
+    startsWithTheOneBefore(chat);
   });
 
   scenario('a message with many images', kind)('a message with many images: the next request reads what the one before wrote', async () => {

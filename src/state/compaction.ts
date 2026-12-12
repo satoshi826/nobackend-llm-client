@@ -1,11 +1,15 @@
 // Context usage and compaction (summarizing the older part of a conversation)
 import { messageOf } from '../lib/parse';
 import { computed, signal } from '@preact/signals';
-import type { MessageRecord } from '../lib/db/schema';
+import type { Conversation, MessageRecord } from '../lib/db/schema';
+import type { ProviderConfig } from '../lib/providers/types';
 import * as repo from '../lib/db/repo';
 import { getPreset } from '../lib/providers/registry';
 import { formatNumber } from '../lib/i18n';
-import { buildTranscript, estimateRequest, planCompaction, summarize, summaryInstruction, type RequestEstimate } from '../lib/chat/compact';
+import { buildTranscript, estimateRequest, planCompaction, summarize, summaryAsk, summaryInstruction, type CompactionPlan, type RequestEstimate } from '../lib/chat/compact';
+import { runAssistant } from '../lib/chat/runner';
+import { TranslatedError } from '../lib/i18n';
+import { t as tc } from '../lib/chat/messages';
 import { estimateTokens, inputBudget } from '../lib/chat/context';
 import { moveChildren } from '../lib/chat/tree';
 import { vaultTransport as transport } from '../lib/vault/client';
@@ -19,6 +23,7 @@ import { parseModelRef, providerOptionsFor, recordUsage } from './request-helper
 import { t } from './messages';
 import { systemPromptFor } from './tool-registry';
 import { currentInstructions } from './instructions';
+import { replyRequest } from './reply-request';
 
 export const compactingConv = signal<string | null>(null);
 
@@ -39,11 +44,43 @@ export const contextUsage = computed<RequestEstimate & { agentsMd: number; limit
   return { ...e, agentsMd: instructions.folder ? estimateTokens(instructions.folder) : 0, limit, ratio: limit ? e.total / limit : null, budget };
 });
 
-/** The model that writes summaries: the one set in settings if it can be used, else the conversation's own */
-function compactionModel(): { providerId: string; modelId: string } {
+/**
+ * The model that writes summaries: the one set in settings if it can be used, else the conversation's own; own: it is
+ * the conversation's model, which is asked after the conversation as the chat sends it (ownSummary)
+ */
+function compactionModel(): { providerId: string; modelId: string; own: boolean } {
   const conv = currentConv.value;
   const ref = parseModelRef(settings.value.compactModel);
-  return ref && modelOf(ref.providerId, ref.modelId) && accountInUse(ref.providerId) ? ref : { providerId: conv.providerId, modelId: conv.modelId };
+  const { providerId, modelId } = ref && modelOf(ref.providerId, ref.modelId) && accountInUse(ref.providerId) ? ref : conv;
+  return { providerId, modelId, own: providerId === conv.providerId && modelId === conv.modelId };
+}
+
+const textOf = (m: MessageRecord) => m.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
+
+/**
+ * The summary written by the conversation's own model, asked after the conversation (path) as the chat sends it
+ * (summaryAsk): its request starts with the chat's last one, which the provider's prompt cache serves. The tools go
+ * as the chat sends them; none runs
+ */
+async function ownSummary(conv: Conversation, cfg: ProviderConfig, modelId: string, plan: CompactionPlan, path: MessageRecord[], signal: AbortSignal): Promise<string> {
+  const ask = summaryAsk(plan, path);
+  const draft: MessageRecord = { id: repo.newId(), conversationId: conv.id, parentId: ask.id, role: 'assistant', parts: [], createdAt: Date.now(), status: 'streaming', meta: { providerId: cfg.id, model: modelId } };
+  const out = await runAssistant({
+    ...(await replyRequest(conv, cfg, modelId, [...path, ask], draft.id)),
+    transport,
+    draft,
+    maxSteps: 1,
+    permissionFor: () => 'deny',
+    signal,
+    onUpdate: () => {},
+    persist: async () => {}
+  });
+  recordUsage({ id: repo.newId(), conversationId: conv.id, providerId: cfg.id, model: modelId, kind: 'summary', usage: out.meta?.usage, costUsd: out.meta?.costUsd, temporary: conv.temporary });
+  if (out.status === 'error' || out.status === 'aborted') throw new Error(out.error?.message ?? tc('summary.empty'));
+  if (out.meta?.finishReason === 'length') throw new TranslatedError(() => tc('side.cut'));
+  const summary = textOf(out).trim();
+  if (!summary) throw new Error(tc('summary.empty'));
+  return summary;
 }
 
 /** What compacting now would do: how many messages are summarized and kept, by which model, and what it sends. null when too short */
@@ -52,7 +89,10 @@ export const compactionPreview = computed(() => {
   if (!plan) return null;
   const ref = compactionModel();
   const model = modelOf(ref.providerId, ref.modelId);
-  const tokens = estimateTokens(summaryInstruction()) + estimateTokens(buildTranscript(plan, null));
+  // The conversation's own model is sent the conversation, as the chat sends it, and the ask
+  const tokens = ref.own
+    ? contextUsage.value.total + estimateTokens(textOf(summaryAsk(plan, currentPath.value)))
+    : estimateTokens(summaryInstruction()) + estimateTokens(buildTranscript(plan, null));
   const price = model?.pricing?.inputPerMTok;
   // The summarizing model can be called now (its connection is on and unlocked)
   const ready = accountInUse(ref.providerId);
@@ -81,7 +121,8 @@ export async function compactConversation(auto = false): Promise<boolean> {
   await whenMessagesLoaded();
   const conv = currentConv.value;
   if (!currentId.value || runs.value.has(conv.id)) return false;
-  const plan = planCompaction(currentPath.value);
+  const path = currentPath.value;
+  const plan = planCompaction(path);
   if (!plan) {
     if (!auto) showToast(t('compact.tooShort'));
     return false;
@@ -95,18 +136,20 @@ export async function compactConversation(auto = false): Promise<boolean> {
   const ctrl = beginRun(conv.id);
   compactingConv.value = conv.id;
   try {
-    const summary = await summarize(plan, {
-      provider: cfg,
-      preset: getPreset(cfg.id),
-      auth: authFor(cfg.id),
-      transport,
-      model: ref.modelId,
-      contextLength: modelOf(ref.providerId, ref.modelId)?.contextLength,
-      efforts: modelOf(ref.providerId, ref.modelId)?.capabilities.reasoningEffort,
-      providerOptions: providerOptionsFor(cfg.id, 'summary'),
-      onUsage: (usage, costUsd) => recordUsage({ id: repo.newId(), conversationId: conv.id, providerId: cfg.id, model: ref.modelId, kind: 'summary', usage, costUsd, temporary: conv.temporary }),
-      signal: ctrl.signal
-    });
+    const summary = ref.own
+      ? await ownSummary(conv, cfg, ref.modelId, plan, path, ctrl.signal)
+      : await summarize(plan, {
+          provider: cfg,
+          preset: getPreset(cfg.id),
+          auth: authFor(cfg.id),
+          transport,
+          model: ref.modelId,
+          contextLength: modelOf(ref.providerId, ref.modelId)?.contextLength,
+          efforts: modelOf(ref.providerId, ref.modelId)?.capabilities.reasoningEffort,
+          providerOptions: providerOptionsFor(cfg.id, 'summary'),
+          onUsage: (usage, costUsd) => recordUsage({ id: repo.newId(), conversationId: conv.id, providerId: cfg.id, model: ref.modelId, kind: 'summary', usage, costUsd, temporary: conv.temporary }),
+          signal: ctrl.signal
+        });
     const node: MessageRecord = {
       id: nodeId,
       conversationId: conv.id,

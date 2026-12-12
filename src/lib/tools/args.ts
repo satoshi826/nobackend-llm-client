@@ -91,6 +91,14 @@ export function array<T>(items: Param<T>, o: { maxItems?: number; description?: 
   });
 }
 
+/** An object with keys of any name, each value read by `values` */
+export function record<T>(values: Param<T>, o: { description?: string } = {}): Param<Record<string, T>, false> {
+  return param({ type: 'object', additionalProperties: values.schema, ...told(o.description) }, (v, name) => {
+    if (!isRecord(v)) throw misfit('check.object', name);
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, values.read(x, `${name}.${k}`)]));
+  });
+}
+
 const objectSchema = (shape: Shape): JsonSchema => {
   const required = Object.entries(shape)
     .filter(([, p]) => !p.optional)

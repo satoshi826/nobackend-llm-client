@@ -120,6 +120,20 @@ export async function send(page: Page, text: string) {
   await page.locator('[data-message-id]').filter({ hasText: text }).first().waitFor();
 }
 
+/**
+ * Calls a tool by hand (the mock's "#call"), pressing Run on its card, and gives back its whole result as the next
+ * request sends it to the model
+ */
+export async function toolResult(page: Page, tool: string, args: unknown): Promise<string> {
+  const line = `#call ${tool} ${JSON.stringify(args)}`;
+  await send(page, line);
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && /chat\/completions/.test(r.url()) && sentMessages(r).at(-1)?.role === 'tool', { timeout: 30_000 });
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  const result = String(sentMessages(await sent).at(-1)?.content ?? '');
+  await settled(page);
+  return result;
+}
+
 /** The reply has ended and is saved (the composer's Stop button turns back into Send) */
 export const settled = (page: Page) => page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'detached' });
 

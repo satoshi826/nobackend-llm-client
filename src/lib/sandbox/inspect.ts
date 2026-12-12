@@ -103,11 +103,9 @@ async function shotImage(raw: unknown): Promise<Blob> {
 
 /**
  * Show a page in a hidden sandbox frame of the size of `view`, on the sandbox page of `reach` (none by default; its
- * localStorage only in memory, nothing saved; with freshStorage it starts empty instead of with the page's items; with
- * page.api, the page's calls of it answered until the inspection ends), wait
- * `waitMs` from its start (the sandbox says when its document is written: its own scripts and files have all of that
- * time), run `script` on it if given (for at most
- * SCRIPT_MS), and read back its log, the text it shows, with layout where its key elements are, and with screenshot a
+ * localStorage starting as page.storage gives it; with page.api, the page's calls of it answered until the inspection
+ * ends), wait `waitMs` from its start (the sandbox says when its document is written: its own scripts and files have
+ * all of that time), run `script` on it if given (for at most SCRIPT_MS), and read back its log, the text it shows, with layout where its key elements are, and with screenshot a
  * picture of its view. A page that does not answer for STUCK_MS is closed then, whatever it was doing. The frame is
  * removed afterwards (once its picture for its file is taken, when page.picture asks for one)
  */
@@ -120,11 +118,10 @@ export async function inspectPage(
     layout,
     screenshot,
     view = 'desktop',
-    freshStorage,
     reach = 'none',
     signal,
     conversationId
-  }: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view?: InspectView; freshStorage?: boolean; reach?: SandboxReach; signal?: AbortSignal; conversationId?: string }
+  }: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view?: InspectView; reach?: SandboxReach; signal?: AbortSignal; conversationId?: string }
 ): Promise<PageInspection> {
   const size = INSPECT_VIEWS[view];
   const library = screenshot ? loadShotLibrary() : undefined;
@@ -185,7 +182,7 @@ export async function inspectPage(
     port.postMessage({
       type: 'render',
       html,
-      ...(page ? { path: page.path, files: page.files, root: page.root, storage: freshStorage ? undefined : page.storage?.items(), api: page.api && apiNames(page.api) } : {}),
+      ...(page ? { path: page.path, files: page.files, root: page.root, storage: page.storage?.items(), api: page.api && apiNames(page.api) } : {}),
       ...(screenshot || forFile ? { keepDrawings: true } : {}),
       tried: true
     });

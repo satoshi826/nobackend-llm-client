@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { args, array, boolean, integer, number, object, oneOf, optional, string, untyped, type Args } from './args';
+import { args, array, boolean, integer, number, object, oneOf, optional, record, string, untyped, type Args } from './args';
 import { TranslatedError } from '../i18n';
 import { messageOf } from '../parse';
 
@@ -83,6 +83,14 @@ describe('a tool’s arguments', () => {
     expect(refusal({ edits: ['a'] }, edit)).toBe('Parameter "edits[0]" must be an object.');
     expect(refusal({ edits: [{ old_string: 'a' }, {}] }, edit)).toBe('Missing required parameter "edits[1].old_string".');
     expect(refusal({ edits: [{ old_string: 'a', replace_all: 'yes' }] }, edit)).toBe('Parameter "edits[0].replace_all" must be true or false.');
+  });
+
+  it('read an object of any keys by the parameter of its values', () => {
+    const items = args('t', { items: record(string(), { description: 'd' }) });
+    expect(items.schema).toEqual({ type: 'object', properties: { items: { type: 'object', additionalProperties: { type: 'string' }, description: 'd' } }, required: ['items'] });
+    expect(items.parse({ items: { a: '1', b: '' } })).toEqual({ items: { a: '1', b: '' } });
+    expect(refusal({ items: ['a'] }, items)).toBe('Parameter "items" must be an object.');
+    expect(refusal({ items: { a: 1 } }, items)).toBe('Parameter "items.a" must be a string.');
   });
 
   it('take anything for an untyped parameter', () => {

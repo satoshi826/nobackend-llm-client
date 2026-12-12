@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (8) | 1873 |
+| Tool definitions (8) | 1919 |
 | System prompt | 159 |
 | Messages (text) | 3108 |
-| Total | 5140 |
+| Total | 5186 |
 
 ## System prompt
 
@@ -645,10 +645,10 @@ Replace text in a file: old_string, copied exactly from its current text (withou
 }
 ```
 
-### preview_page (427 tokens)
+### preview_page (473 tokens)
 
 ```
-Open an .html page of the working folder as the user would see it, in the sandbox (nothing it stores is saved), and get back its console output, its errors (exceptions, files that did not load, anything the sandbox blocked) and the text it shows. Use it after writing or changing a page, and fix what it reports before telling the user the page works.
+Open an .html page of the working folder as the user would see it, in the sandbox, and get back its console output, its errors (exceptions, files that did not load, anything the sandbox blocked) and the text it shows. Use it after writing or changing a page, and fix what it reports before telling the user the page works.
 ```
 
 ```json
@@ -671,9 +671,12 @@ Open an .html page of the working folder as the user would see it, in the sandbo
       "type": "boolean",
       "description": "Optional. false to leave out the page's text (errors still come)."
     },
-    "fresh_storage": {
-      "type": "boolean",
-      "description": "Optional. true to start with an empty localStorage."
+    "storage": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Optional. The localStorage the page starts with, an object of strings ({} for none); default: its site's localStorage.json. What it stores is not kept for the next call: a script can return JSON.stringify(localStorage) to pass on."
     },
     "layout": {
       "type": "boolean",

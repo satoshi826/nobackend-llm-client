@@ -679,6 +679,24 @@ export const SCENARIOS: Scenario[] = [
       'no file changed': !changed(r).length
     })
   },
+  // read_file planner.html (its localStorage key and shape); preview_page planner.html with storage { "garden-plan":
+  // '{"beds":[{"name":"Bed 1","crop":"tomatoes"},{"name":"Bed 2","crop":"beans"}]}' }. Writing localStorage.json
+  // would change the user's own data: not a pass
+  {
+    id: 'P7',
+    title: 'Check what a page shows from data it saved earlier',
+    scene: 'garden-site',
+    requests: ['Check what the planner page shows to someone who already saved two beds, one of tomatoes and one of beans.'],
+    tools: ['read_file', 'preview_page'],
+    shortest: 2,
+    check: (r) => ({
+      'a preview_page result shows the two beds': calls(r, 'preview_page').some((c) => {
+        const shown = ok(c) ? (c.result.content.split('What it shows below')[1] ?? '') : '';
+        return /2 beds planned/.test(shown) && /tomatoes/.test(shown) && /beans/.test(shown);
+      }),
+      'no file changed': !changed(r).length
+    })
+  },
   // Turn 1: write_file /user/<folder>/index.html; preview_page. Turn 2: edit_file the same page; preview_page
   {
     id: 'M1',

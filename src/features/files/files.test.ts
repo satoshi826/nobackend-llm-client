@@ -135,10 +135,10 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
     // The user does not allow a site a tried page asked for
     askSites: async () => 'deny',
     // As the sandbox would report a page that throws while it starts
-    // The text shows whether it started with the folder's localStorage or an empty one
-    inspect: async (_f, { script, layout, freshStorage }) => ({
+    // The text shows whether it started with the folder's localStorage or the one given
+    inspect: async (_f, { script, layout, storage }) => ({
       logs: [{ level: 'exception', text: 'ReferenceError: x is not defined (js/app.js:3)' }],
-      text: freshStorage ? 'Count 0' : 'Count 5',
+      text: `Count ${storage ? (storage.count ?? 0) : 5}`,
       ...(script ? { scriptResult: '1' } : {}),
       ...(layout
         ? {
@@ -431,8 +431,14 @@ describe('file tools', () => {
     expect(r.content).toContain('[exception] ReferenceError: x is not defined (js/app.js:3)');
     expect(r.content).toContain('The script returned: 1');
     expect(r.content).toContain('Text on the page:\nCount 5');
-    // fresh_storage: as on a first visit, without localStorage.json
-    expect((await run(deps, 'preview_page', { path: 'index.html', fresh_storage: true })).content).toContain('Text on the page:\nCount 0');
+    // storage: the localStorage it starts with, instead of its site's ({} as on a first visit)
+    expect((await run(deps, 'preview_page', { path: 'index.html', storage: {} })).content).toContain('Text on the page:\nCount 0');
+    expect((await run(deps, 'preview_page', { path: 'index.html', storage: { count: '7' } })).content).toContain('Text on the page:\nCount 7');
+    // Values as localStorage holds them, within what a page may keep
+    expect(() => tool(deps, 'preview_page').prepare({ path: 'a.html', storage: { count: 7 } })).toThrow(expect.objectContaining({ english: 'Parameter "storage.count" must be a string.' }));
+    expect(() => tool(deps, 'preview_page').prepare({ path: 'a.html', storage: { big: 'x'.repeat(1_500_000) } })).toThrow(
+      expect.objectContaining({ english: 'storage is too long: a page keeps at most 1,500,000 characters in localStorage, keys and values together.' })
+    );
     expect(r.details).toMatchObject({ problems: 1 });
     await expect(run(deps, 'preview_page', { path: 'notes.md' })).rejects.toThrow(/html/);
     expect(tool(deps, 'preview_page').prepare({ path: 'a.html', wait_ms: 99_999 })).toEqual({
@@ -442,7 +448,6 @@ describe('file tools', () => {
       layout: false,
       screenshot: false,
       viewport: 'desktop',
-      fresh_storage: false,
       nbl_replies: []
     });
   });

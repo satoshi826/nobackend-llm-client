@@ -188,7 +188,7 @@ export function requestMessage(m: MessageRecord, opts: BuildOptions = {}, histor
   // answer is sent as it was; the last step's only where reasoning is sent back
   const sent = sentInTurn(m);
   const reasoning = (p: Part) => p.type === 'reasoning' && (!!opts.resendReasoning || sent.has(p)) && (!!p.signature || sameModel);
-  let parts: Part[] = m.parts.filter((p) => p.type === 'text' || p.type === 'tool' || p.type === 'step-start' || reasoning(p));
+  let parts: Part[] = m.parts.filter((p) => p.type === 'text' || p.type === 'tool' || p.type === 'step-start' || (p.type === 'provider-content' && p.kept) || reasoning(p));
   for (const t of transforms) parts = t(m, parts, history);
   parts = [...mediaSources.flatMap((f) => f(m, history)), ...parts];
   // Reasoning alone, or steps with nothing in them, are no message

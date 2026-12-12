@@ -3,7 +3,8 @@
 // - key in the x-goog-api-key header (preset.keyHeader; attached by the key vault)
 // - streamGenerateContent?alt=sse; parts: text, thought summaries (thought: true), functionCall, inlineData (images)
 // - thoughtSignature: Gemini 3 requires the signed parts of the current turn back, so a step with function calls is
-//   kept verbatim (provider-content) and sent back as is while the turn runs; earlier turns are sent as plain parts
+//   kept verbatim (provider-content, kept with the answer) and sent back as is, in later turns too: each request then
+//   starts with the one before it
 // - Google Search grounding (tools: google_search) → sources; image output (responseModalities) → image events
 import type { ChatMessage, ChatRequest, MediaPart, ModelInfo, Part, ProviderAdapter, ProviderEvent, Usage } from './types';
 import { classifyError } from './errors';
@@ -14,6 +15,7 @@ import { t as tp } from './messages';
 import { fieldsOf, isRecord, listOf, numberOf, stringOf } from '../parse';
 
 type ToolPart = Extract<Part, { type: 'tool' }>;
+type RawPart = Extract<Part, { type: 'provider-content' }>;
 
 /** Models that think and can return thought summaries */
 export const geminiThinks = (model: string) => /gemini-(2\.5|[3-9]|\d{2})/.test(model) && !/-image/.test(model);
@@ -65,9 +67,10 @@ export function toGemini(messages: ChatMessage[]): Pick<GeminiBody, 'systemInstr
       push('user', [...mediaOf(m.parts).map(inline), ...(text.trim() ? [{ text }] : [])]);
       continue;
     }
-    const raw = keptStepOf(m, 'gemini')?.content;
-    // A step of this answer goes back as received; an earlier answer step by step, as its steps were sent
-    for (const step of raw ? [m.parts] : stepsOf(m.parts)) {
+    const kept = keptStepOf(m, 'gemini')?.content;
+    // A step goes back as received (one of this answer, or a kept one of an earlier answer's steps), else as its parts
+    for (const step of kept ? [m.parts] : stepsOf(m.parts)) {
+      const raw = kept ?? step.find((p): p is RawPart => p.type === 'provider-content' && p.provider === 'gemini' && !!p.kept)?.content;
       const tools = step.filter((p): p is ToolPart => p.type === 'tool');
       if (raw) push('model', structuredClone(raw));
       else {
@@ -268,7 +271,7 @@ export const geminiAdapter: ProviderAdapter = {
         return;
       }
       // Signed parts of a step with function calls go back as they came (thoughtSignature)
-      if (calls > 0) yield { type: 'provider-content', provider: 'gemini', content: raw };
+      if (calls > 0) yield { type: 'provider-content', provider: 'gemini', content: raw, kept: true };
       yield { type: 'usage', usage: { ...usage, webSearches: seenQueries.size || undefined } };
       yield { type: 'done', reason: mapFinish(finish, calls > 0) };
     }

@@ -393,8 +393,8 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
     if (step === steps - 1) msg.meta = { ...msg.meta, finishReason: 'limit' };
   }
   if (msg.status === 'streaming') msg.status = 'done';
-  // The provider's raw blocks were only needed while the turn ran
-  msg.parts = msg.parts.filter((p) => p.type !== 'provider-content');
+  // The provider's raw blocks were only needed while the turn ran, but those it keeps for later turns
+  msg.parts = msg.parts.filter((p) => p.type !== 'provider-content' || p.kept);
   for (const p of msg.parts) if (p.type === 'server-tool' && p.state === 'running') p.state = msg.error ? 'error' : 'done';
   o.onUpdate(msg);
   await o.persist(msg);

@@ -373,12 +373,6 @@ const attached = (f: { id: string; path: string; bytes: number }) => ({ fileId: 
  * scenario's provider not listed runs as a test that must pass)
  */
 const BROKEN: Record<string, Kind[]> = {
-  'a tool loop with parallel calls': ['gemini'],
-  'waiting on an approval': ['gemini'],
-  'reasoning sent within a turn is sent in later turns too': ['gemini'],
-  'a tool turn with thinking, then a plain turn': ['gemini'],
-  'the working folder made in the first turn': ['gemini'],
-  'a skill loaded in a turn': ['gemini'],
   'models’ use of the web turned off': KINDS,
   'an attached file moved into the working folder': KINDS,
   'an attached image changed': KINDS,

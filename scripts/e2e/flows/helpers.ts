@@ -45,13 +45,13 @@ export interface Flow {
 }
 
 /**
- * Waits until a screen has moved in (a view transition, src/state/motion.ts): what moves, a frame in it included, gets
- * no press while it moves, which a person, slower than a flow, never sees
+ * Waits until what a press moved has moved (src/state/motion.ts: the page's animations that end, not the background's):
+ * a person, slower than a flow, presses what has come to rest
  */
 export const moved = (page: Page) =>
   page.evaluate(async () => {
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const moving = document.getAnimations().filter((a) => a.effect instanceof KeyframeEffect && a.effect.pseudoElement?.startsWith('::view-transition'));
+    const moving = document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
     await Promise.all(moving.map((a) => a.finished.catch(() => {})));
   });
 
@@ -114,13 +114,13 @@ export const previewLayer = (page: Page) => page.getByRole('dialog', { name: 'Pr
 export const composer = (page: Page) => page.getByRole('textbox', { name: 'Message' });
 
 /**
- * Waits until the screen part a press changes has moved (src/state/motion.ts marks <html> meanwhile): the change is
- * made a frame or two after the press (a swap waits for the frame that draws the choice first), which a person,
- * slower than a flow, never sees
+ * Waits until the screen part a press changes has moved (src/state/motion.ts marks what comes in data-motion-in, and
+ * the copy of what goes data-motion-out): a swap from a list changes a frame after the press (it waits for the frame
+ * that draws the choice first), which a person, slower than a flow, never sees
  */
 export async function changed(page: Page) {
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r))));
-  await page.waitForFunction(() => !document.documentElement.dataset.motion);
+  await page.waitForFunction(() => !document.querySelector('[data-motion-in], [data-motion-out]'));
 }
 
 /**

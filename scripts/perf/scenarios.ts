@@ -62,8 +62,7 @@ const chosen = (title: string) =>
 async function sidebar(page: Page) {
   if (width(page) >= 768 || (await page.locator('[data-dialog-backdrop]').count())) return;
   await page.getByRole('button', { name: 'Menu', exact: true }).locator('visible=true').first().click();
-  // Slid in: a press on it is not held back by its motion (the drawer's own, or a view transition's: the page's
-  // animations that end, not the background's)
+  // Slid in: a press on it is not held back by its motion (the page's animations that end, not the background's)
   await page.evaluate(async () => {
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     await Promise.all(

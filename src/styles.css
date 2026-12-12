@@ -425,40 +425,10 @@ details[open] > summary::before { rotate: 45deg; }
 }
 .fade-in { animation: fade-in 220ms var(--ease-out) both; }
 
-/* ---- Motion (docs/design-system.md §3.5): every change the user makes moves, one way per kind (src/state/motion.ts
-   starts each as a View Transition). Only the parts that change are pictured: the page is not (no name on :root), so
-   the rest changes at once and keeps taking presses, frames included, while they move. A press on a moving part goes
-   to the root (the browser does not hit what it pictures, so what is under it would take the press) ---- */
-:root { view-transition-name: none; }
-::view-transition { pointer-events: none; }
-::view-transition-group(*) { pointer-events: auto; }
-
-/* nav and swap: the part a press changes, marked on <html> (with the kind and its way) before the picture before */
-:root[data-motion-part='main'] .motion-main,
-:root[data-motion-part='chat'] .motion-chat,
-:root[data-motion-part='preview'] .motion-preview,
-:root[data-motion-part='settings'] .motion-settings { view-transition-name: part; }
-/* As the chat's body moves under its header and input box, they stay over it as they are (hidden by opacity: WebKit
-   crashes on display: none there) */
-:root[data-motion-part='chat'] .motion-chat-top { view-transition-name: part-top; }
-:root[data-motion-part='chat'] .motion-chat-bottom { view-transition-name: part-bottom; }
-/* As the main area moves, the sidebar beside it is pictured as it is, live, never held by the picture before: the
-   selection it shows at the press goes on moving to its row (RowHighlight) */
-:root[data-motion-part='main'] .motion-side,
-:root[data-motion-part='chat'] .motion-side { view-transition-name: side; }
-::view-transition-group(part), ::view-transition-group(part-top), ::view-transition-group(part-bottom), ::view-transition-group(side),
-::view-transition-new(part-top), ::view-transition-new(part-bottom), ::view-transition-new(side) { animation: none; }
-::view-transition-old(part-top), ::view-transition-old(part-bottom), ::view-transition-old(side) { animation: none; opacity: 0; }
-/* Every motion's pictures hold their end in their own style, not in the animation's fill (backwards only): WebKit keeps
-   an animation that fills forwards after its transition is over, and crashes on the next getAnimations() */
-::view-transition-old(part) { opacity: 0; }
-/* The header's blur does not reach the pictures under it, so the messages scrolled under the header would show there
-   sharp as the conversation changes: the pictures fade out under it instead */
-:root[data-motion-part='chat']::view-transition-image-pair(part) {
-  -webkit-mask-image: linear-gradient(to bottom, transparent var(--chat-top, 0px), #000 calc(var(--chat-top, 0px) + 1.5rem));
-  mask-image: linear-gradient(to bottom, transparent var(--chat-top, 0px), #000 calc(var(--chat-top, 0px) + 1.5rem));
-}
-::view-transition-old(part), ::view-transition-new(part) { mix-blend-mode: normal; animation: var(--nav) var(--ease-out) backwards; }
+/* ---- Motion (docs/design-system.md §3.5): every change the user makes moves, one way per kind, as CSS animations of
+   the elements themselves, of translate, scale and opacity only (src/state/motion.ts). What comes in is marked
+   data-motion-in, or comes in by @starting-style (layer-enter); what goes leaves as a copy, marked data-motion-out,
+   removed once it has moved out. Each holds its end in its own style, the animation filling backwards only ---- */
 
 /* nav: going in comes from ahead as what it replaces moves behind and fades, back the other way; on a phone from the
    right edge, on a wide layout a little */
@@ -468,60 +438,58 @@ details[open] > summary::before { rotate: 45deg; }
 }
 @keyframes nav-from-ahead { from { translate: var(--nav-ahead) 0; opacity: 0; } }
 @keyframes nav-from-behind { from { translate: var(--nav-behind) 0; opacity: 0; } }
-@keyframes nav-to-ahead { from { opacity: 1; } to { translate: var(--nav-ahead) 0; opacity: 0; } }
-@keyframes nav-to-behind { from { opacity: 1; } to { translate: var(--nav-behind) 0; opacity: 0; } }
-:root[data-motion='nav'][data-motion-way='forward']::view-transition-new(part) { animation-name: nav-from-ahead; }
-:root[data-motion='nav'][data-motion-way='forward']::view-transition-old(part) { animation-name: nav-to-behind; }
-:root[data-motion='nav'][data-motion-way='back']::view-transition-new(part) { animation-name: nav-from-behind; }
-:root[data-motion='nav'][data-motion-way='back']::view-transition-old(part) { animation-name: nav-to-ahead; }
+@keyframes nav-to-ahead { to { translate: var(--nav-ahead) 0; opacity: 0; } }
+@keyframes nav-to-behind { to { translate: var(--nav-behind) 0; opacity: 0; } }
+[data-motion-in='nav-forward'] { animation: nav-from-ahead var(--nav) var(--ease-out) backwards; }
+[data-motion-in='nav-back'] { animation: nav-from-behind var(--nav) var(--ease-out) backwards; }
+[data-motion-out='nav-forward'] { animation: nav-to-behind var(--nav) var(--ease-out) both; }
+[data-motion-out='nav-back'] { animation: nav-to-ahead var(--nav) var(--ease-out) both; }
 
 /* swap: the old fades out as the new fades in, the new coming from where it is in the list (1rem), the old going the
-   other way; where the list has no order, in place. Its way is set on its pictures, not on :root, where a custom
-   property changed would restyle the whole page under the press */
-::view-transition-old(part), ::view-transition-new(part) { --swap-x: 0rem; --swap-y: 0rem; }
-:root[data-motion-way='down']::view-transition-old(part), :root[data-motion-way='down']::view-transition-new(part) { --swap-y: 1rem; }
-:root[data-motion-way='up']::view-transition-old(part), :root[data-motion-way='up']::view-transition-new(part) { --swap-y: -1rem; }
-:root[data-motion-way='right']::view-transition-old(part), :root[data-motion-way='right']::view-transition-new(part) { --swap-x: 1rem; }
-:root[data-motion-way='left']::view-transition-old(part), :root[data-motion-way='left']::view-transition-new(part) { --swap-x: -1rem; }
+   other way; where the list has no order, in place */
+[data-motion-in^='swap-'], [data-motion-out^='swap-'] { --swap-x: 0rem; --swap-y: 0rem; }
+[data-motion-in='swap-down'], [data-motion-out='swap-down'] { --swap-y: 1rem; }
+[data-motion-in='swap-up'], [data-motion-out='swap-up'] { --swap-y: -1rem; }
+[data-motion-in='swap-right'], [data-motion-out='swap-right'] { --swap-x: 1rem; }
+[data-motion-in='swap-left'], [data-motion-out='swap-left'] { --swap-x: -1rem; }
 @keyframes swap-enter { from { translate: var(--swap-x) var(--swap-y); opacity: 0; } }
-@keyframes swap-leave { from { opacity: 1; } to { translate: calc(var(--swap-x) * -1) calc(var(--swap-y) * -1); opacity: 0; } }
-:root[data-motion='swap']::view-transition-new(part) { animation: swap-enter var(--swap) var(--ease-out) backwards; }
-:root[data-motion='swap']::view-transition-old(part) { animation: swap-leave var(--swap) var(--ease-out) backwards; }
+@keyframes swap-leave { to { translate: calc(var(--swap-x) * -1) calc(var(--swap-y) * -1); opacity: 0; } }
+[data-motion-in^='swap-'] { animation: swap-enter var(--swap) var(--ease-out) backwards; }
+[data-motion-out^='swap-'] { animation: swap-leave var(--swap) var(--ease-out) both; }
 
-/* layer: what opens over the screen grows from 96% and fades in, and closes the same way backwards, a little
-   shorter; the drawer, and a sheet (a dialog on a phone), come in from their edge. Each is named on its own
-   (view-transition-class layer and its look) */
-@keyframes layer-in { from { scale: 0.96; opacity: 0; } }
-@keyframes layer-out { from { opacity: 1; } to { scale: 0.96; opacity: 0; } }
-@keyframes layer-from-start { from { translate: -100% 0; } }
-@keyframes layer-to-start { from { opacity: 1; } to { translate: -100% 0; opacity: 1; } }
-@keyframes layer-from-bottom { from { translate: 0 100%; } }
-@keyframes layer-to-bottom { from { opacity: 1; } to { translate: 0 100%; opacity: 1; } }
-::view-transition-group(*.layer) { animation: none; }
-::view-transition-new(*.layer) { animation: layer-in var(--layer) var(--ease-out) backwards; }
-::view-transition-old(*.layer) { opacity: 0; animation: layer-out var(--layer-out) ease-in backwards; }
-::view-transition-new(*.drawer) { animation-name: layer-from-start; }
-::view-transition-old(*.drawer) { animation-name: layer-to-start; }
+/* layer: what opens over the screen grows from 96% and fades in, and closes the same way backwards, a little shorter;
+   a sheet (a dialog on a phone) rises 12 px as it fades in and goes back down the same way; the phone's drawer comes
+   in from its edge */
+@media (prefers-reduced-motion: no-preference) {
+  .layer-enter {
+    transition: opacity var(--layer) var(--ease-out), scale var(--layer) var(--ease-out), translate var(--layer) var(--ease-out);
+  }
+  @starting-style {
+    .layer-enter { scale: 0.96; opacity: 0; }
+  }
+}
+@keyframes layer-out { to { scale: 0.96; opacity: 0; } }
+@keyframes layer-sheet-out { to { translate: 0 0.75rem; opacity: 0; } }
+[data-motion-out^='layer-'] { animation: layer-out var(--layer-out) ease-in both; }
 @media (max-width: 639.98px) {
-  ::view-transition-new(*.sheet) { animation-name: layer-from-bottom; }
-  ::view-transition-old(*.sheet) { animation-name: layer-to-bottom; }
+  @starting-style {
+    .layer-enter.sheet { scale: 1; translate: 0 0.75rem; }
+  }
+  [data-motion-out='layer-sheet'] { animation-name: layer-sheet-out; }
 }
-/* A layer coming in, held unseen until the picture before is taken */
-[data-motion-hold] { opacity: 0 !important; }
-/* What opens under the pointer (a menu) makes the same motion in CSS, so the page keeps taking the pointer; it leaves
-   on a copy of it (components/ghost.ts) */
-.layer-enter { transition: opacity var(--layer) var(--ease-out), scale var(--layer) var(--ease-out); }
-@starting-style {
-  .layer-enter { scale: 0.96; opacity: 0; }
+@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
+  .drawer { transition: translate var(--layer-out) ease-in; }
+  .drawer.is-open { transition: translate var(--layer) var(--ease-out); }
 }
-.layer-leave { animation: layer-out var(--layer-out) ease-in both; }
 
-/* reflow: each item in view is named on its own (view-transition-class reflow): what stays moves to its new place,
-   what comes or goes fades */
-::view-transition-group(*.reflow) { animation-duration: var(--reflow); animation-timing-function: var(--ease-out); }
-::view-transition-group(*.reflow), ::view-transition-old(*.reflow), ::view-transition-new(*.reflow) { animation-fill-mode: backwards; }
-::view-transition-new(*.pressed) { animation: none; }
-::view-transition-old(*.pressed) { animation: none; opacity: 0; }
+/* reflow: what stays moves from where it was (--reflow-x, --reflow-y: set as it moves) to its new place, what comes or
+   goes fades */
+@keyframes reflow-move { from { translate: var(--reflow-x) var(--reflow-y); } }
+@keyframes reflow-in { from { opacity: 0; } }
+@keyframes reflow-out { to { opacity: 0; } }
+[data-motion-in='reflow-move'] { animation: reflow-move var(--reflow) var(--ease-out) backwards; }
+[data-motion-in='reflow-in'] { animation: reflow-in var(--reflow) var(--ease-out) backwards; }
+[data-motion-out='reflow-out'] { animation: reflow-out var(--reflow) var(--ease-out) both; }
 
 /* Cards that open something lift a little on hover */
 @utility lift {
@@ -535,7 +503,7 @@ details[open] > summary::before { rotate: 45deg; }
   .text-shimmer { animation: none; color: var(--muted); background: none; }
   .typing-dots span { animation: none; opacity: 0.7; }
   .streaming-caret::after { animation: none; }
-  .sky-glow span, .rise, .fade-in, .layer-leave { animation: none !important; }
+  .sky-glow span, .rise, .fade-in { animation: none !important; }
   *, *::before, *::after, ::details-content { transition-duration: 0.01ms !important; }
   :where(button, summary, [role='tab']):active { scale: none !important; }
 }

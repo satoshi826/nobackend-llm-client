@@ -12,7 +12,7 @@ import { createPortal } from 'preact/compat';
 import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { focusables, useBackLayer } from './dialog';
-import { leaveInCss } from './ghost';
+import { canMove, leave } from '../state/motion';
 import { cx } from './ui';
 
 export type Placement = 'top-start' | 'top-end' | 'bottom-start' | 'bottom-end';
@@ -125,7 +125,7 @@ export function Popover({
   useLayoutEffect(() => {
     const el = ref.current;
     return () => {
-      if (moves && el?.isConnected) leaveInCss(el);
+      if (moves && el?.isConnected && canMove()) leave(el, 'layer-menu');
     };
   }, [moves]);
 
@@ -171,7 +171,7 @@ export function Popover({
       onFocusIn={() => (focused.current = true)}
       // Not when focus goes nowhere: that is the popover going
       onFocusOut={(e) => e.relatedTarget && (focused.current = e.relatedTarget instanceof Node && !!ref.current?.contains(e.relatedTarget))}
-      class={cx('panel scroll-thin fixed z-50 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl p-1.5 text-sm', moves && 'layer-enter', !pos && 'invisible', className)}
+      class={cx('panel scroll-thin fixed z-50 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl p-1.5 text-sm', moves && 'layer-enter menu', !pos && 'invisible', className)}
       style={pos ? { left: `${pos.left}px`, top: pos.top !== undefined ? `${pos.top}px` : undefined, bottom: pos.bottom !== undefined ? `${pos.bottom}px` : undefined, maxHeight: `${pos.maxHeight}px`, transformOrigin: pos.origin } : undefined}
     >
       {children}

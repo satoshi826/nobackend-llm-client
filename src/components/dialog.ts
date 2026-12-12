@@ -6,12 +6,11 @@
 //   and returns to the previously focused element (else the control pressed to open it) when it closes (through the
 //   nearest shown control when that one is hidden). On touch devices it skips unmarked fields (focusing one would
 //   bring up the on-screen keyboard)
-import { useLayoutEffect, useRef } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { RefObject } from 'preact';
 import { touchDevice } from './device';
 import { closeLayer, moveLayer, openLayer, type Layer } from '../state/router';
-import { canMove, layer, type Look } from '../state/motion';
-import { ghost } from './ghost';
+import { canMove, leave, pressed, type Look } from '../state/motion';
 
 const stack: HTMLElement[] = [];
 
@@ -129,23 +128,53 @@ export function useBackLayer(active: boolean, onClose: () => void, address: stri
 }
 
 /**
- * A layer that comes in as it is drawn and goes as it is removed (a dialog, a sheet: docs/design-system.md §3.5
- * `layer`): held unseen until the picture before is taken, and a copy of it left in its place as it goes. slot: one
- * that takes the place of another of the same slot in the same moment (the dialog its placeholder stood for) does not
- * move
+ * The layer of each slot that came or went in this moment (until the next microtask: the whole of one drawing), with
+ * what stills its motion, so one that takes its place in the same moment changes at once with it
  */
-export function useLayerMotion(ref: RefObject<HTMLElement | null>, look: Look, slot?: string) {
+const moment = new Map<string, { way: 'in' | 'out'; still(): void }>();
+
+/**
+ * Whether another of its slot went or came the other way in this moment: then both change at once (`still` is for the
+ * one that comes after)
+ */
+function metInMoment(slot: string | undefined, way: 'in' | 'out', still: () => void): boolean {
+  if (!slot) return false;
+  const other = moment.get(slot);
+  if (other && other.way !== way) {
+    moment.delete(slot);
+    other.still();
+    return true;
+  }
+  moment.set(slot, { way, still });
+  queueMicrotask(() => moment.get(slot)?.still === still && moment.delete(slot));
+  return false;
+}
+
+/**
+ * A layer that comes in as it is drawn and goes as it is removed (a dialog, a sheet: docs/design-system.md §3.5
+ * `layer`): returns the classes its element takes, which bring it in (styles.css .layer-enter), and leaves a copy of it
+ * as it goes. Only a press's layer moves; one that comes or goes of itself changes at once. slot: one that takes the
+ * place of another of its slot in the same moment (the dialog its placeholder stood for) changes at once, and so does
+ * the one it replaces
+ */
+export function useLayerMotion(ref: RefObject<HTMLElement | null>, look: Look, slot?: string): string {
+  // Decided as it is first drawn, before the one it replaces goes (Preact removes it after drawing what replaces it)
+  const [state] = useState(() => {
+    const state = { enters: canMove() && pressed() };
+    if (state.enters && metInMoment(slot, 'in', () => (state.enters = false))) state.enters = false;
+    return state;
+  });
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
-    el.dataset.motionHold = '';
-    layer('in', el, look, () => delete el.dataset.motionHold, slot);
+    // Another of its slot went in this moment, after it was drawn
+    if (!state.enters) el?.classList.remove('layer-enter', look);
     return () => {
-      if (!el.isConnected || !canMove()) return;
-      const copy = ghost(el, (c) => delete c.dataset.motionHold);
-      layer('out', copy, look, () => copy.remove(), slot);
+      if (!el?.isConnected || !canMove() || !pressed()) return;
+      let copy: HTMLElement | null = null;
+      if (!metInMoment(slot, 'out', () => copy?.remove())) copy = leave(el, `layer-${look}`);
     };
-  }, [ref, look, slot]);
+  }, [ref, look, slot, state]);
+  return state.enters ? `layer-enter ${look}` : '';
 }
 
 /** back: false while Back does not close it (the phone's drawer as the chat list, where Back leaves the app) */

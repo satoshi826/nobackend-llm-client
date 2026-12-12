@@ -49,7 +49,8 @@ export function ChatView() {
       const bottomH = bottom.current?.offsetHeight ?? 0;
       const box = bottom.current?.querySelector('[data-composer-box]');
       const fade = box ? Math.max(0, el.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom) : 0;
-      // On the root: a view transition's pictures (motion-chat) inherit from it, not from this element
+      // On the root: the copy of the chat's body that leaves as another conversation comes in (src/state/motion.ts)
+      // is drawn outside this element, and takes them from the root
       const root = document.documentElement.style;
       root.setProperty('--chat-top', `${topH}px`);
       root.setProperty('--chat-bottom', `${bottomH}px`);

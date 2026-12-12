@@ -55,7 +55,7 @@ export function Modal({
   const body = useRef<HTMLDivElement>(null);
   const back = useFocusWhen<HTMLButtonElement>(!!page);
   useDialog(ref, { onClose });
-  useLayerMotion(ref, 'sheet', 'dialog');
+  const motion = useLayerMotion(ref, 'sheet', 'dialog');
   useBackLayer(!!page, () => page?.onBack());
   return (
     <div class={BACKDROP} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -64,7 +64,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        class={frame({ wide, fixed, fullOnPhone })}
+        class={cx(frame({ wide, fixed, fullOnPhone }), motion)}
       >
         <div class="flex items-center justify-between gap-2 border-b border-line px-5 py-3">
           {page ? (
@@ -103,10 +103,10 @@ export function Modal({
 export function DialogPlaceholder({ title, onClose, children, ...size }: Size & { title: string; onClose(): void; children: ComponentChildren }) {
   const ref = useRef<HTMLDivElement>(null);
   useDialog(ref, { onClose });
-  useLayerMotion(ref, 'sheet', 'dialog');
+  const motion = useLayerMotion(ref, 'sheet', 'dialog');
   return (
     <div class={BACKDROP} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} class={frame(size)}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} class={cx(frame(size), motion)}>
         <div class="flex items-center justify-between gap-2 border-b border-line px-5 py-3">
           <h2 class="font-semibold text-ink-strong">{title}</h2>
           <IconButton onClick={onClose} label={t('ui.close')} data-dialog-close>

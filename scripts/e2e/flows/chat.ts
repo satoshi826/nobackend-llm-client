@@ -315,6 +315,8 @@ export const switching: Flow = {
     await row('Long conversation').click();
     await message(LONG - 1).waitFor();
     await page.getByRole('heading', { name: 'Long conversation' }).waitFor();
+    // The copy of the conversation it took the place of gone
+    await changed(page);
     // Scrolled up, page by page, past the messages read first
     await until('older messages to show while scrolling up', async () => {
       await page.locator('.chat-scroll').evaluate((el) => (el.scrollTop = 0));

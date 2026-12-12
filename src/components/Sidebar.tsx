@@ -2,9 +2,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { flushSync, memo } from 'preact/compat';
 import { signal, useComputed } from '@preact/signals';
-import type { RefObject } from 'preact';
 import { holdInert, useDialog } from './dialog';
-import { canMove, layer, reflow, swap, towardIn } from '../state/motion';
+import { reflow, swap, towardIn } from '../state/motion';
 import type { Conversation } from '../lib/db/schema';
 import { conversations, countMadeIn, currentId, openConversation, removeConversation, showChat, startNewChat, updateConversation } from '../state/conversations';
 import { matches, useConversationSearch } from './conversation-search';
@@ -324,22 +323,6 @@ function WidthHandle({ width, onWidth }: { width: number; onWidth(w: number): vo
   );
 }
 
-/**
- * The phone's drawer comes in from its edge as it opens and goes back as it closes (docs/design-system.md §3.5
- * `layer`): held where it was until the picture before is taken. Not when the layout changes (a phone turned)
- */
-function useDrawerMotion(ref: RefObject<HTMLElement | null>, mobile: boolean, open: boolean) {
-  const was = useRef({ mobile, open });
-  useLayoutEffect(() => {
-    const el = ref.current;
-    const before = was.current;
-    was.current = { mobile, open };
-    if (!el || !mobile || !before.mobile || before.open === open || !canMove()) return;
-    el.style.translate = open ? '-100% 0' : '0 0';
-    layer(open ? 'in' : 'out', el, 'drawer', () => (el.style.translate = ''));
-  }, [ref, mobile, open]);
-}
-
 export function Sidebar() {
   const asideRef = useRef<HTMLElement>(null);
   // The saved width, or the one being dragged to (saved when the drag ends)
@@ -354,7 +337,6 @@ export function Sidebar() {
   const open = sidebarOpen.value;
   useDialog(asideRef, { onClose: () => (sidebarOpen.value = false), active: mobile && open, back: !atList.value });
   useLayoutEffect(() => (mobile && !open && asideRef.current ? holdInert(asideRef.current) : undefined), [mobile, open]);
-  useDrawerMotion(asideRef, mobile, open);
   const tab = sidebarTab.value;
   const allTabs = [{ id: 'chats', label: t('side.chats'), icon: 'chat' as const }, ...sidebarTabs];
   const ActivePanel = sidebarTabs.find((x) => x.id === tab)?.Panel;
@@ -365,8 +347,9 @@ export function Sidebar() {
       <aside
         ref={asideRef}
         class={cx(
-          'motion-side panel fixed inset-y-0 left-0 z-30 flex w-72 flex-col rounded-r-[22px] md:glass md:relative md:w-(--sidebar-w) md:shrink-0 md:translate-x-0 md:rounded-[22px] md:shadow-none',
-          open ? 'translate-x-0' : '-translate-x-full'
+          // On a phone a drawer, which comes in from its edge and goes back to it (styles.css .drawer, §3.5 `layer`)
+          'drawer panel fixed inset-y-0 left-0 z-30 flex w-72 flex-col rounded-r-[22px] md:glass md:relative md:w-(--sidebar-w) md:shrink-0 md:translate-x-0 md:rounded-[22px] md:shadow-none',
+          open ? 'is-open translate-x-0' : '-translate-x-full'
         )}
         style={{ '--sidebar-w': `${width}px` }}
         data-tip-beside

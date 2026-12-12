@@ -1,101 +1,99 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { layer, moving, nav, reflow, swap, towardIn } from './motion';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { leave, moving, nav, reflow, swap, towardIn } from './motion';
 
 const media = (reduce: boolean) => vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce') ? reduce : false }));
 
+beforeEach(() => {
+  // A frame comes after the task that asked for it
+  vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => setTimeout(() => f(performance.now())));
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
-  Reflect.deleteProperty(document, 'startViewTransition');
   document.body.replaceChildren();
 });
 
-/** The changes of the transitions started, made or not yet */
-let updates: Promise<unknown>[] = [];
+/** Until the next frame has been drawn */
+const frame = () => new Promise((r) => setTimeout(r, 5));
 
-/** A browser's view transitions, each held until ended: what was named and marked at each picture, then the end */
-function fakeTransitions() {
-  const pictures: string[] = [];
-  const picture = (when: string) => {
-    const d = document.documentElement.dataset;
-    const named = [...document.querySelectorAll<HTMLElement>('*')].filter((el) => el.style.viewTransitionName).map((el) => `${el.id}:${el.style.viewTransitionClass}`);
-    pictures.push(`${when} ${d.motion ?? '-'} ${d.motionWay ?? '-'} ${d.motionPart ?? '-'} [${named.join(' ')}]`);
-  };
-  const ends: (() => void)[] = [];
-  let skipped = 0;
-  const start = vi.fn((update: () => Promise<void>) => {
-    picture('before');
-    const updated = update().then(() => picture('after'));
-    updates.push(updated);
-    let end = () => {};
-    const finished = new Promise<void>((r) => (end = r));
-    const t = { ready: Promise.resolve(), updateCallbackDone: updated, finished, skipTransition: () => (skipped++, end()) };
-    ends.push(() => end());
-    return t;
-  });
-  Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
-  return { start, pictures, end: () => ends.shift()?.(), skipped: () => skipped };
+/** An element at `rect` on the page (jsdom lays nothing out) */
+function box(tag: string, rect = { top: 0, height: 40 }, attrs: Record<string, string> = {}) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  let r = rect;
+  el.getBoundingClientRect = () => ({ top: r.top, bottom: r.top + r.height, height: r.height, left: 0, right: 100, width: 100, x: 0, y: r.top, toJSON: () => ({}) });
+  return Object.assign(el, { moveTo: (next: typeof rect) => (r = next) });
 }
 
-/** Until what was asked has started (a layer starts in a microtask) and every change started is made, however slow the machine */
-const settle = async () => {
-  await new Promise((r) => setTimeout(r));
-  await Promise.all(updates);
-  updates = [];
-};
-/** The user presses something */
-const press = () => dispatchEvent(new Event('pointerdown'));
-
-function box(id: string, rect = { top: 0, bottom: 40, height: 40 }) {
-  const el = document.createElement('div');
-  el.id = id;
-  el.getBoundingClientRect = () => ({ ...rect, left: 0, right: 100, width: 100, x: 0, y: rect.top, toJSON: () => ({}) });
-  return el;
-}
+/** The copies leaving, by how they leave */
+const copies = () => [...document.querySelectorAll<HTMLElement>('[data-motion-out]')].map((x) => x.dataset.motionOut);
 
 describe('motion', () => {
-  it('makes the change at once where the browser has no view transitions', () => {
-    media(false);
+  it('makes the change at once under reduced motion, leaving no copy', () => {
+    media(true);
+    document.body.append(box('div', undefined, { class: 'motion-settings' }));
     const update = vi.fn();
     nav('forward', 'settings', update);
     expect(update).toHaveBeenCalledOnce();
+    expect(copies()).toEqual([]);
   });
 
-  it('makes the change at once under reduced motion', () => {
-    media(true);
-    const { start } = fakeTransitions();
-    const update = vi.fn();
-    swap('down', 'settings', update);
-    expect(update).toHaveBeenCalledOnce();
-    expect(start).not.toHaveBeenCalled();
-  });
-
-  it('marks the kind, its way and the part before the picture before, and clears them at the end', async () => {
+  it('leaves a copy of the part where it was as the part changes at once, and moves the part drawn anew in from the next frame', async () => {
     media(false);
-    const { pictures, end } = fakeTransitions();
-    const update = vi.fn();
-    nav('back', 'settings', update);
+    const part = box('div', undefined, { class: 'motion-settings', id: 'page' });
+    part.textContent = 'Before';
+    document.body.append(part);
+    nav('forward', 'settings', () => (part.textContent = 'After'));
+    expect(part.textContent).toBe('After');
+    const copy = document.querySelector<HTMLElement>('[data-motion-out]');
+    expect(copy?.dataset.motionOut).toBe('nav-forward');
+    expect(copy?.textContent).toBe('Before');
+    // Nothing of it is found as the part: no id, no motion-* class; it takes no press and is not read
+    expect(copy?.id).toBe('');
+    expect(copy?.classList.contains('motion-settings')).toBe(false);
+    expect(copy?.inert).toBe(true);
+    expect(copy?.getAttribute('aria-hidden')).toBe('true');
     expect(moving('settings')).toBe(true);
-    await settle();
-    expect(pictures).toEqual(['before nav back settings []', 'after nav back settings []']);
-    end();
-    await vi.waitFor(() => expect(document.documentElement.dataset.motion).toBeUndefined());
-    expect(update).toHaveBeenCalledOnce();
-    expect(moving('settings')).toBe(false);
+    expect(part.dataset.motionIn).toBeUndefined();
+    await frame();
+    expect(part.dataset.motionIn).toBe('nav-forward');
+    // Once it has moved, the copy is gone and the part is as it was
+    copy?.dispatchEvent(new Event('animationend'));
+    part.dispatchEvent(new Event('animationend'));
+    expect(copies()).toEqual([]);
+    expect(part.dataset.motionIn).toBeUndefined();
   });
 
-  it('draws the choice at the press and starts the swap once that frame is drawn; a later choice takes the place of one still waiting', async () => {
+  it('ends the motion under way before another starts', async () => {
     media(false);
-    const { start, pictures } = fakeTransitions();
+    document.body.append(box('div', undefined, { class: 'motion-settings' }));
+    swap('down', 'settings', () => {});
+    swap('up', 'settings', () => {});
+    expect(copies()).toEqual(['swap-up']);
+    await frame();
+    expect(document.querySelector<HTMLElement>('.motion-settings')?.dataset.motionIn).toBe('swap-up');
+  });
+
+  it('makes a change asked while another is made at once, as part of it', () => {
+    media(false);
+    document.body.append(box('div', undefined, { class: 'motion-settings' }), box('div', undefined, { class: 'motion-preview' }));
+    const inner = vi.fn();
+    swap('up', 'settings', () => nav('forward', 'preview', inner));
+    expect(inner).toHaveBeenCalledOnce();
+    expect(copies()).toEqual(['swap-up']);
+  });
+
+  it('draws the choice at the press and makes the change once that frame is drawn; a later choice takes the place of one still waiting', async () => {
+    media(false);
+    document.body.append(box('div', undefined, { class: 'motion-chat' }));
     const made: string[] = [];
-    swap('down', 'settings', () => made.push('first'), () => made.push('first chosen'));
-    swap('up', 'settings', () => made.push('second'), () => made.push('second chosen'));
+    swap('down', 'chat', () => made.push('first'), () => made.push('first chosen'));
+    swap('up', 'chat', () => made.push('second'), () => made.push('second chosen'));
     expect(made).toEqual(['first chosen', 'second chosen']);
-    expect(start).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
-    await settle();
-    expect(made).toEqual(['first chosen', 'second chosen', 'second']);
-    expect(pictures).toEqual(['before swap up settings []', 'after swap up settings []']);
+    await vi.waitFor(() => expect(made).toEqual(['first chosen', 'second chosen', 'second']));
+    expect(copies()).toEqual(['swap-up']);
   });
 
   it('makes a choice and its change at once when nothing moves', () => {
@@ -105,88 +103,57 @@ describe('motion', () => {
     expect(made).toEqual(['chosen', 'change']);
   });
 
-  it('ends the transition under way, and its marks, before another starts', async () => {
+  it('copies what is in view as it shows, and keeps the place of what is out of view, empty', () => {
     media(false);
-    const { pictures, skipped } = fakeTransitions();
-    swap('down', 'settings', () => {});
-    await settle();
-    swap(null, 'chat', () => {});
-    await settle();
-    expect(skipped()).toBe(1);
-    expect(pictures.at(-1)).toBe('after swap none chat []');
+    const list = box('div', { top: 0, height: 800 });
+    const shown = box('p', { top: 10, height: 40 }, { 'data-message-id': 'm1', role: 'listitem' });
+    shown.textContent = 'In view';
+    const far = box('p', { top: 5000, height: 60 });
+    far.textContent = 'Out of view';
+    const tick = Object.assign(box('input', { top: 60, height: 20 }, { type: 'checkbox', name: 'pick' }), { checked: true });
+    list.append(shown, far, tick);
+    document.body.append(list);
+    leave(list, 'layer-dialog');
+    const copy = document.querySelector<HTMLElement>('[data-motion-out]');
+    const [p1, p2, input] = copy?.querySelectorAll<HTMLElement>(':scope > *') ?? [];
+    expect(p1?.textContent).toBe('In view');
+    expect(p1?.hasAttribute('data-message-id') || p1?.hasAttribute('role')).toBe(false);
+    expect(p2?.textContent).toBe('');
+    expect(p2?.style.getPropertyValue('height')).toBe('60px');
+    // A tick shows as it is, and joins no group of the page's
+    expect(input instanceof HTMLInputElement && input.checked).toBe(true);
+    expect(input?.hasAttribute('name')).toBe(false);
+    expect(copy?.style.position).toBe('fixed');
   });
 
-  it('makes a change asked while another is made at once, as part of it', async () => {
+  it('moves what stays from where it was, fades in what comes and leaves what goes where it was', async () => {
     media(false);
-    const { start } = fakeTransitions();
-    const inner = vi.fn();
-    swap('up', 'settings', () => nav('forward', 'preview', inner));
-    await settle();
-    expect(inner).toHaveBeenCalledOnce();
-    expect(start).toHaveBeenCalledOnce();
-  });
-
-  it('moves the layers told in one moment together: one going named before, one coming named after it is shown', async () => {
-    media(false);
-    const { start, pictures } = fakeTransitions();
-    const going = box('going');
-    const coming = box('coming');
-    document.body.append(going, coming);
-    coming.dataset.motionHold = '';
-    press();
-    layer('out', going, 'drawer', () => going.remove());
-    layer('in', coming, 'sheet', () => delete coming.dataset.motionHold);
-    await settle();
-    expect(start).toHaveBeenCalledOnce();
-    expect(pictures).toEqual(['before - - - [going:layer drawer]', 'after - - - [coming:layer sheet]']);
-    expect(coming.dataset.motionHold).toBeUndefined();
-  });
-
-  it('does not move a layer that comes of itself, not as the user pressed something', async () => {
-    media(false);
-    const { start } = fakeTransitions();
-    const shown = vi.fn();
-    vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 5000);
-    layer('in', box('asked'), 'dialog', shown);
-    vi.restoreAllMocks();
-    await settle();
-    expect(start).not.toHaveBeenCalled();
-    expect(shown).toHaveBeenCalledOnce();
-  });
-
-  it('does not move a layer that takes the place of another of its slot in the same moment', async () => {
-    media(false);
-    const { start } = fakeTransitions();
-    const placeholder = box('placeholder');
-    const dialog = box('dialog');
-    document.body.append(placeholder, dialog);
-    const gone = vi.fn();
-    press();
-    layer('out', placeholder, 'sheet', gone, 'dialog');
-    layer('in', dialog, 'sheet', () => {}, 'dialog');
-    await settle();
-    expect(start).not.toHaveBeenCalled();
-    expect(gone).toHaveBeenCalledOnce();
-  });
-
-  it('names the items of a reflow in view, the one pressed apart, and new ones after the change', async () => {
-    media(false);
-    const { pictures, end } = fakeTransitions();
-    const frame = box('frame', { top: 0, bottom: 100, height: 100 });
-    frame.dataset.reflowFrame = '';
-    const a = box('a');
-    const b = box('b', { top: 40, bottom: 80, height: 40 });
-    const far = box('far', { top: 900, bottom: 940, height: 40 });
-    for (const x of [a, b, far]) x.dataset.reflow = '';
-    frame.append(a, b, far);
-    document.body.append(frame);
-    const c = box('c', { top: 80, bottom: 120, height: 40 });
-    c.dataset.reflow = '';
-    reflow(a, () => frame.insertBefore(c, far));
-    await settle();
-    expect(pictures).toEqual(['before - - - [a:reflow pressed b:reflow]', 'after - - - [a:reflow pressed b:reflow c:reflow]']);
-    end();
-    await vi.waitFor(() => expect(c.style.viewTransitionName).toBe(''));
+    const frameEl = box('div', { top: 0, height: 500 }, { 'data-reflow-frame': '' });
+    const pressed = box('div', { top: 0, height: 40 }, { 'data-reflow': '' });
+    const goes = box('div', { top: 40, height: 40 }, { 'data-reflow': '' });
+    goes.textContent = 'Gone';
+    const stays = box('div', { top: 80, height: 40 }, { 'data-reflow': '' });
+    const inside = box('span', { top: 80, height: 20 }, { 'data-reflow': '' });
+    stays.append(inside);
+    frameEl.append(pressed, goes, stays);
+    document.body.append(frameEl);
+    const comes = box('div', { top: 40, height: 20 }, { 'data-reflow': '' });
+    reflow(pressed, () => {
+      goes.replaceWith(comes);
+      stays.moveTo({ top: 60, height: 40 });
+      inside.moveTo({ top: 60, height: 20 });
+    });
+    await frame();
+    expect(stays.dataset.motionIn).toBe('reflow-move');
+    expect(stays.style.getPropertyValue('--reflow-y')).toBe('20px');
+    // One inside another moves with it
+    expect(inside.dataset.motionIn).toBeUndefined();
+    expect(pressed.dataset.motionIn).toBeUndefined();
+    expect(comes.dataset.motionIn).toBe('reflow-in');
+    expect(goes.isConnected && goes.dataset.motionOut).toBe('reflow-out');
+    expect(goes.style.top).toBe('40px');
+    stays.dispatchEvent(new Event('animationend'));
+    expect(stays.style.getPropertyValue('--reflow-y')).toBe('');
   });
 
   it('finds where an item lies from another along its list', () => {

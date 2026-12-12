@@ -1082,6 +1082,8 @@ export const folderBackup: Flow = {
     await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
     await settled(page);
     await phoneSettings(page, 'Privacy and data');
+    // The first backup's note gone, so the one waited for is the second's
+    await page.getByText('Backed up', { exact: true }).waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'Back up now' }).click();
     await page.getByText('Backed up', { exact: true }).waitFor();
     const second = await folderFiles(page, 'backup');

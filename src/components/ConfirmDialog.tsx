@@ -1,7 +1,7 @@
 // In-app confirmation dialog used instead of the browser's native confirm()/alert().
 import { signal } from '@preact/signals';
 import { useRef } from 'preact/hooks';
-import { Button, Checkbox, Icon, TextField } from './ui';
+import { Button, Checkbox, cx, Icon, TextField } from './ui';
 import { useDialog, useLayerMotion } from './dialog';
 import { t } from './messages';
 
@@ -57,12 +57,12 @@ function Confirm({ s }: { s: Question }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   // Focus starts on "Cancel" (or the confirmation input); Esc cancels
   useDialog(dialogRef, { onClose: () => close(null) });
-  useLayerMotion(dialogRef, 'dialog');
+  const motion = useLayerMotion(dialogRef, 'dialog');
   const canConfirm = !s.requireText || typed.value.trim() === s.requireText;
 
   return (
     <div class="backdrop fixed inset-0 z-[60] flex items-center justify-center p-4" onMouseDown={(e) => e.target === e.currentTarget && close(null)}>
-      <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-msg" class="frosted w-full max-w-sm rounded-[22px] p-5">
+      <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-msg" class={cx('frosted w-full max-w-sm rounded-[22px] p-5', motion)}>
         <div class="flex items-start gap-3">
           {s.danger && (
             <div class="grid size-9 shrink-0 place-items-center rounded-full bg-danger-soft text-danger">

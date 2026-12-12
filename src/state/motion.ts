@@ -1,29 +1,29 @@
 // Every change the user makes on screen moves, one way per kind (docs/design-system.md §2, §3.5): going in or back
 // (nav), something opening or closing over the screen (layer), a sibling in the place of another (swap), or the same
-// screen changing its layout (reflow). Each is a View Transition: the browser pictures the parts that change before
-// and after, and animates between the two (styles.css, "Motion"). Only those parts are pictured: the rest of the page
-// is not (`:root` has no transition name), so it changes at once and keeps taking presses, frames included, while the
-// parts move. A press on a part while it moves reaches nothing (the browser does not hit what it pictures: styles.css
-// gives the press to the page's root, so what is under the part does not take it). What opens under the pointer (a menu) moves the same way in CSS (components/ghost.ts, styles.css).
-// None under reduced motion or where the browser has no view transitions: the change is then made at once.
-// A press must answer at once: the browser holds the screen from the picture before until the change is made, so the
-// change is made in one task and nothing waits for what it reads (the picture after is live: what arrives later shows
-// in it as it moves).
+// screen changing its layout (reflow). Each is a CSS animation of the elements themselves, of their translate, scale
+// and opacity only (styles.css, "Motion"), which the browser runs without laying out or painting the page again:
+// - what comes in is drawn at once where it goes, and moves from where it comes (a layer by @starting-style; a part
+//   or a row marked data-motion-in);
+// - what goes leaves as a copy of it, drawn where it was and taken away once it has moved out (leave, marked
+//   data-motion-out). The element itself changes at once: a part keeps no old screen alive (what it shows is read from
+//   the app's state, so a screen kept would draw the new one), and a layer or a row is gone;
+// - what stays moves from where it was to where it is now (a reflow's rows: FLIP).
+// So the change is made in the press's task, and the page shows it and takes presses as it moves. Nothing moves under
+// reduced motion or in a hidden page.
 import { DRAWER_WIDTHS, sidebarOpen } from './ui';
 
-/** Parts that go in, come back or swap, each the element of class motion-<part> (styles.css) */
+/** Parts that go in, come back or swap, each the element of class motion-<part> */
 export type Part = 'main' | 'chat' | 'preview' | 'settings';
 /** Where the next of a list is, as the list runs on screen; null: the items have no order */
 export type Toward = 'up' | 'down' | 'left' | 'right' | null;
-/** How a layer comes in: a dialog grows and fades in, a sheet (a dialog on a phone) and the drawer come in from their edge */
-export type Look = 'dialog' | 'sheet' | 'drawer';
+/**
+ * How a layer comes in: a dialog (and a menu, what opens under the pointer) grows and fades in; a sheet (a dialog on a
+ * phone) rises a little as it fades in
+ */
+export type Look = 'dialog' | 'sheet' | 'menu';
 
-/** Whether a change moves now (none under reduced motion, in a hidden page, or where the browser has no view transitions) */
-export const canMove = () =>
-  typeof document !== 'undefined' &&
-  typeof document.startViewTransition === 'function' &&
-  !matchMedia('(prefers-reduced-motion: reduce)').matches &&
-  document.visibilityState === 'visible';
+/** Whether a change moves now (none under reduced motion or in a hidden page) */
+export const canMove = () => typeof matchMedia === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches && document.visibilityState === 'visible';
 
 /**
  * When the user last pressed, used a key or went Back. A layer moves only as one of these opens or closes it: one that
@@ -31,110 +31,230 @@ export const canMove = () =>
  */
 let pressedAt = -Infinity;
 if (typeof window !== 'undefined') for (const type of ['pointerdown', 'keydown', 'popstate']) addEventListener(type, () => (pressedAt = performance.now()), true);
-const pressed = () => performance.now() - pressedAt < 1000;
+export const pressed = () => performance.now() - pressedAt < 1000;
 
 /** The phone's drawer is open over the screen */
 const underDrawer = () => sidebarOpen.peek() && matchMedia(DRAWER_WIDTHS).matches;
 
-interface Running {
-  t: ViewTransition;
-  clear(): void;
+/**
+ * Until an animation of the element's own (not of one inside it) ends, or, checked every `ms`, none of its own is
+ * under way (none may have started). Returns what ends it at once
+ */
+function whenMoved(el: Element, ms: number, done: () => void) {
+  let over = false;
+  const end = () => {
+    if (over) return;
+    over = true;
+    el.removeEventListener('animationend', onEnd);
+    el.removeEventListener('animationcancel', onEnd);
+    clearTimeout(timer);
+    done();
+  };
+  const onEnd = (e: Event) => e.target === el && end();
+  el.addEventListener('animationend', onEnd);
+  el.addEventListener('animationcancel', onEnd);
+  const under = (a: Animation) => (a.playState === 'running' || a.playState === 'paused') && a.effect?.getComputedTiming().endTime !== Infinity;
+  const late = () => (el.getAnimations().some(under) ? (timer = setTimeout(late, ms)) : end());
+  let timer = setTimeout(late, ms);
+  return end;
 }
-/** The transition under way, and what undoes its marks */
-let running: Running | null = null;
-/** From a transition's start until its change is made: what is asked meanwhile is part of that change, made at once */
-let changing = false;
-/** The part the transition under way moves (nav, swap) */
-let movingPart: Part | null = null;
+/** Longer than any motion (styles.css): what has not ended by then ends */
+const LONGEST = 600;
+/** How long after a change a part drawn anew in its place still comes in */
+const SETTLING = 150;
 
-/** Whether `part` is moving in the transition under way (a screen drawn as it moves shows what it moves to) */
+/** Moves an element in as `way` says (styles.css [data-motion-in]), then `done`; returns what ends it at once */
+function enter(el: HTMLElement, way: string, done?: () => void) {
+  el.dataset.motionIn = way;
+  return whenMoved(el, LONGEST, () => {
+    if (el.dataset.motionIn === way) delete el.dataset.motionIn;
+    done?.();
+  });
+}
+
+// ---- What goes: a copy of it where it was ----
+
+/** What a copy cannot hold (a copied frame would load its page again, a video play): their place shows empty */
+const REPLACED = 'iframe, video, audio, canvas, object, embed';
+/** Data attributes that style (styles.css); the others name things for the app and its tests, which a copy is not */
+const STYLING = new Set(['data-mode', 'data-run', 'data-shown']);
+/** Nothing of a copy is found, labelled, focused or sent as what it copies */
+const NAMING = new Set(['id', 'role', 'name', 'form', 'for', 'autofocus']);
+
+function clean(el: Element) {
+  for (const name of el.getAttributeNames()) if (NAMING.has(name) || (name.startsWith('data-') && !STYLING.has(name))) el.removeAttribute(name);
+  // What marks a part or makes it come in is the element's, not its copy's
+  if (el.classList.length) el.classList.remove(...el.classList.value.split(' ').filter((c) => c.startsWith('motion-') || c === 'layer-enter'));
+}
+
+/**
+ * A copy of `el` as it shows now (fields, ticks and where it is scrolled included). Only what is in view is copied:
+ * what lies outside it keeps its place, empty, so a long list copies as fast as a short one
+ */
+function copyOf(el: HTMLElement, box: DOMRect) {
+  const view = { top: Math.max(0, box.top), bottom: Math.min(innerHeight, box.bottom), left: Math.max(0, box.left), right: Math.min(innerWidth, box.right) };
+  const scrolled: [Element, number, number][] = [];
+  const outside = (r: DOMRect) => (r.width > 0 || r.height > 0) && (r.bottom <= view.top || r.top >= view.bottom || r.right <= view.left || r.left >= view.right);
+  // An element out of view: its own box (its margins, its place in a flex or grid) at its size, nothing in it
+  const hollow = (from: Element, r: DOMRect) => {
+    const to = from.cloneNode(false);
+    if (!(to instanceof HTMLElement || to instanceof SVGElement)) return to;
+    clean(to);
+    to.style.cssText += `;width:${r.width}px!important;height:${r.height}px!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;flex:none!important;box-sizing:border-box!important;visibility:hidden!important`;
+    return to;
+  };
+  const copy = (from: Element): Node => {
+    if (!(from instanceof HTMLElement)) {
+      const to = from.cloneNode(true);
+      if (to instanceof Element) clean(to);
+      return to;
+    }
+    if (from.matches(REPLACED)) {
+      const r = from.getBoundingClientRect();
+      const to = document.createElement('div');
+      to.className = from.className;
+      Object.assign(to.style, { width: `${r.width}px`, height: `${r.height}px` });
+      return to;
+    }
+    const to = from.cloneNode(false);
+    if (!(to instanceof HTMLElement)) return to;
+    clean(to);
+    for (const child of from.childNodes) {
+      if (!(child instanceof Element)) {
+        to.append(child.cloneNode());
+        continue;
+      }
+      const r = child.getBoundingClientRect();
+      to.append(outside(r) && getComputedStyle(child).display !== 'inline' ? hollow(child, r) : copy(child));
+    }
+    if (from instanceof HTMLInputElement && to instanceof HTMLInputElement) {
+      to.checked = from.checked;
+      to.value = from.value;
+    } else if ((from instanceof HTMLTextAreaElement && to instanceof HTMLTextAreaElement) || (from instanceof HTMLSelectElement && to instanceof HTMLSelectElement)) to.value = from.value;
+    if (from.scrollTop || from.scrollLeft) scrolled.push([to, from.scrollTop, from.scrollLeft]);
+    return to;
+  };
+  const root = copy(el);
+  if (!(root instanceof HTMLElement)) throw new Error('A copy of an element is an element');
+  return { root, scrolled };
+}
+
+/** The stacking level `el` is drawn at on the page: the z-index of its outermost ancestor that has one */
+function levelOf(el: Element): string {
+  let z = 'auto';
+  for (let x: Element | null = el; x && x !== document.body; x = x.parentElement) {
+    const s = getComputedStyle(x);
+    if (s.position !== 'static' && s.zIndex !== 'auto') z = s.zIndex;
+  }
+  return z;
+}
+
+/** Puts `copy` on the page over `box`, at `level`, taking no press, no focus, not read; it leaves as `way` says */
+function show(copy: HTMLElement, box: DOMRect, level: string, way: string) {
+  copy.inert = true;
+  copy.setAttribute('aria-hidden', 'true');
+  copy.dataset.motionOut = way;
+  Object.assign(copy.style, {
+    position: 'fixed',
+    left: `${box.left}px`,
+    top: `${box.top}px`,
+    right: 'auto',
+    bottom: 'auto',
+    width: `${box.width}px`,
+    height: `${box.height}px`,
+    margin: '0',
+    zIndex: level,
+    pointerEvents: 'none',
+    contain: 'strict'
+  });
+  document.body.append(copy);
+  return whenMoved(copy, LONGEST, () => copy.remove());
+}
+
+/**
+ * What goes leaves as `way` says (styles.css [data-motion-out]): a copy of `el` as it shows now, drawn over its place
+ * at its level, removed once it has moved out (or as soon as it is removed). Returns the copy
+ */
+export function leave(el: HTMLElement, way: string): HTMLElement {
+  const box = el.getBoundingClientRect();
+  const { root, scrolled } = copyOf(el, box);
+  show(root, box, levelOf(el), way);
+  for (const [x, top, left] of scrolled) {
+    x.scrollTop = top;
+    x.scrollLeft = left;
+  }
+  return root;
+}
+
+// ---- nav and swap: a part drawn anew ----
+
+/** The part's element shown (not a copy: copies drop their motion-* class) */
+const partOf = (part: Part) => document.querySelector<HTMLElement>(`.motion-${part}`);
+
+/** What ends the part's motion under way (one at a time: another ends it where it was going) */
+let endPart: (() => void) | null = null;
+/** The part moving */
+let movingPart: Part | null = null;
+/** While a part's change is made: what it asks meanwhile is part of that change, made at once */
+let changing = false;
+
+/** Whether `part` is moving (a screen drawn as it moves shows what it moves to) */
 export const moving = (part: Part) => movingPart === part;
 
-interface Change {
-  /** Before the picture before: name what moves out */
-  mark(): void;
-  /** The change itself; its Promise is not waited for */
-  update(): unknown;
-  /** After it is drawn, before the picture after: name what moves in */
-  after?(): void;
-  /** At the end (or as another starts): every mark gone */
-  clear(): void;
-  /** Moves nothing of its own */
-  still?: true;
-}
-
-/** One transition: the changes asked in this moment (the layers queued, then `c`) move together */
-function run(c: Change | null) {
-  const layers = takeLayers();
-  const changes = c ? [...layers, c] : layers;
-  if (!changes.length) return;
-  if (changing || !canMove() || changes.every((x) => x.still)) {
-    for (const x of changes) x.update();
-    return;
-  }
-  // One at a time: the one under way ends where it was going, its marks gone, before this one marks its own
-  if (running) {
-    running.t.skipTransition();
-    running.clear();
-    running = null;
-  }
-  for (const x of changes) x.mark();
-  const clear = () => {
-    for (const x of changes) x.clear();
-  };
+/**
+ * The part changes at once: its copy leaves as `way` says while the part, drawn anew, comes in. Under the phone's
+ * open drawer the screen's part changes at once, as the drawer closing over it moves
+ */
+function movePart(way: string, part: Part, update: () => unknown) {
+  if (changing || !canMove() || ((part === 'main' || part === 'chat') && underDrawer())) return void update();
+  endPart?.();
+  const el = partOf(part);
+  const copy = el ? leave(el, way) : null;
+  // Which part it copies, for what watches the motions (the e2e flows)
+  if (copy) copy.dataset.motionPart = part;
+  movingPart = part;
   changing = true;
-  const t = document.startViewTransition(async () => {
-    try {
-      for (const x of changes) void x.update();
-      // What Preact draws after the change (in a microtask) is drawn once a task has passed
-      await new Promise((r) => setTimeout(r));
-      for (const x of changes) x.after?.();
-    } finally {
-      changing = false;
+  try {
+    void update();
+  } finally {
+    changing = false;
+  }
+  const since = performance.now();
+  let shown: HTMLElement | null = null;
+  let entered: (() => void) | null = null;
+  // The part as the app draws it for the change, in a microtask, so by the next frame; one drawn in its place a moment
+  // later (a screen's code loaded while its placeholder showed) comes in too
+  let frame = 0;
+  const look = () => {
+    const now = partOf(part);
+    if (now && now !== shown) {
+      entered?.();
+      shown = now;
+      entered = enter(now, way);
     }
-  });
-  const mine: Running = { t, clear };
-  running = mine;
-  // Done or skipped (another started, the page hidden): the change is made either way
-  t.ready.catch(() => {});
-  void t.finished
-    .catch(() => {})
-    .finally(() => {
-      if (running !== mine) return;
-      running = null;
-      clear();
-    });
-}
-
-const root = () => document.documentElement;
-
-/** The part moves as `kind` does (styles.css reads these on <html>), in `way` */
-function partChange(kind: 'nav' | 'swap', way: string, part: Part, update: () => unknown): Change {
-  return {
-    mark: () => {
-      Object.assign(root().dataset, { motion: kind, motionWay: way, motionPart: part });
-      movingPart = part;
-    },
-    update,
-    clear: () => {
-      const d = root().dataset;
-      delete d.motion;
-      delete d.motionWay;
-      delete d.motionPart;
-      movingPart = null;
-    }
+    if (performance.now() - since < SETTLING) frame = requestAnimationFrame(look);
   };
+  frame = requestAnimationFrame(look);
+  // Ends it where it was going, as another starts
+  const end = () => {
+    if (endPart !== end) return;
+    over();
+    copy?.remove();
+    entered?.();
+  };
+  // The part is no longer moving once its motion is over (each element ends of itself)
+  const over = () => {
+    clearTimeout(timer);
+    cancelAnimationFrame(frame);
+    if (endPart === end) endPart = null;
+    if (movingPart === part) movingPart = null;
+  };
+  endPart = end;
+  const timer = setTimeout(over, LONGEST);
 }
-
-/** A change that moves nothing of its own (layers told in the same moment still move) */
-const still = (update: () => unknown): Change => ({ mark() {}, update, clear() {}, still: true });
-
-/** The screen's part moving; under the phone's open drawer it changes at once, as the drawer closing over it moves */
-const partMove = (kind: 'nav' | 'swap', way: string, part: Part, update: () => unknown) =>
-  (part === 'main' || part === 'chat') && underDrawer() ? still(update) : partChange(kind, way, part, update);
 
 /** Going in (forward) or back to a screen: what comes in moves from ahead (on a phone from the right edge) as what it replaces moves behind, Back the other way */
-export const nav = (direction: 'forward' | 'back', part: Part, update: () => unknown) => run(partMove('nav', direction, part, update));
+export const nav = (direction: 'forward' | 'back', part: Part, update: () => unknown) => movePart(`nav-${direction}`, part, update);
 
 /** The latest choice whose swap waits for its selection to be drawn: an earlier one still waiting gives way to it */
 let choice = 0;
@@ -142,17 +262,17 @@ let choice = 0;
 /**
  * Another of the same level in the place of the one shown: the old fades out as the new fades in, toward the next in
  * the list. chosen: what shows the choice where it was made (a list's selection), outside the part: drawn at the press
- * (it must draw at once: flushSync), and the swap starts once that frame is painted, so the transition's picture
- * before never holds the press back
+ * (it must draw at once: flushSync), and the change is made once that frame is painted, so drawing what was chosen
+ * never holds the press back
  */
 export function swap(toward: Toward, part: Part, update: () => unknown, chosen?: () => void) {
-  const change = partMove('swap', toward ?? 'none', part, update);
-  if (!chosen) return run(change);
+  const change = () => movePart(`swap-${toward ?? 'none'}`, part, update);
+  if (!chosen) return change();
   chosen();
-  if (change.still || !canMove()) return run(change);
+  if (!canMove()) return void update();
   const mine = ++choice;
   // After the frame that draws the selection (its animation frame comes before its painting)
-  requestAnimationFrame(() => setTimeout(() => mine === choice && run(change)));
+  requestAnimationFrame(() => setTimeout(() => mine === choice && change()));
 }
 
 /** Where `to` lies from `from` along a list running on `axis` (null: not both in it) */
@@ -162,89 +282,79 @@ export function towardIn(from: Element | null | undefined, to: Element | null | 
   return axis === 'y' ? (after ? 'down' : 'up') : after ? 'right' : 'left';
 }
 
-// ---- Names of single elements: a layer, the items of a reflow ----
+// ---- reflow: the rows of a list moved, added and removed ----
 
-let count = 0;
-const names = new WeakMap<Element, string>();
-function name(el: HTMLElement, kinds: string) {
-  let n = names.get(el);
-  if (!n) names.set(el, (n = `m${++count}`));
-  el.style.viewTransitionName = n;
-  el.style.viewTransitionClass = kinds;
-}
-function unname(el: HTMLElement) {
-  el.style.viewTransitionName = '';
-  el.style.viewTransitionClass = '';
-}
-
-/** Layers coming and going in this moment: they move together, with what else the moment changes */
-interface LayerMove {
-  el: HTMLElement;
-  way: 'in' | 'out';
-  look: Look;
-  /** Shows a layer coming in (it is held unseen until then), or takes away one going (a copy, or the hold keeping it) */
-  change(): void;
-  /** One that gives way to another of its slot in the same moment (a placeholder to the dialog) changes at once */
-  slot?: string;
-}
-let queued: LayerMove[] = [];
-
-function takeLayers(): Change[] {
-  const moves = queued;
-  queued = [];
-  const ins = new Set(moves.filter((m) => m.way === 'in' && m.slot).map((m) => m.slot));
-  const outs = new Set(moves.filter((m) => m.way === 'out' && m.slot).map((m) => m.slot));
-  return moves.map((m) => {
-    const kinds = `layer ${m.look}`;
-    if (m.slot && ins.has(m.slot) && outs.has(m.slot)) return still(m.change);
-    return m.way === 'out'
-      ? { mark: () => name(m.el, kinds), update: m.change, clear: () => unname(m.el) }
-      : { mark() {}, update: m.change, after: () => name(m.el, kinds), clear: () => unname(m.el) };
-  });
-}
-
-/**
- * A layer opening or closing over the screen (a dialog, a sheet, the drawer), told as it happens (as it is drawn or
- * goes): it grows and fades in, or comes in from its edge, and goes the same way backwards. A layer coming in is drawn
- * held unseen; `change` shows it. One going is held seen (a copy in its place, or kept where it was); `change` takes
- * it away. Layers told in the same moment, and a change asked in it, move as one. Only a press's (a key's, Back's)
- * layer moves: one that comes or goes of itself changes at once
- */
-export function layer(way: 'in' | 'out', el: HTMLElement, look: Look, change: () => void, slot?: string) {
-  if (changing || !canMove() || !pressed()) return change();
-  if (!queued.length) queueMicrotask(() => run(null));
-  queued.push({ el, way, look, change, slot });
-}
+/** What ends the reflow under way */
+let endReflow: (() => void) | null = null;
 
 /**
  * The same screen changing its layout (rows shown or hidden, an item added, moved or removed) by a press on `from`:
- * what stays moves to its new place, what comes or goes fades. The items are the elements marked data-reflow, in view
- * in the frame `from` is in (data-reflow-frame: where they scroll). The item pressed in shows as it is now, as it moves
- * (its control moves of its own: a switch's knob)
+ * what stays moves from where it was to its new place, what comes fades in, what goes fades out where it was. The items
+ * are the elements marked data-reflow, in view in the frame `from` is in (data-reflow-frame: where they scroll); one
+ * inside another moves with it. The item pressed shows as it is now as it moves (its control moves of its own: a
+ * switch's knob)
  */
 export function reflow(from: Element | null | undefined, update: () => unknown) {
   const frame = from?.closest('[data-reflow-frame]');
-  if (!frame) return run(still(update));
-  const pressedItem = from?.closest('[data-reflow]');
-  const named = new Set<HTMLElement>();
-  const nameShown = () => {
+  if (!frame || !canMove()) return void update();
+  endReflow?.();
+  const inView = () => {
     const box = frame.getBoundingClientRect();
     const top = Math.max(0, box.top);
     const bottom = Math.min(innerHeight, box.bottom);
+    const items = new Map<HTMLElement, DOMRect>();
     for (const el of frame.querySelectorAll<HTMLElement>('[data-reflow]')) {
       const r = el.getBoundingClientRect();
-      if (r.height && r.bottom > top && r.top < bottom) {
-        name(el, el === pressedItem ? 'reflow pressed' : 'reflow');
-        named.add(el);
-      }
+      if (r.height && r.bottom > top && r.top < bottom) items.set(el, r);
     }
+    return items;
   };
-  run({
-    mark: nameShown,
-    update,
-    after: nameShown,
-    clear: () => {
-      for (const el of named) unname(el);
+  const before = inView();
+  const level = levelOf(frame);
+  void update();
+  const ends: (() => void)[] = [];
+  const frameId = requestAnimationFrame(() => {
+    const after = inView();
+    /** How far each item that stays moved, on the page */
+    const moved = new Map<Element, { x: number; y: number }>();
+    const outer = (el: Element) => el.parentElement?.closest<HTMLElement>('[data-reflow]') ?? null;
+    for (const [el, was] of before) {
+      const now = after.get(el) ?? (el.isConnected ? el.getBoundingClientRect() : null);
+      if (!now) {
+        // Gone: the element itself, which nothing draws any more, fades out where it was (the outermost one that went)
+        const up = outer(el);
+        if (up && before.has(up) && !up.isConnected) continue;
+        for (const x of [el, ...el.querySelectorAll('*')]) clean(x);
+        ends.push(show(el, was, level, 'reflow-out'));
+        continue;
+      }
+      if (!now.height) continue;
+      const d = { x: was.left - now.left, y: was.top - now.top };
+      moved.set(el, d);
+      // One inside another moves with it: by its own part only
+      const up = outer(el);
+      const by = (up && moved.get(up)) ?? { x: 0, y: 0 };
+      const x = d.x - by.x;
+      const y = d.y - by.y;
+      if (Math.abs(x) < 0.5 && Math.abs(y) < 0.5) continue;
+      el.style.setProperty('--reflow-x', `${x}px`);
+      el.style.setProperty('--reflow-y', `${y}px`);
+      ends.push(
+        enter(el, 'reflow-move', () => {
+          el.style.removeProperty('--reflow-x');
+          el.style.removeProperty('--reflow-y');
+        })
+      );
+    }
+    for (const el of after.keys()) {
+      const up = outer(el);
+      if (!before.has(el) && !(up && after.has(up) && !before.has(up))) ends.push(enter(el, 'reflow-in'));
     }
   });
+  const end = () => {
+    cancelAnimationFrame(frameId);
+    for (const e of ends.splice(0)) e();
+    if (endReflow === end) endReflow = null;
+  };
+  endReflow = end;
 }

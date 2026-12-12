@@ -56,7 +56,8 @@ const searchTurn = [
 describe('Anthropic web search', () => {
   it('adds the server tool only when asked', () => {
     expect(buildAnthropicBody(req()).tools).toBeUndefined();
-    expect(buildAnthropicBody(req({ webSearch: 'auto' })).tools).toEqual([{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }]);
+    // Marked for the cache where no system prompt is
+    expect(buildAnthropicBody(req({ webSearch: 'auto' })).tools).toEqual([{ type: 'web_search_20250305', name: 'web_search', max_uses: 5, cache_control: { type: 'ephemeral', ttl: '1h' } }]);
   });
   it('gives Claude 4.6 and later the version that filters results in code, and older models the basic one', () => {
     const type = (model: string) => {

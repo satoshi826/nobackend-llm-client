@@ -77,7 +77,7 @@ describe('Anthropic adapter', () => {
     });
     expect(b.max_tokens).toBeGreaterThan(0);
     expect(b.temperature).toBe(1);
-    expect(b.system?.[0]!.cache_control).toEqual({ type: 'ephemeral' });
+    expect(b.system?.[0]!.cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
     expect(b.messages[0]!.content[0]).toMatchObject({ cache_control: { type: 'ephemeral' } });
     expect(b.tools?.[0]).toEqual({ name: 'echo', description: 'd', input_schema: { type: 'object' } });
   });

@@ -49,7 +49,7 @@ export function toolResultText(t: Extract<Part, { type: 'tool' }>): string {
 
 /** A Chat Completions content part as the app sends it */
 type ContentPart =
-  | { type: 'text'; text: string; cache_control?: { type: 'ephemeral' } }
+  | { type: 'text'; text: string; cache_control?: { type: 'ephemeral'; ttl?: '1h' } }
   | { type: 'image_url'; image_url: { url: string } }
   | { type: 'file'; file: { filename: string; file_data: string } };
 

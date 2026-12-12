@@ -69,7 +69,7 @@ describe('OpenRouter preset', () => {
       });
     const claude = request('anthropic/claude-sonnet-5.5');
     expect(claude.cache_control).toEqual({ type: 'ephemeral' });
-    expect(claude.messages[0]!.content).toEqual([{ type: 'text', text: 'Be brief.', cache_control: { type: 'ephemeral' } }]);
+    expect(claude.messages[0]!.content).toEqual([{ type: 'text', text: 'Be brief.', cache_control: { type: 'ephemeral', ttl: '1h' } }]);
     expect(claude.messages[1]!.content).toBe('Hi');
     expect(claude.session_id).toBe('conv-1');
     // Other makers' models cache by themselves

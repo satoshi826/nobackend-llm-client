@@ -68,10 +68,10 @@ export interface AnthropicBody {
   stream: true;
   container?: string;
   output_config?: { format?: { type: 'json_schema'; schema: Record<string, unknown> }; effort?: string };
-  system?: { type: 'text'; text: string; cache_control: { type: 'ephemeral' } }[];
+  system?: { type: 'text'; text: string; cache_control: typeof FOR_AN_HOUR }[];
   thinking?: { type: 'disabled' | 'between_tools' } | { type: 'adaptive'; display: 'summarized'; block_binding?: { prefix_mismatch_behavior: 'drop_block' } };
   temperature?: number;
-  tools?: ({ name: string; description: string; input_schema: Record<string, unknown> } | { type: string; name: 'web_search'; max_uses: number })[];
+  tools?: (({ name: string; description: string; input_schema: Record<string, unknown> } | { type: string; name: 'web_search'; max_uses: number }) & { cache_control?: typeof FOR_AN_HOUR })[];
   tool_choice?: { type: 'any' | 'auto' | 'none' } | { type: 'tool'; name: string };
 }
 
@@ -151,6 +151,12 @@ export function toAnthropic(messages: ChatMessage[]): { system: string; messages
   return { system: system.join('\n\n'), messages: out, container };
 }
 
+/**
+ * The breakpoint after the tools and the system prompt, kept an hour (writing it costs 2× the input price, not 1.25×):
+ * a wait for the user (an approval, a pause) past 5 minutes would otherwise lose them
+ */
+const FOR_AN_HOUR = { type: 'ephemeral', ttl: '1h' } as const;
+
 /** Block types a cache breakpoint may be put on */
 const CACHEABLE = new Set(['text', 'tool_use', 'tool_result', 'image', 'document']);
 
@@ -163,7 +169,7 @@ function markEnd(m: AnthropicMessage | undefined) {
 export function buildAnthropicBody(req: ChatRequest): AnthropicBody {
   const { system, messages, container } = toAnthropic(req.messages);
   const p = req.params ?? {};
-  // Prompt cache: breakpoints after the system prompt, at the end of the request before this one (the block before the
+  // Prompt cache: breakpoints after the tools and the system prompt (FOR_AN_HOUR, below), at the end of the request before this one (the block before the
   // newest step of the answer), and at the end. A read looks back only 20 blocks from a breakpoint, and a long step or
   // message (many images, a PDF's pages) would hide the start the request before wrote
   const newest = messages.findLastIndex((m) => m.role === 'assistant');
@@ -187,7 +193,7 @@ export function buildAnthropicBody(req: ChatRequest): AnthropicBody {
   if (Object.keys(output).length) body.output_config = output;
   const filters = !!req.webSearch && filtersSearch(req.model);
   const instructions = [system, filters ? searchCodeNote(!!req.tools?.length) : '', format?.type === 'json' ? JSON_ONLY : ''].filter(Boolean).join('\n\n');
-  if (instructions) body.system = [{ type: 'text', text: instructions, cache_control: { type: 'ephemeral' } }];
+  if (instructions) body.system = [{ type: 'text', text: instructions, cache_control: FOR_AN_HOUR }];
   // Turned off (with nothing else: display and block_binding are refused with it); else adaptive where the model
   // thinks by default or a level was chosen (a model with no adaptive thinking takes the level as its effort alone),
   // with its summary shown instead of an empty block. On Claude 5, a thinking block sent back after what came before
@@ -199,6 +205,9 @@ export function buildAnthropicBody(req: ChatRequest): AnthropicBody {
   if (p.temperature !== undefined) body.temperature = Math.min(1, p.temperature);
   const tools: NonNullable<AnthropicBody['tools']> = (req.tools ?? []).map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
   if (req.webSearch) tools.push({ type: filters ? 'web_search_20260209' : 'web_search_20250305', name: 'web_search', max_uses: MAX_SEARCHES });
+  // With no system prompt, the tools' breakpoint goes on the last of them
+  const lastTool = tools.at(-1);
+  if (!body.system && lastTool) tools[tools.length - 1] = { ...lastTool, cache_control: FOR_AN_HOUR };
   if (tools.length) body.tools = tools;
   const choice = req.toolChoice;
   if (choice && tools.length) body.tool_choice = choice === 'required' ? { type: 'any' } : typeof choice === 'string' ? { type: choice } : { type: 'tool', name: choice.name };

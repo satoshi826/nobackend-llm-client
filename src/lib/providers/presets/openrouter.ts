@@ -92,14 +92,14 @@ const CLAUDE = /^anthropic\/claude-/;
 
 /**
  * Claude's prompt cache marks, as the Anthropic adapter puts them: the top-level mark makes OpenRouter mark the last
- * block, moved forward as the conversation grows; the system prompt is marked too, so its cache is still read when
- * what follows it changes (compaction, old results left out)
+ * block, moved forward as the conversation grows; the system prompt is marked too, for an hour, so its cache is still
+ * read when what follows it changes (compaction, old results left out) or after a wait for the user
  */
 function markForCache(body: ChatBody): ChatBody {
   const [first, ...rest] = body.messages;
   const messages =
     first?.role === 'system' && typeof first.content === 'string'
-      ? [{ ...first, content: [{ type: 'text' as const, text: first.content, cache_control: { type: 'ephemeral' as const } }] }, ...rest]
+      ? [{ ...first, content: [{ type: 'text' as const, text: first.content, cache_control: { type: 'ephemeral' as const, ttl: '1h' as const } }] }, ...rest]
       : body.messages;
   return { ...body, messages, cache_control: { type: 'ephemeral' } };
 }

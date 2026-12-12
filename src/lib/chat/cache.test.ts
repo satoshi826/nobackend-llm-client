@@ -568,7 +568,7 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
 });
 
 describe('Anthropic’s cache marks', () => {
-  it.fails('keep the tools and the system prompt for an hour, so a wait for an approval or a pause does not lose them', async () => {
+  it('keep the tools and the system prompt for an hour, so a wait for an approval or a pause does not lose them', async () => {
     const chat = chatOf('anthropic');
     await chat.turn('Write a note.', [{ calls: [['write_file', { path: '/user/notes/a.md', content: 'A' }]] }, { text: 'Written.' }], { ask: ['write_file'] });
     for (const s of chat.sent) expect(fieldsOf(listOf(s.body.system)[0]).cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });

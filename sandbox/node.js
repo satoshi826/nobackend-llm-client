@@ -12,7 +12,8 @@
 //     text or Uint8Array }, the files it starts with, and dirs, the folders (their parents and cwd's are there too);
 //     network: what the sandbox page's CSP lets it reach, { network: 'web' | 'allowlist' | 'none', hosts } (the page
 //     puts it in; hosts: the allowed sites): its fetch and its imports of https addresses are refused at once, saying
-//     why, where the CSP would refuse them, and a site not allowed is told to host.blocked(url).
+//     why, where the CSP would refuse them (sandboxRefuses, sandbox/net.js, which the worker's script holds too), and a
+//     site not allowed is told to host.blocked(url).
 //   host: host.compile(code) runs a classic script and returns the name its stack frames carry (a blob: URL in the
 //   worker); host.module(code) returns a URL that an import loads JavaScript code from, and host.load(url) imports it;
 //   host.blocked(url) is told of an address refused because its site is not among the allowed ones.
@@ -491,16 +492,7 @@ function nodeScript(job, host) {
       return why;
     }
     function refused(href) {
-      const network = job.network || { network: 'none', hosts: [] };
-      if (network.network === 'none') return "the sandbox's network is off in Settings → Running code";
-      let u;
-      try {
-        u = new URL(href);
-      } catch {
-        return '';
-      }
-      if (u.protocol !== 'https:') return 'the sandbox reaches only https addresses';
-      return network.network === 'allowlist' && !network.hosts.includes(u.host) ? `${u.host} is not among the sites the sandbox may reach (Settings → Running code); the user is asked whether to allow it` : '';
+      return sandboxRefuses(href, job.network || { network: 'none', hosts: [] });
     }
 
     // ---- modules ----

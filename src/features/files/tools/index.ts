@@ -42,7 +42,7 @@ export function makeFileTools(
 ): Tool[] {
   const c = toolContext(deps, skillLoaded, scale);
   const tools: Tool[] = [
-    bashTool(c),
+    bashTool(c, reach, refetch),
     ...(c.offers('read') ? [readTool(c, sees)] : []),
     writeTool(c, reach, refetch, pageApi),
     ...(c.offers('write') ? [editTool(c)] : []),

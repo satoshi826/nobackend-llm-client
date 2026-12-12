@@ -1,7 +1,9 @@
 import { runInThisContext } from 'node:vm';
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
-// The file as the build puts it into the sandbox page's script: a plain script that declares nodeScript
+// The files as the build puts them into the sandbox page's script: plain scripts that declare nodeScript, and
+// sandboxRefuses, which it uses
 import source from './node.js?raw';
+import net from './net.js?raw';
 
 interface Result {
   code: number;
@@ -22,7 +24,7 @@ interface Host {
 type NodeScript = (job: unknown, host: Host) => Promise<Result>;
 /** The script's nodeScript: a function, what it takes and gives the script's own (it has no types) */
 const isNodeScript = (v: unknown): v is NodeScript => typeof v === 'function';
-const loaded: unknown = Reflect.apply(new Function(`${source}\nreturn nodeScript;`), undefined, []);
+const loaded: unknown = Reflect.apply(new Function(`${net}\n${source}\nreturn nodeScript;`), undefined, []);
 assert(isNodeScript(loaded));
 const nodeScript = loaded;
 
@@ -277,7 +279,7 @@ describe('the network', () => {
     );
     const blocked = vi.fn();
     expect((await withNetwork(tryAll, ALLOWLIST, blocked)).stdout).toBe(
-      'TypeError fetch failed: https://api.example/x: api.example is not among the sites the sandbox may reach (Settings → Running code); the user is asked whether to allow it\nTypeError fetch failed: http://cdn.jsdelivr.net/y: the sandbox reaches only https addresses\n'
+      'TypeError fetch failed: https://api.example/x: api.example is not among the sites the sandbox may reach (Settings → Running code): the user is asked whether to allow it, and a site allowed is reached when this runs again\nTypeError fetch failed: http://cdn.jsdelivr.net/y: the sandbox reaches only https addresses\n'
     );
     expect(blocked.mock.calls).toEqual([['https://api.example/x']]);
     expect((await withNetwork(tryAll, { network: 'web', hosts: [] })).stdout).toBe('fetched https://api.example/x\nTypeError fetch failed: http://cdn.jsdelivr.net/y: the sandbox reaches only https addresses\n');
@@ -288,7 +290,7 @@ describe('the network', () => {
     const blocked = vi.fn();
     const r = await withNetwork("import { x } from 'https://api.example/mod.js';\nconsole.log(x);", ALLOWLIST, blocked);
     expect(r.code).toBe(1);
-    expect(r.stderr).toContain('Cannot import https://api.example/mod.js: api.example is not among the sites the sandbox may reach (Settings → Running code); the user is asked whether to allow it');
+    expect(r.stderr).toContain('Cannot import https://api.example/mod.js: api.example is not among the sites the sandbox may reach (Settings → Running code): the user is asked whether to allow it, and a site allowed is reached when this runs again');
     expect(blocked.mock.calls).toEqual([['https://api.example/mod.js']]);
   });
 });

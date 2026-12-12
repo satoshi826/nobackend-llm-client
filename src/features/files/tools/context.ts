@@ -8,7 +8,7 @@ import { allows, type FileOp, type Relation, type Verdict } from '../../../lib/f
 import { SKILL_MD, type SkillFile } from '../../../lib/skills/files';
 import { parseSkillMd, skillMdFor } from '../../../lib/skills/skill';
 import { TranslatedError } from '../../../lib/i18n';
-import type { SiteAnswer } from '../../../lib/sandbox/client';
+import type { SandboxReach, SiteAnswer } from '../../../lib/sandbox/client';
 import type { Tool } from '../../../lib/tools/types';
 import { string, type Args } from '../../../lib/tools/args';
 import { t } from '../messages';
@@ -36,7 +36,22 @@ export const inWords = (xs: string[], last: 'and' | 'or') => (xs.length > 1 ? `$
 export const ALLOWED_SITES = 'only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first)';
 
 /** What a run or a page gets of a site that refuses the sandbox, in a build with a relay (lib/sandbox/client.ts, refetchThrough) */
-export const REFETCH_NOTE = " A GET to an https site that refuses browsers (CORS) is fetched again through the app's fetch page, which asks the user.";
+export const REFETCH_NOTE = " A GET to an https site that refuses browsers (CORS) is fetched again through the app's fetch page, which asks the user while the request waits.";
+
+/** What a request to a site not allowed gets, and what the user is asked (the sandbox on Ask) */
+export const ASKED_SITES = 'a request to another site fails, its error saying so, and the user is asked whether to allow the site: once, always, or all sites from then on';
+
+/**
+ * How python3 and node reach the web in a bash line, as the sandbox's network lets them (Settings → Running code);
+ * refetch: a GET a site refuses is fetched again through the app
+ */
+export function codeReach(reach: SandboxReach, refetch: boolean): string {
+  if (reach === 'none') return ' They have no network (Settings → Running code).';
+  const how = "node's fetch and Python's requests or pyodide.http.open_url (not urllib)";
+  const again = refetch ? REFETCH_NOTE : '';
+  if (reach === 'web') return ` ${how} reach any https address; a failed request's error says why.${again}`;
+  return ` ${how} reach only the sites the user allows (the library CDNs at first); ${ASKED_SITES}, after the line: the result says which, and the line runs again to reach it.${again}`;
+}
 
 /**
  * What the model is told of the sites a run or a tried page asked for that are not allowed, and of the user's answer;

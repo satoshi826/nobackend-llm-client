@@ -21,6 +21,7 @@ import { runInThisContext } from 'node:vm';
 import type { PageLink } from '../../../sandbox/shell-host';
 import { parseNodeResult, type NodeJob, type NodeResult, type PageNews } from '../../../sandbox/shell-protocol';
 import nodeSource from '../../../sandbox/node.js?raw';
+import netSource from '../../../sandbox/net.js?raw';
 import { parseLock, runPython, type PyRun } from '../../../sandbox/python-runner';
 import type { ModelInfo, Transport } from '../../lib/providers/types';
 import { isRecord } from '../../lib/parse';
@@ -94,7 +95,7 @@ function codePage(): PageLink {
 }
 const LOCK = parseLock(readFileSync('node_modules/pyodide/pyodide-lock.json', 'utf8'));
 /** sandbox/node.js's nodeScript, as the build puts it into the sandbox page's script: what it takes and gives its own */
-const nodeScript: unknown = Reflect.apply(new Function(`${nodeSource}\nreturn nodeScript;`), undefined, []);
+const nodeScript: unknown = Reflect.apply(new Function(`${netSource}\n${nodeSource}\nreturn nodeScript;`), undefined, []);
 let modules = 0;
 async function runNode(job: NodeJob): Promise<NodeResult> {
   if (typeof nodeScript !== 'function') throw new Error('no nodeScript');

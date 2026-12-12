@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (8) | 1993 |
+| Tool definitions (8) | 2008 |
 | System prompt | 159 |
 | Messages (text) | 195 |
-| Total | 2347 |
+| Total | 2362 |
 
 ## System prompt
 
@@ -92,10 +92,10 @@ Load the full instructions of a skill listed under "Skills".
 }
 ```
 
-### bash (274 tokens)
+### bash (289 tokens)
 
 ```
-Run a bash command line on the files you reach: the working folder (where it starts), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; `help` lists them) and sqlite3, with pipes, redirection and loops; no network, no package managers, no other programs but python3 (Pyodide, Python 3.14): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig; and node: JavaScript as Node runs it, with its built-in modules (fs over these same files), no npm packages. Use them for exact arithmetic, statistics, date math and data processing instead of working them out in your head. Each call is a new shell. Changes the user must approve (rm, anything under /skills) are shown to them first; then all are made, or none.
+Run a bash command line on the files you reach: the working folder (where it starts), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; `help` lists them) and sqlite3, with pipes, redirection and loops; no network commands, no package managers, no other programs but python3 (Pyodide, Python 3.14): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig; and node: JavaScript as Node runs it, with its built-in modules (fs over these same files), no npm packages. Use them for exact arithmetic, statistics, date math and data processing instead of working them out in your head. They have no network (Settings → Running code). Each call is a new shell. Changes the user must approve (rm, anything under /skills) are shown to them first; then all are made, or none.
 ```
 
 ```json

@@ -7,7 +7,7 @@
   each blocks forms going anywhere; the app's own frame-src keeps it from navigating to another site. The page of
   the allowed sites has the web's CSP and narrows it to the sites the app sends before anything else runs here.
   Talking to the app: this page says { type: 'sandbox-ready' } to its parent once; the parent answers with
-  { type: 'connect' } and a MessagePort (with refetch: true, in a build with a relay, see refetching; on the page of
+  { type: 'connect' } and a MessagePort (with refetch: true, in a build with a relay, see mayRefetch; on the page of
   the allowed sites, with allow: { hosts, csp }: the hosts it may reach, and the CSP that says so, which it adds as a
   <meta> CSP; it does nothing without them), and
   everything after goes over that port, which the HTML shown here cannot reach (so a page that replaced this one
@@ -86,8 +86,8 @@
   A page without an origin has no localStorage or sessionStorage of its own: sandbox/storage.js stands in for both
   (in memory; a shown page's localStorage is kept by the app when the render gives storage).
   The script is inline: a page without an origin cannot load module scripts from the server. The build puts
-  sandbox/rewrite.js, sandbox/storage.js and sandbox/node.js into it at REWRITE, STORAGE and NODE (vite.config.ts),
-  inside its function, so the shown page finds no names of ours, and at NETWORK what its CSP lets it reach:
+  sandbox/rewrite.js, sandbox/storage.js, sandbox/node.js and sandbox/net.js into it at REWRITE, STORAGE, NODE and NET
+  (vite.config.ts), inside its function, so the shown page finds no names of ours, and at NETWORK what its CSP lets it reach:
   NETWORK = { network: 'web' | 'allowlist' | 'none', hosts: [] }, hosts filled with the allowed ones at connect.
 -->
 <html>
@@ -112,6 +112,7 @@
         /*REWRITE*/
         /*STORAGE*/
         /*NODE*/
+        /*NET*/
         // Code run on this page gets storage in memory too, rather than an error
         installStorage(makeStorage(), makeStorage());
         // Runs code on this page as the body of an async function and collects its console output
@@ -142,25 +143,11 @@
             Object.assign(console, saved);
           }
         }
-        // ---- a GET that a site refused (CORS: the browser rejects the fetch with a TypeError), fetched again through
-        // the app, which asks the user (the fetch page and the user's relay): only in a build with a relay (refetch at
-        // connect), for an https address this page's network reaches. What the CSP blocks is not asked about here: the
-        // app asks about its site (onViolation)
+        // ---- a request that failed: its error says why (sandbox/net.js). A GET that a site refused (CORS) is fetched
+        // again through the app, which asks the user (the fetch page and the user's relay): only in a build with a relay
+        // (refetch at connect), for an https address this page's network reaches. What the CSP blocks is not asked about
+        // here: the app asks about its site (onViolation)
         let refetchOn = false;
-        /** fetch, but a GET that fails with a TypeError is given to again(url, err), whose answer becomes the Response */
-        function refetching(plain, again) {
-          return (input, init) =>
-            plain(input, init).catch((err) => {
-              const req = typeof Request === 'function' && input instanceof Request ? input : null;
-              const method = String((init && init.method) || (req && req.method) || 'GET').toUpperCase();
-              if (!(err instanceof TypeError) || method !== 'GET') throw err;
-              return again(String(req ? req.url : input instanceof URL ? input.href : input), err).then((r) => {
-                const res = new Response(r.data, { status: 200, headers: { 'content-type': r.mime } });
-                Object.defineProperty(res, 'url', { value: r.url });
-                return res;
-              });
-            });
-        }
         function mayRefetch(url) {
           if (!refetchOn) return false;
           let u;
@@ -171,33 +158,28 @@
           }
           return u.protocol === 'https:' && !u.username && !u.password && (NETWORK.network === 'web' || (NETWORK.network === 'allowlist' && NETWORK.hosts.includes(u.host)));
         }
-        const refetchFailed = (url, why) => 'Failed to fetch ' + url + ' from the sandbox, nor through the app: ' + why;
-        /** Ask the app to fetch url again (for the run job, if any); rejects with err when it is not asked */
-        function askRefetch(url, err, job) {
-          if (!mayRefetch(url)) return Promise.reject(err);
-          return askApp({ type: 'refetch', url, ...(job ? { job } : {}) }).catch((e) => {
-            throw new TypeError(refetchFailed(url, e.message));
-          });
-        }
         // The run on this page now, whose requests these are; none for a shown page
         let domJob = null;
-        window.fetch = refetching(window.fetch.bind(window), (url, err) => askRefetch(url, err, domJob));
+        window.fetch = explainFetch(window.fetch.bind(window), NETWORK, 'Failed to fetch ', (url) =>
+          mayRefetch(url) ? askApp({ type: 'refetch', url, ...(domJob ? { job: domJob } : {}) }) : Promise.resolve(null)
+        );
+        // What a worker this page starts begins with: sandbox/net.js and this page's network
+        const netForWorker = () => `const NETWORK = ${JSON.stringify(NETWORK)};\nconst sandboxRefuses = ${sandboxRefuses};\nconst explainFetch = ${explainFetch};\nconst explainXhr = ${explainXhr};`;
         // A worker asks this page ({ refetch: { n, url } }), which answers it ({ refetched: { n, url, mime, data } },
-        // with error, or refused: rethrow the browser's error); the job's time stops meanwhile
-        const REFETCH_WORKER = `const refetching = ${refetching};
-const asked = new Map();
+        // with error, or refused: not fetched again); the job's time stops meanwhile
+        const REFETCH_WORKER = `const asked = new Map();
 let lastAsked = 0;
-self.fetch = refetching(self.fetch.bind(self), (url, err) => new Promise((resolve, reject) => {
+self.fetch = explainFetch(self.fetch.bind(self), NETWORK, 'fetch failed: ', (url) => new Promise((resolve, reject) => {
   const n = ++lastAsked;
-  asked.set(n, { resolve, reject, err });
+  asked.set(n, { resolve, reject });
   postMessage({ refetch: { n, url } });
 }));
 const refetched = (a) => {
   const w = asked.get(a.n);
   if (!w) return;
   asked.delete(a.n);
-  if (a.refused) w.reject(w.err);
-  else if (typeof a.error === 'string') w.reject(new TypeError(a.error));
+  if (a.refused) w.resolve(null);
+  else if (typeof a.error === 'string') w.reject(new Error(a.error));
   else w.resolve(a);
 };`;
         function refetchForWorker(worker, a, job, time) {
@@ -208,7 +190,7 @@ const refetched = (a) => {
           askApp({ type: 'refetch', url, job })
             .then(
               (r) => worker.postMessage({ refetched: { n, url: r.url, mime: r.mime, data: r.data } }, [r.data]),
-              (e) => worker.postMessage({ refetched: { n, error: refetchFailed(url, e.message) } })
+              (e) => worker.postMessage({ refetched: { n, error: String(e && e.message) } })
             )
             .finally(() => time.release());
         }
@@ -218,7 +200,7 @@ const refetched = (a) => {
         // Each CommonJS module of a script is a classic script of its own (from a blob: URL), so its stack frames carry
         // its lines; an ES module is a blob: URL that this classic worker imports (a module worker cannot start from a
         // blob: URL in a page with no origin), and the URLs it imports must stay until the run ends
-        const NODE_WORKER = `${WATCH_WORKER}\n${REFETCH_WORKER}\nconst nodeScript = ${nodeScript};
+        const nodeWorker = () => `${WATCH_WORKER}\n${netForWorker()}\n${REFETCH_WORKER}\nconst nodeScript = ${nodeScript};
 const host = {
   compile(code) {
     const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
@@ -351,7 +333,11 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
         const SPARE_MS = 5 * 60 * 1000;
         let spare = null;
         function newPython(source, files, ahead = []) {
-          const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+          // Its requests fail saying why (sandbox/net.js): fetch (pyfetch, and requests where JSPI runs it) and the
+          // synchronous XMLHttpRequest (requests and open_url otherwise); a site refused is told at once, ahead of its
+          // result (the CSP's report may come after it)
+          const net = `(() => {\n${netForWorker()}\nconst blocked = (url) => postMessage({ blocked: url });\nself.fetch = explainFetch(self.fetch.bind(self), NETWORK, 'Failed to fetch ', null, blocked);\nself.XMLHttpRequest = explainXhr(self.XMLHttpRequest, NETWORK, blocked);\n})();\n`;
+          const url = URL.createObjectURL(new Blob([net, source], { type: 'text/javascript' }));
           const py = new Worker(url);
           // A package's wheel its Pyodide loads: asked of the app by its file name (none: it fetches it from the CDN);
           // one it fetched from the CDN, handed to the app to keep
@@ -460,7 +446,7 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           // result goes to the shell's worker
           function startNode(p) {
             if (done || !p || typeof p.n !== 'number' || !p.job || typeof p.job !== 'object' || nodes.has(p.n)) return;
-            const nodeUrl = URL.createObjectURL(new Blob([NODE_WORKER], { type: 'text/javascript' }));
+            const nodeUrl = URL.createObjectURL(new Blob([nodeWorker()], { type: 'text/javascript' }));
             const w = new Worker(nodeUrl);
             nodes.set(p.n, { w, url: nodeUrl });
             const ended = (result) => {

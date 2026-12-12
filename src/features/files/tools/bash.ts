@@ -8,7 +8,8 @@
 import type { Tool } from '../../../lib/tools/types';
 import type { CodeScript, Gap } from '../../../lib/sandbox/shell';
 import { PYTHON_VERSION } from '../../../../sandbox/shell-protocol';
-import { blockedText, inWords, type ToolContext } from './context';
+import { blockedText, codeReach, inWords, type ToolContext } from './context';
+import type { SandboxReach } from '../../../lib/sandbox/client';
 import { args, string } from '../../../lib/tools/args';
 import { FETCH_FILE, PREVIEW_PAGE, BASH, RUN_CODE, DELETE_FILES } from './names';
 import type { Verdict } from '../../../lib/file-access';
@@ -76,7 +77,8 @@ const NOT_INSTALLED =
 const CODE_ASKS =
   'a line that runs python3 or node cannot change anything under /skills, make or change an AGENTS.md, or delete files unless the user lets models delete files without asking: the user approves those change by change. Run the code so that it does not, then make those changes in a bash line of their own, without python3 or node; the user is asked about them there.';
 
-export const bashTool = (c: ToolContext): Tool<BashInput, BashPlan> => {
+/** bash. reach: what its python3 and node reach (Settings → Running code); refetch: a GET a site refuses is fetched again through the app */
+export const bashTool = (c: ToolContext, reach: SandboxReach, refetch: boolean): Tool<BashInput, BashPlan> => {
   const { deps } = c;
   // python3 and node follow RUN_CODE: with "Don't use" there they are not here
   const code = deps.codePermission() !== 'deny';
@@ -92,7 +94,7 @@ export const bashTool = (c: ToolContext): Tool<BashInput, BashPlan> => {
   return {
     name: BASH,
     label: BASH,
-    description: `Run a bash command line on the files you reach: the working folder (where it starts${c.hasFolder ? '' : '; none yet, so it starts in /user'}), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; \`help\` lists them) and sqlite3, with pipes, redirection and loops; no network, no package managers, no other programs${code ? ` but python3 (Pyodide, Python ${PYTHON_VERSION.replace(/\.\d+$/, '')}): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig; and node: JavaScript as Node runs it, with its built-in modules (fs over these same files), no npm packages. Use them for exact arithmetic, statistics, date math and data processing instead of working them out in your head` : ''}. Each call is a new shell. Changes the user must approve (${deps.deletesFreely() ? '' : 'rm, '}anything under /skills) are shown to them first; then all are made, or none.`,
+    description: `Run a bash command line on the files you reach: the working folder (where it starts${c.hasFolder ? '' : '; none yet, so it starts in /user'}), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; \`help\` lists them) and sqlite3, with pipes, redirection and loops; ${code ? 'no network commands' : 'no network'}, no package managers, no other programs${code ? ` but python3 (Pyodide, Python ${PYTHON_VERSION.replace(/\.\d+$/, '')}): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig; and node: JavaScript as Node runs it, with its built-in modules (fs over these same files), no npm packages. Use them for exact arithmetic, statistics, date math and data processing instead of working them out in your head.${codeReach(reach, refetch)}` : '.'} Each call is a new shell. Changes the user must approve (${deps.deletesFreely() ? '' : 'rm, '}anything under /skills) are shown to them first; then all are made, or none.`,
     parameters: a.schema,
     risk: 'write',
     defaultPermission: 'allow',

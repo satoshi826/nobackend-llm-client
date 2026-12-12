@@ -427,7 +427,7 @@ export const codeRun: Flow = {
 
     // The model's python3 line says Python is off, and points to node
     await send(page, bash("python3 -c 'print(1)'"));
-    await latest(page).getByText(/python3: not in this shell, which has file and text commands, node only .*The user turned off Python \(Settings → Running code\)\. For code, use node/s).waitFor();
+    await latest(page).getByText(/python3: not in this shell, which has file and text commands, node and curl only .*The user turned off Python \(Settings → Running code\)\. For code, use node/s).waitFor();
     await settled(page);
 
     // JavaScript, the last one on, turned off: running code is "Don't use", the switches are gone and Python stays in

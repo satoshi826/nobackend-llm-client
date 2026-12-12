@@ -40,6 +40,8 @@ export interface ShellRun {
   changes: ShellChange[];
   /** What its python3 and node commands were given to run (none when it was stopped or failed) */
   scripts: CodeScript[];
+  /** A command of it reaches the web (curl): it asks as a line that runs code does */
+  reachesWeb?: true;
   /** The ids of the tree's files whose content it was given */
   read: string[];
   /** It was stopped before it ended: stdout and stderr hold what it printed until then (none when the sandbox could not tell) */
@@ -164,7 +166,7 @@ export function cleanResult(d: Record<string, unknown>, tree: Tree): Cleaned {
   if (typeof changes === 'string') return unexpected(changes);
   const scripts = cleanScripts(d.scripts);
   if (!scripts) return unexpected('the code it ran');
-  return { ...out, changes, scripts, ...sites };
+  return { ...out, changes, scripts, ...(d.reachesWeb === true ? { reachesWeb: true as const } : {}), ...sites };
 }
 
 /** A run's exit code and what it printed, where they were cut; undefined when they are not there in their shape */

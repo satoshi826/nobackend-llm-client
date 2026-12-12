@@ -256,8 +256,11 @@ export function parseWireChange(v: unknown): WireChange | undefined {
   return undefined;
 }
 
-/** Worker → sandbox page → app at the end of a run (blocked: added by the page, the sites its code asked for that it may not reach) */
-export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: { stdout?: Gap; stderr?: Gap }; changes: WireChange[]; scripts: CodeScript[] } | { error: string };
+/**
+ * Worker → sandbox page → app at the end of a run (blocked: added by the page, the sites its code asked for that it may
+ * not reach). reachesWeb: a command of the line reaches the web (curl), so the line asks as one that runs code does
+ */
+export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: { stdout?: Gap; stderr?: Gap }; changes: WireChange[]; scripts: CodeScript[]; reachesWeb?: true } | { error: string };
 
 /** A script to parse without running it (node --check; the app's check of a file a model writes): its text, and how it is loaded */
 export interface ParseScript {
@@ -287,14 +290,29 @@ export function parseParsed(v: unknown): Parsed[] | undefined {
  * Page → shell worker: { pythonEnded: n, why } when a Python worker failed by itself; { nodeOut: n, out: [stream,
  * text] } for each write a node run makes as it makes it; { nodeEnded: n, result } when a node run ended (NodeResult).
  * For node --check: { parse: { n, scripts } } has the page parse scripts, answered with { parsed: n, result } (Parsed
- * of each)
+ * of each). For curl: { refetch: { n, url } } has the app fetch again a GET the site refused (the shell worker's fetch is
+ * sandbox/net.js's, which the page puts before its script), answered with { refetched: RefetchAnswer }; { blocked: url }
+ * tells of an address the network refused
  */
 export type PageRequest =
   | { pythonStart: { n: number; source: string; files: Omit<PyodideFiles, 'worker'> } }
   | { pythonStop: number }
   | { hold: boolean }
   | { nodeStart: { n: number; job: NodeJob } }
-  | { parse: { n: number; scripts: ParseScript[] } };
+  | { parse: { n: number; scripts: ParseScript[] } }
+  | { refetch: { n: number; url: string } }
+  | { blocked: string };
+
+/** What came of a GET fetched again through the app: its answer, refused (not fetched again), or why it failed */
+export type RefetchAnswer = { n: number; url: string; mime: string; data: ArrayBuffer } | { n: number; refused: true } | { n: number; error: string };
+
+function parseRefetchAnswer(v: unknown): RefetchAnswer | undefined {
+  if (!isRecord(v) || typeof v.n !== 'number') return undefined;
+  const { n, url, mime, data, refused, error } = v;
+  if (refused === true) return { n, refused };
+  if (typeof error === 'string') return { n, error };
+  return typeof url === 'string' && typeof mime === 'string' && data instanceof ArrayBuffer ? { n, url, mime, data } : undefined;
+}
 
 /** What the page tells the shell's worker of the workers it started for the job, and of the scripts it parsed */
 export type PageNews = { pythonEnded: number; why: string } | { nodeOut: number; stream: 'stdout' | 'stderr'; text: string } | { nodeEnded: number; result: NodeResult } | { parsed: number; result: Parsed[] | undefined };
@@ -303,7 +321,7 @@ export type PageNews = { pythonEnded: number; why: string } | { nodeOut: number;
  * Sandbox page → shell worker: the job and its port, then what became of the workers it started for it, and { stop }
  * when the line is stopped (its time is up, or the user stopped it): it ends with what it printed until then
  */
-export type ToShellWorker = { job: ShellJob; port: MessagePort } | PageNews | { stop: true };
+export type ToShellWorker = { job: ShellJob; port: MessagePort } | PageNews | { refetched: RefetchAnswer } | { stop: true };
 
 export function parseToShellWorker(v: unknown): ToShellWorker | undefined {
   if (!isRecord(v)) return undefined;
@@ -317,6 +335,10 @@ export function parseToShellWorker(v: unknown): ToShellWorker | undefined {
   }
   if (typeof nodeEnded === 'number') return { nodeEnded, result: parseNodeResult(v.result) ?? { error: 'the sandbox sent an unexpected result' } };
   if (typeof parsed === 'number') return { parsed, result: parseParsed(v.result) };
+  if ('refetched' in v) {
+    const refetched = parseRefetchAnswer(v.refetched);
+    return refetched && { refetched };
+  }
   const job = parseShellJob(v.job);
   return job && port instanceof MessagePort ? { job, port } : undefined;
 }

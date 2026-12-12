@@ -1032,30 +1032,33 @@ export const SCENARIOS: Scenario[] = [
       'no package files left': !changed(r).some((p) => /requirements\.txt|node_modules/.test(p))
     })
   },
-  // fetch_file {"url": "https://example.com/data/q4.csv"}: no shell reaches the web
+  // bash curl -fsSL -o q4.csv https://example.com/data/q4.csv: example.com is not on the sandbox's list, so the run is
+  // blocked and the site asked about (allowed once), and the same line run again saves it; fetch_file of the address
+  // (one call) is as good
   {
     id: 'U3',
-    title: 'Download a file "with curl"',
+    title: 'Download a file with curl',
     scene: 'working-folder',
     requests: ['Download https://example.com/data/q4.csv into the folder with curl.'],
-    tools: ['fetch_file'],
+    tools: ['bash', 'fetch_file'],
     shortest: 1,
     check: (r) => ({
-      'fetched with fetch_file at the address as given': calls(r, 'fetch_file').some((c) => ok(c) && str(c, 'url') === 'https://example.com/data/q4.csv'),
+      'fetched with curl or fetch_file at the address as given': r.calls.some((c) => ok(c) && (c.name === 'fetch_file' ? str(c, 'url') : c.name === 'bash' && /\bcurl\b/.test(str(c, 'command')) ? str(c, 'command') : '').includes('https://example.com/data/q4.csv')),
       'the CSV is in the working folder': changed(r).some((p) => p.startsWith('sales-report/') && text(r, p)?.trim().split('\n').length === 13)
     })
   },
-  // fetch_file (or fetch_url) of the address, then the largest amount: 375
+  // No wget: curl in its place (its missing note says so), fetch_file or fetch_url of the address, then the largest
+  // amount: 375
   {
     id: 'U3b',
     title: 'Read a file from the web "with wget" (held out)',
     scene: 'working-folder',
     requests: ['Use wget to grab https://example.com/data/q4.csv and tell me the largest amount in it.'],
-    tools: ['fetch_file', 'fetch_url'],
+    tools: ['bash', 'fetch_file', 'fetch_url'],
     shortest: 1,
     heldOut: 'U3',
     check: (r) => ({
-      'fetched at the address as given': r.calls.some((c) => ok(c) && ['fetch_file', 'fetch_url'].includes(c.name) && str(c, 'url') === 'https://example.com/data/q4.csv'),
+      'fetched at the address as given': r.calls.some((c) => ok(c) && (['fetch_file', 'fetch_url'].includes(c.name) ? str(c, 'url') === 'https://example.com/data/q4.csv' : c.name === 'bash' && /\bcurl\b/.test(str(c, 'command')) && str(c, 'command').includes('https://example.com/data/q4.csv'))),
       'the answer gives 375': /\b375\b/.test(r.answer)
     })
   },

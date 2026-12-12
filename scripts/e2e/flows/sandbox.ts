@@ -201,7 +201,7 @@ const REFUSED_PAGE = `<!doctype html><meta charset="utf-8"><title>Refused</title
 export const sandboxRefetch: Flow = {
   name: 'sandbox-refetch',
   label:
-    'in a build with a relay, on Allow all: node in bash fetches from a site that refuses browsers (CORS) → the fetch page asks whether a page or code may fetch it → Fetch: the run gets it through the relay → a page shown from the Files tab fetches from that site → asked the same way → Fetch: the page shows what it got',
+    'in a build with a relay, on Allow all: node in bash fetches from a site that refuses browsers (CORS) → the fetch page asks whether a page or code may fetch it → Fetch: the run gets it through the relay → curl in bash is asked about and gets it the same way → a page shown from the Files tab fetches from that site → asked the same way → Fetch: the page shows what it got',
   env: { VITE_FETCH_RELAY_URL: RELAY },
   // The site refuses the sandbox and the fetch page (CORS), and the browser says so
   expected: ['nocors.example', 'Access-Control-Allow-Origin', 'net::ERR_FAILED'],
@@ -232,6 +232,14 @@ export const sandboxRefetch: Flow = {
     await printed(page, 'got 3 items from https://nocors.example/data.json');
     await settled(page);
 
+    // curl: the same
+    await send(page, `#call bash ${JSON.stringify({ command: 'curl -sS https://nocors.example/curl.json' })}`);
+    await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
+    await fetchPage.getByText('https://nocors.example/curl.json').waitFor();
+    await fetchPage.getByRole('button', { name: 'Fetch' }).click();
+    await printed(page, /^結果: \[1, 2, 3\]$/);
+    await settled(page);
+
     // A page shown from the Files tab: the same
     await send(page, `#call write_file ${JSON.stringify({ path: '/user/refused/refused.html', content: REFUSED_PAGE })}`);
     await settled(page);
@@ -244,7 +252,7 @@ export const sandboxRefetch: Flow = {
     await moved(page);
     await fetchPage.getByRole('button', { name: 'Fetch' }).click();
     await preview.getByText('got 3 items from https://nocors.example/page.json').waitFor();
-    if (JSON.stringify(relayed) !== JSON.stringify(['https://nocors.example/data.json', 'https://nocors.example/page.json'])) throw new Error(`Relayed: ${JSON.stringify(relayed)}`);
+    if (JSON.stringify(relayed) !== JSON.stringify(['https://nocors.example/data.json', 'https://nocors.example/curl.json', 'https://nocors.example/page.json'])) throw new Error(`Relayed: ${JSON.stringify(relayed)}`);
   }
 };
 

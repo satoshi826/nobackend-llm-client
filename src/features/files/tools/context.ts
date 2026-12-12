@@ -46,13 +46,12 @@ export const ASKED_SITES = 'a request to another site fails, its error saying so
 const REQUESTS: Record<CodeLanguage, string> = { javascript: "node's fetch", python: "Python's requests or pyodide.http.open_url (not urllib)" };
 
 /**
- * How the commands of these languages (python3, node) reach the web in a bash line, as the sandbox's network lets them
- * (Settings → Running code); refetch: a GET a site refuses is fetched again through the app
+ * How the commands of these languages (python3, node), and curl with them, reach the web in a bash line, as the
+ * sandbox's network lets them (Settings → Running code); refetch: a GET a site refuses is fetched again through the app
  */
 export function codeReach(languages: CodeLanguage[], reach: SandboxReach, refetch: boolean): string {
-  const many = languages.length > 1;
-  if (reach === 'none') return ` ${many ? 'They have' : 'It has'} no network (Settings → Running code).`;
-  const how = `${inWords(languages.map((l) => REQUESTS[l]), 'and')} ${many ? 'reach' : 'reaches'}`;
+  if (reach === 'none') return ' They have no network (Settings → Running code).';
+  const how = `${inWords([...languages.map((l) => REQUESTS[l]), 'curl'], 'and')} reach`;
   const again = refetch ? REFETCH_NOTE : '';
   if (reach === 'web') return ` ${how} any https address; a failed request's error says why.${again}`;
   return ` ${how} only the sites the user allows (the library CDNs at first); ${ASKED_SITES}, after the line: the result says which, and the line runs again to reach it.${again}`;

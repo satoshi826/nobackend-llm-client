@@ -1,5 +1,6 @@
 // The shell's own commands in the sandbox: sqlite3 on SQLite's WebAssembly (a file of the app's), functions and date, and
-// an output too long for the model, cut in its middle
+// an output too long for the model, cut in its middle; and curl, which asks as code does and reaches what node's fetch
+// reaches, with what it saves read by node as a Buffer
 import { addVenice, type Flow, send, sentMessages, settled } from './helpers.ts';
 
 const latest = (page: Parameters<Flow['run']>[0]['page']) => page.locator('[data-message-id]').last();
@@ -38,5 +39,48 @@ export const shell: Flow = {
     const result = String(messages.filter((m) => m.role === 'tool').at(-1)?.content ?? '');
     await settled(page);
     if (!/^1\n2\n3\n[\s\S]*\n\[… \d+ bytes left out of stdout, in lines \d+-\d+; narrow it, e\.g\. with grep, tail or sed -n\]\n[\s\S]*\n99999\n100000$/.test(result)) throw new Error(`A long output did not keep its start and its end around a note of what was left out: ${JSON.stringify(result.slice(0, 80))} … ${JSON.stringify(result.slice(-200))}`);
+  }
+};
+
+/** The approval card of the latest tool call, run as it asks */
+async function approve(page: Parameters<Flow['run']>[0]['page']) {
+  const approval = page.getByRole('group', { name: 'Confirm tool run' });
+  await approval.getByRole('button', { name: 'Run', exact: true }).click();
+  await approval.waitFor({ state: 'detached' });
+}
+
+const CURL = 'curl -fsS -o items.json https://other.example/items.json; echo "curl: $?"';
+
+export const shellCurl: Flow = {
+  name: 'shell-curl',
+  label:
+    "a curl line asks on its card as code does → run, it is blocked from a site not on the list, saying why, and the site is asked about: Allow once → run again, it saves the answer in the working folder → node reads that file as a Buffer",
+  // The sandbox's CSP refuses the site until it is allowed, and the browser says so
+  expected: ['other.example/', 'net::ERR_'],
+  sandboxReach: ['https://other.example'],
+  async run({ page, url }) {
+    await page.context().route(/^https:\/\/other\.example\//, (route) => route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }, body: '[1, 2]' }));
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/web/notes.md', content: '# Items\n' })}`);
+    await settled(page);
+
+    await send(page, bash(CURL));
+    await approve(page);
+    const ask = latest(page).getByRole('group', { name: 'Allow a site' });
+    await ask.getByText('Blocked a request to other.example: not among the allowed sites.').waitFor({ timeout: 30_000 });
+    await ask.getByRole('button', { name: 'Allow once' }).click();
+    await latest(page).getByText('Allowed other.example for the next run.').waitFor();
+    await latest(page).getByText(/curl: \(7\) Failed to fetch https:\/\/other\.example\/items\.json: other\.example is not among the sites the sandbox may reach/).first().waitFor();
+    await settled(page);
+
+    await send(page, bash(CURL));
+    await approve(page);
+    await latest(page).getByText(/^結果: curl: 0\s*\[saved: 1 file made\]$/).waitFor({ timeout: 30_000 });
+    await settled(page);
+
+    await send(page, bash(`node -e "const b = require('fs').readFileSync('items.json'); console.log(Buffer.isBuffer(b), b.length, b.toString('base64'))"`));
+    await approve(page);
+    await latest(page).getByText(/^結果: true 6 WzEsIDJd$/).waitFor({ timeout: 30_000 });
   }
 };

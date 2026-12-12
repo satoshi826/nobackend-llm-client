@@ -2,11 +2,12 @@
 // files over the job's port as commands ask for them, and answers with what it printed and what it changed. The
 // sandbox's own commands that run code join the shell's commands here: python3 (python-command.ts), which asks the app
 // for Pyodide's files over the same port and the sandbox page (`page`) to start its Python worker, and node
-// (node-command.ts), whose run the page makes in a worker of its own, and whose --check the page parses. So does sqlite3,
-// for SQLite's files.
+// (node-command.ts), whose run the page makes in a worker of its own, and whose --check the page parses; and curl
+// (curl-command.ts), over the network the page gives this worker. So does sqlite3, for SQLite's files.
 import { COMMANDS, FsError, makeShell, sqliteCommand, type SqlEngine } from '../src/lib/shell';
 import { OverlayFs } from './overlay';
 import type { CodeHost } from './code-command';
+import { curlCommand } from './curl-command';
 import { nodeCommand } from './node-command';
 import { pythonCommands, type PythonHost } from './python-command';
 import { loadSqlite } from './sqlite-engine';
@@ -32,6 +33,11 @@ export interface PageLink {
   post(m: PageRequest, transfer?: Transferable[]): void;
   /** What became of the workers the page started for the job */
   onNews(f: (m: PageNews) => void): void;
+  /**
+   * Requests as the page's network lets them through (sandbox/net.js): one that fails says why, a site refused is told
+   * to the page, and a GET the site refused is fetched again through the app where the build has a relay
+   */
+  fetch?: typeof fetch;
 }
 
 /** signal: the line is stopped, and ends with what it printed until then (exit status 143) */
@@ -65,9 +71,12 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     let sql: Promise<SqlEngine> | undefined;
     const sqlite = sqliteCommand(() => (sql ??= sqliteFiles().then(loadSqlite)));
     const code = job.languages.length ? codeCommands(job.languages, { mode: job.code, record: (s) => scripts.push(s), first: ['/user', ...job.scratch] }, page, pyodide) : [];
-    const shell = makeShell({ commands: [...COMMANDS, sqlite, ...code], missing: (name) => missing.get(name), limits: job.limits });
+    // curl asks as running code does, so it is there while any language is
+    let reachesWeb = false;
+    const curl = job.languages.length ? [curlCommand({ mode: job.code, reached: () => (reachesWeb = true), ...(page?.fetch ? { fetch: page.fetch } : {}) })] : [];
+    const shell = makeShell({ commands: [...COMMANDS, sqlite, ...code, ...curl], missing: (name) => missing.get(name), limits: job.limits });
     const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal });
-    return { ...r, changes: fs.changes(), scripts };
+    return { ...r, changes: fs.changes(), scripts, ...(reachesWeb ? { reachesWeb: true as const } : {}) };
   } catch (e) {
     return { error: String(e instanceof Error ? (e.stack ?? e) : e) };
   } finally {

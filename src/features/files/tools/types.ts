@@ -162,6 +162,8 @@ export interface ShellCall {
   refused?: string;
   /** What its python3 and node commands were given to run */
   scripts: CodeScript[];
+  /** A command of it reaches the web (curl): it asks as a line that runs code does */
+  reachesWeb?: true;
   /** Sites not allowed that its code asked for (on Ask) */
   blocked?: string[];
   /** Whether a change asks the user first, and how (lib/file-access.ts): they see every change on the approval card */

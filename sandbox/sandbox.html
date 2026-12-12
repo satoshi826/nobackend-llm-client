@@ -62,10 +62,13 @@
                                            (sandbox/shell-worker.ts, bundled), job and port as it takes them
                                            (sandbox/shell-protocol.ts); in a worker of its own, stopped after
                                            timeoutMs, and answer { type: 'shellResult', id, code, stdout, stderr, cut,
-                                           changes, scripts, blocked? } or { type: 'shellResult', id, error }. Its
-                                           node has this page run JavaScript as Node would (sandbox/node.js) in a
-                                           worker of its own, and parse what node --check checks (parseScripts); its
-                                           python3 has this page give it a Python worker
+                                           changes, scripts, reachesWeb?, blocked? } or { type: 'shellResult',
+                                           id, error }. Its worker starts with sandbox/net.js and this page's
+                                           network, for its curl, which asks this page to have the app fetch again
+                                           what a site refused (refetch) and tells what it blocked; its node has
+                                           this page run JavaScript as Node would (sandbox/node.js) in a worker of
+                                           its own, and parse what node --check checks (parseScripts); its python3
+                                           has this page give it a Python worker
                                            (sandbox/python-worker.ts, bundled, its script and Pyodide's files sent by
                                            the shell's worker), started ahead when one ran before, and stops it; while
                                            Python starts and loads packages the shell's worker holds the time, which
@@ -828,7 +831,7 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
             void parseScripts(d.scripts).then((parsed) => {
               port.postMessage({ type: 'result', id: d.id, parsed });
             });
-          else if (d.type === 'shell' && typeof d.source === 'string' && given) inWorker(d.source, d, { job: d.job, port: given }, [given]);
+          else if (d.type === 'shell' && typeof d.source === 'string' && given) inWorker(`${WATCH_WORKER}\n${netForWorker()}\n${d.source}`, d, { job: d.job, port: given }, [given]);
           else if (d.type === 'stop') running.get(d.id)?.();
           else if (d.type === 'dropSpare') dropSpare();
           else if (d.type === 'eval' && typeof d.code === 'string') void evalHere(d);

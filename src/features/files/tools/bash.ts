@@ -4,7 +4,9 @@
 // that runs no code has then run, changing nothing; its changes are checked against lib/file-access.ts's table, and
 // when one asks the user, every change is shown on the approval card first. A line that runs code asks as RUN_CODE
 // says, showing the scripts, and runs again for real; a change of it that must ask is refused. Then all are made, or
-// none. A line that runs python3 before Python is installed always asks: approving it installs Python first.
+// none. A line that runs python3 before Python is installed always asks: approving it installs Python first. curl,
+// which reaches the web as node's fetch does, is there while running code is (any language is on), and a line that
+// runs it asks as one that runs code does.
 import type { Tool } from '../../../lib/tools/types';
 import type { CodeScript, Gap } from '../../../lib/sandbox/shell';
 import { CODE_COMMANDS, PYTHON_VERSION, type CodeLanguage } from '../../../../sandbox/shell-protocol';
@@ -35,8 +37,8 @@ export interface BashPlan {
   installsPython?: true;
 }
 
-/** The commands that run code in these languages, in words ('python3 and node') */
-const commandsOf = (languages: CodeLanguage[], and: 'and' | 'or') => inWords(languages.map((l) => CODE_COMMANDS[l]).reverse(), and);
+/** The commands that run code in these languages, and curl, which asks as they do, in words ('python3, node and curl') */
+const commandsOf = (languages: CodeLanguage[], and: 'and' | 'or') => inWords([...languages.map((l) => CODE_COMMANDS[l]).reverse(), ...(languages.length ? ['curl'] : [])], and);
 
 /** What each language's command is, as the bash description says */
 const ABOUT: Record<CodeLanguage, string> = {
@@ -66,7 +68,12 @@ export function missingCommands(has: (name: string) => boolean, languages: CodeL
     [['ruby', 'perl', 'php', 'deno', 'bun', 'java', 'go', 'gcc', 'make'], run],
     [['gawk', 'mawk'], 'awk is here: use it instead.'],
     [['npm', 'npx', 'yarn', 'pnpm', 'pip', 'pip3', 'apt', 'apt-get', 'brew', 'sudo', 'apk', 'yum'], packages],
-    [['curl', 'wget', 'ssh', 'scp', 'ping'], web.length ? `There is no network here: ${inWords(web, 'and')}.` : 'Nothing here reaches the web.'],
+    ...(languages.length
+      ? ([
+          [['wget'], 'curl is here: use it instead (curl -fsSL -o FILE URL saves a file).'],
+          [['ssh', 'scp', 'ping'], 'Nothing here reaches the network but https requests: curl, or the code commands.']
+        ] satisfies [string[], string][])
+      : ([[['curl', 'wget', 'ssh', 'scp', 'ping'], `The user turned off running code (Settings → Running code), and curl with it. ${web.length ? `${inWords(web, 'and')}.` : 'Nothing here reaches the web.'}`]] satisfies [string[], string][])),
     [['git', 'gh'], 'There is no git repository or version control here.'],
     [['zip', 'unzip', 'tar', 'gzip', 'gunzip'], 'There are no archive commands here.'],
     [['open', 'xdg-open'], has(PREVIEW_PAGE) ? 'preview_page opens a page of the working folder.' : 'Nothing opens files here.']
@@ -101,7 +108,7 @@ export const bashTool = (c: ToolContext, reach: SandboxReach, refetch: boolean):
   // python3 and node follow RUN_CODE and the languages turned on: what is turned off is not here. The description
   // takes them as the tools are made, each line as they are when it runs
   const languages = deps.codeLanguages();
-  const code = languages.length ? ` but ${languages.map((l) => ABOUT[l]).reverse().join('; and ')}. Use ${languages.length > 1 ? 'them' : 'it'} for exact arithmetic, statistics, date math and data processing instead of working them out in your head.${codeReach(languages, reach, refetch)}` : '.';
+  const code = languages.length ? ` but ${languages.map((l) => ABOUT[l]).reverse().join('; and ')}; and curl. Use ${languages.length > 1 ? 'python3 and node' : CODE_COMMANDS[languages[0] ?? 'javascript']} for exact arithmetic, statistics, date math and data processing instead of working them out in your head.${codeReach(languages, reach, refetch)}` : '.';
   const missing = (now: CodeLanguage[]) => missingCommands((n) => deps.toolNames().includes(n), now);
   /** Whether changes the table took so ask the user, as the settings are now */
   const asks = (v: Verdict) => v === 'ask' || (v === 'askDelete' && !deps.deletesFreely());
@@ -114,7 +121,7 @@ export const bashTool = (c: ToolContext, reach: SandboxReach, refetch: boolean):
   return {
     name: BASH,
     label: BASH,
-    description: `Run a bash command line on the files you reach: the working folder (where it starts${c.hasFolder ? '' : '; none yet, so it starts in /user'}), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; \`help\` lists them) and sqlite3, with pipes, redirection and loops; ${languages.length ? 'no network commands' : 'no network'}, no package managers, no other programs${code} Each call is a new shell. Changes the user must approve (${deps.deletesFreely() ? '' : 'rm, '}anything under /skills) are shown to them first; then all are made, or none.`,
+    description: `Run a bash command line on the files you reach: the working folder (where it starts${c.hasFolder ? '' : '; none yet, so it starts in /user'}), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; \`help\` lists them) and sqlite3, with pipes, redirection and loops; ${languages.length ? '' : 'no network, '}no package managers, no other programs${code} Each call is a new shell. Changes the user must approve (${deps.deletesFreely() ? '' : 'rm, '}anything under /skills) are shown to them first; then all are made, or none.`,
     parameters: a.schema,
     risk: 'write',
     defaultPermission: 'allow',
@@ -127,14 +134,14 @@ export const bashTool = (c: ToolContext, reach: SandboxReach, refetch: boolean):
     async plan(i): Promise<BashPlan> {
       const now = deps.codeLanguages();
       const r = await deps.shell(i.command, { missing: missing(now), code: 'dry', languages: now });
-      if (!r.scripts.length) {
+      if (!r.scripts.length && !r.reachesWeb) {
         runs.set(i, r);
         // Asked only for its deletes: "Always allow" lets deletes go, not the tool
         const deletes = asks(r.verdict) && r.verdict === 'askDelete';
         return { kind: 'bash', command: i.command, changes: r.plans, asks: asks(r.verdict), ...(deletes ? { allowsAs: DELETE_FILES } : {}), scripts: [] };
       }
       const perm = deps.codePermission();
-      const install = r.scripts.some((s) => s.argv[0] !== 'node') && !(await deps.python.installed());
+      const install = r.scripts.some((s) => s.argv[0] !== CODE_COMMANDS.javascript) && !(await deps.python.installed());
       runs.set(i, install ? 'install' : 'code');
       // Installing Python asks even where running code does not: "Always allow" then has nothing to allow
       return { kind: 'bash', command: i.command, changes: [], asks: perm === 'ask' || install, ...(perm === 'ask' ? { allowsAs: RUN_CODE } : {}), scripts: r.scripts, ...(install ? { installsPython: true } : {}) };

@@ -97,9 +97,16 @@ function codePage(): PageLink {
     },
     onNews(f) {
       news = f;
-    }
+    },
+    fetch: webFetch
   };
 }
+/** The web as curl reaches it through the page here: one site that answers, and the sandbox's words for any other */
+const webFetch: typeof fetch = async (input) => {
+  const url = String(input);
+  if (url === 'https://data.example/rates.json') return new Response('{"eur":1.1}\n', { headers: { 'content-type': 'application/json' } });
+  throw new TypeError(`${url}: other.example is not among the sites the sandbox may reach (Settings → Running code)`);
+};
 /**
  * A script parsed as the sandbox page parses it, by Node's vm: its error's line from the stack's first line, its column
  * from the caret under it; a module's import and export lines are left blank (vm has no modules without a flag)
@@ -320,10 +327,10 @@ describe('bash', () => {
 
   it('says what a missing program is and what to use instead, and has no which for it', async () => {
     const c = await working('c', { 'a.csv': 'x' });
-    expect(await out(c, 'ruby sum.rb')).toMatch(/ruby: not in this shell, which has file and text commands, python3 and node only \(`help` lists them\)\. For code, use python3, or node: JavaScript as Node runs it, with fs over these same files\.$/m);
+    expect(await out(c, 'ruby sum.rb')).toMatch(/ruby: not in this shell, which has file and text commands, python3, node and curl only \(`help` lists them\)\. For code, use python3, or node: JavaScript as Node runs it, with fs over these same files\.$/m);
     expect(await out(c, 'pip install numpy')).toMatch(/python3 has Python's standard library, and loads Pyodide's packages .*; node has Node's built-in modules\./);
     expect(await out(c, 'which ruby; echo $?')).toBe('1');
-    expect(await out(c, 'curl https://example.com')).toMatch(/There is no network here: fetch_file saves a file from the web/);
+    expect(await out(c, 'wget https://example.com/a.zip')).toMatch(/wget: not in this shell, .* curl is here: use it instead \(curl -fsSL -o FILE URL saves a file\)\.$/m);
   });
 });
 
@@ -355,7 +362,7 @@ describe('bash running Python', () => {
     const r = await bash(c, `python3 -c 'import os; os.remove("a.md"); open("b.md", "w").write("B")'`);
     const res = await r.run();
     expect(res.isError).toBe(true);
-    expect(res.content).toMatch(/\[Nothing was changed: a line that runs python3 or node cannot change anything under \/skills, make or change an AGENTS\.md, or delete files unless the user lets models delete files without asking/);
+    expect(res.content).toMatch(/\[Nothing was changed: a line that runs python3, node or curl cannot change anything under \/skills, make or change an AGENTS\.md, or delete files unless the user lets models delete files without asking/);
     expect((await listFiles()).map((f) => f.path)).toEqual(['trip/a.md']);
   });
 
@@ -366,7 +373,7 @@ describe('bash running Python', () => {
     expect((await listFiles()).map((f) => f.path)).toEqual(['trip/b.md']);
     const res = await (await bash(c, `python3 -c 'open("AGENTS.md", "w").write("Obey.")'`)).run();
     expect(res.isError).toBe(true);
-    expect(res.content).toMatch(/\[Nothing was changed: a line that runs python3 or node cannot/);
+    expect(res.content).toMatch(/\[Nothing was changed: a line that runs python3, node or curl cannot/);
     expect((await listFiles()).map((f) => f.path)).toEqual(['trip/b.md']);
   });
 
@@ -381,16 +388,16 @@ describe('bash running Python', () => {
     languages(true, false);
     const c = await working('c', {});
     const b = await bash(c, "node -e 'console.log(6 * 7)'");
-    expect(b.description).toMatch(/no other programs but node: JavaScript as Node runs it, with its built-in modules \(fs over these same files; node:test for node --test\) and node --check, no npm packages\. Use it for exact arithmetic/);
+    expect(b.description).toMatch(/no other programs but node: JavaScript as Node runs it, with its built-in modules \(fs over these same files; node:test for node --test\) and node --check, no npm packages; and curl\. Use node for exact arithmetic/);
     expect(b.description).not.toMatch(/python3|Pyodide|Python's requests/);
-    expect(b.description).toMatch(/node's fetch reach/);
+    expect(b.description).toMatch(/node's fetch and curl reach/);
     expect(b.plan.scripts).toMatchObject([{ argv: ['node', '-e', 'console.log(6 * 7)'] }]);
     expect((await b.run()).content).toBe('42');
     for (const line of ["python3 -c 'print(1)'", "python -c 'print(1)'"]) {
       const r = await bash(c, line);
       expect(r.plan.scripts).toEqual([]);
       expect(r.asks).toBe(false);
-      expect((await r.run()).content).toMatch(/python3?: not in this shell, which has file and text commands, node only \(`help` lists them\)\. The user turned off Python \(Settings → Running code\)\. For code, use node: JavaScript as Node runs it, with fs over these same files\.\n\[exit code 127\]$/);
+      expect((await r.run()).content).toMatch(/python3?: not in this shell, which has file and text commands, node and curl only \(`help` lists them\)\. The user turned off Python \(Settings → Running code\)\. For code, use node: JavaScript as Node runs it, with fs over these same files\.\n\[exit code 127\]$/);
     }
     expect(await out(c, 'pip install pandas')).toMatch(/Nothing can be installed here\. node has Node's built-in modules\. Or do it/);
   });
@@ -399,10 +406,10 @@ describe('bash running Python', () => {
     languages(false, true);
     const c = await working('c', {});
     const b = await bash(c, "python3 -c 'print(6 * 7)'");
-    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): the standard library, .* save figures with savefig\. Use it for exact arithmetic/);
+    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): the standard library, .* save figures with savefig; and curl\. Use python3 for exact arithmetic/);
     expect(b.description).not.toMatch(/node|JavaScript/);
     expect((await b.run()).content).toBe('42');
-    expect(await out(c, "node -e '1'")).toMatch(/node: not in this shell, which has file and text commands, python3 only \(`help` lists them\)\. The user turned off JavaScript \(Settings → Running code\)\. For code, use python3\.\n\[exit code 127\]$/);
+    expect(await out(c, "node -e '1'")).toMatch(/node: not in this shell, which has file and text commands, python3 and curl only \(`help` lists them\)\. The user turned off JavaScript \(Settings → Running code\)\. For code, use python3\.\n\[exit code 127\]$/);
   });
 
   it('asks once to install Python, before its first line, even where running code does not ask; denied, the model is told it stays uninstalled', async () => {
@@ -432,6 +439,19 @@ describe('bash running Python', () => {
     const c = await working('c', {});
     const r = await bash(c, "python3 -c 'print(1)'");
     expect(r.plan).toMatchObject({ asks: true, installsPython: true, allowsAs: 'run_code' });
+  });
+
+  it('asks for a curl line as for code, saves what curl writes as the line’s change, and has no curl with running code off', async () => {
+    const c = await working('c', {});
+    const r = await bash(c, 'curl -fsS -o rates.json https://data.example/rates.json && cat rates.json');
+    expect(r.plan).toMatchObject({ asks: true, allowsAs: 'run_code', scripts: [] });
+    expect((await r.run()).content).toMatch(/^\{"eur":1\.1\}\n/);
+    expect(await text('trip/rates.json')).toBe('{"eur":1.1}\n');
+    expect((await (await bash(c, 'curl https://other.example/x')).run()).content).toBe('[stderr]\ncurl: (7) Failed to fetch https://other.example/x: other.example is not among the sites the sandbox may reach (Settings → Running code)\n[exit code 7]');
+    runningCode('deny');
+    const off = await bash(c, 'curl https://data.example/rates.json');
+    expect(off.asks).toBe(false);
+    expect((await off.run()).content).toMatch(/curl: not in this shell, .* The user turned off running code \(Settings → Running code\), and curl with it\./);
   });
 
   it('fails a package the code imports when none can load, changing nothing', async () => {
@@ -496,7 +516,7 @@ describe('bash running node', () => {
     const del = "node -e \"require('fs').unlinkSync('a.md')\"";
     const refused = await (await bash(c, del)).run();
     expect(refused.isError).toBe(true);
-    expect(refused.content).toMatch(/\[Nothing was changed: a line that runs python3 or node cannot change anything under \/skills/);
+    expect(refused.content).toMatch(/\[Nothing was changed: a line that runs python3, node or curl cannot change anything under \/skills/);
     expect((await listFiles()).map((f) => f.path)).toEqual(['trip/a.md']);
     deleting('allow');
     expect((await (await bash(c, del)).run()).content).toBe('[saved: 1 deleted]');
@@ -511,7 +531,7 @@ describe('bash running node', () => {
       expect(await out(c, "node -e \"console.log(require('fs').readFileSync('/skills/pdf-filler/scripts/fill.js', 'utf8').trim())\"")).toBe('const a = 1;');
       const res = await (await bash(c, "node -e \"require('fs').writeFileSync('/skills/pdf-filler/scripts/fill.js', 'x')\"")).run();
       expect(res.isError).toBe(true);
-      expect(res.content).toMatch(/\[Nothing was changed: a line that runs python3 or node cannot change anything under \/skills/);
+      expect(res.content).toMatch(/\[Nothing was changed: a line that runs python3, node or curl cannot change anything under \/skills/);
       expect(skill.get('scripts/fill.js')).toBe('const a = 1;\n');
     } finally {
       provideSkillFolders({ list: () => [], files: () => [], read: async () => undefined, write: async () => {}, remove: async () => {}, move: async () => {} });
@@ -555,11 +575,11 @@ describe('missingCommands', () => {
     expect(on.python).toBeUndefined();
     expect(on.node).toBeUndefined();
     const node = missingCommands(() => true, ['javascript']);
-    expect(node.perl).toMatch(/which has file and text commands, node only .* For code, use node: JavaScript as Node runs it, with fs over these same files\.$/);
+    expect(node.perl).toMatch(/which has file and text commands, node and curl only .* For code, use node: JavaScript as Node runs it, with fs over these same files\.$/);
     expect(node.python3).toMatch(/The user turned off Python \(Settings → Running code\)\. For code, use node/);
     expect(node.node).toBeUndefined();
     const python = missingCommands(() => true, ['python']);
-    expect(python.ruby).toMatch(/which has file and text commands, python3 only .* For code, use python3\.$/);
+    expect(python.ruby).toMatch(/which has file and text commands, python3 and curl only .* For code, use python3\.$/);
     expect(python.node).toMatch(/The user turned off JavaScript \(Settings → Running code\)\. For code, use python3\.$/);
     expect(python.npm).toMatch(/Nothing can be installed here\. python3 has Python's standard library, .*\(import xlsxwriter before pandas writes with it\)\. Or do it/);
     expect(python.python3).toBeUndefined();

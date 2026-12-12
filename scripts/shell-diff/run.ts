@@ -97,7 +97,7 @@ export async function runShell(line: string, files: Files): Promise<Outcome> {
     }
     if (!p.endsWith('/')) await fs.write(`${HOME}/${p}`, new TextEncoder().encode(text));
   }
-  const r = await shell.run(line, { fs, cwd: HOME, env: { HOME, USER: 'user', PATH: '/bin' }, signal: AbortSignal.timeout(10_000) });
+  const r = await shell.run(line, { fs, cwd: HOME, env: { HOME, USER: 'user', PATH: '/bin', TZ: 'UTC' }, signal: AbortSignal.timeout(10_000) });
   const tree: Files = {};
   const walk = async (dir: string, rel: string) => {
     const entries = (await fs.readdir(dir)).sort((a, b) => (a.name < b.name ? -1 : 1));

@@ -485,6 +485,17 @@ cat out.txt` },
   { line: `sqlite3 o1.db 'create table t(a); insert into t values (1), (2)' && sqlite3 :memory: '.open o1.db' 'select sum(a) from t' && sqlite3 -readonly o1.db 'insert into t values (3)'; echo $?; sqlite3 o1.db 'select count(*) from t'; rm o1.db` },
   { line: `sqlite3 :memory: 'create table t(a); create table u(b)' 'explain query plan select * from t where a > (select max(b) from u) and a < (select min(b) from u where b > 5)'; sqlite3 :memory: ".print hello 'big world'" '.separator , "\\n"' "select 1, 2"` },
 
+  // ---- date (TZ is UTC on both sides, and the reference has no zone files: POSIX zones only; -d keeps it from the moment) ----
+  { line: `date -d 2026-12-12; date -d '2026-12-12 10:00'; date -d 2026-12-12T10:00:00Z; date -d '2026-12-12T10:00:00+09:00'; date -d @0; date -d @1700000000.5 +%s.%N; date -d @-1` },
+  { line: `date -d @0 -I; date -d @0 -Iseconds; date -d @0 -Ihours; date -d @0 -Iminutes; date -d @0 -Ins; date -d @0 --iso-8601=seconds; date -Id -d @0; date --iso-8601 -d @0; date -d @0 -R; date -d @0 --rfc-email; date -d @0 --rfc-3339=ns; date -d @0 --rfc-3339=seconds; date -d @0 --rfc-3339=date` },
+  { line: `date -d @0 '+%c|%x|%X|%D|%r|%h|%C|%G|%V|%U|%W|%k|%P|%l|%e|%j|%u|%w|%p|%I|%:z|%::z|%:::z|%n|%t|%%|%q|%Q'; date -d @1735603200 +'%G-W%V-%u %g %U %W %j %a %A %b %B'` },
+  { line: `date -d '2026-01-01 05:06:07' '+%-d %_m %05Y %^a %#b %#Z %-H %3N %10A|%Ey %Oy'; date -d @0 +%-e%-j%_H%_d%010s%-N; date -d @0 '+%^B %^p %#p %#A %-I %_y %+4Y'; date -d @0 +%; date -d @0 +` },
+  { line: `for s in '2026-12-12 +1 week' '2026-01-31 +1 month' '2026-12-12 3 months ago' '2026-12-12 next week' '2026-12-12 last year' '2026-12-12 10:00:00.5' '2026-12-12 10:00 UTC' 'Dec 12 2026' '12 Dec 2026' '12/25/2026' '2026-12-12 1 day 2 hours' '2026-12-12 1 day 2 hours ago' '2026-12-12 10:00:00 +0530' 2026-12-12T10:00 20261212 '2026-12-12 tomorrow' '2026-12-12 yesterday' '2026-12-12 +1 fortnight' '2026-12-12 5 minutes ago' '2026-12-12 30 seconds' '2026-12-12 +1day' '2026-12-12 -1 day' '2026-12-12 week ago' '2026-12-12 10:00 Z' '2026-12-12 10:00 pm' '2026-12-12 10am' '2026-12-12 12am' '2026-12-12 12:30 pm' '1 day ago 2026-12-12' 2026/12/12 '2026-12-12 sat' 2026-12-12T10:00:00.123Z '2026-12-12 10:00:00Z' 2026-12-12T10:00:00+0900 '2026-12-12 10:00 +09' 'December 12, 2026 3pm' '2026-12-12T10:00:00 tomorrow'; do printf '%s => ' "$s"; date -d "$s" '+%F %T %z'; done` },
+  { line: `for s in bogus '2026-12-12 noon' '@1700000000 +1 day' 2026-02-29 2026-13-01 '2026-12-12 25:00' '2026-12-12 +2' @1e3; do date -d "$s"; echo $?; done` },
+  { line: `echo $(( ($(date -d 2026-12-25 +%s) - $(date -d 2026-12-12 +%s)) / 86400 )) days; date -d '2026-12-12 +100 days' +%F; date -u -d '2026-12-12 10:00'; date -d '2026-12-12 10:00 +0900' -u; date --utc -d @0; date --universal -d @0 +%Z; date --date=@0; date --date @0 +%s; date -d@0 +%s` },
+  { line: `TZ=JST-9 date -d @0; TZ=JST-9 date -d '2026-12-12 10:00' +'%F %T %Z %z %s'; TZ=UTC-9 date -d @0 +%Z%z; TZ=EST5 date -d @0 -R; TZ=EST5 date -u -d @0 +%Z` },
+  { line: `date -x; echo $?; date --bogus; echo $?; date a b; echo $?; date -d @0 -Ibad; echo $?; date -d @0 --rfc-3339; echo $?; date -R -d @0 -I; echo $?; date -d; echo $?` },
+
   // ---- Syntax ----
   { line: 'echo "unclosed' },
   { line: 'if true; then echo x' },

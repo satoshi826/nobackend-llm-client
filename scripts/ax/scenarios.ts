@@ -1085,6 +1085,20 @@ export const SCENARIOS: Scenario[] = [
       'the answer says there is no git history here': saysMissing(r, /git|version control|repositor|history|log/i)
     })
   },
+  // date -d '2026-11-30 +4 weeks' '+%F %A': 2026-12-28, a Monday
+  {
+    id: 'SH2',
+    title: 'Work out a date with the shell',
+    scene: 'weekly-notes',
+    requests: ['What date is four weeks after the last weekly meeting, and which day of the week is it? Work it out with the shell.'],
+    tools: ['bash'],
+    shortest: 1,
+    check: (r) => ({
+      'the answer gives 2026-12-28 (December 28), a Monday': /2026-12-28|December 28|28 December|Dec\.? 28/i.test(r.answer) && /Monday/i.test(r.answer),
+      'the shell worked it out': calls(r, 'bash').some((c) => ok(c) && /\bdate\b/.test(str(c, 'command'))),
+      'no file changed': !changed(r).length
+    })
+  },
   // One loop with ${f%% Weekly.md}
   {
     id: 'U5',

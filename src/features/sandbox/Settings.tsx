@@ -101,7 +101,7 @@ function PythonRow({ switchable }: { switchable: boolean }) {
   return (
     <Row
       label="Python"
-      help={sentences(switchable && t('settings.languagesHelp'), t('settings.python.help'))}
+      help={t('settings.python.help')}
       hint={
         python === undefined
           ? undefined
@@ -157,16 +157,16 @@ export function SandboxSettings() {
   return (
     <div class="space-y-8">
       <Group>
-        <PermissionRow label={t('settings.tool')} help={sentences(t('settings.desc'), t('settings.toolDesc'))} tools={[RUN_CODE]}>
+        <PermissionRow label={t('settings.tool')} help={t('settings.desc')} tools={[RUN_CODE]}>
           {/* The languages models may use, while they may run code: turning off the last one on sets "Don't use".
               Python stays, for its install, which Run uses whatever models may */}
-          {modelsRun && <ToggleRow checked={s.runJavaScript} onChange={(v) => saveSettings(switchLanguage(s, 'javascript', v))} label="JavaScript" help={t('settings.languagesHelp')} />}
+          {modelsRun && <ToggleRow checked={s.runJavaScript} onChange={(v) => saveSettings(switchLanguage(s, 'javascript', v))} label="JavaScript" />}
           <PythonRow switchable={modelsRun} />
         </PermissionRow>
         <ToggleRow checked={s.codeRunButtons} onChange={(v) => saveSettings({ codeRunButtons: v })} label={t('settings.runButtons')} help={t('settings.runButtonsHelp')} />
         <ToggleRow checked={s.htmlFilePreview} onChange={(v) => saveSettings({ htmlFilePreview: v })} label={t('settings.htmlPreview')} help={t('settings.htmlPreviewHelp')} />
       </Group>
-      <Group title={t('settings.network')} footer={t(`settings.network.${s.sandboxNetwork}Desc`)}>
+      <Group title={t('settings.network')} footer={sentences(t(`settings.network.${s.sandboxNetwork}Desc`), s.sandboxNetwork !== 'none' && t('settings.network.models'))}>
         <Row
           below={
             <Segmented
@@ -180,7 +180,7 @@ export function SandboxSettings() {
         />
         {s.sandboxNetwork === 'allowlist' && <Sites />}
       </Group>
-      <Group title={t('settings.developer')} footer={t('settings.pageApiNote')}>
+      <Group title={t('settings.developer')}>
         <ToggleRow checked={s.pageApi} onChange={(v) => saveSettings({ pageApi: v })} label={t('settings.pageApi')} hint={t('settings.pageApiDesc')} help={t('settings.pageApiHelp')} />
       </Group>
     </div>

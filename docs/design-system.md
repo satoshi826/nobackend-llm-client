@@ -87,7 +87,8 @@ Concise rules for how every screen looks, answers and moves. MUST is always, SHO
 - MUST: Each group is one card under its heading; one setting per row: name and a hint (≤ 2 lines) left, control right, a wide control on a second line
 - MUST: Settings that matter only while a switch is on open under it, recessed, and are hidden while it is off
 - MUST: Text in view passes the first-and-tenth-time test: kept only if needed every time (data loss, cost, security, an unexpected result)
-- MUST: The rest goes behind the help button beside the name; what the name or control says is not written
+- MUST: What is needed once goes behind the help button beside the name: one or two sentences on what happens when it is on
+- NEVER: In a hint or a help, facts that do not change the choice, or what the name or control already says
 - MUST: Groups stand 32 px apart (check: every settings tab at 375 px)
 
 ## Actions with consequences

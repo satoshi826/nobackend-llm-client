@@ -11,7 +11,7 @@ import { getAdapter, getPreset } from '../../../lib/providers/registry';
 import { temperatureMax } from '../../../lib/providers/apis';
 import type { ChatRequest, ModelInfo, ProviderConfig } from '../../../lib/providers/types';
 import { parseCompletionRequest, replyKind, runCompletion, standInEvents, type CompletionRequest, type KeptAnswer, type StandInReply } from '../../../lib/chat/completions';
-import type { PageApi, PageModel, SandboxPage } from '../../../lib/sandbox/client';
+import { sleep, type PageApi, type PageModel, type SandboxPage } from '../../../lib/sandbox/client';
 import { vaultTransport as transport } from '../../../lib/vault/client';
 import { authFor } from '../../../state/keys';
 import { accountInUse, defaultModel, modelOf, providerById, visibleModels } from '../../../state/models';
@@ -20,6 +20,8 @@ import { messageOf } from '../../../lib/parse';
 
 /** A page's model calls in a minute at most: a loop in a page must not run up a bill */
 const CHAT_PER_MINUTE = 20;
+/** How long a call past that waits for its turn at most: one that would wait longer is not sent */
+const TURN_WAIT_MS = 60_000;
 /** Answers with tool calls whose reasoning the app keeps for when the page sends them back, by call, at most */
 const KEPT_CALLS = 100;
 const CREATE = 'nbl.chat.completions.create';
@@ -72,9 +74,39 @@ function chosenModel(req: CompletionRequest): { cfg: ProviderConfig; modelId: st
   return { cfg, modelId };
 }
 
+/**
+ * Turns for a page's model calls, at most `perMinute` sent in any minute: take() ends when its call may be sent (at
+ * once, or when the oldest of the last perMinute calls is a minute old), in the order the calls came. A call that would
+ * wait more than `maxWaitMs` throws at once, saying so; one stopped while it waits throws an AbortError and gives its
+ * turn back
+ */
+export function callTurns(perMinute: number, maxWaitMs: number): { take(signal: AbortSignal): Promise<void> } {
+  /** When each call of the last minute was sent, or will be, in order */
+  const sends: number[] = [];
+  return {
+    async take(signal) {
+      const now = Date.now();
+      while (sends[0] !== undefined && now - sends[0] >= 60_000) sends.shift();
+      const after = sends.at(-perMinute);
+      const at = sends.length < perMinute || after === undefined ? now : Math.max(now, after + 60_000);
+      if (at - now > maxWaitMs)
+        throw new Error(
+          `${CREATE}: a page may ask the model ${perMinute} times a minute at most, and this call would wait ${Math.ceil((at - now) / 1000)} s for its turn (more than ${maxWaitMs / 1000} s), so it was not sent.`
+        );
+      sends.push(at);
+      if (at === now) return;
+      await sleep(at - now, signal);
+      if (signal.aborted) {
+        sends.splice(sends.indexOf(at), 1);
+        signal.throwIfAborted();
+      }
+    }
+  };
+}
+
 /** write: a text file of the site written as its pages do (false: the path is taken by a file that is not text, or a folder) */
 export function pageApi(page: FileEntry, site: string, write: (path: string, text: string) => Promise<boolean>): PageApi {
-  const chats: number[] = [];
+  const turns = callTurns(CHAT_PER_MINUTE, TURN_WAIT_MS);
   const kept = new Map<string, KeptAnswer>();
   return {
     files: siteFiles(site, {
@@ -95,11 +127,9 @@ export function pageApi(page: FileEntry, site: string, write: (path: string, tex
     completions: {
       parse: (params) => parseCompletionRequest(params, (id) => kept.get(id)),
       create: async (req, signal, onChunk) => {
-        const now = Date.now();
-        while (chats[0] !== undefined && now - chats[0] > 60_000) chats.shift();
-        if (chats.length >= CHAT_PER_MINUTE) throw new Error(`A page may ask the model ${CHAT_PER_MINUTE} times a minute at most.`);
-        chats.push(now);
         const { cfg, modelId } = chosenModel(req);
+        await turns.take(signal);
+        const now = Date.now();
         const request: ChatRequest = {
           model: modelId,
           messages: req.messages,

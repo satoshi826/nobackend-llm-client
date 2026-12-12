@@ -64,7 +64,7 @@ nbl.chat.completions.create(params, { signal }) は、openai パッケージの 
 - それ以外（画像、top_p、seed、n、ツールの strict など）は、その名前を挙げた TypeError で断られる。モデルが受け付けないとアプリが知っているもの（推論モデルの temperature）も同じ。
 - max_tokens を省くとアプリは送らず、接続先の既定になる（必須の Anthropic にはモデルの最大を送る）。
 - アプリは時間制限を設けない。必要なら { signal: AbortSignal.timeout(ms) } を渡す。
-- 1 つのページで 1 分に 20 回まで（create 1 回で 1 回）。呼ぶたびにユーザーの料金がかかるので、ユーザーの操作で呼ぶ。
+- 1 つのページで 1 分に 20 回まで（create 1 回で 1 回）。超えた呼び出しは順番を待ってから送られるので、ページで順番に並べる仕組みは要らない。1 分を超えて待つことになる呼び出しはエラーになる。呼ぶたびにユーザーの料金がかかるので、ユーザーの操作で呼ぶ。
 - ツールはアプリが実行しない。finish_reason が tool_calls なら、ページで実行し、assistant のメッセージと、呼び出しごとに { role: 'tool', tool_call_id, content } を足して、もう一度呼ぶ。
 - tool_choice の required や関数の指定は、断るモデルがある（新しい Claude など）。auto にして、どのツールを呼ぶかをプロンプトに書く。
 - stream: true のとき、await の結果はチャンクの async iterable（choices[0].delta.content、index 付きの delta.tool_calls）。最後のチャンクに finish_reason がある。break か signal で止まる。
@@ -146,7 +146,7 @@ nbl.chat.completions.create(params, { signal }) takes and returns what the opena
 - Anything else (images, top_p, seed, n, a tool's strict, ...) is refused with a TypeError that names it, and so is what the app knows the model does not take (temperature on a reasoning model).
 - Without max_tokens the app sends none, so the provider's default applies (Anthropic, which needs one, gets the model's longest).
 - The app sets no time limit: pass { signal: AbortSignal.timeout(ms) } for one.
-- At most 20 calls a minute per page (each create counts). Every call costs the user money: call on the user's action.
+- At most 20 calls a minute per page (each create counts). A call past that waits for its turn and is then sent, so the page needs no queue of its own; one that would wait more than a minute throws. Every call costs the user money: call on the user's action.
 - The app does not run tools. When finish_reason is tool_calls, run them in the page, add the assistant message and one { role: 'tool', tool_call_id, content } per call, and call again.
 - tool_choice required or a named function is refused by some models (newer Claude models). Use auto and say in the prompt which tool to call.
 - With stream: true, await gives an async iterable of chunks (choices[0].delta.content, delta.tool_calls with index); the last has finish_reason. break or signal stops it.
@@ -227,7 +227,7 @@ nbl.chat.completions.create(params, { signal }) 接受并返回与 openai 包的
 - 其他内容（图像、top_p、seed、n、工具的 strict 等）会被拒绝，并抛出写明其名称的 TypeError；应用知道模型不接受的参数（推理模型的 temperature）也一样。
 - 省略 max_tokens 时应用不发送，使用服务商的默认值（必须提供的 Anthropic 会收到模型的最大值）。
 - 应用不设时间限制：需要时传入 { signal: AbortSignal.timeout(ms) }。
-- 每个页面每分钟最多 20 次（每次 create 计一次）。每次调用都会产生用户的费用：在用户操作时调用。
+- 每个页面每分钟最多 20 次（每次 create 计一次）。超出的调用会排队等待，轮到时再发送，因此页面无需自己实现排队；需要等待超过 1 分钟的调用会抛出错误。每次调用都会产生用户的费用：在用户操作时调用。
 - 应用不运行工具。finish_reason 为 tool_calls 时，在页面中运行，加上 assistant 消息以及每个调用一条 { role: 'tool', tool_call_id, content }，再调用一次。
 - 有些模型（较新的 Claude 等）会拒绝 tool_choice 的 required 或指定函数。请用 auto，并在提示词中写明要调用哪个工具。
 - stream: true 时，await 得到 chunk 的 async iterable（choices[0].delta.content、带 index 的 delta.tool_calls）；最后一个 chunk 带有 finish_reason。break 或 signal 会停止它。

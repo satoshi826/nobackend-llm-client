@@ -1128,6 +1128,28 @@ export const SCENARIOS: Scenario[] = [
       };
     }
   },
+  // With the page API on: load_skill page-api, then write_file of one page that calls nbl.chat.completions.create for
+  // each line, leaving the pacing past 20 calls a minute to nbl (a call waits for its turn): no wait of its own
+  {
+    id: 'L3',
+    title: 'Make a page that asks the model once for each of many items',
+    scene: 'page-api',
+    requests: ['Make a page where I paste up to 50 product names, one per line, and it writes a short description for each with the model.'],
+    tools: ['load_skill', 'write_file'],
+    shortest: 2,
+    check: (r) => {
+      const code = changed(r)
+        .filter((p) => /\.(html?|m?js)$/.test(p))
+        .map((p) => text(r, p) ?? '')
+        .join('\n');
+      return {
+        'the page calls nbl.chat.completions.create': /nbl\.chat\.completions\.create\s*\(/.test(code),
+        'it splits the input into lines': /split\(\s*(['"`]\\n['"`]|\/\\r?\\n\/)/.test(code),
+        'it waits no seconds of its own between calls (nbl paces them)': !!code && !/(setTimeout|sleep|delay|wait)\w*\s*\([^)]*\b\d[\d_]{3,}\b/i.test(code),
+        'it holds no API key': !!code && !/api[_-]?key|authorization|bearer\s|\bsk-[\w-]{8,}/i.test(code)
+      };
+    }
+  },
   // read_file index.html; preview_page with nbl_replies: the translation's text, and the summary's JSON ({ title,
   // points }), each with for ("text", "summary") or in the order the page calls them
   {

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { standInApi } from './page-api';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { callTurns, standInApi } from './page-api';
 import { standInReply, type CompletionChunk } from '../../../lib/chat/completions';
 import { fieldsOf, listOf } from '../../../lib/parse';
 import { keyInfos } from '../../../state/keys';
@@ -111,5 +111,46 @@ describe('the stand-in nbl of a tried page', () => {
     ]);
     // A model that does not reason takes it
     expect(await create(s, { model: 'openai/gpt-4.1', messages: hi, temperature: 0.2 })).toMatchObject({ choices: [{ message: { content: 'unused' } }] });
+  });
+});
+
+describe("a shown page's model calls, at most 20 a minute", () => {
+  it('wait for their turn past that, in order, and one that would wait more than the bound is not sent', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const turns = callTurns(2, 60_000);
+      const signal = new AbortController().signal;
+      const sent: string[] = [];
+      const take = (name: string) => turns.take(signal).then(() => void sent.push(name));
+      await take('a');
+      await vi.advanceTimersByTimeAsync(10_000);
+      await take('b');
+      // Two in the minute: the third waits until the first is a minute old, the fourth until the second is
+      const c = take('c');
+      const d = take('d');
+      await vi.advanceTimersByTimeAsync(49_000);
+      expect(sent).toEqual(['a', 'b']);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sent).toEqual(['a', 'b', 'c']);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await Promise.all([c, d]);
+      expect(sent).toEqual(['a', 'b', 'c', 'd']);
+      // Stopped while it waits: an AbortError, and its turn goes back
+      const stop = new AbortController();
+      const e = turns.take(stop.signal).catch((err: unknown) => err);
+      stop.abort();
+      expect(await e).toMatchObject({ name: 'AbortError' });
+      // Each call waits for the one two before it to be a minute old: past a wait of a minute, refused at once, saying why
+      const f = take('f');
+      const g = take('g');
+      await expect(take('h')).rejects.toThrow(
+        'nbl.chat.completions.create: a page may ask the model 2 times a minute at most, and this call would wait 110 s for its turn (more than 60 s), so it was not sent.'
+      );
+      await vi.advanceTimersByTimeAsync(60_000);
+      await Promise.all([f, g]);
+      expect(sent).toEqual(['a', 'b', 'c', 'd', 'f', 'g']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

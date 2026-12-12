@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (7) | 1629 |
+| Tool definitions (8) | 2255 |
 | System prompt | 159 |
 | Messages (text) | 371 |
-| Total | 2159 |
+| Total | 2785 |
 
 ## System prompt
 
@@ -74,7 +74,7 @@ The csv-report skill is loaded.
 [REQUEST]
 ```
 
-## Tools sent (7)
+## Tools sent (8)
 
 ### fetch_url (208 tokens)
 
@@ -123,10 +123,10 @@ Load the full instructions of a skill listed under "Skills".
 }
 ```
 
-### bash (421 tokens)
+### bash (428 tokens)
 
 ```
-Run a bash command line on the files you reach: the working folder (where it starts; none yet, so it starts in /user), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir, date and more; `help` lists them) and sqlite3, with pipes, redirection, loops and functions; no package managers, no other programs but python3 (Pyodide, Python 3.14): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig; and node: JavaScript as Node runs it, with its built-in modules (fs over these same files; node:test for node --test) and node --check, no npm packages; and curl. Use python3 and node for exact arithmetic, statistics and data processing, and date for dates, instead of working them out in your head. node's fetch, Python's requests, urllib or pyodide.http.open_url and curl reach only the sites the user allows (the library CDNs at first); a request to another site fails, its error saying so, and the user is asked whether to allow the site: once, always, or all sites from then on, after the line: the result says which, and the line runs again to reach it. Each call is a new shell. A line stops after 10 s (60 s with python3, node or curl), giving what it printed and making none of its changes. Changes the user must approve (rm, anything under /skills) are shown to them first; then all are made, or none.
+Run a bash command line on the files you reach: the working folder (where it starts; /user while there is none), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir, date and more; `help` lists them) and sqlite3, with pipes, redirection, loops and functions; no package managers, no other programs but python3 (Pyodide, Python 3.14): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig; and node: JavaScript as Node runs it, with its built-in modules (fs over these same files; node:test for node --test) and node --check, no npm packages; and curl. Use python3 and node for exact arithmetic, statistics and data processing, and date for dates, instead of working them out in your head. Their code (Python's requests, urllib or pyodide.http.open_url; node's fetch) and curl reach what the user lets the sandbox reach (Settings → Running code): any https address, only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first; the user is asked about another), or nothing. Each call is a new shell. A line stops after 10 s (60 s with python3, node or curl), giving what it printed and making none of its changes. Changes the user must approve (rm, unless the user lets models delete files without asking, and anything under /skills) are shown to them first; then all are made, or none.
 ```
 
 ```json
@@ -144,7 +144,7 @@ Run a bash command line on the files you reach: the working folder (where it sta
 }
 ```
 
-### read_file (236 tokens)
+### read_file (225 tokens)
 
 ```
 Read a file. A text file comes with line numbers, a part at a time when it is long. An image is shown to you: read one only when you need to look at it, since it costs many tokens. A PDF is given as a document where it can be, else as images of its pages, else as its text.
@@ -156,7 +156,7 @@ Read a file. A text file comes with line numbers, a part at a time when it is lo
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path: /user/<folder>/… or /skills/<name>/…."
+      "description": "The file's path."
     },
     "offset": {
       "type": "number",
@@ -181,10 +181,10 @@ Read a file. A text file comes with line numbers, a part at a time when it is lo
 }
 ```
 
-### write_file (336 tokens)
+### write_file (330 tokens)
 
 ```
-Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file, use edit_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox: it loads the files of its site by relative path (CSS, JavaScript modules, images), and from the web only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first); a request to another site fails, its error saying so, and the user is asked whether to allow the site: once, always, or all sites from then on. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.
+Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file, use edit_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox: it loads the files of its site by relative path (CSS, JavaScript modules, images), and from the web (CDN scripts, web fonts, APIs) what the user lets the sandbox reach (Settings → Running code): any https address, only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first; the user is asked about another), or nothing. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.
 ```
 
 ```json
@@ -193,7 +193,7 @@ Write a text file: a new file, or the whole new text of one there is. Use it for
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path, with an extension: /user/<folder>/… or /skills/<name>/…."
+      "description": "The file's path, with an extension."
     },
     "content": {
       "type": "string",
@@ -207,7 +207,7 @@ Write a text file: a new file, or the whole new text of one there is. Use it for
 }
 ```
 
-### edit_file (261 tokens)
+### edit_file (250 tokens)
 
 ```
 Replace text in a file: old_string, copied exactly from its current text (without the line numbers read_file adds), becomes new_string. Read the file first unless you have seen its current text. The result shows the changed lines: check them there instead of reading the file again.
@@ -219,7 +219,7 @@ Replace text in a file: old_string, copied exactly from its current text (withou
   "properties": {
     "path": {
       "type": "string",
-      "description": "The file's path: /user/<folder>/… or /skills/<name>/…."
+      "description": "The file's path."
     },
     "old_string": {
       "type": "string",
@@ -262,10 +262,75 @@ Replace text in a file: old_string, copied exactly from its current text (withou
 }
 ```
 
-### fetch_file (106 tokens)
+### preview_page (596 tokens)
 
 ```
-Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper).
+Open an .html page of the working folder as the user would see it, in the sandbox, and get back its console output, its errors (exceptions, files that did not load, anything the sandbox blocked) and the text it shows. Use it after writing or changing a page, and fix what it reports before telling the user the page works.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "The page's path, e.g. \"index.html\"."
+    },
+    "wait_ms": {
+      "type": "number",
+      "description": "Optional. Ms to let the page run before reading it; default 1500, at most 10000."
+    },
+    "script": {
+      "type": "string",
+      "description": "Optional. JavaScript run on the page after the wait, as the body of an async function (at most 10 s); you get what it returns. E.g. \"document.querySelector('#add').click(); return document.querySelectorAll('li').length;\""
+    },
+    "include_text": {
+      "type": "boolean",
+      "description": "Optional. false to leave out the page's text (errors still come). The text is cut at 4000 characters."
+    },
+    "selector": {
+      "type": "string",
+      "description": "Optional. A CSS selector: the text is only that of the elements it matches (errors still come from the whole page)."
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Optional. The localStorage the page starts with, an object of strings ({} for none); default: its site's localStorage.json. What it stores is not kept for the next call: a script can return JSON.stringify(localStorage) to pass on."
+    },
+    "layout": {
+      "type": "boolean",
+      "description": "Optional. true to also get the position and size of key elements (headings, buttons, fields, images, canvases, elements with an id), which are hidden or off view, and which images loaded."
+    },
+    "screenshot": {
+      "type": "boolean",
+      "description": "Optional. true to also see a picture of the view, to check how it looks (layout, colours, a canvas), and which images loaded. It costs many tokens: use it when the look matters."
+    },
+    "viewport": {
+      "type": "string",
+      "enum": [
+        "desktop",
+        "phone"
+      ],
+      "description": "Optional. \"phone\" for a 375×812 view; default \"desktop\" (1024×768). It sets only the page's width and height: the browser (its user agent, the device) is the user's own."
+    },
+    "nbl_replies": {
+      "type": "array",
+      "items": {},
+      "description": "Optional. Replies for the stand-in of a page's window.nbl, as the skill page-api says."
+    }
+  },
+  "required": [
+    "path"
+  ]
+}
+```
+
+### fetch_file (157 tokens)
+
+```
+Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). With no network in the sandbox, it saves a library a page needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com at an exact version (name@1.2.3).
 ```
 
 ```json
@@ -278,7 +343,7 @@ Save a file of any type from an https address into the working folder, as it is.
     },
     "path": {
       "type": "string",
-      "description": "Where to save it: /user/<folder>/…."
+      "description": "Optional. Where to save it; default: its own name, at the top of the working folder."
     }
   },
   "required": [

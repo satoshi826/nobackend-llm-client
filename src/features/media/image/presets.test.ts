@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TAG_PRESETS, isPresetNegative, qualityTagsAdded, sentPrompt, tagModelLabel, withQualityTags } from './presets';
-import { makeImageTool } from './tool';
+import { imageModelNote } from './tool';
 
 describe('quality tag presets', () => {
   it('add the quality tags where the family puts them, joined by one comma', () => {
@@ -31,7 +31,6 @@ describe('quality tag presets', () => {
     expect(isPresetNegative('blurry')).toBe(false);
   });
   it('tell the chat model which quality tags the app adds', () => {
-    const tool = makeImageTool(async () => ({ fileIds: [], sizes: {}, paths: [], inWorkDir: false, model: '', blurred: false }), { promptStyle: 'tags', qualityTags: 'masterpiece, best quality' });
-    expect(tool.description).toContain('"masterpiece, best quality" itself');
+    expect(imageModelNote({ promptStyle: 'tags', qualityTags: 'masterpiece, best quality' })).toContain('"masterpiece, best quality" itself');
   });
 });

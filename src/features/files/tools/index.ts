@@ -6,7 +6,6 @@
 // to each is lib/file-access.ts's table. A call that changes files says first what it will change (its plan, shown on
 // its approval card). Everything stays in the browser. Pure definitions: storage comes in through FileToolDeps.
 import type { Tool } from '../../../lib/tools/types';
-import type { SandboxReach } from '../../../lib/sandbox/client';
 import { toolContext } from './context';
 import { readTool } from './read';
 import { writeTool } from './write';
@@ -26,49 +25,32 @@ export { filesNote, NO_FOLDER_NOTE } from './notes';
 export { pathContext } from './context';
 
 /**
- * The file tools, each offered when some file the conversation has to work on (in its working folder, a loaded
- * skill's, outside the folder) lets a model do what the tool does (lib/file-access.ts): bash (whose cp or mv can
- * bring a file in, making the folder) and write_file (whose first file makes the folder, at the path the model gives)
- * always, and fetch_file while models may use the web; read_file once there is something to read; edit_file something
- * to write; preview_page a page to open (only the working folder's).
- * skillLoaded: a skill is loaded in the conversation, so its folder is something to work on. sees: the conversation's
- * model sees images (preview_page offers a screenshot). pageApi: pages the user shows get nbl (Settings → Running
- * code). reach: what pages in the sandbox reach (Settings → Running code); lineReach: what a model's bash line reaches
- * (none while models may not use the web: Settings → Web); refetch: a GET a site refuses is fetched again through the
- * app (a build with a relay). scale: the share of their full caps the model's results get (lib/tools/caps.ts)
+ * The file tools, all of them from the start, whatever the conversation has to work on yet (a call on what it has not
+ * is refused, saying why), so their definitions stay the same as the working folder is made, a skill loaded or a
+ * setting changed (a prompt cache keeps serving them); fetch_file while models may use the web. sees: the
+ * conversation's model sees images (preview_page offers a screenshot). refetch: a GET a site refuses is fetched again
+ * through the app (a build with a relay). scale: the share of their full caps the model's results get
+ * (lib/tools/caps.ts)
  */
-export function makeFileTools(
-  deps: FileToolDeps,
-  {
-    skillLoaded,
-    sees,
-    pageApi = false,
-    reach,
-    lineReach,
-    refetch = false,
-    scale
-  }: { skillLoaded: boolean; sees: boolean; pageApi?: boolean; reach: SandboxReach; lineReach: SandboxReach; refetch?: boolean; scale?: number }
-): Tool[] {
-  const c = toolContext(deps, skillLoaded, scale);
+export function makeFileTools(deps: FileToolDeps, { sees, refetch = false, scale }: { sees: boolean; refetch?: boolean; scale?: number }): Tool[] {
+  const c = toolContext(deps, scale);
   const tools: Tool[] = [
-    bashTool(c, lineReach, refetch),
-    ...(c.offers('read') ? [readTool(c, sees)] : []),
-    writeTool(c, reach, refetch, pageApi),
-    ...(c.offers('write') ? [editTool(c)] : []),
-    ...(c.offers('page') ? [previewTool(c, sees, pageApi)] : []),
-    ...(deps.webUse() ? [fetchTool(c, reach)] : [])
+    bashTool(c, refetch),
+    readTool(c, sees),
+    writeTool(c, refetch),
+    editTool(c),
+    previewTool(c, sees),
+    ...(deps.webUse() ? [fetchTool(c)] : [])
   ];
-  if (c.hasFolder) return tools;
-  // A call that makes the working folder says so, with the tools that come with it: the note sent with the user's
-  // message says there is none
+  if (deps.workDir()) return tools;
+  // A call that makes the working folder says so: the note sent with the user's message says there is none
   return tools.map((tool) => ({
     ...tool,
     async execute(i, ctx) {
       const had = deps.workDir();
-      const before = deps.toolNames();
       const r = await tool.execute(i, ctx);
       const made = !had && deps.workDir();
-      return made ? { ...r, content: `${r.content}\n${madeFolderNote(made, deps.toolNames().filter((n) => !before.includes(n)))}` } : r;
+      return made ? { ...r, content: `${r.content}\n${madeFolderNote(made)}` } : r;
     }
   }));
 }

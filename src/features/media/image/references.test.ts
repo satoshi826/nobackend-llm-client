@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { addReferences, modeReferences, modeReferencesFor, removeReferences } from './references';
 import { imageSavePath, toolReferenceIds } from './tool-run';
-import { makeImageTool } from './tool';
+import { imageModelNote, makeImageTool } from './tool';
 import { makeFolder, storeBytes } from '../../../lib/db/files';
 import { conversations } from '../../../state/conversations';
 import { provideSkillFolders } from '../../files';
@@ -11,7 +11,6 @@ import type { Conversation, MessageRecord } from '../../../lib/db/schema';
 import { mapImageModel } from './providers/venice';
 import lists from './fixtures/model-lists.json';
 import { TranslatedError } from '../../../lib/i18n';
-import { fieldsOf } from '../../../lib/parse';
 import { containing, matching } from '../../../test-fakes';
 
 const edit = mapImageModel(lists.veniceInpaint[3])!;
@@ -94,17 +93,17 @@ describe('reference images a chat model names for generate_image', () => {
     // Its card can't show the change a skill's file would go through: saved in the working folder, then copied there
     for (const dir of ['game/', '']) await expect(at(dir, '/skills/brand/hero.png')).rejects.toMatchObject({ english: containing('save it at another path in the working folder, then `cp` it there') });
   });
-  it('are offered only for an image model that takes them, and cleaned', () => {
+  it('are refused for an image model that takes none or fewer, and cleaned', () => {
     const run = async () => ({ fileIds: [], sizes: {}, paths: [], inWorkDir: false, model: 'm', blurred: false });
-    const params = (tool: ReturnType<typeof makeImageTool>) => fieldsOf(tool.parameters.properties);
     const textOnly = makeImageTool(run, { promptStyle: 'natural' });
-    expect(params(textOnly)).not.toHaveProperty('reference_images');
-    // Given anyway, they are refused with what the user can do
+    // Refused with what the user can do; the note on the image model says it takes none
     expect(() => textOnly.prepare({ prompt: 'a cat', reference_images: ['/attachments/cat.png'] })).toThrow(
       expect.objectContaining({ english: matching(/^This conversation's image model takes no reference images\..*Settings → Images/) })
     );
+    expect(imageModelNote({ promptStyle: 'natural' })).toContain('It takes no reference images.');
     const takes = makeImageTool(run, { promptStyle: 'natural', references: { max: 3, role: 'content' } });
-    expect(fieldsOf(params(takes).reference_images).maxItems).toBe(3);
+    expect(imageModelNote({ promptStyle: 'natural', references: { max: 3, role: 'content' } })).toContain('It takes up to 3 reference images to make the image from.');
+    expect(() => takes.prepare({ prompt: 'a cat', reference_images: ['a', 'b', 'c', 'd'] })).toThrow(expect.objectContaining({ english: "This conversation's image model takes at most 3 reference images. Call again with fewer reference_images." }));
     expect(() => takes.prepare({ prompt: 'a cat', reference_images: ['a', 4] })).toThrow(expect.objectContaining({ english: 'Parameter "reference_images[1]" must be a string.' }));
     const input = takes.prepare({ prompt: 'a cat', reference_images: [' a ', 'a', '', 'b'] });
     expect(input).toMatchObject({ reference_images: ['a', 'b'] });

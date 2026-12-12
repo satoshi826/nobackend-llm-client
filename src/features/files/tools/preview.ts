@@ -112,13 +112,13 @@ function storageOf(raw: Record<string, string>): Record<string, string> {
 }
 
 /**
- * preview_page. sees: the conversation's model sees images (it offers a screenshot); pageApi: pages get nbl (Settings →
- * Running code), and a tried page a stand-in, whose answers the model gives (nbl_replies)
+ * preview_page. sees: the conversation's model sees images (it offers a screenshot). With the page API on (Settings →
+ * Running code), a tried page gets a stand-in nbl whose answers the model gives (nbl_replies, written as the skill
+ * page-api says: the parameter is there whatever the setting, refused while it is off)
  */
 export function previewTool(
   c: ToolContext,
-  sees: boolean,
-  pageApi: boolean
+  sees: boolean
 ): Tool<{ path: string; wait_ms: number; script?: string; include_text: boolean; selector?: string; layout: boolean; screenshot: boolean; viewport: InspectView; storage?: Record<string, string>; nbl_replies: StandInReply[] }> {
   const logLines = scaled(PAGE_LOG_LINES, c.scale, 15);
   const text = scaled(PAGE_TEXT, c.scale, 500);
@@ -165,21 +165,13 @@ export function previewTool(
             description: `Optional. "phone" for a ${viewSize('phone')} view; default "desktop" (${viewSize('desktop')}). It sets only the page's width and height: the browser (its user agent, the device) is the user's own.`
           })
         ),
-        ...(pageApi
-          ? {
-              nbl_replies: optional(
-                array(untyped(), {
-                  description:
-                    'Optional. The page\'s window.nbl here is a stand-in that calls no model: its chat.completions.create calls get these in order, each a string, { content, tool_calls } or an error { error: { code, status, param, providerMessage } }. An object may add for: the response_format json_schema name it answers, "json_object", or "text" (no response_format); a call takes the first unused reply for what it asks, else the first with no for.'
-                })
-              )
-            }
-          : {})
+        nbl_replies: optional(array(untyped(), { description: "Optional. Replies for the stand-in of a page's window.nbl, as the skill page-api says." }))
       },
-      { ...(sees ? {} : { screenshot: () => t('tool.noScreenshot') }), ...(pageApi ? {} : { nbl_replies: () => t('tool.noPageApi') }) }
+      sees ? {} : { screenshot: () => t('tool.noScreenshot') }
     ),
     risk: 'exec',
     prepare(r) {
+      if (r.nbl_replies?.length && !c.deps.pageApi()) throw new TranslatedError(() => t('tool.noPageApi'));
       const script = r.script?.trim();
       return {
         path: r.path,

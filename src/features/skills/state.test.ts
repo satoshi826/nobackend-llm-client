@@ -8,7 +8,7 @@ import { saveSettings } from '../../state/settings';
 import { contributedDynamicTools, type ToolProviderContext } from '../../state/tool-registry';
 import type { Conversation, MessageRecord } from '../../lib/db/schema';
 import type { ModelInfo } from '../../lib/providers/types';
-import type { ToolContext } from '../../lib/tools/types';
+import { toDefinition, type ToolContext } from '../../lib/tools/types';
 import { fake } from '../../test-fakes';
 
 
@@ -79,14 +79,13 @@ describe('skills brought in, and their files for the tools', () => {
     expect((await skillFileList(s.id)).map((f) => f.path)).toEqual(['a.md']);
   });
 
-  it('offers the file tools without a working folder once a skill is loaded in the conversation', async () => {
+  it('offers the file tools without a working folder, defined the same before and after a skill is loaded', async () => {
     await saveImported(await pkgOf({ 'SKILL.md': md('Steps.'), 'a.js': 'a()' }));
-    const reads = (turn: MessageRecord, history: MessageRecord[] = []) => contributedDynamicTools({ ...ctx, history }, turn).some((x) => x.name === 'read_file');
-    expect(reads(msg({ role: 'assistant' }))).toBe(false);
-    expect(reads(call('load_skill', { name: 'forms' }))).toBe(true);
-    // Its SKILL.md read with read_file, or picked in the input box of an earlier message
-    expect(reads(call('read_file', { path: '/skills/forms/SKILL.md' }))).toBe(true);
-    expect(reads(msg({ role: 'assistant' }), [msg({ skills: [{ name: 'forms', body: 'Steps.' }] })])).toBe(true);
+    const tools = (turn: MessageRecord, history: MessageRecord[] = []) => contributedDynamicTools({ ...ctx, history }, turn).map(toDefinition);
+    const before = tools(msg({ role: 'assistant' }));
+    expect(before.map((t) => t.name)).toContain('read_file');
+    expect(tools(call('load_skill', { name: 'forms' }))).toEqual(before);
+    expect(tools(msg({ role: 'assistant' }), [msg({ skills: [{ name: 'forms', body: 'Steps.' }] })])).toEqual(before);
   });
 });
 

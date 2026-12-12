@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { promptLength, promptStyleOf } from './providers/common';
 import { mapImageModel } from './providers/venice';
 import { mapNanoImageModel } from './providers/hosts';
-import { makeImageTool } from './tool';
+import { imageModelNote } from './tool';
 
 describe('prompt style', () => {
   it('reads the anime families from names, then descriptions (names and descriptions as the lists had them on 2026-11-28)', () => {
@@ -34,13 +34,12 @@ describe('prompt style', () => {
   it('count code points, as the providers do', () => {
     expect(promptLength('猫😺')).toBe(2);
   });
-  it('tell the chat model how to write the prompt for the image model', () => {
-    const run = async () => ({ fileIds: [], sizes: {}, paths: [], inWorkDir: false, model: '', blurred: false });
-    const tags = makeImageTool(run, { promptStyle: 'tags', promptLimit: 1500 });
-    expect(tags.description).toContain('Danbooru tags');
-    expect(tags.description).toContain('within 1500 characters');
-    const natural = makeImageTool(run, { promptStyle: 'natural' });
-    expect(natural.description).not.toContain('Danbooru');
-    expect(natural.description).not.toContain('characters.');
+  it('tell the chat model how to write the prompt for the image model, in the note on it', () => {
+    const tags = imageModelNote({ promptStyle: 'tags', promptLimit: 1500 });
+    expect(tags).toContain('Danbooru tags');
+    expect(tags).toContain('within 1500 characters');
+    const natural = imageModelNote({ promptStyle: 'natural' });
+    expect(natural).not.toContain('Danbooru');
+    expect(natural).not.toContain('characters.');
   });
 });

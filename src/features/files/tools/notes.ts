@@ -1,7 +1,6 @@
 // What the model is told of the working folder: in the note sent with the user's message, and in the result of the
 // call that made it
 import { userPath } from '../../../lib/model-path';
-import { inWords } from './context';
 
 /** The note for a conversation with no working folder yet: how its first file (written, copied or fetched) makes one */
 export const NO_FOLDER_NOTE =
@@ -23,6 +22,5 @@ export function filesNote(folder: string, files: { path: string; mime: string }[
   return `## Files\nThis conversation's working folder is ${userPath(folder)}; relative paths start there.${others}${list}`;
 }
 
-/** What a call's result says when it made the working folder `dir`: the folder, and the tools that came with it */
-export const madeFolderNote = (dir: string, came: string[]): string =>
-  `This made the working folder ${userPath(dir)}${came.length ? `; from your next step on you also have ${inWords(came, 'and')}` : ''}.`;
+/** What a call's result says when it made the working folder `dir` */
+export const madeFolderNote = (dir: string): string => `This made the working folder ${userPath(dir)}.`;

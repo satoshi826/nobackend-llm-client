@@ -5,7 +5,7 @@ import { atPath, ensureCatalog, folderPath } from '../../../src/lib/db/catalog';
 import { readText } from '../../../src/lib/db/files';
 import { conversations } from '../../../src/state/conversations';
 import { fetchFixture } from './fixtures';
-import { formatStep, runSession, type Step } from './session';
+import { runSession, type Step } from './session';
 import { containing } from '../../../src/test-fakes';
 
 beforeAll(() => {
@@ -42,7 +42,7 @@ describe('a session of calls in a scene', () => {
     expect(read!.result?.isError).toBe(true);
   });
 
-  it('gives the result that makes the working folder, and the tools sent from then on', async () => {
+  it('gives the result that makes the working folder, the tools staying as they were', async () => {
     const steps: Step[] = [
       { name: 'write_file', arguments: { path: 'index.html', content: '<p>1</p>' } },
       { name: 'write_file', arguments: { path: '/user/click-counter/index.html', content: '<p>1</p>' } }
@@ -51,10 +51,8 @@ describe('a session of calls in a scene', () => {
     expect(unnamed!.result?.isError).toBe(true);
     expect(unnamed!.tools).toBeUndefined();
     expect(made!.result?.content).toContain('This made the working folder /user/click-counter/');
-    expect(made!.tools?.added.map((t) => t.function.name)).toContain('preview_page');
-    expect(made!.tools?.changed.map((t) => t.function.name)).toContain('write_file');
+    expect(made!.tools).toBeUndefined();
     expect(folderPath(conversations.value.find((c) => c.id === 'c-none')?.workDirId)).toBe('click-counter/');
-    expect(formatStep(2, steps[1]!, made!)).toMatch(/^## Call 2: write_file\nResult:\nCreated "\/user\/click-counter\/index.html"[^]*\[app\] From the next request on, these tools are also sent:\n\{"name":"read_file"/);
   });
 
   it('shows the approval card and the user’s answer: approved by default, declined when the step says so', async () => {

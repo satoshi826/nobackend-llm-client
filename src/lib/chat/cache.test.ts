@@ -377,9 +377,8 @@ const BROKEN: Record<string, Kind[]> = {
   'waiting on an approval': ['gemini'],
   'reasoning sent within a turn is sent in later turns too': KINDS,
   'a tool turn with thinking, then a plain turn': ['compatible', 'gemini'],
-  'the working folder made in the first turn': KINDS,
-  'a skill loaded in a turn': KINDS,
-  'settings changed between turns': KINDS,
+  'the working folder made in the first turn': ['gemini'],
+  'a skill loaded in a turn': ['gemini'],
   'models’ use of the web turned off': KINDS,
   'an attached file moved into the working folder': KINDS,
   'an attached image changed': KINDS,
@@ -590,10 +589,12 @@ describe('Anthropic’s cache marks', () => {
 });
 
 describe('generate_image', () => {
-  it.fails('is defined the same before and after the image models load', () => {
+  it('is defined the same before and after the image models load, and whatever the image model', () => {
     const run = async () => {
       throw new Error('Not run');
     };
-    expect(toDefinition(makeImageTool(run, { promptStyle: 'tags', promptLimit: 500, qualityTags: 'masterpiece', references: { max: 4, role: 'content' } }))).toEqual(toDefinition(makeImageTool(run)));
+    const tags = { promptStyle: 'tags', promptLimit: 500, qualityTags: 'masterpiece', references: { max: 4, role: 'content' } } as const;
+    expect(toDefinition(makeImageTool(run, tags))).toEqual(toDefinition(makeImageTool(run)));
+    expect(toDefinition(makeImageTool(run, { promptStyle: 'natural' }))).toEqual(toDefinition(makeImageTool(run)));
   });
 });

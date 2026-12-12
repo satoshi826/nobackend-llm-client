@@ -123,8 +123,8 @@ export interface FileToolDeps {
   deletesFreely(): boolean;
   /** Whether the user lets models use the web (Settings → Web): fetch_file is offered, and curl is in the shell */
   webUse(): boolean;
-  /** The names of the tools the model is offered now */
-  toolNames(): string[];
+  /** Whether pages get nbl (Settings → Running code): a tried page gets a stand-in, answering with the model's nbl_replies */
+  pageApi(): boolean;
 }
 
 /**

@@ -91,41 +91,34 @@ function savedNote(r: { paths: string[]; asked?: string; inWorkDir: boolean; mad
   }${r.made ? ` This made the working folder ${userPath(r.made)}.` : ''}`;
 }
 
-/** How to write the prompt for the image model (for the model only: English, like the descriptions) */
-function promptAdvice(m: ImageToolModel | undefined): { how: string; param: string } {
-  const limit = (m?.promptLimit ? ` Keep it within ${m.promptLimit} characters.` : '') + (m?.qualityTags ? ` The app adds the quality tags "${m.qualityTags}" itself; do not write them.` : '');
-  return m?.promptStyle === 'tags'
-    ? {
-        how: `The image model is an anime model prompted with Danbooru tags: write the prompt as comma-separated Danbooru tags in English, with spaces instead of underscores and parentheses escaped with a backslash (hatsune miku \\(cosplay\\)), not as sentences. Start with the subject count (1girl, 1boy, ...), then the character and series if any, then appearance, clothing, pose, setting and style (e.g. "1girl, solo, long hair, school uniform, sitting, classroom, window, sunlight, smile").${limit}`,
-        param: `Comma-separated Danbooru tags in English (spaces instead of underscores).${limit}`
-      }
-    : { how: `Write the prompt in English when possible, describing subject, style, composition and lighting.${limit}`, param: `A detailed description of the image, in English when possible.${limit}` };
-}
-
 /**
- * What the description tells the chat model about the image model: its prompt style, the room left, the quality tags
- * the app adds, and how many images it takes in, as what
+ * What the chat model is told of the image model: its prompt style, the room left, the quality tags the app adds, and
+ * how many images it takes in, as what
  */
 export type ImageToolModel = Pick<ImageModelInfo, 'promptStyle' | 'promptLimit'> & { qualityTags?: string; references?: { max: number; role: 'content' | 'style' } };
 
-/** The reference_images parameter, for an image model that takes them (for the model only: English) */
-function referencesParam(r: NonNullable<ImageToolModel['references']>) {
-  const which = 'by path: images in the working folder or /attachments/ (attached to this conversation, or made in it)';
-  return array(string(), {
-    maxItems: r.max,
-    description:
-      r.role === 'content'
-        ? `Optional. Up to ${r.max} images to make it from, ${which}. Sent in this order; the prompt can name them "image 1", "image 2". Only when the user wants an image made from these (change this photo, put this person in that scene).`
-        : `Optional. Up to ${r.max} images whose style it takes (not their content), ${which}.`
-  });
+/**
+ * The note on the image model generate_image uses (for the model only: English, like the descriptions): how to write
+ * its prompt and what reference images it takes. A note, not the tool's definition, so the definition stays the same
+ * when the image model changes or the model lists load (a prompt cache keeps serving it)
+ */
+export function imageModelNote(m: ImageToolModel): string {
+  const limit = (m.promptLimit ? ` Keep it within ${m.promptLimit} characters.` : '') + (m.qualityTags ? ` The app adds the quality tags "${m.qualityTags}" itself; do not write them.` : '');
+  const how =
+    m.promptStyle === 'tags'
+      ? `It is an anime model prompted with Danbooru tags: write the prompt as comma-separated Danbooru tags in English, with spaces instead of underscores and parentheses escaped with a backslash (hatsune miku \\(cosplay\\)), not as sentences. Start with the subject count (1girl, 1boy, ...), then the character and series if any, then appearance, clothing, pose, setting and style (e.g. "1girl, solo, long hair, school uniform, sitting, classroom, window, sunlight, smile").`
+      : 'Write the prompt in English when possible, describing subject, style, composition and lighting.';
+  const r = m.references;
+  const refs = !r ? 'It takes no reference images.' : r.role === 'content' ? `It takes up to ${r.max} reference images to make the image from.` : `It takes up to ${r.max} reference images, whose style it takes (not their content).`;
+  return `## Image model\nThe image model generate_image uses. ${how}${limit} ${refs}`;
 }
 
+/** model: the image model, when the lists are loaded (its reference images are checked by it) */
 export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<ImageToolInput> {
-  const advice = promptAdvice(model);
   const a = args(
     GENERATE_IMAGE,
     {
-      prompt: string({ description: advice.param }),
+      prompt: string({ description: 'The image, as the note on the image model says to write it.' }),
       aspect_ratio: optional(oneOf(ASPECTS, { description: 'Optional. Width:height; default 1:1.' })),
       negative_prompt: optional(string({ description: 'Optional. Things the image should not contain.' })),
       path: optional(
@@ -134,16 +127,20 @@ export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<I
             'Optional. Where to save it in the working folder, e.g. "assets/hero.png", when a page there will load it; default a name from the time. Without a working folder it is saved at /attachments/, unless the path makes one (/user/<folder>/…).'
         })
       ),
-      ...(model?.references ? { reference_images: optional(referencesParam(model.references)) } : {})
-    },
-    model && !model.references ? { reference_images: () => t('tool.noReferences') } : {}
+      reference_images: optional(
+        array(string(), {
+          description:
+            'Optional, when the image model takes them (the note on it says): images to make it from, by path (images in the working folder or /attachments/, attached to this conversation or made in it). Sent in this order; the prompt can name them "image 1", "image 2". Only when the user wants an image made from these (change this photo, put this person in that scene).'
+        })
+      )
+    }
   );
   return {
     name: GENERATE_IMAGE,
     get label() {
       return t('tool.label');
     },
-    description: `Create an image from a text description with the user's image model and show it to the user. Use it only when the user asks for an image (a picture, an illustration, a photo, a diagram drawn as an image). ${advice.how} You cannot see the result, so do not describe it as if you could.`,
+    description: "Create an image from a text description with the user's image model and show it to the user. Use it only when the user asks for an image (a picture, an illustration, a photo, a diagram drawn as an image). You cannot see the result, so do not describe it as if you could.",
     parameters: a.schema,
     risk: 'network',
     summarize: (i) => i.prompt,
@@ -155,6 +152,10 @@ export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<I
       // Resolved when it runs: a file written before it may make the working folder
       const path = r.path?.trim();
       const refs = [...new Set((r.reference_images ?? []).map((x) => x.trim()).filter(Boolean))].slice(0, 16);
+      // Refused with what the user can do, by the image model as it is when the call is made
+      if (refs.length && model && !model.references) throw new TranslatedError(() => t('tool.noReferences'));
+      const max = model?.references?.max;
+      if (max !== undefined && refs.length > max) throw new TranslatedError(() => t('tool.tooManyReferences', { max: String(max) }));
       return {
         prompt: prompt.slice(0, 7000),
         ...(r.aspect_ratio ? { aspect_ratio: r.aspect_ratio } : {}),
@@ -175,15 +176,22 @@ export function makeImageTool(run: ImageToolRun, model?: ImageToolModel): Tool<I
   };
 }
 
-// Chat models can create images when the user turned it on (needs the image provider's key). The description names
-// the image model once the model lists are loaded (they load now, so the approval card can name it and its price)
+/** Whether chat models can create images: the user turned it on, and the image provider has a key */
+const imageToolOn = () => imageSettings.value.value.imageTool && imageReady.value;
+
+// Chat models can create images when the user turned it on. The note names the image model's ways once the model lists
+// are loaded (they load now, so the approval card can name it and its price)
 registerToolProvider({
   id: 'images',
   label: () => t('settings.title'),
   tools: ({ conv, messageId, history }) => {
-    if (!imageSettings.value.value.imageTool || !imageReady.value) return [];
+    if (!imageToolOn()) return [];
     const rt = runtime.value;
     if (!rt) void loadRuntime().then((m) => m.imageToolModel(conv));
     return [makeImageTool(async (input, signal) => (await loadRuntime()).runImageTool(conv, history, messageId, input, signal), rt?.imageToolModel(conv))];
+  },
+  note: ({ conv, model }) => {
+    const m = model?.capabilities.tools && imageToolOn() ? runtime.value?.imageToolModel(conv) : undefined;
+    return m && imageModelNote(m);
   }
 });

@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (6) | 1762 |
+| Tool definitions (6) | 1890 |
 | System prompt | 92 |
 | Messages (text) | 195 |
-| Total | 2049 |
+| Total | 2177 |
 
 ## System prompt
 
@@ -66,10 +66,10 @@ Load the full instructions of a skill listed under "Skills".
 }
 ```
 
-### bash (341 tokens)
+### bash (428 tokens)
 
 ```
-Run a bash command line on the files you reach: the working folder (where it starts), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir, date and more; `help` lists them) and sqlite3, with pipes, redirection, loops and functions; no package managers, no other programs but python3 (Pyodide, Python 3.14): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig; and node: JavaScript as Node runs it, with its built-in modules (fs over these same files; node:test for node --test) and node --check, no npm packages. Use python3 and node for exact arithmetic, statistics and data processing, and date for dates, instead of working them out in your head. The code has no network: the user turned off your use of the web (Settings → Web). Each call is a new shell. A line stops after 10 s (60 s with python3 or node), giving what it printed and making none of its changes. Changes the user must approve (rm, anything under /skills) are shown to them first; then all are made, or none.
+Run a bash command line on the files you reach: the working folder (where it starts; /user while there is none), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir, date and more; `help` lists them) and sqlite3, with pipes, redirection, loops and functions; no package managers, no other programs but python3 (Pyodide, Python 3.14): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig; and node: JavaScript as Node runs it, with its built-in modules (fs over these same files; node:test for node --test) and node --check, no npm packages; and curl. Use python3 and node for exact arithmetic, statistics and data processing, and date for dates, instead of working them out in your head. Their code (Python's requests, urllib or pyodide.http.open_url; node's fetch) and curl reach what the user lets the sandbox reach (Settings → Running code): any https address, only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first; the user is asked about another), or nothing. Each call is a new shell. A line stops after 10 s (60 s with python3, node or curl), giving what it printed and making none of its changes. Changes the user must approve (rm, unless the user lets models delete files without asking, and anything under /skills) are shown to them first; then all are made, or none.
 ```
 
 ```json
@@ -124,10 +124,10 @@ Read a file. A text file comes with line numbers, a part at a time when it is lo
 }
 ```
 
-### write_file (325 tokens)
+### write_file (330 tokens)
 
 ```
-Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file, use edit_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox: it loads the files of its site by relative path (CSS, JavaScript modules, images), and from the web only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first); a request to another site fails, its error saying so, and the user is asked whether to allow the site: once, always, or all sites from then on. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.
+Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file, use edit_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox: it loads the files of its site by relative path (CSS, JavaScript modules, images), and from the web (CDN scripts, web fonts, APIs) what the user lets the sandbox reach (Settings → Running code): any https address, only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first; the user is asked about another), or nothing. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.
 ```
 
 ```json
@@ -205,7 +205,7 @@ Replace text in a file: old_string, copied exactly from its current text (withou
 }
 ```
 
-### preview_page (560 tokens)
+### preview_page (596 tokens)
 
 ```
 Open an .html page of the working folder as the user would see it, in the sandbox, and get back its console output, its errors (exceptions, files that did not load, anything the sandbox blocked) and the text it shows. Use it after writing or changing a page, and fix what it reports before telling the user the page works.
@@ -257,6 +257,11 @@ Open an .html page of the working folder as the user would see it, in the sandbo
         "phone"
       ],
       "description": "Optional. \"phone\" for a 375×812 view; default \"desktop\" (1024×768). It sets only the page's width and height: the browser (its user agent, the device) is the user's own."
+    },
+    "nbl_replies": {
+      "type": "array",
+      "items": {},
+      "description": "Optional. Replies for the stand-in of a page's window.nbl, as the skill page-api says."
     }
   },
   "required": [

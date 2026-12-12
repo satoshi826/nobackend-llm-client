@@ -387,14 +387,13 @@ describe('bash running Python', () => {
     expect(await out(c, "node -e '1'")).toMatch(/node: not in this shell, which has file and text commands and curl only .* The user turned off running code/);
   });
 
-  it('has no python3 while Python is turned off: the description names node only, and python3 says it is off and points to node', async () => {
+  it('has no python3 while Python is turned off: the description still names every program, and python3 says it is off and points to node', async () => {
     languages(true, false);
     const c = await working('c', {});
     const b = await bash(c, "node -e 'console.log(6 * 7)'");
-    expect(b.description).toMatch(/no other programs but node: JavaScript as Node runs it, with its built-in modules \(fs over these same files; node:test for node --test\) and node --check, no npm packages; and curl\. Use node for exact arithmetic/);
-    expect(b.description).not.toMatch(/python3|Pyodide|Python's requests/);
-    expect(b.description).toMatch(/node's fetch and curl reach/);
-    expect(b.description).toMatch(/A line stops after 10 s \(60 s with node or curl\), giving what it printed and making none of its changes\./);
+    // The same whatever is turned off, so a prompt cache keeps serving it: a line refuses what is
+    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): .* save figures with savefig; and node: .* no npm packages; and curl\. Use python3 and node/);
+    expect(b.description).toMatch(/A line stops after 10 s \(60 s with python3, node or curl\), giving what it printed and making none of its changes\./);
     expect(b.plan.scripts).toMatchObject([{ argv: ['node', '-e', 'console.log(6 * 7)'] }]);
     expect((await b.run()).content).toBe('42');
     for (const line of ["python3 -c 'print(1)'", "python -c 'print(1)'"]) {
@@ -406,12 +405,11 @@ describe('bash running Python', () => {
     expect(await out(c, 'pip install pandas')).toMatch(/Nothing can be installed here\. node has Node's built-in modules\. Or do it/);
   });
 
-  it('has no node while JavaScript is turned off: the description names python3 only, and node says it is off and points to python3', async () => {
+  it('has no node while JavaScript is turned off: node says it is off and points to python3', async () => {
     languages(false, true);
     const c = await working('c', {});
     const b = await bash(c, "python3 -c 'print(6 * 7)'");
-    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): the standard library, .* save figures with savefig; and curl\. Use python3 for exact arithmetic/);
-    expect(b.description).not.toMatch(/node|JavaScript/);
+    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): .* save figures with savefig; and node: .* no npm packages; and curl\. Use python3 and node/);
     expect((await b.run()).content).toBe('42');
     expect(await out(c, "node -e '1'")).toMatch(/node: not in this shell, which has file and text commands, python3 and curl only \(`help` lists them\)\. The user turned off JavaScript \(Settings → Running code\)\. For code, use python3\.\n\[exit code 127\]$/);
   });
@@ -457,12 +455,10 @@ describe('bash running Python', () => {
     expect((await bash(c, "curl -s https://data.example/rates.json | node -e 'process.stdin.pipe(process.stdout)'")).plan).toMatchObject({ asks: true, allowsAs: 'run_code' });
   });
 
-  it('keeps curl with running code off, the description naming curl alone', async () => {
+  it('keeps curl with running code off', async () => {
     runningCode('deny');
     const c = await working('c', {});
     const r = await bash(c, 'curl -fsS https://data.example/rates.json');
-    expect(r.description).toMatch(/no package managers, no other programs but curl\. curl reaches only the sites the user allows/);
-    expect(r.description).toMatch(/A line stops after 10 s \(60 s with curl\)/);
     expect(r.asks).toBe(false);
     expect((await r.run()).content).toBe('{"eur":1.1}');
     expect(await out(c, 'ssh host')).toMatch(/Nothing here reaches the network but https requests: curl\.$/m);
@@ -473,15 +469,10 @@ describe('bash running Python', () => {
     const c = await working('c', {});
     const b = await bash(c, 'curl -fsS https://data.example/rates.json');
     expect(b.names).not.toContain('fetch_file');
-    expect(b.description).toMatch(/save figures with savefig; and node: .* no npm packages\. Use python3 and node for exact arithmetic/);
-    expect(b.description).toMatch(/ The code has no network: the user turned off your use of the web \(Settings → Web\)\. Each call/);
-    expect(b.description).not.toMatch(/curl/);
+    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): .* save figures with savefig; and node: .* no npm packages; and curl\. Use python3 and node/);
     expect(b.asks).toBe(false);
     expect((await b.run()).content).toMatch(/^\[stderr\]\nbash: line 1: curl: not in this shell, which has file and text commands, python3 and node only \(`help` lists them\)\. The user turned off your use of the web \(Settings → Web\): nothing here reaches the network\.\n\[exit code 127\]$/);
     expect(await out(c, 'wget https://data.example/a.zip')).toMatch(/The user turned off your use of the web \(Settings → Web\)/);
-    // With running code off too: no network at all, said in two words
-    runningCode('deny');
-    expect((await bash(c, 'true')).description).toMatch(/no network, no package managers, no other programs\. Each call is a new shell\. A line stops after 10 s, giving/);
   });
 
   it('fails a package the code imports when none can load, changing nothing', async () => {
@@ -600,20 +591,20 @@ describe("the user's own run (a Run button)", () => {
 
 describe('missingCommands', () => {
   it('points to python3 and node while running code is on, to the one language on, and says what is off', () => {
-    const on = missingCommands(() => true, ['javascript', 'python'], true);
+    const on = missingCommands(['javascript', 'python'], true);
     expect(on.perl).toMatch(/For code, use python3, or node: JavaScript as Node runs it/);
     expect(on.python).toBeUndefined();
     expect(on.node).toBeUndefined();
-    const node = missingCommands(() => true, ['javascript'], true);
+    const node = missingCommands(['javascript'], true);
     expect(node.perl).toMatch(/which has file and text commands, node and curl only .* For code, use node: JavaScript as Node runs it, with fs over these same files\.$/);
     expect(node.python3).toMatch(/The user turned off Python \(Settings → Running code\)\. For code, use node/);
     expect(node.node).toBeUndefined();
-    const python = missingCommands(() => true, ['python'], true);
+    const python = missingCommands(['python'], true);
     expect(python.ruby).toMatch(/which has file and text commands, python3 and curl only .* For code, use python3\.$/);
     expect(python.node).toMatch(/The user turned off JavaScript \(Settings → Running code\)\. For code, use python3\.$/);
     expect(python.npm).toMatch(/Nothing can be installed here\. python3 has Python's standard library, .*\(import xlsxwriter before pandas writes with it\)\. Or do it/);
     expect(python.python3).toBeUndefined();
-    const off = missingCommands(() => false, [], false);
+    const off = missingCommands([], false);
     for (const name of ['python3', 'node']) expect(off[name]).toMatch(/The user turned off running code \(Settings → Running code\)\. Do it with the commands there are/);
     expect(off.pip).not.toMatch(/python3/);
   });

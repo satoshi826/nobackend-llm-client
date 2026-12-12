@@ -2,23 +2,10 @@ import { cleanFileName, isTextMime } from '../../../lib/paths';
 import { skillPath, userPath, type ModelPath } from '../../../lib/model-path';
 import { skillMdFor } from '../../../lib/skills/skill';
 import type { Tool } from '../../../lib/tools/types';
-import type { SandboxReach } from '../../../lib/sandbox/client';
 import { t } from '../messages';
-import { ALLOWED_SITES, ASKED_SITES, details, isAbsolute, isSkillMd, pathTool, REFETCH_NOTE, skillFile, skillText, type ToolContext } from './context';
+import { details, isAbsolute, isSkillMd, pathTool, refetchNote, SANDBOX_WEB, skillFile, skillText, type ToolContext } from './context';
 import { args, string } from '../../../lib/tools/args';
 import { FILE_TOOLS_DEFAULT, WRITE_FILE } from './names';
-
-/** With the page API on (Settings → Running code, for developers), where the model writing a page learns of it */
-const PAGE_API_NOTE = " A page the user opens can use the model and its site's files through window.nbl: load the skill page-api first.";
-
-/**
- * What a page in the sandbox loads besides its site's files, as its network lets it (Settings → Running code); refetch:
- * a GET its site refuses is fetched again through the app
- */
-const pageReach = (reach: SandboxReach, refetch: boolean) =>
-  reach === 'none'
-    ? ' with no network: it loads the files of its site by relative path (CSS, JavaScript modules, images), not CDN scripts, web fonts or other addresses.'
-    : `: it loads the files of its site by relative path (CSS, JavaScript modules, images), and ${reach === 'web' ? 'any https address (CDN scripts, web fonts, APIs).' : `from the web ${ALLOWED_SITES}; ${ASKED_SITES}.`}${refetch ? REFETCH_NOTE : ''}`;
 
 type SkillAt = Extract<ModelPath, { store: 'skill' }>;
 
@@ -36,13 +23,16 @@ async function writeSkill(c: ToolContext, w: SkillAt, content: string) {
   return { content: saved + (await c.syntaxNote(path, content)), details: { name: path } };
 }
 
-/** write_file. reach: what pages reach; refetch: a GET a site refuses is fetched again through the app; pageApi: shown pages get nbl */
-export const writeTool = (c: ToolContext, reach: SandboxReach, refetch: boolean, pageApi: boolean): Tool<{ path: string; content: string }> => pathTool(c, 'write', {
+/**
+ * write_file. refetch: a GET a site refuses is fetched again through the app. A page that uses the model (the page API,
+ * Settings → Running code) is the skill page-api's, listed while that is on
+ */
+export const writeTool = (c: ToolContext, refetch: boolean): Tool<{ path: string; content: string }> => pathTool(c, 'write', {
   name: WRITE_FILE,
   label: t('tool.create'),
-  description: `Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat.${c.offers('write') ? ' To change part of a file, use edit_file.' : ''} Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox${pageReach(reach, refetch)} Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.${pageApi ? PAGE_API_NOTE : ''}`,
+  description: `Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file, use edit_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox: it loads the files of its site by relative path (CSS, JavaScript modules, images), and from the web (CDN scripts, web fonts, APIs) ${SANDBOX_WEB}.${refetchNote(refetch)} Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.`,
   args: args(WRITE_FILE, {
-    path: string({ description: c.pathParam("The file's path, with an extension", true) }),
+    path: string({ description: "The file's path, with an extension." }),
     content: string({ description: 'The text of the file.' })
   }),
   risk: 'write',

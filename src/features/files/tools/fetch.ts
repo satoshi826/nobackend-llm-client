@@ -1,7 +1,6 @@
 import { baseName } from '../../../lib/paths';
 import type { Tool } from '../../../lib/tools/types';
 import { fetchableUrl } from '../../../lib/fetcher/protocol';
-import type { SandboxReach } from '../../../lib/sandbox/client';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
 import { details, isAbsolute, type ToolContext } from './context';
@@ -15,16 +14,16 @@ function saveAt(c: ToolContext, path: string) {
   return w;
 }
 
-/** fetch_file. reach: what pages reach; with none, a page's libraries are saved with it */
-export function fetchTool(c: ToolContext, reach: SandboxReach): Tool<{ url: string; path?: string }> {
+/** fetch_file */
+export function fetchTool(c: ToolContext): Tool<{ url: string; path?: string }> {
   const a = args(FETCH_FILE, {
     url: string({ description: 'The file\'s https address.' }),
-    path: optional(string({ description: c.hasFolder ? 'Optional. Where to save it; default: its own name, at the top of the working folder.' : `Where to save it: ${c.userPlace}.` }))
+    path: optional(string({ description: 'Optional. Where to save it; default: its own name, at the top of the working folder.' }))
   });
   return {
     name: FETCH_FILE,
     label: t('tool.fetch'),
-    description: `Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper).${reach === 'none' ? ' With no network in the sandbox, it also saves the file of a library a page you write needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com with an exact version (name@1.2.3, not @latest).' : ''}`,
+    description: `Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). With no network in the sandbox, it saves a library a page needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com at an exact version (name@1.2.3).`,
     parameters: a.schema,
     risk: 'network',
     defaultPermission: FILE_TOOLS_DEFAULT,

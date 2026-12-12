@@ -8,20 +8,20 @@ import { attachmentsOf, fileUses, modelPathOf } from './attachments';
 import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, pathFree, pathKey, textMimeFromName, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord, Origin } from '../../../lib/db/schema';
-import { conversations, currentId, draft, pathTo, updateConversation, writingOf } from '../../../state/conversations';
+import { conversations, currentId, draft, pathTo, updateConversation } from '../../../state/conversations';
 import { filesVersion } from '../../../state/stored';
 import { computed } from '@preact/signals';
 import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings } from '../../../state/feature-settings';
 import { booleanOf, fieldsOf, messageOf } from '../../../lib/parse';
-import { contributedDynamicTools, contributedTools, registerToolProvider } from '../../../state/tool-registry';
+import { registerToolProvider } from '../../../state/tool-registry';
 import { filesNote, makeFileTools, NO_FOLDER_NOTE, pathContext, RUN_CODE, DELETE_FILES, type OutsideFiles, type PlannedChange, type SkillFolders } from '../tools';
 import type { RunPlace } from '../../../components/extensions';
 import { askSites } from './sites';
 import { sandboxReach, takeOnce } from '../../../state/sandbox-sites';
 import { attachmentPath, resolveModelPath, skillPath, userPath, workRelation } from '../../../lib/model-path';
 import { checkAccess, type FileOp } from '../../../lib/file-access';
-import { loadedSkills, pickedSkills } from '../../../lib/skills/skill';
+import { pickedSkills } from '../../../lib/skills/skill';
 import type { ToolProviderContext } from '../../../state/tool-registry';
 import { t } from '../messages';
 import { t as tm } from '../../../lib/messages';
@@ -326,16 +326,7 @@ async function listInWorkDir(dir: string) {
   return filesIn(dir).map((f) => ({ path: f.path.slice(dir.length), mime: f.mime, bytes: f.bytes }));
 }
 
-/** The names of the tools a reply's model is offered now (as its answer so far makes them), as the runner sends them */
-function toolsNow(ctx: ToolProviderContext): string[] {
-  const turn = writingOf(ctx.messageId)?.value;
-  return [...new Set([...contributedTools(ctx), ...(turn ? contributedDynamicTools(ctx, turn) : [])].map((x) => x.name))];
-}
-
-/**
- * The file tools of a conversation; messages: its history and the answer so far (a file it made or a skill it loaded
- * offers more of them)
- */
+/** The file tools of a conversation; messages: its history and the answer so far (the files and skills they reach) */
 function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRecord[]) {
   const { conv } = ctx;
   const scale = resultScale(ctx.model?.contextLength);
@@ -353,11 +344,6 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
     return f;
   }
   const skills = skillsOf(messages);
-  const skillLoaded = [...loadedSkills(messages)].some((name) => skills.list().some((s) => s.name === name));
-  // As the tools' descriptions tell it, for the whole reply: what pages reach, and a model's lines (a line runs, and a
-  // page is tried, as runReach says)
-  const reach = sandboxReach();
-  const lineReach = sandboxReach(modelNetwork(settings.value));
   return makeFileTools(
     {
       workDir: dir,
@@ -423,9 +409,9 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
       python: { installed: async () => !!(await installedPython()), install: installPython },
       deletesFreely: () => settings.value.toolPermissions[DELETE_FILES] === 'allow',
       webUse: () => settings.value.modelWeb,
-      toolNames: () => toolsNow(ctx)
+      pageApi: () => settings.value.pageApi
     },
-    { skillLoaded, sees, reach, lineReach, refetch: SANDBOX_REFETCH, scale, pageApi: settings.value.pageApi }
+    { sees, refetch: SANDBOX_REFETCH, scale }
   );
 }
 
@@ -499,8 +485,7 @@ const offered = (ctx: ToolProviderContext, turn?: MessageRecord) =>
 registerToolProvider({
   id: 'files',
   label: () => t('files'),
-  // As the files the chat has to work on now allow (the working folder, a loaded skill, files outside the folder; in
-  // this answer too: makeFileTools)
+  // Made again for each step, so they reach the files and skills of the answer so far; their definitions stay the same
   tools: (ctx) => offered(ctx),
   dynamicTools: (ctx, turn) => offered(ctx, turn),
   note({ conv, history }) {

@@ -154,13 +154,20 @@ export function toAnthropic(messages: ChatMessage[]): { system: string; messages
 /** Block types a cache breakpoint may be put on */
 const CACHEABLE = new Set(['text', 'tool_use', 'tool_result', 'image', 'document']);
 
+/** A cache breakpoint on a message's last block, where one may go (a block of a kept step too) */
+function markEnd(m: AnthropicMessage | undefined) {
+  const block = m?.content.at(-1);
+  if (m && isRecord(block) && typeof block.type === 'string' && CACHEABLE.has(block.type)) m.content[m.content.length - 1] = { ...block, cache_control: { type: 'ephemeral' } };
+}
+
 export function buildAnthropicBody(req: ChatRequest): AnthropicBody {
   const { system, messages, container } = toAnthropic(req.messages);
   const p = req.params ?? {};
-  // Prompt cache: put breakpoints after the system prompt and at the end of the last message (a block of a kept step too)
-  const last = messages.at(-1);
-  const lastBlock = last?.content.at(-1);
-  if (last && isRecord(lastBlock) && typeof lastBlock.type === 'string' && CACHEABLE.has(lastBlock.type)) last.content[last.content.length - 1] = { ...lastBlock, cache_control: { type: 'ephemeral' } };
+  // Prompt cache: breakpoints after the system prompt, at the end of the request before this one (the block before the
+  // newest step of the answer), and at the end. A read looks back only 20 blocks from a breakpoint, and a long step or
+  // message (many images, a PDF's pages) would hide the start the request before wrote
+  const newest = messages.findLastIndex((m) => m.role === 'assistant');
+  for (const m of new Set([messages[newest - 1], messages.at(-1)])) markEnd(m);
   const body: AnthropicBody = {
     model: req.model,
     // The model's longest answer by default: thinking comes out of the same length, and a short one cuts long work off

@@ -387,7 +387,6 @@ const BROKEN: Record<string, Kind[]> = {
   'across a compaction': KINDS,
   'an attachment to a model with no tools': KINDS,
   'the compaction request': KINDS,
-  'a message with many images': ['anthropic']
 };
 const scenario = (name: string, kind: Kind) => (BROKEN[name]?.includes(kind) && !process.env.ALL ? it.fails : it);
 

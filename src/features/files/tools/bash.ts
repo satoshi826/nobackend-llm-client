@@ -8,10 +8,10 @@
 // which reaches the web as node's fetch does, is there while running code is (any language is on), and a line that
 // runs it asks as one that runs code does.
 import type { Tool } from '../../../lib/tools/types';
-import type { CodeScript, Gap } from '../../../lib/sandbox/shell';
+import { CODE_RUN_MS, type CodeScript, type Gap } from '../../../lib/sandbox/shell';
 import { CODE_COMMANDS, PYTHON_VERSION, type CodeLanguage } from '../../../../sandbox/shell-protocol';
 import { blockedText, codeReach, inWords, type ToolContext } from './context';
-import type { SandboxReach } from '../../../lib/sandbox/client';
+import { RUN_TIMEOUT_MS, type SandboxReach } from '../../../lib/sandbox/client';
 import { args, string } from '../../../lib/tools/args';
 import { FETCH_FILE, PREVIEW_PAGE, BASH, RUN_CODE, DELETE_FILES } from './names';
 import type { Verdict } from '../../../lib/file-access';
@@ -108,7 +108,7 @@ export const bashTool = (c: ToolContext, reach: SandboxReach, refetch: boolean):
   // python3 and node follow RUN_CODE and the languages turned on: what is turned off is not here. The description
   // takes them as the tools are made, each line as they are when it runs
   const languages = deps.codeLanguages();
-  const code = languages.length ? ` but ${languages.map((l) => ABOUT[l]).reverse().join('; and ')}; and curl. Use ${languages.length > 1 ? 'python3 and node' : CODE_COMMANDS[languages[0] ?? 'javascript']} for exact arithmetic, statistics, date math and data processing instead of working them out in your head.${codeReach(languages, reach, refetch)}` : '.';
+  const code = languages.length ? ` but ${languages.map((l) => ABOUT[l]).reverse().join('; and ')}; and curl. Use ${languages.length > 1 ? 'python3 and node' : CODE_COMMANDS[languages[0] ?? 'javascript']} for exact arithmetic, statistics and data processing, and date for dates, instead of working them out in your head.${codeReach(languages, reach, refetch)}` : '.';
   const missing = (now: CodeLanguage[]) => missingCommands((n) => deps.toolNames().includes(n), now);
   /** Whether changes the table took so ask the user, as the settings are now */
   const asks = (v: Verdict) => v === 'ask' || (v === 'askDelete' && !deps.deletesFreely());
@@ -121,7 +121,7 @@ export const bashTool = (c: ToolContext, reach: SandboxReach, refetch: boolean):
   return {
     name: BASH,
     label: BASH,
-    description: `Run a bash command line on the files you reach: the working folder (where it starts${c.hasFolder ? '' : '; none yet, so it starts in /user'}), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; \`help\` lists them) and sqlite3, with pipes, redirection and loops; ${languages.length ? '' : 'no network, '}no package managers, no other programs${code} Each call is a new shell. Changes the user must approve (${deps.deletesFreely() ? '' : 'rm, '}anything under /skills) are shown to them first; then all are made, or none.`,
+    description: `Run a bash command line on the files you reach: the working folder (where it starts${c.hasFolder ? '' : '; none yet, so it starts in /user'}), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir, date and more; \`help\` lists them) and sqlite3, with pipes, redirection, loops and functions; ${languages.length ? '' : 'no network, '}no package managers, no other programs${code} Each call is a new shell. A line stops after ${RUN_TIMEOUT_MS / 1000} s${languages.length ? ` (${CODE_RUN_MS / 1000} s with ${commandsOf(languages, 'or')})` : ''}, giving what it printed and making none of its changes. Changes the user must approve (${deps.deletesFreely() ? '' : 'rm, '}anything under /skills) are shown to them first; then all are made, or none.`,
     parameters: a.schema,
     risk: 'write',
     defaultPermission: 'allow',

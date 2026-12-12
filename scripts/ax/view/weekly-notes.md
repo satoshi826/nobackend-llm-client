@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (8) | 2125 |
+| Tool definitions (8) | 2160 |
 | System prompt | 159 |
 | Messages (text) | 221 |
-| Total | 2505 |
+| Total | 2540 |
 
 ## System prompt
 
@@ -94,10 +94,10 @@ Load the full instructions of a skill listed under "Skills".
 }
 ```
 
-### bash (378 tokens)
+### bash (413 tokens)
 
 ```
-Run a bash command line on the files you reach: the working folder (where it starts), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir and more; `help` lists them) and sqlite3, with pipes, redirection and loops; no package managers, no other programs but python3 (Pyodide, Python 3.14): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig; and node: JavaScript as Node runs it, with its built-in modules (fs over these same files; node:test for node --test) and node --check, no npm packages; and curl. Use python3 and node for exact arithmetic, statistics, date math and data processing instead of working them out in your head. node's fetch, Python's requests, urllib or pyodide.http.open_url and curl reach only the sites the user allows (the library CDNs at first); a request to another site fails, its error saying so, and the user is asked whether to allow the site: once, always, or all sites from then on, after the line: the result says which, and the line runs again to reach it. Each call is a new shell. Changes the user must approve (rm, anything under /skills) are shown to them first; then all are made, or none.
+Run a bash command line on the files you reach: the working folder (where it starts), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir, date and more; `help` lists them) and sqlite3, with pipes, redirection, loops and functions; no package managers, no other programs but python3 (Pyodide, Python 3.14): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig; and node: JavaScript as Node runs it, with its built-in modules (fs over these same files; node:test for node --test) and node --check, no npm packages; and curl. Use python3 and node for exact arithmetic, statistics and data processing, and date for dates, instead of working them out in your head. node's fetch, Python's requests, urllib or pyodide.http.open_url and curl reach only the sites the user allows (the library CDNs at first); a request to another site fails, its error saying so, and the user is asked whether to allow the site: once, always, or all sites from then on, after the line: the result says which, and the line runs again to reach it. Each call is a new shell. A line stops after 10 s (60 s with python3, node or curl), giving what it printed and making none of its changes. Changes the user must approve (rm, anything under /skills) are shown to them first; then all are made, or none.
 ```
 
 ```json

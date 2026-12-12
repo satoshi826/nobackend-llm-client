@@ -382,6 +382,7 @@ describe('bash running Python', () => {
     const c = await working('c', {});
     expect(await out(c, "python3 -c 'print(1)'")).toMatch(/python3: not in this shell, which has file and text commands only .* The user turned off running code \(Settings → Running code\)/);
     expect(await out(c, "node -e '1'")).toMatch(/node: not in this shell, which has file and text commands only .* The user turned off running code/);
+    expect((await bash(c, 'true')).description).toMatch(/no network, no package managers, no other programs\. Each call is a new shell\. A line stops after 10 s, giving what it printed and making none of its changes\./);
   });
 
   it('has no python3 while Python is turned off: the description names node only, and python3 says it is off and points to node', async () => {
@@ -391,6 +392,7 @@ describe('bash running Python', () => {
     expect(b.description).toMatch(/no other programs but node: JavaScript as Node runs it, with its built-in modules \(fs over these same files; node:test for node --test\) and node --check, no npm packages; and curl\. Use node for exact arithmetic/);
     expect(b.description).not.toMatch(/python3|Pyodide|Python's requests/);
     expect(b.description).toMatch(/node's fetch and curl reach/);
+    expect(b.description).toMatch(/A line stops after 10 s \(60 s with node or curl\), giving what it printed and making none of its changes\./);
     expect(b.plan.scripts).toMatchObject([{ argv: ['node', '-e', 'console.log(6 * 7)'] }]);
     expect((await b.run()).content).toBe('42');
     for (const line of ["python3 -c 'print(1)'", "python -c 'print(1)'"]) {

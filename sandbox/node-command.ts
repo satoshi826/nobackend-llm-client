@@ -81,7 +81,7 @@ export function nodeCommand(host: NodeHost): Command {
   return {
     name: 'node',
     summary:
-      'run JavaScript as Node runs it: process, console, timers, fetch, and fs, path, util, url, module, assert and node:test over these files; .js, .mjs and .json files by relative path, no npm packages; --test runs test files, -c checks syntax',
+      'run JavaScript as Node runs it: process, console, timers, fetch, Buffer, and fs, path, util, url, buffer, module, assert and node:test over these files; .js, .mjs and .json files by relative path, no npm packages; --test runs test files, -c checks syntax',
     usage: NODE_USAGE,
     run: (ctx) => node(ctx, host)
   };

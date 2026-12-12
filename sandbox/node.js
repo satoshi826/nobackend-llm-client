@@ -1,11 +1,11 @@
-// Runs JavaScript as Node would run it, as far as a browser worker can: CommonJS and ES modules, process, console and
-// fs/path/util/url/module over files held in memory, and assert and node:test (sandbox/node-test.js's nodeTestKit,
+// Runs JavaScript as Node would run it, as far as a browser worker can: CommonJS and ES modules, process, console, Buffer
+// and fs/path/util/url/module over files held in memory, and assert and node:test (sandbox/node-test.js's nodeTestKit,
 // which the worker's script holds too). The build puts this file into the sandbox page's script (vite.config.ts); the
 // page gives its source to a worker of its own for each run of the shell's node (sandbox/node-command.ts), so it must
 // keep to one function and use only what a worker has. It must not contain a closing script tag. It changes no global
-// but the one ES modules reach it by (Symbol.for('nodeScript')): what a script sees as process, console, the timers and
-// fetch are given to each CommonJS module, as Node gives require and module, and declared on the first line of each ES
-// module.
+// but the one ES modules reach it by (Symbol.for('nodeScript')): what a script sees as process, console, Buffer, the
+// timers and fetch are given to each CommonJS module, as Node gives require and module, and declared on the first line
+// of each ES module.
 //   nodeScript(job, host): job is { main, code or tests, args, cwd, env, stdin, files, dirs, network }:
 //     main: the script's absolute path ('/skills/x/scripts/fill.js'), or code: the code itself, run as `node -e` runs
 //     it (named [eval]), or tests: the paths of test files, run one after the other as `node --test` runs them, each
@@ -114,6 +114,7 @@ function nodeScript(job, host) {
   function stackOf(e) {
     let s = String((e && e.stack) || e);
     if (e instanceof Error && !s.includes(e.message)) s = `${e.name}: ${e.message}\n${s}`;
+    if (coded.has(e)) s = s.replace(`${e.name}: `, `${e.name} [${e.code}]: `);
     for (const [url, name] of urls) s = s.split(url).join(name);
     const lines = s.split('\n').filter((l) => !here || !l.includes(here));
     const ours = (l) => [...urls.values()].some((name) => l.includes(name));
@@ -147,6 +148,7 @@ function nodeScript(job, host) {
     const inner = (x) => inspect(x, depth - 1, [...seen, v]);
     const wrap = (items, open, close) => (items.length ? `${open} ${items.join(', ')} ${close}` : open + close);
     if (Array.isArray(v)) return depth < 0 ? '[Array]' : wrap(v.map(inner), '[', ']');
+    if (v instanceof Buffer) return `<Buffer ${Array.from(v.subarray(0, 50), (b) => b.toString(16).padStart(2, '0')).join(' ')}${v.length > 50 ? ` ... ${v.length - 50} more byte${v.length > 51 ? 's' : ''}` : ''}>`;
     if (ArrayBuffer.isView(v)) return `${v.constructor.name}(${v.length}) [${Array.prototype.slice.call(v, 0, 50).join(', ')}${v.length > 50 ? ', ...' : ''}]`;
     if (v instanceof Map) return depth < 0 ? '[Map]' : wrap([...v].map(([k, x]) => `${inner(k)} => ${inner(x)}`), `Map(${v.size}) {`, '}');
     if (v instanceof Set) return depth < 0 ? '[Set]' : wrap([...v].map(inner), `Set(${v.size}) {`, '}');
@@ -185,6 +187,404 @@ function nodeScript(job, host) {
   console.info = console.debug = console.log;
   console.warn = console.error;
 
+  // ---- Buffer: Node's, a Uint8Array that reads and writes itself in Node's encodings and number layouts ----
+  /** Node's own errors carry a code, which it prints after their name ('RangeError [ERR_OUT_OF_RANGE]: …') */
+  const coded = new WeakSet();
+  const nodeError = (Type, code, message) => {
+    const e = new Type(message);
+    e.code = code;
+    coded.add(e);
+    return e;
+  };
+  /** A value as Node's argument errors name it after "Received" */
+  const received = (v) =>
+    v === null || v === undefined
+      ? String(v)
+      : typeof v === 'string'
+        ? `type string ('${v.length > 28 ? v.slice(0, 25) + '...' : v}')`
+        : typeof v === 'object' || typeof v === 'function'
+          ? `an instance of ${(v.constructor && v.constructor.name) || 'Object'}`
+          : `type ${typeof v} (${String(v)})`;
+  const argType = (name, want, v) => nodeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" argument must be ${want}. Received ${received(v)}`);
+  const outOfRange = (name, want, v) => nodeError(RangeError, 'ERR_OUT_OF_RANGE', `The value of "${name}" is out of range. It must be ${want}. Received ${v}`);
+  /** An integer argument between min and max, checked as Node checks it */
+  function range(name, v, min, max) {
+    if (typeof v !== 'number') throw argType(name, 'of type number', v);
+    if (!Number.isInteger(v)) throw outOfRange(name, 'an integer', v);
+    if (v < min || v > max) throw outOfRange(name, `>= ${min} and <= ${max}`, v);
+    return v;
+  }
+  const kMaxLength = 2 ** 32;
+  const kStringMaxLength = 2 ** 29 - 24;
+  const ENCODINGS = new Map(Object.entries({ utf8: 'utf8', 'utf-8': 'utf8', hex: 'hex', base64: 'base64', base64url: 'base64url', latin1: 'latin1', binary: 'latin1', ascii: 'ascii', utf16le: 'utf16le', 'utf-16le': 'utf16le', ucs2: 'utf16le', 'ucs-2': 'utf16le' }));
+  /** An encoding's own name (utf8 when none is given); one Node does not know throws as Node's does */
+  function encodingName(e) {
+    if (e === undefined || e === null) return 'utf8';
+    const name = ENCODINGS.get(String(e).toLowerCase());
+    if (!name) throw nodeError(TypeError, 'ERR_UNKNOWN_ENCODING', `Unknown encoding: ${e}`);
+    return name;
+  }
+  const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const B64_VALUES = new Map([...[...B64].map((c, i) => [c, i]), ['-', 62], ['_', 63]]);
+  /** Bytes as one character each, in pieces (a long argument list would overflow the stack) */
+  const binary = (b) => {
+    let s = '';
+    for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+    return s;
+  };
+  /** A string's bytes in an encoding, as Node reads it: base64 skips what is not base64 (either alphabet), hex stops at the first pair that is not hex */
+  function encode(s, e) {
+    switch (e) {
+      case 'utf8':
+        return enc.encode(s);
+      case 'hex': {
+        const out = new Uint8Array(s.length >>> 1);
+        let n = 0;
+        while (n < out.length && /^[0-9a-fA-F]{2}$/.test(s.substr(n * 2, 2))) {
+          out[n] = parseInt(s.substr(n * 2, 2), 16);
+          n++;
+        }
+        return out.subarray(0, n);
+      }
+      case 'base64':
+      case 'base64url': {
+        const out = new Uint8Array(Math.ceil((s.length * 3) / 4));
+        let n = 0;
+        let bits = 0;
+        let held = 0;
+        for (const c of s) {
+          if (c === '=') break;
+          const v = B64_VALUES.get(c);
+          if (v === undefined) continue;
+          bits = (bits << 6) | v;
+          held += 6;
+          if (held >= 8) {
+            held -= 8;
+            out[n++] = (bits >> held) & 255;
+          }
+        }
+        return out.subarray(0, n);
+      }
+      case 'utf16le': {
+        const out = new Uint8Array(s.length * 2);
+        for (let i = 0; i < s.length; i++) {
+          out[i * 2] = s.charCodeAt(i) & 255;
+          out[i * 2 + 1] = s.charCodeAt(i) >> 8;
+        }
+        return out;
+      }
+      default:
+        return Uint8Array.from(s, (c) => c.charCodeAt(0));
+    }
+  }
+  function decode(b, e) {
+    switch (e) {
+      case 'utf8':
+        return dec.decode(b);
+      case 'hex':
+        return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+      case 'base64':
+        return btoa(binary(b));
+      case 'base64url':
+        return btoa(binary(b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      case 'utf16le': {
+        let s = '';
+        for (let i = 0; i + 1 < b.length; i += 2) s += String.fromCharCode(b[i] | (b[i + 1] << 8));
+        return s;
+      }
+      case 'ascii':
+        return binary(b.map((x) => x & 127));
+      default:
+        return binary(b);
+    }
+  }
+  const compareBytes = (a, b) => {
+    for (let i = 0; i < a.length && i < b.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+    return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
+  };
+  const isBytes = (v) => v instanceof Uint8Array;
+  /** Where indexOf, lastIndexOf and includes find a value (a number, a string in an encoding, bytes), or -1 */
+  function search(buf, v, off, e, last) {
+    if (typeof off === 'string') {
+      e = off;
+      off = undefined;
+    }
+    const n = buf.length;
+    let from = off === undefined || off === null || Number.isNaN(Number(off)) ? (last ? n : 0) : Math.trunc(Number(off));
+    if (from < 0) from += n;
+    const needle = typeof v === 'number' ? [v & 255] : typeof v === 'string' ? encode(v, encodingName(e)) : isBytes(v) ? v : null;
+    if (!needle) throw argType('value', 'one of type number or string or an instance of Buffer or Uint8Array', v);
+    const m = needle.length;
+    const at = (i) => {
+      for (let j = 0; j < m; j++) if (buf[i + j] !== needle[j]) return false;
+      return true;
+    };
+    if (last) {
+      for (let i = Math.min(from, n - m); i >= 0; i--) if (at(i)) return i;
+    } else for (let i = Math.max(from, 0); i + m <= n; i++) if (at(i)) return i;
+    return -1;
+  }
+  function swap(b, size) {
+    if (b.length % size) throw nodeError(RangeError, 'ERR_INVALID_BUFFER_SIZE', `Buffer size must be a multiple of ${size * 8}-bits`);
+    for (let i = 0; i < b.length; i += size) b.subarray(i, i + size).reverse();
+    return b;
+  }
+  /** A size Buffer.alloc takes: a number up to kMaxLength, its fraction dropped */
+  function sizeArg(name, v) {
+    if (typeof v !== 'number') throw argType(name, 'of type number', v);
+    if (!(v >= 0 && v <= kMaxLength)) throw outOfRange(name, `>= 0 and <= ${kMaxLength}`, v);
+    return Math.trunc(v);
+  }
+  class Buffer extends Uint8Array {
+    // new Buffer(string, encoding), which Node still takes, is Buffer.from; with a length, or a buffer, an offset and a
+    // length (what subarray and map make one with), a Uint8Array's
+    constructor(a, b, c) {
+      if (typeof a === 'string') super(encode(a, encodingName(b)));
+      else super(a, b, c);
+    }
+    static from(v, e, length) {
+      if (typeof v === 'string') {
+        const u = encode(v, encodingName(e));
+        return new Buffer(u.buffer, u.byteOffset, u.length);
+      }
+      // Over the same memory, as Node's
+      if (v instanceof ArrayBuffer || (typeof SharedArrayBuffer === 'function' && v instanceof SharedArrayBuffer)) {
+        const at = e === undefined ? 0 : Math.trunc(Number(e)) || 0;
+        if (at > v.byteLength) throw nodeError(RangeError, 'ERR_BUFFER_OUT_OF_BOUNDS', '"offset" is outside of buffer bounds');
+        const n = length === undefined ? v.byteLength - at : Math.trunc(Number(length)) || 0;
+        if (at + n > v.byteLength) throw nodeError(RangeError, 'ERR_BUFFER_OUT_OF_BOUNDS', '"length" is outside of buffer bounds');
+        return new Buffer(v, at, n);
+      }
+      // A copy, each value of another typed array or an array taken as a byte
+      if (ArrayBuffer.isView(v) || Array.isArray(v)) {
+        const b = new Buffer(v.length || 0);
+        b.set(v);
+        return b;
+      }
+      if (v && typeof v === 'object') {
+        if (v.type === 'Buffer' && Array.isArray(v.data)) return Buffer.from(v.data);
+        const prim = typeof v[Symbol.toPrimitive] === 'function' ? v[Symbol.toPrimitive]('string') : v.valueOf();
+        if (prim !== v && (typeof prim === 'string' || (prim && typeof prim === 'object'))) return Buffer.from(prim, e, length);
+        if (typeof v.length === 'number') return Buffer.from(Array.from(v));
+      }
+      throw nodeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received ${received(v)}`);
+    }
+    static of(...items) {
+      return Buffer.from(items);
+    }
+    static alloc(size, fill, e) {
+      const b = new Buffer(sizeArg('size', size));
+      return fill === undefined || fill === 0 ? b : b.fill(fill, e);
+    }
+    static allocUnsafe(size) {
+      return new Buffer(sizeArg('size', size));
+    }
+    static allocUnsafeSlow(size) {
+      return new Buffer(sizeArg('size', size));
+    }
+    static concat(list, total) {
+      if (!Array.isArray(list)) throw argType('list', 'an instance of Array', list);
+      list.forEach((x, i) => {
+        if (!isBytes(x)) throw argType(`list[${i}]`, 'an instance of Buffer or Uint8Array', x);
+      });
+      const n = total === undefined ? list.reduce((s, x) => s + x.length, 0) : sizeArg('length', total);
+      const out = new Buffer(n);
+      let at = 0;
+      for (const x of list) {
+        if (at >= n) break;
+        out.set(x.subarray(0, n - at), at);
+        at += Math.min(x.length, n - at);
+      }
+      return out;
+    }
+    static isBuffer(v) {
+      return v instanceof Buffer;
+    }
+    static isEncoding(e) {
+      return typeof e === 'string' && ENCODINGS.has(e.toLowerCase());
+    }
+    static byteLength(v, e) {
+      if (typeof v === 'string') return encode(v, ENCODINGS.get(String(e).toLowerCase()) || 'utf8').length;
+      if (ArrayBuffer.isView(v) || v instanceof ArrayBuffer || (typeof SharedArrayBuffer === 'function' && v instanceof SharedArrayBuffer)) return v.byteLength;
+      throw argType('string', 'of type string or an instance of Buffer or ArrayBuffer', v);
+    }
+    static compare(a, b) {
+      if (!isBytes(a)) throw argType('buf1', 'an instance of Buffer or Uint8Array', a);
+      if (!isBytes(b)) throw argType('buf2', 'an instance of Buffer or Uint8Array', b);
+      return compareBytes(a, b);
+    }
+    toString(e, start, end) {
+      const n = this.length;
+      const from = start === undefined ? 0 : Math.max(0, Math.min(n, Math.trunc(Number(start)) || 0));
+      const to = end === undefined ? n : Math.max(from, Math.min(n, Math.trunc(Number(end)) || 0));
+      return decode(this.subarray(from, to), encodingName(e));
+    }
+    toLocaleString(e, start, end) {
+      return this.toString(e, start, end);
+    }
+    toJSON() {
+      return { type: 'Buffer', data: Array.from(this) };
+    }
+    equals(other) {
+      if (!isBytes(other)) throw argType('otherBuffer', 'an instance of Buffer or Uint8Array', other);
+      return compareBytes(this, other) === 0;
+    }
+    compare(target, targetStart = 0, targetEnd = target && target.length, sourceStart = 0, sourceEnd = this.length) {
+      if (!isBytes(target)) throw argType('target', 'an instance of Buffer or Uint8Array', target);
+      return compareBytes(this.subarray(sourceStart, sourceEnd), target.subarray(targetStart, targetEnd));
+    }
+    /** As subarray: over the same memory, as Node's slice (a Uint8Array's slice copies) */
+    slice(start, end) {
+      return this.subarray(start, end);
+    }
+    indexOf(v, off, e) {
+      return search(this, v, off, e, false);
+    }
+    lastIndexOf(v, off, e) {
+      return search(this, v, off, e, true);
+    }
+    includes(v, off, e) {
+      return search(this, v, off, e, false) !== -1;
+    }
+    fill(v, off, end, e) {
+      if (typeof off === 'string') {
+        e = off;
+        off = undefined;
+        end = undefined;
+      } else if (typeof end === 'string') {
+        e = end;
+        end = undefined;
+      }
+      const from = off === undefined ? 0 : range('offset', off, 0, this.length);
+      const to = end === undefined ? this.length : range('end', end, 0, this.length);
+      const bytes = typeof v === 'string' ? encode(v, encodingName(e)) : isBytes(v) ? v : null;
+      if (!bytes || !bytes.length) return super.fill(bytes ? 0 : Number(v) & 255, from, to);
+      for (let i = from, j = 0; i < to; i++, j = (j + 1) % bytes.length) this[i] = bytes[j];
+      return this;
+    }
+    /** Writes as much of the string as fits, whole characters only (as Node), and gives how many bytes it wrote */
+    write(s, off, length, e) {
+      if (typeof s !== 'string') throw argType('string', 'of type string', s);
+      if (typeof off === 'string') {
+        e = off;
+        off = undefined;
+        length = undefined;
+      } else if (typeof length === 'string') {
+        e = length;
+        length = undefined;
+      }
+      const from = off === undefined ? 0 : range('offset', off, 0, this.length);
+      const room = Math.min(this.length - from, length === undefined ? Infinity : range('length', length, 0, this.length));
+      const name = encodingName(e);
+      let bytes = encode(s, name);
+      if (bytes.length > room) {
+        let cut = room;
+        if (name === 'utf8') while (cut > 0 && (bytes[cut] & 0xc0) === 0x80) cut--;
+        if (name === 'utf16le') cut -= cut % 2;
+        bytes = bytes.subarray(0, cut);
+      }
+      this.set(bytes, from);
+      return bytes.length;
+    }
+    copy(target, targetStart = 0, sourceStart = 0, sourceEnd = this.length) {
+      if (!isBytes(target)) throw argType('target', 'an instance of Buffer or Uint8Array', target);
+      const to = range('targetStart', targetStart, 0, Infinity);
+      const from = range('sourceStart', sourceStart, 0, this.length);
+      const end = Math.min(range('sourceEnd', sourceEnd, 0, Infinity), this.length);
+      if (to >= target.length || from >= end) return 0;
+      const part = this.subarray(from, Math.min(end, from + target.length - to));
+      target.set(part, to);
+      return part.length;
+    }
+    swap16() {
+      return swap(this, 2);
+    }
+    swap32() {
+      return swap(this, 4);
+    }
+    swap64() {
+      return swap(this, 8);
+    }
+  }
+  Buffer.poolSize = 8192;
+  // readUInt8 … writeDoubleBE, readBigInt64LE …: through a DataView, the offset and the value checked as Node checks
+  // them; each UInt name has its Uint alias, as in Node
+  const at = (b, offset, size) => {
+    if (typeof offset === 'number' && Number.isInteger(offset) && b.length < size) throw nodeError(RangeError, 'ERR_BUFFER_OUT_OF_BOUNDS', 'Attempt to access memory outside buffer bounds');
+    return range('offset', offset, 0, b.length - size);
+  };
+  const valueIn = (v, min, max) => {
+    if (min === undefined) return Number(v);
+    if (typeof min === 'bigint') {
+      if (typeof v !== 'bigint') throw argType('value', 'of type bigint', v);
+      if (v < min || v > max) throw outOfRange('value', `>= ${min}n and <= ${max}n`, v + 'n');
+      return v;
+    }
+    v = +v;
+    if (!(v >= min && v <= max)) throw outOfRange('value', `>= ${min} and <= ${max}`, v);
+    return v;
+  };
+  const view = (b) => new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const NUMBERS = [
+    ['UInt8', 1, 'Uint8', 0, 255],
+    ['Int8', 1, 'Int8', -128, 127],
+    ['UInt16', 2, 'Uint16', 0, 0xffff],
+    ['Int16', 2, 'Int16', -0x8000, 0x7fff],
+    ['UInt32', 4, 'Uint32', 0, 0xffffffff],
+    ['Int32', 4, 'Int32', -0x80000000, 0x7fffffff],
+    ['Float', 4, 'Float32'],
+    ['Double', 8, 'Float64'],
+    ['BigUInt64', 8, 'BigUint64', 0n, 2n ** 64n - 1n],
+    ['BigInt64', 8, 'BigInt64', -(2n ** 63n), 2n ** 63n - 1n]
+  ];
+  const aliases = (name) => (name.includes('UInt') ? [name, name.replace('UInt', 'Uint')] : [name]);
+  for (const [name, size, type, min, max] of NUMBERS)
+    for (const end of size === 1 ? [''] : ['LE', 'BE']) {
+      const little = end === 'LE';
+      const read = function (offset = 0) {
+        return view(this)['get' + type](at(this, offset, size), little);
+      };
+      const write = function (value, offset = 0) {
+        const i = at(this, offset, size);
+        view(this)['set' + type](i, valueIn(value, min, max), little);
+        return i + size;
+      };
+      for (const n of aliases(name)) {
+        Buffer.prototype['read' + n + end] = read;
+        Buffer.prototype['write' + n + end] = write;
+      }
+    }
+  // readUIntLE(offset, byteLength) and the like: integers of 1 to 6 bytes
+  for (const signed of [false, true])
+    for (const little of [true, false]) {
+      const name = (signed ? 'Int' : 'UInt') + (little ? 'LE' : 'BE');
+      const index = (i, n) => (little ? i : n - 1 - i);
+      const read = function (offset, byteLength) {
+        const n = range('byteLength', byteLength, 1, 6);
+        const i0 = at(this, offset, n);
+        let v = 0;
+        for (let i = 0; i < n; i++) v += this[i0 + index(i, n)] * 2 ** (8 * i);
+        return signed && v >= 2 ** (8 * n - 1) ? v - 2 ** (8 * n) : v;
+      };
+      const write = function (value, offset, byteLength) {
+        const n = range('byteLength', byteLength, 1, 6);
+        const i0 = at(this, offset, n);
+        const top = 2 ** (8 * n);
+        let v = valueIn(value, signed ? -top / 2 : 0, signed ? top / 2 - 1 : top - 1);
+        if (v < 0) v += top;
+        for (let i = 0; i < n; i++) {
+          this[i0 + index(i, n)] = v % 256;
+          v = Math.floor(v / 256);
+        }
+        return i0 + n;
+      };
+      for (const n of aliases(name)) {
+        Buffer.prototype['read' + n] = read;
+        Buffer.prototype['write' + n] = write;
+      }
+    }
+  const bufferModule = { Buffer, constants: { MAX_LENGTH: kMaxLength, MAX_STRING_LENGTH: kStringMaxLength }, kMaxLength, kStringMaxLength, atob, btoa, ...(typeof Blob === 'function' ? { Blob } : {}) };
+
   // ---- files ----
   const files = new Map(Object.entries(job.files));
   const dirs = new Set(['/']);
@@ -214,22 +614,14 @@ function nodeScript(job, host) {
   const abs = (p) => path.resolve(p instanceof URL ? decodeURIComponent(p.pathname) : String(p));
   const encodingOf = (o) => (typeof o === 'string' ? o : (o && o.encoding) || null);
   const utf8 = (e) => /^utf-?8$/i.test(e);
-  /** A file's bytes as readFileSync gives them: a Uint8Array whose toString() decodes it, as a Buffer's does */
-  class FileBytes extends Uint8Array {
-    toString(e = 'utf8') {
-      if (e === 'base64') return btoa(Array.from(this, (b) => String.fromCharCode(b)).join(''));
-      if (e === 'hex') return Array.from(this, (b) => b.toString(16).padStart(2, '0')).join('');
-      if (e === 'latin1' || e === 'binary') return Array.from(this, (b) => String.fromCharCode(b)).join('');
-      return dec.decode(this);
-    }
-  }
-  const bytesOf = (v) => new FileBytes(typeof v === 'string' ? enc.encode(v) : v);
-  /** Data given to a write, kept as text or bytes */
+  /** A file's bytes as readFileSync gives them: a Buffer of its own (changing it changes no file) */
+  const bytesOf = (v) => Buffer.from(v);
+  /** Data given to a write, kept as text or bytes (a plain Uint8Array, as the run gives them back) */
   const dataOf = (data, e) => {
     if (typeof data === 'string') {
-      if (e === 'base64') return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-      if (e === 'hex') return Uint8Array.from(data.match(/../g) || [], (h) => parseInt(h, 16));
-      return data;
+      if (!e || utf8(e)) return data;
+      const b = Buffer.from(data, e);
+      return new Uint8Array(b.buffer, b.byteOffset, b.length);
     }
     if (data instanceof ArrayBuffer) return new Uint8Array(data.slice(0));
     if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice();
@@ -549,11 +941,11 @@ function nodeScript(job, host) {
       fileURLToPath: (u) => decodeURIComponent(new URL(String(u)).pathname),
       pathToFileURL: (p) => new URL('file://' + encodeURI(path.resolve(p)))
     };
-    const builtins = { fs, 'fs/promises': fs.promises, path, 'path/posix': path, util, process, timers, url, assert: kit.assert, 'assert/strict': kit.assert.strict };
+    const builtins = { fs, 'fs/promises': fs.promises, path, 'path/posix': path, util, process, timers, url, buffer: bufferModule, assert: kit.assert, 'assert/strict': kit.assert.strict };
     builtins.module = { builtinModules: Object.keys(builtins), createRequire: (f) => requireFrom(path.dirname(String(f).startsWith('file:') ? url.fileURLToPath(f) : String(f))) };
     const notFound = (id) => {
       const e = new Error(
-        `Cannot find module '${id}'. A script here can require or import fs, path, util, url, module, assert, node:test and its skill's own .js, .mjs and .json files by a relative path: this is not Node, and no other package is installed.`
+        `Cannot find module '${id}'. A script here can require or import fs, path, util, url, buffer, module, assert, node:test and its skill's own .js, .mjs and .json files by a relative path: this is not Node, and no other package is installed.`
       );
       e.code = 'MODULE_NOT_FOUND';
       return e;
@@ -622,8 +1014,8 @@ function nodeScript(job, host) {
     // Static and dynamic imports and `export ... from` with a string (as in sandbox/rewrite.js)
     const IMPORT = /(\b(?:import|export)\b[\w\s{},*$]*?\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)(['"])([^'"\n]+)\2/g;
     // What Node gives every module as a global
-    const SCOPE = ['process', 'console', 'global', 'setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', 'clearImmediate', 'fetch'];
-    const bridge = { scope: { process, console, global: globalThis, ...timers, fetch }, values: [] };
+    const SCOPE = ['process', 'console', 'global', 'Buffer', 'setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', 'clearImmediate', 'fetch'];
+    const bridge = { scope: { process, console, global: globalThis, Buffer, ...timers, fetch }, values: [] };
     globalThis[Symbol.for('nodeScript')] = bridge;
     const moduleUrls = new Map(); // a file or 'node:fs' → the URL of its module
     // A JSON file is a JavaScript module of its value: the CSP blocks JSON modules (they load as connect-src), so the

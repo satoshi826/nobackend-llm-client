@@ -97,7 +97,7 @@ process.stderr.write('warned\\n');`,
     expect(r.written).toEqual({ '/work/out/deep/hello.txt': 'Hello world', '/work/bytes.bin': new Uint8Array([0, 1, 2]), '/work/log.txt': 'ab' });
   });
 
-  it('reads bytes as a Buffer-like Uint8Array, and its standard input by fd 0 or /dev/stdin', async () => {
+  it('reads bytes as a Buffer, and its standard input by fd 0 or /dev/stdin', async () => {
     const r = await run(
       {
         '/skill/scripts/main.js': `const fs = require('fs');
@@ -111,6 +111,20 @@ try { fs.readFileSync('missing.txt'); } catch (e) { console.log(e.code, e.messag
     );
     expect(r.stdout).toBe("3 ff0010 true\npiped in 9 /work\nENOENT ENOENT: no such file or directory, open '/work/missing.txt'\n");
     expect(r.written).toEqual({});
+  });
+
+  it('reads a file without an encoding as a Buffer of its own, and writes a Buffer as its bytes', async () => {
+    const r = await run({
+      '/skill/scripts/main.js': `const fs = require('fs');
+const b = fs.readFileSync('/work/a.txt');
+b[0] = 72;
+console.log(Buffer.isBuffer(b), b, b.toString(), fs.readFileSync('/work/a.txt', 'utf8'));
+fs.writeFileSync('/work/out.bin', Buffer.from('ff00', 'hex'));
+fs.promises.readFile('/work/a.txt').then((p) => console.log(Buffer.isBuffer(p), p.readUInt16BE(0)));`,
+      '/work/a.txt': 'hi'
+    });
+    expect(r.stdout).toBe('true <Buffer 48 69> Hi hi\ntrue 26729\n');
+    expect(r.written).toEqual({ '/work/out.bin': new Uint8Array([255, 0]) });
   });
 
   it('gives back the files it was given that are gone and every folder, empty ones it was given among them', async () => {
@@ -182,7 +196,7 @@ helper.fail();`,
       expect(esm.stderr).toContain(`require() of ES module ${file}: it can only be imported here`);
     }
     const pkg = await run({ '/skill/scripts/main.js': "require('lodash');" });
-    expect(pkg.stderr).toContain("Cannot find module 'lodash'. A script here can require or import fs, path, util, url, module, assert, node:test and its skill's own .js, .mjs and .json files");
+    expect(pkg.stderr).toContain("Cannot find module 'lodash'. A script here can require or import fs, path, util, url, buffer, module, assert, node:test and its skill's own .js, .mjs and .json files");
   });
 
   it('runs an ES module: .mjs, or a .js with module syntax, with its imports, top-level await and import.meta', async () => {
@@ -540,5 +554,123 @@ describe('the network', () => {
     expect(r.code).toBe(1);
     expect(r.stderr).toContain('Cannot import https://api.example/mod.js: api.example is not among the sites the sandbox may reach (Settings → Running code): the user is asked whether to allow it, and a site allowed is reached when this runs again');
     expect(blocked.mock.calls).toEqual([['https://api.example/mod.js']]);
+  });
+});
+
+describe('Buffer, as Node has it', () => {
+  const lines = async (code: string) => {
+    const r = await nodeScript({ code, args: [], cwd: '/work', files: {} }, host);
+    expect(r.stderr).toBe('');
+    return r.stdout.split('\n').slice(0, -1);
+  };
+
+  it('makes one from text in each encoding, from arrays, array buffers and other buffers, and gives the text back', async () => {
+    expect(
+      await lines(`const show = (b) => console.log(b.toString('hex'));
+show(Buffer.from('héllo'));
+show(Buffer.from('aGk=', 'base64')); show(Buffer.from('a G-_', 'base64url')); show(Buffer.from('aGk', 'base64'));
+show(Buffer.from('0aFfzz', 'hex')); show(Buffer.from('é\\u0100', 'latin1')); show(Buffer.from('hi', 'utf16le'));
+show(Buffer.from([1, 256, -1])); show(Buffer.from(new Uint16Array([0x1234]))); show(Buffer.from({ type: 'Buffer', data: [7] }));
+const ab = new Uint8Array([1, 2, 3, 4]).buffer;
+const view = Buffer.from(ab, 1, 2); new Uint8Array(ab)[1] = 9; show(view);
+const copy = Buffer.from(view); view[0] = 0; show(copy);
+const b = Buffer.from('héllo wörld');
+console.log(b.toString(), b.toString('utf8', 0, 6), b.toString('base64'), b.toString('base64url'), b.toString('latin1').length);
+console.log(Buffer.from([0xe9, 0xff]).toString('ascii'), Buffer.from('hi', 'utf16le').toString('ucs2'), String(Buffer.from('x')), new Buffer('ab', 'hex').length);
+console.log(Buffer.byteLength('héllo'), Buffer.byteLength('aGk=', 'base64'), Buffer.byteLength(new ArrayBuffer(3)), Buffer.isEncoding('UTF-8'), Buffer.isEncoding('nope'));
+try { Buffer.from('x', 'nope'); } catch (e) { console.log(e.name, e.code, e.message); }
+try { Buffer.from(5); } catch (e) { console.log(e.code, e.message); }`)
+    ).toEqual([
+      '68c3a96c6c6f',
+      '6869',
+      '686fbf',
+      '6869',
+      '0aff',
+      'e900',
+      '68006900',
+      '0100ff',
+      '34',
+      '07',
+      '0903',
+      '0903',
+      'héllo wörld héllo aMOpbGxvIHfDtnJsZA== aMOpbGxvIHfDtnJsZA 13',
+      'i\u007f hi x 1',
+      '6 2 3 true false',
+      'TypeError ERR_UNKNOWN_ENCODING Unknown encoding: nope',
+      'ERR_INVALID_ARG_TYPE The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received type number (5)'
+    ]);
+  });
+
+  it('allocates, concatenates, compares, searches, fills, writes and copies as Node does', async () => {
+    expect(
+      await lines(`const h = (b) => b.toString('hex');
+console.log(h(Buffer.alloc(3)), h(Buffer.alloc(5, 'ab')), h(Buffer.alloc(2, 7)), Buffer.allocUnsafe(2).length);
+const c = Buffer.concat([Buffer.from('ab'), new Uint8Array([99]), Buffer.from('de')]);
+console.log(c.toString(), Buffer.concat([c, c], 7).toString(), Buffer.concat([]).length);
+const s = c.slice(1, 3); s[0] = 66; const sub = c.subarray(-2);
+console.log(c.toString(), Buffer.isBuffer(s), Buffer.isBuffer(sub), sub.toString(), Buffer.isBuffer(c.map((x) => x + 1)));
+console.log(Buffer.from('abc').equals(Buffer.from('abc')), Buffer.compare(Buffer.from('a'), Buffer.from('b')), Buffer.from('b').compare(Buffer.from('ab')), [Buffer.from('b'), Buffer.from('a')].sort(Buffer.compare).join(','));
+const t = Buffer.from('a,b,,a');
+console.log(t.indexOf(','), t.indexOf(',', 2), t.indexOf(Buffer.from(',,')), t.lastIndexOf('a'), t.indexOf(98), t.includes('z'), t.indexOf('a', -1));
+const w = Buffer.alloc(6);
+console.log(w.write('héllo'), h(w), w.write('zz', 4), w.write('ab', 1, 'hex'), h(w), h(Buffer.alloc(4).fill('xy', 1)));
+const target = Buffer.alloc(4, '.');
+console.log(Buffer.from('abcd').copy(target, 1, 1), target.toString(), h(Buffer.from([1, 2, 3, 4]).swap16()), h(Buffer.from([1, 2, 3, 4]).swap32()));
+console.log(JSON.stringify(Buffer.from('hi')), JSON.stringify({ b: Buffer.from([1]) }));
+console.log(Buffer.alloc(51), [Buffer.alloc(1)], Buffer.alloc(0));
+const { Buffer: B, kMaxLength, constants } = require('buffer');
+console.log(B === Buffer, kMaxLength === constants.MAX_LENGTH, typeof require('node:buffer').atob);`)
+    ).toEqual([
+      '000000 6162616261 0707 2',
+      'abcde abcdeab 0',
+      'aBcde true true de true',
+      'true -1 1 a,b',
+      '1 3 3 5 2 false 5',
+      '6 68c3a96c6c6f 2 1 68aba96c7a7a 00787978',
+      '3 .bcd 02010403 04030201',
+      '{"type":"Buffer","data":[104,105]} {"b":{"type":"Buffer","data":[1]}}',
+      `<Buffer ${Array(50).fill('00').join(' ')} ... 1 more byte> [ <Buffer 00> ] <Buffer >`,
+      'true true function'
+    ]);
+  });
+
+  it('reads and writes numbers in each layout, and refuses an offset or a value out of range as Node does', async () => {
+    const r = await nodeScript(
+      {
+        code: `const b = Buffer.alloc(8);
+console.log(b.writeUInt16LE(0x1234), b.writeUInt16BE(0x1234, 2), b.writeInt32LE(-2, 4), b.toString('hex'));
+console.log(b.readUInt8(0), b.readUint16LE(0), b.readUInt16BE(2), b.readInt32LE(4), b.readUInt32BE(4), b.readInt8(4), b.readInt16BE(4));
+console.log(b.writeDoubleBE(1.5), b.readDoubleBE(0), b.writeFloatLE(0.5, 4), b.readFloatLE(4), b.writeBigUInt64LE(2n ** 64n - 1n), b.readBigInt64LE(0));
+console.log(b.writeUIntBE(0x123456, 0, 3), b.readUIntBE(0, 3).toString(16), b.writeIntLE(-5, 0, 6), b.readIntLE(0, 6), b.readUIntLE(0, 6));
+for (const f of [() => b.readUInt32LE(5), () => b.readUInt8(1.5), () => b.readUInt8('1'), () => Buffer.alloc(1).readUInt16LE(), () => b.writeUInt8(256), () => b.writeBigInt64LE(1)])
+  try { f(); } catch (e) { console.log(e.name, e.code, e.message); }
+b.readInt16LE(7);`,
+        args: [],
+        cwd: '/work',
+        files: {}
+      },
+      host
+    );
+    expect(r.stdout.split('\n')).toEqual([
+      '2 4 8 34121234feffffff',
+      '52 4660 4660 -2 4278190079 -2 -257',
+      '8 1.5 8 0.5 8 -1n',
+      '3 123456 6 -5 281474976710651',
+      'RangeError ERR_OUT_OF_RANGE The value of "offset" is out of range. It must be >= 0 and <= 4. Received 5',
+      'RangeError ERR_OUT_OF_RANGE The value of "offset" is out of range. It must be an integer. Received 1.5',
+      `TypeError ERR_INVALID_ARG_TYPE The "offset" argument must be of type number. Received type string ('1')`,
+      'RangeError ERR_BUFFER_OUT_OF_BOUNDS Attempt to access memory outside buffer bounds',
+      'RangeError ERR_OUT_OF_RANGE The value of "value" is out of range. It must be >= 0 and <= 255. Received 256',
+      'TypeError ERR_INVALID_ARG_TYPE The "value" argument must be of type bigint. Received type number (1)',
+      ''
+    ]);
+    // An error nothing caught is printed with its code, as Node prints it
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/^RangeError \[ERR_OUT_OF_RANGE\]: The value of "offset" is out of range\. It must be >= 0 and <= 6\. Received 7\n/);
+  });
+
+  it('is there in an ES module, and imported from node:buffer', async () => {
+    const r = await nodeScript({ code: "import { Buffer as B } from 'node:buffer';\nconsole.log(B === Buffer, Buffer.from('ok').toString('base64'));", args: [], cwd: '/work', files: {} }, host);
+    expect(r).toMatchObject({ code: 0, stdout: 'true b2s=\n' });
   });
 });

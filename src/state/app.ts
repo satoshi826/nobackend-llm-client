@@ -20,6 +20,7 @@ import { holdData, tabState } from './tab';
 import { checkDataKept } from './keep-data';
 import { checkStoredData, noteCleared, watchStoredData } from './mirror';
 import { stopFolderCopy, watchFolderCopy } from './folder-copy';
+import { watchFolderBackup } from './folder-backup';
 
 
 export const ready = signal(false);
@@ -80,6 +81,7 @@ async function start() {
   await checkStoredData();
   watchStoredData();
   watchFolderCopy();
+  watchFolderBackup();
   // The vault page loads in its frame while the stored data is read (it is awaited before the first screen,
   // which depends on whether keys are set)
   const keys = connectKeys();

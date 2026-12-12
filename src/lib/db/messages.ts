@@ -11,6 +11,7 @@ export const t = defineMessages(
     'files.badName': '{path} はフォルダに保存できない名前です。「.」で始まるフォルダとシステムが使う名前は使えません。名前を変えてください。',
     'files.folderNotAllowed': 'フォルダ「{folder}」を使う許可がありません。「ファイル」タブで許可してください。',
     'files.folderTaken': 'フォルダに同じ名前のファイルがすでにあるため、移せませんでした（{paths} など {count} 件）。空のフォルダを選んでください。',
+    'files.backupTaken': 'フォルダに同じ名前のファイルがすでにあるため、バックアップしませんでした（{paths} など {count} 件）。空のフォルダを選んでください。',
     'files.tooLarge': '{path} は 30 MB を超えるため、アプリでは開けません。',
     'images.noData': '画像のデータが見つかりませんでした。',
     'sealed.locked': 'データがロックされています。パスフレーズで解錠してください。'
@@ -25,6 +26,7 @@ export const t = defineMessages(
       'files.badName': "{path} can't be saved in the folder: folders whose names start with \".\" and names the system uses aren't allowed. Choose another name.",
       'files.folderNotAllowed': 'The app isn\'t allowed to use the folder "{folder}". Allow it in the Files tab.',
       'files.folderTaken': "The folder already has files with the same names ({paths}; {count} in all), so the files weren't moved. Choose an empty folder.",
+      'files.backupTaken': "The folder already has files with the same names ({paths}; {count} in all), so nothing was backed up. Choose an empty folder.",
       'files.tooLarge': "{path} is larger than 30 MB, so the app can't open it.",
       'images.noData': 'The image data was not found.',
       'sealed.locked': 'Your data is locked. Unlock it with your passphrase.'
@@ -38,6 +40,7 @@ export const t = defineMessages(
       'files.badName': '{path} 无法保存到文件夹：不能使用以“.”开头的文件夹名和系统使用的名称。请更换名称。',
       'files.folderNotAllowed': '应用没有使用文件夹“{folder}”的权限。请在“文件”标签页中允许。',
       'files.folderTaken': '文件夹中已有同名文件（{paths} 等，共 {count} 个），因此未能移动。请选择一个空文件夹。',
+      'files.backupTaken': '文件夹中已有同名文件（{paths} 等，共 {count} 个），因此未备份。请选择一个空文件夹。',
       'files.tooLarge': '{path} 超过 30 MB，应用无法打开。',
       'images.noData': '找不到图像数据。',
       'sealed.locked': '数据已锁定。请用口令解锁。'

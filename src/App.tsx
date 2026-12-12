@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { dataStopped, ready, restoreHeldData, startFailed } from './state/app';
 import { tabState, takeOver } from './state/tab';
 import { pickedFolder, restoreFolderCopy } from './state/folder-copy';
+import { backupFolder } from './state/folder-backup';
 import { backgroundImage, backgroundOf, GLOW_PRESETS, loadBackgroundImage } from './state/background';
 import { uiLang } from './state/settings';
 import { dataLock, dataWork } from './state/lock';
@@ -137,13 +138,14 @@ const reloadButton = () => (
 );
 
 /**
- * The browser deleted the data while the app was open: the copy in the folder the files are kept in can come back
- * (and, when that fails, what the page still holds), or none of it
+ * The browser deleted the data while the app was open: the copy in the folder the files are kept in, or backed up
+ * to, can come back (and, when that fails, what the page still holds), or none of it
  */
 function Cleared() {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const folder = pickedFolder();
+  const backup = pickedFolder() ? null : backupFolder.peek()?.folder;
+  const folder = pickedFolder() ?? backup ?? null;
   const run = (restore: () => Promise<void>) => {
     setBusy(true);
     restore().catch((e: unknown) => {
@@ -152,7 +154,7 @@ function Cleared() {
     });
   };
   return (
-    <Stopped title={t('app.clearedTitle')} text={folder ? t('app.clearedFolderText', { folder: folder.name }) : t('app.clearedText')}>
+    <Stopped title={t('app.clearedTitle')} text={folder ? t(backup ? 'app.clearedBackupText' : 'app.clearedFolderText', { folder: folder.name }) : t('app.clearedText')}>
       {failed && <p class="mt-3 text-sm text-danger">{failed}</p>}
       <div class="flex flex-wrap justify-center gap-2">
         {folder && (

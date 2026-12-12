@@ -6,13 +6,12 @@
 import { db, type StoredRow } from './schema';
 import { currentDataKey, seal } from './sealed';
 import { contentRows } from './contents';
-import { dbStore } from './file-store.db';
+import { dbStore, storedFiles } from './file-store.db';
 import { folderStore } from './folder-store';
 import { canPickFolder, isFolderHandle, pickedDisk, pickFolder } from './picked-folder';
 import { FOLDER_SETTING, type FolderAccess, type FolderChoice } from './file-store';
 import { formatNumber, TranslatedError } from '../i18n';
 import { t } from './messages';
-import { Tree } from '../vfs/tree';
 import type { Store } from '../vfs/store';
 import type { FileNode } from '../vfs/types';
 
@@ -60,14 +59,6 @@ export const fileStore: Store = {
     await active.reseal?.(from, to, onProgress);
   }
 };
-
-/** The files with their paths, as the database keeps them */
-async function storedFiles(): Promise<{ node: FileNode; path: string }[]> {
-  const nodes = await dbStore.list();
-  const tree = new Tree();
-  tree.put(nodes);
-  return nodes.filter((n): n is FileNode => n.kind === 'file').map((node) => ({ node, path: tree.pathOf(node.id) }));
-}
 
 /** Stops when the files cannot be moved as they are: what is missing, as an error the user reads */
 const moveRefused = (paths: string[]) => new TranslatedError(() => t('files.folderTaken', { paths: paths.slice(0, 3).join(', '), count: formatNumber(paths.length) }));

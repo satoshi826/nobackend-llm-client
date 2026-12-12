@@ -11,7 +11,7 @@ import { appleMobile, installApp, installPrompt, NOTE_AGAIN, requestKeepData, ru
 import { isStreaming } from '../../state/runs';
 import { saveSettings, settings } from '../../state/settings';
 import { openSettings, showToast } from '../../state/ui';
-import { canPickFolder, moveToFolder } from '../data-folder';
+import { canKeepInFolder, moveToFolder } from '../data-folder';
 import { androidChromeTab } from '../device';
 import { Button, Icon } from '../ui';
 import { around, t as tc } from '../messages';
@@ -30,7 +30,7 @@ function usedAWhile() {
 export function KeepNote() {
   const last = settings.value.keepNoteAt;
   if (!warnDataAtRisk.value || isStreaming.value || (last && Date.now() - last < NOTE_AGAIN) || !usedAWhile()) return null;
-  const way: Way = canPickFolder && runsInstalled() ? 'folder' : installPrompt.value ? 'install' : appleMobile ? 'ios' : androidChromeTab ? 'android' : 'ask';
+  const way: Way = canKeepInFolder && runsInstalled() ? 'folder' : installPrompt.value ? 'install' : appleMobile ? 'ios' : androidChromeTab ? 'android' : 'ask';
   const close = () => void saveSettings({ keepNoteAt: Date.now() });
   const take = async () => {
     close();

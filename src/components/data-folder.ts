@@ -1,12 +1,16 @@
 // Keeping the files, and with them a copy of the data, in a folder the user picks (lib/db/file-store.web.ts,
 // state/folder-copy.ts): moving the files there and back (Settings → Files, Settings → Privacy and data, the note
-// that the data is at risk), and bringing the data back from a folder's copy (the notice of a database found empty,
-// Settings → Privacy and data, and a folder holding a copy picked for the files), each once the user confirms
+// that the data is at risk), or, where the browser forgets the folder's leave, picking the folder backed up to
+// (state/folder-backup.ts); and bringing the data back from a folder's copy (the notice of a database found empty,
+// Settings → Privacy and data, and a folder holding a copy picked for the files or for backups), each once the user
+// confirms
 import { signal } from '@preact/signals';
 import { folderChoice } from '../lib/db/files';
 import { formatNumber } from '../lib/i18n';
 import { messageOf } from '../lib/parse';
 import { holdsCopy, restoreFolderCopy } from '../state/folder-copy';
+import { backsUpToFolder, useBackupFolder } from '../state/folder-backup';
+import { ownsCopy } from '../lib/db/folder-copy';
 import { dataWork } from '../state/lock';
 import { showToast } from '../state/ui';
 import { askConfirm } from './ConfirmDialog';
@@ -14,6 +18,9 @@ import { t } from './messages';
 
 /** Where the browser lets the user pick a folder */
 export const canPickFolder = !!folderChoice;
+
+/** Where the files can be kept in a folder: the browser lets the user pick one, and keeps the leave to use it */
+export const canKeepInFolder = canPickFolder && !backsUpToFolder;
 
 /** While the files are being moved: how far it got (null when not moving) */
 export const moving = signal<string | null>(null);
@@ -76,4 +83,31 @@ export async function restoreFromFolder(given?: FileSystemDirectoryHandle): Prom
     showToast(t('app.restoreHeldFailed', { message: messageOf(e) }), 'error');
   }
   return true;
+}
+
+/**
+ * Asks for a folder to back up to, and backs up into it. A folder that holds another database's copy offers to bring
+ * that back instead
+ */
+export async function chooseBackupFolder() {
+  const handle = await folderChoice?.pick().catch((e: unknown) => {
+    showToast(t('backup.failed', { message: messageOf(e) }), 'error');
+    return null;
+  });
+  if (!handle) return;
+  if ((await holdsCopy(handle)) && !(await ownsCopy(handle))) {
+    await restoreFromFolder(handle);
+    return;
+  }
+  await runBackup(() => useBackupFolder(handle));
+}
+
+/** Runs a backup, and says how it went */
+export async function runBackup(run: () => Promise<void>) {
+  try {
+    await run();
+    showToast(t('backup.done'));
+  } catch (e) {
+    showToast(t('backup.failed', { message: messageOf(e) }), 'error');
+  }
 }

@@ -1,15 +1,16 @@
 // The copy of the data kept in the folder the files are kept in (lib/db/folder-copy.ts). Written in the tab that uses
 // the data, a few seconds after the data changes and when the page is hidden, while the app may use the folder; the
 // groups not yet written are kept in localStorage, so neither a reload nor a folder waiting for the user's leave loses
-// one. Brought back from the screen shown when the browser deleted the data while the app was open, the notice of a
-// database found empty, Settings → Privacy and data, and when the user picks a folder holding a copy for the files.
+// one; where the folder is a backup (state/folder-backup.ts), they wait for the next backup. Brought back from the
+// screen shown when the browser deleted the data while the app was open, the notice of a database found empty,
+// Settings → Privacy and data, and when the user picks a folder holding a copy for the files or for backups.
 import { messageOf, stringsOf } from '../lib/parse';
 import { signal } from '@preact/signals';
 import { onTableWrite } from '../lib/db/changes';
 import { folderChoice } from '../lib/db/files';
 import { groupOf, readCopy, readCopyInfo, removeCopy, restoreCopy, writeCopy } from '../lib/db/folder-copy';
 import { readStored, writeStored } from '../lib/db/mirror';
-import { askLeave } from '../lib/db/picked-folder';
+import { askLeave, folderLeaveForgotten } from '../lib/db/picked-folder';
 import { db } from '../lib/db/schema';
 import { currentDataKey, setDataKey } from '../lib/db/sealed';
 import { importDataKey } from '../lib/crypto/data';
@@ -105,6 +106,22 @@ registerDataLoader(
   { later: true }
 );
 
+/** A backup writes the copy into its folder: the groups changed since the last one, or all of them (whole) */
+export async function backUpCopy(root: FileSystemDirectoryHandle, whole: boolean) {
+  const groups = [...pending];
+  const wasAll = all;
+  pending.clear();
+  all = false;
+  try {
+    await writeCopy(root, whole || wasAll ? 'all' : groups, true);
+    keepPending();
+  } catch (e) {
+    for (const g of groups) pending.add(g);
+    all ||= wasAll;
+    throw e;
+  }
+}
+
 /** Another browser wrote the copy: this one writes it whole from now on */
 export async function takeOverCopy() {
   const root = folderChoice?.picked();
@@ -157,7 +174,9 @@ export async function restoreFolderCopy(root: FileSystemDirectoryHandle, o: { he
     from = await importDataKey(await vault.dataKey('unwrap-data-key', copy.wrapped));
   }
   stopFolderCopy();
-  await restoreCopy(root, copy, from, o.onProgress);
+  // Where the folder is a backup, the files come back with the copy (it holds their contents); one of a folder the files
+  // were kept in leaves that folder set as their place, to be brought into the app (state/folder-backup.ts)
+  await restoreCopy(root, copy, from, folderLeaveForgotten && copy.backup ? 'backup' : 'files', o.onProgress);
   pending.clear();
   keepPending();
   try {

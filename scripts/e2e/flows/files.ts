@@ -3,7 +3,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import type { Page } from 'playwright';
-import { addVenice, answer, ask, type Flow, found, openFilesTab, pickFiles, pickModel, previewLayer, samplePdf, samplePng, send, settled, toolResult, until } from './helpers.ts';
+import { drawerOpen, sidebar } from './back.ts';
+import { addVenice, answer, ask, type Flow, found, openFilesTab, openSettings, pickFiles, pickModel, previewLayer, samplePdf, samplePng, send, settled, toolResult, until } from './helpers.ts';
 
 declare global {
   interface Window {
@@ -13,6 +14,8 @@ declare global {
     frames_?: number[];
     /** What window.print would have printed (code-editor) */
     printed?: string | null;
+    /** The browser's leave to use the picked folder, and how often it was asked for (folder-backup) */
+    leave_?: { granted: boolean; asked: number };
   }
 }
 
@@ -961,5 +964,144 @@ export const pickedFolder: Flow = {
     await page.getByRole('main').getByText('from-outside.md').waitFor();
     await page.getByRole('main').getByText('counter-page').waitFor();
     if (!(await pickedTexts(page))['from-outside.md']) throw new Error('Moving the files back took them out of the folder');
+  }
+};
+
+/** The files of a folder of the site's private file system (standing in for one the user picks): each one's text and when it was written */
+const folderFiles = (page: Page, name: string) =>
+  page.evaluate(async (name) => {
+    const out: Record<string, { text: string; at: number }> = {};
+    const walk = async (dir: FileSystemDirectoryHandle, prefix: string) => {
+      for await (const h of dir.values()) {
+        if (h instanceof FileSystemDirectoryHandle) await walk(h, `${prefix}${h.name}/`);
+        else if (h instanceof FileSystemFileHandle) {
+          const f = await h.getFile();
+          out[prefix + h.name] = { text: await f.text(), at: f.lastModified };
+        }
+      }
+    };
+    await walk(await (await navigator.storage.getDirectory()).getDirectoryHandle(name, { create: true }), '');
+    return out;
+  }, name);
+
+/** The Files tab's files of a folder's listing, without the copy of the data */
+const userFiles = (all: Record<string, { text: string; at: number }>) => Object.keys(all).filter((p) => !p.startsWith('.nobackend-llm-client/')).sort();
+
+/** A phone's size */
+const PHONE = { width: 375, height: 812 };
+
+/** After the accessibility checks (which end wide): Settings closed, and back at a phone's size, on the conversation */
+async function toPhone(page: Page) {
+  await closePhoneSettings(page);
+  await page.setViewportSize(PHONE);
+  // The drawer, under the conversation at a phone's size, may show once the page has taken the new size
+  await page.waitForTimeout(300);
+  await closePhoneSettings(page);
+}
+
+/** On a phone: opens a tab of Settings from the drawer */
+async function phoneSettings(page: Page, tab: string) {
+  if (!(await drawerOpen(page))) await page.getByRole('button', { name: 'Menu' }).click();
+  await until('the drawer to open', () => drawerOpen(page));
+  await openSettings(page, tab);
+}
+
+/** On a phone: closes Settings (the tab's page, then their list), and goes back from the drawer to the conversation */
+async function closePhoneSettings(page: Page) {
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  while (await settings.count()) {
+    await page.keyboard.press('Escape');
+    await settings.last().waitFor({ state: 'detached', timeout: 1000 }).catch(() => {});
+  }
+  // At a phone's width, the drawer is under them (a wide window has none)
+  if (page.viewportSize()?.width !== PHONE.width) return;
+  // Chosen from the drawer, unless it closes meanwhile (a resize moves it)
+  await until('the drawer to close', async () => {
+    if (!(await drawerOpen(page))) return true;
+    await sidebar(page).getByRole('button', { name: /^#call bash/ }).first().click({ timeout: 1000 }).catch(() => {});
+    return false;
+  });
+}
+
+export const folderBackup: Flow = {
+  name: 'folder-backup',
+  label:
+    "Chrome on Android at a phone's size (its user agent and client hints; a folder of the site's private file system stands in for the picker, and the browser forgets its leave at every load) → Settings offers no folder to keep the files in, but a backup to a folder → a folder picked: the files are written there as they are, beside the copy of the data, and the time of the backup is shown → a file changed and another deleted → backed up again: only the changed file is written, and the deleted one leaves the folder → after a reload, Back up now asks the leave once and writes",
+  async run({ page, url, a11y, shot }) {
+    await page.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36' });
+      Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => ({ platform: 'Android', mobile: true, brands: [] }) });
+      // The leave to use the folder, forgotten at every load as Chrome on Android does at every start
+      const leave = { granted: false, asked: 0 };
+      window.leave_ = leave;
+      Object.assign(FileSystemHandle.prototype, {
+        queryPermission: async () => (leave.granted ? 'granted' : 'prompt'),
+        requestPermission: async () => {
+          leave.asked++;
+          leave.granted = true;
+          return 'granted';
+        }
+      });
+      globalThis.showDirectoryPicker = async () => {
+        leave.granted = true;
+        return (await navigator.storage.getDirectory()).getDirectoryHandle('backup', { create: true });
+      };
+    });
+    await page.setViewportSize(PHONE);
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, `#call bash ${JSON.stringify({ command: 'mkdir -p /user/notes && echo one > /user/notes/a.md && echo two > /user/notes/b.md && echo three > /user/notes/c.md' })}`);
+    await settled(page);
+
+    await phoneSettings(page, 'Files');
+    await page.getByRole('switch', { name: /^Let models create and edit files/ }).waitFor();
+    if (await page.getByRole('button', { name: 'Move to a folder' }).count()) throw new Error('Chrome on Android was offered to keep the files in a folder');
+    await closePhoneSettings(page);
+    await phoneSettings(page, 'Privacy and data');
+    if (await page.getByRole('button', { name: 'Keep in a folder' }).count()) throw new Error('Chrome on Android was offered to keep the data in a folder');
+    await page.getByRole('heading', { name: 'Back up to a folder' }).scrollIntoViewIfNeeded();
+    await page.getByText('No folder chosen').waitFor();
+    await shot('back up to a folder, none chosen');
+    // Checked at every width (ending wide), then at a phone's again
+    await a11y('back up to a folder, none chosen');
+    await toPhone(page);
+    await phoneSettings(page, 'Privacy and data');
+
+    await page.getByRole('button', { name: 'Choose a folder' }).click();
+    await page.getByText('Backed up', { exact: true }).waitFor();
+    await page.getByText(/^Last backup: /).waitFor();
+    const first = await folderFiles(page, 'backup');
+    if (userFiles(first).join() !== 'notes/a.md,notes/b.md,notes/c.md' || first['notes/a.md']?.text !== 'one\n') throw new Error(`The backup folder holds ${JSON.stringify(Object.keys(first))}`);
+    if (!Object.keys(first).some((p) => p.startsWith('.nobackend-llm-client/conversations/'))) throw new Error('The backup holds no copy of the conversation');
+    await shot('backed up to a folder');
+    await a11y('backed up to a folder');
+    await toPhone(page);
+
+    // One file changed, one deleted (asked, as every delete), one left as it is
+    await send(page, `#call bash ${JSON.stringify({ command: 'echo changed > /user/notes/a.md && rm /user/notes/b.md' })}`);
+    await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
+    await settled(page);
+    await phoneSettings(page, 'Privacy and data');
+    await page.getByRole('button', { name: 'Back up now' }).click();
+    await page.getByText('Backed up', { exact: true }).waitFor();
+    const second = await folderFiles(page, 'backup');
+    if (userFiles(second).join() !== 'notes/a.md,notes/c.md') throw new Error(`After the second backup, the folder holds ${JSON.stringify(userFiles(second))}`);
+    if (second['notes/a.md']?.text !== 'changed\n') throw new Error('The changed file was not written again');
+    if (second['notes/c.md']?.at !== first['notes/c.md']?.at) throw new Error('A file the same as at the last backup was written again');
+
+    // A new start: the leave is forgotten, and the press of Back up now asks it once
+    await page.reload();
+    await phoneSettings(page, 'Privacy and data');
+    await page.getByText(/^Last backup: /).waitFor();
+    await closePhoneSettings(page);
+    await send(page, `#call bash ${JSON.stringify({ command: 'echo four > /user/notes/d.md' })}`);
+    await settled(page);
+    await phoneSettings(page, 'Privacy and data');
+    if (await page.evaluate(() => window.leave_?.asked)) throw new Error('The leave was asked before the press');
+    await page.getByRole('button', { name: 'Back up now' }).click();
+    await page.getByText('Backed up', { exact: true }).waitFor();
+    if ((await page.evaluate(() => window.leave_?.asked)) !== 1) throw new Error('Back up now did not ask the leave once');
+    const third = await folderFiles(page, 'backup');
+    if (third['notes/d.md']?.text !== 'four\n') throw new Error(`After the reload, the backup holds ${JSON.stringify(userFiles(third))}`);
   }
 };

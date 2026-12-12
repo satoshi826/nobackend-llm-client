@@ -32,6 +32,21 @@ export const askLeave = async (root: Dir) => (await root.requestPermission?.({ m
 /** Whether this browser lets the user pick a folder for the app to read and write */
 export const canPickFolder = (): boolean => typeof globalThis.showDirectoryPicker === 'function';
 
+/** What tells the browser's platform: its client hints where it gives them (Chromium), else its user agent */
+type Browser = { userAgent: string; userAgentData?: { platform: string } };
+
+/**
+ * Whether the browser forgets the leave to use a picked folder at every start, so the files cannot be kept there
+ * (they could not be read until the user taps): Chrome on Android (and the browsers built on it there), where even an
+ * installed app gets the question again each launch; desktop Chrome keeps the leave for an installed app. No API
+ * tells beforehand whether a browser keeps it, so it is told by the platform: Android, by its client hints, else by
+ * its user agent. There the folder is a backup instead (folder-backup.ts)
+ */
+export const forgetsFolderLeave = (b: Browser): boolean => (b.userAgentData ? b.userAgentData.platform === 'Android' : /Android/.test(b.userAgent));
+
+/** This browser: see forgetsFolderLeave */
+export const folderLeaveForgotten = typeof navigator !== 'undefined' && forgetsFolderLeave(navigator);
+
 /** Asks the user for a folder (null when they cancel) */
 export async function pickFolder(): Promise<Dir | null> {
   if (!globalThis.showDirectoryPicker) throw new Error('This browser cannot pick a folder');

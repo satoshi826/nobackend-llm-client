@@ -15,6 +15,12 @@ export type FolderAccess = 'none' | 'allowed' | 'needed';
 /** The setting that holds the picked folder's handle (none: the browser's database); of this browser only, so not in backups */
 export const FOLDER_SETTING = 'here:filesFolder';
 
+/**
+ * The setting that holds the folder the files are backed up to, where the browser forgets a folder's leave at every
+ * start (folder-backup.ts), and when the last backup was made (null: none yet); of this browser only, so not in backups
+ */
+export const BACKUP_SETTING = 'here:backupFolder';
+
 /** Choosing where the files are kept, where the user can (a browser that lets them pick a folder; the desktop app's are always its Files folder) */
 export interface FolderChoice {
   /** Asks the user for a folder (null when they cancel) */

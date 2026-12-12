@@ -9,7 +9,8 @@ import { showToast } from '../../../state/ui';
 import { t } from '../messages';
 
 export { folderChoice };
-export { moveToBrowser, moveToFolder, moving } from '../../../components/data-folder';
+export { canKeepInFolder, moveToBrowser, moveToFolder, moving } from '../../../components/data-folder';
+export { backsUpToFolder } from '../../../state/folder-backup';
 
 /** Whether the app may use the picked folder now */
 export const folderAccess = signal<FolderAccess>(folderChoice?.access() ?? 'none');

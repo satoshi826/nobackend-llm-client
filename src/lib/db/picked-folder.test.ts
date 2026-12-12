@@ -1,11 +1,12 @@
 // A folder picked in the browser, over a stand-in of the File System Access API: it lists and writes as the desktop
 // app's Files folder does (names folded, the system's files and dot folders left out, a write over a change refused),
 // waits for the user's leave, and the files move into it and back with their nodes. The copy of the data kept there
-// is written by groups, by one database, and comes back whole.
+// is written by groups, by one database, and comes back whole. Where the browser forgets the leave (Android), the
+// folder is a backup: written with only what changed, and a folder still set as the files' place is brought in.
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, type Conversation, type MessageRecord, type SettingRecord } from './schema';
-import { pickedDisk } from './picked-folder';
+import { forgetsFolderLeave, pickedDisk } from './picked-folder';
 import { StaleWrite } from './folder-store';
 import { readCopy, readCopyInfo, restoreCopy, writeCopy } from './folder-copy';
 import { onTableWrite } from './changes';
@@ -296,11 +297,134 @@ describe('the copy of the data in the folder', () => {
     await db().settings.put({ key: 'secret:dataKey', value: { wrapped: 'the new key, wrapped' } });
     const copy = await readCopy(asHandle(root));
     expect(copy?.wrapped).toBe('the old key, wrapped');
-    await restoreCopy(asHandle(root), copy!, before);
+    await restoreCopy(asHandle(root), copy!, before, 'files');
 
     expect(await unseal((await db().conversations.get('c1'))!, now)).toMatchObject({ title: 'secret title' });
     expect(await unseal((await db().messages.get('m1'))!, now)).toMatchObject({ parts: [{ text: 'hi' }] });
     expect((await db().settings.get('secret:dataKey'))?.value).toEqual({ wrapped: 'the new key, wrapped' });
     expect(await db().settings.get('here:filesFolder')).toBeDefined();
+  });
+});
+
+describe('backing up to a folder, where the browser forgets its leave', () => {
+  const files = (texts: Record<string, string>) => Object.fromEntries(Object.entries(texts).filter(([p]) => !p.startsWith('.nobackend-llm-client/')));
+
+  beforeEach(async () => {
+    setDataKey(null);
+    await Promise.all(db().tables.map((t) => t.clear()));
+  });
+
+  it('tells such a browser by Android: its client hints where it gives them, else its user agent', () => {
+    const android = 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';
+    const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+    expect(forgetsFolderLeave({ userAgent: android, userAgentData: { platform: 'Android' } })).toBe(true);
+    expect(forgetsFolderLeave({ userAgent: android })).toBe(true);
+    expect(forgetsFolderLeave({ userAgent: mac, userAgentData: { platform: 'macOS' } })).toBe(false);
+    expect(forgetsFolderLeave({ userAgent: mac })).toBe(false);
+  });
+
+  it('writes the files as they are, then only what changed: a new, a changed and a moved file, and removes a deleted one', async () => {
+    const root = new FakeDir('backup');
+    const { files: f } = await start(root);
+    const { backUpFiles } = await import('./folder-backup');
+    const disk = pickedDisk(asHandle(root));
+    const add = (id: string, path: string, text: string) => f.createFile(f.newFile({ id, path, origin: { kind: 'upload' }, text, by: 'upload' }), text);
+    await add('a', 'trip/plan.md', 'plan');
+    await add('b', 'notes.md', 'notes');
+    await add('c', 'old/gone.md', 'gone');
+    expect(await backUpFiles(asHandle(root), disk)).toEqual({ written: 3, removed: 0 });
+    expect(files(await root.texts())).toEqual({ 'trip/plan.md': 'plan', 'notes.md': 'notes', 'old/gone.md': 'gone' });
+    expect(await backUpFiles(asHandle(root), disk)).toEqual({ written: 0, removed: 0 });
+
+    await f.setText('a', 'plan, again', 'user');
+    await f.putFile({ ...(await f.getFile('b'))!, path: 'archive/notes.md' });
+    await f.deleteFiles(['c']);
+    await add('d', 'new.md', 'new');
+    // Another app's file: never touched
+    root.put('theirs.md', 'from elsewhere');
+    expect(await backUpFiles(asHandle(root), disk)).toEqual({ written: 3, removed: 2 });
+    expect(files(await root.texts())).toEqual({ 'trip/plan.md': 'plan, again', 'archive/notes.md': 'notes', 'new.md': 'new', 'theirs.md': 'from elsewhere' });
+    expect(root.children.has('old')).toBe(false);
+
+    // A file the backup wrote that another app deleted is written again
+    root.children.delete('new.md');
+    expect(await backUpFiles(asHandle(root), disk)).toEqual({ written: 1, removed: 0 });
+    expect((await root.texts())['new.md']).toBe('new');
+  });
+
+  it('leaves a deleted file another app changed in the folder', async () => {
+    const root = new FakeDir('backup');
+    const { files: f } = await start(root);
+    const { backUpFiles } = await import('./folder-backup');
+    const disk = pickedDisk(asHandle(root));
+    await f.createFile(f.newFile({ id: 'a', path: 'a.md', origin: { kind: 'upload' }, text: 'mine', by: 'upload' }), 'mine');
+    await backUpFiles(asHandle(root), disk);
+    root.put('a.md', 'edited elsewhere');
+    await f.deleteFiles(['a']);
+    expect(await backUpFiles(asHandle(root), disk)).toEqual({ written: 0, removed: 0 });
+    expect(files(await root.texts())).toEqual({ 'a.md': 'edited elsewhere' });
+  });
+
+  it('refuses a folder that has a file at one of the paths of the files', async () => {
+    const root = new FakeDir('backup');
+    const { files: f } = await start(root);
+    const { checkBackupFolder } = await import('./folder-backup');
+    await f.createFile(f.newFile({ id: 'a', path: 'trip/plan.md', origin: { kind: 'upload' }, text: 'plan', by: 'upload' }), 'plan');
+    root.put('other.md', 'fine');
+    await expect(checkBackupFolder(asHandle(root), pickedDisk(asHandle(root)))).resolves.toBeUndefined();
+    root.put('trip/Plan.md', 'in the way');
+    await expect(checkBackupFolder(asHandle(root), pickedDisk(asHandle(root)))).rejects.toThrow('trip/plan.md');
+  });
+
+  it("comes back from a backup's copy with the files in the app, the folder then the backup folder", async () => {
+    const root = new FakeDir('backup');
+    const { files: f } = await start(root);
+    const { backUpFiles } = await import('./folder-backup');
+    await f.createFile(f.newFile({ id: 'a', path: 'plan.md', origin: { kind: 'upload' }, text: 'plan', by: 'upload' }), 'plan');
+    await backUpFiles(asHandle(root), pickedDisk(asHandle(root)));
+    await writeCopy(asHandle(root), 'all', true);
+
+    await Promise.all(db().tables.map((t) => t.clear()));
+    const copy = await readCopy(asHandle(root));
+    expect(copy?.backup).toBe(true);
+    await restoreCopy(asHandle(root), copy!, null, 'backup');
+    expect(await db().settings.get('here:filesFolder')).toBeUndefined();
+    expect((await db().settings.get('here:backupFolder'))?.value).toMatchObject({ at: copy!.info.at });
+    const { files: back } = await start(root);
+    expect(await back.readText('a')).toBe('plan');
+  });
+
+  it('brings the files of a folder still set as their place into the app once it may be used, and keeps it as the backup folder', async () => {
+    const root = new FakeDir('notes');
+    const { files: f } = await start(root);
+    await f.createFile(f.newFile({ id: 'a', path: 'trip/plan.md', origin: { kind: 'upload' }, text: 'plan', by: 'upload' }), 'plan');
+    await f.folderChoice!.useFolder(asHandle(root));
+    root.leave = 'prompt';
+
+    const reload = vi.fn();
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 14)', userAgentData: { platform: 'Android' } });
+    vi.stubGlobal('location', Object.assign(new URL('https://app.example/'), { reload }));
+    try {
+      const { files: again } = await start(root);
+      const backup = await import('../../state/folder-backup');
+      expect(backup.backsUpToFolder).toBe(true);
+      backup.watchFolderBackup();
+      await again.listFiles();
+      expect(reload).not.toHaveBeenCalled();
+      // The user's tap in the Files tab
+      await again.folderChoice!.allow();
+      await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+    } finally {
+      vi.unstubAllGlobals();
+      vi.stubGlobal('showDirectoryPicker', () => undefined);
+      vi.stubGlobal('addEventListener', () => undefined);
+      vi.stubGlobal('FileSystemDirectoryHandle', FakeDir);
+    }
+    expect(await db().settings.get('here:filesFolder')).toBeUndefined();
+    expect(await db().settings.get('here:backupFolder')).toBeDefined();
+    const { files: back } = await start(root);
+    await back.listFiles();
+    expect(back.filesFolder()).toBeUndefined();
+    expect(await back.readText('a')).toBe('plan');
   });
 });

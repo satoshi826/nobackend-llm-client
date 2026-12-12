@@ -13,6 +13,7 @@ import { filesFolder, fileUsage } from '../../lib/db/files';
 import { askConfirm } from '../ConfirmDialog';
 import { canPickFolder, restoreFromFolder } from '../data-folder';
 import { KeepDataGroup } from './KeepDataGroup';
+import { FolderBackupGroup } from './FolderBackupGroup';
 import { FetchLogGroup } from './FetchLogGroup';
 
 import { Button, HelpTip, Icon, Spinner, TextField } from '../ui';
@@ -115,7 +116,7 @@ export function PrivacyTab() {
         <Row below={<StorageParts />} />
       </Group>
 
-      <Group title={t('privacy.backup')} footer={sentences(s.lastBackupAt ? t('privacy.lastBackup', { date: formatDateTime(s.lastBackupAt) }) : t('privacy.noBackupYet'), t('privacy.noKeysInBackup'))}>
+      <Group title={t('privacy.backup')} footer={sentences(s.lastBackupAt ? t('privacy.lastExport', { date: formatDateTime(s.lastBackupAt) }) : t('privacy.notExportedYet'), t('privacy.noKeysInBackup'))}>
         <ToggleRow checked={encrypt} onChange={setEncrypt} label={t('privacy.encrypt')} hint={t('privacy.encryptDesc')}>
           <Row
             below={
@@ -204,6 +205,8 @@ export function PrivacyTab() {
           }
         />
       </Group>
+
+      <FolderBackupGroup />
 
       <Group title={t('privacy.wipe')} note={t('privacy.wipeText')}>
         <Row

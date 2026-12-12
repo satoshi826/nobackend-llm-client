@@ -5,7 +5,7 @@ import { Button, Icon } from '../../../components/ui';
 import { DELETE_FILES, FILE_TOOLS, FILE_TOOLS_DEFAULT, PREVIEW_PAGE } from '../tools';
 import { saveSettings, settings } from '../../../state/settings';
 import { TRASH_DAYS } from '../../../lib/db/trash';
-import { allowFolder, fileSettings, filesFolder, folderAccess, folderChoice, moveToBrowser, moveToFolder, moving, showInFinder } from '../state';
+import { allowFolder, canKeepInFolder, fileSettings, filesFolder, folderAccess, folderChoice, moveToBrowser, moveToFolder, moving, showInFinder } from '../state';
 import { formatDateTime, formatNumber } from '../../../lib/i18n';
 import { copyState, takeOverCopy } from '../../../state/folder-copy';
 import { t } from '../messages';
@@ -39,11 +39,13 @@ export function FilesSettings() {
           <PermissionRow label={t('settings.previewPermission')} tools={[PREVIEW_PAGE]} />
         </ToggleRow>
       </Group>
-      {folderChoice ? (
+      {/* Where the browser forgets a folder's leave, the files stay in the app (a folder is a backup: Settings → Privacy and data) */}
+      {canKeepInFolder ? (
         <Group title={t('settings.folder')} help={t('where.help')}>
           {f ? <PickedFolder name={folder} /> : <Row label={t('where.browser')} hint={moving.value ?? t('where.browserHint')} control={<MoveButton onClick={() => void moveToFolder()} label={tc('where.toFolder')} />} />}
         </Group>
       ) : (
+        !folderChoice &&
         f && (
           <Group title={t('settings.folder')} help={t('settings.folderHelp')}>
             <Row

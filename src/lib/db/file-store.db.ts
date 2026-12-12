@@ -5,7 +5,9 @@
 import { db, type StoredRow } from './schema';
 import { currentDataKey, seal, unseal } from './sealed';
 import { contentRows, readContent, readCurrentTexts, resealContents } from './contents';
+import { Tree } from '../vfs/tree';
 import type { Store } from '../vfs/store';
+import type { FileNode } from '../vfs/types';
 
 export const dbStore: Store = {
   async list() {
@@ -52,3 +54,11 @@ export const dbStore: Store = {
     }
   }
 };
+
+/** The files with their paths, as the database keeps them */
+export async function storedFiles(): Promise<{ node: FileNode; path: string }[]> {
+  const nodes = await dbStore.list();
+  const tree = new Tree();
+  tree.put(nodes);
+  return nodes.filter((n): n is FileNode => n.kind === 'file').map((node) => ({ node, path: tree.pathOf(node.id) }));
+}

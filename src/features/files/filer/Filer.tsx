@@ -29,6 +29,7 @@ import {
   filerView,
   filesFolder,
   allowFolder,
+  backsUpToFolder,
   folderAccess,
   importFromDevice,
   importing,
@@ -548,7 +549,8 @@ function FolderAccessNote() {
   return (
     <div role="status" class="panel mx-3 mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-4 py-3 text-xs leading-5 text-muted">
       <Icon name="folder" class="size-4 shrink-0" />
-      <p class="min-w-0 flex-[1_1_12rem]">{t('where.banner', { folder: name })}</p>
+      {/* Where the folder is a backup, the files are brought into the app once allowed (state/folder-backup.ts) */}
+      <p class="min-w-0 flex-[1_1_12rem]">{t(backsUpToFolder ? 'where.bringIn' : 'where.banner', { folder: name })}</p>
       <Button variant="primary" class="ml-auto text-xs" onClick={() => void allowFolder()}>
         {t('where.allow')}
       </Button>

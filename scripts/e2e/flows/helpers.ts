@@ -11,8 +11,8 @@ export interface FlowContext {
   url: string;
   /** The mock providers' address (scripts/mock/), on this machine */
   mock: string;
-  /** Another browser that has never opened the app, watched like the first */
-  newContext(): Promise<BrowserContext>;
+  /** Another browser that has never opened the app, watched like the first; with phone, a phone's browser in this engine */
+  newContext(o?: { phone?: boolean }): Promise<BrowserContext>;
   /** The flow's own folder for downloads, removed after the run */
   tmp: string;
   /** For a flow that deploys: serves a new release in place of the one served, the same app with every file under assets/ renamed */

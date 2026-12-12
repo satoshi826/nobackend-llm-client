@@ -14,7 +14,7 @@ import { registerMessageTransform } from '../../lib/chat/request';
 
 registerMessageTransform(attachmentsTransform);
 import { parseDelimited } from './csv';
-import { filesNote, logText, makeFileTools, NO_FOLDER_NOTE, type FileToolDeps } from './tools';
+import { filesNote, layoutText, logText, makeFileTools, NO_FOLDER_NOTE, type FileToolDeps } from './tools';
 import { READ_CHUNK, READ_LINES } from '../../lib/tools/lines';
 import { missError } from '../../lib/fetcher/miss';
 import type { SandboxReach, SiteAnswer } from '../../lib/sandbox/client';
@@ -155,6 +155,8 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
       ...(layout
         ? {
             layout: {
+              view: { width: 1024, height: 768 },
+              laidOut: true,
               page: { width: 1024, height: 1200 },
               boxes: [
                 { name: 'button#add', label: '+1', x: 16, y: 80, width: 28, height: 21 },
@@ -551,6 +553,14 @@ describe('file tools', () => {
     // With which images loaded, and their natural size
     expect(laid.content).toContain('Images (5):\nassets/hero.png: loaded, 640×480\nassets/missing.png: did not load\nhttps://cdn.example/big.jpg: still loading\n[2 more not listed]');
     expect(quiet.content).not.toContain('Images');
+    // In the view the browser gave the page, when that is not the one asked; none when it did not lay the page out
+    const box = { name: 'h1', label: 'Hi', x: 8, y: 21, width: 127, height: 48 };
+    expect(layoutText({ view: { width: 143, height: 309 }, laidOut: true, page: { width: 143, height: 309 }, boxes: [box], more: 0 }, 'phone')).toMatch(
+      /^Layout in a 143×309 view \(the browser gave the page that view, not the 375×812 asked\) \(page 143×309;.*\nh1 "Hi" at 8,21 127×48$/
+    );
+    expect(layoutText({ view: { width: 0, height: 0 }, laidOut: false, page: { width: 0, height: 0 }, boxes: [{ ...box, width: 0, height: 0, hidden: 'hidden' }], more: 0 }, 'desktop')).toBe(
+      "The browser did not lay the page out (its view: 0×0), so where its elements are is not known. This is the browser's doing, not the page's (as while the app is not on screen): call preview_page again."
+    );
   });
   it('gives back a page’s log, text and script result within limits, saying what it left out', async () => {
     const { deps } = memDeps();

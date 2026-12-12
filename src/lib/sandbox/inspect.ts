@@ -30,7 +30,7 @@ import {
   type SandboxPage,
   type SandboxReach
 } from './client';
-import { isOneOf, isRecord, messageOf } from '../parse';
+import { isOneOf, isRecord, listOf, messageOf } from '../parse';
 
 /** A page's answer to code run on it or to its picturing */
 type Answer = Extract<FromSandbox, { type: 'evalResult' | 'shotResult' }>;
@@ -58,7 +58,27 @@ const boxes = all.slice(0, ${LAYOUT_BOXES}).map((el) => {
   return { name: tag + (el.id ? '#' + el.id : ''), label: src || short(label), x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height), hidden };
 });
 const root = document.scrollingElement || document.documentElement;
-return { page: { width: root.scrollWidth, height: root.scrollHeight }, boxes, more: Math.max(0, all.length - boxes.length) };`;
+return { view: { width: innerWidth, height: innerHeight }, laidOut: document.documentElement.getClientRects().length > 0, page: { width: root.scrollWidth, height: root.scrollHeight }, boxes, more: Math.max(0, all.length - boxes.length) };`;
+
+/** Run on a frame's page: the view it has, as [width, height] */
+const VIEW_CODE = 'return [innerWidth, innerHeight];';
+/** A frame is sized at most this many times until its page's view is the one asked, this long apart */
+const FIT_TRIES = 10;
+const FIT_WAIT_MS = 100;
+
+/**
+ * The size of a frame along one side that gives its page `want` px of view, from the sizes tried so far (each the
+ * frame's size and the view it gave, the latest last): the latest when it gave `want`, else between the nearest tried
+ * below and above, else in proportion to the latest
+ */
+function nextFrameSize(want: number, tried: readonly { size: number; seen: number }[]): number {
+  const last = tried.at(-1);
+  if (!last || last.seen === want) return last?.size ?? want;
+  const below = tried.filter((t) => t.seen < want).sort((a, b) => b.seen - a.seen || b.size - a.size)[0];
+  const above = tried.filter((t) => t.seen > want).sort((a, b) => a.seen - b.seen || a.size - b.size)[0];
+  if (below && above) return below.size + ((want - below.seen) * (above.size - below.size)) / (above.seen - below.seen);
+  return (last.size * want) / last.seen;
+}
 
 /** Images listed at most */
 const IMAGES = 20;
@@ -139,8 +159,8 @@ function cleanLayout(raw: string | undefined): PageLayout | undefined {
       ...(b.hidden === 'hidden' || b.hidden === 'outside' ? { hidden: b.hidden } : {})
     };
   });
-  const page = isRecord(v.page) ? v.page : {};
-  return { page: { width: num(page.width), height: num(page.height) }, boxes, more: num(v.more) };
+  const size = (x: unknown) => (isRecord(x) ? { width: num(x.width), height: num(x.height) } : { width: 0, height: 0 });
+  return { view: size(v.view), laidOut: v.laidOut === true, page: size(v.page), boxes, more: num(v.more) };
 }
 
 /** A tried page's picture as the sandbox sent it, drawn again at most SHOT_SIDE long as WebP (PNG where the browser writes no WebP) */
@@ -159,13 +179,13 @@ async function shotImage(raw: unknown): Promise<Blob> {
 }
 
 /**
- * Show a page in a hidden sandbox frame of the size of `view`, on the sandbox page of `reach` (none by default; its
- * localStorage starting as page.storage gives it; with page.api, the page's calls of it answered until the inspection
- * ends), wait `waitMs` from its start (the sandbox says when its document is written: its own scripts and files have
- * all of that time), run `script` on it if given (for at most SCRIPT_MS), and read back its log, the text it shows (with
- * selector, that of the elements it matches), with layout where its key elements are, with images which of its images
- * loaded, and with screenshot a picture of its view. A page that does not answer for STUCK_MS is closed then, whatever
- * it was doing. The frame is removed afterwards (once its picture for its file is taken, when page.picture asks for one)
+ * Show a page in a hidden sandbox frame whose view is `view` (the frame sized until it is), on the sandbox page of
+ * `reach` (none by default; its localStorage starting as page.storage gives it; with page.api, the page's calls of it
+ * answered until the inspection ends), wait `waitMs` from its start (the sandbox says when its document is written: its
+ * own scripts and files have all of that time), run `script` on it if given (for at most SCRIPT_MS), and read back its
+ * log, the text it shows (with selector, that of the elements it matches), with layout where its key elements are, with
+ * images which of its images loaded, and with screenshot a picture of its view. A page that does not answer for
+ * STUCK_MS is closed then, whatever it was doing. The frame is removed afterwards (once its picture for its file is taken, when page.picture asks for one)
  */
 export async function inspectPage(
   html: string,
@@ -239,6 +259,17 @@ export async function inspectPage(
       else if (d.type === 'log') logs.push(...d.entries);
       else if (d.type === 'evalResult' || d.type === 'shotResult') answers.get(d.id)?.(d);
     };
+    /** Send the frame's page a job: its answer */
+    const answerTo = (job: { type: string; code: string }) =>
+      new Promise<Answer>((resolve) => {
+        const id = crypto.randomUUID();
+        answers.set(id, resolve);
+        port.postMessage({ ...job, id });
+      });
+    await fitView(f, size, async () => {
+      const d = await Promise.race([answerTo({ type: 'eval', code: VIEW_CODE }), sleep(1000, signal).then(() => null)]);
+      return d?.type === 'evalResult' ? viewOf(d.result) : undefined;
+    }, signal);
     port.postMessage({
       type: 'render',
       html,
@@ -263,15 +294,7 @@ export async function inspectPage(
     const closed = (): PageInspection => ({ logs, text: '', closed: { stuck: heard.stage, at: heard.at - opened }, ...blockedOf() });
     /** Send the page a job and wait for its answer: null when there is none within `ms`, 'stuck' when the page stops answering first */
     const ask = (job: { type: string; code: string }, ms: number) =>
-      Promise.race([
-        new Promise<Answer>((resolve) => {
-          const id = crypto.randomUUID();
-          answers.set(id, resolve);
-          port.postMessage({ ...job, id });
-        }),
-        sleepOn(clock, ms).then(() => null),
-        stuck
-      ]);
+      Promise.race([answerTo(job), sleepOn(clock, ms).then(() => null), stuck]);
     /** Run code on the page: what it returned or threw, as text */
     const evalIn = (code: string, ms: number) =>
       ask({ type: 'eval', code }, ms).then((d) => (d && d !== 'stuck' ? { result: d.type === 'evalResult' ? d.result : undefined, error: d.error } : d));
@@ -307,6 +330,42 @@ export async function inspectPage(
     const end = () => (done.abort(), f.remove());
     if (read && picturing) void picturing.then(end);
     else end();
+  }
+}
+
+/** A view's size as the frame's page gave it ([width, height]); undefined when it is not one */
+function viewOf(raw: string | undefined): { width: number; height: number } | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw ?? '');
+  } catch {
+    return undefined;
+  }
+  const [width, height] = listOf(v);
+  return typeof width === 'number' && typeof height === 'number' && Number.isFinite(width) && Number.isFinite(height) ? { width, height } : undefined;
+}
+
+/**
+ * Size the frame `f` until the view its page has (seen(): undefined when it cannot tell) is `want`, before the page
+ * starts: the browser gives an out-of-process frame its view, which is not always the frame's size (Chromium emulating
+ * a phone gives it that size over the pixel ratio), and a frame may have none yet. Gives up after FIT_TRIES, leaving
+ * the frame as it is then
+ */
+async function fitView(f: HTMLIFrameElement, want: { width: number; height: number }, seen: () => Promise<{ width: number; height: number } | undefined>, signal?: AbortSignal) {
+  const tried: Record<'width' | 'height', { size: number; seen: number }[]> = { width: [], height: [] };
+  let at = { ...want };
+  for (let i = 0; i < FIT_TRIES && !signal?.aborted; i++) {
+    const v = await seen();
+    if (!v || (v.width === want.width && v.height === want.height)) return;
+    // No view yet: the frame is not sized again, only waited for
+    if (v.width && v.height) {
+      tried.width.push({ size: at.width, seen: v.width });
+      tried.height.push({ size: at.height, seen: v.height });
+      at = { width: nextFrameSize(want.width, tried.width), height: nextFrameSize(want.height, tried.height) };
+      f.style.width = `${at.width}px`;
+      f.style.height = `${at.height}px`;
+    }
+    await sleep(FIT_WAIT_MS, signal);
   }
 }
 

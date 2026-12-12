@@ -21,7 +21,7 @@ export * from './names';
 export type * from './types';
 export { parseFileToolDetails, parseShellDetails, parseSitesAsked } from './types';
 export { MAX_PDF_PAGES } from './read';
-export { logText } from './preview';
+export { layoutText, logText } from './preview';
 export { filesNote, NO_FOLDER_NOTE } from './notes';
 export { pathContext } from './context';
 

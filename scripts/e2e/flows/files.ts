@@ -18,10 +18,10 @@ declare global {
 
 export const files: Flow = {
   name: 'files',
-  label: 'a model writes an HTML page and its script with a tool → open the page from the Files tab: it shows in the preview over the folder view, whose entries stay behind → it is shown in standards mode, and the script it loads by a relative path runs, logs, and keeps its count in localStorage.json for the next showing → Esc closes the preview, back to the same folder view at its address, where the page\'s card shows a picture of it → tried by the model with a localStorage given, it starts from that, and tried again without, from localStorage.json, the click of the first try not kept, and with a selector, its text is that of the element it matches → a script with a syntax error is told, and its fix shows the changed line → an image is saved at the path the model gives → one made in a chat without a working folder: the approval card of its delete says it is shown in an answer of this chat, and it is moved in by its /attachments/ path, making the folder, and the page next to it shows it → tried by the model with layout, the result tells which images loaded, with their size, and which did not → a page the model tries with preview_page runs its animation frames, and its card shows a picture of it → stopped while a call waits for approval, the chat goes on → a page that loads modules through an import map runs with no error',
+  label: 'a model writes an HTML page and its script with a tool → open the page from the Files tab: it shows in the preview over the folder view, whose entries stay behind → it is shown in standards mode, and the script it loads by a relative path runs, logs, and keeps its count in localStorage.json for the next showing → Esc closes the preview, back to the same folder view at its address, where the page\'s card shows a picture of it → tried by the model with a localStorage given, it starts from that, and tried again without, from localStorage.json, the click of the first try not kept, and with a selector, its text is that of the element it matches → a script with a syntax error is told, and its fix shows the changed line → an image is saved at the path the model gives → one made in a chat without a working folder: the approval card of its delete says it is shown in an answer of this chat, and it is moved in by its /attachments/ path, making the folder, and the page next to it shows it → tried by the model with layout, the result tells which images loaded, with their size, and which did not → in a phone\'s browser, tried with layout at a phone\'s and a desktop\'s width, it is laid out at that width, its elements with their real sizes → a page the model tries with preview_page runs its animation frames, and its card shows a picture of it → stopped while a call waits for approval, the chat goes on → a page that loads modules through an import map runs with no error',
   // The image a tried page adds that is no file of its site: the sandbox's CSP refuses its URL, and the browser says so
   expected: ["assets/none.png' violates", 'assets/none.png because it does not appear in the img-src directive'],
-  async run({ page, url, a11y, shot }) {
+  async run({ page, url, newContext, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
     // The mock answers this with write_file twice: a counter's script, then the page that loads it
@@ -140,6 +140,21 @@ export const files: Flow = {
     const missing = "const i = new Image(); i.src = 'assets/none.png'; document.body.append(i); await new Promise((r) => (i.onerror = r));";
     const images = await toolResult(page, 'preview_page', { path: 'index.html', layout: true, include_text: false, script: missing });
     if (!/\nImages \(2\):\n\S*assets\/cat\.\w+: loaded, [1-9]\d*×[1-9]\d*\n\S*assets\/none\.png: did not load(\n|$)/.test(images)) throw new Error(`The result did not tell which images loaded: ${images}`);
+    // In a phone's browser (Chromium's puts the sandbox's frame in a process of its own, sized by the browser), a page
+    // tried with layout is laid out at the width asked, a phone's or a desktop's, its elements with their real sizes
+    const phone = await (await newContext({ phone: true })).newPage();
+    await phone.goto(url);
+    await addVenice(phone);
+    const html = '<!doctype html><title>Hello</title><h1>Hello</h1><button id="go">Go</button>';
+    await send(phone, `#call write_file ${JSON.stringify({ path: '/user/phone-page/index.html', content: html })}`);
+    await phone.getByText('phone-page/index.html').first().waitFor();
+    await settled(phone);
+    for (const [viewport, width, height] of [['phone', 375, 812], ['desktop', 1024, 768]] as const) {
+      const laid = await toolResult(phone, 'preview_page', { path: 'index.html', layout: true, include_text: false, viewport });
+      const real = new RegExp(`\\nLayout in the ${width}×${height} view \\(page ${width}×${height};.*\\nh1 "Hello" at 8,\\d+ ${width - 16}×[1-9]\\d*\\nbutton#go "Go" at 8,\\d+ [1-9]\\d*×[1-9]\\d*\\n`);
+      if (!real.test(laid)) throw new Error(`In a phone's browser, the ${viewport} layout did not give the elements' real sizes: ${laid}`);
+    }
+    await phone.close();
     // A page tried with preview_page is drawn out of sight, so its requestAnimationFrame loop runs (a game's would
     // otherwise stand still): the mock's page counts its frames for a second
     await send(page, 'ゲームを作って');

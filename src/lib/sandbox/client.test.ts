@@ -22,6 +22,9 @@ let ports: MessagePort[];
 let respond: Sandbox['onMessage'];
 /** After how long a sandbox made from now on says that the page it was given has started (never: null) */
 let startsAfter: number | null;
+/** The view a tried page's frame gives its page, by the frame's size (none: the sandbox does not tell, and the frame stays as it is) */
+let viewIn: ((width: number, height: number) => [number, number]) | undefined;
+const VIEW_CODE = 'return [innerWidth, innerHeight];';
 
 /** The sandbox page taking the port the app connects it with */
 function connectSandbox(message: unknown, _target?: string | WindowPostMessageOptions, transfer?: Transferable[]) {
@@ -34,8 +37,15 @@ function connectSandbox(message: unknown, _target?: string | WindowPostMessageOp
     port.postMessage(x);
   }, onMessage: respond, allow: m.allow, refetch: m.refetch };
   const starts = startsAfter;
+  const f = frames.at(-1);
   port.onmessage = (e) => {
     const d = fieldsOf(e.data);
+    if (d.type === 'eval' && d.code === VIEW_CODE) {
+      // The frame's size, as inspectPage set it last: its style's width and height, else those of its cssText
+      const side = (name: 'width' | 'height') => Number.parseFloat(f?.style[name] || (new RegExp(`${name}:([\\d.]+)px`).exec(f?.style.cssText ?? '')?.[1] ?? ''));
+      s.send({ type: 'evalResult', id: d.id, result: viewIn && JSON.stringify(viewIn(side('width'), side('height'))) });
+      return;
+    }
     s.got.push(d);
     if (d.type === 'render' && starts !== null) setTimeout(() => s.send({ type: 'started' }), starts);
     s.onMessage?.(d, s);
@@ -76,6 +86,7 @@ beforeEach(() => {
   frames = [];
   respond = undefined;
   startsAfter = 0;
+  viewIn = undefined;
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('document', {
     createElement: () => {
@@ -225,6 +236,28 @@ describe('trying a page in the sandbox', () => {
     expect(sandboxes[0]!.got[0]).toMatchObject({ type: 'render', root: '/user/game/', storage: { best: '9' } });
     expect(frames.every((f) => f.removed)).toBe(true);
   });
+  it('sizes its frame until the page has the view asked, before the page starts, where the browser gives it another', async () => {
+    const { inspectPage } = await load();
+    // As Chromium gives a phone's out-of-process frame its view: the frame's size in whole px, over the pixel ratio
+    const seen: [number, number][] = [];
+    viewIn = (w, h) => {
+      const v: [number, number] = [Math.round(Math.round(w) / 2.625), Math.round(Math.round(h) / 2.625)];
+      seen.push(v);
+      return v;
+    };
+    respond = (m, s) => m.type === 'eval' && s.send({ type: 'evalResult', id: m.id, result: 'text' });
+    await inspectPage('<p>hi</p>', undefined, { waitMs: 0, view: 'phone' });
+    expect(seen[0]).toEqual([143, 309]);
+    expect(seen.at(-1)).toEqual([375, 812]);
+    expect(seen.length).toBeLessThanOrEqual(5);
+    // A frame with no view yet is waited for, not sized again
+    seen.length = 0;
+    let calls = 0;
+    viewIn = (w, h) => (++calls < 3 ? [0, 0] : [w, h]);
+    await inspectPage('<p>hi</p>', undefined, { waitMs: 0 });
+    expect(calls).toBe(3);
+    expect(frames.at(-1)?.style.width).toBeFalsy();
+  });
   it('reads which images loaded, in their own shape only', async () => {
     const { inspectPage } = await load();
     const images = { images: [{ src: 'img/a.png', state: 'loaded', width: 640.4, height: 480 }, { src: 'img/b.png', state: 'failed', width: 0, height: 0 }, { src: 'x', state: 'odd' }], more: 1 };
@@ -297,6 +330,11 @@ describe('trying a page in the sandbox', () => {
       if (m.type === 'eval') s.send({ type: 'evalResult', id: m.id, result: 'shown text' });
     };
     const r = inspectPage('<p>hi</p>', undefined, { waitMs: 1000 });
+    // Once the sandbox is given the page (its frame sized first)
+    const given = async (n: number) => {
+      while (!sandboxes[n]?.got.length) await flush();
+    };
+    await given(0);
     const read = () => sandboxes[0]?.got.some((m) => m.type === 'eval');
     await vi.advanceTimersByTimeAsync(3900);
     expect(read()).toBe(false);
@@ -307,6 +345,7 @@ describe('trying a page in the sandbox', () => {
     // A page that never answers once started is closed STUCK_MS after its start, told as stuck from its start
     respond = undefined;
     const busy = inspectPage('<p>hi</p>', undefined, { waitMs: 10_000 });
+    await given(1);
     let closed = false;
     void busy.then(() => (closed = true));
     await vi.advanceTimersByTimeAsync(3000 + STUCK_MS);

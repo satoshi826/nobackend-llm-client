@@ -474,6 +474,10 @@ export interface PageImages {
 
 /** Where a tried page's key elements are, in CSS pixels of its view (scrolled to the top) */
 export interface PageLayout {
+  /** The view the page had: the one asked, unless the browser gave its frame another (inspect.ts fitView) */
+  view: { width: number; height: number };
+  /** The browser laid the page out: else no element has a box (it gives none to a frame it does not draw) */
+  laidOut: boolean;
   /** The whole page, scrolled or not */
   page: { width: number; height: number };
   boxes: LayoutBox[];

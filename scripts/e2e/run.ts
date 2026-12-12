@@ -24,7 +24,7 @@ import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
-import { chromium, firefox, webkit, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Page, type Request } from 'playwright';
+import { chromium, devices, firefox, webkit, type Browser, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Page, type Request } from 'playwright';
 import { isOneOf, messageOf } from '../../src/lib/parse.ts';
 import { check, describe, failing, report, type Finding } from './a11y.ts';
 import { checkFocus } from './focus.ts';
@@ -141,6 +141,15 @@ function screensDir() {
 
 /** The phone size each step screenshot is also taken at */
 const PHONE = { width: 375, height: 812 };
+
+/**
+ * The options of a phone's browser in each engine (newContext({ phone: true })): Chrome on an Android phone, Safari on an
+ * iPhone, each with its user agent, touch and scale; Firefox, which emulates no phone, at a phone's size only
+ */
+const phoneOptions = (): BrowserContextOptions => {
+  const { defaultBrowserType: _, ...phone } = o.browser === webkit ? devices['iPhone 15'] : devices['Pixel 7'];
+  return o.browser === firefox ? { viewport: phone.viewport } : phone;
+};
 
 /** Waits until nothing scrolls for a few frames (after a resize, the conversation keeps its end in view) */
 const still = (page: Page) =>
@@ -274,7 +283,7 @@ async function main() {
     const screens = screensDir();
     const findings: Finding[] = [];
     /** Runs the flow; whether it passed */
-    const runFlow = async (fresh: (o: BrowserContextOptions) => Promise<BrowserContext>, flow: Flow): Promise<boolean> => {
+    const runFlow = async (fresh: (o: BrowserContextOptions, phone: boolean) => Promise<BrowserContext>, flow: Flow): Promise<boolean> => {
       const t0 = Date.now();
       const { url, deploy } = await site(flow);
       const tmp = join(TMP, 'flows', flow.name);
@@ -285,11 +294,11 @@ async function main() {
       const allowed = new Set([new URL(url).origin, ...Object.values(mockEnv(mock)).map((u) => new URL(u).origin)]);
       const problems = new Set<string>();
       const contexts: BrowserContext[] = [];
-      const open = async () => {
+      const open = async ({ phone = false } = {}) => {
         // In WebKit, Playwright routes no request of a page a Service Worker controls: none for a flow that serves sites
-        const options = o.browser === webkit && (flow.reach || flow.sandboxReach) ? { serviceWorkers: 'block' as const } : {};
+        const options = { ...(o.browser === webkit && (flow.reach || flow.sandboxReach) ? { serviceWorkers: 'block' as const } : {}), ...(phone ? phoneOptions() : {}) };
         const reach = { fetch: { origins: flow.reach ?? [], page: `${url}fetch/` }, sandbox: { origins: flow.sandboxReach ?? [], page: `${url}sandbox/` } };
-        const context = await newContext(() => fresh(options), problems, allowed, flow.expected ?? [], reach);
+        const context = await newContext(() => fresh(options, phone), problems, allowed, flow.expected ?? [], reach);
         contexts.push(context);
         return context;
       };
@@ -353,12 +362,18 @@ async function main() {
       await Promise.all(
         Array.from({ length: Math.min(workers, list.length) }, async () => {
           // A browser for the worker's flows; in WebKit, whose fresh contexts are private browsing (its IndexedDB stores
-          // no Blob), one with a profile on disk for each context
+          // no Blob), one with a profile on disk for each context. A phone's in Chromium is Chromium as Chrome is, not its
+          // headless shell: Chrome's site isolation puts the sandbox's frames in processes of their own, which the
+          // browser sizes (made when a flow first asks for one)
           const browser = o.browser === webkit ? null : await o.browser.launch({ headless: !o.headed });
-          const fresh = (options: BrowserContextOptions) =>
-            browser ? browser.newContext({ ...CONTEXT, ...options }) : webkit.launchPersistentContext(mkdtempSync(join(TMP, 'profile-')), { ...CONTEXT, ...options, headless: !o.headed });
+          let phoneBrowser: Promise<Browser> | undefined;
+          const fresh = async (options: BrowserContextOptions, phone: boolean) => {
+            if (phone && o.browser === chromium) return (await (phoneBrowser ??= chromium.launch({ headless: !o.headed, channel: 'chromium' }))).newContext({ ...CONTEXT, ...options });
+            return browser ? browser.newContext({ ...CONTEXT, ...options }) : webkit.launchPersistentContext(mkdtempSync(join(TMP, 'profile-')), { ...CONTEXT, ...options, headless: !o.headed });
+          };
           for (let flow = queue.shift(); flow; flow = queue.shift()) if (!(await runFlow(fresh, flow))) failed.push(flow.name);
           await browser?.close();
+          await (await phoneBrowser)?.close();
         })
       );
       return failed;

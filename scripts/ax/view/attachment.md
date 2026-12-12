@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (8) | 2087 |
+| Tool definitions (8) | 2113 |
 | System prompt | 159 |
 | Messages (text) | 272 |
-| Total | 2518 |
+| Total | 2544 |
 
 ## System prompt
 
@@ -255,7 +255,7 @@ Replace text in a file: old_string, copied exactly from its current text (withou
 }
 ```
 
-### preview_page (534 tokens)
+### preview_page (560 tokens)
 
 ```
 Open an .html page of the working folder as the user would see it, in the sandbox, and get back its console output, its errors (exceptions, files that did not load, anything the sandbox blocked) and the text it shows. Use it after writing or changing a page, and fix what it reports before telling the user the page works.
@@ -306,7 +306,7 @@ Open an .html page of the working folder as the user would see it, in the sandbo
         "desktop",
         "phone"
       ],
-      "description": "Optional. \"phone\" for a 375×812 view; default \"desktop\" (1024×768)."
+      "description": "Optional. \"phone\" for a 375×812 view; default \"desktop\" (1024×768). It sets only the page's width and height: the browser (its user agent, the device) is the user's own."
     }
   },
   "required": [

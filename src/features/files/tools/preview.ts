@@ -57,11 +57,18 @@ export function logText(logs: PageLog[], max = PAGE_LOG_LINES): string {
   return out.join('\n');
 }
 
-/** A tried page's key elements for the model, one a line: 'button#start "Start" at 412,300 200×48' */
+/**
+ * A tried page's key elements for the model, one a line: 'button#start "Start" at 412,300 200×48', in the view asked
+ * (`view`), or the one the browser gave the page when that differs
+ */
 export function layoutText(l: PageLayout, view: InspectView): string {
+  const seen = `${l.view.width}×${l.view.height}`;
+  if (!l.laidOut)
+    return `The browser did not lay the page out (its view: ${seen}), so where its elements are is not known. This is the browser's doing, not the page's (as while the app is not on screen): call preview_page again.`;
   const lines = l.boxes.map((b) => `${b.name}${b.label ? ` ${JSON.stringify(b.label)}` : ''} at ${b.x},${b.y} ${b.width}×${b.height}${b.hidden ? (b.hidden === 'hidden' ? ' (hidden)' : ' (outside the view)') : ''}`);
   const more = l.more ? `\n[${l.more} more not listed]` : '';
-  const head = `Layout in the ${viewSize(view)} view (page ${l.page.width}×${l.page.height}; x,y of the top left and width×height in CSS px, at the top of the page):`;
+  const where = seen === viewSize(view) ? `the ${seen} view` : `a ${seen} view (the browser gave the page that view, not the ${viewSize(view)} asked)`;
+  const head = `Layout in ${where} (page ${l.page.width}×${l.page.height}; x,y of the top left and width×height in CSS px, at the top of the page):`;
   return lines.length ? `${head}\n${lines.join('\n')}${more}` : 'The page has no key elements (headings, buttons, form fields, images, canvases, elements with an id).';
 }
 
@@ -153,7 +160,11 @@ export function previewTool(
               )
             }
           : {}),
-        viewport: optional(oneOf(['desktop', 'phone'], { description: `Optional. "phone" for a ${viewSize('phone')} view; default "desktop" (${viewSize('desktop')}).` })),
+        viewport: optional(
+          oneOf(['desktop', 'phone'], {
+            description: `Optional. "phone" for a ${viewSize('phone')} view; default "desktop" (${viewSize('desktop')}). It sets only the page's width and height: the browser (its user agent, the device) is the user's own.`
+          })
+        ),
         ...(pageApi
           ? {
               nbl_replies: optional(

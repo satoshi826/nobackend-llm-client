@@ -82,7 +82,7 @@ export const skillScripts: Flow = {
 
 export const approvalPlan: Flow = {
   name: 'approval-plan',
-  label: "with a skill picked, file tools asked about change it → each card shows the change first and the call's arguments closed under View arguments: an edit of its script as a diff (node in bash then runs the new version by its path, its card showing the script's text), a new file as all lines added, its SKILL.md with the description and the switch that change above the instructions' diff and the note that every conversation using it gets the change, a delete with the file's content, a copy into the skill and a move within it with where the file goes and bash's command line under it (a copy out of it is not asked about) → an edit that would break the SKILL.md is refused without asking → ls / lists the working folder and the skills → node -e reads a working-folder file with fs → a file attached from the device is read and copied in by its /attachments/ path",
+  label: "with a skill picked and a working folder made by a copy out of it (not asked about), file tools asked about change it → each card shows the change first and the call's arguments closed under View arguments: an edit of its script as a diff (node in bash then runs the new version by its path, its card showing the script's text), a new file as all lines added, its SKILL.md with the description and the switch that change above the instructions' diff and the note that every conversation using it gets the change, a delete with the file's content, a copy into the skill and a move within it with where the file goes and bash's command line under it → an edit that would break the SKILL.md is refused without asking → ls / lists the working folder and the skills → node -e reads a working-folder file with fs → a file attached from the device is read and copied in by its /attachments/ path",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -112,6 +112,11 @@ export const approvalPlan: Flow = {
       await approval.waitFor({ state: 'detached' });
       await settled(page);
     };
+    // A copy out of the skill into a new working folder changes no skill: not asked about. The folder brings edit_file
+    await call('bash', { command: 'mkdir /user/greeter-work && cp /skills/greeter/scripts/hello.js /user/greeter-work/' });
+    await page.locator('[data-message-id]').last().getByText(/^結果: \[saved: 1 folder made, 1 file made\]/).first().waitFor();
+    await settled(page);
+    if (await approval.count()) throw new Error('A copy out of a skill was asked about');
     // An edit of the skill's script: its diff, and the arguments only once opened
     await call('edit_file', { path: '/skills/greeter/scripts/hello.js', old_string: "console.log('Hello, ' + name + '!');", new_string: "console.log('Hello, ' + name + '! Nice to meet you.');" });
     await diff.getByText("- console.log('Hello, ' + name + '!');").waitFor();
@@ -163,11 +168,6 @@ export const approvalPlan: Flow = {
     await approval.getByRole('button', { name: 'Run', exact: true }).scrollIntoViewIfNeeded();
     await shot('delete a file');
     await run();
-    // A copy out of the skill into a new working folder changes no skill: not asked about
-    await call('bash', { command: 'mkdir /user/greeter-work && cp /skills/greeter/scripts/hello.js /user/greeter-work/' });
-    await page.locator('[data-message-id]').last().getByText(/^結果: \[saved: 1 folder made, 1 file made\]/).first().waitFor();
-    await settled(page);
-    if (await approval.count()) throw new Error('A copy out of a skill was asked about');
     // A copy into the skill, and a move within it: where the file goes, and under it the command line
     await call('bash', { command: 'cp hello.js /skills/greeter/scripts/hello-copy.js' });
     await approval.getByText('Copy to', { exact: true }).waitFor();

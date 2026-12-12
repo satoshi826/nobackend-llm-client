@@ -25,32 +25,30 @@ export { filesNote, NO_FOLDER_NOTE } from './notes';
 export { pathContext } from './context';
 
 /**
- * The file tools, all of them from the start, whatever the conversation has to work on yet (a call on what it has not
- * is refused, saying why), so their definitions stay the same as the working folder is made, a skill loaded or a
- * setting changed (a prompt cache keeps serving them); fetch_file while models may use the web. sees: the
- * conversation's model sees images (preview_page offers a screenshot). refetch: a GET a site refuses is fetched again
- * through the app (a build with a relay). scale: the share of their full caps the model's results get
- * (lib/tools/caps.ts)
+ * The file tools: bash (whose cp or mv can bring a file in, making the working folder) and write_file (whose first file
+ * makes it, at the path the model gives) always, fetch_file while models may use the web; read_file, edit_file and
+ * preview_page once the working folder is made, so a conversation that never works on files is not sent them. Their
+ * definitions do not depend on settings or on the files there are (a call on what is not there or turned off is
+ * refused, saying why), and those that come with the folder go after the others: making it moves the start of what is
+ * sent once, keeping the tools before them. sees: the conversation's model sees images (preview_page offers a
+ * screenshot). refetch: a GET a site refuses is fetched again through the app (a build with a relay). scale: the share
+ * of their full caps the model's results get (lib/tools/caps.ts)
  */
 export function makeFileTools(deps: FileToolDeps, { sees, refetch = false, scale }: { sees: boolean; refetch?: boolean; scale?: number }): Tool[] {
   const c = toolContext(deps, scale);
-  const tools: Tool[] = [
-    bashTool(c, refetch),
-    readTool(c, sees),
-    writeTool(c, refetch),
-    editTool(c),
-    previewTool(c, sees),
-    ...(deps.webUse() ? [fetchTool(c)] : [])
-  ];
-  if (deps.workDir()) return tools;
-  // A call that makes the working folder says so: the note sent with the user's message says there is none
-  return tools.map((tool) => ({
+  const always: Tool[] = [bashTool(c, refetch), writeTool(c, refetch), ...(deps.webUse() ? [fetchTool(c)] : [])];
+  const withFolder = [readTool(c, sees), editTool(c), previewTool(c, sees)];
+  if (deps.workDir()) return [...always, ...withFolder];
+  // A call that makes the working folder says so, with the tools that come with it: the note sent with the user's
+  // message says there is none
+  const came = withFolder.map((t) => t.name);
+  return always.map((tool) => ({
     ...tool,
     async execute(i, ctx) {
       const had = deps.workDir();
       const r = await tool.execute(i, ctx);
       const made = !had && deps.workDir();
-      return made ? { ...r, content: `${r.content}\n${madeFolderNote(made)}` } : r;
+      return made ? { ...r, content: `${r.content}\n${madeFolderNote(made, came)}` } : r;
     }
   }));
 }

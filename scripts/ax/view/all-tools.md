@@ -198,6 +198,57 @@ Run a bash command line on the files you reach: the working folder (where it sta
 }
 ```
 
+### write_file (330 tokens)
+
+```
+Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file, use edit_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox: it loads the files of its site by relative path (CSS, JavaScript modules, images), and from the web (CDN scripts, web fonts, APIs) what the user lets the sandbox reach (Settings → Running code): any https address, only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first; the user is asked about another), or nothing. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "The file's path, with an extension."
+    },
+    "content": {
+      "type": "string",
+      "description": "The text of the file."
+    }
+  },
+  "required": [
+    "path",
+    "content"
+  ]
+}
+```
+
+### fetch_file (157 tokens)
+
+```
+Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). With no network in the sandbox, it saves a library a page needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com at an exact version (name@1.2.3).
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "url": {
+      "type": "string",
+      "description": "The file's https address."
+    },
+    "path": {
+      "type": "string",
+      "description": "Optional. Where to save it; default: its own name, at the top of the working folder."
+    }
+  },
+  "required": [
+    "url"
+  ]
+}
+```
+
 ### read_file (225 tokens)
 
 ```
@@ -231,32 +282,6 @@ Read a file. A text file comes with line numbers, a part at a time when it is lo
   },
   "required": [
     "path"
-  ]
-}
-```
-
-### write_file (330 tokens)
-
-```
-Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file, use edit_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox: it loads the files of its site by relative path (CSS, JavaScript modules, images), and from the web (CDN scripts, web fonts, APIs) what the user lets the sandbox reach (Settings → Running code): any https address, only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first; the user is asked about another), or nothing. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "path": {
-      "type": "string",
-      "description": "The file's path, with an extension."
-    },
-    "content": {
-      "type": "string",
-      "description": "The text of the file."
-    }
-  },
-  "required": [
-    "path",
-    "content"
   ]
 }
 ```
@@ -377,31 +402,6 @@ Open an .html page of the working folder as the user would see it, in the sandbo
   },
   "required": [
     "path"
-  ]
-}
-```
-
-### fetch_file (157 tokens)
-
-```
-Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). With no network in the sandbox, it saves a library a page needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com at an exact version (name@1.2.3).
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "url": {
-      "type": "string",
-      "description": "The file's https address."
-    },
-    "path": {
-      "type": "string",
-      "description": "Optional. Where to save it; default: its own name, at the top of the working folder."
-    }
-  },
-  "required": [
-    "url"
   ]
 }
 ```

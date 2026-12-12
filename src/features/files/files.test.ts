@@ -641,11 +641,12 @@ describe('file tools', () => {
       'and from the web (CDN scripts, web fonts, APIs) what the user lets the sandbox reach (Settings → Running code): any https address, only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first; the user is asked about another), or nothing.'
     );
   });
-  it('offers every file tool from the start, defined the same whatever the conversation has and the settings are', () => {
+  it('offers bash, write_file and fetch_file until the working folder is made, the others after them with it, defined the same whatever the settings are', () => {
     const made = (folder: string, d: Partial<FileToolDeps> = {}) => makeFileTools({ ...memDeps(new Set(), folder).deps, ...d }, { sees: false }).map(toDefinition);
     const all = made('work/');
-    expect(all.map((t) => t.name)).toEqual(['bash', 'read_file', 'write_file', 'edit_file', 'preview_page', 'fetch_file']);
-    expect(made('')).toEqual(all);
+    expect(all.map((t) => t.name)).toEqual(['bash', 'write_file', 'fetch_file', 'read_file', 'edit_file', 'preview_page']);
+    // Making the folder adds tools after those there were, which stay as they were
+    expect(made('')).toEqual(all.slice(0, 3));
     expect(made('work/', { deletesFreely: () => true, codeLanguages: () => [], pageApi: () => true })).toEqual(all);
     // Models' use of the web turned off takes fetch_file away, and nothing else
     expect(made('work/', { webUse: () => false })).toEqual(all.filter((t) => t.name !== 'fetch_file'));
@@ -655,7 +656,7 @@ describe('file tools', () => {
     expect(NO_FOLDER_NOTE).toContain('write, copy or fetch its first file into /user/<folder>/<path> to make it, naming <folder> after what you are making, not after a file in it');
   });
   it('reads the files of /attachments/, and changes none where it is, saying how to bring one into the working folder', async () => {
-    const { deps, images, files, texts, scope, own } = memDeps(new Set(), '');
+    const { deps, images, files, texts, scope, own } = memDeps(new Set(), 'work/');
     // An attached text from another folder; an image made here, its own; and a file of the same name the user put in a folder
     files.set('t1', textEntry({ id: 't1', path: 'notes/a.md', origin: { kind: 'upload' }, text: 'attached', by: 'upload' }));
     texts.set('t1', 'attached');
@@ -1003,7 +1004,7 @@ describe('fetch_file', () => {
       'There is no working folder yet: give path "/user/<folder>/three.module.js" (a library under /user/<folder>/vendor/), naming <folder> after what you are making.'
     );
     expect((await run(none, 'fetch_file', { url: 'https://example.com/a', path: '/user/prices/list.csv' })).content).toMatch(
-      /^Saved "\/user\/prices\/list.csv" from .*Read it with read_file\.\nThis made the working folder \/user\/prices\/\.$/
+      /^Saved "\/user\/prices\/list.csv" from .*Read it with read_file\.\nThis made the working folder \/user\/prices\/; from your next step on you also have read_file, edit_file and preview_page\.$/
     );
   });
 });

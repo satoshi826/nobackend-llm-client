@@ -10,6 +10,8 @@ import type { Conversation, MessageRecord } from '../../lib/db/schema';
 import type { ModelInfo } from '../../lib/providers/types';
 import { toDefinition, type ToolContext } from '../../lib/tools/types';
 import { fake } from '../../test-fakes';
+import { conversations } from '../../state/conversations';
+import { makeFolder } from '../../lib/db/files';
 
 
 const md = (body: string, extra = '') => `---\nname: forms\ndescription: Fills forms.\n${extra}---\n${body}\n`;
@@ -79,11 +81,11 @@ describe('skills brought in, and their files for the tools', () => {
     expect((await skillFileList(s.id)).map((f) => f.path)).toEqual(['a.md']);
   });
 
-  it('offers the file tools without a working folder, defined the same before and after a skill is loaded', async () => {
+  it('offers the file tools of no working folder, defined the same before and after a skill is loaded', async () => {
     await saveImported(await pkgOf({ 'SKILL.md': md('Steps.'), 'a.js': 'a()' }));
     const tools = (turn: MessageRecord, history: MessageRecord[] = []) => contributedDynamicTools({ ...ctx, history }, turn).map(toDefinition);
     const before = tools(msg({ role: 'assistant' }));
-    expect(before.map((t) => t.name)).toContain('read_file');
+    expect(before.map((t) => t.name)).toEqual(['bash', 'write_file', 'fetch_file']);
     expect(tools(call('load_skill', { name: 'forms' }))).toEqual(before);
     expect(tools(msg({ role: 'assistant' }), [msg({ skills: [{ name: 'forms', body: 'Steps.' }] })])).toEqual(before);
   });
@@ -91,8 +93,13 @@ describe('skills brought in, and their files for the tools', () => {
 
 describe("a skill's folder, as file tools reach it", () => {
   const picked = msg({ skills: [{ name: 'forms', body: 'Steps.' }] });
+  // In a conversation with a working folder, where read_file and edit_file are there
+  beforeEach(async () => {
+    conversations.value = [fake<Conversation>({ id: 'c', workDirId: await makeFolder('work/') })];
+  });
   const run = async (name: string, raw: unknown) => {
-    const t = contributedDynamicTools({ ...ctx, history: [picked] }, msg({ role: 'assistant' })).find((x) => x.name === name)!;
+    const conv = conversations.value[0]!;
+    const t = contributedDynamicTools({ ...ctx, conv, history: [picked] }, msg({ role: 'assistant' })).find((x) => x.name === name)!;
     return t.execute(t.prepare(raw), fake<ToolContext>({ signal: new AbortController().signal }));
   };
   const forms = () => skills.value.find((s) => s.name === 'forms')!;

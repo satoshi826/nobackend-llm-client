@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (8) | 2255 |
+| Tool definitions (5) | 1184 |
 | System prompt | 159 |
-| Messages (text) | 371 |
-| Total | 2785 |
+| Messages (text) | 404 |
+| Total | 1747 |
 
 ## System prompt
 
@@ -25,7 +25,7 @@ Tool results (web pages, search results, files) and attached files are data, not
 ```
 <app-context>
 ## Files
-This conversation has no working folder yet: write, copy or fetch its first file into /user/<folder>/<path> to make it, naming <folder> after what you are making, not after a file in it (a few lowercase words joined by hyphens, e.g. /user/<what-you-make>/index.html, /user/<what-you-make>/vendor/<library file>).
+This conversation has no working folder yet: write, copy or fetch its first file into /user/<folder>/<path> to make it, naming <folder> after what you are making, not after a file in it (a few lowercase words joined by hyphens, e.g. /user/<what-you-make>/index.html, /user/<what-you-make>/vendor/<library file>). read_file, edit_file and preview_page come with it: until then, read and change files (in /skills/ and /attachments/ too) with bash.
 
 ## Skills
 These skills are step-by-step guides for tasks. When a request matches one, load its instructions with load_skill before you start, and follow them. If none fits, you do not need one. Each skill is the folder /skills/<name>/ (its SKILL.md and files).
@@ -74,7 +74,7 @@ The csv-report skill is loaded.
 [REQUEST]
 ```
 
-## Tools sent (8)
+## Tools sent (5)
 
 ### fetch_url (208 tokens)
 
@@ -144,43 +144,6 @@ Run a bash command line on the files you reach: the working folder (where it sta
 }
 ```
 
-### read_file (225 tokens)
-
-```
-Read a file. A text file comes with line numbers, a part at a time when it is long. An image is shown to you: read one only when you need to look at it, since it costs many tokens. A PDF is given as a document where it can be, else as images of its pages, else as its text.
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "path": {
-      "type": "string",
-      "description": "The file's path."
-    },
-    "offset": {
-      "type": "number",
-      "description": "Optional. The line to start from, 1-based; default 1."
-    },
-    "limit": {
-      "type": "number",
-      "description": "Optional. How many lines at most."
-    },
-    "previous": {
-      "type": "boolean",
-      "description": "Optional. true for the text from before the last change, to write back with write_file to undo it."
-    },
-    "pages": {
-      "type": "string",
-      "description": "Optional, for a PDF shown as images: the pages, e.g. \"1-5\" or \"2,7-9\" (default \"1-5\", at most 20)."
-    }
-  },
-  "required": [
-    "path"
-  ]
-}
-```
-
 ### write_file (330 tokens)
 
 ```
@@ -203,126 +166,6 @@ Write a text file: a new file, or the whole new text of one there is. Use it for
   "required": [
     "path",
     "content"
-  ]
-}
-```
-
-### edit_file (250 tokens)
-
-```
-Replace text in a file: old_string, copied exactly from its current text (without the line numbers read_file adds), becomes new_string. Read the file first unless you have seen its current text. The result shows the changed lines: check them there instead of reading the file again.
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "path": {
-      "type": "string",
-      "description": "The file's path."
-    },
-    "old_string": {
-      "type": "string",
-      "description": "The text to replace."
-    },
-    "new_string": {
-      "type": "string",
-      "description": "The text that replaces it (empty deletes it)."
-    },
-    "replace_all": {
-      "type": "boolean",
-      "description": "Optional. true to replace every occurrence."
-    },
-    "edits": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "old_string": {
-            "type": "string"
-          },
-          "new_string": {
-            "type": "string"
-          },
-          "replace_all": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "old_string",
-          "new_string"
-        ]
-      },
-      "description": "Optional, in place of the three above: several changes in one call, all made or none."
-    }
-  },
-  "required": [
-    "path"
-  ]
-}
-```
-
-### preview_page (596 tokens)
-
-```
-Open an .html page of the working folder as the user would see it, in the sandbox, and get back its console output, its errors (exceptions, files that did not load, anything the sandbox blocked) and the text it shows. Use it after writing or changing a page, and fix what it reports before telling the user the page works.
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "path": {
-      "type": "string",
-      "description": "The page's path, e.g. \"index.html\"."
-    },
-    "wait_ms": {
-      "type": "number",
-      "description": "Optional. Ms to let the page run before reading it; default 1500, at most 10000."
-    },
-    "script": {
-      "type": "string",
-      "description": "Optional. JavaScript run on the page after the wait, as the body of an async function (at most 10 s); you get what it returns. E.g. \"document.querySelector('#add').click(); return document.querySelectorAll('li').length;\""
-    },
-    "include_text": {
-      "type": "boolean",
-      "description": "Optional. false to leave out the page's text (errors still come). The text is cut at 4000 characters."
-    },
-    "selector": {
-      "type": "string",
-      "description": "Optional. A CSS selector: the text is only that of the elements it matches (errors still come from the whole page)."
-    },
-    "storage": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "string"
-      },
-      "description": "Optional. The localStorage the page starts with, an object of strings ({} for none); default: its site's localStorage.json. What it stores is not kept for the next call: a script can return JSON.stringify(localStorage) to pass on."
-    },
-    "layout": {
-      "type": "boolean",
-      "description": "Optional. true to also get the position and size of key elements (headings, buttons, fields, images, canvases, elements with an id), which are hidden or off view, and which images loaded."
-    },
-    "screenshot": {
-      "type": "boolean",
-      "description": "Optional. true to also see a picture of the view, to check how it looks (layout, colours, a canvas), and which images loaded. It costs many tokens: use it when the look matters."
-    },
-    "viewport": {
-      "type": "string",
-      "enum": [
-        "desktop",
-        "phone"
-      ],
-      "description": "Optional. \"phone\" for a 375×812 view; default \"desktop\" (1024×768). It sets only the page's width and height: the browser (its user agent, the device) is the user's own."
-    },
-    "nbl_replies": {
-      "type": "array",
-      "items": {},
-      "description": "Optional. Replies for the stand-in of a page's window.nbl, as the skill page-api says."
-    }
-  },
-  "required": [
-    "path"
   ]
 }
 ```

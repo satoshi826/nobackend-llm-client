@@ -203,7 +203,7 @@ describe('bash', () => {
   it('is offered with read_file, write_file and edit_file, which it does not replace', async () => {
     const c = await working('c', { 'a.md': 'A' });
     const { names } = await bash(c, 'ls');
-    expect(names.filter((n) => /files?$|^bash$/.test(n))).toEqual(['bash', 'read_file', 'write_file', 'edit_file', 'fetch_file']);
+    expect(names.filter((n) => /files?$|^bash$/.test(n))).toEqual(['bash', 'write_file', 'fetch_file', 'read_file', 'edit_file']);
   });
 
   it('makes a line’s changes without asking where the table allows them: empty folders stay, a folder is renamed, sed -i writes', async () => {

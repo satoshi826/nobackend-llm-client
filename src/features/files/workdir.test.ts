@@ -87,7 +87,7 @@ describe('working folder', () => {
     expect(workDirOf('cf')).not.toBe('');
   });
 
-  it('is made by fetch_file at the path the model gives, the result saying so; a path taken gets a number', async () => {
+  it('is made by fetch_file at the path the model gives, the result naming the tools that came with it; a path taken gets a number', async () => {
     const c = conv('cp');
     await putConversation(c);
     conversations.value = [c];
@@ -98,7 +98,7 @@ describe('working folder', () => {
       return (await saved).content;
     };
     const first = await fetchAt('/user/prices/list.csv');
-    expect(first).toMatch(/^Saved "\/user\/prices\/list.csv" from https:\/\/files.example\/data.csv \(text\/csv, 8 bytes\)\. Read it with read_file\.\nThis made the working folder \/user\/prices\/\.$/);
+    expect(first).toMatch(/^Saved "\/user\/prices\/list.csv" from https:\/\/files.example\/data.csv \(text\/csv, 8 bytes\)\. Read it with read_file\.\nThis made the working folder \/user\/prices\/; from your next step on you also have read_file, edit_file and preview_page\.$/);
     expect(workDirOf('cp')).toBe('prices/');
     expect(await fetchAt('list.csv')).toMatch(/^Saved "\/user\/prices\/list \(2\).csv" from [^\n]*$/);
   });
@@ -110,7 +110,7 @@ describe('working folder', () => {
     const saved = toolsFor(c).run('fetch_file', { url: 'https://cdn.example/three.min.js', path: '/user/scene/vendor/three.min.js' });
     await until(() => fetchRequest.value);
     fetchRequest.value!.done({ name: 'three.min.js', mime: 'application/javascript', data: new TextEncoder().encode('var THREE = {};\n').buffer, url: 'https://cdn.example/three.min.js', via: 'direct', asked: true });
-    expect((await saved).content).toBe('Saved "/user/scene/vendor/three.min.js" from https://cdn.example/three.min.js (application/javascript, 16 bytes). Read it with read_file.\nThis made the working folder /user/scene/.');
+    expect((await saved).content).toBe('Saved "/user/scene/vendor/three.min.js" from https://cdn.example/three.min.js (application/javascript, 16 bytes). Read it with read_file.\nThis made the working folder /user/scene/; from your next step on you also have read_file, edit_file and preview_page.');
     const f = (await listFiles()).find((x) => x.path === 'scene/vendor/three.min.js')!;
     expect(f.kind).toBe('text');
     expect(await readText(f.id)).toBe('var THREE = {};\n');
@@ -155,12 +155,13 @@ describe('working folder', () => {
     await putConversation(c);
     conversations.value = [c];
     const first = toolsFor(c);
-    expect(first.names).toEqual(['read_file', 'write_file', 'edit_file', 'fetch_file']);
+    expect(first.names).toEqual(['write_file', 'fetch_file']);
     // Until then a relative path has nowhere to go: the refusal says how the first file makes the folder
     await expect(first.run('write_file', { path: 'index.html', content: 'x' })).rejects.toMatchObject({ english: containing('write, copy or fetch its first file into /user/<folder>/<path> to make it') });
     await first.run('write_file', { path: '/user/Todo App/index.html', content: '<p>hi</p>' });
     expect(workDirOf('c1')).toBe('Todo App/');
     const next = toolsFor(c);
+    expect(next.names).toEqual(['write_file', 'fetch_file', 'read_file', 'edit_file']);
     // Paths are absolute under /user/<folder>/, or relative to the folder
     await next.run('write_file', { path: '/user/todo app/js/app.js', content: 'x' });
     expect((await listFiles()).map((f) => f.path).sort()).toEqual(['Todo App/index.html', 'Todo App/js/app.js']);
@@ -230,7 +231,7 @@ describe('working folder', () => {
   });
 
   it('reads an image made in the conversation at /attachments/; never another conversation’s', async () => {
-    const c = conv('c');
+    const c = await working('c', 'mine/');
     const o = await working('o', 'theirs/');
     conversations.value = [c, o];
     const png = () => new Blob(['x'], { type: 'image/png' });

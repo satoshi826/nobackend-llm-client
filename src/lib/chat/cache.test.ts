@@ -421,12 +421,15 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     startsWithTheOneBefore(chat);
   });
 
-  it('the working folder made in the first turn', async () => {
+  it('the working folder made: the start moves once, where the tools that come with it join after the others', async () => {
     await setUp({ folder: false });
     const chat = chatOf(kind);
+    await chat.turn('Hello.', [{ text: 'Hi.' }]);
     await chat.turn('Write a note.', [{ calls: [['write_file', { path: '/user/notes/a.md', content: 'A' }]] }, { text: 'Written.' }]);
     await chat.turn('Read it back.', [{ calls: [['read_file', { path: 'a.md' }]] }, { text: 'It says A.' }]);
-    startsWithTheOneBefore(chat);
+    // Once: at the step after the call that made it, where read_file is first
+    expect(moved(kind, chat.sent)).toEqual([matching(/^turn 2 step 2, piece \d+: .* → tool .*Read a file\./)]);
+    expect(moved(kind, chat.sent, { tools: ['"name":"read_file"', '"name":"edit_file"', '"name":"preview_page"'] })).toEqual([]);
   });
 
   it('a skill loaded in a turn, with no working folder', async () => {

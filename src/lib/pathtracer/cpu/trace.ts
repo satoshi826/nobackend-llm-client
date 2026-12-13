@@ -1,7 +1,7 @@
 // Ray traversal on the CPU, behind two functions: the nearest hit, and whether anything is in the way.
 // gpu/shader.ts holds the same steps in WGSL.
 import { MAX_DEPTH, NODE_WORDS } from '../bvh.ts';
-import { INSTANCE_WORDS, MATERIAL_WORDS, readTables, TRIANGLE_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
+import { asWords, INSTANCE_WORDS, materialAt, readTables, TRIANGLE_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
 import { baseColorAt } from '../texture.ts';
 import { at, type Vec3 } from '../vec.ts';
 
@@ -29,9 +29,11 @@ export class Tracer {
   private readonly epsilon: number;
   private readonly scene: PreparedScene;
   private readonly tables: Tables;
+  private readonly triangleWords: Uint32Array;
 
   constructor(scene: PreparedScene) {
     this.scene = scene;
+    this.triangleWords = asWords(scene.triangles);
     this.nodeFloats = new Float32Array(scene.nodes);
     this.nodeWords = new Uint32Array(scene.nodes);
     const tables = readTables(scene.tables);
@@ -121,9 +123,6 @@ export class Tracer {
     const iy = inverse(dy);
     const iz = inverse(dz);
     const tri = this.triangles;
-    // Where the material's alpha is below its cutoff the surface is not there
-    const material = this.tables.materials + at(this.tableWords, b + 25) * MATERIAL_WORDS;
-    const cutoff = at(m, material + 9);
     const stack = new Uint32Array(MAX_DEPTH);
     let top = 0;
     let node = at(this.tableWords, b + 24);
@@ -162,6 +161,9 @@ export class Tracer {
           if (!(v >= 0 && u + v <= 1)) continue;
           const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
           if (!(t > this.epsilon && t < hit.t)) continue;
+          // Where the material's alpha is below its cutoff the surface is not there
+          const material = materialAt(this.tables, this.triangleWords, b, triangle);
+          const cutoff = at(m, material + 9);
           if (cutoff > 0 && baseColorAt(this.scene, this.tables, material, triangle, u, v)[3] < cutoff) continue;
           hit.t = t;
           hit.u = u;

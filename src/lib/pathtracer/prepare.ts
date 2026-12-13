@@ -13,7 +13,10 @@ import { buildBvh, NODE_WORDS } from './bvh.ts';
 import type { Mesh, Scene, Wrap } from './scene.ts';
 import { at, cross, length, sub, type Vec3 } from './vec.ts';
 
-/** Words of a triangle's corners: three of (x, y, z, w). The first w is kept for the triangle's flags (alpha test). */
+/**
+ * Words of a triangle's corners: three of (x, y, z, w). The second w is the triangle's own material + 1 as an
+ * integer (0: the instance's); the two others are unused.
+ */
 export const TRIANGLE_WORDS = 12;
 /**
  * Words of a triangle's attributes: the three normals, with the uvs in the words left over:
@@ -134,7 +137,19 @@ interface PreparedMesh {
   nodes: Uint32Array;
   triangles: Float32Array;
   attributes: Float32Array;
+  /** Whether triangles name their own materials, and the largest they name */
+  ownMaterials: boolean;
+  lastMaterial: number;
 }
+
+/** Where a triangle's material starts in the tables: its own, or else its instance's (instance: where its record starts) */
+export function materialAt(tables: Tables, triangleWords: Uint32Array, instance: number, triangle: number): number {
+  const own = at(triangleWords, triangle * TRIANGLE_WORDS + 7);
+  return tables.materials + (own > 0 ? own - 1 : at(tables.words, instance + 25)) * MATERIAL_WORDS;
+}
+
+/** A buffer of 32-bit floats read as integers */
+export const asWords = (floats: Float32Array): Uint32Array => new Uint32Array(floats.buffer, floats.byteOffset, floats.length);
 
 // A mesh that stays the same object between frames is prepared once: only what moves is made again
 const preparedMeshes = new WeakMap<Mesh, PreparedMesh>();
@@ -161,10 +176,16 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
     }
   }
   const triangles = new Float32Array(count * TRIANGLE_WORDS);
+  const triangleWords = asWords(triangles);
   const attributes = new Float32Array(count * ATTRIBUTE_WORDS);
   const bvh = count > 0 ? buildBvh(boxes) : null;
+  let lastMaterial = 0;
   for (let i = 0; i < count; i++) {
     const source = at(bvh?.order ?? [], i);
+    if (mesh.materials) {
+      triangleWords[i * TRIANGLE_WORDS + 7] = at(mesh.materials, source) + 1;
+      lastMaterial = Math.max(lastMaterial, at(mesh.materials, source));
+    }
     const c0 = corner(source, 0);
     const flat = cross(sub(corner(source, 1), c0), sub(corner(source, 2), c0));
     for (let k = 0; k < 3; k++) {
@@ -177,7 +198,7 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
       }
     }
   }
-  const prepared = { count, box, nodes: new Uint32Array(bvh?.nodes ?? new ArrayBuffer(0)), triangles, attributes };
+  const prepared = { count, box, nodes: new Uint32Array(bvh?.nodes ?? new ArrayBuffer(0)), triangles, attributes, ownMaterials: !!mesh.materials, lastMaterial };
   preparedMeshes.set(mesh, prepared);
   return prepared;
 }
@@ -187,6 +208,10 @@ export function prepareScene(scene: Scene): PreparedScene {
   scene.instances.forEach((instance, i) => {
     if (!meshes[instance.mesh] || !scene.materials[instance.material]) throw new Error(`Instance ${i} names a mesh or a material the scene does not have`);
   });
+  meshes.forEach((mesh, i) => {
+    if (mesh.lastMaterial >= scene.materials.length) throw new Error(`Mesh ${i} names a material the scene does not have`);
+  });
+  const emits = scene.materials.map((material) => luminance(material.emission) > 0);
   const sceneTextures = scene.textures ?? [];
   scene.materials.forEach((material, i) => {
     if (material.baseColorTexture !== undefined && !sceneTextures[material.baseColorTexture]) throw new Error(`Material ${i} names a texture the scene does not have`);
@@ -258,15 +283,18 @@ export function prepareScene(scene: Scene): PreparedScene {
     const instance = placed[source];
     const m = instance && meshes[instance.mesh];
     const where = instance && placement[instance.mesh];
-    const material = instance && scene.materials[instance.material];
-    if (!instance || !m || !where || !material) return;
+    if (!instance || !m || !where) return;
     const toWorld = instance.transform ?? IDENTITY;
     instanceFloats.set(invert(toWorld), i * INSTANCE_WORDS);
     instanceFloats.set(toWorld, i * INSTANCE_WORDS + 12);
     instanceWords[i * INSTANCE_WORDS + 24] = where.root;
     instanceWords[i * INSTANCE_WORDS + 25] = instance.material;
-    if (luminance(material.emission) <= 0) return;
+    if (!m.ownMaterials && !emits[instance.material]) return;
+    const own = asWords(m.triangles);
     for (let t = 0; t < m.count; t++) {
+      const named = at(own, t * TRIANGLE_WORDS + 7);
+      const material = scene.materials[named > 0 ? named - 1 : instance.material];
+      if (!material || luminance(material.emission) <= 0) continue;
       const corner = (k: number): Vec3 =>
         transformPoint(toWorld, [at(m.triangles, t * TRIANGLE_WORDS + k * 4), at(m.triangles, t * TRIANGLE_WORDS + k * 4 + 1), at(m.triangles, t * TRIANGLE_WORDS + k * 4 + 2)]);
       const v0 = corner(0);

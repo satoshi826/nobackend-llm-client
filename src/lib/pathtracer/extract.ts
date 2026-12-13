@@ -98,11 +98,19 @@ export function extractCamera(camera: CameraLike): Camera {
   return { position, target: [position[0] - e(8), position[1] - e(9), position[2] - e(10)], up: [e(4), e(5), e(6)], fovY: camera.fov };
 }
 
-/**
- * The scene under `root` (its world matrices up to date), lit by `environment` (radiance from every direction).
- * `pixels` gives a texture's image as bytes; a texture whose image it cannot give is left out.
- */
-export function extractScene(root: ObjectLike, environment: Vec3, pixels: (image: unknown) => ImagePixels | null = readImage): Scene {
+export interface ExtractOptions {
+  /** A texture's image as bytes (readImage without it); a texture whose image it cannot give is left out */
+  pixels?: (image: unknown) => ImagePixels | null;
+  /**
+   * Keep each object an instance of its mesh, to move it later without preparing the scene again. Without it the
+   * whole scene becomes one mesh in world space under one tree, which rays cross about three times as fast
+   * (measured on Sponza: a tree over 103 overlapping objects, each with its own tree, against one tree).
+   */
+  instances?: boolean;
+}
+
+/** The scene under `root` (its world matrices up to date), lit by `environment` (radiance from every direction) */
+export function extractScene(root: ObjectLike, environment: Vec3, { pixels = readImage, instances = false }: ExtractOptions = {}): Scene {
   const scene: Scene = { meshes: [], materials: [], instances: [], textures: [], environment };
   const textures = scene.textures ?? [];
   // What was made of an object of three.js, so that what is shared there is shared here
@@ -176,27 +184,97 @@ export function extractScene(root: ObjectLike, environment: Vec3, pixels: (image
     return at;
   };
 
+  /** What the scene holds: a part of a geometry, its material, and where it is (three.js's matrix, column by column) */
+  const placed: { geometry: GeometryLike; group: number; start: number; count: number; material: number; matrix: ArrayLike<number> }[] = [];
   const visit = (object: ObjectLike): void => {
     if (object.visible === false) return;
     if (object.isMesh && object.geometry && object.material) {
-      const e = object.matrixWorld.elements;
-      // three.js holds a matrix column by column; ours is the upper three rows, row by row
-      const transform = Float32Array.from({ length: 12 }, (_, i) => e[(i % 4) * 4 + Math.floor(i / 4)] ?? 0);
-      const place = (meshIndex: number | undefined, source: MaterialLike | undefined): void => {
-        if (meshIndex === undefined || !source) return;
-        const instance: Instance = { mesh: meshIndex, material: material(source), transform };
-        scene.instances.push(instance);
-      };
       const { geometry } = object;
+      const matrix = object.matrixWorld.elements;
       if (Array.isArray(object.material)) {
         const materials = object.material;
-        (geometry.groups ?? []).forEach((group, i) => place(mesh(geometry, i, group.start, group.count), materials[group.materialIndex ?? 0]));
+        (geometry.groups ?? []).forEach((group, i) => {
+          const source = materials[group.materialIndex ?? 0];
+          if (source) placed.push({ geometry, group: i, start: group.start, count: group.count, material: material(source), matrix });
+        });
       } else {
-        place(mesh(geometry, -1, 0, Infinity), object.material);
+        placed.push({ geometry, group: -1, start: 0, count: Infinity, material: material(object.material), matrix });
       }
     }
     object.children.forEach(visit);
   };
   visit(root);
+
+  if (instances) {
+    for (const { geometry, group, start, count, material: materialIndex, matrix: e } of placed) {
+      const meshIndex = mesh(geometry, group, start, count);
+      if (meshIndex === undefined) continue;
+      // three.js holds a matrix column by column; ours is the upper three rows, row by row
+      const instance: Instance = { mesh: meshIndex, material: materialIndex, transform: Float32Array.from({ length: 12 }, (_, i) => e[(i % 4) * 4 + Math.floor(i / 4)] ?? 0) };
+      scene.instances.push(instance);
+    }
+    return scene;
+  }
+
+  // One mesh in world space: three vertices for each triangle, each triangle naming its material
+  const parts = placed.flatMap((part) => {
+    const position = part.geometry.attributes.position;
+    if (!position) return [];
+    const index = part.geometry.index;
+    const end = Math.min(part.start + part.count, index ? index.count : position.count);
+    return [{ ...part, position, index, triangles: Math.max(0, Math.floor((end - part.start) / 3)) }];
+  });
+  const total = parts.reduce((sum, part) => sum + part.triangles, 0);
+  const whole = { positions: new Float32Array(total * 9), normals: new Float32Array(total * 9), uvs: new Float32Array(total * 6), materials: new Uint32Array(total) };
+  let triangle = 0;
+  for (const { geometry, position, index, start, triangles, material: materialIndex, matrix } of parts) {
+    const e = (i: number): number => matrix[i] ?? 0;
+    // Normals go to world space by the matrix of cofactors (the inverse transposed, but for a factor)
+    const cofactors = [
+      e(5) * e(10) - e(6) * e(9), e(6) * e(8) - e(4) * e(10), e(4) * e(9) - e(5) * e(8),
+      e(2) * e(9) - e(1) * e(10), e(0) * e(10) - e(2) * e(8), e(1) * e(8) - e(0) * e(9),
+      e(1) * e(6) - e(2) * e(5), e(2) * e(4) - e(0) * e(6), e(0) * e(5) - e(1) * e(4)
+    ];
+    const c = (i: number): number => cofactors[i] ?? 0;
+    // A matrix that mirrors turns a triangle's front to its back: two corners change places to keep it
+    const mirrors = e(0) * c(0) + e(1) * c(1) + e(2) * c(2) < 0;
+    const { normal, uv } = geometry.attributes;
+    for (let t = 0; t < triangles; t++, triangle++) {
+      whole.materials[triangle] = materialIndex;
+      const corners: Vec3[] = [];
+      for (let k = 0; k < 3; k++) {
+        const corner = mirrors && k > 0 ? 3 - k : k;
+        const v = index ? index.getX(start + t * 3 + corner) : start + t * 3 + corner;
+        const x = position.getX(v);
+        const y = position.getY(v);
+        const z = position.getZ(v);
+        const world: Vec3 = [e(0) * x + e(4) * y + e(8) * z + e(12), e(1) * x + e(5) * y + e(9) * z + e(13), e(2) * x + e(6) * y + e(10) * z + e(14)];
+        corners.push(world);
+        whole.positions.set(world, triangle * 9 + k * 3);
+        if (uv) whole.uvs.set([uv.getX(v), uv.getY(v)], triangle * 6 + k * 2);
+        if (normal) {
+          const nx = normal.getX(v);
+          const ny = normal.getY(v);
+          const nz = normal.getZ(v);
+          const sign = mirrors ? -1 : 1;
+          whole.normals.set([sign * (c(0) * nx + c(3) * ny + c(6) * nz), sign * (c(1) * nx + c(4) * ny + c(7) * nz), sign * (c(2) * nx + c(5) * ny + c(8) * nz)], triangle * 9 + k * 3);
+        }
+      }
+      if (!normal) {
+        // No normals: the triangle's own, so that it is shaded flat
+        const [p0, p1, p2] = corners;
+        if (p0 && p1 && p2) {
+          const a = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+          const b = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+          const flat = [(a[1] ?? 0) * (b[2] ?? 0) - (a[2] ?? 0) * (b[1] ?? 0), (a[2] ?? 0) * (b[0] ?? 0) - (a[0] ?? 0) * (b[2] ?? 0), (a[0] ?? 0) * (b[1] ?? 0) - (a[1] ?? 0) * (b[0] ?? 0)];
+          for (let k = 0; k < 3; k++) whole.normals.set(flat, triangle * 9 + k * 3);
+        }
+      }
+    }
+  }
+  if (total > 0) {
+    scene.meshes.push(whole);
+    scene.instances.push({ mesh: 0, material: 0 });
+  }
   return scene;
 }

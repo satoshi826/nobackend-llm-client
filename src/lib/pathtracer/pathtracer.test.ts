@@ -4,8 +4,8 @@ import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
 import { prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
-import { hash32, pixelKey, random } from './rng.ts';
-import type { RenderOptions, Scene, Wrap } from './scene.ts';
+import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
+import type { Camera, RenderOptions, Scene, Wrap } from './scene.ts';
 import { cornell, furnace } from './test-scenes.ts';
 import { sampleTexture } from './texture.ts';
 import { at, type Vec3 } from './vec.ts';
@@ -22,6 +22,30 @@ function mean(pixels: Float32Array): number {
 }
 
 describe('random numbers', () => {
+  it('spreads a pixel\'s Sobol samples evenly: one in each interval, one in each cell of a square', () => {
+    for (const key of [1, 12345, 0xdeadbeef]) {
+      for (const first of [0, 4, 8, 16]) {
+        const cells = new Set<number>();
+        const intervals = new Set<number>();
+        for (let sample = 0; sample < 256; sample++) {
+          const x = sobol(key, sample, first);
+          const y = sobol(key, sample, first + 1);
+          expect(x).toBeGreaterThanOrEqual(0);
+          expect(x).toBeLessThan(1);
+          cells.add(Math.floor(x * 16) * 16 + Math.floor(y * 16));
+          intervals.add(Math.floor(x * 256));
+        }
+        expect(cells.size).toBe(256);
+        expect(intervals.size).toBe(256);
+      }
+    }
+    // Pixels and groups of dimensions do not share their points
+    expect(sobol(1, 0, 0)).not.toBe(sobol(2, 0, 0));
+    expect(sobol(1, 5, 0)).not.toBe(sobol(1, 5, 4));
+    // The shader gives these same bits (scripts/pathtracer/probe.ts)
+    expect(sobol(pixelKey(1, 2, 3), 4, 5)).toBe(12518949 / 0x1000000);
+  });
+
   it('are the same bits everywhere: the WGSL copy is checked against these', () => {
     expect([hash32(0), hash32(1), hash32(0xffffffff)]).toEqual([0, 2261973619, 2578835075]);
     expect(pixelKey(1, 2, 3)).toBe(2976016819);
@@ -305,7 +329,7 @@ describe('taking a scene from three.js', () => {
   };
 
   it('reads meshes, materials, textures and where things are, sharing what three.js shares', () => {
-    const scene = extractScene(root, [1, 1, 1]);
+    const scene = extractScene(root, [1, 1, 1], { instances: true });
     // The two groups, then the whole geometry; the hidden mesh is left out
     expect(scene.instances.map((i) => [i.mesh, i.material])).toEqual([
       [0, 0],
@@ -323,6 +347,35 @@ describe('taking a scene from three.js', () => {
     expect(scene.textures).toEqual([{ width: 1, height: 2, data: new Uint8Array([0, 255, 0, 255, 255, 0, 0, 255]), wrapU: 'repeat', wrapV: 'mirror' }]);
     // And it is a scene the renderers take
     expect(prepareScene(scene).textures.layers).toBe(1);
+  });
+
+  it('makes one mesh in world space of the whole scene, each triangle naming its material', () => {
+    const scene = extractScene(root, [1, 1, 1]);
+    expect(scene.instances).toEqual([{ mesh: 0, material: 0 }]);
+    expect(scene.meshes).toHaveLength(1);
+    const whole = scene.meshes[0];
+    // The two groups of the moved object, then the two triangles of the other
+    expect(Array.from(whole?.materials ?? [])).toEqual([0, 1, 0, 0]);
+    expect(Array.from(whole?.positions.subarray(0, 9) ?? [])).toEqual([5, 6, 7, 6, 6, 7, 6, 7, 7]);
+    expect(Array.from(whole?.uvs?.subarray(0, 6) ?? [])).toEqual([0, 0, 1, 0, 1, 1]);
+    // No normals in the geometry: the triangle's own
+    expect(Array.from(whole?.normals?.subarray(0, 3) ?? [])).toEqual([0, 0, 1]);
+    // The same picture as the instances give
+    const options = { ...OPTIONS, width: 8, height: 8, samples: 4 };
+    const lit = (scene: Scene): Scene => ({ ...scene, materials: scene.materials.map((material) => ({ ...material, emission: [1, 2, 3], alphaCutoff: undefined })) });
+    const camera: Camera = { position: [3, 3, 9], target: [3, 3, 0], up: [0, 1, 0], fovY: 60 };
+    const merged = renderCpu(prepareScene(lit(scene)), camera, options).pixels;
+    const apart = renderCpu(prepareScene(lit(extractScene(root, [1, 1, 1], { instances: true }))), camera, options).pixels;
+    expect(mean(merged)).toBeGreaterThan(0);
+    expect(mean(merged)).toBeCloseTo(mean(apart), 5);
+  });
+
+  it('keeps a triangle\'s front where a matrix mirrors', () => {
+    const mirrored: ObjectLike = { matrixWorld: identity, children: [{ isMesh: true, geometry, material: red, matrixWorld: { elements: [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }, children: [] }] };
+    const whole = extractScene(mirrored, [0, 0, 0]).meshes[0];
+    // Corners two and three change places, and the triangle still faces +z
+    expect(Array.from(whole?.positions.subarray(0, 9) ?? [])).toEqual([0, 0, 0, -1, 1, 0, -1, 0, 0]);
+    expect(Array.from(whole?.normals?.subarray(0, 3) ?? [])).toEqual([0, 0, 1]);
   });
 
   it('reads a camera from its world matrix', () => {

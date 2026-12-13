@@ -318,7 +318,8 @@ async function runMU( cfg, canvas, out ) {
 }
 
 // ---- our own path tracer (src/lib/pathtracer)
-// cfg: scene, w, h, spp, bounces, rrStart, seed, masking, schedule (how the work is cut up), steps,
+// cfg: scene, w, h, spp, bounces, rrStart, seed, masking, sampler, schedule (how the work is cut up), steps,
+//   instances (Sponza as one instance for each object, not as one mesh),
 //   mode 'probe' (the shader's functions against TypeScript's), mode 'resume' (stop after cfg.stopAfter passes, read
 //   everything back, go on in a new renderer), where 'ours-worker' (through src/lib/pathtracer/gpu/worker.ts)
 async function runOurs( cfg, canvas, out ) {
@@ -326,7 +327,7 @@ async function runOurs( cfg, canvas, out ) {
 	const { Renderer } = await import( '../../../../src/lib/pathtracer/index.ts' );
 	const { prepareScene } = await import( '../../../../src/lib/pathtracer/prepare.ts' );
 	const { testScene } = await import( '../../scenes.ts' );
-	const options = { width: cfg.w, height: cfg.h, samples: cfg.spp, maxBounces: cfg.bounces, rrStart: cfg.rrStart ?? 8, seed: cfg.seed ?? 1, frame: cfg.frame ?? 0, masking: cfg.masking ?? 'correlated' };
+	const options = { width: cfg.w, height: cfg.h, samples: cfg.spp, maxBounces: cfg.bounces, rrStart: cfg.rrStart ?? 8, seed: cfg.seed ?? 1, frame: cfg.frame ?? 0, masking: cfg.masking ?? 'correlated', sampler: cfg.sampler };
 	if ( cfg.mode === 'probe' ) {
 
 		const { probe } = await import( '../../probe.ts' );
@@ -342,7 +343,7 @@ async function runOurs( cfg, canvas, out ) {
 		const { extractScene, extractCamera } = await import( '../../../../src/lib/pathtracer/extract.ts' );
 		const three = await buildScene( cfg );
 		const t0 = now();
-		scene = extractScene( three.scene, [ 1, 1, 1 ] );
+		scene = extractScene( three.scene, [ 1, 1, 1 ], { instances: cfg.instances } );
 		camera = extractCamera( three.camera );
 		out.extractMs = now() - t0;
 		out.textures = scene.textures.length;

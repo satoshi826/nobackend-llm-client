@@ -3,8 +3,8 @@
 //
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/measure.ts [section ...]
 //
-// Sections (all without arguments): probe, determinism, accuracy, speed, error, sponza, schedule, limits, webkit,
-// software.
+// Sections (all without arguments): probe, determinism, accuracy, speed, error, sponza, efficiency, schedule,
+// limits, webkit, software.
 // Needs: `npm ci` in trial/ (the page and the two other renderers), the Mitsuba references in trial/out/mitsuba
 // (py/refs.sh), and for the comparison with the CPU reference, out/cpu (cpu.ts).
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -173,32 +173,49 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
 
       const ref = reference(scene);
       const ref4 = reference(scene, 4096);
-      if (ref) {
+      if (ref && ref4) {
         const r = means(ref, 3);
-        // The error of the difference: ours from the seeds' spread, and Mitsuba's taken as the same for a sample
-        // (its 16,384 samples against our 512 a seed)
-        const sigma = (values: number[]): number => meanAndError(values).error * Math.sqrt(seeds) * Math.sqrt(1 / seeds + samples / 16384);
+        const r4 = means(ref4, 3);
+        // Mitsuba's own error comes from its two renders (4,096 and 16,384 samples, other seeds): the variance of
+        // their difference is five times that of the longer one, and a block's squared difference estimates it.
+        // For a block, the estimate is the mean over the block and the blocks around it.
+        const squared = Array.from(r.blocks, (x, i) => (x - (r4.blocks[i] ?? 0)) ** 2 / 5);
+        const theirWhole = Math.sqrt(squared.reduce((x, y) => x + y, 0)) / 256;
+        const theirBlock = (block: number): number => {
+          let sum = 0;
+          let n = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const x = (block % 16) + dx;
+              const y = (block >> 4) + dy;
+              if (x < 0 || x > 15 || y < 0 || y > 15) continue;
+              sum += squared[y * 16 + x] ?? 0;
+              n++;
+            }
+          }
+          return Math.sqrt(sum / n);
+        };
         // A block is off when it is past T errors and also past 0.1% of the value: where the spread is almost
         // nothing (the furnace) the error bar alone says nothing
         let off = 0;
         let worst = { block: -1, ours: 0, mitsuba: 0, errors: 0 };
-        for (let b = 0; b < 256; b++) {
-          const values = blocks.map((m) => m[b] ?? 0);
-          const mean = meanAndError(values).mean;
-          const theirs = r.blocks[b] ?? 0;
-          const s = sigma(values);
-          const errors = s > 0 ? Math.abs(mean - theirs) / s : 0;
-          if (errors > T && Math.abs(mean - theirs) > 0.001 * theirs + 1e-5) {
+        for (let block = 0; block < 256; block++) {
+          const ours = meanAndError(blocks.map((m) => m[block] ?? 0));
+          const theirs = r.blocks[block] ?? 0;
+          const error = Math.hypot(ours.error, theirBlock(block));
+          const errors = error > 0 ? Math.abs(ours.mean - theirs) / error : 0;
+          if (errors > T && Math.abs(ours.mean - theirs) > 0.001 * theirs + 1e-5) {
             off++;
-            if (errors > worst.errors) worst = { block: b, ours: mean, mitsuba: theirs, errors };
+            if (errors > worst.errors) worst = { block, ours: ours.mean, mitsuba: theirs, errors };
           }
         }
         entry.mitsuba = {
           mean: r.whole,
           diffPercent: (100 * (gpu.mean - r.whole)) / r.whole,
-          errors: (gpu.mean - r.whole) / sigma(whole),
+          errors: (gpu.mean - r.whole) / Math.hypot(gpu.error, theirWhole),
+          mitsubaError: theirWhole,
           // Mitsuba at 4,096 samples with another seed against itself at 16,384: how far the reference moves
-          referenceOwnDiffPercent: ref4 ? (100 * (means(ref4, 3).whole - r.whole)) / r.whole : null,
+          referenceOwnDiffPercent: (100 * (r4.whole - r.whole)) / r.whole,
           blocksOff: off,
           worstBlock: off > 0 ? worst : null,
           relMse: relMse(sum, ref),
@@ -321,6 +338,57 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     }
     out.sameBits = bits;
     out.counters = { dropped: num(field(first.report, 'run').dropped), cutoff: num(field(first.report, 'run').cutoff) };
+    return out;
+  },
+
+  /**
+   * Time × relMSE on both scenes, for TGP and for ours in its variants: the number an experiment has to lower.
+   * Cornell box: 256×256, 32 bounces, 1,024 samples, against Mitsuba. Sponza: 1280×720, 8 bounces, 64 samples, ours
+   * against TGP's 1,024 samples and TGP against ours (out/ref, rendered when missing). Times are medians of 3.
+   */
+  async efficiency(browser) {
+    const scenes: Record<string, Config> = {
+      cornell: { scene: 'cornell', w: 256, h: 256, bounces: 32, spp: 1024, checkEvery: 16, where: 'page', timeoutMs: 400000 },
+      sponza: { scene: 'sponza_base', w: 1280, h: 720, bounces: 8, spp: 64, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 400000 }
+    };
+    const ours = { renderer: 'ours', rrStart: 2 };
+    const variants: Record<string, Config> = {
+      TGP: { renderer: 'tgp' },
+      ours,
+      'ours, independent random numbers': { ...ours, sampler: 'independent' },
+      'ours, no roulette': { renderer: 'ours', rrStart: 64 },
+      'ours, each object an instance': { ...ours, instances: true }
+    };
+    mkdirSync(join(OUT, 'ref'), { recursive: true });
+    const long = async (name: string, cfg: Config): Promise<Float32Array> => {
+      const path = join(OUT, 'ref', `sponza_base_${name}_1024.f32`);
+      if (existsSync(path)) return readFloats(path);
+      const r = await run(browser, { ...scenes.sponza, ...cfg, spp: 1024, checkEvery: 16 });
+      if (!r.pixels) throw new Error(`${name}: ${r.error}`);
+      writeFileSync(path, new Uint8Array(r.pixels.buffer));
+      return r.pixels;
+    };
+    const tgpLong = await long('tgp', { renderer: 'tgp' });
+    const oursLong = await long('ours', ours);
+    const mitsuba = reference('cornell');
+    if (!mitsuba) return 'no Mitsuba reference';
+    const out: Record<string, unknown> = {};
+    for (const [sceneName, scene] of Object.entries(scenes)) {
+      const rows: Record<string, unknown> = {};
+      for (const [name, variant] of Object.entries(variants)) {
+        const times: number[] = [];
+        let error = NaN;
+        for (let i = 0; i < 3; i++) {
+          const r = await run(browser, { ...scene, ...variant, readback: i === 0 });
+          if (!r.ok) throw new Error(`${name}: ${r.error}`);
+          times.push(num(field(r.report, 'run').ms));
+          if (r.pixels) error = sceneName === 'cornell' ? relMse(r.pixels, mitsuba) : relMse(r.pixels, name === 'TGP' ? oursLong : tgpLong, 4);
+        }
+        const ms = median(times);
+        rows[name] = { ms: Math.round(ms), relMse: error, product: (ms / 1000) * error * 1000 };
+      }
+      out[sceneName] = rows;
+    }
     return out;
   },
 

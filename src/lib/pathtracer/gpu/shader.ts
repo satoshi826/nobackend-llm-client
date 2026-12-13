@@ -30,6 +30,8 @@ struct Params {
   // The slots this dispatch advances, each by at most 'segments' segments
   sliceStart: u32, sliceCount: u32,
   segments: u32,
+  // bit 0: independent random numbers (not the Sobol sequence)
+  flags: u32,
 }
 
 struct Node { lo: vec3f, link: u32, hi: vec3f, count: u32 }
@@ -89,9 +91,35 @@ fn pixelKey(seed: u32, frame: u32, pixel: u32) -> u32 {
   return hash32(h ^ pixel);
 }
 
-fn random(key: u32, index: u32, dimension: u32) -> f32 {
+fn independent(key: u32, index: u32, dimension: u32) -> f32 {
   let h = hash32(key ^ ((index + 1u) * 0x9e3779b9u));
   return f32(hash32(h ^ ((dimension + 1u) * 0x85ebca6bu)) >> 8u) * (1.0 / 16777216.0);
+}
+
+const SOBOL_DIRECTIONS = array<u32, 128>(${Array.from(rng.SOBOL_DIRECTIONS, (v) => `${v}u`).join(', ')});
+
+fn scramble(value: u32, seed: u32) -> u32 {
+  var x = reverseBits(value) + seed;
+  x ^= x * 0x6c50b47cu;
+  x ^= x * 0xb82f1e52u;
+  x ^= x * 0xc7afe638u;
+  x ^= x * 0x8d22f6e6u;
+  return reverseBits(x);
+}
+
+fn sobol(key: u32, sample: u32, dimension: u32) -> f32 {
+  let index = scramble(sample, hash32(key ^ (((dimension >> 2u) + 1u) * 0x9e3779b9u)));
+  let directions = (dimension & 3u) * 32u;
+  var x = 0u;
+  for (var bit = 0u; bit < 32u; bit++) {
+    if (((index >> bit) & 1u) != 0u) { x ^= SOBOL_DIRECTIONS[directions + bit]; }
+  }
+  return f32(scramble(x, hash32(key ^ ((dimension + 1u) * 0x85ebca6bu))) >> 8u) * (1.0 / 16777216.0);
+}
+
+fn random(key: u32, index: u32, dimension: u32) -> f32 {
+  if ((params.flags & 1u) != 0u) { return independent(key, index, dimension); }
+  return sobol(key, index, dimension);
 }
 
 // ---- the tables (prepare.ts)
@@ -99,7 +127,11 @@ fn random(key: u32, index: u32, dimension: u32) -> f32 {
 fn tableWord(at: u32) -> u32 { return bitcast<u32>(tables[at >> 2u][at & 3u]); }
 fn instanceAt(instance: u32) -> u32 { return (tableWord(0u) + instance * ${INSTANCE_WORDS}u) >> 2u; }
 
-fn materialOf(ib: u32) -> u32 { return (tableWord(1u) + bitcast<u32>(tables[ib + 6u].y) * ${MATERIAL_WORDS}u) >> 2u; }
+// Where a triangle's material starts in the tables, in vec4s: its own, or else its instance's
+fn materialAt(ib: u32, triangle: u32) -> u32 {
+  let own = bitcast<u32>(triangles[triangle * ${TRIANGLE_WORDS / 4}u + 1u].w);
+  return (tableWord(1u) + select(bitcast<u32>(tables[ib + 6u].y), own - 1u, own > 0u) * ${MATERIAL_WORDS}u) >> 2u;
+}
 
 // ---- textures (texture.ts)
 
@@ -168,9 +200,6 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
   let dm = vec3f(dot(tables[ib].xyz, d), dot(tables[ib + 1u].xyz, d), dot(tables[ib + 2u].xyz, d));
   let inv = inverse(dm);
   let epsilon = tables[1].y;
-  // Where the material's alpha is below its cutoff the surface is not there
-  let material = materialOf(ib);
-  let cutoff = tables[material + 2u].y;
   var stack: array<u32, ${MAX_DEPTH}>;
   var top = 0u;
   var node = bitcast<u32>(tables[ib + 6u].x);
@@ -200,6 +229,9 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
         if (!(v >= 0.0 && u + v <= 1.0)) { continue; }
         let t = dot(e2, q) * invDet;
         if (!(t > epsilon && t < (*hit).t)) { continue; }
+        // Where the material's alpha is below its cutoff the surface is not there
+        let material = materialAt(ib, triangle);
+        let cutoff = tables[material + 2u].y;
         if (cutoff > 0.0 && baseColorAt(material, triangle, u, v).a < cutoff) { continue; }
         (*hit).t = t;
         (*hit).u = u;
@@ -369,7 +401,7 @@ fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
   // To world space by the transpose of world-to-object
   var ns = normalize(tables[ib].xyz * nLocal.x + tables[ib + 1u].xyz * nLocal.y + tables[ib + 2u].xyz * nLocal.z);
   if (dot(ns, ng) < 0.0) { ns = -ns; }
-  let material = materialOf(ib);
+  let material = materialAt(ib, hit.triangle);
   return SurfacePoint(ng, ns, front, material, baseColorAt(material, hit.triangle, hit.u, hit.v).rgb);
 }
 
@@ -455,7 +487,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   (*path).bounce += 1u;
   if ((*path).bounce >= params.rrStart) {
     let t = (*path).throughput;
-    let survive = min(max(max(t.x, t.y), t.z), 0.95);
+    let survive = min(sqrt(max(max(t.x, t.y), t.z)), 0.95);
     if (!(random(key, index, dim + ${rng.DIM_ROULETTE}u) < survive)) { return false; }
     (*path).throughput = t / survive;
   }

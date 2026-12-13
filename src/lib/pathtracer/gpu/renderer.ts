@@ -189,6 +189,7 @@ export class Renderer {
     words[15] = options.maxBounces;
     words.set([options.rrStart, options.seed, options.frame, options.masking === 'separable' ? 1 : 0], 16);
     words[24] = schedule.segments ?? DEFAULT_SEGMENTS;
+    words[25] = options.sampler === 'independent' ? 1 : 0;
 
     const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0 };
     const budget = schedule.budgetMs ?? 30;

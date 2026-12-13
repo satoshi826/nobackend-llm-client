@@ -6,7 +6,7 @@ import { NONE, Tracer } from '../../src/lib/pathtracer/cpu/trace.ts';
 import { Renderer, uploadTextures } from '../../src/lib/pathtracer/gpu/renderer.ts';
 import { FUNCTIONS, PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/shader.ts';
 import { prepareScene } from '../../src/lib/pathtracer/prepare.ts';
-import { pixelKey, random } from '../../src/lib/pathtracer/rng.ts';
+import { independent, pixelKey, sobol } from '../../src/lib/pathtracer/rng.ts';
 import { cameraBasis, type RenderOptions } from '../../src/lib/pathtracer/scene.ts';
 import { testScene } from './scenes.ts';
 
@@ -20,7 +20,7 @@ fn probeRandom(@builtin(global_invocation_id) id: vec3u) {
   let a = bitcast<vec4u>(input[id.x * 2u]);
   let b = bitcast<vec4u>(input[id.x * 2u + 1u]);
   let key = pixelKey(a.x, a.y, a.z);
-  output[id.x] = bitcast<vec4f>(vec4u(key, u32(random(key, a.w, b.x) * 16777216.0), 0u, 0u));
+  output[id.x] = bitcast<vec4f>(vec4u(key, u32(independent(key, a.w, b.x) * 16777216.0), u32(sobol(key, a.w, b.x) * 16777216.0), 0u));
 }
 
 @compute @workgroup_size(64)
@@ -100,11 +100,11 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   let different = 0;
   for (let i = 0; i < cases; i++) {
     const key = pixelKey(i * 7919, i % 5, i * 31 + 1);
-    if (randomOut[i * 4] !== key || randomOut[i * 4 + 1] !== random(key, i % 97, i % 61) * 0x1000000) different++;
+    if (randomOut[i * 4] !== key || randomOut[i * 4 + 1] !== independent(key, i % 97, i % 61) * 0x1000000 || randomOut[i * 4 + 2] !== sobol(key, i % 97, i % 61) * 0x1000000) different++;
   }
 
   // The BSDF: surfaces from diffuse to metal, rough to nearly smooth, both maskings; directions all over the hemisphere
-  const u = (i: number, d: number): number => random(1234, i, d);
+  const u = (i: number, d: number): number => independent(1234, i, d);
   const hemisphere = (a: number, b: number): [number, number, number] => {
     const z = 0.02 + 0.98 * a;
     const r = Math.sqrt(1 - z * z);

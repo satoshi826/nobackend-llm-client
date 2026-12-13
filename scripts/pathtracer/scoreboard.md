@@ -8,6 +8,34 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Stage: 3a (diffuse, emissive and rough-metal surfaces, triangle lights, a constant sky, color textures, alpha
   cutouts, scenes taken from three.js)
 
+## Time × relMSE (lower is better): the number the experiments lower
+
+Seconds × relMSE × 1,000 for one render, times as medians of 3 (`measure.ts efficiency`). Cornell box: 256×256, 32
+bounces, 1,024 samples, against Mitsuba. Sponza: 1280×720, 8 bounces, 64 samples, ours against TGP's 1,024 samples and
+TGP against ours. Ours with Russian roulette from the second bounce, as TGP has it.
+
+| | Cornell box | Sponza |
+|---|---|---|
+| TGP | 2.87 (4.1 s, 0.00070) | 3.06 (6.1 s, 0.00050) |
+| Ours at stage 3a (independent numbers, roulette by the weight) | 1.73 (2.0 s, 0.00086) | 8.45 (5.2 s, 0.00162) |
+| + Sobol sequence, Owen-scrambled | 1.02 (2.1 s, 0.00048) | 5.71 (5.3 s, 0.00107) |
+| + roulette by the square root of the weight | 0.85 (2.5 s, 0.00034) | 2.71 (6.2 s, 0.00044) |
+| + the scene as one mesh under one tree (**ours now**) | 0.85 (2.5 s, 0.00034) | 0.97 (2.2 s, 0.00044) |
+
+- Ours now reaches a given error in 0.30 of TGP's time on the Cornell box and 0.32 on Sponza.
+- The Sobol sequence costs 2% of the time and roughly halves the error. The square root in the roulette keeps more
+  paths: 15% more time, less than half the error on Sponza.
+- One tree: the three.js scene is taken as one mesh in world space, each triangle naming its material, in place of a
+  tree over 103 overlapping objects with a tree each. A sample of Sponza went from 96 ms to 35 ms. A scene that is
+  to move keeps its instances (`extractScene(…, { instances: true })`) and the old speed.
+- Kernel split: not done, because it has nothing to win here. Sponza has no shadow rays (the sky is its only
+  light), a dispatch advances every path by one segment so all invocations do the same work, and a path that ends is
+  replaced at once by the pixel's next sample, so no slot idles. The node layout: the two children of a node already
+  sit side by side (one fetch of 64 bytes holds both boxes), so the layout itself had little to give; the tree over
+  the instances was the cost.
+
+The tables below this section were measured before these experiments, except where they say otherwise.
+
 ## Where ours stands
 
 - Ahead: the seed is an argument; runs on the default limits with 6 storage buffers and no optional feature; no

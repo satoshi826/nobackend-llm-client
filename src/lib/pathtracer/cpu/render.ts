@@ -1,6 +1,6 @@
 // The reference renderer: a path tracer in plain TypeScript, slow and easy to check. The GPU renderer is tested
 // against it. A path goes on one segment at a time (advance), as the shader's does.
-import { ATTRIBUTE_WORDS, INSTANCE_WORDS, LIGHT_WORDS, luminance, MATERIAL_WORDS, readTables, TRIANGLE_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
+import { asWords, ATTRIBUTE_WORDS, INSTANCE_WORDS, LIGHT_WORDS, luminance, materialAt, readTables, TRIANGLE_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
 import * as rng from '../rng.ts';
 import { cameraBasis, type Camera, type CameraBasis, type RenderOptions } from '../scene.ts';
 import { add, at, cross, dot, length, madd, maxComponent, mul, normalize, scale, sub, type Vec3 } from '../vec.ts';
@@ -32,6 +32,7 @@ interface Context {
   scene: PreparedScene;
   tables: Tables;
   tracer: Tracer;
+  triangleWords: Uint32Array;
   options: RenderOptions;
   strategy: Strategy;
 }
@@ -60,8 +61,9 @@ const powerHeuristic = (a: number, b: number): number => (a * a) / (a * a + b * 
 
 /** The direction of the camera's ray for a sample of a pixel */
 export function cameraRay(basis: CameraBasis, options: RenderOptions, pixel: number, key: number, sample: number): Vec3 {
-  const x = ((pixel % options.width) + rng.random(key, sample, rng.DIM_PIXEL_X)) / options.width;
-  const y = (Math.floor(pixel / options.width) + rng.random(key, sample, rng.DIM_PIXEL_Y)) / options.height;
+  const sampler = options.sampler ?? 'sobol';
+  const x = ((pixel % options.width) + rng.random(sampler, key, sample, rng.DIM_PIXEL_X)) / options.width;
+  const y = (Math.floor(pixel / options.width) + rng.random(sampler, key, sample, rng.DIM_PIXEL_Y)) / options.height;
   return normalize(add(basis.forward, add(scale(basis.right, 2 * x - 1), scale(basis.up, 1 - 2 * y))));
 }
 
@@ -98,7 +100,7 @@ function surfaceAt(ctx: Context, hit: Hit, direction: Vec3): SurfacePoint {
     at(m, ib + 1) * local[0] + at(m, ib + 5) * local[1] + at(m, ib + 9) * local[2],
     at(m, ib + 2) * local[0] + at(m, ib + 6) * local[1] + at(m, ib + 10) * local[2]
   ]);
-  const material = tables.materials + at(tables.words, ib + 25) * MATERIAL_WORDS;
+  const material = materialAt(tables, ctx.triangleWords, ib, hit.triangle);
   const [r, g, b] = baseColorAt(scene, tables, material, hit.triangle, hit.u, hit.v);
   return { ng, ns: dot(ns, ng) < 0 ? scale(ns, -1) : ns, front, material, baseColor: [r, g, b] };
 }
@@ -139,7 +141,7 @@ function advance(ctx: Context, path: Path, key: number, sample: number): boolean
   };
   const position = madd(path.origin, path.direction, hit.t);
   const dim = rng.DIM_BOUNCE + path.bounce * rng.DIMS_PER_BOUNCE;
-  const random = (dimension: number): number => rng.random(key, sample, dim + dimension);
+  const random = (dimension: number): number => rng.random(options.sampler ?? 'sobol', key, sample, dim + dimension);
 
   // A point on a light
   if (tables.lightCount > 0 && strategy !== 'bsdf') {
@@ -182,7 +184,7 @@ function advance(ctx: Context, path: Path, key: number, sample: number): boolean
   path.throughput = mul(path.throughput, scale(bsdf.value, 1 / bsdf.pdf));
   path.bounce++;
   if (path.bounce >= options.rrStart) {
-    const survive = Math.min(maxComponent(path.throughput), 0.95);
+    const survive = Math.min(Math.sqrt(maxComponent(path.throughput)), 0.95);
     if (!(random(rng.DIM_ROULETTE) < survive)) return false;
     path.throughput = scale(path.throughput, 1 / survive);
   }
@@ -203,7 +205,7 @@ export interface CpuResult {
 
 /** Renders the pixels from `first` up to `end` (numbered row by row from the top left); the whole image without them */
 export function renderCpu(scene: PreparedScene, camera: Camera, options: RenderOptions, strategy: Strategy = 'mis', first = 0, end = options.width * options.height): CpuResult {
-  const ctx: Context = { scene, tables: readTables(scene.tables), tracer: new Tracer(scene), options, strategy };
+  const ctx: Context = { scene, tables: readTables(scene.tables), tracer: new Tracer(scene), triangleWords: asWords(scene.triangles), options, strategy };
   const basis = cameraBasis(camera, options.width, options.height);
   const pixels = new Float32Array((end - first) * 4);
   let dropped = 0;

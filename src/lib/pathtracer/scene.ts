@@ -11,6 +11,11 @@ export interface Mesh {
   uvs?: Float32Array;
   /** Three vertex numbers for each triangle; without them the vertices are taken three by three */
   indices?: Uint32Array;
+  /**
+   * The material of each triangle (its number in the scene); without them the instance's. With them one mesh holds
+   * surfaces of many materials, so a scene that does not move can be one mesh under one tree.
+   */
+  materials?: Uint32Array;
 }
 
 /** How a texture goes on outside 0..1 */
@@ -76,7 +81,11 @@ export interface RenderOptions {
   samples: number;
   /** The most surfaces a path scatters at */
   maxBounces: number;
-  /** The bounce from which a path may be ended at random (Russian roulette) */
+  /**
+   * The bounce from which a path may be ended at random (Russian roulette). It goes on with a chance of the square
+   * root of the largest channel of its weight (at most 0.95): measured against the channel itself, the square root
+   * gave less than half the error for 15% more time on Sponza.
+   */
   rrStart: number;
   seed: number;
   frame: number;
@@ -85,6 +94,8 @@ export interface RenderOptions {
    * the one Mitsuba's roughconductor uses, to compare with it
    */
   masking: 'correlated' | 'separable';
+  /** How a pixel's samples are spread: the Sobol sequence without it; 'independent' to compare */
+  sampler?: 'sobol' | 'independent';
 }
 
 /** Rays through the image plane: direction = normalize(forward + x·right + y·up) for x, y in [-1, 1], y up */

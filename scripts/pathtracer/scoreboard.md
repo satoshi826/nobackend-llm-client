@@ -58,6 +58,27 @@ Ours now, with one thing switched back (the same run):
 - Scene preparation: the tree is built without a shared index helper in its loops. Sponza: 2.0 s at stage 3a, 0.43 to 0.59 s now,
   and 0.15 s to take it from three.js.
 
+## A feature the scene does not use: what it costs before any is written
+
+Measured before stage 3b, to decide how the shader takes on more materials. Stand-ins for normal, roughness and
+emissive maps, clearcoat, sheen and transmission (about 60 lines of WGSL, five texture reads) were put into the
+shader behind a test of the material that is never true in these scenes, then behind an override constant set to 0.
+1280×720, 8 bounces, time for a sample, median of 5, against the same shader without them:
+
+| | Chromium, Cornell box | Chromium, Sponza | WebKit, Cornell box | WebKit, Sponza |
+|---|---|---|---|---|
+| Behind a test at run time | +2.5% | +1.6% | +3.2% | −0.4% |
+| Behind an override constant that is 0 | +0.3% | −0.4% | 0.0% | −0.4% |
+| The override constant set, the test still false | +2.6% | +1.2% | +2.5% | −0.6% |
+
+- On the Cornell box the slowest run without the stand-ins is faster than the fastest with them, in both
+  browsers, so the 2.5% to 3.2% is real; on Sponza the runs overlap. Code that never runs costs up to 3% for this much of it, and stage 3b adds more than this.
+- An override constant takes all of it back. So the features of stage 3b each go behind one, set from what the
+  scene uses when the pipeline is made; the source stays one text. Not measured: a larger path record (the stand-ins
+  kept its 64 bytes).
+- The rule that goes with it: a feature's switch changes no bit of a scene that does not use the feature, and the
+  check of the same bits renders a scene with every switch on and with none.
+
 ## Held-out scenes: measured, never used to choose a change
 
 Three scenes that stress what the Cornell box and Sponza do not (`trial/src/held-out.js`). The changes above were

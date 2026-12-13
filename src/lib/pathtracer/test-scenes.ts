@@ -8,8 +8,8 @@ export interface TestScene {
   camera: Camera;
 }
 
-const diffuse = (color: Vec3): Material => ({ baseColor: color, metallic: 0, roughness: 1, emission: [0, 0, 0] });
-const emitter = (radiance: Vec3): Material => ({ baseColor: [0, 0, 0], metallic: 0, roughness: 1, emission: radiance });
+const diffuse = (color: Vec3): Material => ({ baseColor: color, metallic: 0, roughness: 1, emission: [0, 0, 0], specular: 0 });
+const emitter = (radiance: Vec3): Material => ({ baseColor: [0, 0, 0], metallic: 0, roughness: 1, emission: radiance, specular: 0 });
 const METAL: Material = { baseColor: [1, 1, 1], metallic: 1, roughness: 0.5, emission: [0, 0, 0] };
 
 /** Two triangles a, b, c and a, c, d */
@@ -144,6 +144,60 @@ export function textured(): TestScene {
     uvs: new Float32Array([-0.5, 1.5, 1.5, 1.5, 1.5, -0.5, -0.5, 1.5, 1.5, -0.5, -0.5, -0.5])
   });
   scene.materials.push({ ...diffuse([1, 1, 1]), baseColorTexture: 1, alpha: 0.9, alphaCutoff: 0.5 });
+  scene.instances.push({ mesh: scene.meshes.length - 1, material: scene.materials.length - 1 });
+  return { scene, camera };
+}
+
+/** The uvs of `quads` quads made by quad(): each covers the texture `repeat` times, its first corner at the bottom left */
+function quadUvs(quads: number, repeat: number): Float32Array {
+  const one = [0, repeat, repeat, repeat, repeat, 0, 0, repeat, repeat, 0, 0, 0];
+  return new Float32Array(Array.from({ length: quads }, () => one).flat());
+}
+
+/**
+ * The Cornell box with what stage 3b's first part adds: a shiny floor whose normal texture makes bumps and whose
+ * other texture changes its roughness, a tall box with the dielectric's shiny layer, a short box that is metal in
+ * stripes (a texture), and on the back wall a panel that emits a pattern (a texture) as a second light
+ */
+export function materials(): TestScene {
+  const { scene, camera } = cornell();
+  const [floor, , , , , short, tall] = scene.meshes;
+  const [floorMaterial, , , , , shortMaterial, tallMaterial] = scene.materials;
+  if (!floor || !short || !tall || !floorMaterial || !shortMaterial || !tallMaterial) throw new Error('The Cornell box has a floor and two boxes');
+
+  // Round bumps, 4 across the texture: x and y lean away from each bump's top
+  const bumps = new Uint8Array(32 * 32 * 4);
+  for (let y = 0; y < 32; y++) {
+    for (let x = 0; x < 32; x++) {
+      const dx = ((x % 8) - 3.5) / 4;
+      const dy = -((y % 8) - 3.5) / 4;
+      const inside = dx * dx + dy * dy < 0.7;
+      const n: Vec3 = inside ? [dx * 0.7, dy * 0.7, Math.sqrt(1 - 0.49 * (dx * dx + dy * dy))] : [0, 0, 1];
+      bumps.set([Math.round((n[0] * 0.5 + 0.5) * 255), Math.round((n[1] * 0.5 + 0.5) * 255), Math.round((n[2] * 0.5 + 0.5) * 255), 255], (y * 32 + x) * 4);
+    }
+  }
+  // Green: roughness from smooth to rough across; blue: metal in stripes
+  const surface = new Uint8Array(16 * 16 * 4);
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) surface.set([0, 60 + x * 12, (y >> 2) % 2 === 0 ? 255 : 0, 255], (y * 16 + x) * 4);
+  }
+  const pattern = new Uint8Array(8 * 8 * 4);
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) pattern.set((x + y) % 2 === 0 ? [255, 190, 120, 255] : [20, 60, 200, 255], (y * 8 + x) * 4);
+  }
+  scene.textures = [
+    { width: 32, height: 32, data: bumps },
+    { width: 16, height: 16, data: surface, wrapU: 'clamp', wrapV: 'repeat' },
+    { width: 8, height: 8, data: pattern, wrapU: 'clamp', wrapV: 'clamp' }
+  ];
+
+  floor.uvs = quadUvs(1, 3);
+  Object.assign(floorMaterial, { baseColor: [0.6, 0.6, 0.65], roughness: 0.6, specular: 1, normalTexture: 0, normalScale: 1.5, metallicRoughnessTexture: 1 });
+  short.uvs = quadUvs(5, 1);
+  Object.assign(shortMaterial, { baseColor: [0.9, 0.7, 0.3], metallic: 1, roughness: 0.5, specular: 1, metallicRoughnessTexture: 1 });
+  Object.assign(tallMaterial, { baseColor: [0.2, 0.3, 0.7], roughness: 0.25, specular: 1 });
+  scene.meshes.push({ positions: new Float32Array(quad([-0.6, 0.9, -0.999], [0.6, 0.9, -0.999], [0.6, 1.7, -0.999], [-0.6, 1.7, -0.999]).flat()), uvs: quadUvs(1, 1) });
+  scene.materials.push({ ...emitter([3, 3, 3]), emissiveTexture: 2 });
   scene.instances.push({ mesh: scene.meshes.length - 1, material: scene.materials.length - 1 });
   return { scene, camera };
 }

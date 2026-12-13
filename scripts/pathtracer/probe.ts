@@ -5,7 +5,7 @@ import { cameraRay, renderCpu } from '../../src/lib/pathtracer/cpu/render.ts';
 import { NONE, Tracer } from '../../src/lib/pathtracer/cpu/trace.ts';
 import { Renderer, uploadTextures } from '../../src/lib/pathtracer/gpu/renderer.ts';
 import { FUNCTIONS, PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/shader.ts';
-import { prepareScene } from '../../src/lib/pathtracer/prepare.ts';
+import { ALL_FEATURES, prepareScene } from '../../src/lib/pathtracer/prepare.ts';
 import { independent, pixelKey, sobol } from '../../src/lib/pathtracer/rng.ts';
 import { cameraBasis, type RenderOptions } from '../../src/lib/pathtracer/scene.ts';
 import { testScene } from './scenes.ts';
@@ -30,9 +30,9 @@ fn probeBsdf(@builtin(global_invocation_id) id: vec3u) {
   let b = input[id.x * 4u + 1u];
   let wo = input[id.x * 4u + 2u];
   let wi = input[id.x * 4u + 3u];
-  let e = evalBsdf(a.xyz, a.w, b.x, b.y != 0.0, wo.xyz, wi.xyz);
+  let e = evalBsdf(a.xyz, a.w, b.x, wi.w, b.y != 0.0, wo.xyz, wi.xyz);
   output[id.x * 2u] = vec4f(e.value, e.pdf);
-  output[id.x * 2u + 1u] = vec4f(sampleBsdf(a.w, b.x, wo.xyz, b.z, b.w, wo.w), 0.0);
+  output[id.x * 2u + 1u] = vec4f(sampleBsdf(a.xyz, a.w, b.x, wi.w, wo.xyz, b.z, b.w, wo.w), 0.0);
 }
 
 @compute @workgroup_size(64)
@@ -73,7 +73,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   };
   /** Runs one entry point over `count` cases and gives back what it wrote */
   const run = async (entryPoint: string, count: number, outputFloats: number, resources: Record<number, GPUBuffer | GPUTextureView>): Promise<ArrayBuffer> => {
-    const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } });
+    const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint, constants: { FEATURES: ALL_FEATURES } } });
     const out = buffer(outputFloats * 4);
     const bindings = device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
@@ -103,7 +103,8 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     if (randomOut[i * 4] !== key || randomOut[i * 4 + 1] !== independent(key, i % 97, i % 61) * 0x1000000 || randomOut[i * 4 + 2] !== sobol(key, i % 97, i % 61) * 0x1000000) different++;
   }
 
-  // The BSDF: surfaces from diffuse to metal, rough to nearly smooth, both maskings; directions all over the hemisphere
+  // The BSDF: surfaces from diffuse to metal, rough to nearly smooth, with and without the shiny layer, both
+  // maskings; directions all over the hemisphere
   const u = (i: number, d: number): number => independent(1234, i, d);
   const hemisphere = (a: number, b: number): [number, number, number] => {
     const z = 0.02 + 0.98 * a;
@@ -114,7 +115,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   for (let i = 0; i < cases; i++) {
     const metallic = [0, 1, u(i, 0)][i % 3] ?? 0;
     const alpha = Math.max((0.05 + 0.95 * u(i, 1)) ** 2, 1e-3);
-    bsdfIn.set([u(i, 2), u(i, 3), u(i, 4), metallic, alpha, i % 2, u(i, 5), u(i, 6), ...hemisphere(u(i, 7), u(i, 8)), u(i, 9), ...hemisphere(u(i, 10), u(i, 11)), 0], i * 16);
+    bsdfIn.set([u(i, 2), u(i, 3), u(i, 4), metallic, alpha, i % 2, u(i, 5), u(i, 6), ...hemisphere(u(i, 7), u(i, 8)), u(i, 9), ...hemisphere(u(i, 10), u(i, 11)), [0, 1, u(i, 12)][i % 4] ?? 0], i * 16);
   }
   const bsdfOut = new Float32Array(await run('probeBsdf', cases, cases * 8, { 8: buffer(bsdfIn.buffer) }));
   const f = (i: number): number => bsdfIn[i] ?? 0;
@@ -123,7 +124,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   let noneMismatch = 0;
   for (let i = 0; i < cases; i++) {
     const b = i * 16;
-    const surface = { baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), separable: f(b + 5) !== 0 };
+    const surface = { baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), specular: f(b + 15), separable: f(b + 5) !== 0 };
     const wo = [f(b + 8), f(b + 9), f(b + 10)] as const;
     const expected = evalBsdf(surface, wo, [f(b + 12), f(b + 13), f(b + 14)]);
     [...expected.value, expected.pdf].forEach((x, k) => {

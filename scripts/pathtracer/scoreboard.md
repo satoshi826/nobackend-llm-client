@@ -3,23 +3,23 @@
 Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written from `out/measure.json`
 (`measure.ts`).
 
-- Measured 2026-12-13 on an M2 Max, Chromium 159.0.8154.6 (headless, Metal), WebKit 27.2 (Playwright)
+- Measured 2026-12-13 and 14 on an M2 Max, Chromium 159.0.8154.6 (headless, Metal), WebKit 27.2 (Playwright)
 - Code: the commit that holds this file
 - MuTracer is no longer measured: its numbers here are from 2026-12-13 (commit ad7ccace) and stay as they were
-- Stage: 3a (diffuse, emissive and rough-metal surfaces, triangle lights, a constant sky, color textures, alpha
-  cutouts, scenes taken from three.js), and the four experiments after it (sampler, roulette, one tree, scene
-  preparation)
+- Stage: 3b, first part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer; textures for
+  color, normal, roughness with metalness, and emission; alpha cutouts; triangle lights and a constant sky; scenes
+  taken from three.js
 
 ## Where ours stands
 
-- Ahead: least time to a given error on the Cornell box and on Sponza (0.30 and 0.31 of TGP's) and on the three
+- Ahead: least time to a given error on the Cornell box and on Sponza (0.30 and 0.32 of TGP's) and on the three
   held-out scenes; the seed is an argument; runs on the default limits with 6 storage buffers and no optional
   feature; no dependency; no bias switched on by default; within 0.003% of Mitsuba on the four scenes that have a
   reference; checkpoint and resume give the same bits; least GPU memory.
 - Level: Sponza is ready in 0.6 to 0.7 s (taking it from three.js and preparing it), as TGP's is. MU's is ready in
   0.13 s.
-- Not there yet: every material but the diffuse and the rough metal, the other maps (normal, roughness, emissive),
-  lights other than emitting triangles and a constant sky. TGP and MU have them.
+- Not there yet: transmission, clearcoat, sheen and the other glTF extensions, lights other than emitting triangles
+  and a constant sky, back faces of one-sided materials. TGP and MU have them.
 - Not known: how it runs on a phone. No real device has drawn it; WebKit on the Mac is the check.
 
 ## Time × relMSE (lower is better): the number the experiments lower
@@ -30,20 +30,20 @@ TGP against ours. Ours with Russian roulette from the second bounce, as TGP has 
 
 | | Cornell box | Sponza |
 |---|---|---|
-| TGP | 2.79 (4.0 s, 0.00070) | 3.02 (6.1 s, 0.00050) |
+| TGP | 2.88 (4.1 s, 0.00070) | 3.00 (6.0 s, 0.00050) |
 | Ours at stage 3a (independent numbers, roulette by the weight) | 1.73 (2.0 s, 0.00086) | 8.45 (5.2 s, 0.00162) |
 | + Sobol sequence, Owen-scrambled | 1.02 (2.1 s, 0.00048) | 5.71 (5.3 s, 0.00107) |
 | + roulette by the square root of the weight | 0.85 (2.5 s, 0.00034) | 2.71 (6.2 s, 0.00044) |
-| + the scene as one mesh under one tree (**ours now**) | 0.84 (2.5 s, 0.00034) | 0.94 (2.1 s, 0.00044) |
+| + the scene as one mesh under one tree (**ours now**) | 0.85 (2.5 s, 0.00034) | 0.96 (2.2 s, 0.00044) |
 
 The first and the last row are from the last full run; the three between were measured as each change was made.
 Ours now, with one thing switched back (the same run):
 
 | | Cornell box | Sponza |
 |---|---|---|
-| independent random numbers | 1.62 | 2.03 |
-| no roulette (every path to the last bounce) | 1.45 | 2.64 |
-| each object an instance with its own tree | 0.84 | 2.63 |
+| independent random numbers | 1.67 | 2.08 |
+| no roulette (every path to the last bounce) | 1.49 | 2.72 |
+| each object an instance with its own tree | 0.85 | 2.73 |
 
 - The Sobol sequence costs 2% of the time and roughly halves the error. The square root in the roulette keeps more
   paths: 15% more time, less than half the error on Sponza.
@@ -57,6 +57,60 @@ Ours now, with one thing switched back (the same run):
   the instances was the cost.
 - Scene preparation: the tree is built without a shared index helper in its loops. Sponza: 2.0 s at stage 3a, 0.43 to 0.59 s now,
   and 0.15 s to take it from three.js.
+
+## Stage 3b, first part: texture maps and the dielectric's shiny layer
+
+Added: the normal texture (its frame made from each triangle's uvs), the metallic-roughness texture, the emissive
+texture (a textured light is still sampled as a light), and glTF's dielectric: a shiny layer over the diffuse part
+that reflects 4% at normal incidence, with the specular factor to weaken it or switch it off.
+
+On scenes that use them (1280×720, 8 bounces, 64 samples, each renderer against its own 1,024 samples, as the
+held-out scenes are measured; `measure.ts materials`):
+
+| | Shiny balls | Sponza with the materials its file has |
+|---|---|---|
+| TGP: time × relMSE × 1,000 (time, relMSE) | 3.8 (2.0 s, 0.0019) | 6.6 (6.7 s, 0.00098) |
+| Ours | 0.93 (0.92 s, 0.0010) | 2.4 (2.2 s, 0.0011) |
+| The long renders, ours against TGP: mean | +3.6% | −0.9% |
+| The long renders: relMSE | 0.0045 | 0.0002 |
+
+- Shiny balls (`trial/src/material-scenes.js`): 15 dielectric balls from nearly smooth to rough on a shiny floor.
+  Sponza with its maps: 69 textures (color, normal, roughness with metalness), 379 MiB of GPU memory at the peak
+  against 203 MiB with the color textures only: every texture takes a layer as large as the largest.
+- Ours is 3.6% brighter than TGP on the shiny balls. Ours takes glTF's formula as the specification writes it (the
+  layer's share and the diffuse part's share are split by the microfacet the light meets), and that formula gives
+  back up to 11% more than a white surface gets at low angles (`pathtracer.test.ts`). TGP is darker there. No
+  reference from outside yet.
+
+On scenes that do not use them, the shader before against the shader now, in turn, six rounds, time for a sample:
+
+| | Before | Now | |
+|---|---|---|---|
+| Cornell box, 1280×720, 8 bounces | 26.8 ms | 26.5 ms | −1.0% |
+| Sponza (base), roulette from bounce 2 | 34.0 ms | 34.3 ms | +0.9% |
+
+- Inside the noise (rounds of one variant spread by 0.5% to 1.5%). The features stand behind an override constant
+  set from the scene (see below), so a scene without them runs a shader without them.
+- Sponza with its maps against Sponza without: 2.22 s against 2.19 s for 64 samples. What the maps cost where
+  they are used is about 1%.
+
+Checks of the new code:
+
+- The shader against TypeScript on the scene that has all of it (`materials` in `test-scenes.ts`: bumps, a
+  roughness texture, metal in stripes, the shiny layer, a textured light): random numbers 0 differ, BSDF within
+  6e-5, first hit the same triangle in every pixel, one whole sample differs in 73 of 65,536 pixels. With the CPU
+  reference at the same seed and 64 samples: 45 pixels differ, means +0.00002% apart. Dropped 0, cut off 0.
+- The lights are found alike by sampling them, by scattering into them and by both, on that scene too
+  (`pathtracer.test.ts`); the normal texture's x bends the normal along u and its y up the image.
+- No Mitsuba reference for these yet.
+
+**The shader is built for the scene, and the last bits depend on what is built in.** The same scene always gets the
+same shader, so everything under "The same bits" below holds as before, on the new scene too. But the Cornell box
+drawn by the shader with every feature built in is not the same bits as by its own shader: 20% of the numbers
+differ, by at most 4e-7 of their value (6e-7 with textures), the mean by 6e-8 %. No feature's code runs for it;
+the compiler rounds the rest differently once the code is there. So the rule "a feature's switch changes no bit of
+a scene that does not use it" cannot be kept with override constants on this GPU. What holds: one scene, one
+shader, the same bits; a scene that gains a feature may change in the last bits everywhere.
 
 ## A feature the scene does not use: what it costs before any is written
 
@@ -76,8 +130,8 @@ shader behind a test of the material that is never true in these scenes, then be
 - An override constant takes all of it back. So the features of stage 3b each go behind one, set from what the
   scene uses when the pipeline is made; the source stays one text. Not measured: a larger path record (the stand-ins
   kept its 64 bytes).
-- The rule that goes with it: a feature's switch changes no bit of a scene that does not use the feature, and the
-  check of the same bits renders a scene with every switch on and with none.
+- The rule that was to go with it (a feature's switch changes no bit of a scene that does not use the feature) did
+  not survive: see the section above.
 
 ## Held-out scenes: measured, never used to choose a change
 
@@ -140,12 +194,12 @@ sky only, and of each material its color, its color texture and its alpha cutoff
 
 | | Ours, no roulette | Ours, roulette from bounce 2 | TGP | MU |
 |---|---|---|---|---|
-| Time for a sample, median of 5 (min to max), ms | 124 (124 to 125) | 33 (33 to 34) | 95 (93 to 100) | 414 (412 to 430) |
+| Time for a sample, median of 5, ms | 128 | 34 | 94 | 414 |
 | Scene ready, ms | 430 to 580, and 150 to take it from three.js | the same | 610 to 620 | 130 to 140 |
 | Peak GPU memory, MiB | 203 | 203 | 425 | 253 |
-| 64 samples: time, ms | 7,890 | 2,130 | 5,950 | 27,170 |
+| 64 samples: time, ms | 8,150 | 2,180 | 6,190 | 27,170 |
 | 64 samples: relMSE against the other's 1,024 samples | 0.00030 | 0.00044 | 0.00050 | 0.00144 |
-| Time × relMSE (lower is better) | 2.4 | 0.94 | 3.0 | 39 |
+| Time × relMSE (lower is better) | 2.5 | 0.96 | 3.1 | 39 |
 
 - There is no reference from outside for this scene. Ours and MU are held against TGP's render of 1,024 samples, TGP
   against ours; the two long renders differ by 0.07% in the mean and by a relMSE of 0.00004, which is the floor of
@@ -159,12 +213,12 @@ The renderers in turn, five rounds, 256 samples each after 4 warm-up samples, no
 
 | | Ours, no roulette | Ours, roulette from bounce 2 | TGP | TGP, independent random numbers | MU |
 |---|---|---|---|---|---|
-| Time for a sample, median (min to max), ms | 26.3 (25.9 to 26.6) | 14.4 (14.3 to 14.9) | 24.2 (23.6 to 24.6) | 24.7 (22.8 to 25.0) | 36.4 (36.3 to 36.6) |
+| Time for a sample, median (min to max), ms | 26.5 (26.3 to 26.6) | 14.5 (14.4 to 14.6) | 25.1 (24.6 to 25.4) | 23.7 (23.5 to 24.6) | 36.4 (36.3 to 36.6) |
 | Peak GPU memory, MiB | 70 | 70 | 308 | 308 | 127 |
 | Scene ready, ms | 2 | 2 | 8 | 7 | 22 |
 
-- Our shader is ready in 11 to 15 ms. TGP's and MU's are not measured apart from their first samples.
-- With the limits and features faked down to the defaults: ours 26.5 ms a sample.
+- Our shader is ready in 12 to 14 ms. TGP's and MU's are not measured apart from their first samples.
+- With the limits and features faked down to the defaults: ours 26.9 ms a sample.
 
 What is matched and what is not:
 
@@ -181,13 +235,13 @@ mean nothing.
 
 | Samples | | Ours, no roulette | Ours, roulette | TGP | TGP, independent | MU |
 |---|---|---|---|---|---|---|
-| 64 | ms | 294 | 165 | 338 | 318 | 371 |
+| 64 | ms | 298 | 168 | 348 | 349 | 371 |
 | | relMSE | 0.0038 | 0.0060 | 0.0104 | 0.0139 | 0.0084 |
-| 256 | ms | 1,160 | 631 | 1,043 | 996 | 1,493 |
+| 256 | ms | 1,156 | 644 | 1,099 | 1,051 | 1,493 |
 | | relMSE | 0.00077 | 0.0013 | 0.0025 | 0.0037 | 0.0019 |
-| 1,024 | ms | 4,525 | 2,447 | 3,698 | 3,686 | 5,857 |
+| 1,024 | ms | 4,594 | 2,520 | 4,050 | 3,751 | 5,857 |
 | | relMSE | 0.00020 | 0.00034 | 0.00070 | 0.00109 | 0.00054 |
-| 1,024 | time × relMSE | 0.91 | 0.83 | 2.6 | 4.0 | 3.2 |
+| 1,024 | time × relMSE | 0.92 | 0.85 | 2.8 | 4.1 | 3.2 |
 
 ## Accuracy against Mitsuba 3 and the CPU reference
 
@@ -202,6 +256,7 @@ samples).
 | White furnace, rough metal | 0.94475 | −0.0002% (0.2 errors) | −0.002% | 0 | 27 pixels, −0.0004% | 0, 0 |
 | Rough metal, lit | 0.26639 | +0.0031% (0.6 errors) | +0.007% | 0 | 16 pixels, −0.0008% | 0, 0 |
 | Cornell box with textures | 0.36131 | no reference | | | 11 pixels, −0.00002% | 0, 0 |
+| Cornell box with stage 3b's materials | 0.43563 | no reference | | | 45 pixels, +0.00002% | 0, 0 |
 
 - All are inside ±0.1%, and nearer to Mitsuba than Mitsuba's second render is.
 - Blocks: the image in 16×16 blocks of 16×16 pixels. A block is off when its mean is further from Mitsuba's than 3.6
@@ -216,14 +271,14 @@ samples).
 - Textures and cutouts have no Mitsuba reference yet. They are checked against the CPU reference (above and below)
   and, on Sponza, against TGP (means 0.07% apart).
 
-## The shader against TypeScript (Chromium; the five scenes)
+## The shader against TypeScript (Chromium; the six scenes)
 
 | Check | Result | Limit |
 |---|---|---|
 | Random numbers, 4,096 cases | 0 differ | 0 |
 | BSDF value and density, 4,096 cases | within 6e-5 | 1e-4 |
 | First hit, 65,536 pixels (with cutouts in the textured scene) | same triangle in all, or in all but one | 99.9% |
-| One whole sample of every pixel | 1 to 5 pixels of 65,536 differ by more than 1e-4 | under 1% |
+| One whole sample of every pixel | 1 to 5 pixels of 65,536 differ by more than 1e-4; 73 on the scene with stage 3b's materials | under 1% |
 
 ## The same bits (Cornell box, 256×256, 64 samples)
 
@@ -236,6 +291,7 @@ Each of these gives the image of the first run bit for bit, on the same machine 
 - stopped after 5 passes, read back, and gone on in a new device
 - reached 16 samples at a time; reached 5 samples at a time in tiles of 10,000 pixels
 - limits faked down to the defaults
+- the scenes with textures and with stage 3b's materials, cut up differently
 
 Another seed gives another image.
 
@@ -252,5 +308,5 @@ Another seed gives another image.
 
 ## How the work is cut up (time only; the image is the same)
 
-Cornell box, 1280×720, ms a sample, median of 3: one segment a dispatch 26.1; two 31.3; eight 45.5; thirty-two 39.5;
-slices of 65,536 pixels 34.4; time budget of 30 ms 26.4. The renderer's defaults are one segment and the time budget.
+Cornell box, 1280×720, ms a sample, median of 3: one segment a dispatch 26.1; two 31.8; eight 48.8; thirty-two 45.3;
+slices of 65,536 pixels 34.9; time budget of 30 ms 26.5. The renderer's defaults are one segment and the time budget.

@@ -6,7 +6,7 @@ import { Tracer } from './cpu/trace.ts';
 import { prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, RenderOptions, Scene, Wrap } from './scene.ts';
-import { cornell, furnace } from './test-scenes.ts';
+import { cornell, furnace, materials } from './test-scenes.ts';
 import { sampleTexture } from './texture.ts';
 import { at, type Vec3 } from './vec.ts';
 
@@ -137,11 +137,15 @@ describe('traversal', () => {
 
 describe('the surface', () => {
   const surfaces: Surface[] = [
-    { baseColor: [1, 1, 1], metallic: 1, alpha: 0.25, separable: false },
-    { baseColor: [1, 1, 1], metallic: 1, alpha: 0.25, separable: true },
-    { baseColor: [0.9, 0.5, 0.2], metallic: 1, alpha: 0.04, separable: false },
-    { baseColor: [0.8, 0.6, 0.4], metallic: 0.4, alpha: 0.5, separable: false },
-    { baseColor: [1, 1, 1], metallic: 0, alpha: 1, separable: false }
+    { baseColor: [1, 1, 1], metallic: 1, alpha: 0.25, specular: 0, separable: false },
+    { baseColor: [1, 1, 1], metallic: 1, alpha: 0.25, specular: 0, separable: true },
+    { baseColor: [0.9, 0.5, 0.2], metallic: 1, alpha: 0.04, specular: 0, separable: false },
+    { baseColor: [0.8, 0.6, 0.4], metallic: 0.4, alpha: 0.5, specular: 0, separable: false },
+    { baseColor: [1, 1, 1], metallic: 0, alpha: 1, specular: 0, separable: false },
+    // With the shiny layer over the diffuse part
+    { baseColor: [1, 1, 1], metallic: 0, alpha: 0.09, specular: 1, separable: false },
+    { baseColor: [0.2, 0.5, 0.8], metallic: 0.3, alpha: 0.25, specular: 1, separable: false },
+    { baseColor: [0, 0, 0], metallic: 0, alpha: 0.5, specular: 0.5, separable: false }
   ];
   const directions: Vec3[] = [
     [0, 0, 1],
@@ -174,7 +178,9 @@ describe('the surface', () => {
         sampled /= n;
         density /= n;
         expect(Math.abs(even - sampled) / sampled, `surface ${si}, direction ${di}`).toBeLessThan(s.alpha < 0.1 ? 0.2 : 0.02);
-        expect(sampled).toBeLessThanOrEqual(1.0001);
+        // glTF's mix of the shiny layer and the diffuse part takes each one's share by the microfacet the light meets,
+        // which lets a white surface seen at a low angle give back up to a tenth more than it gets
+        expect(sampled).toBeLessThanOrEqual(s.specular > 0 ? 1.12 : 1.0001);
         // The density sums to the share of sampled directions that stay above the surface: at most 1
         expect(density).toBeLessThanOrEqual(s.alpha < 0.1 ? 1.2 : 1.02);
       }
@@ -208,8 +214,11 @@ describe('the reference renderer', () => {
     expect(centre).toBeLessThan(1);
   });
 
-  it('gathers the same light whichever way it looks for the lights', () => {
-    const { scene, camera } = cornell();
+  it.each([
+    ['the Cornell box', cornell],
+    ['the box with textures, a shiny layer and a textured light', materials]
+  ])('gathers the same light whichever way it looks for the lights: %s', (_, make) => {
+    const { scene, camera } = make();
     const prepared = prepareScene(scene);
     // Eight renders with different seeds for each way: their spread says how far two ways may differ by chance
     const of = (strategy: Strategy): { mean: number; error: number } => {
@@ -284,6 +293,69 @@ describe('textures', () => {
     expect(red('repeat', -0.25)).toBe(1);
   });
 
+  /** The square lit by a small light at (lightX, lightY, 1) that faces it, seen from before it; `material` and `texture` change its surface */
+  const lit = (lightX: number, lightY: number, material: Partial<Scene['materials'][number]>, texture?: number[]): number => {
+    const light = [lightX - 0.5, lightY - 0.5, 1, lightX - 0.5, lightY + 0.5, 1, lightX + 0.5, lightY + 0.5, 1, lightX - 0.5, lightY - 0.5, 1, lightX + 0.5, lightY + 0.5, 1, lightX + 0.5, lightY - 0.5, 1];
+    const scene: Scene = {
+      ...square('clamp'),
+      materials: [
+        { baseColor: [1, 1, 1], metallic: 0, roughness: 1, emission: [0, 0, 0], specular: 0, ...material },
+        { baseColor: [0, 0, 0], metallic: 0, roughness: 1, emission: [50, 50, 50], specular: 0 }
+      ],
+      textures: texture ? [{ width: 1, height: 1, data: new Uint8Array(texture) }] : []
+    };
+    scene.meshes.push({ positions: new Float32Array(light) });
+    scene.instances.push({ mesh: 1, material: 1 });
+    return mean(renderCpu(prepareScene(scene), { position: [0.5, 0.5, 0.9], target: [0.5, 0.5, -1], up: [0, 1, 0], fovY: 30 }, { ...OPTIONS, width: 8, height: 8, samples: 64 }).pixels);
+  };
+
+  it("bends the normal along u for the normal texture's x and up the image for its y", () => {
+    // x = 0.6: the surface leans towards +u, which is +x here, so the light on that side lights it more
+    const leanU = { normalTexture: 0 };
+    const towardsU = [204, 128, 230, 255];
+    expect(lit(3, 0.5, leanU, towardsU)).toBeGreaterThan(2 * lit(-2, 0.5, leanU, towardsU));
+    // y = 0.6: towards the top of the image, where v is 0, which is +y here
+    const up = [128, 204, 230, 255];
+    expect(lit(0.5, 3, leanU, up)).toBeGreaterThan(2 * lit(0.5, -2, leanU, up));
+    // A scale of -1 leans it the other way
+    expect(lit(-2, 0.5, { normalTexture: 0, normalScale: -1 }, towardsU)).toBeGreaterThan(2 * lit(3, 0.5, { normalTexture: 0, normalScale: -1 }, towardsU));
+    // Without the texture the two sides are alike
+    expect(lit(3, 0.5, {})).toBeCloseTo(lit(-2, 0.5, {}), 1);
+  });
+
+  it('changes nothing where a texture of numbers is 1, and scales where it is less', () => {
+    const shiny = { metallic: 0.5, roughness: 0.5 };
+    expect(lit(3, 0.5, { ...shiny, metallicRoughnessTexture: 0 }, [0, 255, 255, 255])).toBe(lit(3, 0.5, shiny));
+    // Green 0 and blue 0: as smooth as a surface gets and no metal, which is another surface
+    expect(lit(3, 0.5, { ...shiny, metallicRoughnessTexture: 0 }, [0, 0, 0, 255])).not.toBe(lit(3, 0.5, shiny));
+    expect(lit(3, 0.5, { ...shiny, metallicRoughnessTexture: 0 }, [0, 0, 0, 255])).toBe(lit(3, 0.5, { metallic: 0, roughness: 0 }));
+  });
+
+  it('emits the emission times its texture, and finds such a light both ways', () => {
+    /** The square as the only light, lighting a floor under it, with the camera looking at the floor */
+    const glow = (strategy: Strategy, texture?: number[]): number => {
+      const scene: Scene = {
+        ...square('clamp'),
+        materials: [
+          { baseColor: [0, 0, 0], metallic: 0, roughness: 1, emission: [4, 4, 4], specular: 0, emissiveTexture: texture ? 0 : undefined },
+          { baseColor: [1, 1, 1], metallic: 0, roughness: 1, emission: [0, 0, 0], specular: 0 }
+        ],
+        textures: texture ? [{ width: 2, height: 1, data: new Uint8Array(texture) }] : []
+      };
+      scene.meshes.push({ positions: new Float32Array([-2, -0.5, 2, 3, -0.5, 2, 3, -0.5, -1, -2, -0.5, 2, 3, -0.5, -1, -2, -0.5, -1]) });
+      scene.instances.push({ mesh: 1, material: 1 });
+      return mean(renderCpu(prepareScene(scene), { position: [0.5, 1.5, 3], target: [0.5, -0.5, 0], up: [0, 1, 0], fovY: 30 }, { ...OPTIONS, width: 12, height: 12, samples: 256 }, strategy).pixels);
+    };
+    const white = [255, 255, 255, 255, 255, 255, 255, 255];
+    expect(glow('mis', white)).toBe(glow('mis'));
+    // Half of it black: about half the light, whichever way the light is found
+    const half = [255, 255, 255, 255, 0, 0, 0, 255];
+    expect(glow('mis', half) / glow('mis')).toBeGreaterThan(0.35);
+    expect(glow('mis', half) / glow('mis')).toBeLessThan(0.65);
+    expect(glow('light', half) / glow('mis', half)).toBeCloseTo(1, 1);
+    expect(glow('bsdf', half) / glow('mis', half)).toBeCloseTo(1, 1);
+  });
+
   it('lets a ray through where alpha is below the cutoff, and only there', () => {
     const NO = 0xffffffff;
     const hits = (scene: Scene, x: number, y: number): boolean => new Tracer(prepareScene(scene)).closest([x, y, 0], [0, 0, -1], Infinity, NO, NO) !== null;
@@ -340,8 +412,8 @@ describe('taking a scene from three.js', () => {
     expect(Array.from(scene.meshes[2]?.indices ?? [])).toEqual([0, 1, 2, 0, 2, 3]);
     expect(Array.from(scene.instances[0]?.transform ?? [])).toEqual([1, 0, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7]);
     expect(scene.materials).toEqual([
-      { baseColor: [1, 0.5, 0.25], metallic: 0.2, roughness: 0.7, emission: [3, 3, 0], baseColorTexture: 0, alpha: 1, alphaCutoff: undefined },
-      { baseColor: [1, 1, 1], metallic: 0, roughness: 1, emission: [0, 0, 0], baseColorTexture: 0, alpha: 0.8, alphaCutoff: 0.5 }
+      { baseColor: [1, 0.5, 0.25], metallic: 0.2, roughness: 0.7, emission: [3, 3, 0], baseColorTexture: 0, alpha: 1, alphaCutoff: undefined, specular: 1 },
+      { baseColor: [1, 1, 1], metallic: 0, roughness: 1, emission: [0, 0, 0], baseColorTexture: 0, alpha: 0.8, alphaCutoff: 0.5, specular: 1 }
     ]);
     // One texture for the one map, its rows turned over (flipY), so that v = 0 is three.js's bottom row
     expect(scene.textures).toEqual([{ width: 1, height: 2, data: new Uint8Array([0, 255, 0, 255, 255, 0, 0, 255]), wrapU: 'repeat', wrapV: 'mirror' }]);

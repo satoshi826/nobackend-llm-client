@@ -18,8 +18,8 @@ function wrap(i: number, n: number, mode: number): number {
   return ((i % n) + n) % n;
 }
 
-/** Linear r, g, b and alpha of a texture at (u, v) */
-export function sampleTexture(scene: PreparedScene, tables: Tables, texture: number, u: number, v: number): [number, number, number, number] {
+/** r, g, b and alpha of a texture at (u, v): linear colour, or with `numbers` the stored values from 0 to 1 as they are */
+export function sampleTexture(scene: PreparedScene, tables: Tables, texture: number, u: number, v: number, numbers = false): [number, number, number, number] {
   const record = tables.textures + texture * TEXTURE_WORDS;
   const width = at(tables.words, record);
   const height = at(tables.words, record + 1);
@@ -37,12 +37,18 @@ export function sampleTexture(scene: PreparedScene, tables: Tables, texture: num
     const py = wrap(y0 + (corner >> 1), height, at(tables.words, record + 3));
     const weight = (corner & 1 ? fx : 1 - fx) * (corner >> 1 ? fy : 1 - fy);
     const p = ((layer + py) * scene.textures.width + px) * 4;
-    out[0] += weight * at(DECODE, at(data, p));
-    out[1] += weight * at(DECODE, at(data, p + 1));
-    out[2] += weight * at(DECODE, at(data, p + 2));
+    for (let k = 0; k < 3; k++) out[k] = (out[k] ?? 0) + weight * (numbers ? at(data, p + k) / 255 : at(DECODE, at(data, p + k)));
     out[3] += (weight * at(data, p + 3)) / 255;
   }
   return out;
+}
+
+/** Where a point of a triangle is in the textures (u, v: the weights of its second and third corners) */
+export function uvAt(scene: PreparedScene, triangle: number, u: number, v: number): [number, number] {
+  const a = scene.attributes;
+  const b = triangle * ATTRIBUTE_WORDS;
+  const w = 1 - u - v;
+  return [at(a, b + UV_WORDS[0]) * w + at(a, b + UV_WORDS[2]) * u + at(a, b + UV_WORDS[4]) * v, at(a, b + UV_WORDS[1]) * w + at(a, b + UV_WORDS[3]) * u + at(a, b + UV_WORDS[5]) * v];
 }
 
 /** A material's base color and alpha at a point of a triangle (u, v: the weights of its second and third corners) */
@@ -51,11 +57,7 @@ export function baseColorAt(scene: PreparedScene, tables: Tables, material: numb
   const texture = at(tables.words, material + 8);
   const out: [number, number, number, number] = [at(f, material), at(f, material + 1), at(f, material + 2), at(f, material + 10)];
   if (texture === 0) return out;
-  const a = scene.attributes;
-  const b = triangle * ATTRIBUTE_WORDS;
-  const w = 1 - u - v;
-  const tu = at(a, b + UV_WORDS[0]) * w + at(a, b + UV_WORDS[2]) * u + at(a, b + UV_WORDS[4]) * v;
-  const tv = at(a, b + UV_WORDS[1]) * w + at(a, b + UV_WORDS[3]) * u + at(a, b + UV_WORDS[5]) * v;
+  const [tu, tv] = uvAt(scene, triangle, u, v);
   const sampled = sampleTexture(scene, tables, texture - 1, tu, tv);
   return [out[0] * sampled[0], out[1] * sampled[1], out[2] * sampled[2], out[3] * sampled[3]];
 }

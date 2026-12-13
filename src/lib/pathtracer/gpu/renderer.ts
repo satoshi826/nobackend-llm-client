@@ -4,7 +4,7 @@
 // The image depends only on (scene, camera, options): not on the tile, the slice, the segments or the time budget of
 // the schedule, nor on where a render was stopped and taken up again. Within one device, browser version and build
 // of this code it is the same bits every time.
-import { prepareScene, type PreparedScene } from '../prepare.ts';
+import { ALL_FEATURES, prepareScene, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
 import { FUNCTIONS, KERNEL, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT } from './shader.ts';
@@ -58,6 +58,8 @@ const COPY_SRC = 0x4;
 const COPY_DST = 0x8;
 const UNIFORM = 0x40;
 const STORAGE = 0x80;
+// GPUShaderStage
+const COMPUTE = 0x4;
 const MAP_MODE_READ = 0x1;
 // GPUTextureUsage
 const TEXTURE_COPY_DST = 0x2;
@@ -75,25 +77,42 @@ export function uploadTextures(device: GPUDevice, { width, height, layers, data 
   if (width > maxTextureDimension2D || height > maxTextureDimension2D) throw new Error(`Too large for this device: a texture of ${width} × ${height}, and a side is at most ${maxTextureDimension2D}`);
   if (layers > maxTextureArrayLayers) throw new Error(`Too many for this device: ${layers} textures, and it holds ${maxTextureArrayLayers}`);
   const texture = device.createTexture({ size: [width, height, layers], format: 'rgba8unorm', usage: TEXTURE_BINDING | TEXTURE_COPY_DST });
-  device.queue.writeTexture({ texture }, data, { bytesPerRow: width * 4, rowsPerImage: height }, [width, height, layers]);
+  // A layer at a time: one write of all of them can be more than a device takes in one piece
+  const layerBytes = width * height * 4;
+  for (let layer = 0; layer < layers; layer++) {
+    device.queue.writeTexture({ texture, origin: [0, 0, layer] }, data.subarray(layer * layerBytes, (layer + 1) * layerBytes), { bytesPerRow: width * 4 }, [width, height, 1]);
+  }
   return texture.createView({ dimension: '2d-array' });
 }
 
 export class Renderer {
   readonly device: GPUDevice;
-  private readonly pipeline: GPUComputePipeline;
+  private readonly module: GPUShaderModule;
+  private readonly layout: GPUBindGroupLayout;
+  // One pipeline for each set of features (prepare.ts) scenes have used: the shader without what a scene does not use
+  private readonly pipelines = new Map<number, Promise<GPUComputePipeline>>();
   private readonly params: GPUBuffer;
   private readonly counters: GPUBuffer;
   private readonly scenes = new WeakMap<Scene, GpuScene>();
   private context: GPUCanvasContext | null = null;
   private presentPipeline: GPURenderPipeline | null = null;
   // The render in progress: what it renders, its buffers and how far it is
-  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; tile: number; samples: number } | null = null;
+  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; pipeline: GPUComputePipeline; tile: number; samples: number } | null = null;
   private slicePixels = 65536;
 
-  private constructor(device: GPUDevice, pipeline: GPUComputePipeline) {
+  private constructor(device: GPUDevice) {
     this.device = device;
-    this.pipeline = pipeline;
+    this.module = device.createShaderModule({ code: FUNCTIONS + KERNEL });
+    const storage = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility: COMPUTE, buffer: { type } });
+    this.layout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: COMPUTE, buffer: { type: 'uniform' } },
+        ...[1, 2, 3, 4].map((binding) => storage(binding, 'read-only-storage')),
+        storage(5, 'storage'),
+        storage(6, 'storage'),
+        { binding: 7, visibility: COMPUTE, texture: { sampleType: 'float', viewDimension: '2d-array' } }
+      ]
+    });
     this.params = device.createBuffer({ size: PARAMS_BYTES, usage: UNIFORM | COPY_DST });
     this.counters = device.createBuffer({ size: PATH_HEADER_BYTES, usage: MAP_READ | COPY_DST });
   }
@@ -103,9 +122,9 @@ export class Renderer {
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) throw new Error('WebGPU is not available here');
     const device = await adapter.requestDevice();
-    const module = device.createShaderModule({ code: FUNCTIONS + KERNEL });
-    const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } });
-    const renderer = new Renderer(device, pipeline);
+    const renderer = new Renderer(device);
+    // The shader of the plainest scene, so that what is wrong with the shader shows here
+    await renderer.pipeline(0);
     if (canvas) {
       const context = canvas.getContext('webgpu');
       if (!(context instanceof GPUCanvasContext)) throw new Error('The canvas gives no WebGPU context');
@@ -120,6 +139,18 @@ export class Renderer {
       });
     }
     return renderer;
+  }
+
+  private pipeline(features: number): Promise<GPUComputePipeline> {
+    let made = this.pipelines.get(features);
+    if (!made) {
+      made = this.device.createComputePipelineAsync({
+        layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.layout] }),
+        compute: { module: this.module, entryPoint: 'main', constants: { FEATURES: features } }
+      });
+      this.pipelines.set(features, made);
+    }
+    return made;
   }
 
   /** A storage buffer holding the data, refused with a reason when the device cannot hold it */
@@ -165,10 +196,11 @@ export class Renderer {
       const paths = this.storage('the paths', PATH_HEADER_BYTES + tilePixels * PATH_BYTES, from?.paths);
       if (from && from.paths.byteLength !== PATH_HEADER_BYTES + tilePixels * PATH_BYTES) throw new Error('The checkpoint was made with another tile size');
       const bindings = device.createBindGroup({
-        layout: this.pipeline.getBindGroupLayout(0),
+        layout: this.layout,
         entries: [...[this.params, ...this.upload(scene).buffers, paths, accum].map((buffer, binding) => ({ binding, resource: { buffer } })), { binding: 7, resource: this.upload(scene).textures }]
       });
-      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, tile: from?.tile ?? 0, samples: options.samples };
+      const pipeline = await this.pipeline(options.features === 'all' ? ALL_FEATURES : this.upload(scene).prepared.features);
+      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, tile: from?.tile ?? 0, samples: options.samples };
     }
     const current = this.current;
     // More samples than the render was going for: every tile has work again
@@ -206,7 +238,7 @@ export class Renderer {
           device.queue.writeBuffer(this.params, 0, block);
           const encoder = device.createCommandEncoder();
           const pass = encoder.beginComputePass();
-          pass.setPipeline(this.pipeline);
+          pass.setPipeline(current.pipeline);
           pass.setBindGroup(0, current.bindings);
           pass.dispatchWorkgroups(Math.ceil(sliceCount / 64));
           pass.end();

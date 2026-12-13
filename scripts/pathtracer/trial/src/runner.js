@@ -1,6 +1,10 @@
 // Runs one renderer on one scene. Used from the page and from a dedicated worker.
 import * as THREE from 'three/webgpu';
-import { heldOut } from './held-out.js';
+import { fill, HELD_OUT } from './held-out.js';
+import { MATERIAL_SCENES } from './material-scenes.js';
+
+// Scenes built here as three.js scenes, by name
+const BUILT = { ...HELD_OUT, ...MATERIAL_SCENES };
 
 const now = () => performance.now();
 
@@ -64,6 +68,7 @@ function meshMaterial( mat ) {
 
 	if ( mat.type === 'diffuse' ) return new THREE.MeshPhysicalMaterial( { color: new THREE.Color().setRGB( ...mat.color ), roughness: 1, metalness: 0, specularIntensity: 0, side: THREE.DoubleSide } );
 	if ( mat.type === 'metal' ) return new THREE.MeshPhysicalMaterial( { color: new THREE.Color().setRGB( ...( mat.color ?? [ 1, 1, 1 ] ) ), roughness: mat.roughness, metalness: 1 } );
+	if ( mat.type === 'dielectric' ) return new THREE.MeshPhysicalMaterial( { color: new THREE.Color().setRGB( ...mat.color ), roughness: mat.roughness, metalness: 0, side: THREE.DoubleSide } );
 	if ( mat.type === 'emitter' ) return new THREE.MeshPhysicalMaterial( { color: 0x000000, roughness: 1, metalness: 0, specularIntensity: 0, emissive: new THREE.Color().setRGB( ...mat.radiance.map( v => v / mat.radiance[ 0 ] ) ), emissiveIntensity: mat.radiance[ 0 ], side: THREE.DoubleSide } );
 	throw new Error( 'material ' + mat.type );
 
@@ -86,7 +91,7 @@ export async function buildScene( cfg ) {
 
 	const scene = new THREE.Scene();
 	let camera, environment = [ 1, 1, 1 ];
-	if ( cfg.scene === 'sponza' || cfg.scene === 'sponza_base' ) {
+	if ( cfg.scene.startsWith( 'sponza' ) ) {
 
 		const { GLTFLoader } = await import( 'three/addons/loaders/GLTFLoader.js' );
 		const gltf = await new GLTFLoader().loadAsync( '/public/sponza/Sponza.gltf' );
@@ -107,8 +112,10 @@ export async function buildScene( cfg ) {
 
 			} );
 
-		} else {
+		} else if ( cfg.scene === 'sponza' ) {
 
+			// 'sponza_maps' is neither: the materials as the file has them (normal, roughness and metalness textures, the
+			// shiny layer), under the white sky only
 			const sun = new THREE.DirectionalLight( 0xffffff, 5 );
 			sun.position.set( 2, 20, 3 ); sun.target.position.set( 0, 0, 0 );
 			scene.add( sun, sun.target );
@@ -120,9 +127,9 @@ export async function buildScene( cfg ) {
 
 	} else {
 
-		const held = cfg.scene.startsWith( 'held_' );
-		const js = held ? heldOut( cfg.scene, scene, meshMaterial ) : await ( await fetch( `/public/scenes/${ cfg.scene }.json` ) ).json();
-		for ( const m of held ? [] : js.meshes ) {
+		const build = BUILT[ cfg.scene ];
+		const js = build ? fill( build, scene, meshMaterial ) : await ( await fetch( `/public/scenes/${ cfg.scene }.json` ) ).json();
+		for ( const m of build ? [] : js.meshes ) {
 
 			const g = new THREE.BufferGeometry();
 			g.setAttribute( 'position', new THREE.BufferAttribute( new Float32Array( m.pos ), 3 ) );
@@ -321,7 +328,7 @@ async function runMU( cfg, canvas, out ) {
 }
 
 // ---- our own path tracer (src/lib/pathtracer)
-// cfg: scene, w, h, spp, bounces, rrStart, seed, masking, sampler, schedule (how the work is cut up), steps,
+// cfg: scene, w, h, spp, bounces, rrStart, seed, masking, sampler, features, schedule (how the work is cut up), steps,
 //   instances (a three.js scene as one instance for each object, not as one mesh),
 //   mode 'probe' (the shader's functions against TypeScript's), mode 'resume' (stop after cfg.stopAfter passes, read
 //   everything back, go on in a new renderer), where 'ours-worker' (through src/lib/pathtracer/gpu/worker.ts)
@@ -330,7 +337,7 @@ async function runOurs( cfg, canvas, out ) {
 	const { Renderer } = await import( '../../../../src/lib/pathtracer/index.ts' );
 	const { prepareScene } = await import( '../../../../src/lib/pathtracer/prepare.ts' );
 	const { testScene } = await import( '../../scenes.ts' );
-	const options = { width: cfg.w, height: cfg.h, samples: cfg.spp, maxBounces: cfg.bounces, rrStart: cfg.rrStart ?? 8, seed: cfg.seed ?? 1, frame: cfg.frame ?? 0, masking: cfg.masking ?? 'correlated', sampler: cfg.sampler };
+	const options = { width: cfg.w, height: cfg.h, samples: cfg.spp, maxBounces: cfg.bounces, rrStart: cfg.rrStart ?? 8, seed: cfg.seed ?? 1, frame: cfg.frame ?? 0, masking: cfg.masking ?? 'correlated', sampler: cfg.sampler, features: cfg.features };
 	if ( cfg.mode === 'probe' ) {
 
 		const { probe } = await import( '../../probe.ts' );
@@ -340,7 +347,7 @@ async function runOurs( cfg, canvas, out ) {
 	}
 
 	let scene, camera;
-	if ( cfg.scene.startsWith( 'sponza' ) || cfg.scene.startsWith( 'held_' ) ) {
+	if ( cfg.scene.startsWith( 'sponza' ) || BUILT[ cfg.scene ] ) {
 
 		// Through three.js, as the two other renderers get it
 		const { extractScene, extractCamera } = await import( '../../../../src/lib/pathtracer/extract.ts' );

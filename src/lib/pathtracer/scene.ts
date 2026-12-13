@@ -32,9 +32,10 @@ export interface Texture {
 }
 
 /**
- * glTF's metallic-roughness material, in linear sRGB. For now a mix of a diffuse surface (metallic 0) and a rough
- * conductor whose reflectance at normal incidence is baseColor (metallic 1): no specular layer on the diffuse part.
- * Surfaces reflect on both sides; emission leaves the front side only (the side the triangle winds counter-clockwise).
+ * glTF's metallic-roughness material, in linear sRGB: a mix of a dielectric (metallic 0: a diffuse surface under a
+ * shiny layer that reflects 4% at normal incidence) and a rough conductor whose reflectance at normal incidence is
+ * baseColor (metallic 1). Surfaces reflect on both sides; emission leaves the front side only (the side the
+ * triangle winds counter-clockwise).
  */
 export interface Material {
   baseColor: Vec3;
@@ -42,12 +43,25 @@ export interface Material {
   roughness: number;
   /** Radiance emitted */
   emission: Vec3;
+  /** How strong the dielectric's shiny layer is (glTF's specular factor): 1 without it, 0 for a plain diffuse surface */
+  specular?: number;
   /** The texture (its number in the scene) whose colour multiplies baseColor and whose alpha multiplies alpha */
   baseColorTexture?: number;
   /** 1 without it */
   alpha?: number;
   /** Where alpha is below this the surface is not there (glTF's MASK); without it the surface is whole */
   alphaCutoff?: number;
+  /** The texture whose green multiplies roughness and whose blue multiplies metallic (numbers, not colours) */
+  metallicRoughnessTexture?: number;
+  /**
+   * The texture that bends the shading normal: r, g, b are x, y, z from -1 to 1 in the frame of the surface, x along
+   * the texture's u and y up the image (glTF's convention). The frame comes from each triangle's uvs.
+   */
+  normalTexture?: number;
+  /** Multiplies the normal texture's x and y; 1 without it */
+  normalScale?: number;
+  /** The texture whose colour multiplies emission */
+  emissiveTexture?: number;
 }
 
 export interface Instance {
@@ -96,6 +110,11 @@ export interface RenderOptions {
   masking: 'correlated' | 'separable';
   /** How a pixel's samples are spread: the Sobol sequence without it; 'independent' to compare */
   sampler?: 'sobol' | 'independent';
+  /**
+   * The GPU renderer builds its shader with only the features the scene uses. 'all' builds it with every feature,
+   * to measure how far the two images are apart (the last bits, by the compiler's rounding).
+   */
+  features?: 'all';
 }
 
 /** Rays through the image plane: direction = normalize(forward + x·right + y·up) for x, y in [-1, 1], y up */

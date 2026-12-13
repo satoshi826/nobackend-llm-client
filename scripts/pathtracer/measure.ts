@@ -4,7 +4,7 @@
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/measure.ts [section ...]
 //
 // Sections (all without arguments): probe, determinism, accuracy, speed, error, sponza, efficiency, heldOut,
-// schedule, limits, webkit, software.
+// materials, schedule, limits, webkit, software.
 // Needs: `npm ci` in trial/ (the page and the two other renderers), the Mitsuba references in trial/out/mitsuba
 // (py/refs.sh), and for the comparison with the CPU reference, out/cpu (cpu.ts).
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -76,6 +76,23 @@ async function run(browser: Browser, cfg: Config): Promise<Run> {
 const num = (value: unknown): number => (typeof value === 'number' ? value : NaN);
 const record = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? { ...value } : {});
 const field = (report: Record<string, unknown>, name: string): Record<string, unknown> => record(report[name]);
+/** True for the same bits; else how many numbers differ, and the most by (relative to the larger of the value and 1e-3) */
+function apart(a: Float32Array, b: Float32Array): true | { different: number; of: number; largest: number; meanDiffPercent: number } {
+  let different = 0;
+  let largest = 0;
+  let sumA = 0;
+  let sumB = 0;
+  a.forEach((x, i) => {
+    const y = b[i] ?? NaN;
+    sumA += x;
+    sumB += y;
+    if (Object.is(x, y)) return;
+    different++;
+    largest = Math.max(largest, Math.abs(x - y) / Math.max(Math.abs(x), 1e-3));
+  });
+  return different === 0 ? true : { different, of: a.length, largest, meanDiffPercent: (sumB / sumA - 1) * 100 };
+}
+
 const sameBits = (a: Float32Array | null, b: Float32Array | null): boolean => !!a && !!b && Buffer.from(a.buffer).equals(Buffer.from(b.buffer));
 
 /** Each job in turn, `count` rounds: the time for a sample (median, min, max), the memory, and our shader's compile time */
@@ -106,6 +123,55 @@ async function rounds(browser: Browser, samples: number, jobs: Record<string, Co
 /** Our renderer with the settings of the Mitsuba references */
 const REF = { renderer: 'ours', w: 256, h: 256, bounces: 64, rrStart: 8, masking: 'separable', where: 'page' };
 
+/** Ours as it is compared with TGP: Russian roulette from the second bounce, as TGP has it */
+const OURS = { renderer: 'ours', rrStart: 2 };
+
+/**
+ * Time × relMSE of each variant on each scene, 1280×720, 64 samples, times as medians of 3. Each renderer is held
+ * against its own long render (out/ref, rendered when missing; ours with another seed): where the renderers do not
+ * draw a material alike and no reference from outside exists, that is the noise alone, and how far the two long
+ * renders are apart is reported beside it.
+ */
+async function againstOwnLong(browser: Browser, scenes: Record<string, Config>, variants: Record<string, Config>): Promise<Record<string, unknown>> {
+  const samples = 64;
+  const shared = { w: 1280, h: 720, spp: samples, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+  const mean = (image: Float32Array): number => image.reduce((a, x, i) => (i % 4 === 3 ? a : a + x), 0) / ((image.length / 4) * 3);
+  mkdirSync(join(OUT, 'ref'), { recursive: true });
+  const out: Record<string, unknown> = {};
+  for (const [sceneName, scene] of Object.entries(scenes)) {
+    const long = async (name: string, cfg: Config): Promise<Float32Array> => {
+      const path = join(OUT, 'ref', `${String(scene.scene)}_${name}_${HELD_OUT_LONG}.f32`);
+      if (existsSync(path)) return readFloats(path);
+      const r = await run(browser, { ...shared, ...scene, ...cfg, spp: HELD_OUT_LONG, checkEvery: 16 });
+      if (!r.pixels) throw new Error(`${name}: ${r.error}`);
+      writeFileSync(path, new Uint8Array(r.pixels.buffer));
+      return r.pixels;
+    };
+    const longs = { TGP: await long('tgp', { renderer: 'tgp' }), ours: await long('ours_seed2', { ...OURS, seed: 2 }) };
+    const rows: Record<string, unknown> = { 'the long renders, ours against TGP': { samples: HELD_OUT_LONG, relMse: relMse(longs.ours, longs.TGP, 4), meanDiffPercent: (mean(longs.ours) / mean(longs.TGP) - 1) * 100 } };
+    for (const [name, variant] of Object.entries(variants)) {
+      const times: number[] = [];
+      const images: Float32Array[] = [];
+      for (let i = 0; i < 3; i++) {
+        const r = await run(browser, { ...shared, ...scene, ...variant, readback: i === 0 || (name === 'TGP' && i === 1) });
+        if (!r.ok) throw new Error(`${name}: ${r.error}`);
+        times.push(num(field(r.report, 'run').ms));
+        if (r.pixels) images.push(r.pixels);
+      }
+      const [first, second] = images;
+      if (!first) throw new Error(`${name}: no pixels`);
+      // TGP takes no seed. When two of its renders are the same bits, a render is the start of its long render and
+      // not a draw of its own, which makes the relMSE too low by (1/n − 1/N) / (1/n + 1/N): corrected here
+      const startOfLong = !!second && sameBits(first, second);
+      const error = relMse(first, name === 'TGP' ? longs.TGP : longs.ours, 4) * (startOfLong ? (HELD_OUT_LONG + samples) / (HELD_OUT_LONG - samples) : 1);
+      const ms = median(times);
+      rows[name] = { ms: Math.round(ms), relMse: error, product: (ms / 1000) * error * 1000, ...(startOfLong ? { correctedForBeingTheStartOfItsLongRender: true } : {}) };
+    }
+    out[sceneName] = rows;
+  }
+  return out;
+}
+
 const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
   /** The shader's functions against TypeScript's, and one sample of every pixel against the CPU reference */
   async probe(browser) {
@@ -135,6 +201,14 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     for (const [name, cfg] of Object.entries(variants)) {
       const other = await run(browser, cfg);
       out[name] = other.ok ? sameBits(first.pixels, other.pixels) : `failed: ${other.error}`;
+    }
+    // The shader built with every feature against the one built with what the scene uses: how far apart
+    for (const scene of ['cornell', 'textured', 'materials']) {
+      const own = await run(browser, { ...base, scene });
+      const all = await run(browser, { ...base, scene, features: 'all' });
+      const cut = await run(browser, { ...base, scene, schedule: { tilePixels: 7777, slicePixels: 1024, segments: 3 } });
+      out[`${scene}: every feature built into the shader`] = own.pixels && all.pixels ? apart(own.pixels, all.pixels) : `failed: ${own.error ?? all.error}`;
+      out[`${scene}: cut up differently`] = own.ok && cut.ok ? sameBits(own.pixels, cut.pixels) : `failed: ${own.error ?? cut.error}`;
     }
     const seed = await run(browser, { ...base, seed: 2 });
     out['another seed (must differ)'] = seed.ok ? !sameBits(first.pixels, seed.pixels) : `failed: ${seed.error}`;
@@ -393,9 +467,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
 
   /**
    * Time × relMSE on the held-out scenes (trial/src/held-out.js), which are reported and never used to choose a
-   * change. 1280×720, 64 samples, each renderer against its own long render (out/ref, rendered when missing; ours
-   * with another seed), because the three do not draw metal alike and no reference from outside exists: the number
-   * is the noise alone, and how far the long renders are apart is reported beside it. Times are medians of 3.
+   * change
    */
   async heldOut(browser) {
     const scenes: Record<string, Config> = {
@@ -403,51 +475,23 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       'metal balls': { scene: 'held_metal', bounces: 8 },
       field: { scene: 'held_field', bounces: 8 }
     };
-    const shared = { w: 1280, h: 720, spp: 64, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
-    const ours = { renderer: 'ours', rrStart: 2 };
     const variants: Record<string, Config> = {
       TGP: { renderer: 'tgp' },
-      ours,
-      'ours, independent random numbers': { ...ours, sampler: 'independent' },
+      ours: OURS,
+      'ours, independent random numbers': { ...OURS, sampler: 'independent' },
       'ours, no roulette': { renderer: 'ours', rrStart: 64 },
-      'ours, each object an instance': { ...ours, instances: true }
+      'ours, each object an instance': { ...OURS, instances: true }
     };
-    const mean = (image: Float32Array): number => image.reduce((a, x, i) => (i % 4 === 3 ? a : a + x), 0) / ((image.length / 4) * 3);
-    mkdirSync(join(OUT, 'ref'), { recursive: true });
-    const out: Record<string, unknown> = {};
-    for (const [sceneName, scene] of Object.entries(scenes)) {
-      const long = async (name: string, cfg: Config): Promise<Float32Array> => {
-        const path = join(OUT, 'ref', `${String(scene.scene)}_${name}_${HELD_OUT_LONG}.f32`);
-        if (existsSync(path)) return readFloats(path);
-        const r = await run(browser, { ...shared, ...scene, ...cfg, spp: HELD_OUT_LONG, checkEvery: 16 });
-        if (!r.pixels) throw new Error(`${name}: ${r.error}`);
-        writeFileSync(path, new Uint8Array(r.pixels.buffer));
-        return r.pixels;
-      };
-      const longs = { TGP: await long('tgp', { renderer: 'tgp' }), ours: await long('ours_seed2', { ...ours, seed: 2 }) };
-      const apart = (other: Float32Array): object => ({ relMse: relMse(longs.ours, other, 4), meanDiffPercent: (mean(longs.ours) / mean(other) - 1) * 100 });
-      const rows: Record<string, unknown> = { 'the long renders': { samples: HELD_OUT_LONG, 'ours against TGP': apart(longs.TGP) } };
-      for (const [name, variant] of Object.entries(variants)) {
-        // TGP takes no seed: two of its renders, compared, say whether a render is a new draw (then half
-        // their relMSE is one render's noise) or the same one again (then it is the start of the long render)
-        const others = name === 'TGP';
-        const times: number[] = [];
-        const images: Float32Array[] = [];
-        for (let i = 0; i < 3; i++) {
-          const r = await run(browser, { ...shared, ...scene, ...variant, readback: i === 0 || (others && i === 1) });
-          if (!r.ok) throw new Error(`${name}: ${r.error}`);
-          times.push(num(field(r.report, 'run').ms));
-          if (r.pixels) images.push(r.pixels);
-        }
-        const [first, second] = images;
-        if (!first) throw new Error(`${name}: no pixels`);
-        const error = relMse(first, name === 'TGP' ? longs.TGP : longs.ours, 4);
-        const ms = median(times);
-        rows[name] = { ms: Math.round(ms), relMse: error, product: (ms / 1000) * error * 1000, ...(second ? { halfOfTwoRendersApart: relMse(first, second, 4) / 2 } : {}) };
-      }
-      out[sceneName] = rows;
-    }
-    return out;
+    return againstOwnLong(browser, scenes, variants);
+  },
+
+  /**
+   * What stage 3b's materials cost and give, on scenes that use them, measured as the held-out scenes are: shiny
+   * balls (the dielectric's layer, from smooth to rough) and Sponza with the materials its file has (normal,
+   * roughness and metalness textures)
+   */
+  async materials(browser) {
+    return againstOwnLong(browser, { 'shiny balls': { scene: 'shiny_balls', bounces: 8 }, 'Sponza with its maps': { scene: 'sponza_maps', bounces: 8 } }, { TGP: { renderer: 'tgp' }, ours: OURS });
   },
 
   /** How the way the work is cut up changes the time (never the image): the renderer's defaults come from this */

@@ -27,12 +27,20 @@ export const ATTRIBUTE_WORDS = 16;
 export const INSTANCE_WORDS = 28;
 /**
  * Words of a material: base color, metallic | emission, roughness | the base color texture's number + 1 (0: none),
- * alpha cutoff (0: the surface is whole), alpha, unused
+ * alpha cutoff (0: the surface is whole), alpha, specular | the numbers + 1 of the normal, the metallic-roughness
+ * and the emissive texture, the normal texture's scale
  */
-export const MATERIAL_WORDS = 12;
+export const MATERIAL_WORDS = 16;
+/** What a scene can use that costs shader code: the renderer leaves out what the scene does not use */
+export const FEATURE_MAPS = 1;
+export const FEATURE_SPECULAR = 2;
+export const ALL_FEATURES = FEATURE_MAPS | FEATURE_SPECULAR;
 /** Words of a texture: width, height, and how it goes on outside 0..1 along u and along v (0 repeat, 1 clamp, 2 mirror) */
 export const TEXTURE_WORDS = 4;
-/** Words of a light (one emitting triangle, in world space): corner, cdf, edge 1, area, edge 2, unused, emission, unused */
+/**
+ * Words of a light (one emitting triangle, in world space): corner, cdf | edge 1, area | edge 2, the triangle's
+ * number | the material's emission, where the material's record starts (in words)
+ */
 export const LIGHT_WORDS = 16;
 /**
  * Words of the tables' header: where the instances, the materials and the lights start (in words) and the number of
@@ -47,6 +55,8 @@ export interface PreparedScene {
   attributes: Float32Array;
   tables: ArrayBuffer;
   textures: TexturePixels;
+  /** The FEATURE_ bits of what the scene uses */
+  features: number;
 }
 
 /** The textures' pixels: `layers` images of width × height, r, g, b, a bytes, one after the other (at least one) */
@@ -216,8 +226,12 @@ export function prepareScene(scene: Scene): PreparedScene {
   });
   const emits = scene.materials.map((material) => luminance(material.emission) > 0);
   const sceneTextures = scene.textures ?? [];
+  let features = 0;
   scene.materials.forEach((material, i) => {
-    if (material.baseColorTexture !== undefined && !sceneTextures[material.baseColorTexture]) throw new Error(`Material ${i} names a texture the scene does not have`);
+    const maps = [material.normalTexture, material.metallicRoughnessTexture, material.emissiveTexture].filter((texture) => texture !== undefined);
+    if ([material.baseColorTexture, ...maps].some((texture) => texture !== undefined && !sceneTextures[texture])) throw new Error(`Material ${i} names a texture the scene does not have`);
+    if (maps.length > 0) features |= FEATURE_MAPS;
+    if ((material.specular ?? 1) > 0 && (material.metallic < 1 || material.metallicRoughnessTexture !== undefined)) features |= FEATURE_SPECULAR;
     // A light is sampled over its whole triangle: one with holes is not supported yet
     if (material.alphaCutoff !== undefined && luminance(material.emission) > 0) throw new Error(`Material ${i} emits and has an alpha cutoff: not supported`);
   });
@@ -280,7 +294,11 @@ export function prepareScene(scene: Scene): PreparedScene {
   const instanceRecords = new ArrayBuffer(placed.length * INSTANCE_WORDS * 4);
   const instanceFloats = new Float32Array(instanceRecords);
   const instanceWords = new Uint32Array(instanceRecords);
+  const instancesAt = HEADER_WORDS;
+  const materialsAt = instancesAt + placed.length * INSTANCE_WORDS;
   const lightList: number[] = [];
+  // For each light: its triangle's number and where its material's record starts
+  const lightOwners: number[] = [];
   let totalPower = 0;
   tlas.order.forEach((source, i) => {
     const instance = placed[source];
@@ -296,7 +314,8 @@ export function prepareScene(scene: Scene): PreparedScene {
     const own = asWords(m.triangles);
     for (let t = 0; t < m.count; t++) {
       const named = at(own, t * TRIANGLE_WORDS + 7);
-      const material = scene.materials[named > 0 ? named - 1 : instance.material];
+      const materialIndex = named > 0 ? named - 1 : instance.material;
+      const material = scene.materials[materialIndex];
       if (!material || luminance(material.emission) <= 0) continue;
       const corner = (k: number): Vec3 =>
         transformPoint(toWorld, [at(m.triangles, t * TRIANGLE_WORDS + k * 4), at(m.triangles, t * TRIANGLE_WORDS + k * 4 + 1), at(m.triangles, t * TRIANGLE_WORDS + k * 4 + 2)]);
@@ -307,14 +326,13 @@ export function prepareScene(scene: Scene): PreparedScene {
       if (!(area > 0)) continue;
       totalPower += luminance(material.emission) * area;
       lightList.push(...v0, totalPower, ...e1, area, ...e2, 0, ...material.emission, 0);
+      lightOwners.push(where.firstTriangle + t, materialsAt + materialIndex * MATERIAL_WORDS);
     }
   });
   const lightCount = lightList.length / LIGHT_WORDS;
   // The running sums become chances; the last is exactly 1, so a random number below 1 always finds a light
   for (let i = 0; i < lightCount; i++) lightList[i * LIGHT_WORDS + 3] = i === lightCount - 1 ? 1 : at(lightList, i * LIGHT_WORDS + 3) / totalPower;
 
-  const instancesAt = HEADER_WORDS;
-  const materialsAt = instancesAt + placed.length * INSTANCE_WORDS;
   const lightsAt = materialsAt + scene.materials.length * MATERIAL_WORDS;
   const texturesAt = lightsAt + lightCount * LIGHT_WORDS;
   const tables = new ArrayBuffer((texturesAt + sceneTextures.length * TEXTURE_WORDS) * 4);
@@ -330,9 +348,15 @@ export function prepareScene(scene: Scene): PreparedScene {
     const b = materialsAt + i * MATERIAL_WORDS;
     floats.set([...material.baseColor, material.metallic, ...material.emission, material.roughness], b);
     words[b + 8] = material.baseColorTexture === undefined ? 0 : material.baseColorTexture + 1;
-    floats.set([material.alphaCutoff ?? 0, material.alpha ?? 1], b + 9);
+    floats.set([material.alphaCutoff ?? 0, material.alpha ?? 1, material.specular ?? 1], b + 9);
+    words.set([material.normalTexture, material.metallicRoughnessTexture, material.emissiveTexture].map((texture) => (texture === undefined ? 0 : texture + 1)), b + 12);
+    floats[b + 15] = material.normalScale ?? 1;
   });
   floats.set(lightList, lightsAt);
+  for (let i = 0; i < lightCount; i++) {
+    words[lightsAt + i * LIGHT_WORDS + 11] = at(lightOwners, i * 2);
+    words[lightsAt + i * LIGHT_WORDS + 15] = at(lightOwners, i * 2 + 1);
+  }
 
   const width = Math.max(1, ...sceneTextures.map((t) => t.width));
   const height = Math.max(1, ...sceneTextures.map((t) => t.height));
@@ -343,5 +367,5 @@ export function prepareScene(scene: Scene): PreparedScene {
     words.set([texture.width, texture.height, WRAPS[texture.wrapU ?? 'repeat'], WRAPS[texture.wrapV ?? 'repeat']], texturesAt + i * TEXTURE_WORDS);
     for (let y = 0; y < texture.height; y++) data.set(texture.data.subarray(y * texture.width * 4, (y + 1) * texture.width * 4), ((i * height + y) * width) * 4);
   });
-  return { nodes, triangles, attributes, tables, textures: { width, height, layers, data } };
+  return { nodes, triangles, attributes, tables, textures: { width, height, layers, data }, features };
 }

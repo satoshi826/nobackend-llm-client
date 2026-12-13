@@ -4,7 +4,7 @@
 // Built as three.js scenes, so all three renderers are handed the same thing.
 import * as THREE from 'three/webgpu';
 
-function quad( a, b, c, d ) {
+export function quad( a, b, c, d ) {
 
 	const g = new THREE.BufferGeometry();
 	g.setAttribute( 'position', new THREE.BufferAttribute( new Float32Array( [ ...a, ...b, ...c, ...a, ...c, ...d ] ), 3 ) );
@@ -95,16 +95,16 @@ function field( add ) {
 
 }
 
-const SCENES = { held_dark: darkRooms, held_metal: metalBalls, held_field: field };
+export const HELD_OUT = { held_dark: darkRooms, held_metal: metalBalls, held_field: field };
 
 /**
- * Fills the three.js scene and returns `{ env, camera }` as the JSON scenes have them.
+ * Fills the three.js scene with what `build` adds and returns its `{ env, camera }`, as the JSON scenes have them.
  * `material(description)` gives the three.js material; one description object gives one material.
  */
-export function heldOut( name, scene, material ) {
+export function fill( build, scene, material ) {
 
 	const made = new Map();
-	return SCENES[ name ]( ( geometry, description ) => {
+	return build( ( geometry, description ) => {
 
 		if ( ! made.has( description ) ) made.set( description, material( description ) );
 		const mesh = new THREE.Mesh( geometry, made.get( description ) );

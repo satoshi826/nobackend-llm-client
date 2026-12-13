@@ -5,7 +5,7 @@
 // shader stage by default. The textures' pixels are one array texture, read pixel by pixel (textureLoad), so no
 // sampler and no optional feature is needed and the CPU reference can do exactly the same (texture.ts).
 import { MAX_DEPTH } from '../bvh.ts';
-import { ATTRIBUTE_WORDS, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, FEATURE_MAPS, FEATURE_SPECULAR, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -18,7 +18,17 @@ export const PATH_HEADER_BYTES = 16;
 export const PARAMS_BYTES = 112;
 
 /** Declarations and functions: everything but the entry point, so that a test can call the functions one by one */
+// A feature a scene may not use stands behind this test. FEATURES is set when the pipeline is made, so what the test
+// guards is not in the compiled shader of a scene without the feature: unused code was measured to cost up to 3%.
+// FEATURES comes from the scene alone (prepare.ts), so one scene always has one shader and the same bits. A feature's
+// code runs only for a material that uses it, but the compiler rounds the rest differently once it is there: built
+// with more features a scene's image differs in the last bits (measure.ts determinism says by how much).
+const has = (feature: number): string => `(FEATURES & ${feature}u) != 0u`;
+
 export const FUNCTIONS = /* wgsl */ `
+// The FEATURE_ bits (prepare.ts) the shader is built with
+override FEATURES: u32 = 0u;
+
 struct Params {
   camPos: vec3f, width: u32,
   camRight: vec3f, height: u32,
@@ -144,13 +154,14 @@ fn wrapPixel(i: i32, n: i32, mode: u32) -> i32 {
   return ((i % n) + n) % n;
 }
 
-fn pixelAt(texture: u32, x: i32, y: i32) -> vec4f {
+fn pixelAt(texture: u32, x: i32, y: i32, numbers: bool) -> vec4f {
   let p = textureLoad(textures, vec2i(x, y), texture, 0);
+  if (numbers) { return p; }
   return vec4f(select(pow((p.rgb + 0.055) / 1.055, vec3f(2.4)), p.rgb / 12.92, p.rgb <= vec3f(0.04045)), p.a);
 }
 
-// Linear r, g, b and alpha of a texture at uv
-fn sampleTexture(texture: u32, uv: vec2f) -> vec4f {
+// r, g, b and alpha of a texture at uv: linear colour, or with 'numbers' the stored values as they are
+fn sampleTexture(texture: u32, uv: vec2f, numbers: bool) -> vec4f {
   let record = bitcast<vec4u>(tables[(tableWord(12u) + texture * ${TEXTURE_WORDS}u) >> 2u]);
   let size = vec2i(record.xy);
   let at = uv * vec2f(size) - 0.5;
@@ -160,8 +171,25 @@ fn sampleTexture(texture: u32, uv: vec2f) -> vec4f {
   let x1 = wrapPixel(i32(corner.x) + 1, size.x, record.z);
   let y0 = wrapPixel(i32(corner.y), size.y, record.w);
   let y1 = wrapPixel(i32(corner.y) + 1, size.y, record.w);
-  return pixelAt(texture, x0, y0) * ((1.0 - f.x) * (1.0 - f.y)) + pixelAt(texture, x1, y0) * (f.x * (1.0 - f.y))
-    + pixelAt(texture, x0, y1) * ((1.0 - f.x) * f.y) + pixelAt(texture, x1, y1) * (f.x * f.y);
+  return pixelAt(texture, x0, y0, numbers) * ((1.0 - f.x) * (1.0 - f.y)) + pixelAt(texture, x1, y0, numbers) * (f.x * (1.0 - f.y))
+    + pixelAt(texture, x0, y1, numbers) * ((1.0 - f.x) * f.y) + pixelAt(texture, x1, y1, numbers) * (f.x * f.y);
+}
+
+// Where a point of a triangle is in the textures (u, v: the weights of its second and third corners)
+fn uvAt(triangle: u32, u: f32, v: f32) -> vec2f {
+  let ab = triangle * ${ATTRIBUTE_WORDS / 4}u;
+  let last = attributes[ab + 3u];
+  return vec2f(attributes[ab].w, attributes[ab + 1u].w) * (1.0 - u - v) + vec2f(attributes[ab + 2u].w, last.x) * u + last.yz * v;
+}
+
+// What a material emits at a point of a triangle
+fn emissionAt(material: u32, triangle: u32, u: f32, v: f32) -> vec3f {
+  let emission = tables[material + 1u].xyz;
+  if (${has(FEATURE_MAPS)}) {
+    let texture = bitcast<u32>(tables[material + 3u].z);
+    if (texture != 0u) { return emission * sampleTexture(texture - 1u, uvAt(triangle, u, v), false).rgb; }
+  }
+  return emission;
 }
 
 // A material's base color and alpha at a point of a triangle (u, v: the weights of its second and third corners)
@@ -169,10 +197,7 @@ fn baseColorAt(material: u32, triangle: u32, u: f32, v: f32) -> vec4f {
   let color = vec4f(tables[material].xyz, tables[material + 2u].z);
   let texture = bitcast<u32>(tables[material + 2u].x);
   if (texture == 0u) { return color; }
-  let ab = triangle * ${ATTRIBUTE_WORDS / 4}u;
-  let last = attributes[ab + 3u];
-  let uv = vec2f(attributes[ab].w, attributes[ab + 1u].w) * (1.0 - u - v) + vec2f(attributes[ab + 2u].w, last.x) * u + last.yz * v;
-  return color * sampleTexture(texture - 1u, uv);
+  return color * sampleTexture(texture - 1u, uvAt(triangle, u, v), false);
 }
 
 // ---- traversal (cpu/trace.ts)
@@ -326,8 +351,19 @@ fn lambda(alpha: f32, v: vec3f) -> f32 {
   return (sqrt(1.0 + alpha * alpha * (1.0 - z2) / z2) - 1.0) / 2.0;
 }
 
+fn luminance(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
+
+// The chance that sampleBsdf takes the mirror direction of a microfacet and not a diffuse one
+fn specularChance(base: vec3f, metallic: f32, specular: f32, wo: vec3f) -> f32 {
+  if (${has(FEATURE_SPECULAR)} && specular > 0.0) {
+    let layer = specular * (0.04 + 0.96 * pow(max(1.0 - wo.z, 0.0), 5.0));
+    return metallic + (1.0 - metallic) * (layer / (layer + (1.0 - layer) * luminance(base)));
+  }
+  return metallic;
+}
+
 // f(wo, wi)·cos(wi) and the density with which sampleBsdf picks wi
-fn evalBsdf(base: vec3f, metallic: f32, alpha: f32, separable: bool, wo: vec3f, wi: vec3f) -> Bsdf {
+fn evalBsdf(base: vec3f, metallic: f32, alpha: f32, specular: f32, separable: bool, wo: vec3f, wi: vec3f) -> Bsdf {
   if (!(wo.z > 0.0 && wi.z > 0.0)) { return Bsdf(vec3f(0.0), 0.0); }
   let diffuse = wi.z / PI;
   let h = normalize(wo + wi);
@@ -339,14 +375,21 @@ fn evalBsdf(base: vec3f, metallic: f32, alpha: f32, separable: bool, wo: vec3f, 
   let g1 = 1.0 / (1.0 + lo);
   let g2 = select(1.0 / (1.0 + lo + li), g1 / (1.0 + li), separable);
   let fresnel = pow(max(1.0 - dot(wo, h), 0.0), 5.0);
-  let specular = d * g2 / (4.0 * wo.z);
-  let value = (1.0 - metallic) * base * diffuse + metallic * (base + (vec3f(1.0) - base) * fresnel) * specular;
-  return Bsdf(value, (1.0 - metallic) * diffuse + metallic * g1 * d / (4.0 * wo.z));
+  let facets = d * g2 / (4.0 * wo.z);
+  let conductor = metallic * (base + (vec3f(1.0) - base) * fresnel) * facets;
+  let chance = specularChance(base, metallic, specular, wo);
+  let pdf = (1.0 - chance) * diffuse + chance * g1 * d / (4.0 * wo.z);
+  if (${has(FEATURE_SPECULAR)} && specular > 0.0) {
+    // glTF's mix: the dielectric's layer reflects 'layer' of the light and lets the rest through to the diffuse part
+    let layer = specular * (0.04 + 0.96 * fresnel);
+    return Bsdf((1.0 - metallic) * (base * (diffuse * (1.0 - layer)) + vec3f(layer * facets)) + conductor, pdf);
+  }
+  return Bsdf((1.0 - metallic) * base * diffuse + conductor, pdf);
 }
 
 // A direction to go on in; z is not above 0 when there is none
-fn sampleBsdf(metallic: f32, alpha: f32, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
-  if (uLobe < metallic) {
+fn sampleBsdf(base: vec3f, metallic: f32, alpha: f32, specular: f32, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
+  if (uLobe < specularChance(base, metallic, specular, wo)) {
     // A visible normal of the GGX distribution (spherical caps), then the mirror direction
     let stretched = normalize(vec3f(wo.x * alpha, wo.y * alpha, wo.z));
     let phi = 2.0 * PI * u1;
@@ -362,7 +405,6 @@ fn sampleBsdf(metallic: f32, alpha: f32, wo: vec3f, uLobe: f32, u1: f32, u2: f32
 
 // ---- a path (cpu/render.ts)
 
-fn luminance(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 fn powerHeuristic(a: f32, b: f32) -> f32 { return a * a / (a * a + b * b); }
 
 fn cameraRay(pixel: u32, key: u32, index: u32) -> vec3f {
@@ -379,6 +421,10 @@ struct SurfacePoint {
   // Where the material's record starts in the tables, in vec4s
   material: u32,
   base: vec3f,
+  metallic: f32,
+  roughness: f32,
+  // Radiance the point emits
+  emission: vec3f,
 }
 
 fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
@@ -402,7 +448,40 @@ fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
   var ns = normalize(tables[ib].xyz * nLocal.x + tables[ib + 1u].xyz * nLocal.y + tables[ib + 2u].xyz * nLocal.z);
   if (dot(ns, ng) < 0.0) { ns = -ns; }
   let material = materialAt(ib, hit.triangle);
-  return SurfacePoint(ng, ns, front, material, baseColorAt(material, hit.triangle, hit.u, hit.v).rgb);
+  var metallic = tables[material].w;
+  var roughness = tables[material + 1u].w;
+  if (${has(FEATURE_MAPS)}) {
+    // The numbers + 1 of the normal and the metallic-roughness texture
+    let maps = bitcast<vec4u>(tables[material + 3u]).xy;
+    if (maps.x != 0u || maps.y != 0u) {
+      let uv = uvAt(hit.triangle, hit.u, hit.v);
+      if (maps.y != 0u) {
+        let sampled = sampleTexture(maps.y - 1u, uv, true);
+        roughness *= sampled.g;
+        metallic *= sampled.b;
+      }
+      if (maps.x != 0u) {
+        // The frame of the texture on this triangle: along u, and up the image (against v), both made square to ns
+        let last = attributes[ab + 3u];
+        let uv0 = vec2f(attributes[ab].w, attributes[ab + 1u].w);
+        let d1 = vec2f(attributes[ab + 2u].w, last.x) - uv0;
+        let d2 = last.yz - uv0;
+        let alongU = e1 * d2.y - e2 * d1.y;
+        let alongV = e2 * d1.x - e1 * d2.x;
+        let side = select(1.0, -1.0, d1.x * d2.y - d2.x * d1.y < 0.0);
+        let t = alongU - ns * dot(alongU, ns);
+        if (dot(t, t) > 0.0) {
+          let tangent = normalize(t) * side;
+          let across = cross(ns, tangent);
+          let bitangent = across * select(1.0, -1.0, dot(across, alongV) * side > 0.0);
+          let sampled = sampleTexture(maps.x - 1u, uv, true).xyz * 2.0 - 1.0;
+          let strength = tables[material + 3u].w;
+          ns = normalize(tangent * (sampled.x * strength) + bitangent * (sampled.y * strength) + ns * sampled.z);
+        }
+      }
+    }
+  }
+  return SurfacePoint(ng, ns, front, material, baseColorAt(material, hit.triangle, hit.u, hit.v).rgb, metallic, roughness, emissionAt(material, hit.triangle, hit.u, hit.v));
 }
 
 // Takes the path one segment further. False when the path has ended (its radiance is then final).
@@ -417,16 +496,17 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   let sp = surfaceAt(hit, direction);
   let ng = sp.ng;
   let ns = sp.ns;
-  let emission = tables[sp.material + 1u].xyz;
+  // A light is chosen by what its material emits without the texture, so that is what its density is made of
+  let power = luminance(tables[sp.material + 1u].xyz);
   let totalPower = tables[1].x;
 
-  if (sp.front && luminance(emission) > 0.0) {
+  if (sp.front && power > 0.0) {
     var weight = 1.0;
     if ((*path).lastPdf >= 0.0) {
-      let lightPdf = luminance(emission) * hit.t * hit.t / (totalPower * -dot(ng, direction));
+      let lightPdf = power * hit.t * hit.t / (totalPower * -dot(ng, direction));
       weight = powerHeuristic((*path).lastPdf, lightPdf);
     }
-    (*path).radiance += (*path).throughput * emission * weight;
+    (*path).radiance += (*path).throughput * sp.emission * weight;
   }
   if ((*path).bounce >= params.maxBounces) { return false; }
 
@@ -439,9 +519,9 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   let wo = vec3f(dot(-direction, tangent), dot(-direction, bitangent), dot(-direction, ns));
   if (!(wo.z > 0.0)) { return false; }
   let base = sp.base;
-  let metallic = tables[sp.material].w;
-  let roughness = tables[sp.material + 1u].w;
-  let alpha = max(roughness * roughness, 1e-3);
+  let metallic = sp.metallic;
+  let specular = tables[sp.material + 2u].w;
+  let alpha = max(sp.roughness * sp.roughness, 1e-3);
   let separable = params.separable != 0u;
   let pos = origin + direction * hit.t;
   let dim = ${rng.DIM_BOUNCE}u + (*path).bounce * ${rng.DIMS_PER_BOUNCE}u;
@@ -460,16 +540,16 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
     let lb = lights + lo * ${LIGHT_WORDS / 4}u;
     let le1 = tables[lb + 1u].xyz;
     let le2 = tables[lb + 2u].xyz;
-    let radiance = tables[lb + 3u].xyz;
     let su = sqrt(random(key, index, dim + ${rng.DIM_LIGHT_U}u));
     let sv = random(key, index, dim + ${rng.DIM_LIGHT_V}u);
+    let radiance = emissionAt(bitcast<u32>(tables[lb + 3u].w) >> 2u, bitcast<u32>(tables[lb + 2u].w), su * (1.0 - sv), su * sv);
     let toLight = tables[lb].xyz + le1 * (su * (1.0 - sv)) + le2 * (su * sv) - pos;
     let dist = length(toLight);
     let wi = toLight / dist;
     let cosLight = -dot(normalize(cross(le1, le2)), wi);
     if (cosLight > 0.0 && dot(wi, ng) > 0.0) {
-      let bsdf = evalBsdf(base, metallic, alpha, separable, wo, vec3f(dot(wi, tangent), dot(wi, bitangent), dot(wi, ns)));
-      let lightPdf = luminance(radiance) * dist * dist / (totalPower * cosLight);
+      let bsdf = evalBsdf(base, metallic, alpha, specular, separable, wo, vec3f(dot(wi, tangent), dot(wi, bitangent), dot(wi, ns)));
+      let lightPdf = luminance(tables[lb + 3u].xyz) * dist * dist / (totalPower * cosLight);
       if (bsdf.pdf > 0.0 && !occluded(pos, wi, dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
         (*path).radiance += (*path).throughput * bsdf.value * radiance * (powerHeuristic(lightPdf, bsdf.pdf) / lightPdf);
       }
@@ -477,11 +557,11 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   }
 
   // The direction to go on in
-  let wiLocal = sampleBsdf(metallic, alpha, wo, random(key, index, dim + ${rng.DIM_LOBE}u), random(key, index, dim + ${rng.DIM_BSDF_U}u), random(key, index, dim + ${rng.DIM_BSDF_V}u));
+  let wiLocal = sampleBsdf(base, metallic, alpha, specular, wo, random(key, index, dim + ${rng.DIM_LOBE}u), random(key, index, dim + ${rng.DIM_BSDF_U}u), random(key, index, dim + ${rng.DIM_BSDF_V}u));
   if (!(wiLocal.z > 0.0)) { return false; }
   let wi = tangent * wiLocal.x + bitangent * wiLocal.y + ns * wiLocal.z;
   if (!(dot(wi, ng) > 0.0)) { return false; }
-  let bsdf = evalBsdf(base, metallic, alpha, separable, wo, wiLocal);
+  let bsdf = evalBsdf(base, metallic, alpha, specular, separable, wo, wiLocal);
   if (!(bsdf.pdf > 0.0)) { return false; }
   (*path).throughput *= bsdf.value / bsdf.pdf;
   (*path).bounce += 1u;

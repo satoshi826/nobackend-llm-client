@@ -2,8 +2,9 @@
 // of its objects is written down here, so the path tracer does not depend on a version of it.
 //
 // Read for now: meshes (positions, normals, the first uvs, the index, material groups), world matrices, and of a
-// material its color, metalness, roughness, emissive color and intensity, map, alphaTest and opacity. Not read yet:
-// lights, the background and environment maps, the other maps, texture transforms, skinning and morph targets.
+// material its color, metalness, roughness, emissive color and intensity, specularIntensity, alphaTest, opacity and
+// the maps for color, normal, roughness with metalness, and emission. Not read yet: lights, the background and
+// environment maps, the other maps, texture transforms, skinning and morph targets.
 import type { Camera, Instance, Material, Mesh, Scene, Texture, Wrap } from './scene.ts';
 import type { Vec3 } from './vec.ts';
 
@@ -42,6 +43,13 @@ interface MaterialLike {
   map?: TextureLike | null;
   alphaTest?: number;
   opacity?: number;
+  /** MeshPhysicalMaterial's; a material without it has the full shiny layer */
+  specularIntensity?: number;
+  normalMap?: TextureLike | null;
+  normalScale?: { x: number; y: number };
+  roughnessMap?: TextureLike | null;
+  metalnessMap?: TextureLike | null;
+  emissiveMap?: TextureLike | null;
 }
 
 export interface ObjectLike {
@@ -140,6 +148,8 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
     const color = source.color ?? { r: 1, g: 1, b: 1 };
     const emissive = source.emissive ?? { r: 0, g: 0, b: 0 };
     const intensity = source.emissiveIntensity ?? 1;
+    const surfaceMap = source.roughnessMap ?? source.metalnessMap;
+    if ((source.roughnessMap ?? null) !== (source.metalnessMap ?? null)) throw new Error('A material whose roughness and metalness are not in one texture (as glTF has them) is not supported');
     const made: Material = {
       baseColor: [color.r, color.g, color.b],
       metallic: source.metalness ?? 0,
@@ -147,7 +157,14 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       emission: [emissive.r * intensity, emissive.g * intensity, emissive.b * intensity],
       baseColorTexture: source.map ? texture(source.map) : undefined,
       alpha: source.opacity ?? 1,
-      alphaCutoff: source.alphaTest ? source.alphaTest : undefined
+      alphaCutoff: source.alphaTest ? source.alphaTest : undefined,
+      specular: source.specularIntensity ?? 1,
+      // glTF keeps roughness and metalness in one texture, and so do we: the roughness map is read for both
+      metallicRoughnessTexture: surfaceMap ? texture(surfaceMap) : undefined,
+      normalTexture: source.normalMap ? texture(source.normalMap) : undefined,
+      // GLTFLoader turns y around for three.js's own convention; ours is glTF's
+      normalScale: source.normalMap ? (source.normalScale?.x ?? 1) : undefined,
+      emissiveTexture: source.emissiveMap ? texture(source.emissiveMap) : undefined
     };
     const index = scene.materials.push(made) - 1;
     materialOf.set(source, index);

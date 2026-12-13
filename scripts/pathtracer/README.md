@@ -12,6 +12,7 @@ two off-the-shelf renderers. Nothing here is part of the app.
 | `cpu.ts`, `cpu-worker.ts` | Renders the test scenes with the CPU reference on every core (`out/cpu/`), for `measure.ts` to compare |
 | `probe.ts` | Calls the shader's functions one by one and compares them with TypeScript's |
 | `scenes.ts`, `common.ts` | The test scenes by name; reading the references and the statistics |
+| `trial/src/material-scenes.js` | Scenes for the materials of stage 3b, as three.js scenes, so TGP draws them too (`measure.ts materials`) |
 | `trial/src/held-out.js` | Three scenes that are measured (`measure.ts heldOut`) and never used to choose a change: no change is made, kept or dropped because of a number from them |
 
 `node --no-warnings=ExperimentalWarning scripts/pathtracer/cpu.ts --seeds 1`, then the same with `measure.ts`

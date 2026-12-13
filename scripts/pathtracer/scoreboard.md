@@ -111,6 +111,35 @@ differ, by at most 4e-7 of their value (6e-7 with textures), the mean by 6e-8 %.
 the compiler rounds the rest differently once the code is there. So the rule "a feature's switch changes no bit of
 a scene that does not use it" cannot be kept with override constants on this GPU. What holds: one scene, one
 shader, the same bits; a scene that gains a feature may change in the last bits everywhere.
+The owner settled it so: the override constants stay, and the rule is "one scene, one shader, the same bits"
+(cut up differently, stopped and gone on, in a worker). A difference no person can see is no reason to give up
+speed.
+
+**Where ours and TGP differ on Sponza with its maps.** The two long renders have means 0.9% apart, but away from
+the sky ours is darker: in 80×80 blocks by 5% to 10% on most indirectly lit surfaces, 18.7% in the worst block
+(a dark one). Taking the features off both renderers in turn (640×360, 256 samples, blocks of 40×40, median over
+the blocks):
+
+| Sponza with | ours against TGP, median block |
+|---|---|
+| color textures and cutouts only, diffuse | −0.5% |
+| + normal, roughness and metalness textures (no shiny layer) | −3.5% |
+| + shiny layer, roughness and metalness textures (no normal texture) | −3.3% |
+| + shiny layer and normal texture, roughness 1 everywhere | −7.7% |
+| all of it | −6.6% |
+
+- Without the new features the two agree, so it is not the textures' reading, the cutouts or the tree.
+- The shiny layer: ours is glTF's formula as written (Lambert under the layer, facets that scatter once), which
+  loses light on a rough surface. TGP gives it back: a rough diffuse model that keeps its energy, the facets'
+  lost light added again, the layer weighed by a table. TGP is nearer to what a real surface does here; this is
+  the same question as the metal's lost energy, to be decided with it.
+- The normal texture: a scattered direction that the bent normal sends under the true surface ends the path in
+  ours (as Mitsuba does); TGP mirrors it back above the surface and bends the normal toward the viewer, so no
+  light is lost. Neither is the physical answer; ours is the one a Mitsuba reference will agree with.
+- The normal texture's direction is the same in both: where the sky lights the floor directly, what the texture
+  changes in each pixel goes the same way in the two renderers (correlation 0.46, against 0.04 for noise).
+- Each bounce loses a few percent, so the difference grows where the light arrives after many bounces: the dark
+  blocks are the worst ones.
 
 ## A feature the scene does not use: what it costs before any is written
 
@@ -130,8 +159,8 @@ shader behind a test of the material that is never true in these scenes, then be
 - An override constant takes all of it back. So the features of stage 3b each go behind one, set from what the
   scene uses when the pipeline is made; the source stays one text. Not measured: a larger path record (the stand-ins
   kept its 64 bytes).
-- The rule that was to go with it (a feature's switch changes no bit of a scene that does not use the feature) did
-  not survive: see the section above.
+- The rule that goes with it is "one scene, one shader, the same bits": a feature's switch may change the last
+  bits of a scene that does not use it (see the section above).
 
 ## Held-out scenes: measured, never used to choose a change
 

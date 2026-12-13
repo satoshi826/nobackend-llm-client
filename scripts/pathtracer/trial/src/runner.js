@@ -88,10 +88,30 @@ function constantEnv( rgb ) {
 
 }
 
+/** A picture of the sky (rows from the top) as three.js takes it: rows from the bottom, with alpha */
+function mapEnv( { width, height, data } ) {
+
+	const flipped = new Float32Array( width * height * 4 ).fill( 1 );
+	for ( let y = 0; y < height; y ++ ) {
+
+		for ( let x = 0; x < width; x ++ ) flipped.set( data.subarray( ( y * width + x ) * 3, ( y * width + x ) * 3 + 3 ), ( ( height - 1 - y ) * width + x ) * 4 );
+
+	}
+
+	const tex = new THREE.DataTexture( flipped, width, height, THREE.RGBAFormat, THREE.FloatType );
+	tex.mapping = THREE.EquirectangularReflectionMapping;
+	tex.minFilter = tex.magFilter = THREE.LinearFilter;
+	tex.wrapS = THREE.RepeatWrapping;
+	tex.colorSpace = THREE.LinearSRGBColorSpace;
+	tex.needsUpdate = true;
+	return tex;
+
+}
+
 export async function buildScene( cfg ) {
 
 	const scene = new THREE.Scene();
-	let camera, environment = [ 1, 1, 1 ];
+	let camera, environment = [ 1, 1, 1 ], environmentMap;
 	if ( cfg.scene.startsWith( 'sponza' ) ) {
 
 		const { GLTFLoader } = await import( 'three/addons/loaders/GLTFLoader.js' );
@@ -142,8 +162,13 @@ export async function buildScene( cfg ) {
 
 		}
 
-		if ( js.env ) { const env = constantEnv( js.env ); scene.environment = env; scene.background = env; } else scene.background = new THREE.Color( 0x000000 );
-		environment = js.env ?? [ 0, 0, 0 ];
+		if ( js.sky ) {
+
+			environmentMap = ( await import( '../../../../src/lib/pathtracer/test-scenes.ts' ) ).skyMap();
+			const env = mapEnv( environmentMap ); scene.environment = env; scene.background = env;
+
+		} else if ( js.env ) { const env = constantEnv( js.env ); scene.environment = env; scene.background = env; } else scene.background = new THREE.Color( 0x000000 );
+		environment = js.sky ? [ 1, 1, 1 ] : js.env ?? [ 0, 0, 0 ];
 		camera = new THREE.PerspectiveCamera( js.camera.fov, cfg.w / cfg.h, 0.01, 100 );
 		camera.position.set( ...js.camera.pos ); camera.lookAt( ...js.camera.target );
 
@@ -152,7 +177,7 @@ export async function buildScene( cfg ) {
 	camera.updateMatrixWorld(); scene.updateMatrixWorld( true );
 	let tris = 0;
 	scene.traverse( o => { if ( o.isMesh ) tris += ( o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count ) / 3; } );
-	return { scene, camera, tris, environment };
+	return { scene, camera, tris, environment, environmentMap };
 
 }
 
@@ -355,6 +380,7 @@ async function runOurs( cfg, canvas, out ) {
 		const three = await buildScene( cfg );
 		const t0 = now();
 		scene = extractScene( three.scene, three.environment, { instances: cfg.instances } );
+		if ( three.environmentMap ) scene.environmentMap = three.environmentMap;
 		camera = extractCamera( three.camera );
 		out.extractMs = now() - t0;
 		out.textures = scene.textures.length;

@@ -88,13 +88,25 @@ export interface Instance {
   transform?: Float32Array;
 }
 
+/**
+ * The sky as a picture (equirectangular, as three.js has it): r, g, b for each texel, linear, row by row from
+ * straight up (+y) down; along a row the angle around +y grows, the middle column looking along +x. Values above
+ * 65,408 are cut off.
+ */
+export interface EnvironmentMap {
+  width: number;
+  height: number;
+  data: Float32Array;
+}
+
 export interface Scene {
   meshes: Mesh[];
   materials: Material[];
   instances: Instance[];
   textures?: Texture[];
-  /** Radiance arriving from every direction that leaves the scene */
+  /** Radiance arriving from every direction that leaves the scene; with a map, what multiplies the map */
   environment: Vec3;
+  environmentMap?: EnvironmentMap;
 }
 
 export interface Camera {

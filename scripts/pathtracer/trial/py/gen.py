@@ -75,6 +75,22 @@ def uv_sphere(radius=1.0, seg=256, rings=128):
     return pos, nor
 
 
+def sky_map(width=1024, height=512):
+    """The sky of test-scenes.ts (skyMap), at the places where Mitsuba's envmap has its texels: rows from the zenith
+    to the nadir inclusive, columns a quarter turn on."""
+    theta = (np.pi * np.arange(height) / (height - 1))[:, None]
+    phi = (2 * np.pi * ((np.arange(width) + 0.5) / width + 0.25 - 0.5))[None, :]
+    d = np.stack([np.sin(theta) * np.cos(phi), np.cos(theta) * np.ones_like(phi), np.sin(theta) * np.sin(phi)], axis=2)
+    sun = np.array([0.6, 0.65, 0.45])
+    sun /= np.linalg.norm(sun)
+    up = d[:, :, 1:2]
+    horizon, zenith, ground = np.array([0.8, 0.85, 0.9]), np.array([0.2, 0.4, 0.9]), np.array([0.25, 0.22, 0.2])
+    stripes = 1 + 0.25 * np.sin(5 * phi)[:, :, None] * (1 - np.abs(up))
+    glow = 2000 * np.exp(-(1 - (d * sun).sum(axis=2, keepdims=True)) / 0.0008)
+    base = np.where(up >= 0, horizon + (zenith - horizon) * up, ground * (1 + 0.5 * up))
+    return (base * stripes + glow).astype(np.float32)
+
+
 def scenes():
     out = {}
     W, R, G = [0.73, 0.73, 0.73], [0.63, 0.065, 0.05], [0.14, 0.45, 0.091]
@@ -123,6 +139,11 @@ def scenes():
                     **dict(zip(('pos', 'nor'), A([-2.5, -1.05, 2.5], [2.5, -1.05, 2.5], [2.5, -1.05, -2.5], [-2.5, -1.05, -2.5])))},
                    {'name': 'light', 'pos': lq[0], 'nor': lq[1], 'mat': {'type': 'emitter', 'radiance': [10, 10, 10]}}],
         'env': [0.2, 0.2, 0.2], 'camera': cam}
+    out['sky_lit'] = {
+        'meshes': [{'name': 'sphere', 'pos': sph[0], 'nor': sph[1], 'mat': metal},
+                   {'name': 'floor', 'mat': dif([0.8, 0.8, 0.8]),
+                    **dict(zip(('pos', 'nor'), A([-2.5, -1.05, 2.5], [2.5, -1.05, 2.5], [2.5, -1.05, -2.5], [-2.5, -1.05, -2.5])))}],
+        'env': 'sky', 'camera': cam}
     return out
 
 
@@ -171,7 +192,9 @@ def mitsuba(name, spp, seed=0, w=256, h=256, variant=None):
                      'component_format': 'float32', 'rfilter': {'type': 'box'}},
         },
     }
-    if sc['env']:
+    if sc['env'] == 'sky':
+        d['env'] = {'type': 'envmap', 'bitmap': mi.Bitmap(sky_map())}
+    elif sc['env']:
         d['env'] = {'type': 'constant', 'radiance': {'type': 'rgb', 'value': sc['env']}}
     for m in sc['meshes']:
         shape = {'type': 'obj', 'filename': f"{ROOT}/out/obj/{name}_{m['name']}.obj", 'face_normals': False}

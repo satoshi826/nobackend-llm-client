@@ -1,7 +1,7 @@
 // The scenes the renderers are checked on. The same as scripts/pathtracer/trial/py/gen.py, which renders them with
 // Mitsuba 3: a change here is made there too.
-import type { Camera, Material, Scene } from './scene.ts';
-import { cross, dot, sub, type Vec3 } from './vec.ts';
+import type { Camera, EnvironmentMap, Material, Scene } from './scene.ts';
+import { at, cross, dot, normalize, sub, type Vec3 } from './vec.ts';
 
 export interface TestScene {
   scene: Scene;
@@ -135,6 +135,45 @@ export function glassLit(segments = 256, rings = 128): TestScene {
     [0.2, 0.2, 0.2],
     SPHERE_CAMERA
   );
+}
+
+/**
+ * A sky as a picture, made from a formula (gen.py has the same): blue above, grey towards the horizon with five
+ * lighter and darker stripes around it, brown below, and a sun of 1.6° that gives six times the light of the rest
+ */
+export function skyMap(width = 1024, height = 512): EnvironmentMap {
+  const data = new Float32Array(width * height * 3);
+  const sun = normalize([0.6, 0.65, 0.45]);
+  const [horizon, zenith, ground] = [[0.8, 0.85, 0.9], [0.2, 0.4, 0.9], [0.25, 0.22, 0.2]];
+  for (let y = 0; y < height; y++) {
+    const theta = (Math.PI * (y + 0.5)) / height;
+    for (let x = 0; x < width; x++) {
+      const phi = 2 * Math.PI * ((x + 0.5) / width - 0.5);
+      const d: Vec3 = [Math.sin(theta) * Math.cos(phi), Math.cos(theta), Math.sin(theta) * Math.sin(phi)];
+      const up = d[1];
+      const stripes = 1 + 0.25 * Math.sin(5 * phi) * (1 - Math.abs(up));
+      const glow = 2000 * Math.exp(-(1 - dot(d, sun)) / 0.0008);
+      for (let c = 0; c < 3; c++) {
+        const base = up >= 0 ? at(horizon, c) + (at(zenith, c) - at(horizon, c)) * up : at(ground, c) * (1 + 0.5 * up);
+        data[(y * width + x) * 3 + c] = base * stripes + glow;
+      }
+    }
+  }
+  return { width, height, data };
+}
+
+/** The rough metal sphere over a white floor under the sky's picture: the sun casts the sphere's shadow */
+export function skyLit(segments = 256, rings = 128): TestScene {
+  const { scene, camera } = build(
+    [
+      { triangles: sphere(1, segments, rings), material: METAL },
+      { triangles: quad([-2.5, -1.05, 2.5], [2.5, -1.05, 2.5], [2.5, -1.05, -2.5], [-2.5, -1.05, -2.5]), material: diffuse([0.8, 0.8, 0.8]) }
+    ],
+    [1, 1, 1],
+    SPHERE_CAMERA
+  );
+  scene.environmentMap = skyMap();
+  return { scene, camera };
 }
 
 /** The metal sphere lit by a quad that faces it, under a dim sky */

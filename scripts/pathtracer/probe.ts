@@ -6,9 +6,11 @@ import { cameraRay, renderCpu } from '../../src/lib/pathtracer/cpu/render.ts';
 import { NONE, Tracer } from '../../src/lib/pathtracer/cpu/trace.ts';
 import { Renderer, uploadTextures } from '../../src/lib/pathtracer/gpu/renderer.ts';
 import { FUNCTIONS, PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/shader.ts';
-import { ALL_FEATURES, FEATURE_TRANSMISSION, prepareScene } from '../../src/lib/pathtracer/prepare.ts';
+import { environmentPdf, environmentRadiance, sampleEnvironment } from '../../src/lib/pathtracer/environment.ts';
+import { ALL_FEATURES, FEATURE_ENVIRONMENT, FEATURE_TRANSMISSION, prepareScene, readTables } from '../../src/lib/pathtracer/prepare.ts';
 import { independent, pixelKey, sobol } from '../../src/lib/pathtracer/rng.ts';
 import { cameraBasis, type RenderOptions } from '../../src/lib/pathtracer/scene.ts';
+import { skyMap } from '../../src/lib/pathtracer/test-scenes.ts';
 import { testScene } from './scenes.ts';
 
 const PROBES = /* wgsl */ `
@@ -42,6 +44,17 @@ fn probeBsdf(@builtin(global_invocation_id) id: vec3u) {
 }
 
 @compute @workgroup_size(64)
+fn probeSky(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x * 2u >= arrayLength(&output)) { return; }
+  // Two random numbers, and a direction of its own
+  let a = input[id.x * 2u];
+  let d = input[id.x * 2u + 1u].xyz;
+  let sky = tableWord(15u);
+  output[id.x * 2u] = skySample(sky, a.x, a.y);
+  output[id.x * 2u + 1u] = vec4f(skyRadiance(sky, d), skyPdf(sky, d));
+}
+
+@compute @workgroup_size(64)
 fn probePrimary(@builtin(global_invocation_id) id: vec3u) {
   if (id.x * 2u >= arrayLength(&output)) { return; }
   let d = cameraRay(id.x, pixelKey(params.seed, params.frame, id.x), 0u);
@@ -59,10 +72,16 @@ export interface ProbeReport {
   random: { cases: number; different: number };
   /** The largest difference of the BSDF's value and density, relative to the larger of the value and 1e-3, and of the sampled direction */
   bsdf: { cases: number; evalMax: number; sampleMax: number; noneMismatch: number };
+  /**
+   * The environment map: the direction picked (largest difference) and its density, the radiance from a direction
+   * and that direction's density (largest differences relative to the value, leaving out the `edges` cases where
+   * 32 bits put a direction in the texel next to the one 64 bits do)
+   */
+  sky: { cases: number; directionMax: number; pdfMax: number; radianceMax: number; edges: number };
   /** The camera's ray and its first hit, for every pixel */
   primary: { pixels: number; sameTriangle: number; directionMax: number; distanceMax: number };
   /** One sample of every pixel, GPU against CPU: how many pixels differ by more than 1e-4 (relative to the larger of the value and 1) */
-  /** null on a scene with glass, which the CPU reference does not draw */
+  /** null on a scene with glass or an environment map, which the CPU reference does not draw */
   oneSample: { pixels: number; different: number; meanGpu: number; meanCpu: number } | null;
 }
 
@@ -157,6 +176,35 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     else wi.forEach((x, k) => (sampleMax = Math.max(sampleMax, Math.abs((bsdfOut[i * 8 + 4 + k] ?? 0) - x))));
   }
 
+  // The environment map, whatever the scene: a small sky that nothing else uses
+  const withSky = prepareScene({ ...scene, environmentMap: skyMap(64, 32) });
+  const skyTables = readTables(withSky.tables);
+  const skyAt = { floats: skyTables.floats, words: skyTables.words, start: skyTables.sky };
+  const skyIn = new Float32Array(cases * 8);
+  for (let i = 0; i < cases; i++) {
+    const z = 2 * u(i, 22) - 1;
+    const r = Math.sqrt(1 - z * z);
+    skyIn.set([u(i, 20), u(i, 21), 0, 0, r * Math.cos(2 * Math.PI * u(i, 23)), z, r * Math.sin(2 * Math.PI * u(i, 23)), 0], i * 8);
+  }
+  const skyOut = new Float32Array(await run('probeSky', cases, cases * 8, { 4: buffer(withSky.tables), 8: buffer(skyIn.buffer) }));
+  const sky = { cases, directionMax: 0, pdfMax: 0, radianceMax: 0, edges: 0 };
+  for (let i = 0; i < cases; i++) {
+    const g = (k: number): number => skyOut[i * 8 + k] ?? 0;
+    const f = (k: number): number => skyIn[i * 8 + k] ?? 0;
+    const picked = sampleEnvironment(skyAt, f(0), f(1));
+    const d = [f(4), f(5), f(6)] as const;
+    const radiance = environmentRadiance(skyAt, d);
+    const pdf = environmentPdf(skyAt, d);
+    const apart = Math.max(Math.abs(g(3) - picked.pdf) / picked.pdf, Math.abs(g(7) - pdf) / pdf);
+    if (apart > 0.01) {
+      sky.edges++;
+      continue;
+    }
+    sky.pdfMax = Math.max(sky.pdfMax, apart);
+    picked.direction.forEach((x, k) => (sky.directionMax = Math.max(sky.directionMax, Math.abs(g(k) - x))));
+    radiance.forEach((x, k) => (sky.radianceMax = Math.max(sky.radianceMax, Math.abs(g(4 + k) - x) / Math.max(x, 1e-3))));
+  }
+
   // The camera's ray and its first hit
   const pixels = options.width * options.height;
   const basis = cameraBasis(camera, options.width, options.height);
@@ -197,7 +245,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   const one = { ...options, samples: 1 };
   await renderer.render(scene, camera, one);
   const gpu = await renderer.read();
-  const cpu = (prepared.features & FEATURE_TRANSMISSION) === 0 ? renderCpu(prepared, camera, one).pixels : null;
+  const cpu = (prepared.features & (FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT)) === 0 ? renderCpu(prepared, camera, one).pixels : null;
   let differentPixels = 0;
   let meanGpu = 0;
   let meanCpu = 0;
@@ -216,6 +264,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   return {
     random: { cases, different },
     bsdf: { cases, evalMax, sampleMax, noneMismatch },
+    sky,
     primary: { pixels, sameTriangle, directionMax, distanceMax },
     oneSample: cpu ? { pixels, different: differentPixels, meanGpu, meanCpu } : null
   };

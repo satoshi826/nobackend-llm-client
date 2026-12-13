@@ -6,7 +6,8 @@
 // sampler and no optional feature is needed and the CPU reference can do exactly the same (texture.ts).
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
-import { ATTRIBUTE_WORDS, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_SPECULAR, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ENVIRONMENT_HEADER } from '../environment.ts';
+import { ATTRIBUTE_WORDS, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_SPECULAR, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -577,6 +578,87 @@ fn scatter(s: Surface, tangent: vec3f, bitangent: vec3f, ns: vec3f, ng: vec3f, b
 
 fn powerHeuristic(a: f32, b: f32) -> f32 { return a * a / (a * a + b * b); }
 
+// ---- the environment map (environment.ts); sky: where its table starts, in words
+
+fn skyTexel(sky: u32, size: vec2u, x: i32, y: u32) -> vec3f {
+  let column = u32((x + i32(size.x)) % i32(size.x));
+  let word = tableWord(sky + ${ENVIRONMENT_HEADER}u + size.y + size.x * size.y + y * size.x + column);
+  return vec3f(vec3u(word, word >> 9u, word >> 18u) & vec3u(0x1ffu)) * ldexp(1.0, i32(word >> 27u) - 24);
+}
+
+// Where a direction falls in the picture: both numbers 0 to 1
+fn skyPlace(d: vec3f) -> vec2f {
+  // Straight up and straight down have no angle around: atan2(0, 0) is not a number on every GPU
+  var around = 0.0;
+  if (d.x != 0.0 || d.z != 0.0) { around = atan2(d.z, d.x); }
+  return vec2f(around / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI);
+}
+
+// The picture's radiance from a direction, weighed from the four texels around
+fn skyRadiance(sky: u32, d: vec3f) -> vec3f {
+  let size = vec2u(tableWord(sky), tableWord(sky + 1u));
+  let at = skyPlace(d) * vec2f(size) - 0.5;
+  let y = clamp(at.y, 0.0, f32(size.y - 1u));
+  let x0 = floor(at.x);
+  let y0 = min(floor(y), f32(size.y - 2u));
+  let fx = at.x - x0;
+  let fy = y - y0;
+  let top = skyTexel(sky, size, i32(x0), u32(y0)) * (1.0 - fx) + skyTexel(sky, size, i32(x0) + 1, u32(y0)) * fx;
+  let bottom = skyTexel(sky, size, i32(x0), u32(y0) + 1u) * (1.0 - fx) + skyTexel(sky, size, i32(x0) + 1, u32(y0) + 1u) * fx;
+  return top * (1.0 - fy) + bottom * fy;
+}
+
+fn tableFloat(at: u32) -> f32 { return tables[at >> 2u][at & 3u]; }
+
+// The chance of the entry 'index' of the running sums that start at 'first'
+fn skyChance(first: u32, index: u32) -> f32 {
+  var before = 0.0;
+  if (index > 0u) { before = tableFloat(first + index - 1u); }
+  return tableFloat(first + index) - before;
+}
+
+// The density (per solid angle) with which skySample picks a direction
+fn skyPdf(sky: u32, d: vec3f) -> f32 {
+  let size = vec2u(tableWord(sky), tableWord(sky + 1u));
+  let rows = sky + ${ENVIRONMENT_HEADER}u;
+  let at = skyPlace(d) * vec2f(size);
+  let x = min(u32(at.x), size.x - 1u);
+  let y = min(u32(at.y), size.y - 1u);
+  let sine = sqrt(max(0.0, 1.0 - d.y * d.y));
+  if (!(sine > 0.0)) { return 0.0; }
+  return skyChance(rows, y) * skyChance(rows + size.y + y * size.x, x) * f32(size.x) * f32(size.y) / (2.0 * PI * PI * sine);
+}
+
+// The first entry of 'count' running sums from 'first' on that is above u (x), its chance (y), and how far u is into
+// it, 0 to 1 (z)
+fn skyFind(first: u32, count: u32, u: f32) -> vec3f {
+  var lo = 0u;
+  var hi = count - 1u;
+  while (lo < hi) {
+    let mid = (lo + hi) >> 1u;
+    if (u < tableFloat(first + mid)) { hi = mid; } else { lo = mid + 1u; }
+  }
+  var before = 0.0;
+  if (lo > 0u) { before = tableFloat(first + lo - 1u); }
+  let share = tableFloat(first + lo) - before;
+  var into = 0.0;
+  if (share > 0.0) { into = min((u - before) / share, 0.999999); }
+  return vec3f(f32(lo), share, into);
+}
+
+// A direction picked by two random numbers (xyz) and its density (w); density 0 when there is none
+fn skySample(sky: u32, u1: f32, u2: f32) -> vec4f {
+  let size = vec2u(tableWord(sky), tableWord(sky + 1u));
+  let rows = sky + ${ENVIRONMENT_HEADER}u;
+  let row = skyFind(rows, size.y, u1);
+  let column = skyFind(rows + size.y + u32(row.x) * size.x, size.x, u2);
+  let theta = PI * (row.x + row.z) / f32(size.y);
+  let phi = 2.0 * PI * ((column.x + column.z) / f32(size.x) - 0.5);
+  let sine = sin(theta);
+  if (!(sine > 0.0 && row.y > 0.0 && column.y > 0.0)) { return vec4f(0.0, 1.0, 0.0, 0.0); }
+  return vec4f(sine * cos(phi), cos(theta), sine * sin(phi), row.y * column.y * f32(size.x) * f32(size.y) / (2.0 * PI * PI * sine));
+}
+
 fn cameraRay(pixel: u32, key: u32, index: u32) -> vec3f {
   let x = (f32(pixel % params.width) + random(key, index, ${rng.DIM_PIXEL_X}u)) / f32(params.width);
   let y = (f32(pixel / params.width) + random(key, index, ${rng.DIM_PIXEL_Y}u)) / f32(params.height);
@@ -659,8 +741,20 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   let origin = (*path).origin;
   let direction = (*path).direction;
   let hit = closest(origin, direction, INF, (*path).instance, (*path).triangle);
+  // The environment map, where the scene has one: a point on a light is looked for there with the chance skyShare
+  var sky = 0u;
+  var skyShare = 0.0;
+  if (${has(FEATURE_ENVIRONMENT)}) {
+    sky = tableWord(15u);
+    skyShare = tables[1].z;
+  }
   if (hit.instance == NONE) {
-    (*path).radiance += (*path).throughput * tables[2].xyz;
+    var arriving = tables[2].xyz;
+    if (${has(FEATURE_ENVIRONMENT)} && sky != 0u) {
+      arriving *= skyRadiance(sky, direction);
+      if ((*path).lastPdf >= 0.0) { arriving *= powerHeuristic((*path).lastPdf, skyPdf(sky, direction) * skyShare); }
+    }
+    (*path).radiance += (*path).throughput * arriving;
     return false;
   }
   let sp = surfaceAt(hit, direction);
@@ -717,10 +811,21 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   let pos = origin + direction * hit.t;
   let dim = ${rng.DIM_BOUNCE}u + (*path).bounce * ${rng.DIMS_PER_BOUNCE}u;
 
-  // A point on a light
+  // A point on a light: in the sky or on an emitting triangle
   let lightCount = tableWord(3u);
-  if (lightCount > 0u) {
-    let u = random(key, index, dim + ${rng.DIM_LIGHT}u);
+  var u = random(key, index, dim + ${rng.DIM_LIGHT}u);
+  if (${has(FEATURE_ENVIRONMENT)} && u < skyShare) {
+    let picked = skySample(sky, random(key, index, dim + ${rng.DIM_LIGHT_U}u), random(key, index, dim + ${rng.DIM_LIGHT_V}u));
+    let wi = picked.xyz;
+    if (picked.w > 0.0 && (dot(wi, ng) > 0.0 || (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0))) {
+      let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
+      let lightPdf = picked.w * skyShare;
+      if (bsdf.pdf > 0.0 && !occluded(pos, wi, INF, hit.instance, hit.triangle)) {
+        (*path).radiance += (*path).throughput * bsdf.value * tables[2].xyz * skyRadiance(sky, wi) * (powerHeuristic(lightPdf, bsdf.pdf) / lightPdf);
+      }
+    }
+  } else if (lightCount > 0u) {
+    if (${has(FEATURE_ENVIRONMENT)}) { u = (u - skyShare) / (1.0 - skyShare); }
     let lights = tableWord(2u) >> 2u;
     var lo = 0u;
     var hi = lightCount - 1u;

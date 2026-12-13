@@ -48,4 +48,32 @@ function glassBalls( add ) {
 
 }
 
-export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls };
+/**
+ * Balls of every kind (diffuse, rough and smoother metal, shiny colours, glass) on a grey floor under the sky's
+ * picture (skyMap in test-scenes.ts) and nothing else: the sun is a few texels of it
+ */
+function skyBalls( add ) {
+
+	const ball = new THREE.SphereGeometry( 0.4, 64, 32 );
+	add( quad( [ - 6, 0, 6 ], [ 6, 0, 6 ], [ 6, 0, - 6 ], [ - 6, 0, - 6 ] ), { type: 'dielectric', color: [ 0.5, 0.5, 0.5 ], roughness: 0.6 } );
+	const front = [
+		{ type: 'diffuse', color: [ 0.8, 0.8, 0.8 ] },
+		{ type: 'metal', roughness: 0.5 },
+		{ type: 'metal', roughness: 0.15, color: [ 0.9, 0.7, 0.3 ] },
+		{ type: 'dielectric', color: [ 0.8, 0.15, 0.1 ], roughness: 0.2 },
+		{ type: 'glass', color: [ 1, 1, 1 ], roughness: 0.05, ior: 1.5, transmission: 1 },
+	];
+	const back = [
+		{ type: 'dielectric', color: [ 0.1, 0.35, 0.8 ], roughness: 0.5 },
+		{ type: 'metal', roughness: 0.3 },
+		{ type: 'diffuse', color: [ 0.2, 0.6, 0.25 ] },
+		{ type: 'metal', roughness: 0.8, color: [ 0.8, 0.8, 0.85 ] },
+		{ type: 'dielectric', color: [ 0.02, 0.02, 0.02 ], roughness: 0.1 },
+	];
+	front.forEach( ( material, column ) => add( ball, material ).position.set( column - 2, 0.4, 0.6 ) );
+	back.forEach( ( material, column ) => add( ball, material ).position.set( column - 2, 0.4, - 0.6 ) );
+	return { sky: true, camera: { fov: 40, pos: [ 0, 2.6, 4.8 ], target: [ 0, 0.3, 0 ] } };
+
+}
+
+export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls };

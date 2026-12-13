@@ -4,7 +4,7 @@
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/measure.ts [section ...]
 //
 // Sections (all without arguments): probe, determinism, accuracy, speed, error, sponza, efficiency, heldOut,
-// materials, schedule, limits, webkit, software.
+// materials, lights, schedule, limits, webkit, software.
 // Needs: `npm ci` in trial/ (the page and the two other renderers), the Mitsuba references in trial/out/mitsuba
 // (py/refs.sh), and for the comparison with the CPU reference, out/cpu (cpu.ts).
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -161,11 +161,14 @@ async function againstOwnLong(browser: Browser, scenes: Record<string, Config>, 
       const [first, second] = images;
       if (!first) throw new Error(`${name}: no pixels`);
       // TGP takes no seed. When two of its renders are the same bits, a render is the start of its long render and
-      // not a draw of its own, which makes the relMSE too low by (1/n − 1/N) / (1/n + 1/N): corrected here
+      // not a draw of its own: it is held against the rest of the long render, which shares no sample with it, and
+      // the relMSE is scaled to what a long render of all its samples would give
       const startOfLong = !!second && sameBits(first, second);
-      const error = relMse(first, name === 'TGP' ? longs.TGP : longs.ours, 4) * (startOfLong ? (HELD_OUT_LONG + samples) / (HELD_OUT_LONG - samples) : 1);
+      const whole = name === 'TGP' ? longs.TGP : longs.ours;
+      const rest = startOfLong ? whole.map((x, i) => (x * HELD_OUT_LONG - (first[i] ?? 0) * samples) / (HELD_OUT_LONG - samples)) : whole;
+      const error = relMse(first, rest, 4) * (startOfLong ? ((HELD_OUT_LONG + samples) * (HELD_OUT_LONG - samples)) / HELD_OUT_LONG ** 2 : 1);
       const ms = median(times);
-      rows[name] = { ms: Math.round(ms), relMse: error, product: (ms / 1000) * error * 1000, ...(startOfLong ? { correctedForBeingTheStartOfItsLongRender: true } : {}) };
+      rows[name] = { ms: Math.round(ms), relMse: error, product: (ms / 1000) * error * 1000, ...(startOfLong ? { heldAgainstTheRestOfItsLongRender: true } : {}) };
     }
     out[sceneName] = rows;
   }
@@ -502,6 +505,11 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    */
   async materials(browser) {
     return againstOwnLong(browser, { 'shiny balls': { scene: 'shiny_balls', bounces: 8 }, 'glass balls': { scene: 'glass_balls', bounces: 16 }, 'Sponza with its maps': { scene: 'sponza_maps', bounces: 8 } }, { TGP: { renderer: 'tgp' }, ours: OURS });
+  },
+
+  /** Stage 3b's lights, measured as the materials are: balls of every kind under a picture of the sky with a small sun */
+  async lights(browser) {
+    return againstOwnLong(browser, { 'sky balls': { scene: 'sky_balls', bounces: 8 } }, { TGP: { renderer: 'tgp' }, ours: OURS });
   },
 
   /** How the way the work is cut up changes the time (never the image): the renderer's defaults come from this */

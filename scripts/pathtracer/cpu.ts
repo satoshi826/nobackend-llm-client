@@ -46,8 +46,8 @@ const option = (name: string, fallback: number): number => {
 const samples = option('--samples', 64);
 const seeds = option('--seeds', 4);
 mkdirSync(OUT, { recursive: true });
-// Without the scenes that have glass, which the CPU reference does not draw
-const drawn = SCENE_NAMES.filter((name) => !testScene(name).scene.materials.some((material) => material.transmission));
+// Without the scenes that have glass or an environment map, which the CPU reference does not draw
+const drawn = SCENE_NAMES.filter((name) => !testScene(name).scene.environmentMap && !testScene(name).scene.materials.some((material) => material.transmission));
 for (const name of args.length ? args : drawn) {
   for (let seed = 1; seed <= seeds; seed++) {
     const start = performance.now();

@@ -7,7 +7,8 @@ import { Tracer } from './cpu/trace.ts';
 import { prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, RenderOptions, Scene, Wrap } from './scene.ts';
-import { cornell, furnace, furnaceAll, materials } from './test-scenes.ts';
+import { environmentPdf, environmentRadiance, environmentTable, packColor, sampleEnvironment, unpackColor } from './environment.ts';
+import { cornell, furnace, furnaceAll, materials, skyMap } from './test-scenes.ts';
 import { sampleTexture } from './texture.ts';
 import { at, type Vec3 } from './vec.ts';
 
@@ -484,5 +485,49 @@ describe('taking a scene from three.js', () => {
     // At (1, 2, 3), turned to look down +x: its own -z is world +x, its own +y stays up
     const camera = extractCamera({ fov: 40, matrixWorld: { elements: [0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 2, 3, 1] } });
     expect(camera).toEqual({ position: [1, 2, 3], target: [2, 2, 3], up: [0, 1, 0], fovY: 40 });
+  });
+});
+
+describe('the environment map', () => {
+  it('keeps a colour within the 9 bits of its largest part', () => {
+    const colours: Vec3[] = [[0.5, 0.25, 0.125], [2000.3, 1, 0.01], [1e-4, 3e-4, 0], [70000, 1, 1], [0.999, 0.999, 0.999]];
+    for (const colour of colours) {
+      const back = unpackColor(packColor(...colour));
+      const largest = Math.min(Math.max(...colour), 65408);
+      colour.forEach((x, c) => expect(Math.abs(at(back, c) - Math.min(x, 65408))).toBeLessThanOrEqual(largest / 510));
+    }
+  });
+
+  it('picks directions by the light they bring: the densities sum to 1, and the sky is found alike evenly and by picking', () => {
+    const { table } = environmentTable(skyMap(64, 32));
+    const e = { floats: new Float32Array(table), words: new Uint32Array(table), start: 0 };
+    // Evenly: the middles of a fine grid over the picture
+    let light = 0;
+    let density = 0;
+    const [w, h] = [512, 256];
+    for (let y = 0; y < h; y++) {
+      const theta = (Math.PI * (y + 0.5)) / h;
+      const solid = (2 * Math.PI * Math.PI * Math.sin(theta)) / (w * h);
+      for (let x = 0; x < w; x++) {
+        const phi = 2 * Math.PI * ((x + 0.5) / w - 0.5);
+        const d: Vec3 = [Math.sin(theta) * Math.cos(phi), Math.cos(theta), Math.sin(theta) * Math.sin(phi)];
+        light += environmentRadiance(e, d)[1] * solid;
+        density += environmentPdf(e, d) * solid;
+      }
+    }
+    expect(density).toBeCloseTo(1, 3);
+    // By picking
+    let picked = 0;
+    let apart = 0;
+    const n = 20000;
+    for (let i = 0; i < n; i++) {
+      const { direction, pdf } = sampleEnvironment(e, random(7, i, 0), random(7, i, 1));
+      expect(pdf).toBeGreaterThan(0);
+      picked += environmentRadiance(e, direction)[1] / pdf / n;
+      // The density asked for the direction is the one it was picked with, but for directions on a texel's edge
+      if (Math.abs(environmentPdf(e, direction) - pdf) > 1e-6 * pdf) apart++;
+    }
+    expect(Math.abs(picked - light) / light).toBeLessThan(0.01);
+    expect(apart).toBeLessThan(n / 1000);
   });
 });

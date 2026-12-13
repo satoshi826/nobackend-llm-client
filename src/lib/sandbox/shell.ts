@@ -89,8 +89,8 @@ export async function runShell(
   }
 }
 
-/** gltf-transform's module, loaded with what fetches it (carried.ts) when a line first runs it */
-const gltfEngine = () => import('./carried').then((c) => c.gltfEngineFile());
+/** gltf-transform's module, loaded with what fetches it (carried.on-use.ts) when a line first runs it */
+const gltfEngine = () => import('./carried.on-use').then((c) => c.gltfEngineFile());
 
 /**
  * Answer the worker's reads of the tree's files, within MAX_READ_FILES and MAX_READ_BYTES, and its asking for

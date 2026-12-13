@@ -1,6 +1,6 @@
 // The 3D view: a glTF model (.glb, .gltf) shown in the sandbox with three.js, which the app carries (sandbox/
 // libraries.js), framed on a neutral ground with a 1 m grid (meters, +Y up). The app serves this file as it is under lib/
-// (scripts/carried.ts) and hands it to a page it makes (src/lib/sandbox/view-3d.ts) with the model and its resources as
+// (scripts/carried.ts) and hands it to a page it makes (src/lib/sandbox/view-3d.on-use.ts) with the model and its resources as
 // the page's site files; it reaches no address (a resource at one is refused) and loads nothing until a model is shown.
 //   start(o): o = { model: the model's path in the site ('table.glb'), mode: 'orbit' | 'views', labels? }
 //   - 'orbit' (the file preview): the model to turn by drag or touch, zoom by wheel or pinch, the keyboard (arrows turn,

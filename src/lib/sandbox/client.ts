@@ -336,7 +336,7 @@ function answerPythonFile(port: MessagePort, id: number, name: string) {
  * a node run imports: a Blob, or null when no carried library has it
  */
 export function answerLibrary(port: MessagePort, id: number, path: string) {
-  import('./carried').then(({ libraryBlob }) => libraryBlob(path)).then(
+  import('./carried.on-use').then(({ libraryBlob }) => libraryBlob(path)).then(
     (value) => {
       port.postMessage({ type: 'callResult', id, value });
     },

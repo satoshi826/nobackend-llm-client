@@ -378,10 +378,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
         const unused = standIn?.unused();
         return standIn ? { ...r, nblCalls: standIn.calls, ...(unused ? { nblUnused: unused } : {}) } : r;
       },
-      async view3d(f, o, signal) {
-        const [{ viewModel }, { modelFilesOf }] = await Promise.all([import('../../../lib/sandbox/view-3d'), import('./models')]);
-        return viewModel(await modelFilesOf(f), o, signal);
-      },
+      view3d: (f, o, signal) => import('./models.on-use').then((m) => m.modelViews(f, o, signal)),
       askSites: (id, hosts, signal) => askSites(conv.id, id, hosts, signal),
       pathOf: (f) => (dir() && isInside(f.path, dir()) ? userPath(f.path) : undefined),
       // The checks and the shell load the first time a reply uses them, not with the first screen

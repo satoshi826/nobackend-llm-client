@@ -1,10 +1,22 @@
-// 3D models (.glb, .gltf): the files one needs to be shown, and the picture of it its file's card keeps
+// 3D models (.glb, .gltf): the files one needs to be shown, and the picture of it its file's card keeps; the 3D view of
+// one for the user, and its views for a model (lib/sandbox/view-3d.on-use.ts). Loaded when a model is first shown or
+// checked
 import * as fdb from '../../../lib/db/files';
 import { atPath, catalogFile, ensureCatalog, type FileEntry } from '../../../lib/db/catalog';
 import { folderOf, isInside } from '../../../lib/paths';
 import { isRecord } from '../../../lib/parse';
-import type { ModelFiles } from '../../../lib/sandbox/view-3d';
-import { isModel } from '../../../lib/sandbox/view-3d-options';
+import { orbitPage, viewModel, type ModelFiles, type ModelViews, type OrbitLabels } from '../../../lib/sandbox/view-3d.on-use';
+import { isModel, type Side, type Style } from '../../../lib/sandbox/view-3d-options';
+
+/** A model's 3D view in the preview, with the labels of its controls; it gives its file's card a picture of it */
+export async function modelView(f: FileEntry, labels: OrbitLabels) {
+  return orbitPage(await modelFilesOf(f), labels, () => modelPicture(f.id));
+}
+
+/** A model seen from `views` (none: only its numbers), for preview_3d */
+export async function modelViews(f: FileEntry, o: { views: Side[]; style: Style; size: number }, signal: AbortSignal): Promise<ModelViews> {
+  return viewModel(await modelFilesOf(f), o, signal);
+}
 
 /**
  * A model and the files it names (a .gltf's buffers and images, by their paths from it), keyed by their paths from the
@@ -58,7 +70,7 @@ export function resourcesOf(json: string): string[] {
 }
 
 /** Where a picture of a model's view goes, for its file's card, while it has none of its current version */
-export function modelPicture(id: string): ((view: ImageBitmap) => void) | undefined {
+function modelPicture(id: string): ((view: ImageBitmap) => void) | undefined {
   const f = catalogFile(id);
   if (!f || !isModel(f.path) || fdb.hasPageThumb(f)) return undefined;
   const version = f.current.at;

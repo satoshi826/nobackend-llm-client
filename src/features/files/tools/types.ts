@@ -5,7 +5,7 @@ import type { Origin } from '../../../lib/db/schema';
 import type { SkillFile } from '../../../lib/skills/files';
 import type { SkillDraft } from '../../../lib/skills/skill';
 import type { InspectView, PageInspection, SiteAnswer } from '../../../lib/sandbox/client';
-import type { ModelViews } from '../../../lib/sandbox/view-3d';
+import type { ModelViews } from '../../../lib/sandbox/view-3d.on-use';
 import type { Side, Style } from '../../../lib/sandbox/view-3d-options';
 import type { StandInReply } from '../../../lib/chat/completions';
 import type { MovedName } from '../../../lib/model-path';

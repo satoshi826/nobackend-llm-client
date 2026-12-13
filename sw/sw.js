@@ -8,7 +8,8 @@
 // - every built script, stylesheet and font is cached at install (PRECACHE, filled in by the build:
 //   vite.config.ts serviceWorkerPlugin), so screens that load their code later (components/lazy.tsx)
 //   also open offline, and look the same (the first visit loads its fonts before the worker controls the page).
-//   Files that did not change keep their cached copy across updates.
+//   Files that did not change keep their cached copy across updates. Not the code of a part only some use (the 3D
+//   view: *.on-use.ts, scripts/sw-lists.ts): cached as assets/ is, once used
 // - lib/ holds the libraries the app carries (three.js, glTF-Transform, the 3D view: scripts/sw-lists.ts): never cached
 //   at install, so no one downloads them before using them; cache-first once used (a folder names its version, a file
 //   its hash), and kept across updates while this build or the one before has them

@@ -7,7 +7,7 @@ import { execSync } from 'node:child_process';
 import { appHeadersFile, appPagePolicies, cspMetaTag, SANDBOX_NETWORKS, sandboxPage, sandboxPageCsp, separateOrigins, type SandboxNetwork } from './csp.config';
 import { PYTHON_PACKAGES_DIR, pythonLicenses, pythonWheels } from './scripts/python-packages';
 import { carriedLicenses, carriedPath, LIBRARIES, libraryFile, libraryFiles, ownFiles, sandboxLibraries, type OwnFiles } from './scripts/carried';
-import { serviceWorkerLists } from './scripts/sw-lists';
+import { onUseFiles, serviceWorkerLists } from './scripts/sw-lists';
 import PAGE_CODE from './scripts/lint/page-code.json' with { type: 'json' };
 import { isOneOf, isRecord } from './src/lib/parse';
 
@@ -185,8 +185,9 @@ function pythonPackagesPlugin(): Plugin {
 
 /**
  * The Service Worker (sw/sw.js → /sw.js) with this build's file list, so it can cache every script, stylesheet and
- * font at install, including screens that load their code later (components/lazy.tsx), and its pages: the app, and
- * the key vault when it is built on the app's origin (the app waits for it before its first screen).
+ * font at install, including screens that load their code later (components/lazy.tsx) but for parts only some use
+ * (*.on-use.ts: scripts/sw-lists.ts), and its pages: the app, and the key vault when it is built on the app's origin
+ * (the app waits for it before its first screen).
  */
 function serviceWorkerPlugin(base: string): Plugin {
   return {
@@ -195,7 +196,8 @@ function serviceWorkerPlugin(base: string): Plugin {
     // After Vite's own plugins: it drops the empty JS chunks of CSS-only imports late in generateBundle, and a listed
     // file that is never written makes the worker's install (cache.addAll) fail
     generateBundle: { order: 'post', handler(_options, bundle) {
-      const { precache, assets, libs } = serviceWorkerLists(Object.keys(bundle), base);
+      const chunks = Object.values(bundle).flatMap((c) => (c.type === 'chunk' ? [c] : []));
+      const { precache, assets, libs } = serviceWorkerLists(Object.keys(bundle), base, onUseFiles(chunks));
       const pages = [base, ...('vault/index.html' in bundle ? [`${base}vault/`] : [])];
       const source =
         `self.__PAGES__ = ${JSON.stringify(pages)};\n` +

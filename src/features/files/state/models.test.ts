@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { resourcesOf } from './models';
+import { resourcesOf } from './models.on-use';
 import { isModel } from '../../../lib/sandbox/view-3d-options';
 
 describe('3D models', () => {

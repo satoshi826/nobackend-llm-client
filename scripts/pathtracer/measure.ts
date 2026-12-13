@@ -510,10 +510,11 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
 
   /**
    * Stage 3b's lights, measured as the materials are: balls of every kind under a picture of the sky with a small
-   * sun, and under a point light, a spot light and a directional light
+   * sun, under a point light, a spot light and a directional light, and a room of one-sided walls lit by a
+   * rectangular light and a panel that emits both ways
    */
   async lights(browser) {
-    return againstOwnLong(browser, { 'sky balls': { scene: 'sky_balls', bounces: 8 }, 'lamp balls': { scene: 'lamp_balls', bounces: 8 } }, { TGP: { renderer: 'tgp' }, ours: OURS });
+    return againstOwnLong(browser, { 'sky balls': { scene: 'sky_balls', bounces: 8 }, 'lamp balls': { scene: 'lamp_balls', bounces: 8 }, 'open room': { scene: 'open_room', bounces: 8 } }, { TGP: { renderer: 'tgp' }, ours: OURS });
   },
 
   /** How the way the work is cut up changes the time (never the image): the renderer's defaults come from this */

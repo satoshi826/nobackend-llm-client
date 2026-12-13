@@ -3,9 +3,9 @@
 //
 // Read for now: meshes (positions, normals, the first uvs, the index, material groups), world matrices, and of a
 // material its color, metalness, roughness, emissive color and intensity, specularIntensity, alphaTest, opacity and
-// the maps for color, normal, roughness with metalness, and emission; point, spot and directional lights (a point or
-// spot light's decay is taken as 2, which is three.js's default). Not read yet: area lights, the background and
-// environment maps, the other maps, texture transforms, skinning and morph targets.
+// the maps for color, normal, roughness with metalness, and emission, and its side; point, spot and directional
+// lights (a point or spot light's decay is taken as 2, which is three.js's default) and rectangular area lights. Not
+// read yet: the background and environment maps, the other maps, texture transforms, skinning and morph targets.
 import type { Camera, Instance, Material, Mesh, PunctualLight, Scene, Texture, Wrap } from './scene.ts';
 import type { Vec3 } from './vec.ts';
 
@@ -36,6 +36,8 @@ interface TextureLike {
 }
 
 interface MaterialLike {
+  /** three.js's numbers: 0 the front only, 1 the back only, 2 both. Without it: both. */
+  side?: number;
   color?: ColorLike;
   metalness?: number;
   roughness?: number;
@@ -70,6 +72,10 @@ export interface ObjectLike {
   isPointLight?: boolean;
   isSpotLight?: boolean;
   isDirectionalLight?: boolean;
+  /** A rectangle `width` by `height` that shines down its own -z; its intensity is its radiance */
+  isRectAreaLight?: boolean;
+  width?: number;
+  height?: number;
   color?: ColorLike;
   intensity?: number;
   /** Where a point or spot light's light ends; 0: nowhere */
@@ -196,6 +202,13 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
         made.attenuationDistance = source.attenuationDistance;
       }
     }
+    // Solid glass keeps both sides whatever three.js's side is: light has to come out of it (three-gpu-pathtracer
+    // does the same)
+    const solid = (made.transmission ?? 0) > 0 && !made.thinWalled;
+    if (source.side === 1) made.side = 'back';
+    else if (source.side === 0 && !solid) made.side = 'front';
+    // A surface of three.js emits on every side it has
+    if ((source.side === 1 || source.side === 2 || (source.side === 0 && solid)) && made.emission.some((v) => v > 0)) made.emitsBothWays = true;
     const index = scene.materials.push(made) - 1;
     materialOf.set(source, index);
     return index;
@@ -234,6 +247,11 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
   /** What the scene holds: a part of a geometry, its material, and where it is (three.js's matrix, column by column) */
   const placed: { geometry: GeometryLike; group: number; start: number; count: number; material: number; matrix: ArrayLike<number> }[] = [];
   const lights: PunctualLight[] = [];
+  /** A rectangle in the plane z = 0 whose front faces -z, as two triangles */
+  const rectangle = (width: number, height: number): GeometryLike => {
+    const corners = [[-1, -1], [-1, 1], [1, 1], [-1, -1], [1, 1], [1, -1]];
+    return { attributes: { position: { count: 6, getX: (i) => ((corners[i]?.[0] ?? 0) * width) / 2, getY: (i) => ((corners[i]?.[1] ?? 0) * height) / 2, getZ: () => 0 } } };
+  };
   const placeOf = (matrix: { elements: ArrayLike<number> }): Vec3 => [matrix.elements[12] ?? 0, matrix.elements[13] ?? 0, matrix.elements[14] ?? 0];
   const visit = (object: ObjectLike): void => {
     if (object.visible === false) return;
@@ -249,6 +267,11 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
         const angle = object.angle ?? Math.PI / 3;
         lights.push({ kind: 'spot', position, direction, intensity: color, cosOuter: Math.cos(angle), cosInner: Math.cos(angle * (1 - (object.penumbra ?? 0))), ...range });
       } else lights.push({ kind: 'directional', direction, irradiance: color });
+    }
+    if (object.isRectAreaLight && object.color) {
+      // A black surface that emits from its front. (three-gpu-pathtracer's stops no ray: light crosses it.)
+      const source: MaterialLike = { color: { r: 0, g: 0, b: 0 }, roughness: 1, metalness: 0, specularIntensity: 0, emissive: object.color, emissiveIntensity: object.intensity ?? 1, side: 0 };
+      placed.push({ geometry: rectangle(object.width ?? 10, object.height ?? 10), group: -1, start: 0, count: Infinity, material: material(source), matrix: object.matrixWorld.elements });
     }
     if (object.isMesh && object.geometry && object.material) {
       const { geometry } = object;

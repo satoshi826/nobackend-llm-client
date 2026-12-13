@@ -13,7 +13,7 @@
 import { environmentTable } from './environment.ts';
 import { ALBEDO_SIZE, ALBEDO_WORDS, albedoTable, glassTable } from './albedo.ts';
 import { buildBvh, NODE_WORDS } from './bvh.ts';
-import type { Mesh, Scene, Wrap } from './scene.ts';
+import type { Material, Mesh, Scene, Wrap } from './scene.ts';
 import { at, cross, dot, length, normalize, sub, type Vec3 } from './vec.ts';
 
 /**
@@ -32,7 +32,8 @@ export const INSTANCE_WORDS = 28;
  * Words of a material: base color, metallic | emission, roughness | the base color texture's number + 1 (0: none),
  * alpha cutoff (0: the surface is whole), alpha, specular | the numbers + 1 of the normal, the metallic-roughness
  * and the emissive texture, the normal texture's scale | what solid glass takes from light for each unit of length
- * (r, g, b), transmission | the index of refraction, 1 for a thin wall (an integer), 2 unused
+ * (r, g, b), transmission | the index of refraction, 1 for a thin wall (an integer), the one side it has (1: the
+ * front, −1: the back, 0: both), the sides emission leaves (an integer; 1: the front, 2: the back, added)
  */
 export const MATERIAL_WORDS = 24;
 /** What a scene can use that costs shader code: the renderer leaves out what the scene does not use */
@@ -45,7 +46,12 @@ export const FEATURE_TRANSMISSION = 16;
 export const FEATURE_ENVIRONMENT = 32;
 /** Lights without a size */
 export const FEATURE_PUNCTUAL = 64;
-export const ALL_FEATURES = FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL;
+export const FEATURE_SIDES = 128;
+export const ALL_FEATURES = FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES;
+
+/** The sides emission leaves: 1 for the front, 2 for the back, added */
+const emittingSides = (material: Material): number =>
+  luminance(material.emission) > 0 ? (material.side !== 'back' ? 1 : 0) | (material.emitsBothWays && material.side !== 'front' ? 2 : 0) : 0;
 /** Words of a texture: width, height, and how it goes on outside 0..1 along u and along v (0 repeat, 1 clamp, 2 mirror) */
 export const TEXTURE_WORDS = 4;
 /**
@@ -262,7 +268,7 @@ export function prepareScene(scene: Scene): PreparedScene {
   meshes.forEach((mesh, i) => {
     if (mesh.lastMaterial >= scene.materials.length) throw new Error(`Mesh ${i} names a material the scene does not have`);
   });
-  const emits = scene.materials.map((material) => luminance(material.emission) > 0);
+  const emits = scene.materials.map((material) => emittingSides(material) > 0);
   const sceneTextures = scene.textures ?? [];
   let features = (scene.environmentMap ? FEATURE_ENVIRONMENT : 0) | (scene.lights?.length ? FEATURE_PUNCTUAL : 0);
   scene.materials.forEach((material, i) => {
@@ -272,6 +278,7 @@ export function prepareScene(scene: Scene): PreparedScene {
     if (material.normalTexture !== undefined) features |= FEATURE_NORMALS;
     if (material.metallic > 0) features |= FEATURE_METAL;
     if ((material.transmission ?? 0) > 0) features |= FEATURE_TRANSMISSION;
+    if (material.side || material.emitsBothWays) features |= FEATURE_SIDES;
     if (!((material.ior ?? 1.5) >= 1)) throw new Error(`Material ${i} has an index of refraction below 1`);
     if ((material.specular ?? 1) > 0 && (material.metallic < 1 || material.metallicRoughnessTexture !== undefined)) features |= FEATURE_SPECULAR;
     // A light is sampled over its whole triangle: one with holes is not supported yet
@@ -359,7 +366,7 @@ export function prepareScene(scene: Scene): PreparedScene {
       const named = at(own, t * TRIANGLE_WORDS + 7);
       const materialIndex = named > 0 ? named - 1 : instance.material;
       const material = scene.materials[materialIndex];
-      if (!material || luminance(material.emission) <= 0) continue;
+      if (!material || emittingSides(material) === 0) continue;
       const corner = (k: number): Vec3 =>
         transformPoint(toWorld, [at(m.triangles, t * TRIANGLE_WORDS + k * 4), at(m.triangles, t * TRIANGLE_WORDS + k * 4 + 1), at(m.triangles, t * TRIANGLE_WORDS + k * 4 + 2)]);
       const v0 = corner(0);
@@ -431,6 +438,8 @@ export function prepareScene(scene: Scene): PreparedScene {
     floats.set([...taken, material.transmission ?? 0, ior], b + 16);
     // At an index of 1 light does not bend: a thin wall is the same, and has no direction that divides by zero
     words[b + 21] = material.thinWalled || ior < 1.0001 ? 1 : 0;
+    floats[b + 22] = material.side === 'front' ? 1 : material.side === 'back' ? -1 : 0;
+    words[b + 23] = emittingSides(material);
   });
   floats.set(lightList, lightsAt);
   for (let i = 0; i < lightCount + punctual.length; i++) {

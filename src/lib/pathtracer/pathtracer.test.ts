@@ -4,7 +4,7 @@ import { evalBsdf, sampleBsdf, thinAlpha, type Surface } from './cpu/bsdf.ts';
 import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
-import { FEATURE_PUNCTUAL, LIGHT_WORDS, prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
+import { FEATURE_PUNCTUAL, FEATURE_SIDES, LIGHT_WORDS, MATERIAL_WORDS, prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
 import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, RenderOptions, Scene, Wrap } from './scene.ts';
@@ -449,6 +449,50 @@ describe('taking a scene from three.js', () => {
       { kind: 'directional', direction: [-5, -6, -7], irradiance: [3, 1.5, 0.75] }
     ]);
     expect(extractScene(root, [0, 0, 0]).lights).toBeUndefined();
+  });
+
+  it('reads a material\'s side, and a rectangular light as two triangles that emit from the front', () => {
+    const lit = { color: { r: 1, g: 1, b: 1 }, emissive: { r: 1, g: 1, b: 1 } };
+    const glass = { transmission: 1, thickness: 1 };
+    const sided: ObjectLike = {
+      matrixWorld: identity,
+      children: [
+        { isMesh: true, geometry, material: [{ ...lit, side: 0 }, { ...lit, side: 1 }], matrixWorld: identity, children: [] },
+        { isMesh: true, geometry, material: [{ ...lit, side: 2 }, { ...glass, side: 0 }], matrixWorld: identity, children: [] },
+        { isRectAreaLight: true, color: { r: 1, g: 0.5, b: 0.25 }, intensity: 4, width: 2, height: 6, matrixWorld: moved, children: [] }
+      ]
+    };
+    const scene = extractScene(sided, [0, 0, 0]);
+    expect(scene.materials.map((m) => [m.side, m.emitsBothWays])).toEqual([
+      ['front', undefined],
+      ['back', true],
+      [undefined, true],
+      // Solid glass keeps both sides
+      [undefined, undefined],
+      ['front', undefined]
+    ]);
+    expect(scene.materials[4]).toMatchObject({ baseColor: [0, 0, 0], emission: [4, 2, 1], specular: 0 });
+    // The light's two triangles come last: around (5, 6, 7), and their front faces -z
+    const positions = Array.from(scene.meshes[0]?.positions ?? []).slice(-18);
+    expect(positions.slice(0, 9)).toEqual([4, 3, 7, 4, 9, 7, 6, 9, 7]);
+    expect(positions.slice(9)).toEqual([4, 3, 7, 6, 9, 7, 6, 3, 7]);
+    const prepared = prepareScene(scene);
+    expect(prepared.features & FEATURE_SIDES).toBe(FEATURE_SIDES);
+    const tables = readTables(prepared.tables);
+    // The one side each has, and the sides it emits from
+    expect([0, 1, 2, 3, 4].map((i) => [at(tables.floats, tables.materials + i * MATERIAL_WORDS + 22), at(tables.words, tables.materials + i * MATERIAL_WORDS + 23)])).toEqual([
+      [1, 1],
+      [-1, 2],
+      [0, 3],
+      [0, 0],
+      [1, 1]
+    ]);
+    expect(prepareScene(extractScene(root, [0, 0, 0])).features & FEATURE_SIDES).toBe(0);
+    // A material with its back only that does not emit both ways is no light
+    const dark = cornell().scene;
+    const count = readTables(prepareScene(dark).tables).lightCount;
+    expect(count).toBeGreaterThan(0);
+    expect(readTables(prepareScene({ ...dark, materials: dark.materials.map((m) => ({ ...m, side: 'back' as const })) }).tables).lightCount).toBe(0);
   });
 
   it('reads meshes, materials, textures and where things are, sharing what three.js shares', () => {

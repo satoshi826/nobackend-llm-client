@@ -7,7 +7,7 @@
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
-import { ATTRIBUTE_WORDS, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SPECULAR, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -258,6 +258,11 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
         if (!(t > epsilon && t < (*hit).t)) { continue; }
         // Where the material's alpha is below its cutoff the surface is not there
         let material = materialAt(ib, triangle);
+        if (${has(FEATURE_SIDES)}) {
+          // A material with one side is not there for a ray that meets the other; the ray meets the front where
+          // det > 0. (One product compared: telling the sides apart as integers cost 8% to 13% of a render.)
+          if (det * tables[material + 5u].z < 0.0) { continue; }
+        }
         let cutoff = tables[material + 2u].y;
         if (cutoff > 0.0 && baseColorAt(material, triangle, u, v).a < cutoff) { continue; }
         (*hit).t = t;
@@ -793,7 +798,9 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   let power = luminance(tables[sp.material + 1u].xyz);
   let totalPower = tables[1].x;
 
-  if (sp.front && power > 0.0) {
+  var emits = sp.front;
+  if (${has(FEATURE_SIDES)}) { emits = (bitcast<u32>(tables[sp.material + 5u].w) & select(2u, 1u, sp.front)) != 0u; }
+  if (emits && power > 0.0) {
     var weight = 1.0;
     if ((*path).lastPdf >= 0.0) {
       let lightPdf = power * hit.t * hit.t / (totalPower * -dot(ng, direction));
@@ -871,7 +878,12 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
     let toLight = tables[lb].xyz + le1 * (su * (1.0 - sv)) + le2 * (su * sv) - pos;
     let dist = length(toLight);
     let wi = toLight / dist;
-    let cosLight = -dot(normalize(cross(le1, le2)), wi);
+    var cosLight = -dot(normalize(cross(le1, le2)), wi);
+    if (${has(FEATURE_SIDES)}) {
+      // Seen from behind, a light that emits both ways is as bright; one that does not emit on the side seen is dark
+      let sides = bitcast<u32>(tables[(bitcast<u32>(tables[lb + 3u].w) >> 2u) + 5u].w);
+      if (cosLight < 0.0) { cosLight = select(0.0, -cosLight, (sides & 2u) != 0u); } else if ((sides & 1u) == 0u) { cosLight = 0.0; }
+    }
     if (cosLight > 0.0 && (dot(wi, ng) > 0.0 || (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0))) {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
       let lightPdf = luminance(tables[lb + 3u].xyz) * dist * dist / (totalPower * cosLight);

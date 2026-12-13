@@ -1,7 +1,7 @@
 // The reference renderer: a path tracer in plain TypeScript, slow and easy to check. The GPU renderer is tested
 // against it. A path goes on one segment at a time (advance), as the shader's does.
 import { albedoAt } from '../albedo.ts';
-import { asWords, ATTRIBUTE_WORDS, FEATURE_ENVIRONMENT, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, luminance, materialAt, readTables, TRIANGLE_WORDS, UV_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
+import { asWords, ATTRIBUTE_WORDS, FEATURE_ENVIRONMENT, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, luminance, materialAt, readTables, TRIANGLE_WORDS, UV_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
 import * as rng from '../rng.ts';
 import { cameraBasis, type Camera, type CameraBasis, type RenderOptions } from '../scene.ts';
 import { add, at, cross, dot, length, madd, maxComponent, mul, normalize, scale, sub, type Vec3 } from '../vec.ts';
@@ -289,6 +289,7 @@ export function renderCpu(scene: PreparedScene, camera: Camera, options: RenderO
   if ((scene.features & FEATURE_TRANSMISSION) !== 0) throw new Error('The CPU reference does not draw glass');
   if ((scene.features & FEATURE_ENVIRONMENT) !== 0) throw new Error('The CPU reference does not draw an environment map');
   if ((scene.features & FEATURE_PUNCTUAL) !== 0) throw new Error('The CPU reference does not draw lights without a size');
+  if ((scene.features & FEATURE_SIDES) !== 0) throw new Error('The CPU reference does not draw surfaces with one side or lights that emit both ways');
   const ctx: Context = { scene, tables: readTables(scene.tables), tracer: new Tracer(scene), triangleWords: asWords(scene.triangles), options, strategy };
   const basis = cameraBasis(camera, options.width, options.height);
   const pixels = new Float32Array((end - first) * 4);

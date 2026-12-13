@@ -34,8 +34,8 @@ export interface Texture {
 /**
  * glTF's metallic-roughness material, in linear sRGB: a mix of a dielectric (metallic 0: a diffuse surface under a
  * shiny layer that reflects 4% at normal incidence) and a rough conductor whose reflectance at normal incidence is
- * baseColor (metallic 1). Surfaces reflect on both sides; emission leaves the front side only (the side the
- * triangle winds counter-clockwise).
+ * baseColor (metallic 1). Without `side` a surface reflects on both sides; emission leaves the front side only (the
+ * side the triangle winds counter-clockwise) without `emitsBothWays`.
  */
 export interface Material {
   baseColor: Vec3;
@@ -43,6 +43,13 @@ export interface Material {
   roughness: number;
   /** Radiance emitted */
   emission: Vec3;
+  /**
+   * The one side the surface has: for a ray that meets the other side it is not there (a shadow ray too). Without
+   * it the surface has both.
+   */
+  side?: 'front' | 'back';
+  /** Emission leaves the back as well, where the surface has that side */
+  emitsBothWays?: boolean;
   /** How strong the dielectric's shiny layer is (glTF's specular factor): 1 without it, 0 for a plain diffuse surface */
   specular?: number;
   /** The texture (its number in the scene) whose colour multiplies baseColor and whose alpha multiplies alpha */

@@ -6,10 +6,11 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Measured 2026-12-13 and 14 on an M2 Max, Chromium 159.0.8154.6 (headless, Metal), WebKit 27.2 (Playwright)
 - Code: the commit that holds this file
 - MuTracer is no longer measured: its numbers here are from 2026-12-13 (commit ad7ccace) and stay as they were
-- Stage: 3b, fourth part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer and glass (solid
+- Stage: 3b, fifth part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer and glass (solid
   and thin-walled), none of them losing light; textures for color, normal, roughness with metalness, and emission;
-  alpha cutouts; triangle lights, point, spot and directional lights, and a sky that is one color or a picture (an
-  equirectangular map, sampled by its brightness); scenes taken from three.js
+  alpha cutouts; surfaces with one side or two; triangle lights that emit one way or both, rectangular area lights,
+  point, spot and directional lights, and a sky that is one color or a picture (an equirectangular map, sampled by
+  its brightness); scenes taken from three.js
 - How long things are measured: TGP's long renders are made once for a scene and its settings and kept
   (`out/ref`); the scoreboard's long references are 1,024 samples at 1280×720; a check or a search for a cause uses
   512 samples or fewer at 640×360 and medians over blocks; a timing run takes only the samples it needs to time one.
@@ -24,9 +25,10 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
   reference (drawn as Mitsuba draws surfaces); a white furnace of every kind of surface, glass among them, within
   0.02% of the sky; checkpoint and resume give the same bits; least GPU memory.
 - Level: on balls of every kind under a picture of the sky with a small sun, and under a point, a spot and a
-  directional light, time × relMSE is near TGP's (379 against 397, and 477 against 558). Sponza is ready in 0.6 to 0.7 s (taking it from three.js and preparing it), as TGP's is. MU's is ready in
+  directional light, time × relMSE is near TGP's (378 against 397, and 479 against 470 to 558). Sponza is ready in 0.6 to 0.7 s (taking it from three.js and preparing it), as TGP's is. MU's is ready in
   0.13 s.
-- Not there yet: clearcoat, sheen and the other glTF extensions, area lights, back faces of one-sided materials. TGP and MU have them.
+- Not there yet: clearcoat, sheen and the other glTF extensions; an area light that lets rays through, as TGP's
+  and Cycles's do (ours is a black surface that emits). TGP and MU have them.
 - Not known: how it runs on a phone. No real device has drawn it; WebKit on the Mac is the check.
 
 ## Time × relMSE (lower is better): the number the experiments lower
@@ -78,8 +80,8 @@ held-out scenes are measured; `measure.ts materials`):
 
 | | Shiny balls | Glass balls (16 bounces) | Sponza with the materials its file has |
 |---|---|---|---|
-| TGP: time × relMSE × 1,000 (time, relMSE) | 3.7 (1.9 s, 0.0019) | 28.1 (3.4 s, 0.0083) | 6.2 (6.4 s, 0.00098) |
-| Ours | 0.87 (0.91 s, 0.00095) | 15.1 (1.9 s, 0.0081) | 2.5 (2.3 s, 0.0011) |
+| TGP: time × relMSE × 1,000 (time, relMSE) | 3.8 (1.9 s, 0.0019) | 28.3 (3.4 s, 0.0083) | 6.4 (6.5 s, 0.00098) |
+| Ours | 0.88 (0.93 s, 0.00095) | 15.1 (1.9 s, 0.0080) | 2.6 (2.4 s, 0.0011) |
 | The long renders, ours against TGP: mean | +0.01% | −0.16% | +0.02% |
 | The long renders: relMSE | 0.00014 | 0.00098 | 0.00015 |
 | The long renders in 80×80 blocks: the block furthest off | 0.1% | −2.0% (the thin-walled ball) | +14.9% (a dark one; half the blocks within 1.0%) |
@@ -232,7 +234,7 @@ Time × relMSE × 1,000 on the sky balls (1280×720, 8 bounces, 64 samples, `mea
 | | Sky balls |
 |---|---|
 | TGP | 397 (2.1 s, 0.193) |
-| Ours | 379 (1.4 s, 0.264) |
+| Ours | 378 (1.4 s, 0.264) |
 
 - The error of both is fireflies: the sun seen in the smooth metal and through the glass, found from the floor by
   scattering alone. Without the brightest 0.1% of the pixels the relMSE is 0.017 (ours) and 0.013 (TGP) at 640×360.
@@ -285,13 +287,71 @@ Time × relMSE × 1,000 on the lamp balls (1280×720, 8 bounces, 64 samples, `me
 
 | | Lamp balls |
 |---|---|
-| TGP | 558 (2.2 s, 0.257) |
-| Ours | 477 (1.4 s, 0.347) |
+| TGP | 470 and 558 in two measurements (2.1 s; 0.219 and 0.257) |
+| Ours | 479 (1.4 s, 0.347) |
 
 - TGP's renders of this scene are not the same from run to run, so its 64 samples are held against its whole long
-  render, as ours are.
+  render, as ours are, and its number moves from one measurement to the next.
 
 What it costs a scene without such lights: nothing that shows: Cornell +0.2%, shiny balls 0.0%, metal balls +0.1%, Sponza 0.0% with and without its maps (64 samples, 1280×720, six runs each way against the commit before).
+
+## One side or two, light from both sides, and rectangular lights
+
+Added:
+
+- `side` on a material: the one side it has. For a ray that meets the other side the surface is not there, and
+  that holds for every ray, a shadow ray too. Without it a surface has both sides, as before.
+- `emitsBothWays` on a material: emission leaves the back too. Without it only the front emits, as before.
+- `extractScene` reads three.js's `side`: FrontSide and BackSide become one side (solid glass keeps both: light has
+  to come out of it, and TGP does the same), and a surface emits on every side it has, as in three.js. Until now
+  every surface taken from three.js had two sides and emitted from its front.
+- `extractScene` reads a RectAreaLight as two triangles that emit from their front: a black surface.
+
+What this changes in what was measured before:
+
+- **The dark rooms were an easier scene in ours than in TGP.** Their lamp is a two-sided square 1 mm under the
+  ceiling. In three.js and TGP it shines up too, and a thin bright rim of ceiling around it lights the room; ours
+  left that out. With it the long renders are 0.02% apart (they were 0.7% apart, which the scoreboard put down to
+  something else) and ours is five times noisier on this scene than it was: relMSE 0.027, as TGP's 0.025. Time ×
+  relMSE on the dark rooms: 39 against TGP's 81, not 7.6.
+- The other scenes' numbers move by what the test costs: see below.
+
+Where ours differs from TGP, on purpose or not yet:
+
+- **A shadow ray and a surface's missing side.** In TGP a shadow ray stops at a one-sided surface from either side,
+  while the path's own ray goes through from the side that is not there. So how much light crosses such a surface
+  depends on which of the two found it. In ours no ray sees the missing side. Seen in a first version of the open
+  room: the ground outside it was 20% to 47% brighter in ours, lit through the walls by the lamp inside.
+- **An area light stops rays in ours.** TGP's (and Cycles's) is no surface: a ray that crosses it takes its light
+  and goes on, and the camera sees it only if asked to. Ours is a black surface the camera sees. In the first
+  version of the open room that made the inside 4% darker in ours (the light hung under a pale ceiling and kept
+  the ceiling's light from the room). A light that lets rays through needs a path to go on through a surface
+  without a bounce, which transparency (alpha blending) needs too: not written yet.
+
+Check against TGP (`open_room`: a room whose walls have their inner side only, seen from outside through the near
+wall; inside a rectangular light with a black board behind it, a panel that emits both ways, a screen with one
+side that the camera sees only in a metal ball, and two balls; no shadow ray crosses a missing side):
+
+- 512 samples at 640×360, 40×40 blocks: every block within 0.7% (two seeds of ours: within 0.3%) but the eight
+  that hold the lamp itself, which are 0.7% to 2.8% darker in ours: looking up at the lamp, TGP adds the ceiling
+  behind it to the lamp's own light.
+- Long renders: mean −0.24% (the lamp's pixels), relMSE between them 0.0004.
+
+Time × relMSE × 1,000 on the open room (1280×720, 8 bounces, 64 samples, `measure.ts lights`):
+
+| | Open room |
+|---|---|
+| TGP | 25.8 (2.1 s, 0.0125) |
+| Ours | 2.6 (1.0 s, 0.0026) |
+
+What the test costs: a scene taken from three.js now has it wherever a material has one side or a light emits both
+ways, which is most scenes. 64 samples, 1280×720, six runs each way against the commit before: Cornell box −0.1%,
+Sponza without maps +0.1% (neither has such a material), shiny balls +1.9%, metal balls +2.0%, Sponza with its
+maps +2.9%.
+
+- The test is one multiplication and a comparison for each triangle a ray would hit (`det × side < 0`). Written as
+  integers (`side != 0 && (det > 0) != (side == 1)`) the same test cost 8% to 13%, wherever the side was read
+  from.
 
 ## A feature the scene does not use: what it costs before any is written
 
@@ -336,37 +396,44 @@ Time × relMSE × 1,000 (time, relMSE):
 
 | | Dark rooms | Metal balls | Field |
 |---|---|---|---|
-| TGP | 81.5 (3.3 s, 0.0247) | 54.6 (2.5 s, 0.0215) | 4.3 (2.3 s, 0.0019) |
+| TGP | 81.1 (3.3 s, 0.0247) | 53.7 (2.5 s, 0.0215) | 4.3 (2.3 s, 0.0019) |
 | MU | 78.4 (6.4 s, 0.0123) | 54.4 (4.8 s, 0.0114) | 13.5 (5.9 s, 0.0023) |
-| **Ours** | 7.6 (1.4 s, 0.0054) | 16.3 (1.3 s, 0.0121) | 1.21 (0.76 s, 0.0016) |
-| Ours, independent random numbers | 8.1 | 19.1 | 2.44 |
-| Ours, roulette by the weight (the formula that was dropped; measured before light was kept) | 11.1 | 16.5 | 1.94 |
-| Ours, each object an instance | 13.3 | 25.2 | 2.06 |
-| Ours, no roulette | 10.1 | 15.4 | 0.68 |
+| **Ours** | 39.2 (1.5 s, 0.0268) | 16.6 (1.4 s, 0.0121) | 1.23 (0.78 s, 0.0016) |
+| Ours, independent random numbers | 36.5 | 19.5 | 2.49 |
+| Ours, each object an instance | 65.6 | 25.7 | 2.08 |
+| Ours, no roulette | 37.1 | 15.7 | 0.70 |
+
+The dark rooms' numbers are with the lamp shining both ways, as three.js has it (the section on one side or two).
+Before that ours drew an easier scene there: 7.6, and 8.1, 13.3 and 10.1 for the three rows under it. MU's row was
+measured before and is not comparable on that scene for the reason given above.
 
 What each kept change does on them:
 
-- Keeping the light at surfaces: 7.9 to 7.5 on the dark rooms, 1.22 to 1.21 on the field, and worse on the metal
-  balls, 15.6 to 16.2 (5% more time for the same noise).
-- Sobol sequence: better on all three (by 6%, 15% and 50%).
-- Square root in the roulette, against the weight itself: better on all three (by 28%, 5% and 37%).
-- One tree: better on all three (by 43%, 36% and 40%).
-- **Roulette from the second bounce is worse than no roulette on two of the three**: by 6% on the metal balls and
-  by 78% on the field (1.21 against 0.68), where most paths leave for the sky after a bounce or two and ending the
-  others early saves little time for the noise it adds. It is better on the dark rooms (by 25%) and on the Cornell
-  box and Sponza. Where the roulette starts is an option (`rrStart`); its default is 8, and the rows called "ours"
+- Keeping the light at surfaces (measured while the dark rooms' lamp shone one way): 7.9 to 7.5 on the dark rooms,
+  1.22 to 1.21 on the field, and worse on the metal balls, 15.6 to 16.2 (5% more time for the same noise).
+- Sobol sequence: better on the metal balls and the field (by 15% and 50%). On the dark rooms it was 6% better with
+  the lamp shining one way; with both it is 7% worse, on a scene whose error is now a few very bright pixels.
+- Square root in the roulette, against the weight itself (measured while the lamp shone one way): better on all
+  three (by 28%, 5% and 37%).
+- One tree: better on all three (by 40%, 36% and 41%).
+- **Roulette from the second bounce is worse than no roulette on all three**: by 6% on the dark rooms and on the
+  metal balls and by 77% on the field (1.23 against 0.70), where most paths leave for the sky after a bounce or two
+  and ending the others early saves little time for the noise it adds. It is better on the Cornell box and
+  Sponza. Where the roulette starts is an option (`rrStart`); its default is 8, and the rows called "ours"
   start at 2 because TGP does. Nothing was changed for this.
 
 How far the long renders are apart (ours against TGP's):
 
 | | Dark rooms | Metal balls | Field |
 |---|---|---|---|
-| Mean | −0.7% | −0.24% | +0.01% |
-| relMSE | 0.0009 | 0.0014 | 0.0002 |
+| Mean | +0.02% | −0.24% | +0.02% |
+| relMSE | 0.0023 | 0.0014 | 0.0002 |
 
 - Metal: 5.5% apart while ours lost the light between microfacets, 0.24% now; in 80×80 blocks ours is 0 to 1.1%
   darker, most on the roughest balls.
-- The −0.7% on the dark rooms is the difference seen on the Cornell box in the trial (TGP +0.56% against Mitsuba).
+- The dark rooms were 0.7% apart while ours left out the light from the lamp's back. (The trial found TGP 0.56%
+  above Mitsuba on the Cornell box, whose lamp is also a two-sided square 1 mm under the ceiling: likely the same
+  light, not checked.)
 
 ## Sponza: 1280×720, at most 8 bounces
 

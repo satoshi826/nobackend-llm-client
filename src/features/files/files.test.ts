@@ -1050,6 +1050,12 @@ describe('preview_3d', () => {
     expect(after).toHaveLength(sent.length + 1);
     expect(after.at(-1)).toContain('meters, +Y up, with the origin at the bottom centre');
   });
+  it('is not offered when the user turned it off, and then no load_tools goes with a request', () => {
+    const { deps } = memDeps(new Set(), 'work/');
+    const off = makeFileTools(deps, { sees: true, preview3d: false });
+    expect(off.map((t) => t.name)).not.toContain('preview_3d');
+    expect(stepTools(off, new Set()).sent.map((t) => t.name)).not.toContain('load_tools');
+  });
   it('shows a model that sees images its views with the numbers, and one that does not only the numbers', async () => {
     const seeing = model(true);
     const r = await seeing.call({ path: 'table.glb', mode: 'points', size: 9999 });

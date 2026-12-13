@@ -28,7 +28,7 @@ import { sendsReasoningBack } from '../../state/chat-options';
 import { providerOptionsFor } from '../../state/request-helpers';
 import { contributedBuiltinWebSearch, contributedDynamicTools, contributedTools, systemPromptFor, withNotes, type ToolProviderContext } from '../../state/tool-registry';
 import { instructionsFor } from '../../state/instructions';
-import { refreshFiles } from '../../features/files/state';
+import { fileSettings, refreshFiles } from '../../features/files/state';
 import { loadSkills, saveSkill } from '../../features/skills/state';
 import { makeImageTool } from '../../features/media/image/tool';
 import type { ShellJob, ShellRun } from '../sandbox/shell';
@@ -441,6 +441,16 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     // Once: at the step after the load, where preview_3d is first; load_tools' own text stays as it was
     expect(moved(kind, chat.sent)).toEqual([matching(/^turn 2 step 2, piece \d+: .* → tool .*See a 3D model/)]);
     expect(moved(kind, chat.sent, { tools: ['"name":"preview_3d"'] })).toEqual([]);
+  });
+
+  it('preview_3d turned off between turns: only it and load_tools leave', async () => {
+    const chat = chatOf(kind);
+    await chat.turn('Hello.', [{ text: 'Hi.' }]);
+    await fileSettings.save({ preview3d: false });
+    await chat.turn('One.', [{ text: '1' }]);
+    const loadTools = (i: number) => pieces(kind, chat.sent[i]!.body).some((p) => p.includes('"name":"load_tools"'));
+    expect([loadTools(0), loadTools(1)]).toEqual([true, false]);
+    expect(moved(kind, chat.sent, { tools: ['"name":"load_tools"'] })).toEqual([]);
   });
 
   it('a skill loaded in a turn, with no working folder', async () => {

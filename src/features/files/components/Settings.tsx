@@ -37,6 +37,13 @@ export function FilesSettings() {
           />
           {/* Trying a page runs the model's scripts (in the sandbox): asked like running code, until the user chooses */}
           <PermissionRow label={t('settings.previewPermission')} tools={[PREVIEW_PAGE]} />
+          <ToggleRow
+            checked={fileSettings.value.value.preview3d}
+            onChange={(v) => void fileSettings.save({ preview3d: v })}
+            label={t('settings.preview3d')}
+            hint={t('settings.preview3dHint', { tokens: formatNumber(80) })}
+            help={t('settings.preview3dHelp')}
+          />
         </ToggleRow>
       </Group>
       {/* Where the browser forgets a folder's leave, the files stay in the app (a folder is a backup: Settings → Privacy and data) */}

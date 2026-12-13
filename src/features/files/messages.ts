@@ -206,6 +206,9 @@ export const t = defineMessages(
     'settings.attachNote': 'オフでも、添付したファイルの内容はメッセージと一緒に送られます。',
     'settings.previewPermission': 'ページを試す（preview_page）前の確認',
     'settings.permission': 'ファイルを書き込む前の確認',
+    'settings.preview3d': '3D モデルの確認ツール（preview_3d）を使う',
+    'settings.preview3dHint': '送信のたびにツールの説明が増えます（約 {tokens} トークン）。',
+    'settings.preview3dHelp': 'モデルが作った 3D モデル（.glb、.gltf）を、各方向から見た図と寸法で確かめられるようにします。',
     'settings.deleteFreely': 'ファイルの削除を確認しない',
     'settings.deleteFreelyHint': '削除したファイルは {days} 日間「最近削除した項目」に残ります。/skills と AGENTS.md の変更は毎回確認します。',
 
@@ -527,6 +530,9 @@ export const t = defineMessages(
       'settings.attachNote': 'When off, attached files are still sent with the message.',
       'settings.previewPermission': 'Confirm before trying a page (preview_page)',
       'settings.permission': 'Confirm before writing files',
+      'settings.preview3d': 'Use the 3D model check tool (preview_3d)',
+      'settings.preview3dHint': 'Each request gets longer for the tool description (about {tokens} tokens).',
+      'settings.preview3dHelp': 'Models can check a 3D model they made (.glb, .gltf) from views of each side and its measurements.',
       'settings.deleteFreely': 'Delete files without asking',
       'settings.deleteFreelyHint': 'Deleted files stay in Recently deleted for {days} days. Changes under /skills and to AGENTS.md are still asked about every time.',
 
@@ -843,6 +849,9 @@ export const t = defineMessages(
       'settings.attachNote': '关闭后，附件内容仍会随消息发送。',
       'settings.previewPermission': '试用页面（preview_page）前确认',
       'settings.permission': '写入文件前确认',
+      'settings.preview3d': '使用 3D 模型检查工具（preview_3d）',
+      'settings.preview3dHint': '每次发送都会附带工具说明（约 {tokens} token）。',
+      'settings.preview3dHelp': '让模型通过各个方向的视图和尺寸检查它制作的 3D 模型（.glb、.gltf）。',
       'settings.deleteFreely': '删除文件时不确认',
       'settings.deleteFreelyHint': '删除的文件会在“最近删除”中保留 {days} 天。对 /skills 和 AGENTS.md 的更改仍每次确认。',
 

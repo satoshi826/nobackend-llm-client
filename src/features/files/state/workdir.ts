@@ -41,8 +41,8 @@ import { showToast } from '../../../state/ui';
 import { noFile, noSkillFile, notText } from '../tools/context';
 import { resultScale } from '../../../lib/tools/caps';
 
-/** Let chat models work on the files of their working folder (the file tools) */
-export const fileSettings = defineFeatureSettings('files', (v) => ({ fileTools: booleanOf(fieldsOf(v).fileTools) ?? true }));
+/** Let chat models work on the files of their working folder (the file tools), and check 3D models with preview_3d */
+export const fileSettings = defineFeatureSettings('files', (v) => ({ fileTools: booleanOf(fieldsOf(v).fileTools) ?? true, preview3d: booleanOf(fieldsOf(v).preview3d) ?? true }));
 
 /**
  * Keep what was fetched, as it is, in the conversation's working folder (so its tools can reach it): a text file as
@@ -415,7 +415,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
       webUse: () => settings.value.modelWeb,
       pageApi: () => settings.value.pageApi
     },
-    { sees, refetch: SANDBOX_REFETCH, scale }
+    { sees, refetch: SANDBOX_REFETCH, scale, preview3d: fileSettings.value.value.preview3d }
   );
 }
 
